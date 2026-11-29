@@ -1,0 +1,62 @@
+README.md
+  h_4b47e9e4a8b456 86
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 129-132
+relay/app/bootstrap.ts
+  h_4b47e9e4a8b456 37-50,174,178,182-183,212-213
+src/orchestration/modules/remote/cli/index.ts
+  h_4b47e9e4a8b456 164,179
+src/orchestration/modules/remote/cli/registration.ts
+  h_4b47e9e4a8b456 14-16
+src/orchestration/modules/remote/cli/usage.ts
+  h_4b47e9e4a8b456 5-8,14-15
+src/orchestration/modules/remote/module.ts
+  h_4b47e9e4a8b456 46
+src/tui/modules/remote/modal.tsx
+  h_4b47e9e4a8b456 38,70,132,166,171
+src/workflows/docs/cli.md
+  h_4b47e9e4a8b456 144-146
+src/workflows/docs/commands.md
+  h_4b47e9e4a8b456 32
+tests/unit/cli/root-args.test.ts
+  h_4b47e9e4a8b456 214
+tests/unit/orchestration/modules/remote/remote-cli.test.ts
+  h_4b47e9e4a8b456 138
+webview/phone/host-theme.css
+  h_4b47e9e4a8b456 6-16
+webview/phone/install-guide.test.ts
+  h_4b47e9e4a8b456 62-63,102-109
+webview/phone/install-guide.ts
+  h_4b47e9e4a8b456 133-134,136
+webview/phone/main.tsx
+  h_4b47e9e4a8b456 206-208
+webview/phone/push.ts
+  h_4b47e9e4a8b456 46
+webview/src/app/app-readiness-fixture.tsx
+  h_4b47e9e4a8b456 40
+webview/src/host.ts
+  h_4b47e9e4a8b456 44-47,50
+webview/src/modules/remote/install-guide.tsx
+  h_4b47e9e4a8b456 74-80
+webview/src/modules/remote/push-guide.tsx
+  h_4b47e9e4a8b456 22,26-27,30
+webview/src/modules/remote/push-registration.test.ts
+  h_4b47e9e4a8b456 37
+webview/src/modules/remote/runtimes.tsx
+  h_4b47e9e4a8b456 46-47,111,114,119,207-208,210,233,241,255
+webview/src/modules/remote/sheet.test.ts
+  h_4b47e9e4a8b456 86,110,115
+webview/src/modules/remote/sheet.tsx
+  h_4b47e9e4a8b456 40
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "4e5ad2280f9797c5b776ec602f5fe586eebe491f",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
