@@ -9,10 +9,9 @@ import { readToolExecution } from "../../session/runtime-facts/tool-execution-pr
 import { recordChildWorkflowResume } from "../../session/control/children/child-workflow-result.js"
 import type { StoppedBy } from "../../../protocol/runtime/app-service-types.js"
 import { parentMayContinue, personCutRefusal, workflowStepCut, type ChildCut } from "../../session/control/child-continuation.js"
-import type { ChildControlAnswer } from "../../module-contract/module-seams.js"
 import { WHOLE_WORKFLOW, type WorkflowDeliveryAddress } from "../../session/conversation/addressed-workflow-messages.js"
 import { Log } from "../../../infra/diagnostics/log.js"
-import { waitWithin, type ResumeWindow } from "../../session/control/resume-deadline.js"
+import { waitWithin, type ResumeAnswer, type ResumeWindow } from "../../session/control/resume-deadline.js"
 import type { TurnBudget } from "../../../infra/definitions/turn-budget.js"
 import type { ProjectDefinitionRegistry } from "../../../workflows/definitions/definition-registry.js"
 import type { AdmittedWorkflowDeps } from "../../agent-runtime/runner/workflow-deps.js"
@@ -276,13 +275,13 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
     return reached && !parentMayContinue(reached) ? reached : recorded ?? reached
   }
 
-  async function resumeLaunch(sessionId: string, address: WorkflowDeliveryAddress = WHOLE_WORKFLOW, window?: ResumeWindow, turnBudget?: TurnBudget): Promise<ChildControlAnswer> {
+  async function resumeLaunch(sessionId: string, address: WorkflowDeliveryAddress = WHOLE_WORKFLOW, window?: ResumeWindow, turnBudget?: TurnBudget): Promise<ResumeAnswer> {
     const cut = await launchCut(sessionId, address)
     if (cut && !parentMayContinue(cut)) return { ok: false, error: personCutRefusal(cut) }
     const resumed = await resumeWorkflow(sessionId, address, { explicit: "agent", ...(window ? { window } : {}), ...(turnBudget === undefined ? {} : { turnBudget }) })
     switch (resumed.kind) {
       case "resumed": return { ok: true }
-      case "already_running": return { ok: false, error: "This workflow is not interrupted, so there is nothing to resume." }
+      case "already_running": return { ok: true, nothingToResume: true }
       default: return { ok: false, error: resumed.message }
     }
   }

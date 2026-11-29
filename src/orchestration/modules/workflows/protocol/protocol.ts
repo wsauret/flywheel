@@ -226,7 +226,8 @@ export function createWorkflowsProtocol(services: Pick<ModuleProtocolServices, "
           const address = command.targets?.length ? await window.wait("the workflow's saved state", resolveWorkflowDeliveryAddress(services.projectionReader, command.workflowId, command.targets)) : { ok: true as const, address: WHOLE_WORKFLOW }
           if (!address.ok) return { ok: false, error: address.refusal }
           const result = await port.controller.resumeWorkflow(command.workflowId, address.address, { explicit: "person", window })
-          return result.kind === "resumed" || result.kind === "already_running" ? ok : { ok: false, error: result.message }
+          if (result.kind === "resumed") return ok
+          return result.kind === "already_running" ? { ok: true, nothingToResume: true } : { ok: false, error: result.message }
         })
         return answer
       },

@@ -141,12 +141,17 @@ export function resumeMutationType(kind: SessionRow["kind"]): "chat.resume" | "s
   return kind === "subagent" ? "subagent.resume" : "chat.resume"
 }
 
-/** What a person hears when the runtime accepted a Resume at its one-minute
- *  deadline, after its commit point: the work is starting, and it reports
- *  its own end (PI-AGENT-140). Undefined for every other answer, which a
- *  surface shows as it shows any accepted or refused control. */
-export function resumeStartingNotice(result: { readonly ok: boolean; readonly starting?: true }): string | undefined {
-  return result.ok && result.starting === true ? "Resume was accepted. The work is starting." : undefined
+/** What a person hears when the runtime accepted a Resume that shows no
+ *  other change: one that its one-minute deadline answered after its commit
+ *  point, whose work is starting and reports its own end (PI-AGENT-140), and
+ *  one that found nothing to continue, because the work runs and nothing it
+ *  addressed waits, so it changed nothing (PI-AGENT-141). Undefined for every
+ *  other answer, which a surface shows as it shows any accepted or refused
+ *  control. */
+export function resumeNotice(result: { readonly ok: boolean; readonly starting?: true; readonly nothingToResume?: true }): string | undefined {
+  if (!result.ok) return undefined
+  if (result.nothingToResume === true) return "Nothing needed resuming: the work is already running."
+  return result.starting === true ? "Resume was accepted. The work is starting." : undefined
 }
 
 /** Serializes Resume with workflow message targets; other session kinds remain target-free. */

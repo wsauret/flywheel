@@ -82,11 +82,15 @@ describe("session controls hook", () => {
     expect(child.dispatched).toEqual([{ type: "subagent.interrupt", sessionId: "subagent-1" }])
   })
 
-  test("tells the person that a Resume its deadline answered is starting, and says nothing for an ordinary Resume", async () => {
+  test("tells the person that a Resume its deadline answered is starting, or that one found nothing to resume, and says nothing for an ordinary Resume", async () => {
     const starting = harness(row("subagent", ["subagent.resume", "session.delete"]), () => ({ ok: true, starting: true }))
     starting.hook.resume()
     await settle()
     expect(starting.toasts).toEqual(["Resume was accepted. The work is starting."])
+    const running = harness(row("subagent", ["subagent.resume", "session.delete"]), () => ({ ok: true, nothingToResume: true }))
+    running.hook.resume()
+    await settle()
+    expect(running.toasts).toEqual(["Nothing needed resuming: the work is already running."])
     const ordinary = harness(row("subagent", ["subagent.resume", "session.delete"]))
     ordinary.hook.resume()
     await settle()

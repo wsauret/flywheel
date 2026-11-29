@@ -1,7 +1,7 @@
 import { createContext, createSignal, useContext } from "solid-js"
 import type { RuntimeClient } from "../../../protocol/runtime/app-service-types.js"
 import type { WorkflowDetail } from "../../../protocol/modules/workflows.js"
-import { dispatchInterrupt, resumeMutation, resumeStartingNotice, type ControlRefusal } from "../../../protocol/client/work/session-controls.js"
+import { dispatchInterrupt, resumeMutation, resumeNotice, type ControlRefusal } from "../../../protocol/client/work/session-controls.js"
 import { workflowAgentOpenTarget, type WorkflowAgentTarget } from "../../../protocol/client/work/workflow/workflow-agent.js"
 import type { WorkflowAgentState } from "../../../infra/substrate/events/output-blocks.js"
 import type { WorkflowCardChoices } from "../../../protocol/client/work/workflow/workflow-card.js"
@@ -76,8 +76,8 @@ export function createWorkflowCards(deps: {
     resume(row) {
       void deps.client.dispatch(resumeMutation(row)).then((result) => {
         if (!result.ok) deps.report({ reason: result.error, variant: "error" })
-        const starting = resumeStartingNotice(result)
-        if (starting) deps.report({ reason: starting, variant: "info" })
+        const notice = resumeNotice(result)
+        if (notice) deps.report({ reason: notice, variant: "info" })
       })
     },
     restart(row) {

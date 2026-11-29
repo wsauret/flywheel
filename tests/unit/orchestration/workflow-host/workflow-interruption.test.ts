@@ -412,6 +412,17 @@ describe("workflow interruption ownership", () => {
       expect(await runner.prepare()).toBeNull()
       const running = runner.run().catch(() => undefined)
       await streaming[0]!.promise
+      // A Resume that reaches an agent that works continues nothing: it
+      // reaches no commit point, records nothing, and the agent keeps its
+      // turn (PI-AGENT-141).
+      const working: string[] = []
+      const stopRecording = store.onStored((facts) => { working.push(...facts.map(({ type }) => type)) })
+      const workingCommits: number[] = []
+      expect(await runner.handBack(undefined, { commit: () => { workingCommits.push(providerCalls) } })).toEqual({ kind: "not_parked" })
+      stopRecording()
+      expect(workingCommits).toEqual([])
+      expect(working).toEqual([])
+      expect(providerCalls).toBe(1)
       expect(await runner.interrupt("agent")).toBe(true)
       expect(await parentMessage("message-1", "Also cover the tests.")).toEqual({ status: "delivered", startsTurn: false })
       expect(await continued.promise).toContain("Also cover the tests.")

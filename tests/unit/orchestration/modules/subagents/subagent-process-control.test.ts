@@ -18,8 +18,7 @@ import { loadQueueSnapshotFromReader } from "../../../../../src/workflows/vm/rec
 import { queueFactsForState } from "../../../../../src/workflows/view/view-diff.js"
 import { continuationService, createRoot, createUnstartedChild, runs, subagentChildHarnesses, type SubagentChildHarness } from "./_subagent-child-fixtures.js"
 import type { WorkflowDeliveryAddress } from "../../../../../src/orchestration/session/conversation/addressed-workflow-messages.js"
-import { RESUME_DEADLINE_MS, type ResumeWindow } from "../../../../../src/orchestration/session/control/resume-deadline.js"
-import type { ChildControlAnswer } from "../../../../../src/orchestration/module-contract/module-seams.js"
+import { RESUME_DEADLINE_MS, type ResumeAnswer, type ResumeWindow } from "../../../../../src/orchestration/session/control/resume-deadline.js"
 import { fourLaneControl, wideBindings } from "../../../workflows/vm/_tree-fixtures.js"
 import { flattenWorkflowView } from "../../../../../src/workflows/vm/view/view-flatten.js"
 import { buildWorkflowControlInitializedFact } from "../../../../../src/workflows/control-facts/family.js"
@@ -76,7 +75,7 @@ async function parentWithChildren(harness: SubagentChildHarness, createAgent: Re
   const other = await harness.manager.createChat({ name: "Other" })
   const workflowControls: string[] = []
   const addresses: { action: string; address: WorkflowDeliveryAddress | undefined }[] = []
-  let resumeWork: ((window: ResumeWindow) => Promise<ChildControlAnswer>) | undefined
+  let resumeWork: ((window: ResumeWindow) => Promise<ResumeAnswer>) | undefined
   const host: WorkflowLaunchHost = {
     restoreLaunchTracking: async () => { throw new Error("This fixture restores no workflow tracking") },
     commitLaunch: async () => { throw new Error("This fixture launches no workflow") },
@@ -114,7 +113,7 @@ async function parentWithChildren(harness: SubagentChildHarness, createAgent: Re
   return {
     root, subagent, workflow, other, children, context, workflowControls, continuation, addresses,
     /** Replaces the workflow host's Resume work, which then runs in the Resume's window. */
-    holdResume: (work: (window: ResumeWindow) => Promise<ChildControlAnswer>) => { resumeWork = work },
+    holdResume: (work: (window: ResumeWindow) => Promise<ResumeAnswer>) => { resumeWork = work },
     personInterrupt: interruptLiveChild(evidence, "person"),
     process: createProcessTool(harness.backgroundTasks, children),
     messaging: createSessionMessaging({ manager: harness.manager, projectionReader: harness.reader, eventWriter: harness.writer }, children),
@@ -281,6 +280,24 @@ describe("a parent's process control of its own children", () => {
       expect(await starting).toEqual({ outcome: "ok", content: `The Resume of child '${parent.workflow}' was accepted, and the child is starting again. Its result arrives in a notification when it finishes.` })
     } finally {
       jest.useRealTimers()
+      await parent.continuation.close()
+      await harness.close()
+    }
+  })
+
+  // A Resume of a child whose work runs and waits on nothing changes
+  // nothing, and the parent reads that as an answer, not an error (PI-AGENT-141).
+  test("answers a parent's Resume that finds nothing to continue as ok", async () => {
+    const runner = heldRunner()
+    const harness = createHarness(runner.createAgent)
+    const parent = await parentWithChildren(harness, runner.createAgent)
+    try {
+      parent.holdResume(async () => ({ ok: true, nothingToResume: true }))
+      expect(await parent.process.execute({ action: "resume", process_id: parent.workflow }, parent.context("running-resume"))).toEqual({
+        outcome: "ok",
+        content: `Nothing needed resuming: child '${parent.workflow}' is running, and nothing that the Resume reached waits to continue. Its result arrives in a notification when it finishes.`,
+      })
+    } finally {
       await parent.continuation.close()
       await harness.close()
     }

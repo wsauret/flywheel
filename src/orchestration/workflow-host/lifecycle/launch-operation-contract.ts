@@ -1,11 +1,11 @@
 import { retainedOperationHostHandle } from "../../../infra/definitions/modules/retained-operation-hosts.js"
-import type { ChildControlAnswer, RetainedOperationCell, RetainedOperationCommitResult } from "../../module-contract/module-seams.js"
+import type { RetainedOperationCell, RetainedOperationCommitResult } from "../../module-contract/module-seams.js"
 import type { ChildCut } from "../../session/control/child-continuation.js"
 import type { WorkflowLaunchAgentModels } from "../../../infra/definitions/workflow/workflow-types.js"
 import type { WorkflowDeliveryAddress } from "../../session/conversation/addressed-workflow-messages.js"
 import type { BackgroundWorkTracking } from "../../session/control/background-work/background-work.js"
 import type { TurnBudget } from "../../../infra/definitions/turn-budget.js"
-import type { ResumeWindow } from "../../session/control/resume-deadline.js"
+import type { ResumeAnswer, ResumeWindow } from "../../session/control/resume-deadline.js"
 
 /** The in-flight kind of a workflow launch that a parent chat accepted and
  *  has not published yet. */
@@ -70,8 +70,11 @@ export interface WorkflowLaunchHost {
    *  continues the workflow as a person's Resume does. When `window`
    *  closes before the new run starts, the Resume rejects with its reason
    *  and starts nothing. `turnBudget` is the budget of the agents that the Resume runs
-   *  again in a new attempt, in place of their default (PI-AGENT-139). */
-  resumeLaunch(childSessionId: string, address?: WorkflowDeliveryAddress, window?: ResumeWindow, turnBudget?: TurnBudget): Promise<ChildControlAnswer>
+   *  again in a new attempt, in place of their default (PI-AGENT-139). A
+   *  live run whose addressed agents work, or none of whose addressed
+   *  agents waits, answers `nothingToResume` and changes nothing
+   *  (PI-AGENT-141). */
+  resumeLaunch(childSessionId: string, address?: WorkflowDeliveryAddress, window?: ResumeWindow, turnBudget?: TurnBudget): Promise<ResumeAnswer>
 }
 
 export const workflowLaunchHost = retainedOperationHostHandle<WorkflowLaunchHost>(WORKFLOW_LAUNCH_OPERATION_KIND)

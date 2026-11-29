@@ -288,8 +288,8 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
     }),
     interrupt: (targets) => perform(controlActionKey("interrupt", selected(), targets), () => session.interrupt(targets)),
     resume: (targets) => perform(controlActionKey("resume", selected(), targets), async () => {
-      const starting = await session.resume(targets)
-      if (starting) deps.report("info", starting)
+      const notice = await session.resume(targets)
+      if (notice) deps.report("info", notice)
     }),
     stop: (sessionId) => perform(actionKey("stop", sessionId), () => session.stop(sessionId)),
     // Every tap reaches the session, because each tap moves the pane; the

@@ -222,6 +222,10 @@ An agent's persona sets its default turn budget. The dispatching agent can set a
 
 Every Resume, from an agent or from a client, answers within one minute. A Resume that has not committed by then is withdrawn and says so, and nothing changes. A Resume that has committed answers that the work is starting, and that work continues and reports its own end.
 
+## PI-AGENT-141: A Resume never restarts an agent that is working
+
+A Resume of a run that is already running continues only the agents that are interrupted or failed. An agent that is working keeps its turn, and a Resume that finds nothing to continue changes nothing.
+
 ## PI-AGENT-020: A child can be interrupted and resumed
 
 A person, the parent agent, or the runtime can interrupt a running subagent from any surface. Interrupting stops it at once, keeps every result it already committed, and shows on its card who interrupted it, never as failed. Resume continues the child's saved conversation without a new assignment and without running recorded tool calls again. A resumed workflow or subagent counts as its parent's running background work, the same as a newly launched one.

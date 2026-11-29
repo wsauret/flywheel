@@ -7,7 +7,7 @@ import { Key } from "@solid-primitives/keyed"
 import { createKeyedListSelection } from "../../hooks/overlays/modals/create-keyed-list-selection.js"
 import { useListSelectionReveal } from "../../components/modal/scroll/use-list-selection-reveal.js"
 import type { RuntimeClient } from "../../../protocol/runtime/app-service-types.js"
-import { dispatchInterrupt, resumeMutation, resumeStartingNotice, workflowCardControls, type ControlRefusal } from "../../../protocol/client/work/session-controls.js"
+import { dispatchInterrupt, resumeMutation, resumeNotice, workflowCardControls, type ControlRefusal } from "../../../protocol/client/work/session-controls.js"
 import { workflowCard, workflowCardChoice, workflowCardNotice, workflowRunName, workflowRunState, type WorkflowCardChoices } from "../../../protocol/client/work/workflow/workflow-card.js"
 import { workflowOutline } from "../../../protocol/client/work/workflow/workflow-outline.js"
 import { workflowAgentOpenTarget, type WorkflowAgentTarget } from "../../../protocol/client/work/workflow/workflow-agent.js"
@@ -131,11 +131,11 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
   const setChosenKey = selection.choose
   const selectedRow = () => { const key = selectedKey(); return rows().rows.find((candidate) => candidate.key === key) }
 
-  const report = (result: { ok: true; starting?: true } | { ok: false; error: string }): void => {
+  const report = (result: { ok: true; starting?: true; nothingToResume?: true } | { ok: false; error: string }): void => {
     setRefusal(result.ok ? undefined : result.error)
     if (!result.ok) props.showToast({ message: result.error, variant: "error" })
-    const starting = resumeStartingNotice(result)
-    if (starting) props.showToast({ message: starting, variant: "info" })
+    const accepted = resumeNotice(result)
+    if (accepted) props.showToast({ message: accepted, variant: "info" })
   }
   const reportRefusal = (failed: ControlRefusal | undefined): void => { if (failed) props.showToast({ message: `Interrupt failed: ${failed.reason}`, variant: failed.variant }) }
   const admitted = createMemo(() => workflowCardControls(row(), false, parked(), view()))

@@ -10,7 +10,7 @@ import type { SessionSurface } from "../hooks/state/sessions/create-session-surf
 import type { TextEntryKeyEvent } from "../terminal/keymap/text-entry.js"
 import { useTheme } from "../context/theme.js"
 import { Button } from "../components/controls/button.js"
-import { dispatchInterrupt, offeredSessionControls, resumeMutation, resumeStartingNotice, sessionControls, stopMutation, type ControlRefusal } from "../../protocol/client/work/session-controls.js"
+import { dispatchInterrupt, offeredSessionControls, resumeMutation, resumeNotice, sessionControls, stopMutation, type ControlRefusal } from "../../protocol/client/work/session-controls.js"
 import { sessionHeaderParts } from "../hooks/state/create-header-display.js"
 import { ModalFrame, MODAL_FRAME_HORIZONTAL_INSET, sessionViewerBodyHeight, sessionViewerWidth } from "../components/modal/modal-frame.js"
 import { bindStyledTextContent } from "../context/find/reactive-text.js"
@@ -235,13 +235,13 @@ export function ChildSessionViewer(props: ChildSessionViewerProps) {
   const reportRefusal = (refusal: ControlRefusal | undefined): void => {
     if (refusal) props.showToast({ message: `Interrupt failed: ${refusal.reason}`, variant: refusal.variant })
   }
-  const report = (result: { ok: true; starting?: true } | { ok: false; error: string }): boolean => {
+  const report = (result: { ok: true; starting?: true; nothingToResume?: true } | { ok: false; error: string }): boolean => {
     if (!result.ok) {
       props.showToast({ message: result.error, variant: "error" })
       return false
     }
-    const starting = resumeStartingNotice(result)
-    if (starting) props.showToast({ message: starting, variant: "info" })
+    const notice = resumeNotice(result)
+    if (notice) props.showToast({ message: notice, variant: "info" })
     return true
   }
   return <ModalFrame title={summary()?.title || "Child session"} width={width()} onClose={props.onClose}>

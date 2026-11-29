@@ -10,7 +10,13 @@ export const RESUME_DEADLINE_MS = 60_000
 /** The answer of a Resume. `starting` marks a Resume that passed its commit
  *  point but did not end before the deadline: it was accepted, and the work
  *  that it started reports its own end. */
-export type ResumeAnswer = { readonly ok: true; readonly starting?: true } | { readonly ok: false; readonly error: string }
+export type ResumeAnswer =
+  | { readonly ok: true; readonly starting?: true }
+  /** A Resume that found nothing to continue, because the work runs and none
+   *  of the agents it addressed waits: it changed nothing, and it is not an
+   *  error (PI-AGENT-141). */
+  | { readonly ok: true; readonly nothingToResume: true }
+  | { readonly ok: false; readonly error: string }
 
 /** The entry point of a Resume, as its deadline record names it. */
 type ResumeEntry = "process.resume" | "workflow.resume" | "subagent.resume"

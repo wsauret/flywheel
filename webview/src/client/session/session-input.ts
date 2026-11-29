@@ -3,7 +3,7 @@ import type { AgentInputAnswer } from "../../../../src/protocol/session/question
 import { createChatSubmissions, type ChatSubmissionResult, type ChatSubmissions, type LocalChatSubmission, type LocalRecall, type UnsentChatSubmission } from "../../../../src/protocol/client/chat/chat-submissions.js"
 import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
 import { lostWithLane } from "../../../../src/protocol/client/runtime/connection-failures.js"
-import { dispatchInterrupt, resumeMutation, resumeStartingNotice, sessionControls, stopMutation } from "../../../../src/protocol/client/work/session-controls.js"
+import { dispatchInterrupt, resumeMutation, resumeNotice, sessionControls, stopMutation } from "../../../../src/protocol/client/work/session-controls.js"
 import { NO_PROVIDER_READY, settledProviderSetup, type ProviderSetup } from "../../../../src/protocol/client/providers/provider-setup.js"
 import { describeFailure } from "../format/failure-message.js"
 import type { HoldOutcome } from "../../../../src/protocol/client/session/held-session-details.js"
@@ -44,7 +44,7 @@ export interface SessionInput {
    *  PI-AGENT-020). Workflow targets select items or agents; omitted targets act on the whole workflow. */
   interrupt(targets?: readonly string[]): Promise<void>
   /** Continues the open session with no new message, using the same optional workflow targets as Interrupt.
-   *  Answers the notice of a Resume that is starting (`resumeStartingNotice`), if any. */
+   *  Answers the notice of an accepted Resume that the session shows no other change for (`resumeNotice`), if any. */
   resume(targets?: readonly string[]): Promise<string | undefined>
   /** Stops a session that answers a parent's tool call: the parent's
    *  `background.terminate` of that call. Cancel ends the call; a canceled
@@ -217,7 +217,7 @@ export function createSessionInput(options: {
     const result = await connection.dispatch(resumeMutation(row, targets))
     if (!result.ok) throw new Error(result.error)
     void options.hold(row.id)
-    return resumeStartingNotice(result)
+    return resumeNotice(result)
   }
   return {
     submissions,

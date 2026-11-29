@@ -154,6 +154,11 @@ describe("WorkflowController", () => {
       expect(handBack).toHaveBeenCalledTimes(1)
       handBack.mockResolvedValueOnce({ kind: "not_parked" })
       expect(await controller.resumeWorkflow("live", address)).toEqual({ kind: "already_running", sessionId: "live" })
+      // The parent's Resume of a live run whose agents work starts nothing, and
+      // it answers that nothing needed resuming, which is not an error (PI-AGENT-141).
+      handBack.mockResolvedValueOnce({ kind: "not_parked" })
+      expect(await controller.resumeLaunch("live", address)).toEqual({ ok: true, nothingToResume: true })
+      expect(workflowHosts._startCalls).toHaveLength(0)
     })
 
     // The hand-back holds the commit point of a live run's Resume, so a

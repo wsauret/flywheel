@@ -81,10 +81,11 @@ describe("workflows module protocol controls", () => {
     expect(await controls({ interrupt: async () => false }).mutate({ type: "workflow.interrupt", workflowId: "idle-flow" })).toEqual({ kind: "interrupt", interrupted: false })
   })
 
-  test("resume continues a resumed or running workflow with no message, and reports every refusal in the controller's words", async () => {
-    for (const kind of ["resumed", "already_running"] as const) {
-      expect(await controls({ controller: { resumeWorkflow: async (sessionId) => ({ kind, sessionId }) } }).mutate({ type: "workflow.resume", workflowId: "wf-1" })).toEqual({ ok: true })
-    }
+  // A Resume of a run that runs and has nothing waiting changes nothing, and
+  // the person hears that, not an error (PI-AGENT-141).
+  test("resume continues a resumed workflow, answers that a running one needed nothing, and reports every refusal in the controller's words", async () => {
+    expect(await controls({ controller: { resumeWorkflow: async (sessionId) => ({ kind: "resumed", sessionId }) } }).mutate({ type: "workflow.resume", workflowId: "wf-1" })).toEqual({ ok: true })
+    expect(await controls({ controller: { resumeWorkflow: async (sessionId) => ({ kind: "already_running", sessionId }) } }).mutate({ type: "workflow.resume", workflowId: "wf-1" })).toEqual({ ok: true, nothingToResume: true })
     for (const refusal of [
       { kind: "recovery_required", message: "This workflow's saved progress has a damaged record. Restart runs it again from its recorded request." },
       { kind: "malformed_state", message: "This workflow's saved progress was written by a newer version of Flywheel. The workflow remains paused." },

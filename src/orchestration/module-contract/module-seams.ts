@@ -6,7 +6,7 @@ import type { TurnBudget } from "../../infra/definitions/turn-budget.js"
 import type { RetainedOperationHosts } from "../../infra/definitions/modules/retained-operation-hosts.js"
 import type { ModuleServices } from "../../infra/definitions/modules/module-service.js"
 import type { ChildCut } from "../session/control/child-continuation.js"
-import type { ResumeWindow } from "../session/control/resume-deadline.js"
+import type { ResumeAnswer, ResumeWindow } from "../session/control/resume-deadline.js"
 import type { ChildRunStatus } from "../../protocol/runtime/app-service-types.js"
 import type { AgentFailureDisplay, AgentGroupBlock, PausedBy, WorkflowCard } from "../../infra/substrate/events/output-blocks.js"
 import type { SkillRegistryRevision } from "../../workflows/skills/skill-schema.js"
@@ -206,7 +206,7 @@ export interface ModuleWorkControl<Target> {
    *  `turnBudget` is the Resume's
    *  `max_llm_calls`: the budget of the runs that it starts again, in place
    *  of the default (PI-AGENT-019, PI-AGENT-139). */
-  resume(input: Target & { readonly address?: WorkflowDeliveryAddress; readonly window?: ResumeWindow; readonly turnBudget?: TurnBudget }): Promise<ChildControlAnswer>
+  resume(input: Target & { readonly address?: WorkflowDeliveryAddress; readonly window?: ResumeWindow; readonly turnBudget?: TurnBudget }): Promise<ResumeAnswer>
   /** The latest cut that the child waits on, or nothing for a child that no
    *  cut ended. */
   cut(input: Target): Promise<ChildCut | undefined>

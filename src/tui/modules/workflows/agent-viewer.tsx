@@ -6,7 +6,7 @@ import { createEffect, createMemo, createSignal, Show, untrack, type Accessor } 
 import { Key } from "@solid-primitives/keyed"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import type { RuntimeClient } from "../../../protocol/runtime/app-service-types.js"
-import { dispatchInterrupt, offeredSessionControls, resumeMutation, resumeStartingNotice, sessionControls, type ControlRefusal } from "../../../protocol/client/work/session-controls.js"
+import { dispatchInterrupt, offeredSessionControls, resumeMutation, resumeNotice, sessionControls, type ControlRefusal } from "../../../protocol/client/work/session-controls.js"
 import { workflowAgentPlace, workflowOutline } from "../../../protocol/client/work/workflow/workflow-outline.js"
 import { workflowAgentBand, workflowAgentHeaderDrops, workflowAgentModel, workflowAgentMove, workflowAgentOpenTarget, workflowBriefLine, NEXT_AGENT_LABEL, type WorkflowAgentHeaderDrop, type WorkflowAgentTarget } from "../../../protocol/client/work/workflow/workflow-agent.js"
 import { workflowAgentAddress } from "../../../protocol/client/work/workflow/workflow-addresses.js"
@@ -125,13 +125,13 @@ export function WorkflowAgentViewer(props: WorkflowAgentViewerProps) {
   })
   const messageable = () => sessionControls(surface.summary() ?? undefined).message && history() === undefined
   const composerOpen = () => messageable() && address() !== undefined
-  const report = (result: { ok: true; starting?: true } | { ok: false; error: string }): boolean => {
+  const report = (result: { ok: true; starting?: true; nothingToResume?: true } | { ok: false; error: string }): boolean => {
     if (!result.ok) {
       props.showToast({ message: result.error, variant: "error" })
       return false
     }
-    const starting = resumeStartingNotice(result)
-    if (starting) props.showToast({ message: starting, variant: "info" })
+    const notice = resumeNotice(result)
+    if (notice) props.showToast({ message: notice, variant: "info" })
     return true
   }
   const send = async (text: string): Promise<boolean> => {

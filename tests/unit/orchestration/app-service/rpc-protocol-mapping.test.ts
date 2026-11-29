@@ -78,6 +78,7 @@ describe("Runtime protocol RPC mapping", () => {
     const cases: readonly [FrontendMutation["type"], unknown][] = [
       ["command.invoke", { kind: "focus-session", sessionId: "destination" }],
       ["workflow.interrupt", { kind: "interrupt", interrupted: false, reason: "Not running" }],
+      ["workflow.resume", { ok: true, nothingToResume: true }],
       ["auth.login", { kind: "browser", operationId: "login", providerId: "provider", authorizeUri: "https://example.com/login" }],
       ["model.save_effort", { label: "High", warning: "Not mirrored", mirrored: false }],
       ["model.reset_assignments", { rows: [], warning: "Not mirrored", mirrored: false }],

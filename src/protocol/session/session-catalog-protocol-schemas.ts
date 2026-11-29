@@ -110,8 +110,11 @@ export const RuntimeBackgroundSummaryResultSchema: Schema.Codec<RuntimeBackgroun
 
 /** The answer of a person's Resume of a workflow or a subagent. `starting`
  *  marks a Resume that its one-minute deadline answered after its commit
- *  point: it was accepted, and the work is starting again (PI-AGENT-140). */
+ *  point: it was accepted, and the work is starting again (PI-AGENT-140).
+ *  `nothingToResume` marks a Resume that found nothing to continue, because
+ *  the work runs and nothing it addressed waits: it changed nothing, and it
+ *  is not an error (PI-AGENT-141). */
 export const ResumeResultSchema = Schema.Union([
-  Schema.Struct({ ok: Schema.Literal(true), starting: Schema.optionalKey(Schema.Literal(true)) }),
+  Schema.Struct({ ok: Schema.Literal(true), starting: Schema.optionalKey(Schema.Literal(true)), nothingToResume: Schema.optionalKey(Schema.Literal(true)) }),
   Schema.Struct({ ok: Schema.Literal(false), error: Schema.String }),
 ])

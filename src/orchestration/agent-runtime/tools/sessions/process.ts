@@ -370,6 +370,7 @@ async function childAction(
     });
     if (!answer) return { content: `The Resume of child '${id}' was interrupted before the child started again. Resume it later with action='resume' if its work is still needed.`, outcome: "interrupted" };
     if (!answer.ok) return { content: answer.error, outcome: "error" };
+    if ("nothingToResume" in answer) return { content: `Nothing needed resuming: child '${id}' is running, and nothing that the Resume reached waits to continue. Its result arrives in a notification when it finishes.`, outcome: "ok" };
     return answer.starting
       ? { content: `The Resume of child '${id}' was accepted, and the child is starting again. Its result arrives in a notification when it finishes.`, outcome: "ok" }
       : { content: `Child '${id}' continues. Its result arrives in a notification when it finishes.`, outcome: "ok" };
