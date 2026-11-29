@@ -1,0 +1,18 @@
+webview/src/app/app-readiness-fixture.tsx
+  h_4b47e9e4a8b456 28,58,66
+webview/src/app/app-readiness.test.ts
+  h_4b47e9e4a8b456 85-95
+webview/src/app/toolbar/toolbar.tsx
+  h_4b47e9e4a8b456 76-79
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "c54dbd5318c37b091d01b63334b19ba4c841f453",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
