@@ -1,0 +1,50 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 315-318,501-504
+scripts/render-reference-docs.ts
+  h_4b47e9e4a8b456 98
+src/tui/components/modal/help/modal-help-shortcuts.ts
+  h_4b47e9e4a8b456 3,6,112-124,127
+src/tui/components/modal/modal-layout.ts
+  h_4b47e9e4a8b456 24-28,35
+src/tui/components/modal/scroll/use-list-selection-reveal.ts
+  h_4b47e9e4a8b456 75-78,80-81,86-90
+src/tui/hooks/overlays/modals/session/use-session-modal-types.ts
+  h_4b47e9e4a8b456 9,30
+src/tui/hooks/overlays/modals/session/use-session-modal.ts
+  h_4b47e9e4a8b456 11,301-303,312-313,316,331,343-344
+src/tui/modals/session-picker/session-modal.tsx
+  h_4b47e9e4a8b456 8,49-52
+src/tui/modals/session-picker/session-picker-list.tsx
+  h_4b47e9e4a8b456 21,27,46-57,70-78,80,95-96,98,121,123-124,195,264-297,299
+src/tui/terminal/keymap/session-list-keys.ts
+  h_4b47e9e4a8b456 1-27
+src/workflows/docs/keys.md
+  h_4b47e9e4a8b456 81-94,97
+tests/unit/tui/components/modal/help/modal-help-shortcuts.test.ts
+  h_4b47e9e4a8b456 50
+tests/unit/tui/components/modal/help/modal-help.test.ts
+  h_4b47e9e4a8b456 101-111
+tests/unit/tui/modals/session-picker/session-picker-scroll.test.tsx
+  h_4b47e9e4a8b456 45,55,65,84,142-176
+tests/unit/tui/modals/session-picker/session-picker-text-entry.test.tsx
+  h_4b47e9e4a8b456 10,22-24,39-40,52-53,86-91,93,98-111,114-170
+webview/src/app/sessions/session-list-budget.test.tsx
+  h_4b47e9e4a8b456 7-49,209-211,233-234,242-277
+webview/src/app/sessions/session-list.tsx
+  h_4b47e9e4a8b456 267,367,373,379,385,391
+webview/src/styles/session-list.css
+  h_4b47e9e4a8b456 201-202,206-207,212-216,271-272
+webview/src/test-support/budget-render-fixture.tsx
+  h_4b47e9e4a8b456 315
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "6f6844482d79519514349aa7ec502fa182a3e9ec",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
