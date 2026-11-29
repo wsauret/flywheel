@@ -82,6 +82,17 @@ test("A relay host's wide rail names the project and machine and opens the machi
   } finally { mounted.dispose() }
 })
 
+test("A relay host's wide header leads from a child chat back to its parent", async () => {
+  const mounted = fixture.mountAppReadiness({ phone: true, wide: true, child: true, sessionCount: 2 })
+  try {
+    await settle()
+    mounted.layout()
+    await settle()
+    const back = mounted.elements().find(node => node.tag === "button" && node.properties["aria-label"] === "Back to Chat")
+    assert.ok(back, "the wide header offers the way back to the parent")
+  } finally { mounted.dispose() }
+})
+
 test("App keeps the phone list, screen transform, filter and focus through offline, dormant and live presence", async () => {
   const mounted = fixture.mountAppReadiness({ phone: true, sessionCount: 30 })
   try {

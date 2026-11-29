@@ -73,7 +73,10 @@ export function Toolbar(props: { readonly wide: boolean; readonly rail?: { reado
   }
   return (
     <header class="toolbar toolbar-chat">
-      <Show when={!client.stack ? (parent() === undefined ? undefined : { label: parent()!.title, onPress: () => client.actions.selectSession(parent()!.id) }) : undefined}>
+      {/* A wide header always offers the way up to the parent. A relay host
+          opens it through its stack, so the browser's Back returns here. The
+          narrow stack header has its own back below. */}
+      <Show when={(props.wide || !client.stack) && parent() !== undefined ? { label: parent()!.title, onPress: () => { const id = parent()!.id; if (client.stack) client.stack.openChat(id); else client.actions.selectSession(id) } } : undefined}>
         {(back) => (
           <button
             class="ghost toolbar-back"

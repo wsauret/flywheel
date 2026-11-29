@@ -25,7 +25,7 @@ interface HeldProject {
   localSubmissions: readonly LocalChatSubmission[]
 }
 
-export function createAppReadiness(options: { readonly phone?: boolean; readonly cold?: boolean; readonly noProvider?: boolean; readonly chat?: boolean; readonly sessionCount?: number; readonly waiting?: readonly string[]; readonly moduleIds?: readonly ModuleId[] } = {}) {
+export function createAppReadiness(options: { readonly phone?: boolean; readonly cold?: boolean; readonly noProvider?: boolean; readonly chat?: boolean; readonly child?: boolean; readonly sessionCount?: number; readonly waiting?: readonly string[]; readonly moduleIds?: readonly ModuleId[] } = {}) {
   const changes = new Set<() => void>()
   const sent: string[] = []
   let reconnects = 0
@@ -55,7 +55,7 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
   }
   const idle = fakeViewState()
   const session = fakeRuntimeSession({
-    sessionId: options.chat ? "chat" : undefined, rootSessionId: options.chat ? "chat" : undefined,
+    sessionId: options.child ? "chat-1" : options.chat ? "chat" : undefined, rootSessionId: options.chat || options.child ? "chat" : undefined,
     get projectRoot() { return held.projectRoot },
     get providerSetup() { return held.providerSetup },
     get health() { return held.health },
@@ -63,7 +63,7 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
     sessions: Array.from({ length: options.sessionCount ?? 1 }, (_, index) => ({
       id: index === 0 ? "chat" : `chat-${index}`, kind: "chat", title: index === 0 ? "Chat" : `Chat ${index}`, shortTitle: index === 0 ? "Chat" : `Chat ${index}`,
       lifecycleState: "active", activity: "idle", inputMode: { kind: "chat" }, createdAt: "2026-10-19T00:00:00.000Z", lastUpdated: "2026-10-19T00:00:00.000Z",
-      notices: [], executionCwd: "/workspace",
+      notices: [], executionCwd: "/workspace", ...(options.child && index === 1 ? { parentSessionId: "chat" } : {}),
       totalsLoading: false, totalCost: 0, totalBilledCost: 0, priceUnavailable: false, totalTokens: 0, contextPercent: 0, contextPromptTokens: 0, durationMs: 0,
     })),
     desktopNotifier: {
