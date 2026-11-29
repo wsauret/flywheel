@@ -1,0 +1,28 @@
+docs/architecture-intent/providers.md
+  h_4b47e9e4a8b456 259-263
+src/orchestration/agent-runtime/llm/routing/failover-client.ts
+  h_4b47e9e4a8b456 62,493-496,499-503,507
+src/orchestration/agent-runtime/llm/stream/stream-attempt.ts
+  h_4b47e9e4a8b456 44-47,56-62
+src/orchestration/modules/provider-google-antigravity/engine/step-gate.ts
+  h_4b47e9e4a8b456 5,58-60,111,115
+tests/unit/orchestration/agent-runtime/core/agent-failures.test.ts
+  h_4b47e9e4a8b456 72,87-89
+tests/unit/orchestration/agent-runtime/llm/routing/failover-client-auth.test.ts
+  h_4b47e9e4a8b456 18,258-259,270,272,285-308,312,316-321
+tests/unit/orchestration/modules/provider-google-antigravity/engine/step-gate.test.ts
+  h_4b47e9e4a8b456 7,149,151-155
+tests/unit/orchestration/modules/provider-google-antigravity/module.test.ts
+  h_4b47e9e4a8b456 10,15-17,47-74,176,178-180,217-261
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "6b26fb20e0ce10bd1bb98fb659053fb78ce1eb85",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
