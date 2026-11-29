@@ -7,13 +7,14 @@ import { composePortableModuleServices } from "../../../../../src/orchestration/
 import { installedAccessProviderDefinitions, composeFirstPartyModules } from "../../../../../src/orchestration/module-contract/module-composition.js"
 import { moduleProtocolRows } from "../../../../../src/orchestration/module-contract/module-catalog.js"
 import { SHIPPED_MODULES } from "../../../../../scripts/shipped-modules.js"
-import type { EngineLaunchOptions, EngineProcess } from "../../../../../src/orchestration/modules/provider-google-antigravity/engine/engine-process.js"
+import { EngineUnavailableError, type EngineLaunchOptions, type EngineProcess } from "../../../../../src/orchestration/modules/provider-google-antigravity/engine/engine-process.js"
 import { Effect, Exit, Scope } from "effect"
 import { providerModelInfo } from "../../../../../src/infra/providers/llm/catalog/provider-model-info.js"
 import type { AccessProviderBuild } from "../../../../../src/orchestration/agent-runtime/llm/routing/client-factory.js"
 import { RouteUnavailableError } from "../../../../../src/orchestration/agent-runtime/llm/errors.js"
-import { ProviderAuthenticationError } from "../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js"
-import { fakeAvailability } from "../../agent-runtime/llm/_provider-chain-harness.js"
+import { isFailoverFailure, ProviderAttemptFailure, ProviderAuthenticationError } from "../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js"
+import type { StreamOptions } from "../../../../../src/orchestration/agent-runtime/llm/types.js"
+import { chain, fakeAvailability, fakeClient, requestEvents, subscriptionCandidate, textStream } from "../../agent-runtime/llm/_provider-chain-harness.js"
 import { currentEngineRuntime, openEngineRuntime } from "../../../../../src/orchestration/modules/provider-google-antigravity/engine/engine-runtime.js"
 import { registerLiveEngine } from "../../../../../src/orchestration/modules/provider-google-antigravity/engine/live-engines.js"
 import { loginGateAddress } from "../../../../../src/orchestration/modules/provider-google-antigravity/engine/login-gate.js"
@@ -41,6 +42,34 @@ function fakeEngine(options: EngineLaunchOptions, closes: string[], busy: Promis
       return await ended.promise
     },
   }
+}
+
+const MODEL = "gemini-3.1-pro"
+const STREAM_OPTIONS: StreamOptions = { messages: [{ kind: "user", content: "hello", origin: "human" }], tools: [], systemPrompt: { stable: "stable", session: "", conversation: "" } }
+
+/** The build of one Antigravity candidate on `account`'s login, as client construction receives it. */
+function antigravityBuild(options: { readonly root: string; readonly authDir: string; readonly account: { readonly accountId: string; readonly identity: string; readonly configDir: string }; readonly scope: Scope.Scope }): AccessProviderBuild {
+  const { root, authDir, account, scope } = options
+  const metadata = providerModelInfo({ provider: "google", id: MODEL, contextLimit: 230_000, outputLimit: 64_000, reasoning: true })
+  const candidate = { kind: "subscription", providerId: PROVIDER, instanceId: account.accountId, spendMode: "included" } as const
+  return {
+    notify: () => {}, candidate, providerIdentity: { name: "Google Antigravity", credential: "oauth" },
+    model: MODEL, wireModelId: MODEL, family: "google",
+    modelsClient: { async refresh() {}, getProviderCatalog: () => [], getTokenizerIdentity: () => undefined },
+    connection: {
+      id: "connection", profileId: "default", authDir, oauthPersistence: "memory-only",
+      auth: { providers: new Map(), credentialLineages: {}, droppedCredentials: [] },
+      subscriptionCredentials: new Map([[PROVIDER, [{ instanceId: account.accountId, identity: account.identity, lineageId: account.accountId, credential: { type: "external", configDir: account.configDir } }]]]),
+    },
+    classifySlot: () => "subscription", availability: fakeAvailability({}).availability, projectRoot: root,
+    attribution: { candidate, wireModelId: MODEL, dataUse: "standard", resolvedModelMetadata: metadata },
+    recordModelRefusal: () => {},
+    providerSessionLifetime: { providerSessionKey: "conversation", treeRootSessionId: "tree", scope },
+  }
+}
+
+async function drain(stream: AsyncGenerator<unknown>): Promise<void> {
+  for await (const _event of stream) { /* drained */ }
 }
 
 describe("the Google Antigravity provider module", () => {
@@ -144,28 +173,11 @@ describe("the Google Antigravity provider module", () => {
     const instance = module.service.create(moduleProcessServices({ onSelectionChanged: () => () => {} }))
     const scope = Scope.makeUnsafe()
     try {
-      const model = "gemini-3.1-pro"
-      const metadata = providerModelInfo({ provider: "google", id: model, contextLimit: 230_000, outputLimit: 64_000, reasoning: true })
-      const candidate = { kind: "subscription", providerId: PROVIDER, instanceId: account.accountId, spendMode: "included" } as const
-      const build: AccessProviderBuild = {
-        notify: () => {}, candidate, providerIdentity: { name: "Google Antigravity", credential: "oauth" },
-        model, wireModelId: model, family: "google",
-        modelsClient: { async refresh() {}, getProviderCatalog: () => [], getTokenizerIdentity: () => undefined },
-        connection: {
-          id: "connection", profileId: "default", authDir, oauthPersistence: "memory-only",
-          auth: { providers: new Map(), credentialLineages: {}, droppedCredentials: [] },
-          subscriptionCredentials: new Map([[PROVIDER, [{ instanceId: account.accountId, identity: account.identity, lineageId: account.accountId, credential: { type: "external", configDir: account.configDir } }]]]),
-        },
-        classifySlot: () => "subscription", availability: fakeAvailability({}).availability, projectRoot: root,
-        attribution: { candidate, wireModelId: model, dataUse: "standard", resolvedModelMetadata: metadata },
-        recordModelRefusal: () => {},
-        providerSessionLifetime: { providerSessionKey: "conversation", treeRootSessionId: "tree", scope },
-      }
+      const build = antigravityBuild({ root, authDir, account, scope })
       const client = await (await (await provider.createClient(build)).stage({ attribution: build.attribution, accountOfferings: [] })).connect()
-      const request = async () => {
-        for await (const _event of client.streamWithTools({ messages: [{ kind: "user", content: "hello", origin: "human" }], tools: [], systemPrompt: { stable: "stable", session: "", conversation: "" } })) { /* drained */ }
-      }
-      await expect(request()).rejects.toBeInstanceOf(ProviderAuthenticationError)
+      const failure = await drain(client.streamWithTools(STREAM_OPTIONS)).then(() => undefined, (error: unknown) => error)
+      if (!(failure instanceof ProviderAttemptFailure)) throw new Error(`expected a provider attempt failure, got ${String(failure)}`)
+      expect(failure.failure._tag).toBe("AuthFailure")
 
       const wait = provider.definition.auth.awaitLogin(authDir, account.accountId, new AbortController().signal)
       const joined = provider.definition.auth.awaitLogin(authDir, account.accountId, new AbortController().signal)
@@ -200,6 +212,51 @@ describe("the Google Antigravity provider module", () => {
     } finally {
       await second.dispose()
       await first.dispose()
+    }
+  })
+
+  // Two Flywheel processes reach one login's step gate at one address (ARCH-PROVIDERS-090): the request of the second
+  // fails over to its next candidate, and the refusal names the login instead of the gate's socket.
+  test("a request whose login another process serves fails as the login in use, and the walk serves it from the next candidate", async () => {
+    const root = temporaryDirectory("flywheel-antigravity-in-use-")
+    const authDir = join(root, "auth")
+    const agy = fakeAgy({ identity: "person@example.com" })
+    const module = createGoogleAntigravityModule({ enginePath: () => AGY, launchEngine: async (options) => fakeEngine(options, [], Promise.resolve()) })
+    const provider = module.contributions[0].value
+    const account = await provider.definition.auth.login(authDir, pastePorts(agy.launcher).ports)
+    // The other process: a runtime of its own whose engine holds the login's gate address.
+    const holder = openEngineRuntime({ launcher: { spawnOwned: () => Promise.reject(new Error("no process in this test")) }, launch: async (options) => fakeEngine(options, [], Promise.resolve()) })
+    const held = holder.registry.lease({ treeRootSessionId: "other-process", loginDir: account.configDir, accountId: account.accountId, tools: [] })
+    await held.engine()
+    const instance = module.service.create(moduleProcessServices({ onSelectionChanged: () => () => {} }))
+    const scope = Scope.makeUnsafe()
+    try {
+      const build = antigravityBuild({ root, authDir, account, scope })
+      const client = await (await (await provider.createClient(build)).stage({ attribution: build.attribution, accountOfferings: [] })).connect()
+      const failure = await drain(client.streamWithTools(STREAM_OPTIONS)).then(() => undefined, (error: unknown) => error)
+      if (!(failure instanceof ProviderAttemptFailure)) throw new Error(`expected a provider attempt failure, got ${String(failure)}`)
+      expect(failure.failure._tag).toBe("RouteUnavailableFailure")
+      expect(isFailoverFailure(failure.failure)).toBe(true)
+      if (!(failure.cause instanceof EngineUnavailableError)) throw new Error(`expected the login-in-use refusal, got ${String(failure.cause)}`)
+      expect(failure.cause.reason).toBe("login-in-use")
+      expect(failure.message).toContain("Google Antigravity login")
+      expect(failure.message).not.toContain(loginGateAddress(account.configDir).address)
+
+      const fallback = subscriptionCandidate("chatgpt")
+      const walk = chain({
+        candidates: [build.candidate, fallback],
+        candidateAttributions: [build.attribution, { candidate: fallback, wireModelId: MODEL, dataUse: "standard" }],
+        build: async (providerId, attribution) => providerId === PROVIDER
+          ? await (await provider.createClient(build)).stage({ attribution, accountOfferings: [] })
+          : fakeClient(providerId, textStream("fallback")),
+        availability: fakeAvailability({}).availability,
+      })
+      expect(await requestEvents(walk, STREAM_OPTIONS)).toEqual([{ kind: "text_delta", text: "fallback", blockKey: "b1" }])
+    } finally {
+      await Effect.runPromise(Scope.close(scope, Exit.void))
+      await instance.dispose()
+      await held.release()
+      await holder.dispose()
     }
   })
 })

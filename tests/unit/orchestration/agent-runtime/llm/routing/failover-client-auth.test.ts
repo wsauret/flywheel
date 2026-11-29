@@ -15,6 +15,7 @@ import {
   throwingStream,
   preparedRequest,
   singletonCandidate,
+  streamOptions,
   subscriptionCandidate,
 } from "../_provider-chain-harness.js";
 
@@ -254,7 +255,8 @@ describe("provider authentication stops the request", () => {
   });
 
   // A program that cannot start fails the same way at every start, so a retry on the candidate only delays the walk.
-  test.each(["connect", "request"] as const)("a route that cannot run on this machine at %s hands the request on at once and marks no outage", async (stage) => {
+  // A raw failure at build or connect reaches the walk typed, as the adapter's stream failure does (ARCH-PROVIDERS-090).
+  test.each(["build", "connect", "request"] as const)("a route that cannot run on this machine at %s hands the request on at once and marks no outage", async (stage) => {
     const availability = fakeAvailability({});
     const sleep = sleepRecorder();
     let attempts = 0;
@@ -265,8 +267,9 @@ describe("provider authentication stops the request", () => {
     const client = chain({
       build: async (provider) => {
         if (provider !== "chatgpt") return fakeClient(provider, textStream("fallback"));
+        if (stage === "build") throw unavailable();
         return stage === "connect"
-          ? { attempt: fakeClient(provider, textStream("unreachable")), connect: () => Promise.reject(normalizeProviderAttemptFailure(unavailable())) }
+          ? { attempt: fakeClient(provider, textStream("unreachable")), connect: () => Promise.reject(unavailable()) }
           : fakeClient(provider, async function* () { throw unavailable(); });
       },
       availability: availability.availability,
@@ -279,16 +282,43 @@ describe("provider authentication stops the request", () => {
     expect(availability.serviceEntryCount()).toBe(0);
   });
 
+  // A connect that the caller's abort cut ends on the abort, never on the failure that the abort caused, so the
+  // route is not marked spent and the walk does not end exhausted.
+  test("a construction that the caller's abort cut ends on the abort, not on an exhausted walk", async () => {
+    const built: AccessProviderId[] = [];
+    const controller = new AbortController();
+    const stop = new DOMException("stopped", "AbortError");
+    const client = chain({
+      candidates: ["chatgpt"],
+      build: async (provider) => {
+        built.push(provider);
+        return {
+          attempt: fakeClient(provider, textStream("unreachable")),
+          connect: () => {
+            controller.abort(stop);
+            return Promise.reject(new RouteUnavailableError("The connection was reset."));
+          },
+        };
+      },
+      availability: fakeAvailability({}).availability,
+    });
+    expect(await requestEvents(client, { ...streamOptions, signal: controller.signal }).then(() => undefined, (error: unknown) => error)).toBe(stop);
+    expect(built).toEqual(["chatgpt"]);
+  });
+
   // Only a person installs or repairs the program, so waiting never clears the route: a walk whose only route
   // cannot run fails at once with no wait, whether the route failed while it was built or while it served, and a
   // walk that also met spent routes waits on those alone.
-  test.each(["connect", "request"] as const)("a walk whose only route cannot run on this machine at %s ends exhausted with no wait", async (stage) => {
+  test.each(["build", "connect", "request"] as const)("a walk whose only route cannot run on this machine at %s ends exhausted with no wait", async (stage) => {
     const unavailable = new RouteUnavailableError("The Claude engine cannot start.");
     const client = chain({
       candidates: ["chatgpt"],
-      build: async (provider) => stage === "connect"
-        ? { attempt: fakeClient(provider, textStream("unreachable")), connect: () => Promise.reject(normalizeProviderAttemptFailure(unavailable)) }
-        : fakeClient(provider, async function* () { throw unavailable; }),
+      build: async (provider) => {
+        if (stage === "build") throw unavailable;
+        return stage === "connect"
+          ? { attempt: fakeClient(provider, textStream("unreachable")), connect: () => Promise.reject(unavailable) }
+          : fakeClient(provider, async function* () { throw unavailable; });
+      },
       availability: fakeAvailability({}).availability,
     });
     const error = await requestEvents(client).then(() => undefined, (thrown: unknown) => thrown);

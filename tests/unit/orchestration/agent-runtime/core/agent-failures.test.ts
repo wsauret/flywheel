@@ -69,6 +69,7 @@ describe("agent resilience with typed errors (T3)", () => {
     const { toFailureReason } = await import("../../../../../src/orchestration/agent-runtime/runner/errors.js")
     const { withStreamAttempt } = await import("../../../../../src/orchestration/agent-runtime/llm/stream/stream-attempt.js")
     const { ThinkingStallError } = await import("../../../../../src/orchestration/agent-runtime/llm/stream/thinking-stall.js")
+    const { ProviderAttemptFailure } = await import("../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js")
     const recoveryAttempts: boolean[] = []
     let attempts = 0
     const result = await runWithResilience(
@@ -83,7 +84,9 @@ describe("agent resilience with typed errors (T3)", () => {
           }
           return { servedRequests: 0, durationMs: 50, terminal: { kind: "completed" as const } }
         } catch (error) {
-          return { servedRequests: 0, durationMs: 50, terminal: toFailureReason(fromStreamError(error)) }
+          // The stream attempt types the stall; the turn classifies the failure's cause (assistant-turn-attempt.ts).
+          const cause = error instanceof ProviderAttemptFailure ? error.cause : error
+          return { servedRequests: 0, durationMs: 50, terminal: toFailureReason(fromStreamError(cause, error instanceof ProviderAttemptFailure ? error.failure : undefined)) }
         }
       },
       {

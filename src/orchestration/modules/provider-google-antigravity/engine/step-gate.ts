@@ -2,7 +2,7 @@ import { unlink } from "node:fs/promises"
 
 import type { GateAnswer, GateQuery } from "../../../../infra/providers/antigravity-gate-hook.js"
 import { connectInternalProcessChannel, listenInternalProcessChannel, type InternalProcessChannelServer } from "../../../../infra/process/channels/internal-process-channel.js"
-import { RouteUnavailableError } from "../../../agent-runtime/llm/errors.js"
+import { EngineUnavailableError } from "./engine-process.js"
 
 /** The one hold of the gate for one engine session: one admitted model step
  *  (`step`), or the expected fixed primer, which the gate refuses as the proof
@@ -55,8 +55,9 @@ export interface StepGate {
  * `gateId`. A query whose gate id differs is refused, and one that is not a
  * gate query closes its connection, which the hook client reads as terminate.
  * The address is stable for the login, so a socket file that a gone owner
- * left is removed. Throws `RouteUnavailableError` when another live owner
- * already serves the address.
+ * left is removed. Throws `EngineUnavailableError` (`login-in-use`), a route
+ * failure, when another live owner already serves the address: that owner is
+ * another Flywheel process on the same login.
  */
 export async function openStepGate(options: { readonly address: string; readonly gateId: string }): Promise<StepGate> {
   const holds = new Map<string, Admission>()
@@ -107,11 +108,11 @@ async function listenAt(address: string, decide: (query: GateQuery) => GateAnswe
   let server: InternalProcessChannelServer
   try {
     server = listen()
-  } catch (error) {
+  } catch {
     // A Unix socket file outlives an owner that was killed, and a listen at
     // its path fails until it is removed; a Windows pipe ends with its owner.
     if (process.platform === "win32" || await answers(address)) {
-      throw new RouteUnavailableError(`The Antigravity step gate at ${address} is already served by another Flywheel process: ${String(error)}`)
+      throw new EngineUnavailableError("login-in-use", "Another Flywheel process is using this Google Antigravity login.")
     }
     await unlink(address).catch(() => {})
     server = listen()

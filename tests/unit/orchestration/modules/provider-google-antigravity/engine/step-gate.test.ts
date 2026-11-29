@@ -4,6 +4,7 @@ import { join } from "node:path"
 
 import { runGateHook } from "../../../../../../src/infra/providers/antigravity-gate-hook.js"
 import { RouteUnavailableError } from "../../../../../../src/orchestration/agent-runtime/llm/errors.js"
+import { EngineUnavailableError } from "../../../../../../src/orchestration/modules/provider-google-antigravity/engine/engine-process.js"
 import { openStepGate, type StepGate, type StepGateEvent } from "../../../../../../src/orchestration/modules/provider-google-antigravity/engine/step-gate.js"
 import { socketTemporaryRoot } from "../../../../../helpers/directories.js"
 
@@ -145,9 +146,13 @@ describe("antigravity step gate", () => {
     expect(await step(address, "S")).toBe(ALLOW)
   })
 
-  test("refuses an address that another live gate serves", async () => {
+  test("refuses an address that another live gate serves as the login in use, a route failure that names no socket", async () => {
     const { gate, address } = await open()
-    await expect(openStepGate({ address, gateId: GATE_ID })).rejects.toBeInstanceOf(RouteUnavailableError)
+    const refusal = await openStepGate({ address, gateId: GATE_ID }).then(() => undefined, (error: unknown) => error)
+    expect(refusal).toBeInstanceOf(RouteUnavailableError)
+    if (!(refusal instanceof EngineUnavailableError)) throw new Error(`expected the login-in-use refusal, got ${String(refusal)}`)
+    expect(refusal.reason).toBe("login-in-use")
+    expect(refusal.message).not.toContain(address)
     gate.grant("S")
     expect(await step(address, "S")).toBe(ALLOW)
   })

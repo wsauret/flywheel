@@ -59,7 +59,7 @@ import { AllCandidatesExhaustedError, ModelAccessRefusedError, QuotaExhaustedErr
 import type { ModelRefusal } from "../../../../infra/providers/auth/provider-models/provider-model-catalog-store.js";
 import { ThinkingStallError } from "../stream/thinking-stall.js";
 import type { AuthStoreCondition } from "../../../../infra/providers/auth/store/auth-store.js";
-import { isFailoverFailure, isProviderAttributedFailure, ProviderAttemptFailure, RETRY_AFTER_MAX_MS, type FailoverFailure, type ProviderFailure } from "../stream/provider-failure.js";
+import { isFailoverFailure, isProviderAttributedFailure, normalizeProviderAttemptFailure, RETRY_AFTER_MAX_MS, type FailoverFailure, type ProviderFailure } from "../stream/provider-failure.js";
 import { SAFE_RECHECK_MS } from "./provider-availability.js";
 import type { ProviderAvailability, QuotaExhaustion, QuotaProbe, RecheckPending, RequestAdmission, SubscriptionAllowanceResolver, SubscriptionBankedResetResolver, SubscriptionSpendAuthorizationResolver } from "./provider-availability-types.js";
 import type {
@@ -490,14 +490,21 @@ export function createFailoverClient(deps: ProviderChainDeps): ModelClient {
               handedOff = true;
               return select(attribution, client, prepared, probes);
             } catch (error) {
+              // A construction that the caller's abort cut ends on that abort,
+              // never on the failure that the abort caused, as the stream
+              // attempt does.
+              if (waitSignal.aborted) throw waitSignal.reason;
               // Construction fails under the same rule as serving: a spent or
               // unreachable account hands the request on, anything else ends it.
-              if (!(error instanceof ProviderAttemptFailure) || !isFailoverFailure(error.failure)) throw error;
-              if (error.failure._tag === "AuthConditionFailure") recordAuthConditions(error.failure.conditions);
+              // Every adapter's construction failure is typed here, as the stream
+              // attempt types its serving failure (ARCH-PROVIDERS-090).
+              const { failure } = normalizeProviderAttemptFailure(error);
+              if (!isFailoverFailure(failure)) throw error;
+              if (failure._tag === "AuthConditionFailure") recordAuthConditions(failure.conditions);
               recordSpent({
                 candidate,
                 ...(attribution.routeKind === "free" ? { wireModelId: attribution.wireModelId } : {}),
-                state: { available: false, kind: "terminal", reason: error.failure, detail: errorMessage(error), reset: undefined },
+                state: { available: false, kind: "terminal", reason: failure, detail: errorMessage(error), reset: undefined },
               });
             }
           } finally {

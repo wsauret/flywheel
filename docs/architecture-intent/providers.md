@@ -256,6 +256,11 @@ Not: Retry loops inside provider adapters.
 
 Before provider work starts, captured authentication, compatibility, authorization, availability, quota, proven unaffordability, or a route this machine cannot run can skip a candidate. After work starts, only the named failover class advances the walk: spent quota, throttling, overload, a provider-stated outage, or an account's refusal of a model or its extended window. Authentication rejection, provider rejection, malformed requests, and unknown failures end under their own classification, except as ARCH-PROVIDERS-066 states. No classification invents a quota or service observation. The walk scans the whole remaining order and waits only when no candidate can serve now and a relevant recheck is pending.
 
+## ARCH-PROVIDERS-090: Every known provider fault reaches the walk as a typed provider failure
+
+The stream attempt boundary of every adapter and the construction boundary of the candidate walk type each failure that the provider classification knows, also when an adapter threw it raw. The caller's abort stays an abort. A failure of Flywheel's own callbacks, such as dispatch persistence or telemetry, stays local, so it is never retried as a provider fault. An Antigravity login that another Flywheel process serves is a route failure that advances the walk.
+Not: Each adapter deciding alone which of its errors the walk sees.
+
 ## ARCH-PROVIDERS-034: Candidate rejection has no side effects
 
 Static candidate checks run before construction, and a rejected candidate creates no adapter, claims no probe, opens no audit, prepares no prompt, and sends no request. A due recheck is claimed only after every read-only gate passes, and only the claim's fence can conclude or renew it.

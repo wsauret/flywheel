@@ -41,7 +41,10 @@ type StreamAttemptOptions = Pick<StreamOptions, "signal" | "repetitionGuard">;
  * error the provider SDK raised for the cancelled request: the
  * OpenAI and Anthropic SDKs reject it with an `APIUserAbortError` of their
  * own. Every reader then tells the abort, which is an outcome, from a
- * failure by the one reason the caller aborted with.
+ * failure by the one reason the caller aborted with. Every failure that a
+ * provider classification knows leaves as a typed `ProviderAttemptFailure`,
+ * also when the adapter threw it raw, so the candidate walk classifies every
+ * adapter's faults by one rule (ARCH-PROVIDERS-090).
  * @yields {Event | StreamAttemptStartEvent} The attempt-start event, followed by the adapter's stream events.
  */
 export async function* withStreamAttempt<Event>(
@@ -50,7 +53,13 @@ export async function* withStreamAttempt<Event>(
 ): AsyncGenerator<Event | StreamAttemptStartEvent> {
   const abort = new AbortController();
   const signal = mergeAbortSignals(options.signal, abort.signal);
-  const failAttempt = (error: unknown): never => { throw options.signal?.aborted ? options.signal.reason : error; };
+  const failAttempt = (error: unknown): never => {
+    if (options.signal?.aborted) throw options.signal.reason;
+    const typed = normalizeProviderAttemptFailure(error);
+    // A failure that no provider classification knows is Flywheel's own, such as a rejected dispatch or telemetry
+    // callback: it leaves unchanged, so the turn surfaces it strictly and never sends the request again.
+    throw typed.failure._tag === "UnknownProviderFailure" ? error : typed;
+  };
   let liveness: AttemptLiveness | undefined;
   let repetitionFailure: { error: unknown } | undefined;
   const repetition = options.repetitionGuard === "detect" ? reasoningRepetitionDetector() : undefined;
