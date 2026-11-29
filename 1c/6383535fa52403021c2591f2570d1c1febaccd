@@ -1,0 +1,62 @@
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 225-228
+src/orchestration/agent-runtime/tools/sessions/process.ts
+  h_4b47e9e4a8b456 373
+src/orchestration/module-contract/module-seams.ts
+  h_4b47e9e4a8b456 9,209
+src/orchestration/modules/workflows/protocol/protocol.ts
+  h_4b47e9e4a8b456 229-230
+src/orchestration/session/control/resume-deadline.ts
+  h_4b47e9e4a8b456 13-19
+src/orchestration/workflow-host/lifecycle/controller.ts
+  h_4b47e9e4a8b456 14,278,284
+src/orchestration/workflow-host/lifecycle/launch-operation-contract.ts
+  h_4b47e9e4a8b456 2,8,73-77
+src/protocol/client/work/session-controls.ts
+  h_4b47e9e4a8b456 144-154
+src/protocol/session/session-catalog-protocol-schemas.ts
+  h_4b47e9e4a8b456 113-116,118
+src/tui/child-viewer/child-session-viewer.tsx
+  h_4b47e9e4a8b456 13,238,243-244
+src/tui/hooks/sessions/use-session-controls.ts
+  h_4b47e9e4a8b456 3,63-64
+src/tui/modules/workflows/agent-viewer.tsx
+  h_4b47e9e4a8b456 9,128,133-134
+src/tui/modules/workflows/card-viewer.tsx
+  h_4b47e9e4a8b456 10,134,137-138
+src/tui/modules/workflows/cards.ts
+  h_4b47e9e4a8b456 4,79-80
+src/tui/transcript/output-blocks/agents/agent-group-block.tsx
+  h_4b47e9e4a8b456 8,80-81
+tests/unit/orchestration/app-service/rpc-protocol-mapping.test.ts
+  h_4b47e9e4a8b456 81
+tests/unit/orchestration/modules/subagents/subagent-process-control.test.ts
+  h_4b47e9e4a8b456 21,78,116,288-305
+tests/unit/orchestration/modules/workflows/protocol-controls.test.ts
+  h_4b47e9e4a8b456 84-88
+tests/unit/orchestration/workflow-host/workflow-controller-resume.test.ts
+  h_4b47e9e4a8b456 157-161
+tests/unit/orchestration/workflow-host/workflow-interruption.test.ts
+  h_4b47e9e4a8b456 415-425
+tests/unit/tui/hooks/sessions/use-session-controls.test.ts
+  h_4b47e9e4a8b456 85,90-93
+webview/src/app/transcript/blocks/agents/agent-group.tsx
+  h_4b47e9e4a8b456 3,66-67
+webview/src/client/actions.ts
+  h_4b47e9e4a8b456 291-292
+webview/src/client/session/session-input.ts
+  h_4b47e9e4a8b456 6,47,220
+webview/src/modules/workflows/index.tsx
+  h_4b47e9e4a8b456 4,55-56
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "1c6383535fa52403021c2591f2570d1c1febaccd",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
