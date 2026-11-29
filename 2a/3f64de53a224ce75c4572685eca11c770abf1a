@@ -1,0 +1,28 @@
+src/infra/providers/llm/access/model-listing.ts
+  h_4b47e9e4a8b456 192-194,592-593,595
+src/infra/providers/llm/custom-provider-registry.ts
+  h_4b47e9e4a8b456 70-75,78
+src/orchestration/app-service/auth/models/config-provider-listings.ts
+  h_4b47e9e4a8b456 1-41
+src/orchestration/app-service/auth/models/eligibility-preparation.ts
+  h_4b47e9e4a8b456 26-27,88-96,159,220,232,289-290,311,331,343-349,354-355,375-376,378-381,383,385-386,419-420,422,449-464,491,551,647
+src/orchestration/app-service/auth/models/owned-discovery.ts
+  h_4b47e9e4a8b456 1-66
+src/orchestration/config/models/model-assignment-providers.ts
+  h_4b47e9e4a8b456 37-38,86
+tests/unit/infra/providers/llm/access/model-listing-custom-provider.test.ts
+  h_4b47e9e4a8b456 73-76,78-80
+tests/unit/orchestration/app-service/auth/models/eligibility-preparation-config-providers.test.ts
+  h_4b47e9e4a8b456 2,7,12-19,23,58-205
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "2a3f64de53a224ce75c4572685eca11c770abf1a",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
