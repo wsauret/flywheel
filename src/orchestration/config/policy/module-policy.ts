@@ -28,8 +28,10 @@ import { canonicalModuleIds, missingModuleIds, moduleDisabledReason } from "../.
  *  The descriptor fields are evidence: they record the configuration that
  *  satisfied the admission. `required` is the authority: a grant authorizes its
  *  own bounded requirement set and this operation's continuation, never every
- *  capability that happened to be selected when it was minted. */
-export interface CapabilityGrant extends ModuleState {
+ *  capability that happened to be selected when it was minted. An invalid
+ *  config's error stays on the live selection state, which reports it to the
+ *  person; the grant is persisted with the child run, whose fact has no error. */
+export interface CapabilityGrant extends Omit<ModuleState, "error"> {
   /** The bounded root operation this grant authorizes. */
   readonly operation: string;
   /** Exactly what was required to admit it. */
@@ -211,7 +213,6 @@ function mintGrant(request: CapabilityRequest, state: ModuleState): CapabilityGr
     requireWorkflowConfirmation: state.requireWorkflowConfirmation,
     workflowsMode: state.workflowsMode,
     identity: state.identity,
-    ...(state.error === undefined ? {} : { error: state.error }),
     operation: request.operation,
     required: Object.freeze(canonicalModuleIds(request.required)),
   });

@@ -176,7 +176,8 @@ describe("catalog-derived harness capability policy", () => {
       expect(admission.ok).toBe(true);
       if (!admission.ok) throw new Error(admission.reason);
       expect(admission.grant.moduleIds).toEqual(["learning", "skills"]);
-      expect(admission.grant.error).toContain("telepathy");
+      expect(policy.state().error).toContain("telepathy");
+      expect("error" in admission.grant).toBe(false);
       expect(policy.state().moduleIds).toEqual(["learning", "skills"]);
     });
   });
@@ -188,7 +189,8 @@ describe("catalog-derived harness capability policy", () => {
       expect(admission.ok).toBe(true);
       if (!admission.ok) throw new Error(admission.reason);
       expect(admission.grant.moduleIds).toEqual(DEFAULT_MODULE_IDS);
-      expect(admission.grant.error).toContain("telepathy");
+      expect(started.policy.state().error).toContain("telepathy");
+      expect("error" in admission.grant).toBe(false);
       await started.dispose();
     });
   });
