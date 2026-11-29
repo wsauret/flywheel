@@ -1,0 +1,64 @@
+docs/architecture-intent/providers.md
+  h_4b47e9e4a8b456 68-72,266
+src/infra/process/locks/ownership-file-lock.ts
+  h_4b47e9e4a8b456 219-229,259-261,267,273-274,628,630
+src/orchestration/modules/provider-google-antigravity/catalog/catalog.ts
+  h_4b47e9e4a8b456 3,22,188-192,197,218
+src/orchestration/modules/provider-google-antigravity/engine/engine-process.ts
+  h_4b47e9e4a8b456 11,18,23,32-35,48-49,114-116,142-148,150-151,154,156,160,168-175,181,191-192
+src/orchestration/modules/provider-google-antigravity/engine/engine-runtime.ts
+  h_4b47e9e4a8b456 9,108
+src/orchestration/modules/provider-google-antigravity/engine/hook-command.ts
+  h_4b47e9e4a8b456 13-38,43,45
+src/orchestration/modules/provider-google-antigravity/engine/login-gate.ts
+  h_4b47e9e4a8b456 5,7,14-20,24-25,29-31,33
+src/orchestration/modules/provider-google-antigravity/engine/private-home.ts
+  h_4b47e9e4a8b456 7,11-13,67-71,74,77
+src/orchestration/modules/provider-google-antigravity/engine/session-files.ts
+  h_4b47e9e4a8b456 58-60,67,92,94,113-117,126-132,134,138-146,152,158,162,167,170
+src/orchestration/modules/provider-google-antigravity/engine/step-gate.ts
+  h_4b47e9e4a8b456 25-28,58-61
+src/orchestration/modules/provider-google-antigravity/login/login.ts
+  h_4b47e9e4a8b456 177,180,307-319,321,333-334,369-388,390,395-397,399-407
+src/orchestration/modules/provider-google-antigravity/module.ts
+  h_4b47e9e4a8b456 57
+src/orchestration/modules/provider-google-antigravity/request/bridge.ts
+  h_4b47e9e4a8b456 193-195
+tests/integration/orchestration/modules/provider-google-antigravity/_client.ts
+  h_4b47e9e4a8b456 10,128-129
+tests/integration/orchestration/modules/provider-google-antigravity/_engine.ts
+  h_4b47e9e4a8b456 16,29-32,107,109,115,120,126
+tests/integration/orchestration/modules/provider-google-antigravity/engine-process.test.ts
+  h_4b47e9e4a8b456 166-201
+tests/integration/orchestration/modules/provider-google-antigravity/engine-wire.test.ts
+  h_4b47e9e4a8b456 17,71-72,84,161-162,496-506
+tests/unit/infra/providers/auth/auth-lock.test.ts
+  h_4b47e9e4a8b456 12,146-165
+tests/unit/orchestration/modules/provider-google-antigravity/catalog/catalog.test.ts
+  h_4b47e9e4a8b456 252,268
+tests/unit/orchestration/modules/provider-google-antigravity/engine/engine-process.test.ts
+  h_4b47e9e4a8b456 19,29-32,34,36,40,43,48-50
+tests/unit/orchestration/modules/provider-google-antigravity/engine/hook-command.test.ts
+  h_4b47e9e4a8b456 6,8,10,12-22,36,47,60,75,84
+tests/unit/orchestration/modules/provider-google-antigravity/engine/private-home.test.ts
+  h_4b47e9e4a8b456 3,7,40,45,53,56,60,66,68-71,73,75,84,98,105,112
+tests/unit/orchestration/modules/provider-google-antigravity/engine/session-files.test.ts
+  h_4b47e9e4a8b456 43-44,72,89,93,98,100-137,143,149
+tests/unit/orchestration/modules/provider-google-antigravity/engine/step-gate.test.ts
+  h_4b47e9e4a8b456 149
+tests/unit/orchestration/modules/provider-google-antigravity/login/login.test.ts
+  h_4b47e9e4a8b456 13-14,188-218,253,260,264-265,269,271-275
+tests/unit/orchestration/modules/provider-google-antigravity/module.test.ts
+  h_4b47e9e4a8b456 2,135,137-138,218-220,224-225,228-231
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "47c2897429525c5f30c919a0a08fcb44b22a4d02",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
