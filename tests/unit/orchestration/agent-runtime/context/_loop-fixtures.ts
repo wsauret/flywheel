@@ -227,7 +227,7 @@ export async function resetOpening(input: {
     requestContext: createActiveRequestContext({ messages: () => messages, attempt: () => attempt, onEvent: () => {} }),
     initialInteractionProfile: resolveModelInteractionProfile(attempt.model, attempt.modelFamily),
     prepareCurrentPrompt: unused, selectAttempt: unused, attempt: () => attempt, turnContext: () => undefined,
-    admitSurface: unused, compactionAllowedTools: () => undefined, carryTurnEnd: () => false, setMessages: unused,
+    admitSurface: unused, withinTurnBudget: () => true, carryTurnEnd: () => false, setMessages: unused,
     onEvent: () => {}, pushUser: unused, pushMessage: unused, checkpoint, recallAvailable: () => input.recallAvailable,
   });
   const [opening] = (await state.prepareCompactedHistory({ saved: input.saved })).additions;

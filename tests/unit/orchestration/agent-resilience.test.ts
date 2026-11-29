@@ -37,8 +37,8 @@ describe("workerOutcome", () => {
 
   // Every kind that maps to "failed" must carry a cause; an opaque
   // "Worker failed (failed)" is unrepresentable.
-  it("gives budget_exhausted, interrupted, and input_closed human-readable causes", () => {
-    for (const kind of ["budget_exhausted", "interrupted", "input_closed"] as const) {
+  it("gives interrupted and input_closed human-readable causes", () => {
+    for (const kind of ["interrupted", "input_closed"] as const) {
       const outcome = workerOutcome({ servedRequests: 0, durationMs: 100, terminal: { kind } })
       if (outcome.output !== "failed") { expect.unreachable(); return }
       expect(outcome.failureKind).toBe(kind)

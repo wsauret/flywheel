@@ -210,6 +210,10 @@ When a model response stalls while composing an oversized operation, Flywheel re
 
 When a subagent stops at its turn budget, the parent agent and every client see a partial result, distinct from a completed or failed run, so unfinished work is never read as done. The turn budget counts every model request of the dispatch, including requests of runs that recovery started again after a provider fault; only an explicit Resume starts a new budget.
 
+## PI-AGENT-138: A turn budget asks an agent to wrap up
+
+An agent's turn budget asks it to finish. Near the budget it is told to wrap up, and at the budget it writes its handoff. A workflow agent that reaches its budget finishes with its handoff and keeps all its work. Reaching the budget never fails the agent or its workflow.
+
 ## PI-AGENT-020: A child can be interrupted and resumed
 
 A person, the parent agent, or the runtime can interrupt a running subagent from any surface. Interrupting stops it at once, keeps every result it already committed, and shows on its card who interrupted it, never as failed. Resume continues the child's saved conversation without a new assignment and without running recorded tool calls again. A resumed workflow or subagent counts as its parent's running background work, the same as a newly launched one.

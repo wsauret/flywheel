@@ -159,14 +159,14 @@ for (const awaitsPerson of [false, true]) {
 }
 
 // A plan is admitted only when its whole save round, a checkpoint read and
-// up to three writes, precedes the budget closure.
+// up to three writes, precedes the exhaustion turn at the cap.
 test.each([
-  [4, "refuses a plan whose save round would reach the closure", 0],
-  [5, "saves after a read-only first response that the closure follows", 1],
+  [3, "refuses a plan whose save round would reach the cap", 0],
+  [4, "saves after a read-only first response when the save round fits the cap", 1],
 ] as const)("automatic checkpoint with a %d-call budget %s", async (maxLLMCalls, _case, expectedResets) => {
   const toolRound = (id: string, name: string, input: { section?: string; value?: string; summary?: string }) => ({ events: [{ kind: "tool_use" as const, toolCall: { id, name, input } }, { kind: "done" as const, stopReason: "tool_use" as const }] });
   const { client, capturedMessages } = makeCaptureClient([
-    ...(maxLLMCalls === 4 ? [] : [toolRound("read", "checkpoint_read", {}), toolRound("save", "checkpoint_replace", { section: "currentState", value: "saved state" })]),
+    ...(maxLLMCalls === 3 ? [] : [toolRound("read", "checkpoint_read", {}), toolRound("save", "checkpoint_replace", { section: "currentState", value: "saved state" })]),
     toolRound("done", "handoff", { summary: "done" }),
   ], { contextLimit: 10_000 });
   const notes = withSessionNotes(new RequestToolMap([["handoff", handoffDefinition]]));
@@ -176,7 +176,7 @@ test.each([
     client, ...notes, maxLLMCalls, handoff: { onContent: () => {} },
     tools: notes.tools,
     systemPrompt: stableSystemPrompt("test"), instruction: null, executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
-    providerSessionKey: "closure", promptCacheKey: "closure", artifactScopeId: "closure", retrievalSessionId: "closure",
+    providerSessionKey: "save-round", promptCacheKey: "save-round", artifactScopeId: "save-round", retrievalSessionId: "save-round",
     seed: { kind: "resume", priorMessages: [{ kind: "user", content: "retain this task" }, { kind: "assistant", content: "old work ".repeat(4000) }] },
     onEvent: (event) => {
       if (event.kind === "compaction_done" && event.success) resets++;
@@ -187,9 +187,39 @@ test.each([
   expect(result.kind).toBe("completed");
   expect(resets).toBe(expectedResets);
   // A run that cannot admit a plan states that no automatic reset runs.
-  if (maxLLMCalls === 4) expect(new Set(publishedTriggers)).toEqual(new Set([0]));
+  if (maxLLMCalls === 3) expect(new Set(publishedTriggers)).toEqual(new Set([0]));
   else expect(publishedTriggers[0]).toBeGreaterThan(0);
-  expect(capturedMessages).toHaveLength(maxLLMCalls === 4 ? 1 : 3);
-  if (maxLLMCalls === 4) expect(JSON.stringify(capturedMessages[0])).toContain("retain this task");
+  expect(capturedMessages).toHaveLength(maxLLMCalls === 3 ? 1 : 3);
+  if (maxLLMCalls === 3) expect(JSON.stringify(capturedMessages[0])).toContain("retain this task");
   else expect(JSON.stringify(capturedMessages[2])).not.toContain("retain this task");
+});
+
+// A reactive reset runs no save round, so it takes no request of the turn budget: an overflow on the last call of the
+// budget resets the context, and the exhaustion turn hands off from the fresh context (PI-AGENT-138).
+test("an overflow on the last call of the turn budget resets the context before the exhaustion turn", async () => {
+  const requests: StreamOptions[] = [];
+  const handoffs: unknown[] = [];
+  const notes = withSessionNotes(new RequestToolMap([["handoff", handoffDefinition]]));
+  const client = asModelClient({
+    accessProvider: "anthropic_api", modelFamily: "anthropic", model: "test-model", contextLimit: 100_000,
+    outputLimit: 8000, supportsReasoning: false, toolPresentation: FUNCTION_TOOL_PRESENTATION,
+    async *streamWithTools(request) {
+      requests.push({ ...request, messages: [...request.messages] });
+      if (requests.length === 1) throw normalizeProviderAttemptFailure(new ContextLengthExceededError());
+      yield { kind: "tool_use", toolCall: { id: "done", name: "handoff", input: { summary: "done" } } } as const;
+      yield { kind: "done", stopReason: "tool_use" } as const;
+    }, priceFor: () => ({ status: "unavailable", reason: "missing-rate-card" }),
+  });
+  const result = await runAgentLoop({
+    client, ...notes, tools: await assemblyPinned(notes.tools), maxLLMCalls: 1, handoff: { onContent: (content) => { handoffs.push(content); } },
+    systemPrompt: stableSystemPrompt("test"), instruction: null, executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
+    providerSessionKey: "cap-overflow", promptCacheKey: "cap-overflow", artifactScopeId: "cap-overflow", retrievalSessionId: "cap-overflow",
+    seed: { kind: "resume", priorMessages: [{ kind: "user", content: "old task" }, { kind: "assistant", content: "old answer ".repeat(4000) }] },
+    onEvent: () => {}, persistence: { history: { append: () => {} } },
+  });
+  expect(result.kind).toBe("budget_exhausted");
+  expect(handoffs).toEqual([{ summary: "done" }]);
+  expect(requests).toHaveLength(2);
+  expect(JSON.stringify(requests[1]?.messages)).not.toContain("old answer");
+  expect(JSON.stringify(requests)).not.toContain("Save the checkpoint now:");
 });

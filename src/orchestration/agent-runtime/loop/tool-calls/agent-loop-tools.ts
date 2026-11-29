@@ -83,7 +83,7 @@ interface TurnDispatcherDeps {
   artifactScopeId: string;
   /** This request's tool batch bound, drawn from the loop's context admission budget. */
   outputBound: TurnOutputBound;
-  /** Execution-time tool whitelist (review fork, budget closure); see tool-policy.ts. */
+  /** Execution-time tool whitelist (compaction save round, budget exhaustion turn); see tool-policy.ts. */
   executionWhitelist?: ExecutionWhitelist;
   toolExecutionGate?: ToolExecutionGate;
   requestAttribution?: { resolve(requestId: string): ToolAttributionIdentity | undefined };

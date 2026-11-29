@@ -259,8 +259,8 @@ export interface AgentLoopOptions {
   providerOptions?: ProviderRequestOptions;
   maxLLMCalls?: number;
   /** The model calls that earlier runs of this turn started. The loop's call
-   *  count starts from them, so the budget trailer, the closure whitelist, and
-   *  the hard cap read one count across the runs that recovery starts. */
+   *  count starts from them, so the budget trailer and the hard cap read
+   *  one count across the runs that recovery starts. */
   priorLLMCalls?: number;
   /** Counts the loop keeps for the run's completion record. */
   tally?: AgentRunTally;

@@ -71,7 +71,6 @@ describe("classifyError", () => {
     ["worker transient_disconnect (recovery exhaustion)", new WorkerFailedError("transient_disconnect", "Persistent connection failure after 10 recovery attempts: boom", "boom"), "transient"],
     ["worker api_overloaded", new WorkerFailedError("api_overloaded", "provider said no", "provider said no"), "transient"],
     ["worker input_closed", new WorkerFailedError("input_closed", "Worker input source closed mid-run", "Worker input source closed mid-run"), "invariant"],
-    ["worker budget_exhausted", new WorkerFailedError("budget_exhausted", "LLM-call budget exhausted before the step completed", "LLM-call budget exhausted before the step completed"), "fatal"],
     ["worker interrupted", new WorkerFailedError("interrupted", "Interrupted before the step completed", "Interrupted before the step completed"), "unknown"],
     ["worker aborted", new WorkerFailedError("aborted", "Aborted", "Aborted"), "unknown"],
 

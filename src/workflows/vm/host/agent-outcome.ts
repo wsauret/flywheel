@@ -2,7 +2,6 @@ import type { OutputIssue } from "../../output-contract/paths.js";
 
 /** Terminal kinds a failed workflow worker can carry. */
 export type AgentFailureKind =
-  | "budget_exhausted"
   | "interrupted"
   | "input_closed"
   | "model_reassigned"

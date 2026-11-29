@@ -3,7 +3,7 @@ import { Effect, Exit, Scope } from "effect";
 import { mergeAbortSignals } from "../../../infra/timing/abort.js";
 import type { AgentLoopInput } from "../../../infra/substrate/events/agent-loop-events.js";
 import { Log } from "../../../infra/diagnostics/log.js";
-import { runBudgetExhaustionTurn } from "./budget-exhaust.js";
+import { BUDGET_STOP_LIMIT, runBudgetExhaustionTurn } from "./budget-exhaust.js";
 import { createBudgetNudge } from "./nudges/budget-nudge.js";
 import { attemptContextOverflowRecovery, type PlannedCompactionOperation } from "../compaction/triggers.js";
 import { captureForkMessages, recordInterruptedTurn, seedAgentLoopTurn } from "./turn/agent-loop-history.js";
@@ -91,6 +91,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   // A maintenance start whose last turn waits for the person starts in that wait.
   const seededPersonWait = lifecycle?.maintenance?.personWait;
   let state: typeof initialLoopState = { ...initialLoopState, llmCalls: priorLLMCalls, ...(seededPersonWait ? { personWait: seededPersonWait } : {}) };
+  let budgetStops = 0;
   const turnContext = createTurnContext(options.initialRequestContext, preparation.messages);
   // The surface a manual compaction admitted. The request that follows at
   // once reuses it. A park or a person turn discards it, so the request after
@@ -113,7 +114,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     options, messages: () => preparation.messages, surface, requestContext, initialInteractionProfile, prepareCurrentPrompt,
     selectAttempt: (attempt) => { preparation.planned = attempt; }, attempt: () => preparation.planned,
     admitSurface: (next) => { admittedRequest = next; },
-    compactionAllowedTools: (requestsAhead) => budgetNudge.closureWhitelist(state.llmCalls + requestsAhead)?.tools,
+    withinTurnBudget: (requestsAhead) => maxLLMCalls === undefined || state.llmCalls + requestsAhead <= maxLLMCalls,
     carryTurnEnd: () => state.personWait?.turnEnd === "recorded",
     setMessages: (next) => { preparation.messages = next; turnContext.reset(); options.onContextReset?.(); },
     turnContext: turnContext.standing,
@@ -404,6 +405,11 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       const budgetSignal = mergeAbortSignals(signal, ownedTurn.signal);
       let budgetInterrupted = false;
       try {
+        // Handoff admits no owned work that still runs or whose result is undelivered, so the turn waits for it first.
+        if (hasLiveBackgroundWork(options.background?.tasks) && options.inputSource?.prepareWaitForInput) {
+          if ((await awaitNextLoopInput(true, budgetSignal)) === "continue") continue;
+          return inputClosedTerminal(signal?.aborted);
+        }
         const exhausted = await runBudgetExhaustionTurn({
           signal: budgetSignal, onEvent, handoffTracker, toolOutputs: preparation.toolOutputs,
           onLoginWait: lifecycle?.onLoginWait,
@@ -415,20 +421,14 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
             const captured = summaryAttempt === 1
               ? { requestClient, providerRequest, interactionProfile, requestRoute, toolExecutionGate }
               : await preparation.prepareVariant(capturedSurface, signal);
-            if (summaryAttempt > 1) {
-              requestContext.prepareCycle(capturedSurface, preparation.planned);
-            }
+            if (summaryAttempt > 1) requestContext.prepareCycle(capturedSurface, preparation.planned);
             return {
-              client: captured.requestClient,
-              request: captured.providerRequest,
-              interactionProfile: captured.interactionProfile,
+              client: captured.requestClient, request: captured.providerRequest, interactionProfile: captured.interactionProfile,
               providerOptions: captured.requestRoute.providerOptions,
               cacheRetentionPolicies: capturedSurface.runtimeConfig.cacheRetentionPolicies,
-              tools: capturedSurface.tools,
-              executionAdmission: capturedSurface.executionAdmission,
+              tools: capturedSurface.tools, executionAdmission: capturedSurface.executionAdmission,
               ...(captured.toolExecutionGate ? { toolExecutionGate: captured.toolExecutionGate } : {}),
-              materializeCandidatePolicy: requestContext.prepare,
-              appendEntries: appendRequestEntries,
+              materializeCandidatePolicy: requestContext.prepare, appendEntries: appendRequestEntries,
               prepareOutgoing: async (attempt) => {
                 preparation.planned = attempt;
                 await preparation.appendProviderMessages(attempt);
@@ -436,10 +436,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
                 const outgoing = requestContext.variant(prepared);
                 return {
                   messages: outgoing.messages, prepared,
-                  staleMasking: outgoing.mask.staleMasking,
-                  toolHistoryProjection: outgoing.toolHistoryProjection,
-                  messageCount: outgoing.messages.length,
-                  estimatedContextTokens: outgoing.snapshot.messageTokens + prepared.attemptStaticTokens,
+                  staleMasking: outgoing.mask.staleMasking, toolHistoryProjection: outgoing.toolHistoryProjection,
+                  messageCount: outgoing.messages.length, estimatedContextTokens: outgoing.snapshot.messageTokens + prepared.attemptStaticTokens,
                   imageLimitCut: preparation.imageLimitCut,
                 };
               },
@@ -450,7 +448,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           waitForEventCapacity: options.waitForEventCapacity,
           cacheRetention: options.cacheRetention,
           providerSessionKey: options.providerSessionKey, promptCacheKey: options.promptCacheKey, artifactScopeId: options.artifactScopeId,
-          maxLLMCalls, handoffConfigured: handoff !== undefined, toolContext,
+          maxLLMCalls, handoffConfigured: handoffRequired, toolContext,
           background: options.background, afterToolCall: options.afterToolCall, turn: ownedTurn,
           onTurnAssistantMessage: options.onTurnAssistantMessage,
           reserveMessageId: historySink.reserveId, releaseMessageId: historySink.releaseId,
@@ -474,16 +472,17 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         if (parked === "continue") continue;
         return parked;
       }
+      // The turn end gives a stop without a handoff its handoff reminders, and the next exhaustion turn runs only
+      // handoff again, up to BUDGET_STOP_LIMIT stops (PI-AGENT-115, PI-AGENT-138). A started handoff ends with its refusals.
       await endCompletedTurn();
+      budgetStops += 1;
+      if (closureMode === "handoff" && !handoffTracker.isHandingOff && budgetStops < BUDGET_STOP_LIMIT
+        && (await consumeLoopInput(options.inputSource?.drainPending())) === "continue") continue;
       return { kind: "budget_exhausted" };
     }
 
     const turnOrdinal = state.turn;
-    // This turn's ordinal is state.llmCalls + 1: llmCallStarted records it
-    // just below, after the dispatcher exists. A save round and the budget
-    // closure are never both active: a plan is admitted only when its whole
-    // save round precedes the closure (canPlan).
-    const executionWhitelist = compactionState.executionWhitelist() ?? budgetNudge.closureWhitelist(state.llmCalls + 1);
+    const executionWhitelist = compactionState.executionWhitelist();
     replyNudge.assistantTurnStarted();
     state = loopTransition.llmCallStarted(state);
     // This turn's ordinal and call count, captured before the settlement

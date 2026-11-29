@@ -10,6 +10,11 @@
  * empty answer or calls that it refused. A request that the provider walk
  * failed throws the walk's typed error, which ends the run as any failed
  * request does; the walk owns every retry inside a request (ARCH-PROVIDERS-032).
+ *
+ * A text answer of an agent that owes a handoff ends the turn as a stop
+ * without a handoff, not as its answer: the loop gives the stop the turn
+ * end's handoff reminders and runs this turn again, up to
+ * `BUDGET_STOP_LIMIT` stops (PI-AGENT-115, PI-AGENT-138).
  */
 
 import { Effect, Exit, Scope } from "effect";
@@ -43,6 +48,11 @@ import { createToolResultCommit } from "./tool-calls/agent-loop-result-commit.js
 const log = Log.create({ service: "budget-exhaust" });
 
 const MAX_SUMMARY_ATTEMPTS = 3;
+
+/** The exhaustion turns that end without a handoff before the run ends at its budget: the three stops in a row
+ *  after which a workflow agent that got reminders fails (PI-AGENT-115). An owner whose reminders run out first,
+ *  as a workflow agent's do, ends the run before this bound. */
+export const BUDGET_STOP_LIMIT = 3;
 
 /** The effort of an exhaustion step, which only writes the agent's last words. */
 const EXHAUSTION_EFFORT: ReasoningEffort = "low";
@@ -120,11 +130,9 @@ interface PreparedBudgetExhaustionRequest {
   readonly imageLimitCut?: AssistantAttemptInput["imageLimitCut"];
 }
 
-/** Drives the final turn after the agent loop hits its hard cap (the loop
- *  then exits with the `budget_exhausted` terminal). The budget notice tells the
- *  agent what still runs: only handoff for an agent that hands off, else no tool.
- *  Reports whether handoff was written so the loop's handoff bookkeeping stays
- *  accurate. */
+/** Drives one exhaustion turn after the agent loop hits its hard cap. The budget notice tells the agent what still
+ *  runs: only handoff for an agent that hands off, else no tool. Reports whether handoff was written so the loop's
+ *  handoff bookkeeping stays accurate. */
 export async function runBudgetExhaustionTurn(input: BudgetExhaustionInput): Promise<{ handoffWritten: boolean }> {
   const used = `Budget exhausted (${input.maxLLMCalls} LLM calls used).`;
   await input.pushUser(input.handoffConfigured

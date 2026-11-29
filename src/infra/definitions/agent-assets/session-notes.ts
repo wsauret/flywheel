@@ -8,13 +8,9 @@ export interface SessionNotesPromptInput {
 
 export const CHECKPOINT_TOOL_NAMES: ReadonlySet<string> = new Set(["checkpoint_read", "checkpoint_replace", "checkpoint_decide"]);
 
-/** Recovery requires all scoped checkpoint tools to be advertised and executable. */
-export function canUseCheckpoint(
-  available: boolean,
-  tools: { has(name: string): boolean },
-  executionTools?: ReadonlySet<string>,
-): boolean {
-  return available && [...CHECKPOINT_TOOL_NAMES].every((name) => tools.has(name) && (!executionTools || executionTools.has(name)));
+/** Recovery requires all scoped checkpoint tools to be advertised. */
+export function canUseCheckpoint(available: boolean, tools: { has(name: string): boolean }): boolean {
+  return available && [...CHECKPOINT_TOOL_NAMES].every((name) => tools.has(name));
 }
 
 const SESSION_NOTES_GUIDANCE_TEMPLATE = "For tasks that may span context windows, keep your conversation's checkpoint current with the checkpoint tools. The complete checkpoint is limited to 24,576 UTF-8 bytes; when a write is refused, curate it, and never discard intent to save tokens. {skill_checkpoint_guidance} {design_intent_guidance} {request_reference_guidance} Use only the scoped checkpoint tools, not Markdown files or ordinary project file tools.\n\nIt is a good idea to update the checkpoint incrementally while you work so that you do not miss any important info. Compaction starts a fresh context without a generated summary; prior conversation messages are not carried into it. Once the token budget is exhausted, recover details from the checkpoint{recall_recovery_source}.\n\nDo not mention the checkpoint{recall_bookkeeping} in user-facing messages.\n";

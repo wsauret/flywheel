@@ -21,6 +21,10 @@ import { workflowAgentInputs } from "../../../helpers/workflow-agent-inputs"
 import { publishWorkerAttempt } from "./_workflow-host-fixtures"
 import { makeWorkflowDeps } from "./_workflow-controller-fixtures"
 import { loadedWorkflow } from "../../../helpers/workflow-files.js"
+import { newTestRunner } from "../../../helpers/agent-runner"
+import { refusingLauncher } from "../../../helpers/launcher-fake"
+import { asModelClient } from "../agent-runtime/_model-client"
+import type { ProviderStreamEvent, StreamOptions } from "../../../../src/orchestration/agent-runtime/llm/types"
 
 export const WORKFLOW = "workflow-1"
 export const CONVERSATION = "agent-step-1"
@@ -73,3 +77,21 @@ export function handoverWorker(dir: string, createAgent: AgentFactory, commandHa
     ...overrides,
   }).worker
 }
+
+/** A worker whose real runner serves the scripted responses in order, one per model request, under a turn budget of `maxLLMCalls`. */
+export function scriptedWorker(dir: string, authority: CommandHandoverAuthority, responses: readonly (() => ProviderStreamEvent[])[], onRequest: (request?: StreamOptions) => void = () => {}, overrides: Parameters<typeof handoverWorker>[9] = {}, emit?: EmitFn, maxLLMCalls?: number) {
+  let request = 0
+  return handoverWorker(dir, (options) => newTestRunner({ ...options, ...(maxLLMCalls === undefined ? {} : { maxLLMCalls }), runtimeSurfaces: { ...options.runtimeSurfaces, launcher: refusingLauncher }, agentsMd: "", memorySnapshot: null, resolveEnvSnapshot: undefined }, async () => asModelClient({
+    accessProvider: "anthropic_api", modelFamily: "anthropic", model: "test-model", contextLimit: 100_000, outputLimit: 8_000, supportsReasoning: false,
+    priceFor: () => ({ status: "unavailable", reason: "missing-rate-card" }),
+    async *streamWithTools(streamOptions) {
+      onRequest(streamOptions)
+      const respond = responses[Math.min(request, responses.length - 1)]!
+      request += 1
+      yield* respond()
+    },
+  })), authority, emit, undefined, undefined, undefined, undefined, undefined, overrides)
+}
+
+export const readCall = (id: string) => (): ProviderStreamEvent[] => [{ kind: "tool_use", toolCall: { id, name: "read", input: { file_path: "missing.txt" } } }, { kind: "done", stopReason: "tool_use" }]
+export const handoffCall = (input: { [key: string]: unknown } = { summary: "done" }) => (): ProviderStreamEvent[] => [{ kind: "tool_use", toolCall: { id: "handoff-1", name: "handoff", input } }, { kind: "done", stopReason: "tool_use" }]

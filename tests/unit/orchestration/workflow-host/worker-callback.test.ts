@@ -5,9 +5,8 @@ import { createRuntimeEvent } from "../../../../src/infra/substrate/runtime-fact
 import { decodeRuntimeEvent } from "../../../helpers/runtime-events"
 import { mapRuntimeEventToSessionRuntimeFacts } from "../../../../src/infra/substrate/runtime-facts/runtime-fact-mapper"
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../src/infra/substrate/store/event-store-types"
-import type { CommandHandoverAuthority } from "../../../../src/orchestration/agent-runtime/background-execution/command-handover"
 import { publishWorkerAttempt } from "./_workflow-host-fixtures"
-import { CONVERSATION, handoverWorker, publishStep, STEP, WORKFLOW } from "./_worker-step-fixtures"
+import { CONVERSATION, handoffCall, handoverWorker, publishStep, readCall, scriptedWorker, STEP, WORKFLOW } from "./_worker-step-fixtures"
 import type { SessionManager } from "../../../../src/orchestration/session/manager"
 import type { Agent, AgentFactory } from "../../../../src/orchestration/agent-runtime/types"
 import type { AgentDefinition } from "../../../../src/infra/definitions/agent-definition"
@@ -33,7 +32,6 @@ import { AllCandidatesExhaustedError } from "../../../../src/orchestration/agent
 import type { ProviderStreamEvent } from "../../../../src/orchestration/agent-runtime/llm/types"
 import { DebugLog } from "../../../../src/infra/diagnostics/debug-log"
 import { countStateRequests } from "../../../helpers/state-requests"
-import { refusingLauncher } from "../../../helpers/launcher-fake"
 import { capabilityAccessHolding } from "../agent-runtime/tools/_fixtures"
 import { WHOLE_WORKFLOW } from "../../../../src/orchestration/session/conversation/addressed-workflow-messages"
 import { registerCapacityWaits } from "../../../../src/orchestration/session/control/capacity-wait"
@@ -454,26 +452,10 @@ describe("a step's persona grant", () => {
 })
 
 describe("a step's recovery between failed runs", () => {
-  /** A worker whose real runner serves the scripted responses in order, one per model request. */
-  function scriptedWorker(dir: string, authority: CommandHandoverAuthority, responses: readonly (() => ProviderStreamEvent[])[], onRequest: () => void = () => {}, overrides: Parameters<typeof handoverWorker>[9] = {}, emit?: EmitFn) {
-    let request = 0
-    return handoverWorker(dir, (options) => newTestRunner({ ...options, runtimeSurfaces: { ...options.runtimeSurfaces, launcher: refusingLauncher }, agentsMd: "", memorySnapshot: null, resolveEnvSnapshot: undefined }, async () => asModelClient({
-      accessProvider: "anthropic_api", modelFamily: "anthropic", model: "test-model", contextLimit: 100_000, outputLimit: 8_000, supportsReasoning: false, 
-      priceFor: () => ({ status: "unavailable", reason: "missing-rate-card" }),
-      async *streamWithTools() {
-        onRequest()
-        const respond = responses[Math.min(request, responses.length - 1)]!
-        request += 1
-        yield* respond()
-      },
-    })), authority, emit, undefined, undefined, undefined, undefined, undefined, overrides)
-  }
   // A walk that found no candidate whose capacity returns at once: the policy waits 0 ms, uncounted.
   const noCapacity = (): ProviderStreamEvent[] => { throw new AllCandidatesExhaustedError({ message: "No access provider can run the model", recovery: { kind: "at", atMs: 0, hold: { kind: "usage_limit", stated: true } } }) }
   // The step's model serves again only in an hour.
   const noCapacityForAnHour = (): ProviderStreamEvent[] => { throw new AllCandidatesExhaustedError({ message: "No access provider can run the model", recovery: { kind: "at", atMs: Date.now() + 3_600_000, hold: { kind: "usage_limit", stated: true } } }) }
-  const readCall = (id: string) => (): ProviderStreamEvent[] => [{ kind: "tool_use", toolCall: { id, name: "read", input: { file_path: "missing.txt" } } }, { kind: "done", stopReason: "tool_use" }]
-  const handoff = (): ProviderStreamEvent[] => [{ kind: "tool_use", toolCall: { id: "handoff-1", name: "handoff", input: { summary: "done" } } }, { kind: "done", stopReason: "tool_use" }]
 
   it("reports the requests a failed run served to the recovery, and waits for the step's own spent model, uncounted (ARCH-RUNTIME-082)", async () => {
     const dir = temporary("step-served-recovery-")
@@ -481,7 +463,7 @@ describe("a step's recovery between failed runs", () => {
     const recoveries: unknown[] = []
     const diagnostic = spyOn(DebugLog, "record").mockImplementation((entry) => { if (entry.type === "agent.unattended.recovery") recoveries.push(entry.payload) })
     try {
-      const worker = scriptedWorker(dir, handoverAuthority({ reader: store, writer: asAsyncEventWriter(store) }), [readCall("read-1"), readCall("read-2"), noCapacity, handoff])
+      const worker = scriptedWorker(dir, handoverAuthority({ reader: store, writer: asAsyncEventWriter(store) }), [readCall("read-1"), readCall("read-2"), noCapacity, handoffCall()])
       const result = await worker(STEP, attemptBrief("work"), undefined, CONVERSATION)
       expect(result.output).toBe("completed")
       expect(recoveries).toEqual([{ caller: "workflow-agent", runId: STEP.id, decision: "wait", failure: "api_error", streak: 0, delayMs: 0, hold: "usage_limit", resetsAtMs: 0, served: 2 }])
@@ -498,7 +480,7 @@ describe("a step's recovery between failed runs", () => {
     const diagnostic = spyOn(DebugLog, "record").mockImplementation((entry) => { if (entry.type === "agent.unattended.recovery") recoveries.push(entry.payload) })
     try {
       // A wait would end at once and the next run would hand off, so only the fail decision ends the step without it.
-      const worker = scriptedWorker(dir, handoverAuthority({ reader: store, writer: asAsyncEventWriter(store) }), [noCapacity, handoff], undefined, { capabilityAccess: { ...capabilityAccessHolding([]), unattended: true } })
+      const worker = scriptedWorker(dir, handoverAuthority({ reader: store, writer: asAsyncEventWriter(store) }), [noCapacity, handoffCall()], undefined, { capabilityAccess: { ...capabilityAccessHolding([]), unattended: true } })
       const result = await worker(STEP, attemptBrief("work"), undefined, CONVERSATION)
       expect(result.output).not.toBe("completed")
       expect(recoveries).toEqual([{ caller: "workflow-agent", runId: STEP.id, decision: "fail", failure: "api_error", streak: 0, hold: "usage_limit", resetsAtMs: 0, served: 0 }])
@@ -527,7 +509,7 @@ describe("a step's recovery between failed runs", () => {
       if ("event" in payload && payload.event === "armed") armed.resolve()
     })
     const stop = new AbortController()
-    const run = scriptedWorker(dir, authority, [noCapacityForAnHour, handoff], options.onRequest, {}, options.emit)(STEP, attemptBrief("work"), stop.signal, CONVERSATION)
+    const run = scriptedWorker(dir, authority, [noCapacityForAnHour, handoffCall()], options.onRequest, {}, options.emit)(STEP, attemptBrief("work"), stop.signal, CONVERSATION)
     await armed.promise
     return { run, ledger, events, decisions, stop, control: liveSessionControl(authority.reader, sessionId), dispose: () => { diagnostic.mockRestore(); ledger.dispose(); store.close() } }
   }
@@ -582,7 +564,7 @@ describe("a step's recovery between failed runs", () => {
       const counts: number[] = []
       try {
         const authority = { ...handoverAuthority({ reader: store, writer: asAsyncEventWriter(store) }), reader: counter.reader, projectionReader: counter.reader }
-        const responses = [...Array.from({ length: failures }, () => noCapacity), handoff]
+        const responses = [...Array.from({ length: failures }, () => noCapacity), handoffCall()]
         const worker = scriptedWorker(dir, authority, responses, () => { counts.push(counter.take().length) })
         expect((await worker(STEP, attemptBrief("work"), undefined, CONVERSATION)).output).toBe("completed")
         // The first count pays the step's start; each later one follows one recovery decision.
@@ -604,7 +586,37 @@ describe("a step's recovery between failed runs", () => {
   })
 })
 
-describe("a step whose handoff corrections run out", () => {
+describe("a step whose handoff corrections or turn budget run out", () => {
+  // PI-AGENT-138: the turn budget asks the step to wrap up and never fails it.
+  async function cappedStep(responses: Parameters<typeof scriptedWorker>[2], prefix: string) {
+    const dir = temporary(prefix)
+    const store = await agentStore(dir)
+    const requests: string[] = []
+    try {
+      const worker = scriptedWorker(dir, handoverAuthority({ reader: store, writer: asAsyncEventWriter(store) }), responses, (request) => { requests.push(JSON.stringify(request?.messages)) }, {}, undefined, 1)
+      return { output: await worker(STEP, attemptBrief("work"), undefined, CONVERSATION), requests }
+    } finally { store.close() }
+  }
+
+  it("completes with the handoff that its exhaustion turn wrote", async () => {
+    const step = await cappedStep([readCall("read-1"), handoffCall({ summary: "Reviewed it." })], "step-budget-handoff-")
+    expect(step.output).toMatchObject({ output: "completed", handoffContent: { summary: "Reviewed it." } })
+  })
+
+  it("reminds a step that stopped at its budget without a handoff, and completes with the handoff that follows", async () => {
+    const prose = (): ProviderStreamEvent[] => [{ kind: "text_delta", text: "I am finished.", blockKey: "text" }, { kind: "done", stopReason: "end_turn" }]
+    const step = await cappedStep([readCall("read-1"), prose, handoffCall({ summary: "Reviewed it." })], "step-budget-reminded-")
+    expect(step.output).toMatchObject({ output: "completed", handoffContent: { summary: "Reviewed it." } })
+    expect(step.requests).toHaveLength(3)
+    expect(step.requests[2]).toContain("your last turn ended without a handoff")
+  })
+
+  it("delivers the last handoff that its contract refused when the budget ends before a correction passes", async () => {
+    const bash = (): ProviderStreamEvent[] => [{ kind: "tool_use", toolCall: { id: "bash-1", name: "bash", input: { command: "true" } } }, { kind: "done", stopReason: "tool_use" }]
+    const step = await cappedStep([readCall("read-1"), bash, handoffCall({}), handoffCall({})], "step-budget-refused-")
+    expect(step.output).toMatchObject({ output: "completed", handoffContent: {}, handoffIssues: [expect.objectContaining({ path: "summary" })] })
+  })
+
   it("fails as the step's invalid handoff, not as a request the provider rejected", async () => {
     const dir = temporary("step-handoff-exhausted-")
     const store = await agentStore(dir)

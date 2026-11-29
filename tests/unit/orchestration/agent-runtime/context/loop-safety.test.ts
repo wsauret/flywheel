@@ -206,7 +206,7 @@ describe("agent loop safety limits", () => {
     });
   });
 
-  test("a capped handoff run gets a budget trailer at 80% and a handoff-only gate at 95%", async () => {
+  test("a capped handoff run gets a budget trailer at 80%, runs every call to the cap, and hands off in the exhaustion turn", async () => {
     const bashTurn = (n: number) => ({
       events: [
         { kind: "tool_use", toolCall: { id: `tc_${n}`, name: "bash", input: { command: `echo ${n}` } } },
@@ -246,7 +246,7 @@ describe("agent loop safety limits", () => {
       onEvent: () => {},
       tools: capture.surface,
       requestAudit: capture.requestAudit,
-      // Nudge stage from turn ceil(5 * 0.8) = 4; closure from ceil(5 * 0.95) = 5.
+      // Nudge stage from turn ceil(5 * 0.8) = 4.
       maxLLMCalls: 5,
     });
 
@@ -280,10 +280,12 @@ describe("agent loop safety limits", () => {
     expect(JSON.stringify(capturedMessages[3])).not.toContain("[budget:");
     // Turn 5's request carries turn 4's results with the budget trailer.
     expect(JSON.stringify(capturedMessages[4])).toContain("[budget: 1 of 5 turns remain");
-    // Turn 5 itself is gated: its bash call was denied with a message naming handoff.
+    // The budget never refuses work before the cap (PI-AGENT-138): turn 5's bash call ran, and at the cap the
+    // exhaustion notice alone tells the agent what runs.
     const exhaustRequest = JSON.stringify(capturedMessages[5]);
-    expect(exhaustRequest).toContain("Tool 'bash' denied");
-    expect(exhaustRequest).toContain("Call handoff now");
+    expect(exhaustRequest).not.toContain("denied");
+    expect(exhaustRequest).not.toContain("[budget: 0 of 5");
+    expect(exhaustRequest).toContain("Only handoff runs now");
   });
 
   test("the final call keeps the agent's tools, so its request matches the agent's other requests", async () => {

@@ -14,11 +14,10 @@ describe("createBudgetNudge", () => {
     for (const nudge of [createBudgetNudge(undefined, true), createBudgetNudge(10, false)]) {
       expect(nudge.applyTrailer(results, 10)).toBe(results);
       expect(nudge.trailerBytes(10)).toBe(0);
-      expect(nudge.closureWhitelist(10)).toBeUndefined();
     }
   });
 
-  it("appends the trailer to the last result only, from 80% of the cap", () => {
+  it("appends the trailer to the last result only, from 80% of the cap until the cap", () => {
     const nudge = createBudgetNudge(150, true);
     const results = [entry("tc_1", "a"), entry("tc_2", "b")];
     // ceil(150 * 0.8) = 120: turn 119 is below the stage, turn 120 is in it.
@@ -34,6 +33,9 @@ describe("createBudgetNudge", () => {
     const joined = (result: ToolResultEntry | undefined) => (result?.content ?? []).flatMap((part) => part.type === "text" ? [part.text] : []).join("\n");
     expect(Buffer.byteLength(joined(nudged[1])) - Buffer.byteLength(joined(results[1]))).toBe(nudge.trailerBytes(120));
     expect(nudge.trailerBytes(119)).toBe(0);
+    // At the cap the exhaustion turn's notice speaks instead.
+    expect(nudge.applyTrailer(results, 150)).toBe(results);
+    expect(nudge.trailerBytes(150)).toBe(0);
   });
 
   it("preserves image parts in the last result and appends the trailer after them", () => {
@@ -55,23 +57,5 @@ describe("createBudgetNudge", () => {
   it("leaves an empty batch alone even past the threshold", () => {
     const nudge = createBudgetNudge(10, true);
     expect(nudge.applyTrailer([], 9)).toEqual([]);
-  });
-
-  it("opens the closure whitelist at 95% of the cap, allowing handoff and background only", () => {
-    const nudge = createBudgetNudge(150, true);
-    // ceil(150 * 0.95) = 143.
-    expect(nudge.closureWhitelist(142)).toBeUndefined();
-    const gate = nudge.closureWhitelist(143);
-    expect(gate).toBeDefined();
-    expect(gate?.tools.has("handoff")).toBe(true);
-    expect(gate?.tools.has("process")).toBe(true);
-    expect(gate?.tools.has("bash")).toBe(false);
-    expect(gate?.deniedReason("bash")).toContain("Tool 'bash' denied");
-    expect(gate?.deniedReason("bash")).toContain("Call handoff now");
-  });
-
-  it("never reports negative remaining turns", () => {
-    const nudge = createBudgetNudge(10, true);
-    expect(nudge.closureWhitelist(12)?.deniedReason("read")).toContain("0 of this run's 10-turn budget");
   });
 });

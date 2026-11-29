@@ -360,7 +360,7 @@ export function createWorkerCallback(
     // submits a handoff; the orchestrator records the fact from this content.
     let capturedHandoff: WorkerHandoffContent | null = null
     // The last handoff that the tool refused, which the attempt delivers when
-    // the agent's handoff correction runs out.
+    // the agent's handoff correction or its turn budget runs out.
     const refused = createRefusedHandoff()
 
     // The worker's conversation is a durable `conversation:<conversationId>`
@@ -702,9 +702,13 @@ export function createWorkerCallback(
 
       const outcome = workerOutcome(agentResult)
       settlePrivateInput = agentResult.terminal.kind !== "aborted"
+      // A run that ended before a handoff passed its contract, as at its turn budget, delivers the last refused one
+      // with its problems, as when the correction runs out (PI-AGENT-129, PI-AGENT-138). An accepted handoff wins.
+      const delivered = capturedHandoff === null ? refused.delivered() : undefined
       return {
         ...outcome,
-        handoffContent: capturedHandoff,
+        handoffContent: delivered?.payload ?? capturedHandoff,
+        ...(delivered === undefined ? {} : { handoffIssues: delivered.issues }),
         durationMs: agentResult.durationMs,
         toolUses,
       }

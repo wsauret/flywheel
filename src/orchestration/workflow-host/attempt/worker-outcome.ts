@@ -7,9 +7,11 @@ export function workerOutcome(result: AgentRunResult): AgentOutcome {
   const terminal = result.terminal
   switch (terminal.kind) {
     case "local_persistence_error": throw new Error(formatAgentFailure(terminal), { cause: terminal.error })
-    case "completed": return { output: "completed" }
+    // The budget asks the agent to wrap up and never fails it (PI-AGENT-138): the attempt reads the handoff that its
+    // exhaustion turn wrote, or reports a missing one, as after any other completion.
+    case "completed":
+    case "budget_exhausted": return { output: "completed" }
     case "context_overflow": return { output: "context_overflow" }
-    case "budget_exhausted": return failed(terminal.kind, "LLM-call budget exhausted before the attempt completed")
     case "interrupted": return failed(terminal.kind, "Interrupted before the attempt completed")
     case "input_closed": return failed(terminal.kind, "Worker input source closed mid-run. This indicates a runtime bug: an agent's input queue must outlive its worker.")
     case "output_overflow":

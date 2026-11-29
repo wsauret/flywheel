@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { type InputSource, messageInput } from "../../../../../src/infra/substrate/events/agent-loop-events.js";
+import { type InputSource, messageInput, type TurnEndedContext } from "../../../../../src/infra/substrate/events/agent-loop-events.js";
 import { runAgentLoop } from "../../../../../src/orchestration/agent-runtime/loop/agent-loop.js";
 import { temporaryDirectories } from "../../../../helpers/directories.js";
 import { assemblyPinned, RequestToolMap, testBaseTools } from "../../../../helpers/request-tool-surface.js";
@@ -398,6 +398,77 @@ describe("agent-loop handoff invariant", () => {
 
     await expect(run).rejects.toBeInstanceOf(HandoffCorrectionExhausted);
     expect(capturedMessages).toHaveLength(3);
+  });
+
+  // PI-AGENT-138: at its turn budget a workflow agent gets its handoff reminders in handoff-only exhaustion turns,
+  // and it fails only after three stops in a row without a handoff (PI-AGENT-115).
+  const unknownCall = { events: [
+    { kind: "tool_use" as const, toolCall: { id: "tc_read", name: "read", input: {} } },
+    { kind: "done" as const, stopReason: "tool_use" as const },
+  ] };
+  const prose = { events: [{ kind: "text_delta" as const, text: "I am finished.", blockKey: "text" }, { kind: "done" as const, stopReason: "end_turn" as const }] };
+  const handoffCall = { events: [
+    { kind: "tool_use" as const, toolCall: { id: "tc_handoff", name: "handoff", input: { summary: "capped" } } },
+    { kind: "done" as const, stopReason: "tool_use" as const },
+  ] };
+  function cappedWorker(responses: Parameters<typeof makeCaptureClient>[0], observers: { inputSource: InputSource; onTurnEnded: (ctx: TurnEndedContext) => void | Promise<void> }, extra: Partial<Parameters<typeof runAgentLoop>[0]> = {}) {
+    const { client, capturedMessages } = makeCaptureClient(responses);
+    const handoffs: unknown[] = [];
+    const run = runAgentLoop({
+      client, systemPrompt: stableSystemPrompt("test"), instruction: "produce handoff", executionCwd: "/scratch", ...loopIdentity,
+      persistence: { history: { append: () => {} } }, seed: { kind: "fresh" },
+      handoff: { onContent: (content) => { handoffs.push(content); } },
+      onEvent: () => {}, inputSource: observers.inputSource, lifecycle: { onTurnEnded: async (ctx) => { await observers.onTurnEnded(ctx); } },
+      tools: new RequestToolMap([["handoff", testBaseTools().get("handoff")!]]), maxLLMCalls: 1, ...extra,
+    });
+    return { run, capturedMessages, handoffs };
+  }
+
+  test("(g3) workflow worker at its turn budget: a stop without a handoff is reminded and the next exhaustion turn hands off", async () => {
+    const observers = createWorkflowLoopObservers({ parentChannel: true, injectionQueue: new WorkflowInjectionQueue(), emit: () => {}, sessionId: "wf-budget-reminder" });
+    const worker = cappedWorker([unknownCall, prose, handoffCall], observers);
+
+    await expect(worker.run).resolves.toEqual({ kind: "budget_exhausted" });
+    expect(worker.handoffs).toEqual([{ summary: "capped" }]);
+    expect(worker.capturedMessages).toHaveLength(3);
+    const reminded = JSON.stringify(worker.capturedMessages[2]);
+    expect(reminded).toContain("your last turn ended without a handoff");
+    expect(reminded.lastIndexOf("Only handoff runs now")).toBeGreaterThan(reminded.indexOf("I am finished."));
+  });
+
+  test("(g4) workflow worker at its turn budget: a third stop in a row without a handoff breaks its handoff contract", async () => {
+    const observers = createWorkflowLoopObservers({ parentChannel: true, injectionQueue: new WorkflowInjectionQueue(), emit: () => {}, sessionId: "wf-budget-cap" });
+    const worker = cappedWorker([unknownCall, prose, prose, prose, handoffCall], observers);
+
+    await expect(worker.run).rejects.toBeInstanceOf(HandoffCorrectionExhausted);
+    expect(worker.capturedMessages).toHaveLength(4);
+  });
+
+  test("an agent whose reminders never run out ends at its turn budget after three stops without a handoff", async () => {
+    const source = queueSource();
+    const worker = cappedWorker([unknownCall, prose, prose, prose, handoffCall], { inputSource: source, onTurnEnded: () => { source.enqueue("Call handoff."); } });
+
+    await expect(worker.run).resolves.toEqual({ kind: "budget_exhausted" });
+    expect(worker.capturedMessages).toHaveLength(4);
+    expect(worker.handoffs).toEqual([]);
+  });
+
+  test("(h2) workflow worker at its turn budget: the exhaustion turn waits for running work and its result before it hands off", async () => {
+    const { promise, resolve } = createDeferred<BackgroundWorkResult>();
+    const injectionQueue = new WorkflowInjectionQueue();
+    const backgroundTasks = createBackgroundWorkRegistry({ kind: "workflow", enqueueNotification: (text) => { injectionQueue.enqueue(text, { silent: true }); } });
+    backgroundTasks.track({ done: promise, meta: { id: "reviewer-1", type: "subagent", description: "Review implementation" } });
+    const observers = createWorkflowLoopObservers({ parentChannel: true, injectionQueue, backgroundTasks, emit: () => {}, sessionId: "wf-budget-background" });
+    const worker = cappedWorker([unknownCall, handoffCall], observers, { background: createBackgroundExecutionOwner(backgroundTasks) });
+    await Bun.sleep(0);
+    expect(worker.capturedMessages).toHaveLength(1);
+    void promise.then(() => { backgroundTasks.deliverDurableSubagentNotification({ text: "review passed", key: "subagent-completions:reviewer-1", completionRunIds: ["reviewer-1"] }); });
+    resolve({ status: "completed", content: "review passed" });
+
+    await expect(worker.run).resolves.toEqual({ kind: "budget_exhausted" });
+    expect(worker.handoffs).toEqual([{ summary: "capped" }]);
+    expect(worker.capturedMessages).toHaveLength(2);
+    expect(JSON.stringify(worker.capturedMessages[1])).toContain("review passed");
   });
 
   test("(h) workflow worker: active subagent blocks clean exit until notification arrives", async () => {

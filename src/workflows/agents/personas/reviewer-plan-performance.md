@@ -6,7 +6,7 @@ requiredSkills:
   - plan-review
   - performance-review-principles
 excludeActions: [file_edit, file_write]
-maxTurns: 100
+maxTurns: 150
 ---
 
 Review the supplied plan against realistic project workloads. Read relevant PROJECT CONTEXT PATHS, stay read-only, and return performance findings through plan-review.

@@ -6,7 +6,7 @@ requiredSkills:
   - code-review-method
   - interface-design
 excludeActions: [file_edit, file_write]
-maxTurns: 100
+maxTurns: 150
 ---
 
 Review the supplied change against the composed interface design principles. Judge the rendered result the code produces, not stylistic taste about the code itself. Read relevant PROJECT CONTEXT PATHS, stay read-only, and return design findings through the composed individual review method.

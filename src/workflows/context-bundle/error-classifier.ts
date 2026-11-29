@@ -37,9 +37,6 @@ function classifyAgentFailureKind(kind: AgentFailureKind): ErrorType | null {
       // Consumed by the resilience rebuild before classification; reaching
       // here is a runtime bug.
       return "invariant";
-    case "budget_exhausted":
-      // A retry burns another full budget; the brief needs a smaller scope.
-      return "fatal";
     case "model_unavailable":
       // No provider offers the model; a retry plans the same empty chain.
       return "fatal";

@@ -15,7 +15,7 @@ The runner host owns runner-context construction, one logical generation and its
 
 ## ARCH-RUNTIME-003: One recovery policy restarts unattended runs
 
-One unattended recovery policy, the only restart owner, decides from its in-memory count of served requests whether a failed run of a workflow agent, subagent, or headless task runs again from its recorded conversation. A run that it starts again keeps the failed run's limits, so its model-call budget continues and a failure that a limit ended stands. A run whose model cannot serve waits for that model (ARCH-RUNTIME-082); a headless task waits only while its process lives.
+One unattended recovery policy, the only restart owner, decides from its in-memory count of served requests whether a failed run of a workflow agent, subagent, or headless task runs again from its recorded conversation. A run that it starts again keeps the failed run's limits, so its model-call budget continues and a limit that ended a run stands. A run whose model cannot serve waits for that model (ARCH-RUNTIME-082); a headless task waits only while its process lives.
 Not: A recovery policy that retries or fails over inside a request.
 
 ## ARCH-RUNTIME-082: An agent's model is fixed for its run

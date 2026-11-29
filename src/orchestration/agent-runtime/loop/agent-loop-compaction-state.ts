@@ -85,8 +85,8 @@ interface CompactionStateInput {
   /** The standing context of the logical turn, which the fresh context records after its opening (ARCH-CONTEXT-042). */
   turnContext(): string | undefined;
   admitSurface(surface: Awaited<ReturnType<RequestToolSurfaceOwner["resolve"]>>): void;
-  /** The tools that the budget closure leaves to the request `requestsAhead` from now, or undefined outside the closure. */
-  compactionAllowedTools(requestsAhead: number): ReadonlySet<string> | undefined;
+  /** Whether the requests up to `requestsAhead` from now all precede the exhaustion turn at the run's turn cap. */
+  withinTurnBudget(requestsAhead: number): boolean;
   carryTurnEnd(): boolean;
   setMessages(messages: ConversationMessage[]): void;
   onEvent(event: StreamEvent): void;
@@ -109,13 +109,13 @@ export function createAgentLoopCompactionState(input: CompactionStateInput) {
   let freshContextTokens: number | undefined;
   let deferralReported = false;
   const estimationCache = createTokenEstimationCache();
-  const checkpointUsable = (allowed: ReadonlySet<string> | undefined): boolean => canUseCheckpoint(input.checkpoint !== undefined, input.surface.current().tools, allowed);
-  /** A reset at the next request, which runs no save round. */
-  const canCompact = (): boolean => checkpointUsable(input.compactionAllowedTools(1));
-  /** A plan is admitted only when its whole save round precedes the budget
-   *  closure, so a save round and the closure are never both active. Its
-   *  eligibility is judged once, here, and not again when it settles. */
-  const canPlan = (): boolean => checkpointUsable(input.compactionAllowedTools(SAVE_ROUND_REQUESTS));
+  const checkpointUsable = (): boolean => canUseCheckpoint(input.checkpoint !== undefined, input.surface.current().tools);
+  /** A reset at the next request, which runs no save round and so no request of the turn budget. */
+  const canCompact = (): boolean => checkpointUsable();
+  /** A plan is admitted only when its whole save round precedes the
+   *  exhaustion turn, which runs only handoff. Its eligibility is judged
+   *  once, here, and not again when it settles. */
+  const canPlan = (): boolean => checkpointUsable() && input.withinTurnBudget(SAVE_ROUND_REQUESTS);
 
   const installHistory = (messages: ConversationMessage[]): void => {
     idleCache = undefined;
@@ -167,8 +167,8 @@ export function createAgentLoopCompactionState(input: CompactionStateInput) {
       log.info("idle context reset withdrawn before preparation", { sessionId: input.options.sessionId ?? input.options.artifactScopeId, reason: signal.aborted ? "interrupted" : "disabled" });
       return;
     }
-    // The closure was judged when the plan was admitted; the surface resolved again.
-    if (!checkpointUsable(undefined)) return;
+    // The turn budget was judged when the plan was admitted; the surface resolved again.
+    if (!checkpointUsable()) return;
     const runtime = surface.providerRuntime;
     const route = runtime?.mainRoute ?? modelRequestRoute(input.options.client, input.options.providerOptions);
     const request = runtime?.admittedRequest ?? await surface.admitProviderRequest(route.client, signal);
@@ -214,7 +214,7 @@ export function createAgentLoopCompactionState(input: CompactionStateInput) {
     },
     /** The context size at which the next automatic reset runs under the
      *  pinned request's configuration, or 0 when none can run: no trigger
-     *  qualifies, or no plan can be admitted before the budget closure. Each
+     *  qualifies, or no plan can be admitted before the turn cap. Each
      *  context measurement carries it to clients. */
     effectiveTrigger(): number {
       if (planned === null && !canPlan()) return 0;
