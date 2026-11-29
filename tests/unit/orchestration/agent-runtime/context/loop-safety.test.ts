@@ -93,6 +93,25 @@ describe("agent loop safety limits", () => {
     expect(requests.map((request) => request.providerSessionKey)).toEqual(Array.from({ length: 4 }, () => "loop-safety"));
   });
 
+  test("a budget that a Resume gives the running loop replaces its cap and counts from the calls it used", async () => {
+    const toolTurn = (id: string) => ({ events: [{ kind: "tool_use", toolCall: { id, name: "bash", input: { command: `echo ${id}` } } }, { kind: "done", stopReason: "tool_use" }] satisfies ProviderStreamEvent[] });
+    let override: { revision: number; calls: number | undefined } | undefined;
+    const { client, capturedMessages } = makeCaptureClient([
+      toolTurn("tc_1"), toolTurn("tc_2"), toolTurn("tc_3"), toolTurn("tc_4"),
+      { events: [{ kind: "text_delta", text: "Summary of progress.", blockKey: "text" }, { kind: "done", stopReason: "end_turn" }] },
+    ], { onRequest: () => { override ??= { revision: 1, calls: 3 }; } });
+    const result = await runAgentLoop({
+      ...loopIdentity, tools: testBaseTools(), client,
+      systemPrompt: stableSystemPrompt("test"), instruction: "continue", executionCwd: "/scratch",
+      persistence: { history: { append: () => {} } }, seed: { kind: "fresh" }, onEvent: () => {},
+      // The budget of 2 is replaced during call 1 by 3 more calls: calls 2 to 4, then the exhaustion turn.
+      maxLLMCalls: 2, turnBudgetOverride: () => override,
+    });
+    expect(result.kind).toBe("budget_exhausted");
+    expect(capturedMessages).toHaveLength(5);
+    expect(JSON.stringify(capturedMessages[4]!.at(-1))).toContain("Budget exhausted (4 LLM calls used)");
+  });
+
   test("a run that recovery starts again at the cap goes straight to the exhaustion step, which is the one call it starts", async () => {
     const { client, capturedMessages } = makeCaptureClient([
       { events: [{ kind: "text_delta", text: "Summary of progress.", blockKey: "text" }, { kind: "done", stopReason: "end_turn" }] },

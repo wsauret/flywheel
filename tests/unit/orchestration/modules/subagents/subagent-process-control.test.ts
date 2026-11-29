@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, jest, test } from "bun:test"
 import { composeModuleServices } from "../../../../../src/infra/definitions/modules/module-service.js"
 import { bindRetainedOperationHost, composeRetainedOperationHosts } from "../../../../../src/infra/definitions/modules/retained-operation-hosts.js"
 import type { AgentOptions, AgentRunResult } from "../../../../../src/orchestration/agent-runtime/types.js"
@@ -18,6 +18,8 @@ import { loadQueueSnapshotFromReader } from "../../../../../src/workflows/vm/rec
 import { queueFactsForState } from "../../../../../src/workflows/view/view-diff.js"
 import { continuationService, createRoot, createUnstartedChild, runs, subagentChildHarnesses, type SubagentChildHarness } from "./_subagent-child-fixtures.js"
 import type { WorkflowDeliveryAddress } from "../../../../../src/orchestration/session/conversation/addressed-workflow-messages.js"
+import { RESUME_DEADLINE_MS, type ResumeWindow } from "../../../../../src/orchestration/session/control/resume-deadline.js"
+import type { ChildControlAnswer } from "../../../../../src/orchestration/module-contract/module-seams.js"
 import { fourLaneControl, wideBindings } from "../../../workflows/vm/_tree-fixtures.js"
 import { flattenWorkflowView } from "../../../../../src/workflows/vm/view/view-flatten.js"
 import { buildWorkflowControlInitializedFact } from "../../../../../src/workflows/control-facts/family.js"
@@ -74,6 +76,7 @@ async function parentWithChildren(harness: SubagentChildHarness, createAgent: Re
   const other = await harness.manager.createChat({ name: "Other" })
   const workflowControls: string[] = []
   const addresses: { action: string; address: WorkflowDeliveryAddress | undefined }[] = []
+  let resumeWork: ((window: ResumeWindow) => Promise<ChildControlAnswer>) | undefined
   const host: WorkflowLaunchHost = {
     restoreLaunchTracking: async () => { throw new Error("This fixture restores no workflow tracking") },
     commitLaunch: async () => { throw new Error("This fixture launches no workflow") },
@@ -88,10 +91,10 @@ async function parentWithChildren(harness: SubagentChildHarness, createAgent: Re
       })
     },
     launchCut: async () => ({ kind: "interrupt", by: "agent" }),
-    resumeLaunch: async (sessionId, address) => {
+    resumeLaunch: async (sessionId, address, window) => {
       addresses.push({ action: "resume", address })
       workflowControls.push(`resume ${sessionId}`)
-      return { ok: true }
+      return resumeWork && window ? resumeWork(window) : { ok: true }
     },
   }
   const continuation = continuationService(harness, createAgent)
@@ -110,6 +113,8 @@ async function parentWithChildren(harness: SubagentChildHarness, createAgent: Re
   const context = (toolUseId: string) => makeToolContext({ sessionId: root.sessionId, conversationId: root.conversationId, toolUseId, backgroundTasks: harness.backgroundTasks })
   return {
     root, subagent, workflow, other, children, context, workflowControls, continuation, addresses,
+    /** Replaces the workflow host's Resume work, which then runs in the Resume's window. */
+    holdResume: (work: (window: ResumeWindow) => Promise<ChildControlAnswer>) => { resumeWork = work },
     personInterrupt: interruptLiveChild(evidence, "person"),
     process: createProcessTool(harness.backgroundTasks, children),
     messaging: createSessionMessaging({ manager: harness.manager, projectionReader: harness.reader, eventWriter: harness.writer }, children),
@@ -195,7 +200,7 @@ describe("a parent's process control of its own children", () => {
       const interrupted = await parent.children.interrupt(parent.root.sessionId, parent.workflow, ["t2"])
       expect(interrupted).toMatchObject({ ok: false })
       expect(!interrupted.ok && interrupted.error).toContain("item t2")
-      expect(await parent.children.resume(parent.root.sessionId, parent.workflow, ["t2"])).toEqual({ ok: true })
+      expect(await parent.children.resume(parent.root.sessionId, parent.workflow, { targets: ["t2"] })).toEqual({ ok: true })
       expect(parent.addresses).toEqual([
         { action: "interrupt", address: { addressedTo: [{ _tag: "item", listNodeId: "input-mapped:node:1", itemNodeId: "input-mapped:node:1:item:2", key: "t2" }], label: "item t2" } },
         { action: "resume", address: { addressedTo: [{ _tag: "item", listNodeId: "input-mapped:node:1", itemNodeId: "input-mapped:node:1:item:2", key: "t2" }], label: "item t2" } },
@@ -226,7 +231,7 @@ describe("a parent's process control of its own children", () => {
       }
       expect(parent.addresses).toHaveLength(accepted)
       const before = parent.addresses.length
-      const unknown = await parent.children.resume(parent.root.sessionId, parent.workflow, ["missing"])
+      const unknown = await parent.children.resume(parent.root.sessionId, parent.workflow, { targets: ["missing"] })
       expect(!unknown.ok && unknown.error).toContain("Valid targets")
       expect(await parent.children.interrupt(parent.root.sessionId, parent.subagent, ["t2"])).toMatchObject({ ok: false, error: expect.stringContaining("not a workflow") })
       expect(parent.addresses).toHaveLength(before)
@@ -240,6 +245,42 @@ describe("a parent's process control of its own children", () => {
       })
     } finally {
       off()
+      await parent.continuation.close()
+      await harness.close()
+    }
+  })
+
+  // A parent's Resume answers within one minute: withdrawn, naming its wait,
+  // before its commit point, and accepted and starting after it, while the
+  // started work goes on (PI-AGENT-140).
+  test("answers a parent's Resume at its one-minute deadline as withdrawn before its commit point and as starting after it", async () => {
+    const runner = heldRunner()
+    const harness = createHarness(runner.createAgent)
+    const parent = await parentWithChildren(harness, runner.createAgent)
+    const never = new Promise<never>(() => {})
+    try {
+      jest.useFakeTimers()
+      const teardown = Promise.withResolvers<void>()
+      parent.holdResume(async (window) => {
+        teardown.resolve()
+        return window.wait("the teardown of the workflow's ended run", never)
+      })
+      const withdrawn = parent.process.execute({ action: "resume", process_id: parent.workflow }, parent.context("held-resume"))
+      await teardown.promise
+      jest.advanceTimersByTime(RESUME_DEADLINE_MS)
+      expect(await withdrawn).toEqual({ outcome: "error", content: "The Resume was withdrawn after one minute while it waited on the teardown of the workflow's ended run. Nothing changed. Resume again once that is done." })
+      const started = Promise.withResolvers<void>()
+      parent.holdResume(async (window) => {
+        window.commit()
+        started.resolve()
+        return never
+      })
+      const starting = parent.process.execute({ action: "resume", process_id: parent.workflow }, parent.context("starting-resume"))
+      await started.promise
+      jest.advanceTimersByTime(RESUME_DEADLINE_MS)
+      expect(await starting).toEqual({ outcome: "ok", content: `The Resume of child '${parent.workflow}' was accepted, and the child is starting again. Its result arrives in a notification when it finishes.` })
+    } finally {
+      jest.useRealTimers()
       await parent.continuation.close()
       await harness.close()
     }

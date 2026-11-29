@@ -1,6 +1,7 @@
 import { createSubagentDispatch } from "./execution/tool.js";
 import { MIN_DISPATCH_RATIONALE_LENGTH, subagentDescription } from "./execution/prompts.js";
 import type { CapabilityCheck } from "../../../infra/definitions/capability-text.js";
+import { turnBudgetInputSchema, type TurnBudget } from "../../../infra/definitions/turn-budget.js";
 import type { SubagentDispatchDeps } from "./execution/dispatch/dispatch-deps.js";
 import { summarizeSubagentWork } from "./execution/result/summarize-work.js";
 import { SUBAGENT_SUMMARY_ROLE_ID } from "../../config/roles.js";
@@ -46,6 +47,7 @@ function subagentInputSchema(has: CapabilityCheck) {
         type: "string",
         description: "Child working directory; a relative path resolves from yours.",
       },
+      max_llm_calls: turnBudgetInputSchema("The child's budget of LLM calls: an integer, or 'none' for no limit. Omit for its persona's default."),
     },
     required: ["persona", "rationale", "prompt"],
   }
@@ -89,7 +91,7 @@ export function subagentToolWith(execute: RuntimeTool["execute"], has: Capabilit
 /** The Resume of a child, from its parent's `process` call or a person's
  *  control: the dispatch path continued from the child's saved run, entered
  *  without a new parent tool call. */
-export function createSubagentResume(deps: SubagentDispatchDeps): (childSessionId: string, context: SubagentContext) => Promise<SubagentResult> {
+export function createSubagentResume(deps: SubagentDispatchDeps): (childSessionId: string, context: SubagentContext, turnBudget?: TurnBudget) => Promise<SubagentResult> {
   return createSubagentDispatch({ ...deps, failureSummarizerForChild: childFailureSummarizer(deps) }).resume;
 }
 

@@ -1,6 +1,7 @@
 import { Schema, SchemaTransformation } from "effect"
 import { defineFact } from "../../../infra/substrate/facts/event-registry.js"
 import { canonicalModuleIds, ModuleIdSchema, type ModuleId } from "../../../protocol/runtime/module-ids.js"
+import { TurnBudgetSchema } from "../../../infra/definitions/turn-budget.js"
 
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const PositiveInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
@@ -104,6 +105,24 @@ const ChildRunCreatedV3Schema = defineFact({
   payload: Schema.Struct({
     ...ChildRunCreatedV2Schema.fields.payload.fields,
     model: Schema.optionalKey(Schema.String),
+  }),
+})
+
+/** Version 4 lets the budget be "none": a dispatch or a Resume that sets
+ *  no turn budget (PI-AGENT-139), or the Resume of a run that ended at its
+ *  budget (PI-AGENT-019). A version-3 fact is a valid version-4 payload, so
+ *  its reader converts by reading it as is. The version-3 reader and its
+ *  old-shape test may be retired after 2027-05-29. */
+const ChildRunCreatedV4Schema = defineFact({
+  type: "child_run.created",
+  version: 4,
+  actor: Schema.Literal("flywheel"),
+  payload: Schema.Struct({
+    ...ChildRunCreatedV3Schema.fields.payload.fields,
+    budget: Schema.Struct({
+      maxTurns: TurnBudgetSchema,
+      maxTokens: NonNegativeInt,
+    }),
   }),
 })
 
@@ -293,6 +312,21 @@ const SubagentResumedSchema = defineFact({
   }),
 })
 
+/** Version 2 records the turn budget of an explicit Resume, which can set
+ *  its own (PI-AGENT-139). A recovery's continuation writes no budget and
+ *  keeps the run's recorded one (ARCH-RUNTIME-003), as every version-1 fact
+ *  reads. The version-1 reader and its old-shape test may be retired after
+ *  2027-05-29. */
+const SubagentResumedV2Schema = defineFact({
+  type: "subagent.resumed",
+  version: 2,
+  actor: Schema.Literal("flywheel"),
+  payload: Schema.Struct({
+    ...SubagentResumedSchema.fields.payload.fields,
+    maxTurns: Schema.optionalKey(TurnBudgetSchema),
+  }),
+})
+
 const ChildRunOwnershipRecoveredSchema = defineFact({
   type: "child_run.ownership.recovered", version: 1, actor: Schema.Literal("flywheel"),
   payload: Schema.Struct({ childRunId: Schema.NonEmptyString, parentSessionId: Schema.NonEmptyString, parentConversationId: Schema.NonEmptyString }),
@@ -303,6 +337,7 @@ export const SubagentRunFactSchemas = [
   ChildRunCreatedV1Schema,
   ChildRunCreatedV2Schema,
   ChildRunCreatedV3Schema,
+  ChildRunCreatedV4Schema,
   SubagentPromptedSchema,
   SubagentCompletedSchema,
   SubagentCompletedV2Schema,
@@ -312,6 +347,7 @@ export const SubagentRunFactSchemas = [
   SubagentInterruptedSchema,
   SubagentPausedSchema,
   SubagentResumedSchema,
+  SubagentResumedV2Schema,
 ] as const
 
 const SubagentRunFactSchema = Schema.Union(SubagentRunFactSchemas)

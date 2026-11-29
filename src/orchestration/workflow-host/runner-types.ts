@@ -1,3 +1,4 @@
+import type { TurnBudget } from "../../infra/definitions/turn-budget.js"
 import type { WorkflowView } from "../../workflows/view/types.js"
 import type { WorkflowVmHostFailure } from "../../workflows/vm/host/host-types.js"
 import type { Runner } from "../agent-runtime/runner/runner-types.js"
@@ -80,8 +81,12 @@ export interface WorkflowRunner extends Runner {
    *  admits the modules this run was admitted for: the requirement closure of
    *  the definition revision the run captured, which a live Resume keeps
    *  (ARCH-WORKFLOWS-031). The person's messages that wait for the agent continue it;
-   *  with none, the agent continues in its own conversation. */
-  handBack(address?: WorkflowDeliveryAddress): Promise<WorkflowHandBack>
+   *  with none, the agent continues in its own conversation. A failed agent
+   *  that the Resume reopens runs with `turnBudget` when it sets one.
+   *  `commit` is the Resume's commit point (PI-AGENT-140), which the
+   *  hand-back calls after its admission and its reads, just before it
+   *  continues an agent. */
+  handBack(address?: WorkflowDeliveryAddress, resume?: { readonly turnBudget?: TurnBudget; readonly commit?: () => void }): Promise<WorkflowHandBack>
   /** Continues the agent a person interrupted with their messages that wait
    *  for it, once the modules the run requires are on. A message waits when
    *  the person sends it while such a module is off. Does nothing while a

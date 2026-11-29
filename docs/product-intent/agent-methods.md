@@ -208,11 +208,19 @@ When a model response stalls while composing an oversized operation, Flywheel re
 
 ## PI-AGENT-019: Subagent budget caps are reported honestly
 
-When a subagent stops at its turn budget, the parent agent and every client see a partial result, distinct from a completed or failed run, so unfinished work is never read as done. The turn budget counts every model request of the dispatch, including requests of runs that recovery started again after a provider fault; only an explicit Resume starts a new budget.
+When a subagent stops at its turn budget, the parent agent and every client see a partial result, distinct from a completed or failed run, so unfinished work is never read as done. The turn budget counts every model request of the dispatch, including requests of runs that recovery started again after a provider fault; only an explicit Resume starts a new budget. An explicit Resume of a run that ended at its turn budget runs with no turn budget, unless the Resume sets one.
 
 ## PI-AGENT-138: A turn budget asks an agent to wrap up
 
 An agent's turn budget asks it to finish. Near the budget it is told to wrap up, and at the budget it writes its handoff. A workflow agent that reaches its budget finishes with its handoff and keeps all its work. Reaching the budget never fails the agent or its workflow.
+
+## PI-AGENT-139: A person or the dispatching agent can override a turn budget
+
+An agent's persona sets its default turn budget. The dispatching agent can set another budget, or no budget, when it starts a subagent, in a workflow file for a phase or one agent, and when it resumes an agent. A person overrides a budget by telling the agent. The budget that applies is recorded with the run.
+
+## PI-AGENT-140: Resume answers within one minute
+
+Every Resume, from an agent or from a client, answers within one minute. A Resume that has not committed by then is withdrawn and says so, and nothing changes. A Resume that has committed answers that the work is starting, and that work continues and reports its own end.
 
 ## PI-AGENT-020: A child can be interrupted and resumed
 
@@ -492,7 +500,7 @@ Flywheel saves a skill it learns on its own only when an independent check appro
 
 ## PI-AGENT-041: A spent workflow budget pauses before the next attempt
 
-A workflow's configured budget limits its attempts, tokens, and wall-clock time since launch, and a chat has no workflow budget. The token limit counts only provider-reported tokens of the workflow's own agents and auxiliary usage, not of their subagents. Flywheel checks the budget only before an attempt starts, so running agents finish and the next start is refused, which pauses the workflow. The pause reason names how many requests the run made without a usage report, and a Resume while the budget is spent is refused before anything continues.
+A workflow's configured budget limits its attempts, tokens, and wall-clock time since launch, and a chat has no workflow budget. The token limit counts only provider-reported tokens of the workflow's own agents and auxiliary usage, not of their subagents. Flywheel checks the budget only before an attempt starts, so running agents finish and the next start is refused, which pauses the workflow. The pause reason names how many requests the run made without a usage report. An explicit Resume continues a workflow that its spent budget paused, and the limit that paused it no longer pauses that run.
 
 ## PI-AGENT-042: Repeated restarts without progress pause a workflow
 

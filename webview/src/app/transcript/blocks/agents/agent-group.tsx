@@ -1,6 +1,6 @@
 import { createMemo, createSignal, Show, useContext } from "solid-js"
 import { agentGroupClockRuns, agentGroupInFlight } from "../../../../../../src/protocol/client/work/agent-group-summary.js"
-import { childCardStatus, dispatchInterrupt, resumeMutation, subagentCardControls } from "../../../../../../src/protocol/client/work/session-controls.js"
+import { childCardStatus, dispatchInterrupt, resumeMutation, resumeStartingNotice, subagentCardControls } from "../../../../../../src/protocol/client/work/session-controls.js"
 import { subagentCard } from "../../../../../../src/protocol/client/work/subagent-line.js"
 import { parseSessionLink } from "../../../../../../src/protocol/client/session/session-links.js"
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../../../src/protocol/runtime/app-service-types.js"
@@ -63,6 +63,8 @@ export function AgentGroup(props: {
       } else {
         const result = await client.connection.dispatch(resumeMutation(target))
         if (!result.ok) throw new Error(result.error)
+        const starting = resumeStartingNotice(result)
+        if (starting) client.report("info", starting)
       }
     })
   }

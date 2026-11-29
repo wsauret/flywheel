@@ -104,9 +104,9 @@ describe("workflow session facts", () => {
       ...drafts,
       buildWorkflowControlCommittedFact("proposal", { type: "START" }),
     ].map(parseWorkflowSessionFact);
-    expect(initialized.version).toBe(12);
+    expect(initialized.version).toBe(13);
     expect(drafts.find(({ type }) => type === "workflow.reassessed")?.version).toBe(3);
-    expect(facts.at(-1)?.version).toBe(14);
+    expect(facts.at(-1)?.version).toBe(15);
 
     expect(facts.map(({ type }) => type)).toEqual([
       "workflow.control.initialized",
@@ -153,7 +153,7 @@ describe("workflow session facts", () => {
     if (root.type !== "workflow.control.recovered") throw new Error("Expected recovery root");
     const attempt = historicalAttemptRecoveredFact("attempt", "conversation");
 
-    expect(root.version).toBe(12);
+    expect(root.version).toBe(13);
     expect(parseWorkflowSessionFact(root)).toEqual(root);
     // Version 1 control is frozen with the inert issue and seal lists.
     const v1 = { ...root, version: 1, payload: { ...root.payload, control: { ...controlBeforePhases(paused), issues: [], seals: [] } } };
@@ -368,9 +368,43 @@ describe("workflow session facts", () => {
     for (const event of [{ type: "RECOVER", progressed: ["attempt"] }, { type: "RESUME", readers: { report: { reads: ["node"], transient: true } } }] as const) {
       const current = buildWorkflowControlCommittedFact("proposal", event);
       if (current.type !== "workflow.control.committed") throw new Error("Expected a committed fact");
-      expect(current.version).toBe(14);
+      expect(current.version).toBe(15);
       expect(committedWorkflowEvent(current)).toEqual(event);
     }
+  });
+
+  // Turn budgets came with encoding 15, control version 13, and attempt.failed
+  // version 4. A stored fact of an earlier version still reads as before, and
+  // its frozen shape refuses a budget, so an older build never meets one
+  // there (PI-AGENT-019, ARCH-RUNTIME-003).
+  it("reads facts from before turn budgets as before, refuses a budget in them, and records budgets only at the current versions", () => {
+    const budgeted = { ...control(), attempts: control().attempts.map((attempt) => ({ ...attempt, state: { _tag: "failed" as const, reason: "spent", budgetEnded: true as const }, turnBudget: "none" as const })) };
+    const initialized = buildWorkflowControlInitializedFact(budgeted);
+    expect(parseWorkflowSessionFact(initialized)).toEqual(initialized);
+    expect(() => parseWorkflowSessionFact({ ...initialized, version: 12 })).toThrow();
+    const before = { ...initialized, version: 12, payload: { control: { ...initialized.payload.control, attempts: control().attempts } } };
+    expect<unknown>(parseWorkflowSessionFact(before)).toEqual(before);
+
+    for (const event of [
+      { type: "ATTEMPT_STARTED", attemptId: "attempt", conversationId: "conversation", turnBudget: 40 },
+      { type: "RESUME", readers: {}, turnBudget: "none" },
+      { type: "ATTEMPT_FAILED", failure: { attemptId: "attempt", kind: "missing_handoff", reason: "spent", conversationId: "conversation", budgetEnded: true } },
+    ] as const) {
+      const current = buildWorkflowControlCommittedFact("proposal", event);
+      expect(current.version).toBe(15);
+      expect(parseWorkflowSessionFact(current)).toEqual(current);
+      expect(() => parseWorkflowSessionFact({ ...current, version: 14 })).toThrow();
+    }
+    const stored = { type: "workflow.control.committed", version: 14, actor: "flywheel", payload: { proposalId: "proposal", event: { type: "ATTEMPT_STARTED", attemptId: "attempt", conversationId: "conversation" } } } as const;
+    const fact = parseWorkflowSessionFact(stored);
+    if (fact.type !== "workflow.control.committed") throw new Error("Expected a committed fact");
+    expect(committedWorkflowEvent(fact)).toEqual(stored.payload.event);
+    expect<unknown>(buildWorkflowControlCommittedFact("proposal", committedWorkflowEvent(fact), 14)).toEqual(stored);
+
+    const failed = buildAttemptFailedFact("step", "missing_handoff", "spent", 15, undefined, true);
+    expect(failed).toEqual({ type: "attempt.failed", version: 4, actor: "flywheel", payload: { attemptId: "step", kind: "missing_handoff", reason: "spent", budgetEnded: true } });
+    expect(buildAttemptFailedFact("step", "missing_handoff", "spent", 14, undefined, true).version).toBe(3);
+    expect(() => parseWorkflowSessionFact({ ...failed, version: 3 })).toThrow();
   });
 
   it("rejects the retired context fact version", () => {

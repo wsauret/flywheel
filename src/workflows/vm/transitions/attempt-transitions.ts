@@ -7,6 +7,7 @@ import type { VmLifecycle } from "../control/control-types.js";
 import { CURRENT_PROPOSAL_ENCODING, type WorkflowProposalEvent, type WorkflowProposalEncoding } from "../../control-facts/events.js";
 import { admitsAnotherAttempt, readyAttempt, refreshFrontier } from "../graph/frontier.js";
 import { attemptIdOf, type Attempt, type LogicalNode } from "../../control-facts/graph-types.js";
+import type { TurnBudget } from "../../../infra/definitions/turn-budget.js";
 import { replaceNode, withAttemptOrderedAccounting, withNodeState } from "../graph/graph-changes.js";
 import { attemptScope, attemptVote, decideConditions, expandReadyList, needsFailedWork, openReadyContainers, settleContainers, UNFINISHED_NODE_STATES } from "./list-transitions.js";
 import { applyReassessment, failNode, settleNode } from "./reassessment.js";
@@ -228,6 +229,7 @@ export function executionInput(attempt: Attempt, control: CommittedWorkflowContr
     priorRetryFeedback: attempt.priorRetryFeedback,
     item: attempt.item,
     ...(vote === undefined ? {} : { vote }),
+    ...(attempt.turnBudget === undefined ? {} : { turnBudget: attempt.turnBudget }),
     scope: attemptScope(control, attempt, encoding),
   };
 }
@@ -277,11 +279,16 @@ export function prepareExecution(input: CommittedWorkflowControl, encoding: Work
 /** Start one ready attempt beside the attempts that run already. It refuses
  *  an attempt that is not ready, an attempt whose node runs another attempt,
  *  and a start past the author's `max_parallel`. */
+/** Starts the ready attempt `attemptId` in `conversationId`. The attempt
+ *  keeps its own turn budget, such as one that a Resume gave it, and
+ *  otherwise records `turnBudget`, the effective budget that its start
+ *  resolved (ARCH-RUNTIME-003). */
 export function startExecution(
   input: CommittedWorkflowControl,
   attemptId: string,
   conversationId: string,
   encoding: WorkflowProposalEncoding = CURRENT_PROPOSAL_ENCODING,
+  turnBudget?: TurnBudget,
 ): PreparedExecution {
   const prepared = prepareExecution(input, encoding);
   if (!admitsAnotherAttempt(prepared.control)) {
@@ -289,11 +296,8 @@ export function startExecution(
   }
   const selected = readyAttempt(prepared.control, attemptId);
   if (!selected) throw new Error(`Workflow invariant rejected attempt start "${attemptId}": attempt is not ready`);
-  let control = replaceAttempt(prepared.control, selected.id, (attempt) => ({
-    ...attempt,
-    state: { _tag: "running" },
-    conversationId,
-  }));
+  const budget = selected.turnBudget ?? turnBudget;
+  let control = replaceAttempt(prepared.control, selected.id, (attempt) => ({ ...attempt, state: { _tag: "running" }, conversationId, ...(budget === undefined ? {} : { turnBudget: budget }) }));
   control = replaceNode(control, selected.logicalNodeId, (node) => withNodeState(node, { _tag: "running" }));
   return { control: { ...control, status: "executing" }, facts: [...prepared.facts, buildAttemptStartedFact(selected.id)] };
 }
@@ -615,7 +619,7 @@ function failStep(
   const reason = refusedRetry === null ? failure.reason : `${failure.reason}. ${refusedRetry}`;
   let proposed = replaceAttempt(control, current.id, (attempt) => ({
     ...attempt,
-    state: { _tag: "failed", reason },
+    state: { _tag: "failed", reason, ...(failure.budgetEnded ? { budgetEnded: true as const } : {}) },
     // A conversation that outgrew the context window cannot hold the attempt
     // again, so a Resume (`reopenFailedNodes`) starts it in a new one, as
     // the pause before encoding 8 did.
@@ -626,7 +630,7 @@ function failStep(
   return {
     committed: prepared.control,
     nextLifecycle: lifecycleFor(prepared.control),
-    facts: [buildAttemptFailedFact(current.id, failure.kind, reason, encoding, failure.toolUses), ...prepared.facts],
+    facts: [buildAttemptFailedFact(current.id, failure.kind, reason, encoding, failure.toolUses, failure.budgetEnded), ...prepared.facts],
     eventKey: `attempt-failed:${current.id}:${failure.kind}`,
   };
 }

@@ -6,7 +6,7 @@ import type { SessionDetailCache } from "../adapters/session-detail-cache.js"
 export interface SubagentControls {
   readonly details: Pick<SessionDetailCache, "retain" | "view">
   readonly client: Pick<RuntimeClient, "dispatch">
-  readonly report: (message: string, variant: "warning" | "error") => void
+  readonly report: (message: string, variant: "info" | "warning" | "error") => void
 }
 
 const SubagentControlsContext = createContext<SubagentControls>()

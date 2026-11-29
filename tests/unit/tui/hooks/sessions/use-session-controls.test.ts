@@ -82,6 +82,17 @@ describe("session controls hook", () => {
     expect(child.dispatched).toEqual([{ type: "subagent.interrupt", sessionId: "subagent-1" }])
   })
 
+  test("tells the person that a Resume its deadline answered is starting, and says nothing for an ordinary Resume", async () => {
+    const starting = harness(row("subagent", ["subagent.resume", "session.delete"]), () => ({ ok: true, starting: true }))
+    starting.hook.resume()
+    await settle()
+    expect(starting.toasts).toEqual(["Resume was accepted. The work is starting."])
+    const ordinary = harness(row("subagent", ["subagent.resume", "session.delete"]))
+    ordinary.hook.resume()
+    await settle()
+    expect(ordinary.toasts).toEqual([])
+  })
+
   test("stops through the parent's tool call, never the session itself", async () => {
     const workflow = harness(row("subagent", ["subagent.interrupt", "background.terminate"], { sessionId: "parent-1", toolUseId: "tool-1" }), undefined, "generating")
     expect(workflow.hook.offered()).toEqual({ primary: "interrupt", stop: true })

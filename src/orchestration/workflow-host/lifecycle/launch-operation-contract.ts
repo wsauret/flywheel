@@ -4,6 +4,8 @@ import type { ChildCut } from "../../session/control/child-continuation.js"
 import type { WorkflowLaunchAgentModels } from "../../../infra/definitions/workflow/workflow-types.js"
 import type { WorkflowDeliveryAddress } from "../../session/conversation/addressed-workflow-messages.js"
 import type { BackgroundWorkTracking } from "../../session/control/background-work/background-work.js"
+import type { TurnBudget } from "../../../infra/definitions/turn-budget.js"
+import type { ResumeWindow } from "../../session/control/resume-deadline.js"
 
 /** The in-flight kind of a workflow launch that a parent chat accepted and
  *  has not published yet. */
@@ -65,10 +67,11 @@ export interface WorkflowLaunchHost {
   launchCut(childSessionId: string, address?: WorkflowDeliveryAddress): Promise<ChildCut | undefined>
   /** The parent agent's Resume of the workflow its call launched. It is
    *  admitted only when `parentMayContinue` admits the latest cut, and then
-   *  continues the workflow as a person's Resume does. An abort of
-   *  `signal` before the new run starts rejects with its reason and starts
-   *  nothing. */
-  resumeLaunch(childSessionId: string, address?: WorkflowDeliveryAddress, signal?: AbortSignal): Promise<ChildControlAnswer>
+   *  continues the workflow as a person's Resume does. When `window`
+   *  closes before the new run starts, the Resume rejects with its reason
+   *  and starts nothing. `turnBudget` is the budget of the agents that the Resume runs
+   *  again in a new attempt, in place of their default (PI-AGENT-139). */
+  resumeLaunch(childSessionId: string, address?: WorkflowDeliveryAddress, window?: ResumeWindow, turnBudget?: TurnBudget): Promise<ChildControlAnswer>
 }
 
 export const workflowLaunchHost = retainedOperationHostHandle<WorkflowLaunchHost>(WORKFLOW_LAUNCH_OPERATION_KIND)

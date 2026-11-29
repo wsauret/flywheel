@@ -9,6 +9,8 @@ import type { ModuleId } from "../../../../../protocol/runtime/module-ids.js"
 import type { SubagentDispatchDeps } from "./dispatch-deps.js"
 import type { ChildSessionResumeAttempt } from "../../../../module-contract/module-seams.js"
 import { readSubagentRuns } from "../../history/subagent-run-projection.js"
+import type { TurnBudget } from "../../../../../infra/definitions/turn-budget.js"
+import { waitWithin, type ResumeWindow } from "../../../../session/control/resume-deadline.js"
 
 export interface SubagentInput {
   [key: string]: unknown
@@ -35,6 +37,10 @@ export interface SubagentContext {
   capabilityAccess?: CapabilityAccess
   /** The dispatcher's agent check, for the text of a refusal that only it reads. */
   capabilities?: CapabilityCheck
+  /** The deadline window of a Resume (PI-AGENT-140). It bounds only the
+   *  waits before the child's publication, which is its commit point, and
+   *  never the run: `signal` is the run's lifetime. */
+  resumeWindow?: ResumeWindow
 }
 
 /** The saved run that a Resume continues: the same run after a cut, or a
@@ -51,7 +57,10 @@ export interface ContinuationTarget {
   readonly capabilityGrant: NonNullable<CapabilityAccess["grant"]>
   readonly admittedModuleIds: readonly ModuleId[]
   readonly skillsRevision: number
-  readonly maxTurns: number
+  /** The continued run's budget, which `resumeSubagentSession` decides. */
+  readonly maxTurns: TurnBudget
+  /** The budget that the run's conversation last stated: its recorded one. */
+  readonly statedMaxTurns: TurnBudget
   readonly maxTokens: number
 }
 
@@ -65,21 +74,25 @@ type ContinueDispatch = (
 /** Continues a non-completed direct child from its saved inputs and history.
  *  The parent's `process` Resume and a person's Resume control both retain
  *  the original parent binding. A settled attempt, such as a run that
- *  failed, gets a new run without replacing its result. */
+ *  failed, gets a new run without replacing its result. The continued run's
+ *  budget is `turnBudget`, the Resume's `max_llm_calls`, when it sets one.
+ *  Otherwise a run that ended at its budget, a partial result, continues
+ *  with no budget (PI-AGENT-019), and any other run keeps its recorded one. */
 export async function resumeSubagentSession(
   childSessionId: string,
   context: SubagentContext,
   deps: SubagentDispatchDeps,
   dispatch: ContinueDispatch,
+  turnBudget?: TurnBudget,
 ): Promise<SubagentResult> {
-  const saved = deps.sessionEventStore ? (await readSubagentRuns(deps.sessionEventStore, childSessionId)).at(-1) : undefined
+  const saved = deps.sessionEventStore ? (await waitWithin(context.resumeWindow, "the child's saved run", readSubagentRuns(deps.sessionEventStore, childSessionId))).at(-1) : undefined
   const parentConversationId = saved?.parentConversationId ?? context.conversationId
   if (!parentConversationId) throw new Error("Subagent resume requires a parent conversation id")
-  const resume = await deps.subagentSessions.prepareResume({
+  const resume = await waitWithin(context.resumeWindow, "the child's saved run", deps.subagentSessions.prepareResume({
     childSessionId,
     parentSessionId: deps.sessionId,
     parentConversationId,
-  })
+  }))
   if (!resume.ok) return { content: resume.error, outcome: "error" }
   try {
     if (!deps.agentRegistry.has(resume.run.agentType)) return { outcome: "error", content: `Subagent persona '${resume.run.agentType}' is not available to this caller` }
@@ -106,7 +119,8 @@ export async function resumeSubagentSession(
       capabilityGrant: resume.run.capabilityGrant,
       admittedModuleIds: resume.run.admittedModuleIds,
       skillsRevision: resume.run.skillsRevision,
-      maxTurns: resume.run.maxTurns,
+      maxTurns: turnBudget ?? (resume.run.status === "partial" ? "none" : resume.run.maxTurns),
+      statedMaxTurns: resume.run.maxTurns,
       maxTokens: resume.run.maxTokens,
     })
     // A refused dispatch is the answer; reporting "resumed" over it would

@@ -24,6 +24,8 @@ import { fakeModelInfos, tierAvailableModels } from "../../../../helpers/model-t
 import { roleCapture } from "../../../../helpers/role-capture.js"
 import { newTestRunner } from "../../../../helpers/agent-runner.js"
 import { processSettled } from "../../../../helpers/process-settled.js"
+import { resumeWithinDeadline } from "../../../../../src/orchestration/session/control/resume-deadline.js"
+import { maxLLMCallsOf } from "../../../../../src/infra/definitions/turn-budget.js"
 const createHarness = subagentChildHarnesses()
 
 function localClient(model: string) {
@@ -50,7 +52,10 @@ async function pausedGeneral(harness: ReturnType<typeof createHarness>) {
 }
 
 describe("explicit child Resume", () => {
-  test.each(["complete", "host-close", "before-assembly"] as const)("a resumed grandchild waits for its live subagent parent's host, or refuses if that host ends (%s)", async (ending) => {
+  // A Resume whose deadline passes while it waits on the parent's host is
+  // withdrawn and publishes nothing, also once that host assembles
+  // (PI-AGENT-140).
+  test.each(["complete", "host-close", "before-assembly", "deadline"] as const)("a resumed grandchild waits for its live subagent parent's host, or refuses if that host ends or its deadline passes (%s)", async (ending) => {
     const runner = heldRunner()
     const harness = createHarness(runner.createAgent)
     const root = await createRoot(harness.manager)
@@ -76,6 +81,21 @@ describe("explicit child Resume", () => {
       const parentRun = liveChildRun(harness.reader, parent)!.child
       const modules = parentRun.modules.bind(parentRun)
       parentRun.modules = () => { lookedUp.resolve(); return modules() }
+      let fireDeadline = (): void => {}
+      if (ending === "deadline") {
+        const withdrawn = resumeWithinDeadline({ entry: "subagent.resume", setTimer: (fire) => { fireDeadline = fire; return () => {} } }, async (window) => {
+          const result = await host.service.resume(child, { window })
+          return result.outcome === "ok" ? { ok: true } : { ok: false, error: result.content }
+        })
+        await lookedUp.promise
+        fireDeadline()
+        expect(await withdrawn).toEqual({ ok: false, error: "The Resume was withdrawn after one minute while it waited on the child's parent host. Nothing changed. Resume again once that is done." })
+        await runner.options[0]!.lifecycle.onRuntimeAssembled?.({ modules: parentHost.modules })
+        await Bun.sleep(5)
+        expect(runner.options).toHaveLength(2)
+        expect(harness.store.read({ aggregateId: `session:${child}`, types: ["subagent.resumed"] })).toEqual([])
+        return
+      }
       const resuming = host.service.resume(child)
       await lookedUp.promise
       if (ending === "before-assembly") {
@@ -120,43 +140,6 @@ describe("explicit child Resume", () => {
       expect(result.content).toContain(`Resume parent '${parent}' first`)
       expect(runner.options).toHaveLength(2)
     } finally { await host.close(); await harness.close() }
-  })
-  test.each(["same_run", "new_attempt"] as const)("withdraws %s preparation before publication when the parent host closes", async (attempt) => {
-    const runner = heldRunner()
-    const harness = createHarness(runner.createAgent)
-    const root = await createRoot(harness.manager)
-    const launch = await harness.tool(root.sessionId, { agentRegistry: repoDefinitions().personas() }).execute(
-      { persona: "general", prompt: "Inspect the saved assignment.", rationale: TEST_RATIONALE },
-      makeContext({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, conversationId: root.conversationId, availableTools: new Set(["read"]) }),
-    )
-    const child: string = JSON.parse(launch.content).session_id
-    const control = liveChildRun(harness.reader, child)!
-    if (attempt === "same_run") await control.child.interrupt("person")
-    else {
-      runner.results[0]!.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "budget_exhausted" } })
-      await control.settled
-      await harness.authority.settleReconciliation()
-    }
-    const before = await harness.reader.aggregateSeq(`session:${child}`)
-    const entered = Promise.withResolvers<void>()
-    const release = Promise.withResolvers<void>()
-    const parentHost = continuationParentHost(harness, root.sessionId, root.conversationId, runner.createAgent)
-    const host = continuationService(harness, runner.createAgent, {
-      captureProviderConnection: async () => { entered.resolve(); await release.promise; return roleCapture(["gpt-6.1-sol"]) },
-    }, async () => parentHost.runner)
-    try {
-      const resumed = host.service.resume(child)
-      await entered.promise
-      await parentHost.owner.close()
-      release.resolve()
-      expect((await resumed).outcome).toBe("error")
-      expect(await harness.reader.aggregateSeq(`session:${child}`)).toBe(before)
-      expect(runner.options).toHaveLength(1)
-    } finally {
-      release.resolve()
-      await host.close()
-      await harness.close()
-    }
   })
 
   test.each([
@@ -400,8 +383,10 @@ describe("explicit child Resume", () => {
         parentToolCallId: "original-tool", conversationId: original.conversationId, prompt: original.prompt,
         task: original.task, promptToolNames: original.promptToolNames, capabilityGrant: original.capabilityGrant,
         admittedModuleIds: original.admittedModuleIds, skillsRevision: original.skillsRevision,
-        maxTurns: original.maxTurns, maxTokens: original.maxTokens,
+        // A run that ended at its budget continues with no budget (PI-AGENT-019).
+        maxTurns: status === "partial" ? "none" : original.maxTurns, maxTokens: original.maxTokens,
       })
+      expect(calls[1]!.maxLLMCalls).toBe(status === "partial" || original.maxTurns === undefined ? undefined : maxLLMCallsOf(original.maxTurns))
       expect(attempts[1]!.childRunId).not.toBe(original.childRunId)
       const accepted = resumes.find((resume) => resume.outcome === "ok")
       expect(JSON.parse(accepted!.content)).toMatchObject({ status: "resumed", session_id: child, id: attempts[1]!.childRunId })
@@ -412,6 +397,8 @@ describe("explicit child Resume", () => {
       expect(continued.priorMessages).toContainEqual({ kind: "assistant", content: "earlier assistant work" })
       expect(continued.priorMessages.at(-1)).toMatchObject({ kind: "user", origin: "system" })
       expect(JSON.stringify(continued.priorMessages)).not.toContain("process exited unexpectedly")
+      // The recorded task states the old budget, so only a continuation whose budget changed says which applies now.
+      expect(JSON.stringify(continued.priorMessages).includes("This continued run has no turn limit")).toBe(status === "partial")
       if (status === "stopped") {
         liveChildRuns(harness.reader)[0]!.child.stop("person")
         await waitForSettled(harness, root.sessionId)
@@ -508,6 +495,7 @@ describe("explicit child Resume", () => {
     if (!prepared.ok) throw new Error(prepared.error)
     const publication: Parameters<typeof harness.authority.publishResume>[0] = {
       expectedSeq: prepared.attempt.expectedSeq,
+      maxTurns: 5,
       childSessionId,
       childConversationId,
       parentSessionId: root.sessionId,

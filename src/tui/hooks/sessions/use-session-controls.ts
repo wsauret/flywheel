@@ -1,6 +1,6 @@
 import type { RuntimeClient, SessionRow } from "../../../protocol/runtime/app-service-types.js"
 import type { StatusView } from "../../../protocol/session/status-protocol-types.js"
-import { dispatchInterrupt, isInterruptible, offeredSessionControls, resumeMutationType, stopMutation, type ControlRefusal, type OfferedSessionControls } from "../../../protocol/client/work/session-controls.js"
+import { dispatchInterrupt, isInterruptible, offeredSessionControls, resumeMutationType, resumeStartingNotice, stopMutation, type ControlRefusal, type OfferedSessionControls } from "../../../protocol/client/work/session-controls.js"
 import type { ShellServices } from "../state/shell-state.js"
 import type { Accessor } from "solid-js"
 
@@ -58,7 +58,11 @@ export function useSessionControls(deps: SessionControlsDeps): SessionControlsHo
     const row = deps.row()
     if (!row) return
     void deps.appService.dispatch({ type: resumeMutationType(row.kind), sessionId: row.id })
-      .then((result) => report("Resume failed", refusalOf(result)))
+      .then((result) => {
+        report("Resume failed", refusalOf(result))
+        const starting = resumeStartingNotice(result)
+        if (starting) deps.showToast({ message: starting, variant: "info" })
+      })
       .catch(failed("Resume failed"))
   }
 

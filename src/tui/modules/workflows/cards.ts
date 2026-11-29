@@ -1,7 +1,7 @@
 import { createContext, createSignal, useContext } from "solid-js"
 import type { RuntimeClient } from "../../../protocol/runtime/app-service-types.js"
 import type { WorkflowDetail } from "../../../protocol/modules/workflows.js"
-import { dispatchInterrupt, resumeMutation, type ControlRefusal } from "../../../protocol/client/work/session-controls.js"
+import { dispatchInterrupt, resumeMutation, resumeStartingNotice, type ControlRefusal } from "../../../protocol/client/work/session-controls.js"
 import { workflowAgentOpenTarget, type WorkflowAgentTarget } from "../../../protocol/client/work/workflow/workflow-agent.js"
 import type { WorkflowAgentState } from "../../../infra/substrate/events/output-blocks.js"
 import type { WorkflowCardChoices } from "../../../protocol/client/work/workflow/workflow-card.js"
@@ -50,7 +50,8 @@ export function createWorkflowCards(deps: {
   readonly details: { retain(workflowId: string): { release(): void }; view(workflowId: string): WorkflowDetail | undefined }
   readonly roles: WorkflowRoleReadings
   readonly client: Pick<RuntimeClient, "dispatch">
-  readonly report: (refusal: ControlRefusal) => void
+  /** Shows a refusal, or the info notice of a Resume that is starting. */
+  readonly report: (notice: { readonly reason: string; readonly variant: ControlRefusal["variant"] | "info" }) => void
   readonly openAgent: (sessionId: string, target: WorkflowAgentTarget) => void
 }): WorkflowCards {
   const [choices, setChoices] = createSignal<ReadonlyMap<string, WorkflowCardChoices>>(new Map())
@@ -73,7 +74,11 @@ export function createWorkflowCards(deps: {
       void dispatchInterrupt(deps.client, row).then((refusal) => { if (refusal !== undefined) deps.report(refusal) })
     },
     resume(row) {
-      void deps.client.dispatch(resumeMutation(row)).then((result) => { if (!result.ok) deps.report({ reason: result.error, variant: "error" }) })
+      void deps.client.dispatch(resumeMutation(row)).then((result) => {
+        if (!result.ok) deps.report({ reason: result.error, variant: "error" })
+        const starting = resumeStartingNotice(result)
+        if (starting) deps.report({ reason: starting, variant: "info" })
+      })
     },
     restart(row) {
       void deps.client.dispatch({ type: "workflow.restart", workflowId: row.workflowId }).then((result) => { if (!result.ok) deps.report({ reason: result.error, variant: "error" }) })

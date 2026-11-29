@@ -155,7 +155,7 @@ describe("action owner", () => {
     const resumed: (readonly string[] | undefined)[] = []
     const { actions } = actionsFixture({
       interrupt: (targets) => { interrupted.push(targets); return gate.promise },
-      resume: (targets) => { resumed.push(targets); return gate.promise },
+      resume: (targets) => { resumed.push(targets); return gate.promise.then(() => undefined) },
     })
     for (const control of ["interrupt", "resume"] as const) {
       actions[control](["json", "yaml"])

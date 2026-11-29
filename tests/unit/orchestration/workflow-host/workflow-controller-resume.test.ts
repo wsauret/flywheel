@@ -7,14 +7,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths"
-import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../src/infra/substrate/store/event-store-types"
+import { asAsyncEventReadSurface } from "../../../../src/infra/substrate/store/event-store-types"
 import { loadQueueSnapshotFromReader } from "../../../../src/workflows/vm/recovery/workflow-view"
-import { queueFactsForState } from "../../../../src/workflows/view/view-diff"
 import { createWorkflowController } from "../../../../src/orchestration/workflow-host/lifecycle/controller"
 import { createSessionManager } from "../../../../src/orchestration/session/manager"
 import { prepareWorkflowLaunch } from "../../../../src/orchestration/workflow-host/lifecycle/publish"
-import { createConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
-import { interruptedTurnEnd, interruptedTurnMessage, turnEndEntryId } from "../../../../src/orchestration/session/conversation/turn-end-record"
 import { commitWorkflowEvent, createMockWorkflowHosts } from "./_workflow-host-fixtures"
 import { convertWorkflowAgentSessions } from "../../../../src/orchestration/modules/workflows/migrations/workflow-agent-sessions"
 import { adoptWorkflowChildren } from "../../../../src/orchestration/modules/workflows/migrations/adopt-workflow-children"
@@ -36,6 +33,7 @@ import { WorkflowPreflightError, type WorkflowHandBack } from "../../../../src/o
 import { workflowParentBinding } from "../../../helpers/workflow-parent.js"
 import { Database } from "bun:sqlite"
 import { WHOLE_WORKFLOW, type WorkflowDeliveryAddress } from "../../../../src/orchestration/session/conversation/addressed-workflow-messages.js"
+import { resumeWithinDeadline } from "../../../../src/orchestration/session/control/resume-deadline.js"
 import { createSessionAuthAdmission, createWorkflowAuthOwner } from "../../../../src/orchestration/auth/session-auth-profile.js"
 import { workflowRunOwner, workflowRunReader } from "../../../../src/orchestration/module-contract/module-catalog.js"
 import type { WorkflowHosts } from "../../../../src/orchestration/workflow-host/host-collection.js"
@@ -148,7 +146,7 @@ describe("WorkflowController", () => {
       const controller = createWorkflowController(deps)
       const address: WorkflowDeliveryAddress = { addressedTo: [{ _tag: "agent", nodeId: "agent", definitionId: "agent" }], label: "step agent" }
       expect(await controller.resumeWorkflow("live", address)).toEqual({ kind: "resumed", sessionId: "live" })
-      expect(handBack).toHaveBeenCalledWith(address)
+      expect(handBack).toHaveBeenCalledWith(address, {})
       expect(await controller.resumeWorkflow("live", WHOLE_WORKFLOW, { wake: "planned" })).toEqual({ kind: "already_running", sessionId: "live" })
       expect(handBack).toHaveBeenCalledTimes(1)
       // A capacity wake continues only the waiting agents inside the live run, and says which continued.
@@ -157,10 +155,39 @@ describe("WorkflowController", () => {
       handBack.mockResolvedValueOnce({ kind: "not_parked" })
       expect(await controller.resumeWorkflow("live", address)).toEqual({ kind: "already_running", sessionId: "live" })
     })
+
+    // The hand-back holds the commit point of a live run's Resume, so a
+    // hand-back that outlives the deadline after its commit answers that the
+    // Resume was accepted, and the hand-back goes on (PI-AGENT-140).
+    it("answers a Resume whose hand-back outlives the deadline as accepted and starting", async () => {
+      const workflowHosts = createMockWorkflowHosts()
+      const handedBack = Promise.withResolvers<WorkflowHandBack>()
+      const reached = Promise.withResolvers<void>()
+      const handBack = mock(async (_address?: WorkflowDeliveryAddress, resume?: { readonly commit?: () => void }): Promise<WorkflowHandBack> => {
+        resume?.commit?.()
+        reached.resolve()
+        return handedBack.promise
+      })
+      workflowHosts._runners.set("live", { ...workflowRunner("live"), handBack })
+      const deps = createDeps({ manager: createMockManager(), workflowHosts })
+      await seedWorkflowRequest(deps, "live", "Live workflow")
+      const controller = createWorkflowController(deps)
+      let fire = (): void => {}
+      const resumed = resumeWithinDeadline({ entry: "workflow.resume", setTimer: (deadline) => { fire = deadline; return () => {} } }, async (window) => {
+        const result = await controller.resumeWorkflow("live", WHOLE_WORKFLOW, { explicit: "person", window })
+        return result.kind === "resumed" ? { ok: true } : { ok: false, error: result.kind }
+      })
+      await reached.promise
+      fire()
+      expect(await resumed).toEqual({ ok: true, starting: true })
+      handedBack.resolve({ kind: "continued" })
+      expect(handBack).toHaveBeenCalledTimes(1)
+    })
     // The runner of an ended run can stay registered while its parent's
     // acknowledgement is pending. A Resume of the run that a failed item
-    // agent ended still starts the failed agent again in a new run.
-    it("starts a new run of a failed item agent while the ended run's runner is still registered", async () => {
+    // agent ended, or that its spent budget paused, still continues the run
+    // in a new run, never through the ended runner (PI-AGENT-041).
+    it.each(["failed item", "budget pause"] as const)("continues a run that a %s ended in a new run while the ended run's runner is still registered", async (ending) => {
       const projectRoot = mkdtempSync(join(tmpdir(), "flywheel-controller-failed-item-"))
       trackProjectRoot(projectRoot)
       const eventReader = trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(projectRoot)))
@@ -182,10 +209,12 @@ describe("WorkflowController", () => {
       let control = await commitWorkflowEvent(commits, sessionId, workflow, { type: "START" })
       const [alpha, bad] = control.attempts
       if (!alpha || !bad) throw new Error("The fixture expands two items")
-      for (const attempt of [alpha, bad]) control = await commitWorkflowEvent(commits, sessionId, workflow, { type: "ATTEMPT_STARTED", attemptId: attempt.id, conversationId: `conversation-${attempt.id}` }, control)
+      for (const attempt of ending === "failed item" ? [alpha, bad] : [alpha]) control = await commitWorkflowEvent(commits, sessionId, workflow, { type: "ATTEMPT_STARTED", attemptId: attempt.id, conversationId: `conversation-${attempt.id}` }, control)
       control = await commitWorkflowEvent(commits, sessionId, workflow, { type: "ATTEMPT_SUCCEEDED", outcome: { attemptId: alpha.id, conversationId: `conversation-${alpha.id}`, handoff: { summary: "Alpha is done." }, reassessment: null } }, control)
-      control = await commitWorkflowEvent(commits, sessionId, workflow, { type: "ATTEMPT_FAILED", failure: { attemptId: bad.id, kind: "fatal", reason: "unauthorized", conversationId: `conversation-${bad.id}` } }, control)
-      expect(control.status).toBe("failed")
+      control = await commitWorkflowEvent(commits, sessionId, workflow, ending === "failed item"
+        ? { type: "ATTEMPT_FAILED", failure: { attemptId: bad.id, kind: "fatal", reason: "unauthorized", conversationId: `conversation-${bad.id}` } }
+        : { type: "PAUSE", reason: "Budget exhausted: Attempt limit reached (1/1).", budget: true }, control)
+      expect(control.status).toBe(ending === "failed item" ? "failed" : "paused")
 
       const workflowHosts = createMockWorkflowHosts()
       const handBack = mock(async (): Promise<WorkflowHandBack> => ({ kind: "not_parked" }))
@@ -548,98 +577,4 @@ describe("WorkflowController", () => {
 
   })
 
-  describe("resumeLaunch", () => {
-    /** A launched workflow whose current step an interrupt by `by` cut, as
-     *  its step conversation records it, with no runner live. */
-    async function interruptedLaunch(by: "person" | "agent", mixed = false) {
-      const projectRoot = mkdtempSync(join(tmpdir(), "flywheel-controller-resume-launch-"))
-      trackProjectRoot(projectRoot)
-      const eventReader = trackEventStore(createSqliteEventStore(resolveEventStoreDbFile(projectRoot)))
-      const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store: eventReader })
-      const wfDeps = makeWorkflowDeps()
-      const prepared = await prepareWorkflowLaunch({
-        authProfileId: wfDeps.activeProfileId ?? "default",
-        workflow: await fixtureWorkflow({ projectRoot }),
-        description: "Interrupted launch",
-        deps: wfDeps,
-        projectRoot,
-        definitionRevision: wfDeps.definitions.captureRevision(),
-      })
-      const sessionId = await manager.publishWorkflow({
-        id: manager.allocateId(),
-        description: prepared.description,
-        workflowDefinitionId: prepared.workflowDefinitionId,
-        initialRoles: prepared.initialRoles,
-        facts: prepared.workflowFacts,
-        launchedFrom: await workflowParentBinding(manager, { workflowDefinitionId: prepared.workflowDefinitionId }),
-      })
-      const initialQueue = await loadQueueSnapshotFromReader(asAsyncEventReadSurface(eventReader), sessionId)
-      if (!initialQueue) throw new Error("Published workflow requires an initial queue projection")
-      const [first, second, ...rest] = initialQueue.attempts
-      if (!first) throw new Error("The launch requires a workflow attempt")
-      const step = { ...first, status: "running" as const, lastConversationId: "conv-interrupted-step" }
-      const single = { ...initialQueue, attempts: [step, ...(second ? [second] : []), ...rest], tree: { ...initialQueue.tree, nodes: initialQueue.tree.nodes.map((node) => node.kind === "agent" ? { ...node, currentAttemptId: step.id } : node) } }
-      const concurrent = () => {
-        if (!second) throw new Error("Concurrent fixture requires a second attempt")
-        const sibling = { ...second, status: "running" as const, lastConversationId: "conv-parent-step" }
-        return { ...single, attempts: [step, sibling, ...rest], tree: { nodes: [
-          { id: "parallel", kind: "phase", form: "parallel", phaseId: "parallel", label: "Parallel", parentId: null, disposition: "running" },
-          { id: "person-agent", kind: "agent", definitionId: "person", label: "Person agent", parentId: "parallel", disposition: "running", attempts: 1, currentAttemptId: step.id },
-          { id: "parent-agent", kind: "agent", definitionId: "parent", label: "Parent agent", parentId: "parallel", disposition: "running", attempts: 1, currentAttemptId: sibling.id },
-        ] } } satisfies WorkflowView
-      }
-      const queue = { ...(mixed ? concurrent() : single), status: "paused" as const }
-      eventReader.appendBatch(queueFactsForState(initialQueue, queue).map((fact) => ({
-        aggregateId: `workflow:${sessionId}`, sessionId, timestamp: Date.now(), type: fact.type, version: fact.version, actor: fact.actor, payload: fact.payload,
-      })))
-      const tree = await createConversationTree({ conversationId: "conv-interrupted-step", sessionId, store: asAsyncEventReadSurface(eventReader), writer: asAsyncEventWriter(eventReader) })
-      await tree.appendMessage({ kind: "user", content: "worker prompt" })
-      const end = interruptedTurnEnd(by)
-      await tree.appendMessage({ kind: "user", content: interruptedTurnMessage(end.pausedBy, false), origin: "system" }, turnEndEntryId(end, "key"))
-      tree.dispose()
-      if (mixed) {
-        const sibling = await createConversationTree({ conversationId: "conv-parent-step", sessionId, store: asAsyncEventReadSurface(eventReader), writer: asAsyncEventWriter(eventReader) })
-        await sibling.appendMessage({ kind: "user", content: "sibling prompt" })
-        const parentEnd = interruptedTurnEnd("agent")
-        await sibling.appendMessage({ kind: "user", content: interruptedTurnMessage(parentEnd.pausedBy, false), origin: "system" }, turnEndEntryId(parentEnd, "parent-key"))
-        sibling.dispose()
-      }
-      const workflowHosts = createMockWorkflowHosts()
-      const starts = workflowHosts._startCalls
-      const controller = createWorkflowController(createDeps({
-        workflowHosts,
-        manager,
-        projectRoot,
-        eventReader: asAsyncEventReadSurface(eventReader),
-        prepareWorkflowDeps: async () => wfDeps,
-      }))
-      return { controller, sessionId, starts }
-    }
-
-    it("refuses the parent's resume of a step that a person interrupted, and resumes one that the parent interrupted", async () => {
-      const person = await interruptedLaunch("person")
-      expect(await person.controller.launchCut(person.sessionId)).toEqual({ kind: "interrupt", by: "person" })
-      expect(await person.controller.resumeLaunch(person.sessionId)).toEqual({ ok: false, error: "A person interrupted this child, so only a person can continue it, with Resume or a message." })
-
-      const agent = await interruptedLaunch("agent")
-      expect(await agent.controller.launchCut(agent.sessionId)).toEqual({ kind: "interrupt", by: "agent" })
-      expect(await agent.controller.resumeLaunch(agent.sessionId)).toEqual({ ok: true })
-    })
-
-    it("resumes only the parent's offline cut without authorizing a person's sibling park", async () => {
-      const { controller, sessionId, starts } = await interruptedLaunch("person", true)
-      const address: WorkflowDeliveryAddress = { addressedTo: [{ _tag: "agent", nodeId: "parent-agent", definitionId: "parent" }], label: "agent parent" }
-      expect(await controller.launchCut(sessionId, address)).toEqual({ kind: "interrupt", by: "agent" })
-      expect(await controller.resumeLaunch(sessionId)).toMatchObject({ ok: false })
-      expect(starts).toHaveLength(0)
-      expect(await controller.resumeLaunch(sessionId, address)).toEqual({ ok: true })
-      expect(starts[0]?.wake).toEqual(address)
-    })
-
-    it("starts an offline addressed message with only its reached wake", async () => {
-      const { controller, sessionId, starts } = await interruptedLaunch("person", true)
-      expect(await controller.sendWorkflow(sessionId, "Continue this agent", ["parent"])).toMatchObject({ kind: "delivered" })
-      expect(starts[0]?.wake).toEqual({ addressedTo: [{ _tag: "agent", nodeId: "parent-agent", definitionId: "parent" }], label: "agent parent" })
-    })
-  })
 })

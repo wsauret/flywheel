@@ -29,6 +29,7 @@ import type {
 } from "../../control-facts/events.js";
 import { reassessesRetiredFor, reassessmentIssues, reassessmentProposal, type ReassessmentControl, type ReassessmentHandoff } from "../transitions/reassessment.js";
 import type { AgentOutput } from "./agent-outcome.js";
+import type { TurnBudget } from "../../../infra/definitions/turn-budget.js";
 
 const log = Log.create({ service: "workflow-attempt" });
 
@@ -77,6 +78,9 @@ export interface AttemptExecutorDeps {
     onToolUses?: (count: number) => void,
     /** The launch seed's approved intent, sent in the workflow-shared system tier. */
     inheritedIntent?: string,
+    /** The budget that control recorded for the attempt, in place of its
+     *  record's `max_llm_calls` and its persona's default. */
+    turnBudget?: TurnBudget,
   ) => Promise<AgentOutput>;
   readonly recordInvocation: () => Promise<void>;
   readonly buildArtifactContext?: ArtifactContextBuilder;
@@ -318,7 +322,7 @@ export function createAttemptExecutor(deps: AttemptExecutorDeps): AttemptExecuto
         host.signal.throwIfAborted();
         let workerOutput: AgentOutput;
         try {
-          workerOutput = await deps.worker(attempt, brief, host.signal, host.conversationId, (count) => { toolUses = count; }, context.request.inheritedIntent);
+          workerOutput = await deps.worker(attempt, brief, host.signal, host.conversationId, (count) => { toolUses = count; }, context.request.inheritedIntent, input.turnBudget);
         } catch (error) {
           if (refusal === undefined) throw error;
           return failure(input, host.conversationId, "fatal", `fatal error - ${refusal}`);
@@ -350,6 +354,8 @@ export function createAttemptExecutor(deps: AttemptExecutorDeps): AttemptExecuto
             kind: "missing_handoff",
             reason: failureReason("handoff", error, input),
             ...(toolUses === undefined ? {} : { toolUses }),
+            // A Resume runs an agent whose run ended at its budget again with no budget (PI-AGENT-019).
+            ...(workerOutput.output === "completed" && workerOutput.budgetEnded ? { budgetEnded: true as const } : {}),
           };
         }
         // A handoff that the tool refused until its correction ran out is

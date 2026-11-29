@@ -2,6 +2,7 @@ import type { ModuleId } from "../../../module-contract/module-catalog.js"
 import type { WorkflowsMode } from "../../../../protocol/runtime/module-protocol-types.js"
 import type { PausedBy } from "../../../../infra/substrate/events/output-blocks.js"
 import type { HashMap } from "effect"
+import type { TurnBudget } from "../../../../infra/definitions/turn-budget.js"
 
 type SubagentRunStatus = "created" | "completed" | "partial" | "failed" | "interrupted" | "paused" | "cancelled" | "stopped"
 type SubagentInterruptionReason = "runtime_restarted"
@@ -34,7 +35,7 @@ export interface DurableSubagentRunCreateInput {
   tools: readonly string[]
   executionCwd: string
   budget: {
-    maxTurns: number
+    maxTurns: TurnBudget
     maxTokens: number
   }
   parentDepth: number
@@ -84,6 +85,8 @@ export interface SubagentResumeInput {
   childRunId: string
   authorizationId: string
   continuation: number
+  /** The budget that an explicit Resume sets; a recovery's continuation keeps the recorded one. */
+  maxTurns?: TurnBudget
 }
 
 export interface SubagentRunEntry {
@@ -106,7 +109,8 @@ export interface SubagentRunEntry {
   model?: string
   effort?: string
   fork?: true
-  maxTurns?: number
+  /** The budget of the run's latest start: its dispatch, or the explicit Resume that continued it. */
+  maxTurns?: TurnBudget
   maxTokens?: number
   tools: string[]
   executionCwd?: string

@@ -37,7 +37,7 @@ describe("SQLite workflow VM commit protocol", () => {
     const vm = driver({ workflow: phaseWorkflow, skills: testSkillRevision([]) })
     await vm.initialize()
     const root = vm.events().find(({ type }) => type === "workflow.control.initialized")
-    expect(root?.version).toBe(12)
+    expect(root?.version).toBe(13)
     expect(vm.committed.graph.nodes.map(({ kind }) => kind)).toEqual(["phase", "agent", "agent", "agent"])
     for (let step = 0; step < 2; step += 1) {
       await vm.startAttempt("after")

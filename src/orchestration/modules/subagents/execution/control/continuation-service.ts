@@ -5,9 +5,18 @@ import { readSubagentRuns } from "../../history/subagent-run-projection.js"
 import type { SubagentResult } from "../dispatch/control-actions.js"
 import { parentHost } from "../../../../chat/children/parent-host.js"
 import { subagentsRuntime } from "./runtime-binding.js"
+import type { TurnBudget } from "../../../../../infra/definitions/turn-budget.js"
+import { waitWithin, type ResumeWindow } from "../../../../session/control/resume-deadline.js"
+
+/** The Resume's own `max_llm_calls`, when it sets one, and its deadline
+ *  window (PI-AGENT-140). */
+export interface SubagentResumeOptions {
+  readonly turnBudget?: TurnBudget
+  readonly window?: ResumeWindow
+}
 
 export interface SubagentContinuationService {
-  resume(childSessionId: string): Promise<SubagentResult>
+  resume(childSessionId: string, options?: SubagentResumeOptions): Promise<SubagentResult>
   /** The process-service contract requires disposal; this resolver holds no resources. */
   dispose(): void
 }
@@ -20,23 +29,24 @@ type ContinuationServices = Pick<ModuleProcessServices, "executionEnvironment" |
 export function createSubagentContinuationService(services: ContinuationServices): SubagentContinuationService {
   return {
     dispose() {},
-    async resume(childSessionId) {
+    async resume(childSessionId, options = {}) {
+      const { window } = options
       if (!services.enabled()) return { outcome: "error", content: "Subagent execution is unavailable" }
       try {
-        const child = await services.sessionManager.read(childSessionId)
+        const child = await waitWithin(window, "the child's saved state", services.sessionManager.read(childSessionId))
         if (child?.kind !== "subagent") return { outcome: "error", content: "Subagent session was not found" }
-        const run = (await readSubagentRuns(services.projectionReader, childSessionId)).at(-1)
+        const run = (await waitWithin(window, "the child's saved state", readSubagentRuns(services.projectionReader, childSessionId))).at(-1)
         if (!run?.parentSessionId || !run.parentConversationId) return { outcome: "error", content: "Subagent recorded execution context is incomplete" }
-        const host = await parentHost({
+        const host = await waitWithin(window, "the child's parent host", parentHost({
           manager: services.sessionManager, sessionStore: services.sessionStore, eventReader: services.eventStore,
           openChatRunner: (id) => services.executionEnvironment().openChatRunner(id),
-        }, run.parentSessionId, run.parentConversationId)
-        const runtime = (await host?.modules())?.get(subagentsRuntime)
+        }, run.parentSessionId, run.parentConversationId))
+        const runtime = (host ? await waitWithin(window, "the child's parent host", host.modules()) : undefined)?.get(subagentsRuntime)
         if (!runtime || runtime.conversationId !== run.parentConversationId) return {
           outcome: "error", content: `Resume parent '${run.parentSessionId}' first: the child's parent host is not running.`,
         }
         const environment = services.executionEnvironment()
-        const initial = (await environment.authAdmission.admit(childSessionId)).workflowDeps
+        const initial = (await waitWithin(window, "the child's model sign-in", environment.authAdmission.admit(childSessionId))).workflowDeps
         const { bindWorkflowDepsToSession } = await import("../../../../agent-runtime/runner/workflow-deps.js")
         const deps = bindWorkflowDepsToSession(initial, {
           capture: async () => (await environment.authAdmission.admit(childSessionId)).workflowDeps,
@@ -53,7 +63,7 @@ export function createSubagentContinuationService(services: ContinuationServices
           awaitModelAccessSettled: deps.awaitModelAccessSettled,
           resolveRoles,
           moduleSelection: deps.moduleSelection,
-        })
+        }, options)
       } catch (error) {
         return { outcome: "error", content: `Subagent resume was not admitted: ${errorMessage(error)}` }
       }

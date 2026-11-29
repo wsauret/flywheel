@@ -2,6 +2,7 @@ import { Effect, Schema } from "effect";
 import { isQualifiedSkillId } from "../../infra/definitions/learning/skill-id.js";
 import { EffortSchema } from "../../infra/definitions/workflow/workflow-types.js";
 import { isWorkflowLocalId } from "../../infra/definitions/workflow/workflow-identifiers.js";
+import { TurnBudgetSchema } from "../../infra/definitions/turn-budget.js";
 import { ArtifactContractFrontmatterItemSchema, ArtifactContractsFrontmatterSchema } from "./artifact-contracts.js";
 import type { DefinitionProvenance } from "../provenance/definition-provenance.js";
 import type { LoadedBriefs } from "../definitions/brief.js";
@@ -64,6 +65,11 @@ export const AgentRecordFields = {
   writes: Schema.optionalKey(ArtifactContractsFrontmatterSchema),
   reads: Schema.optionalKey(ReadsSchema),
   retry: Schema.optionalKey(RetrySchema),
+  /** The budget of LLM calls of each run of the agent: an integer of at
+   *  least 1, or "none" for no limit. It replaces the persona's turn budget;
+   *  without it the persona's applies, and an agent with no persona has no
+   *  limit (PI-AGENT-139). */
+  max_llm_calls: Schema.optionalKey(TurnBudgetSchema),
   output: Schema.optionalKey(OutputRefSchema),
   dependencies: Schema.optionalKey(Schema.Array(SkillIdSchema)),
   subagents: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
@@ -351,7 +357,7 @@ export interface AgentRecordRef {
 
 /** The keys that a phase with `agents` gives each named agent as a default:
  *  every record key but the phase's display `name`. */
-const NAMED_AGENT_DEFAULT_KEYS = ["runs", "brief", "output", "dependencies", "subagents", "persona", "model", "effort", "retry", "reads", "writes"] as const satisfies readonly (keyof AgentRecordKeys)[];
+const NAMED_AGENT_DEFAULT_KEYS = ["runs", "brief", "output", "dependencies", "subagents", "persona", "model", "effort", "retry", "max_llm_calls", "reads", "writes"] as const satisfies readonly (keyof AgentRecordKeys)[];
 
 function isRecordKey(key: string): key is keyof AgentRecordKeys {
   return Object.hasOwn(AgentRecordFields, key);

@@ -3,7 +3,7 @@ import type { AgentInputAnswer } from "../../../../src/protocol/session/question
 import { createChatSubmissions, type ChatSubmissionResult, type ChatSubmissions, type LocalChatSubmission, type LocalRecall, type UnsentChatSubmission } from "../../../../src/protocol/client/chat/chat-submissions.js"
 import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
 import { lostWithLane } from "../../../../src/protocol/client/runtime/connection-failures.js"
-import { dispatchInterrupt, resumeMutation, sessionControls, stopMutation } from "../../../../src/protocol/client/work/session-controls.js"
+import { dispatchInterrupt, resumeMutation, resumeStartingNotice, sessionControls, stopMutation } from "../../../../src/protocol/client/work/session-controls.js"
 import { NO_PROVIDER_READY, settledProviderSetup, type ProviderSetup } from "../../../../src/protocol/client/providers/provider-setup.js"
 import { describeFailure } from "../format/failure-message.js"
 import type { HoldOutcome } from "../../../../src/protocol/client/session/held-session-details.js"
@@ -43,8 +43,9 @@ export interface SessionInput {
    *  Resume continues it (PI-INTERACTION-043, PI-INTERACTION-103, PI-INTERACTION-044,
    *  PI-AGENT-020). Workflow targets select items or agents; omitted targets act on the whole workflow. */
   interrupt(targets?: readonly string[]): Promise<void>
-  /** Continues the open session with no new message, using the same optional workflow targets as Interrupt. */
-  resume(targets?: readonly string[]): Promise<void>
+  /** Continues the open session with no new message, using the same optional workflow targets as Interrupt.
+   *  Answers the notice of a Resume that is starting (`resumeStartingNotice`), if any. */
+  resume(targets?: readonly string[]): Promise<string | undefined>
   /** Stops a session that answers a parent's tool call: the parent's
    *  `background.terminate` of that call. Cancel ends the call; a canceled
    *  subagent or workflow admits only an explicit Resume. */
@@ -212,10 +213,11 @@ export function createSessionInput(options: {
     options.refreshStatus(row.id)
     if (refusal) throw new Error(refusal.reason)
   }
-  const resumeRow = async (row: SessionRow, targets?: readonly string[]): Promise<void> => {
+  const resumeRow = async (row: SessionRow, targets?: readonly string[]): Promise<string | undefined> => {
     const result = await connection.dispatch(resumeMutation(row, targets))
     if (!result.ok) throw new Error(result.error)
     void options.hold(row.id)
+    return resumeStartingNotice(result)
   }
   return {
     submissions,
@@ -242,7 +244,7 @@ export function createSessionInput(options: {
     },
     // Each control is async, so a refusal reaches its caller as a rejection.
     async interrupt(targets) { await interruptRow(controlledRow("interrupt"), targets) },
-    async resume(targets) { await resumeRow(controlledRow("resume"), targets) },
+    async resume(targets) { return resumeRow(controlledRow("resume"), targets) },
     async stop(target) {
       const mutation = stopMutation(options.row(target))
       if (!mutation) throw new Error("This session cannot be stopped")

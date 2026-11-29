@@ -51,7 +51,7 @@ describe("child_run.created", () => {
   // with the conversion.
   test("reads a run that names the retired Claude subscription module as one that names the Agent SDK provider once", () => {
     const fact = created()
-    if (fact.type !== "child_run.created" || fact.version !== 3) throw new Error("Expected a current child run")
+    if (fact.type !== "child_run.created" || fact.version !== 4) throw new Error("Expected a current child run")
     const recorded = ["subagents", "provider-claude-subscription", "provider-claude-agent-sdk"]
     const [row] = stored([fact])
     const runs = loadSubagentRunsFromEvents([{
@@ -76,7 +76,7 @@ describe("child_run.created", () => {
   // Remove with the retired module-id conversion after 2027-04-30.
   test.each([["adhoc-workflows"], ["adhoc-workflows", "workflows"]])("reads stored workflow module ids %j as Workflows once", (...recorded) => {
     const fact = created()
-    if (fact.type !== "child_run.created" || fact.version !== 3) throw new Error("Expected a current child run")
+    if (fact.type !== "child_run.created" || fact.version !== 4) throw new Error("Expected a current child run")
     const [row] = stored([fact])
     const runs = loadSubagentRunsFromEvents([{
       ...row!,

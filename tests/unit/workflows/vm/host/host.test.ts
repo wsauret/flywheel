@@ -26,9 +26,11 @@ import {
   sequentialWorkflow,
   testHost,
   testHostDeps,
+  waitFor,
   workflow,
 } from "../host-test-support.js"
 import { loadedWorkflow } from "../../../../helpers/workflow-files.js"
+import { replayWorkflowControl } from "../../../../../src/workflows/vm/recovery/fact-fold.js"
 
 /** The cells that the commit controller retires when one commit moves the
  *  workflow view from `before` to `after` while `messages` are held. The
@@ -194,6 +196,64 @@ describe("workflow VM host", () => {
     expect(checks).toBe(3)
     expect(prepared).toBe(1)
     expect(publications).toEqual(["workflow.run.initialized"])
+  })
+
+  // A spent budget pauses the run as a budget pause. Only an explicit Resume
+  // lifts the limits that are spent then, and the lift commits with the
+  // Resume, so a refused Resume changes nothing and a later host reads the
+  // lift from control (PI-AGENT-041).
+  it("lifts the spent workflow budget only on an explicit Resume of a budget pause, in the Resume's commit", async () => {
+    const store = createMemoryStore(initialFacts())
+    const checked: string[][] = []
+    const budgetGate = async (lifted: ReadonlySet<"invocations" | "tokens" | "cost" | "wall_clock">) => {
+      checked.push([...lifted])
+      return { refusal: lifted.has("invocations") ? null : "Budget exhausted: Attempt limit reached (1/1)", spent: ["invocations" as const] }
+    }
+    expect(await testHost(store, { budgetGate }).run()).toMatchObject({ kind: "paused", reason: "Budget exhausted: Attempt limit reached (1/1)" })
+    expect(replayWorkflowControl(store.events)).toMatchObject({ status: "paused", budgetPaused: true })
+    expect(replayWorkflowControl(store.events)).not.toHaveProperty("liftedBudgetLimits")
+
+    const durableCount = store.events.length
+    expect(await testHost(store, { startMode: "operator_resume", budgetGate }).preflight()).toMatchObject({ kind: "attempt_refused" })
+    expect(store.events).toHaveLength(durableCount)
+
+    const resumed = testHost(store, {
+      startMode: "operator_resume",
+      explicitResume: {},
+      budgetGate,
+      attemptRunner: { run: async (input, active) => ({ kind: "success", attemptId: input.attemptId, conversationId: active.conversationId, handoff: { summary: "done" }, reassessment: null }) },
+    })
+    expect(await resumed.run()).toMatchObject({ kind: "completed" })
+    const resumes = store.events.map((fact) => parseProjectionFact(fact, parseWorkflowSessionFact))
+      .flatMap((fact) => fact.type === "workflow.control.committed" && fact.version === 15 && fact.payload.event.type === "RESUME" ? [fact.payload.event] : [])
+    expect(resumes).toEqual([expect.objectContaining({ liftBudget: ["invocations"] })])
+    expect(replayWorkflowControl(store.events)).toMatchObject({ status: "completed", liftedBudgetLimits: ["invocations"] })
+    expect(replayWorkflowControl(store.events)).not.toHaveProperty("budgetPaused")
+    expect(checked.at(-1)).toEqual(["invocations"])
+  })
+
+  it("records the budget that a Resume gives a running agent in committed control, for that agent only", async () => {
+    const store = createMemoryStore(initialFacts())
+    const started = Promise.withResolvers<string>()
+    const release = Promise.withResolvers<void>()
+    const host = testHost(store, {
+      attemptRunner: {
+        run: async (input, active) => {
+          started.resolve(input.attemptId)
+          await release.promise
+          return { kind: "success", attemptId: input.attemptId, conversationId: active.conversationId, handoff: { summary: "done" }, reassessment: null }
+        },
+      },
+    })
+    const result = host.run()
+    const attemptId = await started.promise
+    host.replaceTurnBudget([attemptId, "an-attempt-that-does-not-run"], 7)
+    await waitFor(() => replayWorkflowControl(store.events).attempts.find(({ id }) => id === attemptId)?.turnBudget === 7)
+    const sets = store.events.map((fact) => parseProjectionFact(fact, parseWorkflowSessionFact))
+      .flatMap((fact) => fact.type === "workflow.control.committed" && fact.payload.event.type === "TURN_BUDGET_SET" ? [fact.payload.event] : [])
+    expect(sets).toEqual([{ type: "TURN_BUDGET_SET", attemptIds: [attemptId], turnBudget: 7 }])
+    release.resolve()
+    expect(await result).toMatchObject({ kind: "completed" })
   })
 
   it("returns the committed insertion refusal after successful work, including on reattach", async () => {

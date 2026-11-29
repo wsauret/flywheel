@@ -1,3 +1,4 @@
+import type { TurnBudget } from "../../../infra/definitions/turn-budget.js"
 import { Effect, Exit, Scope } from "effect"
 import { createEmit, EventBus, type EmitFn } from "../../../infra/substrate/events/event-bus.js"
 import { EventReaderService, EventStoreWriterService } from "../../../infra/substrate/store/event-store-effect.js"
@@ -151,6 +152,7 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
       workflow: opts.workflow,
       description,
       startMode: opts.startMode,
+      ...(opts.explicitResume === undefined ? {} : { explicitResume: opts.explicitResume }),
       projectRoot,
       executionCwd,
       eventStore,
@@ -438,7 +440,7 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
     return true
   }
 
-  async function handBack(address = WHOLE_WORKFLOW): Promise<WorkflowHandBack> {
+  async function handBack(address = WHOLE_WORKFLOW, { turnBudget, commit }: { readonly turnBudget?: TurnBudget; readonly commit?: () => void } = {}): Promise<WorkflowHandBack> {
     return Log.runWithSession(sessionId, async () => {
       const refusal = await handBackRefusal()
       if (refusal) return { kind: "refused" as const, reason: refusal.reason }
@@ -446,15 +448,25 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
       // The cut that a person's message meets, so an agent that has not read
       // its durable cut yet takes the Resume as its slot's hand-back.
       const parked = (await cut(address))?.kind === "interrupt"
-      if (parked) {
-        await handOverHeldMessages(address)
-        await resume(address)
-      }
       // A failed agent that the Resume reaches runs again beside the agents
       // that run, whatever its kind of failure (PI-AGENT-072). A run that
       // its last sibling failed meanwhile reopens it no more.
       const failed = addressReachesFailedAgent(await readQueue(), address)
-      const reopened = failed && await (createdRuntime?.host.resumeFailedAgents() ?? false)
+      if (!parked && !failed) return { kind: "not_parked" as const }
+      commit?.()
+      if (parked) {
+        // The Resume's own budget reaches each agent that it hands back
+        // before a held message can continue it, and control records it so a
+        // recovered attempt keeps it (PI-AGENT-139).
+        if (turnBudget !== undefined) {
+          const handedBack = agentInputs.reached(address).filter((id) => agentInputs.evidence(id)?.cut !== undefined)
+          agentInputs.replaceTurnBudget(handedBack, turnBudget)
+          createdRuntime.host.replaceTurnBudget(handedBack, turnBudget)
+        }
+        await handOverHeldMessages(address)
+        await resume(address)
+      }
+      const reopened = failed && await (createdRuntime?.host.resumeFailedAgents(turnBudget) ?? false)
       if (reopened) log.info("workflow resumed its failed agents", { sessionId, addressKinds: address.addressedTo.map(({ _tag }) => _tag) })
       if (parked || reopened) return { kind: "continued" as const }
       return failed ? { kind: "ended" as const } : { kind: "not_parked" as const }

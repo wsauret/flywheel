@@ -38,6 +38,14 @@ describe("createBudgetNudge", () => {
     expect(nudge.trailerBytes(150)).toBe(0);
   });
 
+  it("counts a budget that starts after earlier calls from its first call", () => {
+    // A Resume gave a run that had used 40 calls 10 more: the stage starts at 40 + ceil(10 * 0.8) = 48.
+    const nudge = createBudgetNudge(50, true, 40);
+    const results = [entry("tc_1", "a")];
+    expect(nudge.applyTrailer(results, 47)).toBe(results);
+    expect(JSON.stringify(nudge.applyTrailer(results, 48))).toContain("[budget: 2 of 10 turns remain");
+  });
+
   it("preserves image parts in the last result and appends the trailer after them", () => {
     const nudge = createBudgetNudge(10, true);
     const imageBearing: ToolResultEntry = {

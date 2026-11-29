@@ -18,6 +18,7 @@ import type { PausedBy } from "../../../infra/substrate/events/output-blocks.js"
 import type { SessionManager } from "../manager.js"
 import type { SessionMetadataReader } from "../metadata/schemas.js"
 import { readSessionMetadata } from "../metadata/catalog/session-metadata-store.js"
+import type { TurnBudget } from "../../../infra/definitions/turn-budget.js"
 
 const log = Log.create({ service: "planned-session-continuation" })
 
@@ -675,6 +676,9 @@ export async function preparePlannedSessionContinuationConsumption(input: {
   readonly reader: AsyncEventStateReadSurface
   readonly sessionId: string
   readonly runId: string
+  /** The turn budget that the continued run runs with, which the
+   *  consuming fact records (PI-AGENT-139). */
+  readonly maxTurns?: TurnBudget
 }): Promise<EventStoreAppend | null> {
   const stored = decodedContinuations(
     await input.reader.readInFlight(input.sessionId, PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND),
@@ -693,6 +697,7 @@ export async function preparePlannedSessionContinuationConsumption(input: {
       childRunId: input.runId,
       authorizationId: `planned:${authority.continuation.handoffId ?? authority.row.key}`,
       continuation: (run.continuationCount ?? 0) + 1,
+      ...(input.maxTurns === undefined ? {} : { maxTurns: input.maxTurns }),
     }),
     inFlight: [{ op: "drop", kind: PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND, key: authority.row.key }],
   }

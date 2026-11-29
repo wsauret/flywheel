@@ -16,6 +16,8 @@ import { loadQueueSnapshotFromReader } from "../../../workflows/vm/recovery/work
 import { startedAgents, type StartedAgent } from "../../../workflows/vm/host/host-commit-controller.js"
 import { workflowInterruptRefusal } from "../../session/control/messaging/workflow-addressing.js"
 import { strongestInterrupt, interruptRank } from "../../session/metadata/workflow-run-record.js"
+import { maxLLMCallsOf, type TurnBudget } from "../../../infra/definitions/turn-budget.js"
+import type { TurnBudgetOverride } from "../../agent-runtime/agent-loop-types.js"
 
 /** The attempt of one agent that runs, which a held message's address
  *  reaches or not. */
@@ -58,6 +60,9 @@ export interface WorkflowAgentInput {
   /** Called once by the agent when it ends, after its writes are durable:
    *  the cells it took and did not read wait for the next agent. */
   release(): void
+  /** The budget that the last explicit Resume gave this agent as it handed
+   *  it back, which its running loop adopts at its next turn. */
+  readonly turnBudgetOverride: () => TurnBudgetOverride | undefined
 }
 
 /** The one consumer of the messages a workflow accepts, and of the notices
@@ -103,6 +108,8 @@ export interface WorkflowAgentInputs {
    *  interrupt parked: each agent that has not parked for another reason
    *  takes it as its authorizing input. The attempts that took it. */
   resume(address?: WorkflowDeliveryAddress): readonly string[]
+  /** Gives the running agents of `attemptIds` an explicit Resume's budget. */
+  replaceTurnBudget(attemptIds: readonly string[], turnBudget: TurnBudget): void
   /** A capacity wake of the agents of `conversationIds` while the workflow
    *  runs (PI-MODEL-039): each one that the runtime or a replacement cut
    *  takes it as its authorizing input, as a capacity wake's start does, and
@@ -137,6 +144,7 @@ interface Slot {
   cut: SlotCut
   announcement: AttemptInterrupt | undefined
   wakeHandBack?: () => void
+  budgetOverride?: TurnBudgetOverride
 }
 
 interface AttemptInterrupt {
@@ -345,6 +353,7 @@ export function createWorkflowAgentInputs(input: {
       const slot: Slot = { attempt, queue: new WorkflowInjectionQueue(), sole: new Set(), addressed: createHeldCellClaims(), agent: undefined, park: undefined, cut: UNREAD, announcement: undefined }
       slots.set(attempt.attemptId, slot)
       return {
+        turnBudgetOverride: () => slot.budgetOverride,
         initialize(agent, end, timestamp = Date.now()) {
           if (slot.cut.kind !== "unread") return
           slot.agent = agent
@@ -465,6 +474,11 @@ export function createWorkflowAgentInputs(input: {
       for (const slot of taken) slot.queue.enqueueResume()
       input.onChange?.()
       return taken.map(({ attempt }) => attempt.attemptId)
+    },
+    replaceTurnBudget(attemptIds, turnBudget) {
+      for (const slot of attemptIds.flatMap((id) => slots.get(id) ?? [])) {
+        slot.budgetOverride = { revision: (slot.budgetOverride?.revision ?? 0) + 1, calls: maxLLMCallsOf(turnBudget) }
+      }
     },
     continueCapacity(conversationIds) {
       const continued = new Set<string>()

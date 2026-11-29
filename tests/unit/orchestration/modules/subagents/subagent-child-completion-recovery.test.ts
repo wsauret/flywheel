@@ -538,6 +538,7 @@ describe("subagent Stop", () => {
 
     await expect(authority.publishResume({
       expectedSeq: await child.reader.aggregateSeq(`session:${child.childSessionId}`) + 1,
+      maxTurns: 5,
       childSessionId: child.childSessionId,
       childConversationId: "child-conversation",
       parentSessionId: child.parentSessionId,

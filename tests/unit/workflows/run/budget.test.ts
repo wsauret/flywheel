@@ -68,38 +68,47 @@ describe("workflowBudgetRefusal", () => {
       reader: launchedWorkflow(launchedAt),
       sessionId: "wf-1",
       nowMs: launchedAt + 3 * 60_000,
-    })).toBe("Budget exhausted: Wall-clock limit reached (3/1 minutes). The workflow paused before its next attempt.");
+    })).toEqual({ refusal: "Budget exhausted: Wall-clock limit reached (3/1 minutes). The workflow paused before its next attempt.", spent: ["wall_clock"] });
+  });
+
+  // A limit that an explicit Resume lifted no longer pauses the run, and
+  // every spent limit is still reported (PI-AGENT-041).
+  test("admits an attempt past a lifted limit, and pauses on another spent limit", async () => {
+    const gate = { budget, usage, reader: launchedWorkflow(launchedAt), sessionId: "wf-1", nowMs: launchedAt + 3 * 60_000, lifted: new Set(["wall_clock"] as const) };
+    expect(await workflowBudgetRefusal(gate)).toEqual({ refusal: null, spent: ["wall_clock"] });
+    expect((await workflowBudgetRefusal({ ...gate, budget: { ...budget, max_invocations: 1 }, usage: { ...usage, getInvocationsUsed: async () => 1 } })).refusal)
+      .toBe("Budget exhausted: Attempt limit reached (1/1). The workflow paused before its next attempt.");
   });
 
   test("reads no workflow token usage when no token limit is set", async () => {
     const reads: string[] = [];
-    expect(await workflowBudgetRefusal({
+    expect((await workflowBudgetRefusal({
       budget,
       usage: { ...usage, getTokensUsed: async () => { reads.push("tokens"); return { reported: 0, unmeasuredRequests: 0 }; } },
       reader: launchedWorkflow(launchedAt),
       sessionId: "wf-1",
       nowMs: launchedAt + 30_000,
-    })).toBeNull();
+    })).refusal).toBeNull();
     expect(reads).toEqual([]);
   });
 
   test("admits an attempt inside the wall-clock limit", async () => {
-    expect(await workflowBudgetRefusal({
+    expect((await workflowBudgetRefusal({
       budget,
       usage,
       reader: launchedWorkflow(launchedAt),
       sessionId: "wf-1",
       nowMs: launchedAt + 30_000,
-    })).toBeNull();
+    })).refusal).toBeNull();
   });
 
   test("admits the first attempt of a launch that has no committed root yet", async () => {
-    expect(await workflowBudgetRefusal({
+    expect((await workflowBudgetRefusal({
       budget,
       usage,
       reader: asAsyncEventReadSurface(inMemoryEventReader([])),
       sessionId: "wf-1",
       nowMs: launchedAt + 3 * 60_000,
-    })).toBeNull();
+    })).refusal).toBeNull();
   });
 });

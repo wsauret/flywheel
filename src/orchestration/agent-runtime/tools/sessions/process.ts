@@ -8,11 +8,16 @@ import { readBoundedSpoolTail, type BoundedSpoolTail, type RandomAccessSpool } f
 import type { AdvertisedTool, ToolContext, RuntimeTool, RuntimeToolInput, ToolResult } from "../types.js";
 import { parseWorkflowTargets } from "./workflow-targets.js";
 import { DEFAULT_WAIT_SECONDS, PROCESS_TOOL_NAME, processWaitSeconds, WAIT_CEILING_SECONDS } from "../../../session/conversation/turn-end-record.js";
+import { parseTurnBudgetInput, turnBudgetInputSchema, type TurnBudget } from "../../../../infra/definitions/turn-budget.js";
 
 /** The targeting rules that a child with addresses states beside them in its status, so they reach only an agent
  *  that has such a child (ARCH-CONTEXT-033). */
 const CHILD_ADDRESS_GUIDANCE = "These addresses name item keys and named-agent ids for targeted direction, and agent session ids for direct messages and replies. Never substitute an agent session id for this child's process id. When a workflow runs a phase over a list or a phase of named agents, name item keys or agent ids from its status in targets for interrupt and resume. Omit targets only to act on the whole workflow. Interrupt refuses the entire request if any named agent has not started; interrupt it once it runs, or interrupt the whole workflow. Unknown or finished targets refuse the action and list valid alternatives.";
 const PROCESS_TARGETS_SCHEMA = { type: "array", items: { type: "string" }, description: "interrupt or resume: item keys or agent ids from the child's status. Omit for the whole child." } as const;
+// The Resume's own budget replaces the default of every run that it starts
+// again: the recorded budget, or none after a run that ended at its budget
+// (PI-AGENT-019, PI-AGENT-139).
+const PROCESS_TURN_BUDGET_SCHEMA = turnBudgetInputSchema("resume: the budget of LLM calls of the work that the Resume starts again: an integer, or 'none' for no limit. Omit for the default.");
 const PROCESS_WAIT_TIMEOUT_SCHEMA = { type: "number", exclusiveMinimum: 0, maximum: WAIT_CEILING_SECONDS, description: `wait: seconds, from your estimate of the remaining work. Default ${DEFAULT_WAIT_SECONDS}.` } as const;
 const PROCESS_WAIT_GUIDANCE = "When everything left depends on managed work, call process with action='wait' and soft_timeout from your estimate of all remaining managed work; never poll, sleep, or stop or restart a command to wait. Completion or expiry wakes you once without stopping the work. After a wake or a status check, if nothing needs action or a reply, wait again with a fresh estimate and no visible text; do not send status chatter.";
 
@@ -26,6 +31,7 @@ function processInputSchema(workflowTargets: boolean) {
       action: { type: "string", enum: ["list", "status", "wait", "stop", "interrupt", "resume", "read_output"], default: "status" },
       soft_timeout: PROCESS_WAIT_TIMEOUT_SCHEMA,
       ...(workflowTargets ? { targets: PROCESS_TARGETS_SCHEMA } : {}),
+      max_llm_calls: PROCESS_TURN_BUDGET_SCHEMA,
       offset: { type: "integer", minimum: 0, description: "read_output: first line. Omit for the tail." },
       limit: { type: "integer", minimum: 1, description: `read_output: maximum lines. Default ${OUTPUT_LIMIT_DEFAULT}.` },
       query: { type: "string", minLength: 1, description: "read_output: only lines that contain this literal, case-sensitive text." },
@@ -269,6 +275,9 @@ export function createProcessTool(backgroundTasks: BackgroundWorkRegistry, child
       const targets = parseWorkflowTargets(input.targets);
       if (input.targets !== undefined && action !== "interrupt" && action !== "resume") return { content: "process targets are only valid for interrupt or resume.", outcome: "error" };
       if (targets === null) return { content: "process targets must be a list of item keys or agent ids, each a non-empty string.", outcome: "error" };
+      if (input.max_llm_calls !== undefined && action !== "resume") return { content: "process max_llm_calls is only valid for resume.", outcome: "error" };
+      const turnBudget = parseTurnBudgetInput(input.max_llm_calls);
+      if (!turnBudget.ok) return { content: turnBudget.error, outcome: "error" };
       if (action === "list") return { content: await processList(backgroundTasks, context, children, unattendedChat), outcome: "ok" };
       if (action === "wait") {
         // Models often name the process they mean. The wait parks on every
@@ -290,8 +299,11 @@ export function createProcessTool(backgroundTasks: BackgroundWorkRegistry, child
       // A status without an ID asks what is running: answer with the list.
       if (typeof id !== "string") return action === "status" ? { content: await processList(backgroundTasks, context, children, unattendedChat), outcome: "ok" } : id;
       const parentSessionId = context.sessionId;
+      // A Resume finds the child inside its one-minute window (PI-AGENT-140),
+      // which refuses a session that is not the caller's own child.
+      if (action === "resume" && children && parentSessionId) return childAction(children, parentSessionId, id, action, targets, context.signal, turnBudget.budget);
       const child = children && parentSessionId && await children.isChild(parentSessionId, id) ? { children, parentSessionId } : undefined;
-      if (child) return childAction(child.children, child.parentSessionId, id, action, targets, context.signal);
+      if (child) return childAction(child.children, child.parentSessionId, id, action, targets, context.signal, turnBudget.budget);
       if (action === "interrupt" || action === "resume") {
         return { content: `'${id}' is not a child that you started. action='${action}' acts only on your own children; process(action='list') lists them.`, outcome: "error" };
       }
@@ -342,6 +354,7 @@ async function childAction(
   action: "status" | "stop" | "interrupt" | "resume" | "read_output",
   targets?: readonly string[],
   signal?: AbortSignal,
+  turnBudget?: TurnBudget,
 ): Promise<ToolResult> {
   if (action === "status") {
     const status = await children.status(parentSessionId, id);
@@ -349,12 +362,17 @@ async function childAction(
   }
   if (action === "read_output") return { content: `Child '${id}' has no output stream. Use action='status' for its progress, or message_session to ask it.`, outcome: "error" };
   if (action === "resume") {
-    const answer = await children.resume(parentSessionId, id, targets, signal).catch((error: unknown) => {
+    const answer = await children.resume(parentSessionId, id, {
+      ...(targets ? { targets } : {}), ...(signal ? { signal } : {}), ...(turnBudget === undefined ? {} : { turnBudget }),
+    }).catch((error: unknown) => {
       if (signal?.aborted) return undefined;
       throw error;
     });
     if (!answer) return { content: `The Resume of child '${id}' was interrupted before the child started again. Resume it later with action='resume' if its work is still needed.`, outcome: "interrupted" };
-    return answer.ok ? { content: `Child '${id}' continues. Its result arrives in a notification when it finishes.`, outcome: "ok" } : { content: answer.error, outcome: "error" };
+    if (!answer.ok) return { content: answer.error, outcome: "error" };
+    return answer.starting
+      ? { content: `The Resume of child '${id}' was accepted, and the child is starting again. Its result arrives in a notification when it finishes.`, outcome: "ok" }
+      : { content: `Child '${id}' continues. Its result arrives in a notification when it finishes.`, outcome: "ok" };
   }
   if (action === "interrupt") {
     const answer = await children.interrupt(parentSessionId, id, targets);

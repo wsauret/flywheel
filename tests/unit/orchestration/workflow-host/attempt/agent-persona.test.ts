@@ -63,7 +63,7 @@ describe("a workflow agent that runs as a persona", () => {
       // The trial advisor default adds the advisor and the dispatch pair it needs.
       expect(run.allowedSubagentTypes.has("advisor")).toBe(true)
       expect(run.toolGrant).toEqual([...new Set([...subagent.toolNames, "subagent", "process"])])
-      expect(run.maxTurns).toBe(subagent.maxTurns)
+      expect(run.maxTurns).toBe(subagent.persona.maxTurns)
       expect(run.role).toBe(subagent.persona.kind === "persona" ? subagent.persona.role : "")
       expect(run.readOnly).toBe(!subagent.toolNames.some((tool) => tool === "write" || tool === "edit"))
       const [instructions = "", template = ""] = subagent.task.split("\n\n---\n\n")

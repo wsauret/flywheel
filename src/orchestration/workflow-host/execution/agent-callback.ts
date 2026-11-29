@@ -66,6 +66,7 @@ import { createConversationTreeWriterController, type ConversationTreeWriterCont
 import { registerLiveSessionControl } from "../../session/control/live-session-control.js"
 import { createWorkflowMemberInputs } from "./member-inputs.js"
 import { workflowMemberDelivery } from "./member-delivery.js"
+import { maxLLMCallsOf, type TurnBudget } from "../../../infra/definitions/turn-budget.js"
 
 export interface WorkerCallbackDeps {
   /** The session manager's lifecycle authority (ARCH-SESSIONS-003): an
@@ -173,7 +174,7 @@ interface WorkerCallbackControls {
   emitToAgent(attemptId: string): EmitFn | undefined
   releaseForegroundBash(toolUseId: string): boolean
   transferForegroundForReplacement(): Promise<void>
-  worker: (attempt: AttemptRow, brief: ComposeAttemptBrief, signal?: AbortSignal, conversationId?: string, onToolUses?: (count: number) => void, inheritedIntent?: string) => Promise<AgentOutput>
+  worker: (attempt: AttemptRow, brief: ComposeAttemptBrief, signal?: AbortSignal, conversationId?: string, onToolUses?: (count: number) => void, inheritedIntent?: string, turnBudget?: TurnBudget) => Promise<AgentOutput>
   /** Cuts every running agent's worker, each of which parks in its attempt
    *  and records its turn end as interrupted by `by`. The attempts whose
    *  cuts it accepted, including workers still assembling their generation. */
@@ -230,7 +231,7 @@ export function createWorkerCallback(
   // One captured prefix for all workers in this admitted workflow.
   const memorySnapshot = opts.moduleSelection.contributions.flatMap((entry) => entry.domain === "memory" ? [entry.value.snapshot({ projectRoot, accountHome: opts.accountHome })] : []).filter((value): value is string => value !== null).join("\n\n") || null
 
-  const worker = async (attempt: AttemptRow, composeBrief: ComposeAttemptBrief, signal?: AbortSignal, conversationId?: string, onToolUses?: (count: number) => void, inheritedIntent?: string): Promise<AgentOutput> => {
+  const worker = async (attempt: AttemptRow, composeBrief: ComposeAttemptBrief, signal?: AbortSignal, conversationId?: string, onToolUses?: (count: number) => void, inheritedIntent?: string, attemptTurnBudget?: TurnBudget): Promise<AgentOutput> => {
     if (!conversationId) throw new Error("worker invoked without a conversationId; workflow host must mint and persist it before invoking the attempt runner")
     const resolvedAgent = resolvedAgents.get(attempt.definitionId)
     if (!resolvedAgent) throw new Error(`worker invoked without admitted agent '${attempt.definitionId}'`)
@@ -238,6 +239,11 @@ export function createWorkerCallback(
     // subagent dispatch starts it, on the same system prompt and tool
     // surface as every other agent (refer to `agentPersonaRun`).
     const persona = agentPersonaRun({ agent: resolvedAgent, availability: opts.availability(), skills: opts.skills, sessionMessaging: opts.sessionMessaging !== undefined, modules: opts.moduleSelection })
+    // The attempt's own budget, which its start or an explicit Resume
+    // recorded, wins. An attempt from before starts recorded one reads the
+    // record's `max_llm_calls`, which wins over the persona's turn budget. An
+    // agent with none of them runs with no budget (PI-AGENT-139).
+    const turnBudget = attemptTurnBudget ?? resolvedAgent.maxLLMCalls ?? persona?.maxTurns
 
     const member = await workflowMembershipReader(opts.projectionReader).conversation(workflowId, conversationId)
     if (member?.membership.kind !== "attempt") throw new Error(`Workflow attempt ${attempt.id} has no committed session for ${conversationId}`)
@@ -481,7 +487,7 @@ export function createWorkerCallback(
         effort: selectedModel?.effort,
         requestSelection: (currentRoles) => selectModel(currentRoles) ?? { roleId: "workflow-agent" },
         roleHold,
-        ...(persona === undefined ? {} : { toolGrant: persona.toolGrant, maxLLMCalls: persona.maxTurns, ...(persona.readOnly ? { readOnly: true } : {}) }),
+        ...(persona === undefined ? {} : { toolGrant: persona.toolGrant, ...(persona.readOnly ? { readOnly: true } : {}) }), ...(turnBudget === undefined ? {} : { maxLLMCalls: maxLLMCallsOf(turnBudget) }), turnBudgetOverride: agentInput.turnBudgetOverride,
         executionCwd: opts.executionCwd,
         projectRoot,
         userDataRoot: opts.userDataRoot,

@@ -187,7 +187,7 @@ describe("workflow machine fake semantics", () => {
         type: "ATTEMPT_FAILED",
         failure: { attemptId: "attempt", kind, reason: "unauthorized", conversationId: "conversation" },
       });
-      expect(proposed.state.context.pending?.facts.map(({ type, version }) => `${type}@${version}`)).toContain("attempt.failed@3");
+      expect(proposed.state.context.pending?.facts.map(({ type, version }) => `${type}@${version}`)).toContain("attempt.failed@4");
       const failed = acknowledge(proposed);
       expect(failed.state.lifecycle).toBe("failed");
       expect(failed.state.context.committed.attempts).toHaveLength(1);

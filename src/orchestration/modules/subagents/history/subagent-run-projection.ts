@@ -114,6 +114,7 @@ function reduceSubagentRunEvent(state: SubagentRunState, event: StoredFact): Sub
         ...existing,
         status: "created",
         continuationCount: fact.payload.continuation,
+        ...("maxTurns" in fact.payload && fact.payload.maxTurns !== undefined ? { maxTurns: fact.payload.maxTurns } : {}),
         interruptedAt: undefined,
         interruptionEventId: undefined,
         interruptionReason: undefined,

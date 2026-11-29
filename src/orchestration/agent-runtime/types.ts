@@ -37,7 +37,7 @@ import type { ChildSlotRegistry } from "./request/module-services/child-slot-reg
 import type { StartModelWorkflow } from "./tools/definitions/workflow-tool.js";
 import type { CapabilityAccess, ToolProfile } from "./tools/types.js";
 import type { ModuleRuntimes } from "../../infra/definitions/modules/module-runtime.js";
-import type { AgentLoopMaintenance, AgentLoopPersistence, AgentLoopTerminal } from "./agent-loop-types.js";
+import type { AgentLoopMaintenance, AgentLoopPersistence, AgentLoopTerminal, TurnBudgetOverride } from "./agent-loop-types.js";
 import type { FinalizedCheckpointSwap } from "../session/conversation/tree/conversation-tree-writer.js";
 import type { RestoredAgentWait } from "../session/conversation/turn-end-record.js";
 import type { RecallPort } from "../../protocol/transcript/conversation-recall.js";
@@ -342,6 +342,9 @@ interface AgentBaseOptions {
     readonly acquireAuthority: (profileId: string) => Promise<UsageSettlementAuthorityLease>
   };
   maxLLMCalls?: number;
+  /** The budget that an explicit Resume gives the run while it is parked,
+   *  which replaces `maxLLMCalls` (`TurnBudgetOverride`). */
+  turnBudgetOverride?: () => TurnBudgetOverride | undefined;
   /** The model calls that the earlier runs of this turn started, which count
    *  against `maxLLMCalls`: a run that recovery starts again keeps the budget
    *  that the failed run used (ARCH-RUNTIME-003). */

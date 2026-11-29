@@ -18,6 +18,7 @@ import { failureTerminal, type AgentFailureReason, type AgentRunResult } from ".
 import type { BackgroundWorkResult, EndedWorkResult } from "../../../../session/control/background-work/background-work-types.js";
 import type { SubagentStats, SubagentTextState } from "./stream-filter.js";
 import type { SubagentToolCallRecord } from "./work-log.js";
+import type { TurnBudget } from "../../../../../infra/definitions/turn-budget.js";
 import { boundHandoff, boundText, type ResultBudget } from "./result-budget.js";
 import type { RunEnd } from "./run-end.js";
 import { describeOutputIssues } from "../../../../../workflows/output-contract/accept.js";
@@ -44,7 +45,7 @@ export interface SubagentResultContext {
   childSessionId: string;
   toolUseId: string | undefined;
   descriptionText: string;
-  maxTurns: number;
+  maxTurns: TurnBudget;
   /** Child model identity, used to attribute a degraded-provider failure to
    *  the model the child was dispatched on. */
   model?: string;

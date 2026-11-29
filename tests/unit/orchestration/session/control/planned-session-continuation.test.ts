@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
+import { readSubagentRuns } from "../../../../../src/orchestration/modules/subagents/history/subagent-run-projection.js"
 import { Database } from "bun:sqlite"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -164,7 +165,9 @@ describe("planned session continuation", () => {
     store.close()
   })
 
-  test("a version 1 row converts to an unattended child authorization a person's Resume consumes once", async () => {
+  // The consuming fact records the budget that the continued run runs with,
+  // so a Resume's own budget outlives the run's process (PI-AGENT-139).
+  test("a version 1 row converts to an unattended child authorization a person's Resume consumes once, with the budget the run continues with", async () => {
     const { store, writer } = openStore()
     await writer.append(childCreated(root))
     // The shape every ordinary shutdown wrote before replacements wrote rows of their own.
@@ -184,9 +187,10 @@ describe("planned session continuation", () => {
 
     await writer.append(prepareSessionFactAppend("child", buildSubagentPaused({ childRunId: "run", pausedBy: "runtime" })))
     const projectionReader = asAsyncEventReadSurface(store)
-    const consumption = await preparePlannedSessionContinuationConsumption({ reader: projectionReader, sessionId: "child", runId: "run" })
-    expect(consumption).not.toBeNull()
+    const consumption = await preparePlannedSessionContinuationConsumption({ reader: projectionReader, sessionId: "child", runId: "run", maxTurns: "none" })
+    expect(consumption).toMatchObject({ type: "subagent.resumed", version: 2, payload: { childRunId: "run", maxTurns: "none" } })
     await writer.append(consumption!)
+    expect((await readSubagentRuns(projectionReader, "child")).at(-1)?.maxTurns).toBe("none")
     expect(await readPlannedSessionContinuationAsync(asAsyncEventReadSurface(store), "child")).toBeNull()
     expect(await preparePlannedSessionContinuationConsumption({ reader: projectionReader, sessionId: "child", runId: "run" })).toBeNull()
 

@@ -141,6 +141,14 @@ export function resumeMutationType(kind: SessionRow["kind"]): "chat.resume" | "s
   return kind === "subagent" ? "subagent.resume" : "chat.resume"
 }
 
+/** What a person hears when the runtime accepted a Resume at its one-minute
+ *  deadline, after its commit point: the work is starting, and it reports
+ *  its own end (PI-AGENT-140). Undefined for every other answer, which a
+ *  surface shows as it shows any accepted or refused control. */
+export function resumeStartingNotice(result: { readonly ok: boolean; readonly starting?: true }): string | undefined {
+  return result.ok && result.starting === true ? "Resume was accepted. The work is starting." : undefined
+}
+
 /** Serializes Resume with workflow message targets; other session kinds remain target-free. */
 export function resumeMutation(row: Pick<SessionRow, "id" | "kind"> | Pick<WorkControlOwner, "workflowId">, targets?: readonly string[]): Extract<FrontendMutation, { type: "chat.resume" | "workflow.resume" | "subagent.resume" }> {
   return "workflowId" in row

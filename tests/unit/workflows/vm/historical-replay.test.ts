@@ -228,6 +228,15 @@ describe("historical while repeat past its last check", () => {
 // upgrade can change the documents: regenerate them then, never to admit a
 // changed contract for a stored version.
 const factContracts = {
+  "workflow.control.committed@15": "efa37ec2b6322b07cc3fec865054ef013eb2ac2e2a25adfb804155863a84986d",
+  "workflow.control.committed@14": "837c748a774197419f8b8a280a18b98fcd18f8f87be669a541d4f579e81d258b",
+  "workflow.control.committed@13": "3aa180a339d63213ae5015151d639994d4b07735802002c697ac204548c4a465",
+  "workflow.control.committed@12": "9538f7fd80d1af1f1381bef2b98a8ef39973562eef99ab5a92407c2ae04996b3",
+  "workflow.control.initialized@13": "8708c92342ed33b653477f0774d483d24427c6fa1b72defc47b081eb66eab8f5",
+  "workflow.control.initialized@12": "8fe5b0a36219ee43f788c07b3f8c8ddb65dc572816bb242df7bd44d8a409ad1f",
+  "workflow.control.recovered@13": "39392beb6ead399d8c091549bc5561e1de0f3b68011b462bebd245528244a841",
+  "workflow.control.recovered@12": "ac104a44d4a30470970e259acba7aba83bf467895dac5c11a0209049b6cf981e",
+  "attempt.failed@4": "47e073751675add74d22e77cfe55709db235c6b89b4cf0b85c79bd49e0300fa1",
   "workflow.control.committed@11": "4c675c5bd45f4fcdc6196d9aeb34b8edfefd2ae6407b689652220f5597c01fe9",
   "workflow.control.committed@10": "2863bae0b8cb17065296bcda3050fca68caff7e8950d25aa928486eb245f6624",
   "workflow.control.initialized@11": "ff09c678c7ad4a531300b65d2951adf371285fa0a5446fee24c840f0ff6551d2",
@@ -375,7 +384,7 @@ describe("paused runs from before the inert fields left control", () => {
     });
     const pending = resumed.state.context.pending;
     if (resumed.command.kind !== "commit" || !pending) throw new Error("Expected a resume proposal");
-    expect(pending.facts.map(({ type, version }) => `${type}@${version}`)).toEqual(["workflow.resumed@1", "workflow.control.committed@14"]);
+    expect(pending.facts.map(({ type, version }) => `${type}@${version}`)).toEqual(["workflow.resumed@1", "workflow.control.committed@15"]);
     expect(acknowledge(resumed).command).toMatchObject({ kind: "prepare_attempt", attempt: { attemptId, conversationId, workflowDefinitionId: workflowId } });
     // Content, persona budget, retired step scope, tool steering, persona prompt switch, scenario budget, phase grammar, and lean-prompt adoptions at most.
     expect(adopted.length).toBeLessThanOrEqual(8);
@@ -423,7 +432,7 @@ describe("paused runs from before the inert fields left control", () => {
     const proposed = transitionDecodedWorkflow(replayDecodedWorkflow(control), { type: "RESUME", readers: {} });
     const pending = proposed.state.context.pending;
     if (!pending) throw new Error("Expected a resume proposal");
-    expect(pending.facts.at(-1)?.version).toBe(14);
+    expect(pending.facts.at(-1)?.version).toBe(15);
     expect(replayWorkflowControl([unstored(root), ...pending.facts])).toEqual(pending.proposedCommitted);
   });
 });
@@ -454,7 +463,7 @@ describe("paused runs from before phase containers", () => {
     });
     const pending = resumed.state.context.pending;
     if (resumed.command.kind !== "commit" || !pending) throw new Error("Expected a resume proposal");
-    expect(pending.facts.map(({ type, version }) => `${type}@${version}`)).toEqual(["workflow.resumed@1", "workflow.control.committed@14"]);
+    expect(pending.facts.map(({ type, version }) => `${type}@${version}`)).toEqual(["workflow.resumed@1", "workflow.control.committed@15"]);
     expect(acknowledge(resumed).command).toMatchObject({ kind: "prepare_attempt", attempt: { attemptId, conversationId, workflowDefinitionId: workflowId } });
     // Content, persona budget, retired step scope, tool steering, persona prompt switch, scenario budget, phase grammar, and lean-prompt adoptions at most.
     expect(adopted.length).toBeLessThanOrEqual(8);
@@ -474,7 +483,7 @@ describe("paused runs from before phase containers", () => {
     const proposed = transitionDecodedWorkflow(replayDecodedWorkflow(control), { type: "RESUME", readers: {} });
     const pending = proposed.state.context.pending;
     if (!pending) throw new Error("Expected a resume proposal");
-    expect(pending.facts.at(-1)?.version).toBe(14);
+    expect(pending.facts.at(-1)?.version).toBe(15);
     // The root sits at sequence 10 of its store, so the commits follow it.
     const stored = pending.facts.map((fact, index) => ({ ...fact, seq: root.seq + 1 + index }));
     expect(replayWorkflowControl([root, ...stored])).toEqual(pending.proposedCommitted);
@@ -531,7 +540,7 @@ describe("paused runs from before map groups", () => {
     });
     const pending = resumed.state.context.pending;
     if (resumed.command.kind !== "commit" || !pending) throw new Error("Expected a resume proposal");
-    expect(pending.facts.map(({ type, version }) => `${type}@${version}`)).toEqual(["workflow.resumed@1", "workflow.control.committed@14"]);
+    expect(pending.facts.map(({ type, version }) => `${type}@${version}`)).toEqual(["workflow.resumed@1", "workflow.control.committed@15"]);
     expect(acknowledge(resumed).command).toMatchObject({ kind: "prepare_attempt", attempt: { attemptId, conversationId, workflowDefinitionId: workflowId, scope: { _tag: "workflow" } } });
     // Content, persona budget, retired step scope, tool steering, persona prompt switch, scenario budget, phase grammar, and lean-prompt adoptions at most.
     expect(adopted.length).toBeLessThanOrEqual(8);

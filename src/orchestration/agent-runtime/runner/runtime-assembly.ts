@@ -174,6 +174,7 @@ export async function assembleRuntimeForTurn(input: AssembleInput): Promise<Agen
     persistentProcesses: runtimeSurfaces.persistentProcesses,
     allowPersistentProcesses: runtimeSurfaces.allowPersistentProcesses,
     maxLLMCalls: options.maxLLMCalls,
+    ...(options.turnBudgetOverride ? { turnBudgetOverride: options.turnBudgetOverride } : {}),
     priorLLMCalls: options.priorLLMCalls,
     requestAudit,
     ...loopUsageSettlement({ options, conversation, settlement: usageSettlement, budgetStreamId, parentToolUseId: durableToolParentUseId }),

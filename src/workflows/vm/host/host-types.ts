@@ -1,4 +1,6 @@
 import { Schema } from "effect"
+import type { TurnBudget } from "../../../infra/definitions/turn-budget.js"
+import type { BudgetLimitKind } from "../../control-facts/committed-control.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter, GuardedAppendResult, GuardedEventStoreAppend } from "../../../infra/substrate/store/event-store-types.js"
 import type { WorkflowView } from "../../view/types.js"
 import type { WorkflowContextStore } from "../../context-bundle/context-store.js"
@@ -120,6 +122,21 @@ export interface SettlingAttempt {
 
 export interface WorkflowVmHostDeps {
   readonly startMode: WorkflowVmStartMode
+  /** Set when the explicit Resume of a person or the parent agent starts
+   *  this host. `turnBudget` is the budget that it gives the agents that it
+   *  continues or reopens (`RESUME.turnBudget`), and a Resume of a budget
+   *  pause lifts the spent limits (`RESUME.liftBudget`). */
+  readonly explicitResume?: { readonly turnBudget?: TurnBudget }
+  /** The workflow budget before each attempt (PI-AGENT-041): the pause
+   *  reason when the run spent a limit that `lifted` does not hold, or null,
+   *  with every limit that is spent now. Without it the run has no budget. */
+  readonly budgetGate?: (lifted: ReadonlySet<BudgetLimitKind>) => Promise<{ readonly refusal: string | null; readonly spent: readonly BudgetLimitKind[] }>
+  /** The effective turn budget of an attempt that starts with none of its
+   *  own: its record's `max_llm_calls`, else its persona's default. Its
+   *  start records it, so that a recovered attempt runs with the same
+   *  budget (ARCH-RUNTIME-003). Without it, the worker resolves the budget
+   *  when the attempt runs. */
+  readonly attemptTurnBudget?: (attempt: AttemptExecutionInput) => TurnBudget | undefined
   readonly sessionId: string
   readonly reader: AsyncEventStateReadSurface
   readonly writer: AsyncEventWriter
@@ -138,7 +155,8 @@ export interface WorkflowVmHostDeps {
   readonly emit: (event: WorkflowRuntimeEvent) => void | Promise<void>
   /** The conversation id of an attempt that starts without one. */
   readonly conversationId: (input: AttemptExecutionInput) => string
-  /** Why an attempt may not start now, or null when it may. */
+  /** Why an attempt may not start now, or null when it may, before the
+   *  budget (`budgetGate`). */
   readonly preAttemptPolicy: (input: AttemptExecutionInput) => string | null | Promise<string | null>
   /** The messages that the attempt read from its parent session, in reading
    *  order, from every generation of its conversation. The commit that
@@ -173,7 +191,13 @@ export interface WorkflowVmHost {
   /** A person's Resume of the failed agents while other agents of the run
    *  still run: true once the run proposes the Resume that reopens them,
    *  false when the run does not execute now or holds no failed agent to
-   *  run again. */
-  resumeFailedAgents(): Promise<boolean>
+   *  run again. `turnBudget` is the Resume's own budget of the agents that
+   *  it reopens. */
+  resumeFailedAgents(turnBudget?: TurnBudget): Promise<boolean>
+  /** Records an explicit Resume's `turnBudget` for the running attempts
+   *  `attemptIds`, the agents that it handed back while the run executes,
+   *  so a recovered attempt keeps it (ARCH-RUNTIME-003). The record commits
+   *  at the run's next turn; an attempt that ended meanwhile keeps its own. */
+  replaceTurnBudget(attemptIds: readonly string[], turnBudget: TurnBudget): void
   dispose(): Promise<WorkflowVmHostDisposeResult>
 }

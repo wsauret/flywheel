@@ -17,7 +17,7 @@ export interface SubagentRunFactWriter {
 export function buildDurableSubagentCreated(input: DurableSubagentRunCreateInput): SubagentRunFact {
   return parseSubagentRunFact({
     type: "child_run.created",
-    version: 3,
+    version: 4,
     actor: "flywheel",
     payload: {
       childSessionId: input.childSessionId,
@@ -119,7 +119,7 @@ export function buildSubagentPaused(input: SubagentPauseInput): SubagentRunFact 
 export function buildSubagentResumed(input: SubagentResumeInput): SubagentRunFact {
   return parseSubagentRunFact({
     type: "subagent.resumed",
-    version: 1,
+    version: 2,
     actor: "flywheel",
     payload: input,
   })

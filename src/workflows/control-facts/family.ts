@@ -3,6 +3,7 @@ import { createFactParser, defineFact, factTypes } from "../../infra/substrate/f
 import {
   CommittedWorkflowControlSchema,
   WorkflowControlV11Schema,
+  WorkflowControlV12Schema,
   FollowUpTransferPayloadSchema,
   IdentifiedFollowUpIdentitySchema,
   type CommittedWorkflowControl,
@@ -58,6 +59,7 @@ import {
   ReassessmentChangeSchema,
   WorkflowProposalEventSchema,
   WorkflowProposalEventV13Schema,
+  WorkflowProposalEventV14Schema,
   type DecodedWorkflowProposalEvent,
   type WorkflowProposalEncoding,
 } from "./events.js";
@@ -108,7 +110,10 @@ const WorkflowControlInitializedV10FactSchema = initializedFact(10, () => Workfl
 // repeat nodes, the `if` of a node and its skipped state, and the history
 // arms that execute control from before phases.
 const WorkflowControlInitializedV11FactSchema = initializedFact(11, () => WorkflowControlV11Schema);
-const WORKFLOW_CONTROL_INITIALIZED_VERSION = 12;
+// Version 12 holds continuation attempts and delivered handoffs. Version 13
+// holds the turn budget of each attempt and the budget-end mark of a failure.
+const WorkflowControlInitializedV12FactSchema = initializedFact(12, () => WorkflowControlV12Schema);
+const WORKFLOW_CONTROL_INITIALIZED_VERSION = 13;
 const WorkflowControlInitializedFactSchema = initializedFact(WORKFLOW_CONTROL_INITIALIZED_VERSION, () => CommittedWorkflowControlSchema);
 const WorkflowControlRecoveredV1FactSchema = defineFact({
   type: "workflow.control.recovered", version: 1, actor: ActorSchema,
@@ -142,7 +147,8 @@ const WorkflowControlRecoveredV8FactSchema = recoveredFact(8, () => WorkflowCont
 const WorkflowControlRecoveredV9FactSchema = recoveredFact(9, () => WorkflowControlV9Schema);
 const WorkflowControlRecoveredV10FactSchema = recoveredFact(10, () => WorkflowControlV10Schema);
 const WorkflowControlRecoveredV11FactSchema = recoveredFact(11, () => WorkflowControlV11Schema);
-const WORKFLOW_CONTROL_RECOVERED_VERSION = 12;
+const WorkflowControlRecoveredV12FactSchema = recoveredFact(12, () => WorkflowControlV12Schema);
+const WORKFLOW_CONTROL_RECOVERED_VERSION = 13;
 const WorkflowControlRecoveredFactSchema = recoveredFact(WORKFLOW_CONTROL_RECOVERED_VERSION, () => CommittedWorkflowControlSchema);
 const ForExpansionRejectedFactSchema = defineFact({
   type: "for.expansion_rejected", version: 1, actor: ActorSchema,
@@ -220,9 +226,16 @@ const AttemptFailedV2FactSchema = defineFact({
   type: "attempt.failed", version: 2, actor: ActorSchema, payload: AttemptFailedV2PayloadSchema,
 });
 // Version 3 adds the optional measured count. An absent count stays unknown.
-const AttemptFailedFactSchema = defineFact({
+const AttemptFailedV3FactSchema = defineFact({
   type: "attempt.failed", version: 3, actor: ActorSchema,
   payload: Schema.Struct({ attemptId: IdSchema, kind: Schema.Literals([...AUTHORED_HANDOFF_FAILURES, "transient", "context_overflow", "fatal"]), reason: Schema.NonEmptyString, toolUses: Schema.optionalKey(NonNegativeIntSchema) }),
+});
+// Version 4 adds `budgetEnded`, which marks an attempt whose run ended at its
+// turn budget before it failed. A failure of version 3 or earlier reads as a
+// run that did not end at its budget.
+const AttemptFailedFactSchema = defineFact({
+  type: "attempt.failed", version: 4, actor: ActorSchema,
+  payload: Schema.Struct({ ...AttemptFailedV3FactSchema.fields.payload.fields, budgetEnded: Schema.optionalKey(Schema.Literal(true)) }),
 });
 const AttemptStartedFactSchema = defineFact({
   type: "attempt.started", version: 1, actor: ActorSchema, payload: Schema.Struct({ attemptId: IdSchema }),
@@ -360,6 +373,10 @@ const WorkflowControlCommittedV12FactSchema = committedFact(12, WorkflowProposal
 // continuation. Version 14 names the progressed attempts of a RECOVER, so
 // versions 10 to 13 hold its frozen arm (`WorkflowProposalEventV13Schema`).
 const WorkflowControlCommittedV13FactSchema = committedFact(13, WorkflowProposalEventV13Schema);
+// Version 15 records turn budgets: the effective budget of each started
+// attempt, the budget of a Resume, and the budget-end mark of a failure.
+// Version 14 holds none of them (`WorkflowProposalEventV14Schema`).
+const WorkflowControlCommittedV14FactSchema = committedFact(14, WorkflowProposalEventV14Schema);
 const WorkflowControlCommittedFactSchema = committedFact(CURRENT_PROPOSAL_ENCODING, WorkflowProposalEventSchema);
 const DefinitionIdentityMigratedFactSchema = defineFact({
   type: "workflow.definition_identity.migrated", version: 1, actor: ActorSchema,
@@ -385,6 +402,7 @@ export const WorkflowControlFactSchemas = [
   WorkflowControlInitializedV9FactSchema,
   WorkflowControlInitializedV10FactSchema,
   WorkflowControlInitializedV11FactSchema,
+  WorkflowControlInitializedV12FactSchema,
   WorkflowControlInitializedFactSchema,
   WorkflowControlRecoveredV1FactSchema,
   WorkflowControlRecoveredV2FactSchema,
@@ -397,6 +415,7 @@ export const WorkflowControlFactSchemas = [
   WorkflowControlRecoveredV9FactSchema,
   WorkflowControlRecoveredV10FactSchema,
   WorkflowControlRecoveredV11FactSchema,
+  WorkflowControlRecoveredV12FactSchema,
   WorkflowControlRecoveredFactSchema,
   ForExpansionRejectedFactSchema,
   ForExpandedFactSchema,
@@ -407,6 +426,7 @@ export const WorkflowControlFactSchemas = [
   GroupSettledFactSchema,
   AttemptFailedV1FactSchema,
   AttemptFailedV2FactSchema,
+  AttemptFailedV3FactSchema,
   AttemptFailedFactSchema,
   AttemptStartedFactSchema,
   AttemptSucceededFactSchema,
@@ -433,6 +453,7 @@ export const WorkflowControlFactSchemas = [
   FollowUpFailedFactSchema,
   FollowUpTransferredFactSchema,
   WorkflowControlCommittedFactSchema,
+  WorkflowControlCommittedV14FactSchema,
   WorkflowControlCommittedV13FactSchema,
   WorkflowControlCommittedV12FactSchema,
   WorkflowControlCommittedV11FactSchema,
@@ -500,6 +521,7 @@ type WorkflowCommittedFact = Extract<WorkflowControlFact, { type: "workflow.cont
 /** Return canonical control from a root whose historical or current payload was strictly decoded. */
 export function workflowRootControl(fact: WorkflowRootFact): CommittedWorkflowControl {
   switch (fact.version) {
+    case 13:
     case 12:
     case 11: return fact.payload.control;
     case 10: return normalizeWorkflowControlV10(fact.payload.control);
@@ -517,7 +539,8 @@ export function workflowRootControl(fact: WorkflowRootFact): CommittedWorkflowCo
 
 /** Return the canonical event of a strictly decoded terminal fact of any version. */
 export function committedWorkflowEvent(fact: WorkflowCommittedFact): DecodedWorkflowProposalEvent {
-  if (fact.version === CURRENT_PROPOSAL_ENCODING) return fact.payload.event;
+  // Encoding 14 holds the current event without its turn budgets.
+  if (fact.version === CURRENT_PROPOSAL_ENCODING || fact.version === 14) return fact.payload.event;
   if (fact.version === 2 || fact.version === 3 || fact.version === 4 || fact.version === 5) return normalizeHistoricalWorkflowEvent(fact.payload.event);
   const { event } = fact.payload;
   return event.type === "RESUME" || event.type === "RECOVER" ? normalizeHistoricalWorkflowEvent(event) : event;

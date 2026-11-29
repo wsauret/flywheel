@@ -2,7 +2,7 @@ import { Schema } from "effect"
 import { RoleAssignmentSnapshotSchema } from "../../infra/providers/role-settings.js"
 import { ToolPresentationSchema } from "../../infra/substrate/events/output-blocks.js"
 import { RuntimeAuthViewSchema } from "../auth/auth-status-protocol-schemas.js"
-import { ActivitySchema } from "../session/session-catalog-protocol-schemas.js"
+import { ActivitySchema, ResumeResultSchema } from "../session/session-catalog-protocol-schemas.js"
 import { defineProtocolDomain, defineProtocolModule, defineProtocolMutation } from "../protocol-module.js"
 import type { FrontendWorkflowView, WorkflowLiveView, WorkflowTree } from "../session/workflow-view-protocol-types.js"
 import type { RuntimeWorkflowCursorIdentity } from "../runtime/runtime-ui-protocol-types.js"
@@ -179,7 +179,7 @@ export const workflowsProtocol = defineProtocolModule({
   mutations: [
     defineProtocolMutation({ type: "workflow.send", fields: { ...addressed, input: Schema.String }, result: BasicResult }),
     defineProtocolMutation({ type: "workflow.interrupt", fields: addressed, result: Schema.Struct({ kind: Schema.Literal("interrupt"), interrupted: Schema.Boolean, reason: Schema.optionalKey(Schema.String) }), refuse: (reason) => ({ kind: "interrupt" as const, interrupted: false, reason }) }),
-    defineProtocolMutation({ type: "workflow.resume", fields: addressed, result: BasicResult }),
+    defineProtocolMutation({ type: "workflow.resume", fields: addressed, result: ResumeResultSchema }),
     defineProtocolMutation({ type: "workflow.restart", fields: { workflowId: Id }, result: BasicResult }),
     defineProtocolMutation({ type: "workflow.stop", fields: { workflowId: Id }, result: BasicResult }),
     defineProtocolMutation({ type: "workflow.delete", fields: { workflowId: Id }, result: BasicResult }),

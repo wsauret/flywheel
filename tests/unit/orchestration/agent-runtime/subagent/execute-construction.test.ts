@@ -86,6 +86,30 @@ describe("subagent tool — execute runner construction", () => {
       rmSync(sessionDir, { recursive: true, force: true });
     });
 
+    // The dispatch's own max_llm_calls replaces the persona's turn budget,
+    // and "none" runs the child with no budget and no stated limit (PI-AGENT-139).
+    it.each([[12, 12], ["none", undefined]] as const)("runs a child with the dispatch's max_llm_calls %p", async (maxLlmCalls, expected) => {
+      const { factory, calls } = makeMockRunnerFactory({ finalText: "Found the answer." });
+      const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}`);
+      const tool = createSubagentDispatch(makeDeps({ sessionDir, createRunner: factory }));
+      try {
+        await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "find the config", max_llm_calls: maxLlmCalls }, makeContext({ executionCwd: "/test/cwd" }));
+        const opts = calls[0]!.options;
+        expect(opts.maxLLMCalls).toBe(expected);
+        expect(childTask(opts).includes("This run stops after at most")).toBe(expected !== undefined);
+        if (expected !== undefined) expect(childTask(opts)).toContain(`at most ${expected} turns`);
+      } finally {
+        rmSync(sessionDir, { recursive: true, force: true });
+      }
+    });
+
+    it.each([0, 2.5, "unlimited"])("refuses a max_llm_calls of %p before it starts a child", async (maxLlmCalls) => {
+      const { factory, calls } = makeMockRunnerFactory({ finalText: "Found the answer." });
+      const result = await createSubagentDispatch(makeDeps({ createRunner: factory })).execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "find the config", max_llm_calls: maxLlmCalls }, makeContext());
+      expect(result).toMatchObject({ outcome: "error", content: expect.stringContaining("max_llm_calls must be an integer of at least 1") });
+      expect(calls).toHaveLength(0);
+    });
+
     // Every child that a dispatch started rendered no <env> block, and only a later resume through the session host
     // added one, which rewrote the child's whole system prompt and its prompt cache.
     it("gives a dispatched child the environment resolver of the agent that dispatches it", async () => {

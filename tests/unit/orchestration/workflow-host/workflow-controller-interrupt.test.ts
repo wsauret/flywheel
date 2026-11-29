@@ -77,7 +77,7 @@ describe("workflow interrupt and resume", () => {
     const result = await createWorkflowController(deps).resumeWorkflow(SESSION_ID)
 
     expect(result).toEqual({ kind: "resumed", sessionId: SESSION_ID })
-    expect(handBack).toHaveBeenCalledWith(WHOLE_WORKFLOW)
+    expect(handBack).toHaveBeenCalledWith(WHOLE_WORKFLOW, {})
     // The run keeps the content it captured, so the controller admits no
     // current definition for it.
     expect(capabilities._requests).toEqual([])
@@ -102,7 +102,7 @@ describe("workflow interrupt and resume", () => {
     const result = await createWorkflowController(deps).resumeWorkflow(SESSION_ID)
 
     expect(result).toEqual({ kind: "already_running", sessionId: SESSION_ID })
-    expect(handBack).toHaveBeenCalledWith(WHOLE_WORKFLOW)
+    expect(handBack).toHaveBeenCalledWith(WHOLE_WORKFLOW, {})
   })
 })
 

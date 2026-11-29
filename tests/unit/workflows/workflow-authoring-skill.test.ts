@@ -43,7 +43,7 @@ const ELEMENT_KEYS = {
   repeat: { repeat: true, phases: true },
 } as const satisfies { readonly [K in PhaseOrRepeatKind]: { readonly [Key in Exclude<keyof Required<PhaseOrRepeatByKind[K]>, keyof AgentRecordKeys>]: true } }
 const RECORD_KEYS = {
-  name: true, runs: true, brief: true, persona: true, output: true, dependencies: true, subagents: true, writes: true, reads: true, retry: true, model: true, effort: true,
+  name: true, runs: true, brief: true, persona: true, output: true, dependencies: true, subagents: true, writes: true, reads: true, retry: true, max_llm_calls: true, model: true, effort: true,
 } as const satisfies { readonly [Key in keyof Required<AgentRecordKeys>]: true }
 const LOOP_KEYS = { while: true, max: true, stuck: true, each: true, reassess: true } as const satisfies { readonly [Key in keyof Required<Extract<RepeatLoop, { readonly while: string }>> | keyof Required<Extract<RepeatLoop, { readonly each: string }>>]: true }
 

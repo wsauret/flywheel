@@ -361,7 +361,7 @@ export function createSessionMessaging(deps: SessionInputDeliveryDeps, children:
    *  needs this. Behind a person's cut the message stays held. */
   async function handBackChild(senderSessionId: string, childSessionId: string, outcome: DeliveryOutcome, handBack: boolean | undefined, targets: readonly string[] | undefined): Promise<DeliveryOutcome> {
     if (outcome.status !== "held" || outcome.reason !== "interrupted" || !handBack) return outcome
-    const resumed = await children.resume(senderSessionId, childSessionId, targets)
+    const resumed = await children.resume(senderSessionId, childSessionId, targets === undefined ? {} : { targets })
     return resumed.ok ? { status: "delivered", startsTurn: true } : outcome
   }
 

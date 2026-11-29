@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, jest, test } from "bun:test"
 import type { WorkflowController } from "../../../../../src/orchestration/workflow-host/lifecycle/controller.js"
 import { WHOLE_WORKFLOW, type WorkflowDeliveryAddress } from "../../../../../src/orchestration/session/conversation/addressed-workflow-messages.js"
 import { flattenWorkflowView } from "../../../../../src/workflows/vm/view/view-flatten.js"
@@ -7,6 +7,7 @@ import { buildWorkflowControlInitializedFact } from "../../../../../src/workflow
 import { createMemoryStore } from "../../../workflows/vm/host-test-support.js"
 import { fourLaneControl, wideBindings } from "../../../workflows/vm/_tree-fixtures.js"
 import { fakeManager, fakeSessionStore, runtimeSupervisor, workflowController, workflowProtocol } from "../../app-service/app-service-doubles.js"
+import { RESUME_DEADLINE_MS } from "../../../../../src/orchestration/session/control/resume-deadline.js"
 
 type ControlOverrides = Partial<Pick<WorkflowController, "resumeWorkflow" | "restartWorkflow">>
 
@@ -90,6 +91,34 @@ describe("workflows module protocol controls", () => {
       { kind: "unavailable", message: "resuming the debug workflow is unavailable: workflows is disabled" },
     ] as const) {
       expect(await controls({ controller: { resumeWorkflow: async () => refusal } }).mutate({ type: "workflow.resume", workflowId: "wf-1" })).toEqual({ ok: false, error: refusal.message })
+    }
+  })
+
+  // A person's Resume answers within one minute: withdrawn, naming its wait,
+  // before the controller's commit point, and accepted and starting after
+  // it, which the answer keeps for the client (PI-AGENT-140).
+  test("answers a person's Resume at its one-minute deadline as withdrawn before the commit point and as accepted after it", async () => {
+    const never = new Promise<never>(() => {})
+    jest.useFakeTimers()
+    try {
+      for (const [committed, answer] of [
+        [false, { ok: false, error: "The Resume was withdrawn after one minute while it waited on the workflow's admission. Nothing changed. Resume again once that is done." }],
+        [true, { ok: true, starting: true }],
+      ] as const) {
+        const waiting = Promise.withResolvers<void>()
+        const resumed = controls({ controller: { resumeWorkflow: async (_sessionId, _address, start) => {
+          const window = start && "explicit" in start ? start.window : undefined
+          if (!window) throw new Error("A person's Resume has a deadline window")
+          if (committed) window.commit()
+          waiting.resolve()
+          return committed ? never : window.wait("the workflow's admission", never)
+        } } }).mutate({ type: "workflow.resume", workflowId: "wf-1" })
+        await waiting.promise
+        jest.advanceTimersByTime(RESUME_DEADLINE_MS)
+        expect(await resumed).toEqual(answer)
+      }
+    } finally {
+      jest.useRealTimers()
     }
   })
 

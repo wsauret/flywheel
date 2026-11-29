@@ -3,6 +3,7 @@ import { AttemptProvenanceSchema } from "../../control-facts/graph-types.js";
 import { RecipientScopeSchema } from "../../context-bundle/context-facts.js";
 import { WorkflowMachineStateSchema } from "./control-types.js";
 import { WorkflowSessionFactSchema } from "../facts/session-facts.js";
+import { TurnBudgetSchema } from "../../../infra/definitions/turn-budget.js";
 
 const IdSchema = Schema.NonEmptyString;
 const NonNegativeIntSchema = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
@@ -35,6 +36,9 @@ const AttemptExecutionInputSchema = Schema.Struct({
   /** The context view the attempt reads: the workflow scope, or its item
    *  with the entries its list froze at expansion. */
   scope: RecipientScopeSchema,
+  /** The turn budget that control recorded for the attempt; absent, its
+   *  record's `max_llm_calls` or its persona's default applies. */
+  turnBudget: Schema.optionalKey(TurnBudgetSchema),
 });
 
 const WorkflowCommandSchema = Schema.Union([

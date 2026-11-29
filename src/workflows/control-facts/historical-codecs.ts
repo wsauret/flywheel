@@ -697,7 +697,10 @@ type EncodedHistoricalWorkflowEvent = HistoricalWorkflowEvent | DecodedWorkflowP
  *  list takes the empty value that every historical producer wrote, a
  *  RESUME drops its reader map, and a RECOVER drops the progressed attempts,
  *  which no historical version holds. */
-export function encodeHistoricalWorkflowEvent(event: DecodedWorkflowProposalEvent, version: Exclude<WorkflowProposalEncoding, 14>): EncodedHistoricalWorkflowEvent {
+export function encodeHistoricalWorkflowEvent(event: DecodedWorkflowProposalEvent, version: Exclude<WorkflowProposalEncoding, 15>): EncodedHistoricalWorkflowEvent {
+  // Encoding 14 holds the current fields without turn budgets, which no
+  // proposal re-derived at encoding 14 carries.
+  if (version === 14) return event;
   if (event.type === "RESUME") return { type: "RESUME" };
   if (event.type === "RECOVER") return { type: "RECOVER" };
   if (version >= 6) return event;

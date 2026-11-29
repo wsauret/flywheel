@@ -56,15 +56,19 @@ export function buildGroupSettledFact(payload: Draft<"group.settled">["payload"]
 }
 /** Build the fact of an attempt that failed for good at `encoding`. A
  *  proposal of encoding 7 or earlier failed only the authored handoff of a stream agent
- *  this way, which version 1 records; replay re-derives it. */
+ *  this way, which version 1 records; replay re-derives it. Only a failure
+ *  that the proposal marked `budgetEnded` carries the mark. */
 export function buildAttemptFailedFact(
   attemptId: string,
   kind: Extract<Draft<"attempt.failed">, { version: 2 }>["payload"]["kind"],
   reason: string,
   encoding: WorkflowProposalEncoding = CURRENT_PROPOSAL_ENCODING,
   toolUses?: number,
+  budgetEnded?: true,
 ): Draft<"attempt.failed"> {
-  if (encoding >= 9) return { type: "attempt.failed", version: 3, actor: "flywheel", payload: { attemptId, kind, reason, ...(toolUses === undefined ? {} : { toolUses }) } };
+  const counted = toolUses === undefined ? {} : { toolUses };
+  if (encoding >= 15) return { type: "attempt.failed", version: 4, actor: "flywheel", payload: { attemptId, kind, reason, ...counted, ...(budgetEnded ? { budgetEnded } : {}) } };
+  if (encoding >= 9) return { type: "attempt.failed", version: 3, actor: "flywheel", payload: { attemptId, kind, reason, ...counted } };
   if (encoding === 8) return { type: "attempt.failed", version: 2, actor: "flywheel", payload: { attemptId, kind, reason } };
   if (kind === "handoff" || kind === "missing_handoff" || kind === "invalid_handoff") return { type: "attempt.failed", version: 1, actor: "flywheel", payload: { attemptId, kind, reason } };
   throw new Error(`Workflow invariant rejected a ${kind} failure of attempt "${attemptId}" at encoding ${encoding}: only a handoff failure fails an attempt before encoding 8`);

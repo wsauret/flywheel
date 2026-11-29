@@ -33,14 +33,17 @@ const INACTIVE: BudgetNudge = {
   trailerBytes: () => 0,
 };
 
-export function createBudgetNudge(maxLLMCalls: number | undefined, handoffConfigured: boolean): BudgetNudge {
+/** `firstCall` is the call count at which the budget started: a budget that
+ *  a Resume gave a parked run counts from the calls that the run had used. */
+export function createBudgetNudge(maxLLMCalls: number | undefined, handoffConfigured: boolean, firstCall = 0): BudgetNudge {
   if (maxLLMCalls === undefined || !handoffConfigured) return INACTIVE;
   const max = maxLLMCalls;
-  const nudgeAt = Math.ceil(max * NUDGE_RATIO);
+  const budget = max - firstCall;
+  const nudgeAt = firstCall + Math.ceil(budget * NUDGE_RATIO);
   // At the cap the exhaustion turn's notice follows at once and names the one call that still runs.
   const trailer = (turnsUsed: number) => turnsUsed < nudgeAt || turnsUsed >= max
     ? undefined
-    : `[budget: ${max - turnsUsed} of ${max} turns remain. Consolidate: batch every remaining independent tool call into your next turns and call handoff before the cap.]`;
+    : `[budget: ${max - turnsUsed} of ${budget} turns remain. Consolidate: batch every remaining independent tool call into your next turns and call handoff before the cap.]`;
   return {
     applyTrailer(results, turnsUsed) {
       const last = results[results.length - 1];

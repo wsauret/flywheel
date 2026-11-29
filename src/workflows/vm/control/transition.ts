@@ -174,6 +174,7 @@ const workflowMachine = createMachine({
       FOLLOW_UP_FAILED: types<Invoked<"FOLLOW_UP_FAILED">>(),
       FOLLOW_UP_TRANSFERRED: types<Invoked<"FOLLOW_UP_TRANSFERRED">>(),
       REASSESSMENT_PROPOSED: types<Invoked<"REASSESSMENT_PROPOSED">>(),
+      TURN_BUDGET_SET: types<Invoked<"TURN_BUDGET_SET">>(),
     },
   },
   context: ({ input }: { input: unknown }) => parseWorkflowMachineContext(input),
@@ -235,6 +236,9 @@ const workflowMachine = createMachine({
         RECOVER: { to: ({ context, event }, enq) => proposalRoute(context, event, enq) },
         ABORT: { to: ({ context, event }, enq) => proposalRoute(context, event, enq) },
         REASSESSMENT_PROPOSED: { to: ({ context, event }, enq) => proposalRoute(context, event, enq) },
+        // An explicit Resume's budget for the agents that it hands back while
+        // the run executes (`WorkflowVmHost.replaceTurnBudget`).
+        TURN_BUDGET_SET: { to: ({ context, event }, enq) => proposalRoute(context, event, enq) },
       },
     },
     paused: {

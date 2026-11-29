@@ -2,9 +2,11 @@ import type { ProjectDirectories, StartupDirectories } from "../../infra/platfor
 import type { LauncherScope } from "../../infra/process-supervisor.js"
 import type { AsyncEventReadSurface, AsyncEventStateReadSurface, AsyncEventWriter, EventPayload, EventStoreAppend, GuardedEventStoreAppend, InFlightSwap, StoredFact } from "../../infra/substrate/store/event-store-types.js"
 import type { ModuleRuntimes } from "../../infra/definitions/modules/module-runtime.js"
+import type { TurnBudget } from "../../infra/definitions/turn-budget.js"
 import type { RetainedOperationHosts } from "../../infra/definitions/modules/retained-operation-hosts.js"
 import type { ModuleServices } from "../../infra/definitions/modules/module-service.js"
 import type { ChildCut } from "../session/control/child-continuation.js"
+import type { ResumeWindow } from "../session/control/resume-deadline.js"
 import type { ChildRunStatus } from "../../protocol/runtime/app-service-types.js"
 import type { AgentFailureDisplay, AgentGroupBlock, PausedBy, WorkflowCard } from "../../infra/substrate/events/output-blocks.js"
 import type { SkillRegistryRevision } from "../../workflows/skills/skill-schema.js"
@@ -198,10 +200,13 @@ export interface ModuleWorkControl<Target> {
   /** The parent agent's Resume of its own child. It is admitted only when
    *  `parentMayContinue` admits the child's latest cut, so work that a
    *  person interrupted or stopped continues only when a person continues
-   *  it. `signal` is the parent's call: an owner whose Resume waits on
-   *  other work, such as the teardown of an ended run, ends that wait when
-   *  it aborts and rejects with its reason. */
-  resume(input: Target & { readonly address?: WorkflowDeliveryAddress; readonly signal?: AbortSignal }): Promise<ChildControlAnswer>
+   *  it. `window` is the Resume's deadline window (PI-AGENT-140): an owner
+   *  waits on other work, such as the teardown of an ended run, through it,
+   *  and calls its commit point just before it changes durable state.
+   *  `turnBudget` is the Resume's
+   *  `max_llm_calls`: the budget of the runs that it starts again, in place
+   *  of the default (PI-AGENT-019, PI-AGENT-139). */
+  resume(input: Target & { readonly address?: WorkflowDeliveryAddress; readonly window?: ResumeWindow; readonly turnBudget?: TurnBudget }): Promise<ChildControlAnswer>
   /** The latest cut that the child waits on, or nothing for a child that no
    *  cut ended. */
   cut(input: Target): Promise<ChildCut | undefined>
@@ -401,7 +406,7 @@ export interface ChildSessionRun {
   readonly description: string
   readonly model?: string
   readonly effort?: string
-  readonly maxTurns?: number
+  readonly maxTurns?: TurnBudget
   readonly maxTokens?: number
   readonly executionCwd?: string
   readonly prompt?: string
@@ -535,7 +540,7 @@ export interface ChildSessionAuthority {
   deactivate(childSessionId: string): Promise<void>
   /** Publishes a new attempt of a child whose run settled without
    *  completing: a new run binding and prompt in the same child session. */
-  publishNewAttempt(input: Omit<PublishChildSessionExecution, "forkHistory" | "assignment">): Promise<PublishedChildSessionExecution>
+  publishNewAttempt(input: Omit<PublishChildSessionExecution, "forkHistory" | "assignment"> & ResumeCommitPoint): Promise<PublishedChildSessionExecution>
   prepareResume(input: {
     readonly childSessionId: string
     readonly parentSessionId: string
@@ -545,7 +550,17 @@ export interface ChildSessionAuthority {
     readonly run: RunnableChildSessionRun
     readonly attempt: ChildSessionResumeAttempt
   } | { readonly ok: false; readonly error: string }>
-  publishResume(input: Omit<PublishChildSessionExecution, "runBinding" | "forkHistory" | "assignment"> & { readonly expectedSeq: number }): Promise<PublishedChildSessionExecution>
+  /** `maxTurns` is the budget that the continued run applies, which its
+   *  `subagent.resumed` fact records. */
+  publishResume(input: Omit<PublishChildSessionExecution, "runBinding" | "forkHistory" | "assignment"> & ResumeCommitPoint & { readonly expectedSeq: number; readonly maxTurns: TurnBudget }): Promise<PublishedChildSessionExecution>
+}
+
+/** The commit point of the Resume that a publication continues
+ *  (`ResumeWindow.commit`, PI-AGENT-140). The authority calls it after its
+ *  checks, just before its first durable write, so a Resume that its
+ *  deadline withdrew changes nothing. */
+interface ResumeCommitPoint {
+  readonly commit?: () => void
 }
 
 export interface ModuleChildSessionHistory {
@@ -576,10 +591,13 @@ export interface ModuleChildSessionHistory {
     readonly content: string
     readonly durationMs: number
   }): EventStoreAppend
+  /** `maxTurns` is the turn budget that the continued run runs with, which
+   *  the fact records when it is given (PI-AGENT-139). */
   prepareResumed(sessionId: string, input: {
     readonly childRunId: string
     readonly authorizationId: string
     readonly continuation: number
+    readonly maxTurns?: TurnBudget
   }): EventStoreAppend
   createAuthority(input: SessionStorePorts & {
     readonly manager: Pick<SessionManager, "allocateId" | "publishSubagent" | "read" | "publishActivation">

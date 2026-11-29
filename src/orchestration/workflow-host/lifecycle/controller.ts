@@ -12,7 +12,8 @@ import { parentMayContinue, personCutRefusal, workflowStepCut, type ChildCut } f
 import type { ChildControlAnswer } from "../../module-contract/module-seams.js"
 import { WHOLE_WORKFLOW, type WorkflowDeliveryAddress } from "../../session/conversation/addressed-workflow-messages.js"
 import { Log } from "../../../infra/diagnostics/log.js"
-import { awaitWithAbortSignal } from "../../../infra/timing/abort.js"
+import { waitWithin, type ResumeWindow } from "../../session/control/resume-deadline.js"
+import type { TurnBudget } from "../../../infra/definitions/turn-budget.js"
 import type { ProjectDefinitionRegistry } from "../../../workflows/definitions/definition-registry.js"
 import type { AdmittedWorkflowDeps } from "../../agent-runtime/runner/workflow-deps.js"
 import { recordBackgroundFailure } from "../../../infra/diagnostics/operation-log.js"
@@ -92,17 +93,23 @@ type RestartWorkflowResult =
 /** What asks a workflow to run again: the explicit Resume of a person or
  *  of the parent agent (`explicit` names which), which alone passes a
  *  Cancel, or an automatic wake. A resume that a message or a settled
- *  question implies passes neither, and a Cancel refuses it. An abort of
- *  the `signal` of an explicit Resume before its commit point rejects with
- *  the signal's reason and changes nothing that a later Resume needs. */
+ *  question implies passes neither, and a Cancel refuses it. When the
+ *  `window` of an explicit Resume closes before its commit point, the
+ *  Resume rejects with the window's reason and changes nothing that a later
+ *  Resume needs (PI-AGENT-140). An explicit Resume lifts the spent workflow
+ *  budget limits (PI-AGENT-041), and its `turnBudget` is the budget of the
+ *  agents that it runs again. */
 type WorkflowResumeStart =
-  | { readonly explicit: StoppedBy; readonly signal?: AbortSignal }
+  | { readonly explicit: StoppedBy; readonly window?: ResumeWindow; readonly turnBudget?: TurnBudget }
   | { readonly wake: Exclude<WorkflowWake, WorkflowDeliveryAddress> }
 
 type TerminalControl =
   | { readonly kind: "open" }
   | { readonly kind: "refused"; readonly message: string }
-  | { readonly kind: "failed_agents" }
+  /** A run that its failed agents ended, or that its spent workflow budget
+   *  paused. Its host ran its last attempt, so a runner still registered for
+   *  it only waits for its parent to acknowledge the end. */
+  | { readonly kind: "ended" }
 
 /** The workflow host. It is also the launch host its composition binds to the
  *  workflows module's retained launch operations. */
@@ -150,7 +157,7 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
     try {
       const facts = await readCapturedFacts(projectionReader, { aggregateId: workflowAggregateId(sessionId) })
       const control = replayWorkflowControl(facts)
-      if (operation === "resume" && resumesFailedAgents(facts, control)) return { kind: "failed_agents" }
+      if (operation === "resume" && (resumesFailedAgents(facts, control) || control.budgetPaused)) return { kind: "ended" }
       const message = workflowInteractionRefusal(control.status)
       return message === undefined ? { kind: "open" } : { kind: "refused", message }
     } catch {
@@ -269,10 +276,10 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
     return reached && !parentMayContinue(reached) ? reached : recorded ?? reached
   }
 
-  async function resumeLaunch(sessionId: string, address: WorkflowDeliveryAddress = WHOLE_WORKFLOW, signal?: AbortSignal): Promise<ChildControlAnswer> {
+  async function resumeLaunch(sessionId: string, address: WorkflowDeliveryAddress = WHOLE_WORKFLOW, window?: ResumeWindow, turnBudget?: TurnBudget): Promise<ChildControlAnswer> {
     const cut = await launchCut(sessionId, address)
     if (cut && !parentMayContinue(cut)) return { ok: false, error: personCutRefusal(cut) }
-    const resumed = await resumeWorkflow(sessionId, address, { explicit: "agent", ...(signal ? { signal } : {}) })
+    const resumed = await resumeWorkflow(sessionId, address, { explicit: "agent", ...(window ? { window } : {}), ...(turnBudget === undefined ? {} : { turnBudget }) })
     switch (resumed.kind) {
       case "resumed": return { ok: true }
       case "already_running": return { ok: false, error: "This workflow is not interrupted, so there is nothing to resume." }
@@ -281,27 +288,28 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
   }
 
   async function resumeWorkflow(sessionId: string, address: WorkflowDeliveryAddress = WHOLE_WORKFLOW, start?: WorkflowResumeStart): Promise<ResumeWorkflowResult> {
-    const session = await runs.read(sessionId)
     const wake = start !== undefined && "wake" in start ? start.wake : undefined
-    const signal = start !== undefined && "explicit" in start ? start.signal : undefined
-    // Every wait before the commit point ends when the caller aborts. From
-    // the commit point on, the Resume records its decision and starts the
-    // run, so it runs to its end and reports what it did.
-    const abortable = <T>(work: Promise<T>): Promise<T> => awaitWithAbortSignal(work, signal)
+    const explicit = start !== undefined && "explicit" in start ? start : undefined
+    const window = explicit?.window
+    // Every wait before the commit point ends when the Resume's window
+    // closes. From the commit point on, the Resume records its decision and
+    // starts the run, so it runs to its end and reports what it did.
+    const waitOn = <T>(what: string, work: Promise<T>): Promise<T> => waitWithin(window, what, work)
+    const session = await waitOn("the workflow's saved state", runs.read(sessionId))
     // A Cancel ended the run for its parent, so only an explicit Resume of a
     // person or the parent agent runs it again (PI-INTERACTION-140), never
     // an automatic wake, a message, or a settled question. The Resume passes
     // the Cancel that it reads here and no later one.
     const launch = session?.launchedFrom
-    const call = launch?.toolUseId === undefined ? undefined : await readToolExecution(projectionReader, launch.parentSessionId, launch.toolUseId)
+    const call = launch?.toolUseId === undefined ? undefined : await waitOn("the workflow's saved state", readToolExecution(projectionReader, launch.parentSessionId, launch.toolUseId))
     const canceledBy = call === undefined ? undefined : childCallOf(call).stoppedBy
     const stopped = workflowInteractionRefusal(undefined, canceledBy)
     if (stopped !== undefined && (start === undefined || !("explicit" in start))) return { kind: "stopped", message: stopped }
-    let terminal = await terminalControl(sessionId, "resume")
+    let terminal = await waitOn("the workflow's saved state", terminalControl(sessionId, "resume"))
     if (terminal.kind === "refused") return { kind: "terminal", message: terminal.message }
-    // The runner that the failed run ended with, which this Resume may
+    // The runner that the ended run ended with, which this Resume may
     // retire. Any other runner is the successor of a concurrent Resume.
-    let endedRunner = terminal.kind === "failed_agents" ? workflowHosts.get(sessionId) : undefined
+    let endedRunner = terminal.kind === "ended" ? workflowHosts.get(sessionId) : undefined
     if (!session) {
       return { kind: "not_found", message: `Workflow session ${sessionId} was not found` }
     }
@@ -310,12 +318,13 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
     const operation = `resuming the ${session.workflowDefinitionId} workflow`
     // A host whose teardown runs holds a run that ended, such as one that a
     // Cancel ended, so no Resume hands an agent of that run back.
-    await abortable(workflowHosts.whenClosed(sessionId))
-    // A run that its failed agents ended has no agent to hand back: a runner
-    // still registered for it only waits for its parent to acknowledge the
-    // end, so the Resume runs the failed agents in a new run. So does a run
-    // that a Cancel ended, whose host the Cancel tears down.
-    if (canceledBy === undefined && terminal.kind !== "failed_agents" && workflowHosts.isRunning(sessionId)) {
+    await waitOn("the teardown of the workflow's ended run", workflowHosts.whenClosed(sessionId))
+    // A run that its failed agents ended, or that its spent budget paused,
+    // has no agent to hand back: a runner still registered for it only waits
+    // for its parent to acknowledge the end, so the Resume continues the run
+    // in a new run. So does a run that a Cancel ended, whose host the Cancel
+    // tears down.
+    if (canceledBy === undefined && terminal.kind !== "ended" && workflowHosts.isRunning(sessionId)) {
       // A capacity wake continues the waiting agents inside the live run, and
       // only them, so an agent whose wait outlived an earlier wake's start
       // continues at its own time (PI-MODEL-039).
@@ -333,10 +342,12 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
       // requires.
       const runner = workflowHosts.get(sessionId)
       if (!runner) return { kind: "already_running", sessionId }
-      await abortable(lifecycle.track(sessionId, session.workflowDefinitionId, "continued"))
-      // The commit point of a hand-back.
-      signal?.throwIfAborted()
-      const handBack = await runner.handBack(address)
+      await waitOn("the tracking of the workflow's continued agent", lifecycle.track(sessionId, session.workflowDefinitionId, "continued"))
+      // The hand-back holds the commit point, after its own admission and reads.
+      const handBack = await runner.handBack(address, {
+        ...(explicit?.turnBudget === undefined ? {} : { turnBudget: explicit.turnBudget }),
+        ...(window ? { commit: () => window.commit() } : {}),
+      })
       switch (handBack.kind) {
         case "refused": return { kind: "unavailable", message: handBack.reason }
         case "continued": return { kind: "resumed", sessionId }
@@ -346,7 +357,7 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
           // Resume runs the failed agents in a new run, as it does for any
           // failed run.
           terminal = await terminalControl(sessionId, "resume")
-          if (terminal.kind !== "failed_agents") return { kind: "already_running", sessionId }
+          if (terminal.kind !== "ended") return { kind: "already_running", sessionId }
           endedRunner = runner
         }
       }
@@ -356,7 +367,7 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
     // is admitted before the recorded directory is resolved and before any
     // deps are prepared, and the runner's replay adopts or rejects each
     // definition change against the committed control identity (ARCH-WORKFLOWS-031, ARCH-WORKFLOWS-014).
-    const admission = await abortable(admitRun(operation, sessionId, session.workflowDefinitionId))
+    const admission = await waitOn("the workflow's admission", admitRun(operation, sessionId, session.workflowDefinitionId))
     if (!admission.ok) return { kind: "unavailable", message: admission.reason }
     const definitionRevision = admission.availability.definitionRevision
     const moduleSelection = deps.composeModules(admission.grant)
@@ -371,7 +382,7 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
 
     let wfDeps: AdmittedWorkflowDeps
     try {
-      const auth = await abortable(deps.authAdmission.admitWorkflow(sessionId))
+      const auth = await waitOn("the workflow's model sign-in", deps.authAdmission.admitWorkflow(sessionId))
       wfDeps = {
         ...auth.workflowDeps,
         capabilityAccess: admission.capabilityAccess,
@@ -383,10 +394,11 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
         current: () => deps.authAdmission.currentWorkflow(sessionId).workflowDeps,
       })
     } catch (err) {
-      if (signal?.aborted) throw err
+      // When the Resume's window closed, its owner already answered the
+      // caller with the window's reason, so this answer reaches nobody.
       return { kind: "config", message: `Workflow resume configuration failed: ${extractErrorMessage(err)}` }
     }
-    const description = await abortable(runs.readRequest(sessionId))
+    const description = await waitOn("the workflow's recorded request", runs.readRequest(sessionId))
     if (description === null) return { kind: "runtime_start", message: "The original workflow request is unreadable. The workflow remains paused." }
     // The Cancel that this explicit Resume passes.
     const cancelPass = canceledBy !== undefined && call?.resultEventId !== undefined && launch !== undefined && start !== undefined && "explicit" in start
@@ -394,25 +406,25 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
       : undefined
     // The run that the Cancel ended leaves before the new run starts. The
     // Cancel's own teardown removes it, which this joins.
-    if (cancelPass) await abortable(workflowHosts.remove(sessionId, cancelPass.canceledBy))
-    if (terminal.kind === "failed_agents") {
+    if (cancelPass) await waitOn("the teardown of the run that the Cancel ended", workflowHosts.remove(sessionId, cancelPass.canceledBy))
+    if (terminal.kind === "ended") {
       const current = workflowHosts.get(sessionId)
       if (current !== undefined ? current !== endedRunner : workflowHosts.allIds().includes(sessionId)) return { kind: "already_running", sessionId }
       // The ended runner leaves before the new run takes its place; its run
       // ended, so leaving releases only its wait for the parent's
       // acknowledgement, which the retirement ends. A concurrent Resume that
       // retired the same runner may start first. An abort from here on
-      // leaves the run failed and resumable.
+      // leaves the run ended and resumable.
       if (current !== undefined) {
         lifecycle.retire(sessionId)
-        await abortable(workflowHosts.remove(sessionId, "runtime"))
+        await waitOn("the retirement of the workflow's ended run", workflowHosts.remove(sessionId, "runtime"))
       }
       if (workflowHosts.allIds().includes(sessionId)) return { kind: "already_running", sessionId }
     }
     // The commit point of a new run. Its preparation commits the run's
     // control and reads the Cancel that the Resume passes, so both come
     // after this point.
-    signal?.throwIfAborted()
+    window?.commit()
     if (cancelPass) {
       // The Resume is recorded beside the Cancel before anything starts, so
       // every start reads the Cancel passed, and a Cancel that lands from
@@ -433,6 +445,7 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
         workflow: admission.workflow,
         startMode: "operator_resume",
         wake: wake ?? address,
+        ...(explicit === undefined ? {} : { explicitResume: explicit.turnBudget === undefined ? {} : { turnBudget: explicit.turnBudget } }),
         description,
         executionCwd,
         projectRoot,

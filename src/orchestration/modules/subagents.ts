@@ -31,17 +31,20 @@ import type { DefinitionAvailabilitySnapshot } from "../config/policy/definition
 import type { AgentDefinition } from "../../infra/definitions/agent-definition.js"
 import type { CapabilityCheck } from "../../infra/definitions/capability-text.js"
 import { disabledTypesOf, subagentsConfigSection } from "./subagents/config.js"
+import { resumeWithinDeadline, type ResumeAnswer } from "../session/control/resume-deadline.js"
 
 const EMPTY_ROLE_RESOLVER: RoleResolver = async () => new Map()
 
 function createSubagentsProtocol(services: ModuleProtocolServices): ModuleProtocolRuntime<typeof subagentsProtocol> {
   /** Explicit child continuation attaches the parent host without starting its turn. */
-  const resume = async (sessionId: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> => {
+  const resume = async (sessionId: string): Promise<ResumeAnswer> => {
     if (!services.enabled()) return { ok: false as const, error: "Subagents are disabled" }
     const continuation = services.modules.get(subagentContinuationService)
     if (!continuation) return { ok: false as const, error: "Subagent execution is unavailable" }
-    const result = await continuation.resume(sessionId)
-    return result.outcome === "ok" ? { ok: true as const } : { ok: false as const, error: result.content }
+    return resumeWithinDeadline({ entry: "subagent.resume" }, async (window) => {
+      const result = await continuation.resume(sessionId, { window })
+      return result.outcome === "ok" ? { ok: true as const } : { ok: false as const, error: result.content }
+    })
   }
   return {
     serve: {},
@@ -168,7 +171,7 @@ function createSubagentsRuntime(services: ModuleRuntimeServices): SubagentsRunti
     // availability is read only to complete its dependencies.
     // The availability owner imports the module catalog, which installs this
     // descriptor, so a Resume loads it on demand.
-    resume: async (childSessionId, admission) => {
+    resume: async (childSessionId, admission, { turnBudget, window } = {}) => {
       // Only a running host's runtime is reachable for a Resume, and a capability plan registers with no host.
       if (!services.servingModel) throw new Error("A capability plan has no serving model to resume a child on.")
       const { definitionAvailabilityOf } = await import("../config/policy/definition-availability.js")
@@ -176,8 +179,8 @@ function createSubagentsRuntime(services: ModuleRuntimeServices): SubagentsRunti
       return createSubagentResume({ ...toolDeps(services.servingModel, availability), ...admission })(childSessionId, {
         executionCwd: services.executionCwd, projectRoot: services.projectRoot,
         artifactScopeId: services.conversation.artifactScopeId, conversationId, signal: owner.signal,
-        capabilityAccess: services.capabilityAccess,
-      })
+        capabilityAccess: services.capabilityAccess, ...(window ? { resumeWindow: window } : {}),
+      }, turnBudget)
     },
     toolDeps,
   }

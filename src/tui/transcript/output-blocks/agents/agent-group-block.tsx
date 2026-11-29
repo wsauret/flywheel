@@ -5,7 +5,7 @@ import { useRenderer } from "@opentui/solid"
 import type { AgentGroupBlock as AgentGroupBlockModel } from "../../../../infra/substrate/events/output-blocks.js"
 import type { RoleAssignmentView } from "../../../../protocol/auth/role-protocol-types.js"
 import { agentGroupClockRuns, agentGroupInFlight } from "../../../../protocol/client/work/agent-group-summary.js"
-import { dispatchInterrupt, resumeMutation, subagentCardControls, type ChildCardStatus } from "../../../../protocol/client/work/session-controls.js"
+import { dispatchInterrupt, resumeMutation, resumeStartingNotice, subagentCardControls, type ChildCardStatus } from "../../../../protocol/client/work/session-controls.js"
 import { subagentCard, type SubagentHeaderPart } from "../../../../protocol/client/work/subagent-line.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { parseSessionLink } from "../../../../protocol/client/session/session-links.js"
@@ -75,7 +75,11 @@ function ChildActivityBlock(props: AgentGroupBlockProps) {
       items.push({ label, chunks: [stFg(theme.text)("  "), stBg(theme.primary)(stFg(theme.background)(label))], dispatch: () => {
         if (primary === "interrupt") void dispatchInterrupt(controls.client, current).then((refusal) => { if (refusal) controls.report(refusal.reason, refusal.variant) })
         else void controls.client.dispatch(resumeMutation(current))
-          .then((result) => { if (!result.ok) controls.report(result.error, "error") })
+          .then((result) => {
+            if (!result.ok) controls.report(result.error, "error")
+            const starting = resumeStartingNotice(result)
+            if (starting) controls.report(starting, "info")
+          })
           .catch((cause: unknown) => controls.report(errorMessage(cause), "error"))
       } })
     }

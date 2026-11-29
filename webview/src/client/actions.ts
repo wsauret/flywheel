@@ -287,7 +287,10 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
       else reportFailure(cause)
     }),
     interrupt: (targets) => perform(controlActionKey("interrupt", selected(), targets), () => session.interrupt(targets)),
-    resume: (targets) => perform(controlActionKey("resume", selected(), targets), () => session.resume(targets)),
+    resume: (targets) => perform(controlActionKey("resume", selected(), targets), async () => {
+      const starting = await session.resume(targets)
+      if (starting) deps.report("info", starting)
+    }),
     stop: (sessionId) => perform(actionKey("stop", sessionId), () => session.stop(sessionId)),
     // Every tap reaches the session, because each tap moves the pane; the
     // session joins the one creation, so this only shows that it works.

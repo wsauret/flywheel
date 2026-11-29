@@ -296,9 +296,9 @@ function createHarness(projectRoot: string, createRunner: (options: AgentOptions
         },
         /** The parent's `process` Resume of its child: the same continuation
          *  as a person's Resume, recorded as the parent's call and result. */
-        async processResume(childSessionId: string, context: Parameters<typeof dispatch.execute>[1]) {
-          await recordCall("process", { action: "resume", process_id: childSessionId }, context)
-          const result = await dispatch.resume(childSessionId, context)
+        async processResume(childSessionId: string, context: Parameters<typeof dispatch.execute>[1], turnBudget?: Parameters<typeof dispatch.resume>[2]) {
+          await recordCall("process", { action: "resume", process_id: childSessionId, ...(turnBudget === undefined ? {} : { max_llm_calls: turnBudget }) }, context)
+          const result = await dispatch.resume(childSessionId, context, turnBudget)
           const facts = createSessionFactWriter({ sessionId: parentSessionId, writer })
           await facts.record({ type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: context.toolUseId, outcome: result.outcome === "ok" ? "ok" : "error", contentPreview: result.content } })
           facts.dispose()

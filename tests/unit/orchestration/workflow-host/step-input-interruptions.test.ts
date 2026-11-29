@@ -42,6 +42,18 @@ test("targeted cuts and hand-back preserve sibling coverage before generation op
   expect(inputs.pendingCut(WHOLE_WORKFLOW)).toBeUndefined()
 })
 
+test("an explicit Resume's budget reaches only the agents it names, and each new budget is adopted once", () => {
+  const { inputs, open, attempts } = fixture()
+  const a = open(0)
+  const b = open(1)
+  expect(a.turnBudgetOverride()).toBeUndefined()
+  inputs.replaceTurnBudget([attempts[0]!.attemptId], 12)
+  expect(a.turnBudgetOverride()).toEqual({ revision: 1, calls: 12 })
+  expect(b.turnBudgetOverride()).toBeUndefined()
+  inputs.replaceTurnBudget([attempts[0]!.attemptId], "none")
+  expect(a.turnBudgetOverride()).toEqual({ revision: 2, calls: undefined })
+})
+
 test("a handing-off workflow member admits no further direction or control, while its sibling still reads input", () => {
   const { inputs, open, attempts } = fixture()
   const a = open(0)

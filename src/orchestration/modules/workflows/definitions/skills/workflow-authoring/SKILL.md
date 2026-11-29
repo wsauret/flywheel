@@ -56,7 +56,7 @@ The file is one YAML document that the launch decodes strictly: an unknown key, 
 
 A workflow id is a lowercase slug of `[a-z0-9-]` with no dot and no underscore.
 
-A phase or agent name matches `[a-z0-9][a-z0-9_-]*`, has no dot, is not `input`, and can be a command word. Each phase and agent name is unique in the file. Keep it to one or two words, at most 10 characters, for the workflow card.
+A phase or agent name matches `[a-z0-9][a-z0-9_-]*`, has no dot, is not `input`, and can be a command word. Each phase and agent name is unique in the file. Keep it at most 10 characters, for the workflow card.
 
 The canonical workflow file reviews each changed file, merges duplicate findings, and verifies each kept finding. Launch it with input `{ "files": [{ "path": "src/a.ts" }] }`:
 
@@ -132,6 +132,7 @@ A phase of one agent, a named agent in its long form, and a phase over a list ar
 | `writes` | Absent: one transient artifact named after the record id. Durable: `[{ id: <name>, lifetime: durable, supersedes: [] }]`. A transient write takes only absent or empty `supersedes`. Section 7 states who receives each. |
 | `reads` | Earlier outputs for this agent, by phase or agent id (section 7). |
 | `retry` | `{ max, stuck }`: try a failed handoff again up to `max` times; `stuck: true` stops when the failure repeats word for word. |
+| `max_llm_calls` | LLM calls per run: an integer of at least 1, or `none`. A named agent's value wins. |
 | `model` | A model id, or a tier name `cheap`, `mid`, or `powerful`, that the account can serve. |
 | `effort` | `low`, `medium`, `high`, `xhigh`, `max`, or `ultra`, that the agent's model supports. |
 
@@ -141,7 +142,7 @@ Every agent gets the same tools and system prompt, so siblings share one prompt 
 
 Call `models` before setting `model` or `effort`. Read `rows` in `columns` order. Use `id` or `tiers`; `workflowAgentDefault` gives the default. Models list providers, release dates, knowledge cutoffs, input/cached-input/output prices (USD/1M), efforts, and input context tokens. Null means unknown.
 
-Join `modelTiers` by model id and effort. `qualityTier`, `speedTier`, and `costTier` range from 1 to 10; higher means better quality, faster speed, or lower cost. Read absence and effort notes. These are not role tiers.
+Join `modelTiers` by model id and effort. `qualityTier`, `speedTier`, and `costTier` range from 1 to 10; higher means better quality, faster speed, or lower cost.
 
 Trade quality against cost and speed. Authored fields are defaults a person can change. Unset fields never use the chat's model; they follow
 {{if:subagent}}
@@ -296,6 +297,6 @@ Make each agent's decision bounded and independently verifiable. Resolve a share
 
 ## 13. Launch, edit, and diagnose
 
-The launch decodes, admits, and verifies the file before any agent starts. It refuses only a file that cannot run, such as an unknown key or reference, a reference to an output that does not finish first, a contract or join that does not fit, a record that asks for more than your chat has, or a worst case over the ceiling. A refused launch starts nothing, keeps the saved file, and lists each problem with its element and key path. Fix every problem, then launch again.
+The launch decodes, admits, and verifies the file before any agent starts. It refuses only a file that cannot run, such as an unknown key or reference, a reference to an output that does not finish first, a contract or join that does not fit, a record that asks for more than your chat has, or a worst case over the ceiling. A refused launch starts nothing and lists each problem with its key path. Fix every problem, then launch again.
 
 Anything else that the launch finds, such as a retired key or a default `max`, is a warning that the run lists as it starts: fix it before the next launch. A run resumes from its recorded facts, so a later edit of the file never changes it. Before you explain an empty or unexpected result, read what the run recorded, by the run id that the launch names: `flywheel workflow verify --workflow <run>` prints each join with what it kept and dropped, and `flywheel events search --session <run> --type handoff.written --limit 0 --json` prints each handoff in full.

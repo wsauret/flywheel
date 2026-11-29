@@ -223,6 +223,7 @@ export function createSubagentSessionAuthority(input: SessionStorePorts & {
         || child.launchedFrom.parentSessionId !== publication.parentSessionId
       ) throw new Error("Subagent new attempt binding no longer matches the direct child")
       const expectedSeq = publication.runBinding.expectedSeq ?? await input.projectionReader.aggregateSeq(`session:${publication.childSessionId}`) + 1
+      publication.commit?.()
       await input.manager.publishActivation(publication.childSessionId, [{ ...publication.runBinding, expectedSeq }, publication.promptFact])
       return openPublishedExecution(publication, String(publication.runBinding.payload.childRunId), expectedSeq + 3)
     },
@@ -244,18 +245,22 @@ export function createSubagentSessionAuthority(input: SessionStorePorts & {
           reader: input.projectionReader,
           sessionId: publication.childSessionId,
           runId: planned.runId,
+          maxTurns: publication.maxTurns,
         })
         if (!resumed) throw new Error("Planned subagent continuation authorization changed before start")
+        publication.commit?.()
         await input.manager.publishActivation(publication.childSessionId, [{ ...resumed, expectedSeq }])
       } else {
         if (!(run.status === "created" || run.status === "paused" || run.status === "interrupted")) {
           throw new Error("Paused subagent run changed before resume")
         }
+        publication.commit?.()
         await input.manager.publishActivation(publication.childSessionId, [{
           ...prepareSessionFactAppend(publication.childSessionId, buildSubagentResumed({
             childRunId: run.childRunId,
             authorizationId: `explicit:${publication.parentToolUseId}`,
             continuation: (run.continuationCount ?? 0) + 1,
+            maxTurns: publication.maxTurns,
           })),
           expectedSeq,
         }])

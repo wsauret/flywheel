@@ -46,7 +46,7 @@ export const workflowWorkControl: ModuleWorkControl<WorkflowWorkTarget> = {
     if (call?.settled) return { ok: true, status: "settled" }
     return { ok: false, error: "This workflow's Stop did not record a terminal result. Cancellation was not confirmed." }
   },
-  resume: (input) => launchHost(input).resumeLaunch(input.workflowId, input.address, input.signal),
+  resume: (input) => launchHost(input).resumeLaunch(input.workflowId, input.address, input.window, input.turnBudget),
   cut: (input) => launchHost(input).launchCut(input.workflowId),
   progress: workflowProgressLines,
   addresses: async (input) => {

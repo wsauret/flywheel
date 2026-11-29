@@ -6,6 +6,7 @@ import { liveChildRun } from "../../../../session/control/live-session-control.j
 import { readSubagentRuns } from "../../history/subagent-run-projection.js"
 import { subagentContinuationService } from "./continuation-service.js"
 import { stopSubagentSession } from "./direct-child-control.js"
+import { waitWithin } from "../../../../session/control/resume-deadline.js"
 
 /** The latest cut of a subagent that no process runs now. A live run has no
  *  cut: it works. */
@@ -50,11 +51,13 @@ export const subagentChildSession: ModuleChildSession = {
     })
   },
   async resume(input) {
-    const cut = await subagentCut(input)
+    const cut = await waitWithin(input.window, "the child's saved state", subagentCut(input))
     if (cut && !parentMayContinue(cut)) return { ok: false, error: personCutRefusal(cut) }
     const continuation = input.modules.get(subagentContinuationService)
     if (!continuation) return { ok: false, error: "Subagent execution is unavailable" }
-    const result = await continuation.resume(input.sessionId)
+    const result = await continuation.resume(input.sessionId, {
+      ...(input.turnBudget === undefined ? {} : { turnBudget: input.turnBudget }), ...(input.window ? { window: input.window } : {}),
+    })
     return result.outcome === "ok" ? { ok: true } : { ok: false, error: result.content }
   },
   cut: subagentCut,

@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack } from "solid-js"
 import { workflowBriefLine } from "../../../../src/protocol/client/work/workflow/workflow-agent.js"
 import { parseWorkflowLink } from "../../../../src/protocol/client/session/session-links.js"
+import { resumeStartingNotice } from "../../../../src/protocol/client/work/session-controls.js"
 import { controlActionKey, actionKey } from "../../client/action-key.js"
 import { summaryOf } from "../../client/session/view-state.js"
 import type { WebModule } from "../../web-module.js"
@@ -51,6 +52,8 @@ function createClient(host: WebModuleClientHost): WebModuleClient {
         const result = await host.connection.dispatch({ type: `workflow.${kind}`, workflowId: id })
         if ("ok" in result && !result.ok) throw new Error(result.error)
         if ("interrupted" in result && !result.interrupted && result.reason) throw new Error(result.reason)
+        const starting = "ok" in result ? resumeStartingNotice(result) : undefined
+        if (starting) host.report("info", starting)
       })
     },
   }

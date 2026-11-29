@@ -1,4 +1,5 @@
 import { CorruptEventRowError, type AsyncEventStateReadSurface } from "../../infra/substrate/store/event-store-types.js";
+import type { BudgetLimitKind } from "../control-facts/committed-control.js";
 import { workflowAggregateId } from "./run-facts.js";
 
 /** Workflow budget limits. Flywheel checks them before each attempt starts
@@ -43,23 +44,35 @@ export function toBudgetLimits(budget: BudgetConfig): BudgetLimits {
   };
 }
 
-export function budgetExhaustionReason(limits: BudgetLimits, usage: BudgetUsageSnapshot): string | null {
+/** One spent limit and the words that name it. */
+interface SpentBudgetLimit {
+  readonly kind: BudgetLimitKind;
+  readonly reason: string;
+}
+
+/** Every limit that `usage` has spent, in the order the pause reason names them. */
+function spentBudgetLimits(limits: BudgetLimits, usage: BudgetUsageSnapshot): SpentBudgetLimit[] {
+  const spent: SpentBudgetLimit[] = [];
   if (limits.max_invocations > 0 && usage.invocationsUsed >= limits.max_invocations) {
-    return `Attempt limit reached (${usage.invocationsUsed}/${limits.max_invocations})`;
+    spent.push({ kind: "invocations", reason: `Attempt limit reached (${usage.invocationsUsed}/${limits.max_invocations})` });
   }
   if (limits.max_tokens !== null && usage.tokensUsed >= limits.max_tokens) {
     const unmeasured = usage.unmeasuredRequests ?? 0;
     const unreported = unmeasured === 0 ? "" : `; ${unmeasured} unmeasured ${unmeasured === 1 ? "request" : "requests"} added no tokens`;
-    return `Token limit reached (${usage.tokensUsed}/${limits.max_tokens} reported tokens${unreported})`;
+    spent.push({ kind: "tokens", reason: `Token limit reached (${usage.tokensUsed}/${limits.max_tokens} reported tokens${unreported})` });
   }
   if (limits.max_cost_usd != null && (usage.costUsed ?? 0) >= limits.max_cost_usd) {
-    return `Cost limit reached ($${(usage.costUsed ?? 0).toFixed(2)}/$${limits.max_cost_usd.toFixed(2)})`;
+    spent.push({ kind: "cost", reason: `Cost limit reached ($${(usage.costUsed ?? 0).toFixed(2)}/$${limits.max_cost_usd.toFixed(2)})` });
   }
   if (limits.max_wall_clock_minutes !== null && usage.elapsedMs !== undefined
     && usage.elapsedMs >= limits.max_wall_clock_minutes * 60_000) {
-    return `Wall-clock limit reached (${Math.floor(usage.elapsedMs / 60_000)}/${limits.max_wall_clock_minutes} minutes)`;
+    spent.push({ kind: "wall_clock", reason: `Wall-clock limit reached (${Math.floor(usage.elapsedMs / 60_000)}/${limits.max_wall_clock_minutes} minutes)` });
   }
-  return null;
+  return spent;
+}
+
+export function budgetExhaustionReason(limits: BudgetLimits, usage: BudgetUsageSnapshot): string | null {
+  return spentBudgetLimits(limits, usage)[0]?.reason ?? null;
 }
 
 /** Usage counters the workflow budget gate reads before each attempt. */
@@ -69,7 +82,8 @@ interface WorkflowBudgetUsage {
   getTokensUsed(): Promise<{ readonly reported: number; readonly unmeasuredRequests: number }>;
 }
 
-/** The pause reason when the workflow has spent its configured budget, or null.
+/** The pause reason when the workflow has spent a configured limit that
+ * `lifted` does not hold, or null, with every limit that is spent now.
  * Elapsed wall-clock time counts from the committed launch, so the limit holds
  * across pauses, resumes, and process restarts. */
 export async function workflowBudgetRefusal(input: {
@@ -78,18 +92,24 @@ export async function workflowBudgetRefusal(input: {
   readonly reader: AsyncEventStateReadSurface;
   readonly sessionId: string;
   readonly nowMs?: number;
-}): Promise<string | null> {
+  /** The limits that an explicit Resume lifted for this run (PI-AGENT-041). */
+  readonly lifted?: ReadonlySet<BudgetLimitKind>;
+}): Promise<{ readonly refusal: string | null; readonly spent: readonly BudgetLimitKind[] }> {
   const limits = toBudgetLimits(input.budget);
   const launchedAt = limits.max_wall_clock_minutes === null ? null : await readWorkflowLaunchedAt(input.reader, input.sessionId);
   // Workflow token usage sums every member, so the gate reads it only when a limit can use it.
   const tokens = limits.max_tokens === null ? undefined : await input.usage.getTokensUsed();
-  const reason = budgetExhaustionReason(limits, {
+  const spent = spentBudgetLimits(limits, {
     invocationsUsed: await input.usage.getInvocationsUsed(),
     tokensUsed: tokens?.reported ?? 0,
     ...(tokens === undefined ? {} : { unmeasuredRequests: tokens.unmeasuredRequests }),
     ...(launchedAt === null ? {} : { elapsedMs: (input.nowMs ?? Date.now()) - launchedAt }),
   });
-  return reason ? `Budget exhausted: ${reason}. The workflow paused before its next attempt.` : null;
+  const pausing = spent.find(({ kind }) => !input.lifted?.has(kind));
+  return {
+    refusal: pausing ? `Budget exhausted: ${pausing.reason}. The workflow paused before its next attempt.` : null,
+    spent: spent.map(({ kind }) => kind),
+  };
 }
 
 /** The commit time of the session's first workflow root, which is the launch,

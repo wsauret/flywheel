@@ -4,6 +4,7 @@ import type { ToolOutcome } from "../../../../infra/substrate/runtime-facts/tool
 import { formatToolInputProblems } from "../../../agent-runtime/tools/input/validate-input.js";
 import { gitDisciplineRule, isReadOnlyPersona } from "../../../agent-runtime/request/prompt/persona-tool-rules.js";
 import type { CapabilityCheck } from "../../../../infra/definitions/capability-text.js";
+import { parseTurnBudgetInput, type TurnBudget } from "../../../../infra/definitions/turn-budget.js";
 
 interface DispatchInput {
   [key: string]: unknown;
@@ -69,10 +70,10 @@ Never delegate understanding: name the files, lines, and change, never "based on
 The user sees the subagent's output as it streams.`}`;
 
 /** Closure and turn-budget preamble. A function because the budget is the
- *  dispatched agent definition's maxTurns, not a constant of the template,
- *  and because its rules for running checks and commands hold only for a
- *  child that has the shell (ARCH-CONTEXT-033). */
-function subagentClosure(maxTurns: number, shell: boolean): string {
+ *  dispatch's own, not a constant of the template, and because its rules for
+ *  running checks and commands hold only for a child that has the shell
+ *  (ARCH-CONTEXT-033). A run with no budget states no limit. */
+function subagentClosure(maxTurns: TurnBudget, shell: boolean): string {
   return `# Delegated Subtask
 
 ## Closure
@@ -87,7 +88,20 @@ Stay within your assignment; note anything outside it in your handoff instead of
 
 ## Turn Economy
 
-This run stops after at most ${maxTurns} turns, and unreported work is then lost. Keep the last turn for the handoff. Put every independent read, edit, and check that you already know you need in one turn; fixes are batched before one narrow re-verification.`;
+${maxTurns === "none" ? "" : `${turnLimit(maxTurns)} `}Put every independent read, edit, and check that you already know you need in one turn; fixes are batched before one narrow re-verification.`;
+}
+
+function turnLimit(maxTurns: number): string {
+  return `This run stops after at most ${maxTurns} turns, and unreported work is then lost. Keep the last turn for the handoff.`;
+}
+
+/** The notice of a continued run whose budget is not the one that its
+ *  conversation last stated: its recorded task holds the old limit, and a
+ *  continuation commits that task only once (PI-AGENT-019). */
+export function continuedTurnBudgetNotice(maxTurns: TurnBudget): string {
+  return maxTurns === "none"
+    ? "This continued run has no turn limit. The turn limit that your task states no longer applies."
+    : `This continued run has a new turn limit, which replaces the one that your task states. ${turnLimit(maxTurns)}`;
 }
 
 const SUBAGENT_HANDOFF_CONTRACT = `## Handoff
@@ -103,13 +117,12 @@ Do not give up due to uncertainty or missing information obtainable via your too
  *  child receives as a turn of its conversation, not in its system prompt.
  *  `has` is the child's own agent check (ARCH-CONTEXT-033), so the addendum
  *  states only rules for tools the child's plan lets it call. `maxTurns` is
- *  the dispatched agent definition's turn cap, disclosed so the child can
- *  budget. Git discipline is included only for a subagent that can mutate
+ *  the dispatch's turn budget, disclosed so the child can plan its turns. Git discipline is included only for a subagent that can mutate
  *  files and run git (its premise is "you know your own changes") and sits
  *  beside the turn-economy rules it extends. Which tools the child may call,
  *  its read-only rule, and shell safety follow in its opening turn from its
  *  first tool plan (`tool-notice.ts`), so they state the set its calls meet. */
-export function buildSubagentTask(instructions: string, has: CapabilityCheck, maxTurns: number): string {
+export function buildSubagentTask(instructions: string, has: CapabilityCheck, maxTurns: TurnBudget): string {
   const git = gitDisciplineRule(has);
   const sections = [subagentClosure(maxTurns, has("bash")), ...(git === undefined ? [] : [git]), SUBAGENT_HANDOFF_CONTRACT];
   const template = sections.join("\n\n");
@@ -157,6 +170,8 @@ interface ValidatedDispatch {
   prompt: string;
   agent: AgentDefinition;
   fork: boolean;
+  /** The dispatch's `max_llm_calls`, else the persona's `maxTurns`. */
+  maxTurns: TurnBudget;
 }
 
 export type DispatchValidation =
@@ -176,7 +191,7 @@ function invalidDispatch(problem: string): DispatchValidation {
 /** Admit one dispatch. The dispatcher has already checked the declared fields
  *  and their types against the tool schema, so these checks hold only what a
  *  schema cannot state: a substantive rationale, a nonempty prompt, a
- *  registered persona, and its fork policy. Subagent grants alone decide which
+ *  registered persona, its fork policy, and a turn budget of at least one call. Subagent grants alone decide which
  *  personas the registry holds (PI-AGENT-044). A name the registry does not
  *  hold is refused with `dispatchable`, the names the caller can dispatch, so
  *  the refusal offers no agent that cannot run. A refusal is a tool result, so
@@ -208,5 +223,8 @@ export function validateDispatchInput(
     return invalidDispatch(`Subagent '${agentType}' does not accept forked conversation history. Send a self-contained prompt instead.`);
   }
 
-  return { ok: true, dispatch: { agentType, prompt, agent, fork } };
+  const budget = parseTurnBudgetInput(input.max_llm_calls);
+  if (!budget.ok) return invalidDispatch(budget.error);
+
+  return { ok: true, dispatch: { agentType, prompt, agent, fork, maxTurns: budget.budget ?? agent.maxTurns } };
 }

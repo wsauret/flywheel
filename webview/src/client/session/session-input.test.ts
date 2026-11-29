@@ -216,3 +216,18 @@ test("a member's ordinary controls address only that member", async () => {
     { type: "chat.resume", sessionId: "member" },
   ])
 })
+
+/** A Resume that the runtime accepted at its one-minute deadline is starting,
+ *  and the person hears so (PI-AGENT-140); an ordinary Resume says nothing. */
+test("Resume answers the starting notice only when the runtime answered that the work is starting", async () => {
+  let starting = true
+  const connection: RuntimeConnection = { ...fakeConnection([]), dispatch: runtimeDispatch({ "subagent.resume": async () => starting ? { ok: true as const, starting: true as const } : { ok: true as const } }) }
+  const input = createSessionInput({
+    connection, selected: () => "child", row: () => ({ ...CHILD, admittedActions: ["subagent.resume"] }),
+    refreshStatus: () => {}, hold: async () => ({ kind: "held" }), newChat: async () => "created",
+    created: () => false, position: () => undefined, providerSetup: () => "usable", providerSetupKnown: async () => {},
+  })
+  assert.equal(await input.resume(), "Resume was accepted. The work is starting.")
+  starting = false
+  assert.equal(await input.resume(), undefined)
+})

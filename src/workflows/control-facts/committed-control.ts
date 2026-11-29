@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import { DurableFollowUpInputSchema } from "../../infra/substrate/events/chat-input-schema.js";
 import { DefinitionIdentitySchema } from "./definition-identity.js";
-import { AttemptSchema, WorkflowGraphSchema } from "./graph-types.js";
+import { AttemptSchema, AttemptV12Schema, WorkflowGraphSchema } from "./graph-types.js";
 
 const IdSchema = Schema.NonEmptyString;
 const NonNegativeIntSchema = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
@@ -70,11 +70,17 @@ const FollowUpControlSchema = Schema.Struct({
   pendingInput: Schema.NullOr(DurableFollowUpInputSchema),
 });
 
-export const CommittedWorkflowControlSchema = Schema.Struct({
+/** The kinds of workflow budget limit (PI-AGENT-041). */
+export const BudgetLimitKindSchema = Schema.Literals(["invocations", "tokens", "cost", "wall_clock"]);
+export type BudgetLimitKind = typeof BudgetLimitKindSchema.Type;
+
+// Remove after 2027-05-29. Version 12 predates turn budgets: its attempts
+// carry no turn budget and no budget-end mark, and it holds no budget pause.
+export const WorkflowControlV12Schema = Schema.Struct({
   definitionIdentity: DefinitionIdentitySchema,
   workflowName: IdSchema,
   graph: WorkflowGraphSchema,
-  attempts: Schema.Array(AttemptSchema),
+  attempts: Schema.Array(AttemptV12Schema),
   frontier: Schema.Array(IdSchema),
   guardrails: WorkflowGuardrailAccountingSchema,
   status: WorkflowControlStatusSchema,
@@ -82,14 +88,25 @@ export const CommittedWorkflowControlSchema = Schema.Struct({
   aggregateSeq: NonNegativeIntSchema,
 });
 
+export const CommittedWorkflowControlSchema = Schema.Struct({
+  ...WorkflowControlV12Schema.fields,
+  attempts: Schema.Array(AttemptSchema),
+  /** The run is paused because it spent its workflow budget. Only the
+   *  next Resume clears it, and an explicit one lifts the spent limits. */
+  budgetPaused: Schema.optionalKey(Schema.Literal(true)),
+  /** The limits that no longer pause this run, because an explicit Resume
+   *  continued it from a budget pause after they were spent (PI-AGENT-041). */
+  liftedBudgetLimits: Schema.optionalKey(Schema.Array(BudgetLimitKindSchema)),
+});
+
 export type CommittedWorkflowControl = typeof CommittedWorkflowControlSchema.Type;
 
 // Remove after 2027-10-17. Version 11 predates continuation attempts and
 // delivered handoffs; its pinned contract must not admit the new provenance
 // carried by version 12 or the issues of a delivered handoff.
-const { handoffIssues: _handoffIssues, ...AttemptV11Fields } = AttemptSchema.fields;
+const { handoffIssues: _handoffIssues, ...AttemptV11Fields } = AttemptV12Schema.fields;
 export const WorkflowControlV11Schema = Schema.Struct({
-  ...CommittedWorkflowControlSchema.fields,
+  ...WorkflowControlV12Schema.fields,
   attempts: Schema.Array(Schema.Struct({
     ...AttemptV11Fields,
     provenance: Schema.Union([

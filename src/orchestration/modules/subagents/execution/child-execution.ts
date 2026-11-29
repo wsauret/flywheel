@@ -14,12 +14,13 @@ import type { BackgroundWorkResult, EndedWorkResult } from "../../../session/con
 import type { ModuleRuntimes } from "../../../../infra/definitions/modules/module-runtime.js";
 import { createChildBackgroundExecution } from "./child-background.js";
 import { isReadOnlyPersona } from "../../../agent-runtime/request/prompt/persona-tool-rules.js";
-import { SUBAGENT_HANDOFF_SCHEMA } from "./prompts.js";
+import { continuedTurnBudgetNotice, SUBAGENT_HANDOFF_SCHEMA } from "./prompts.js";
 import { recordSubagentCompletion } from "./run-recorder.js";
 import { buildSubagentPaused } from "../history/subagent-run-fact-writers.js";
 import { interruptedTurnEnd, isVisibleTurnEnd, CONTINUATION_MESSAGES } from "../../../session/conversation/turn-end-record.js";
 import { publishLiveParentResult, reconcileParentCompletion } from "./parent-delivery.js";
 import { HandoffCorrectionExhausted } from "../../../agent-runtime/handoff-correction-exhausted.js";
+import { maxLLMCallsOf } from "../../../../infra/definitions/turn-budget.js";
 import { createRefusedHandoff } from "../../../agent-runtime/tools/sessions/handoff-tool-schema.js";
 import {
   deliveredHandoffResult,
@@ -377,7 +378,7 @@ export function createChildExecution(options: {
     // cache, and a call outside its grant is refused.
     toolGrant: toolNames,
     ...(withheldTools.length > 0 ? { withheldTools } : {}),
-    maxLLMCalls: maxTurns,
+    maxLLMCalls: maxLLMCallsOf(maxTurns),
     // The registry is scoped by the grant, so a child without granted roles
     // has the dispatch tool an agent of a workflow has, with an empty
     // catalog. The deepest child keeps the registry too: its grant, not an
@@ -446,6 +447,9 @@ export function createChildExecution(options: {
         // system prompt, so its tree has no such entry, and its continuation
         // restates the task once. Remove the restatement after 2027-04-13.
         if (!attempt.isRetry) await childConversation.commitSystemTurn(continuation ? `${RESTATED_SUBAGENT_TASK}\n\n${subagentTask}` : subagentTask, subagentTaskEntryId(childConversationId));
+        if (!attempt.isRetry && continuation && continuation.statedMaxTurns !== maxTurns) {
+          await childConversation.commitSystemTurn(continuedTurnBudgetNotice(maxTurns), `subagent-budget:${childConversationId}:${continuation.attempt.expectedSeq}`);
+        }
         priorMessages = (await childConversation.buildContext()).messages;
         childConversation.beginTurn();
         inheritedIntent ??= readRecordedInheritedIntent(published.projectionReader, childSessionId);

@@ -107,3 +107,11 @@ export const RuntimeBackgroundSummaryResultSchema: Schema.Codec<RuntimeBackgroun
   totalsLoading: Schema.Boolean,
   generationSpeeds: Schema.Record(Schema.String, Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0))),
 })
+
+/** The answer of a person's Resume of a workflow or a subagent. `starting`
+ *  marks a Resume that its one-minute deadline answered after its commit
+ *  point: it was accepted, and the work is starting again (PI-AGENT-140). */
+export const ResumeResultSchema = Schema.Union([
+  Schema.Struct({ ok: Schema.Literal(true), starting: Schema.optionalKey(Schema.Literal(true)) }),
+  Schema.Struct({ ok: Schema.Literal(false), error: Schema.String }),
+])

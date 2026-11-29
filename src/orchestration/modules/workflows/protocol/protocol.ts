@@ -21,6 +21,7 @@ import { onPlannedContinuationRetired } from "../../../session/control/planned-s
 import { BUDGET_FACT_TYPES } from "../../../session/runtime-facts/budget-projection.js"
 import { composeModuleServices, moduleServiceHandle } from "../../../../infra/definitions/modules/module-service.js"
 import type { ModuleWorkflowRuns } from "../../../module-contract/module-seams.js"
+import { resumeWithinDeadline } from "../../../session/control/resume-deadline.js"
 
 type WorkflowProtocolInputs = Parameters<ModuleWorkflowRuns["protocolServices"]>[0]
 const workflowProtocolService = moduleServiceHandle<{
@@ -221,10 +222,13 @@ export function createWorkflowsProtocol(services: Pick<ModuleProtocolServices, "
         return { kind: "interrupt", interrupted: await port.interrupt(command.workflowId, address.address) }
       },
       async "workflow.resume"(command) {
-        const address = command.targets?.length ? await resolveWorkflowDeliveryAddress(services.projectionReader, command.workflowId, command.targets) : { ok: true as const, address: WHOLE_WORKFLOW }
-        if (!address.ok) return { ok: false, error: address.refusal }
-        const result = await port.controller.resumeWorkflow(command.workflowId, address.address, { explicit: "person" })
-        return result.kind === "resumed" || result.kind === "already_running" ? ok : { ok: false, error: result.message }
+        const answer = await resumeWithinDeadline({ entry: "workflow.resume" }, async (window) => {
+          const address = command.targets?.length ? await window.wait("the workflow's saved state", resolveWorkflowDeliveryAddress(services.projectionReader, command.workflowId, command.targets)) : { ok: true as const, address: WHOLE_WORKFLOW }
+          if (!address.ok) return { ok: false, error: address.refusal }
+          const result = await port.controller.resumeWorkflow(command.workflowId, address.address, { explicit: "person", window })
+          return result.kind === "resumed" || result.kind === "already_running" ? ok : { ok: false, error: result.message }
+        })
+        return answer
       },
       async "workflow.restart"(command) {
         const result = await port.controller.restartWorkflow(command.workflowId)

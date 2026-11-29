@@ -1,4 +1,4 @@
-import { Effect } from "effect"
+import { Array as Arr, Effect } from "effect"
 import { DebugLog } from "../../../infra/diagnostics/debug-log.js"
 import { parseProjectionFact } from "../../../infra/substrate/projection/event-projection.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
@@ -6,10 +6,11 @@ import { CorruptEventRowError, type StoredFact } from "../../../infra/substrate/
 import { Log } from "../../../infra/diagnostics/log.js"
 import type { WorkflowView } from "../../view/types.js"
 import { resolveWorkflowAgents } from "../../definitions/agent-resolution.js"
+import type { TurnBudget } from "../../../infra/definitions/turn-budget.js"
 import { attemptConversations } from "./attempt-conversations.js"
 import type { AttemptRunOutcome } from "./attempt-runner.js"
-import type { WorkflowTransitionResult } from "../control/commands.js"
-import type { CommittedWorkflowControl } from "../../control-facts/committed-control.js"
+import type { AttemptExecutionInput, WorkflowTransitionResult } from "../control/commands.js"
+import type { BudgetLimitKind, CommittedWorkflowControl } from "../../control-facts/committed-control.js"
 import type { NewWorkflowProposalEvent } from "../../control-facts/events.js"
 import { resumesFailedAgents, resumesLiveFailedAgents, workflowInsertionRefusalReason } from "../recovery/fact-fold.js"
 import {
@@ -73,6 +74,18 @@ export function createWorkflowVmHost(deps: WorkflowVmHostDeps): WorkflowVmHost {
     reads: agent.reads.map(({ nodeId }) => nodeId),
     transient: agent.writes.some(({ lifetime }) => lifetime === "transient"),
   }]))
+  const resumeEvent = (turnBudget: TurnBudget | undefined, liftBudget: readonly BudgetLimitKind[] = []): NewWorkflowProposalEvent =>
+    ({ type: "RESUME", readers, ...(turnBudget === undefined ? {} : { turnBudget }), ...(liftBudget.length > 0 ? { liftBudget } : {}) })
+  const liftedOf = (control: CommittedWorkflowControl): ReadonlySet<BudgetLimitKind> => new Set(control.liftedBudgetLimits)
+
+  /** Why `attempt` may not start now, or null when it may: the host's
+   *  policy, then the workflow budget, whose refusal is a budget pause. */
+  async function admissionRefusal(attempt: AttemptExecutionInput, lifted: ReadonlySet<BudgetLimitKind>): Promise<{ readonly reason: string; readonly budget?: true } | null> {
+    const reason = await deps.preAttemptPolicy(attempt)
+    if (reason) return { reason }
+    const budget = await deps.budgetGate?.(lifted)
+    return budget?.refusal ? { reason: budget.refusal, budget: true } : null
+  }
   const children = createWorkflowHostChildController<AttemptRunOutcome, WorkflowHostWorkerError>()
   const inputs: HostInput[] = []
   let current: DrivenTransition | null = null
@@ -93,7 +106,10 @@ export function createWorkflowVmHost(deps: WorkflowVmHostDeps): WorkflowVmHost {
   let admitted = 0
   // A person's Resume of the failed agents while other agents run, which
   // the loop proposes at its next turn, and the wait that it wakes.
-  let liveResume: PromiseWithResolvers<boolean> | null = null
+  let liveResume: (PromiseWithResolvers<boolean> & { readonly turnBudget: TurnBudget | undefined }) | null = null
+  // The budgets that explicit Resumes gave agents they handed back, which
+  // the loop records at its next turn, as it proposes a live Resume.
+  const budgetSets: Extract<NewWorkflowProposalEvent, { type: "TURN_BUDGET_SET" }>[] = []
   let wake = Promise.withResolvers<void>()
   // The next end of a child, taken from the queue once and kept while a
   // Resume wakes the loop, so no end is lost.
@@ -135,7 +151,10 @@ export function createWorkflowVmHost(deps: WorkflowVmHostDeps): WorkflowVmHost {
     // Refuse before the start event, because RESUME and RECOVER both commit
     // control: a refused Resume must leave a paused row paused.
     if (replayed.followUp?.pendingInput) throw refusedFollowUp(replayed.followUp)
-    let event: NewWorkflowProposalEvent = deps.startMode === "launch" ? { type: "START" } : { type: "RESUME", readers }
+    // An explicit Resume of a budget pause lifts every limit that is spent
+    // now, and the lift commits with the Resume (PI-AGENT-041).
+    const liftBudget = deps.explicitResume && replayed.budgetPaused ? (await deps.budgetGate?.(liftedOf(replayed)))?.spent : undefined
+    let event: NewWorkflowProposalEvent = deps.startMode === "launch" ? { type: "START" } : resumeEvent(deps.explicitResume?.turnBudget, liftBudget)
     if (deps.startMode === "operator_resume" && replayed.status !== "paused" && !resumesFailedAgents(storedFacts(facts), replayed)) {
       // RESUME is legal from a paused lifecycle and from a run that ended on
       // the failure of an agent. Every other replayed status resumes as
@@ -148,9 +167,10 @@ export function createWorkflowVmHost(deps: WorkflowVmHostDeps): WorkflowVmHost {
     if (deps.startMode === "operator_resume") {
       const command = nextWorkflowCommand(result)
       if (command.kind === "prepare_attempt") {
-        const reason = await deps.preAttemptPolicy(command.attempt)
-        if (reason) throw new WorkflowAttemptRefusedError({ attemptId: command.attempt.attemptId, message: reason })
+        const refusal = await admissionRefusal(command.attempt, new Set([...liftedOf(replayed), ...(event.type === "RESUME" ? event.liftBudget ?? [] : [])]))
+        if (refusal) throw new WorkflowAttemptRefusedError({ attemptId: command.attempt.attemptId, message: refusal.reason })
       }
+      if (event.type === "RESUME" && event.liftBudget) log.info("workflow budget lifted by explicit resume", { sessionId: deps.sessionId, limits: event.liftBudget })
     }
     await queue()
     try {
@@ -167,17 +187,21 @@ export function createWorkflowVmHost(deps: WorkflowVmHostDeps): WorkflowVmHost {
   async function prepareAttempt(transition: DrivenTransition): Promise<DrivenTransition> {
     const command = transition.result.command
     if (command.kind !== "prepare_attempt") throw lifecycleError("protocol", "Expected prepare_attempt command")
-    const pauseReason = await deps.preAttemptPolicy(command.attempt)
-    if (pauseReason) {
+    const refusal = await admissionRefusal(command.attempt, liftedOf(transition.result.state.context.committed))
+    if (refusal) {
       // The refusal stops admission; the attempts in flight still finish.
-      stops.push({ type: "PAUSE", reason: pauseReason })
+      stops.push({ type: "PAUSE", ...refusal })
       return { event: transition.event, result: { state: transition.result.state, command: { kind: "none" } } }
     }
     const conversationId = command.attempt.conversationId ?? deps.conversationId(command.attempt)
+    // The start records the budget that the attempt runs with, unless the
+    // attempt already holds its own (ARCH-RUNTIME-003).
+    const turnBudget = command.attempt.turnBudget === undefined ? deps.attemptTurnBudget?.(command.attempt) : undefined
     return drive(transition.result, {
       type: "ATTEMPT_STARTED",
       attemptId: command.attempt.attemptId,
       conversationId,
+      ...(turnBudget === undefined ? {} : { turnBudget }),
     })
   }
 
@@ -333,8 +357,17 @@ export function createWorkflowVmHost(deps: WorkflowVmHostDeps): WorkflowVmHost {
             const request = liveResume
             liveResume = null
             const admits = abortState === "idle" && current.result.state.lifecycle === "executing" && resumesLiveFailedAgents(current.result.state.context.committed)
-            if (admits) current = drive(current.result, { type: "RESUME", readers })
+            if (admits) current = drive(current.result, resumeEvent(request.turnBudget))
             request.resolve(admits)
+            continue
+          }
+          const budgetSet = command.kind === "none" ? budgetSets.shift() : undefined
+          if (budgetSet) {
+            const { committed } = current.result.state.context
+            const running = budgetSet.attemptIds.filter((id) => committed.attempts.some((attempt) => attempt.id === id && attempt.state._tag === "running"))
+            if (abortState === "idle" && current.result.state.lifecycle === "executing" && Arr.isReadonlyArrayNonEmpty(running)) {
+              current = drive(current.result, { ...budgetSet, attemptIds: running })
+            }
             continue
           }
         }
@@ -445,11 +478,20 @@ export function createWorkflowVmHost(deps: WorkflowVmHostDeps): WorkflowVmHost {
    *  dependents run once it completes. False when the run does not execute
    *  now, an abort is under way, or control holds no failed agent to run
    *  again; a run that already ended takes the Resume of a failed run. */
-  function resumeFailedAgents(): Promise<boolean> {
+  function resumeFailedAgents(turnBudget?: TurnBudget): Promise<boolean> {
     if (!acceptingInputs || abortState !== "idle" || !activeRun || !current || !resumesLiveFailedAgents(current.result.state.context.committed)) return Promise.resolve(false)
-    liveResume ??= Promise.withResolvers()
+    liveResume ??= { ...Promise.withResolvers<boolean>(), turnBudget }
     wake.resolve()
     return liveResume.promise
+  }
+
+  /** Records `turnBudget` for the running attempts `attemptIds`, the agents
+   *  that an explicit Resume handed back with its own budget, at the loop's
+   *  next turn. An attempt that ended meanwhile keeps its record. */
+  function replaceTurnBudget(attemptIds: readonly string[], turnBudget: TurnBudget): void {
+    if (!acceptingInputs || !activeRun || !Arr.isReadonlyArrayNonEmpty(attemptIds)) return
+    budgetSets.push({ type: "TURN_BUDGET_SET", attemptIds, turnBudget })
+    wake.resolve()
   }
 
   async function disposeHost(): Promise<WorkflowVmHostDisposeResult> {
@@ -497,7 +539,7 @@ export function createWorkflowVmHost(deps: WorkflowVmHostDeps): WorkflowVmHost {
     return runnableAction(command) !== undefined
   }
 
-  return { preflight, run, abort, resumeFailedAgents, dispose, hasRunnableWork }
+  return { preflight, run, abort, resumeFailedAgents, replaceTurnBudget, dispose, hasRunnableWork }
 }
 
 /** The RECOVER of a crashed run. It names each attempt in flight whose

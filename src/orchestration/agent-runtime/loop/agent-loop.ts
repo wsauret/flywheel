@@ -3,8 +3,7 @@ import { Effect, Exit, Scope } from "effect";
 import { mergeAbortSignals } from "../../../infra/timing/abort.js";
 import type { AgentLoopInput } from "../../../infra/substrate/events/agent-loop-events.js";
 import { Log } from "../../../infra/diagnostics/log.js";
-import { BUDGET_STOP_LIMIT, runBudgetExhaustionTurn } from "./budget-exhaust.js";
-import { createBudgetNudge } from "./nudges/budget-nudge.js";
+import { BUDGET_STOP_LIMIT, createLoopTurnBudget, runBudgetExhaustionTurn } from "./budget-exhaust.js";
 import { attemptContextOverflowRecovery, type PlannedCompactionOperation } from "../compaction/triggers.js";
 import { captureForkMessages, recordInterruptedTurn, seedAgentLoopTurn } from "./turn/agent-loop-history.js";
 import { createPendingWorkNudge } from "./nudges/pending-work-nudge.js";
@@ -85,7 +84,6 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     turnHop: turnHop.current, conversationHistory: () => preparation.messages,
   });
 
-  const maxLLMCalls = options.maxLLMCalls;
   const tally = options.tally ?? createAgentRunTally();
   const priorLLMCalls = options.priorLLMCalls ?? 0;
   // A maintenance start whose last turn waits for the person starts in that wait.
@@ -103,7 +101,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   // system prompt in the cache.
   let startPrefixHold = options.promptPrefixHold;
   const handoffRequired = handoff !== undefined;
-  const budgetNudge = createBudgetNudge(maxLLMCalls, handoffRequired);
+  const turnBudget = createLoopTurnBudget(options.maxLLMCalls, handoffRequired, options.turnBudgetOverride);
   const handoffTracker = createHandoffTracker({ background: options.background?.tasks, reminder: () => worktreeReminder(options.background?.shell.worktrees, options.providerSessionKey), onStarted: lifecycle?.onHandoffStarted });
   const contentFilter = createContentFilterRecovery({ providerSessionKey: options.providerSessionKey, pushUser, onSystemMessage: options.onSystemMessage });
   const pendingWorkNudge = createPendingWorkNudge({ providerSessionKey: options.providerSessionKey, pushUser });
@@ -114,7 +112,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     options, messages: () => preparation.messages, surface, requestContext, initialInteractionProfile, prepareCurrentPrompt,
     selectAttempt: (attempt) => { preparation.planned = attempt; }, attempt: () => preparation.planned,
     admitSurface: (next) => { admittedRequest = next; },
-    withinTurnBudget: (requestsAhead) => maxLLMCalls === undefined || state.llmCalls + requestsAhead <= maxLLMCalls,
+    withinTurnBudget: (requestsAhead) => turnBudget.max === undefined || state.llmCalls + requestsAhead <= turnBudget.max,
     carryTurnEnd: () => state.personWait?.turnEnd === "recorded",
     setMessages: (next) => { preparation.messages = next; turnContext.reset(); options.onContextReset?.(); },
     turnContext: turnContext.standing,
@@ -360,6 +358,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
 
   while (true) {
     state = loopTransition.turnStarted(state);
+    turnBudget.adopt(state.llmCalls);
 
     if (!handoffTracker.isHandingOff && !compactionState.hasPlanned() && (await consumeLoopInput(options.inputSource?.drainPending())) === "continue") continue;
 
@@ -397,8 +396,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     // all queued and synthetic input for that request has entered the tree.
     await options.flushCanonicalMessages?.();
 
-    if (!handoffTracker.isHandingOff && maxLLMCalls !== undefined && state.llmCalls >= maxLLMCalls) {
-      log.info("hard cap reached; forcing a final summary turn", { llmCallCount: state.llmCalls, maxLLMCalls });
+    if (!handoffTracker.isHandingOff && turnBudget.max !== undefined && state.llmCalls >= turnBudget.max) {
+      log.info("hard cap reached; forcing a final summary turn", { llmCallCount: state.llmCalls, maxLLMCalls: turnBudget.max });
       // The forced handoff is a turn, so it settles inside an owned turn child
       // exactly like every other turn: one execution vehicle, not two.
       const ownedTurn = openTurn();
@@ -448,7 +447,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           waitForEventCapacity: options.waitForEventCapacity,
           cacheRetention: options.cacheRetention,
           providerSessionKey: options.providerSessionKey, promptCacheKey: options.promptCacheKey, artifactScopeId: options.artifactScopeId,
-          maxLLMCalls, handoffConfigured: handoffRequired, toolContext,
+          maxLLMCalls: turnBudget.max, handoffConfigured: handoffRequired, toolContext,
           background: options.background, afterToolCall: options.afterToolCall, turn: ownedTurn,
           onTurnAssistantMessage: options.onTurnAssistantMessage,
           reserveMessageId: historySink.reserveId, releaseMessageId: historySink.releaseId,
@@ -541,7 +540,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         ...(toolExecutionGate ? { toolExecutionGate } : {}),
         ...(options.requestAttribution ? { requestAttribution: options.requestAttribution } : {}),
         // The route bounds each delivered result, and the budget trailer of this turn joins one of them.
-        ...(candidate.attempt.toolResultWireBytes === undefined ? {} : { toolResultWireBytes: candidate.attempt.toolResultWireBytes - budgetNudge.trailerBytes(llmCallsUsed) }),
+        ...(candidate.attempt.toolResultWireBytes === undefined ? {} : { toolResultWireBytes: candidate.attempt.toolResultWireBytes - turnBudget.nudge.trailerBytes(llmCallsUsed) }),
       });
       const commitAssistant = createAssistantMessageSettlement({
         interruptSignal, runSignal: signal, observedCalls: () => observedCalls,
@@ -567,7 +566,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       stream: attempt.stream,
       commitAssistant,
       commitAssistantBarrier: (calls) => options.flushCanonicalMessages?.(new Set(calls.map((call) => call.id))) ?? Promise.resolve(),
-      commitResults: createToolResultCommit((results) => pushToolResults(budgetNudge.applyTrailer(results, llmCallsUsed)), options.flushCanonicalMessages),
+      commitResults: createToolResultCommit((results) => pushToolResults(turnBudget.nudge.applyTrailer(results, llmCallsUsed)), options.flushCanonicalMessages),
       commitDisplayBarrier: () => options.awaitDurableFacts?.() ?? Promise.resolve(),
       closeAttempt: attempt.close,
       onEvent,

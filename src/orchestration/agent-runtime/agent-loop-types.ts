@@ -258,6 +258,8 @@ export interface AgentLoopOptions {
   cacheRetention?: CacheRetention;
   providerOptions?: ProviderRequestOptions;
   maxLLMCalls?: number;
+  /** The budget that replaces `maxLLMCalls` while the run is parked. */
+  turnBudgetOverride?: () => TurnBudgetOverride | undefined;
   /** The model calls that earlier runs of this turn started. The loop's call
    *  count starts from them, so the budget trailer and the hard cap read
    *  one count across the runs that recovery starts. */
@@ -353,3 +355,12 @@ export type AgentLoopTerminal =
   | { kind: "aborted" }
   | { kind: "interrupted" }
   | { kind: "input_closed" };
+
+/** A turn budget that an explicit Resume gave a parked run (PI-AGENT-139).
+ *  `revision` grows with each replacement, so the loop adopts each one once.
+ *  `calls` is the most model calls that the run may make from the call
+ *  where the loop adopts it; undefined is no cap. */
+export interface TurnBudgetOverride {
+  readonly revision: number;
+  readonly calls: number | undefined;
+}

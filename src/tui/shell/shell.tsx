@@ -173,7 +173,7 @@ function ShellLayout(props: FlywheelShellProps) {
   const subagentControls = {
     details: services.sessionDetails,
     client: appService,
-    report: (message: string, variant: "warning" | "error") => services.showToast({ message, variant }),
+    report: (message: string, variant: "info" | "warning" | "error") => services.showToast({ message, variant }),
   }
   const showPrompt = createMemo(() => !overlay.isOpen())
   // The one notice a runtime that is not healthy gets: never a recovery in

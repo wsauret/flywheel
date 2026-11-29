@@ -15,7 +15,9 @@ export type AgentFailureKind =
 
 /** Worker-facing verdict for a finished agent run. */
 export type AgentOutcome =
-  | { readonly output: "completed" | "context_overflow" }
+  /** `budgetEnded` marks a run that ended at its turn budget. */
+  | { readonly output: "completed"; readonly budgetEnded?: true }
+  | { readonly output: "context_overflow" }
   | {
       readonly output: "failed";
       readonly failureKind: AgentFailureKind;

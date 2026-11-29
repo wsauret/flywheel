@@ -31,7 +31,7 @@ function requested() {
 describe("durable workflow follow-up input", () => {
   it("retains image-only input, invocation, origin and identity of a recorded request through facts and current recovery roots, and runs nothing", () => {
     const { root, result, facts, control } = requested();
-    expect(root.version).toBe(12);
+    expect(root.version).toBe(13);
     expect(facts.slice(1).map(({ type, version }) => [type, version])).toEqual([["follow_up.requested", 2], ["workflow.control.committed", 13]]);
     expect(control.followUp).toEqual({ conversationId: "follow-up", requestSequence: 1, identity, pendingInput: richInput });
     expect(replayWorkflowControl(facts)).toEqual(control);
@@ -40,7 +40,7 @@ describe("durable workflow follow-up input", () => {
     expect(acknowledge(result).command).toEqual({ kind: "none" });
     const template = recoveredWorkflowRoot(control, control.aggregateSeq + 1);
     const recovered = buildWorkflowControlRecoveredFact({ ...template.payload, control: { ...control, aggregateSeq: control.aggregateSeq + 1 } });
-    expect(recovered.version).toBe(12);
+    expect(recovered.version).toBe(13);
     expect(replayWorkflowControl([{ ...recovered, seq: control.aggregateSeq }]).followUp).toEqual(control.followUp);
     expect(JSON.stringify(facts)).not.toContain("proposalEncoding");
     expect(JSON.stringify(control)).not.toContain("proposalEncoding");
@@ -76,7 +76,7 @@ describe("durable workflow follow-up input", () => {
     expect(() => transitionDecodedWorkflow(replayDecodedWorkflow(requested().root.payload.control), proposed)).toThrow();
     // A current terminal fact cannot hold one either.
     const committed = requested().facts.at(-1)!;
-    expect(() => parseWorkflowSessionFact({ ...committed, version: 14 })).toThrow();
+    expect(() => parseWorkflowSessionFact({ ...committed, version: 15 })).toThrow();
   });
 
   it("requires identified recorded requests and excludes dispatch correlation at the durable boundary", () => {

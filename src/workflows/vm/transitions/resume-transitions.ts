@@ -8,18 +8,28 @@ import { isContainerNode, rerunSupersededIds, withGraphOrderedEdges, withNodeSta
 import { completedBefore } from "../graph/completion-order.js";
 import { attemptScope, lastBodyNode } from "./list-transitions.js";
 import { joinedListNodeId } from "../../context-bundle/context.js";
+import type { TurnBudget } from "../../../infra/definitions/turn-budget.js";
 
 /** What each agent record reads and passes on, by record id
  *  (`RESUME.readers`). */
 type AgentReaders = Extract<WorkflowProposalEvent, { type: "RESUME" }>["readers"];
+
+/** The attempt with `budget` in place of the turn budget that it copied
+ *  from its source, or as it is without one. */
+function withTurnBudget(attempt: Attempt, budget: TurnBudget | undefined): Attempt {
+  return budget === undefined ? attempt : { ...attempt, turnBudget: budget };
+}
 
 /** Reopens failed nodes with successor executions while preserving failed
  *  history, charged allocations, retry iteration, and mutation usage. From
  *  encoding 14 it also reopens the failed agents of items. The list of such
  *  an agent runs again with its expansion kept and folds its join again, and
  *  each finished agent that reads an output that changes runs again in a
- *  fresh conversation (`rerunReaders`). */
-export function reopenFailedNodes(control: CommittedWorkflowControl, encoding: WorkflowProposalEncoding = CURRENT_PROPOSAL_ENCODING, readers: AgentReaders = {}): CommittedWorkflowControl {
+ *  fresh conversation (`rerunReaders`). Each attempt that the Resume opens
+ *  runs with `turnBudget` when the Resume sets one. Otherwise an agent whose
+ *  run ended at its turn budget runs again with no budget (PI-AGENT-019),
+ *  and every other attempt keeps the budget that its source recorded. */
+export function reopenFailedNodes(control: CommittedWorkflowControl, encoding: WorkflowProposalEncoding = CURRENT_PROPOSAL_ENCODING, readers: AgentReaders = {}, turnBudget?: TurnBudget): CommittedWorkflowControl {
   const retried = new Map(retriableFailedNodes(control, encoding).map((node) => [node.id, lastRunAttempt(control, node.id)]));
   if (retried.size === 0) throw new Error("Workflow invariant rejected a Resume of a failed run that holds no failed agent to run again");
   const reopened = new Set(retried.keys());
@@ -55,13 +65,14 @@ export function reopenFailedNodes(control: CommittedWorkflowControl, encoding: W
   }
   const attempts = control.attempts.flatMap((attempt, index): readonly Attempt[] => {
     if (history.has(attempt.logicalNodeId)) return [attempt];
-    if (rerun.has(attempt.logicalNodeId)) return attempt === lastRunAttempt(control, attempt.logicalNodeId) ? [attempt, continuationAttempt(control, attempt, true)] : [attempt];
+    if (rerun.has(attempt.logicalNodeId)) return attempt === lastRunAttempt(control, attempt.logicalNodeId) ? [attempt, withTurnBudget(continuationAttempt(control, attempt, true), turnBudget)] : [attempt];
     const failed = retried.get(attempt.logicalNodeId);
     if (failed === undefined || index < control.attempts.indexOf(failed)) return [attempt];
     // Remove the old replay arm after 2027-10-17. Historical Resume commits
     // re-pend their failed attempt; current commits retain it as evidence.
     if (encoding < 13 || attempt !== failed) return [{ ...attempt, state: { _tag: "pending" } }];
-    return [attempt, continuationAttempt(control, attempt)];
+    const budgetEnded = attempt.state._tag === "failed" && attempt.state.budgetEnded === true;
+    return [attempt, withTurnBudget(continuationAttempt(control, attempt), turnBudget ?? (budgetEnded ? "none" : undefined))];
   });
   const reopenedControl: CommittedWorkflowControl = {
     ...control,

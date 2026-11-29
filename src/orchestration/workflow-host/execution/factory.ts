@@ -9,6 +9,8 @@ import { installedChildSessionHistory } from "../../session/control/module-sessi
 import { workflowStopRefusal } from "../../session/control/chat-session-run-evidence.js"
 import type { RecallInput, RecallResult } from "../../../protocol/transcript/conversation-recall.js"
 import { DEFAULT_BUDGET, toBudgetLimits, workflowBudgetRefusal } from "../../../workflows/run/budget.js"
+import type { BudgetLimitKind } from "../../../workflows/control-facts/committed-control.js"
+import type { TurnBudget } from "../../../infra/definitions/turn-budget.js"
 import type { WorkflowView } from "../../../workflows/view/types.js"
 import { resolveWorkflowAgents } from "../../../workflows/definitions/agent-resolution.js"
 import { createAttemptExecutor } from "../../../workflows/vm/host/attempt-runner.js"
@@ -48,6 +50,8 @@ interface CreateWorkflowHostInput {
   workflow: WorkflowDefinition
   description: string
   startMode: WorkflowVmStartMode
+  /** Set on the start of an explicit Resume (`WorkflowStartOptions.explicitResume`). */
+  explicitResume?: { readonly turnBudget?: TurnBudget }
   /** Canonical directory that owns this project's durable state. */
   projectRoot: string
   /** Directory where this workflow's workers and their tools execute. */
@@ -146,12 +150,23 @@ export function createWorkflowHost(input: CreateWorkflowHostInput): CreateWorkfl
       return { reported: policy.totalInputTokens + policy.totalOutputTokens, unmeasuredRequests: policy.unmeasuredRequests }
     },
   }
+  // The limits that the run's committed control lifted, as the host's last
+  // gate check read them, so the budget notice and the gate agree: a lifted
+  // limit no longer pauses the run, and the notice counts it as unbounded
+  // (PI-AGENT-041). The host checks the gate before any attempt starts.
+  let liftedLimits: ReadonlySet<BudgetLimitKind> = new Set()
+  const budgetGate = (lifted: ReadonlySet<BudgetLimitKind>) => {
+    liftedLimits = lifted
+    return workflowBudgetRefusal({ budget: deps.captureRuntimeConfig().budget ?? DEFAULT_BUDGET, usage: budgetUsage, reader: input.projectionReader, sessionId, lifted })
+  }
   const getBudgetInfo = async () => {
-    const { max_invocations, max_tokens } = toBudgetLimits(deps.captureRuntimeConfig().budget ?? DEFAULT_BUDGET)
-    if (max_invocations === 0 && max_tokens === null) return null
+    const limits = toBudgetLimits(deps.captureRuntimeConfig().budget ?? DEFAULT_BUDGET)
+    const maxInvocations = liftedLimits.has("invocations") ? 0 : limits.max_invocations
+    const maxTokens = liftedLimits.has("tokens") ? null : limits.max_tokens
+    if (maxInvocations === 0 && maxTokens === null) return null
     return {
-      remainingCalls: max_invocations > 0 ? Math.max(0, max_invocations - await budgetUsage.getInvocationsUsed()) : Number.POSITIVE_INFINITY,
-      remainingTokens: max_tokens !== null ? Math.max(0, max_tokens - (await budgetUsage.getTokensUsed()).reported) : Number.POSITIVE_INFINITY,
+      remainingCalls: maxInvocations > 0 ? Math.max(0, maxInvocations - await budgetUsage.getInvocationsUsed()) : Number.POSITIVE_INFINITY,
+      remainingTokens: maxTokens !== null ? Math.max(0, maxTokens - (await budgetUsage.getTokensUsed()).reported) : Number.POSITIVE_INFINITY,
     }
   }
   // The chat seam belongs to the chat runner; the workflow host composes only
@@ -159,6 +174,9 @@ export function createWorkflowHost(input: CreateWorkflowHostInput): CreateWorkfl
   // whose context notice reads the agent's own context.
   const createAgentObserverChain = (getContextPercent: () => Promise<number>) => createObserverChain(moduleSelection.observers.flatMap((declaration) =>
     declaration.seam === "workflow" ? [declaration.observer({ getBudgetInfo, getContextPercent })] : []))
+  // The workflow's admitted modules and the agent types turned off now: an agent that starts after a type was
+  // turned off is judged as a dispatch of it is.
+  const availability = () => definitionAvailabilityOf(revision, moduleSelection.enabledModuleIds, disabledAgentTypes(deps.captureRuntimeConfig().moduleSections))
   let workerCallback: ReturnType<typeof createWorkerCallback> | null = null
   const getWorkerCallback = (): ReturnType<typeof createWorkerCallback> => {
     if (workerCallback) return workerCallback
@@ -187,9 +205,7 @@ export function createWorkflowHost(input: CreateWorkflowHostInput): CreateWorkfl
       commandEvidenceSource,
       resolvedAgents,
       skills,
-      // The workflow's admitted modules and the agent types turned off now: an agent that starts after a type was
-      // turned off is judged as a dispatch of it is.
-      availability: () => definitionAvailabilityOf(revision, moduleSelection.enabledModuleIds, disabledAgentTypes(deps.captureRuntimeConfig().moduleSections)),
+      availability,
       eventStore: input.eventStore,
       projectionReader: input.projectionReader,
       eventWriter: input.eventWriter,
@@ -218,6 +234,17 @@ export function createWorkflowHost(input: CreateWorkflowHostInput): CreateWorkfl
   })
   const host = createWorkflowVmHost({
     startMode: input.startMode,
+    ...(input.explicitResume === undefined ? {} : { explicitResume: input.explicitResume }),
+    budgetGate,
+    // The record's `max_llm_calls` wins over its persona's turn budget
+    // (PI-AGENT-139), as the worker resolves it for an attempt from before
+    // starts recorded it.
+    attemptTurnBudget: ({ definitionId }) => {
+      const agent = resolvedAgents.get(definitionId)
+      if (agent?.maxLLMCalls !== undefined || agent?.persona === undefined) return agent?.maxLLMCalls
+      const persona = availability().availablePersonas.get(agent.persona)
+      return persona?.kind === "persona" ? persona.maxTurns : undefined
+    },
     sessionId,
     reader: input.projectionReader,
     writer: input.eventWriter,
@@ -235,14 +262,7 @@ export function createWorkflowHost(input: CreateWorkflowHostInput): CreateWorkfl
       // this read, where work begins, holds for every start. An explicit
       // Resume records that it passes the Cancel before its start, so every
       // read here finds the Cancel passed until a later Cancel lands.
-      const stopped = await workflowStopRefusal(input.projectionReader, (await runs.read(sessionId))?.launchedFrom)
-      if (stopped) return stopped
-      return await workflowBudgetRefusal({
-        budget: deps.captureRuntimeConfig().budget ?? DEFAULT_BUDGET,
-        usage: budgetUsage,
-        reader: input.projectionReader,
-        sessionId,
-      })
+      return await workflowStopRefusal(input.projectionReader, (await runs.read(sessionId))?.launchedFrom) ?? null
     },
     requestAddenda: ({ conversationId }) => readParentMessages(input.projectionReader, conversationId),
     servedConversations: (since) => conversationsWithServedResponse(input.projectionReader, since),

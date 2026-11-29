@@ -109,7 +109,7 @@ describe("subagent tool — general agent dispatch", () => {
     const continuation: ContinuationTarget = {
       childSessionId: "child", childConversationId: "child-conversation", childRunId: "child-run",
       attempt: { kind: "same_run", expectedSeq: 1 }, task: "recorded task", toolNames: ["read", "bash", "handoff"], personaKind: "general",
-      capabilityGrant: grantOf(["subagents"]), admittedModuleIds: [], skillsRevision: 0, maxTurns: 7, maxTokens: 0,
+      capabilityGrant: grantOf(["subagents"]), admittedModuleIds: [], skillsRevision: 0, maxTurns: 7, statedMaxTurns: 7, maxTokens: 0,
     };
     const prepared = await prepareSubagentTools({ agent: deps.agentRegistry.get("general")!, context: makeContext({ availableTools: PARENT_TOOLS }), deps, childDepth: 1, continuation });
     if (!prepared.ok) throw new Error("the continuation was refused");

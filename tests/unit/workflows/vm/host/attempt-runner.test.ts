@@ -115,6 +115,12 @@ describe("attempt runner outcomes", () => {
     });
   });
 
+  // The mark lets an explicit Resume run the agent again with no budget (PI-AGENT-019).
+  it("marks a missing handoff after a run that ended at its budget, and no other", async () => {
+    expect(expectFailure(await run({ worker: workerReturning({ output: "completed", budgetEnded: true, handoffContent: null, durationMs: 1 }) }))).toMatchObject({ kind: "missing_handoff", budgetEnded: true });
+    expect(expectFailure(await run({ worker: workerReturning(completed(null)) }))).not.toHaveProperty("budgetEnded");
+  });
+
   it.each([
     ["context overflow", async () => ({ output: "context_overflow", handoffContent: null, durationMs: 1 } as const), "context_overflow"],
     ["transient worker failure", async () => ({

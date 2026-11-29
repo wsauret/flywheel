@@ -201,6 +201,21 @@ function appendStrictDecorationFixtures(store: ReturnType<typeof createSqliteEve
     } },
     // A pause holds a `created` durable run at its save point and names who paused it.
     { ...base, aggregateId: "session:durable-paused", sessionId: "durable-paused", timestamp: 21, type: "subagent.paused", version: 1, payload: { childRunId: "durable-paused", pausedBy: "person" } },
+    // Version 4 of creation records a run with no turn budget, and version 2
+    // of a Resume records the budget that the Resume gave it (PI-AGENT-139).
+    { ...base, timestamp: 21, type: "session.child.linked", version: 1, payload: { childSessionId: "durable-uncapped", lastUpdated: DECORATION_WORKER_TIME } },
+    { ...base, aggregateId: "session:durable-uncapped", sessionId: "durable-uncapped", timestamp: 21, type: "child_run.created", version: 4, payload: {
+      childSessionId: "durable-uncapped", childRunId: "durable-uncapped", conversationId: "conversation-uncapped",
+      parentSessionId: DECORATION_SESSION_ID, parentConversationId: "workflow-conversation", parentToolCallId: "dispatch-uncapped",
+      persona: { name: "explorer", kind: "persona" }, capabilityGrant: {
+        operation: "subagent", required: [], capabilities: [], moduleIds: [],
+        requireWorkflowConfirmation: false, workflowsMode: "off", identity: "durable-uncapped",
+      },
+      admittedModuleIds: [], skillsRevision: 0, tools: [], executionCwd,
+      budget: { maxTurns: "none", maxTokens: 1 }, parentDepth: 0, description: "find",
+    } },
+    { ...base, aggregateId: "session:durable-uncapped", sessionId: "durable-uncapped", timestamp: 21, type: "subagent.paused", version: 1, payload: { childRunId: "durable-uncapped", pausedBy: "person" } },
+    { ...base, aggregateId: "session:durable-uncapped", sessionId: "durable-uncapped", timestamp: 21, type: "subagent.resumed", version: 2, payload: { childRunId: "durable-uncapped", authorizationId: "resume-uncapped", continuation: 1, maxTurns: 7 } },
     { ...base, timestamp: 22, type: "workflow.worker_boundary.recorded", version: 1, payload: { data: { type: "workflow.worker_boundary.recorded", timestamp: DECORATION_WORKER_TIME, sessionId: DECORATION_SESSION_ID, stepId: "step" } } },
     { ...base, timestamp: 22, type: "workflow.worker_boundary.recorded", version: 2, payload: { data: { attemptId: "step", timestamp: DECORATION_WORKER_TIME } } },
   ] satisfies EventStoreAppend[]

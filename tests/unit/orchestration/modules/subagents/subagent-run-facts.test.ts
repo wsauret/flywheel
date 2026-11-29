@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { join } from "node:path"
-import { asAsyncEventWriter } from "../../../../../src/infra/substrate/store/event-store-types.js"
+import { asAsyncEventWriter, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths.js"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { buildDurableSubagentCreated, buildSubagentCompleted, buildSubagentPrompted } from "../../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers.js"
@@ -67,4 +67,28 @@ test("A created, prompted, and completed subagent records three facts in order",
     toolUses: 2,
     resultPreview: "Looks good",
   })
+})
+
+// A build before 2026-11-29 wrote version 3 of the creation, whose budget is
+// always a number, and version 1 of the Resume, which records no budget: the
+// run keeps its recorded budget.
+test("reads a version 3 creation and a version 1 Resume that an earlier build wrote", () => {
+  const created = buildDurableSubagentCreated({
+    childSessionId: "child-1", childRunId: "run-1", conversationId: "child-conversation",
+    parentSessionId: "parent", parentConversationId: "parent-conversation", parentToolCallId: "tool-1",
+    persona: { name: "reviewer", kind: "persona" },
+    capabilityGrant: { operation: "subagent", required: [], capabilities: [], moduleIds: [], requireWorkflowConfirmation: false, workflowsMode: "off", identity: "grant" },
+    admittedModuleIds: [], skillsRevision: 1, model: "claude-test", tools: ["read"], executionCwd: "/scratch/repo",
+    budget: { maxTurns: 4, maxTokens: 0 }, parentDepth: 0, description: "review the diff",
+  })
+  const envelope = (position: number, fact: Pick<StoredFact, "type" | "version" | "actor" | "payload">): StoredFact => ({
+    ...fact, id: `event-${position}`, position, seq: position, aggregateId: "session:child-1", sessionId: "child-1", timestamp: position,
+  })
+  const runs = loadSubagentRunsFromEvents([
+    envelope(1, { ...created, version: 3 }),
+    envelope(2, buildSubagentPrompted({ childRunId: "run-1", prompt: "Inspect", task: "Review", toolNames: ["read"] })),
+    envelope(3, { type: "subagent.interrupted", version: 1, actor: "flywheel", payload: { childRunId: "run-1", reason: "runtime_restarted", recoveryId: "recovery-1" } }),
+    envelope(4, { type: "subagent.resumed", version: 1, actor: "flywheel", payload: { childRunId: "run-1", authorizationId: "explicit:tool-2", continuation: 1 } }),
+  ])
+  expect(runs[0]).toMatchObject({ childRunId: "run-1", status: "created", maxTurns: 4, continuationCount: 1 })
 })

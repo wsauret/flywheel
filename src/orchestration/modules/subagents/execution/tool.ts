@@ -10,6 +10,8 @@ import { roleModelDefault } from "../../../config/models/role-model-defaults.js"
 import { resolveSubagentRole } from "../../../config/models/role-selection.js";
 import type { RoleSettings } from "../../../session/metadata/schemas.js";
 import { createChildExecution } from "./child-execution.js";
+import type { TurnBudget } from "../../../../infra/definitions/turn-budget.js";
+import { waitWithin } from "../../../session/control/resume-deadline.js";
 
 /** The dispatch surface the runtime `subagent` tool wraps: the execute and
  *  resume handlers over the scoped agent registry. Tool identity, schema,
@@ -17,8 +19,9 @@ import { createChildExecution } from "./child-execution.js";
  *  `subagents/tool.ts`. */
 export interface SubagentDispatch {
   execute: (input: SubagentInput, context: SubagentContext) => Promise<SubagentResult>;
-  /** Resumes a direct child without a new parent tool call, from its saved run. */
-  resume: (childSessionId: string, context: SubagentContext) => Promise<SubagentResult>;
+  /** Resumes a direct child without a new parent tool call, from its saved
+   *  run, with the Resume's turn budget when it sets one. */
+  resume: (childSessionId: string, context: SubagentContext, turnBudget?: TurnBudget) => Promise<SubagentResult>;
 }
 
 async function dispatchSubagent(
@@ -38,7 +41,7 @@ async function dispatchSubagent(
     return { content: "The subagent tool only dispatches. Use process(action='resume') with the child's session_id to continue or retry a child.", outcome: "error" };
   }
   const modelRequestId = context.modelRequestId;
-  const preparation = await prepareSubagentDispatch(input, context, deps, continuation);
+  const preparation = await waitWithin(context.resumeWindow, "the child's preparation", prepareSubagentDispatch(input, context, deps, continuation));
   if (!preparation.ok) return preparation.error;
   const {
     executionCwd,
@@ -58,7 +61,7 @@ async function dispatchSubagent(
   const childConversationId = continuation?.childConversationId ?? deps.subagentSessions.allocateId();
   const childDepth = await deps.subagentSessions.childDepth(deps.sessionId);
   const descriptionText = typeof input.description === "string" ? input.description : agentType;
-  const tools = await prepareSubagentTools({ agent, context, deps, childDepth, ...(continuation ? { continuation } : {}) });
+  const tools = await prepareSubagentTools({ agent, maxTurns: preparation.maxTurns, context, deps, childDepth, ...(continuation ? { continuation } : {}) });
   if (!tools.ok) return tools.error;
   const { toolNames, task: subagentTask } = tools;
   const capabilityGrant = continuation ? continuation.capabilityGrant : access.grant;
@@ -86,9 +89,7 @@ async function dispatchSubagent(
     ...(typeof effortForRunner === "string" ? { effort: effortForRunner } : {}),
     tools: toolNames,
     executionCwd,
-    budget: continuation
-      ? { maxTurns: continuation.maxTurns, maxTokens: continuation.maxTokens }
-      : { maxTurns: agent.maxTurns, maxTokens: budget.max_tokens ?? 0 },
+    budget: { maxTurns: tools.maxTurns, maxTokens: continuation ? continuation.maxTokens : budget.max_tokens ?? 0 },
     parentDepth: childDepth - 1,
     description: descriptionText,
     ...(fork ? { fork: true as const } : {}),
@@ -127,11 +128,16 @@ async function dispatchSubagent(
   };
   const freshAttempt = continuation?.attempt.kind === "new_attempt" ? continuation.attempt : undefined;
   if (context.signal?.aborted) return { outcome: "error", content: "Subagent execution was withdrawn before publication" };
+  // The publication of a Resume holds its commit point, just before the
+  // activation of the child, and the run never takes the Resume's window.
+  const { resumeWindow, ...runContext } = context;
+  const commit = resumeWindow ? { commit: () => resumeWindow.commit() } : {};
   const published = continuation?.attempt.kind === "same_run"
-    ? await deps.subagentSessions.publishResume({ ...publication, expectedSeq: continuation.attempt.expectedSeq })
+    ? await deps.subagentSessions.publishResume({ ...publication, ...commit, expectedSeq: continuation.attempt.expectedSeq, maxTurns: tools.maxTurns })
     : freshAttempt
       ? await deps.subagentSessions.publishNewAttempt({
           ...publication,
+          ...commit,
           runBinding: {
             ...prepareSessionFactAppend(childSessionId, created),
             expectedSeq: freshAttempt.expectedSeq,
@@ -146,7 +152,7 @@ async function dispatchSubagent(
           runBinding: prepareSessionFactAppend(childSessionId, created),
         });
   const acquisition = await createChildExecution({
-    context, deps, preparation, tools, published, childRunId, childSessionId, childConversationId,
+    context: runContext, deps, preparation, tools, published, childRunId, childSessionId, childConversationId,
     parentConversationId, toolUseId, descriptionText,
     ...(continuation ? { continuation } : {}),
     acquireSlot: () => deps.childSlots.acquire(),
@@ -181,6 +187,6 @@ export function createSubagentDispatch(deps: SubagentDispatchDeps): SubagentDisp
     async execute(input: SubagentInput, context: SubagentContext): Promise<SubagentResult> {
       return dispatchSubagent(input, context, scopedDeps);
     },
-    resume: (childSessionId, context) => resumeSubagentSession(childSessionId, context, scopedDeps, dispatchSubagent),
+    resume: (childSessionId, context, turnBudget) => resumeSubagentSession(childSessionId, context, scopedDeps, dispatchSubagent, turnBudget),
   };
 }

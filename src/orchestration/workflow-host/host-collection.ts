@@ -1,3 +1,4 @@
+import type { TurnBudget } from "../../infra/definitions/turn-budget.js"
 import type { WorkflowDefinition } from "../../workflows/schema/workflow-schema.js"
 import type { WorkflowView } from "../../workflows/view/types.js"
 import type { RecallInput, RecallResult } from "../../protocol/transcript/conversation-recall.js"
@@ -16,6 +17,11 @@ interface WorkflowStartOptions {
   sessionId: string
   workflow: WorkflowDefinition
   startMode: "launch" | "operator_resume"
+  /** Set only on the start of an explicit Resume, by a person or the parent
+   *  agent. It lifts the run's spent workflow budget limits (PI-AGENT-041),
+   *  and its `turnBudget` is the budget of the agents that it reopens
+   *  (PI-AGENT-139). An unattended wake keeps every limit (ARCH-RUNTIME-003). */
+  explicitResume?: { readonly turnBudget?: TurnBudget }
   description: string
   projectRoot: string
   executionCwd: string

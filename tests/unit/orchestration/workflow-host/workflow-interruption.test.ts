@@ -301,7 +301,10 @@ describe("workflow interruption ownership", () => {
       const refusal = `resuming the ${workflow.id} workflow is unavailable: ${moduleDisabledReason(["workflows"])}`
       expect(outcome).toEqual({ status: "held", reason: "interrupted" })
       expect(shown.at(-1)).toBe(`${refusal}. Your message waits, and the agent continues with it once that module is on.`)
-      expect(await runner.handBack()).toEqual({ kind: "refused", reason: refusal })
+      // A refused hand-back never reaches the Resume's commit point (PI-AGENT-140).
+      const commits: string[] = []
+      expect(await runner.handBack(undefined, { commit: () => { commits.push("commit") } })).toEqual({ kind: "refused", reason: refusal })
+      expect(commits).toEqual([])
       await runner.continueHeldMessages()
       expect(providerCalls).toBe(1)
       expect((await readWorkflowQueuedUserInputs(store, "session")).map((cell) => cell.key)).toEqual([key])
@@ -417,9 +420,20 @@ describe("workflow interruption ownership", () => {
       expect(await runner.interrupt("person")).toBe(true)
       expect(await parentMessage("message-2", "Check the docs too.")).toEqual({ status: "held", reason: "interrupted" })
       expect(providerCalls).toBe(2)
-      expect(await runner.handBack()).toEqual({ kind: "continued" })
+      // The hand-back commits the Resume once, before it continues the agent,
+      // and control records the Resume's own budget for it (PI-AGENT-139).
+      const commits: number[] = []
+      expect(await runner.handBack(undefined, { turnBudget: 5, commit: () => { commits.push(providerCalls) } })).toEqual({ kind: "continued" })
+      expect(commits).toEqual([2])
       expect(await resumed.promise).toContain("Check the docs too.")
       expect(providerCalls).toBe(3)
+      const budgeted = async () => {
+        const recovered = recoverWorkflowControl((await store.readSlice({ aggregateId: "workflow:session" }, true)).facts)
+        if (!recovered.executable) throw new Error("Expected executable workflow")
+        return recovered.control.attempts.filter(({ state }) => state._tag === "running").map(({ turnBudget }) => turnBudget)
+      }
+      while (!(await budgeted()).includes(5)) await Bun.sleep(1)
+      expect(await budgeted()).toEqual([5])
       await runner.abort("runtime")
       await running
     } finally {

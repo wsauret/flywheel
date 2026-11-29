@@ -11,6 +11,7 @@ import { createWorkflowController } from "../../../../src/orchestration/workflow
 import { createSessionManager } from "../../../../src/orchestration/session/manager"
 import { prepareWorkflowLaunch } from "../../../../src/orchestration/workflow-host/lifecycle/publish"
 import { WHOLE_WORKFLOW } from "../../../../src/orchestration/session/conversation/addressed-workflow-messages.js"
+import { resumeWithinDeadline } from "../../../../src/orchestration/session/control/resume-deadline.js"
 import type { WorkflowResult, WorkflowRunner } from "../../../../src/orchestration/workflow-host/runner-types.js"
 import type { WorkflowHosts } from "../../../../src/orchestration/workflow-host/host-collection.js"
 import { workflowParentBinding } from "../../../helpers/workflow-parent.js"
@@ -103,6 +104,7 @@ describe("WorkflowController resume while the parent's turn runs", () => {
     const starts: Parameters<WorkflowHosts["start"]>[0][] = []
     const result: WorkflowResult = { completed: false, attemptsCompleted: 1, attemptsTotal: 2, cost: 0, tokens: 0, reason: "bad failed" }
     let closing: Promise<void> | undefined
+    let closingWaited: (() => void) | undefined
     let nextStart: { readonly reached: () => void; readonly gate: Promise<void> } | undefined
     const workflowHosts: WorkflowHosts = {
       onChange: () => () => {},
@@ -128,7 +130,7 @@ describe("WorkflowController resume while the parent's turn runs", () => {
       get: (id) => runners.get(id),
       allIds: () => [...runners.keys()],
       isRunning: (id) => runners.has(id),
-      whenClosed: async () => { await closing },
+      whenClosed: async () => { closingWaited?.(); await closing },
       abort: async () => false,
       async remove(id, cause) {
         const runner = runners.get(id)
@@ -146,6 +148,8 @@ describe("WorkflowController resume while the parent's turn runs", () => {
     return {
       controller, sessionId, starts, runners, parentTurn,
       setClosing: (close: Promise<void>) => { closing = close },
+      /** Resolves once a Resume waits on the teardown of the ended run. */
+      teardownWaited: () => new Promise<void>((waited) => { closingWaited = waited }),
       /** Holds the next start at its beginning until `gate` settles, and
        *  resolves once that start begins. */
       holdNextStart: (gate: Promise<void>) => new Promise<void>((reached) => { nextStart = { reached, gate } }),
@@ -186,10 +190,46 @@ describe("WorkflowController resume while the parent's turn runs", () => {
     const run = await failedRunInParentTurn("not-durable")
     run.setClosing(new Promise<void>(() => {}))
     const interrupt = new AbortController()
-    const resumed = run.controller.resumeLaunch(run.sessionId, WHOLE_WORKFLOW, interrupt.signal)
+    const resumed = resumeWithinDeadline({ entry: "process.resume", signal: interrupt.signal }, (window) => run.controller.resumeLaunch(run.sessionId, WHOLE_WORKFLOW, window))
     interrupt.abort(new DOMException("interrupted", "AbortError"))
     await expect(resumed).rejects.toThrow("interrupted")
     expect(run.starts).toHaveLength(1)
+    run.parentTurn.resolve()
+  })
+
+  // A Resume that still waits on a teardown at its one-minute deadline
+  // answers that it was withdrawn, names that wait, and starts nothing,
+  // also once the teardown ends later (PI-AGENT-140).
+  it("withdraws a Resume that waits on a teardown at its deadline, names the wait, and starts nothing", async () => {
+    const run = await failedRunInParentTurn("not-durable")
+    const teardown = Promise.withResolvers<void>()
+    run.setClosing(teardown.promise)
+    const waited = run.teardownWaited()
+    let fire = (): void => {}
+    const resumed = resumeWithinDeadline({ entry: "process.resume", setTimer: (deadline) => { fire = deadline; return () => {} } }, (window) => run.controller.resumeLaunch(run.sessionId, WHOLE_WORKFLOW, window))
+    await waited
+    fire()
+    expect(await resumed).toEqual({ ok: false, error: "The Resume was withdrawn after one minute while it waited on the teardown of the workflow's ended run. Nothing changed. Resume again once that is done." })
+    teardown.resolve()
+    await Bun.sleep(0)
+    expect(run.starts).toHaveLength(1)
+    run.parentTurn.resolve()
+  })
+
+  // A Resume whose new run started but did not settle by the deadline
+  // answers that it was accepted, and the run goes on (PI-AGENT-140).
+  it("answers a Resume whose new run's start outlives the deadline as accepted and starting, and the start continues", async () => {
+    const run = await failedRunInParentTurn("not-durable")
+    const gate = Promise.withResolvers<void>()
+    const reached = run.holdNextStart(gate.promise)
+    let fire = (): void => {}
+    const resumed = resumeWithinDeadline({ entry: "process.resume", setTimer: (deadline) => { fire = deadline; return () => {} } }, (window) => run.controller.resumeLaunch(run.sessionId, WHOLE_WORKFLOW, window))
+    await reached
+    fire()
+    expect(await resumed).toEqual({ ok: true, starting: true })
+    gate.resolve()
+    expect(run.starts).toHaveLength(2)
+    await until(() => run.runners.has(run.sessionId), "the new run registered")
     run.parentTurn.resolve()
   })
 
@@ -201,7 +241,7 @@ describe("WorkflowController resume while the parent's turn runs", () => {
     const gate = Promise.withResolvers<void>()
     const reached = run.holdNextStart(gate.promise)
     const interrupt = new AbortController()
-    const resumed = run.controller.resumeLaunch(run.sessionId, WHOLE_WORKFLOW, interrupt.signal)
+    const resumed = resumeWithinDeadline({ entry: "process.resume", signal: interrupt.signal }, (window) => run.controller.resumeLaunch(run.sessionId, WHOLE_WORKFLOW, window))
     await reached
     interrupt.abort(new DOMException("interrupted", "AbortError"))
     gate.resolve()

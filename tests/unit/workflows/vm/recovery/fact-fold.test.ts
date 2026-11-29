@@ -160,7 +160,7 @@ describe("workflow control fact fold", () => {
     batches.push([...reassessment.command.proposal.facts])
     expect(reassessment.command.proposal.facts).toEqual(expect.arrayContaining([
       expect.objectContaining({ type: "workflow.reassessed", version: 3 }),
-      expect.objectContaining({ type: "workflow.control.committed", version: 14 }),
+      expect.objectContaining({ type: "workflow.control.committed", version: 15 }),
     ]))
     expect(replayWorkflowControl([initialized, ...batches.flat()]))
       .toEqual(reassessment.state.context.pending.proposedCommitted)

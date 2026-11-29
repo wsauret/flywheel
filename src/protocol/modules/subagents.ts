@@ -1,5 +1,6 @@
 import { Schema } from "effect"
 import { defineProtocolModule, defineProtocolMutation } from "../protocol-module.js"
+import { ResumeResultSchema } from "../session/session-catalog-protocol-schemas.js"
 
 type SubagentControlResult =
   | { readonly ok: true }
@@ -30,7 +31,7 @@ export const subagentsProtocol = defineProtocolModule({
     defineProtocolMutation({
       type: "subagent.resume",
       fields: { sessionId: Schema.NonEmptyString },
-      result: SubagentControlResultSchema,
+      result: ResumeResultSchema,
     }),
   ],
 })

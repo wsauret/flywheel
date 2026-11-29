@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import {
+  BudgetLimitKindSchema,
   CommittedWorkflowControlSchema,
   FollowUpTransferPayloadSchema,
   IdentifiedFollowUpIdentitySchema,
@@ -8,20 +9,29 @@ import {
 import { ReassessmentChangeV3Schema, SharedEventArmsV3 } from "./historical-codecs.js";
 import { DurableFollowUpInputSchema } from "../../infra/substrate/events/chat-input-schema.js";
 import { HandoffIssueSchema } from "./graph-types.js";
+import { TurnBudgetSchema } from "../../infra/definitions/turn-budget.js";
 
 const IdSchema = Schema.NonEmptyString;
 const NonNegativeIntSchema = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
-const AttemptFailureFields = {
+// Remove after 2027-05-29. The failure fields of encodings 14 and earlier,
+// which predate the budget-end mark.
+const AttemptFailureV14Fields = {
   attemptId: IdSchema,
   reason: Schema.NonEmptyString,
   conversationId: Schema.NullOr(IdSchema),
   toolUses: Schema.optionalKey(NonNegativeIntSchema),
 };
+const AttemptFailureFields = {
+  ...AttemptFailureV14Fields,
+  /** The agent's run ended at its turn budget before the attempt failed,
+   *  so an explicit Resume runs it again with no budget (PI-AGENT-019). */
+  budgetEnded: Schema.optionalKey(Schema.Literal(true)),
+};
 
-const AttemptFailureSchema = Schema.Union([
+const attemptFailureSchema = <Fields extends typeof AttemptFailureV14Fields>(fields: Fields) => Schema.Union([
   Schema.Struct({
-    ...AttemptFailureFields,
+    ...fields,
     kind: Schema.Union([
       Schema.Literal("handoff"),
       Schema.Literal("transient"),
@@ -30,16 +40,18 @@ const AttemptFailureSchema = Schema.Union([
     ]),
   }),
   Schema.Struct({
-    ...AttemptFailureFields,
+    ...fields,
     kind: Schema.Literal("invalid_handoff"),
     content: Schema.Record(Schema.String, Schema.Unknown),
     issues: Schema.Array(HandoffIssueSchema),
   }),
   Schema.Struct({
-    ...AttemptFailureFields,
+    ...fields,
     kind: Schema.Literal("missing_handoff"),
   }),
 ]);
+const AttemptFailureV14Schema = attemptFailureSchema(AttemptFailureV14Fields);
+const AttemptFailureSchema = attemptFailureSchema(AttemptFailureFields);
 
 // The reassessment vocabulary. A change of control from before phases holds
 // graph version 3 shapes in every encoding, so a reassessment that a stored
@@ -94,15 +106,44 @@ const AttemptBlockedSchema = Schema.Struct({
   handoff: Schema.Record(Schema.String, Schema.Unknown),
 });
 
-/** The arms before RECOVER, with the outcome shape of their encoding. */
-const proposalEventArmsBeforeRecover = <Outcome extends Schema.Top>(outcome: Outcome) => [
+// Remove after 2027-05-29. The start of encodings 14 and earlier, which
+// recorded no turn budget.
+const AttemptStartedV14Schema = Schema.Struct({
+  type: Schema.Literal("ATTEMPT_STARTED"),
+  attemptId: IdSchema,
+  conversationId: IdSchema,
+});
+/** The start of an attempt. `turnBudget` is the effective budget that the
+ *  host resolved for it from its record's `max_llm_calls` and its persona.
+ *  Control keeps the attempt's own budget when it has one, such as the
+ *  budget that a Resume gave it, and otherwise records this one, so that a
+ *  recovered attempt runs with the budget that it started with
+ *  (ARCH-RUNTIME-003). Absent, the attempt runs with no budget. */
+const AttemptStartedSchema = Schema.Struct({
+  ...AttemptStartedV14Schema.fields,
+  turnBudget: Schema.optionalKey(TurnBudgetSchema),
+});
+
+// Remove after 2027-05-29. The pause of encodings 14 and earlier, which
+// named no budget pause.
+const PauseEventV14Schema = Schema.Struct({
+  type: Schema.Literal("PAUSE"),
+  reason: Schema.NonEmptyString,
+});
+/** A pause before the next attempt. `budget` marks a pause because the run
+ *  spent its workflow budget, which an explicit Resume lifts
+ *  (PI-AGENT-041). */
+const PauseEventSchema = Schema.Struct({
+  ...PauseEventV14Schema.fields,
+  budget: Schema.optionalKey(Schema.Literal(true)),
+});
+
+/** The arms before RECOVER, with the start, outcome, failure, and pause
+ *  shapes of their encoding. */
+const proposalEventArmsBeforeRecover = <Started extends Schema.Top, Outcome extends Schema.Top, Failure extends Schema.Top, Pause extends Schema.Top>(started: Started, outcome: Outcome, failure: Failure, pause: Pause) => [
   Schema.Struct({ type: Schema.Literal("START") }),
   Schema.Struct({ type: Schema.Literal("ADVANCE") }),
-  Schema.Struct({
-    type: Schema.Literal("ATTEMPT_STARTED"),
-    attemptId: IdSchema,
-    conversationId: IdSchema,
-  }),
+  started,
   Schema.Struct({
     type: Schema.Literal("ATTEMPT_SUCCEEDED"),
     outcome,
@@ -121,12 +162,9 @@ const proposalEventArmsBeforeRecover = <Outcome extends Schema.Top>(outcome: Out
   }),
   Schema.Struct({
     type: Schema.Literal("ATTEMPT_FAILED"),
-    failure: AttemptFailureSchema,
+    failure,
   }),
-  Schema.Struct({
-    type: Schema.Literal("PAUSE"),
-    reason: Schema.NonEmptyString,
-  }),
+  pause,
 ] as const;
 
 const ProposalEventArmsAfterRecover = [
@@ -178,10 +216,30 @@ const FollowUpTransferEventSchema = Schema.Struct({
  *  handoff. Both come from the definitions that the run is pinned to, which
  *  control does not hold. The Resume of a failed run reruns each finished
  *  agent that reads the output of an agent that runs again
- *  (`reopenFailedNodes`), and replay reads the same map from the event. */
-const ResumeEventSchema = Schema.Struct({
+ *  (`reopenFailedNodes`), and replay reads the same map from the event.
+ *  `turnBudget` is the explicit Resume's `max_llm_calls`, the budget of
+ *  every attempt that it continues or opens (PI-AGENT-139); absent, the
+ *  default applies. `liftBudget` names the limits that are spent when an
+ *  explicit Resume continues a budget pause, which no longer pause the run
+ *  (PI-AGENT-041). */
+// Remove after 2027-05-29. The Resume of encoding 14, which set no budget.
+const ResumeEventV14Schema = Schema.Struct({
   type: Schema.Literal("RESUME"),
   readers: Schema.Record(IdSchema, Schema.Struct({ reads: Schema.Array(IdSchema), transient: Schema.Boolean })),
+});
+const ResumeEventSchema = Schema.Struct({
+  ...ResumeEventV14Schema.fields,
+  turnBudget: Schema.optionalKey(TurnBudgetSchema),
+  liftBudget: Schema.optionalKey(Schema.Array(BudgetLimitKindSchema)),
+});
+/** An explicit Resume's `max_llm_calls` for the agents that it hands back
+ *  in a run that still executes: each running attempt that it names runs
+ *  on with `turnBudget`, which control records so a recovered attempt keeps
+ *  it (PI-AGENT-139, ARCH-RUNTIME-003). Encoding 15 holds it. */
+const TurnBudgetSetEventSchema = Schema.Struct({
+  type: Schema.Literal("TURN_BUDGET_SET"),
+  attemptIds: Schema.NonEmptyArray(IdSchema),
+  turnBudget: TurnBudgetSchema,
 });
 /** The restart of a crashed run. `progressed` names each attempt in flight
  *  whose conversation recorded a served model response since the run last
@@ -191,8 +249,19 @@ const RecoverEventSchema = Schema.Struct({
   progressed: Schema.Array(IdSchema),
 });
 export const WorkflowProposalEventSchema = Schema.Union([
-  ...proposalEventArmsBeforeRecover(AttemptOutcomeSchema),
+  ...proposalEventArmsBeforeRecover(AttemptStartedSchema, AttemptOutcomeSchema, AttemptFailureSchema, PauseEventSchema),
   ResumeEventSchema,
+  RecoverEventSchema,
+  ...ProposalEventArmsAfterRecover,
+  FollowUpTransferEventSchema,
+  TurnBudgetSetEventSchema,
+]);
+
+// Remove after 2027-05-29. Proposals of encoding 14 predate turn budgets:
+// their starts, failures, and Resumes carry none.
+export const WorkflowProposalEventV14Schema = Schema.Union([
+  ...proposalEventArmsBeforeRecover(AttemptStartedV14Schema, AttemptOutcomeSchema, AttemptFailureV14Schema, PauseEventV14Schema),
+  ResumeEventV14Schema,
   RecoverEventSchema,
   ...ProposalEventArmsAfterRecover,
   FollowUpTransferEventSchema,
@@ -207,7 +276,7 @@ export const WorkflowProposalEventSchema = Schema.Union([
 // run arms, which the current event does not. Those arms have no removal
 // date, so the removal of this union keeps a reader that decodes them.
 export const WorkflowProposalEventV13Schema = Schema.Union([
-  ...proposalEventArmsBeforeRecover(AttemptOutcomeV13Schema),
+  ...proposalEventArmsBeforeRecover(AttemptStartedV14Schema, AttemptOutcomeV13Schema, AttemptFailureV14Schema, PauseEventV14Schema),
   SharedEventArmsV3[7],
   SharedEventArmsV3[8],
   ProposalEventArmsAfterRecover[0],
@@ -243,17 +312,20 @@ export type WorkflowEvent = typeof WorkflowEventSchema.Type;
 
 /** The `workflow.control.committed` version whose semantics a proposal
  *  carries. Strict replay re-derives a stored proposal at its recorded
- *  version. Version 14 names the progressed attempts of a RECOVER and
+ *  version. Version 15 records budgets: the effective turn budget of each
+ *  started attempt, the turn budget of a Resume, the budget-end mark of a
+ *  failure, the budget pause and its lift, and the budget that a Resume
+ *  gives the agents it hands back in a run that executes. Version 14 names the progressed attempts of a RECOVER and
  *  continues an agent whose conversation overflowed after tool calls.
  *  Version 12 fails a named phase when an agent failed, also when
  *  it has a join. Version 11 ends a `while` repeat on its check. Version 10
  *  names new nodes of a list `item` and `phase` and holds repeat item changes. */
-export type WorkflowProposalEncoding = 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14;
-export const CURRENT_PROPOSAL_ENCODING = 14;
+export type WorkflowProposalEncoding = 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15;
+export const CURRENT_PROPOSAL_ENCODING = 15;
 
 /** Whether a proposal of `encoding` holds the current event shape. Versions
- *  2 through 13 hold frozen historical shapes. */
-export function holdsCurrentEvent(encoding: WorkflowProposalEncoding): encoding is 14 {
+ *  2 through 14 hold frozen historical shapes. */
+export function holdsCurrentEvent(encoding: WorkflowProposalEncoding): encoding is 15 {
   return encoding === CURRENT_PROPOSAL_ENCODING;
 }
 

@@ -30,7 +30,7 @@ function driver(control: ReturnType<typeof runningControl>) {
       facts.push(...pending.facts);
       state = acknowledge(result).state;
       expect(replayWorkflowControl(facts)).toEqual(state.context.committed);
-      expect(pending.facts.at(-1)?.version).toBe(14);
+      expect(pending.facts.at(-1)?.version).toBe(15);
       return state.context.committed;
     },
   };
@@ -66,6 +66,50 @@ describe("lineage-selected authored continuation", () => {
     const completed = run.send(success("node:attempt:4", "fixed"));
     expect(completed.status).toBe("completed");
     expect(completed.attempts.slice(0, 3).map(({ state }) => state._tag)).toEqual(["failed", "failed", "failed"]);
+  });
+  // An explicit Resume runs an agent whose run ended at its budget again with
+  // no budget, and its own budget replaces the default of every attempt that
+  // it opens; replay derives the same control (PI-AGENT-019, PI-AGENT-139).
+  it("reopens a budget-ended failure with no budget, a Resume's own budget in its place, and no budget mark otherwise", () => {
+    const run = driver(runningControl({}));
+    const budgetEnded = run.send({ type: "ATTEMPT_FAILED", failure: { attemptId: "attempt", kind: "missing_handoff", reason: "no handoff", conversationId: "conversation", budgetEnded: true } });
+    expect(budgetEnded.attempts[0]?.state).toEqual({ _tag: "failed", reason: expect.any(String), budgetEnded: true });
+    const uncapped = run.send({ type: "RESUME", readers: {} });
+    expect(uncapped.attempts.at(-1)).toMatchObject({ id: "node:attempt:2", turnBudget: "none" });
+    // A start's resolved budget never replaces a budget that the Resume gave.
+    expect(run.send({ type: "ATTEMPT_STARTED", attemptId: "node:attempt:2", conversationId: "reopened", turnBudget: 40 }).attempts.at(-1)?.turnBudget).toBe("none");
+    const failed = run.send({ type: "ATTEMPT_FAILED", failure: { attemptId: "node:attempt:2", kind: "fatal", reason: "failed", conversationId: "reopened" } });
+    expect(failed.attempts[1]?.state).not.toHaveProperty("budgetEnded");
+    const capped = run.send({ type: "RESUME", readers: {}, turnBudget: 7 });
+    expect(capped.attempts.at(-1)).toMatchObject({ id: "node:attempt:3", turnBudget: 7 });
+    run.send({ type: "ATTEMPT_STARTED", attemptId: "node:attempt:3", conversationId: "again" });
+    run.send({ type: "ATTEMPT_FAILED", failure: { attemptId: "node:attempt:3", kind: "fatal", reason: "failed", conversationId: "again" } });
+    // A source's recorded budget carries over when the Resume sets none.
+    expect(run.send({ type: "RESUME", readers: {} }).attempts.at(-1)).toMatchObject({ id: "node:attempt:4", turnBudget: 7 });
+  });
+  // A Resume of a paused run gives its own budget to every attempt that it
+  // continues, and a Resume that names no lift clears a budget pause but
+  // lifts nothing, so the next attempt pauses on the budget again
+  // (PI-AGENT-139, PI-AGENT-041).
+  it("gives a paused run's continued attempts the Resume's budget, and lifts a budget pause only with the Resume's lift", () => {
+    const run = driver(runningControl({}));
+    expect(run.send({ type: "PAUSE", reason: "Budget exhausted", budget: true })).toMatchObject({ status: "paused", budgetPaused: true });
+    const resumed = run.send({ type: "RESUME", readers: {}, turnBudget: 5 });
+    expect(resumed.attempts[0]).toMatchObject({ id: "attempt", turnBudget: 5 });
+    expect(resumed).not.toHaveProperty("budgetPaused");
+    expect(resumed).not.toHaveProperty("liftedBudgetLimits");
+    run.send({ type: "PAUSE", reason: "Budget exhausted", budget: true });
+    expect(run.send({ type: "RESUME", readers: {}, liftBudget: ["tokens"] }).liftedBudgetLimits).toEqual(["tokens"]);
+    run.send({ type: "PAUSE", reason: "Paused by a person" });
+    expect(run.send({ type: "RESUME", readers: {}, liftBudget: ["cost"] }).liftedBudgetLimits).toEqual(["tokens"]);
+  });
+  // The start of an attempt records the budget that it resolved, so a
+  // recovered attempt runs with the budget that it started with
+  // (ARCH-RUNTIME-003).
+  it("records the start's resolved budget on an attempt that has none", () => {
+    const run = driver(runningControl({ retry: { max: 3, stuck: false } }));
+    run.send({ type: "ATTEMPT_FAILED", failure: { attemptId: "attempt", reason: "retry", kind: "handoff", conversationId: "conversation" } });
+    expect(run.send({ type: "ATTEMPT_STARTED", attemptId: "node:attempt:2", conversationId: "retry", turnBudget: 40 }).attempts.at(-1)).toMatchObject({ id: "node:attempt:2", turnBudget: 40, state: { _tag: "running" } });
   });
   it("routes a stored blocked root retry to its unconditional reassessment with parent linkage", () => {
     const run = driver(runningControl({ retry: { max: 3, stuck: false }, then: review }));

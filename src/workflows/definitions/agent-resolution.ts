@@ -2,6 +2,7 @@ import type { ArtifactContractsFrontmatterSchema } from "../schema/artifact-cont
 import type { BriefOutputRole, LoadedBrief } from "./brief.js";
 import { retiredStepReads, type RetiredReadSource } from "../schema/retired-step-grammar/reads.js";
 import { agentReads, agentRecords, type AgentRead, type AgentRecordRef, type WorkflowDefinition } from "../schema/workflow-schema.js";
+import type { TurnBudget } from "../../infra/definitions/turn-budget.js";
 
 export type ArtifactContracts = typeof ArtifactContractsFrontmatterSchema.Type;
 
@@ -26,6 +27,8 @@ interface ResolvedAgentBrief {
   readonly subagents: readonly string[];
   /** The persona that runs the brief, when the record names one. */
   readonly persona?: string;
+  /** The record's `max_llm_calls`, which replaces its persona's turn budget. */
+  readonly maxLLMCalls?: TurnBudget;
   /** Brief text with every `{{ref:...}}` expanded. */
   readonly body: string;
   readonly writes: ArtifactContracts;
@@ -89,6 +92,7 @@ function resolveAgent(
     ...brief.procedure,
     ...role,
     ...(keys.persona === undefined ? {} : { persona: keys.persona }),
+    ...(keys.max_llm_calls === undefined ? {} : { maxLLMCalls: keys.max_llm_calls }),
     writes: keys.writes ?? defaultWrites(record.definitionId),
     reads: agentReads(workflow, keys.reads, retiredReads(workflow, record.definitionId)),
     countedLists: brief.countedLists,

@@ -23,7 +23,8 @@ import type { ProviderRequestOptions } from "../../../infra/providers/llm/access
 import type { ReasoningEffort } from "../../../infra/providers/llm/models/models.js";
 import { Log } from "../../../infra/diagnostics/log.js";
 import { fixedTurnOutputBound } from "../compaction/compaction-policy.js";
-import type { AgentLoopOptions } from "../agent-loop-types.js";
+import type { AgentLoopOptions, TurnBudgetOverride } from "../agent-loop-types.js";
+import { createBudgetNudge, type BudgetNudge } from "./nudges/budget-nudge.js";
 import { createTurnDispatcher, stampToolRegistration } from "./tool-calls/agent-loop-tools.js";
 import { settleTurn, type SettledTurn } from "./tool-calls/agent-turn-settlement.js";
 import type { OwnedTurn } from "./turn/run-lifecycle.js";
@@ -346,4 +347,32 @@ async function runExhaustionStream(input: ExhaustionStreamInput): Promise<Exhaus
 
   input.signal?.throwIfAborted();
   return { answered: false, handoffWritten: false };
+}
+
+/** The cap of one loop and its nudge. */
+interface LoopTurnBudget {
+  /** The most model calls of the run, counted from its first; undefined is no cap. */
+  readonly max: number | undefined;
+  readonly nudge: BudgetNudge;
+  /** Adopts the budget that a Resume gave the parked run, if it is new: the
+   *  run may make that many more calls from `llmCalls` (PI-AGENT-139). */
+  adopt(llmCalls: number): void;
+}
+
+export function createLoopTurnBudget(maxLLMCalls: number | undefined, handoffConfigured: boolean, override?: () => TurnBudgetOverride | undefined): LoopTurnBudget {
+  let max = maxLLMCalls;
+  let nudge = createBudgetNudge(max, handoffConfigured);
+  let revision = 0;
+  return {
+    get max() { return max; },
+    get nudge() { return nudge; },
+    adopt(llmCalls) {
+      const next = override?.();
+      if (next === undefined || next.revision === revision) return;
+      revision = next.revision;
+      max = next.calls === undefined ? undefined : llmCalls + next.calls;
+      nudge = createBudgetNudge(max, handoffConfigured, llmCalls);
+      log.info("turn budget replaced", { llmCallCount: llmCalls, maxLLMCalls: max ?? "none" });
+    },
+  };
 }

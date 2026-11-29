@@ -2,6 +2,7 @@ import { Schema } from "effect";
 import { ArtifactContractSchema } from "../schema/artifact-contracts.js";
 import { FieldMapSchema } from "../output-contract/grammar.js";
 import { VotesSchema } from "../schema/workflow-schema.js";
+import { TurnBudgetSchema } from "../../infra/definitions/turn-budget.js";
 
 // The graph of committed workflow control, version 11. Its node
 // kinds are `agent`, `phase`, `list`, `item`, and `repeat`; `while` and
@@ -78,14 +79,20 @@ const GraphNodeStateSchema = Schema.Union([
 // A blocked attempt is durable and immutable: its handoff is the canonical
 // evidence for why the work stopped, and only a lineage-linked corrective
 // attempt can settle the logical node it belongs to.
-const AttemptStateSchema = Schema.Union([
+const attemptStateSchema = <Failed extends Schema.Struct.Fields>(failed: Failed) => Schema.Union([
   Schema.TaggedStruct("pending", {}),
   Schema.TaggedStruct("running", {}),
   Schema.TaggedStruct("completed", {}),
   Schema.TaggedStruct("blocked", { reason: Schema.String }),
-  Schema.TaggedStruct("failed", { reason: Schema.String }),
+  Schema.TaggedStruct("failed", failed),
   Schema.TaggedStruct("skipped", { reason: Schema.String }),
 ]);
+// Remove after 2027-05-29. The attempt state of control version 12 and
+// earlier, which predates the budget-end mark.
+const AttemptStateV12Schema = attemptStateSchema({ reason: Schema.String });
+// `budgetEnded` marks a failure after the run ended at its turn budget,
+// which a Resume reopens with no budget (PI-AGENT-019).
+const AttemptStateSchema = attemptStateSchema({ reason: Schema.String, budgetEnded: Schema.optionalKey(Schema.Literal(true)) });
 
 // One executable position of a history node: the record it runs.
 const StepPositionSchema = Schema.Struct({
@@ -383,7 +390,19 @@ export const AttemptSchema = Schema.Struct({
   /** The item of an attempt of a repeat over items, or of a `for` loop of
    *  control from before phases. */
   item: Schema.Json,
+  /** The turn budget of the attempt: the one that an explicit Resume gave
+   *  the attempt it opened, or else the effective budget that its start
+   *  resolved from its record's `max_llm_calls` and its persona
+   *  (PI-AGENT-019, PI-AGENT-139). Recovery runs the attempt with it
+   *  (ARCH-RUNTIME-003). Absent in every attempt of control version 12 and
+   *  earlier, and in a pending attempt that no Resume budgeted. */
+  turnBudget: Schema.optionalKey(TurnBudgetSchema),
 });
+
+// Remove after 2027-05-29. The attempt of control version 12 and earlier,
+// which predates turn budgets and the budget-end mark.
+const { turnBudget: _turnBudget, ...AttemptV12Fields } = AttemptSchema.fields;
+export const AttemptV12Schema = Schema.Struct({ ...AttemptV12Fields, state: AttemptStateV12Schema });
 
 const ATTEMPT_ID_INFIX = ":attempt:";
 

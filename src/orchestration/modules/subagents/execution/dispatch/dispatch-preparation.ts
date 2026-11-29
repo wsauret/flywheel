@@ -16,6 +16,7 @@ import { attendedClosureMembers } from "../../../../../workflows/skills/skill-cl
 import type { PromptKind } from "../../../../agent-runtime/request/prompt/system-prompt.js"
 import { CHECKPOINT_TOOL_NAMES } from "../../../../../infra/definitions/agent-assets/session-notes.js"
 import { availableToolNames, isReadOnlyPersona } from "../../../../agent-runtime/request/prompt/persona-tool-rules.js"
+import type { TurnBudget } from "../../../../../infra/definitions/turn-budget.js"
 
 interface PreparedDispatch {
   readonly ok: true
@@ -24,6 +25,8 @@ interface PreparedDispatch {
   readonly prompt: string
   readonly agent: AgentDefinition
   readonly fork: boolean
+  /** The turn budget of a new dispatch: its `max_llm_calls`, else the persona's. */
+  readonly maxTurns: TurnBudget
   /** The parent conversation that a fork starts from. */
   readonly forkHistory?: ConversationMessage[]
   /** The words the child works on: the prompt, which a fork prefixes. */
@@ -38,6 +41,8 @@ type DispatchPreparation = PreparedDispatch | { readonly ok: false; readonly err
 
 export async function prepareSubagentTools(input: {
   readonly agent: AgentDefinition
+  /** The budget of a new dispatch, else the persona's; a continuation keeps its own. */
+  readonly maxTurns?: TurnBudget
   readonly context: SubagentContext
   readonly deps: SubagentDispatchDeps
   readonly childDepth: number
@@ -49,7 +54,7 @@ export async function prepareSubagentTools(input: {
   readonly withheldTools: readonly string[]
   readonly promptKind: PromptKind
   readonly task: string
-  readonly maxTurns: number
+  readonly maxTurns: TurnBudget
   readonly grantedTypes: ReadonlySet<string>
 } | { readonly ok: false; readonly error: SubagentResult }> {
   const { agent, context, deps, childDepth, continuation } = input
@@ -115,8 +120,8 @@ export async function prepareSubagentTools(input: {
     toolNames,
     withheldTools,
     promptKind,
-    task: buildSubagentTask(instructions, has, agent.maxTurns),
-    maxTurns: agent.maxTurns,
+    task: buildSubagentTask(instructions, has, input.maxTurns ?? agent.maxTurns),
+    maxTurns: input.maxTurns ?? agent.maxTurns,
     grantedTypes,
   }
 }
@@ -147,7 +152,7 @@ export async function prepareSubagentDispatch(
     }
   }
 
-  const { agentType, prompt, agent, fork } = validation.dispatch
+  const { agentType, prompt, agent, fork, maxTurns } = validation.dispatch
   const availability = deps.definitionAvailability.personas.get(agentType)
   // A continuation keeps the modules its first dispatch was admitted with, but an agent type turned off since then
   // keeps it from resuming (PI-CAP-022).
@@ -209,6 +214,7 @@ export async function prepareSubagentDispatch(
     prompt,
     agent,
     fork,
+    maxTurns,
     ...(forkHistory ? { forkHistory } : {}),
     assignment: fork ? forkAssignment(prompt) : prompt,
     access: admittedAccess,

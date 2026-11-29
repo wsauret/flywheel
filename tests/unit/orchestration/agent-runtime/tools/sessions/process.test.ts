@@ -50,7 +50,7 @@ describe("process tool", () => {
     const pending = Promise.withResolvers<void>();
     const tool = createProcessTool(createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} }), unusedChildSessionControl({
       isChild: async () => true,
-      resume: (_parent, _child, _targets, signal) => new Promise((_resolve, reject) => {
+      resume: (_parent, _child, { signal } = {}) => new Promise((_resolve, reject) => {
         signal?.addEventListener("abort", () => { reject(signal.reason) }, { once: true });
         pending.resolve();
       }),
@@ -62,6 +62,23 @@ describe("process tool", () => {
   });
 
   // An unattended chat has no list_sessions and no person who reads its transcript (PI-AGENT-121).
+  // A Resume's own budget reaches the child controls; any other action, and a
+  // budget below one call, is refused before it reaches them (PI-AGENT-139).
+  it("passes a Resume's max_llm_calls to the child controls and refuses it elsewhere", async () => {
+    const budgets: unknown[] = [];
+    const tool = createProcessTool(createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} }), unusedChildSessionControl({
+      isChild: async () => true,
+      resume: async (_parent, _child, { turnBudget } = {}) => { budgets.push(turnBudget); return { ok: true }; },
+    }));
+    const call = (input: { readonly action: string; readonly max_llm_calls?: unknown }) => tool.execute({ process_id: "run-123", ...input }, { ...context, sessionId: "parent" });
+    expect((await call({ action: "resume", max_llm_calls: 40 })).outcome).toBe("ok");
+    expect((await call({ action: "resume", max_llm_calls: "none" })).outcome).toBe("ok");
+    expect((await call({ action: "resume" })).outcome).toBe("ok");
+    expect(await call({ action: "stop", max_llm_calls: 40 })).toMatchObject({ outcome: "error", content: "process max_llm_calls is only valid for resume." });
+    expect(await call({ action: "resume", max_llm_calls: 0 })).toMatchObject({ outcome: "error", content: expect.stringContaining("max_llm_calls must be an integer of at least 1") });
+    expect(budgets).toEqual([40, "none", undefined]);
+  });
+
   it("names neither list_sessions nor the person in an unattended chat, where every other run names both", async () => {
     const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} });
     const [attended, unattended] = [createProcessTool(registry), createProcessTool(registry, undefined, true)];

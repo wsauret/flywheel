@@ -11,6 +11,11 @@ describe("workerOutcome", () => {
     expect(workerOutcome({ servedRequests: 0, durationMs: 100, terminal: { kind: "completed" } })).toEqual({ output: "completed" })
   })
 
+  // The mark lets an explicit Resume run the agent again with no budget (PI-AGENT-019).
+  it("returns 'completed' marked as budget-ended when the run ended at its budget", () => {
+    expect(workerOutcome({ servedRequests: 0, durationMs: 100, terminal: { kind: "budget_exhausted" } })).toEqual({ output: "completed", budgetEnded: true })
+  })
+
   it("returns 'context_overflow' for context_overflow", () => {
     expect(workerOutcome({ servedRequests: 0, durationMs: 100, terminal: { kind: "context_overflow" } })).toEqual({ output: "context_overflow" })
   })
