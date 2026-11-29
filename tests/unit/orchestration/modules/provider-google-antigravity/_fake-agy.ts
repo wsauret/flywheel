@@ -5,7 +5,6 @@ import type { AntigravityEngineHost } from "../../../../../src/infra/providers/a
 import type { ExternalLoginPorts } from "../../../../../src/infra/providers/llm/access/access-provider.js"
 import type { OwnedProcess, OwnedProcessExit } from "../../../../../src/infra/supervision/launch/owned-subprocess.js"
 import type { LauncherScope } from "../../../../../src/infra/process-supervisor.js"
-import { gateHookHandler } from "../../../../../src/orchestration/modules/provider-google-antigravity/engine/hook-command.js"
 import type { AntigravityProfile } from "../../../../../src/orchestration/modules/provider-google-antigravity/login/login.js"
 import { createLoginObservations, type LoginObservations } from "../../../../../src/orchestration/modules/provider-google-antigravity/login/login-status.js"
 
@@ -195,7 +194,6 @@ export function profile(authDir: string, host: AntigravityEngineHost, observatio
     authDir,
     host,
     enginePath: () => AGY,
-    gateHook: (loginDir) => gateHookHandler({ address: join(loginDir, "gate"), loginGateId: "gate", entry: ["/opt/flywheel/flywheel", "--internal-role=antigravity-gate"], platform: "linux" }),
     withLoginReleased,
     observations,
   }

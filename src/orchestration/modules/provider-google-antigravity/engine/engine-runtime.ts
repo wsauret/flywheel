@@ -6,7 +6,7 @@ import type { LauncherScope } from "../../../../infra/process-supervisor.js"
 import { RouteUnavailableError } from "../../../agent-runtime/llm/errors.js"
 import { EngineUnavailableError, launchEngine, type EngineLaunchOptions, type EngineProcess } from "./engine-process.js"
 import { createEngineRegistry, type EngineRegistry } from "./engine-registry.js"
-import { loginGateAddress, loginGateHook } from "./login-gate.js"
+import { loginGateAddress, loginGateHookCommand } from "./login-gate.js"
 import type { ToolListener } from "../tools/mcp-server.js"
 import { openStepGate, type StepGate } from "./step-gate.js"
 
@@ -105,7 +105,7 @@ export function openEngineRuntime(options: { readonly launcher: Pick<LauncherSco
     let engine: EngineProcess
     try {
       engine = await launch({
-        loginDir: place.loginDir, launcher: options.launcher, host, gateHook: loginGateHook(place.loginDir), toolListener: listener,
+        loginDir: place.loginDir, launcher: options.launcher, host, gateHookCommand: loginGateHookCommand(place.loginDir), toolListener: listener,
         tools: place.tools, clientInfo: { name: "flywheel", version },
       })
     } catch (error) {

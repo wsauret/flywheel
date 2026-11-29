@@ -10,21 +10,39 @@ export interface GateHookHandler {
   readonly timeout: number
 }
 
-/** The PreInvocation handler that runs this executable's gate hook client
- *  (ARCH-PROVIDERS-087) against the step gate at `address` for one login.
- *  `entry` is the argv that starts the client role, by default the running
- *  executable's own form for an installed or a source run. The command is
- *  quoted for the shell the engine runs hooks in on `platform`. Throws when the
- *  Windows form would hold text that `cmd.exe` changes or cannot carry. */
-export function gateHookHandler(options: {
+/** The engine environment variable that holds the gate hook command of the
+ *  Flywheel process that started the engine (ARCH-PROVIDERS-091). */
+export const GATE_HOOK_VARIABLE = "FLYWHEEL_AGY_GATE_HOOK"
+
+/** The PreInvocation handler that every login's `hooks.json` holds on
+ *  `platform`. Its bytes depend on no process: the engine runs hooks with its
+ *  own environment, through `sh` on POSIX and `cmd /s /c` on Windows (agy
+ *  1.5.14, observed on macOS, Linux, and Windows), so the command runs the
+ *  value of `GATE_HOOK_VARIABLE` that the launch of each engine sets. Several
+ *  Flywheel processes can then serve one login, and each engine's step hook
+ *  asks the gate of the process that started it. An engine that runs without
+ *  the variable runs no gate hook client, so no gate sees its primer and the
+ *  bridge fails the session before any of its content (ARCH-PROVIDERS-087). */
+export function loginGateHookHandler(platform: NodeJS.Platform): GateHookHandler {
+  const command = platform === "win32" ? `%${GATE_HOOK_VARIABLE}%` : `eval "$${GATE_HOOK_VARIABLE}"`
+  return { type: "command", command, timeout: GATE_HOOK_TIMEOUT_SECONDS }
+}
+
+/** The command that runs this executable's gate hook client
+ *  (ARCH-PROVIDERS-087) against the step gate at `address` for one login, the
+ *  value of `GATE_HOOK_VARIABLE` for an engine of this process. `entry` is the
+ *  argv that starts the client role, by default the running executable's own
+ *  form for an installed or a source run. The command is quoted for the shell
+ *  the engine runs hooks in on `platform`. Throws when the Windows form would
+ *  hold text that `cmd.exe` changes or cannot carry. */
+export function gateHookCommand(options: {
   readonly address: string
   readonly loginGateId: string
   readonly entry?: readonly string[]
   readonly platform?: NodeJS.Platform
-}): GateHookHandler {
+}): string {
   const argv = [...options.entry ?? executableRoleCommand(EXECUTABLE_ROLES.antigravityGate), options.address, options.loginGateId]
-  const command = (options.platform ?? process.platform) === "win32" ? windowsCommand(argv) : argv.map(posixWord).join(" ")
-  return { type: "command", command, timeout: GATE_HOOK_TIMEOUT_SECONDS }
+  return (options.platform ?? process.platform) === "win32" ? windowsCommand(argv) : argv.map(posixWord).join(" ")
 }
 
 const POSIX_PLAIN = /^[\w@%+=:,./-]+$/

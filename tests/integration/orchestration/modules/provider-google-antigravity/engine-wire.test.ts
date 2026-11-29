@@ -14,6 +14,7 @@ import type { AccessProviderBuild } from "../../../../../src/orchestration/agent
 import { limitOutput } from "../../../../../src/orchestration/agent-runtime/tools/results/truncation.js"
 import { toGoogleGenerativeAiRequest } from "../../../../../src/orchestration/agent-runtime/llm/conversions/google-generative-ai.js"
 import { ContextLengthExceededError, LlmStreamError, RouteUnavailableError } from "../../../../../src/orchestration/agent-runtime/llm/errors.js"
+import { ProviderAttemptFailure } from "../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js"
 import { lowerProviderHistory } from "../../../../../src/orchestration/agent-runtime/llm/history/provider-history.js"
 import type { LLMClient, ProviderStreamEvent, ToolDef, ToolOutputOwners } from "../../../../../src/orchestration/agent-runtime/llm/types.js"
 import type { ContentBlock, ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js"
@@ -67,7 +68,8 @@ function writeHook(login: HarnessLogin, handler: { readonly command: string; rea
   writeFileSync(hooksFile(login), JSON.stringify({ flywheel: { PreInvocation: [{ type: "command", ...handler }] } }))
 }
 
-async function openRig(fake: Parameters<typeof openEngineHarness>[1] = {}): Promise<Rig> {
+/** Opens a rig on the fake host `fake`. `gateHookCommand` replaces the gate hook command of every engine launch. */
+async function openRig(fake: Parameters<typeof openEngineHarness>[1] = {}, gateHookCommand?: string): Promise<Rig> {
   const root = mkdtempSync(join(tmpdir(), "agw-"))
   roots.push(root)
   const harness = openEngineHarness(root, fake)
@@ -79,7 +81,7 @@ async function openRig(fake: Parameters<typeof openEngineHarness>[1] = {}): Prom
   const rig: Rig = {
     harness, login, projectRoot, engineCalls, afterLaunch: undefined,
     registry: createEngineRegistry(async (place) => {
-      const engine = await login.launch({ tools: place.tools })
+      const engine = await login.launch({ tools: place.tools, ...gateHookCommand === undefined ? {} : { gateHookCommand } })
       rig.afterLaunch?.()
       const spied: EngineProcess = {
         processId: engine.processId, loginDir: engine.loginDir, toolNames: engine.toolNames, ended: engine.ended,
@@ -156,7 +158,8 @@ interface SendOptions {
 /** The failure of a request that failed, with the transport record that ended its events. */
 async function sendFailing(client: LLMClient, messages: readonly ConversationMessage[], options: SendOptions = {}): Promise<{ readonly error: unknown; readonly audit: ProviderTransportContext | undefined }> {
   const audits: ProviderTransportContext[] = []
-  const error = await send(client, messages, options, audits).then(() => undefined, (failure: unknown) => failure)
+  // The client's stream attempt types every provider failure (ARCH-PROVIDERS-090); the bridge's own error is its cause.
+  const error = await send(client, messages, options, audits).then(() => undefined, (failure: unknown) => failure instanceof ProviderAttemptFailure ? failure.cause : failure)
   expect(error).toBeDefined()
   return { error, audit: audits.at(-1) }
 }
@@ -489,6 +492,17 @@ describe("Google Antigravity qualification of agy 1.5.14", () => {
       expect(rig.harness.fake.requests.filter(hasFlywheelContent)).toEqual([])
     }, WIRE_TIMEOUT_MS)
   }
+
+  // ARCH-PROVIDERS-091: the login's hook runs the command of the engine's environment, so an engine that has none runs
+  // no gate hook client, which the gate probe's primer shows before any Flywheel content leaves.
+  test("an engine environment with no gate hook command fails the first request with gate-not-reached before any Flywheel content reaches the host", async () => {
+    const rig = await openRig({}, "")
+    const { client } = await rig.client()
+    const { error } = await sendFailing(client, [user("HISTORY-MARKER secret")])
+    expect(error).toBeInstanceOf(RouteUnavailableError)
+    expect(error).toMatchObject({ message: expect.stringContaining("gate-not-reached") })
+    expect(rig.harness.fake.requests.filter(hasFlywheelContent)).toEqual([])
+  }, WIRE_TIMEOUT_MS)
 
   for (const [answer, scripted] of [["a text answer", undefined], ["a calls-only answer", { kind: "calls", calls: [call("unadmitted")] }]] as const) {
   test(`a hook failure after the canary with ${answer} is cancelled, fails the request, is recorded as a hidden request, and the next request rotates`, async () => {

@@ -190,8 +190,9 @@ const probes = new WeakMap<BridgeEngine, Promise<void>>()
 /**
  * Proves that the hook of the serving login runs before `serving` opens a session with Flywheel's content: one session
  * with no append, on an engine of the login that declares no Flywheel tool, whose primer must reach the gate and be
- * refused. Every engine of a login reads the login's one hook file, so the probe holds for the serving engine. A probe
- * that could not run, such as one whose engine did not launch, is not kept, and the next request probes again.
+ * refused. Every engine of a login reads the login's one hook file, and every engine of this process gets the same gate
+ * hook command in its environment, so the probe holds for the serving engine. A probe that could not run, such as one
+ * whose engine did not launch, is not kept, and the next request probes again.
  */
 function probeGate(serving: BridgeServing, config: BridgeConfig): Promise<void> {
   const known = probes.get(serving.engine)

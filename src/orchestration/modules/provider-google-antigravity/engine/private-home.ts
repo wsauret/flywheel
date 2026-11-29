@@ -4,13 +4,13 @@ import { dirname, join } from "node:path"
 import { antigravityHomeLayout } from "../../../../infra/providers/antigravity-engine.js"
 import { writeFileAtomic } from "../../../../infra/platform/files/atomic-write.js"
 import type { OwnedCommandRunner } from "../../../../infra/owned-command.js"
-import type { GateHookHandler } from "./hook-command.js"
+import { loginGateHookHandler } from "./hook-command.js"
 
 // A login directory holds two kinds of engine files (plan P15). The
 // login-stable files below have bytes that depend on no chat tree and no
-// process, because every engine on the login re-reads the agent and the hooks
-// for each new session: a write for one process would change the sessions of
-// every other one. The MCP configuration is read at launch only, so it is the
+// process, because every engine on the login, of every Flywheel process that
+// serves it, re-reads the agent and the hooks for each new session: a write
+// for one process would change the sessions of every other one. The MCP configuration is read at launch only, so it is the
 // one per-launch file, which the launching owner writes under the login's
 // launch lock.
 
@@ -64,17 +64,17 @@ function loginPaths(loginDir: string) {
 
 /**
  * Makes the login-stable files of the login directory `loginDir`, which must be absolute: the engine settings, the
- * Flywheel agent, the PreInvocation hook that asks the login's step gate before each model step (`gateHook`, from
- * `gateHookHandler` for the login's gate address and gate id, which do not change across service restarts), and an
- * empty Git workspace, which `git init` through `run` makes so the engine's upward search for customizations stops
- * there. `git init` runs in the workspace with no `GIT_*` variable of this process, which could move the repository it
- * makes elsewhere, such as `GIT_DIR`. Folders are made private (0700) and files are written atomically and private (0600), each only when its
+ * Flywheel agent, the PreInvocation hook that asks the step gate of the engine's own Flywheel process before each model
+ * step (`loginGateHookHandler` for `platform`, the same for every process), and an empty Git workspace, which `git
+ * init` through `run` makes so the engine's upward search for customizations stops there. `git init` runs in the
+ * workspace with no `GIT_*` variable of this process, which could move the repository it makes elsewhere, such as
+ * `GIT_DIR`. Folders are made private (0700) and files are written atomically and private (0600), each only when its
  * bytes differ, so preparing an unchanged login writes nothing. Rejects when a write or `git init` fails.
  */
-export async function prepareLoginHome(loginDir: string, options: { readonly gateHook: GateHookHandler; readonly run: OwnedCommandRunner }): Promise<void> {
+export async function prepareLoginHome(loginDir: string, options: { readonly platform: NodeJS.Platform; readonly run: OwnedCommandRunner }): Promise<void> {
   const paths = loginPaths(loginDir)
   for (const folder of [paths.home, paths.temporary, paths.workspace, paths.logs]) mkdirSync(folder, { recursive: true, mode: 0o700 })
-  const hooks = `${JSON.stringify({ [HOOK_NAME]: { PreInvocation: [options.gateHook] } }, null, 2)}\n`
+  const hooks = `${JSON.stringify({ [HOOK_NAME]: { PreInvocation: [loginGateHookHandler(options.platform)] } }, null, 2)}\n`
   for (const [path, text] of [[paths.settings, SETTINGS_TEXT], [paths.agent, AGENT_TEXT], [paths.hooks, hooks]] as const) writePrivateWhenChanged(path, text)
   if (existsSync(join(paths.workspace, ".git"))) return
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith("GIT_")))

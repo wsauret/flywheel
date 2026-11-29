@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { existsSync } from "node:fs"
+import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { isExternalLoginDefinition } from "../../../../../src/infra/providers/auth/provider-account.js"
 import { accessProviderRegistry } from "../../../../../src/orchestration/config/models/access-provider-registry.js"
@@ -132,10 +132,10 @@ describe("the Google Antigravity provider module", () => {
       await lease.engine()
       expect(provider.preferredAccount("tree")).toBe(account.accountId)
       expect(provider.preferredAccount("other-tree")).toBeUndefined()
-      // The engine asks the login's own step gate, which is open before the engine launches.
+      // The engine asks this process's step gate of the login, which is open before the engine launches.
       const gate = loginGateAddress(account.configDir)
-      expect(launched[0]?.gateHook.command).toContain(gate.address)
-      expect(launched[0]?.gateHook.command).toContain(gate.gateId)
+      expect(launched[0]?.gateHookCommand).toContain(gate.address)
+      expect(launched[0]?.gateHookCommand).toContain(gate.gateId)
       expect(runtime.gate(account.configDir)).toBeDefined()
 
       // The logout waits while a prompt of the login's engine is open, then closes the engine before agy's logout.
@@ -215,19 +215,20 @@ describe("the Google Antigravity provider module", () => {
     }
   })
 
-  // Two Flywheel processes reach one login's step gate at one address (ARCH-PROVIDERS-090): the request of the second
-  // fails over to its next candidate, and the refusal names the login instead of the gate's socket.
-  test("a request whose login another process serves fails as the login in use, and the walk serves it from the next candidate", async () => {
+  // A process of an earlier release rewrites the login's hook for its own gate, so it keeps sole use of the login
+  // (ARCH-PROVIDERS-091): the request fails over to its next candidate, and the refusal names the login, not a socket.
+  test("a request whose login a process of an earlier release serves fails as the login in use, and the walk serves it from the next candidate", async () => {
     const root = temporaryDirectory("flywheel-antigravity-in-use-")
     const authDir = join(root, "auth")
     const agy = fakeAgy({ identity: "person@example.com" })
-    const module = createGoogleAntigravityModule({ enginePath: () => AGY, launchEngine: async (options) => fakeEngine(options, [], Promise.resolve()) })
+    // The module's own engine launch, which refuses the login before it runs anything.
+    const module = createGoogleAntigravityModule({ enginePath: () => AGY })
     const provider = module.contributions[0].value
     const account = await provider.definition.auth.login(authDir, pastePorts(agy.launcher).ports)
-    // The other process: a runtime of its own whose engine holds the login's gate address.
-    const holder = openEngineRuntime({ launcher: { spawnOwned: () => Promise.reject(new Error("no process in this test")) }, launch: async (options) => fakeEngine(options, [], Promise.resolve()) })
-    const held = holder.registry.lease({ treeRootSessionId: "other-process", loginDir: account.configDir, accountId: account.accountId, tools: [] })
-    await held.engine()
+    // The other process: the test runner that started this process, alive, with a record of a release before
+    // 2026-11-29, which has no `shares` field.
+    mkdirSync(join(account.configDir, "processes"), { recursive: true })
+    writeFileSync(join(account.configDir, "processes", "earlier.json"), JSON.stringify({ pid: process.ppid, pendingOpens: 0, sessions: [] }))
     const instance = module.service.create(moduleProcessServices({ onSelectionChanged: () => () => {} }))
     const scope = Scope.makeUnsafe()
     try {
@@ -255,8 +256,6 @@ describe("the Google Antigravity provider module", () => {
     } finally {
       await Effect.runPromise(Scope.close(scope, Exit.void))
       await instance.dispose()
-      await held.release()
-      await holder.dispose()
     }
   })
 })

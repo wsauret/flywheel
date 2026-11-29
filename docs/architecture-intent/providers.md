@@ -65,6 +65,11 @@ Not: A hook or proxy that writes a model reply.
 An Antigravity login runs one engine process for each chat tree, and each agent of the tree is one engine session. The engine runs only while a client shows a session of the tree that needs it. Each agent's system text travels in its own session, never in a file that the login shares.
 Not: One engine process for each agent, or the shared-host dispatcher of the Claude engine.
 
+## ARCH-PROVIDERS-091: Several Flywheel processes serve one Antigravity login
+
+Several Flywheel processes serve one Antigravity login at once. The login's hook settings hold one fixed command that reads the gate address from the engine's environment, so each engine's step hook reaches the gate of the process that started it. Sign-in and logout still need sole use of the login, and a process of a release that cannot share keeps sole use.
+Not: One engine owner for every process, or a private copy of the login for each process.
+
 ## ARCH-PROVIDERS-087: Flywheel admits every Antigravity engine step
 
 Flywheel admits each model step of an Antigravity engine through the engine's documented step hook, and proves the hook at the start of each engine session before any real content. A step that runs without admission because the hook failed, or that starts an engine retry, is cancelled at once and fails its request. The route's context window ends below the engine's own compaction threshold, so the engine never compacts.
@@ -258,7 +263,7 @@ Before provider work starts, captured authentication, compatibility, authorizati
 
 ## ARCH-PROVIDERS-090: Every known provider fault reaches the walk as a typed provider failure
 
-The stream attempt boundary of every adapter and the construction boundary of the candidate walk type each failure that the provider classification knows, also when an adapter threw it raw. The caller's abort stays an abort. A failure of Flywheel's own callbacks, such as dispatch persistence or telemetry, stays local, so it is never retried as a provider fault. An Antigravity login that another Flywheel process serves is a route failure that advances the walk.
+The stream attempt boundary of every adapter and the construction boundary of the candidate walk type each failure that the provider classification knows, also when an adapter threw it raw. The caller's abort stays an abort. A failure of Flywheel's own callbacks, such as dispatch persistence or telemetry, stays local, so it is never retried as a provider fault. A sign-in or logout of an Antigravity login that another Flywheel process uses is a route failure that advances the walk.
 Not: Each adapter deciding alone which of its errors the walk sees.
 
 ## ARCH-PROVIDERS-034: Candidate rejection has no side effects

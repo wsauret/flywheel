@@ -12,7 +12,6 @@ import type { OwnedProcess } from "../../../../infra/supervision/launch/owned-su
 import type { LauncherScope } from "../../../../infra/process-supervisor.js"
 import { AcpRequestError, openAcpConnection, type AcpConnection } from "../acp/connection.js"
 import { withLoginOwnership } from "../engine/engine-process.js"
-import type { GateHookHandler } from "../engine/hook-command.js"
 import { EngineCannotStartError, loginProblems, type LoginObservations, type ProfileLogin } from "./login-status.js"
 import { accountRecordPath, GOOGLE_ANTIGRAVITY_LABEL, LOGIN_PROGRAM_LABEL, loginsDirectory } from "../names.js"
 import { acpLaunch, prepareLoginHome } from "../engine/private-home.js"
@@ -82,8 +81,6 @@ export interface AntigravityProfile {
   readonly host: AntigravityEngineHost
   /** The engine that ships with Flywheel (`antigravityEnginePath`); tests name a fake. */
   readonly enginePath?: () => string
-  /** The PreInvocation hook of the login directory's step gate, which the login's private home names. */
-  readonly gateHook: (loginDir: string) => GateHookHandler
   /** Runs `work` once no engine of the module's process registry runs on the login directory, and lets no engine
    *  start on it until `work` settled: the bracket of a logout and the removal of the directory. */
   readonly withLoginReleased: <T>(loginDir: string, signal: AbortSignal | undefined, work: () => Promise<T>) => Promise<T>
@@ -177,10 +174,10 @@ function settleEngineLog(profile: AntigravityProfile, loginDir: string, logFile:
 
 /** Makes the login directory ready for an engine launch: its private home and its token store, which on macOS is the
  *  login's private keychain, so that no launch can show the person a keychain dialog or reach their own keychains. The
- *  caller owns the login (`withLoginOwnership`), so no other process's engines read the hook that this writes. */
+ *  caller has the login to itself (`withSoleUse`), so no other engine uses it. */
 async function prepareLaunch(profile: AntigravityProfile, loginDir: string, launcher: LauncherScope): Promise<void> {
   const run = ownedCommandRunner(launcher)
-  await prepareLoginHome(loginDir, { gateHook: profile.gateHook(loginDir), run })
+  await prepareLoginHome(loginDir, { platform: profile.host.platform, run })
   profile.observations.recordTokenStoreKind(loginDir, await prepareTokenStore(loginDir, { platform: profile.host.platform, run }))
 }
 
@@ -307,11 +304,21 @@ async function signInStep(profile: AntigravityProfile, loginDir: string, ports: 
   return settleEngineLog(profile, loginDir, launch.logFile)
 }
 
-/** Runs agy's own sign-in on the prepared login directory and returns the account that agy's log names. A client
- *  that can open a browser gets agy's browser flow; on a host where agy finds no display, the same login goes on with
- *  the pasted-code flow, which is agy's own remedy for that host. */
+/** Runs `work` while this process has the login directory `loginDir` to itself (ARCH-PROVIDERS-091): this process's
+ *  engines of the login close first and none starts (`withLoginReleased`), and then the login's exclusive use
+ *  (`withLoginOwnership`) holds every other engine off, of another process or this process's model listing, until
+ *  `work` settled. A sign-in holds it from its preparation, through agy's exit, to its account record, and a logout
+ *  until the directory is gone, so neither runs beside the other or beside an engine. */
+function withSoleUse<T>(profile: AntigravityProfile, loginDir: string, signal: AbortSignal | undefined, work: () => Promise<T>): Promise<T> {
+  return profile.withLoginReleased(loginDir, signal, () => withLoginOwnership(loginDir, "exclusive", work))
+}
+
+/** Prepares the login directory and runs agy's own sign-in on it, and returns the account that agy's log names. A
+ *  client that can open a browser gets agy's browser flow; on a host where agy finds no display, the same login goes
+ *  on with the pasted-code flow, which is agy's own remedy for that host. The caller has the login to itself
+ *  (`withSoleUse`). */
 async function signIn(profile: AntigravityProfile, loginDir: string, ports: ExternalLoginPorts): Promise<string | undefined> {
-  await withLoginOwnership(loginDir, () => prepareLaunch(profile, loginDir, ports.launcher))
+  await prepareLaunch(profile, loginDir, ports.launcher)
   if (ports.openBrowser === undefined) return await signInStep(profile, loginDir, ports, pastedCodeSignIn)
   try {
     return await signInStep(profile, loginDir, ports, browserSignIn)
@@ -323,8 +330,8 @@ async function signIn(profile: AntigravityProfile, loginDir: string, ports: Exte
 }
 
 /** Runs agy's documented logout of the login directory (ACP `logout`, which `initialize` advertises as
- *  `agentCapabilities.auth.logout`) on a prepared token store, within `LOGOUT_TIMEOUT_MS`. The caller owns the login
- *  (`withLoginOwnership`). */
+ *  `agentCapabilities.auth.logout`) on a prepared token store, within `LOGOUT_TIMEOUT_MS`. The caller has the login to
+ *  itself (`withSoleUse`). */
 async function engineLogout(profile: AntigravityProfile, loginDir: string, ports: LogoutPorts): Promise<void> {
   await prepareLaunch(profile, loginDir, ports.launcher)
   const launch = engineLaunch(profile, loginDir, "logout")
@@ -359,37 +366,45 @@ export async function loginAntigravityAccount(profile: AntigravityProfile, ports
   const accountId = previous?.accountId ?? crypto.randomUUID()
   const loginDir = previous?.configDir ?? join(loginsDirectory(profile.authDir), accountId)
   if (previous === undefined) mkdirSync(loginDir, { recursive: true, mode: 0o700 })
-  let identity: string | undefined
-  try {
-    identity = await signIn(profile, loginDir, ports)
-  } catch (error) {
-    if (previous === undefined) rmSync(loginDir, { recursive: true, force: true })
+  // A logout that failed after a sign-in that named no account keeps the new directory, so a later logout can end the
+  // token that agy still holds there.
+  let keptForLogout = false
+  const identity = await withSoleUse(profile, loginDir, ports.signal, async () => {
+    const signedIn = await signIn(profile, loginDir, ports)
+    if (signedIn === undefined) {
+      const error = new Error(`The ${LOGIN_PROGRAM_LABEL} completed its sign-in but named no account`)
+      if (previous !== undefined) throw error
+      await endOwnedLogin(profile, loginDir, ports).catch((cause: unknown) => {
+        keptForLogout = true
+        throw new AggregateError([error, cause], errorMessage(error))
+      })
+      throw error
+    }
+    if (previous !== undefined && signedIn !== previous.identity) throw new AccountMismatchError(previous.identity, signedIn)
+    const now = new Date().toISOString()
+    writeAccountRecord(loginDir, { version: 1, accountId, identity: signedIn, createdAt: readAccountRecord(loginDir)?.createdAt ?? now, refreshedAt: now })
+    return signedIn
+  }).catch((error: unknown) => {
+    if (previous === undefined && !keptForLogout) rmSync(loginDir, { recursive: true, force: true })
     throw error
-  }
-  if (identity === undefined) {
-    const error = new Error(`The ${LOGIN_PROGRAM_LABEL} completed its sign-in but named no account`)
-    if (previous !== undefined) throw error
-    await endLogin(profile, loginDir, ports).catch((cause: unknown) => { throw new AggregateError([error, cause], errorMessage(error)) })
-    throw error
-  }
-  if (previous !== undefined && identity !== previous.identity) throw new AccountMismatchError(previous.identity, identity)
-  const now = new Date().toISOString()
-  writeAccountRecord(loginDir, { version: 1, accountId, identity, createdAt: readAccountRecord(loginDir)?.createdAt ?? now, refreshedAt: now })
+  })
   log.info("Google Antigravity login completed", { login: accountId, reconnect: previous !== undefined })
   return { accountId, identity, configDir: loginDir }
 }
 
-/** Ends one login directory while no engine runs or starts on it: this process's engines of the login close first
- *  (`withLoginReleased`), and then the login's ownership (`withLoginOwnership`) holds every other process off. agy's
- *  logout runs there, and only after it succeeded the directory goes; then this process forgets what it observed
- *  about the login. A login that another process serves cannot be ended from here: it rejects with
- *  `EngineUnavailableError` (`login-in-use`) and runs no logout. A failed or refused logout keeps every file, so a
- *  later attempt can end the token that agy still holds. */
+/** Ends one login directory while no engine runs or starts on it (`withSoleUse`). A login that another process
+ *  serves or lists, or that this process lists, cannot be ended now: it rejects with `EngineUnavailableError`
+ *  (`login-in-use`) and runs no logout. */
 async function endLogin(profile: AntigravityProfile, loginDir: string, ports: LogoutPorts): Promise<void> {
-  await profile.withLoginReleased(loginDir, ports.signal, () => withLoginOwnership(loginDir, async () => {
-    await engineLogout(profile, loginDir, ports)
-    rmSync(loginDir, { recursive: true, force: true })
-  }))
+  await withSoleUse(profile, loginDir, ports.signal, () => endOwnedLogin(profile, loginDir, ports))
+}
+
+/** Runs agy's logout on the login directory that the caller has to itself (`withSoleUse`), and only after it succeeded
+ *  the directory goes; then this process forgets what it observed about the login. A failed or refused logout keeps
+ *  every file, so a later attempt can end the token that agy still holds. */
+async function endOwnedLogin(profile: AntigravityProfile, loginDir: string, ports: LogoutPorts): Promise<void> {
+  await engineLogout(profile, loginDir, ports)
+  rmSync(loginDir, { recursive: true, force: true })
   profile.observations.forget(loginDir)
   log.info("Google Antigravity login ended", { login: basename(loginDir) })
 }

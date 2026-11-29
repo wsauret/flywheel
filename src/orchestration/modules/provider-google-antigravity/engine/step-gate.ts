@@ -22,9 +22,10 @@ export interface StepGateEvent {
 }
 
 /**
- * The step gate of one login (ARCH-PROVIDERS-087). The PreInvocation hook of
- * every engine process of the login asks it before each model step, through
- * the gate hook client, and it routes the query by the engine session id.
+ * The step gate of one login in this process (ARCH-PROVIDERS-087). The
+ * PreInvocation hook of every engine process that this process starts on the
+ * login asks it before each model step, through the gate hook client that the
+ * engine's environment names, and it routes the query by the engine session id.
  * Every query that no live admission covers gets terminate, so the engine
  * sends no model request for it.
  */
@@ -54,10 +55,10 @@ export interface StepGate {
  * Opens the step gate of the login whose hook commands name `address` and
  * `gateId`. A query whose gate id differs is refused, and one that is not a
  * gate query closes its connection, which the hook client reads as terminate.
- * The address is stable for the login, so a socket file that a gone owner
- * left is removed. Throws `EngineUnavailableError` (`login-in-use`), a route
- * failure, when another live owner already serves the address: that owner is
- * another Flywheel process on the same login.
+ * The address names the login and this process's pid (`loginGateAddress`), so
+ * a socket file that a gone process of the same pid left is removed. Throws
+ * `EngineUnavailableError` (`login-in-use`), a route failure, when another
+ * live owner already serves the address.
  */
 export async function openStepGate(options: { readonly address: string; readonly gateId: string }): Promise<StepGate> {
   const holds = new Map<string, Admission>()

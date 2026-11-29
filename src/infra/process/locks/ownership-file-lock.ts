@@ -216,6 +216,17 @@ export async function acquireLock(lockPath: string, baseDelayMs: number = BASE_D
   return { path: lockPath, owner: hold.owner };
 }
 
+/** Acquire the lock at `lockPath` as `acquireLock` does, but retry a lock that
+ *  stays blocked until `waitMs` passed instead of only through the retry
+ *  ladder: for a holder whose hold is bounded but can outlast the ladder, such
+ *  as an engine launch. The retries keep the ladder's longest backoff. Throws
+ *  `LockRefusal` once `waitMs` passed with the lock still blocked, and at once
+ *  for a foreign object at the name. */
+export async function acquireLockWaiting(lockPath: string, waitMs: number, baseDelayMs: number = BASE_DELAY_MS): Promise<LockOwnership> {
+  const hold = await acquireLockUsingIn(pathLockDirectory(dirname(lockPath)), basename(lockPath), baseDelayMs, (taken) => taken, Date.now() + waitMs);
+  return { path: lockPath, owner: hold.owner };
+}
+
 /** Acquire one lock inside a directory the caller holds. A held lock is retried
  *  with backoff, and a lock whose holder is proven gone is reclaimed. */
 export function acquireLockIn(
@@ -245,17 +256,22 @@ export function withLockIn<T>(
   });
 }
 
+/** Attempts the lock until it is taken, a foreign object blocks it, or the
+ *  retries end: at the end of the ladder, or once `retryUntil` (epoch ms)
+ *  passed when the caller gives one. */
 async function acquireLockUsingIn<T>(
   directory: LockDirectory,
   name: string,
   baseDelayMs: number,
   acquired: (hold: LockHold) => T,
+  retryUntil?: number,
 ): Promise<T> {
   const record = ownRecord();
   for (let attempt = 0; ; attempt++) {
     const result = attemptLock(directory, name, record);
     if (result.kind === "acquired") return acquired({ name, owner: record.owner });
-    if (result.kind === "foreign" || attempt === MAX_RETRIES) throw refusal(name, result);
+    const retriesEnded = retryUntil === undefined ? attempt === MAX_RETRIES : Date.now() >= retryUntil;
+    if (result.kind === "foreign" || retriesEnded) throw refusal(name, result, attempt + 1);
     await Bun.sleep(backoffMs(baseDelayMs, attempt));
   }
 }
@@ -609,9 +625,9 @@ function describeUnread(entry: Exclude<Entry, { readonly kind: "absent" | "recor
   }
 }
 
-function refusal(name: string, blocked: Blocked): LockRefusal {
+function refusal(name: string, blocked: Blocked, attempts: number = MAX_RETRIES + 1): LockRefusal {
   if (blocked.kind === "foreign") return new LockRefusal(blocked.reason, false);
-  const message = `Failed to acquire lock '${name}' after ${MAX_RETRIES + 1} attempts: ${blocked.reason}`;
+  const message = `Failed to acquire lock '${name}' after ${attempts} attempts: ${blocked.reason}`;
   if (blocked.kind === "empty-claim") return new LockRefusal(message, true, blocked.claim);
   return new LockRefusal(message, blocked.kind === "held");
 }

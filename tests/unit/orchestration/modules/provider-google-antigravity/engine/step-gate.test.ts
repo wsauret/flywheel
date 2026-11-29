@@ -146,7 +146,7 @@ describe("antigravity step gate", () => {
     expect(await step(address, "S")).toBe(ALLOW)
   })
 
-  test("refuses an address that another live gate serves as the login in use, a route failure that names no socket", async () => {
+  test("refuses an address that another live gate serves, a route failure that names no socket, and leaves that gate serving", async () => {
     const { gate, address } = await open()
     const refusal = await openStepGate({ address, gateId: GATE_ID }).then(() => undefined, (error: unknown) => error)
     expect(refusal).toBeInstanceOf(RouteUnavailableError)

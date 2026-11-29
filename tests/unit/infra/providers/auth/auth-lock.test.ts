@@ -9,6 +9,7 @@ import {
   acquireLockIn,
   acquireLockSync,
   acquireLockSyncIn,
+  acquireLockWaiting,
   liveSharedHoldersIn,
   LockRefusal,
   registerSharedHolderIn,
@@ -140,6 +141,26 @@ describe("ownership file lock", () => {
     const directory = memoryLockDirectory([[LOCK, live]]);
     await expect(acquireLockIn(directory, LOCK, 0)).rejects.toThrow("Failed to acquire lock");
     expect(contentOf(directory, LOCK)).toBe(live);
+  });
+
+  // A launch holds a login's lock for longer than the retry ladder lasts at a base delay of 0.
+  test("a waiting acquisition takes a lock that its live holder releases after the retry ladder ended", async () => {
+    const lockPath = makeTmpLockPath();
+    const holder = await acquireLock(lockPath);
+    const waiting = acquireLockWaiting(lockPath, 5_000, 0);
+    await expect(acquireLock(lockPath, 0)).rejects.toThrow("Failed to acquire lock");
+    await Bun.sleep(20);
+    releaseLock(holder);
+    ownership = await waiting;
+    expect(JSON.parse(await Bun.file(lockPath).text())).toMatchObject({ owner: ownership.owner });
+  });
+
+  test("a waiting acquisition refuses a lock that its live holder keeps through the wait, as one that clears itself", async () => {
+    const lockPath = makeTmpLockPath();
+    ownership = await acquireLock(lockPath);
+    const refusal = await acquireLockWaiting(lockPath, 20, 0).then(() => undefined, (error: unknown) => error);
+    expect(refusal).toBeInstanceOf(LockRefusal);
+    expect(refusal).toMatchObject({ clearsItself: true });
   });
 
   // acquireLockSync duplicates the retry/liveness ladder for synchronous

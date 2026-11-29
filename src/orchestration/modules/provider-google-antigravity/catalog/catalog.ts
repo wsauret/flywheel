@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { readFileSync, rmSync } from "node:fs"
-import { isAbsolute, join } from "node:path"
+import { isAbsolute } from "node:path"
 import { antigravityEnginePath, requireQualifiedAntigravityVersion, separatedAntigravityEnvironment } from "../../../../infra/providers/antigravity-engine.js"
 import { readAppVersion } from "../../../../infra/update/distribution/app-version.js"
 import { readBounded } from "../../../../infra/supervision/commands/bounded-stream.js"
@@ -14,13 +14,12 @@ import { Log } from "../../../../infra/diagnostics/log.js"
 import { osAccount } from "../../../../infra/platform/os-account.js"
 import { ownedCommandRunner, type OwnedCommandRunner } from "../../../../infra/owned-command.js"
 import type { OwnedProcess } from "../../../../infra/supervision/launch/owned-subprocess.js"
-import { acquireLock, LockRefusal, releaseLock } from "../../../../infra/process/locks/ownership-file-lock.js"
 import type { LauncherScope } from "../../../../infra/process-supervisor.js"
 import { isRecord } from "../../../../infra/guards/record.js"
 import { AcpRequestError, openAcpConnection, type AcpConnection } from "../acp/connection.js"
 import type { AcpConfigOption } from "../acp/schema.js"
 import { antigravityContextLimits } from "./context-limits.js"
-import { EngineUnavailableError } from "../engine/engine-process.js"
+import { EngineUnavailableError, withLoginOwnership } from "../engine/engine-process.js"
 import { antigravityWireIdentity } from "./model-identity.js"
 import { acpLaunch } from "../engine/private-home.js"
 import { createProcessRecord, type ProcessRecord } from "../engine/session-files.js"
@@ -186,21 +185,16 @@ async function discoverEngineModels({ credential, launcher, signal }: AccessProv
   }
 }
 
-/** The listing engine and its process record, started under the login's launch lock, the lock that serving launches
- *  take: the token store is prepared and the engine's version qualified before any `agy acp` runs, and the record
- *  exists before the engine can make a session file, so a sweep of another launch never takes them for an orphan. */
+/** The listing engine and its process record, started while this process shares the login (`withLoginOwnership`), as
+ *  a serving launch does: the token store is prepared and the engine's version qualified before any `agy acp` runs,
+ *  and the record exists before the engine can make a session file, so a sweep of another launch never takes them for
+ *  an orphan. Rejects with `EngineUnavailableError` (`login-in-use`) while a process of an earlier release serves the
+ *  login. */
 async function startListingEngine(loginDir: string, scope: LauncherScope, seams: AntigravityCatalogSeams, processId: string): Promise<{ readonly engine: OwnedProcess; readonly record: ProcessRecord }> {
   const platform = seams.platform ?? process.platform
   const launch = acpLaunch(loginDir, processId)
   const environment = separatedAntigravityEnvironment({ account: osAccount(), platform, hostEnvironment: process.env, ...(seams.testEnvironment === undefined ? {} : { testEnvironment: seams.testEnvironment }) }, loginDir)
-  let lock: Awaited<ReturnType<typeof acquireLock>>
-  try {
-    lock = await acquireLock(join(loginDir, "launch.lock"))
-  } catch (error) {
-    if (error instanceof LockRefusal) throw new EngineUnavailableError("login-in-use", `Another Flywheel process is starting an Antigravity engine on this login: ${error.message}`)
-    throw error
-  }
-  try {
+  return await withLoginOwnership(loginDir, "shared", async () => {
     const run = ownedCommandRunner(scope)
     await prepareTokenStore(loginDir, { platform, run })
     let enginePath: string
@@ -221,9 +215,7 @@ async function startListingEngine(loginDir: string, scope: LauncherScope, seams:
       record.remove()
       throw error
     }
-  } finally {
-    releaseLock(lock)
-  }
+  })
 }
 
 async function listOnEngine(loginDir: string, scope: LauncherScope, signal: AbortSignal, seams: AntigravityCatalogSeams): Promise<CatalogDiscovery> {

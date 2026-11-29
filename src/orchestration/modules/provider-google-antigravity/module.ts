@@ -10,7 +10,6 @@ import { antigravityDynamicCatalog } from "./catalog/catalog.js"
 import type { EngineLaunchOptions, EngineProcess } from "./engine/engine-process.js"
 import { antigravityEngineHost, currentEngineRuntime, openEngineRuntime } from "./engine/engine-runtime.js"
 import { releaseLiveEngines } from "./engine/live-engines.js"
-import { loginGateHook } from "./engine/login-gate.js"
 import { antigravityLoginHealth, createLoginObservations } from "./login/login-status.js"
 import { antigravityLogins, googleAntigravityLogin } from "./login/login.js"
 import { GOOGLE_ANTIGRAVITY_CLI_FLAG, GOOGLE_ANTIGRAVITY_LABEL, GOOGLE_ANTIGRAVITY_LOGIN_COMMAND, GOOGLE_ANTIGRAVITY_MODULE_ID, GOOGLE_ANTIGRAVITY_PROVIDER_ID } from "./names.js"
@@ -55,7 +54,7 @@ function providerDefinition(seams: GoogleAntigravitySeams) {
     preferredAccount: (treeRootSessionId) => currentEngineRuntime()?.registry.preferredAccount(treeRootSessionId),
     auth: {
       ...googleAntigravityLogin(observations, (authDir) => ({
-        authDir, host: antigravityEngineHost(), gateHook: loginGateHook, withLoginReleased, ...seams.enginePath === undefined ? {} : { enginePath: seams.enginePath },
+        authDir, host: antigravityEngineHost(), withLoginReleased, ...seams.enginePath === undefined ? {} : { enginePath: seams.enginePath },
       })),
       statusRank: 55,
     },

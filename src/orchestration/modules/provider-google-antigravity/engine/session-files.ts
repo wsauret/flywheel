@@ -55,15 +55,16 @@ export interface ProcessRecord {
 
 /**
  * Writes the record of the engine process `processId` on the login directory `loginDir`, owned by this process, and
- * returns its handle. The record names this process with its holder identity, so a sweep can prove an owner gone.
- * Every change rewrites the whole record atomically (0600), so a reader never sees a partial one.
+ * returns its handle. The record names this process with its holder identity, so a sweep can prove an owner gone, and
+ * states that its owner shares the login with other Flywheel processes (`shares`, ARCH-PROVIDERS-091). Every change
+ * rewrites the whole record atomically (0600), so a reader never sees a partial one.
  */
 export function createProcessRecord(loginDir: string, processId: string): ProcessRecord {
   const path = join(recordsFolder(loginDir), `${processId}.json`)
   const sessions: string[] = []
   let pendingOpens = 0
   const write = () => {
-    writeFileAtomic(path, `${JSON.stringify({ pid: process.pid, ...processHolders.own(), pendingOpens, sessions })}\n`, { mode: 0o600 })
+    writeFileAtomic(path, `${JSON.stringify({ pid: process.pid, ...processHolders.own(), shares: true, pendingOpens, sessions })}\n`, { mode: 0o600 })
   }
   mkdirSync(recordsFolder(loginDir), { recursive: true, mode: 0o700 })
   write()
@@ -88,9 +89,9 @@ export function createProcessRecord(loginDir: string, processId: string): Proces
 }
 
 /** A record as a sweep reads it. A record that does not decode names no session the sweep may remove, and its owner
- *  counts as live, because nothing proves it gone. */
+ *  counts as live, because nothing proves it gone. `shares`: its owner serves the login beside other processes. */
 type ReadRecord =
-  | { readonly kind: "record"; readonly name: string; readonly holder: ProcessHolder; readonly pendingOpens: number; readonly sessions: readonly string[] }
+  | { readonly kind: "record"; readonly name: string; readonly holder: ProcessHolder; readonly shares: boolean; readonly pendingOpens: number; readonly sessions: readonly string[] }
   | { readonly kind: "unknown"; readonly name: string }
 
 function readRecord(folder: string, name: string): ReadRecord | undefined {
@@ -109,7 +110,11 @@ function readRecord(folder: string, name: string): ReadRecord | undefined {
       if (typeof pid === "number" && Number.isSafeInteger(pid) && pid > 0 && typeof pendingOpens === "number" && Array.isArray(sessions) && sessions.every((id) => typeof id === "string")) {
         const fields = new Map<string, unknown>(Object.entries(value))
         const holder = decodeHolderFields(pid, { v: fields.get("v"), start: fields.get("start"), boot: fields.get("boot") })
-        return { kind: "record", name, holder, pendingOpens, sessions }
+        // A release before 2026-11-29 writes no `shares` field: its owner rewrites the login's hook for its own gate,
+        // so it needs sole use of the login, and its record reads as one that does not share. Remove this reading
+        // after 2027-05-29, when a record without the field is of an unknown shape.
+        const shares = fields.get("shares") === true
+        return { kind: "record", name, holder, shares, pendingOpens, sessions }
       }
     }
   } catch {
@@ -118,44 +123,51 @@ function readRecord(folder: string, name: string): ReadRecord | undefined {
   return { kind: "unknown", name }
 }
 
-/** What one sweep of a login did. `in-use`: a live owner that is not this process serves the login (`otherOwners` of
- *  them, also each record of an unknown shape), so the sweep changed nothing. `swept`: what it removed, and whether a
- *  live owner of this process was opening a session, so files that no record names stayed (`deferred`). */
+/** How a caller uses the login. `shared`: an engine that serves the login, or lists its models, beside the engines of
+ *  other Flywheel processes. `exclusive`: a sign-in or a logout, which needs the login to itself. */
+export type LoginUse = "shared" | "exclusive"
+
+/** What one sweep of a login did. `in-use`: live owners that the use cannot run beside serve the login (`owners` of
+ *  them, also each record of an unknown shape), so the sweep changed nothing. `swept`: what it
+ *  removed, and whether a live owner was opening a session, so files that no record names stayed (`deferred`). */
 export type LoginSweep =
-  | { readonly kind: "in-use"; readonly otherOwners: number }
+  | { readonly kind: "in-use"; readonly owners: number }
   | { readonly kind: "swept"; readonly removedRecords: number; readonly removedSessions: number; readonly deferred: boolean }
 
 /**
- * Sweeps the login directory `loginDir`. The caller holds the login's launch lock, so no owner starts an engine or
- * writes a new record meanwhile, but a live owner can still open sessions. When a live owner that is not this process
- * serves the login, or a record has a shape this code does not know, the sweep changes nothing and answers `in-use`.
- * Otherwise each record whose owner is proven gone is removed with the files of its sessions, and then, when no live
- * owner has a `session/new` open, the files of every session that no live record names: an owner that ended between
- * sending `session/new` and its answer left them. The session files are listed before the records are read, and an
+ * Sweeps the login directory `loginDir` for the use `use`. The caller holds the login's launch lock, so no owner starts
+ * an engine or writes a new record meanwhile, but a live owner, of this process or another, can still open sessions.
+ * The sweep changes nothing and answers `in-use` when a record has a shape this code does not know, or a live owner
+ * serves the login that the use cannot run beside: any one for an `exclusive` use, also one of this process, such as
+ * its model listing, because a sign-in or a logout needs the login to itself and this process's serving engines
+ * closed before it (`withSoleUse` in the login); and for a `shared` use, one of another process whose record does not
+ * share (an earlier release). Otherwise each record whose owner is proven gone is
+ * removed with the files of its sessions, and then, when no live owner has a `session/new` open, the files of every
+ * session that no live record names: an owner that ended between sending `session/new` and its answer left them. The session files are listed before the records are read, and an
  * owner counts a `session/new` in its record before it sends it, so a session that a live owner opens meanwhile is
  * either not listed or counted. The sweep never touches the login's auth state, its shared engine files, or its
  * login-stable files. Records one INFO line when it removed anything, and one WARN line for a record of an unknown
  * shape.
  */
-export function sweepLogin(loginDir: string): LoginSweep {
+export function sweepLogin(loginDir: string, use: LoginUse): LoginSweep {
   const listed = [...sessionIdsOnDisk(loginDir)]
   const folder = recordsFolder(loginDir)
   const records = entries(folder).filter((name) => name.endsWith(".json")).map((name) => readRecord(folder, name)).filter((record) => record !== undefined)
   const live: Extract<ReadRecord, { readonly kind: "record" }>[] = []
   const gone: Extract<ReadRecord, { readonly kind: "record" }>[] = []
-  let otherOwners = 0
+  let owners = 0
   for (const record of records) {
     if (record.kind === "unknown") {
       log.warn("Google Antigravity engine process record of an unknown shape kept", { record: record.name })
-      otherOwners += 1
+      owners += 1
     } else if (processHolders.state(record.holder).kind === "gone") {
       gone.push(record)
     } else {
       live.push(record)
-      if (record.holder.pid !== process.pid) otherOwners += 1
+      if (use === "exclusive" || (record.holder.pid !== process.pid && !record.shares)) owners += 1
     }
   }
-  if (otherOwners > 0) return { kind: "in-use", otherOwners }
+  if (owners > 0) return { kind: "in-use", owners }
   let removedSessions = 0
   for (const record of gone) {
     removedSessions += removeSessionFiles(loginDir, record.sessions)

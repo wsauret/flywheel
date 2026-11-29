@@ -143,11 +143,6 @@ describe("Google Antigravity engines and the person's own Antigravity and Gemini
       const profile = (authDir: string): AntigravityProfile => ({
         authDir,
         host: { account: { home, user: userInfo().username }, platform: process.platform, hostEnvironment: person.environment, testEnvironment: { GOOGLE_GEMINI_BASE_URL: harness.fake.url, GEMINI_API_KEY: "flywheel-fake-key" } },
-        gateHook: (loginDir) => {
-          const login = Object.values(logins).find((candidate) => candidate.loginDir === loginDir)
-          if (login === undefined) throw new Error(`no login at ${loginDir}`)
-          return login.gateHook
-        },
         withLoginReleased: (_loginDir, _signal, work) => work(),
         observations: createLoginObservations(),
       })

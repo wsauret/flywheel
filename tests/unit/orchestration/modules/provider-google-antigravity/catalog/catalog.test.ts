@@ -249,7 +249,7 @@ describe("the Google Antigravity catalog", () => {
 
     const listing = antigravityDynamicCatalog(SEAMS).fetch!(fetchInput(loginDir, engine.launcher))
     await asked.promise
-    sweepLogin(loginDir)
+    sweepLogin(loginDir, "shared")
     expect(engine.sessionFilesLeft()).toEqual(SESSION_FILES)
     pending.resolve(opened)
 
@@ -265,7 +265,7 @@ describe("the Google Antigravity catalog", () => {
 
     const listing = antigravityDynamicCatalog(SEAMS).fetch!(fetchInput(loginDir, engine.launcher))
     await asked.promise
-    sweepLogin(loginDir)
+    sweepLogin(loginDir, "shared")
     expect(engine.sessionFilesLeft()).toEqual(SESSION_FILES)
     pending.resolve({ result: { configOptions: configOptions("gemini-4-neon") } })
 

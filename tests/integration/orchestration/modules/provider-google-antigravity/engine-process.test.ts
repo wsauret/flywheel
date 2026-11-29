@@ -163,6 +163,42 @@ describe("the Antigravity engine process", () => {
     for (const name of ["one", "two", "three"]) expect(mainRequests(engines).filter(({ body }) => body.includes(`failing ${name}`))).toHaveLength(1)
   }, 120_000)
 
+  // ARCH-PROVIDERS-091: the login's one hook reads the gate hook command from each engine's environment, so the
+  // engines of two Flywheel processes run on one login at once and each step asks the gate of its own process.
+  test("a second Flywheel process serves a login while the first holds an open prompt on it, and each step asks its own process's gate", async () => {
+    const root = temporary("agy-")
+    const supervisor = createProcessSupervisor({ guardianCommand: guardianCommand() })
+    const launcher = createLauncherScope(supervisor)
+    try {
+      const owner = await launcher.spawnOwned([process.execPath, fileURLToPath(new URL("_engine-owner.ts", import.meta.url)), root, "l8"], { env: process.env })
+      const reader = owner.stdout?.getReader()
+      let output = ""
+      while (!output.includes("\n")) {
+        const chunk = await reader?.read()
+        if (chunk === undefined || chunk.done) break
+        output += new TextDecoder().decode(chunk.value)
+      }
+      const held = /^READY \d+ (\S+)/u.exec(output)?.[1]
+      expect(held).toBeDefined()
+      harness = openEngineHarness(root)
+      const login = await harness.login("l8")
+      const engine = await login.launch()
+      expect(await harness.engineProcesses(login.loginDir)).toHaveLength(2)
+      const opened = await openRecordedSession(engine)
+      // The owner's held session stays: the sweep of this launch keeps the sessions of a live process that shares.
+      expect(sessionsOnDisk(login.loginDir)).toEqual([held ?? "", opened.sessionId].toSorted())
+
+      harness.fake.script([{ kind: "text", text: "beside" }])
+      login.gate.grant(opened.sessionId)
+      expect((await engine.prompt(opened.sessionId, text("second process"))).stopReason).toBe("end_turn")
+      expect(login.gateEvents.map(({ sessionId, kind }) => ({ sessionId, kind }))).toEqual([{ sessionId: opened.sessionId, kind: "consumed" }])
+      expect(mainRequests(harness).filter(({ body }) => body.includes("second process"))).toHaveLength(1)
+    } finally {
+      await launcher.close()
+      await supervisor.dispose()
+    }
+  }, 120_000)
+
   test("a killed owner leaves no engine running, and the next launch sweeps only its session files", async () => {
     const root = temporary("agy-")
     const supervisor = createProcessSupervisor({ guardianCommand: guardianCommand() })

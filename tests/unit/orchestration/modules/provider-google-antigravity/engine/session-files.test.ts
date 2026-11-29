@@ -40,7 +40,8 @@ function sharedFiles(loginDir: string) {
 }
 
 /** A record whose owner is proven gone: it names this test's pid with another start stamp, which the kernel never
- *  gives this process. */
+ *  gives this process. It has the shape of an earlier release, with no `shares` field, which a sweep removes as it
+ *  removes a record of this release. */
 function goneRecord(loginDir: string, processId: string, fields: { readonly pendingOpens: number; readonly sessions: readonly string[] }) {
   writeInto(join(loginDir, "processes", `${processId}.json`), JSON.stringify({ pid: process.pid, v: 1, start: "1", ...fields }))
 }
@@ -68,7 +69,7 @@ describe("the session files of a login", () => {
     goneRecord(loginDir, "gone", { pendingOpens: 0, sessions: [S2] })
     for (const id of [S1, S2, S3]) sessionFiles(loginDir, id)
 
-    expect(sweepLogin(loginDir)).toEqual({ kind: "swept", removedRecords: 1, removedSessions: 2, deferred: false })
+    expect(sweepLogin(loginDir, "shared")).toEqual({ kind: "swept", removedRecords: 1, removedSessions: 2, deferred: false })
 
     expect(onDisk(loginDir).sessions).toEqual([S1])
     expect(onDisk(loginDir).shared).toHaveLength(4)
@@ -85,30 +86,67 @@ describe("the session files of a login", () => {
     sibling.beginOpen()
     sessionFiles(loginDir, S1)
 
-    expect(sweepLogin(loginDir)).toEqual({ kind: "swept", removedRecords: 1, removedSessions: 0, deferred: true })
+    expect(sweepLogin(loginDir, "shared")).toEqual({ kind: "swept", removedRecords: 1, removedSessions: 0, deferred: true })
     expect(onDisk(loginDir).sessions).toEqual([S1, S3])
 
     sibling.endOpen(S1)
-    expect(sweepLogin(loginDir)).toEqual({ kind: "swept", removedRecords: 0, removedSessions: 1, deferred: false })
+    expect(sweepLogin(loginDir, "shared")).toEqual({ kind: "swept", removedRecords: 0, removedSessions: 1, deferred: false })
     expect(onDisk(loginDir).sessions).toEqual([S1])
     sibling.remove()
   })
 
-  test("a live owner of another Flywheel process, or a record of an unknown shape, refuses the sweep before it changes anything", () => {
+  test("a live owner of another Flywheel process that shares the login is kept by a shared sweep and refuses an exclusive one", () => {
     const loginDir = temporaryDirectory("flywheel-antigravity-files-")
-    // The test runner that started this process is alive and is not this process. It can open a session at any time,
+    // The test runner that started this process is alive and is not this process.
+    const other = (pendingOpens: number) => writeInto(join(loginDir, "processes", "other.json"), JSON.stringify({ pid: process.ppid, shares: true, pendingOpens, sessions: [S1] }))
+    other(1)
+    goneRecord(loginDir, "gone", { pendingOpens: 0, sessions: [S3] })
+    for (const id of [S1, S2, S3]) sessionFiles(loginDir, id)
+
+    expect(sweepLogin(loginDir, "exclusive")).toEqual({ kind: "in-use", owners: 1 })
+    expect(onDisk(loginDir).sessions).toEqual([S1, S2, S3])
+
+    // The other process is opening a session, whose files no record names yet (S2): they stay.
+    expect(sweepLogin(loginDir, "shared")).toEqual({ kind: "swept", removedRecords: 1, removedSessions: 1, deferred: true })
+    expect(onDisk(loginDir).sessions).toEqual([S1, S2])
+
+    other(0)
+    expect(sweepLogin(loginDir, "shared")).toEqual({ kind: "swept", removedRecords: 0, removedSessions: 1, deferred: false })
+    expect(onDisk(loginDir).sessions).toEqual([S1])
+    expect(readdirSync(join(loginDir, "processes"))).toEqual(["other.json"])
+  })
+
+  test("a live owner of this process, such as its model listing, is kept by a shared sweep and refuses an exclusive one", () => {
+    const loginDir = temporaryDirectory("flywheel-antigravity-files-")
+    const listing = createProcessRecord(loginDir, "listing-own")
+    listing.beginOpen()
+    listing.endOpen(S1)
+    goneRecord(loginDir, "gone", { pendingOpens: 0, sessions: [S3] })
+    for (const id of [S1, S3]) sessionFiles(loginDir, id)
+
+    expect(sweepLogin(loginDir, "exclusive")).toEqual({ kind: "in-use", owners: 1 })
+    expect(onDisk(loginDir).sessions).toEqual([S1, S3])
+    expect(sweepLogin(loginDir, "shared")).toEqual({ kind: "swept", removedRecords: 1, removedSessions: 1, deferred: false })
+    expect(onDisk(loginDir).sessions).toEqual([S1])
+    listing.remove()
+  })
+
+  test("a live owner of an earlier release, which does not share the login, or a record of an unknown shape, refuses every sweep before it changes anything", () => {
+    const loginDir = temporaryDirectory("flywheel-antigravity-files-")
+    // The test runner that started this process is alive and is not this process. Its record has the shape of a
+    // release before 2026-11-29, which rewrites the login's hook for its own gate. It can open a session at any time,
     // also one whose files no record names yet (S2), so nothing of the login may go.
     writeInto(join(loginDir, "processes", "other.json"), JSON.stringify({ pid: process.ppid, pendingOpens: 0, sessions: [S1] }))
     goneRecord(loginDir, "gone", { pendingOpens: 0, sessions: [S3] })
     for (const id of [S1, S2, S3]) sessionFiles(loginDir, id)
 
-    expect(sweepLogin(loginDir)).toEqual({ kind: "in-use", otherOwners: 1 })
+    for (const use of ["shared", "exclusive"] as const) expect(sweepLogin(loginDir, use)).toEqual({ kind: "in-use", owners: 1 })
     expect(onDisk(loginDir).sessions).toEqual([S1, S2, S3])
     expect(readdirSync(join(loginDir, "processes")).toSorted()).toEqual(["gone.json", "other.json"])
 
     rmSync(join(loginDir, "processes", "other.json"))
     writeInto(join(loginDir, "processes", "future.json"), JSON.stringify({ owner: "a later build", sessions: { S2: true } }))
-    expect(sweepLogin(loginDir)).toEqual({ kind: "in-use", otherOwners: 1 })
+    for (const use of ["shared", "exclusive"] as const) expect(sweepLogin(loginDir, use)).toEqual({ kind: "in-use", owners: 1 })
     expect(onDisk(loginDir).sessions).toEqual([S1, S2, S3])
   })
 })

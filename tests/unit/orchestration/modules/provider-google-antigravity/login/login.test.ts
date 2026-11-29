@@ -9,8 +9,9 @@ import {
   logoutAntigravityAccount,
   logoutProfileAntigravityAccounts,
 } from "../../../../../../src/orchestration/modules/provider-google-antigravity/login/login.js"
-import { gateHookHandler } from "../../../../../../src/orchestration/modules/provider-google-antigravity/engine/hook-command.js"
 import { createLoginObservations } from "../../../../../../src/orchestration/modules/provider-google-antigravity/login/login-status.js"
+import { withLoginOwnership } from "../../../../../../src/orchestration/modules/provider-google-antigravity/engine/engine-process.js"
+import { createProcessRecord } from "../../../../../../src/orchestration/modules/provider-google-antigravity/engine/session-files.js"
 import { temporaryDirectories } from "../../../../../helpers/directories.js"
 import { AGY, engineHost, fakeAgy, GOOD_CODE, pastePorts, profile, SIGN_IN_URL } from "../_fake-agy.js"
 
@@ -184,6 +185,37 @@ describe("a Google Antigravity login", () => {
     expect(observations.outcome(account.configDir)).toBe("login-rejected")
     expect(loginDirs(authDir)).toEqual([account.accountId])
   })
+
+  test("again has the login to itself from its preparation until its record is written: this process's engines of the login close first, and a shared use waits until then", async () => {
+    const { home, authDir } = place()
+    const agy = fakeAgy({ identity: "person@example.com" })
+    const account = await loginAntigravityAccount(profile(authDir, engineHost(home)), pastePorts(agy.launcher).ports)
+    const recordPath = join(account.configDir, "account.json")
+    const before = readFileSync(recordPath, "utf8")
+    const released: string[] = []
+    const withLoginReleased = async <T>(loginDir: string, _signal: AbortSignal | undefined, work: () => Promise<T>): Promise<T> => {
+      released.push(loginDir)
+      return await work()
+    }
+    const shown = Promise.withResolvers<void>()
+    const code = Promise.withResolvers<string>()
+    const waiting = pastePorts(agy.launcher, GOOD_CODE, { onAuthorizeUrl: () => { shown.resolve() }, onManualCodeInput: () => code.promise })
+
+    const reconnect = loginAntigravityAccount(profile(authDir, engineHost(home), undefined, withLoginReleased), waiting.ports, account)
+    await shown.promise
+    expect(released).toEqual([account.configDir])
+    // A serving launch or a model listing, of this process or another, while the person has not pasted the code yet.
+    const seen: string[] = []
+    const shared = withLoginOwnership(account.configDir, "shared", async () => { seen.push(readFileSync(recordPath, "utf8")) })
+    await Bun.sleep(30)
+    expect(seen).toEqual([])
+
+    code.resolve(`${GOOD_CODE}\n`)
+    expect(await reconnect).toEqual(account)
+    await shared
+    expect(seen).toEqual([readFileSync(recordPath, "utf8")])
+    expect(seen[0]).not.toBe(before)
+  })
 })
 
 describe("a Google Antigravity logout", () => {
@@ -218,24 +250,29 @@ describe("a Google Antigravity logout", () => {
     expect(antigravityAccounts(authDir)).toEqual([sibling])
   })
 
-  test("of a login that another live Flywheel process serves is refused before agy runs, as is a login again there, and every file stays until that process is gone", async () => {
+  test("of a login that another live Flywheel process serves, also one that shares the login, is refused before agy runs, as is a login again there, and every file stays until that process is gone", async () => {
     const { home, authDir } = place()
     const agy = fakeAgy({ identity: "person@example.com" })
     const account = await loginAntigravityAccount(profile(authDir, engineHost(home)), pastePorts(agy.launcher).ports)
     // The test runner that started this process is alive and is not this process: its engines serve the login.
     const foreign = join(account.configDir, "processes", "other.json")
     mkdirSync(join(account.configDir, "processes"), { recursive: true })
-    writeFileSync(foreign, JSON.stringify({ pid: process.ppid, pendingOpens: 0, sessions: [] }))
+    writeFileSync(foreign, JSON.stringify({ pid: process.ppid, shares: true, pendingOpens: 0, sessions: [] }))
     const files = filesUnder(account.configDir).map((file) => [relative(account.configDir, file), readFileSync(file, "utf8")])
     const runs = agy.launches.length
 
-    // The caller runs another executable, whose hook would differ from the owner's.
-    const other = { ...profile(authDir, engineHost(home)), gateHook: (loginDir: string) => gateHookHandler({ address: join(loginDir, "gate"), loginGateId: "gate", entry: ["/opt/other/flywheel"], platform: "linux" }) }
-    await expect(logoutAntigravityAccount(other, account.accountId, { launcher: agy.launcher })).rejects.toThrow("Another Flywheel process serves the Google Antigravity login")
+    const other = profile(authDir, engineHost(home))
+    await expect(logoutAntigravityAccount(other, account.accountId, { launcher: agy.launcher })).rejects.toThrow("Another Flywheel engine serves the Google Antigravity login")
     await expect(loginAntigravityAccount(other, pastePorts(agy.launcher).ports, account)).rejects.toMatchObject({ name: "EngineUnavailableError", reason: "login-in-use" })
     expect({ runs: agy.launches.length, files: filesUnder(account.configDir).map((file) => [relative(account.configDir, file), readFileSync(file, "utf8")]) }).toEqual({ runs, files })
 
+    // This process's own model listing, which no engine registry closes, holds the login off as well.
     rmSync(foreign)
+    const listing = createProcessRecord(account.configDir, "listing-test")
+    await expect(logoutAntigravityAccount(other, account.accountId, { launcher: agy.launcher })).rejects.toThrow("Another Flywheel engine serves the Google Antigravity login")
+    expect(agy.launches.length).toBe(runs)
+
+    listing.remove()
     await logoutAntigravityAccount(other, account.accountId, { launcher: agy.launcher })
     expect(existsSync(account.configDir)).toBe(false)
   })

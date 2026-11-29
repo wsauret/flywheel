@@ -13,7 +13,7 @@ import { antigravityEnginePath } from "../../../../../src/infra/providers/antigr
 import { ownedCommandRunner } from "../../../../../src/infra/owned-command.js"
 import { createLauncherScope, createProcessSupervisor, guardianCommand } from "../../../../../src/infra/process-supervisor.js"
 import { launchEngine, type EngineLaunchOptions, type EngineProcess } from "../../../../../src/orchestration/modules/provider-google-antigravity/engine/engine-process.js"
-import { gateHookHandler, type GateHookHandler } from "../../../../../src/orchestration/modules/provider-google-antigravity/engine/hook-command.js"
+import { gateHookCommand } from "../../../../../src/orchestration/modules/provider-google-antigravity/engine/hook-command.js"
 import { openToolListener } from "../../../../../src/orchestration/modules/provider-google-antigravity/tools/mcp-server.js"
 import { openStepGate, type StepGate, type StepGateEvent } from "../../../../../src/orchestration/modules/provider-google-antigravity/engine/step-gate.js"
 import type { McpToolDeclaration } from "../../../../../src/orchestration/modules/provider-google-antigravity/tools/tool-projection.js"
@@ -26,9 +26,10 @@ export interface HarnessLogin {
   readonly loginDir: string
   readonly gate: StepGate
   readonly gateEvents: StepGateEvent[]
-  /** The PreInvocation hook that the login's private home names. */
-  readonly gateHook: GateHookHandler
-  readonly launch: (options?: Partial<Pick<EngineLaunchOptions, "tools" | "testSeams" | "authMethod">>) => Promise<EngineProcess>
+  /** The command of this process's gate hook client for the login, which each engine of the login gets in its
+   *  environment. */
+  readonly gateHookCommand: string
+  readonly launch: (options?: Partial<Pick<EngineLaunchOptions, "tools" | "testSeams" | "authMethod" | "gateHookCommand">>) => Promise<EngineProcess>
 }
 
 export interface EngineHarness {
@@ -103,25 +104,26 @@ export function openEngineHarness(root: string, fake: Parameters<typeof openFake
       const loginDir = join(base, name)
       mkdirSync(loginDir, { recursive: true })
       // A login may lie deeper in `root`, such as in an auth profile's directory; its gate lives beside `root`'s own.
+      // Each process that serves the login has a gate of its own.
       const flat = name.replace(/[^\w-]+/gu, "-")
-      const address = process.platform === "win32" ? `\\\\.\\pipe\\fw-agy-test-${String(process.pid)}-${flat}` : join(base, `${flat}.sock`)
+      const address = process.platform === "win32" ? `\\\\.\\pipe\\fw-agy-test-${String(process.pid)}-${flat}` : join(base, `${flat}-${String(process.pid)}.sock`)
       const gateId = `gate-${flat}`
       const gate = await openStepGate({ address, gateId })
       gates.push(gate)
       const gateEvents: StepGateEvent[] = []
       gate.onEvent((event) => { gateEvents.push(event) })
-      const gateHook = gateHookHandler({ address, loginGateId: gateId })
+      const hookCommand = gateHookCommand({ address, loginGateId: gateId })
       return {
         loginDir,
         gate,
         gateEvents,
-        gateHook,
+        gateHookCommand: hookCommand,
         async launch(options = {}) {
           const engine = await launchEngine({
             loginDir,
             launcher,
             host: { account, platform: process.platform, hostEnvironment, testEnvironment: { GOOGLE_GEMINI_BASE_URL: host.url, GEMINI_API_KEY: "flywheel-fake-key" } },
-            gateHook,
+            gateHookCommand: options.gateHookCommand ?? hookCommand,
             toolListener,
             tools: options.tools ?? [ECHO_TOOL],
             clientInfo: { name: "flywheel", version: "0.0.0-test" },

@@ -8,19 +8,19 @@ import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { ownedCommandRunner, type OwnedCommandRunner } from "../../../../infra/owned-command.js"
 import type { OwnedProcess } from "../../../../infra/supervision/launch/owned-subprocess.js"
-import { acquireLock, LockRefusal, releaseLock } from "../../../../infra/process/locks/ownership-file-lock.js"
+import { acquireLock, acquireLockWaiting, LockRefusal, releaseLock } from "../../../../infra/process/locks/ownership-file-lock.js"
 import type { LauncherScope } from "../../../../infra/process-supervisor.js"
 import { RouteUnavailableError } from "../../../agent-runtime/llm/errors.js"
 import { ProviderAuthenticationError } from "../../../agent-runtime/llm/stream/provider-failure.js"
 import { AcpRequestError, openAcpConnection, type AcpConnection } from "../acp/connection.js"
 import type { AcpMethod, AcpNewSessionResult, AcpPromptResult, AcpRequests, AcpSessionUpdate, AcpTextBlock } from "../acp/schema.js"
 import { acpRequestFailure } from "../acp/errors.js"
-import type { GateHookHandler } from "./hook-command.js"
+import { GATE_HOOK_VARIABLE } from "./hook-command.js"
 import type { ToolListener, ToolServerRegistration } from "../tools/mcp-server.js"
 import { acpLaunch, engineToolName, prepareLoginHome, writeLaunchMcpConfig } from "./private-home.js"
 import { createRetryWatch, failedAttemptLogReader, failedAttemptTranscriptDetail } from "./retry-watch.js"
 import { readConversationRows, type ConversationRead } from "../usage/conversation-usage.js"
-import { createProcessRecord, sessionConversationPath, sessionTranscriptPath, sweepLogin } from "./session-files.js"
+import { createProcessRecord, sessionConversationPath, sessionTranscriptPath, sweepLogin, type LoginUse } from "./session-files.js"
 import { keychainReachedFailure, prepareTokenStore, tokenStoreObservation, TokenStoreUnavailableError } from "./token-store.js"
 import type { McpToolDeclaration } from "../tools/tool-projection.js"
 
@@ -29,6 +29,10 @@ const log = Log.create({ service: "provider-google-antigravity" })
 /** How long a launch waits for each engine answer before it fails: agy answers `initialize` in 64 to 350 ms and lists
  *  Flywheel's tools a few ms after it (REPORT.md Q7). */
 const LAUNCH_STEP_DEADLINE_MS = 30_000
+/** How long a shared use of a login waits for the login's launch lock. The lock is held for one launch of this or
+ *  another process, which ends within `LAUNCH_STEP_DEADLINE_MS` once its engine started, so a holder that keeps it
+ *  longer is stuck, and the use fails as the login in use. */
+const LAUNCH_LOCK_WAIT_MS = 2 * LAUNCH_STEP_DEADLINE_MS
 /** How long a closed engine has to exit by itself after its input ended, before it is ended. agy exits in a few ms. */
 const EXIT_GRACE_MS = 5_000
 /** How often an engine reads its log, from launch until it exited, and the transcripts of its open prompts. A failed
@@ -41,7 +45,8 @@ const AGENT_COMMANDS: ReadonlySet<string> = new Set(["plan", "grill-me", "learn"
 /** agy's log line when the agent that `--agent` names does not load, after which it runs its default agent silently. */
 const AGENT_FALLBACK = /Agent "[^"]*" not found, falling back to default/u
 
-/** Why an engine cannot serve the login. `login-in-use`: another live Flywheel process serves the login.
+/** Why an engine cannot serve the login. `login-in-use`: a live Flywheel engine, sign-in, or logout uses the login in a
+ *  way that this use cannot run beside, or holds its launch lock for too long.
  *  `agent-fallback`: agy runs its default agent instead of Flywheel's. `engine-missing`: no verified engine is placed.
  *  `engine-unqualified`: the engine is not the qualified version. `launch-failed`: the engine did not start or
  *  answer. */
@@ -106,8 +111,9 @@ export interface EngineLaunchOptions {
   readonly loginDir: string
   readonly launcher: Pick<LauncherScope, "spawnOwned">
   readonly host: AntigravityEngineHost
-  /** The login's PreInvocation handler (`gateHookHandler`). */
-  readonly gateHook: GateHookHandler
+  /** The command of this process's gate hook client for the login (`gateHookCommand`), which the engine's hook runs
+   *  from its environment (`GATE_HOOK_VARIABLE`). */
+  readonly gateHookCommand: string
   readonly toolListener: Pick<ToolListener, "register" | "unregister">
   /** The tree's composed tool surface, every tool declared eager. */
   readonly tools: readonly McpToolDeclaration[]
@@ -133,23 +139,25 @@ function oneLaunchPerLogin<T>(loginDir: string, launch: () => Promise<T>): Promi
 }
 
 /**
- * Runs `work` while this process owns the login directory `loginDir` against every other process: under the login's
- * launch lock, after a sweep (`sweepLogin`) proved that no live owner of another process serves the login. Every write
- * to the login's private home and every `agy` run on it happens inside this bracket, so the hook that `hooks.json`
- * names is always the one of the process whose engines run on the login (plan P15). `work` may remove the login
- * directory, and the lock goes with it. Rejects with `EngineUnavailableError` (`login-in-use`) when another process
- * holds the lock or serves the login, and runs nothing then.
+ * Runs `work` while this process may use the login directory `loginDir` for `use` against every other process: under
+ * the login's launch lock, after a sweep (`sweepLogin`) proved that no live owner of another process serves the login
+ * in a way that `use` cannot run beside. Every write to the login's private home and every `agy` launch on it happens
+ * inside this bracket. A `shared` use waits for the lock while another launch holds it, up to `LAUNCH_LOCK_WAIT_MS`;
+ * an `exclusive` use waits only through the lock's retry ladder. `work` may remove the login directory, and the lock
+ * goes with it. Rejects with `EngineUnavailableError` (`login-in-use`), a route failure, when the lock stays held or
+ * the login is in use, and runs nothing then.
  */
-export async function withLoginOwnership<T>(loginDir: string, work: () => Promise<T>): Promise<T> {
+export async function withLoginOwnership<T>(loginDir: string, use: LoginUse, work: () => Promise<T>): Promise<T> {
+  const lockPath = join(loginDir, "launch.lock")
   let lock: Awaited<ReturnType<typeof acquireLock>>
   try {
-    lock = await acquireLock(join(loginDir, "launch.lock"))
+    lock = use === "shared" ? await acquireLockWaiting(lockPath, LAUNCH_LOCK_WAIT_MS) : await acquireLock(lockPath)
   } catch (error) {
-    if (error instanceof LockRefusal) throw new EngineUnavailableError("login-in-use", `Another Flywheel process is starting an Antigravity engine on the login at ${loginDir}: ${error.message}`)
+    if (error instanceof LockRefusal) throw new EngineUnavailableError("login-in-use", `Another Flywheel engine launch, sign-in, or logout holds the Google Antigravity login at ${loginDir}: ${error.message}`)
     throw error
   }
   try {
-    if (sweepLogin(loginDir).kind === "in-use") throw new EngineUnavailableError("login-in-use", `Another Flywheel process serves the Google Antigravity login at ${loginDir}.`)
+    if (sweepLogin(loginDir, use).kind === "in-use") throw new EngineUnavailableError("login-in-use", `Another Flywheel engine serves the Google Antigravity login at ${loginDir}.`)
     return await work()
   } finally {
     if (existsSync(loginDir)) releaseLock(lock)
@@ -157,19 +165,20 @@ export async function withLoginOwnership<T>(loginDir: string, work: () => Promis
 }
 
 /**
- * Launches one engine process on `options.loginDir` (plan M11, ARCH-PROVIDERS-086). While this process owns the login
- * (`withLoginOwnership`) it checks the login-stable files, prepares the token store (no `agy` runs before it, P16),
- * qualifies the engine's version in the separated environment, records the new process, serves its tools on its own
- * path and token, writes the per-launch MCP configuration, and starts `agy acp`. Its output is read from launch: ACP
- * frames, its standard error (drained, never kept), its exit, and its log. The lock is released once the engine listed
- * its tools, so the next launch can rewrite the MCP configuration. Rejects with `EngineUnavailableError`,
- * `TokenStoreUnavailableError`, or a login failure, and then leaves no process, record, or tool path behind.
+ * Launches one engine process on `options.loginDir` (plan M11, ARCH-PROVIDERS-086). While this process shares the
+ * login (`withLoginOwnership`, ARCH-PROVIDERS-091) it checks the login-stable files, prepares the token store (no `agy`
+ * runs before it, P16), qualifies the engine's version in the separated environment, which also carries this
+ * process's gate hook command, records the new process, serves its tools on its own path and token, writes the
+ * per-launch MCP configuration, and starts `agy acp`. Its output is read from launch: ACP frames, its standard error
+ * (drained, never kept), its exit, and its log. The lock is released once the engine listed its tools, so the next
+ * launch can rewrite the MCP configuration. Rejects with `EngineUnavailableError`, `TokenStoreUnavailableError`, or a
+ * login failure, and then leaves no process, record, or tool path behind.
  */
 export function launchEngine(options: EngineLaunchOptions): Promise<EngineProcess> {
   return oneLaunchPerLogin(options.loginDir, async () => {
     const started = Date.now()
     try {
-      return await withLoginOwnership(options.loginDir, () => launchOwned(options, started))
+      return await withLoginOwnership(options.loginDir, "shared", () => launchOwned(options, started))
     } catch (error) {
       throw launchFailure(error)
     }
@@ -179,8 +188,8 @@ export function launchEngine(options: EngineLaunchOptions): Promise<EngineProces
 async function launchOwned(options: EngineLaunchOptions, started: number): Promise<EngineProcess> {
   const { loginDir, host } = options
   const run = ownedCommandRunner(options.launcher)
-  const environment = separatedAntigravityEnvironment(host, loginDir)
-  await prepareLoginHome(loginDir, { gateHook: options.gateHook, run }).catch((error: unknown) => {
+  const environment = { ...separatedAntigravityEnvironment(host, loginDir), [GATE_HOOK_VARIABLE]: options.gateHookCommand }
+  await prepareLoginHome(loginDir, { platform: host.platform, run }).catch((error: unknown) => {
     throw new EngineUnavailableError("launch-failed", `The Google Antigravity login at ${loginDir} could not be prepared: ${errorMessage(error)}`)
   })
   await prepareTokenStore(loginDir, { platform: host.platform, run })
