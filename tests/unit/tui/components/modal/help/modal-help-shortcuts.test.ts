@@ -47,7 +47,7 @@ describe("helpShortcuts text entry rows", () => {
     const { keymap } = createKeymap()
     const sections = new Set(helpShortcuts(keymap.chordFor).map((shortcut) => shortcut[2]))
 
-    expect(sections).toEqual(new Set(["Prompt", "Text editing", "Selection", "App navigation"]))
+    expect(sections).toEqual(new Set(["Prompt", "Text editing", "Selection", "App navigation", "Sessions"]))
   })
 
 })

@@ -312,7 +312,7 @@ export function mountSessionListBudget() {
       turns: undefined,
       selected: "session-a",
       get shown() { return shown() },
-      actions: { onSelect() {}, onCopy() {}, onDelete(id) { deleted.push(id) }, working: () => false },
+      actions: { onSelect() {}, onCopy() {}, onRename() {}, onClose() {}, onDelete(id) { deleted.push(id) }, working: () => false },
     }))
     return {
       dispose,

@@ -97,7 +97,6 @@ export const AUTH_LIST_ACTION_COPY = [
 
 export const SESSION_CONTROL_COPY = [
   "tab switch field · enter rename · esc cancel",
-  "d delete · esc close",
   "Type to filter · esc close",
   "enter open · ↑↓ navigate · esc close",
 ] as const

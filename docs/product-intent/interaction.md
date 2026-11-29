@@ -312,6 +312,10 @@ On every client, the session list search finds a chat whose title, short title, 
 
 In the terminal Sessions modal, letters always go to the search box. Each row action uses ctrl with a letter, works while the box has text, and the footer names it.
 
+## PI-INTERACTION-190: Session list actions are never hidden for space
+
+On every client, the session list shows every action a row offers, and the user can see each action's name and, in the terminal, its key. A narrow layout shortens the names and then wraps them onto more lines. It never drops or cuts an action. In the terminal, the shortcuts list also names every Sessions modal key.
+
 ## PI-INTERACTION-030: Files are mentioned from a picker on every client
 
 In the terminal and web client, typing an at sign in the composer lists matching project files and folders, best match first. It never offers ignored files, Flywheel's own state, or the repository's object store. Enter, Tab, or a click inserts a mention: an at sign and the file's project-relative path, quoted when it holds a space, then a space. The agent reads exactly that file. A bare at sign lists the top level, folders first. Picking a folder inserts its mention with a closing slash and lists the folder's contents. Escape closes the list and leaves what was typed.
@@ -493,6 +497,10 @@ A settled phase's line and the plan bar show a survey's coverage in the same wor
 ## PI-INTERACTION-169: A workflow card's header names the run and holds its controls
 
 The header names the run by its launch title, or else by the workflow's name, and every surface of the run uses that name. It shows the elapsed time and, at full size, the cost. At both sizes it shows the state of a run that is not running, and Interrupt, Resume, or Restart as the run admits. It also shows Open on the inline card, and Cancel while the parent's call can end the run. A narrow header shortens the name, then the state, but keeps the time and keeps every control reachable from its action menu.
+
+## PI-INTERACTION-191: A workflow card states its run's current state
+
+On every client, a workflow card states its run's current state, wherever the card sits in the transcript. No failed or interrupted display outlives a Resume.
 
 ## PI-INTERACTION-175: A workflow card hides inner tool calls and flags a changed or damaged run
 

@@ -264,6 +264,7 @@ export function SessionList(props: {
                 <span class="session-row-actions">
                   <button class="row-action danger-action" title="Delete permanently" aria-label={`Delete ${error().sessionId}`} aria-busy={actions().working(error().sessionId) || undefined} onClick={() => actions().onDelete?.(error().sessionId)}>
                     <Icon path={ICONS.trash} size={13} />
+                    <span class="row-action-label">Delete</span>
                   </button>
                 </span>
               </Show>
@@ -363,26 +364,31 @@ function SessionRow(props: {
             }}
           >
             <Icon path={mark() === "read" ? ICONS.check : ICONS.unread} size={13} />
+            <span class="row-action-label">{mark() === "read" ? "Read" : "Unread"}</span>
           </button>
         </Show>
         <Show when={props.actions.onCopy}>
           <button class="row-action" title="Copy session ID" aria-label={`Copy session ID for ${session().title}`} onClick={(event) => { event.stopPropagation(); props.actions.onCopy?.(session().id) }}>
             <Icon path={ICONS.copy} size={13} />
+            <span class="row-action-label">Copy ID</span>
           </button>
         </Show>
         <Show when={props.actions.onRename}>
           <button class="row-action" title="Rename" aria-label={`Rename ${session().title}`} onClick={(event) => { event.stopPropagation(); props.actions.onRename?.(session().id) }}>
             <Icon path={ICONS.pencil} size={13} />
+            <span class="row-action-label">Rename</span>
           </button>
         </Show>
         <Show when={session().active && props.actions.onClose}>
           <button class="row-action" title="Close chat" aria-label={`Close chat ${session().title}`} onClick={(event) => { event.stopPropagation(); props.actions.onClose?.(session().id) }}>
             <Icon path={ICONS.close} size={13} />
+            <span class="row-action-label">Close</span>
           </button>
         </Show>
         <Show when={props.actions.onDelete}>
           <button class="row-action danger-action" title="Delete permanently" aria-label={`Delete ${session().title}`} onClick={(event) => { event.stopPropagation(); props.actions.onDelete?.(session().id) }}>
             <Icon path={ICONS.trash} size={13} />
+            <span class="row-action-label">Delete</span>
           </button>
         </Show>
       </span>

@@ -6,6 +6,7 @@ import type { ShellServices, ShellSignals } from "../../../state/shell-state.js"
 import type { SessionActivationResult } from "../../../foreground/session-activation.js"
 import type { Clipboard } from "../../../../terminal/clipboard.js"
 import type { TextEditorPresentation } from "../../../../terminal/keymap/text-entry.js"
+import type { SessionListKey } from "../../../../terminal/keymap/session-list-keys.js"
 
 export interface SessionModalDeps {
   modal: ModalContext
@@ -26,13 +27,7 @@ export interface SessionModalDeps {
   deleteActiveSession: (sessionId: string) => Promise<void>
 }
 
-export interface SessionModalAction {
-  readonly key: string
-  readonly label: string
-  /** The footer keeps this control while it has room for any: it is the
-   *  control that the row's state asks for. The footer drops the others
-   *  first when the line is too narrow for all. */
-  readonly essential?: true
+export interface SessionModalAction extends SessionListKey {
   onTrigger(): void
 }
 

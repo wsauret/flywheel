@@ -18,18 +18,13 @@ import { SESSION_CONTROL_COPY } from "../../components/modal/modal-copy.js"
 import { ControlledTextField } from "../../components/controls/controlled-text-field.js"
 import type { TextEditorPresentation } from "../../terminal/keymap/text-entry.js"
 import { SHORT_TITLE_MAX_CHARS } from "../../../protocol/runtime/app-service-types.js"
-
-interface SessionPickerAction {
-  key: string
-  label: string
-  essential?: true
-}
+import { SESSION_LIST_KEYS, SESSION_ROW_KEYS, type SessionListKey } from "../../terminal/keymap/session-list-keys.js"
 
 interface SessionPickerListProps {
   result: SessionPickerResult
   cursor: number
   navigationRevision: number
-  actions: readonly SessionPickerAction[]
+  actions: readonly SessionListKey[]
   theme: TuiTheme
   /** Total pane height; the scroll viewport subtracts the search/footer chrome. */
   height: number
@@ -48,8 +43,18 @@ interface SessionPickerListProps {
   onRowClick: (rowIndex: number) => void
 }
 
-/** Rows around the scrollbox: search input + padding (2) and footer + padding (2). */
-const LIST_CHROME_ROWS = 4
+/** The lines around the scrollbox of a list `width` columns wide: search
+ *  input + padding (2), the rename fields (3), the capped count (1), the
+ *  padding above the footer (1), and the footer lines. */
+function listChromeRows(width: number, renaming: boolean, capped: boolean): number {
+  return 3 + (renaming ? 3 : 0) + (capped ? 1 : 0) + footerLayout(width).lines
+}
+
+/** The height a list `width` columns wide needs to show its chrome, every
+ *  footer line, and one row. A smaller pane would cut the footer. */
+export function sessionListMinHeight(width: number, renaming: boolean, capped: boolean): number {
+  return listChromeRows(width, renaming, capped) + 1
+}
 
 export function SessionPickerList(props: SessionPickerListProps): JSX.Element {
   const [scrollboxRef, setScrollboxRef] = createSignal<ScrollBoxRenderable>()
@@ -62,8 +67,17 @@ export function SessionPickerList(props: SessionPickerListProps): JSX.Element {
   const blinkTick = useTickPool().createSharedTick(700, anyWorking)
   const blinkOn = () => blinkTick() % 2 === 0
 
+  const footerRows = createMemo((): readonly string[] => {
+    const { lines } = footerLayout(props.rowWidth)
+    const pad = (rows: readonly string[]) => [...rows, ...Array.from({ length: lines - rows.length }, () => "")]
+    if (props.actions.length === 0) return pad([footerHint()])
+    const selected = props.result.rows[props.cursor]
+    const listKeys = selected?.kind === "corrupt" ? [SESSION_LIST_KEYS.close] : [SESSION_LIST_KEYS.open, SESSION_LIST_KEYS.close]
+    return pad(hintRows([...props.actions, ...listKeys], props.rowWidth))
+  })
+
   const viewportHeight = createMemo(() =>
-    Math.max(1, props.height - LIST_CHROME_ROWS - (props.renaming ? 3 : 0) - (props.result.capped ? 1 : 0)))
+    Math.max(1, props.height - listChromeRows(props.rowWidth, props.renaming, props.result.capped)))
 
   /** The first line of each row; a row found by its messages takes more than one. */
   const rowStarts = createMemo(() => {
@@ -78,10 +92,11 @@ export function SessionPickerList(props: SessionPickerListProps): JSX.Element {
     if (cursorRow === undefined || maxH <= 0) return false
     const top = scrollbox.scrollTop
     const bottom = top + maxH - 1
-    let reveal = cursor
-    while (reveal > 0 && props.result.rows[reveal - 1]?.kind === "header") reveal--
-    const revealTop = rowStarts()[reveal] ?? 0
     const cursorBottom = (rowStarts()[cursor] ?? 0) + pickerRowLines(cursorRow) - 1
+    // The headers above the row show with it only while the row stays in view.
+    let reveal = cursor
+    while (reveal > 0 && props.result.rows[reveal - 1]?.kind === "header" && cursorBottom - (rowStarts()[reveal - 1] ?? 0) < maxH) reveal--
+    const revealTop = rowStarts()[reveal] ?? 0
     if (revealTop < top) scrollbox.scrollTo(revealTop)
     else if (cursorBottom > bottom) scrollbox.scrollTo(Math.max(0, cursorBottom - maxH + 1))
     return true
@@ -103,12 +118,10 @@ export function SessionPickerList(props: SessionPickerListProps): JSX.Element {
 
 
 
-  const footerHint = createMemo(() => {
+  function footerHint(): string {
     if (props.renaming) return SESSION_CONTROL_COPY[0]
-    const selected = props.result.rows[props.cursor]
-    if (selected?.kind === "corrupt") return SESSION_CONTROL_COPY[1]
-    return props.result.rows.length === 0 ? SESSION_CONTROL_COPY[2] : SESSION_CONTROL_COPY[3]
-  })
+    return props.result.rows.length === 0 ? SESSION_CONTROL_COPY[1] : SESSION_CONTROL_COPY[2]
+  }
 
   return (
     <>
@@ -179,7 +192,7 @@ export function SessionPickerList(props: SessionPickerListProps): JSX.Element {
           </text>
         </box>
       </Show>
-      <box paddingTop={1}><ModalFooter rows={[props.actions.length > 0 ? actionHints(props.actions, props.rowWidth) : footerHint()]} /></box>
+      <box paddingTop={1}><ModalFooter rows={footerRows()} /></box>
     </>
   )
 }
@@ -248,18 +261,42 @@ function HeaderRow(props: { label: string; theme: TuiTheme }): JSX.Element {
 
 const HINT_SEPARATOR = " · "
 
-/** The row's action hints that fit `width` columns, each whole, in the
- *  order the row gives them. When not all fit, the footer drops the last
- *  hint that is not essential first, so the control that the row's state
- *  asks for stays the longest. */
-function actionHints(actions: readonly SessionPickerAction[], width: number): string {
-  const text = (shown: readonly SessionPickerAction[]) => shown.map((action) => `${action.key} ${action.label}`).join(HINT_SEPARATOR)
-  const shown = [...actions]
-  while (shown.length > 1 && displayWidth(text(shown)) > width) {
-    const optional = shown.findLastIndex((action) => action.essential !== true)
-    shown.splice(optional === -1 ? shown.length - 1 : optional, 1)
+/** The longest hints any row offers, in footer order. Every row's hints are
+ *  a subsequence of these, each no wider, so they never take more lines. */
+const WIDEST_HINTS: readonly SessionListKey[] = [
+  SESSION_ROW_KEYS.delete, SESSION_ROW_KEYS.rename, SESSION_ROW_KEYS.copyId, SESSION_ROW_KEYS.interrupt,
+  SESSION_ROW_KEYS.markUnread, SESSION_ROW_KEYS.closeChat, SESSION_LIST_KEYS.open, SESSION_LIST_KEYS.close,
+]
+
+/** The label kind and footer height at `width` columns. The widest hints
+ *  decide both, so moving the cursor between rows changes only the hint
+ *  text, never the footer height or the list viewport (PI-INTERACTION-062). */
+function footerLayout(width: number) {
+  const fullLabels = displayWidth(fullHintLine(WIDEST_HINTS)) <= width
+  return { fullLabels, lines: fullLabels ? 1 : shortHintRows(WIDEST_HINTS, width).length }
+}
+
+/** Every hint, each whole, in the order given (PI-INTERACTION-190). The
+ *  full labels take one line when the widest hints fit in `width` columns.
+ *  Otherwise the short labels fill each line in turn and wrap at a hint
+ *  boundary, so a narrow list takes more footer lines and never loses a hint. */
+function hintRows(hints: readonly SessionListKey[], width: number): string[] {
+  return footerLayout(width).fullLabels ? [fullHintLine(hints)] : shortHintRows(hints, width)
+}
+
+function fullHintLine(hints: readonly SessionListKey[]): string {
+  return hints.map((hint) => `${hint.key} ${hint.label}`).join(HINT_SEPARATOR)
+}
+
+function shortHintRows(hints: readonly SessionListKey[], width: number): string[] {
+  const rows: string[] = []
+  for (const { key, label, shortLabel } of hints) {
+    const hint = `${key} ${shortLabel ?? label}`
+    const joined = rows.length === 0 ? undefined : `${rows[rows.length - 1]}${HINT_SEPARATOR}${hint}`
+    if (joined !== undefined && displayWidth(joined) <= width) rows[rows.length - 1] = joined
+    else rows.push(hint)
   }
-  return text(shown)
+  return rows
 }
 
 function selectableRowCount(rows: readonly PickerRow[]): number {

@@ -5,7 +5,7 @@ import { computeResponsivePaneLayout } from "@tui/components/modal/modal-layout"
 import { useModalDimensions } from "@tui/components/modal/use-modal-dimensions"
 import { ModalFrame } from "@tui/components/modal/modal-frame"
 import { MODAL_FRAME_WIDTHS } from "@tui/components/modal/modal-copy"
-import { SessionPickerList } from "./session-picker-list.js"
+import { SessionPickerList, sessionListMinHeight } from "./session-picker-list.js"
 import { SessionPreviewPane } from "./session-preview-pane.js"
 import { useSessionPreview, type SessionPreviewAppService, type SessionPreviewReader } from "./use-session-preview.js"
 import type { SessionModalAction } from "../../hooks/overlays/modals/session/use-session-modal-types.js"
@@ -46,7 +46,10 @@ const SESSION_MODAL_MAX_HEIGHT = 64
 export function SessionModal(props: SessionModalProps) {
   const { theme } = useTheme()
   const { modalWidth, listMaxHeight, termWidth } = useModalDimensions(MODAL_FRAME_WIDTHS.session, SESSION_MODAL_RESERVED_ROWS, SESSION_MODAL_MAX_HEIGHT)
-  const layout = createMemo(() => computeResponsivePaneLayout(termWidth(), Math.max(0, modalWidth() - 4), listMaxHeight()))
+  const layout = createMemo(() => {
+    const contentWidth = Math.max(0, modalWidth() - 4)
+    return computeResponsivePaneLayout(termWidth(), contentWidth, listMaxHeight(), sessionListMinHeight(contentWidth, props.renaming, props.result.capped))
+  })
   const selectedSession = createMemo(() => {
     const row = props.result.rows[props.cursor]
     return row?.kind === "session" || row?.kind === "found" ? row.session : undefined

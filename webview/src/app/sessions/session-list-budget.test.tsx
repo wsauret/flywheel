@@ -4,6 +4,49 @@ import { test } from "node:test"
 import { loadBudgetRenderFixture } from "../../test-support/budget-render-test-loader.js"
 import { nodes, textContent } from "../../test-support/render-ownership-host-fixture.js"
 
+const sessionListCss = await Bun.file(new URL("../../styles/session-list.css", import.meta.url)).text()
+const tokensCss = await Bun.file(new URL("../../styles/tokens.css", import.meta.url)).text()
+
+/** The declarations of the rules for `selector` in `css`, which holds no
+ *  nested blocks. */
+function declarations(css: string, selector: string): Map<string, string> {
+  const found = new Map<string, string>()
+  for (const [, prelude = "", body = ""] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (prelude.replace(/\/\*[\s\S]*?\*\//g, "").trim() !== selector) continue
+    for (const declaration of body.split(";")) {
+      const [property, ...value] = declaration.split(":")
+      if (property?.trim() && value.length > 0) found.set(property.trim(), value.join(":").trim())
+    }
+  }
+  return found
+}
+
+/** The `@media` blocks of `css` by query, and the rules outside them. */
+function mediaBlocks(css: string) {
+  const blocks = new Map<string, string>()
+  let outside = ""
+  let from = 0
+  for (const match of css.matchAll(/@media ([^{]+)\{/g)) {
+    if (match.index < from) continue
+    let depth = 0
+    let index = match.index + match[0].length - 1
+    for (; index < css.length; index += 1) {
+      if (css[index] === "{") depth += 1
+      else if (css[index] === "}" && --depth === 0) break
+    }
+    outside += css.slice(from, match.index)
+    blocks.set(match[1]!.trim(), css.slice(match.index + match[0].length, index))
+    from = index + 1
+  }
+  return { outside: outside + css.slice(from), blocks }
+}
+
+/** The words a tray button shows under its icon. */
+function trayLabel(button: Parameters<typeof nodes>[0]): string | undefined {
+  const label = nodes(button).find((node) => node.properties.class === "row-action-label")
+  return label === undefined ? undefined : textContent(label)
+}
+
 test("session metadata shows only loading totals and restores prior metadata gating", async () => {
   const fixture = await loadBudgetRenderFixture()
   const mounted = fixture.mountSessionListBudget()
@@ -163,7 +206,9 @@ test("a stopped unread chat lists under Needs you after a question and moves to 
     assert.equal(mounted.action("asked", "Mark read"), undefined)
     assert.equal(mounted.action("asked", "Mark unread"), undefined)
     const markButton = mounted.action("done", "Mark read")
-    const markRead = markButton?.properties.onClick
+    assert.ok(markButton)
+    assert.equal(trayLabel(markButton), "Read")
+    const markRead = markButton.properties.onClick
     if (typeof markRead === "function") markRead({ stopPropagation() {} })
     assert.deepEqual(mounted.marked, ["read:done"])
 
@@ -185,10 +230,48 @@ test("a stopped unread chat lists under Needs you after a question and moves to 
     assert.deepEqual(mounted.badges("done"), [])
     // One mark button changes its words, so a focused button stays focused.
     assert.equal(mounted.action("done", "Mark unread"), markButton)
+    assert.equal(trayLabel(markButton), "Unread")
+    assert.equal(markButton.properties["aria-label"], "Mark done unread")
     assert.equal(mounted.action("done", "Mark read"), undefined)
     const markUnread = mounted.action("done", "Mark unread")?.properties.onClick
     if (typeof markUnread === "function") markUnread({ stopPropagation() {} })
     assert.deepEqual(mounted.marked, ["read:done", "unread:done"])
+  } finally { mounted.dispose() }
+})
+
+test("every tray action names itself in visible words beside its unchanged accessible name", async () => {
+  const mounted = (await loadBudgetRenderFixture()).mountSessionListBudget()
+  try {
+    mounted.setNeed({ active: true, awaitingAnswer: false })
+    mounted.setErrors([{ sessionId: "unreadable", scope: "metadata", reason: "Bad metadata" }])
+    const buttons = mounted.elements().filter((node) => node.tag === "button" && String(node.properties.class).includes("row-action"))
+    assert.deepEqual(buttons.map((button) => [trayLabel(button), button.properties["aria-label"], button.properties.title]), [
+      ["Copy ID", "Copy session ID for Session A", "Copy session ID"],
+      ["Rename", "Rename Session A", "Rename"],
+      ["Close", "Close chat Session A", "Close chat"],
+      ["Delete", "Delete Session A", "Delete permanently"],
+      ["Delete", "Delete unreadable", "Delete permanently"],
+    ])
+
+    // A finger's tray shows each word whole on one line in its 52px button.
+    const { outside, blocks } = mediaBlocks(sessionListCss)
+    const tray = declarations(outside, ".session-row-actions .row-action")
+    assert.equal(tray.get("width"), "52px")
+    const label = declarations(outside, ".row-action-label")
+    assert.equal(label.get("white-space"), "nowrap")
+    assert.equal(label.get("overflow"), undefined)
+    assert.equal(label.get("text-overflow"), undefined)
+    const fontSize = Number(tokensCss.match(new RegExp(`${label.get("font-size")?.slice(4, -1)}:\\s*(\\d+)px`))?.[1])
+    // 0.7em is wider than the mean glyph of a system sans face, so a label
+    // under this bound fits.
+    const longest = Math.max(...buttons.map((button) => trayLabel(button)?.length ?? 0), "Unread".length)
+    assert.ok(longest * fontSize * 0.7 <= 52, `${longest} characters at ${fontSize}px fit 52px`)
+
+    // A pointer's tray stays the icons it was, each named by its tooltip.
+    const pointer = blocks.get("(hover: hover) and (pointer: fine)") ?? ""
+    assert.equal(declarations(pointer, ".row-action-label").get("display"), "none")
+    const pointerTray = declarations(pointer, ".session-row-actions .row-action")
+    assert.deepEqual([pointerTray.get("width"), pointerTray.get("height")], ["20px", "20px"])
   } finally { mounted.dispose() }
 })
 

@@ -95,7 +95,7 @@ export function renderKeyReference(): string {
       table(["Keys", "Action"], shortcuts.filter((shortcut) => shortcut[2] === section).map(([keys, label]) => [code(keys), described(keys, label)])),
     ]),
     "## Changing a key",
-    `Set a new chord for an app navigation key in the ${code("[keybindings]")} table of ${code("~/.flywheel/flywheel.toml")}, keyed by its command id, for example ${code(`"tab.close" = "ctrl+q"`)}. A chord is modifiers (${code("ctrl")}, ${code("meta")}, ${code("shift")}) and one key, joined by ${code("+")}. The prompt, text editing, and selection keys cannot be changed.`,
+    `Set a new chord for an app navigation key in the ${code("[keybindings]")} table of ${code("~/.flywheel/flywheel.toml")}, keyed by its command id, for example ${code(`"tab.close" = "ctrl+q"`)}. A chord is modifiers (${code("ctrl")}, ${code("meta")}, ${code("shift")}) and one key, joined by ${code("+")}. The prompt, text editing, selection, and Sessions keys cannot be changed.`,
     table(["Command id", "Default", "Action"], DEFAULT_BINDINGS.map(({ commandId, chord, label }) => [code(commandId), code(chord), label])),
   ]);
 }

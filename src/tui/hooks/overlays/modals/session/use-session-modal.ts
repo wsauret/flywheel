@@ -8,6 +8,7 @@ import { sessionTitleMatcher } from "../../../../../protocol/client/chat/search/
 import { contentResults, createContentSearch, type ContentAnswer } from "../../../../../protocol/client/chat/search/chat-content-search.js"
 import { createListModalKeys, type ListModalKeyEvent } from "../../../../components/modal/select/modal-list-keys.js"
 import { createControlledTextEditor, SINGLE_LINE_TEXT_ENTRY_POLICY, type TextEditorPresentation } from "../../../../terminal/keymap/text-entry.js"
+import { SESSION_ROW_KEYS } from "../../../../terminal/keymap/session-list-keys.js"
 import { firstSelectableRow, matchAction, MAX_RENDERED_ROWS } from "../../../../components/modal/select/modal-select-helpers.js"
 import { flattenSessionRows, formatCompactTimeAgo, parseSessionIdQuery, pickerRowLastActive, timeAgoColumnWidth } from "../../../../modals/session-picker/picker-helpers.js"
 import type { PickerCorruptRow, PickerFoundRow, PickerRow, PickerSessionRow, SelectablePickerRow, SessionPickerResult } from "../../../../modals/session-picker/picker-types.js"
@@ -297,9 +298,9 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
 
   function actionsForSession(session: SessionCatalogRow): SessionModalAction[] {
     const actions: SessionModalAction[] = [
-      { key: "ctrl+d", label: "delete", onTrigger: () => triggerDelete(session) },
-      { key: "ctrl+e", label: "rename", onTrigger: () => beginRename(session) },
-      { key: "ctrl+y", label: "copy session ID", onTrigger: () => copySessionId(session.id) },
+      { ...SESSION_ROW_KEYS.delete, onTrigger: () => triggerDelete(session) },
+      { ...SESSION_ROW_KEYS.rename, onTrigger: () => beginRename(session) },
+      { ...SESSION_ROW_KEYS.copyId, onTrigger: () => copySessionId(session.id) },
     ]
     // The row's admitted actions and its live activity decide the controls
     // by the same rule as the prompt hint and the phase line; Resume also opens
@@ -308,11 +309,11 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     // activity alone does not.
     const status = signals.statusView(session.id)
     const offered = offeredSessionControls(session, status ? isInterruptible(status) : isActiveActivity(session.activity))
-    if (offered.primary === "resume") actions.push({ key: "ctrl+r", label: "resume", essential: true, onTrigger: () => resumeSession(session) })
-    if (offered.primary === "interrupt") actions.push({ key: "ctrl+g", label: "interrupt", essential: true, onTrigger: () => interruptSession(session) })
+    if (offered.primary === "resume") actions.push({ ...SESSION_ROW_KEYS.resume, onTrigger: () => resumeSession(session) })
+    if (offered.primary === "interrupt") actions.push({ ...SESSION_ROW_KEYS.interrupt, onTrigger: () => interruptSession(session) })
     const markAction = markActionFor(session)
     if (markAction) actions.push(markAction)
-    if (session.lifecycleState === "active") actions.push({ key: "ctrl+x", label: "close chat", onTrigger: () => closeChat(session) })
+    if (session.lifecycleState === "active") actions.push({ ...SESSION_ROW_KEYS.closeChat, onTrigger: () => closeChat(session) })
     return actions
   }
 
@@ -327,7 +328,7 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     const mark = signals.chatMark(session.id)
     if (mark === "question") return undefined
     const read = mark !== undefined
-    return { key: "ctrl+t", label: read ? "mark read" : "mark unread", essential: true, onTrigger: () => markChat(session, read) }
+    return { ...(read ? SESSION_ROW_KEYS.markRead : SESSION_ROW_KEYS.markUnread), onTrigger: () => markChat(session, read) }
   }
 
   function markChat(session: SessionCatalogRow, read: boolean): void {
@@ -339,8 +340,8 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
 
   function actionsForCorrupt(row: PickerCorruptRow): SessionModalAction[] {
     return [
-      { key: "ctrl+d", label: "delete", onTrigger: () => triggerCorruptDelete(row) },
-      { key: "ctrl+y", label: "copy session ID", onTrigger: () => copySessionId(row.sessionId) },
+      { ...SESSION_ROW_KEYS.delete, onTrigger: () => triggerCorruptDelete(row) },
+      { ...SESSION_ROW_KEYS.copyId, onTrigger: () => copySessionId(row.sessionId) },
     ]
   }
 

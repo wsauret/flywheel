@@ -21,14 +21,18 @@ export function computeModalListHeight(termHeight: number, reservedRows: number,
   return Math.max(4, Math.min(maxHeight, height - reservedRows))
 }
 
-export function computeResponsivePaneLayout(termWidth: number, contentWidth: number, contentHeight: number): ResponsivePaneLayout {
+/** Splits the content into a list pane and a preview pane: side by side from
+ *  120 columns, else stacked. A stacked list gets at least `listMinHeight`
+ *  lines while the preview keeps one, so the list's chrome never pushes the
+ *  modal past its height; the preview takes the rest. */
+export function computeResponsivePaneLayout(termWidth: number, contentWidth: number, contentHeight: number, listMinHeight = 1): ResponsivePaneLayout {
   const width = Math.max(0, Math.floor(contentWidth))
   const height = Math.max(1, Math.floor(contentHeight))
   const gap = 1
 
   if (termWidth < TWO_PANE_BREAKPOINT) {
     const availableHeight = Math.max(2, height - gap)
-    const listHeight = Math.max(1, Math.floor(availableHeight / 2))
+    const listHeight = Math.max(1, Math.floor(availableHeight / 2), Math.min(listMinHeight, availableHeight - 1))
     return {
       mode: "stacked",
       listWidth: width,

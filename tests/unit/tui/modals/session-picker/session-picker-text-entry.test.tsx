@@ -7,6 +7,7 @@ import type { TextEditorPresentation } from "../../../../../src/tui/terminal/key
 import type { SessionModalAction } from "../../../../../src/tui/hooks/overlays/modals/session/use-session-modal-types.js"
 import type { SessionPickerResult } from "../../../../../src/tui/modals/session-picker/picker-types.js"
 import { createModal, pressCtrl, session } from "../../hooks/_session-modal-fixtures.js"
+import { fakeLanes } from "../../../../helpers/fake-lanes.js"
 
 const presentation: TextEditorPresentation = {
   value: "alpha",
@@ -18,7 +19,9 @@ const presentation: TextEditorPresentation = {
 const EMPTY_RESULT: SessionPickerResult = { rows: [], totalMatches: 0, capped: false, effectiveHighlightQuery: "", timeAgoWidth: 0, searchingMessages: false }
 
 /** Renders the picker list and returns its character frame. */
-async function renderPickerFrame(field: { result: SessionPickerResult; filterQuery: string; inputPresentation: TextEditorPresentation; renaming?: boolean; actions?: readonly SessionModalAction[]; rowWidth?: number }): Promise<string> {
+async function renderPickerFrame(field: { result: SessionPickerResult; filterQuery: string; inputPresentation: TextEditorPresentation; renaming?: boolean; actions?: readonly SessionModalAction[]; rowWidth?: number; height?: number }): Promise<string> {
+  const rowWidth = field.rowWidth ?? 90
+  const height = field.height ?? 10
   const [{ SessionPickerList }, { ThemeProvider, useTheme }, { TickPoolProvider }] = await Promise.all([
     import("../../../../../src/tui/modals/session-picker/session-picker-list.js"),
     import("../../../../../src/tui/context/theme.js"),
@@ -33,8 +36,8 @@ async function renderPickerFrame(field: { result: SessionPickerResult; filterQue
       navigationRevision={0}
       actions={field.actions ?? []}
       theme={theme}
-      height={10}
-      rowWidth={field.rowWidth ?? 90}
+      height={height}
+      rowWidth={rowWidth}
       statusView={() => undefined}
       chatMark={() => undefined}
       now={0}
@@ -46,8 +49,8 @@ async function renderPickerFrame(field: { result: SessionPickerResult; filterQue
   }
 
   const rendered = await testRender(
-    () => <ThemeProvider mode="dark"><TickPoolProvider><Picker /></TickPoolProvider></ThemeProvider>,
-    { width: 100, height: 10 },
+    () => <ThemeProvider mode="dark"><TickPoolProvider><box width={rowWidth} flexDirection="column"><Picker /></box></TickPoolProvider></ThemeProvider>,
+    { width: rowWidth, height },
   )
 
   try {
@@ -80,31 +83,91 @@ describe("session picker text entry", () => {
     expect(frame).toContain("jkhl")
   })
 
-  it("names the ctrl key of each row action in the footer while the search box has text", async () => {
-    const field = createRoot((dispose) => {
-      const { hook } = createModal({ sessions: [session({ id: "alpha", title: "Alpha", admittedActions: ["chat.resume", "session.delete"] })] })
+  // An active chat that can resume offers every row action, so its footer
+  // is the longest one the list shows. A closed chat offers fewer.
+  function activeChatField(sessionCount = 1, active = true) {
+    return createRoot((dispose) => {
+      const sessions = Array.from({ length: sessionCount }, (_, index) => session({ id: `chat-${index}`, title: `Chat ${index}`, ...active ? { lifecycleState: "active", admittedActions: ["chat.resume", "session.delete"] } : {} }))
+      const { hook } = createModal({ sessions })
       hook.openSessionsModal()
-      hook.handleSessionFilter("alp")
+      hook.handleSessionFilter("chat")
       const typed = { result: hook.sessionModalResult(), filterQuery: hook.filterQuery(), inputPresentation: hook.inputPresentation(), actions: hook.sessionModalActions() }
       dispose()
       return typed
     })
-    const frame = await renderPickerFrame({ ...field, rowWidth: 96 })
-    expect(frame).toContain("ctrl+d delete · ctrl+e rename · ctrl+y copy session ID · ctrl+r resume · ctrl+t mark unread")
+  }
+
+  const FULL_HINTS = ["ctrl+d delete", "ctrl+e rename", "ctrl+y copy session ID", "ctrl+r resume", "ctrl+t mark unread", "ctrl+x close chat", "enter open", "esc close"]
+  const SHORT_HINTS = ["ctrl+d delete", "ctrl+e rename", "ctrl+y copy ID", "ctrl+r resume", "ctrl+t unread", "ctrl+x close chat", "enter open", "esc close"]
+
+  // Each footer line wider than this list would be cut by the frame.
+  it.each([
+    { width: 140, footer: [FULL_HINTS.join(" · ")] },
+    { width: 130, footer: [SHORT_HINTS.join(" · ")] },
+    { width: 67, footer: ["ctrl+d delete · ctrl+e rename · ctrl+y copy ID · ctrl+r resume", "ctrl+t unread · ctrl+x close chat · enter open · esc close"] },
+    { width: 40, footer: ["ctrl+d delete · ctrl+e rename", "ctrl+y copy ID · ctrl+r resume", "ctrl+t unread · ctrl+x close chat", "enter open · esc close"] },
+  ])("shows every row action and the list keys whole in a $width column footer", async ({ width, footer }) => {
+    const lines = (await renderPickerFrame({ ...activeChatField(), rowWidth: width })).split("\n").map((line) => line.trim())
+    expect(lines.filter((line) => line.includes("ctrl+") || line.includes("esc close"))).toEqual([...footer])
   })
 
-  // At the list width of a split pane, the footer drops whole hints, the
-  // ones that the row's state does not ask for first.
-  it("keeps the primary control and the mark whole in a narrow footer", async () => {
-    const field = createRoot((dispose) => {
-      const { hook } = createModal({ sessions: [session({ id: "alpha", title: "Alpha", lifecycleState: "active", admittedActions: ["chat.resume", "session.delete"] })] })
-      hook.openSessionsModal()
-      const typed = { result: hook.sessionModalResult(), filterQuery: hook.filterQuery(), inputPresentation: hook.inputPresentation(), actions: hook.sessionModalActions() }
-      dispose()
-      return typed
-    })
-    const footer = (await renderPickerFrame({ ...field, rowWidth: 55 })).split("\n").find((line) => line.includes("ctrl+")) ?? ""
-    expect(footer.trim()).toBe("ctrl+d delete · ctrl+r resume · ctrl+t mark unread")
+  it("shrinks the list by the footer lines so the footer stays inside the pane", async () => {
+    const listAndLastLine = async (width: number) => {
+      const lines = (await renderPickerFrame({ ...activeChatField(20), rowWidth: width, height: 14 })).split("\n").map((line) => line.trim())
+      return { list: lines.filter((line) => /Chat \d+/.test(line)).length, last: lines.findLast((line) => line !== "") }
+    }
+    const oneLine = await listAndLastLine(140)
+    const fourLines = await listAndLastLine(40)
+    expect(oneLine).toEqual({ list: 10, last: FULL_HINTS.join(" · ") })
+    expect(fourLines).toEqual({ list: 7, last: "enter open · esc close" })
+  })
+
+  // A row with fewer actions keeps the footer height, so the list does not
+  // resize as the cursor moves between rows.
+  it("keeps the list height when the selected row offers fewer actions", async () => {
+    const listLines = async (field: ReturnType<typeof activeChatField>) =>
+      (await renderPickerFrame({ ...field, rowWidth: 40, height: 14 })).split("\n").filter((line) => /Chat \d+/.test(line)).length
+    const full = activeChatField(20)
+    const fewer = activeChatField(20, false)
+    expect(fewer.actions.length).toBeLessThan(full.actions.length)
+    expect(await listLines(fewer)).toBe(await listLines(full))
+  })
+
+  // Stacked below 120 columns, the list pane takes the lines its footer
+  // needs before the preview takes the rest, so the modal stays inside the
+  // terminal.
+  it("keeps the whole Sessions modal and every footer hint inside a short narrow terminal", async () => {
+    const [{ SessionModal }, { ThemeProvider }, { TickPoolProvider }] = await Promise.all([
+      import("../../../../../src/tui/modals/session-picker/session-modal.js"),
+      import("../../../../../src/tui/context/theme.js"),
+      import("../../../../../src/tui/context/tick-pool-context.js"),
+    ])
+    const field = activeChatField(20)
+    const lanes = fakeLanes()
+    const rendered = await testRender(() => <ThemeProvider mode="dark"><TickPoolProvider>
+      <SessionModal
+        {...field}
+        cursor={0}
+        navigationRevision={0}
+        appService={{ query: () => new Promise<never>(() => {}), onLane: lanes.onLane }}
+        onClose={() => {}}
+        onRowClick={() => {}}
+        inputPlaceholder="Search"
+        renaming={false}
+        renamePresentation={() => presentation}
+        statusView={() => undefined}
+        chatMark={() => undefined}
+        now={0}
+      />
+    </TickPoolProvider></ThemeProvider>, { width: 44, height: 20 })
+    try {
+      await rendered.flush()
+      const frame = rendered.captureCharFrame()
+      for (const hint of SHORT_HINTS) expect(frame).toContain(hint)
+      expect(frame.trimEnd().split("\n").at(-1)?.trim()).toMatch(/^╰─+╯$/)
+    } finally {
+      rendered.renderer.destroy()
+    }
   })
 
   it("deletes to the line start with ctrl+u in the search field and marks no chat", () => {

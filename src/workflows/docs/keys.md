@@ -78,9 +78,23 @@ These are the default keys of the terminal interface. The `/shortcuts` command s
 | `ctrl+pageup / ctrl+pagedown` | Scroll half page |
 | `home / end` | Jump to top / bottom |
 
+## Sessions
+
+| Keys | Action |
+| --- | --- |
+| `ctrl+d` | Delete |
+| `ctrl+e` | Rename |
+| `ctrl+y` | Copy session ID |
+| `ctrl+r` | Resume |
+| `ctrl+g` | Interrupt |
+| `ctrl+t` | Mark read or mark unread |
+| `ctrl+x` | Close chat |
+| `enter` | Open |
+| `esc` | Close |
+
 ## Changing a key
 
-Set a new chord for an app navigation key in the `[keybindings]` table of `~/.flywheel/flywheel.toml`, keyed by its command id, for example `"tab.close" = "ctrl+q"`. A chord is modifiers (`ctrl`, `meta`, `shift`) and one key, joined by `+`. The prompt, text editing, and selection keys cannot be changed.
+Set a new chord for an app navigation key in the `[keybindings]` table of `~/.flywheel/flywheel.toml`, keyed by its command id, for example `"tab.close" = "ctrl+q"`. A chord is modifiers (`ctrl`, `meta`, `shift`) and one key, joined by `+`. The prompt, text editing, selection, and Sessions keys cannot be changed.
 
 | Command id | Default | Action |
 | --- | --- | --- |

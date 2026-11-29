@@ -1,8 +1,9 @@
 import { DEFAULT_BINDINGS, type Keymap } from "../../../terminal/keymap/keymap.js"
 import { TEXT_ENTRY_KEY_BINDINGS, type TextEntryAction } from "../../../terminal/keymap/text-entry.js"
+import { SESSION_LIST_KEYS, SESSION_ROW_KEYS } from "../../../terminal/keymap/session-list-keys.js"
 import { KERNEL_COMMAND_NAMES } from "../../../../protocol/commands/command-names.js"
 
-export const HELP_SHORTCUT_SECTIONS = ["Prompt", "Text editing", "Selection", "App navigation"] as const
+export const HELP_SHORTCUT_SECTIONS = ["Prompt", "Text editing", "Selection", "App navigation", "Sessions"] as const
 type HelpShortcutSection = (typeof HELP_SHORTCUT_SECTIONS)[number]
 export type HelpShortcut = readonly [keys: string, description: string, section: HelpShortcutSection]
 
@@ -108,7 +109,20 @@ function bindingShortcuts(chordFor: Keymap["chordFor"]): HelpShortcut[] {
   return runs.map(({ label, chords }) => [chords.length > 2 ? `${chords[0]} .. ${chords.at(-1)}` : chords.join(" / "), label, "App navigation"])
 }
 
+/** One row per key of the Sessions list. Labels that share a key, such as
+ *  mark read and mark unread, join in one row. */
+function sessionShortcuts(): HelpShortcut[] {
+  const labels = new Map<string, string[]>()
+  for (const { key, label } of [...Object.values(SESSION_ROW_KEYS), ...Object.values(SESSION_LIST_KEYS)]) {
+    labels.set(key, [...labels.get(key) ?? [], label])
+  }
+  return [...labels].map(([key, names]) => {
+    const description = names.join(" or ")
+    return [key, `${description.charAt(0).toUpperCase()}${description.slice(1)}`, "Sessions"]
+  })
+}
+
 /** Returns the effective keyboard reference, including user-remapped app commands. */
 export function helpShortcuts(chordFor: Keymap["chordFor"]): readonly HelpShortcut[] {
-  return [...actionShortcuts(), ...FIXED_SHORTCUTS, ...bindingShortcuts(chordFor)]
+  return [...actionShortcuts(), ...FIXED_SHORTCUTS, ...bindingShortcuts(chordFor), ...sessionShortcuts()]
 }

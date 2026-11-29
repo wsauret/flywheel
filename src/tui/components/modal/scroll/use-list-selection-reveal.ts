@@ -72,13 +72,22 @@ export function useListSelectionReveal(deps: {
         const line = Math.floor(top)
         const selected = deps.selectedKey?.()
         const selectedLine = selected === undefined ? -1 : oldKeys.indexOf(selected)
+        // The height the reader saw decides what was in view. The height
+        // after this layout is known only on the next frame, so the restore
+        // reads it again there and keeps a selection that was in view inside
+        // a viewport that shrank.
         const inView = selectedLine >= line && selectedLine < line + viewport.viewport.height && keys.includes(selected ?? "")
-        if (line === 0 && (!inView || keys.indexOf(selected ?? "") < viewport.viewport.height)) return
+        if (line === 0 && !inView) return
+        const selectedIndex = keys.indexOf(selected ?? "")
         const anchorLine = inView ? selectedLine : line
         const key = oldKeys[anchorLine]
         const index = key === undefined ? -1 : keys.indexOf(key)
         if (index >= 0) {
-          const restore = () => viewport.scrollTo(Math.max(0, index - (anchorLine - line)) + top - line)
+          const restore = () => {
+            const height = viewport.viewport.height
+            const kept = line === 0 && selectedIndex < height ? 0 : Math.max(0, index - (anchorLine - line)) + top - line
+            viewport.scrollTo(inView ? Math.min(Math.max(kept, selectedIndex - height + 1), selectedIndex) : kept)
+          }
           restore()
           anchorCompletion = restore
           renderer.once("frame", restore)

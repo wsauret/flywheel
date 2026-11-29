@@ -198,12 +198,21 @@
 }
 .session-row.dragging .session-row-body,
 .session-row.dragging .session-row-actions { transition: none; }
+/* A finger has no hover tooltip, so each swiped action names itself in a word
+   under its icon. */
 .session-row-actions .row-action {
   width: 52px;
   height: auto;
+  align-content: center;
+  gap: 2px;
   border-radius: 0;
   opacity: 1;
   background: var(--fw-bg-raised-strong);
+}
+.row-action-label {
+  font-size: var(--fw-text-2xs);
+  line-height: 1;
+  white-space: nowrap;
 }
 .session-row-actions .row-action.danger-action {
   background: color-mix(in srgb, var(--fw-error) 22%, transparent);
@@ -259,6 +268,8 @@
     background: transparent;
   }
   .session-row-actions .row-action:hover { background: var(--fw-bg-raised-strong); opacity: 1; }
+  /* The pointer's tray stays icons only: the title tooltip names each one. */
+  .row-action-label { display: none; }
   .session-row-actions .row-action.danger-action { background: transparent; color: inherit; }
   .session-row-actions .row-action.danger-action:hover {
     background: color-mix(in srgb, var(--fw-error) 22%, transparent);

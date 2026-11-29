@@ -98,6 +98,17 @@ describe("ModalHelp shortcuts", () => {
         "ctrl+pageup / ctrl+pagedown - Scroll half page",
         "home / end - Jump to top / bottom",
       ]],
+      ["Sessions", [
+        "ctrl+d - Delete",
+        "ctrl+e - Rename",
+        "ctrl+y - Copy session ID",
+        "ctrl+r - Resume",
+        "ctrl+g - Interrupt",
+        "ctrl+t - Mark read or mark unread",
+        "ctrl+x - Close chat",
+        "enter - Open",
+        "esc - Close",
+      ]],
     ])
   })
 

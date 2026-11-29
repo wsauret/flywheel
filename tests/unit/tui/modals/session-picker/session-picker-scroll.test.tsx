@@ -42,7 +42,7 @@ function resultOf(rows: readonly PickerRow[]) {
 
 const HEIGHT = 14
 
-async function renderPicker(initial?: readonly PickerRow[], initialCursor = 0, navigation?: () => number) {
+async function renderPicker(initial?: readonly PickerRow[], initialCursor = 0, navigation?: () => number, initialHeight = HEIGHT) {
   const [{ SessionPickerList }, { ThemeProvider, useTheme }, { TickPoolProvider }] = await Promise.all([
     import("../../../../../src/tui/modals/session-picker/session-picker-list.js"),
     import("../../../../../src/tui/context/theme.js"),
@@ -52,6 +52,7 @@ async function renderPicker(initial?: readonly PickerRow[], initialCursor = 0, n
   const [result, setResult] = createSignal(resultOf(initial ?? rows))
   const [cursor, setCursor] = createSignal(initialCursor)
   const [filterQuery] = createSignal("")
+  const [height, setHeight] = createSignal(initialHeight)
 
   function Picker() {
     const { theme } = useTheme()
@@ -61,7 +62,7 @@ async function renderPicker(initial?: readonly PickerRow[], initialCursor = 0, n
       navigationRevision={navigation ? navigation() : cursor()}
       actions={[]}
       theme={theme}
-      height={HEIGHT}
+      height={height()}
       rowWidth={60}
       statusView={() => undefined}
       chatMark={() => undefined}
@@ -80,7 +81,7 @@ async function renderPicker(initial?: readonly PickerRow[], initialCursor = 0, n
     { width: 70, height: HEIGHT },
   )
   await rendered.flush()
-  return { rendered, rows, setResult, setCursor }
+  return { rendered, rows, setResult, setCursor, setHeight }
 }
 
 describe("session picker scroll ownership", () => {
@@ -133,6 +134,41 @@ describe("session picker scroll ownership", () => {
       expect(frame).toContain("Needs you")
       expect(frame).toContain("session-02")
       expect(frame).toContain("> ○ session-01")
+    } finally {
+      rendered.renderer.destroy()
+    }
+  })
+
+  // The footer takes 3 lines at this list width, so a height of 8 leaves a
+  // viewport of 2 lines: the Recent header and its first row, not the spacer.
+  it("reveals a group header with its row only while the row stays in view", async () => {
+    const rows: PickerRow[] = [
+      { kind: "header", id: "header:Needs you", label: "Needs you" }, { ...sessionRow(77), group: "Needs you" },
+      { kind: "header", id: "spacer:Recent", label: "" }, { kind: "header", id: "header:Recent", label: "Recent" },
+      ...Array.from({ length: 10 }, (_, index) => sessionRow(index)),
+    ]
+    const { rendered } = await renderPicker(rows, 4, () => 0, 8)
+    try {
+      await rendered.flush()
+      const frame = rendered.captureCharFrame()
+      expect(frame).toContain("Recent")
+      expect(frame).toContain("> ○ session-00")
+    } finally {
+      rendered.renderer.destroy()
+    }
+  })
+
+  // A narrower terminal or the rename fields shrink the viewport with no
+  // cursor move; the selected row on the last visible line stays in view.
+  it("keeps the selected row in view when the viewport shrinks under it", async () => {
+    const { rendered, setHeight } = await renderPicker(undefined, 7, () => 0)
+    try {
+      expect(rendered.captureCharFrame()).toContain("> ○ session-07")
+      expect(rendered.captureCharFrame()).toContain("session-00")
+      setHeight(11)
+      await rendered.flush()
+      await rendered.flush()
+      expect(rendered.captureCharFrame()).toContain("> ○ session-07")
     } finally {
       rendered.renderer.destroy()
     }
