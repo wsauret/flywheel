@@ -189,6 +189,9 @@ interface ModelListingRequest {
   readonly onAccessAudit?: AccessAuditProgressListener;
   /** Scopes an `audit` listing to that one exact account and marks it manual: every current candidate of the account is probed again, and no other account is probed. */
   readonly recheckAccount?: AccessProviderAccountIdentity;
+  /** Scopes a `fresh` or `refresh` listing to these providers; every other provider reads as it does under
+   *  `cached-first`. Every provider when absent. */
+  readonly providerIds?: ReadonlySet<AccessProviderId>;
   /** The caller's launch authority. A provider whose listing runs a local process launches it only in this scope, so
    *  the process ends with the caller; without a scope that listing fails and its fallback applies. */
   readonly launcher?: LauncherScope;
@@ -586,8 +589,10 @@ export function createModelListingClient(options: ModelListingClientOptions): Mo
       }
       return baseline;
     };
-    const pass: ListingPass = { mode, baselineForListing, onAccessAudit: request.onAccessAudit, recheckAccount: request.recheckAccount, launcher: request.launcher };
+    const scopedPass: ListingPass = { mode, baselineForListing, onAccessAudit: request.onAccessAudit, recheckAccount: request.recheckAccount, launcher: request.launcher };
+    const savedPass: ListingPass = { ...scopedPass, mode: "cached-first" };
     for (const providerId of configured) {
+      const pass = request.providerIds === undefined || request.providerIds.has(providerId) ? scopedPass : savedPass;
       const custom = customProviderById(providerId);
       // An entry with no declared models lists its endpoint like any provider with a dynamic catalog.
       if (custom?.modelIds !== undefined) {

@@ -6,14 +6,12 @@ import { PROVIDER_MODEL_PREFERENCES_FILE, providerModelPreferencesRevision, type
 import type { KeyResolver } from "../../../../infra/providers/auth/resolve-key.js"
 import type { LauncherScope } from "../../../../infra/process-supervisor.js"
 import { resolveProviderModelCatalog } from "../../../config/models/model-assignment-providers.js"
-import type { ProviderCatalogDiscovery } from "../../../../protocol/auth/provider-model-preference-protocol-types.js"
 import { type FirstPartyModuleSnapshot, type FirstPartyModuleComposition, credentialSlotClassifier } from "../../../module-contract/module-catalog.js"
 import type { ProviderModelEligibilitySnapshots, ProviderModelEligibilityState, ProviderModelInventoryCandidate } from "./provider-model-preference-service.js"
 import { idleFreePlanAccounts, type IdleFreePlanMark, type PlanAccount, type PlanEvidence } from "../../../../infra/providers/llm/access/free-plan-accounts.js"
 import { createUsageAuthority, type UsageAuthority } from "../../../../infra/providers/llm/usage/usage-authority.js"
 import type { SubscriptionUsagePublishedSnapshot } from "../../../auth/provider-observations/subscription-usage-service.js"
 import { deriveProviderModelPreferences } from "../../../../infra/providers/auth/provider-models/provider-model-preferences.js"
-import type { ResolvedModelCatalog } from "../../../../infra/providers/llm/catalog/model-catalog-resolution.js"
 import type { CatalogJsonValue, CatalogModelOffering } from "../../../../infra/providers/catalog-model-offering.js"
 import { LISTING_SETTLEMENT_MS, type ModelDiscoveryMode } from "../../../../infra/providers/llm/access/model-listing.js"
 import { awaitWithAbortSignal } from "../../../../infra/timing/abort.js"
@@ -25,6 +23,8 @@ import { accessProviderRegistry } from "../../../config/models/access-provider-r
 import type { ModelRefusalRecord } from "../../../agent-runtime/llm/routing/client-factory.js"
 import { getSharedModelListingClient } from "../../../config/models/llm-clients.js"
 import { customProviderGeneration } from "../../../../infra/providers/llm/custom-provider-registry.js"
+import { createConfigProviderListings } from "./config-provider-listings.js"
+import { catalogDiscovery, hasPendingDiscovery, nextDiscoveryStep, type DiscoveryEvent, type DiscoveryStep, type OwnedDiscovery, type ProviderListing, type QueuedRecheck } from "./owned-discovery.js"
 import { providerModelsCanServeRequest } from "../../../config/models/provider-model-eligibility.js"
 import { createDiscoveryCadence } from "./discovery-cadence.js"
 import { type AccessProviderAccountIdentity, accessProviderAccountKey } from "../../../../infra/providers/auth/provider-account.js"
@@ -85,6 +85,15 @@ interface AuditRun {
   readonly recheck?: AccessProviderAccountIdentity
 }
 
+/** What one preparation is part of, beyond its discovery mode. */
+interface PreparationRun {
+  readonly audit?: AuditRun
+  /** The admitted providers of a forced login listing; the live selection when absent. */
+  readonly composition?: FirstPartyModuleComposition
+  /** Scopes a `refresh` listing to these providers; every other provider reads its saved catalog. */
+  readonly providerIds?: ReadonlySet<string>
+}
+
 interface EligibilityPreparationOptions {
   readonly refreshSavedCatalogs?: boolean
   /** Forced modes only: probing is owned background work that follows them, never a mode a caller awaits. */
@@ -134,44 +143,6 @@ export interface EligibilityPreparation {
   dispose(): Promise<void>
 }
 
-/** Where one owned discovery stands. Its access audit starts only from `listing`, so a forced run that arrives
- *  first keeps the audit from starting, and one that arrives later aborts it. */
-type DiscoveryStep =
-  | { readonly kind: "listing" }
-  | { readonly kind: "auditing"; readonly superseded: AbortController }
-  /** `by` is the discovery that takes over the audit, and the readiness that this one has not reached. */
-  | { readonly kind: "superseded"; readonly by: OwnedDiscovery }
-
-/** `audit-started`: the discovery reached its audit. `forced-run`: a login or forced refresh supersedes the audit,
- *  started or not, because the forced run's own discovery audits after it. `recheck`: a manual recheck supersedes
- *  only an audit that runs, and otherwise follows the discovery. */
-type DiscoveryEvent = { readonly kind: "audit-started" } | { readonly kind: "forced-run" | "recheck"; readonly by: OwnedDiscovery }
-
-function nextDiscoveryStep(step: DiscoveryStep, event: DiscoveryEvent): DiscoveryStep {
-  if (step.kind === "superseded") return step
-  if (event.kind === "audit-started") return step.kind === "listing" ? { kind: "auditing", superseded: new AbortController() } : step
-  if (step.kind === "auditing" || event.kind === "forced-run") return { kind: "superseded", by: event.by }
-  return step
-}
-
-/** A manual recheck of one account, with the inputs it was asked against. */
-interface QueuedRecheck { readonly account: AccessProviderAccountIdentity; readonly expected: EligibilityInputRevision }
-
-/** One owned background discovery of a profile: the listing, then the access audit. */
-interface OwnedDiscovery {
-  /** Written only by `advanceDiscovery`. */
-  step: DiscoveryStep
-  /** Present when the audit is a manual recheck, which the store arms only when the audit starts. */
-  readonly recheck?: QueuedRecheck
-  /** Every step of the discovery. Later owned work for the profile orders after it. */
-  readonly done: Promise<ProviderModelEligibilityState>
-  /** The first state that a caller about to route requests can use: the listing is
-   *  published and some account can serve a request, the settlement deadline after
-   *  the listing has passed, or the discovery has ended. A superseded discovery
-   *  ends without its audit, so its successor's readiness stands in for that end. */
-  readonly ready: Promise<ProviderModelEligibilityState>
-}
-
 export function createEligibilityPreparation(deps: EligibilityPreparationDeps): EligibilityPreparation {
   const canServeRequest = (state: ProviderModelEligibilityState): boolean =>
     providerModelsCanServeRequest(state.enabledCandidates.values(), deps.allowTrainingRoutes(state.profileId))
@@ -185,6 +156,7 @@ export function createEligibilityPreparation(deps: EligibilityPreparationDeps): 
     if (!composedProviders.has(state.profileId)) composedProviders.set(state.profileId, customProviderGeneration())
     return sameInputRevision(state.inputRevision, inputRevision) && composedProviders.get(state.profileId) === customProviderGeneration()
   }
+  const listings = createConfigProviderListings()
   /** The profile's owned discoveries that have not ended, oldest first. Each one orders after the one before it. */
   const discoveries = new Map<string, readonly OwnedDiscovery[]>()
   const latestDiscovery = (profileId: string): OwnedDiscovery | undefined => discoveries.get(profileId)?.at(-1)
@@ -245,7 +217,7 @@ export function createEligibilityPreparation(deps: EligibilityPreparationDeps): 
       usage?.dispose()
     }
   }
-  const prepare = async (profile: EligibilityProfile, discoveryMode: ModelDiscoveryMode, signal: AbortSignal, audit?: AuditRun, capturedComposition?: FirstPartyModuleComposition): Promise<ProviderModelEligibilityState> => {
+  const prepare = async (profile: EligibilityProfile, discoveryMode: ModelDiscoveryMode, signal: AbortSignal, { audit, composition: capturedComposition, providerIds }: PreparationRun = {}): Promise<ProviderModelEligibilityState> => {
     for (let attempt = 0; attempt < PROFILE_INPUT_PREPARATION_ATTEMPTS; attempt += 1) {
       signal.throwIfAborted()
       const initialState = deps.current(profile.id)
@@ -257,7 +229,7 @@ export function createEligibilityPreparation(deps: EligibilityPreparationDeps): 
       const composition = capturedComposition ?? deps.moduleSelection()
       const auth = await resolveAuth(profile, signal, composition)
       signal.throwIfAborted()
-      const resolved = await (deps.resolveCatalog ?? resolveProviderModelCatalog)({ userDataRoot: deps.userDataRoot, authDirectory: () => profile.directory, moduleSelection: () => composition, auth, discoveryMode, signal, ...(deps.launcher === undefined ? {} : { launcher: deps.launcher }), ...(audit?.projection === undefined ? {} : { onAccessAudit: audit.projection.notify }), ...(audit?.recheck === undefined ? {} : { recheckAccount: audit.recheck }) })
+      const resolved = await (deps.resolveCatalog ?? resolveProviderModelCatalog)({ userDataRoot: deps.userDataRoot, authDirectory: () => profile.directory, moduleSelection: () => composition, auth, discoveryMode, signal, ...(deps.launcher === undefined ? {} : { launcher: deps.launcher }), ...(audit?.projection === undefined ? {} : { onAccessAudit: audit.projection.notify }), ...(audit?.recheck === undefined ? {} : { recheckAccount: audit.recheck }), ...(providerIds === undefined ? {} : { providerIds }) })
       // Every projected result publishes before this final state, so an older view never replaces it.
       await audit?.projection?.settled()
       signal.throwIfAborted()
@@ -314,6 +286,8 @@ export function createEligibilityPreparation(deps: EligibilityPreparationDeps): 
       signal.throwIfAborted()
       composedProviders.set(profile.id, providers)
       deps.publish(state)
+      if (discoveryMode === "refresh" || discoveryMode === "fresh") listings.record(profile.id, providerIds)
+      listChangedProviders(profile, state)
       return state
     }
     throw new Error("auth profile inputs did not stabilize during provider-model eligibility preparation")
@@ -334,7 +308,7 @@ export function createEligibilityPreparation(deps: EligibilityPreparationDeps): 
     return {
       notify: () => publications.run(async () => {
         try {
-          published(await prepare(profile, "cached-first", signal, {}))
+          published(await prepare(profile, "cached-first", signal, { audit: {} }))
         } catch (error) {
           if (!signal.aborted) log.warn("audit progress was not published", { profileId: profile.id, error: errorMessage(error) })
         }
@@ -354,7 +328,7 @@ export function createEligibilityPreparation(deps: EligibilityPreparationDeps): 
     const auditSignal = AbortSignal.any([signal, superseded.signal])
     const projection = auditProjection(profile, auditSignal, published)
     try {
-      return await prepare(profile, "audit", auditSignal, { projection, ...(recheck === undefined ? {} : { recheck }) })
+      return await prepare(profile, "audit", auditSignal, { audit: { projection, ...(recheck === undefined ? {} : { recheck }) } })
     } catch (error) {
       if (superseded.signal.aborted && !signal.aborted) return deps.current(profile.id) ?? state
       throw error
@@ -366,13 +340,19 @@ export function createEligibilityPreparation(deps: EligibilityPreparationDeps): 
    * refreshes metadata and fetches every provider listing; the audit then probes
    * what listing left due. Without it, only the audit follows `operation`; a
    * `recheck` account limits that audit to it and probes it again in full. A
-   * discovery that ends with a new state applies it to the profile's sessions. */
-  const discoverAfter = (profile: EligibilityProfile, operation: Promise<ProviderModelEligibilityState>, refresh: boolean | "pending", recheck?: QueuedRecheck): OwnedDiscovery => {
-    if (refresh !== "pending") cadence.admit(profile)
+   * `ProviderListing` lists only those of its providers that are still unlisted
+   * when it starts, with no metadata refresh and no audit, and is not a discovery
+   * of the profile for the cadence. A discovery that ends with a new state
+   * applies it to the profile's sessions. */
+  const discoverAfter = (profile: EligibilityProfile, operation: Promise<ProviderModelEligibilityState>, refresh: boolean | "pending" | ProviderListing, recheck?: QueuedRecheck): OwnedDiscovery => {
+    const scope = typeof refresh === "object" ? refresh.providerIds : undefined
+    if (typeof refresh === "boolean") cadence.admit(profile)
     const refreshController = new AbortController()
     const ready = Promise.withResolvers<ProviderModelEligibilityState>()
     // Only a settled caller observes readiness, so an unobserved failure is not an unhandled rejection.
     ready.promise.catch(() => {})
+    const listing = Promise.withResolvers<ProviderModelEligibilityState>()
+    listing.promise.catch(() => {})
     let deadline: ReturnType<typeof setTimeout> | undefined
     const readied = (state: ProviderModelEligibilityState): void => {
       clearTimeout(deadline)
@@ -392,12 +372,18 @@ export function createEligibilityPreparation(deps: EligibilityPreparationDeps): 
         forcedRunPending = false
         started = settled
         refreshController.signal.throwIfAborted()
-        if (refresh === "pending" && !hasPendingDiscovery(settled)) return settled
+        // The listing of changed config-declared providers owns their pending catalogs, so they alone never refresh every provider.
+        if (refresh === "pending" && !hasPendingDiscovery(settled, listings.unlisted(profile.id, settled))) return settled
         if (refresh === "pending") cadence.admit(profile)
-        if (refresh) await deps.refreshMetadata?.(refreshController.signal)
+        // A listing that ran first, such as a discovery of pending catalogs, may have fetched them already.
+        const providerIds = scope === undefined ? undefined : new Set([...listings.unlisted(profile.id, settled)].filter((id) => scope.has(id)))
+        if (providerIds?.size === 0) return settled
+        if (refresh === true || refresh === "pending") await deps.refreshMetadata?.(refreshController.signal)
         refreshController.signal.throwIfAborted()
-        const listed = refresh ? await prepare(profile, "refresh", refreshController.signal) : settled
+        const listed = refresh ? await prepare(profile, "refresh", refreshController.signal, providerIds === undefined ? {} : { providerIds }) : settled
         published(listed)
+        listing.resolve(listed)
+        if (scope !== undefined) return listed
         // A first message never waits minutes for probes: past the deadline, routing proceeds with the listing.
         if (!canServeRequest(listed)) deadline = setTimeout(() => {
           log.info("request routing proceeds without the access audit at the settlement deadline", { profileId: profile.id, deadlineMs: settlementTimeoutMs })
@@ -430,8 +416,10 @@ export function createEligibilityPreparation(deps: EligibilityPreparationDeps): 
       }
     }
     const refreshOperation = discover()
+    // A discovery that ends before its listing publishes lists nothing, so its end stands in for that listing.
+    void refreshOperation.then(listing.resolve, listing.reject)
     controllers.set(refreshOperation, refreshController)
-    const discovery: OwnedDiscovery = { step: { kind: "listing" }, done: refreshOperation, ready: ready.promise, ...(recheck === undefined ? {} : { recheck }) }
+    const discovery: OwnedDiscovery = { step: { kind: "listing" }, done: refreshOperation, listed: listing.promise, ready: ready.promise, ...(recheck === undefined ? {} : { recheck }), ...(scope === undefined ? {} : { providerIds: scope }) }
     discoveries.set(profile.id, [...discoveries.get(profile.id) ?? [], discovery])
     // A superseded discovery ends without the audit that its readiness waited for, so the discovery that took the
     // audit over decides that readiness. Its own deadline still bounds the wait, and when the successor fails the
@@ -457,6 +445,22 @@ export function createEligibilityPreparation(deps: EligibilityPreparationDeps): 
       if (!closed && started !== undefined && deps.current(profile.id) !== started) applyToSessions(profile.id)
     })
     return discovery
+  }
+  /** Lists the config-declared providers that an edit added or changed since the profile's latest listing, after
+   *  the listing of the profile's latest owned discovery but not its audit, so a provider that appears while the owner runs gets its models without a
+   *  restart (PI-MODEL-097). Built-in providers and unchanged entries keep their saved catalogs. */
+  const listChangedProviders = (profile: EligibilityProfile, state: ProviderModelEligibilityState): void => {
+    if (closed) return
+    const owned = discoveries.get(profile.id) ?? []
+    const queued = new Set(owned.flatMap((discovery) => [...discovery.providerIds ?? []]))
+    const changed = [...listings.unlisted(profile.id, state)].filter((id) => !queued.has(id))
+    if (changed.length === 0) return
+    log.info("listing config-declared providers that changed since the latest listing", { profileId: profile.id, providers: changed.length })
+    // An audit that runs meanwhile keeps this listing's rows, because its preparation keeps every settled catalog
+    // of the current state that its own saved read still shows pending.
+    const preceding = owned.at(-1)?.listed
+    const current = () => deps.current(profile.id) ?? state
+    discoverAfter(profile, preceding === undefined ? Promise.resolve(state) : preceding.then(current, current), { providerIds: new Set(changed) })
   }
   const applyToSessions = (profileId: string): void => {
     void deps.apply?.(profileId).catch((error: unknown) => {
@@ -484,7 +488,7 @@ export function createEligibilityPreparation(deps: EligibilityPreparationDeps): 
     const execute = () => {
       controller.signal.throwIfAborted()
       if (discoveryMode !== "cached-first") cadence.admit(profile)
-      return prepare(profile, discoveryMode, controller.signal, undefined, options?.composition)
+      return prepare(profile, discoveryMode, controller.signal, options?.composition === undefined ? {} : { composition: options.composition })
     }
     const operation = preceding === undefined ? execute() : preceding.then(execute, execute)
     controllers.set(operation, controller)
@@ -544,7 +548,7 @@ export function createEligibilityPreparation(deps: EligibilityPreparationDeps): 
   prepareEligibility.republish = (profile: EligibilityProfile): Promise<void> => {
     if (closed) return Promise.reject(new Error("eligibility preparation is disposed"))
     const controller = new AbortController()
-    const execute = () => prepare(profile, "cached-first", controller.signal, {})
+    const execute = () => prepare(profile, "cached-first", controller.signal, { audit: {} })
     const preceding = latestDiscovery(profile.id)?.done ?? cachedPreparations.get(profile.id)
     const operation = preceding === undefined ? execute() : preceding.then(execute, execute)
     controllers.set(operation, controller)
@@ -640,6 +644,7 @@ export function createEligibilityPreparation(deps: EligibilityPreparationDeps): 
     disposal = Promise.allSettled(operations).then(() => {
       cachedPreparations.clear()
       discoveries.clear()
+      listings.clear()
       controllers.clear()
     })
     return disposal
@@ -664,10 +669,6 @@ function withIdleFreePlans(candidates: ReadonlyMap<string, ProviderModelInventor
 
 function sameMarks(left: ReadonlyMap<string, IdleFreePlanMark>, right: ReadonlyMap<string, IdleFreePlanMark>): boolean {
   return left.size === right.size && [...left].every(([key, mark]) => right.has(key) && right.get(key)?.identity === mark.identity)
-}
-
-function hasPendingDiscovery(state: ProviderModelEligibilityState): boolean {
-  return [...state.inventoryCandidates.values()].some(({ catalog }) => catalog.kind === "unavailable" && catalog.reason === "discovery-pending")
 }
 
 /** A completed login must leave its exact account with a usable catalog before requests resume. */
@@ -700,14 +701,6 @@ export function authProfileEligibilityInputRevision(profile: EligibilityProfile)
 
 function sameInputRevision(left: EligibilityInputRevision, right: EligibilityInputRevision): boolean {
   return left.auth === right.auth && left.preferences === right.preferences
-}
-
-function catalogDiscovery(outcome: ResolvedModelCatalog | undefined): ProviderCatalogDiscovery {
-  if (outcome === undefined) return { kind: "available", provenance: "static", liveOutcome: "valid" }
-  if (outcome.kind === "unavailable") return { kind: "unavailable", reason: outcome.reason, ...(outcome.discoveryReason === undefined ? {} : { discoveryReason: outcome.discoveryReason }) }
-  return outcome.liveOutcome === "authentication-absent"
-    ? { kind: "unavailable", reason: outcome.liveOutcome }
-    : { kind: "available", provenance: outcome.provenance, liveOutcome: outcome.liveOutcome }
 }
 
 /** Release dates are derived from the immutable listing snapshot. Admission

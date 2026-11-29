@@ -67,9 +67,15 @@ let generation = 0;
 let fingerprint = "";
 const retirementListeners = new Set<(generation: number) => void>();
 
+/** The content of one definition as a string: two definitions are the same entry exactly when their keys are equal.
+ *  Each publication builds new definition objects, so object identity does not name an entry. */
+export function customProviderDefinitionKey(definition: CustomProviderDefinition): string {
+  return JSON.stringify([definition.id, definition.section, definition.displayName, definition.baseUrl, definition.modelIds === undefined ? null : [...definition.modelIds].sort(), definition.catalogId ?? null, definition.contextLimit]);
+}
+
 function projectionFingerprint(definitions: readonly CustomProviderDefinition[], rejections: readonly CustomProviderRejection[]): string {
   return JSON.stringify([
-    definitions.map((definition) => [definition.id, definition.section, definition.displayName, definition.baseUrl, definition.modelIds === undefined ? null : [...definition.modelIds].sort(), definition.catalogId ?? null, definition.contextLimit]),
+    definitions.map(customProviderDefinitionKey),
     rejections.map((rejection) => [rejection.id, rejection.section, rejection.reason]),
   ]);
 }

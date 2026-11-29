@@ -70,7 +70,14 @@ test("a local provider lists its endpoint's models with no credential, and keeps
 
     const saved = await client().getModelCatalogs(AUTH_NONE);
     expect(saved.providers.get("ollama")).toEqual(new Set(["inkling-2-mini:latest"]));
+    // A listing scoped to other providers reads this one's saved rows and sends it nothing.
+    fetch.set(SERVED);
+    const scoped = await client().getModelCatalogs(AUTH_NONE, { mode: "refresh", providerIds: new Set(["other"]) });
+    expect(scoped.candidates.get(accessProviderAccountKey(OLLAMA_CANDIDATE))?.outcome).toMatchObject({ kind: "catalog", provenance: "first-party-cached" });
     expect(fetch.requests).toHaveLength(3);
+    const rescoped = await client().getModelCatalogs(AUTH_NONE, { mode: "refresh", providerIds: new Set(["ollama"]) });
+    expect(rescoped.candidates.get(accessProviderAccountKey(OLLAMA_CANDIDATE))?.outcome).toMatchObject({ kind: "catalog", provenance: "first-party" });
+    expect(fetch.requests).toHaveLength(4);
   } finally {
     fetch.restore();
   }
