@@ -1,0 +1,30 @@
+bench/shared/runtime.ts
+  h_4b47e9e4a8b456 79
+src/infra/providers/llm/access/availability-store.ts
+  h_4b47e9e4a8b456 401-404,633,648,673,719,762,781
+src/orchestration/agent-runtime/llm/routing/shared-provider-availability.ts
+  h_4b47e9e4a8b456 83-88
+src/orchestration/app-service/executor/execution/project-execution-runtime.ts
+  h_4b47e9e4a8b456 651
+src/orchestration/app-service/headless/headless-bootstrap.ts
+  h_4b47e9e4a8b456 135
+src/orchestration/modules/learning/maintenance/skill-corpus-cleanup-host.ts
+  h_4b47e9e4a8b456 57
+tests/integration/providers/_live-client.ts
+  h_4b47e9e4a8b456 132
+tests/unit/orchestration/agent-runtime/llm/routing/availability-store.test.ts
+  h_4b47e9e4a8b456 338,342-344
+tests/unit/orchestration/app-service/runtime-worker-resilience.test.ts
+  h_4b47e9e4a8b456 402-415,418,420
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "309df74841d7334638461bf8611d968838f87f14",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
