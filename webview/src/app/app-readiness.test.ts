@@ -38,6 +38,8 @@ test("App keeps the wide navigation and selected workspace through expiry of the
     const scroller = find(mounted, "rail-list")
     const row = find(mounted, "session-row")
     assert.ok(rail && resizer && panel && panelScroller && search && scroller && row)
+    // The local page has no machine to choose, so its rail names none.
+    assert.equal(find(mounted, "rail-place"), undefined)
     search.focus()
     const input = search.properties.onInput
     if (typeof input === "function") input({ currentTarget: { value: "Chat" } })
@@ -58,6 +60,25 @@ test("App keeps the wide navigation and selected workspace through expiry of the
       assert.equal(find(mounted, "rail-list"), scroller)
       assert.equal(scroller.scrollTop, 91)
     }
+  } finally { mounted.dispose() }
+})
+
+test("A relay host's wide rail names the project and machine and opens the machines from there", async () => {
+  const mounted = fixture.mountAppReadiness({ phone: true, wide: true })
+  try {
+    await settle()
+    mounted.layout()
+    await settle()
+    const place = find(mounted, "rail-place")
+    assert.ok(find(mounted, "rail") && place)
+    const button = mounted.elements().find(node => node.tag === "button" && String(node.properties.class) === "toolbar-sessions")
+    assert.ok(button)
+    assert.equal(mounted.textOf(button), "ProjectMachine")
+    assert.doesNotMatch(mounted.text(), /1 project open/)
+    const click = button.properties.onClick
+    if (typeof click === "function") click({})
+    await settle()
+    assert.match(mounted.text(), /Machine1 project open/)
   } finally { mounted.dispose() }
 })
 

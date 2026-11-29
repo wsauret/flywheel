@@ -4,6 +4,7 @@ import { scrollEdges } from "../controls/scroll-edges.js"
 import { actionKey } from "../../client/action-key.js"
 import { useClient } from "../client-context.js"
 import { Icon, ICONS } from "../controls/icons.js"
+import { PlacementButton } from "./placement-button.js"
 import { SessionList } from "./session-list.js"
 import { useSessionActions } from "./session-actions.js"
 
@@ -15,21 +16,10 @@ export function SessionsScreen() {
   const client = useClient()
   const [filter, setFilter] = createSignal("")
   const actions = useSessionActions()
-  const placement = () => client.stack?.placement()
   return (
     <section class="screen-sessions" aria-label="Sessions">
       <header class="toolbar">
-        <button class="toolbar-sessions" aria-haspopup="dialog" aria-busy={(() => { const action = placement()?.action; return action?.kind === "command" && client.actions.commandWorking(client.state().sessionId, action.id) })() || undefined} onClick={() => {
-          const action = placement()?.action
-          if (action?.kind === "surface") client.openSurface(action.id)
-          else if (action?.kind === "command") client.actions.invokeCommand(action.id)
-        }}>
-          <span class="toolbar-heading">
-            <span class="toolbar-title">{placement()?.project ?? "Flywheel"}</span>
-            <span class="toolbar-subtitle">{placement()?.machine ?? "No machine selected"}</span>
-          </span>
-          <Icon path={ICONS.chevronDown} />
-        </button>
+        <PlacementButton />
         <span class="toolbar-spacer" />
         <button class="ghost" title="New chat" aria-label="New chat" aria-busy={client.actions.working(actionKey("new-chat")) || undefined} onClick={() => { client.actions.newSession(); client.stack?.openChat() }}>
           <Icon path={ICONS.plus} />

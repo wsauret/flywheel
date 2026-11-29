@@ -124,7 +124,7 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
 }
 
 /** Runs the real App and its navigation surfaces without a layout engine. */
-export function mountAppReadiness(options: Parameters<typeof createAppReadiness>[0] & { readonly chat?: boolean; readonly historyState?: unknown } = {}) {
+export function mountAppReadiness(options: Parameters<typeof createAppReadiness>[0] & { readonly chat?: boolean; readonly historyState?: unknown; readonly wide?: boolean } = {}) {
   const app = createAppReadiness(options)
   const resizes = new Set<() => void>()
   const root = createElement("root")
@@ -174,7 +174,7 @@ export function mountAppReadiness(options: Parameters<typeof createAppReadiness>
       text: () => textContent(root),
       layout() {
         const client = nodes(root).find(node => node.properties.class === "client")
-        if (client) client.clientWidth = options.phone ? 390 : 1600
+        if (client) client.clientWidth = options.phone && !options.wide ? 390 : 1600
         for (const node of nodes(root)) Object.assign(node, { getBoundingClientRect: () => ({ top: 0, bottom: 600, height: 600, width: node.properties.class === "workspace-fit" ? 600 : 1000 }) })
         for (const resize of resizes) resize()
       },

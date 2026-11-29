@@ -88,6 +88,16 @@
   touch-action: none;
 }
 .rail-resizer:hover, .rail-resizer:active { background: color-mix(in srgb, var(--fw-focus) 35%, transparent); }
+/* The project and machine above the search, on a relay host only. */
+.rail-place {
+  display: flex;
+  padding: var(--fw-s2) var(--fw-s2) 0 var(--fw-s1);
+}
+.rail-place .toolbar-sessions {
+  height: auto;
+  padding: var(--fw-s1) var(--fw-s2);
+  border-radius: var(--fw-radius);
+}
 .rail-head {
   display: flex;
   align-items: center;

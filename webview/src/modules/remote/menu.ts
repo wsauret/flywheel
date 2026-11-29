@@ -9,7 +9,7 @@ export function remoteMenu(client: ClientContextValue, location: "panel" | "sett
   // Remote access reaches the command menu from the runtime's command catalog
   // and Settings from the module's protocol rows, so only this host's own rows are here.
   const rows: WebMenuRow[] = []
-  if (client.host.capabilities.remote) rows.push({ id: "runtimes", label: "Machines", description: "The machines this phone is paired with", run: () => client.openSurface(MACHINES_SURFACE) })
+  if (client.host.capabilities.remote) rows.push({ id: "runtimes", label: "Machines", description: "The machines this device is paired with", run: () => client.openSurface(MACHINES_SURFACE) })
   if (location === "settings") return rows
   const remote = client.state().modules.remote ?? undefined
   if (!client.host.capabilities.push || !client.host.capabilities.remote || !remote?.pushPublicKey) return rows
