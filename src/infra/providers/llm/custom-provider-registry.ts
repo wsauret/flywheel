@@ -3,8 +3,8 @@ import { authoredCatalogModelId, canonicalCatalogModelId } from "../model-id.js"
 /**
  * Custom access-provider registry.
  *
- * Config-declared OpenAI-compatible providers ([custom_providers.<id>] in
- * flywheel.toml) are the one part of the provider catalog that cannot be a
+ * Config-declared OpenAI-compatible providers ([custom_providers.<id>] and
+ * [local_providers.<id>] in flywheel.toml) are the one part of the provider catalog that cannot be a
  * static whitelist module: their identities and model vocabularies exist only
  * in user configuration. This registry is the process-local projection of
  * that config section, installed by the config loader after decode so every
@@ -18,14 +18,19 @@ import { authoredCatalogModelId, canonicalCatalogModelId } from "../model-id.js"
  * edit to this section takes full effect on the next start.
  */
 
+/** The flywheel.toml table that declares a provider: a keyed endpoint, or a self-hosted server that takes no key. */
+export type ConfigProviderSection = "custom_providers" | "local_providers";
+
 export interface CustomProviderDefinition {
   /** Access-provider and credential-store identity, unique across the catalog. */
   readonly id: string;
+  readonly section: ConfigProviderSection;
   readonly displayName: string;
   /** OpenAI-compatible chat-completions base URL, e.g. "http://localhost:8080/v1". */
   readonly baseUrl: string;
-  /** The complete model vocabulary this provider serves, as the declared wire spellings. */
-  readonly modelIds: ReadonlySet<string>;
+  /** The complete model vocabulary this provider serves, as the declared wire spellings. Absent when the entry
+   *  declares none: the endpoint's own model listing is then the vocabulary. */
+  readonly modelIds: ReadonlySet<string> | undefined;
   /** models.dev provider key whose entries carry this endpoint's limits and
    *  API-equivalent pricing. Absent: inferred from `id` when a models.dev
    *  key matches, else declared models price at zero. */
@@ -38,15 +43,16 @@ export interface CustomProviderDefinition {
 function customProviderOwning(modelId: string): CustomProviderDefinition | undefined {
   const canonical = canonicalCatalogModelId(modelId).modelId;
   for (const definition of installed.values()) {
-    if ([...definition.modelIds].some((candidate) => authoredCatalogModelId(candidate).modelId === canonical)) return definition;
+    if ([...definition.modelIds ?? []].some((candidate) => authoredCatalogModelId(candidate).modelId === canonical)) return definition;
   }
   return undefined;
 }
 
-/** A [custom_providers] entry the loader refused, kept so auth surfaces can
+/** A [custom_providers] or [local_providers] entry the loader refused, kept so auth surfaces can
  *  show the user what is wrong instead of silently hiding the provider. */
 export interface CustomProviderRejection {
   readonly id: string;
+  readonly section: ConfigProviderSection;
   readonly reason: string;
 }
 
@@ -63,8 +69,8 @@ const retirementListeners = new Set<(generation: number) => void>();
 
 function projectionFingerprint(definitions: readonly CustomProviderDefinition[], rejections: readonly CustomProviderRejection[]): string {
   return JSON.stringify([
-    definitions.map((definition) => [definition.id, definition.displayName, definition.baseUrl, [...definition.modelIds].sort(), definition.catalogId ?? null, definition.contextLimit]),
-    rejections.map((rejection) => [rejection.id, rejection.reason]),
+    definitions.map((definition) => [definition.id, definition.section, definition.displayName, definition.baseUrl, definition.modelIds === undefined ? null : [...definition.modelIds].sort(), definition.catalogId ?? null, definition.contextLimit]),
+    rejections.map((rejection) => [rejection.id, rejection.section, rejection.reason]),
   ]);
 }
 
@@ -73,7 +79,7 @@ export function buildCustomProviderSlice(definitions: readonly CustomProviderDef
   const next = new Map<string, CustomProviderDefinition>();
   for (const definition of definitions) {
     if (next.has(definition.id)) throw new Error(`Duplicate custom provider id: ${definition.id}`);
-    next.set(definition.id, Object.freeze({ ...definition, modelIds: new Set(definition.modelIds) }));
+    next.set(definition.id, Object.freeze({ ...definition, modelIds: definition.modelIds === undefined ? undefined : new Set(definition.modelIds) }));
   }
   return Object.freeze({
     definitions: Object.freeze([...next.values()]),
@@ -122,17 +128,19 @@ export function customProviderById(id: string): CustomProviderDefinition | undef
   return installed.get(id);
 }
 
-/** Whether any installed custom provider declares `modelId`. */
+/** Whether any installed custom or local provider declares `modelId`. */
 export function isCustomProviderModel(modelId: string): boolean {
   return customProviderOwning(modelId) !== undefined;
 }
 
-/** Definition-owned reason `provider` cannot serve `modelId`, or undefined. */
+/** Definition-owned reason `provider` cannot serve `modelId`, or undefined. An entry that declares no models
+ *  serves what its endpoint lists, which the listing decides. */
 export function customProviderModelUnavailableReason(providerId: string, modelId: string): string | undefined {
   const definition = installed.get(providerId);
   if (!definition) return `Unknown custom provider: ${providerId}`;
+  if (definition.modelIds === undefined) return undefined;
   const canonical = canonicalCatalogModelId(modelId).modelId;
   return [...definition.modelIds].some((candidate) => authoredCatalogModelId(candidate).modelId === canonical)
     ? undefined
-    : `${definition.displayName} serves only the models declared under [custom_providers.${providerId}] in flywheel.toml, not "${modelId}".`;
+    : `${definition.displayName} serves only the models declared under [${definition.section}.${providerId}] in flywheel.toml, not "${modelId}".`;
 }

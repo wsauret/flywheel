@@ -6,8 +6,8 @@ import type { ModalContext } from "../../../../components/modal-stack.js"
 import type { Clipboard } from "../../../../terminal/clipboard.js"
 import type { ShellServices } from "../../../state/shell-state.js"
 import type { AuthProfileSelection } from "../profile/auth-profile-selection.js"
-import type { AuthRow, AuthView, DisconnectConfirmation, ProviderOption } from "../../../../modals/auth/auth-modal-options.js"
-import type { DisconnectTarget } from "./auth-modal-disconnect.js"
+import type { AuthRow, AuthView, DisconnectConfirmation, LocalServerDialog, ProviderOption } from "../../../../modals/auth/auth-modal-options.js"
+import type { DisconnectTarget } from "./dialogs/auth-modal-disconnect.js"
 import type { SubscriptionSpendConsentControl } from "./use-subscription-spend-consent-control.js"
 import type { TextEditorPresentation } from "../../../../terminal/keymap/text-entry.js"
 import type { SignInPage } from "../../../../terminal-attach.js"
@@ -55,6 +55,10 @@ export interface AuthModalHook {
   disconnectConfirmation: Accessor<DisconnectConfirmation | undefined>
   confirmDisconnect: () => void
   cancelDisconnect: () => void
+  /** The Add local server field or a local server's remove question, while one is open. */
+  localServer: Accessor<LocalServerDialog | undefined>
+  confirmLocalRemove: () => void
+  closeLocalServer: () => void
   profileAttemptPending: Accessor<boolean>
   authRows: Accessor<AuthRow[]>
   authModalCursor: Accessor<number>

@@ -10,6 +10,7 @@ import { detectModelFamily } from "../../../../../src/infra/providers/llm/models
 const LOCAL_LLAMA = {
   id: "local_llama",
   displayName: "Local Llama",
+  section: "custom_providers" as const,
   baseUrl: "http://localhost:8080/v1",
   modelIds: new Set(["llama-3.3-70b", "gpt-4o"]),
   catalogId: undefined,

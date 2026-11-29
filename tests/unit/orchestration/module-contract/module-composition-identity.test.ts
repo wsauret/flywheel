@@ -41,7 +41,7 @@ describe("module composition identity", () => {
   test("a custom-provider generation change yields a new value that carries the new provider", () => {
     const before = composeFirstPartyModules(SHIPPED_MODULES)
     try {
-      installCustomProviders([{ id: "local_llama", displayName: "Local Llama", baseUrl: "http://localhost:8080/v1", modelIds: new Set(["llama-3.3-70b"]), catalogId: undefined, contextLimit: 128_000 }])
+      installCustomProviders([{ id: "local_llama", section: "custom_providers", displayName: "Local Llama", baseUrl: "http://localhost:8080/v1", modelIds: new Set(["llama-3.3-70b"]), catalogId: undefined, contextLimit: 128_000 }])
       const after = composeFirstPartyModules(SHIPPED_MODULES)
       expect(after).not.toBe(before)
       expect(after.enabledModuleIds).toContain("provider-custom-local_llama")

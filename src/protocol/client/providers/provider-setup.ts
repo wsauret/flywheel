@@ -8,13 +8,13 @@ export type ProviderSetup = "loading" | "none" | "usable"
 
 /** The one rule every client uses to decide a chat send and its provider
  *  setup screen. A model provider is usable when it holds a credential that
- *  can serve now. A provider never set up, one whose key the provider
+ *  can serve now, or when it takes no credential. A provider never set up, one whose key the provider
  *  rejected, and one whose login expired all count as none: each needs the
  *  person in provider setup, so each gets that one remedy. Web providers
  *  serve search, not turns. */
 export function providerSetup(auth: { readonly providers: readonly Pick<AuthProviderStatus, "group" | "source" | "expired">[] } | undefined): ProviderSetup {
   if (auth === undefined) return "loading"
-  return auth.providers.some((provider) => provider.group === "model" && (provider.source === "stored_key" || provider.source === "oauth") && !provider.expired)
+  return auth.providers.some((provider) => provider.group === "model" && (provider.source === "stored_key" || provider.source === "oauth" || provider.source === "keyless") && !provider.expired)
     ? "usable"
     : "none"
 }

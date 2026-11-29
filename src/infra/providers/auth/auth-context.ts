@@ -70,7 +70,9 @@ export type RuntimeCredential =
   | { readonly type: "oauth"; readonly access: Redacted.Redacted<string>; readonly refresh?: Redacted.Redacted<string>; readonly expires: number; readonly accountId?: string; readonly enterpriseDomain?: string }
   /** A login that another program owns: the directory in which the program keeps the login, and, for a token login
    *  that a headless auth snapshot carried, the token that only the program receives. */
-  | { readonly type: "external"; readonly configDir: string; readonly token?: Redacted.Redacted<string> };
+  | { readonly type: "external"; readonly configDir: string; readonly token?: Redacted.Redacted<string> }
+  /** The account of a provider whose auth strategy is none: no credential exists. */
+  | { readonly type: "none" };
 
 export type RuntimeOAuthCredential = Extract<RuntimeCredential, { readonly type: "oauth" }>;
 export type RuntimeApiKeyCredential = Extract<RuntimeCredential, { readonly type: "api_key" }>;
@@ -148,7 +150,7 @@ export function captureSubscriptionCredentials(
     : loadAuthStoreWithDiagnostics(source.authDir, undefined, source.classifySlot, source.report).store
   const credentials = new Map<string, readonly CapturedSubscriptionCredential[]>();
   for (const definition of definitions) {
-    if (definition.billing !== "subscription") continue;
+    if (definition.billing !== "subscription" || definition.auth.kind === "none") continue;
     const captured = definition.auth.kind === "external"
       ? externalInstances(definition.auth.accounts(source.authDir))
       : storedInstances(store[credentialIdOf(definition)], definition.auth.kind);
@@ -203,6 +205,7 @@ export function currentCredentialLineage(
 ): string | undefined {
   const definition = definitions.find(({ id }) => id === account.providerId);
   if (definition === undefined) return undefined;
+  if (definition.auth.kind === "none") return definition.auth.lineage;
   const { store, credentialLineages, conditions } = loadAuthStoreWithDiagnostics(authDir, undefined, classifySlot, false);
   if (conditions.length > 0) return undefined;
   if (account.kind === "singleton") return credentialLineages[credentialIdOf(definition)];

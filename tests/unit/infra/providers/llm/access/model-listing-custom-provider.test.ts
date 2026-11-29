@@ -8,17 +8,172 @@ import { testCapabilityModules, testProviderSelection } from "../../../../../hel
 import { AUTH_DIR, AUTH_NONE } from "../../../../orchestration/config/_model-listing-fixtures.js";
 import { authProviders } from "../../../../../helpers/auth-context.js";
 import { modelInfo } from "../../../../../helpers/model-tier-fixtures.js";
+import { AuthProfileStore } from "../../../../../../src/infra/providers/auth/store/auth-profile-store.js";
+import type { CustomProviderDefinition } from "../../../../../../src/infra/providers/llm/custom-provider-registry.js";
+import { temporaryDirectories } from "../../../../../helpers/directories.js";
+import { clearSharedModelListingClients, getSharedModelListingClient } from "../../../../../../src/orchestration/config/models/llm-clients.js";
+import { composeFirstPartyModules } from "../../../../../../src/orchestration/module-contract/module-composition.js";
 
 const classifySlot = credentialSlotClassifier(testCapabilityModules());
 
+const temporaryDirectory = temporaryDirectories();
+
 afterEach(() => {
   installCustomProviders([]);
+});
+
+/** An endpoint entry that declares no models, so its listing comes from `GET <base_url>/models`. */
+function endpointEntry(section: CustomProviderDefinition["section"]): CustomProviderDefinition {
+  return { id: "ollama", section, displayName: "Ollama", baseUrl: "http://localhost:11434/v1", modelIds: undefined, catalogId: undefined, contextLimit: 32_768 };
+}
+
+interface FetchStub {
+  readonly requests: { url: string; authorization: string | null }[];
+  set(next: () => Response): void;
+  restore(): void;
+}
+
+/** Replaces fetch with `respond`, recording each request's URL and Authorization header. */
+function stubFetch(respond: () => Response): FetchStub {
+  const original = globalThis.fetch;
+  const requests: FetchStub["requests"] = [];
+  let current = respond;
+  globalThis.fetch = Object.assign(async (input: string | URL | Request, init?: RequestInit) => {
+    requests.push({ url: String(input), authorization: new Headers(init?.headers).get("authorization") });
+    return current();
+  }, { preconnect: original.preconnect });
+  return { requests, set: (next) => { current = next; }, restore: () => { globalThis.fetch = original; } };
+}
+
+const SERVED = () => Response.json({ object: "list", data: [{ id: "inkling-2-mini:latest", object: "model", owned_by: "library" }] });
+const OLLAMA_CANDIDATE = { kind: "singleton", providerId: "ollama", spendMode: "direct_api" } as const;
+
+test("a local provider lists its endpoint's models with no credential, and keeps the last listing when the endpoint fails", async () => {
+  installCustomProviders([endpointEntry("local_providers")]);
+  const access = await new AuthProfileStore(temporaryDirectory("fw-local-listing-")).create("default");
+  const authDir = access.authDirectory;
+  access.close();
+  const fetch = stubFetch(SERVED);
+  const client = () => createModelListingClient({ classifySlot, authDir, providers: testProviderSelection(), captureSubscriptions: () => new Map() });
+  try {
+    const listed = await client().getModelCatalogs(AUTH_NONE, { mode: "refresh" });
+    expect(listed.providers.get("ollama")).toEqual(new Set(["inkling-2-mini:latest"]));
+    expect(fetch.requests).toEqual([{ url: "http://localhost:11434/v1/models", authorization: null }]);
+
+    // A server that refuses the listing has no credential to fix, so the refusal keeps the last listing like an outage.
+    for (const status of [503, 403]) {
+      fetch.set(() => new Response("refused", { status }));
+      const failed = await client().getModelCatalogs(AUTH_NONE, { mode: "refresh" });
+      expect(failed.providers.get("ollama")).toEqual(new Set(["inkling-2-mini:latest"]));
+      expect(failed.candidates.get(accessProviderAccountKey(OLLAMA_CANDIDATE))?.outcome).toMatchObject({ kind: "catalog", provenance: "first-party-cached" });
+    }
+
+    const saved = await client().getModelCatalogs(AUTH_NONE);
+    expect(saved.providers.get("ollama")).toEqual(new Set(["inkling-2-mini:latest"]));
+    expect(fetch.requests).toHaveLength(3);
+  } finally {
+    fetch.restore();
+  }
+});
+
+test("an endpoint's listing is its lineup: each reported id is its wire, every row speaks Chat Completions, and an empty listing ends the saved rows", async () => {
+  installCustomProviders([{ ...endpointEntry("local_providers"), catalogId: "openai" }]);
+  const access = await new AuthProfileStore(temporaryDirectory("fw-local-lineup-")).create("default");
+  const authDir = access.authDirectory;
+  access.close();
+  const described = modelInfo("openai", "gpt-4o", "gpt", 2.5, 10, "2024-08-06");
+  const modelsClient = {
+    async refresh() {},
+    getProviderCatalog: () => [{ providerId: "openai", providerName: "OpenAI", wireModelId: "gpt-4o", metadata: described, provenance: "live" as const, canonical: { providerId: "openai", modelId: "gpt-4o" }, transport: { npm: "@ai-sdk/openai" } }],
+    getTokenizerIdentity() { return undefined; },
+  };
+  const fetch = stubFetch(() => Response.json({ object: "list", data: [
+    { id: "gpt-4o", wireModelId: "another-wire", metadata: { transport: { npm: "@ai-sdk/google" } } },
+    { id: "~team/moving" },
+  ] }));
+  const client = () => createModelListingClient({ classifySlot, authDir, providers: testProviderSelection(), captureSubscriptions: () => new Map(), modelsClient });
+  try {
+    const listed = await client().getModelCatalogs(AUTH_NONE, { mode: "refresh" });
+    const offerings = [...listed.candidates.get(accessProviderAccountKey(OLLAMA_CANDIDATE))?.models?.values() ?? []].flat();
+    expect(new Set(offerings.map(({ wireModelId, transport }) => `${wireModelId} ${transport}`))).toEqual(new Set(["gpt-4o chat-completions", "~team/moving chat-completions"]));
+
+    fetch.set(() => Response.json({ object: "list", data: [] }));
+    expect((await client().getModelCatalogs(AUTH_NONE, { mode: "refresh" })).providers.has("ollama")).toBe(false);
+    expect((await client().getModelCatalogs(AUTH_NONE)).providers.has("ollama")).toBe(false);
+  } finally {
+    fetch.restore();
+  }
+});
+
+test("saved endpoint rows keep no context window from an earlier config", async () => {
+  installCustomProviders([endpointEntry("local_providers")]);
+  const access = await new AuthProfileStore(temporaryDirectory("fw-local-window-")).create("default");
+  const authDir = access.authDirectory;
+  access.close();
+  const fetch = stubFetch(SERVED);
+  const client = () => createModelListingClient({ classifySlot, authDir, providers: testProviderSelection(), captureSubscriptions: () => new Map() });
+  try {
+    await client().getModelCatalogs(AUTH_NONE, { mode: "refresh" });
+    installCustomProviders([{ ...endpointEntry("local_providers"), contextLimit: 8_192 }]);
+    const saved = await client().getModelCatalogs(AUTH_NONE);
+    expect(saved.providers.get("ollama")).toEqual(new Set(["inkling-2-mini:latest"]));
+    // The client applies the current entry's context_limit; a window saved from the earlier entry would override it.
+    expect(saved.candidates.get(accessProviderAccountKey(OLLAMA_CANDIDATE))?.models?.get("inkling-2-mini:latest")?.[0]?.resolvedMetadata?.contextLimit).not.toBe(32_768);
+  } finally {
+    fetch.restore();
+  }
+});
+
+test("the shared listing follows each edit of a config-declared provider", async () => {
+  const userDataRoot = temporaryDirectory("fw-shared-listing-");
+  const access = await new AuthProfileStore(userDataRoot).create("default");
+  const authDir = access.authDirectory;
+  access.close();
+  const keyed = { ...AUTH_NONE, providers: authProviders({ base: AUTH_NONE.providers, apiKeys: { ollama: "endpoint-key" } }), credentialLineages: { ollama: "00000000-0000-4000-8000-000000000009" } };
+  const fetch = stubFetch(SERVED);
+  const list = async (auth: typeof AUTH_NONE, entry: CustomProviderDefinition) => {
+    installCustomProviders([entry]);
+    fetch.requests.length = 0;
+    await getSharedModelListingClient(userDataRoot, authDir, composeFirstPartyModules()).getModelCatalogs(auth, { mode: "refresh" });
+    return [...fetch.requests];
+  };
+  try {
+    clearSharedModelListingClients();
+    expect(await list(keyed, endpointEntry("custom_providers"))).toEqual([{ url: "http://localhost:11434/v1/models", authorization: "Bearer endpoint-key" }]);
+    // The same id moved to [local_providers] sends nothing, also while the old key stays stored.
+    expect(await list(keyed, endpointEntry("local_providers"))).toEqual([{ url: "http://localhost:11434/v1/models", authorization: null }]);
+    expect(await list(AUTH_NONE, { ...endpointEntry("local_providers"), baseUrl: "http://localhost:11500/v1" })).toEqual([{ url: "http://localhost:11500/v1/models", authorization: null }]);
+    expect(await list(AUTH_NONE, { ...endpointEntry("local_providers"), modelIds: new Set(["declared"]) })).toEqual([]);
+    expect(await list(AUTH_NONE, endpointEntry("local_providers"))).toHaveLength(1);
+  } finally {
+    fetch.restore();
+    clearSharedModelListingClients();
+  }
+});
+
+test("a custom provider that declares no models lists its endpoint with its stored key", async () => {
+  installCustomProviders([endpointEntry("custom_providers")]);
+  const access = await new AuthProfileStore(temporaryDirectory("fw-custom-listing-")).create("default");
+  const authDir = access.authDirectory;
+  access.close();
+  const fetch = stubFetch(SERVED);
+  try {
+    const client = createModelListingClient({ classifySlot, authDir, providers: testProviderSelection(), captureSubscriptions: () => new Map() });
+    expect((await client.getModelCatalogs(AUTH_NONE, { mode: "refresh" })).providers.has("ollama")).toBe(false);
+    const keyed = { ...AUTH_NONE, providers: authProviders({ base: AUTH_NONE.providers, apiKeys: { ollama: "endpoint-key" } }), credentialLineages: { ollama: "00000000-0000-4000-8000-000000000009" } };
+    const listed = await client.getModelCatalogs(keyed, { mode: "refresh" });
+    expect(listed.providers.get("ollama")).toEqual(new Set(["inkling-2-mini:latest"]));
+    expect(fetch.requests).toEqual([{ url: "http://localhost:11434/v1/models", authorization: "Bearer endpoint-key" }]);
+  } finally {
+    fetch.restore();
+  }
 });
 
 test("configured custom providers publish static singleton candidate catalogs described by their models.dev provider", async () => {
   installCustomProviders([{
     id: "local_llama",
     displayName: "Local Llama",
+    section: "custom_providers" as const,
     baseUrl: "http://localhost:8080/v1",
     modelIds: new Set(["llama-3.3-70b", "gpt-4o", "local-contributor", "gpt-4o-contributor", "Vendor/Hosted-1.5"]),
     catalogId: "hosting",

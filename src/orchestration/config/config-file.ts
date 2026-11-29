@@ -192,15 +192,21 @@ function openConfigDirectory(location: ConfigFileLocation): HeldConfigFile {
   };
 }
 
+/** The UTF-8 byte order mark. The decoder drops it from the text that the parser reads, and a write puts it back
+ *  when the admitted file had it, so an edit changes no byte outside the edited text. */
+const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf]);
+
 function configOwnership(held: HeldConfigFile): ConfigOwnership {
   let admitted: ContainedFileSnapshot | undefined;
   let observed = false;
   let readable = false;
+  let bom = false;
   const read = (): ConfigReadResult => {
     observed = true;
     readable = false;
     try {
       admitted = held.directory.readFileSnapshot(held.fileName, CONFIG_MAX_BYTES);
+      bom = admitted !== undefined && admitted.content.subarray(0, UTF8_BOM.length).equals(UTF8_BOM);
       const result: ConfigReadResult = admitted === undefined
         ? { kind: "missing" }
         : { kind: "text", text: new TextDecoder("utf-8", { fatal: true }).decode(admitted.content) };
@@ -216,7 +222,7 @@ function configOwnership(held: HeldConfigFile): ConfigOwnership {
     write: (text) => {
       if (!observed) read();
       if (!readable) throw new ConfigPublicationError("not-applied");
-      const candidate = Buffer.from(text, "utf8");
+      const candidate = bom ? Buffer.concat([UTF8_BOM, Buffer.from(text, "utf8")]) : Buffer.from(text, "utf8");
       const attempt = held.directory.publishFileBytesThrough(`.flywheel-write.${process.pid}.${randomUUID()}`, held.fileName, candidate, admitted, held.directory.defaultFileMetadata());
       noteDirectoryChange(held.directoryPath, held.fileName);
       if (attempt.status === "published") return undefined;

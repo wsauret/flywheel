@@ -36,7 +36,7 @@ test("relaxed collisions retain catalog order and do not replace later exact mat
 });
 
 test("custom provider metadata remains owned by its current definition", () => {
-  const custom = { id: "proxy", displayName: "Proxy", baseUrl: "https://example.invalid/v1", modelIds: new Set(["vendor/shared", "local-only"]), catalogId: "provider-1", contextLimit: 64_000 };
+  const custom = { id: "proxy", section: "custom_providers" as const, displayName: "Proxy", baseUrl: "https://example.invalid/v1", modelIds: new Set(["vendor/shared", "local-only"]), catalogId: "provider-1", contextLimit: 64_000 };
   expect(customProviderModelInfo(custom, "local-only")).toMatchObject({ provider: "proxy", contextLimit: 64_000 });
   expect(customProviderModelInfo(custom, "local-only")).toMatchObject({ cost: { input: 0, output: 0 }, toolCall: true });
   expect(customProviderModelInfo({ ...custom, contextLimit: 128_000 }, "local-only")).toMatchObject({ provider: "proxy", contextLimit: 128_000 });

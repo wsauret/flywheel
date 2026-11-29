@@ -11,7 +11,7 @@ export interface AuthStatusInput {
 
 /** The state of one provider or one account, which every client shows in its own words. `needs-attention` holds a
  *  problem that the view names, or a model catalog that the provider refused for the login. */
-export type AuthStatusState = "needs-attention" | "invalid" | "unconfigured" | "misconfigured" | "expired" | "stored" | "connected"
+export type AuthStatusState = "needs-attention" | "invalid" | "unconfigured" | "misconfigured" | "expired" | "stored" | "keyless" | "connected"
 
 /** Returns the project's asking episodes in provider-owner order, independent of foreground auth scope. */
 export function loginQuestions(view: Pick<RuntimeAuthView, "loginQuestions"> | undefined): readonly RuntimeAuthLoginQuestion[] {
@@ -26,6 +26,7 @@ export function authStatusState(status: AuthStatusInput): AuthStatusState {
   if (status.source === "invalid") return "invalid"
   if (status.source === "unconfigured") return "unconfigured"
   if (status.source === "misconfigured") return "misconfigured"
+  if (status.source === "keyless") return "keyless"
   if (status.expired) return "expired"
   return status.source === "stored_key" ? "stored" : "connected"
 }

@@ -1,4 +1,4 @@
-import type { RuntimeAuthView } from "../../auth/auth-status-protocol-types.js"
+import type { AuthProviderSource, AuthProviderStatus, RuntimeAuthView } from "../../auth/auth-status-protocol-types.js"
 
 /** One model provider, as the panel needs to show it. */
 export interface ProviderSummary {
@@ -9,9 +9,9 @@ export interface ProviderSummary {
   /** Carried through so the panel can say what is actually wrong. A key the
    *  provider rejected and a config file that failed to load both look like
    *  "not connected" from here, and each needs a different thing done about it. */
-  readonly source: "stored_key" | "oauth" | "invalid" | "unconfigured" | "misconfigured"
+  readonly source: AuthProviderSource
   readonly detail?: string
-  readonly loginMethod: "api-key" | "browser-auth" | "device-code"
+  readonly loginMethod: AuthProviderStatus["loginMethod"]
 }
 
 /** The model providers of an auth view, in display order. Non-model providers
@@ -23,7 +23,7 @@ export function summarizeProviders(auth: RuntimeAuthView): readonly ProviderSumm
     .map((provider) => ({
       id: provider.providerId,
       displayName: provider.displayName,
-      connected: provider.source === "stored_key" || provider.source === "oauth",
+      connected: provider.source === "stored_key" || provider.source === "oauth" || provider.source === "keyless",
       expired: provider.expired,
       source: provider.source,
       ...(provider.detail === undefined ? {} : { detail: provider.detail }),

@@ -149,10 +149,12 @@ export function createAuthModalProviderSettings(deps: AuthModalProviderSettingsD
     const capability = view.target.kind === "account" ? view.target.capability : undefined
     if (key === "escape") { event.preventDefault?.(); deps.consent.close(); deps.closeAuthModal(); return }
     if (key === "left" || key === "backspace") { event.preventDefault?.(); deps.consent.close(); deps.returnToList(view.originCursor); return }
+    // A provider that takes no credential has no login to add, reconnect, or disconnect.
+    const signsIn = view.option.loginMethod !== "none"
     if (key === "a" && view.option.kind === "subscription") { event.preventDefault?.(); deps.consent.close(); deps.addAccount(view.option); return }
     if (key === "r" && account !== undefined) { event.preventDefault?.(); deps.consent.close(); deps.reconnectAccount(view.option, account); return }
-    if (key === "r" && view.target.kind === "provider") { event.preventDefault?.(); deps.consent.close(); deps.addAccount(view.option); return }
-    if (key === "d") { event.preventDefault?.(); deps.requestDisconnect(view.option, account); return }
+    if (key === "r" && view.target.kind === "provider" && signsIn) { event.preventDefault?.(); deps.consent.close(); deps.addAccount(view.option); return }
+    if (key === "d" && signsIn) { event.preventDefault?.(); deps.requestDisconnect(view.option, account); return }
     if (key === "n" && account !== undefined && view.option.loginProgram === undefined) { event.preventDefault?.(); deps.renameAccount(view.option, account); return }
     if ((key === "m" || key === "enter" || key === "return") && view.option.modelSelectionAvailable) { event.preventDefault?.(); deps.openModels(); return }
     if (key === "f" && view.freeRoutes !== undefined && !view.freeRoutes.changing) { event.preventDefault?.(); deps.toggleFreeRoutes(); return }

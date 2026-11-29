@@ -7,7 +7,7 @@ import type { CatalogJsonValue, CatalogModelOffering, OfferingTransport } from "
 import type { ModelInfo, ModelsClient, ProviderModelInfoField } from "../models/models.js";
 import { narrowContextWindow, preferCatalogModelInfoFields, providerModelInfo } from "../catalog/provider-model-info.js";
 import type { SavedModelRefusals } from "../../auth/provider-models/provider-model-catalog-store.js";
-import { authoredCatalogModelId, canonicalCatalogModelId, canonicalModelId, isMovingModelAlias, preferredWireModelId, type CatalogDataUse } from "../../model-id.js";
+import { authoredCatalogModelId, canonicalCatalogModelId, canonicalModelId, preferredWireModelId, type CatalogDataUse } from "../../model-id.js";
 import { canonicalize } from "../../canonical-name.js";
 
 const STATIC_OFFERING_ORDER: readonly CatalogDataUse[] = ["standard", "contributor"];
@@ -141,7 +141,6 @@ export function joinCatalogRows(
   for (const row of sourceRows) {
     const relationship = baseline.relationshipsByWireId.get(row.wireModelId);
     if (relationship === undefined && !baseline.knownWireIds.has(row.wireModelId)) diagnostics.addUnknown(row.wireModelId);
-    if (isMovingModelAlias(row.wireModelId)) continue;
     const identity = contribution.canonicalizeWireId === undefined
       ? relationship ?? {
           modelId: row.modelId,

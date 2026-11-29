@@ -18,16 +18,19 @@
 export interface ProviderIdentity {
   /** The provider's short display name, such as "OpenAI" or a custom provider's name. */
   readonly name: string;
-  /** How the person gives Flywheel this provider's credential: a key, or a
-   *  sign-in, which Flywheel's own OAuth flow or another program can own. */
-  readonly credential: "api_key" | "oauth";
+  /** How the person gives Flywheel this provider's credential: a key, a
+   *  sign-in, which Flywheel's own OAuth flow or another program can own, or
+   *  nothing, for a self-hosted server that takes no credential. */
+  readonly credential: "api_key" | "oauth" | "keyless";
 }
 
 export interface AuthErrorCopy {
   /** `credential`: the saved credential is the problem, so /auth is the fix.
    *  `account_setting`: the credential works, but an account setting at the
-   *  provider blocks the request, so /auth cannot help. */
-  kind: "credential" | "account_setting";
+   *  provider blocks the request, so /auth cannot help.
+   *  `endpoint`: a server that takes no credential refused the request, so
+   *  the server's own setup is the fix, not /auth. */
+  kind: "credential" | "account_setting" | "endpoint";
   /** What happened, standalone: safe to embed in worker failure sentences. */
   problem: string;
   /** The user-facing next step, chat surface only. */
@@ -38,6 +41,7 @@ export interface AuthErrorCopy {
 export const AUTH_ERROR_TITLE = {
   credential: "Authentication failed",
   account_setting: "Account confirmation required",
+  endpoint: "Request refused",
 } as const satisfies { readonly [Kind in AuthErrorCopy["kind"]]: string };
 
 const AUTH_PATTERNS = [
@@ -69,6 +73,13 @@ export function expiredSignInMessage(providerName: string): string {
 /** Copy for a request whose provider refused its credential. `provider` is
  *  the provider that served the request; without it the copy names no provider. */
 function rejectedCredentialCopy(provider: ProviderIdentity | undefined): AuthErrorCopy {
+  if (provider?.credential === "keyless") {
+    return {
+      kind: "endpoint",
+      problem: `${provider.name} refused the request. Flywheel sends no key to a local provider, so this server's own access rules refused it.`,
+      guidance: `Check the server's settings, or declare it under [custom_providers] with a key if it needs one, then send a message to retry.`,
+    };
+  }
   if (provider?.credential === "oauth") {
     return {
       kind: "credential",

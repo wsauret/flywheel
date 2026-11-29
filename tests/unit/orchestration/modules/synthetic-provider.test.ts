@@ -7,6 +7,7 @@
 import { describe, expect, it } from "bun:test"
 import { apiKeyRejectionReason, type AccessProviderDefinition } from "../../../../src/infra/providers/llm/access/access-provider.js"
 import { AUTH_OPERATIONS, runAuth, type AuthCommandDependencies } from "../../../../src/cli/commands/auth.js"
+import { createLocalProviderSetup } from "../../../../src/orchestration/app-service/auth/login/local-provider-setup.js"
 import { accessProviderRegistry } from "../../../../src/orchestration/config/models/access-provider-registry.js"
 import type { AccessProviderFactory } from "../../../../src/orchestration/agent-runtime/llm/routing/client-factory.js"
 import { providerLoginFlow } from "../../../../src/orchestration/auth/auth-actions.js"
@@ -83,6 +84,7 @@ describe("a synthetic provider under the provider contract", () => {
       log: (...args) => lines.push(args.map(String).join(" ")),
       error: (...args) => lines.push(args.map(String).join(" ")),
       exit: () => { throw new Error("process.exit") },
+      localProviderSetup: (config) => createLocalProviderSetup({ config }),
     }
     await runAuth([], testDirectories("/scratch"), deps)
     const usage = lines.join("\n")

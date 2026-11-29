@@ -41,8 +41,12 @@ describe("auth modal options", () => {
 
     expect(options.map((option) => option.id)).toEqual(["anthropic_api", "openai_api", "google_api", "exa"])
     expect(buildAuthRows(options).map(rowKey)).toEqual([
-      "Model Providers", "anthropic_api", "openai_api", "google_api", "Web Search", "exa",
+      "Model Providers", "anthropic_api", "openai_api", "google_api", "add-local", "Web Search", "exa",
     ])
+  })
+
+  test("offers Add local server under Model Providers also when no model provider is listed", () => {
+    expect(buildAuthRows([]).map(rowKey)).toEqual(["Model Providers", "add-local"])
   })
 
   test("keeps multiple accounts nested under one provider row", () => {
@@ -53,7 +57,7 @@ describe("auth modal options", () => {
     const options = buildProviderOptions([status("chatgpt", { kind: "subscription", loginMethod: "browser-auth", statusRank: 60, displayName: "ChatGPT", accounts })])
 
     expect(buildAuthRows(options).map(rowKey)).toEqual([
-      "Model Providers", "chatgpt", "one", "two",
+      "Model Providers", "chatgpt", "one", "two", "add-local",
     ])
     expect(buildAuthRows(options)[1]).toMatchObject({ kind: "provider-group", option: { id: "chatgpt" } })
   })

@@ -272,6 +272,7 @@ export function createFlywheelAppService(deps: FlywheelAppServiceDeps): Flywheel
         return { auth: await authStatusProjection.snapshot(request.scope), snapshotPosition }
       }
       case "authProfileDeletionPreview": return deps.authProfileSelection.previewDelete(request.id)
+      case "localProviderSuggestion": return deps.localProviders.suggest()
       // Updates are account-wide work, so the account service answers them and
       // never forwards them to a project executor (ARCH-PROTOCOL-043).
       case "updateSnapshot": throw new Error(ACCOUNT_UPDATES_ONLY)

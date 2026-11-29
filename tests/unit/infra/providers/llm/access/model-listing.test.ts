@@ -407,7 +407,6 @@ test("refresh failure retains stable saved rows without models.dev relationships
   seedDelayedCredential(authDir);
   await writeProviderModelCatalog(catalogProfile(access, [delayedProvider(unusedFetch)], classifySlot), { account, lineage: LINEAGE }, [
     { modelId: "removed", offerings: [{ wireModelId: "removed/stable", metadata: null, dataUse: "standard" }] },
-    { modelId: "latest", offerings: [{ wireModelId: "~removed/latest", metadata: null, dataUse: "standard" }] },
   ], TEST_CATALOG_LIMITS);
   access.close();
   try {

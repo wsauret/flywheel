@@ -21,6 +21,8 @@ interface ProviderViewProviderRow {
   readonly status: string
   readonly source: RuntimeAuthView["providers"][number]["source"]
   readonly detail?: string
+  /** The [local_providers] entry that the card shows, healthy or misconfigured, which Remove deletes. */
+  readonly localProviderId?: string
   /** What keeps the provider from serving and the step that repairs it, such as installing its program. */
   readonly problem?: string
   /** What the provider's Disconnect does, for its confirmation. */
@@ -93,6 +95,7 @@ export function buildProviderViewState(auth: RuntimeAuthView): ProviderViewState
         status: providerStatus(provider),
         source: provider.source,
         ...(provider.detail === undefined ? {} : { detail: provider.detail }),
+        ...(provider.localProviderId === undefined ? {} : { localProviderId: provider.localProviderId }),
         ...(provider.attention === undefined ? {} : { problem: provider.attention.message }),
         disconnectDetail: disconnectConsequence(provider),
         accounts,
@@ -131,6 +134,7 @@ function providerStatus(provider: RuntimeAuthView["providers"][number]): string 
     case "unconfigured": return "Not configured"
     case "misconfigured": return "Misconfigured"
     case "expired": return "Expired"
+    case "keyless": return "No key needed"
     case "stored": case "connected": return "Connected"
   }
 }

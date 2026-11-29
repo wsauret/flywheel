@@ -18,6 +18,7 @@ import type { PlacementLabels } from "./screen-stack.js"
 function describeProvider(provider: ProviderSummary): string {
   if (provider.source === "misconfigured") return provider.detail ?? "check your Flywheel config"
   if (provider.source === "invalid") return "credential rejected, sign in again"
+  if (provider.source === "keyless") return "no key needed"
   if (provider.expired) return "signed out, sign in again"
   if (provider.loginMethod === "api-key") return "paste an API key"
   if (provider.loginMethod === "device-code") return "sign in with a code"

@@ -101,7 +101,7 @@ export async function runHeadlessBootstrap<T>(
 ): Promise<T> {
   const { directories } = options
   const runtimeConfig = await createRuntimeConfigOwner({ userDataRoot: directories.userDataRoot, watch: false })
-  publishCustomProvidersFromConfig(runtimeConfig.snapshot().config.custom_providers)
+  publishCustomProvidersFromConfig(runtimeConfig.snapshot().config)
   // The policy publishes the run's own selection, so the composition below,
   // every capability check, and every grant read that one selection.
   const capabilityPolicy = await (options.awaitModulePolicy ?? (async <A>(operation: Promise<A>) => await operation))(

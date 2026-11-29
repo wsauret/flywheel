@@ -179,7 +179,7 @@ describe("auth store observation held by the profile watch", () => {
       expect(saved.store.local_llm).toBeUndefined()
 
       // A [custom_providers] edit installs the provider with no file change: the next observation decodes it.
-      installCustomProviders([{ id: "local_llm", displayName: "Local", baseUrl: "http://127.0.0.1:1/v1", modelIds: new Set(["local-model"]), catalogId: undefined, contextLimit: 8192 }])
+      installCustomProviders([{ id: "local_llm", section: "custom_providers", displayName: "Local", baseUrl: "http://127.0.0.1:1/v1", modelIds: new Set(["local-model"]), catalogId: undefined, contextLimit: 8192 }])
       expect(heldAuthStoreLoad(profile.directory).store.local_llm).toEqual({ type: "api_key", key: "sk-local" })
     } finally {
       reads.restore()

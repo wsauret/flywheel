@@ -549,9 +549,12 @@ effort = "low"
       writeFileSync(test.configPath, "show_thinking = true\n");
       await owner.refresh();
       publishCustomProvidersFromConfig({
-        SECRET_PROVIDER_ID: { base_url: "https://secret.example", models: ["secret-model"] },
-        alpha: { base_url: "https://secret.example", models: ["secret-model"] },
-        beta: { base_url: "https://secret.example", models: ["secret-model"] },
+        custom_providers: {
+          SECRET_PROVIDER_ID: { base_url: "https://secret.example", models: ["secret-model"] },
+          alpha: { base_url: "https://secret.example", models: ["secret-model"] },
+          beta: { base_url: "https://secret.example", models: ["secret-model"] },
+        },
+        local_providers: {},
       });
       await owner.dispose();
     } finally {

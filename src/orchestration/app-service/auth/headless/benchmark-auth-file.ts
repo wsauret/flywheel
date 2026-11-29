@@ -10,7 +10,7 @@ import type { AuthProfileAccess } from "../../../../infra/providers/auth/store/a
 import { captureProviderConnection, captureSubscriptionCredentials, oauthCredentialDto, resolveAuthContextFromStore, runtimeCredential, type ProviderConnection, type ProviderModelAccessSnapshot } from "../../../../infra/providers/auth/auth-context.js"
 import type { KeyResolver } from "../../../../infra/providers/auth/resolve-key.js"
 import { requireAuthProfileName } from "../../../../infra/platform/files/paths.js"
-import type { AccessProviderDefinition, ExternalTokenLogin } from "../../../../infra/providers/llm/access/access-provider.js"
+import { withKeylessLineages, type AccessProviderDefinition, type ExternalTokenLogin } from "../../../../infra/providers/llm/access/access-provider.js"
 import { readSavedProviderModels } from "../../../../infra/providers/auth/provider-models/provider-model-catalog-store.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { AuthProfileManager } from "../../../auth/auth-profile-manager.js"
@@ -141,8 +141,11 @@ function validateCapturedStore(raw: unknown, providers: readonly AccessProviderD
   if (decoded.dropped.length > 0 || decoded.diagnostics.length > 0) throw new Error("credential store contains invalid entries")
   const store = decoded.store
   const credentialTypes = providerCredentialTypes(providers)
+  const keyless = keylessCredentialIds(providers)
   const normalized: AuthStore = {}
   for (const [providerId, persisted] of Object.entries(store)) {
+    // A key that a provider stored before its entry moved to [local_providers] serves nothing, so no snapshot carries it.
+    if (keyless.has(providerId)) continue
     const value = persisted
     const expectedType = credentialTypes.get(providerId)
     const credentials = isCredentialCollection(value) ? value.map(({ credential }) => credential) : [value]
@@ -167,9 +170,14 @@ function validateCapturedStore(raw: unknown, providers: readonly AccessProviderD
 }
 
 /** The providers whose credentials a snapshot can carry. An external login's
- *  secrets stay with its program, so a snapshot carries nothing for it. */
+ *  secrets stay with its program, and a provider whose strategy is none has
+ *  no credential, so a snapshot carries nothing for either. */
 function storedCredentialProviders(providers: readonly AccessProviderDefinition[]): readonly (AccessProviderDefinition & { readonly auth: { readonly kind: Credential["type"] } })[] {
-  return providers.filter((provider): provider is AccessProviderDefinition & { readonly auth: { readonly kind: Credential["type"] } } => provider.auth.kind !== "external")
+  return providers.filter((provider): provider is AccessProviderDefinition & { readonly auth: { readonly kind: Credential["type"] } } => provider.auth.kind !== "external" && provider.auth.kind !== "none")
+}
+
+function keylessCredentialIds(providers: readonly AccessProviderDefinition[]): ReadonlySet<string> {
+  return new Set(providers.filter(({ auth }) => auth.kind === "none").map(credentialIdOf))
 }
 
 function subscriptionCredentialIds(providers: readonly AccessProviderDefinition[]): ReadonlySet<string> {
@@ -209,7 +217,9 @@ function validateAccessCredentialStore(store: AccessCredentialStore, providers: 
   const subscriptionIds = subscriptionCredentialIds(providers)
   const credentialTypes = providerCredentialTypes(providers)
   const refreshes = hostRefreshes(providers)
+  const keyless = keylessCredentialIds(providers)
   for (const [providerId, value] of Object.entries(store)) {
+    if (keyless.has(providerId)) throw new Error("a provider that takes no credential has none to carry")
     if (subscriptionIds.has(providerId) !== isAccessCredentialCollection(value)) throw new Error("credential collection shape is invalid")
     const credentials = isAccessCredentialCollection(value) ? value.map(({ credential }) => credential) : [value]
     const expectedType = credentialTypes.get(providerId)
@@ -539,7 +549,8 @@ export async function captureHeadlessSnapshotConnection(snapshot: HeadlessAuthSn
   // The account context folds the whole snapshot: a subscription collection
   // with an OAuth credential reads as connected, the way a profile's does.
   const store = snapshotAuthStore(snapshot.credentials)
-  const credentialLineages = Object.fromEntries(Object.entries(snapshot.credentials).flatMap(([providerId, value]) => isAccessCredentialCollection(value) ? [] : [[providerId, value.lineageId]]))
+  // A provider that takes no credential has nothing in the snapshot: its definition states its lineage.
+  const credentialLineages = withKeylessLineages(providers, Object.fromEntries(Object.entries(snapshot.credentials).flatMap(([providerId, value]) => isAccessCredentialCollection(value) ? [] : [[providerId, value.lineageId]])))
   const auth = await resolveAuthContextFromStore({ store, resolveKey: async (value) => Redacted.make(value), credentialLineages })
   const subscriptionCredentials = new Map(captureSubscriptionCredentials(providers, { kind: "decoded", store, authDir: authDirectory }))
   // The tokens of a token login are the provider's accounts in this run, in place of any login that the program keeps

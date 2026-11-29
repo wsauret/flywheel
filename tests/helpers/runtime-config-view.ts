@@ -18,6 +18,7 @@ export function runtimeConfigView(snapshot: RuntimeConfigSnapshot, projectRoot: 
     mutateSection: unused,
     mutateProfileBoolean: unused,
     mutateProjectShowBuild: unused,
+    mutateProviderTables: unused,
     mutateProfileProviderSetting: unused,
     revalidateUseTime: unused,
     useTimeObserver: unused,

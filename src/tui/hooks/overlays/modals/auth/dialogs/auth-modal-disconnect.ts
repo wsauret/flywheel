@@ -1,7 +1,7 @@
-import type { CredentialProviderId } from "../../../../../infra/providers/auth/store/auth-store-types.js"
-import type { AuthProviderAccountStatus } from "../../../../../protocol/auth/auth-status-protocol-types.js"
-import type { ListModalKeyEvent } from "../../../../components/modal/select/modal-list-keys.js"
-import { soleAccount, type AuthRow, type DisconnectConfirmation, type ProviderOption } from "../../../../modals/auth/auth-modal-options.js"
+import type { CredentialProviderId } from "../../../../../../infra/providers/auth/store/auth-store-types.js"
+import type { AuthProviderAccountStatus } from "../../../../../../protocol/auth/auth-status-protocol-types.js"
+import type { ListModalKeyEvent } from "../../../../../components/modal/select/modal-list-keys.js"
+import { soleAccount, type AuthRow, type DisconnectConfirmation, type ProviderOption } from "../../../../../modals/auth/auth-modal-options.js"
 
 /** The provider, or the one account of it, that a Disconnect waits on the person to confirm. */
 export interface DisconnectTarget {

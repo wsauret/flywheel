@@ -6,7 +6,10 @@ import { join } from "node:path"
 import { AuthProfileStore } from "../../../../../../src/infra/providers/auth/store/auth-profile-store.js"
 import { captureHeadlessSnapshotConnection, type CapturedHeadlessSnapshot, type HeadlessAuthSnapshot, consumeHeadlessAuthSnapshot } from "../../../../../../src/orchestration/app-service/auth/headless/benchmark-auth-file.js"
 import type { AccessProviderCandidate } from "../../../../../../src/infra/providers/llm/access/access-provider.js"
-import { credentialForCandidate } from "../../../../../../src/orchestration/agent-runtime/llm/routing/client-factory.js"
+import { candidateCredentialLineage, credentialForCandidate } from "../../../../../../src/orchestration/agent-runtime/llm/routing/client-factory.js"
+import { installCustomProviders } from "../../../../../helpers/custom-providers.js"
+import { accessProviderRegistry } from "../../../../../../src/orchestration/config/models/access-provider-registry.js"
+import { composeFirstPartyModules } from "../../../../../../src/orchestration/module-contract/module-composition.js"
 import { QuotaExhaustedError } from "../../../../../../src/orchestration/agent-runtime/llm/errors.js"
 import { createProviderAvailability } from "../../../../../../src/orchestration/agent-runtime/llm/routing/provider-availability.js"
 import { cliFailure, usageLimitRejection } from "../../../../../../src/orchestration/modules/provider-claude-agent-sdk/query/sdk-events.js"
@@ -54,6 +57,24 @@ describe("headless auth snapshot", () => {
       expect(existsSync(path)).toBe(false)
     } finally {
       rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test("serves a local provider with no credential, attributed to its endpoint, and refuses a snapshot that carries one for it", async () => {
+    installCustomProviders([{ id: "ollama", section: "local_providers", displayName: "Ollama", baseUrl: "http://localhost:11434/v1", modelIds: undefined, catalogId: undefined, contextLimit: 32_768 }])
+    const providers = accessProviderRegistry(composeFirstPartyModules()).selection.definitions
+    const local = providers.find(({ id }) => id === "ollama")
+    const empty = fixture(JSON.stringify({ profile: "Work", credentials: {} }))
+    const carried = fixture(JSON.stringify({ profile: "Work", credentials: { ollama: { type: "api_key", key: "stale-key", lineageId: crypto.randomUUID() } } }))
+    try {
+      const snapshot = await captureHeadlessSnapshotConnection(consumeHeadlessAuthSnapshot(empty.path, providers), empty.directory, providers)
+      // Usage settlement records the serving lineage, so the endpoint's identity stands in for a credential's.
+      expect(candidateCredentialLineage(snapshot.connection, { kind: "singleton", providerId: "ollama", spendMode: "direct_api" })).toBe(local?.auth.kind === "none" ? local.auth.lineage : "missing")
+      expect(() => consumeHeadlessAuthSnapshot(carried.path, providers)).toThrow("Headless auth snapshot content is invalid")
+    } finally {
+      installCustomProviders([])
+      rmSync(empty.directory, { recursive: true, force: true })
+      rmSync(carried.directory, { recursive: true, force: true })
     }
   })
 

@@ -21,7 +21,7 @@ import type { CredentialSlotClassifier } from "../../../../infra/providers/auth/
 import type { ProviderRequestOptions } from "../../../../infra/providers/llm/access/provider-options.js";
 import type { ModelRefusal } from "../../../../infra/providers/auth/provider-models/provider-model-catalog-store.js";
 import type { NotificationEpisodeInput } from "../../../../infra/substrate/events/notification-episode.js";
-import { accessProviderCandidateKey, candidateProviderId, type AccessProviderCandidate, type AccessProviderCandidateAttribution, type AccessProviderDefinition, type AccessProviderId, type AccessProviderModelEligibility, type AdmittedFailoverPlan, type FailoverPlan, type LoginWaitAnswer } from "../../../../infra/providers/llm/access/access-provider.js";
+import { accessProviderCandidateKey, candidateProviderId, type AccessProviderCandidate, type AccessProviderCandidateAttribution, type AccessProviderDefinition, type AccessProviderId, type AccessProviderModelEligibility, type AdmittedFailoverPlan, type FailoverPlan, type LoginWaitAnswer, withKeylessLineages } from "../../../../infra/providers/llm/access/access-provider.js";
 import type { ModelFamily } from "../../../../infra/providers/llm/models/model-family.js";
 import type { ProviderIdentity } from "../../../../infra/providers/llm/errors/auth-error.js";
 import type { ModelsClient } from "../../../../infra/providers/llm/models/models.js";
@@ -356,7 +356,7 @@ function buildChainClient(
       ? factory({
           candidate,
           attribution,
-          providerIdentity: { name: definition.shortName, credential: definition.auth.kind === "api_key" ? "api_key" : "oauth" },
+          providerIdentity: { name: definition.shortName, credential: definition.auth.kind === "api_key" ? "api_key" : definition.auth.kind === "none" ? "keyless" : "oauth" },
           model: plan.model,
           wireModelId: attribution.wireModelId,
           family: plan.family,
@@ -486,7 +486,11 @@ export function captureAccountConnection(
   // singleton key, so its stored instances are the only sign it is
   // connected. Provider-chain planning admits it from this capture.
   const subscriptionCredentials = profileAuth.subscriptionCredentials ?? captureSubscriptionCredentials(providers.selection.definitions, { kind: "persisted", authDir, classifySlot: credentialSlotClassifier(providers.composition) });
-  const auth = Object.freeze({ ...profileAuth, conditions: Object.freeze([...(profileAuth.conditions ?? [])]) });
+  const auth = Object.freeze({
+    ...profileAuth,
+    credentialLineages: withKeylessLineages(providers.selection.definitions, profileAuth.credentialLineages),
+    conditions: Object.freeze([...(profileAuth.conditions ?? [])]),
+  });
   return captureProviderConnection({ profileId, authDir, auth, subscriptionCredentials });
 }
 

@@ -1,6 +1,6 @@
-import type { AuthOperationConfirmation, AuthOperationSettlement, RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
-import { loginSettlement } from "../../../../../protocol/client/auth-login.js"
-import type { AuthModalDeps } from "./auth-modal-types.js"
+import type { AuthOperationConfirmation, AuthOperationSettlement, RuntimeAuthView } from "../../../../../../protocol/auth/auth-status-protocol-types.js"
+import { loginSettlement } from "../../../../../../protocol/client/auth-login.js"
+import type { AuthModalDeps } from "../auth-modal-types.js"
 
 /** What a long login waits for on the auth cursor: its end, or a question it asks before it stores the account. */
 type SettlementOrQuestion = AuthOperationSettlement | AuthOperationConfirmation

@@ -200,6 +200,12 @@ export function upsertSemanticAssignment(source: string, path: readonly string[]
   return `${next.slice(0, at)}${prefix}${key(path.slice(table?.path?.length ?? 0))} = ${literal}${newline}${next.slice(at)}`;
 }
 
+/** Whether an inline table holds `path` or one of its ancestors. A new entry under such a table must go inside it,
+ * because TOML refuses a table header for a table that an inline table defines. */
+export function hasInlineTableAncestor(source: string, path: readonly string[]): boolean {
+  return semanticAssignments(source).some((assignment) => isPathPrefix(assignment.path, path) && source[assignment.value.start] === "{");
+}
+
 /** Replace one authored TOML value by semantic path while preserving every byte outside its value span.
  * Returns `undefined` when the path is absent and throws when more than one authored form controls it. */
 export function patchSemanticAssignment(source: string, path: readonly string[], literal: string): string | undefined {

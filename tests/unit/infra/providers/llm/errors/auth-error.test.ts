@@ -23,6 +23,14 @@ describe("authErrorCopy", () => {
     })
   })
 
+  it("states a refusal by a keyless server as the server's own setup, with no /auth step", () => {
+    const copy = authErrorCopy("401 Unauthorized", { name: "Ollama", credential: "keyless" })
+    expect(copy?.kind).toBe("endpoint")
+    expect(text(copy)).toContain("Ollama refused the request")
+    expect(text(copy)).not.toContain("/auth")
+    expect(text(copy)).not.toContain("API key was rejected")
+  })
+
   it("explains expired ChatGPT OAuth as a reconnect problem", () => {
     const copy = text(authErrorCopy("ChatGPT sign-in is required before this model request can continue. Run /auth and select ChatGPT when you are ready."))
     expect(copy).toContain("ChatGPT sign-in is required")

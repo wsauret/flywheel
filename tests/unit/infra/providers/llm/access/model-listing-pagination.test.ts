@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { fetchCatalog, fetchPaginatedCatalog } from "../../../../../../src/infra/providers/llm/access/model-listing.js";
+import type { CatalogDiscovery } from "../../../../../../src/infra/providers/llm/catalog/model-catalog-resolution.js";
 import { TEST_CATALOG_LIMITS } from "../../../../../helpers/model-catalog-fixtures.js";
 
 function paginationRows(body: unknown): readonly unknown[] {
@@ -12,6 +13,20 @@ test("provider listing retains the HTTP status without reading or logging the re
   try {
     const result = await fetchCatalog("https://catalog.test/models", {}, { limits: TEST_CATALOG_LIMITS, extractRows: paginationRows }, new AbortController().signal);
     expect(result).toEqual({ kind: "failed", reason: "http", status: 503 });
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test.each<[string, string, CatalogDiscovery]>([
+  ["a refused connection as a transport failure", "ConnectionRefused", { kind: "failed", reason: "transport" }],
+  ["a refused redirect as an HTTP failure", "UnexpectedRedirect", { kind: "failed", reason: "http" }],
+])("provider listing classifies %s, not a malformed list", async (_name, code, expected) => {
+  const original = globalThis.fetch;
+  globalThis.fetch = Object.assign(async () => { throw Object.assign(new TypeError(`${code} fetching the listing`), { code }); }, { preconnect: original.preconnect });
+  try {
+    const result = await fetchCatalog("http://127.0.0.1:9/v1/models", {}, { limits: TEST_CATALOG_LIMITS, extractRows: paginationRows }, new AbortController().signal);
+    expect(result).toEqual(expected);
   } finally {
     globalThis.fetch = original;
   }

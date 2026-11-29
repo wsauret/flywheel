@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from "bun:test"
 import { Database } from "bun:sqlite"
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createPersistentProcessManager } from "../../../../../../src/infra/supervision/persistent/persistent-process-manager.js"
@@ -163,6 +163,30 @@ test("a chat opened in the executor records the profile that serves it, not the 
   } finally {
     if (previous === undefined) delete process.env.FLYWHEEL_AUTH_PROFILE
     else process.env.FLYWHEEL_AUTH_PROFILE = previous
+    await composition?.dispose({ clientsHold: false })
+    persistent.releaseAll()
+    await f.close()
+  }
+}, WORKER_BOOT_TEST_TIMEOUT_MS)
+
+test("removing a local server republishes the Authentication view without the Usage module", async () => {
+  const f = fixture()
+  const persistent = createPersistentProcessManager()
+  writeFileSync(join(f.paths.userDataRoot, "flywheel.toml"), '[local_providers.ollama]\nbase_url = "http://127.0.0.1:9/v1"\nmodels = ["m"]\n')
+  let composition: Awaited<ReturnType<typeof createProjectExecutionRuntime>> | undefined
+  try {
+    composition = await composeExecution(f, persistent)
+    const providerIds = (auth: { readonly providers: readonly { readonly providerId: string }[] }) => auth.providers.map(({ providerId }) => providerId)
+    expect(providerIds((await composition.client.query({ type: "authStatusSnapshot", scope: { kind: "defaults" } })).auth)).toContain("ollama")
+    const published: string[][] = []
+    const unsubscribe = composition.client.subscribe((event) => {
+      if (event.type === "patch" && event.patch.payload.kind === "auth.changed") published.push(providerIds(event.patch.payload.auth))
+    })
+    expect(await composition.client.dispatch({ type: "auth.local.remove", id: "ollama" })).toEqual({ ok: true })
+    unsubscribe()
+    expect(published.length).toBeGreaterThan(0)
+    expect(published.at(-1)).not.toContain("ollama")
+  } finally {
     await composition?.dispose({ clientsHold: false })
     persistent.releaseAll()
     await f.close()

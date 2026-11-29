@@ -1,19 +1,19 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { publishCustomProvidersFromConfig } from "../../../../src/orchestration/config/custom-providers.js";
-import { customProviderById, customProviderIds, customProviderModelUnavailableReason, isCustomProviderModel } from "../../../../src/infra/providers/llm/custom-provider-registry.js";
+import { publishCustomProvidersFromConfig, type ConfigProviderSections } from "../../../../src/orchestration/config/custom-providers.js";
+import { customProviderById, customProviderIds, customProviderModelUnavailableReason, customProviderRejections, isCustomProviderModel } from "../../../../src/infra/providers/llm/custom-provider-registry.js";
 import { installCustomProviders } from "../../../helpers/custom-providers.js";
 import { staticOfferingMap } from "../../../../src/infra/providers/llm/access/model-listing-rows.js";
 
-// Validation of the [custom_providers] config section: an invalid entry is
-// warned about and dropped, never fatal, and valid entries land in the
-// registry with their declared wire spellings and defaults applied.
+// Validation of the [custom_providers] and [local_providers] config sections:
+// an invalid entry is warned about and dropped, never fatal, and valid entries
+// land in the registry with their declared wire spellings and defaults applied.
 
 afterEach(() => {
   installCustomProviders([]);
 });
 
-function install(section: Parameters<typeof publishCustomProvidersFromConfig>[0]): readonly string[] {
-  return publishCustomProvidersFromConfig(section).warnings;
+function install(custom: ConfigProviderSections["custom_providers"], local: ConfigProviderSections["local_providers"] = {}): readonly string[] {
+  return publishCustomProvidersFromConfig({ custom_providers: custom, local_providers: local }).warnings;
 }
 
 describe("publishCustomProvidersFromConfig", () => {
@@ -93,9 +93,35 @@ describe("publishCustomProvidersFromConfig", () => {
       alpha: { base_url: "http://localhost:1/v1", models: ["shared-model"] },
       beta: { base_url: "http://localhost:2/v1", models: ["shared-model", "beta-model"] },
     });
-    expect(customProviderById("alpha")?.modelIds.has("shared-model")).toBe(true);
-    expect(customProviderById("beta")?.modelIds.has("shared-model")).toBe(false);
-    expect(customProviderById("beta")?.modelIds.has("beta-model")).toBe(true);
+    expect(customProviderById("alpha")?.modelIds?.has("shared-model")).toBe(true);
+    expect(customProviderById("beta")?.modelIds?.has("shared-model")).toBe(false);
+    expect(customProviderById("beta")?.modelIds?.has("beta-model")).toBe(true);
     expect(warnings.join("\n")).toContain("the first declaration wins");
+  });
+
+  it("installs a local provider from its address alone, taking its models from the endpoint", () => {
+    const warnings = install({}, { ollama: { base_url: "http://localhost:11434/v1" } });
+    expect(warnings).toEqual([]);
+    expect(customProviderById("ollama")).toMatchObject({ section: "local_providers", displayName: "ollama", baseUrl: "http://localhost:11434/v1", modelIds: undefined, contextLimit: 128_000 });
+    expect(customProviderModelUnavailableReason("ollama", "inkling-2-mini:latest")).toBeUndefined();
+  });
+
+  it("takes a custom provider's models from the endpoint when it declares none", () => {
+    install({ groq: { base_url: "https://api.groq.com/openai/v1" } });
+    expect(customProviderById("groq")).toMatchObject({ section: "custom_providers", modelIds: undefined });
+  });
+
+  it("drops a local entry whose id a custom entry or a first-party provider already uses", () => {
+    const warnings = install({ shared: { base_url: "https://proxy.example/v1", models: ["m"] } }, {
+      shared: { base_url: "http://localhost:11434/v1" },
+      openrouter: { base_url: "http://localhost:8080/v1" },
+    });
+    expect(customProviderIds()).toEqual(["shared"]);
+    expect(customProviderById("shared")?.section).toBe("custom_providers");
+    expect(customProviderRejections()).toEqual([
+      { id: "openrouter", section: "local_providers", reason: "\"openrouter\" is a first-party provider id." },
+      { id: "shared", section: "local_providers", reason: "\"shared\" is already declared under [custom_providers]. Give each provider its own id." },
+    ]);
+    expect(warnings.join("\n")).toContain("[local_providers.shared]");
   });
 });

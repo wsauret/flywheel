@@ -4,6 +4,7 @@ import type { FrontendMutation, MutationResult } from "../../../../protocol/runt
 import type { RuntimeModelCatalogRefreshScope } from "../../../../protocol/auth/provider-model-preference-protocol-types.js"
 import type { AuthLoginService } from "./auth-login-service.js"
 import type { RuntimeAuthProfileSelectionService } from "../auth-profile-selection-service.js"
+import type { LocalProviderSetup } from "./local-provider-setup.js"
 
 /** The auth mutations: profile refresh and settlement, protocol logins, account
  *  disconnect and rename, and profile management. Split from the dispatcher
@@ -19,6 +20,8 @@ export interface AuthMutationDeps {
    *  that owns the credentials. */
   readonly authLogin: AuthLoginService
   readonly scheduleCatalogRefresh: (scope: RuntimeModelCatalogRefreshScope) => Promise<void>
+  /** Every client's add and remove of a [local_providers] entry, and the address it suggests. */
+  readonly localProviders: LocalProviderSetup
 }
 
 export function isAuthMutation(mutation: FrontendMutation): mutation is AuthMutation {
@@ -54,6 +57,8 @@ export async function dispatchAuthMutation(deps: AuthMutationDeps, mutation: Aut
       return { ok: false, error: errorMessage(error) }
     }
   }
+  if (mutation.type === "auth.local.add") return deps.localProviders.add(mutation.address, mutation.id)
+  if (mutation.type === "auth.local.remove") return deps.localProviders.remove(mutation.id)
   if (mutation.type === "auth.login" || mutation.type === "auth.login.answer") {
     return mutation.type === "auth.login"
       ? await deps.authLogin.login(mutation)

@@ -58,6 +58,8 @@ Run `flywheel <subcommand> --help` for the details of one subcommand.
 | `flywheel auth logout` | Choose a provider and remove its credentials. |
 | `flywheel auth logout --<provider>` | Remove one provider's credentials. |
 | `flywheel auth logout --provider <id>` | Remove a [custom_providers] entry's credentials. |
+| `flywheel auth add-local <address> [--id <id>]` | Add a self-hosted OpenAI-compatible server, such as Ollama. |
+| `flywheel auth remove-local <id>` | Remove a [local_providers] entry. |
 
 ### `flywheel serve`
 

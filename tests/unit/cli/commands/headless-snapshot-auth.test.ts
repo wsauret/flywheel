@@ -88,19 +88,23 @@ describe("flywheel headless snapshot-auth", () => {
     })
   })
 
-  test("exports the credential of a [custom_providers] entry that the account config declares", async () => {
+  test("exports the credential of a [custom_providers] entry, and nothing for a [local_providers] entry, that the account config declares", async () => {
     const root = temporary("flywheel-snapshot-cli-custom-")
     const directories = { ...testDirectories(root), userDataRoot: join(root, "user-data") }
     mkdirSync(directories.userDataRoot, { recursive: true })
-    writeFileSync(join(directories.userDataRoot, "flywheel.toml"), '[custom_providers.hosted]\nbase_url = "https://hosted.example/v1"\nmodels = ["Vendor/Model-1"]\n')
+    writeFileSync(join(directories.userDataRoot, "flywheel.toml"), '[custom_providers.hosted]\nbase_url = "https://hosted.example/v1"\nmodels = ["Vendor/Model-1"]\n\n[local_providers.ollama]\nbase_url = "http://localhost:11434/v1"\n')
     const access = await new AuthProfileStore(directories.userDataRoot).create("cli-custom-profile", "CLI Custom Profile")
     const lineageId = crypto.randomUUID()
-    access.writeFile("auth.json", JSON.stringify({ hosted: { type: "api_key", key: "hosted-key", lineageId } }))
+    // A key stored while the entry was a [custom_providers] entry serves nothing after the move, so it stays behind.
+    access.writeFile("auth.json", JSON.stringify({ hosted: { type: "api_key", key: "hosted-key", lineageId }, ollama: { type: "api_key", key: "stale-key", lineageId: crypto.randomUUID() } }))
     access.close()
     const output = privateOutput(root)
     const printed = spyOn(process.stdout, "write").mockImplementation(() => true)
     try {
-      await runHeadlessSnapshotAuth(["--auth-profile", "cli-custom-profile", "--provider", "hosted", "--output", output], directories, async (key) => Redacted.make(`resolved-${key}`), await snapshotAuthProviders(directories))
+      const providers = await snapshotAuthProviders(directories)
+      // A headless run serves the local provider with no credential, so the snapshot has nothing to carry for it.
+      expect(providers.find(({ id }) => id === "ollama")?.auth.kind).toBe("none")
+      await runHeadlessSnapshotAuth(["--auth-profile", "cli-custom-profile", "--output", output], directories, async (key) => Redacted.make(`resolved-${key}`), providers)
     } finally {
       printed.mockRestore()
     }

@@ -50,7 +50,7 @@ import type {
 import type { RuntimeModelCatalogRefreshScope, ProviderModelView, RuntimeDeselectAllProviderModelsMutation, RuntimeProviderModelHiddenResult, RuntimeProviderModelsQuery, RuntimeRecheckProviderModelsMutation, RuntimeSetProviderAutoEnableNewModelsMutation, RuntimeSetProviderAutoEnableNewModelsResult, RuntimeSetProviderFreeRoutesMutation, RuntimeSetProviderModelMutation, RuntimeSetProviderModelResult } from "../auth/provider-model-preference-protocol-types.js"
 import type { RuntimeAuthProfileDeletionPreview, RuntimeAuthProfileMutation, RuntimeAuthProfileMutationResult } from "../auth/auth-profile-selection-protocol-types.js"
 import type { RuntimeConfigMutation, RuntimeConfigMutationResult, RuntimeConfigSnapshotResult } from "../settings/runtime-config-protocol-types.js"
-import type { RuntimeAuthLoginMutation, RuntimeAuthLoginResult } from "../auth/auth-login-protocol-types.js"
+import type { LocalProviderAddMutation, LocalProviderAddResult, LocalProviderRemoveMutation, LocalProviderSuggestion, LocalProviderSuggestionQuery, RuntimeAuthLoginMutation, RuntimeAuthLoginResult } from "../auth/auth-login-protocol-types.js"
 import type { SubscriptionSpendConsentMutation, SubscriptionSpendConsentMutationResult } from "../auth/subscription-spend-consent-protocol-types.js"
 import type { RuntimeGitAiAttributionSnapshotResult } from "../git/git-ai-attribution-protocol-types.js"
 import type { RuntimeGitSnapshotResult } from "../git/git-protocol-types.js"
@@ -104,6 +104,7 @@ type RuntimeKernelQuery =
   | { readonly type: "roleSnapshot"; readonly sessionIds: readonly string[] }
   | { readonly type: "authStatusSnapshot"; readonly scope: RuntimeAuthStatusScope }
   | { readonly type: "authProfileDeletionPreview"; readonly id: string }
+  | LocalProviderSuggestionQuery
   | { readonly type: "updateSnapshot" }
   | { readonly type: "restartReadiness" }
   | { readonly type: "moduleSnapshot" }
@@ -152,6 +153,7 @@ export type RuntimeQueryResult<Q extends RuntimeQuery> =
                   : Q extends { readonly type: "roleSnapshot" } ? RuntimeRoleSnapshotResult
                     : Q extends { readonly type: "authStatusSnapshot" } ? RuntimeAuthStatusSnapshotResult
                     : Q extends { readonly type: "authProfileDeletionPreview" } ? RuntimeAuthProfileDeletionPreview
+                    : Q extends LocalProviderSuggestionQuery ? LocalProviderSuggestion
                         : Q extends { readonly type: "updateSnapshot" } ? RuntimeUpdateSnapshotResult
                         : Q extends { readonly type: "restartReadiness" } ? RuntimeRestartReadiness
                           : Q extends { readonly type: "moduleSnapshot" } ? RuntimeModuleSnapshotResult
@@ -478,6 +480,9 @@ export type FrontendMutation =
   /** Sets or clears the label a person gave an account of the profile
    *  `profileId` names, or of the runtime's active profile. */
   | { type: "auth.account.rename"; providerId: string; instanceId: string; label?: string; profileId?: string }
+  /** Adds or removes a [local_providers] entry of the account config (ARCH-PROVIDERS-089). */
+  | LocalProviderAddMutation
+  | LocalProviderRemoveMutation
   | RuntimeAuthProfileMutation
   | RuntimeConfigMutation
   | { type: "settings.set_module"; moduleId: BinaryModule; expected: boolean; enabled: boolean }
@@ -534,6 +539,7 @@ export type MutationResult<C extends FrontendMutation | void = void> =
     : C extends SessionChangesUndo ? SessionChangesUndoResult
     : C extends SessionChangesSetViewed ? SessionChangesSetViewedResult
     : C extends { type: "auth.login" | "auth.login.answer" } ? RuntimeAuthLoginResult
+    : C extends LocalProviderAddMutation ? LocalProviderAddResult
     : C extends RuntimeCommandInvocation ? CommandOutcome
       : C extends WorkflowOperation ? WorkflowOperationResult
       : C extends RuntimeAuthProfileMutation ? RuntimeAuthProfileMutationResult

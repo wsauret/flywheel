@@ -39,7 +39,7 @@ import { errorMessage } from "../../infra/diagnostics/error-message.js";
 import { apiKeyRejectionReason, type AccessProviderDefinition, type BrowserLoginPorts, type DeviceCodeLoginPorts, type ExternalLoginDefinition, type OAuthLoginResult } from "../../infra/providers/llm/access/access-provider.js";
 import type { LauncherScope } from "../../infra/process-supervisor.js";
 import { Log } from "../../infra/diagnostics/log.js";
-import { customProviderRejections } from "../../infra/providers/llm/custom-provider-registry.js";
+import { customProviderById, customProviderRejections, type CustomProviderRejection } from "../../infra/providers/llm/custom-provider-registry.js";
 // Auth reads the credential provider registry alone: a login loads the
 // provider definitions it needs and never a tool or another module. Each read
 // is per call, not at module load: the installed vocabulary includes
@@ -511,7 +511,7 @@ export async function logoutProfileExternalLogins(authDir: string, launcher: Lau
   }
 }
 
-type AuthStatusSource = "stored_key" | "oauth" | "invalid" | "unconfigured" | "misconfigured";
+type AuthStatusSource = "stored_key" | "oauth" | "keyless" | "invalid" | "unconfigured" | "misconfigured";
 
 interface ProviderAuthAccountStatus {
   readonly instanceId: string;
@@ -529,8 +529,12 @@ export interface ProviderAuthStatus {
   readonly source: AuthStatusSource;
   readonly expired?: boolean;
   readonly accounts: readonly ProviderAuthAccountStatus[];
-  /** For a misconfigured [custom_providers] entry: the loader's rejection reason. */
+  /** For a misconfigured [custom_providers] or [local_providers] entry: the loader's rejection reason. */
   readonly detail?: string;
+  /** The id of the [local_providers] entry that this row shows, healthy or rejected, which removing the row deletes. */
+  readonly localProviderId?: string;
+  /** For a misconfigured config entry, which has no provider definition: the name that identifies its table row. */
+  readonly displayName?: string;
   /** Masked tail of a stored API key, so a user can tell which key is connected. */
   readonly keyHint?: string;
   /** For an external login: the program it runs is missing or cannot serve. */
@@ -577,9 +581,21 @@ export interface AuthStatusResult {
   readonly conditions: readonly AuthStoreCondition[];
 }
 
-/** Identifies a rejected config row, never a credential slot. The colon is not valid in a custom provider id. */
-export function rejectedCustomProviderStatusId(id: string): string {
-  return `rejected-custom:${id}`;
+/** Identifies a rejected config row, never a credential slot. The colon is not valid in a provider id, and the table
+ *  is part of the identity, because one id can be rejected in both tables. */
+export function rejectedCustomProviderStatusId(rejection: Pick<CustomProviderRejection, "id" | "section">): string {
+  return `${rejection.section === "local_providers" ? "rejected-local" : "rejected-custom"}:${rejection.id}`;
+}
+
+function rejectedProviderStatus(rejection: CustomProviderRejection): ProviderAuthStatus {
+  return {
+    providerId: rejectedCustomProviderStatusId(rejection),
+    displayName: `[${rejection.section}.${rejection.id}] (rejected)`,
+    source: "misconfigured",
+    accounts: [],
+    detail: rejection.reason,
+    ...(rejection.section === "local_providers" ? { localProviderId: rejection.id } : {}),
+  };
 }
 
 /** An external login's accounts, as its program holds them, with the problems
@@ -608,11 +624,13 @@ export function getAuthStatusWithDiagnostics(authDir: string, load?: AuthStoreLo
     revision,
     providers: [
       ...providers.toSorted((left, right) => left.auth.statusRank - right.auth.statusRank)
-        .map((definition) => isExternalLoginDefinition(definition) ? externalProviderStatus(definition, authDir) : providerStatus(definition.id, store, dropped)),
+        .map((definition): ProviderAuthStatus => isExternalLoginDefinition(definition) ? externalProviderStatus(definition, authDir)
+          : definition.auth.kind === "none" ? { providerId: definition.id, source: "keyless", accounts: [], ...(customProviderById(definition.id)?.section === "local_providers" ? { localProviderId: definition.id } : {}) }
+          : providerStatus(definition.id, store, dropped)),
       ...installedWebAuthProviderDefinitions().map(({ id }) => providerStatus(id, store, dropped)),
-      // Rejected [custom_providers] entries surface here so the auth modal can
+      // Rejected [custom_providers] and [local_providers] entries surface here so the auth modal can
       // show the user what is wrong instead of silently omitting the provider.
-      ...customProviderRejections().map(({ id, reason }): ProviderAuthStatus => ({ providerId: rejectedCustomProviderStatusId(id), source: "misconfigured", accounts: [], detail: reason })),
+      ...customProviderRejections().map(rejectedProviderStatus),
     ],
     diagnostics,
     conditions,

@@ -14,20 +14,33 @@ import { createModelListingClient, type ModelListingClient } from "../../../infr
 import { createModelsClient, type ModelsClient } from "../../../infra/providers/llm/models/models.js";
 import { modelsSnapshotFile } from "../../../infra/platform/files/paths.js";
 import { accessProviderRegistry } from "./access-provider-registry.js";
+import type { AccessProviderDefinition } from "../../../infra/providers/llm/access/access-provider.js";
 
 const listingClients = new Map<string, ModelListingClient>();
+/** A process-local number for each provider definition a listing client was built from. A provider definition is a
+ *  stable value, and a config-declared provider gets a new one when its entry changes, so the number names exactly
+ *  the endpoint, models, and auth strategy that a client lists with. */
+const definitionSerials = new WeakMap<AccessProviderDefinition, number>();
+let nextDefinitionSerial = 0;
+function definitionSerial(definition: AccessProviderDefinition): number {
+  let serial = definitionSerials.get(definition);
+  if (serial === undefined) {
+    serial = nextDefinitionSerial++;
+    definitionSerials.set(definition, serial);
+  }
+  return serial;
+}
 /** Catalog discovery diagnostics already recorded in this process. It
  *  outlives the listing generations an auth change replaces, so an unchanged
  *  unresolved set records once per process. */
 const diagnosedDiscoveries = new Map<string, string>();
 const modelsClients = new Map<string, ModelsClient>();
 
-/** Returns the process-shared listing generation for one account, auth profile, and enabled provider identity.
+/** Returns the process-shared listing generation for one account, auth profile, and enabled provider definitions.
  * Callers must normalize legacy credential lineages before the first catalog read. */
 export function getSharedModelListingClient(userDataRoot: string, authDir: string, composition: FirstPartyModuleComposition): ModelListingClient {
   const providerIdentity = composition.contributions
-    .filter((contribution) => contribution.domain === "providers")
-    .map((contribution) => contribution.id)
+    .flatMap((contribution) => contribution.domain === "providers" ? [`${contribution.id}#${definitionSerial(contribution.value.definition)}`] : [])
     .sort()
     .join("\0");
   const key = `${userDataRoot}\0${authDir}\0${providerIdentity}`;

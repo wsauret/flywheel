@@ -46,10 +46,17 @@ export interface AccountLineage {
   readonly lineage: string;
 }
 
-/** Where a provider's credentials live: a stored key, a stored OAuth credential under `credentialId`, or the
- *  accounts that another program holds inside the auth profile directory `authDir`. */
+/** Where a provider's credentials live: a stored key, a stored OAuth credential under `credentialId`, the
+ *  accounts that another program holds inside the auth profile directory `authDir`, or nowhere, for a self-hosted
+ *  endpoint that takes no credential (ARCH-PROVIDERS-004). */
 export type CredentialStrategy =
   | { readonly kind: "api_key" }
+  | {
+    readonly kind: "none";
+    /** The endpoint's identity, which stands in for a credential lineage: saved model evidence is kept for it and
+     *  ends when the endpoint changes. */
+    readonly lineage: string;
+  }
   | { readonly kind: "oauth"; readonly credentialId: string }
   | {
     readonly kind: "external";

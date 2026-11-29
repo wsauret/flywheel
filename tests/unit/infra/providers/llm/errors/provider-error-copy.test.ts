@@ -2,6 +2,12 @@ import { describe, expect, it } from "bun:test";
 import { boundProviderDetail, classifyApiError, exhaustedProvidersCopy, exhaustedProvidersRecovery, extractProviderErrorDetail, providerErrorProse } from "../../../../../../src/infra/providers/llm/errors/provider-error-copy.js";
 
 describe("classifyApiError", () => {
+  it("offers no /auth action when a keyless server refuses the request", () => {
+    const copy = classifyApiError("403 Forbidden", { name: "Ollama", credential: "keyless" });
+    expect(copy.title).toBe("Request refused");
+    expect(copy.action).toBeUndefined();
+  });
+
   it("delegates auth failures to the auth copy with a /auth action", () => {
     const copy = classifyApiError("401 Incorrect API key provided by OpenAI");
     expect(copy.title).toBe("Authentication failed");

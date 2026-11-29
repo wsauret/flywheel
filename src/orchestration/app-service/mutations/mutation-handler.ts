@@ -30,6 +30,7 @@ export async function dispatchFrontendMutation(
     | { type: "auth.login.decline" }
     | { type: "auth.account.disconnect" }
     | { type: "auth.account.rename" }
+    | { type: "auth.local.add" | "auth.local.remove" }
     | { type: "auth.profile.select" }
     | { type: "auth.profile.create" }
     | { type: "auth.profile.rename" }

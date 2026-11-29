@@ -437,6 +437,9 @@ export function createModalModals(deps: ModalsDeps) {
       renderModal: () => <LazyAuthModal
         view={authModal.authView()}
         disconnect={authModal.disconnectConfirmation()}
+        localServer={authModal.localServer()}
+        onConfirmLocalRemove={authModal.confirmLocalRemove}
+        onCloseLocalServer={authModal.closeLocalServer}
         profileAttemptPending={authModal.profileAttemptPending()}
         rows={authModal.authRows()}
         cursor={authModal.authModalCursor()}

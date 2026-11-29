@@ -90,6 +90,8 @@ export const SUBCOMMANDS: KernelNouns = {
       { syntax: "logout", description: "Choose a provider and remove its credentials." },
       { syntax: "logout --<provider>", description: "Remove one provider's credentials." },
       { syntax: "logout --provider <id>", description: "Remove a [custom_providers] entry's credentials." },
+      { syntax: "add-local <address> [--id <id>]", description: "Add a self-hosted OpenAI-compatible server, such as Ollama." },
+      { syntax: "remove-local <id>", description: "Remove a [local_providers] entry." },
     ],
     dispatch: async (args, directories, launcher) => {
       const { createKeyResolver, createOwnedCredentialCommandRunner } = await import("../infra/providers/auth/resolve-key.js")
@@ -99,6 +101,7 @@ export const SUBCOMMANDS: KernelNouns = {
       const { MODULE_IDS } = await import("../protocol/runtime/module-ids.js")
       const { AUTH_OPERATIONS, runAuth } = await importComposing(() => import("./commands/auth.js"))
       const { createCatalogSettlement } = await importComposing(() => import("../orchestration/auth/catalog-settlement.js"))
+      const { createLocalProviderSetup } = await importComposing(() => import("../orchestration/app-service/auth/login/local-provider-setup.js"))
       const resolveKey = createKeyResolver(createOwnedCredentialCommandRunner(launcher.scope))
       await runAuth([...args], directories, {
         actions: AUTH_OPERATIONS,
@@ -118,6 +121,7 @@ export const SUBCOMMANDS: KernelNouns = {
         // redirected stderr would otherwise receive escape sequences.
         error: (...values) => process.stderr.write(`${values.map(String).join(" ")}\n`),
         exit: process.exit,
+        localProviderSetup: (config) => createLocalProviderSetup({ config }),
       })
     },
   },

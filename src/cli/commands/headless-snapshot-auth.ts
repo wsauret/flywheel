@@ -25,7 +25,7 @@ const REPEATABLE_FLAGS = new Set(["--provider"])
 export async function snapshotAuthProviders(directories: StartupDirectories): Promise<readonly AccessProviderDefinition[]> {
   const runtimeConfig = await createRuntimeConfigOwner({ userDataRoot: directories.userDataRoot, watch: false })
   try {
-    publishCustomProvidersFromConfig(runtimeConfig.snapshot().config.custom_providers)
+    publishCustomProvidersFromConfig(runtimeConfig.snapshot().config)
   } finally {
     await runtimeConfig.dispose()
   }

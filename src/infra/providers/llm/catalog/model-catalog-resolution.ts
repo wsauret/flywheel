@@ -165,6 +165,10 @@ export interface ModelCatalogContribution {
    *  provider shows no model when it has neither a current listing nor valid saved first-party rows. Absent, models.dev
    *  rows stand in for a listing that fails. */
   readonly membership?: "first-party";
+  /** True for a provider whose successful empty listing is its lineup, such as a configured endpoint that serves no
+   *  model now: it then shows no model, and the rows saved from an earlier listing end. Absent, an empty listing is a
+   *  discovery that found nothing usable, and saved rows stand in for it. */
+  readonly emptyListingIsLineup?: true;
   /** The most context, in tokens, that the route serves on the wire `wireModelId`, such as a window below an engine's
    *  own compaction, or undefined for no cap. It bounds each listed row after the models.dev join: a smaller joined
    *  window stays, a larger one is lowered to the cap, and a row that states no window takes the cap. */
@@ -348,6 +352,9 @@ export function resolveModelCatalog(options: ResolveModelCatalogOptions): Resolv
       liveOutcome,
       rows: bounded.kind === "valid" ? bounded.rows : live.rows,
     };
+  }
+  if (liveOutcome === "empty" && options.contribution.emptyListingIsLineup === true) {
+    return { kind: "catalog", provenance: options.firstPartyProvenance ?? "first-party", liveOutcome, rows: [] };
   }
   const members = fallback?.kind === "valid" ? membershipFallback(options.contribution, fallback.rows) : [];
   if (members.length > 0) {

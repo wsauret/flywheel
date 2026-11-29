@@ -59,6 +59,8 @@ const MUTATION_EXPOSURE = {
   "auth.login.decline": "exposed",
   "auth.account.disconnect": "exposed",
   "auth.account.rename": "exposed",
+  "auth.local.add": "exposed",
+  "auth.local.remove": "exposed",
   "auth.profile.select": "exposed",
   "auth.profile.create": "exposed",
   "auth.profile.rename": "exposed",

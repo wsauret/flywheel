@@ -15,6 +15,8 @@ describe("providerSetup", () => {
   it("counts a model provider whose credential can serve as usable", () => {
     expect(providerSetup(view({ group: "model", source: "unconfigured" }, { group: "model", source: "oauth" }))).toBe("usable")
     expect(providerSetup(view({ group: "model", source: "stored_key" }))).toBe("usable")
+    // A local provider takes no credential, so it alone makes a send possible (PI-MODEL-097).
+    expect(providerSetup(view({ group: "model", source: "keyless" }))).toBe("usable")
   })
 
   it("counts an expired or rejected credential as none, since both need the person in /auth", () => {

@@ -45,7 +45,7 @@ function nearestSurvivor(previous: readonly string[], lost: string, survivors: R
 /** The connected accounts whose catalog can be edited, one row per exact target. */
 function targetsOf(providers: readonly AuthProviderStatus[]): readonly TargetChoice[] {
   return providers.flatMap((provider): readonly TargetChoice[] => {
-    if (provider.group !== "model" || (provider.source !== "stored_key" && provider.source !== "oauth")) return []
+    if (provider.group !== "model" || (provider.source !== "stored_key" && provider.source !== "oauth" && provider.source !== "keyless")) return []
     if (provider.kind === "singleton") return [{ label: provider.displayName, target: { kind: "singleton", providerId: provider.providerId } }]
     if (provider.kind !== "subscription") return []
     return provider.accounts.map((account) => ({
