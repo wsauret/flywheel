@@ -398,6 +398,10 @@ export function createAvailabilityAuthority({ dbFile, providerIds }: Availabilit
     : typeof providerIds === "function"
       ? (provider: string) => providerIds().includes(provider)
       : (provider: string) => providerIds.includes(provider);
+  /** Refuses one operation on a provider outside the installed catalog. Every
+   *  operation calls it before its `fail` boundary: a provider id that a config
+   *  reload has not installed yet, or has removed, is a refused request, not
+   *  file corruption, so it never takes the handle for the whole process. */
   const requireInstalledProvider = (provider: string): void => {
     if (!isInstalledProvider(provider)) {
       throw new AvailabilityCorruptError({
@@ -601,7 +605,6 @@ export function createAvailabilityAuthority({ dbFile, providerIds }: Availabilit
   }
 
   function currentRow(opened: Database, key: AvailabilityKey): AvailabilityRow | undefined {
-    requireInstalledProvider(key.provider);
     const raw = opened.query<RawRow, [SelectRowBindings]>(SELECT_ROW).get(keyBindings(key));
     return raw ? decodeRow(raw) : undefined;
   }
@@ -627,9 +630,9 @@ export function createAvailabilityAuthority({ dbFile, providerIds }: Availabilit
 
   return {
     snapshotFor(keys) {
+      for (const key of keys) requireInstalledProvider(key.provider);
       const opened = handle();
       try {
-        for (const key of keys) requireInstalledProvider(key.provider);
         return opened.transaction((): AvailabilitySnapshot => {
           const metadata = readMetadata(opened);
           const encoded = JSON.stringify(keys.map((key) => ({ ...key, profileId: key.scope === "account" ? key.profileId : null, candidateKey: key.scope === "account" ? key.candidateKey : null })));
@@ -642,9 +645,9 @@ export function createAvailabilityAuthority({ dbFile, providerIds }: Availabilit
     },
 
     snapshotForAccount(account) {
+      requireInstalledProvider(account.provider);
       const opened = handle();
       try {
-        requireInstalledProvider(account.provider);
         return opened.transaction((): AvailabilitySnapshot => {
           const metadata = readMetadata(opened);
           const rows = opened.query<RawRow, [SelectRowBindings]>(SELECT_ACCOUNT_ROWS)
@@ -667,6 +670,7 @@ export function createAvailabilityAuthority({ dbFile, providerIds }: Availabilit
     },
 
     commit(observation) {
+      requireInstalledProvider(observation.provider);
       const opened = handle();
       try {
         const result = opened.transaction((): CommitResult => {
@@ -712,6 +716,7 @@ export function createAvailabilityAuthority({ dbFile, providerIds }: Availabilit
     },
 
     claimProbe(claim) {
+      requireInstalledProvider(claim.provider);
       const opened = handle();
       try {
         const result = opened.transaction((): ProbeClaimResult => {
@@ -754,6 +759,7 @@ export function createAvailabilityAuthority({ dbFile, providerIds }: Availabilit
     },
 
     renewProbe(renewal) {
+      requireInstalledProvider(renewal.provider);
       const opened = handle();
       try {
         return opened.transaction((): boolean => {
@@ -772,9 +778,9 @@ export function createAvailabilityAuthority({ dbFile, providerIds }: Availabilit
     },
 
     releaseProbe(release) {
+      requireInstalledProvider(release.provider);
       const opened = handle();
       try {
-        requireInstalledProvider(release.provider);
         opened.query(RELEASE_PROBE).run({ ...keyBindings(release), $fence: release.fence });
         forgetLease(release, release.fence);
       } catch (error) {

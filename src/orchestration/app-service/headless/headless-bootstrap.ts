@@ -132,7 +132,7 @@ export async function runHeadlessBootstrap<T>(
   let runtime: LocalEventStoreRuntime | undefined
   let settleRunOwned: (() => Promise<void>) | undefined
 
-  acquireSharedProviderAvailability(directories.userDataRoot, installedAccessProviderIds())
+  acquireSharedProviderAvailability(directories.userDataRoot, installedAccessProviderIds)
   try {
     workspaceState = prepareWorkspaceState(directories)
     const definitions = createInstalledDefinitionRegistry(directories)

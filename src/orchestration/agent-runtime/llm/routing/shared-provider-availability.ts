@@ -80,8 +80,12 @@ function warnOnProtocolPartition(dbFile: string): void {
  *
  *  This is the only place that may do that work. A client build reads what
  *  this acquired, so no request pays for an open, a schema creation, or
- *  another process finishing either. */
-export function acquireSharedProviderAvailability(userDataRoot: string, providerIds: readonly string[]): ProviderAvailabilityOwner {
+ *  another process finishing either.
+ *
+ *  `providerIds` is read on every check, because a config reload installs
+ *  and removes [local_providers] and [custom_providers] entries while the
+ *  process runs. */
+export function acquireSharedProviderAvailability(userDataRoot: string, providerIds: () => readonly string[]): ProviderAvailabilityOwner {
   if (!shared) {
     const dbFile = availabilityAuthorityDbFile(userDataRoot, AVAILABILITY_PROTOCOL_VERSION);
     warnOnProtocolPartition(dbFile);

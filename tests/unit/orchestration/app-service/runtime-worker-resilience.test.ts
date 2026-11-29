@@ -399,11 +399,25 @@ describe("shared availability authority lifecycle", () => {
     })
   })
 
+  test("a provider that a config reload installs after acquisition is admitted, and a removed one is refused", async () => {
+    await withOwnAccount(async ({ userDataRoot }) => {
+      let installed: readonly string[] = ["openai_api"]
+      const owner = acquireSharedProviderAvailability(userDataRoot, () => installed)
+      const select = () => owner.forCandidates("default", [{ kind: "singleton", providerId: "ollama", spendMode: "direct_api" }]).refreshProjection()
+
+      expect(select).toThrow("Unknown installed access provider id: ollama")
+      installed = ["openai_api", "ollama"]
+      expect(select).not.toThrow()
+      installed = ["openai_api"]
+      expect(select).toThrow("Unknown installed access provider id: ollama")
+    })
+  })
+
   test("acquisition opens the file and creates the schema, and a later selection adds nothing", async () => {
     await withOwnAccount(async ({ userDataRoot, dbFile }) => {
-      const owner = acquireSharedProviderAvailability(userDataRoot, ["openai_api"])
+      const owner = acquireSharedProviderAvailability(userDataRoot, () => ["openai_api"])
 
-      expect(acquireSharedProviderAvailability(userDataRoot, ["openai_api"])).toBe(owner)
+      expect(acquireSharedProviderAvailability(userDataRoot, () => ["openai_api"])).toBe(owner)
       const db = new Database(dbFile)
       expect(db.query<{ name: string }, []>(`select name from sqlite_master where type = 'table' order by name`).all().map((row) => row.name))
         .toEqual(["availability_authority", "availability_state"])

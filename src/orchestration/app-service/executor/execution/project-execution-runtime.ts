@@ -648,7 +648,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   // Acquired here, before this composition accepts a request: the durable
   // availability authority opens its file and creates an absent schema in the
   // composition lifecycle, so no client build and no selection pays for it.
-  scope.own("provider-availability", acquireSharedProviderAvailability(userDataRoot, installedAccessProviderIds()), () => disposeSharedProviderAvailability())
+  scope.own("provider-availability", acquireSharedProviderAvailability(userDataRoot, installedAccessProviderIds), () => disposeSharedProviderAvailability())
   startupTrace("runtime availability authority acquired")
   const client = createFlywheelAppService(deps)
   startupTrace("runtime app service created")

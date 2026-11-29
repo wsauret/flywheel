@@ -54,7 +54,7 @@ export async function runSkillCorpusCleanupForProject(input: SkillCorpusCleanupP
           const authProfile = await resolveHeadlessAuthProfile(new AuthProfileManager({ userDataRoot: directories.userDataRoot, projectRoot: directories.projectRoot, config: () => config }))
           const requestConfig = captureRuntimeConfigRequest(runtimeConfig.snapshot(), authProfile.id)
           const resolveKey = createKeyResolver(createOwnedCredentialCommandRunner(launcher))
-          acquireSharedProviderAvailability(directories.userDataRoot, installedAccessProviderIds())
+          acquireSharedProviderAvailability(directories.userDataRoot, installedAccessProviderIds)
           return withHeadlessProfileRuntime({
             userDataRoot: directories.userDataRoot,
             profile: authProfile,

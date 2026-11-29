@@ -335,10 +335,13 @@ describe("availability authority failure boundary", () => {
     ["release", (authority) => authority.releaseProbe({ ...outsideCatalogKey, fence: 1 })],
   ];
 
-  test.each(catalogOperations)("%s rejects a provider outside the installed catalog", (_operation, invoke) => {
+  test.each(catalogOperations)("%s rejects a provider outside the installed catalog and keeps serving installed ones", (_operation, invoke) => {
     const authority = createAvailabilityAuthority({ dbFile: tempDbFile(), providerIds: ["openai_api"] });
 
     expect(() => invoke(authority)).toThrow(AvailabilityCorruptError);
+    // A provider that a config reload has not installed yet refuses only its own
+    // request; it is not file corruption that takes the handle.
+    expect(authority.commit(exhausted())).toMatchObject({ kind: "committed" });
   });
 
   test("a malformed current-schema row fails closed and leaves the file exactly as it is", () => {

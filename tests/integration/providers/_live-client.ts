@@ -129,7 +129,7 @@ export async function withLiveClient<T>(label: string, use: (run: LiveRun) => Pr
     const composition = route.modules === undefined ? composeRealmModuleSnapshot(selection) : composeRealmModuleSnapshot(selection, route.modules);
     const providers = accessProviderRegistry(composition);
     const classifySlot = credentialSlotClassifier(composition);
-    acquireSharedProviderAvailability(liveDirectories.userDataRoot, installedAccessProviderIds());
+    acquireSharedProviderAvailability(liveDirectories.userDataRoot, installedAccessProviderIds);
     releases.push(() => disposeSharedProviderAvailability());
 
     const providerModels = createProviderModelPreferenceService({ ...unusedProviderModelWrites(),

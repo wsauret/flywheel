@@ -76,7 +76,7 @@ export interface BenchmarkRuntimeComposition {
 }
 
 const PRODUCTION_COMPOSITION: BenchmarkRuntimeComposition = {
-  acquireAvailability: (userDataRoot) => { acquireSharedProviderAvailability(userDataRoot, installedAccessProviderIds()); },
+  acquireAvailability: (userDataRoot) => { acquireSharedProviderAvailability(userDataRoot, installedAccessProviderIds); },
   disposeAvailability: disposeSharedProviderAvailability,
   async prepare(directories, { stored, authProfile: selected, excludedModules = [], definitions: definitionOwner, watchConfig = false }) {
     await using resources = new AsyncDisposableStack();
