@@ -161,7 +161,7 @@ export async function runPair(args: readonly string[], context: RemoteCommandCon
     if (answer.type === "pairing") showCode(answer, io)
     else if (answer.type === "relay" && answer.connection !== lastConnection) {
       lastConnection = answer.connection
-      io.log(answer.connection === "connected" ? "Attached to the relay; waiting for the phone..." : `Relay: ${answer.connection}${answer.lastError ? ` (${answer.lastError})` : ""}`)
+      io.log(answer.connection === "connected" ? "Attached to the relay; waiting for a device..." : `Relay: ${answer.connection}${answer.lastError ? ` (${answer.lastError})` : ""}`)
     } else if (answer.type === "paired" || answer.type === "expired" || answer.type === "stopped") end = answer
   })
   if (!answered) return
@@ -176,7 +176,7 @@ export async function runPair(args: readonly string[], context: RemoteCommandCon
 }
 
 function showCode(window: { readonly code: string; readonly expiresAt: number }, io: RemoteCliIo): void {
-  io.log("Scan this code with your phone's camera, or open the link on the phone:")
+  io.log("Scan this code with your phone's camera, or open the link on a phone or in a browser on another computer:")
   io.log("")
   for (const row of qrCodeRows(window.code)) io.log(`  ${QR_ON}${row}${QR_OFF}`)
   io.log("")

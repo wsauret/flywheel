@@ -211,7 +211,7 @@ describe("root CLI args", () => {
     // Module nouns list from the catalog, one row per verb, in the kernel row layout.
     expect(usage).toContain("  skills why <name>         Trace a skill's loads and writes to sessions and\n                            requests.")
     expect(usage).toContain("  workflow verify <file>    Verify a workflow file compiles and is sound. With\n                            --workflow <id>, replay a workflow read-only.")
-    expect(usage).toContain("  remote projects [forget <root>]\n                            List projects a phone can open, or forget one.")
+    expect(usage).toContain("  remote projects [forget <root>]\n                            List projects a paired device can open, or forget\n                            one.")
     expect(usage).toContain("interactive")
     expect(usage).toContain("FLYWHEEL_PROJECT_ROOT")
     expect(usage).toContain(".flywheel")

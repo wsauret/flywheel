@@ -83,6 +83,7 @@ Every client attaches to the same live session. Start a job in the terminal, fol
 - Your phone connects through a free public relay, with nothing to set up. Your chats are sealed end to end, so the relay cannot read them. [What Flywheel sends over the network](docs/privacy.md#remote-access) lists the connection data that the relay sees. If you prefer, you can run your own relay on your Cloudflare account.
 - Your phone always runs the same client version as your computer, so new features reach it with no app update.
 - From your phone, wake a project that is asleep, or clone a repository onto your machine. Your computer stays awake while your phone uses it.
+- Open the same pairing link in a browser on another computer, and you get the desktop web client there, over the same encrypted relay. Bookmark the page to come back to your last session.
 - `flywheel --remote` drives your main machine from a terminal on another computer.
 - The VS Code extension installs Flywheel for you, also on every SSH host that you open. It opens Flywheel's diff review in an editor tab, with undo for each file.
 

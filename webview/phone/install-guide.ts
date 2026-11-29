@@ -130,7 +130,8 @@ function stepsFor(browser: Browser): BrowserSteps {
 export function installGuideFor(environment: InstallEnvironment): InstallGuide | undefined {
   if (environment.standalone) return undefined
   const browser = detectBrowser(environment)
-  if (environment.canPrompt) return { browser: browser.name, steps: [step("install", "Install Flywheel")], canPrompt: true }
+  const place = browser.os === "ios" || browser.os === "android" ? "home-screen" : "computer"
+  if (environment.canPrompt) return { browser: browser.name, place, steps: [step("install", "Install Flywheel")], canPrompt: true }
   const guide = stepsFor(browser)
-  return { browser: browser.name, steps: guide.steps, canPrompt: false, ...(guide.note === undefined ? {} : { note: guide.note }) }
+  return { browser: browser.name, place, steps: guide.steps, canPrompt: false, ...(guide.note === undefined ? {} : { note: guide.note }) }
 }

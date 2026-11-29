@@ -34,6 +34,20 @@ function localStore(): Pick<Storage, "getItem" | "setItem" | "removeItem"> {
   }
 }
 
+/** Asks the browser to keep this origin's storage, which holds the device key,
+ *  through storage pressure and Safari's deletion of unvisited sites' data,
+ *  so a bookmark of this page stays paired (PI-REMOTE-035). The browser
+ *  decides: Chrome grants it to sites it trusts, such as installed ones, and
+ *  Firefox asks the person once. A refusal or a browser without the API
+ *  leaves the storage as it was. */
+async function keepPairing(): Promise<void> {
+  try {
+    if (!(await navigator.storage.persisted())) await navigator.storage.persist()
+  } catch {
+    // No storage manager here: the storage stays best-effort.
+  }
+}
+
 /** The app the person added to the Home Screen, as opposed to a browser tab. */
 function installed(): boolean {
   return window.matchMedia("(display-mode: standalone)").matches || ("standalone" in navigator && navigator.standalone === true)
@@ -157,16 +171,16 @@ function showPairing(root: HTMLElement, store: PageDeviceStore, request: Pairing
   })
   controls.push(name, link, submit)
   screen(root, (main) => {
-    main.append(element("h1", {}, "Pair this phone with a machine"))
+    main.append(element("h1", {}, "Pair this device with a machine"))
     if (request.unreachable !== undefined) {
       const machine = request.unreachable.machine
       main.append(
-        element("p", { className: "status warn" }, `${machine === undefined ? "Flywheel could not load from the paired machine" : `Flywheel could not load from ${machine}`}. It is asleep or offline. Wake it and try again, or pair this phone with another machine.`),
+        element("p", { className: "status warn" }, `${machine === undefined ? "Flywheel could not load from the paired machine" : `Flywheel could not load from ${machine}`}. It is asleep or offline. Wake it and try again, or pair this device with another machine.`),
         element("button", { type: "button", onclick: () => location.reload() }, "Try again"),
       )
     }
-    const lead = element("p", {}, "On the machine, run ", element("code", {}, "flywheel remote pair"), " or type ", element("code", {}, "/remote"), " in Flywheel, then scan the code it shows.")
-    main.append(lead, element("label", {}, "This phone's name, as the machine will list it", name))
+    const lead = element("p", {}, "On the machine, run ", element("code", {}, "flywheel remote pair"), " or type ", element("code", {}, "/remote"), " in Flywheel, then scan the code it shows or paste its link below.")
+    main.append(lead, element("label", {}, "This device's name, as the machine will list it", name))
     if (navigator.mediaDevices) {
       const scan = element("button", { className: "primary", type: "button", onclick: async () => {
         const read = await scanPairingCode()
@@ -195,6 +209,8 @@ function takePairingCode(): string | undefined {
 async function boot(): Promise<void> {
   const root = pageRoot()
   const store = await openDeviceStore(await takeInstallCarry())
+  if (store.device !== undefined) void keepPairing()
+  store.onRuntimePut(() => { void keepPairing() })
   if (!installed()) await insertManifest(store)
   const page = createPageStart({
     store,

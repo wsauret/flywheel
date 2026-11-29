@@ -43,8 +43,8 @@ function placementDetail(placement: Placement, snapshot: RemoteHostSnapshot, run
   switch (projectStatus(snapshot, runtimeId, placement)) {
     case "open": return { text: "Open", warn: false }
     case "starting": return { text: "Starting Flywheel on the machine...", warn: false }
-    case "failed": return { text: "Could not start Flywheel on the machine. Tap to try again.", warn: true }
-    case "asleep": return { text: "Asleep. Tap to start.", warn: false }
+    case "failed": return { text: "Could not start Flywheel on the machine. Open it to try again.", warn: true }
+    case "asleep": return { text: "Asleep. Open to start.", warn: false }
   }
 }
 
@@ -108,15 +108,15 @@ function RuntimeList(props: { readonly remote: RemoteHostCapability; readonly sn
   const forgetKey = (runtime: RemoteRuntimeSummary) => actionKey("remote.forget-machine", runtime.runtimeId)
   const forgetProjectKey = (placement: Placement) => actionKey("remote.forget-project", placement.id)
   const forget = async (runtime: RemoteRuntimeSummary) => {
-    const confirmed = await client.confirm({ title: `Forget ${runtime.label}?`, detail: "This phone will no longer be able to reach it. Pair again from the machine to restore access.", confirmLabel: "Forget", destructive: true }, controller.signal)
+    const confirmed = await client.confirm({ title: `Forget ${runtime.label}?`, detail: "This device will no longer be able to reach it. Pair again from the machine to restore access.", confirmLabel: "Forget", destructive: true }, controller.signal)
     if (confirmed && !controller.signal.aborted) await client.actions.run(forgetKey(runtime), () => props.remote.forget(runtime.runtimeId))
   }
-  // The runtime this phone is attached to speaks for its machine: its remote
+  // The runtime this device is attached to speaks for its machine: its remote
   // view says whether that machine starts runtimes for phones, and it takes the
   // request to stop offering one of that machine's projects.
   const attachedTo = (runtime: RemoteRuntimeSummary) => props.snapshot.selected?.runtimeId === runtime.runtimeId ? client.state().modules.remote : undefined
   const forgetProject = async (placement: Placement) => {
-    const confirmed = await client.confirm({ title: `Stop offering ${placement.projectLabel}?`, detail: "Phones will no longer be able to start Flywheel for this project. Opening it on the machine while paired offers it again.", confirmLabel: "Stop offering", destructive: true }, controller.signal)
+    const confirmed = await client.confirm({ title: `Stop offering ${placement.projectLabel}?`, detail: "Paired devices will no longer be able to start Flywheel for this project. Opening it on the machine while paired offers it again.", confirmLabel: "Stop offering", destructive: true }, controller.signal)
     if (!confirmed || controller.signal.aborted) return
     await client.actions.run(forgetProjectKey(placement), async () => {
       const result = await client.connection.dispatch({ type: "remote.project.forget", placementId: placement.id })
@@ -204,10 +204,10 @@ function PairPanel(props: { readonly remote: RemoteHostCapability; readonly snap
     <div class="pair-panel">
       <p class="pair-lead">On the machine, run <code>flywheel remote pair</code> or type <code>/remote</code> in Flywheel, then scan the code it shows.</p>
       <div class="pair-name">
-        <span>This phone's name, as the machine will list it</span>
-        <SheetField label="This phone's name" value={props.snapshot.deviceLabel} fullWidth
+        <span>This device's name, as the machine will list it</span>
+        <SheetField label="This device's name" value={props.snapshot.deviceLabel} fullWidth
           working={client.actions.working(actionKey("remote.phone-label"))}
-          onCommit={(label) => client.actions.run(actionKey("remote.phone-label"), () => props.remote.setLabel(label), (cause) => client.report("warning", `Flywheel could not name this phone: ${cause instanceof Error ? cause.message : String(cause)}`))} />
+          onCommit={(label) => client.actions.run(actionKey("remote.phone-label"), () => props.remote.setLabel(label), (cause) => client.report("warning", `Flywheel could not name this device: ${cause instanceof Error ? cause.message : String(cause)}`))} />
       </div>
       <div class="pair-actions">
         <Show when={props.remote.scan}>
@@ -230,7 +230,7 @@ export function RuntimesStage(props: { readonly remote: RemoteHostCapability }) 
   return (
     <div class="stage stage-runtimes">
       <Mark />
-      <div class="stage-title">{snapshot().runtimes.length === 0 ? "Pair this phone with a machine" : "Choose a project"}</div>
+      <div class="stage-title">{snapshot().runtimes.length === 0 ? "Pair this device with a machine" : "Choose a project"}</div>
       <Show when={snapshot().runtimes.length > 0 ? snapshot().install : undefined}>
         {(guide) => <InstallGuide guide={guide()} onPrompt={props.remote.promptInstall} />}
       </Show>
@@ -238,7 +238,7 @@ export function RuntimesStage(props: { readonly remote: RemoteHostCapability }) 
         <RuntimeList remote={props.remote} snapshot={snapshot()} />
       </Show>
       <PairPanel remote={props.remote} snapshot={snapshot()} />
-      <p class="stage-note">The machine lists this phone under Remote as <strong>{snapshot().deviceLabel}</strong> and can unpair it at any time.</p>
+      <p class="stage-note">The machine lists this device under Remote as <strong>{snapshot().deviceLabel}</strong> and can unpair it at any time.</p>
     </div>
   )
 }
@@ -252,7 +252,7 @@ export function RuntimesSheet(props: { readonly remote: RemoteHostCapability }) 
       <Show when={snapshot().runtimes.length > 0 ? snapshot().install : undefined}>
         {(guide) => <InstallGuide guide={guide()} onPrompt={props.remote.promptInstall} />}
       </Show>
-      <Show when={snapshot().runtimes.length > 0} fallback={<SheetEmpty>No machine is paired with this phone.</SheetEmpty>}>
+      <Show when={snapshot().runtimes.length > 0} fallback={<SheetEmpty>No machine is paired with this device.</SheetEmpty>}>
         <RuntimeList remote={props.remote} snapshot={snapshot()} onSelected={client.closeSheet} />
       </Show>
       <PairPanel remote={props.remote} snapshot={snapshot()} />

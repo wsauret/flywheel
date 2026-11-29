@@ -19,15 +19,15 @@ export function PushGuide(props: { readonly visible: boolean }) {
         <Show when={registration.snapshot()?.install}>{(guide) => <InstallGuide guide={guide()} onPrompt={client.host.capabilities.remote?.promptInstall} onDismiss={registration.dismiss} forceVisible />}</Show>
       </Match>
       <Match when={registration.state().kind !== "install"}>
-        <section class="install-guide" aria-label="Phone notifications">
+        <section class="install-guide" aria-label="Notifications">
           <h3 class="install-title">Notifications</h3>
           <p class="install-lead">
             <Switch>
-              <Match when={registration.state().kind === "permission"}>Turn on notifications so this phone tells you when a chat needs you.</Match>
-              <Match when={registration.state().kind === "denied"}>This phone blocks notifications from Flywheel. {client.host.capabilities.push?.settingsInstructions ?? "Allow them for Flywheel in this phone's settings."}</Match>
+              <Match when={registration.state().kind === "permission"}>Turn on notifications so this device tells you when a chat needs you.</Match>
+              <Match when={registration.state().kind === "denied"}>This device blocks notifications from Flywheel. {client.host.capabilities.push?.settingsInstructions ?? "Allow them for Flywheel in this browser's settings."}</Match>
               <Match when={registration.state().kind === "move"}>{(() => {
                 const state = registration.state()
-                return state.kind === "move" ? `This phone gets notifications from ${state.machine ?? "another machine"}. Get them from ${selectedMachine()} instead.` : ""
+                return state.kind === "move" ? `This device gets notifications from ${state.machine ?? "another machine"}. Get them from ${selectedMachine()} instead.` : ""
               })()}</Match>
               <Match when={registration.state().kind === "unavailable"}>This browser cannot show notifications.</Match>
               <Match when={registration.state().kind === "failed"}>{(() => {

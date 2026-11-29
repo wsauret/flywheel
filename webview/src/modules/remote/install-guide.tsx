@@ -71,8 +71,13 @@ export function InstallGuide(props: { readonly guide: InstallGuideSnapshot; read
     <Show when={props.forceVisible || !dismissed()}>
       <section class="install-guide" aria-labelledby="install-title">
         <div class="install-text">
-          <h3 class="install-title" id="install-title">Put Flywheel on your Home Screen</h3>
-          <p class="install-lead">Notifications reach the installed app, and it opens full screen. A browser tab does neither.</p>
+          <Show when={props.guide.place === "computer"} fallback={<>
+            <h3 class="install-title" id="install-title">Put Flywheel on your Home Screen</h3>
+            <p class="install-lead">Notifications reach the installed app, and it opens full screen. A browser tab does neither.</p>
+          </>}>
+            <h3 class="install-title" id="install-title">Install Flywheel as an app</h3>
+            <p class="install-lead">The app opens in its own window and stays paired. A bookmark of this page also reopens your last session, until the browser clears this site's data.</p>
+          </Show>
         </div>
         <Show when={props.guide.note}>{(note) => <p class="install-note">{note()}</p>}</Show>
         <Show when={props.guide.steps.length > 0}>

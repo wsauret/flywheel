@@ -126,6 +126,10 @@ Every change to the phone app reaches an installed app the next time it opens. N
 
 An installed phone app pairs with another machine from its own machines list by scanning the machine's code. Wherever the machine shows a pairing code, it tells a person whose phone already has Flywheel installed to scan the code from inside the app.
 
+## PI-REMOTE-035: A browser on another computer works like the local page
+
+A browser on another computer pairs through the same link as a phone and shows the desktop layout. Where the device's main pointer is a mouse or trackpad, the client uses the desktop text size and offers keyboard shortcuts. A bookmark of the hosted page reopens the paired machine and its last session. The page asks the browser to keep its pairing, and on a computer it offers to install the page as an app, which keeps the pairing when a browser tab could lose it. Wording names a device, not a phone, wherever a computer can see it.
+
 ## PI-REMOTE-016: A terminal on another machine reaches the runtime through the relay
 
 A paired terminal on another machine lists the projects of the runtime's machine as open or asleep, and opens or wakes them. It opens one through the remote option or an added answer to its directory question, and creates nothing in a local project directory. A terminal on an older release than the machine updates itself to the machine's release and continues. A newer terminal says the machine has not updated yet and attaches once it has. A terminal on the runtime's own machine attaches locally without the relay. A remote terminal never stops, replaces, or retires that machine's runtime.

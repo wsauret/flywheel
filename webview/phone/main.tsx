@@ -203,6 +203,9 @@ async function main(): Promise<void> {
       ...(root.dataset.clientIdentity === undefined ? {} : { clientIdentity: root.dataset.clientIdentity }),
       ...(root.dataset.hostContract === undefined ? {} : { hostContract: Number(root.dataset.hostContract) }),
       capabilities: {
+        // A mouse or trackpad as the main pointer means a computer, whose
+        // keyboard takes the client's chords (PI-REMOTE-035).
+        ...(window.matchMedia("(pointer: fine)").matches ? { keyboardShortcuts: true as const } : {}),
         writeClipboardText: (text) => navigator.clipboard.writeText(text),
         openExternal: async (url) => {
           window.open(url, "_blank", "noopener")

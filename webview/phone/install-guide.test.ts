@@ -59,7 +59,8 @@ describe("installGuideFor", () => {
 
   test("a browser holding an install prompt gets one tap on our own button, named for that browser", () => {
     const guide = installGuideFor(env(UA.androidChrome, { canPrompt: true }))
-    expect(guide).toEqual({ browser: "Chrome", steps: [{ glyph: "install", label: "Install Flywheel" }], canPrompt: true })
+    expect(guide).toEqual({ browser: "Chrome", place: "home-screen", steps: [{ glyph: "install", label: "Install Flywheel" }], canPrompt: true })
+    expect(installGuideFor(env(UA.windowsEdge, { canPrompt: true }))?.place).toBe("computer")
   })
 
   test("every iPhone browser installs through the share sheet, and the guide says where that browser keeps it", () => {
@@ -97,5 +98,13 @@ describe("installGuideFor", () => {
     expect(firefox?.steps).toEqual([])
     expect(firefox?.note).toMatch(/does not install web apps/)
     expect(firefox?.browser).toBe("Firefox")
+  })
+
+  test("a phone or tablet installs to its Home Screen and a computer installs an app window", () => {
+    expect(installGuideFor(env(UA.iosSafari))?.place).toBe("home-screen")
+    expect(installGuideFor(env(UA.iPadDesktopMode, { maxTouchPoints: 5 }))?.place).toBe("home-screen")
+    expect(installGuideFor(env(UA.androidChrome))?.place).toBe("home-screen")
+    expect(installGuideFor(env(UA.macSafari))?.place).toBe("computer")
+    expect(installGuideFor(env(UA.windowsFirefox))?.place).toBe("computer")
   })
 })

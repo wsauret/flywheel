@@ -37,7 +37,7 @@ export function RemoteSheet() {
                 ? allowed("remote.process_initiation.set")
                   ? "Flywheel could not read the installed service state. Repair registers and starts the service."
                   : "Flywheel could not read the installed service state. Run `flywheel serve install` on this machine. If that command also fails, report a bug."
-                : allowed("remote.process_initiation.set") ? "A paired phone can start Flywheel for a known project while the machine is awake."
+                : allowed("remote.process_initiation.set") ? "A paired device can start Flywheel for a known project while the machine is awake."
                   : `On the machine, run flywheel serve ${processInitiation() === "on" ? "uninstall" : "install"} to turn this ${processInitiation() === "on" ? "off" : "on"}.`}
               <Show when={remote().lingerOffFor}>{(user) => <span class="remote-notice warn">{lingerNotice(user())}</span>}</Show>
             </>}>

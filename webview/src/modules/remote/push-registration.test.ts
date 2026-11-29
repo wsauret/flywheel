@@ -34,7 +34,7 @@ function mount(initialPermission: NotificationPermission | "unavailable", input:
   let prompts = 0
   const diagnostics: unknown[] = []
   const h = createRoot((dispose) => {
-    let snapshot: RemoteHostSnapshot = { deviceLabel: "Phone", runtimes: [{ runtimeId: "other", label: "Studio", relay: "relay", placements: [], presence: "online" }, { runtimeId: "ours", label: "Laptop", relay: "relay", placements: [], presence: "online" }], selected: input.unselected ? undefined : { runtimeId: "ours", placementId: input.placementId ?? "project" }, pairing: { status: "idle" }, ...(input.install ? { install: { browser: "Safari", steps: [], canPrompt: false } } : {}) }
+    let snapshot: RemoteHostSnapshot = { deviceLabel: "Phone", runtimes: [{ runtimeId: "other", label: "Studio", relay: "relay", placements: [], presence: "online" }, { runtimeId: "ours", label: "Laptop", relay: "relay", placements: [], presence: "online" }], selected: input.unselected ? undefined : { runtimeId: "ours", placementId: input.placementId ?? "project" }, pairing: { status: "idle" }, ...(input.install ? { install: { browser: "Safari", place: "home-screen", steps: [], canPrompt: false } } : {}) }
     const listeners = new Set<(snapshot: RemoteHostSnapshot) => void>()
     const capabilities: HostCapabilities = {
       remote: { deviceId: "phone", snapshot: () => snapshot, onChange: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } }, pair: async () => {}, setLabel: async () => {}, select: () => {}, forget: async () => {}, createProject: async (runtimeId) => ({ runtimeId, placementId: "created" }) },

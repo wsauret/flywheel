@@ -11,9 +11,9 @@ function remoteVerb(syntax: string, description: string, run: (cli: RemoteCli, a
 export const remoteNoun = {
   usage: REMOTE_USAGE,
   verbs: {
-    pair: remoteVerb("pair [--relay <url>]", "Show a code that pairs a phone with this machine.", (cli, args, context) => cli.runPair(args, context)),
-    devices: remoteVerb("devices [revoke <id>]", "List paired phones, or revoke one.", (cli, args, context) => cli.runDevices(args, context)),
-    projects: remoteVerb("projects [forget <root>]", "List projects a phone can open, or forget one.", (cli, args, context) => cli.runProjects(args, context)),
+    pair: remoteVerb("pair [--relay <url>]", "Show a code that pairs a phone or a browser with this machine.", (cli, args, context) => cli.runPair(args, context)),
+    devices: remoteVerb("devices [revoke <id>]", "List paired devices, or revoke one.", (cli, args, context) => cli.runDevices(args, context)),
+    projects: remoteVerb("projects [forget <root>]", "List projects a paired device can open, or forget one.", (cli, args, context) => cli.runProjects(args, context)),
     status: remoteVerb("status", "Show relay, paired device, and process initiation status.", (cli, _args, { directories, launcher }) => cli.runStatus(directories, launcher)),
     // This terminal is the device here, which this machine's own remote
     // access setting does not govern.

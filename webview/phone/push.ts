@@ -43,7 +43,7 @@ export function createPushCapability(): PushHostCapability {
     state: () => available ? Notification.permission : "unavailable",
     settingsInstructions: detectBrowser(navigator).os === "ios"
       ? "Open Settings > Notifications > Flywheel > Allow Notifications."
-      : "Allow them for Flywheel in this phone's settings.",
+      : "Allow them for Flywheel in this browser's site settings.",
     async current() {
       if (!available) return undefined
       const existing = await (await worker()).pushManager.getSubscription()

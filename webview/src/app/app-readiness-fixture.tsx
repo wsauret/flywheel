@@ -37,7 +37,7 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
   const live = { id: "project", projectLabel: "Project", version: "test", protocolVersion: 2, state: "live" } as const
   let remoteSnapshot: RemoteHostSnapshot = {
     deviceLabel: "Phone", selected, pairing: { status: "idle" },
-    install: { browser: "Safari", steps: [{ glyph: "share", label: "Share" }, { glyph: "add-home", label: "Add to Home Screen" }], canPrompt: false },
+    install: { browser: "Safari", place: "home-screen", steps: [{ glyph: "share", label: "Share" }, { glyph: "add-home", label: "Add to Home Screen" }], canPrompt: false },
     runtimes: [{ runtimeId: "machine", label: "Machine", relay: "wss://example.invalid", placements: [live], presence: "online" }],
   }
   const remote: RemoteHostCapability = {

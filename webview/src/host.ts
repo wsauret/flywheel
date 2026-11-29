@@ -41,10 +41,13 @@ export interface InstallStep {
 /** How this page becomes an installed app. Present only while it runs in a
  *  browser tab: an installed app has nothing to guide. `browser` names the
  *  browser the steps are written for, so the person can see the guide is
- *  theirs. `canPrompt` means the host can open the platform's install prompt
- *  itself. `note` replaces the steps when the browser cannot install at all. */
+ *  theirs. `place` says where the installed app lives: a phone's Home Screen,
+ *  or a computer's own app window. `canPrompt` means the host can open the
+ *  platform's install prompt itself. `note` replaces the steps when the
+ *  browser cannot install at all. */
 export interface InstallGuide {
   readonly browser: string
+  readonly place: "home-screen" | "computer"
   readonly steps: readonly InstallStep[]
   readonly canPrompt: boolean
   readonly note?: string

@@ -35,7 +35,7 @@ export interface RemoteModalProps {
  *  alone, because the code is the whole credential and the person is holding
  *  a phone up to it. Otherwise it is the remote state: first what keeps
  *  remote access from working, with its cause, then whether a phone can start
- *  Flywheel here, the paired phones, and the projects a phone can open.
+ *  Flywheel here, the paired devices, and the projects a paired device can open.
  *  Every line shares one name column, so details read as one column too.
  *  Relay reachability is the composer border's reading, not repeated here. */
 
@@ -67,7 +67,7 @@ export function RemoteModal(props: RemoteModalProps) {
     const window = pairing()
     if (!window) return ""
     const seconds = Math.max(0, Math.round((window.expiresAt - props.now) / 1000))
-    return `Scan with your phone's camera, or open the link on the phone. The code expires in ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}.`
+    return `Scan with your phone's camera, or open the link on a phone or in a browser on another computer. The code expires in ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}.`
   })
   // A code the terminal cannot show whole is not scannable, and a modal taller
   // than the screen hides its own footer; the link alone is then the way in.
@@ -129,7 +129,7 @@ export function RemoteModal(props: RemoteModalProps) {
             </>}</Show>
             <Heading text="Devices" theme={theme} />
             <scrollbox maxHeight={Math.max(1, listMaxHeight() - 8 - noticeRows() - problemRows())} scrollbarOptions={{ visible: false }}>
-              <Show when={devices().length > 0} fallback={<Note text="None paired. Press p to pair a phone." theme={theme} />}>
+              <Show when={devices().length > 0} fallback={<Note text="None paired. Press p to pair a phone or a browser." theme={theme} />}>
                 <Key each={devices()} by="id">{(device, index) => (
                   <box selectable={false} backgroundColor={props.cursor === index() ? theme.backgroundElement : undefined} paddingLeft={2} paddingRight={1} onMouseDown={() => props.onSelect(index())}>
                     <Show when={props.rename?.deviceId === device().id ? props.rename : undefined} fallback={
@@ -163,12 +163,12 @@ export function RemoteModal(props: RemoteModalProps) {
         const linkHover = useHoverHighlight()
         return (
           <box flexDirection="column" paddingLeft={PAIRING_INSET} paddingRight={PAIRING_INSET}>
-            <text fg={theme.text}>Pair a phone</text>
+            <text fg={theme.text}>Pair a device</text>
             <text fg={theme.textMuted}>{lead()}</text>
             <text fg={theme.textMuted}>{PAIR_FROM_INSTALLED_APP}</text>
             <Show when={view()?.lastError}>{(error) => <text fg={theme.warning}>{error()}</text>}</Show>
             <box height={1} />
-            <Show when={codeFits()} fallback={<text fg={theme.warning}>Enlarge the terminal to show the code, or open this link on the phone:</text>}>
+            <Show when={codeFits()} fallback={<text fg={theme.warning}>Enlarge the terminal to show the code, or open this link on a phone or in a browser on another computer:</text>}>
               <QrCode text={window().code} />
             </Show>
             <box height={1} />

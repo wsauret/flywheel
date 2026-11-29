@@ -3,14 +3,17 @@
    geometry. The scanner overlay is the one host-owned surface, and it uses the
    same tokens. */
 
-:root {
-  /* The phone's own type scale: one step larger than the editor's, because a
-     phone is read at arm's length. */
-  --fw-text-2xs: 11px;
-  --fw-text-xs: 12px;
-  --fw-text-sm: 13px;
-  --fw-text: 15px;
-  --fw-text-lg: 17px;
+/* The touch type scale: one step larger than the editor's, because a phone is
+   read at arm's length. A device whose main pointer is a mouse or trackpad is
+   a computer, and keeps the local page's scale (PI-REMOTE-035). */
+@media not (pointer: fine) {
+  :root {
+    --fw-text-2xs: 11px;
+    --fw-text-xs: 12px;
+    --fw-text-sm: 13px;
+    --fw-text: 15px;
+    --fw-text-lg: 17px;
+  }
 }
 
 html, body {

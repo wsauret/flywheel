@@ -83,7 +83,7 @@ test("machine and placement actions retain their nodes while labels and presence
     assert.ok(mounted.elements().includes(machine))
     assert.match(mounted.text(), /Current machine/)
     assert.match(mounted.text(), /checking/)
-    assert.match(mounted.text(), /Asleep\. Tap to start\./)
+    assert.match(mounted.text(), /Asleep\. Open to start\./)
     const click = project.properties.onClick
     if (typeof click === "function") click()
     await Promise.resolve()
@@ -107,12 +107,12 @@ test("the phone name commits once when finished or closed and returns to the sav
     const mounted = mountSemanticRows("machines", { modules: {} }, { snapshot, setLabel: () => pending.promise })
     let disposed = false
     try {
-      const edit = mounted.elements().find(node => String(node.properties["aria-label"]).startsWith("This phone's name:"))
+      const edit = mounted.elements().find(node => String(node.properties["aria-label"]).startsWith("This device's name:"))
       assert.ok(edit)
       const open = edit.properties.onClick
       if (typeof open === "function") open()
       for (let turn = 0; turn < 2; turn++) await Promise.resolve()
-      const input = mounted.elements().find(node => node.properties["aria-label"] === "This phone's name")
+      const input = mounted.elements().find(node => node.properties["aria-label"] === "This device's name")
       assert.ok(input)
       const change = input.properties.onInput
       if (typeof change === "function") change({ currentTarget: { value: "New phone" } })

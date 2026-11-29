@@ -141,9 +141,9 @@ Run `flywheel <subcommand> --help` for the details of one subcommand.
 
 | Command | Description |
 | --- | --- |
-| `flywheel remote pair [--relay <url>]` | Show a code that pairs a phone with this machine. |
-| `flywheel remote devices [revoke <id>]` | List paired phones, or revoke one. |
-| `flywheel remote projects [forget <root>]` | List projects a phone can open, or forget one. |
+| `flywheel remote pair [--relay <url>]` | Show a code that pairs a phone or a browser with this machine. |
+| `flywheel remote devices [revoke <id>]` | List paired devices, or revoke one. |
+| `flywheel remote projects [forget <root>]` | List projects a paired device can open, or forget one. |
 | `flywheel remote status` | Show relay, paired device, and process initiation status. |
 | `flywheel remote machines [add\|forget]` | List, pair with, or forget the machines this terminal opens projects on. |
 
