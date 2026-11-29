@@ -179,12 +179,21 @@ describe("SessionTranscriptProjection child indexes", () => {
       const interrupted = await cache.projectBlock(sessionId, live)
       expect(interrupted).toMatchObject({ kind: "agentGroup", status: "paused", pausedBy: "runtime", duration: 4_000 })
       expect(interrupted).not.toHaveProperty("activeStartedAt")
+      // A card this projection stated while the run was live, such as the copy
+      // a client holds, states the pause again with no stale start.
+      const restated = await cache.projectBlock(sessionId, { ...live, status: "active", duration: 1_000, activeStartedAt: Date.now() - 1_000 })
+      expect(restated).toMatchObject({ status: "paused", pausedBy: "runtime", duration: 4_000 })
+      expect(restated).not.toHaveProperty("activeStartedAt")
 
       store.append({ aggregateId: "workflow:workflow-child", sessionId: "workflow-child", type: "queue.state.changed", version: 1, timestamp: 1, actor: "flywheel", payload: { status: "running", cursor: 0 } })
       expect(await cache.projectBlock(sessionId, live)).toMatchObject({ status: "active", duration: 4_000 })
 
-      // The workflow's result settles the card; the summary no longer states it.
-      expect(await cache.projectBlock(sessionId, { ...live, status: "completed" })).toMatchObject({ status: "completed" })
+      // A copy that settled as failed or completed before a Resume continued
+      // the run states the run as it is now, with no stale failure.
+      const resumed = await cache.projectBlock(sessionId, { ...live, status: "error", failure: { title: "Workflow failed", message: "An agent failed.", guidance: "Resume the run." } })
+      expect(resumed).toMatchObject({ status: "active", duration: 4_000 })
+      expect(resumed).not.toHaveProperty("failure")
+      expect(await cache.projectBlock(sessionId, { ...live, status: "completed" })).toMatchObject({ status: "active" })
     } finally {
       await cache.dispose()
     }

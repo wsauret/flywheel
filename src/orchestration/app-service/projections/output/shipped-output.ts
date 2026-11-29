@@ -53,6 +53,11 @@ export interface ShippedOutput {
    *  returns its result. `range` names the blocks and streaming text the read
    *  served. */
   serve<T>(sessionId: string, read: () => Promise<T>, range: (result: T) => HydratedOutputRange): Promise<T>
+  /** Calls `listener` with each range that a `serve` of a watched session
+   *  gave its clients, once this owner counts the range as held. A read that
+   *  a rebase or the end of the output voided calls nothing. Returns the
+   *  unsubscribe. */
+  onServed(listener: (sessionId: string, range: HydratedOutputRange) => void): () => void
   /** Makes the session's clients reread their windows, and forgets the copies
    *  they held: the session's block coordinates changed, or a drained change
    *  could not ship. */
@@ -118,6 +123,7 @@ interface SessionCopies {
  *  there ships whole and the next resync truncates what the read added. */
 export function createShippedOutput(deps: { readonly publish: (input: RuntimeUiPatchInput) => RuntimeUiPatch }): ShippedOutput {
   const sessions = new Map<string, SessionCopies>()
+  const servedListeners = new Set<(sessionId: string, range: HydratedOutputRange) => void>()
   // Undefined until the first statement: an executor that no account
   // serves, such as a headless run, ships every session.
   let watched: ReadonlySet<string> | undefined
@@ -146,13 +152,21 @@ export function createShippedOutput(deps: { readonly publish: (input: RuntimeUiP
         const result = await read()
         // A rebase or the end of the output during the read voided these
         // copies, and with them what the read served.
-        if (sessions.get(sessionId) === copies) reconcile(copies, range(result))
+        if (sessions.get(sessionId) === copies) {
+          const served = range(result)
+          reconcile(copies, served)
+          for (const listener of servedListeners) listener(sessionId, served)
+        }
         return result
       } finally {
         copies.reads -= 1
         // A read of a session that never shipped leaves nothing to keep.
         if (copies.reads === 0 && copies.blocks.size === 0 && copies.streaming.size === 0 && copies.heldEnd === undefined && copies.streamingOutputChars === 0 && sessions.get(sessionId) === copies) sessions.delete(sessionId)
       }
+    },
+    onServed(listener) {
+      servedListeners.add(listener)
+      return () => { servedListeners.delete(listener) }
     },
     rebase(sessionId) {
       deps.publish({ cursor: outputCursor(sessionId), payload: { kind: "runtime.invalidate", reason: "rebase" } })

@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test"
 import { resolve } from "node:path"
 import { createSessionStore } from "../../../../src/orchestration/session-store/store.js"
 import { createOutputProjection } from "../../../../src/orchestration/app-service/projections/output/output-projection.js"
-import type { AnyBlock } from "../../../../src/infra/substrate/events/output-blocks.js"
+import { projectFrontendOutputBlock } from "../../../../src/orchestration/app-service/projections/output/frontend-output-blocks.js"
+import type { AgentGroupBlock, AnyBlock } from "../../../../src/infra/substrate/events/output-blocks.js"
+import type { FrontendOutputBlock } from "../../../../src/protocol/runtime/app-service-types.js"
 import { EventReaderService } from "../../../../src/infra/substrate/store/event-store-effect.js"
 import { asAsyncEventReadSurface, type AsyncEventStateReadSurface, type StoredFact } from "../../../../src/infra/substrate/store/event-store-types.js"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
@@ -81,33 +83,53 @@ describe("output projection child cards", () => {
   // A workflow card states its run's time from whether its agents run and
   // from its workflow's control, so it follows both while its parent idles.
   // A refused resume retires the continuation row and commits nothing, so
-  // the card of a run that read as owed follows the retirement itself.
-  test.each(["agent", "workflow", "continuation"] as const)("a workflow card follows a change of its %s", async (source) => {
+  // the card of a run that read as owed follows the retirement itself. A
+  // card below the runtime view, which a client read from history, follows
+  // its workflow as a card of the view does: it projects again from the copy
+  // the client holds, so no refresh reads the history, however long it is.
+  test.each((["view", "history"] as const).flatMap((placement) => (["agent", "workflow", "continuation"] as const).map((source) => [placement, source] as const)))("a workflow card in the %s follows a change of its %s", async (placement, source) => {
     const store = createSessionStore(runtime, runtime.runSync(EventReaderService))
     const s = sink()
     let projections = 0
     let duration = 0
     let stored: (events: readonly StoredFact[]) => void = () => {}
     let retired: (sessionId: string) => void = () => {}
+    const card: AnyBlock = { kind: "tool", id: "launch", name: "workflow", presentation: { name: "Workflow", detail: "Run" }, status: "pending", timestamp: 1 }
+    const workflowCard = (seconds: number): AnyBlock => ({ kind: "agentGroup", containerKind: "workflow", id: card.id, toolUseId: card.id, label: "Run", description: "", children: [], totalToolCount: 0, status: "active", timestamp: 1, linkUri: "flywheel://workflow/wf", duration: seconds * 1000 })
+    // The base of a card of the view is the builder's launch row; the base
+    // of a card read from history is the card the client holds.
+    const projectBlock = async (sessionId: string, block: AnyBlock): Promise<AnyBlock> => {
+      if (sessionId !== "parent" || !(block.kind === "tool" || (block.kind === "agentGroup" && block.containerKind === "workflow"))) return block
+      projections += 1
+      duration += 1
+      return workflowCard(duration)
+    }
+    // A long history whose one card sits in its middle.
+    const historyLength = 2_000
+    const cardIndex = placement === "view" ? 0 : 1_000
     const projection = createOutputProjection({ ...quietOutputCollaborators(),
       sessionStore: store,
       shipped: s.shipped,
       onStored: (listener) => { stored = listener; return () => {} },
       onContinuationRetired: (listener) => { retired = listener; return () => {} },
-      projectBlock: async (sessionId, block) => {
-        if (sessionId !== "parent" || block.kind !== "tool") return block
-        projections += 1
-        duration += 1000
-        return { kind: "agentGroup", containerKind: "workflow", id: block.id, toolUseId: block.id, label: "Run", description: "", children: [], totalToolCount: 0, status: "active", timestamp: 1, linkUri: "flywheel://workflow/wf", duration }
-      },
+      projectBlock,
     })
     try {
-      store.openSessionRuntime({ sessionId: "parent", conversationId: "conv-parent" })
+      store.openSessionRuntime({ sessionId: "parent", conversationId: "conv-parent", ...(placement === "history" ? { outputSequenceStart: historyLength } : {}) })
       store.openSessionRuntime({ sessionId: "agent", conversationId: "conv-agent", kind: "workflow-agent", workflowId: "wf" })
-      const card: AnyBlock = { kind: "tool", id: "launch", name: "workflow", presentation: { name: "Workflow", detail: "Run" }, status: "pending", timestamp: 1 }
-      store.updateChatEntry("parent", { outputBlocks: [card], visibleMessageCountSuffix: 0, outputChanges: batch([upsertChange(0, card)]) })
+      const tail = placement === "view" ? card : textBlock("after")
+      store.updateChatEntry("parent", { outputBlocks: [tail], visibleMessageCountSuffix: placement === "view" ? 0 : 1, outputChanges: batch([upsertChange(cardIndex === 0 ? 0 : historyLength, tail)]) })
       await projection.flush("agent")
       await projection.flush("parent")
+      if (placement === "history") {
+        // A client scrolls up and reads the card from history.
+        const blocks = [textBlock(`h${cardIndex - 1}`), workflowCard(0), textBlock(`h${cardIndex + 1}`)].map(projectFrontendOutputBlock)
+        await s.shipped.serve("parent", async () => ({
+          kind: "ok" as const, consistencyToken: "read", anchor: { kind: "tail" as const }, blocks, streamingToolText: {}, streamingOutputChars: 0,
+          window: { startBlockIndex: cardIndex - 1, endBlockIndex: cardIndex + 2, hasBefore: true, hasAfter: true, contentBytes: 1 },
+        }), (range) => range)
+        await projection.flush("parent")
+      }
       s.patches.length = 0
       projections = 0
       if (source === "agent") {
@@ -121,6 +143,7 @@ describe("output projection child cards", () => {
       await projection.flush("parent")
       expect(projections).toBe(1)
       expect(deltas(s.patches, "parent")).toHaveLength(1)
+      expect(deltas(s.patches, "parent")[0]!.blocks).toMatchObject([{ kind: "upsert", index: cardIndex, blockId: "tool:launch", block: { kind: "agentGroup", status: "active" } }])
 
       // An agent's transcript changes many times a second and leaves the
       // card as it is: only a change of whether the agent runs refreshes it.
@@ -135,6 +158,47 @@ describe("output projection child cards", () => {
       await projection.flush("agent")
       await projection.flush("parent")
       expect(projections).toBe(1)
+    } finally {
+      projection.dispose()
+    }
+  })
+
+  // A read projects a card before the card is linked, so a change of its
+  // workflow can commit in between and reach no link. The card then states
+  // its workflow again at once, and only a card that changed ships.
+  test("a workflow card read from history while its workflow changes ships the change once the read ends, and an unchanged one ships nothing", async () => {
+    const store = createSessionStore(runtime, runtime.runSync(EventReaderService))
+    const s = sink()
+    let status: "active" | "completed" = "active"
+    let stored: (events: readonly StoredFact[]) => void = () => {}
+    const workflowCard = (): AgentGroupBlock => ({ kind: "agentGroup", containerKind: "workflow", id: "launch", toolUseId: "launch", label: "Run", description: "", children: [], totalToolCount: 0, status, timestamp: 1, linkUri: "flywheel://workflow/wf" })
+    const projection = createOutputProjection({ ...quietOutputCollaborators(),
+      sessionStore: store,
+      shipped: s.shipped,
+      onStored: (listener) => { stored = listener; return () => {} },
+      projectBlock: async (_sessionId, block) => block.kind === "agentGroup" && block.containerKind === "workflow" ? workflowCard() : block,
+    })
+    const read = (onRead: () => void) => s.shipped.serve("parent", async () => {
+      const blocks: FrontendOutputBlock[] = [workflowCard()]
+      onRead()
+      return { kind: "ok" as const, consistencyToken: "read", anchor: { kind: "tail" as const }, blocks, streamingToolText: {}, streamingOutputChars: 0, window: { startBlockIndex: 10, endBlockIndex: 11, hasBefore: true, hasAfter: true, contentBytes: 1 } }
+    }, (range) => range)
+    try {
+      store.openSessionRuntime({ sessionId: "parent", conversationId: "conv-parent", outputSequenceStart: 100 })
+      await projection.flush("parent")
+      s.patches.length = 0
+
+      await read(() => {
+        status = "completed"
+        stored([{ id: "event-1", position: 1, seq: 1, aggregateId: "workflow:wf", sessionId: "wf", actor: "flywheel", type: "workflow.control.committed", version: 1, timestamp: 1, payload: {} }])
+      })
+      await projection.flush("parent")
+      expect(deltas(s.patches, "parent").map((delta) => delta.blocks)).toMatchObject([[{ kind: "upsert", index: 10, blockId: "tool:launch", block: { status: "completed" } }]])
+
+      s.patches.length = 0
+      await read(() => {})
+      await projection.flush("parent")
+      expect(deltas(s.patches, "parent")).toEqual([])
     } finally {
       projection.dispose()
     }

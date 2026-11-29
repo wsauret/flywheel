@@ -394,11 +394,11 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
     const input = tool?.input
     const assignment = assignments.get(toolUseId)
     // A workflow's launch is acknowledged at once, and no runtime event tells
-    // the parent's builder what the workflow does next. Until the launching
-    // call settles the card, the card states the workflow's own state from
-    // its summary, as a reopened transcript does. A paused card is the
-    // summary's too: no launching call settles a workflow as paused.
-    const workflowRun = block.kind === "agentGroup" && block.containerKind === "workflow" && (isAgentInFlight(block.status) || block.status === "paused") ? summaries.get(toolUseId) : undefined
+    // the parent's builder what the workflow does next. The card states the
+    // workflow's own state from its summary whatever state its stored copy
+    // holds: a Resume continues a run whose copy settled as failed or
+    // stopped, and only the summary reads the run as it is now.
+    const workflowRun = block.kind === "agentGroup" && block.containerKind === "workflow" ? summaries.get(toolUseId) : undefined
     const run = assignment?.run ?? workflowRun
     if (block.kind === "tool" && (!assignment || !input)) return nameSessions(block)
     if (assignment && input) {
@@ -471,15 +471,11 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
  *  not show the resumed agent as paused while it runs. The parent's builder
  *  never sees the workflow's own operations and tokens, so the card takes
  *  them from the summary in every state; a running card replaces them with
- *  the live run's. The card is in flight or paused by the summary, never by
- *  a failure, so only a pause has details to drop. */
+ *  the live run's. The stored copy can hold any state, also a card this
+ *  projection stated before, so the card drops the pause, the failure, and
+ *  the open episode's start it carried and states only the summary's. */
 function stateWorkflowCard(card: AgentGroupBlock, run: ToolHistorySummary, live: boolean): AgentGroupBlock {
-  const counted = { ...card, ...runFigures(run) }
-  let base: AgentGroupBlock = counted
-  if (counted.status === "paused") {
-    const { pausedBy: _pausedBy, ...unpaused } = counted
-    base = { ...unpaused, status: "pending" }
-  }
+  const base = withoutState({ ...card, ...runFigures(run) })
   if (run.status === "error") return { ...base, status: "error", failure: run.failure }
   // A step can run while its workflow has no open episode, such as after a
   // Resume before the running commit. The card then states no start: the
@@ -489,4 +485,19 @@ function stateWorkflowCard(card: AgentGroupBlock, run: ToolHistorySummary, live:
   }
   if (run.status === "paused") return { ...base, status: "paused", pausedBy: run.pausedBy }
   return { ...base, status: run.status }
+}
+
+/** The card without the details of its own state: who paused it, its
+ *  failure, or the start of its open episode. */
+function withoutState(stated: AgentGroupBlock): AgentGroupBlock {
+  const { activeStartedAt: _activeStartedAt, ...card } = stated
+  if (card.status === "paused") {
+    const { pausedBy: _pausedBy, ...unpaused } = card
+    return { ...unpaused, status: "pending" }
+  }
+  if (card.status === "error") {
+    const { failure: _failure, ...unfailed } = card
+    return { ...unfailed, status: "pending" }
+  }
+  return card
 }

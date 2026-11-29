@@ -1,11 +1,11 @@
-import type { OutputBlockChange, OutputChangeBatch } from "../../../../infra/substrate/output/output-block-delta.js"
+import { NO_CHANGED_TOOLS, type OutputBlockChange, type OutputChangeBatch } from "../../../../infra/substrate/output/output-block-delta.js"
 import { blockIdentity } from "../../../../protocol/transcript/block-identity.js"
 import { parseSessionLink, parseWorkflowLink } from "../../../../protocol/client/session/session-links.js"
 import { projectFrontendOutputBlock } from "./frontend-output-blocks.js"
 import type { SessionEntry, SessionStore } from "../../../session-store/types.js"
 import { runsWorkflowClock } from "../../../session-store/activity.js"
 import type { CommandKeeper } from "../../runtime/command-keeper.js"
-import type { AnyBlock } from "../../../../infra/substrate/events/output-blocks.js"
+import type { AgentGroupBlock, AnyBlock } from "../../../../infra/substrate/events/output-blocks.js"
 import type { StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { recordBackgroundFailure } from "../../../../infra/diagnostics/operation-log.js"
@@ -42,7 +42,7 @@ export interface OutputProjectionDeps {
   readonly keptOutput: Pick<CommandKeeper, "liveOutput">
   /** The one publisher of the output cursor and owner of what the session's
    *  clients hold, shared with every other output publisher. */
-  readonly shipped: Pick<ShippedOutput, "ship" | "rebase" | "forget" | "watches" | "watch">
+  readonly shipped: Pick<ShippedOutput, "ship" | "rebase" | "forget" | "watches" | "watch" | "onServed">
 }
 
 /** The session store's output publish path. Output is a projection of the SessionStore --
@@ -95,14 +95,22 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
   // is, so only a change of this state refreshes the card. The card's clock
   // ticks in the client from the start time the card states.
   const agentClocks = new Map<string, { readonly workflowId: string; readonly running: boolean }>()
+  // The workflow cards below the runtime view that the clients read from
+  // history, by session and absolute index, each as the clients hold it. A
+  // card states its whole state from its workflow's summary, so the held
+  // card is the base its refresh projects, and no refresh reads the history.
+  const historyCardsBySession = new Map<string, Map<number, AgentGroupBlock>>()
 
-  /** Forgets the parent's card links, all of them or those whose card left its blocks. */
-  const clearParent = (sessionId: string, keep?: ReadonlySet<string>): void => {
+  /** Forgets the parent's card links, all of them or those `keep` refuses. */
+  const clearParent = (sessionId: string, keep?: KeepRow): void => {
     unlinkRows(parentsByChild, sessionId, keep)
     unlinkRows(rowsByNamedSession, sessionId, keep)
     const unlinked = unlinkedByParent.get(sessionId)
-    if (unlinked && keep) for (const identity of unlinked.keys()) { if (!keep.has(identity)) unlinked.delete(identity) }
+    if (unlinked && keep) for (const [identity, index] of unlinked) { if (!keep(identity, index)) unlinked.delete(identity) }
     if (!keep || unlinked?.size === 0) unlinkedByParent.delete(sessionId)
+    const historyCards = historyCardsBySession.get(sessionId)
+    if (historyCards && keep) for (const [index, card] of historyCards) { if (!keep(blockIdentity(card), index)) historyCards.delete(index) }
+    if (!keep || historyCards?.size === 0) historyCardsBySession.delete(sessionId)
   }
 
   /** Records what the block at absolute `index` of the session's transcript
@@ -159,18 +167,32 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
     const ownStreamingToolText = entry.streamingToolText
     const { streamingOutputChars } = entry
     observedById.set(sessionId, { epoch: entry.entryEpoch, revision })
-    if (batch.fullResync || rebased) clearParent(sessionId, new Set(baseView.blocks.map(blockIdentity)))
+    // A resync replaces only the runtime view, so the clients still hold the
+    // cards they read below it. A rebase makes them read those again.
+    if (batch.fullResync || rebased) {
+      const shown = shownIn(baseView)
+      clearParent(sessionId, (identity, index) => shown(identity) || (!rebased && index < baseView.sequenceStart))
+    }
     // A rebase makes the clients read the display seed that the entry opened
     // with, such as the assignment that launches a subagent, and no change
     // ships those blocks. They are linked here, so they follow their child
     // and the titles they name as a shipped block does.
     if (rebased && !batch.fullResync) for (const [index, block] of baseView.blocks.entries()) linkBlock(sessionId, block, baseView.sequenceStart + index)
-    const changes = refreshCards && !batch.fullResync
-      ? { ...batch, changes: [...batch.changes, ...[...refreshCards].flatMap(([identity, index]): OutputBlockChange[] => {
-        const found = findLinkedBlock(baseView, identity, index)
-        return found ? [{ kind: "upsert", ...found }] : []
-      })] }
-      : batch
+    // A card below the runtime view is a card a client read from history.
+    // It projects again from the copy the clients hold; a rebase voided it.
+    const historyCards: { readonly index: number; readonly card: AgentGroupBlock }[] = []
+    const heldHistory = historyCardsBySession.get(sessionId)
+    const viewCards: OutputBlockChange[] = []
+    for (const [identity, index] of refreshCards ?? []) {
+      if (index < baseView.sequenceStart) {
+        const held = heldHistory?.get(index)
+        if (held && blockIdentity(held) === identity) historyCards.push({ index, card: held })
+        continue
+      }
+      const found = batch.fullResync ? undefined : findLinkedBlock(baseView, identity, index)
+      if (found) viewCards.push({ kind: "upsert", ...found })
+    }
+    const changes = viewCards.length > 0 ? { ...batch, changes: [...batch.changes, ...viewCards] } : batch
     const kept = changes.fullResync ? [] : lastCopies(changes.changes)
     const rows = changes.fullResync
       ? baseView.blocks.map((block, index) => ({ block, index: baseView.sequenceStart + index }))
@@ -180,7 +202,7 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
     // starts another pass; the ship links the card if its projection was bound.
     for (const { block, index } of rows) if (isUnboundCard(block)) markUnbound(sessionId, blockIdentity(block), index)
     const blocks = rows.map((row) => row.block)
-    return { baseView, fullResync: changes.fullResync, kept, blocks, changedTools: changes.changedTools, ownStreamingToolText, streamingOutputChars }
+    return { baseView, fullResync: changes.fullResync, kept, blocks, historyCards, changedTools: changes.changedTools, ownStreamingToolText, streamingOutputChars }
   }
 
   /** The synchronous part of a pass after its awaits: it records the card
@@ -192,19 +214,42 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
       linkBlock(sessionId, projected, index, blockIdentity(block))
       return projected
     }
+    const blockCount = baseView.sequenceStart + baseView.blocks.length
+    // The keeper's tails pair with the keeper's own drains, so they are read
+    // as this ships: a tail it settled during the awaits above stays gone.
+    // The session's own entries win.
+    const streamingToolText = { ...deps.keptOutput.liveOutput(sessionId), ...drained.ownStreamingToolText }
     shipped.ship(sessionId, {
       visibleMessageCount: baseView.visibleMessageCount,
-      blockCount: baseView.sequenceStart + baseView.blocks.length,
+      blockCount,
       blocks: drained.fullResync
         ? { kind: "resync", sequenceStart: baseView.sequenceStart, blocks: baseView.blocks.map((block, index) => projectFrontendOutputBlock(project(block, baseView.sequenceStart + index))) }
         : { kind: "changes", changes: kept.map((change) => toWireBlockChange(project, change)) },
-      // The keeper's tails pair with the keeper's own drains, so they are read
-      // as this ships: a tail it settled during the awaits above stays gone.
-      // The session's own entries win.
-      streamingToolText: { ...deps.keptOutput.liveOutput(sessionId), ...drained.ownStreamingToolText },
+      streamingToolText,
       streamingOutputChars: drained.streamingOutputChars,
       changedTools: drained.changedTools,
     })
+    // The cards below the runtime view ship in a delta of their own, because
+    // a resync of the view never reaches them. A card ships only when it
+    // differs from the copy the clients hold, which no rebase, watch, or
+    // other pass replaced during the awaits.
+    const heldHistory = historyCardsBySession.get(sessionId)
+    const historyChanges = drained.historyCards.flatMap(({ index, card }): ProjectedBlockChange[] => {
+      if (!heldHistory || heldHistory.get(index) !== card) return []
+      const projected = toWireBlockChange(project, { kind: "upsert", index, block: projectedBlocks.get(card) ?? card })
+      if (projected.kind !== "upsert" || projected.block.kind !== "agentGroup" || Bun.deepEquals(projected.block, card)) return []
+      heldHistory.set(index, projected.block)
+      return [projected]
+    })
+    if (historyChanges.length > 0) {
+      shipped.ship(sessionId, {
+        visibleMessageCount: baseView.visibleMessageCount,
+        blockCount,
+        blocks: { kind: "changes", changes: historyChanges },
+        streamingToolText,
+        changedTools: NO_CHANGED_TOOLS,
+      })
+    }
   }
 
   // Each synchronous part is one probed loop unit, so an event-loop stall
@@ -219,7 +264,7 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
     // Drain before awaiting: writes during projection belong to the next batch.
     // Key by the actual copy, since an insert and a later upsert can share an id.
     const projectedBlocks = new Map<AnyBlock, AnyBlock>()
-    for (const block of drained.blocks) {
+    for (const block of [...drained.blocks, ...drained.historyCards.map(({ card }) => card)]) {
       projectedBlocks.set(block, await deps.projectBlock(sessionId, block))
     }
     if (disposed) return
@@ -360,14 +405,39 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
     refreshParents([...sessionIds].flatMap((id) => [id, storedWorkflowCard(id)]), renamed, relinked)
   })
   const unsubscribeRetired = deps.onContinuationRetired((sessionId) => { refreshParents([sessionId]) })
+  // A client reads the blocks below the runtime view from history, and no
+  // drained change ships them again. Each workflow card such a read served is
+  // linked and held here, so it follows its workflow as a card of the view
+  // does. A change of the workflow can commit while the read projects the
+  // card, before this link exists, so each served card projects once more
+  // at once; it ships only when it differs from what the read served.
+  const unsubscribeServed = shipped.onServed((sessionId, range) => {
+    const entry = deps.sessionStore.get(sessionId)
+    if (!entry || range.kind !== "ok") return
+    const start = range.window.startBlockIndex ?? 0
+    const served: RowIndexes = new Map()
+    for (const [offset, block] of range.blocks.entries()) {
+      const index = start + offset
+      if (index >= entry.outputSequenceStart) break
+      const workflowId = block.kind === "agentGroup" ? parseWorkflowLink(block.linkUri)?.workflowId : undefined
+      if (block.kind !== "agentGroup" || workflowId === undefined) continue
+      linkRow(parentsByChild, workflowId, sessionId, blockIdentity(block), index)
+      let held = historyCardsBySession.get(sessionId)
+      if (!held) { held = new Map(); historyCardsBySession.set(sessionId, held) }
+      held.set(index, block)
+      served.set(blockIdentity(block), index)
+    }
+    if (served.size > 0) schedule(sessionId, served)
+  })
   return {
     flush,
     watch(sessionIds) {
       for (const sessionId of shipped.watch(sessionIds)) {
         const entry = deps.sessionStore.get(sessionId)
         if (!entry) continue
-        const { blocks, sequenceStart } = outputView(entry)
-        clearParent(sessionId, new Set(blocks.map(blockIdentity)))
+        const view = outputView(entry)
+        const { blocks, sequenceStart } = view
+        clearParent(sessionId, shownIn(view))
         for (const [index, block] of blocks.entries()) linkBlock(sessionId, block, sequenceStart + index)
         // A card can have missed its child's link while no client followed
         // its session, so each card that reads as unbound projects once.
@@ -380,9 +450,11 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
       unsubscribe()
       unsubscribeStored()
       unsubscribeRetired()
+      unsubscribeServed()
       parentsByChild.clear()
       rowsByNamedSession.clear()
       unlinkedByParent.clear()
+      historyCardsBySession.clear()
       childClocks.clear()
       agentClocks.clear()
       observedById.clear()
@@ -418,6 +490,15 @@ function namedSessions(block: AnyBlock): readonly string[] {
  *  when it was last linked. */
 type RowIndexes = Map<string, number>
 
+/** Whether a row link stays, by the row's identity and absolute index. */
+type KeepRow = (identity: string, index: number) => boolean
+
+/** Whether a row is one of the view's blocks. */
+function shownIn(view: ReturnType<typeof outputView>): (identity: string) => boolean {
+  const identities = new Set(view.blocks.map(blockIdentity))
+  return (identity) => identities.has(identity)
+}
+
 /** Rows that read another session: by the session read, then by the session
  *  whose transcript holds the row, those rows. */
 type RowLinks = Map<string, Map<string, RowIndexes>>
@@ -430,11 +511,11 @@ function linkRow(links: RowLinks, linkedId: string, sessionId: string, identity:
   rows.set(identity, index)
 }
 
-/** Forgets the rows of `sessionId`, all of them or those not in `keep`. */
-function unlinkRows(links: RowLinks, sessionId: string, keep: ReadonlySet<string> | undefined): void {
+/** Forgets the rows of `sessionId`, all of them or those `keep` refuses. */
+function unlinkRows(links: RowLinks, sessionId: string, keep: KeepRow | undefined): void {
   for (const [linkedId, sessions] of links) {
     const rows = sessions.get(sessionId)
-    if (rows && keep) for (const identity of rows.keys()) { if (!keep.has(identity)) rows.delete(identity) }
+    if (rows && keep) for (const [identity, index] of rows) { if (!keep(identity, index)) rows.delete(identity) }
     if (!keep || rows?.size === 0) sessions.delete(sessionId)
     if (sessions.size === 0) links.delete(linkedId)
   }
@@ -475,6 +556,9 @@ interface Drained {
   readonly fullResync: boolean
   readonly kept: readonly OutputBlockChange[]
   readonly blocks: readonly AnyBlock[]
+  /** The held copies of the linked cards below the runtime view that this
+   *  pass projects again. */
+  readonly historyCards: readonly { readonly index: number; readonly card: AgentGroupBlock }[]
   readonly changedTools: OutputChangeBatch["changedTools"]
   readonly ownStreamingToolText: SessionEntry["streamingToolText"]
   readonly streamingOutputChars: number
