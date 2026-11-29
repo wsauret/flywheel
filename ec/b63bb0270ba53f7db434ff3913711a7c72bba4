@@ -1,0 +1,252 @@
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 18
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 211,217-224,503
+src/infra/definitions/turn-budget.ts
+  h_4b47e9e4a8b456 1-35
+src/orchestration/agent-runtime/agent-loop-types.ts
+  h_4b47e9e4a8b456 261-262,358-366
+src/orchestration/agent-runtime/loop/agent-loop.ts
+  h_4b47e9e4a8b456 6,104,115,361,399-400,450,543,569
+src/orchestration/agent-runtime/loop/budget-exhaust.ts
+  h_4b47e9e4a8b456 26-27,351-378
+src/orchestration/agent-runtime/loop/nudges/budget-nudge.ts
+  h_4b47e9e4a8b456 36-38,41-42,46
+src/orchestration/agent-runtime/runner/runtime-assembly.ts
+  h_4b47e9e4a8b456 177
+src/orchestration/agent-runtime/tools/sessions/process.ts
+  h_4b47e9e4a8b456 11,17-20,34,278-280,302-304,306,357,365-367,372-375
+src/orchestration/agent-runtime/types.ts
+  h_4b47e9e4a8b456 40,345-347
+src/orchestration/module-contract/module-seams.ts
+  h_4b47e9e4a8b456 5,9,203-209,409,543,553-563,594-595,600
+src/orchestration/modules/subagents.ts
+  h_4b47e9e4a8b456 34,40,44-47,174,182-183
+src/orchestration/modules/subagents/execution/child-execution.ts
+  h_4b47e9e4a8b456 17,23,381,450-452
+src/orchestration/modules/subagents/execution/control/child-session.ts
+  h_4b47e9e4a8b456 9,54,58-60
+src/orchestration/modules/subagents/execution/control/continuation-service.ts
+  h_4b47e9e4a8b456 8-16,19,32-33,36,38,40,43-44,49,66
+src/orchestration/modules/subagents/execution/control/runtime-binding.ts
+  h_4b47e9e4a8b456 6,18
+src/orchestration/modules/subagents/execution/dispatch/control-actions.ts
+  h_4b47e9e4a8b456 12-13,40-43,60-63,77-80,86,88,91,95,122-123
+src/orchestration/modules/subagents/execution/dispatch/dispatch-preparation.ts
+  h_4b47e9e4a8b456 19,28-29,44-45,57,123-124,155,217
+src/orchestration/modules/subagents/execution/prompts.ts
+  h_4b47e9e4a8b456 7,73-76,91-104,120,125,173-174,194,226-229
+src/orchestration/modules/subagents/execution/result/result-resolver.ts
+  h_4b47e9e4a8b456 21,48
+src/orchestration/modules/subagents/execution/session-authority.ts
+  h_4b47e9e4a8b456 226,248,251,257,263
+src/orchestration/modules/subagents/execution/tool.ts
+  h_4b47e9e4a8b456 13-14,22-24,44,64,92,131-134,136,140,155,190
+src/orchestration/modules/subagents/facts.ts
+  h_4b47e9e4a8b456 4,111-128,315-329,340,350
+src/orchestration/modules/subagents/history/subagent-run-fact-writers.ts
+  h_4b47e9e4a8b456 20,122
+src/orchestration/modules/subagents/history/subagent-run-projection.ts
+  h_4b47e9e4a8b456 117
+src/orchestration/modules/subagents/history/subagent-run-types.ts
+  h_4b47e9e4a8b456 5,38,88-89,112-113
+src/orchestration/modules/subagents/tool.ts
+  h_4b47e9e4a8b456 4,50,94
+src/orchestration/modules/workflows/child-session.ts
+  h_4b47e9e4a8b456 49
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/SKILL.md
+  h_4b47e9e4a8b456 59,135,145,300
+src/orchestration/modules/workflows/protocol/protocol.ts
+  h_4b47e9e4a8b456 24,225-231
+src/orchestration/session/control/messaging/child-session-control.ts
+  h_4b47e9e4a8b456 14-15,66-71,76-81,212-227
+src/orchestration/session/control/messaging/session-messaging.ts
+  h_4b47e9e4a8b456 364
+src/orchestration/session/control/planned-session-continuation.ts
+  h_4b47e9e4a8b456 21,679-681,700
+src/orchestration/session/control/resume-deadline.ts
+  h_4b47e9e4a8b456 1-102
+src/orchestration/workflow-host/attempt/worker-outcome.ts
+  h_4b47e9e4a8b456 12-13
+src/orchestration/workflow-host/execution/agent-callback.ts
+  h_4b47e9e4a8b456 69,177,234,242-246,490
+src/orchestration/workflow-host/execution/agent-inputs.ts
+  h_4b47e9e4a8b456 19-20,63-65,111-112,147,356,478-482
+src/orchestration/workflow-host/execution/factory.ts
+  h_4b47e9e4a8b456 12-13,53-54,153-161,163-166,168-169,177-179,208,237-247,265
+src/orchestration/workflow-host/execution/runner.ts
+  h_4b47e9e4a8b456 1,155,443,455-469
+src/orchestration/workflow-host/host-collection.ts
+  h_4b47e9e4a8b456 1,20-24
+src/orchestration/workflow-host/lifecycle/controller.ts
+  h_4b47e9e4a8b456 15-16,96-101,103,109-112,160,279,282,292-298,304,308,310,312,321-327,345-350,360,370,385,397-398,401,409-410,417,420,427,448
+src/orchestration/workflow-host/lifecycle/launch-operation-contract.ts
+  h_4b47e9e4a8b456 7-8,70-74
+src/orchestration/workflow-host/runner-types.ts
+  h_4b47e9e4a8b456 1,84-89
+src/protocol/client/work/session-controls.ts
+  h_4b47e9e4a8b456 144-151
+src/protocol/modules/subagents.ts
+  h_4b47e9e4a8b456 3,34
+src/protocol/modules/workflows.ts
+  h_4b47e9e4a8b456 5,182
+src/protocol/session/session-catalog-protocol-schemas.ts
+  h_4b47e9e4a8b456 110-117
+src/tui/child-viewer/child-session-viewer.tsx
+  h_4b47e9e4a8b456 13,238-245
+src/tui/context/subagent-controls.ts
+  h_4b47e9e4a8b456 9
+src/tui/hooks/sessions/use-session-controls.ts
+  h_4b47e9e4a8b456 3,61-65
+src/tui/modules/workflows/agent-viewer.tsx
+  h_4b47e9e4a8b456 9,128-135
+src/tui/modules/workflows/card-viewer.tsx
+  h_4b47e9e4a8b456 10,134,137-138
+src/tui/modules/workflows/cards.ts
+  h_4b47e9e4a8b456 4,53-54,77-81
+src/tui/shell/shell.tsx
+  h_4b47e9e4a8b456 176
+src/tui/transcript/output-blocks/agents/agent-group-block.tsx
+  h_4b47e9e4a8b456 8,78-82
+src/workflows/control-facts/committed-control.ts
+  h_4b47e9e4a8b456 4,73-79,83,91-101,107,109
+src/workflows/control-facts/events.ts
+  h_4b47e9e4a8b456 3,12,17-19,25-30,32,34,43,49,53-54,109-143,146,165,167,219-226,230-243,252,257-267,279,315-318,323-324,327-328
+src/workflows/control-facts/family.ts
+  h_4b47e9e4a8b456 6,62,113-116,150-151,229,233-239,376-379,405,418,429,456,524,542-543
+src/workflows/control-facts/graph-types.ts
+  h_4b47e9e4a8b456 5,82,87,90-95,393-399,402-406
+src/workflows/control-facts/historical-codecs.ts
+  h_4b47e9e4a8b456 700-703
+src/workflows/definitions/agent-resolution.ts
+  h_4b47e9e4a8b456 5,30-31,95
+src/workflows/run/budget.ts
+  h_4b47e9e4a8b456 2,47-55,57,62,65,69,71-75,85-86,95-97,102,108-112
+src/workflows/schema/workflow-schema.ts
+  h_4b47e9e4a8b456 5,68-72,360
+src/workflows/vm/control/commands.ts
+  h_4b47e9e4a8b456 6,39-41
+src/workflows/vm/control/machine.ts
+  h_4b47e9e4a8b456 12-13,44-63,72,79,100-102,104-107,111-119
+src/workflows/vm/control/transition.ts
+  h_4b47e9e4a8b456 177,239-241
+src/workflows/vm/host/agent-outcome.ts
+  h_4b47e9e4a8b456 18-20
+src/workflows/vm/host/attempt-runner.ts
+  h_4b47e9e4a8b456 32,81-83,325,357-358
+src/workflows/vm/host/host-types.ts
+  h_4b47e9e4a8b456 2-3,125-139,158-159,194-201
+src/workflows/vm/host/host.ts
+  h_4b47e9e4a8b456 1,9,12-13,77-88,109-112,154-157,170-171,173,190-191,193,197-199,204,360,364-372,481,483,488-496,542
+src/workflows/vm/transitions/attempt-transitions.ts
+  h_4b47e9e4a8b456 10,232,282-285,291,299-300,622,633
+src/workflows/vm/transitions/fact-drafts.ts
+  h_4b47e9e4a8b456 59-60,67,69-71
+src/workflows/vm/transitions/resume-transitions.ts
+  h_4b47e9e4a8b456 11,17-22,28-32,68,74-75
+tests/unit/orchestration/agent-resilience.test.ts
+  h_4b47e9e4a8b456 14-18
+tests/unit/orchestration/agent-runtime/context/loop-safety.test.ts
+  h_4b47e9e4a8b456 96-114
+tests/unit/orchestration/agent-runtime/loop/nudges/budget-nudge.test.ts
+  h_4b47e9e4a8b456 41-48
+tests/unit/orchestration/agent-runtime/subagent/execute-construction.test.ts
+  h_4b47e9e4a8b456 89-112
+tests/unit/orchestration/agent-runtime/subagent/execute-general.test.ts
+  h_4b47e9e4a8b456 112
+tests/unit/orchestration/agent-runtime/tools/sessions/process.test.ts
+  h_4b47e9e4a8b456 53,65-81
+tests/unit/orchestration/app-service/output-live-derived-equivalence.test.ts
+  h_4b47e9e4a8b456 204-218
+tests/unit/orchestration/modules/subagents/_subagent-child-fixtures.ts
+  h_4b47e9e4a8b456 299-301
+tests/unit/orchestration/modules/subagents/pause-resume-projection.test.ts
+  h_4b47e9e4a8b456 54,79
+tests/unit/orchestration/modules/subagents/subagent-child-completion-recovery.test.ts
+  h_4b47e9e4a8b456 541
+tests/unit/orchestration/modules/subagents/subagent-continuation.test.ts
+  h_4b47e9e4a8b456 27-28,55-58,84-98,386-387,389,400-401,498
+tests/unit/orchestration/modules/subagents/subagent-process-control.test.ts
+  h_4b47e9e4a8b456 1,21-22,79,94,97,116-117,203,234,253-288
+tests/unit/orchestration/modules/subagents/subagent-resume-publication.test.ts
+  h_4b47e9e4a8b456 1-92
+tests/unit/orchestration/modules/subagents/subagent-run-facts.test.ts
+  h_4b47e9e4a8b456 3,71-94
+tests/unit/orchestration/modules/workflows/protocol-controls.test.ts
+  h_4b47e9e4a8b456 1,10,97-124
+tests/unit/orchestration/session/control/planned-session-continuation.test.ts
+  h_4b47e9e4a8b456 2,168-170,190-191,193
+tests/unit/orchestration/session/control/resume-deadline.test.ts
+  h_4b47e9e4a8b456 1-80
+tests/unit/orchestration/workflow-host/attempt/agent-persona.test.ts
+  h_4b47e9e4a8b456 66
+tests/unit/orchestration/workflow-host/step-input-interruptions.test.ts
+  h_4b47e9e4a8b456 45-56
+tests/unit/orchestration/workflow-host/worker-callback-budget.test.ts
+  h_4b47e9e4a8b456 1-82
+tests/unit/orchestration/workflow-host/worker-callback.test.ts
+  h_4b47e9e4a8b456 450-479
+tests/unit/orchestration/workflow-host/workflow-controller-interrupt.test.ts
+  h_4b47e9e4a8b456 80,105
+tests/unit/orchestration/workflow-host/workflow-controller-resume-in-turn.test.ts
+  h_4b47e9e4a8b456 14,107,133,151-152,193,200-235,244
+tests/unit/orchestration/workflow-host/workflow-controller-resume-launch.test.ts
+  h_4b47e9e4a8b456 1-124
+tests/unit/orchestration/workflow-host/workflow-controller-resume.test.ts
+  h_4b47e9e4a8b456 10,36,149,158-185,188-190,212,214-217
+tests/unit/orchestration/workflow-host/workflow-interruption.test.ts
+  h_4b47e9e4a8b456 304-307,423-427,430-436
+tests/unit/tui/hooks/sessions/use-session-controls.test.ts
+  h_4b47e9e4a8b456 85-95
+tests/unit/workflows/run/budget.test.ts
+  h_4b47e9e4a8b456 71-80,85,91,96,102,106,112
+tests/unit/workflows/vm/commit-protocol.test.ts
+  h_4b47e9e4a8b456 40
+tests/unit/workflows/vm/continuation-domain.test.ts
+  h_4b47e9e4a8b456 33,70-113
+tests/unit/workflows/vm/follow-up-input.test.ts
+  h_4b47e9e4a8b456 34,43,79
+tests/unit/workflows/vm/historical-replay.test.ts
+  h_4b47e9e4a8b456 231-239,387,435,466,486,543
+tests/unit/workflows/vm/host-follow-up-resume.test.ts
+  h_4b47e9e4a8b456 99,109,176
+tests/unit/workflows/vm/host/attempt-runner.test.ts
+  h_4b47e9e4a8b456 118-123
+tests/unit/workflows/vm/host/host.test.ts
+  h_4b47e9e4a8b456 29,33,201-258
+tests/unit/workflows/vm/machine-semantics.test.ts
+  h_4b47e9e4a8b456 190
+tests/unit/workflows/vm/recovery-atomicity.test.ts
+  h_4b47e9e4a8b456 526
+tests/unit/workflows/vm/recovery/fact-fold.test.ts
+  h_4b47e9e4a8b456 163
+tests/unit/workflows/vm/recovery/recovery.test.ts
+  h_4b47e9e4a8b456 129,149
+tests/unit/workflows/vm/session-fact-types.test.ts
+  h_4b47e9e4a8b456 107,109,156,371,376-409
+tests/unit/workflows/workflow-authoring-skill.test.ts
+  h_4b47e9e4a8b456 46
+webview/src/app/transcript/blocks/agents/agent-group.tsx
+  h_4b47e9e4a8b456 3,66-67
+webview/src/client/actions.test.ts
+  h_4b47e9e4a8b456 158
+webview/src/client/actions.ts
+  h_4b47e9e4a8b456 290-293
+webview/src/client/session/session-input.test.ts
+  h_4b47e9e4a8b456 219-233
+webview/src/client/session/session-input.ts
+  h_4b47e9e4a8b456 6,46-48,216,220,247
+webview/src/modules/workflows/index.tsx
+  h_4b47e9e4a8b456 4,55-56
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ecb63bb0270ba53f7db434ff3913711a7c72bba4",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
