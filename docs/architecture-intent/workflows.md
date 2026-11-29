@@ -157,7 +157,7 @@ A workflow whose control history is degraded becomes executable only when an exp
 
 ## ARCH-WORKFLOWS-035: Completion stays owed until the parent acknowledges it
 
-A workflow's terminal result and notification stay owed until durable parent reconciliation acknowledges them, and the host and its work registration are not released before that. One rendering produces both the live notification and the durable parent entry, so they never disagree about the verdict, the coverage, or which handoffs fit. A Cancel commits the parent call's result first and requests reconciliation and teardown without waiting for the parent's turn.
+A workflow run's terminal result and notification stay owed until durable parent reconciliation acknowledges them or an explicit Resume starts the next run, and the run's host and work registration stay until then. The parent then receives the end of the next run, which carries every kept handoff. One rendering produces both the live notification and the durable parent entry, so they never disagree about the verdict, the coverage, or which handoffs fit. A Cancel commits the parent call's result first and requests reconciliation and teardown without waiting for the parent's turn.
 Not: Separate renderings for the notification and the durable parent entry.
 
 ## ARCH-WORKFLOWS-036: Clients see a workflow through workflow cursors and its member sessions

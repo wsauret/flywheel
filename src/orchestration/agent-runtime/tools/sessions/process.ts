@@ -291,7 +291,7 @@ export function createProcessTool(backgroundTasks: BackgroundWorkRegistry, child
       if (typeof id !== "string") return action === "status" ? { content: await processList(backgroundTasks, context, children, unattendedChat), outcome: "ok" } : id;
       const parentSessionId = context.sessionId;
       const child = children && parentSessionId && await children.isChild(parentSessionId, id) ? { children, parentSessionId } : undefined;
-      if (child) return childAction(child.children, child.parentSessionId, id, action, targets);
+      if (child) return childAction(child.children, child.parentSessionId, id, action, targets, context.signal);
       if (action === "interrupt" || action === "resume") {
         return { content: `'${id}' is not a child that you started. action='${action}' acts only on your own children; process(action='list') lists them.`, outcome: "error" };
       }
@@ -341,6 +341,7 @@ async function childAction(
   id: string,
   action: "status" | "stop" | "interrupt" | "resume" | "read_output",
   targets?: readonly string[],
+  signal?: AbortSignal,
 ): Promise<ToolResult> {
   if (action === "status") {
     const status = await children.status(parentSessionId, id);
@@ -348,7 +349,11 @@ async function childAction(
   }
   if (action === "read_output") return { content: `Child '${id}' has no output stream. Use action='status' for its progress, or message_session to ask it.`, outcome: "error" };
   if (action === "resume") {
-    const answer = await children.resume(parentSessionId, id, targets);
+    const answer = await children.resume(parentSessionId, id, targets, signal).catch((error: unknown) => {
+      if (signal?.aborted) return undefined;
+      throw error;
+    });
+    if (!answer) return { content: `The Resume of child '${id}' was interrupted before the child started again. Resume it later with action='resume' if its work is still needed.`, outcome: "interrupted" };
     return answer.ok ? { content: `Child '${id}' continues. Its result arrives in a notification when it finishes.`, outcome: "ok" } : { content: answer.error, outcome: "error" };
   }
   if (action === "interrupt") {

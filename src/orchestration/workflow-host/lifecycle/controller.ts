@@ -12,6 +12,7 @@ import { parentMayContinue, personCutRefusal, workflowStepCut, type ChildCut } f
 import type { ChildControlAnswer } from "../../module-contract/module-seams.js"
 import { WHOLE_WORKFLOW, type WorkflowDeliveryAddress } from "../../session/conversation/addressed-workflow-messages.js"
 import { Log } from "../../../infra/diagnostics/log.js"
+import { awaitWithAbortSignal } from "../../../infra/timing/abort.js"
 import type { ProjectDefinitionRegistry } from "../../../workflows/definitions/definition-registry.js"
 import type { AdmittedWorkflowDeps } from "../../agent-runtime/runner/workflow-deps.js"
 import { recordBackgroundFailure } from "../../../infra/diagnostics/operation-log.js"
@@ -91,9 +92,11 @@ type RestartWorkflowResult =
 /** What asks a workflow to run again: the explicit Resume of a person or
  *  of the parent agent (`explicit` names which), which alone passes a
  *  Cancel, or an automatic wake. A resume that a message or a settled
- *  question implies passes neither, and a Cancel refuses it. */
+ *  question implies passes neither, and a Cancel refuses it. An abort of
+ *  the `signal` of an explicit Resume before its commit point rejects with
+ *  the signal's reason and changes nothing that a later Resume needs. */
 type WorkflowResumeStart =
-  | { readonly explicit: StoppedBy }
+  | { readonly explicit: StoppedBy; readonly signal?: AbortSignal }
   | { readonly wake: Exclude<WorkflowWake, WorkflowDeliveryAddress> }
 
 type TerminalControl =
@@ -266,10 +269,10 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
     return reached && !parentMayContinue(reached) ? reached : recorded ?? reached
   }
 
-  async function resumeLaunch(sessionId: string, address: WorkflowDeliveryAddress = WHOLE_WORKFLOW): Promise<ChildControlAnswer> {
+  async function resumeLaunch(sessionId: string, address: WorkflowDeliveryAddress = WHOLE_WORKFLOW, signal?: AbortSignal): Promise<ChildControlAnswer> {
     const cut = await launchCut(sessionId, address)
     if (cut && !parentMayContinue(cut)) return { ok: false, error: personCutRefusal(cut) }
-    const resumed = await resumeWorkflow(sessionId, address, { explicit: "agent" })
+    const resumed = await resumeWorkflow(sessionId, address, { explicit: "agent", ...(signal ? { signal } : {}) })
     switch (resumed.kind) {
       case "resumed": return { ok: true }
       case "already_running": return { ok: false, error: "This workflow is not interrupted, so there is nothing to resume." }
@@ -280,6 +283,11 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
   async function resumeWorkflow(sessionId: string, address: WorkflowDeliveryAddress = WHOLE_WORKFLOW, start?: WorkflowResumeStart): Promise<ResumeWorkflowResult> {
     const session = await runs.read(sessionId)
     const wake = start !== undefined && "wake" in start ? start.wake : undefined
+    const signal = start !== undefined && "explicit" in start ? start.signal : undefined
+    // Every wait before the commit point ends when the caller aborts. From
+    // the commit point on, the Resume records its decision and starts the
+    // run, so it runs to its end and reports what it did.
+    const abortable = <T>(work: Promise<T>): Promise<T> => awaitWithAbortSignal(work, signal)
     // A Cancel ended the run for its parent, so only an explicit Resume of a
     // person or the parent agent runs it again (PI-INTERACTION-140), never
     // an automatic wake, a message, or a settled question. The Resume passes
@@ -302,7 +310,7 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
     const operation = `resuming the ${session.workflowDefinitionId} workflow`
     // A host whose teardown runs holds a run that ended, such as one that a
     // Cancel ended, so no Resume hands an agent of that run back.
-    await workflowHosts.whenClosed(sessionId)
+    await abortable(workflowHosts.whenClosed(sessionId))
     // A run that its failed agents ended has no agent to hand back: a runner
     // still registered for it only waits for its parent to acknowledge the
     // end, so the Resume runs the failed agents in a new run. So does a run
@@ -325,7 +333,9 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
       // requires.
       const runner = workflowHosts.get(sessionId)
       if (!runner) return { kind: "already_running", sessionId }
-      await lifecycle.track(sessionId, session.workflowDefinitionId, "continued")
+      await abortable(lifecycle.track(sessionId, session.workflowDefinitionId, "continued"))
+      // The commit point of a hand-back.
+      signal?.throwIfAborted()
       const handBack = await runner.handBack(address)
       switch (handBack.kind) {
         case "refused": return { kind: "unavailable", message: handBack.reason }
@@ -346,7 +356,7 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
     // is admitted before the recorded directory is resolved and before any
     // deps are prepared, and the runner's replay adopts or rejects each
     // definition change against the committed control identity (ARCH-WORKFLOWS-031, ARCH-WORKFLOWS-014).
-    const admission = await admitRun(operation, sessionId, session.workflowDefinitionId)
+    const admission = await abortable(admitRun(operation, sessionId, session.workflowDefinitionId))
     if (!admission.ok) return { kind: "unavailable", message: admission.reason }
     const definitionRevision = admission.availability.definitionRevision
     const moduleSelection = deps.composeModules(admission.grant)
@@ -361,7 +371,7 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
 
     let wfDeps: AdmittedWorkflowDeps
     try {
-      const auth = await deps.authAdmission.admitWorkflow(sessionId)
+      const auth = await abortable(deps.authAdmission.admitWorkflow(sessionId))
       wfDeps = {
         ...auth.workflowDeps,
         capabilityAccess: admission.capabilityAccess,
@@ -373,35 +383,49 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
         current: () => deps.authAdmission.currentWorkflow(sessionId).workflowDeps,
       })
     } catch (err) {
+      if (signal?.aborted) throw err
       return { kind: "config", message: `Workflow resume configuration failed: ${extractErrorMessage(err)}` }
     }
-    const description = await runs.readRequest(sessionId)
+    const description = await abortable(runs.readRequest(sessionId))
     if (description === null) return { kind: "runtime_start", message: "The original workflow request is unreadable. The workflow remains paused." }
-    if (canceledBy !== undefined && call?.resultEventId !== undefined && launch !== undefined && start !== undefined && "explicit" in start) {
-      // The Resume is recorded beside the Cancel before anything starts, so
-      // every start reads the Cancel passed, and a Cancel that lands from
-      // here on is current again and ends the new run.
-      const passed = await recordChildWorkflowResume({
-        projectionReader, writer: deps.eventWriter, parentSessionId: launch.parentSessionId, toolUseId: call.toolUseId,
-        childSessionId: sessionId, resultEventId: call.resultEventId, by: start.explicit,
-      })
-      log.info("workflow resume decision", { sessionId, canceledBy, by: start.explicit, decision: passed ? "passed-cancel" : "cancel-changed" })
-      if (!passed) {
-        const current = await workflowStopRefusal(projectionReader, launch)
-        return current === undefined ? { kind: "already_running", sessionId } : { kind: "stopped", message: current }
-      }
-      // The run that the Cancel ended leaves before the new run starts.
-      await workflowHosts.remove(sessionId, canceledBy)
-    }
+    // The Cancel that this explicit Resume passes.
+    const cancelPass = canceledBy !== undefined && call?.resultEventId !== undefined && launch !== undefined && start !== undefined && "explicit" in start
+      ? { canceledBy, launch, toolUseId: call.toolUseId, resultEventId: call.resultEventId, by: start.explicit }
+      : undefined
+    // The run that the Cancel ended leaves before the new run starts. The
+    // Cancel's own teardown removes it, which this joins.
+    if (cancelPass) await abortable(workflowHosts.remove(sessionId, cancelPass.canceledBy))
     if (terminal.kind === "failed_agents") {
       const current = workflowHosts.get(sessionId)
       if (current !== undefined ? current !== endedRunner : workflowHosts.allIds().includes(sessionId)) return { kind: "already_running", sessionId }
       // The ended runner leaves before the new run takes its place; its run
       // ended, so leaving releases only its wait for the parent's
-      // acknowledgement. A concurrent Resume that retired the same runner
-      // may start first.
-      if (current !== undefined) await workflowHosts.remove(sessionId, "runtime")
+      // acknowledgement, which the retirement ends. A concurrent Resume that
+      // retired the same runner may start first. An abort from here on
+      // leaves the run failed and resumable.
+      if (current !== undefined) {
+        lifecycle.retire(sessionId)
+        await abortable(workflowHosts.remove(sessionId, "runtime"))
+      }
       if (workflowHosts.allIds().includes(sessionId)) return { kind: "already_running", sessionId }
+    }
+    // The commit point of a new run. Its preparation commits the run's
+    // control and reads the Cancel that the Resume passes, so both come
+    // after this point.
+    signal?.throwIfAborted()
+    if (cancelPass) {
+      // The Resume is recorded beside the Cancel before anything starts, so
+      // every start reads the Cancel passed, and a Cancel that lands from
+      // here on is current again and ends the new run.
+      const passed = await recordChildWorkflowResume({
+        projectionReader, writer: deps.eventWriter, parentSessionId: cancelPass.launch.parentSessionId, toolUseId: cancelPass.toolUseId,
+        childSessionId: sessionId, resultEventId: cancelPass.resultEventId, by: cancelPass.by,
+      })
+      log.info("workflow resume decision", { sessionId, canceledBy: cancelPass.canceledBy, by: cancelPass.by, decision: passed ? "passed-cancel" : "cancel-changed" })
+      if (!passed) {
+        const current = await workflowStopRefusal(projectionReader, cancelPass.launch)
+        return current === undefined ? { kind: "already_running", sessionId } : { kind: "stopped", message: current }
+      }
     }
     try {
       await workflowHosts.start({
@@ -453,22 +477,25 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
       // it is the newer decision.
       const canceled = await workflowStopRefusal(projectionReader, launch)
       if (canceled !== undefined) return { kind: "stopped", message: canceled }
-      if (err instanceof WorkflowPreflightError) {
-        switch (err.failure.kind) {
-          case "attempt_refused":
-            log.info("workflow resume refused", { sessionId, attemptId: err.failure.attemptId, kind: err.failure.kind })
-            return { kind: "unavailable", message: err.failure.message }
-          case "definition_drift": return { kind: "definition_drift", message: err.failure.message }
-          case "pre_cutover": return { kind: "pre_cutover", message: err.failure.message }
-          case "malformed_state": return await malformedStateRefusal(sessionId, err.failure.message)
-          case "drift_evidence_persistence": return { kind: "drift_evidence_persistence", message: err.failure.message }
-          case "follow_up": return { kind: "unavailable", message: err.failure.message }
-          default: return { kind: "runtime_start", message: `Workflow runtime preflight failed: ${err.failure.message}` }
-        }
-      }
-      return { kind: "runtime_start", message: `Workflow runtime failed to start: ${extractErrorMessage(err)}` }
+      return await startFailure(sessionId, err)
     }
     return { kind: "resumed", sessionId }
+  }
+
+  /** Word a Resume whose new run failed to start. */
+  async function startFailure(sessionId: string, err: unknown): Promise<ResumeWorkflowResult> {
+    if (!(err instanceof WorkflowPreflightError)) return { kind: "runtime_start", message: `Workflow runtime failed to start: ${extractErrorMessage(err)}` }
+    switch (err.failure.kind) {
+      case "attempt_refused":
+        log.info("workflow resume refused", { sessionId, attemptId: err.failure.attemptId, kind: err.failure.kind })
+        return { kind: "unavailable", message: err.failure.message }
+      case "definition_drift": return { kind: "definition_drift", message: err.failure.message }
+      case "pre_cutover": return { kind: "pre_cutover", message: err.failure.message }
+      case "malformed_state": return await malformedStateRefusal(sessionId, err.failure.message)
+      case "drift_evidence_persistence": return { kind: "drift_evidence_persistence", message: err.failure.message }
+      case "follow_up": return { kind: "unavailable", message: err.failure.message }
+      default: return { kind: "runtime_start", message: `Workflow runtime preflight failed: ${err.failure.message}` }
+    }
   }
 
   /** Word a Resume that durable state refused. Only state that Restart can

@@ -224,7 +224,10 @@ describe("workflow durable completion ownership", () => {
     }
   })
 
-  it("keeps Stop available without an agent and answers its call before teardown joins a delayed parent report", async () => {
+  // The delayed report stands for a parent reconciliation that waits on
+  // the parent's turn, and that turn can be the one that asks for the Stop
+  // and then a Resume, which waits for the teardown.
+  it("keeps Stop available without an agent and answers its call, and its teardown does not wait on a delayed parent report", async () => {
     const run = await workflowRun("delayed")
     try {
       await until(() => run.reports() === 1, "the zero-agent completion report")
@@ -234,7 +237,6 @@ describe("workflow durable completion ownership", () => {
       await until(() => abortReasons(run).length > 0, "the Stop's abort")
       expect(abortReasons(run)).toEqual(["Workflow stopped by a person"])
       expect(run.ctx.store.read({ aggregateId: "session:parent", types: ["tool.result.recorded"] }).map(({ payload }) => payload.outcome)).toEqual(["stopped"])
-      run.releaseReport()
       await run.ended
       expect(liveWorkflowControl(run.reader, "child")).toBeUndefined()
     } finally {

@@ -43,6 +43,24 @@ describe("process tool", () => {
     expect(JSON.stringify(tool.inputSchema)).not.toMatch(/workflow|subagent/i);
   });
 
+  // A person's interrupt of the parent's turn reaches a pending Resume of its
+  // child, so the call ends at once and the turn can end (PI-AGENT-020).
+  it("passes the call's signal to a child's Resume and answers an interrupted Resume as interrupted", async () => {
+    const interrupt = new AbortController();
+    const pending = Promise.withResolvers<void>();
+    const tool = createProcessTool(createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} }), unusedChildSessionControl({
+      isChild: async () => true,
+      resume: (_parent, _child, _targets, signal) => new Promise((_resolve, reject) => {
+        signal?.addEventListener("abort", () => { reject(signal.reason) }, { once: true });
+        pending.resolve();
+      }),
+    }));
+    const resumed = tool.execute({ action: "resume", process_id: "run-123" }, { ...context, sessionId: "parent", signal: interrupt.signal });
+    await pending.promise;
+    interrupt.abort(new DOMException("interrupted", "AbortError"));
+    expect(await resumed).toEqual({ content: "The Resume of child 'run-123' was interrupted before the child started again. Resume it later with action='resume' if its work is still needed.", outcome: "interrupted" });
+  });
+
   // An unattended chat has no list_sessions and no person who reads its transcript (PI-AGENT-121).
   it("names neither list_sessions nor the person in an unattended chat, where every other run names both", async () => {
     const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} });

@@ -151,18 +151,19 @@ describe("a person's Stop of a workflow child", () => {
     expect(await notified(ctx, parentId, launch.workflowId)).toBe(true)
   })
 
-  test("of a model launch whose run already ended returns at once while that end waits on the parent's turn", async () => {
-    // The runner reports the run's end to the parent, behind the parent's
-    // running turn.
+  // The runner reports the run's end to the parent, behind the parent's
+  // running turn. The Stop answers the call, so the teardown no longer
+  // waits on that report, and the same turn can wait on the teardown, as
+  // a Resume after the Stop does.
+  test("of a model launch whose run already ended returns at once and ends the child's runner while that end waits on the parent's turn", async () => {
     const running = await launchWhileParentTurnRuns("fails")
     const { ctx, composition, parentId, launch } = running
     await until(() => running.waitingReconciliations() > 0, "the run's end report to the parent")
 
     await stopsWhileParentTurnRuns(running)
-    expect(ctx.workflowHosts.isRunning(launch.workflowId)).toBe(true)
+    await childEnds(ctx, launch.workflowId)
 
     running.endTurn()
-    await childEnds(ctx, launch.workflowId)
     await composition.supervisor.reconcileChildSessionCompletions(parentId)
     expect(await notified(ctx, parentId, launch.workflowId)).toBe(true)
   })

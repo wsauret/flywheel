@@ -65,8 +65,10 @@ export interface WorkflowLaunchHost {
   launchCut(childSessionId: string, address?: WorkflowDeliveryAddress): Promise<ChildCut | undefined>
   /** The parent agent's Resume of the workflow its call launched. It is
    *  admitted only when `parentMayContinue` admits the latest cut, and then
-   *  continues the workflow as a person's Resume does. */
-  resumeLaunch(childSessionId: string, address?: WorkflowDeliveryAddress): Promise<ChildControlAnswer>
+   *  continues the workflow as a person's Resume does. An abort of
+   *  `signal` before the new run starts rejects with its reason and starts
+   *  nothing. */
+  resumeLaunch(childSessionId: string, address?: WorkflowDeliveryAddress, signal?: AbortSignal): Promise<ChildControlAnswer>
 }
 
 export const workflowLaunchHost = retainedOperationHostHandle<WorkflowLaunchHost>(WORKFLOW_LAUNCH_OPERATION_KIND)

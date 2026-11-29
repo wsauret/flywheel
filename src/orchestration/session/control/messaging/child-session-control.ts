@@ -60,8 +60,10 @@ export interface ChildSessionControl {
   interrupt(parentSessionId: string, childSessionId: string, targets?: readonly string[]): Promise<ChildControlAnswer>
   /** The parent's Resume, which `parentMayContinue` admits. It also hands
    *  back a child that holds the parent's message behind an interrupt.
-   *  Optional targets select only the named items or agents of the workflow. */
-  resume(parentSessionId: string, childSessionId: string, targets?: readonly string[]): Promise<ChildControlAnswer>
+   *  Optional targets select only the named items or agents of the workflow.
+   *  An abort of `signal`, the parent's tool call, ends the waits of a
+   *  workflow's Resume and rejects with the signal's reason. */
+  resume(parentSessionId: string, childSessionId: string, targets?: readonly string[], signal?: AbortSignal): Promise<ChildControlAnswer>
   /** The parent's Stop reports the child's durable outcome, not assumed cancellation. */
   stop(parentSessionId: string, childSessionId: string): Promise<ChildStopAnswer>
 }
@@ -196,11 +198,11 @@ export function createChildSessionControl(deps: ChildSessionControlDeps): ChildS
       return interrupted ? { ok: true } : { ok: false, error: targets?.length ? `${resolved.address.label} is not running, so there is nothing to interrupt.` : "This child is not running, so there is nothing to interrupt." }
     },
 
-    async resume(parentSessionId, childSessionId, targets) {
+    async resume(parentSessionId, childSessionId, targets, signal) {
       const workflow = await workflowOf(parentSessionId, childSessionId)
       if (workflow) {
         const resolved = targets?.length ? await resolveWorkflowDeliveryAddress(ports.projectionReader, workflow.workflowId, targets) : { ok: true as const, address: WHOLE_WORKFLOW }
-        return resolved.ok ? workflowRunOwner().work.resume({ ...workflow, address: resolved.address }) : { ok: false, error: resolved.refusal }
+        return resolved.ok ? workflowRunOwner().work.resume({ ...workflow, address: resolved.address, ...(signal ? { signal } : {}) }) : { ok: false, error: resolved.refusal }
       }
       const session = await childOf(parentSessionId, childSessionId)
       if (!session) return notChild(childSessionId)

@@ -198,8 +198,10 @@ export interface ModuleWorkControl<Target> {
   /** The parent agent's Resume of its own child. It is admitted only when
    *  `parentMayContinue` admits the child's latest cut, so work that a
    *  person interrupted or stopped continues only when a person continues
-   *  it. */
-  resume(input: Target & { readonly address?: WorkflowDeliveryAddress }): Promise<ChildControlAnswer>
+   *  it. `signal` is the parent's call: an owner whose Resume waits on
+   *  other work, such as the teardown of an ended run, ends that wait when
+   *  it aborts and rejects with its reason. */
+  resume(input: Target & { readonly address?: WorkflowDeliveryAddress; readonly signal?: AbortSignal }): Promise<ChildControlAnswer>
   /** The latest cut that the child waits on, or nothing for a child that no
    *  cut ended. */
   cut(input: Target): Promise<ChildCut | undefined>

@@ -1,5 +1,6 @@
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../infra/diagnostics/log.js"
+import { recordBackgroundFailure } from "../../../infra/diagnostics/operation-log.js"
 import { readTerminalHandoff, readWorkflowCompletionEvidence, workflowCompletionContent, workflowStopContent } from "../../../workflows/vm/recovery/workflow-completion.js"
 import type { BackgroundWorkTracking } from "../../session/control/background-work/background-work.js"
 import type { BackgroundKillSource, BackgroundWorkResult, ChildInterruption } from "../../session/control/background-work/background-work-types.js"
@@ -27,6 +28,15 @@ interface WorkflowOrigin {
   workflowName: string
   resolve: (result: BackgroundWorkResult) => void
   tracking: WorkflowRunTracking
+  /** Ends the run's wait for the proof of its end, unproven, when a Resume
+   *  retires the run or the origin leaves (`forget`): nothing that the
+   *  proof settles is left then. */
+  release: PromiseWithResolvers<UnprovenEnd>
+  retired: boolean
+}
+
+interface UnprovenEnd {
+  readonly durable: false
 }
 
 interface WorkflowRunTracking {
@@ -48,6 +58,15 @@ export interface WorkflowLaunchLifecycle {
   /** The runner's report that who made its interrupt changed. */
   notifyInterruption(id: string): void
   stopLaunch(id: string, stoppedBy: StoppedBy): Promise<void>
+  /** A Resume retires the ended run whose runner it replaces, so the
+   *  runner no longer waits for the proof that its end is durable: the
+   *  proof can wait on the parent's
+   *  turn, and that turn can be the one that asked for the Resume. The
+   *  report continues behind the retirement and settles only the tracking
+   *  of the retired run, so it never ends the run that replaces it, and a
+   *  failure notice that the parent has not received yet is superseded by
+   *  the end of the next run (ARCH-WORKFLOWS-035). */
+  retire(id: string): void
   notifyOriginCoreCompleted(id: string, result: WorkflowResult): Promise<WorkflowCompletionAcknowledgement>
   handleRunnerDone(id: string, result: WorkflowResult): Promise<void>
   handleRunnerError(id: string, err: unknown): Promise<void>
@@ -92,11 +111,14 @@ export function createWorkflowLaunchLifecycle(deps: WorkflowLaunchLifecycleDeps)
     if (!tracked || run === "new") {
       // The earlier run ended without its parent's acknowledgement, so
       // nothing settles its tracking: the parent stops observing it here.
-      if (existing) tasks?.detach(id)
+      if (existing) {
+        tasks?.detach(id)
+        forget(id, existing)
+      }
       const completion = Promise.withResolvers<BackgroundWorkResult>()
       const terminate = (source: BackgroundKillSource) => stopLaunch(id, source === "agent" ? "agent" : "person")
       tracked = { done: completion.promise, terminate, interruption: interruption(id) }
-      origins.set(id, { workflowName, resolve: completion.resolve, tracking: tracked })
+      origins.set(id, { workflowName, resolve: completion.resolve, tracking: tracked, release: Promise.withResolvers<UnprovenEnd>(), retired: false })
     }
     if (binding?.toolUseId && tasks) await observe(id, workflowName, tracked, { parentSessionId: binding.parentSessionId, toolUseId: binding.toolUseId }, tasks)
     return tracked
@@ -164,12 +186,13 @@ export function createWorkflowLaunchLifecycle(deps: WorkflowLaunchLifecycleDeps)
   /** Answers a model's waiting call, if one still waits, from the Stop its
    *  parent's call records. */
   async function answerStop(id: string, stoppedBy: StoppedBy): Promise<void> {
-    if (!origins.has(id)) return
-    const handoff = await readTerminalHandoff(projectionReader, id)
-    // Another end can answer the call during the read.
     const origin = origins.get(id)
     if (!origin) return
-    origins.delete(id)
+    const handoff = await readTerminalHandoff(projectionReader, id)
+    // Another end, or the tracking of a later run, can take the origin
+    // during the read.
+    if (origins.get(id) !== origin) return
+    forget(id, origin)
     origin.resolve({ status: stoppedBy === "person" ? "stopped" : "cancelled", content: workflowStopContent({ label: origin.workflowName, sessionId: id, stoppedBy, handoff }) })
   }
 
@@ -193,19 +216,47 @@ export function createWorkflowLaunchLifecycle(deps: WorkflowLaunchLifecycleDeps)
     return lateStop ? { durable: true, stoppedBy: lateStop } : { durable: true }
   }
 
-  async function notifyOriginCoreCompleted(id: string, result: WorkflowResult): Promise<WorkflowCompletionAcknowledgement> {
-    const end = await reportEnd(id)
+  /** The end report of the run that `origin` tracks, which ends at once,
+   *  unproven, when the origin is released. */
+  function reportRunEnd(id: string, origin: WorkflowOrigin | undefined): Promise<{ readonly durable: boolean; readonly stoppedBy?: StoppedBy }> {
+    return origin ? Promise.race([reportEnd(id), origin.release.promise]) : reportEnd(id)
+  }
+
+  /** The origin leaves, and so does every wait of its runner on the proof
+   *  of its end. The Stop that took it is the call's result, and its
+   *  teardown must not wait on the parent's turn (`stopLaunch`). */
+  function forget(id: string, origin: WorkflowOrigin): void {
+    if (origins.get(id) === origin) origins.delete(id)
+    origin.release.resolve({ durable: false })
+  }
+
+  function retire(id: string): void {
+    const origin = origins.get(id)
+    if (!origin || origin.retired) return
+    origin.retired = true
+    origin.release.resolve({ durable: false })
+    log.info("workflow run retired by a resume", { sessionId: id })
+  }
+
+  function notifyOriginCoreCompleted(id: string, result: WorkflowResult): Promise<WorkflowCompletionAcknowledgement> {
+    return reportOriginEnd(id, result, origins.get(id))
+  }
+
+  /** Reports the end of the run that `origin` tracks. A retired run's report
+   *  waits for its proof behind the retirement. */
+  async function reportOriginEnd(id: string, result: WorkflowResult, origin: WorkflowOrigin | undefined): Promise<WorkflowCompletionAcknowledgement> {
+    const end = await reportRunEnd(id, origin?.retired ? undefined : origin)
     if (!end.durable) return end
     if (end.stoppedBy) {
       await answerStop(id, end.stoppedBy)
       return end
     }
-    if (!origins.has(id)) return end
+    // A Stop, or the tracking of the run that replaced this one, can take
+    // the origin during each read.
+    if (!origin || origins.get(id) !== origin) return end
     const evidence = await readWorkflowCompletionEvidence(projectionReader, id)
-    // A Stop can answer the call during the read.
-    const origin = origins.get(id)
-    if (!origin) return end
-    origins.delete(id)
+    if (origins.get(id) !== origin) return end
+    forget(id, origin)
     origin.resolve({
       status: result.completed ? "completed" : "failed",
       content: workflowCompletionContent({
@@ -236,8 +287,8 @@ export function createWorkflowLaunchLifecycle(deps: WorkflowLaunchLifecycleDeps)
    *  parent reads, behind the parent's running turn, and that turn can wait
    *  on the answer. The teardown reports the child's end from the fact, so
    *  it does not wait for the parent (`reportEnd`). A runner that began to
-   *  report an earlier end before the Stop landed still waits for that
-   *  report, and its teardown ends when that report does. A host that
+   *  report an earlier end before the Stop landed stops waiting for that
+   *  report when the Stop answers the call (`forget`). A host that
    *  still prepares is torn down too, and its run also pauses before its
    *  first attempt, where the workflow host reads the Stop. The session
    *  store owns the teardown, and its disposal awaits it. A failure of
@@ -279,7 +330,12 @@ export function createWorkflowLaunchLifecycle(deps: WorkflowLaunchLifecycleDeps)
   }
 
   async function handleRunnerDone(id: string, result: WorkflowResult): Promise<void> {
-    if (origins.has(id)) await notifyOriginCoreCompleted(id, result)
+    const origin = origins.get(id)
+    if (origin?.retired) {
+      void reportOriginEnd(id, result, origin).catch((error: unknown) => {
+        recordBackgroundFailure(log, "report the end of a retired workflow run", { sessionId: id }, error)
+      })
+    } else if (origin) await reportOriginEnd(id, result, origin)
     deps.onRunnerDone?.(id, "inactive", result)
   }
 
@@ -305,10 +361,11 @@ export function createWorkflowLaunchLifecycle(deps: WorkflowLaunchLifecycleDeps)
 
   async function handleRunnerError(id: string, err: unknown): Promise<void> {
     const message = errorMessage(err)
-    const end = await reportEnd(id)
+    const reporting = origins.get(id)
+    const end = await reportRunEnd(id, reporting)
     if (end.stoppedBy) await answerStop(id, end.stoppedBy)
-    const origin = end.durable ? origins.get(id) : undefined
-    if (origin) origins.delete(id)
+    const origin = end.durable && reporting !== undefined && origins.get(id) === reporting ? reporting : undefined
+    if (origin) forget(id, origin)
     try {
       await deps.onRunnerError?.(id, message)
     } finally {
@@ -322,6 +379,7 @@ export function createWorkflowLaunchLifecycle(deps: WorkflowLaunchLifecycleDeps)
     interruption,
     notifyInterruption,
     stopLaunch,
+    retire,
     notifyOriginCoreCompleted,
     handleRunnerDone,
     handleRunnerError,
