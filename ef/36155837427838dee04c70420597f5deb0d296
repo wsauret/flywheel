@@ -1,0 +1,22 @@
+src/orchestration/app-service/projections/output/output-projection.ts
+  h_4b47e9e4a8b456 1,8,45,98-102,104-105,109,111-113,170-175,181-195,205,217-221,224,228,232-252,267,408-431,438-440,453,457,493-501,514-515,518,559-561
+src/orchestration/app-service/projections/output/shipped-output.ts
+  h_4b47e9e4a8b456 56-60,126,155-159,167-170
+src/orchestration/app-service/projections/output/transcript-projection-cache.ts
+  h_4b47e9e4a8b456 397-401,474-476,478,489-503
+tests/unit/orchestration/app-service/output-projection-child-cards.test.ts
+  h_4b47e9e4a8b456 5-7,86-90,97-109,115,118,120-121,124-132,146,166-206
+tests/unit/orchestration/session/transcript-projection-child-index.test.ts
+  h_4b47e9e4a8b456 182-186,191-196
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ef36155837427838dee04c70420597f5deb0d296",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
