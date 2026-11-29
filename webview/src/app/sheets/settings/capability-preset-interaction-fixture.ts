@@ -31,7 +31,7 @@ export function mountCapabilityPreset(sheet: "settings" | "capabilities") {
       workflowMode: "off", persistentProcesses: current.persistentProcesses, moduleSettings: [],
       compactionThreshold: 50_000, idleCompaction: true, shellWriteGuard: true, autoDeleteSessionDays: 0, webSearchProvider: "chatgpt",
       showThinking: true, showBuild: false, writeSyntaxTheme: "nord", diffColors: "theme",
-      profileId: "default", providerSettings: [], gitAiAttribution: false, allowTrainingRoutes: false, allowGoogleAntigravity: false, problems: [],
+      profileId: "default", providerSettings: [], gitAiAttribution: false, allowTrainingRoutes: false, problems: [],
       profile: { displayName: "Default", count: 1 }, configProblems: [],
       seatSlot: { kind: "role", roleId: "chat" }, seatEfforts: [],
     }
@@ -62,14 +62,13 @@ export function mountCapabilityPreset(sheet: "settings" | "capabilities") {
     })
     /** The settings as the runtime holds them after every write so far, as a refresh reads them. */
     const written = (before: PanelSettings): PanelSettings => {
-      let { workflowMode, compactionThreshold, autoDeleteSessionDays, allowGoogleAntigravity } = before
+      let { workflowMode, compactionThreshold, autoDeleteSessionDays } = before
       for (const mutation of mutations) {
         if (mutation.type === "settings.set_workflow_mode") workflowMode = mutation.mode
         if (mutation.type === "config.mutate" && mutation.setting.id === "proactiveCompactionThreshold") compactionThreshold = Number(mutation.setting.desired)
         if (mutation.type === "config.mutate" && mutation.setting.id === "autoDeleteSessionDays") autoDeleteSessionDays = Number(mutation.setting.desired)
-        if (mutation.type === "config.mutate" && mutation.setting.id === "allowGoogleAntigravity") allowGoogleAntigravity = mutation.setting.desired === true
       }
-      return { ...before, workflowMode, compactionThreshold, autoDeleteSessionDays, allowGoogleAntigravity }
+      return { ...before, workflowMode, compactionThreshold, autoDeleteSessionDays }
     }
     const actions = createClientActions({
       session: fakeRuntimeSession({ get settings() { return settings }, refreshSettings: async () => { settings = written(settings) } }),
@@ -161,8 +160,13 @@ export function mountCapabilityPreset(sheet: "settings" | "capabilities") {
       publishSettings(change: Partial<PanelSettings>) { setShown({ ...shown(), ...change }) },
       /** Delivers the Git AI attribution status as its workspace patch does. */
       publishGitAiAttribution: setGitAiAttribution,
-      /** Delivers a capability view as the session's module patch does. */
-      publish(view: RuntimeModulesView) { setShown({ ...shown(), capabilities: view, capabilityPreset: capabilityPreset(view) }) },
+      /** Delivers a capability view as the session's module patch does: to the session's settings, which the actions
+       *  read, and to the rows. */
+      publish(view: RuntimeModulesView) {
+        const patch = { capabilities: view, moduleIds: view.moduleIds, capabilityPreset: capabilityPreset(view) }
+        settings = { ...settings, ...patch }
+        setShown({ ...shown(), ...patch })
+      },
       switches: () => nodes(root).filter((node) => node.properties.role === "switch").map((node) => ({ label: node.properties["aria-label"], on: node.properties["aria-checked"] === true, disabled: node.properties.disabled === true })),
       problems: () => nodes(root).filter((node) => node.properties.class === "sheet-problem" || node.properties.class === "sheet-row-problem").map(textContent),
       busyChoices: () => nodes(root).filter((node) => node.properties["aria-busy"] === true).map(textContent),

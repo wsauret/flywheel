@@ -7,6 +7,7 @@ import type { CredentialProviderId } from "../../infra/providers/auth/store/auth
 import type { CredentialProviderCli } from "../../infra/providers/auth/provider-account.js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import { keptFreePlanMessage } from "../../protocol/client/auth-login.js"
+import { moduleDisabledReason } from "../../protocol/runtime/module-ids.js"
 import {
   type AuthCatalogSettlement,
   credentialProviderDisplayName,
@@ -17,11 +18,14 @@ import {
   providerLoginFlow,
 } from "../../orchestration/auth/auth-actions.js"
 import { AuthProfileManager, type AuthProfileResolution } from "../../orchestration/auth/auth-profile-manager.js"
-import { accessProviderRegistry, profileProviderOptIns } from "../../orchestration/config/models/access-provider-registry.js"
+import { accessProviderRegistry } from "../../orchestration/config/models/access-provider-registry.js"
 import { webAuthProviderDefinitions } from "../../orchestration/module-contract/module-composition.js"
 import type { FirstPartyModuleComposition } from "../../orchestration/module-contract/module-catalog.js"
 import { createRuntimeConfigOwner, type RuntimeConfigOwner } from "../../orchestration/config/runtime-config-owner.js"
+import type { LocalProviderSetup } from "../../orchestration/app-service/auth/login/local-provider-setup.js"
+import { LOCAL_SERVER_COPY } from "../../protocol/client/auth/local-server-copy.js"
 import { publishCustomProvidersFromConfig } from "../../orchestration/config/custom-providers.js"
+import { customProviderById } from "../../infra/providers/llm/custom-provider-registry.js"
 import { PromptCancelled, promptCancelledExitCode, type ReadlinePrompt } from "../readline-prompt.js"
 
 export interface AuthOperations {
@@ -47,6 +51,8 @@ export interface AuthCommandDependencies {
   readonly error: (...values: unknown[]) => void
   readonly exit: (code: number) => never
   readonly settleCatalog: AuthCatalogSettlement
+  /** The one add and remove of [local_providers] entries, writing through this invocation's config owner. */
+  readonly localProviderSetup: (config: RuntimeConfigOwner) => LocalProviderSetup
 }
 
 export const AUTH_OPERATIONS: AuthOperations = {
@@ -70,15 +76,33 @@ interface CredentialProvider {
 /** Every credential provider the composed catalog names: built-in model
  *  providers in status order, web providers after them, then the config's
  *  custom providers by name. The flag table, the picker, and the usage text
- *  are all this one list. */
+ *  are all this one list. A provider that takes no credential, such as a
+ *  [local_providers] entry, has nothing to log in to and is not in it. */
 function credentialProviders(composition: FirstPartyModuleComposition, customIds: ReadonlySet<string>): readonly CredentialProvider[] {
   const describe = (id: CredentialProviderId, cli: CredentialProviderCli, method: string): CredentialProvider =>
     ({ id, cli, label: `${cli.name} (${method})`, custom: customIds.has(id) })
   const access = accessProviderRegistry(composition).selection.definitions
     .toSorted((left, right) => left.auth.statusRank - right.auth.statusRank || left.displayName.localeCompare(right.displayName))
-    .map(({ id, cli, auth }) => describe(id, cli, auth.kind === "api_key" ? "API key" : auth.kind === "external" ? "external login" : auth.flow === "browser" ? "browser OAuth" : "device code"))
+    .flatMap(({ id, cli, auth }) => auth.kind === "none" ? [] : [describe(id, cli, auth.kind === "api_key" ? "API key" : auth.kind === "external" ? "external login" : auth.flow === "browser" ? "browser OAuth" : "device code")])
   const web = webAuthProviderDefinitions(composition).map(({ id, cli }) => describe(id, cli, "API key"))
   return [...access.filter((provider) => !provider.custom), ...web, ...access.filter((provider) => provider.custom).toSorted((left, right) => left.cli.name.localeCompare(right.cli.name))]
+}
+
+/** The module that contributes a credential provider, also when that module is off, or undefined for a
+ *  [custom_providers] entry. */
+function providerModule(composition: FirstPartyModuleComposition, id: CredentialProviderId): string | undefined {
+  return composition.installedContributions.find((contribution) => (contribution.domain === "providers" || contribution.domain === "webAuthProviders") && contribution.id === id)?.module
+}
+
+/** The flags of installed providers whose module is off, each with the reason a login or logout names: the command
+ *  refuses them with how to turn the module on, and lists them nowhere (PI-CAP-001). */
+function turnedOffFlags(composition: FirstPartyModuleComposition): ReadonlyMap<string, string> {
+  const enabled = new Set(composition.contributions.map(({ module }) => module))
+  return new Map(composition.installedContributions.flatMap((contribution) => {
+    if (enabled.has(contribution.module) || (contribution.domain !== "providers" && contribution.domain !== "webAuthProviders")) return []
+    const cli = contribution.domain === "providers" ? contribution.value.definition.cli : contribution.value.cli
+    return cli.flag === undefined ? [] : [[cli.flag, `${cli.name} is unavailable: ${moduleDisabledReason([contribution.module])}.`] as const]
+  }))
 }
 
 const COMMAND_COLUMN = 24
@@ -98,13 +122,15 @@ function usage(providers: readonly CredentialProvider[]): string {
     line("logout", "Select a provider to remove credentials"),
     ...flagged.map((provider) => line(`logout --${provider.cli.flag}`, `Remove ${provider.label} credentials`)),
     line("logout --provider <id>", "Remove a [custom_providers] entry's credentials"),
+    line("add-local <address>", "Add a self-hosted OpenAI-compatible server (no key); --id <id> names it"),
+    line("remove-local <id>", "Remove a [local_providers] entry"),
   ].join("\n")
 }
 
 /** Reads the provider a login or logout names. An option the command does
  *  not know, a second provider, or a built-in provider passed to --provider
  *  is refused, so a mistyped command never runs as another one. */
-function flaggedProvider(command: string, args: readonly string[], providers: readonly CredentialProvider[], deps: AuthCommandDependencies): CredentialProviderId | undefined {
+function flaggedProvider(command: string, args: readonly string[], providers: readonly CredentialProvider[], turnedOff: ReadonlyMap<string, string>, deps: AuthCommandDependencies): CredentialProviderId | undefined {
   const refuse = (message: string): never => {
     deps.error(message)
     return deps.exit(1)
@@ -117,13 +143,17 @@ function flaggedProvider(command: string, args: readonly string[], providers: re
       index += 1
       if (!id) refuse("--provider requires a provider id declared under [custom_providers] in flywheel.toml.")
       const provider = providers.find((candidate) => candidate.id === id) ?? providers.find((candidate) => !candidate.custom && candidate.cli.flag === id)
-      if (provider === undefined) refuse(`Unknown custom provider "${id}". Declare [custom_providers.${id}] in flywheel.toml first.`)
-      else if (!provider.custom && provider.cli.flag !== undefined) refuse(`"${id}" is a built-in provider. Run flywheel auth ${command} --${provider.cli.flag}.`)
+      if (provider === undefined) {
+        refuse(id !== undefined && customProviderById(id)?.section === "local_providers"
+          ? `[local_providers.${id}] needs no key, so flywheel auth ${command} does not apply to it.`
+          : `Unknown custom provider "${id}". Declare [custom_providers.${id}] in flywheel.toml first.`)
+      } else if (!provider.custom && provider.cli.flag !== undefined) refuse(`"${id}" is a built-in provider. Run flywheel auth ${command} --${provider.cli.flag}.`)
       else named.push(provider.id)
       continue
     }
     const provider = arg.startsWith("--") ? providers.find((candidate) => candidate.cli.flag !== undefined && arg === `--${candidate.cli.flag}`) : undefined
-    if (provider === undefined) refuse(`Unknown option for flywheel auth ${command}: ${arg}\n\n${usage(providers)}`)
+    const offReason = arg.startsWith("--") ? turnedOff.get(arg.slice(2)) : undefined
+    if (provider === undefined) refuse(offReason ?? `Unknown option for flywheel auth ${command}: ${arg}\n\n${usage(providers)}`)
     else named.push(provider.id)
   }
   if (named.length > 1) refuse(`Name one provider for flywheel auth ${command}.`)
@@ -135,9 +165,13 @@ export async function runAuth(args: string[], directories: ProjectDirectories, d
   const runtimeConfig = await createRuntimeConfigOwner({ userDataRoot: directories.userDataRoot, watch: false })
   try {
     const config = runtimeConfig.snapshot().config
-    const custom = publishCustomProvidersFromConfig(config.custom_providers)
-    const providers = credentialProviders(deps.composition(config.modules), new Set(custom.slice.definitions.map(({ id }) => id)))
+    const custom = publishCustomProvidersFromConfig(config)
+    const customIds = new Set(custom.slice.definitions.map(({ id }) => id))
+    const composition = deps.composition(config.modules)
+    const providers = credentialProviders(composition, customIds)
+    const turnedOff = turnedOffFlags(composition)
     if (!command) { deps.log(usage(providers)); return }
+    if (command === "add-local" || command === "remove-local") { await localProviderCommand(command, args.slice(1), deps.localProviderSetup(runtimeConfig), deps); return }
     const manager = new AuthProfileManager({ ...directories, config: () => config })
     const profile = await manager.resolve()
     if (profile.source === "environment" && !profile.availableProfiles.some(({ id }) => id === profile.id)) {
@@ -146,10 +180,18 @@ export async function runAuth(args: string[], directories: ProjectDirectories, d
     }
     switch (command) {
       case "login": {
-        const providerId = flaggedProvider(command, args.slice(1), providers, deps) ?? await selectProvider("log in with", providers, deps)
-        if (!await turnedOnForLogin(providerId, profile.id, runtimeConfig, deps)) throw new PromptCancelled("no-answer")
+        const providerId = flaggedProvider(command, args.slice(1), providers, turnedOff, deps) ?? await selectProvider("log in with", providers, deps)
+        // A picker can wait while another client turns the provider's module off, so the choice is checked against
+        // the file as it is now, before the login creates a profile or contacts anyone.
+        const current = deps.composition((await runtimeConfig.refresh()).config.modules)
+        const enabled = credentialProviders(current, customIds)
+        if (!enabled.some(({ id }) => id === providerId)) {
+          const module = providerModule(current, providerId)
+          deps.error(`${deps.actions.credentialProviderDisplayName(providerId)} is unavailable: ${moduleDisabledReason(module === undefined ? [providerId] : [module])}.`)
+          deps.exit(1)
+        }
         const access = await manager.acquireAccess({ createDefault: true })
-        try { await login(providerId, providers, profile, access, deps) } finally { access.close() }
+        try { await login(providerId, enabled, profile, access, deps) } finally { access.close() }
         break
       }
       case "status":
@@ -157,7 +199,7 @@ export async function runAuth(args: string[], directories: ProjectDirectories, d
         status(profile, deps)
         break
       case "logout": {
-        const providerId = flaggedProvider(command, args.slice(1), providers, deps) ?? await selectProvider("log out of", providers, deps)
+        const providerId = flaggedProvider(command, args.slice(1), providers, turnedOff, deps) ?? await selectProvider("log out of", providers, deps)
         let access: AuthProfileAccess
         try { access = await manager.acquireAccess() } catch (error) {
           if (profile.source !== "default" || profile.id !== "default") throw error
@@ -178,6 +220,41 @@ export async function runAuth(args: string[], directories: ProjectDirectories, d
   }
 }
 
+const ADD_LOCAL_USAGE = "Usage: flywheel auth add-local <address> [--id <id>]"
+const REMOVE_LOCAL_USAGE = "Usage: flywheel auth remove-local <id>"
+
+/** Adds or removes a [local_providers] entry and prints what changed. A refusal prints its reason and exits 1. */
+async function localProviderCommand(command: "add-local" | "remove-local", args: readonly string[], setup: LocalProviderSetup, deps: AuthCommandDependencies): Promise<void> {
+  const refuse = (message: string): never => {
+    deps.error(message)
+    return deps.exit(1)
+  }
+  if (command === "remove-local") {
+    const [id, ...rest] = args
+    if (id === undefined || id.startsWith("--") || rest.length > 0) return refuse(REMOVE_LOCAL_USAGE)
+    const removed = await setup.remove(id)
+    if (!removed.ok) return refuse(removed.error)
+    deps.log(`Removed [local_providers.${id}] from flywheel.toml.`)
+    return
+  }
+  let address: string | undefined
+  let id: string | undefined
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index] ?? ""
+    if (arg === "--id") {
+      id = args[index + 1]
+      index += 1
+      if (id === undefined) return refuse("--id requires a provider id.")
+    } else if (arg.startsWith("--") || address !== undefined) return refuse(ADD_LOCAL_USAGE)
+    else address = arg
+  }
+  if (address === undefined) return refuse(ADD_LOCAL_USAGE)
+  const added = await setup.add(address, id)
+  if (!added.ok) return refuse(added.error)
+  deps.log(`${LOCAL_SERVER_COPY.added(added.id, added.models.length)} at ${added.baseUrl}.`)
+  for (const model of added.models) deps.log(`  ${model}`)
+}
+
 /** Asks for one provider by number, asking again after an answer that names
  *  none. An empty answer or q rejects with `PromptCancelled`. */
 async function selectProvider(verb: string, providers: readonly CredentialProvider[], deps: AuthCommandDependencies): Promise<CredentialProviderId> {
@@ -195,22 +272,6 @@ async function selectProvider(verb: string, providers: readonly CredentialProvid
     if (selected !== undefined) return selected.id
     question = `${answer} is not a choice. Enter a number from 1 to ${providers.length} (or q to cancel): `
   }
-}
-
-/** Whether the login may continue: a provider that the profile keeps off (PI-MODEL-096) shows its warning first, and
- *  only a yes turns it on. Any other answer leaves the configuration as it was, and the login contacts no one. The
- *  setting is read from the file at this point, because the command's configuration does not watch it and a picker
- *  can wait while another client changes it. */
-async function turnedOnForLogin(providerId: CredentialProviderId, profileId: string, runtimeConfig: RuntimeConfigOwner, deps: AuthCommandDependencies): Promise<boolean> {
-  const { config } = await runtimeConfig.refresh()
-  const optIn = accessProviderRegistry(deps.composition(config.modules)).selection.definitions.find(({ id }) => id === providerId)?.profileOptIn
-  if (optIn === undefined || profileProviderOptIns(config.profiles[profileId])[optIn.setting]) return true
-  deps.log(`${optIn.warning}\n`)
-  const answer = (await deps.prompt("Turn it on? [y/N] ")).trim().toLowerCase()
-  if (answer !== "y" && answer !== "yes") return false
-  const result = await runtimeConfig.mutateProfileBoolean(optIn.setting, profileId, false, true)
-  if (!result.ok) throw new Error(`The setting was not changed: ${result.error.message}`)
-  return true
 }
 
 async function login(selectedId: CredentialProviderId, providers: readonly CredentialProvider[], profile: Pick<AuthProfileResolution, "id" | "directory">, access: AuthProfileAccess, deps: AuthCommandDependencies): Promise<void> {
@@ -330,6 +391,7 @@ interface SourceLabelByStatus {
 const SOURCE_LABEL: SourceLabelByStatus = {
   stored_key: "stored",
   oauth: "active",
+  keyless: "no key needed",
   invalid: "invalid credential",
   unconfigured: "not configured",
   misconfigured: "misconfigured",
@@ -340,7 +402,7 @@ function status(profile: AuthProfileResolution, deps: AuthCommandDependencies): 
   const report = deps.actions.getAuthStatusWithDiagnostics(profile.directory)
   for (const diagnostic of report.diagnostics) deps.log(`Warning: ${diagnostic.message}`)
   for (const provider of report.providers) {
-    const name = deps.actions.credentialProviderDisplayName(provider.providerId)
+    const name = provider.displayName ?? deps.actions.credentialProviderDisplayName(provider.providerId)
     const label = provider.expired ? "expired" : SOURCE_LABEL[provider.source] ?? provider.source
     deps.log(`${name}: ${label}${provider.detail === undefined ? "" : ` (${provider.detail})`}`)
   }

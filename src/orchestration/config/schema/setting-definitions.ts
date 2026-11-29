@@ -4,7 +4,7 @@ import { isAuthProfileName } from "../../../infra/platform/files/paths.js";
 import { TierConfigSchema } from "../../../infra/definitions/workflow/workflow-types.js";
 import { CacheRetentionPolicySchema } from "../../../infra/providers/llm/access/provider-options.js";
 import { DEFAULT_BUDGET } from "../../../workflows/run/budget.js";
-import { MODULE_IDS } from "../../../protocol/runtime/module-ids.js";
+import { DEFAULT_MODULE_IDS } from "../../../protocol/runtime/module-ids.js";
 import { type FirstPartyModule, installedModules } from "../../module-contract/module-catalog.js";
 import { installedConfigSections } from "./config-section.js";
 import { settingCatalogRowFor, type SettingCatalogRow } from "../../../protocol/settings/setting-catalog.js";
@@ -84,7 +84,8 @@ export type PersistedSettingDefinition =
 
 
 const theme = { kind: "root-scalar", ownership: "generated-writer", id: "theme", path: ["theme"], applications: [{ mode: "live", path: [] }], protocolExposure: "ui-safe", schema: Schema.optionalKey(Schema.String), presentation: { kind: "custom-row" }, reset: DEFAULT_THEME_SELECTION } as const satisfies PersistedSettingDefinition;
-const moduleSelection = { kind: "custom-writer", ownership: "custom-writer", id: "moduleSelection", path: ["disabled_modules"], applications: [{ mode: "next-request", path: [] }, { mode: "use-time-revalidate", path: [] }], protocolExposure: "ui-safe", schema: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(MODULE_IDS)), Schema.annotate({ description: "Disable Flywheel modules by canonical module id. Every module is on unless this list names it." })), presentation: { kind: "none" } } as const satisfies PersistedSettingDefinition;
+const moduleSelection = { kind: "custom-writer", ownership: "custom-writer", id: "moduleSelection", path: ["disabled_modules"], applications: [{ mode: "next-request", path: [] }, { mode: "use-time-revalidate", path: [] }], protocolExposure: "ui-safe", schema: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(DEFAULT_MODULE_IDS)), Schema.annotate({ description: "Turn off Flywheel modules that are on by default, by canonical module id. Every such module is on unless this list names it." })), presentation: { kind: "none" } } as const satisfies PersistedSettingDefinition;
+const enabledModuleSelection = { kind: "custom-writer", ownership: "custom-writer", id: "enabledModuleSelection", path: ["enabled_modules"], applications: moduleSelection.applications, protocolExposure: "ui-safe", schema: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(DEFAULT_MODULE_IDS)), Schema.annotate({ description: "Turn on Flywheel modules that are off by default, by canonical module id. Every such module, such as provider-google-antigravity, is off unless this list names it." })), presentation: { kind: "none" } } as const satisfies PersistedSettingDefinition;
 const allowPersistentProcesses = { kind: "root-scalar", ownership: "generated-writer", id: "allowPersistentProcesses", path: ["allow_persistent_processes"], applications: [{ mode: "next-request", path: [] }, { mode: "use-time-revalidate", path: [] }], protocolExposure: "ui-safe", schema: Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(false))), presentation: { kind: "custom-row" } } as const satisfies PersistedSettingDefinition;
 const shellWriteGuard = { kind: "root-scalar", ownership: "generated-writer", id: "shellWriteGuard", path: ["shell_write_guard"], applications: [{ mode: "next-request", path: [] }, { mode: "use-time-revalidate", path: [] }], protocolExposure: "ui-safe", schema: Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(true))), presentation: { kind: "simple-boolean", valueFormat: "yes-no" }, reset: true } as const satisfies PersistedSettingDefinition;
 const foregroundBashHoldSeconds = { kind: "root-scalar", ownership: "generated-writer", id: "foregroundBashHoldSeconds", path: ["foreground_bash_hold_seconds"], applications: [{ mode: "next-request", path: [] }], protocolExposure: "ui-safe", schema: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MAX_FOREGROUND_BASH_HOLD_SECONDS })).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(DEFAULT_FOREGROUND_BASH_HOLD_SECONDS)), Schema.annotate({ description: "Maximum seconds a foreground Bash command can hold the tool call before it transfers to managed execution." })), presentation: { kind: "none" } } as const satisfies PersistedSettingDefinition;
@@ -103,7 +104,7 @@ const autoDeleteSessionDays = { kind: "root-scalar", ownership: "generated-write
 const notificationsDesktop = { kind: "nested-scalar", ownership: "generated-writer", id: "notificationsDesktop", path: ["notifications", "desktop"], applications: [{ mode: "live", path: [] }], protocolExposure: "ui-safe", schema: Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(true)), Schema.annotate({ description: "Notify on the desktop when a session asks a question or stops." })), presentation: { kind: "none" }, reset: true } as const satisfies PersistedSettingDefinition;
 const autoInstall = { kind: "nested-scalar", ownership: "generated-writer", id: "autoInstall", path: ["updates", "auto_install"], applications: [{ mode: "live", path: [] }, { mode: "use-time-revalidate", path: [] }], protocolExposure: "ui-safe", schema: Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(true))), presentation: { kind: "custom-row" }, seed: true } as const satisfies PersistedSettingDefinition;
 
-const persistedSettingDefinitions = [theme, moduleSelection, allowPersistentProcesses, shellWriteGuard, foregroundBashHoldSeconds, showThinking, idleCompaction, writeSyntaxTheme, requireWorkflowConfirmation, diffColors, compatibleRendering, webSearchProvider, fontTipDismissed, tabsHintDismissed, acknowledgedReleaseVersion, proactiveCompactionThreshold, autoDeleteSessionDays, autoInstall, notificationsDesktop ] as const satisfies readonly PersistedSettingDefinition[];
+const persistedSettingDefinitions = [theme, moduleSelection, enabledModuleSelection, allowPersistentProcesses, shellWriteGuard, foregroundBashHoldSeconds, showThinking, idleCompaction, writeSyntaxTheme, requireWorkflowConfirmation, diffColors, compatibleRendering, webSearchProvider, fontTipDismissed, tabsHintDismissed, acknowledgedReleaseVersion, proactiveCompactionThreshold, autoDeleteSessionDays, autoInstall, notificationsDesktop ] as const satisfies readonly PersistedSettingDefinition[];
 export const PERSISTED_SETTING_DEFINITIONS: readonly PersistedSettingDefinition[] = persistedSettingDefinitions;
 export type PersistedSettingId = (typeof persistedSettingDefinitions)[number]["id"];
 
@@ -134,7 +135,7 @@ export function persistedSettingDefinition(id: string): PersistedSettingDefiniti
 export const SIMPLE_SETTING_DEFINITIONS = { showThinking, idleCompaction, shellWriteGuard, writeSyntaxTheme, diffColors, compatibleRendering, webSearchProvider } as const satisfies { readonly [K in PresentedSettingId]?: PersistedSettingDefinition & { readonly id: K; readonly presentation: { readonly kind: "simple-boolean" | "simple-enum" } } };
 
 type DefinitionOwnedRootField = (typeof persistedSettingDefinitions)[number]["path"][0] extends infer AuthoredRoot
-  ? AuthoredRoot extends "disabled_modules" ? "modules" : AuthoredRoot
+  ? AuthoredRoot extends "disabled_modules" | "enabled_modules" ? "modules" : AuthoredRoot
   : never;
 type DefinitionOwnedRootFields = { readonly [K in DefinitionOwnedRootField]: SettingSchema };
 
@@ -168,7 +169,6 @@ const retained = <K extends string, S extends SettingSchema>(key: K, schema: S, 
 const PROFILE_BOOLEAN_SETTING_DEFINITIONS = {
   gitAiAttribution: { key: "git_ai_attribution", defaultValue: false },
   allowTrainingRoutes: { key: "allow_training_routes", defaultValue: false },
-  allowGoogleAntigravity: { key: "allow_google_antigravity", defaultValue: false },
 } as const;
 export const PROJECT_SHOW_BUILD_DEFAULT = false;
 export type ProfileBooleanSettingId = keyof typeof PROFILE_BOOLEAN_SETTING_DEFINITIONS;
@@ -177,23 +177,28 @@ export type ProfileBooleanSettingDefinition = (typeof PROFILE_BOOLEAN_SETTING_DE
 export function profileBooleanSettingDefinition(id: ProfileBooleanSettingId): ProfileBooleanSettingDefinition {
   return PROFILE_BOOLEAN_SETTING_DEFINITIONS[id];
 }
+/** One [custom_providers] or [local_providers] entry. Both tables share the shape; only a custom provider takes a key. */
+function configProviderEntrySchema(noun: string) {
+  return Schema.Struct({
+    base_url: described(Schema.NonEmptyString, `Base URL of the ${noun}.`),
+    models: Schema.optionalKey(described(Schema.Array(Schema.NonEmptyString), `Model ids served by the ${noun}. Omit it to use the models that the endpoint lists.`)),
+    display_name: Schema.optionalKey(described(Schema.NonEmptyString, `Display name of the ${noun}.`)),
+    catalog_id: Schema.optionalKey(described(Schema.NonEmptyString, "Catalog id used for model metadata.")),
+    context_limit: Schema.optionalKey(described(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)), "Context token limit for this provider.")),
+  });
+}
 // Keyed by section name so adding or removing a section never re-indexes the
 // schema-fields map below; positional indexing broke silently three times.
 const RETAINED_CONFIG_SECTIONS = {
   cache_retention: retained("cache_retention", described(Schema.Record(Schema.String, CacheRetentionPolicySchema).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "openai_api" })), "Prompt-cache retention keyed by API provider id. Omitted entries preserve existing defaults; provider selects the provider-managed policy."), "provider cache policy", [{ mode: "next-request", path: [] }], "ui-safe"),
-  profiles: retained("profiles", described(Schema.Record(Schema.String, Schema.Struct({ git_ai_attribution: described(Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(PROFILE_BOOLEAN_SETTING_DEFINITIONS.gitAiAttribution.defaultValue))), "Add AI attribution to Git commits created for this profile."), allow_training_routes: described(Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(PROFILE_BOOLEAN_SETTING_DEFINITIONS.allowTrainingRoutes.defaultValue))), "Allow model routes that may use requests for training for this profile."), allow_google_antigravity: described(Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(PROFILE_BOOLEAN_SETTING_DEFINITIONS.allowGoogleAntigravity.defaultValue))), "Turn on Google Antigravity for this profile. Google has suspended Antigravity accounts that were used through other coding agents, so it stays off until the person turns it on."), roles: described(Schema.Record(Schema.String, TierConfigSchema).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "review role" })), "Role overrides keyed by user-defined role name."), providers: described(Schema.Record(Schema.String, described(Schema.Record(Schema.String, ProviderSettingValueSchema), "Numeric settings the provider module declares, keyed by setting.")).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "provider id" })), "Provider-scoped settings keyed by provider id; each provider module declares its keys and defaults.") })).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "work" })), "Auth profile overlays keyed by profile name."), "auth profile overlays", [{ mode: "next-request", path: [] }], "ui-safe"),
+  profiles: retained("profiles", described(Schema.Record(Schema.String, Schema.Struct({ git_ai_attribution: described(Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(PROFILE_BOOLEAN_SETTING_DEFINITIONS.gitAiAttribution.defaultValue))), "Add AI attribution to Git commits created for this profile."), allow_training_routes: described(Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(PROFILE_BOOLEAN_SETTING_DEFINITIONS.allowTrainingRoutes.defaultValue))), "Allow model routes that may use requests for training for this profile."), roles: described(Schema.Record(Schema.String, TierConfigSchema).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "review role" })), "Role overrides keyed by user-defined role name."), providers: described(Schema.Record(Schema.String, described(Schema.Record(Schema.String, ProviderSettingValueSchema), "Numeric settings the provider module declares, keyed by setting.")).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "provider id" })), "Provider-scoped settings keyed by provider id; each provider module declares its keys and defaults.") })).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "work" })), "Auth profile overlays keyed by profile name."), "auth profile overlays", [{ mode: "next-request", path: [] }], "ui-safe"),
   keybindings: retained("keybindings", described(Schema.Record(Schema.String, Schema.String.pipe(Schema.annotate({ exampleValue: "ctrl+g" }))).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "help" })), "Key chords of TUI commands keyed by command id, such as help = \"ctrl+g\". keys.md lists the command ids."), "TUI keymap", [{ mode: "live", path: [] }], "ui-safe"),
   budget: retained("budget", BudgetConfigSchema, "workflow budget", [{ mode: "next-request", path: [] }], "ui-safe"),
   workflow: retained("workflow", Schema.Struct({ max_attempts: described(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 })).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(50))), "The most attempts that one workflow run can make, when its file declares no guardrails.max_attempts.") }).pipe(Schema.withDecodingDefaultType(Effect.succeed({ max_attempts: 50 }))), "workflow", [{ mode: "next-request", path: [] }], "ui-safe"),
   auth: retained("auth", Schema.Struct({ project_profiles: described(Schema.Record(Schema.String, AuthProfileNameSchema).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "/workspace/project" })), "Auth profiles keyed by canonical project root.") }).pipe(Schema.withDecodingDefaultType(Effect.succeed({ project_profiles: {} }))), "auth project bindings", [{ mode: "replace-resource", path: [] }], "secret"),
   projects: retained("projects", described(Schema.Record(Schema.String, Schema.Struct({ show_build: described(Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(PROJECT_SHOW_BUILD_DEFAULT))), "Show the build on this project's cards.") })).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "/workspace/project" })), "Project settings keyed by canonical project root."), "project settings", [{ mode: "live", path: [] }], "ui-safe"),
-  custom_providers: retained("custom_providers", described(Schema.Record(Schema.String, Schema.Struct({
-    base_url: described(Schema.NonEmptyString, "Base URL of the custom provider."),
-    models: described(Schema.Array(Schema.NonEmptyString).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed([]))), "Model ids served by the custom provider."),
-    display_name: Schema.optionalKey(described(Schema.NonEmptyString, "Display name of the custom provider.")),
-    catalog_id: Schema.optionalKey(described(Schema.NonEmptyString, "Catalog id used for model metadata.")),
-    context_limit: Schema.optionalKey(described(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)), "Context token limit for this provider.")),
-  })).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "acme" })), "Custom providers keyed by user-defined provider id."), "custom model providers", [{ mode: "replace-resource", path: [] }], "secret"),
+  custom_providers: retained("custom_providers", described(Schema.Record(Schema.String, configProviderEntrySchema("custom provider")).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "acme" })), "Custom providers keyed by user-defined provider id."), "custom model providers", [{ mode: "replace-resource", path: [] }], "secret"),
+  local_providers: retained("local_providers", described(Schema.Record(Schema.String, configProviderEntrySchema("local provider")).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "ollama" })), "Self-hosted OpenAI-compatible servers that take no API key, keyed by user-defined provider id."), "local model providers", [{ mode: "replace-resource", path: [] }], "secret"),
 } as const;
 
 const RETAINED_CONFIG_SECTION_DEFINITIONS = Object.values(RETAINED_CONFIG_SECTIONS);
@@ -207,6 +212,7 @@ export const RETAINED_CONFIG_SCHEMA_FIELDS = {
   auth: RETAINED_CONFIG_SECTIONS.auth.schema,
   projects: RETAINED_CONFIG_SECTIONS.projects.schema,
   custom_providers: RETAINED_CONFIG_SECTIONS.custom_providers.schema,
+  local_providers: RETAINED_CONFIG_SECTIONS.local_providers.schema,
 } as const;
 
 /** The kernel's own definitions: every persisted setting and every retained section the kernel owns. */

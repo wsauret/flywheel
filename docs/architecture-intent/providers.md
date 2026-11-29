@@ -16,13 +16,17 @@ The enabled provider registry is the sole composition authority for routing, con
 Because: With mutable registration, import order decides provider authority and tests can change process-global routing.
 Not: Mutable or side-effect provider registration.
 
-## ARCH-PROVIDERS-003: Custom providers come from config through the same contract
+## ARCH-PROVIDERS-003: Custom and local providers come from config through the same contract
 
-Declarative custom providers materialize from validated configuration as provider modules through the same contract as shipped providers. The config file is their only authority and the config loader is the only writer of their projection. An entry's presence is its enablement, its credentials live in the auth store under its id, and its user-authored model ids are its static membership.
+Declarative custom and local providers materialize from validated configuration as provider modules through the same contract as shipped providers. The config file is their only authority and the config loader is the only writer of their projection. An entry's presence is its enablement. A custom provider's credentials live in the auth store under its id, and a local provider has none. User-authored model ids are an entry's static membership; an entry with none takes its membership from its endpoint's model listing.
 
 ## ARCH-PROVIDERS-004: Authentication is a strategy on the provider definition
 
-Each provider definition declares one authentication strategy: API key, OAuth with a device-code or browser flow, or an external login that the owning program performs without Flywheel reading its tokens. One generic login and one generic reconnect run every flow, and a client answers a flow by its kind, never by its provider. Every singleton provider and subscription login has one canonical account identity. It owns credentials, model catalogs, and eligibility across all spend modes of that account. Request and availability identity also include the spend mode.
+Each provider definition declares one authentication strategy: API key, OAuth with a device-code or browser flow, an external login that the owning program performs without Flywheel reading its tokens, or none. A self-hosted endpoint that takes no credential uses none. One generic login and one generic reconnect run every flow, and a client answers a flow by its kind, never by its provider. Every singleton provider and subscription login has one canonical account identity. It owns credentials, model catalogs, and eligibility across all spend modes of that account. Request and availability identity also include the spend mode.
+
+## ARCH-PROVIDERS-089: The runtime owns adding and removing local providers
+
+One runtime action adds a local provider and one removes it, and every client calls them. Adding probes the endpoint's model listing first and writes the entry through the locked config writer only on success. The config file stays the only authority, and the existing reload publishes the change.
 
 ## ARCH-PROVIDERS-083: The auth store reads leniently and writes exactly
 
@@ -66,9 +70,9 @@ Not: One engine process for each agent, or the shared-host dispatcher of the Cla
 Flywheel admits each model step of an Antigravity engine through the engine's documented step hook, and proves the hook at the start of each engine session before any real content. A step that runs without admission because the hook failed, or that starts an engine retry, is cancelled at once and fails its request. The route's context window ends below the engine's own compaction threshold, so the engine never compacts.
 Because: The engine proceeds when its hook process fails, and it retries and compacts on its own.
 
-## ARCH-PROVIDERS-088: The profile's Antigravity setting admits the route
+## ARCH-PROVIDERS-088: Antigravity admission is its module's admission
 
-The Antigravity route admission reads the active profile's Antigravity setting at sign-in, at catalog discovery, and at request planning. An off setting launches no engine, except to log out a retained account when the person disconnects it or deletes its profile.
+Antigravity admission is its module's admission. The module is off by default, and module admission controls sign-in, catalog discovery, and request planning. While the module is off, no engine starts, except to log out a kept account when the person deletes its profile.
 
 ## ARCH-PROVIDERS-073: Each host agent keeps its own definition and view
 

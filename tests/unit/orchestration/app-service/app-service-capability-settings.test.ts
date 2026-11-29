@@ -10,7 +10,8 @@ import { createRuntimeConfigOwner } from "../../../../src/orchestration/config/r
 import type { RuntimeModulesView } from "../../../../src/protocol/runtime/module-protocol-types.js"
 import type { RuntimeUiPatchInput } from "../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import { fakeManager, fakeProjections, fakeSessionStore, runtimeSupervisor } from "./app-service-doubles.js"
-import { MODULE_IDS } from "../../../../src/protocol/runtime/module-ids.js"
+import { DEFAULT_MODULE_IDS } from "../../../../src/protocol/runtime/module-ids.js"
+import { capabilityPreset } from "../../../../src/protocol/client/capabilities.js"
 import { temporaryDirectories } from "../../../helpers/directories.js"
 
 describe("FlywheelAppService capability settings", () => {
@@ -43,7 +44,7 @@ describe("FlywheelAppService capability settings", () => {
     return { service, capabilities, published, configPath, text: () => readFileSync(configPath, "utf8") }
   }
 
-  const moduleSelection = (disabled: readonly string[] = []) => disabled.length === 0 ? "" : `disabled_modules = [${MODULE_IDS.filter((id) => disabled.includes(id)).map((id) => `"${id}"`).join(", ")}]\n`
+  const moduleSelection = (disabled: readonly string[] = []) => disabled.length === 0 ? "" : `disabled_modules = [${DEFAULT_MODULE_IDS.filter((id) => disabled.includes(id)).map((id) => `"${id}"`).join(", ")}]\n`
   const FULL_SELECTION = moduleSelection()
 
   test("settings.set_persistent_processes publishes committed policy in both directions", async () => {
@@ -86,7 +87,7 @@ describe("FlywheelAppService capability settings", () => {
     expect(harness.text()).toContain(moduleSelection(["learning"]).trim())
     // Every unrelated preference survives an atomic member change.
     expect(harness.text()).toContain("require_workflow_confirmation = true")
-    expect(harness.published.at(-1)?.capabilities).toEqual(MODULE_IDS.filter((id) => id !== "learning"))
+    expect(harness.published.at(-1)?.capabilities).toEqual(DEFAULT_MODULE_IDS.filter((id) => id !== "learning"))
     expect(harness.published.at(-1)?.workflowsMode).toBe("ask")
   })
 
@@ -101,15 +102,18 @@ describe("FlywheelAppService capability settings", () => {
     expect(harness.text()).toContain(moduleSelection(["subagents", "learning"]).trim())
   })
 
-  test("settings.set_modules replaces the whole selection with the named preset", async () => {
-    const harness = await capabilityHarness(FULL_SELECTION)
+  test("settings.set_modules replaces the whole selection with the named preset, which every client reads back as that preset", async () => {
+    const harness = await capabilityHarness(`${FULL_SELECTION}require_workflow_confirmation = true\n`)
+    expect(capabilityPreset(harness.capabilities.view())).toBe("custom")
 
     await expect(harness.service.dispatch({ type: "settings.set_modules", preset: "minimal", expected: harness.capabilities.view() })).resolves.toEqual({ ok: true })
-    expect(harness.text()).toContain(moduleSelection(MODULE_IDS).trim())
+    expect(harness.text()).toContain(moduleSelection(DEFAULT_MODULE_IDS).trim())
     expect(harness.published.at(-1)?.moduleIds).toEqual([])
+    expect(capabilityPreset(harness.capabilities.view())).toBe("minimal")
 
     await expect(harness.service.dispatch({ type: "settings.set_modules", preset: "full", expected: harness.capabilities.view() })).resolves.toEqual({ ok: true })
-    expect(harness.published.at(-1)?.moduleIds).toEqual(MODULE_IDS)
+    expect(harness.published.at(-1)?.moduleIds).toEqual(DEFAULT_MODULE_IDS)
+    expect(capabilityPreset(harness.capabilities.view())).toBe("full")
   })
 
   test("invalid parseable selection permits only explicit complete replacement", async () => {
@@ -122,11 +126,11 @@ describe("FlywheelAppService capability settings", () => {
 
     const minimalHarness = await capabilityHarness(invalid)
     await expect(minimalHarness.service.dispatch({ type: "settings.set_modules", preset: "minimal", expected: minimalHarness.capabilities.view() })).resolves.toEqual({ ok: true })
-    expect(minimalHarness.text()).toContain(moduleSelection(MODULE_IDS).trim())
+    expect(minimalHarness.text()).toContain(moduleSelection(DEFAULT_MODULE_IDS).trim())
 
     const fullHarness = await capabilityHarness(invalid)
     await expect(fullHarness.service.dispatch({ type: "settings.set_modules", preset: "full", expected: fullHarness.capabilities.view() })).resolves.toEqual({ ok: true })
-    expect(fullHarness.published.at(-1)?.moduleIds).toEqual(MODULE_IDS)
+    expect(fullHarness.published.at(-1)?.moduleIds).toEqual(DEFAULT_MODULE_IDS)
   })
 
   test("mixed capability authorities refuse presets without publication", async () => {
@@ -141,16 +145,16 @@ describe("FlywheelAppService capability settings", () => {
   })
 
   test("settings.set_workflow_mode writes the capability and its confirmation preference in one commit", async () => {
-    const harness = await capabilityHarness(`${moduleSelection(MODULE_IDS.filter((id) => id !== "skills"))}require_workflow_confirmation = true\n`)
+    const harness = await capabilityHarness(`${moduleSelection(DEFAULT_MODULE_IDS.filter((id) => id !== "skills"))}require_workflow_confirmation = true\n`)
 
     await expect(harness.service.dispatch({ type: "settings.set_workflow_mode", expected: "off", mode: "on" })).resolves.toEqual({ ok: true })
 
-    expect(harness.text()).toContain(moduleSelection(MODULE_IDS.filter((id) => id !== "skills" && id !== "workflows")).trim())
+    expect(harness.text()).toContain(moduleSelection(DEFAULT_MODULE_IDS.filter((id) => id !== "skills" && id !== "workflows")).trim())
     expect(harness.text()).toContain("require_workflow_confirmation = false")
     expect(harness.published.at(-1)?.workflowsMode).toBe("on")
 
     await expect(harness.service.dispatch({ type: "settings.set_workflow_mode", expected: "on", mode: "off" })).resolves.toEqual({ ok: true })
-    expect(harness.text()).toContain(moduleSelection(MODULE_IDS.filter((id) => id !== "skills")).trim())
+    expect(harness.text()).toContain(moduleSelection(DEFAULT_MODULE_IDS.filter((id) => id !== "skills")).trim())
     expect(harness.published.at(-1)?.workflowsMode).toBe("off")
   })
 
@@ -165,12 +169,12 @@ describe("FlywheelAppService capability settings", () => {
 
     expect(harness.published.length).toBe(before + 1)
     expect(harness.published.at(-1)?.workflowsMode).toBe("ask")
-    expect(harness.published.at(-1)?.capabilities).toEqual(MODULE_IDS)
+    expect(harness.published.at(-1)?.capabilities).toEqual(DEFAULT_MODULE_IDS)
     expect(harness.text()).toContain("require_workflow_confirmation = true")
   })
 
   test("Workflows chosen while Skills is off stays off until Skills is on", async () => {
-    const harness = await capabilityHarness(moduleSelection(MODULE_IDS.filter((id) => id !== "subagents" && id !== "ask-user")))
+    const harness = await capabilityHarness(moduleSelection(DEFAULT_MODULE_IDS.filter((id) => id !== "subagents" && id !== "ask-user")))
 
     expect(await harness.service.dispatch({ type: "settings.set_workflow_mode", expected: "off", mode: "ask" })).toEqual({ ok: true })
     expect(harness.published.at(-1)?.moduleIds).toContain("workflows")
@@ -213,16 +217,16 @@ describe("FlywheelAppService capability settings", () => {
 
   test("a stale preset cannot repair a selection changed after publication", async () => {
     const harness = await capabilityHarness(FULL_SELECTION)
-    writeFileSync(harness.configPath, moduleSelection(MODULE_IDS.filter((id) => id !== "workflows")))
+    writeFileSync(harness.configPath, moduleSelection(DEFAULT_MODULE_IDS.filter((id) => id !== "workflows")))
     await harness.capabilities.refresh()
     const published = harness.capabilities.view()
-    writeFileSync(harness.configPath, moduleSelection(MODULE_IDS))
+    writeFileSync(harness.configPath, moduleSelection(DEFAULT_MODULE_IDS))
 
     await expect(harness.service.dispatch({
       type: "settings.set_modules",
       preset: "minimal",
       expected: published,
     })).resolves.toEqual(expect.objectContaining({ ok: false, kind: "stale" }))
-    expect(harness.text()).toBe(moduleSelection(MODULE_IDS))
+    expect(harness.text()).toBe(moduleSelection(DEFAULT_MODULE_IDS))
   })
 })

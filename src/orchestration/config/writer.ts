@@ -7,7 +7,7 @@ import { AGENT_ROLE_IDS, AUX_ROLE_IDS, DEFAULT_ROLES, type RoleId } from "./role
 import { parseBriefRoleId } from "../../protocol/auth/brief-role-id.js";
 import { canonicalRoleId, retiredBriefSeatWorkflow, patchRetiredConfigKeys } from "./retired-config-names.js";
 import { retireConfigTables } from "./retired-config-tables.js";
-import { persistedDisabledModuleIds } from "../../protocol/runtime/module-ids.js";
+import { persistedDisabledModuleIds, persistedEnabledModuleIds } from "../../protocol/runtime/module-ids.js";
 import { CONFIG_DEFAULTS, type FlywheelConfig } from "./schema/schema.js";
 import { PERSISTED_SETTING_DEFINITIONS, persistedSettingDefinition } from "./schema/setting-definitions.js";
 import { configLines, findFieldIndex, findSectionEnd, patchSemanticAssignment, removeAssignment, removeSection, escapeTomlString, quoteTomlKey, removeSemanticSubtree, replaceAssignment, rootEndIndex, sectionHasKeyLines, upsertSemanticAssignment } from "./config-assignment.js";
@@ -207,9 +207,10 @@ function configValueAtPath(config: ParsedToml, path: readonly string[]): TomlVal
   let value: unknown = config;
   for (const segment of path) {
     if (!isRecord(value)) return undefined;
-    value = value[segment === "disabled_modules" ? "modules" : segment];
+    value = value[segment === "disabled_modules" || segment === "enabled_modules" ? "modules" : segment];
   }
   if (path[0] === "disabled_modules" && Array.isArray(value)) return persistedDisabledModuleIds(value);
+  if (path[0] === "enabled_modules" && Array.isArray(value)) return persistedEnabledModuleIds(value);
   return isTomlValue(value) ? value : undefined;
 }
 

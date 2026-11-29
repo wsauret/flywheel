@@ -30,9 +30,9 @@ A module that builds on another, such as Workflows on Skills, is off while that 
 
 Workflows has one setting with the values Off, Ask, and On. Ask needs Ask User on, but On does not.
 
-## PI-CAP-002: Modules stay on unless the person turns them off
+## PI-CAP-002: Modules keep their default unless the person changes them
 
-Every module is enabled by default, and each one turns on and off with no confirmation, except that a bulk change that turns off every module asks first. Flywheel's configuration file records only the modules that the person turned off. So a module that a newer release adds is on, even when the person saved a module selection before. An invalid module selection is not an opt-out: it follows the configuration-file rules of PI-INTERACTION-076, so Flywheel keeps the last valid selection, or the default selection when no selection was ever valid.
+Every module is on by default except Google Antigravity, which stays off until the person turns it on (PI-MODEL-096). Only turning on Google Antigravity, or turning off every module at once, asks for confirmation. The configuration file records only changes from each module's default, so a module that a newer release adds gets its own default. Full and Reset leave a default-off module off. An invalid module selection follows PI-INTERACTION-076: Flywheel keeps the last valid selection, or the default selection when no selection was ever valid.
 
 ## PI-CAP-003: An HTTP MCP server can use Claude as its client
 
@@ -60,7 +60,7 @@ A headless chat, the agents of its workflows, its subagents, and a direct headle
 
 ## PI-CAP-005: Full and Minimal presets set every module at once
 
-Settings offers two presets beside the per-module settings. Full turns every module on and sets Workflows to On, and Minimal turns every module off.
+Settings offers two presets beside the per-module settings. Full turns every module on except a default-off module, which it leaves off, and sets Workflows to On. Minimal turns every module off.
 
 ## PI-CAP-006: Empty capability selections are allowed and named
 

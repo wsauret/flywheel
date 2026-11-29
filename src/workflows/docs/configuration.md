@@ -170,7 +170,6 @@ Base URL of the custom provider.
 
 ```toml
 [custom_providers.acme]
-models = []
 base_url = "example"
 ```
 
@@ -186,7 +185,6 @@ Catalog id used for model metadata.
 ```toml
 [custom_providers.acme]
 base_url = "example"
-models = []
 catalog_id = "example"
 ```
 
@@ -202,7 +200,6 @@ Context token limit for this provider.
 ```toml
 [custom_providers.acme]
 base_url = "example"
-models = []
 context_limit = 1
 ```
 
@@ -218,7 +215,6 @@ Display name of the custom provider.
 ```toml
 [custom_providers.acme]
 base_url = "example"
-models = []
 display_name = "example"
 ```
 
@@ -226,10 +222,10 @@ display_name = "example"
 
 - Type: `array`
 - Constraints: list of non-empty strings
-- Default: `[]`
+- Default: unset
 - Application: `replace-resource`. Applies after the replacement resource is ready.
 
-Model ids served by the custom provider.
+Model ids served by the custom provider. Omit it to use the models that the endpoint lists.
 
 ```toml
 [custom_providers.acme]
@@ -262,10 +258,26 @@ diff_colors = "theme"
 - Application: `next-request`. Applies when the next provider request captures configuration.
 - Application: `use-time-revalidate`. Revalidates from disk when the protected operation starts.
 
-Disable Flywheel modules by canonical module id. Every module is on unless this list names it.
+Turn off Flywheel modules that are on by default, by canonical module id. Every such module is on unless this list names it.
 
 ```toml
 disabled_modules = []
+```
+
+## `enabled_modules`
+
+### `enabled_modules`
+
+- Type: `array`
+- Constraints: list of strings
+- Default: `[]`
+- Application: `next-request`. Applies when the next provider request captures configuration.
+- Application: `use-time-revalidate`. Revalidates from disk when the protected operation starts.
+
+Turn on Flywheel modules that are off by default, by canonical module id. Every such module, such as provider-google-antigravity, is off unless this list names it.
+
+```toml
+enabled_modules = []
 ```
 
 ## `font_tip_dismissed`
@@ -325,6 +337,82 @@ Key chords of TUI commands keyed by command id, such as help = "ctrl+g". keys.md
 ```toml
 [keybindings]
 help = "ctrl+g"
+```
+
+## `local_providers`
+
+### `local_providers."*".base_url`
+
+- Type: `string`
+- Constraints: non-empty string
+- Default: unset
+- Application: `replace-resource`. Applies after the replacement resource is ready.
+
+Base URL of the local provider.
+
+```toml
+[local_providers.ollama]
+base_url = "example"
+```
+
+### `local_providers."*".catalog_id`
+
+- Type: `string`
+- Constraints: non-empty string
+- Default: unset
+- Application: `replace-resource`. Applies after the replacement resource is ready.
+
+Catalog id used for model metadata.
+
+```toml
+[local_providers.ollama]
+base_url = "example"
+catalog_id = "example"
+```
+
+### `local_providers."*".context_limit`
+
+- Type: `number`
+- Constraints: integer, at least 1
+- Default: unset
+- Application: `replace-resource`. Applies after the replacement resource is ready.
+
+Context token limit for this provider.
+
+```toml
+[local_providers.ollama]
+base_url = "example"
+context_limit = 1
+```
+
+### `local_providers."*".display_name`
+
+- Type: `string`
+- Constraints: non-empty string
+- Default: unset
+- Application: `replace-resource`. Applies after the replacement resource is ready.
+
+Display name of the local provider.
+
+```toml
+[local_providers.ollama]
+base_url = "example"
+display_name = "example"
+```
+
+### `local_providers."*".models`
+
+- Type: `array`
+- Constraints: list of non-empty strings
+- Default: unset
+- Application: `replace-resource`. Applies after the replacement resource is ready.
+
+Model ids served by the local provider. Omit it to use the models that the endpoint lists.
+
+```toml
+[local_providers.ollama]
+base_url = "example"
+models = []
 ```
 
 ## `mcp`
@@ -1289,78 +1377,6 @@ proactive_compaction_threshold = 500000
 
 ## `profiles`
 
-### `profiles."*".allow_google_antigravity`
-
-- Type: `boolean`
-- Default: `false`
-- Application: `next-request`. Applies when the next provider request captures configuration.
-
-Turn on Google Antigravity for this profile. Google has suspended Antigravity accounts that were used through other coding agents, so it stays off until the person turns it on.
-
-```toml
-[profiles.work]
-git_ai_attribution = false
-allow_training_routes = false
-allow_google_antigravity = true
-
-[profiles.work.roles."review role"]
-model = "example"
-effort = "low"
-
-[profiles.work.roles."review role".provider_options.openai]
-parallel_tool_calls = true
-text_verbosity = "low"
-reasoning_summary = "auto"
-speed = "fast"
-service_tier = "example"
-
-[profiles.work.roles."review role".provider_options.openai.extra_body]
-example = "value"
-
-[profiles.work.roles."review role".provider_options.anthropic]
-thinking_display = "updates"
-user_id = "example"
-speed = "fast"
-
-[profiles.work.roles."review role".provider_options.anthropic.extra_body]
-example = "value"
-
-[profiles.work.roles."review role".provider_options.google]
-temperature = 0
-
-[profiles.work.roles."review role".provider_options.google.thinking_budgets]
-low = 0
-medium = 0
-high = 0
-
-[profiles.work.roles."review role".provider_options.google.extra_body]
-example = "value"
-
-[profiles.work.roles."review role".provider_options.openrouter]
-allow_fallbacks = true
-require_parameters = true
-zdr = true
-enforce_distillable_text = true
-data_collection = "deny"
-order = []
-only = []
-ignore = []
-quantizations = []
-sort = "example"
-preferred_min_throughput = 1
-preferred_max_latency = 1
-
-[profiles.work.roles."review role".provider_options.openrouter.max_price]
-prompt = 1
-completion = 1
-image = 1
-audio = 1
-request = 1
-
-[profiles.work.providers."provider id"]
-example = 0
-```
-
 ### `profiles."*".allow_training_routes`
 
 - Type: `boolean`
@@ -1372,7 +1388,6 @@ Allow model routes that may use requests for training for this profile.
 ```toml
 [profiles.work]
 git_ai_attribution = false
-allow_google_antigravity = false
 allow_training_routes = true
 
 [profiles.work.roles."review role"]
@@ -1444,7 +1459,6 @@ Add AI attribution to Git commits created for this profile.
 ```toml
 [profiles.work]
 allow_training_routes = false
-allow_google_antigravity = false
 git_ai_attribution = true
 
 [profiles.work.roles."review role"]
@@ -1518,7 +1532,6 @@ Numeric settings the provider module declares, keyed by setting.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.roles."review role"]
 model = "example"
@@ -1591,7 +1604,6 @@ Select the reasoning effort for this role.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0
@@ -1612,7 +1624,6 @@ Select the model for this role: a model id, a tier (powerful, mid, or cheap), or
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0
@@ -1634,7 +1645,6 @@ Add arbitrary provider request body fields.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0
@@ -1656,7 +1666,6 @@ Use the provider fast request mode.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0
@@ -1678,7 +1687,6 @@ Set how thinking content is displayed.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0
@@ -1700,7 +1708,6 @@ Set the stable end-user abuse-tracking identifier.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0
@@ -1722,7 +1729,6 @@ Add arbitrary provider request body fields.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0
@@ -1744,7 +1750,6 @@ Set the response sampling temperature.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0
@@ -1766,7 +1771,6 @@ Set the high-effort thinking token budget.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0
@@ -1788,7 +1792,6 @@ Set the low-effort thinking token budget.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0
@@ -1810,7 +1813,6 @@ Set the medium-effort thinking token budget.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0
@@ -1832,7 +1834,6 @@ Add arbitrary provider request body fields.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0
@@ -1853,7 +1854,6 @@ Allow parallel tool calls.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0
@@ -1875,7 +1875,6 @@ Set reasoning summary detail.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0
@@ -1897,7 +1896,6 @@ Set the OpenAI service tier.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0
@@ -1919,7 +1917,6 @@ Use the provider fast request mode.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0
@@ -1941,7 +1938,6 @@ Set response text verbosity.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0
@@ -1962,7 +1958,6 @@ Allow fallback models.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0
@@ -1984,7 +1979,6 @@ Set the data collection policy.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0
@@ -2005,7 +1999,6 @@ Require distillable text outputs.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0
@@ -2027,7 +2020,6 @@ Exclude these providers from routing.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0
@@ -2049,7 +2041,6 @@ Set the maximum audio price.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0
@@ -2071,7 +2062,6 @@ Set the maximum completion price.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0
@@ -2093,7 +2083,6 @@ Set the maximum image price.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0
@@ -2115,7 +2104,6 @@ Set the maximum prompt price.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0
@@ -2137,7 +2125,6 @@ Set the maximum request price.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0
@@ -2159,7 +2146,6 @@ Restrict routing to these providers.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0
@@ -2181,7 +2167,6 @@ Set preferred provider order.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0
@@ -2203,7 +2188,6 @@ Set preferred maximum latency.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0
@@ -2225,7 +2209,6 @@ Set preferred minimum throughput.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0
@@ -2247,7 +2230,6 @@ Restrict routing to these quantizations.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0
@@ -2268,7 +2250,6 @@ Require models to support all request parameters.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0
@@ -2290,7 +2271,6 @@ Set the provider routing sort.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0
@@ -2311,7 +2291,6 @@ Require zero-data-retention endpoints.
 [profiles.work]
 git_ai_attribution = false
 allow_training_routes = false
-allow_google_antigravity = false
 
 [profiles.work.providers."provider id"]
 example = 0

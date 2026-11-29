@@ -50,7 +50,7 @@ interface SubscriberWaiter { readonly resolve: () => void; readonly reject: (err
 interface SubscriberInvocation { readonly snapshot: RuntimeConfigSnapshot; readonly waiters: SubscriberWaiter[] }
 interface SubscriberLane { active: Promise<void> | undefined; pending: SubscriberInvocation | undefined }
 type StagedMutation =
-  | { readonly result: Extract<ConfigMutationResult, { readonly ok: false }> }
+  | { readonly result: ConfigMutationResult }
   | { readonly publication: RuntimeConfigSnapshot; readonly durabilityWarning: string | undefined; readonly settlement: Promise<ConfigSubscriberOutcome> };
 
 export interface RuntimeConfigOwnerOptions extends ConfigFileLocation {
@@ -83,6 +83,11 @@ export interface RuntimeConfigOwner {
    * Stale or invalid edits publish nothing; publication and subscriber outcomes retain their normal mutation meanings. */
   mutateSection<S extends Schema.Top & Schema.Decoder<unknown, never>>(section: ModuleConfigSection<S>, expected: ConfigExpectedValue, select: (value: S["Type"]) => ConfigExpectedValue, patch: (source: string, value: S["Type"]) => string): Promise<ConfigMutationResult>;
   mutateProfileBoolean(settingId: ProfileBooleanSettingId, profileId: string, expected: boolean, value: boolean): Promise<ConfigMutationResult>;
+  /** Edits the provider tables in one validated commit. `edit` runs under ownership with the fresh source and its
+   *  decoded [custom_providers] and [local_providers] tables, so a decision that depends on the current entries,
+   *  such as a free id, is made against the bytes that the write replaces. It returns the next text, or undefined to
+   *  write and publish nothing; then the result is ok with the current snapshot. */
+  mutateProviderTables(edit: (source: string, tables: Pick<FlywheelConfig, "custom_providers" | "local_providers">) => string | undefined): Promise<ConfigMutationResult>;
   /** Writes one project's Show build flag, keyed by canonical project root.
    *  An unauthored flag is compared as off. */
   mutateProjectShowBuild(projectRoot: string, expected: boolean, value: boolean): Promise<ConfigMutationResult>;
@@ -213,16 +218,17 @@ export async function createRuntimeConfigOwner(options: RuntimeConfigOwnerOption
   const mutateConfig = async (
     expected: ConfigExpectedValue,
     actualValue: (source: string) => ConfigExpectedValue,
-    patch: (source: string) => string,
+    patch: (source: string) => string | undefined,
   ): Promise<ConfigMutationResult> => {
     const staged = await publicationLane.run<StagedMutation>(async () => {
       if (disposed) return { result: failure("disposed", "Runtime config owner is disposed") };
       let publication: RuntimeConfigSnapshot | undefined;
       let durabilityWarning: string | undefined;
       let mutationFailure: Extract<ConfigMutationResult, { readonly ok: false }> | undefined;
+      let unchanged = false;
       try {
         await (options.withOwnership ?? withConfigOwnership)(options, (ownership) => {
-          let nextText: string;
+          let nextText: string | undefined;
           let decoded: DecodedConfig;
           try {
             const read = retireConfigTables(ownership, (text) => { decodePatchedText(text, options); }, options);
@@ -233,6 +239,10 @@ export async function createRuntimeConfigOwner(options: RuntimeConfigOwnerOption
               return;
             }
             nextText = patch(source);
+            if (nextText === undefined) {
+              unchanged = true;
+              return;
+            }
             decoded = decodePatchedText(nextText, options);
           } catch (error) {
             mutationFailure = failure("parse-or-decode-failed", errorMessage(error));
@@ -252,6 +262,7 @@ export async function createRuntimeConfigOwner(options: RuntimeConfigOwnerOption
         return { result: failure("lock-failed", errorMessage(error)) };
       }
       if (mutationFailure !== undefined) return { result: mutationFailure };
+      if (unchanged) return { result: { ok: true, snapshot: current, subscriberOutcome: { kind: "settled" } } };
       if (publication === undefined) return { result: failure("lock-failed", "Config ownership completed without running the mutation") };
       const previous = current;
       current = publication;
@@ -357,6 +368,14 @@ export async function createRuntimeConfigOwner(options: RuntimeConfigOwnerOption
         (source) => patchProfileBoolean(source, profileId, definition, value),
       );
     },
+    mutateProviderTables: async (edit) => mutateConfig(
+      null,
+      () => null,
+      (source) => {
+        const { config } = decodeText(source, options);
+        return edit(source, { custom_providers: config.custom_providers, local_providers: config.local_providers });
+      },
+    ),
     mutateProjectShowBuild: async (projectRoot, expected, value) => mutateConfig(
       expected,
       (source) => {
@@ -524,7 +543,7 @@ function changedDefinitions(previous: Readonly<FlywheelConfig>, next: Readonly<F
 }
 
 function decodedPath(path: readonly string[]): readonly string[] {
-  return path[0] === "disabled_modules" ? ["modules"] : path;
+  return path[0] === "disabled_modules" || path[0] === "enabled_modules" ? ["modules"] : path;
 }
 
 function waitsForSubscriber(mode: ApplicationMode): boolean {

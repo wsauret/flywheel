@@ -4,7 +4,7 @@ import { installedConfigSchema } from "./schema.js";
 import { isPresentedSettingId, presentedSettingRow, settingDefinitions } from "./setting-definitions.js";
 import { moduleSelectionFromConfig } from "../module-descriptor.js";
 
-import { persistedDisabledModuleIds } from "../../../protocol/runtime/module-ids.js";
+import { persistedDisabledModuleIds, persistedEnabledModuleIds } from "../../../protocol/runtime/module-ids.js";
 type Ownership = "generated-writer" | "custom-writer" | "runtime-owned" | "retained-section";
 type Definition = {
   readonly ownership?: Ownership;
@@ -89,7 +89,7 @@ function definitionPath(definition: Definition): readonly string[] {
 }
 
 function schemaRootPath(authoredPath: readonly string[]): readonly string[] {
-  return authoredPath[0] === "disabled_modules" ? ["modules"] : authoredPath;
+  return authoredPath[0] === "disabled_modules" || authoredPath[0] === "enabled_modules" ? ["modules"] : authoredPath;
 }
 
 
@@ -247,6 +247,7 @@ function tomlValue(value: ConfigValue): string {
 
 function authoredValue(path: readonly string[], value: ConfigValue): ConfigValue {
   if (!Array.isArray(value) || !value.every((member) => typeof member === "string")) return value;
+  if (path[0] === "enabled_modules") return persistedEnabledModuleIds(value);
   if (path[0] !== "disabled_modules") return value;
   return persistedDisabledModuleIds(value);
 }
@@ -412,10 +413,11 @@ function configReferenceFor(definitions: readonly Definition[], schema: Schema.D
   }
   const example = serializeToml(exampleModel);
   const schemaModel = { ...exampleModel };
-  if (Object.hasOwn(schemaModel, "disabled_modules")) {
+  if (Object.hasOwn(schemaModel, "disabled_modules") || Object.hasOwn(schemaModel, "enabled_modules")) {
     const selection = moduleSelectionFromConfig(schemaModel);
     if (!selection.ok) throw new Error(selection.error);
     delete schemaModel.disabled_modules;
+    delete schemaModel.enabled_modules;
     schemaModel.modules = selection.moduleIds;
   }
   Schema.decodeUnknownSync(schema)(schemaModel);

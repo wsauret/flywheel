@@ -48,7 +48,7 @@ A model pinned in Flywheel's configuration file, or chosen in an account's model
 
 ## PI-MODEL-048: Model lists show only routes that can do coding work
 
-A provider route is listed only when it has a known price, calls tools, and takes and returns text. A batch-only route is never listed. A stable provider model stays listed when its own provider describes nothing about it, as long as another source prices it and states that it calls tools on text. User-authored custom provider models are always listed.
+A provider route is listed only when it has a known price, calls tools, and takes and returns text. A batch-only route is never listed. A stable provider model stays listed when its own provider describes nothing about it, as long as another source prices it and states that it calls tools on text. Models of a custom or local provider, whether its entry lists them or its server reports them, are always listed.
 
 ## PI-MODEL-049: A provider's free wire is a free route of its model
 
@@ -246,7 +246,7 @@ The Google Antigravity provider serves Gemini models on a person's Antigravity p
 
 ## PI-MODEL-096: Google Antigravity is off until the person turns it on
 
-The provider is off in each auth profile until the person turns it on. Turning it on shows a warning that Google has suspended accounts used through other coding agents, and it applies only after the person confirms. While it is off, Flywheel neither signs in nor starts the engine, except to sign a kept account out when the person disconnects it or deletes its profile, and no request uses an Antigravity account.
+Its module is off by default. Turning it on in Settings shows a warning that Google has suspended accounts used through other coding agents, and it turns on only after the person confirms. While it is off, Flywheel neither signs in nor starts the engine, except to sign a kept account out when the person deletes its profile, and no request uses an Antigravity account.
 
 ## PI-MODEL-072: A Claude login shows its sign-in page, its account, and its state
 
@@ -350,7 +350,15 @@ When a person enters an API key for a provider whose keys carry a known prefix, 
 
 ## PI-MODEL-036: Custom OpenAI-compatible providers come from configuration
 
-Declaring a custom OpenAI-compatible chat-completions provider in the configuration file, with its endpoint, its complete model list, and an optional models.dev identity, turns it on with no module toggle or Settings row. The person adds its API key in Authentication, where the provider appears under the entry's id. An edit to the file reaches Authentication and new sessions without a restart, while an open session keeps the providers it started with. An entry that fails a semantic check, such as an invalid id or non-HTTP address, stays visible in Authentication as misconfigured, with the reason, for the person to fix.
+A custom OpenAI-compatible chat-completions provider declared in the configuration file, with its endpoint and an optional models.dev identity, is on with no module toggle or Settings row. Its models are those the entry lists, or those the endpoint reports when it lists none. The person adds its API key in Authentication, under the entry's id. A file edit reaches Authentication and new sessions without a restart; an open session keeps its providers. An entry that fails a semantic check, such as an invalid id or non-HTTP address, shows in Authentication as misconfigured, with the reason.
+
+## PI-MODEL-097: Self-hosted servers need only their address
+
+A local provider declared in the configuration file with only its endpoint address turns on a self-hosted OpenAI-compatible server of any engine. It needs no API key and no sign-in, and Authentication shows that it needs no key. Its models are those the server reports, unless the entry lists them. A file edit reaches new sessions without a restart, and an entry that fails a semantic check shows in Authentication as misconfigured, with the reason.
+
+## PI-MODEL-098: Authentication adds a local server from its address
+
+Authentication offers to add a local server, suggests a server that answers on a usual local port, and takes any address. Flywheel saves the entry only after the server answers with its models, then shows the models found. When the server does not answer, nothing is saved and the reason shows. Removing a local server's row removes its entry. The command line offers the same add and remove.
 
 ## PI-MODEL-037: The automatic sign-in dialog never interrupts another dialog
 

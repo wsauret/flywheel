@@ -25,7 +25,9 @@ describe("configuration reference", () => {
     expect(disabled?.authored).toBe(true);
     expect(disabled?.defaultValue).toEqual([]);
     expect(disabled?.example).toContain("disabled_modules = []");
-    expect(enabled).toBeUndefined();
+    expect(enabled?.authored).toBe(true);
+    expect(enabled?.defaultValue).toEqual([]);
+    expect(enabled?.example).toContain("enabled_modules = []");
     expect(disabled?.example?.split("\n").some((line) => line.startsWith("modules ="))).toBe(false);
     expect(normalized).toBeUndefined();
     expect(providerSettings?.description).toContain("provider module");
@@ -67,15 +69,15 @@ describe("configuration reference coverage", () => {
     expect(roleModel?.defaultState).toEqual({ kind: "unset" });
     expect(configReference().entries.find(({ path, branch }) => path === 'mcp.servers."*".enabled' && branch?.includes("stdio"))?.defaultState).toEqual({ kind: "decoded", value: true });
     expect(configReference().entries.find(({ path, branch }) => path === 'mcp.servers."*".args' && branch?.includes("stdio"))?.defaultState).toEqual({ kind: "decoded", value: [] });
-    expect(configReference().entries.find(({ path }) => path === 'custom_providers."*".models')?.defaultState).toEqual({ kind: "decoded", value: [] });
+    expect(configReference().entries.find(({ path }) => path === 'custom_providers."*".models')?.defaultState).toEqual({ kind: "unset" });
   });
 
   test("projects dynamic records with concrete safe examples and separate MCP branches", () => {
     expect(configReference().entries.find(({ path }) => path === 'profiles."*".roles."*".model')?.examplePath).toBe('profiles.work.roles."review role".model');
     expect(configReference().entries.some(({ path }) => path.startsWith('profiles."*".roles."*"'))).toBe(true);
-    // A sibling shows its decoded default, so only its own entry turns on a consent that is off by default (PI-MODEL-096).
-    const turnedOn = configReference().entries.filter(({ example }) => example?.includes("allow_google_antigravity = true"));
-    expect(turnedOn.map(({ path }) => path)).toEqual(['profiles."*".allow_google_antigravity']);
+    // A sibling shows its decoded default, so only its own entry turns on a consent that is off by default.
+    const turnedOn = configReference().entries.filter(({ example }) => example?.includes("allow_training_routes = true"));
+    expect(turnedOn.map(({ path }) => path)).toEqual(['profiles."*".allow_training_routes']);
     const projectProfile = configReference().entries.find(({ path }) => path === 'auth.project_profiles."*"');
     expect(projectProfile?.example).toContain('"/workspace/project" = "example"');
     expect(configReference().entries.some(({ path }) => path.startsWith('custom_providers."*"'))).toBe(true);

@@ -1,24 +1,25 @@
 import { Redacted } from "effect"
 import { batch, createEffect, onCleanup, untrack } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
-import { errorDetail, errorMessage } from "../../../../../infra/diagnostics/error-message.js"
+import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import type { CredentialProviderId } from "../../../../../infra/providers/auth/store/auth-store-types.js"
 
-import { Log } from "../../../../../infra/diagnostics/log.js"
 import type { RuntimeAuthLoginResult } from "../../../../../protocol/auth/auth-login-protocol-types.js"
 import type { AuthOperationConfirmation, AuthOperationSettlement, AuthProviderAccountStatus } from "../../../../../protocol/auth/auth-status-protocol-types.js"
-import { keptFreePlanMessage, keptOffMessage, loginOutcome } from "../../../../../protocol/client/auth-login.js"
+import { keptFreePlanMessage, loginOutcome } from "../../../../../protocol/client/auth-login.js"
 import { createListModalKeys } from "../../../../components/modal/select/modal-list-keys.js"
 import type { ModalHandle } from "../../../../components/modal-stack.js"
 import { paidModeAwaitsAnswer, type SubscriptionSpendConsentView } from "../../../../../protocol/auth/subscription-spend-consent-protocol-types.js"
 import { SUBSCRIPTION_SPEND_CONSENT_COPY } from "../../../../components/modal/modal-copy.js"
 import { buildAuthRows, buildProviderOptions, isConfigured, nestedAuthViewProviderId, refreshProviderSettings, soleAccount, type ProviderOption } from "../../../../modals/auth/auth-modal-options.js"
-import { createAuthModalDisconnect, resolveDisconnect } from "./auth-modal-disconnect.js"
+import { createAuthModalDisconnect, resolveDisconnect } from "./dialogs/auth-modal-disconnect.js"
+import { createAuthModalLocalServer } from "./dialogs/auth-modal-local-server.js"
+import { createAuthModalDeviceCodeCopy } from "./login/auth-modal-device-code.js"
 import { createAuthModalProfileControls } from "./auth-modal-profile-controls.js"
 import { createAuthModalModelActions } from "./auth-modal-model-actions.js"
 import { createAuthModalInput } from "./auth-modal-input.js"
 import { createAuthModalLoginQuestion } from "./auth-modal-login-question.js"
-import { createAuthModalLoginSettlement } from "./auth-modal-login-settlement.js"
+import { createAuthModalLoginSettlement } from "./login/auth-modal-login-settlement.js"
 import { createAuthModalAccountActions } from "./auth-modal-account-actions.js"
 import { createAuthModalSettingEdits } from "./auth-modal-setting-edits.js"
 import { createAuthModalLoginInput } from "./auth-modal-login-input.js"
@@ -27,7 +28,6 @@ import { createAuthModalProviderSettings } from "./auth-modal-provider-settings.
 import { createAuthModalProviderModelControls } from "./auth-modal-provider-model-controls.js"
 import type { AuthModalDeps, AuthModalHook, AuthModalState } from "./auth-modal-types.js"
 import type { TextEditorPresentation } from "../../../../terminal/keymap/text-entry.js"
-const log = Log.create({ service: "auth-modal" })
 
 export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
   const [state, setState] = createStore<AuthModalState>({
@@ -228,6 +228,8 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
     if (view.returnTo === "list") navigateToList()
     else closeAuthModal()
   }
+  const localServer = createAuthModalLocalServer(deps)
+  const deviceCode = createAuthModalDeviceCodeCopy({ ...deps, view: () => state.view })
   const disconnect = createAuthModalDisconnect({
     providers: () => state.providers,
     target: () => state.disconnect,
@@ -313,13 +315,16 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
     try {
       const profileId = auth?.profile.id
       if (profileId === undefined) throw new Error("Auth profile is unavailable")
-      const startLogin = async (turnOn: boolean) => adopt(await deps.appService.dispatch({ type: "auth.login", providerId: target.id, profileId, ...deps.signInPage.request, ...(reconnectInstanceId === undefined ? {} : { instanceId: reconnectInstanceId }), ...(apiKey === undefined ? {} : { apiKey: Redacted.make(apiKey) }), ...(turnOn ? { turnOn: true as const } : {}) }))
-      let result = await startLogin(false)
+      let result = adopt(await deps.appService.dispatch({
+        type: "auth.login", providerId: target.id, profileId, ...deps.signInPage.request,
+        ...(reconnectInstanceId === undefined ? {} : { instanceId: reconnectInstanceId }),
+        ...(apiKey === undefined ? {} : { apiKey: Redacted.make(apiKey) }),
+      }))
       let settlement: AuthOperationSettlement | undefined
       /** Asks the runtime's question before a new account replaces free-plan accounts, and returns the runtime's answer,
        *  or undefined when the person keeps the free-plan account, which ends the login as their choice. */
       const confirmReplace = async (question: AuthOperationConfirmation): Promise<RuntimeAuthLoginResult | undefined> => {
-        if (await loginInput.confirm(attempt.id, attempt.signal, target, question.message, "replace-free-plan")) return adopt(await deps.appService.dispatch({ type: "auth.login.answer", providerId: target.id, operationId: question.operationId, answer: "confirm" }))
+        if (await loginInput.confirm(attempt.id, attempt.signal, target, question.message)) return adopt(await deps.appService.dispatch({ type: "auth.login.answer", providerId: target.id, operationId: question.operationId, answer: "confirm" }))
         cancelOperation()
         if (settleAttempt(attempt.id)) {
           deps.showToast({ message: keptFreePlanMessage(target.label), variant: "info" })
@@ -341,12 +346,6 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
           const answer = await loginInput.ask(attempt.id, attempt.signal, target, step.prompt)
           result = adopt(await deps.appService.dispatch({ type: "auth.login.answer", providerId: target.id, operationId: step.operationId, answer }))
           continue
-        }
-        if (step.kind === "opt-in") {
-          // The profile keeps the provider off: only a confirmed warning turns it on and signs in (PI-MODEL-096).
-          // A confirmed sign-in goes on from the provider list, as a sign-in of a provider that is on does, until its next step.
-          if (await loginInput.confirm(attempt.id, attempt.signal, target, step.warning, "turn-on")) { batch(() => { setState({ view: { kind: "list" } }); refreshProviders() }); result = await startLogin(true); continue }
-          if (settleAttempt(attempt.id)) { deps.showToast({ message: keptOffMessage(target.label), variant: "info" }); if (owner?.isOpen()) navigateToList() } return
         }
         if (step.kind === "needs-key") {
           // The runtime says this provider takes a key: ask for it, as selecting the provider does.
@@ -418,14 +417,15 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
       void providerSettings.openAccountSettings(row.option, row.account, row.capabilityAccount, index)
       return
     }
+    if (row?.kind === "add-local") { setState("cursor", index); localServer.open(); return }
     if (row?.kind !== "provider") return
     const option = row.option
     setState("cursor", index)
 
-    // A misconfigured [custom_providers] entry cannot authenticate; selecting
-    // it surfaces the loader's rejection reason so the user can fix the TOML.
+    // A misconfigured [custom_providers] or [local_providers] entry cannot serve;
+    // selecting it surfaces the loader's rejection reason so the user can fix the TOML.
     if (option.source === "misconfigured") {
-      deps.showToast({ message: `${option.label}: ${option.detail ?? "invalid [custom_providers] entry in flywheel.toml"}`, variant: "error", duration: 8000 })
+      deps.showToast({ message: `${option.label}: ${option.detail ?? "invalid provider entry in flywheel.toml"}`, variant: "error", duration: 8000 })
       return
     }
 
@@ -494,25 +494,12 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
     if (!attemptCurrent(attemptId)) return
     resetInputEditors()
     setState("view", { kind: "device-code", providerId: option.id, label: option.label, url, ...(userCode === undefined ? {} : { userCode }) })
-    if (userCode === undefined) return
-    void deps.clipboard.copy(userCode)
-      .then(() => deps.showToast({ message: "Code copied to clipboard", variant: "info" }))
-      .catch((err) => {
-        log.info("device code clipboard copy failed", { error: errorMessage(err), errorDetail: errorDetail(err) })
-      })
+    if (userCode !== undefined) deviceCode.copyShown(userCode)
   }
 
   function startOAuthLogin(option: ProviderOption, reconnectInstanceId?: string): void {
     resetInputEditors()
     void runLogin(option, reconnectInstanceId)
-  }
-
-  function copyDeviceCode(): void {
-    const v = state.view
-    if (v.kind !== "device-code" || v.userCode === undefined) return
-    void deps.clipboard.copy(v.userCode)
-      .then(() => deps.showToast({ message: "Code copied to clipboard", variant: "info" }))
-      .catch((err) => deps.showToast({ message: `Copy failed: ${errorMessage(err)}`, variant: "error" }))
   }
 
 
@@ -551,7 +538,7 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
         modalInput.prepare()
         return true
       }
-      if (key !== "d" || !disconnect.requestRow(row)) return false
+      if (key !== "d" || !(localServer.requestRemove(row) || disconnect.requestRow(row))) return false
       evt.preventDefault?.()
       return true
     },
@@ -573,19 +560,19 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
     setLoginChoice: (view) => setState("view", view),
     answerLoginQuestion: (yes) => loginQuestion.answer(yes),
     setConfirmationChoice: (view) => setState("view", view),
-    answerLoginConfirmation: (replace) => { if (!loginQuestion.answerTurnOn(replace)) loginInput.answerConfirmation(replace) },
+    answerLoginConfirmation: (replace) => loginInput.answerConfirmation(replace),
     navigateToList,
     setDeleteConfirmation: (view) => setState("view", reconcile(view)),
     navigateToProfile,
     closeAuthModal,
     returnToProviderList,
-    copyDeviceCode,
+    copyDeviceCode: deviceCode.copyRequested,
     handleListKey,
     handleProviderModelsKey: modelActions.handleKey,
   })
 
   const handleKey = (event: Parameters<typeof modalInput.handleKey>[0]): void => {
-    if (disconnect.handleKey(event)) return
+    if (localServer.handleKey(event) || disconnect.handleKey(event)) return
     if (state.view.kind === "profile-delete-confirmation" && state.view.phase === "ready" && state.attemptKind === "profile") { event.preventDefault?.(); return }
     // The paid-use controls take keys only on the views that show them. A
     // flow that leaves those views without closing them, such as a rename,
@@ -595,7 +582,7 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
     else modalInput.handleKey(event)
   }
   const handlePaste = (text: string): void => {
-    if (settingEdits.pending()) return
+    if (settingEdits.pending() || localServer.handlePaste(text)) return
     if (state.view.kind === "provider-models") modelActions.handlePaste(text)
     else modalInput.handlePaste(text)
   }
@@ -603,7 +590,7 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
     if (state.view.kind !== "profile-create-input") settingEdits.finish(true)
   }
   const authInputPresentation = (): TextEditorPresentation => {
-    const presentation = state.view.kind === "provider-models" ? modelActions.presentation() : modalInput.presentation()
+    const presentation = localServer.presentation() ?? (state.view.kind === "provider-models" ? modelActions.presentation() : modalInput.presentation())
     return state.view.kind === "api-key-input" ? { ...presentation, value: "*".repeat(presentation.value.length) } : presentation
   }
 
@@ -611,6 +598,7 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
     entry?.close()
     invalidateAttempt()
     resetInputEditors()
+    localServer.close()
     batch(() => {
       setState({ view: { kind: "list" }, disconnect: undefined, apiKeyDraft: "", textDraft: "", profileScope: profileBaseScope().kind === "session" ? "tab" : "defaults", cursor: 0 })
       refreshProviders()
@@ -664,12 +652,13 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
     profile: () => deps.auth()?.profile,
     authView: settingEdits.view,
     disconnectConfirmation: disconnect.confirmation, confirmDisconnect: disconnect.confirm, cancelDisconnect: disconnect.cancel,
+    localServer: localServer.dialog, confirmLocalRemove: localServer.confirmRemove, closeLocalServer: localServer.cancel,
     profileAttemptPending: () => state.attemptKind === "profile",
     authRows,
     authModalCursor: () => state.cursor,
     apiKeyDraft, authInputPresentation,
     openAuthModal, closeAuthModal, finishRename,
-    openLoginQuestion, answerLoginQuestion: loginQuestion.answer, answerLoginConfirmation: (replace: boolean) => { if (!loginQuestion.answerTurnOn(replace)) loginInput.answerConfirmation(replace) },
+    openLoginQuestion, answerLoginQuestion: loginQuestion.answer, answerLoginConfirmation: loginInput.answerConfirmation,
     selectProvider, focusProvider,
     selectProviderModel: modelActions.selectProviderModel,
     recheckProviderModels: modelActions.recheckProviderModels,

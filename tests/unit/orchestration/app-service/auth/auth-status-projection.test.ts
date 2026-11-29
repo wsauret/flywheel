@@ -27,7 +27,6 @@ import { capturedIntervals, HOLDS_DIRECTORY_VALUES } from "../../../../helpers/h
 import { unusedProviderModelWrites } from "../../../../helpers/provider-model-writes.js"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../src/infra/substrate/store/event-store-types.js"
-import { providerTurnedOffMessage } from "../../../../../src/infra/providers/llm/access/access-provider.js"
 import { createProjectNotificationsService } from "../../../../../src/orchestration/modules/project-notifications/service.js"
 import { projectProjectNotifications } from "../../../../../src/orchestration/modules/project-notifications/projection.js"
 
@@ -50,7 +49,7 @@ describe("auth status projection", () => {
     const profile = { id: "default", displayName: "Default", source: "default" as const, directory, availableProfiles: [], persistedId: "default", projectBinding: undefined, retirements: {} }
     await loginWithApiKey("openai_api", "dummy-key-059", directory, async (key) => Redacted.make(key), undefined, async () => {})
     try {
-      publishCustomProvidersFromConfig({ openai_api: { base_url: "http://127.0.0.1:9/v1", models: ["shadow2"] } })
+      publishCustomProvidersFromConfig({ custom_providers: { openai_api: { base_url: "http://127.0.0.1:9/v1", models: ["shadow2"] } }, local_providers: {} })
       const view = await createAuthStatusProjection({ initialProfile: profile, moduleSelection: completeModuleSelection, subscriptionSpendConsent: emptyConsent }).snapshot()
       const firstParty = view.providers.filter((provider) => provider.providerId === "openai_api")
       const rejected = view.providers.find((provider) => provider.source === "misconfigured")
@@ -328,16 +327,17 @@ describe("auth status projection", () => {
   })
 
   // Each executor start publishes the auth view before the profile's first
-  // eligibility result, which alone marks a provider turned off. A restart
-  // with the provider still off keeps the episode the person dismissed.
-  test("a dismissed turned-off provider notice stays the same dismissed episode across a restart (PI-INTERACTION-072)", async () => {
-    const root = temporaryDirectory("fw-auth-turned-off-")
+  // eligibility result, which alone marks a free-plan account idle. A restart
+  // with the account still idle keeps the episode the person dismissed.
+  test("a dismissed free-plan account notice stays the same dismissed episode across a restart (PI-INTERACTION-072)", async () => {
+    const root = temporaryDirectory("fw-auth-free-plan-restart-")
     const directory = join(root, "auth")
     mkdirSync(directory)
     const credential = { type: "oauth" as const, access: "at", refresh: "rt", expires: Date.now() + 60_000 }
-    const instanceId = "11111111-0000-4000-8000-00000000000c"
-    await appendCredentialInstanceWithReceipt("chatgpt", { id: instanceId, identity: "paid@example.com", credential }, directory, installedCredentialSlotClassifier())
-    const candidate = { kind: "subscription", providerId: "chatgpt", instanceId, spendMode: "included" } as const
+    const instances = ["11111111-0000-4000-8000-00000000000c", "11111111-0000-4000-8000-00000000000d"] as const
+    await appendCredentialInstanceWithReceipt("chatgpt", { id: instances[0], identity: "paid@example.com", credential }, directory, installedCredentialSlotClassifier())
+    await appendCredentialInstanceWithReceipt("chatgpt", { id: instances[1], identity: "free@example.com", credential }, directory, installedCredentialSlotClassifier())
+    const candidate = (instanceId: string) => ({ kind: "subscription", providerId: "chatgpt", instanceId, spendMode: "included" }) as const
     const profile = { id: "default", displayName: "Default", source: "default" as const, directory, availableProfiles: [{ id: "default", displayName: "Default" }], persistedId: "default", projectBinding: undefined, retirements: {} }
     const projectStore = createSqliteEventStore(join(root, "project.sqlite"))
     const accountStore = createSqliteEventStore(join(root, "account.sqlite"))
@@ -367,8 +367,8 @@ describe("auth status projection", () => {
         },
         prepare: () => models.publish(models.prepare({
           profileId: "default", autoEnableNewModels: true, inputRevision: { auth: "a", preferences: "p" }, catalogs: new Map(), releaseDates: new Map(),
-          accountCatalogs: new Map([[accessProviderAccountKey(candidate), { catalog: new Set<string>(), curatedDefault: new Set<string>(), enabled: new Set<string>(), disabled: new Set<string>(), effective: new Set<string>() }]]),
-          inventoryCandidates: new Map([[accessProviderAccountKey(candidate), { candidate, configured: true, currentConnection: true, enabledOfferings: new Map(), inventoryOfferings: new Map(), catalog: { kind: "available", provenance: "first-party", liveOutcome: "valid" }, turnedOff: true }]]),
+          accountCatalogs: new Map(instances.map((instanceId) => [accessProviderAccountKey(candidate(instanceId)), { catalog: new Set<string>(), curatedDefault: new Set<string>(), enabled: new Set<string>(), disabled: new Set<string>(), effective: new Set<string>() }])),
+          inventoryCandidates: new Map(instances.map((instanceId, index) => [accessProviderAccountKey(candidate(instanceId)), { candidate: candidate(instanceId), configured: true, currentConnection: true, enabledOfferings: new Map(), inventoryOfferings: new Map(), catalog: { kind: "available", provenance: "first-party", liveOutcome: "valid" }, ...(index === 1 ? { idleFreePlan: {} } : {}) }])),
         })),
         stop: async () => { await publisher.dispose(); await notifications.dispose(); await models.dispose() },
       }
@@ -381,8 +381,8 @@ describe("auth status projection", () => {
       first.prepare()
       await first.publish()
       const [notice] = await episodes(first)
-      if (!notice) throw new Error("expected the turned-off notice")
-      expect(notice.message).toBe(providerTurnedOffMessage("ChatGPT Subscription"))
+      if (!notice) throw new Error("expected the free-plan notice")
+      expect(notice.message).toContain("only paid accounts rotate")
       await first.notifications.dismiss(notice.sourceId, notice.id)
       await first.stop()
 

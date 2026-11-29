@@ -200,6 +200,8 @@ describe("the release login helper", () => {
       command: ["/bun", "--conditions=browser", join(ROOT, "scripts", "dev.ts"), "auth", "login", "--google-antigravity"],
       env: { HOME: home, FLYWHEEL_AUTH_PROFILE: PROFILE },
     });
+    // The Antigravity module is off by default, so its login first turns it on in this home.
+    expect(Bun.TOML.parse(await Bun.file(join(home, ".flywheel", "flywheel.toml")).text())).toMatchObject({ enabled_modules: ["provider-google-antigravity"] });
   });
 
   test("logs in to a profile that the home names the live profile in another case, as the live tier finds it, and adds none", async () => {

@@ -11,7 +11,8 @@ export type RuntimeAuthStatusScope =
   | { readonly kind: "defaults" }
   | { readonly kind: "session"; readonly sessionId: string }
 
-export type AuthProviderSource = "stored_key" | "oauth" | "invalid" | "unconfigured" | "misconfigured"
+/** `keyless` is a provider that takes no credential, such as a self-hosted server: it serves with nothing stored. */
+export type AuthProviderSource = "stored_key" | "oauth" | "keyless" | "invalid" | "unconfigured" | "misconfigured"
 
 /** What keeps a whole provider from serving, with the step that repairs it in `message`: stored data that is
  *  malformed. */
@@ -22,10 +23,9 @@ export interface AuthProviderAttention {
 
 /** What keeps one account from serving, with the step that repairs it in `message`: for an external login, the
  *  provider refused its login at its last request, the program exited while it served one, or the program could not
- *  start for one; for any account, it is a free-plan account beside another account of its provider (PI-MODEL-038), or
- *  the profile keeps its provider off (PI-MODEL-096). */
+ *  start for one; for any account, it is a free-plan account beside another account of its provider (PI-MODEL-038). */
 export interface AuthAccountAttention {
-  readonly kind: "login-rejected" | "program-exited" | "program-cannot-start" | "free-plan" | "turned-off"
+  readonly kind: "login-rejected" | "program-exited" | "program-cannot-start" | "free-plan"
   readonly message: string
 }
 
@@ -63,7 +63,8 @@ export interface AuthProviderStatus {
   readonly servingCandidate?: AccessProviderCandidate
   readonly freeRoutes?: { readonly enabled: boolean; readonly eligibilityRevision: number }
   readonly modelCapable: boolean
-  readonly loginMethod: "api-key" | "browser-auth" | "device-code"
+  /** How a person signs in; `none` for a provider that takes no credential, which offers no login or logout. */
+  readonly loginMethod: "api-key" | "browser-auth" | "device-code" | "none"
   /** The program that owns the provider's login, as a person reads it, when Flywheel stores no credential for it.
    *  The program names each account by its own identity, such as its email address, so its accounts take no label,
    *  and a disconnect runs the program's own logout on the profile's login only. Absent for a credential that
@@ -75,8 +76,11 @@ export interface AuthProviderStatus {
   /** Runtime-resolved display name. The runtime realm holds the live installed
    *  catalog, so the TUI renders this instead of resolving names itself. */
   readonly displayName: string
-  /** For a misconfigured [custom_providers] entry: the loader's rejection reason. */
+  /** For a misconfigured [custom_providers] or [local_providers] entry: the loader's rejection reason. */
   readonly detail?: string
+  /** The id of the [local_providers] entry that this row shows, healthy or rejected. A client offers Remove only for
+   *  such a row, and removes the entry by this id. */
+  readonly localProviderId?: string
   /** Masked tail of a stored API key, so the user can tell which key is connected. */
   readonly keyHint?: string
   /** The prefix the provider's API keys carry, for the key entry placeholder. */

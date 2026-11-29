@@ -45,9 +45,6 @@ export interface RuntimeAuthLoginMutation {
    *  completes without a pasted code. Absent, the client opens each reported
    *  page in its own host, and nothing opens on the runtime's machine. */
   readonly openBrowser?: true
-  /** The person confirmed the warning of a provider that the profile keeps off (`needs_opt_in`), so the runtime turns
-   *  the provider on for the profile before it signs in. */
-  readonly turnOn?: true
 }
 
 /** A question a login flow asks before it starts. */
@@ -63,10 +60,6 @@ export type RuntimeAuthLoginResult =
   | { readonly kind: "ignored"; readonly providerId: string }
   /** Stored. The `auth` cursor carries the new status. */
   | { readonly kind: "completed"; readonly providerId: string; readonly identity?: string }
-  /** The profile `profileId` keeps this provider off (PI-MODEL-096). The client shows `warning`, and only after the
-   *  person confirms it dispatches again with `turnOn` for that profile. Nothing was stored, and the runtime contacted
-   *  no one. */
-  | { readonly kind: "needs_opt_in"; readonly providerId: string; readonly profileId: string; readonly displayName: string; readonly warning: string }
   /** This provider authenticates with a secret the client must collect. */
   | { readonly kind: "needs_key"; readonly providerId: string; readonly displayName: string; readonly hint?: string }
   /** Show this code, send them to this URL. The flow runs on until they finish
@@ -79,3 +72,33 @@ export type RuntimeAuthLoginResult =
   | { readonly kind: "browser"; readonly operationId: string; readonly providerId: string; readonly authorizeUri: string }
   | { readonly kind: "unsupported"; readonly providerId: string; readonly detail: string }
   | { readonly kind: "failed"; readonly providerId: string; readonly operationId?: string; readonly message: string }
+
+/** Adds a self-hosted OpenAI-compatible server as a [local_providers] entry. The runtime normalizes `address`, asks
+ *  the server for its model list, and writes the entry only when the server answers with one. `id` names the entry;
+ *  without it the runtime picks one from the server's port. */
+export interface LocalProviderAddMutation {
+  readonly type: "auth.local.add"
+  readonly address: string
+  readonly id?: string
+}
+
+/** Removes one [local_providers] entry from flywheel.toml. */
+export interface LocalProviderRemoveMutation {
+  readonly type: "auth.local.remove"
+  readonly id: string
+}
+
+/** The entry that an add wrote, with the model ids that the server listed, or why nothing was written. */
+export type LocalProviderAddResult =
+  | { readonly ok: true; readonly id: string; readonly baseUrl: string; readonly models: readonly string[] }
+  | { readonly ok: false; readonly error: string }
+
+/** Asks the runtime for the address of a local server that answers on a usual engine port of its machine. */
+export interface LocalProviderSuggestionQuery {
+  readonly type: "localProviderSuggestion"
+}
+
+/** The first usual address that answered with a model list, or null when none did. */
+export interface LocalProviderSuggestion {
+  readonly address: string | null
+}

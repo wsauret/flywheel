@@ -216,7 +216,7 @@ const UpdatePatchPayloadSchema: Schema.Codec<UpdatePatchPayload> = Schema.Struct
 export const WorkflowsModeSchema = Schema.Literals(["off", "ask", "on"])
 const ModuleSettingGroupSchema = Schema.Literals(MODULE_SETTING_GROUPS)
 const ModuleSettingSchema = Schema.Union([
-  Schema.Struct({ control: Schema.Literal("binary"), label: Schema.String, description: Schema.String, group: Schema.optionalKey(ModuleSettingGroupSchema), providerId: Schema.optionalKey(Schema.String) }),
+  Schema.Struct({ control: Schema.Literal("binary"), label: Schema.String, description: Schema.String, group: Schema.optionalKey(ModuleSettingGroupSchema), turnOnWarning: Schema.optionalKey(Schema.String), providerId: Schema.optionalKey(Schema.String) }),
   Schema.Struct({ control: Schema.Literal("workflow-mode"), label: Schema.String, description: Schema.String }),
 ])
 const SettingHostSchema = Schema.optionalKey(Schema.Literals(["terminal", "browser"]))
@@ -361,13 +361,15 @@ export const FrontendMutationSchema: Schema.Codec<FrontendMutation, FrontendMuta
   Schema.Struct({ type: Schema.Literal("question.cancel"), sessionId: Schema.String, toolUseId: Schema.String }),
   Schema.Struct({ type: Schema.Literal("auth.refresh"), profileId: Schema.String, operationId: Schema.NonEmptyString }),
   Schema.Struct({ type: Schema.Literal("auth.catalog.refresh"), scope: Schema.Union([RuntimeAuthStatusScopeSchema, Schema.Struct({ kind: Schema.Literal("profile"), profileId: Schema.NonEmptyString })]) }),
-  Schema.Struct({ type: Schema.Literal("auth.login"), providerId: Schema.String, apiKey: Schema.optionalKey(Schema.RedactedFromValue(Schema.String)), instanceId: Schema.optionalKey(Schema.String), loginQuestionId: Schema.optionalKey(Schema.NonEmptyString), profileId: Schema.optionalKey(Schema.NonEmptyString), openBrowser: Schema.optionalKey(Schema.Literal(true)), turnOn: Schema.optionalKey(Schema.Literal(true)) }),
+  Schema.Struct({ type: Schema.Literal("auth.login"), providerId: Schema.String, apiKey: Schema.optionalKey(Schema.RedactedFromValue(Schema.String)), instanceId: Schema.optionalKey(Schema.String), loginQuestionId: Schema.optionalKey(Schema.NonEmptyString), profileId: Schema.optionalKey(Schema.NonEmptyString), openBrowser: Schema.optionalKey(Schema.Literal(true)) }),
   Schema.Struct({ type: Schema.Literal("auth.login.answer"), providerId: Schema.String, operationId: Schema.NonEmptyString, answer: Schema.String }),
   Schema.Struct({ type: Schema.Literal("auth.login.complete"), operationId: Schema.NonEmptyString, input: Schema.RedactedFromValue(Schema.NonEmptyString) }),
   Schema.Struct({ type: Schema.Literal("auth.login.cancel"), loginQuestionId: Schema.optionalKey(Schema.NonEmptyString), operationId: Schema.optionalKey(Schema.NonEmptyString) }),
   Schema.Struct({ type: Schema.Literal("auth.login.decline"), providerId: Schema.String, loginQuestionId: Schema.NonEmptyString }),
   Schema.Struct({ type: Schema.Literal("auth.account.disconnect"), providerId: Schema.String, instanceId: Schema.optionalKey(Schema.String), profileId: Schema.optionalKey(Schema.NonEmptyString) }),
   Schema.Struct({ type: Schema.Literal("auth.account.rename"), providerId: Schema.String, instanceId: Schema.String, label: Schema.optionalKey(Schema.String), profileId: Schema.optionalKey(Schema.NonEmptyString) }),
+  Schema.Struct({ type: Schema.Literal("auth.local.add"), address: Schema.String, id: Schema.optionalKey(Schema.String) }),
+  Schema.Struct({ type: Schema.Literal("auth.local.remove"), id: Schema.String }),
   Schema.Struct({ type: Schema.Literal("auth.profile.select"), scope: RuntimeAuthProfileWriteScopeSchema, id: Schema.String }),
   Schema.Struct({ type: Schema.Literal("auth.profile.create"), scope: RuntimeAuthProfileWriteScopeSchema, displayName: Schema.String }),
   Schema.Struct({ type: Schema.Literal("auth.profile.rename"), scope: RuntimeAuthProfileDefaultScopeSchema, id: Schema.String, displayName: Schema.String }),
@@ -419,6 +421,7 @@ export const RuntimeQuerySchema: Schema.Codec<RuntimeQuery> = Schema.Union([
   Schema.Struct({ type: Schema.Literal("recallQueuedMessage"), sessionId: Schema.String }),
   Schema.Struct({ type: Schema.Literal("authStatusSnapshot"), scope: RuntimeAuthStatusScopeSchema }),
   Schema.Struct({ type: Schema.Literal("authProfileDeletionPreview"), id: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("localProviderSuggestion") }),
   Schema.Struct({ type: Schema.Literal("updateSnapshot") }),
   Schema.Struct({ type: Schema.Literal("restartReadiness") }),
   Schema.Struct({ type: Schema.Literal("moduleSnapshot") }),
@@ -549,6 +552,7 @@ const RUNTIME_QUERY_RESULT_SCHEMAS = {
   unreadChatsSnapshot: RuntimeUnreadChatsSnapshotResultSchema,
   authStatusSnapshot: RuntimeAuthStatusSnapshotResultSchema,
   authProfileDeletionPreview: AuthProfileDeletionPreviewSchema,
+  localProviderSuggestion: Schema.Struct({ address: Schema.NullOr(Schema.String) }),
   updateSnapshot: RuntimeUpdateSnapshotResultSchema, restartReadiness: RuntimeRestartReadinessSchema, moduleSnapshot: RuntimeModuleSnapshotResultSchema, configSnapshot: RuntimeConfigSnapshotResultSchema,
   gitAiAttributionSnapshot: RuntimeGitAiAttributionSnapshotResultSchema, gitSnapshot: RuntimeGitSnapshotResultSchema,
   commandUsageSnapshot: RuntimeCommandUsageSnapshotResultSchema,
@@ -577,7 +581,7 @@ export const RUNTIME_READ_DOMAINS = {
   outputWindow: ["output"], sessionChangeSummary: ["changes"], sessionBackgroundWork: ["background"],
   sessionChanges: [], sessionChangeDiff: [], outputRange: [], outputGroupChildren: [], outputBlockBody: [], transcriptSearch: [], transcriptFind: [], chatSearch: [], projectFiles: [],
   mutationFiles: [], mutationPatchWindow: [],
-  authProfileDeletionPreview: [], sessionDetail: [], recallQueuedMessage: [], modelAssignments: [], modelOptions: [], effortOptions: [], modelRoles: [], "provider_models.query": [],
+  authProfileDeletionPreview: [], localProviderSuggestion: [], sessionDetail: [], recallQueuedMessage: [], modelAssignments: [], modelOptions: [], effortOptions: [], modelRoles: [], "provider_models.query": [],
   sessionModelPlan: [], chatSettlement: [], restartReadiness: [],
   ...protocolQueryTable(PROTOCOL_MODULE_READS, (read) => PROTOCOL_MODULE_DOMAINS.filter((domain) => domain.snapshot.query === read.query).map((domain) => domain.domain)),
 } satisfies { readonly [Type in RuntimeQuery["type"]]: readonly RuntimeUiDomain[] }

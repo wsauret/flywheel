@@ -773,7 +773,7 @@ export async function awaitPlannedChildResumes(input: {
 export function decodePlannedSessionContinuation(row: InFlightRecord, sessionId: string): PlannedSessionContinuation | undefined {
   const value = row.payload
   if (value.version === 3) {
-    const decoded = Schema.decodeUnknownResult(PlannedContinuationSchema, { onExcessProperty: "error" })(value)
+    const decoded = Schema.decodeUnknownResult(PlannedContinuationSchema, { onExcessProperty: "error" })(withRetiredCapacityReason(value))
     if (Result.isSuccess(decoded) && continuationTargetId(decoded.success.target) === sessionId && row.key === sessionId) return decoded.success
   }
   if (value.version === 1) {
@@ -831,6 +831,15 @@ const PlannedContinuationSchema = Schema.Struct({
   continuesAt: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   unserved: Schema.optionalKey(Schema.Struct({ model: Schema.NonEmptyString, reason: Schema.Literals(CAPACITY_WAIT_REASONS) })),
 })
+
+/** A capacity wait stored with the reason `turned_off`, which a build that switched Google Antigravity per auth
+ *  profile wrote for a model whose only provider the profile kept off, reads as `not_offered`: the module switch that
+ *  replaced it on 2026-11-28 leaves such a model with no enabled provider. Remove after 2027-05-28. */
+function withRetiredCapacityReason(value: InFlightRecord["payload"]): InFlightRecord["payload"] {
+  const unserved = value.unserved
+  if (typeof unserved !== "object" || unserved === null || Array.isArray(unserved) || !("reason" in unserved) || unserved.reason !== "turned_off") return value
+  return { ...value, unserved: { ...unserved, reason: "not_offered" } }
+}
 
 function decodeRetainedOperationContinuation(value: unknown): RetainedOperationContinuation | undefined {
   const decoded = decodeOperation(value)

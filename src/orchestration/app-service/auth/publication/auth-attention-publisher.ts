@@ -21,8 +21,8 @@ const LAST_RETRY_MS = 60_000
 export interface AuthAttentionPublisher {
   /** Offers the attention that `view` shows for its profile. A view read
    *  before the profile's first eligibility result states nothing: it cannot
-   *  show the attention that eligibility decides, such as a provider turned
-   *  off, and a statement without it would resolve that attention at every
+   *  show the attention that eligibility decides, such as an idle free-plan
+   *  account, and a statement without it would resolve that attention at every
    *  start and raise it again moments later (PI-INTERACTION-072). The
    *  publication of that result offers the whole view again. */
   state(view: RuntimeAuthView): void

@@ -4,7 +4,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type 
 
 import type { RuntimeAuthLoginResult } from "../../../../../src/protocol/auth/auth-login-protocol-types.js"
 import type { AuthProviderStatus, RuntimeAuthLoginQuestion } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
-import { awaitsSettlement, initialLoginStep, keptFreePlanMessage, keptOffMessage, loginConfirmation, loginOutcome, loginSettlement, REPLACING_FREE_PLAN, type LoginStep, type LoginTarget } from "../../../../../src/protocol/client/auth-login.js"
+import { awaitsSettlement, initialLoginStep, keptFreePlanMessage, loginConfirmation, loginOutcome, loginSettlement, REPLACING_FREE_PLAN, type LoginStep, type LoginTarget } from "../../../../../src/protocol/client/auth-login.js"
 import { actionKey } from "../../../client/action-key.js"
 import { describeFailure } from "../../../client/format/failure-message.js"
 import { buildProviderViewState, createProviderConsentMutation } from "./provider-view-model.js"
@@ -13,6 +13,8 @@ import { BROWSER_LOGIN_COPY, LOGIN_QUESTION_COPY, PAID_USE_SETTINGS_LOAD_FAILURE
 import { useClient } from "../../client-context.js"
 import { Sheet, SheetEmpty, SheetLoading, SheetRow } from "../sheet.js"
 import { SheetField } from "../controls.js"
+import { LocalServerPanel } from "./local-server-panel.js"
+import { LOCAL_SERVER_COPY } from "../../../../../src/protocol/client/auth/local-server-copy.js"
 import "../../../styles/providers.css"
 import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/command-names.js"
 
@@ -60,6 +62,10 @@ export function ProvidersSheet() {
     return current === undefined ? undefined : buildProviderViewState(current)
   })
   const [step, setStep] = createSignal<LoginStep | undefined>(undefined)
+  // Add local server is a step of its own: it shows in place of the list, as a login step does.
+  const [addingLocal, setAddingLocal] = createSignal(false)
+  // The panel reports while the runtime checks a server: that add cannot be stopped, so Cancel waits for it.
+  const [checkingLocal, setCheckingLocal] = createSignal(false)
   let automatic: { readonly questionId: string; operationId?: string } | undefined
   // The latest login this sheet started. A later one replaces it, so an older answer that arrives late changes nothing.
   let attempts = 0
@@ -79,6 +85,7 @@ export function ProvidersSheet() {
   const consentKey = (envelopeId: string) => actionKey("provider-consent", envelopeId)
   const disconnectKey = (providerId: string, instanceId?: string) => actionKey("provider-disconnect", `${providerId}:${instanceId ?? ""}`)
   const renameKey = (providerId: string, instanceId: string) => actionKey("provider-rename", `${providerId}:${instanceId}`)
+  const removeLocalKey = (providerId: string) => actionKey("provider-remove-local", providerId)
   const providerElements = new Map<string, HTMLElement>()
   const paidUseElements = new Map<string, HTMLInputElement>()
 
@@ -149,23 +156,18 @@ export function ProvidersSheet() {
     await client.actions.run(loginKey, () => signIn(provider, instanceId, apiKey))
   }
 
-  /** `turnedOn` follows the person's confirmation of an opt-in warning for the profile that the warning named, so the
-   *  runtime turns the provider on for that profile before it signs in (PI-MODEL-096). */
-  function signIn(provider: LoginTarget, instanceId: string | undefined, apiKey: string | undefined, recovery?: { readonly questionId: string; operationId?: string }, turnedOn?: { readonly profileId: string }): Promise<void> {
+  function signIn(provider: LoginTarget, instanceId: string | undefined, apiKey: string | undefined, recovery?: { readonly questionId: string; operationId?: string }): Promise<void> {
     const attempt = ++attempts
     const superseded = (): boolean => disposed || attempt !== attempts
     setStep({ kind: "working", provider, ...(instanceId === undefined ? {} : { instanceId }) })
-    // An account question names its own profile; a confirmed warning names the profile it was shown for; any other
-    // login writes the profile this sheet shows.
-    const profileId = recovery !== undefined ? undefined : turnedOn?.profileId ?? auth()?.profile.id
-    const turnOn = turnedOn === undefined ? undefined : true as const
+    // An account question names its own profile; any other login writes the profile this sheet shows.
+    const profileId = recovery === undefined ? auth()?.profile.id : undefined
     return settleStep(provider, instanceId, superseded, recovery, () => client.connection.dispatch({
       type: "auth.login",
       providerId: provider.providerId,
       ...(instanceId === undefined ? {} : { instanceId }),
       ...(recovery === undefined ? {} : { loginQuestionId: recovery.questionId }),
       ...(profileId === undefined ? {} : { profileId }),
-      ...(turnOn === undefined ? {} : { turnOn }),
       // Redacted from the first moment the client holds it as a value: the
       // wire codec unwraps at encode, and nothing between here and the frame
       // can log the plain string.
@@ -216,12 +218,6 @@ export function ProvidersSheet() {
       setStep(undefined)
       client.report("warning", `Flywheel could not connect ${provider.displayName}: ${describeFailure(cause)}`)
     }
-  }
-
-  /** Logs in again after the person confirmed the opt-in warning, for the same account and profile. An account
-   *  question that asked for this login is still open, so the new login answers it. */
-  async function confirmTurnOn(question: Extract<LoginStep, { kind: "opt-in" }>): Promise<void> {
-    await client.actions.run(loginKey, () => signIn(question.provider, question.instanceId, undefined, automatic, { profileId: question.profileId }))
   }
 
   /** Confirms the runtime's question; the runtime answers with the login's end. */
@@ -303,6 +299,19 @@ export function ProvidersSheet() {
     void run().catch((cause: unknown) => client.report("warning", `Flywheel could not disconnect ${label}: ${describeFailure(cause)}`))
   }
 
+  const removeLocal = (localId: string, label: string) => {
+    const run = async () => {
+      const confirmed = await client.confirm({ title: LOCAL_SERVER_COPY.removeTitle(label), detail: LOCAL_SERVER_COPY.removeDetail(localId), confirmLabel: LOCAL_SERVER_COPY.removeConfirm, destructive: true })
+      if (!confirmed) return
+      await client.actions.run(removeLocalKey(localId), async () => {
+        const result = await client.connection.dispatch({ type: "auth.local.remove", id: localId })
+        if (result.ok) client.report("info", `Removed ${label}.`)
+        else client.report("warning", `Flywheel could not remove ${label}: ${result.error}`)
+      }, (cause) => client.report("warning", `Flywheel could not remove ${label}: ${describeFailure(cause)}`))
+    }
+    void run().catch((cause: unknown) => client.report("warning", `Flywheel could not remove ${label}: ${describeFailure(cause)}`))
+  }
+
   const rename = (providerId: string, account: AuthProviderStatus["accounts"][number], label: string, profileId: string | undefined) => {
     return client.actions.run(renameKey(providerId, account.instanceId), async () => {
         const result = await client.connection.dispatch({ type: "auth.account.rename", providerId, instanceId: account.instanceId, ...(label.trim().length === 0 ? {} : { label: label.trim() }), ...(profileId === undefined ? {} : { profileId }) })
@@ -323,17 +332,17 @@ export function ProvidersSheet() {
 
   return (
     <Sheet
-      title={step() === undefined ? KERNEL_COMMAND_NAMES.auth : `Connect ${step()!.provider.displayName}`}
+      title={step() !== undefined ? `Connect ${step()!.provider.displayName}` : addingLocal() ? LOCAL_SERVER_COPY.action : KERNEL_COMMAND_NAMES.auth}
       onClose={() => { cancel(); client.closeSheet() }}
       tools={
-        <Show when={step() === undefined} fallback={<button class="ghost-text" onClick={cancel}>Cancel</button>}>
+        <Show when={step() === undefined && !addingLocal()} fallback={<button class="ghost-text" disabled={addingLocal() && checkingLocal()} onClick={() => { setAddingLocal(false); cancel() }}>Cancel</button>}>
           <button class="ghost-text" aria-busy={client.actions.working(refreshKey()) || undefined} onClick={refresh}>Refresh</button>
         </Show>
       }
     >
       <Show when={view()} fallback={<SheetLoading />}>
         {(state) => (
-          <Show when={step()} fallback={
+          <Show when={step()} fallback={<Show when={!addingLocal()} fallback={<LocalServerPanel onChecking={setCheckingLocal} onDone={() => setAddingLocal(false)} />}>
             <>
               <SheetRow label="Auth profile" detail="Switch, create, rename, or delete credential profiles" value={state().profileName} onClick={() => client.openSheet("profiles")} />
               <div class="sheet-section">{state().profileName} profile</div>
@@ -356,7 +365,8 @@ export function ProvidersSheet() {
                           <span class="provider-card-name">{provider().name}</span>
                           <span class="provider-card-status">{provider().status}</span>
                         </div>
-                        <Show when={provider().source !== "misconfigured"}>
+                        {/* A misconfigured entry cannot connect, and a provider that takes no key has nothing to connect. */}
+                        <Show when={provider().source !== "misconfigured" && provider().source !== "keyless"}>
                           <span class="provider-card-actions">
                             <Show when={provider().accounts.length === 0 && (provider().source === "stored_key" || provider().source === "oauth" || provider().source === "invalid")}>
                               <button class="ghost-text" disabled={busy()} aria-busy={client.actions.working(disconnectKey(provider().id)) || undefined} onClick={() => disconnect(provider().id, provider().name, provider().disconnectDetail)}>Disconnect</button>
@@ -365,6 +375,13 @@ export function ProvidersSheet() {
                               {provider().accounts.length === 0 ? "Connect" : "Add or reconnect"}
                             </button>
                           </span>
+                        </Show>
+                        <Show when={provider().localProviderId}>
+                          {(localId) => (
+                            <span class="provider-card-actions">
+                              <button class="ghost-text" disabled={busy()} aria-busy={client.actions.working(removeLocalKey(localId())) || undefined} onClick={() => removeLocal(localId(), provider().name)}>Remove</button>
+                            </span>
+                          )}
                         </Show>
                       </div>
                       <Show when={provider().source === "misconfigured" && provider().detail}>{(detail) => <p class="account-note">{detail()}</p>}</Show>
@@ -432,9 +449,10 @@ export function ProvidersSheet() {
                   )}
                 </Key>
               </Show>
+              <SheetRow label={LOCAL_SERVER_COPY.action} detail="Ollama, LM Studio, llama.cpp, vLLM, or another OpenAI-compatible server. No API key." onClick={() => setAddingLocal(true)} />
             </>
-          }>
-            {(current) => <LoginPanel step={current()} busy={busy()} onAccount={(instanceId) => { void login(current().provider, instanceId) }} onKey={(key) => { const now = current(); void login(now.provider, now.kind === "needs-key" ? now.instanceId : undefined, key) }} onBrowserComplete={completeBrowserLogin} onPromptAnswer={(answer) => { const now = current(); if (now.kind === "prompt") void answerPrompt(now, answer) }} onConfirm={() => { const now = current(); if (now.kind === "confirm") void confirm(now); else if (now.kind === "opt-in") void confirmTurnOn(now) }} onDecline={() => { const now = current(); cancel(); client.report("info", now.kind === "opt-in" ? keptOffMessage(now.provider.displayName) : keptFreePlanMessage(now.provider.displayName)) }} onOpen={(url) => client.actions.openExternal(url)} canOpen={client.actions.canOpenExternal} onCopy={copy} />}
+          </Show>}>
+            {(current) => <LoginPanel step={current()} busy={busy()} onAccount={(instanceId) => { void login(current().provider, instanceId) }} onKey={(key) => { const now = current(); void login(now.provider, now.kind === "needs-key" ? now.instanceId : undefined, key) }} onBrowserComplete={completeBrowserLogin} onPromptAnswer={(answer) => { const now = current(); if (now.kind === "prompt") void answerPrompt(now, answer) }} onConfirm={() => { const now = current(); if (now.kind === "confirm") void confirm(now) }} onDecline={() => { const now = current(); cancel(); client.report("info", keptFreePlanMessage(now.provider.displayName)) }} onOpen={(url) => client.actions.openExternal(url)} canOpen={client.actions.canOpenExternal} onCopy={copy} />}
           </Show>
         )}
       </Show>
@@ -490,7 +508,6 @@ function LoginPanel(props: {
   const browserStep = () => { const current = step(); return current.kind === "browser" ? current : undefined }
   const accountStep = () => { const current = step(); return current.kind === "choose-account" ? current : undefined }
   const confirmStep = () => { const current = step(); return current.kind === "confirm" ? current : undefined }
-  const optInStep = () => { const current = step(); return current.kind === "opt-in" ? current : undefined }
   const workingStep = () => { const current = step(); return current.kind === "working" ? current : undefined }
   return (
     <div class="login-panel">
@@ -507,13 +524,6 @@ function LoginPanel(props: {
         <div class="login-actions">
           <button class="ghost-text" type="button" disabled={props.busy} onClick={() => props.onDecline()}>Keep free account</button>
           <button class="primary" type="button" disabled={props.busy} onClick={() => props.onConfirm()}>Replace</button>
-        </div>
-      </>}</Show>
-      <Show when={optInStep()}>{(current) => <>
-        <p class="login-lead">{current().warning}</p>
-        <div class="login-actions">
-          <button class="ghost-text" type="button" disabled={props.busy} onClick={() => props.onDecline()}>Keep it off</button>
-          <button class="danger" type="button" disabled={props.busy} onClick={() => props.onConfirm()}>Turn on</button>
         </div>
       </>}</Show>
       <Show when={workingStep()}>

@@ -6,7 +6,7 @@ import { Log } from "../../infra/diagnostics/log.js";
 import { configurationReferenceFile } from "../../infra/platform/files/paths.js";
 import { installedModules } from "../module-contract/module-catalog.js";
 import { installedConfigSections } from "./schema/config-section.js";
-import { decodeModuleSelection } from "./module-descriptor.js";
+import { decodeModuleSelection, retiredProfileSwitches } from "./module-descriptor.js";
 import { buildCustomProvidersFromConfig } from "./custom-providers.js";
 import { readConfigFile, withConfigOwnershipBlocking } from "./config-file.js";
 import { configPath as displayConfigPath, configReference, configReferenceEntry, type ConfigReferenceEntry } from "./schema/config-reference.js";
@@ -159,19 +159,28 @@ export function decodeConfigObject(raw: UnknownObject, warnings: string[], guide
   } else if (ownerIssues.length > 0) {
     throw new ConfigLoadError(formatValidationIssues(ownerIssues, guide), "VALIDATION", mergeDiagnostics(diagnostics, diagnosticsForIssues(ownerIssues)));
   }
-  warnings.push(...buildCustomProvidersFromConfig(result.success.custom_providers).warnings);
+  warnings.push(...buildCustomProvidersFromConfig(result.success).warnings);
   return { config: result.success, moduleError };
 }
 
 /** Normalizes external module selection while leaving refused bytes untouched on disk.
- *  The persisted disabled_modules key owns the selection; modules and
- *  capability_modules are its retired spellings, migrated at startup. */
+ *  The persisted disabled_modules and enabled_modules keys own the selection;
+ *  modules and capability_modules are its retired spellings, and a module's
+ *  `retiredProfileSwitch` is a retired switch in each profile, all migrated
+ *  at startup. */
 function normalizeCapabilityModules(raw: UnknownObject, warnings: string[]): string | undefined {
   const selection = decodeModuleSelection(raw);
   delete raw["capability_modules"]; // retired spelling
   delete raw["disabled_modules"];
-  delete raw["enabled_modules"]; // retired opt-in list
+  delete raw["enabled_modules"];
   delete raw["features"];
+  const profiles = raw["profiles"];
+  for (const { key, profileIds } of retiredProfileSwitches(raw)) {
+    for (const profileId of profileIds) {
+      const profile = isRecord(profiles) ? profiles[profileId] : undefined;
+      if (isRecord(profiles) && isRecord(profile)) profiles[profileId] = Object.fromEntries(Object.entries(profile).filter(([name]) => name !== key));
+    }
+  }
   raw.modules = selection.moduleIds;
   if (selection.error !== undefined) warnings.push(`WARNING: ${selection.error}`);
   warnings.push(...selection.warnings);

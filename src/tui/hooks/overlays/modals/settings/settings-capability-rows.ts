@@ -124,11 +124,16 @@ export function capabilityRows(deps: CapabilityRowDeps): CapabilityRows {
       // oxlint-disable-next-line solid/reactivity -- boundary: callback becomes a keyboard event handler.
       ...cycleRowActions(() => {
         const enabled = !view.moduleIds.includes(module.id)
-        void deps.save({
-          save: () => deps.capabilities.setModule(module.id, !enabled, enabled),
-          label: setting.label,
-          success: `${setting.label} ${enabled ? "enabled" : "disabled"}`,
-        })
+        const save = () => {
+          void deps.save({
+            save: () => deps.capabilities.setModule(module.id, !enabled, enabled),
+            label: setting.label,
+            success: `${setting.label} ${enabled ? "enabled" : "disabled"}`,
+          })
+        }
+        // A module that declares a turn-on warning turns on only after the person confirms it; off asks nothing.
+        if (enabled && setting.turnOnWarning !== undefined) deps.confirm(setting.label, setting.turnOnWarning, "Turn on", save)
+        else save()
       }),
     }
     // A module's configuration rows show only while it is on; off, it offers nothing to configure.

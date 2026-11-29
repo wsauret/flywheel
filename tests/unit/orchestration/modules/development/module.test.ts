@@ -12,7 +12,7 @@ import { SHIPPED_MODULES } from "../../../../../scripts/shipped-modules.js";
 import { createToolRegistry, installedPersonaToolEntries } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-catalog.js";
 import { composeModuleServices, NO_MODULE_SERVICES } from "../../../../../src/infra/definitions/modules/module-service.js";
 import { moduleRequirementsForContribution } from "../../../../../src/orchestration/module-contract/module-requirements.js";
-import { MODULE_IDS } from "../../../../../src/protocol/runtime/module-ids.js";
+import { DEFAULT_MODULE_IDS, MODULE_IDS } from "../../../../../src/protocol/runtime/module-ids.js";
 import { createProjectDefinitionRegistry } from "../../../../../src/workflows/definitions/definition-registry.js";
 import { testDirectories } from "../../../../helpers/directories.js";
 import { personaToolEntries } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-registry.js";
@@ -90,7 +90,7 @@ describe("the development module", () => {
     if (!selection.ok) throw new Error(selection.error);
     expect(selection.moduleIds).not.toContain("development");
     const composition = composeRealmModuleSnapshot({ moduleIds: selection.moduleIds });
-    expect(composition.enabledModuleIds).toEqual(MODULE_IDS.filter((id) => id !== "development"));
+    expect(composition.enabledModuleIds).toEqual(DEFAULT_MODULE_IDS.filter((id) => id !== "development"));
   });
 
   test("the retired benchmark spelling selects the development module", () => {

@@ -7,7 +7,7 @@ import { startModulePolicy, type ModulePolicy, type RunModuleSelection } from ".
 import { decodeModuleState, defaultModuleState, type ModuleState } from "../../../../../src/orchestration/config/module-descriptor.js";
 import { createRuntimeConfigOwner, type RuntimeConfigOwner } from "../../../../../src/orchestration/config/runtime-config-owner.js";
 
-import { MODULE_IDS } from "../../../../../src/protocol/runtime/module-ids.js";
+import { DEFAULT_MODULE_IDS } from "../../../../../src/protocol/runtime/module-ids.js";
 async function withConfig(source: string, run: (configPath: string) => Promise<void>): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), "flywheel-capability-policy-"));
   const configPath = join(dir, "flywheel.toml");
@@ -30,7 +30,7 @@ const WORKFLOW_SELECTION = ["skills", "workflows"] as const;
 
 /** The complement fixture: the disabled_modules line whose enabled set is exactly `enabled`. */
 function disabledLine(enabled: readonly string[]): string {
-  const disabled = MODULE_IDS.filter((id) => !enabled.includes(id));
+  const disabled = DEFAULT_MODULE_IDS.filter((id) => !enabled.includes(id));
   return `disabled_modules = [${disabled.map((id) => `"${id}"`).join(", ")}]\n`;
 }
 
@@ -187,7 +187,7 @@ describe("catalog-derived harness capability policy", () => {
       const admission = await started.policy.admit(RECONCILE);
       expect(admission.ok).toBe(true);
       if (!admission.ok) throw new Error(admission.reason);
-      expect(admission.grant.moduleIds).toEqual(MODULE_IDS);
+      expect(admission.grant.moduleIds).toEqual(DEFAULT_MODULE_IDS);
       expect(admission.grant.error).toContain("telepathy");
       await started.dispose();
     });
@@ -239,7 +239,7 @@ describe("catalog-derived harness capability policy", () => {
       started.policy.onChange((state) => seen.push(state));
 
       expect(started.migrationError).toContain("self_improvement.enabled");
-      expect(started.policy.state().moduleIds).toEqual(MODULE_IDS);
+      expect(started.policy.state().moduleIds).toEqual(DEFAULT_MODULE_IDS);
       expect(started.policy.state().error).toContain("self_improvement.enabled");
       expect((await started.policy.admit(RECONCILE)).ok).toBe(true);
       await started.policy.refresh();
@@ -261,7 +261,7 @@ describe("catalog-derived harness capability policy", () => {
       if (timing === "during startup") writeFileSync(configPath, source);
       const started = await starting;
       expect(started.migrationError).toBeUndefined();
-      expect(started.policy.state().moduleIds).toEqual(MODULE_IDS);
+      expect(started.policy.state().moduleIds).toEqual(DEFAULT_MODULE_IDS);
       expect(started.policy.state().error).toBeUndefined();
       expect((await started.policy.admit(RECONCILE)).ok).toBe(true);
       expect(await readFile(configPath, "utf8")).toBe(source);
@@ -284,12 +284,12 @@ describe("catalog-derived harness capability policy", () => {
       expect(await readFile(configPath, "utf8")).not.toContain("features =");
       await writeFile(configPath, 'modules = ["core-tools", "runtime-tools", "skills", "skills"]\n');
       await started.policy.refresh();
-      const enabled = (["ask-user", "bash", "definition-overrides", "discovery", "experiments", "file-tools", "mcp", "papercuts", "project-notifications", ...MODULE_IDS.filter((id) => id.startsWith("provider-")), "recall", "reclaim-storage", "side-question", "skills"] as const).toSorted();
+      const enabled = (["ask-user", "bash", "definition-overrides", "discovery", "experiments", "file-tools", "mcp", "papercuts", "project-notifications", ...DEFAULT_MODULE_IDS.filter((id) => id.startsWith("provider-")), "recall", "reclaim-storage", "side-question", "skills"] as const).toSorted();
       expect(started.policy.state().moduleIds).toEqual(enabled);
       expect(await readFile(configPath, "utf8")).toBe(disabledLine(enabled));
     });
     await withConfig("", async (configPath) => {
-      expect((await startModulePolicy({ configPath })).policy.state().moduleIds).toEqual(MODULE_IDS);
+      expect((await startModulePolicy({ configPath })).policy.state().moduleIds).toEqual(DEFAULT_MODULE_IDS);
     });
   });
 

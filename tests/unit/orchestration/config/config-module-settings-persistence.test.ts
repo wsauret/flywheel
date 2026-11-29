@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import { migrateLegacyCapabilityModules, decodeModuleState } from "../../../../src/orchestration/config/module-descriptor.js";
-import { MODULE_IDS } from "../../../../src/protocol/runtime/module-ids.js";
+import { DEFAULT_MODULE_IDS, DEFAULT_OFF_MODULE_IDS, MODULE_IDS } from "../../../../src/protocol/runtime/module-ids.js";
 import { ConfigWriteError } from "../../../../src/orchestration/config/writer.js";
 import { decodeCanonicalConfigText } from "../../../../src/orchestration/config/loader.js";
 import { startModulePolicy } from "../../../../src/orchestration/config/policy/module-policy.js";
@@ -15,7 +15,7 @@ import {
   updateWorkflowsMode,
 } from "../../../../src/orchestration/config/policy/module-selection-writer.js";
 
-const providerModules = MODULE_IDS.filter((id) => id.startsWith("provider-"));
+const providerModules = DEFAULT_MODULE_IDS.filter((id) => id.startsWith("provider-"));
 
 async function withConfig(source: string, run: (path: string) => Promise<void>): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), "flywheel-settings-"));
@@ -32,17 +32,15 @@ function occurrences(text: string, needle: string): number {
   return text.split(needle).length - 1;
 }
 
-function persistedDisabledModules(enabled: readonly string[]): readonly string[] {
-  const selected = new Set(enabled);
-  return MODULE_IDS.filter((id) => !selected.has(id));
-}
-
+/** The two persisted lists: the default-on modules that `enabled` leaves off and the default-off modules it turns on. */
 function expectPersistedSelection(text: string, enabled: readonly string[]): void {
-  const disabled = persistedDisabledModules(enabled);
+  const selected = new Set(enabled);
   expect(text).not.toMatch(/^modules\s*=/m);
   expect(text).not.toMatch(/^capability_modules\s*=/m);
-  if (disabled.length === 0) expect(text).not.toMatch(/^disabled_modules\s*=/m);
-  else expect(text).toContain(`disabled_modules = [${disabled.map((id) => `"${id}"`).join(", ")}]`);
+  for (const [field, members] of [["disabled_modules", DEFAULT_MODULE_IDS.filter((id) => !selected.has(id))], ["enabled_modules", DEFAULT_OFF_MODULE_IDS.filter((id) => selected.has(id))]] as const) {
+    if (members.length === 0) expect(text).not.toMatch(new RegExp(`^${field}\\s*=`, "m"));
+    else expect(text).toContain(`${field} = [${members.map((id) => `"${id}"`).join(", ")}]`);
+  }
   expect(decodeModuleState(text).moduleIds).toEqual(MODULE_IDS.filter((id) => enabled.includes(id)));
 }
 
@@ -62,7 +60,7 @@ describe("complete and member capability module writes", () => {
     ]) {
       const state = decodeModuleState(source);
       expect(state.error).toBeUndefined();
-      expect(state.moduleIds).toEqual(MODULE_IDS);
+      expect(state.moduleIds).toEqual(DEFAULT_MODULE_IDS);
       await withConfig(source, async (path) => {
         expect(await updateModuleMember("learning", true, false, { configPath: path })).toEqual({ ok: true });
         expect(Bun.TOML.parse(await readFile(path, "utf8"))).toEqual({ disabled_modules: ["learning"] });
@@ -88,7 +86,7 @@ describe("complete and member capability module writes", () => {
         const repaired = await readFile(path, "utf8");
         expect(Object.hasOwn(Bun.TOML.parse(repaired), "enabled_modules")).toBe(false);
         expect(decodeModuleState(repaired).error).toBeUndefined();
-        expect(decodeModuleState(repaired).moduleIds).toEqual(MODULE_IDS);
+        expect(decodeModuleState(repaired).moduleIds).toEqual(DEFAULT_MODULE_IDS);
       });
     }
   });
@@ -129,14 +127,105 @@ describe("complete and member capability module writes", () => {
     });
   });
 
+  test("a default-off module is off with no selection, its turn-on is the only enabled_modules member, and Full and a turn-off remove it (PI-CAP-002)", async () => {
+    const antigravity = "provider-google-antigravity";
+    expect(decodeModuleState("").moduleIds).toEqual(DEFAULT_MODULE_IDS);
+    expect(DEFAULT_MODULE_IDS).not.toContain(antigravity);
+    await withConfig("show_thinking = true\n", async (path) => {
+      expect(await updateModuleMember(antigravity, false, true, { configPath: path })).toEqual({ ok: true });
+      expect(Bun.TOML.parse(await readFile(path, "utf8"))).toEqual({ show_thinking: true, enabled_modules: [antigravity] });
+      expect(await updateModuleMember("learning", true, false, { configPath: path })).toEqual({ ok: true });
+      const both = await readFile(path, "utf8");
+      expect(Bun.TOML.parse(both)).toEqual({ show_thinking: true, enabled_modules: [antigravity], disabled_modules: ["learning"] });
+      expectPersistedSelection(both, [...DEFAULT_MODULE_IDS.filter((id) => id !== "learning"), antigravity]);
+      expect(await applyModulePreset("full", { descriptorIdentity: decodeModuleState(both).identity }, { configPath: path })).toEqual({ ok: true });
+      const full = await readFile(path, "utf8");
+      expect(Bun.TOML.parse(full)).toMatchObject({ show_thinking: true });
+      expect(decodeModuleState(full).moduleIds).toEqual(DEFAULT_MODULE_IDS);
+      expect(await updateModuleMember(antigravity, false, true, { configPath: path })).toEqual({ ok: true });
+      expect(await updateModuleMember(antigravity, true, false, { configPath: path })).toEqual({ ok: true });
+      expect(Bun.TOML.parse(await readFile(path, "utf8"))).not.toHaveProperty("enabled_modules");
+    });
+    // A default-off module that a list written before it was off by default names is off either way.
+    expect(decodeModuleState(`disabled_modules = ["${antigravity}"]\n`).moduleIds).toEqual(DEFAULT_MODULE_IDS);
+    expect(decodeModuleState('enabled_modules = ["learning"]\n').error).toContain("enabled_modules");
+  });
+
+  // Remove with the allow_google_antigravity conversion after 2027-05-28.
+  test("converts the retired per-profile Antigravity switch: any profile that states true turns the module on, and startup removes the key from every profile", async () => {
+    const statesOn = '[profiles.work]\nallow_google_antigravity = false\n\n[profiles.personal]\nallow_google_antigravity = true\nallow_training_routes = true\n';
+    expect(decodeModuleState(statesOn).moduleIds).toContain("provider-google-antigravity");
+    await withConfig(statesOn, async (path) => {
+      expect((await migrateCapabilityModules({ configPath: path })).write).toEqual({ ok: true });
+      const text = await readFile(path, "utf8");
+      expect(text).not.toContain("allow_google_antigravity");
+      expect(Bun.TOML.parse(text)).toEqual({ enabled_modules: ["provider-google-antigravity"], profiles: { work: {}, personal: { allow_training_routes: true } } });
+      expect(decodeCanonicalConfigText(text).config.profiles["personal"]).not.toHaveProperty("allowGoogleAntigravity");
+    });
+    const statesOff = 'disabled_modules = ["learning"]\n\n[profiles.work]\nallow_google_antigravity = false\n';
+    expect(decodeModuleState(statesOff).moduleIds).not.toContain("provider-google-antigravity");
+    await withConfig(statesOff, async (path) => {
+      expect((await migrateCapabilityModules({ configPath: path })).write).toEqual({ ok: true });
+      const text = await readFile(path, "utf8");
+      expect(Bun.TOML.parse(text)).toEqual({ disabled_modules: ["learning"], profiles: { work: {} } });
+    });
+    // The legacy features selection reads the switch through the same decoder.
+    const legacy = 'features = ["skills"]\n\n[profiles.work]\nallow_google_antigravity = true\n';
+    expect(decodeModuleState(legacy).moduleIds).toContain("provider-google-antigravity");
+    await withConfig(legacy, async (path) => {
+      expect((await migrateCapabilityModules({ configPath: path })).write).toEqual({ ok: true });
+      const text = await readFile(path, "utf8");
+      expect(text).not.toContain("allow_google_antigravity");
+      expect(Bun.TOML.parse(text)).toMatchObject({ enabled_modules: ["provider-google-antigravity"], profiles: { work: {} } });
+    });
+  });
+
+  // Remove with the allow_google_antigravity conversion after 2027-05-28.
+  test("a selection write over an unconverted Antigravity switch supersedes it, so startup does not turn the module on again", async () => {
+    const statesOn = 'show_thinking = true\n\n[profiles.work]\nallow_google_antigravity = true\n';
+    await withConfig(statesOn, async (path) => {
+      expect(await updateModuleMember("provider-google-antigravity", true, false, { configPath: path })).toEqual({ ok: true });
+      expect(Bun.TOML.parse(await readFile(path, "utf8"))).toEqual({ show_thinking: true, profiles: { work: {} } });
+      expect((await migrateCapabilityModules({ configPath: path })).write).toEqual({ ok: true });
+      expect(decodeModuleState(await readFile(path, "utf8")).moduleIds).not.toContain("provider-google-antigravity");
+    });
+    await withConfig(statesOn, async (path) => {
+      expect(await applyModulePreset("full", { descriptorIdentity: decodeModuleState(statesOn).identity }, { configPath: path })).toEqual({ ok: true });
+      expect(await readFile(path, "utf8")).not.toContain("allow_google_antigravity");
+      expect((await migrateCapabilityModules({ configPath: path })).write).toEqual({ ok: true });
+      expect(decodeModuleState(await readFile(path, "utf8")).moduleIds).toEqual(DEFAULT_MODULE_IDS);
+    });
+  });
+
+  test("a retired Antigravity switch that is not a Boolean is reported and its bytes stay as they are", async () => {
+    const malformed = '[profiles.work]\nallow_google_antigravity = "yes"\n';
+    expect(decodeModuleState(malformed).error).toBe("flywheel.toml profiles.work.allow_google_antigravity expected a Boolean");
+    await withConfig(malformed, async (path) => {
+      expect((await migrateCapabilityModules({ configPath: path })).write.ok).toBe(false);
+      expect(await updateModuleMember("learning", true, false, { configPath: path })).toMatchObject({ ok: false });
+      expect(await readFile(path, "utf8")).toBe(malformed);
+    });
+  });
+
+  test("the selection lists land in the root table under a commented table header, and a quoted list key is edited in place", async () => {
+    await withConfig("show_thinking = true\n\n[profiles.work] # work account\nallow_training_routes = true\n", async (path) => {
+      expect(await updateModuleMember("provider-google-antigravity", false, true, { configPath: path })).toEqual({ ok: true });
+      expect(Bun.TOML.parse(await readFile(path, "utf8"))).toEqual({ show_thinking: true, enabled_modules: ["provider-google-antigravity"], profiles: { work: { allow_training_routes: true } } });
+    });
+    await withConfig('"disabled_modules" = ["learning"]\n', async (path) => {
+      expect(await updateModuleMember("bash", true, false, { configPath: path })).toEqual({ ok: true });
+      expect(Bun.TOML.parse(await readFile(path, "utf8"))).toEqual({ disabled_modules: ["bash", "learning"] });
+    });
+  });
+
   test("concurrent member updates re-read inside ownership and lose no update", async () => {
-    await withConfig(`modules = ${JSON.stringify(MODULE_IDS)}\n`, async (path) => {
+    await withConfig(`modules = ${JSON.stringify(DEFAULT_MODULE_IDS)}\n`, async (path) => {
       await Promise.all([
         updateModuleMember("learning", true, false, { configPath: path }),
         updateModuleMember("subagents", true, false, { configPath: path }),
       ]);
       const text = await readFile(path, "utf8");
-      expectPersistedSelection(text, MODULE_IDS.filter((id) => id !== "learning" && id !== "subagents"));
+      expectPersistedSelection(text, DEFAULT_MODULE_IDS.filter((id) => id !== "learning" && id !== "subagents"));
     });
   });
 
@@ -180,7 +269,7 @@ describe("capability presets and workflow mode", () => {
     await withConfig('modules = ["skills"]\nrequire_workflow_confirmation = true\n', async (path) => {
       expect(await applyModulePreset("full", { descriptorIdentity: decodeModuleState('modules = ["skills"]\nrequire_workflow_confirmation = true\n').identity }, { configPath: path })).toEqual({ ok: true });
       const full = await readFile(path, "utf8");
-      expectPersistedSelection(full, MODULE_IDS);
+      expectPersistedSelection(full, DEFAULT_MODULE_IDS);
       expect(full).toContain("require_workflow_confirmation = false");
       expect(await applyModulePreset("minimal", { descriptorIdentity: decodeModuleState(full).identity }, { configPath: path })).toEqual({ ok: true });
       const minimal = await readFile(path, "utf8");
@@ -291,7 +380,7 @@ describe("multiline TOML and line endings", () => {
       expect(await updateCapabilityModules(["skills"], { configPath: path })).toEqual({ ok: true });
       const text = await readFile(path, "utf8");
       expect(text).toContain("show_thinking = true\r\n");
-      expect(text).toContain(`disabled_modules = [${MODULE_IDS.filter((id) => id !== "skills").map((id) => `"${id}"`).join(", ")}]\n`);
+      expect(text).toContain(`disabled_modules = [${DEFAULT_MODULE_IDS.filter((id) => id !== "skills").map((id) => `"${id}"`).join(", ")}]\r\n`);
       expect(text).not.toMatch(/^modules\s*=/m);
       expect(text).not.toContain("# selection ends here");
     });
@@ -355,7 +444,7 @@ describe("strict legacy capability migration", () => {
       expect((await migrateCapabilityModules({ configPath: path })).write).toEqual({ ok: true });
       const text = await readFile(path, "utf8");
       expect(text).not.toContain("self_improvement");
-      expectPersistedSelection(text, MODULE_IDS);
+      expectPersistedSelection(text, DEFAULT_MODULE_IDS);
     });
   });
 
@@ -372,7 +461,7 @@ describe("strict legacy capability migration", () => {
         expect((await migrateCapabilityModules({ configPath: path })).write).toEqual({ ok: true });
         const text = await readFile(path, "utf8");
         expect(text).not.toContain("self_improvement");
-        expectPersistedSelection(text, MODULE_IDS.filter((id) => id !== "learning"));
+        expectPersistedSelection(text, DEFAULT_MODULE_IDS.filter((id) => id !== "learning"));
       });
     }
   });
@@ -394,7 +483,7 @@ describe("strict legacy capability migration", () => {
       expect((await migrateCapabilityModules({ configPath: path })).write).toEqual({ ok: true });
       const text = await readFile(path, "utf8");
       expect(text).toContain("show_thinking = true\r\n");
-      expect(text).toContain('disabled_modules = ["learning"]\n');
+      expect(text).toContain('disabled_modules = ["learning"]\r\n');
       expect(text).not.toContain("self_improvement");
     });
   });

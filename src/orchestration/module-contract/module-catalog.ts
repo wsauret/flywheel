@@ -507,6 +507,10 @@ export type FirstPartyModule = ModuleDescriptor<FirstPartyContributionMap, First
   readonly attended?: true
   readonly selectionPolicy?: (input: { readonly moduleIds: readonly ModuleId[]; readonly requireWorkflowConfirmation: boolean }) => string | undefined
   readonly retiredConfig?: readonly { readonly section: string; readonly key: string; readonly label: string }[]
+  /** A Boolean key of `[profiles.<id>]` that an earlier release read as this module's own switch. A profile that
+   *  states true turns the module on: every read honors it, and startup moves it into the module selection and removes
+   *  the key from every profile. */
+  readonly retiredProfileSwitch?: { readonly key: string }
 } & (
   | {
     readonly host?: "execution"
@@ -713,6 +717,10 @@ export function installedRetiredModuleConfig(modules: readonly FirstPartyModule[
     const moduleId = module.id
     return isModuleId(moduleId) ? (module.retiredConfig ?? []).map((entry) => ({ ...entry, moduleId })) : []
   })
+}
+
+export function installedRetiredProfileSwitches(modules: readonly FirstPartyModule[] = installedModules()): readonly { readonly moduleId: ModuleId; readonly key: string }[] {
+  return modules.flatMap((module) => module.retiredProfileSwitch === undefined || !isModuleId(module.id) ? [] : [{ moduleId: module.id, key: module.retiredProfileSwitch.key }])
 }
 
 export function headlessModuleIds(modules: readonly FirstPartyModule[] = installedModules()): readonly ModuleId[] {

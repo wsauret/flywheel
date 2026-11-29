@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, it, mock } from "bun:test"
 import { FREE_PLAN_REPLACE_QUESTION } from "../../../../src/infra/providers/llm/access/free-plan-accounts.js"
 import { keptFreePlanMessage } from "../../../../src/protocol/client/auth-login.js"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { GOOGLE_ANTIGRAVITY_WARNING } from "../../../../src/protocol/client/providers/antigravity-warning-copy.js"
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, sep } from "node:path"
 import { Redacted } from "effect"
 import { credentialProviderDisplayName, type ProviderAuthStatus } from "../../../../src/orchestration/auth/auth-actions.js"
 import { runAuth, type AuthCommandDependencies, type AuthOperations } from "../../../../src/cli/commands/auth.js"
+import { createLocalProviderSetup } from "../../../../src/orchestration/app-service/auth/login/local-provider-setup.js"
 import { PromptCancelled } from "../../../../src/cli/readline-prompt.js"
 import { testDirectories } from "../../../helpers/directories.js"
 import { refusingLauncher } from "../../../helpers/launcher-fake.js"
@@ -72,8 +72,6 @@ const errorLines: string[] = []
 let promptAnswer = ""
 let promptAnswers: (string | PromptCancelled)[] = []
 const promptCalls: { readonly question: string; readonly secret: boolean; readonly signal?: AbortSignal }[] = []
-/** Runs before each prompt answers, as another client could change the configuration while the prompt waits. */
-let beforeAnswer: ((question: string) => void) | undefined
 const exitCodes: number[] = []
 
 const dependencies: AuthCommandDependencies = {
@@ -88,7 +86,6 @@ const dependencies: AuthCommandDependencies = {
   },
   prompt: async (question, options) => {
     promptCalls.push({ question, secret: options?.secret === true, ...(options?.signal === undefined ? {} : { signal: options.signal }) })
-    beforeAnswer?.(question)
     const next = promptAnswers.shift() ?? promptAnswer
     if (next instanceof PromptCancelled) throw next
     return next
@@ -103,6 +100,7 @@ const dependencies: AuthCommandDependencies = {
     exitCodes.push(code)
     throw new Error("process.exit")
   },
+  localProviderSetup: (config) => createLocalProviderSetup({ config }),
 }
 
 const auth = (args: string[]): Promise<void> => runAuth(args, DIRECTORIES, dependencies)
@@ -114,7 +112,6 @@ describe("auth cli", () => {
     promptAnswer = ""
     promptAnswers = []
     promptCalls.length = 0
-    beforeAnswer = undefined
     exitCodes.length = 0
     mockLoginWithApiKey.mockClear()
     mockLoginWithChatGPT.mockClear()
@@ -124,7 +121,6 @@ describe("auth cli", () => {
     mockGetAuthStatus.mockClear()
     mockGetAuthStatusWithDiagnostics.mockClear()
     mockSettleCatalog.mockClear()
-    mockProviderLoginFlow.mockClear()
   })
 
   it("shows usage when no command given", async () => {
@@ -155,7 +151,31 @@ describe("auth cli", () => {
         await runAuth([], directories, dependencies)
         expect(lines.join("\n")).not.toContain("login --chatgpt")
         await expect(runAuth(["login", "--chatgpt"], directories, dependencies)).rejects.toThrow("process.exit")
+        // The flag of a provider whose module is off names the module and how to turn it on (PI-CAP-001).
+        expect(errorLines.at(-1)).toBe("ChatGPT is unavailable: provider-chatgpt is turned off. Turn it on in Settings, or remove it from disabled_modules in flywheel.toml.")
+        await expect(runAuth(["login", "--google-antigravity"], directories, dependencies)).rejects.toThrow("process.exit")
+        expect(errorLines.at(-1)).toEndWith("provider-google-antigravity is turned off. Turn it on in Settings, or add it to enabled_modules in flywheel.toml.")
         expect(mockLoginWithChatGPT).not.toHaveBeenCalled()
+
+        // A module turned off while the picker waits refuses the chosen provider before any profile or login.
+        const picking: AuthCommandDependencies = { ...dependencies, prompt: async () => {
+          writeFileSync(join(userDataRoot, "flywheel.toml"), 'disabled_modules = ["provider-openai-api"]\n')
+          return "2"
+        } }
+        writeFileSync(join(userDataRoot, "flywheel.toml"), "")
+        await expect(runAuth(["login"], directories, picking)).rejects.toThrow("process.exit")
+        expect(errorLines.at(-1)).toStartWith("OpenAI API Key is unavailable: provider-openai-api is turned off.")
+        expect(mockLoginWithApiKey).not.toHaveBeenCalled()
+
+        // Cancelling the picker in a fresh home changes nothing, also no Default profile.
+        const freshRoot = join(accountHome, "fresh")
+        mkdirSync(freshRoot)
+        writeFileSync(join(freshRoot, "flywheel.toml"), "")
+        promptAnswer = "q"
+        await expect(runAuth(["login"], { ...directories, userDataRoot: freshRoot }, dependencies)).rejects.toThrow("process.exit")
+        expect(errorLines.at(-1)).toBe("Cancelled. Nothing was changed.")
+        expect(readdirSync(freshRoot, { recursive: true }).filter((entry) => String(entry).startsWith(`${join("auth", "profiles")}${sep}`))).toEqual([])
+        promptAnswer = ""
         writeFileSync(join(userDataRoot, "flywheel.toml"), "")
         lines.length = 0
         await runAuth([], directories, dependencies)
@@ -167,55 +187,12 @@ describe("auth cli", () => {
       }
     })
 
-    it("login --google-antigravity shows the warning first, and only a yes turns the provider on and signs in (PI-MODEL-096)", async () => {
-      const accountHome = mkdtempSync(join(tmpdir(), "flywheel-auth-opt-in-"))
-      const userDataRoot = join(accountHome, ".flywheel")
-      const directories = { ...DIRECTORIES, accountHome, userDataRoot }
-      const config = join(userDataRoot, "flywheel.toml")
-      try {
-        mkdirSync(userDataRoot)
-        writeFileSync(config, "")
-        promptAnswers = ["n"]
-        await expect(runAuth(["login", "--google-antigravity"], directories, dependencies)).rejects.toThrow("process.exit")
-        expect(lines).toContain(`${GOOGLE_ANTIGRAVITY_WARNING}\n`)
-        expect(promptCalls.map(({ question }) => question)).toEqual(["Turn it on? [y/N] "])
-        expect(mockProviderLoginFlow).not.toHaveBeenCalledWith("google_antigravity")
-        expect(readFileSync(config, "utf8")).toBe("")
-
-        promptAnswers = ["y", ""]
-        await runAuth(["login", "--google-antigravity"], directories, dependencies).catch(() => undefined)
-        expect(mockProviderLoginFlow).toHaveBeenCalledWith("google_antigravity")
-        expect(readFileSync(config, "utf8")).toContain("allow_google_antigravity = true")
-
-        promptCalls.length = 0
-        promptAnswers = [""]
-        await runAuth(["login", "--google-antigravity"], directories, dependencies).catch(() => undefined)
-        expect(promptCalls.map(({ question }) => question)).not.toContain("Turn it on? [y/N] ")
-
-        // A profile that turns the provider off while the provider picker waits shows the warning again.
-        promptCalls.length = 0
-        mockProviderLoginFlow.mockClear()
-        beforeAnswer = (question) => {
-          if (!question.startsWith("Enter number")) return
-          writeFileSync(config, "")
-          const choice = lines.findLast((line) => line.includes(") Google Antigravity"))?.trim().split(")")[0] ?? ""
-          promptAnswers.unshift(choice)
-        }
-        promptAnswers = ["n"]
-        await expect(runAuth(["login"], directories, dependencies)).rejects.toThrow("process.exit")
-        expect(promptCalls.map(({ question }) => question)).toEqual(["Enter number (or q to cancel): ", "Turn it on? [y/N] "])
-        expect(mockProviderLoginFlow).not.toHaveBeenCalledWith("google_antigravity")
-      } finally {
-        rmSync(accountHome, { recursive: true, force: true })
-      }
-    })
-
     it("loads configured custom providers before resolving provider flags", async () => {
       const accountHome = mkdtempSync(join(tmpdir(), "flywheel-auth-custom-"))
       const userDataRoot = join(accountHome, ".flywheel")
       try {
         mkdirSync(userDataRoot)
-        writeFileSync(join(userDataRoot, "flywheel.toml"), '[custom_providers.fixture]\nbase_url = "https://example.test/v1"\nmodels = ["fixture-model"]\n')
+        writeFileSync(join(userDataRoot, "flywheel.toml"), '[custom_providers.fixture]\nbase_url = "https://example.test/v1"\nmodels = ["fixture-model"]\n\n[local_providers.ollama]\nbase_url = "http://localhost:11434/v1"\n')
         promptAnswer = "fixture-key"
         await runAuth(["login", "--provider", "fixture"], {
           ...DIRECTORIES,
@@ -235,7 +212,15 @@ describe("auth cli", () => {
         await runAuth(["login"], { ...DIRECTORIES, accountHome, userDataRoot }, dependencies).catch(() => undefined)
         const picker = lines.join("\n")
         expect(picker.indexOf("Custom providers (flywheel.toml):")).toBeGreaterThan(picker.indexOf("Exa web search (API key)"))
-        expect(picker).toMatch(/Custom providers \(flywheel\.toml\):\n {2}14\) fixture \(API key\)/)
+        expect(picker).toMatch(/Custom providers \(flywheel\.toml\):\n {2}13\) fixture \(API key\)/)
+        expect(picker).not.toContain("ollama")
+
+        // A local provider takes no key: no login or logout names it, and status says so.
+        await runAuth(["login", "--provider", "ollama"], { ...DIRECTORIES, accountHome, userDataRoot }, dependencies).catch(() => undefined)
+        expect(errorLines.at(-1)).toBe("[local_providers.ollama] needs no key, so flywheel auth login does not apply to it.")
+        mockGetAuthStatus.mockReturnValueOnce([status("ollama", "keyless")])
+        await runAuth(["status"], { ...DIRECTORIES, accountHome, userDataRoot }, dependencies)
+        expect(lines).toContain("ollama: no key needed")
       } finally {
         installCustomProviders([])
         rmSync(accountHome, { recursive: true, force: true })
@@ -276,8 +261,8 @@ describe("auth cli", () => {
       await auth(["login"])
       expect(promptCalls.map(({ question }) => question)).toEqual([
         "Enter number (or q to cancel): ",
-        "99 is not a choice. Enter a number from 1 to 13 (or q to cancel): ",
-        "two is not a choice. Enter a number from 1 to 13 (or q to cancel): ",
+        "99 is not a choice. Enter a number from 1 to 12 (or q to cancel): ",
+        "two is not a choice. Enter a number from 1 to 12 (or q to cancel): ",
         "Enter the OpenAI API key: ",
       ])
       expect(mockLoginWithApiKey).toHaveBeenCalledWith("openai_api", "[redacted secret]", CREDENTIALS, expect.any(Function), expect.anything(), mockSettleCatalog)
@@ -467,11 +452,12 @@ describe("auth cli", () => {
       expect(output).toContain("6) DeepSeek (API key)")
       expect(output).toContain("7) Google (API key)")
       expect(output).toContain("8) Google Vertex (API key)")
-      expect(output).toContain("9) Google Antigravity (external login)")
-      expect(output).toContain("10) ChatGPT (browser OAuth)")
-      expect(output).toContain("11) GitHub Copilot (device code)")
-      expect(output).toContain("12) SuperGrok (device code)")
-      expect(output).toContain("13) Exa web search (API key)")
+      // Google Antigravity is off by default, so it lists only once its module is on (PI-MODEL-096).
+      expect(output).not.toContain("Google Antigravity")
+      expect(output).toContain("9) ChatGPT (browser OAuth)")
+      expect(output).toContain("10) GitHub Copilot (device code)")
+      expect(output).toContain("11) SuperGrok (device code)")
+      expect(output).toContain("12) Exa web search (API key)")
     })
   })
 

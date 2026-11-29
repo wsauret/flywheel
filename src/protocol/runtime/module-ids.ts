@@ -64,9 +64,30 @@ export const MODULE_IDS = [
 
 export type ModuleId = (typeof MODULE_IDS)[number]
 
+/** The modules that stay off until a person turns them on (PI-CAP-002). Every other module is on by default. A
+ *  configuration records a default-off module that the person turned on in `enabled_modules`, and a default-on module
+ *  that the person turned off in `disabled_modules` (ARCH-STRUCTURE-024). */
+export const DEFAULT_OFF_MODULE_IDS = ["provider-google-antigravity"] as const satisfies readonly ModuleId[]
+
+/** The selection of a configuration that states no module decision. */
+export const DEFAULT_MODULE_IDS: readonly ModuleId[] = MODULE_IDS.filter((id) => !isDefaultOffModule(id))
+
+/** Whether `id` names a module that stays off until a person turns it on. */
+export function isDefaultOffModule(id: string): boolean {
+  return DEFAULT_OFF_MODULE_IDS.some((member) => member === id)
+}
+
 export const ModuleIdSchema = Schema.Literals(MODULE_IDS)
 
 export const EMPTY_MODULE_IDS: readonly ModuleId[] = Object.freeze([])
+
+/** What each preset writes (PI-CAP-005), which the runtime writes and every client reads back: Full turns every
+ *  default-on module on, leaves each default-off module off (PI-CAP-002), and sets Workflows to On; Minimal turns every
+ *  module off. */
+export const MODULE_PRESETS = {
+  minimal: { moduleIds: EMPTY_MODULE_IDS, workflowsMode: "off" },
+  full: { moduleIds: DEFAULT_MODULE_IDS, workflowsMode: "on" },
+} as const
 
 /** The members of `selected` that are module ids, in vocabulary order. */
 export function canonicalModuleIds(selected: Iterable<string>): readonly ModuleId[] {
@@ -85,11 +106,23 @@ export function missingModuleIds<const Required extends string>(required: readon
  *  instruction wherever a module is off. */
 export function moduleDisabledReason(missing: readonly string[]): string {
   const [verb, pronoun] = missing.length === 1 ? ["is", "it"] : ["are", "them"]
-  return `${missing.join(", ")} ${verb} turned off. Turn ${pronoun} on in Settings, or remove ${pronoun} from disabled_modules in flywheel.toml`
+  const defaultOff = missing.filter(isDefaultOffModule)
+  const defaultOn = missing.filter((id) => !isDefaultOffModule(id))
+  const advice = [
+    ...(defaultOn.length === 0 ? [] : [`remove ${defaultOff.length === 0 ? pronoun : defaultOn.join(", ")} from disabled_modules`]),
+    ...(defaultOff.length === 0 ? [] : [`add ${defaultOn.length === 0 ? pronoun : defaultOff.join(", ")} to enabled_modules`]),
+  ].join(" and ")
+  return `${missing.join(", ")} ${verb} turned off. Turn ${pronoun} on in Settings, or ${advice} in flywheel.toml`
 }
 
-/** Converts an effective module selection to the canonical persisted opt-out list. */
+/** Converts an effective module selection to the canonical persisted opt-out list: the default-on modules it leaves off. */
 export function persistedDisabledModuleIds(selected: readonly string[]): readonly ModuleId[] {
   const enabled = new Set(selected)
-  return MODULE_IDS.filter((id) => !enabled.has(id))
+  return DEFAULT_MODULE_IDS.filter((id) => !enabled.has(id))
+}
+
+/** Converts an effective module selection to the canonical persisted opt-in list: the default-off modules it turns on. */
+export function persistedEnabledModuleIds(selected: readonly string[]): readonly ModuleId[] {
+  const enabled = new Set(selected)
+  return DEFAULT_OFF_MODULE_IDS.filter((id) => enabled.has(id))
 }

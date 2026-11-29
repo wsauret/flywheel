@@ -307,8 +307,19 @@
  *  by; a patch carries only the times that its change moved, and a client
  *  that misses a patch reads the snapshot again. An older client rejects
  *  the snapshot and the patch.
+ *  Version 95: Google Antigravity is a module that is off by default, and its
+ *  module switch is the only switch. A binary module setting may carry
+ *  `turnOnWarning`, which a client shows before it turns the module on. The
+ *  per-profile switch that unreleased version 94 peers sent, and no release
+ *  shipped, is gone: the config view's profile carries no
+ *  `allowGoogleAntigravity`, `config.mutate` takes no such setting,
+ *  `auth.login` carries no `turnOn`, a login result is never `needs_opt_in`,
+ *  an account attention is never `turned-off`, a model assignment is never
+ *  refused as `turned_off`, and a capacity notice's `wait.reason` is never
+ *  `turned_off`. An older peer rejects the warning field or sends or expects
+ *  a removed one.
  */
-export const RUNTIME_PROTOCOL_VERSION = 94
+export const RUNTIME_PROTOCOL_VERSION = 95
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

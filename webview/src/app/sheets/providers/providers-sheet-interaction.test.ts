@@ -3,7 +3,6 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 
 import { BROWSER_LOGIN_COPY } from "../../../../../src/protocol/client/auth/provider-account-copy.js"
-import { GOOGLE_ANTIGRAVITY_WARNING } from "../../../../../src/protocol/client/providers/antigravity-warning-copy.js"
 import { importBuiltModule } from "../../../test-support/import-built-module.js"
 import { loadSolidFixture } from "../../../test-support/solid-transform.js"
 import type { SubscriptionSpendConsentMutationResult, SubscriptionSpendConsentView } from "../../../../../src/protocol/auth/subscription-spend-consent-protocol-types.js"
@@ -529,34 +528,6 @@ test("the shared Authentication sheet asks before a paid account replaces the fr
   }
 })
 
-test("the shared Authentication sheet shows the opt-in warning: Turn on logs in again with turnOn, Keep it off dispatches nothing more (PI-MODEL-096)", async () => {
-  const turning = mountProviderBrowserLogin(undefined, undefined, undefined, undefined, undefined, undefined, GOOGLE_ANTIGRAVITY_WARNING)
-  try {
-    await turning.ready()
-    assert.ok(turning.text().includes(GOOGLE_ANTIGRAVITY_WARNING))
-    const [first, ...rest] = turning.mutations()
-    assert.equal(first?.type, "auth.login")
-    assert.equal(rest.length, 0)
-    turning.clickButton("Turn on")
-    await turning.ready()
-    assert.deepEqual(turning.mutations(), [first, { ...first, turnOn: true }])
-    assert.equal(turning.inputLabel(), BROWSER_LOGIN_COPY.placeholder)
-  } finally {
-    turning.dispose()
-  }
-  const keeping = mountProviderBrowserLogin(undefined, undefined, undefined, undefined, undefined, undefined, GOOGLE_ANTIGRAVITY_WARNING)
-  try {
-    await keeping.ready()
-    keeping.clickButton("Keep it off")
-    await keeping.ready()
-    assert.equal(keeping.mutations().length, 1)
-    assert.deepEqual(keeping.reports(), [{ severity: "info", message: "ChatGPT stays off. Nothing was changed." }])
-    assert.ok(!keeping.text().includes(GOOGLE_ANTIGRAVITY_WARNING))
-  } finally {
-    keeping.dispose()
-  }
-})
-
 test("the shared Authentication sheet shows a free-plan refusal as the runtime states it, with no Log in again (PI-MODEL-069)", async () => {
   const mounted = mountProviderBrowserLogin()
   try {
@@ -567,4 +538,84 @@ test("the shared Authentication sheet shows a free-plan refusal as the runtime s
   } finally {
     mounted.dispose()
   }
+})
+
+const OLLAMA_ROW = { providerId: "ollama", kind: "singleton", source: "keyless", expired: false, modelCapable: true, loginMethod: "none", statusRank: 50, group: "model", displayName: "ollama", accounts: [], localProviderId: "ollama" } as const
+const REJECTED_BOX_ROW = { providerId: "rejected-local:box", kind: "singleton", source: "misconfigured", expired: false, modelCapable: false, loginMethod: "none", statusRank: 50, group: "model", displayName: "[local_providers.box] (rejected)", accounts: [], detail: "base_url must be an http(s) URL.", localProviderId: "box" } as const
+
+test("Add local server prefills the suggested address, adds it, and returns to the list", async () => {
+  const mounted = mountProviderBrowserLogin(undefined, [], undefined, undefined, undefined, undefined, { suggestion: "http://localhost:11434", add: () => ({ ok: true, id: "ollama", baseUrl: "http://localhost:11434/v1", models: ["inkling-2-mini:latest"] }) })
+  try {
+    await mounted.ready()
+    mounted.clickButton("Add local serverOllama, LM Studio, llama.cpp, vLLM, or another OpenAI-compatible server. No API key.")
+    await mounted.ready()
+    assert.equal(mounted.serverAddress(), "http://localhost:11434")
+    assert.match(mounted.text(), /Found a server on a usual port/)
+    mounted.submit()
+    await mounted.ready()
+    assert.deepEqual(mounted.mutations().at(-1), { type: "auth.local.add", address: "http://localhost:11434" })
+    assert.deepEqual(mounted.reports(), [{ severity: "info", message: "Added ollama: 1 model at http://localhost:11434/v1." }])
+    assert.doesNotMatch(mounted.text(), /Found a server/)
+  } finally { mounted.dispose() }
+})
+
+test("Add local server keeps the field editable and holds Cancel while the runtime checks, and an edit clears the found line", async () => {
+  let finish: () => void = () => {}
+  const mounted = mountProviderBrowserLogin(undefined, [], undefined, undefined, undefined, undefined, { suggestion: "http://localhost:11434", add: () => new Promise((resolve) => { finish = () => resolve({ ok: false, error: "Refused." }) }) })
+  try {
+    await mounted.ready()
+    mounted.clickButton("Add local serverOllama, LM Studio, llama.cpp, vLLM, or another OpenAI-compatible server. No API key.")
+    await mounted.ready()
+    mounted.submit()
+    await mounted.ready()
+    assert.equal(mounted.buttonDisabled("Cancel"), true)
+    assert.equal(mounted.serverAddressDisabled(), false)
+    finish()
+    await mounted.ready()
+    assert.equal(mounted.buttonDisabled("Cancel"), false)
+    assert.match(mounted.text(), /Refused\./)
+    mounted.typeServerAddress("http://localhost:1234")
+    await mounted.ready()
+    assert.doesNotMatch(mounted.text(), /Found a server|Refused/)
+  } finally { mounted.dispose() }
+})
+
+test("Add local server shows the runtime's refusal beside the field and keeps the typed address", async () => {
+  const mounted = mountProviderBrowserLogin(undefined, [], undefined, undefined, undefined, undefined, { suggestion: null, add: () => ({ ok: false, error: "Could not connect to http://box:1/v1/models." }) })
+  try {
+    await mounted.ready()
+    mounted.clickButton("Add local serverOllama, LM Studio, llama.cpp, vLLM, or another OpenAI-compatible server. No API key.")
+    await mounted.ready()
+    assert.equal(mounted.serverAddress(), "")
+    mounted.typeServerAddress("box:1")
+    mounted.submit()
+    await mounted.ready()
+    assert.match(mounted.text(), /Could not connect to http:\/\/box:1\/v1\/models\./)
+    assert.equal(mounted.serverAddress(), "box:1")
+    assert.deepEqual(mounted.reports(), [])
+  } finally { mounted.dispose() }
+})
+
+test("a local server's card offers Remove, which asks first and removes its entry", async () => {
+  const mounted = mountProviderBrowserLogin(undefined, [OLLAMA_ROW])
+  try {
+    await mounted.ready()
+    assert.deepEqual(mounted.cards().find((card) => card.text.startsWith("ollama"))?.buttons, ["Remove"])
+    mounted.clickButton("Remove")
+    await mounted.ready()
+    assert.equal(mounted.confirmations()[0]?.title, "Remove ollama?")
+    assert.deepEqual(mounted.mutations().at(-1), { type: "auth.local.remove", id: "ollama" })
+    assert.deepEqual(mounted.reports(), [{ severity: "info", message: "Removed ollama." }])
+  } finally { mounted.dispose() }
+})
+
+test("a misconfigured local server's card offers Remove, which removes its authored entry", async () => {
+  const mounted = mountProviderBrowserLogin(undefined, [REJECTED_BOX_ROW])
+  try {
+    await mounted.ready()
+    assert.deepEqual(mounted.cards().find((card) => card.text.startsWith("[local_providers.box]"))?.buttons, ["Remove"])
+    mounted.clickButton("Remove")
+    await mounted.ready()
+    assert.deepEqual(mounted.mutations().at(-1), { type: "auth.local.remove", id: "box" })
+  } finally { mounted.dispose() }
 })

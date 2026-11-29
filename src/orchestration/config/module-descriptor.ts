@@ -1,8 +1,8 @@
-import { effectiveModuleIds, installedModules, installedRetiredModuleConfig, moduleSelectionVocabulary, selectionPolicyError, type ModuleId } from "../module-contract/module-catalog.js";
+import { effectiveModuleIds, installedModules, installedRetiredModuleConfig, installedRetiredProfileSwitches, moduleSelectionVocabulary, selectionPolicyError, type ModuleId } from "../module-contract/module-catalog.js";
 import { composeFirstPartyModules } from "../module-contract/module-composition.js";
 import type { WorkflowsMode } from "../../protocol/runtime/module-protocol-types.js";
 
-import { canonicalModuleIds, EMPTY_MODULE_IDS, MODULE_IDS } from "../../protocol/runtime/module-ids.js";
+import { canonicalModuleIds, DEFAULT_MODULE_IDS, isDefaultOffModule, MODULE_IDS } from "../../protocol/runtime/module-ids.js";
 import type { ConfigReadResult } from "./config-file.js";
 
 interface ParsedHarnessConfig extends UnknownRecord {
@@ -12,6 +12,7 @@ interface ParsedHarnessConfig extends UnknownRecord {
   readonly enabled_modules?: unknown;
   readonly features?: unknown;
   readonly require_workflow_confirmation?: unknown;
+  readonly profiles?: unknown;
 }
 
 interface UnknownRecord {
@@ -77,6 +78,7 @@ export function decodeModuleSelection(parsed: ParsedHarnessConfig): DecodedModul
     capabilityModules: parsed.capability_modules, // retired spelling
     disabledModules: parsed.disabled_modules,
     enabledModules: parsed.enabled_modules,
+    retiredProfileSwitches: retiredProfileSwitches(parsed),
     features: parsed.features,
     requireWorkflowConfirmation,
     retired,
@@ -87,6 +89,8 @@ export function decodeModuleSelection(parsed: ParsedHarnessConfig): DecodedModul
     const reason = pending.state === "invalid" ? "expected a Boolean" : "requires migration or removal";
     return invalidDescriptor(identityInput, requireWorkflowConfirmation, `flywheel.toml ${field} ${reason}`);
   }
+  const malformedSwitch = identityInput.retiredProfileSwitches.find(({ invalidProfileIds }) => invalidProfileIds.length > 0);
+  if (malformedSwitch) return invalidDescriptor(identityInput, requireWorkflowConfirmation, `flywheel.toml ${retiredProfileSwitchField(malformedSwitch)} expected a Boolean`);
   const hasFeatures = Object.hasOwn(parsed, "features");
   const hasModules = Object.hasOwn(parsed, "modules") || Object.hasOwn(parsed, "capability_modules"); // retired spelling
   const hasDisabled = Object.hasOwn(parsed, "disabled_modules");
@@ -96,7 +100,7 @@ export function decodeModuleSelection(parsed: ParsedHarnessConfig): DecodedModul
 
   // The key the person wrote, so an error names what they can find in the file.
   const statedField = hasFeatures ? "features" : (["disabled_modules", "enabled_modules", "capability_modules"] as const).find((key) => Object.hasOwn(parsed, key)) ?? "modules"; // retired spellings
-  const normalized = hasFeatures ? migrateLegacyCapabilityModules(parsed.features) : moduleSelectionFromConfig(parsed);
+  const normalized = moduleSelectionFromConfig(parsed);
   if (!normalized.ok) return invalidDescriptor(identityInput, requireWorkflowConfirmation, selectionError(statedField, normalized.error));
   const conflict = selectionPolicyError(normalized.moduleIds, { requireWorkflowConfirmation });
   if (conflict) return invalidDescriptor(identityInput, requireWorkflowConfirmation, selectionError(statedField, conflict));
@@ -124,7 +128,7 @@ export function moduleDescriptor(
 }
 
 function invalidDescriptor(value: unknown, requireWorkflowConfirmation: boolean, error: string): DecodedModuleState {
-  return Object.freeze({ ...moduleDescriptor(MODULE_IDS, MODULE_IDS, requireWorkflowConfirmation, error, `invalid:${new Bun.CryptoHasher("sha256").update(JSON.stringify(value)).digest("hex")}`), warnings: Object.freeze([]) });
+  return Object.freeze({ ...moduleDescriptor(DEFAULT_MODULE_IDS, DEFAULT_MODULE_IDS, requireWorkflowConfirmation, error, `invalid:${new Bun.CryptoHasher("sha256").update(JSON.stringify(value)).digest("hex")}`), warnings: Object.freeze([]) });
 }
 
 /** What a parsed document states about one installed module's retired opt-out. */
@@ -170,11 +174,6 @@ export function workflowsModeOf(selected: readonly ModuleId[], confirmationRequi
   return confirmationRequired ? "ask" : "on"
 }
 
-export const MODULE_PRESETS = {
-  minimal: { moduleIds: EMPTY_MODULE_IDS, workflowsMode: "off" },
-  full: { moduleIds: MODULE_IDS, workflowsMode: "on" },
-} as const
-
 
 export type ModuleSelection =
   | { readonly ok: true; readonly moduleIds: readonly ModuleId[]; readonly warnings: readonly string[] }
@@ -194,7 +193,9 @@ export function normalizeModuleSelection(value: unknown): ModuleSelection {
 /** The id of the retired add-on that let agents write workflows; the workflows module absorbed it. */
 const RETIRED_WORKFLOWS_ADD_ON = "adhoc-workflows"
 
-/** The persisted opt-out list: the default-on modules that the person turned off. */
+/** The persisted opt-out list: the default-on modules that the person turned off. A default-off module that it names
+ *  is off either way, which a selection written before that module was off by default states; the next selection write
+ *  leaves it out. */
 function persistedDisabledModules(value: unknown): ModuleSelection {
   if (value === undefined) return { ok: true, moduleIds: [], warnings: [] }
   if (!Array.isArray(value)) return { ok: false, error: 'Invalid config value "disabled_modules": expected an array of registered module ids' }
@@ -208,23 +209,80 @@ function persistedDisabledModules(value: unknown): ModuleSelection {
   return { ok: true, moduleIds: MODULE_IDS.filter((id) => members.has(id)), warnings: converted ? [`flywheel.toml disabled_modules names "${RETIRED_WORKFLOWS_ADD_ON}", the retired Ad hoc workflows module. Flywheel reads it as "${workflows}", so Workflows is Off. The next settings change writes "${workflows}" in its place.`] : [] }
 }
 
-/** The modules that the retired `enabled_modules` list could name: the opt-in modules there were, each of which is
- *  now either on by default (`provider-claude-agent-sdk`) or replaced by one that is (`provider-claude-subscription`,
- *  replaced by the Agent SDK provider). Every module is on by default now, so such a list states the default
- *  selection. A read takes it as no difference, and startup and the next selection write remove it. Any other value
- *  is invalid, as it was. Remove the conversion after 2027-04-08. */
-const RETIRED_ENABLED_MODULES_ERROR = 'Invalid config value "enabled_modules": every module is on unless disabled_modules names it, so remove enabled_modules'
+/** The persisted opt-in list: the default-off modules that the person turned on. It may also name the opt-in modules
+ *  that an earlier release's `enabled_modules` named, each of which is now either on by default
+ *  (`provider-claude-agent-sdk`) or replaced by one that is (`provider-claude-subscription`, replaced by the Agent SDK
+ *  provider). Such an entry states the default, so a read takes it as no difference, and startup and the next selection
+ *  write remove it. Remove that conversion after 2027-04-08. */
+function persistedEnabledModules(value: unknown): ModuleSelection {
+  if (value === undefined) return { ok: true, moduleIds: [], warnings: [] }
+  const { retiredOptInModuleIds } = moduleSelectionVocabulary()
+  if (!Array.isArray(value) || !value.every((id) => typeof id === "string" && (isDefaultOffModule(id) || retiredOptInModuleIds.has(id)))) {
+    return { ok: false, error: `Invalid config value "enabled_modules": it names only modules that are off by default (${MODULE_IDS.filter(isDefaultOffModule).join(", ")})` }
+  }
+  return { ok: true, moduleIds: MODULE_IDS.filter((id) => isDefaultOffModule(id) && value.includes(id)), warnings: [] }
+}
 
-/** Decodes one parsed config's sole module-selection authority. */
+/** One installed module's retired per-profile switch as a parsed config states it (`retiredProfileSwitch`): every
+ *  profile that states the key, whatever its value, whether any of them turns the module on, and the profiles whose
+ *  value is not a Boolean, which the earlier release refused too. */
+export interface StatedRetiredProfileSwitch {
+  readonly moduleId: ModuleId
+  readonly key: string
+  readonly profileIds: readonly string[]
+  readonly invalidProfileIds: readonly string[]
+  readonly on: boolean
+}
+
+function retiredProfileSwitchField({ key, invalidProfileIds }: StatedRetiredProfileSwitch): string {
+  return `profiles.${invalidProfileIds[0] ?? ""}.${key}`
+}
+
+/** The retired per-profile switches that a parsed config states. */
+export function retiredProfileSwitches(parsed: { readonly profiles?: unknown }): readonly StatedRetiredProfileSwitch[] {
+  const profiles = isRecord(parsed.profiles) ? Object.entries(parsed.profiles).flatMap(([id, profile]) => isRecord(profile) ? [{ id, profile }] : []) : []
+  return installedRetiredProfileSwitches().flatMap(({ moduleId, key }) => {
+    const stating = profiles.filter(({ profile }) => Object.hasOwn(profile, key))
+    return stating.length === 0 ? [] : [{
+      moduleId,
+      key,
+      profileIds: stating.map(({ id }) => id),
+      invalidProfileIds: stating.flatMap(({ id, profile }) => typeof profile[key] === "boolean" ? [] : [id]),
+      on: stating.some(({ profile }) => profile[key] === true),
+    }]
+  })
+}
+
+function withRetiredProfileSwitches(selection: ModuleSelection, parsed: { readonly profiles?: unknown }): ModuleSelection {
+  const switches = retiredProfileSwitches(parsed)
+  const malformed = switches.find(({ invalidProfileIds }) => invalidProfileIds.length > 0)
+  if (malformed) return { ok: false, error: `Invalid config value "${retiredProfileSwitchField(malformed)}": expected a Boolean` }
+  const turnedOn = switches.flatMap(({ moduleId, on }) => on ? [moduleId] : [])
+  if (!selection.ok || turnedOn.length === 0) return selection
+  return selectedCapabilityModules(canonicalModuleIds([...selection.moduleIds, ...turnedOn]), selection.warnings)
+}
+
+/** Decodes one parsed config's module selection: its one current or retired selection spelling, then each module's
+ *  retired per-profile switch. Every reader, writer, and the startup migration read the selection through it. */
 export function moduleSelectionFromConfig(parsed: {
   readonly modules?: unknown
   readonly capability_modules?: unknown // retired spelling of modules; remove the conversion after 2026-12-18
   readonly disabled_modules?: unknown
   readonly enabled_modules?: unknown
+  readonly features?: unknown
+  readonly profiles?: unknown
 }): ModuleSelection {
+  return withRetiredProfileSwitches(statedModuleSelection(parsed), parsed)
+}
+
+function statedModuleSelection(parsed: Parameters<typeof moduleSelectionFromConfig>[0]): ModuleSelection {
   const hasDisabled = Object.hasOwn(parsed, "disabled_modules")
   const hasModules = Object.hasOwn(parsed, "modules")
   const hasCapabilityModules = Object.hasOwn(parsed, "capability_modules")
+  if (Object.hasOwn(parsed, "features")) {
+    if (hasModules || hasCapabilityModules || hasDisabled || Object.hasOwn(parsed, "enabled_modules")) return { ok: false, error: 'Cannot state legacy "features" with another module selection' }
+    return migrateLegacyCapabilityModules(parsed.features)
+  }
   if (hasDisabled && (hasModules || hasCapabilityModules)) return { ok: false, error: 'Cannot state both "disabled_modules" and a retired spelling ("modules" or "capability_modules")' }
   if (Object.hasOwn(parsed, "enabled_modules") && (hasModules || hasCapabilityModules)) return { ok: false, error: 'Cannot state "enabled_modules" with a retired spelling ("modules" or "capability_modules")' }
   if (hasModules || hasCapabilityModules) {
@@ -234,9 +292,9 @@ export function moduleSelectionFromConfig(parsed: {
   }
   const disabled = persistedDisabledModules(parsed.disabled_modules)
   if (!disabled.ok) return disabled
-  const enabled = parsed.enabled_modules
-  if (enabled !== undefined && !(Array.isArray(enabled) && enabled.every((id) => typeof id === "string" && moduleSelectionVocabulary().retiredOptInModuleIds.has(id)))) return { ok: false, error: RETIRED_ENABLED_MODULES_ERROR }
-  return selectedCapabilityModules(MODULE_IDS.filter((id) => !disabled.moduleIds.includes(id)), disabled.warnings)
+  const enabled = persistedEnabledModules(parsed.enabled_modules)
+  if (!enabled.ok) return enabled
+  return selectedCapabilityModules(MODULE_IDS.filter((id) => isDefaultOffModule(id) ? enabled.moduleIds.includes(id) : !disabled.moduleIds.includes(id)), disabled.warnings)
 }
 
 /** Expands retired aggregate IDs only when the complete selection is otherwise valid. */
@@ -265,7 +323,7 @@ export function migrateLegacyCapabilityModules(value: unknown): ModuleSelection 
   const selectedLegacy = new Set(value)
   // The features vocabulary predates the kebab module ids: a module maps back
   // to its features token before membership decides whether it stays on.
-  return selectedCapabilityModules(MODULE_IDS.filter((id) => {
+  return selectedCapabilityModules(DEFAULT_MODULE_IDS.filter((id) => {
     const token = legacyFeatureTokens.get(id)
     return token === undefined || selectedLegacy.has(token)
   }))

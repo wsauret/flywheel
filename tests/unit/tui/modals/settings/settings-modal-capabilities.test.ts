@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { createRoot } from "solid-js"
 import { SHIPPED_MODULES } from "../../../../../scripts/shipped-modules.js"
 import { moduleProtocolRows } from "../../../../../src/orchestration/module-contract/module-catalog.js"
-import { MODULE_IDS } from "../../../../../src/protocol/runtime/module-ids.js"
+import { DEFAULT_MODULE_IDS, MODULE_IDS } from "../../../../../src/protocol/runtime/module-ids.js"
 import {
   activate,
   CAPABILITY_ROW_IDS,
@@ -233,6 +233,42 @@ describe("Settings capability rows", () => {
     })
   })
 
+  it("turns a module with a turn-on warning on only after the shared confirm, with Cancel focused, and off at once (PI-MODEL-096)", async () => {
+    clearMocks()
+    await createRoot(async (dispose) => {
+      const id = "provider-google-antigravity"
+      const warning = moduleProtocolRows(MODULE_IDS).find((row) => row.id === id)?.setting
+      if (warning?.control !== "binary" || warning.turnOnWarning === undefined) throw new Error("Expected the module's turn-on warning")
+      const runtime = moduleRuntime()
+      const { modal, modals } = createModal({ runtime })
+      modal.openSettingsModal()
+      await flush()
+      expect(valueOf(modal, id)).toBe("Off")
+
+      activate(modal, id)
+      expect(modal.settingsView()).toMatchObject({ kind: "confirmation", choice: "cancel" })
+      expect(JSON.stringify(modal.settingsView())).toContain(warning.turnOnWarning)
+      modals.input({ name: "return" })
+      await flush()
+      expect(runtime.capabilities.setModule).not.toHaveBeenCalled()
+      expect(valueOf(modal, id)).toBe("Off")
+
+      modal.openSettingsModal()
+      activate(modal, id)
+      modals.input({ name: "left" })
+      modals.input({ name: "return" })
+      await flush()
+      expect(runtime.capabilities.setModule).toHaveBeenLastCalledWith(id, false, true)
+
+      modal.openSettingsModal()
+      activate(modal, id)
+      await flush()
+      expect(runtime.capabilities.setModule).toHaveBeenLastCalledWith(id, true, false)
+      expect(runtime.capabilities.setModule).toHaveBeenCalledTimes(2)
+      dispose()
+    })
+  })
+
   it("opens explicit preset choices without writes and confirms only Minimal reductions", async () => {
     clearMocks()
     await createRoot(async (dispose) => {
@@ -262,7 +298,7 @@ describe("Settings capability rows", () => {
       expect(runtime.capabilities.setModules).toHaveBeenLastCalledWith("full", { moduleIds: ["skills"], requireWorkflowConfirmation: true, descriptorIdentity: moduleDescriptorIdentity(["skills"], true) })
       expect(valueOf(modal, PRESET_ROW_ID)).toBe("Full")
       for (const id of BINARY_MODULE_IDS) {
-        if (MODULE_IDS.includes(id)) expect(["YES", "On", "On - active", "On - not configured"]).toContain(valueOf(modal, id))
+        if (DEFAULT_MODULE_IDS.includes(id)) expect(["YES", "On", "On - active", "On - not configured"]).toContain(valueOf(modal, id))
         else expect(valueOf(modal, id)).toBe("Off")
       }
 
@@ -286,7 +322,7 @@ describe("Settings capability rows", () => {
       modals.input({ name: "return" })
       await flush()
       expect(runtime.capabilities.setModules).toHaveBeenCalledTimes(2)
-      expect(runtime.capabilities.setModules).toHaveBeenLastCalledWith("minimal", { moduleIds: MODULE_IDS, requireWorkflowConfirmation: true, descriptorIdentity: moduleDescriptorIdentity(MODULE_IDS, true) })
+      expect(runtime.capabilities.setModules).toHaveBeenLastCalledWith("minimal", { moduleIds: DEFAULT_MODULE_IDS, requireWorkflowConfirmation: false, descriptorIdentity: moduleDescriptorIdentity(DEFAULT_MODULE_IDS, false) })
       expect(valueOf(modal, PRESET_ROW_ID)).toBe("Minimal")
       for (const id of BINARY_MODULE_IDS) expect(["NO", "Off"]).toContain(valueOf(modal, id))
       expect(valueOf(modal, "workflow-mode")).toBe("Off")
@@ -296,41 +332,41 @@ describe("Settings capability rows", () => {
       expect(runtime.capabilities.setModules).toHaveBeenCalledTimes(2)
       modal.selectSettingsOption(0)
       await flush()
-      expect(runtime.capabilities.setModules).toHaveBeenLastCalledWith("full", { moduleIds: [], requireWorkflowConfirmation: true, descriptorIdentity: moduleDescriptorIdentity([], true) })
+      expect(runtime.capabilities.setModules).toHaveBeenLastCalledWith("full", { moduleIds: [], requireWorkflowConfirmation: false, descriptorIdentity: moduleDescriptorIdentity([], false) })
       expect(valueOf(modal, PRESET_ROW_ID)).toBe("Full")
       dispose()
     })
   })
 
-  it("treats the preset as a complete state: Full restores ASK over an ON preference", async () => {
+  it("treats the preset as a complete state: Full sets Workflows to On over an ASK preference (PI-CAP-005)", async () => {
     clearMocks()
     await createRoot(async (dispose) => {
-      // Everything enabled with Workflows ON is not the Full preset: Full is
-      // the complete set with Workflows at ASK.
-      const runtime = moduleRuntime({ confirmationRequired: false })
+      // Every default module with Workflows at ASK is not the Full preset: Full
+      // is that set with Workflows On.
+      const runtime = moduleRuntime({ confirmationRequired: true })
       const { modal, modals } = createModal({ runtime })
       modal.openSettingsModal()
       await flush()
-      expect(valueOf(modal, "workflow-mode")).toBe("On")
+      expect(valueOf(modal, "workflow-mode")).toBe("Ask first")
       expect(valueOf(modal, PRESET_ROW_ID)).toBe("Custom")
 
       activate(modal, PRESET_ROW_ID)
       modal.selectSettingsOption(0)
       await flush()
 
-      expect(runtime.capabilities.setModules).toHaveBeenLastCalledWith("full", { moduleIds: MODULE_IDS, requireWorkflowConfirmation: false, descriptorIdentity: moduleDescriptorIdentity(MODULE_IDS, false) })
-      expect(runtime.confirmationRequired()).toBe(true)
-      expect(valueOf(modal, "workflow-mode")).toBe("Ask first")
+      expect(runtime.capabilities.setModules).toHaveBeenLastCalledWith("full", { moduleIds: DEFAULT_MODULE_IDS, requireWorkflowConfirmation: true, descriptorIdentity: moduleDescriptorIdentity(DEFAULT_MODULE_IDS, true) })
+      expect(runtime.confirmationRequired()).toBe(false)
+      expect(valueOf(modal, "workflow-mode")).toBe("On")
       expect(valueOf(modal, PRESET_ROW_ID)).toBe("Full")
 
-      // Minimal is Workflows OFF; the restored ASK preference survives it.
+      // Minimal is Workflows OFF; the ON preference that Full wrote survives it.
       activate(modal, PRESET_ROW_ID)
       modal.selectSettingsOption(1)
       modals.input({ name: "left" })
       modals.input({ name: "return" })
       await flush()
-      expect(runtime.capabilities.setModules).toHaveBeenLastCalledWith("minimal", { moduleIds: MODULE_IDS, requireWorkflowConfirmation: true, descriptorIdentity: moduleDescriptorIdentity(MODULE_IDS, true) })
-      expect(runtime.confirmationRequired()).toBe(true)
+      expect(runtime.capabilities.setModules).toHaveBeenLastCalledWith("minimal", { moduleIds: DEFAULT_MODULE_IDS, requireWorkflowConfirmation: false, descriptorIdentity: moduleDescriptorIdentity(DEFAULT_MODULE_IDS, false) })
+      expect(runtime.confirmationRequired()).toBe(false)
       expect(valueOf(modal, PRESET_ROW_ID)).toBe("Minimal")
       dispose()
     })

@@ -136,9 +136,9 @@ A module contributes its command-line noun and verbs through the catalog, and it
 
 The registry that records a fact family's retention shape also records its one owner, the kernel or one module. A module's families are defined in that module's home and carry the type prefixes the module declares. Only the owner's homes, the registry, and the kernel readers that present or prune every family name them.
 
-## ARCH-STRUCTURE-024: The module selection names only what a person turned off
+## ARCH-STRUCTURE-024: The module selection names only changes from each module's default
 
-Every writer and every client control of the module selection expresses it as the set of modules that a person turned off, and every other installed module is on. No component keeps or sends a complete set of enabled modules.
+The module selection names only changes from each module's default. Every writer and client control expresses it as the default-on modules that a person turned off and the default-off modules that a person turned on. Every other installed module has its default. No component keeps or sends a complete set of enabled modules.
 
 Because: A stored list of enabled modules silently turns off every default-on module that ships after the list was written.
 

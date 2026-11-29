@@ -10,7 +10,7 @@ import {
 import { resolveRoles } from "../../../../src/orchestration/config/models/role-resolution.js";
 import { fakeModelsClient, tierAvailableModels, tierModelIds } from "../../../helpers/model-tier-fixtures.js";
 import { mergeProviderOptions } from "../../../../src/infra/providers/llm/access/provider-options.js";
-import { MODULE_IDS } from "../../../../src/protocol/runtime/module-ids.js";
+import { DEFAULT_MODULE_IDS, MODULE_IDS } from "../../../../src/protocol/runtime/module-ids.js";
 import { temporaryDirectories } from "../../../helpers/directories.js";
 import { profileRoleSettings } from "../../../../src/orchestration/config/env.js";
 import { USER_DATA_ROOT } from "./_config-models-fixtures.js";
@@ -308,7 +308,7 @@ describe("loadConfig: capability modules", () => {
 
   it("reads an absent selection as the default module catalog", () => {
     const { config, moduleError } = configWith(["show_thinking = true"]);
-    expect(config.modules).toEqual(MODULE_IDS);
+    expect(config.modules).toEqual(DEFAULT_MODULE_IDS);
     expect(moduleError).toBeUndefined();
     const existing = configWith(['disabled_modules = ["provider-deepseek", "code-mode"]', "show_thinking = true"]);
     expect(existing.config.modules).toContain("provider-openrouter");
@@ -345,7 +345,7 @@ describe("loadConfig: capability modules", () => {
       "desktop = false",
     ]);
 
-    expect(config.modules).toEqual(MODULE_IDS);
+    expect(config.modules).toEqual(DEFAULT_MODULE_IDS);
     expect(moduleError).toContain("telepathy");
     expect(warnings.some((warning) => warning.includes("telepathy"))).toBe(true);
     expect(config.show_thinking).toBe(true);
@@ -353,8 +353,8 @@ describe("loadConfig: capability modules", () => {
   });
 
   it("uses defaults when the selection is not a list of ids", () => {
-    expect(configWith(['modules = "skills"']).config.modules).toEqual(MODULE_IDS);
-    expect(configWith(["modules = [1]"]).config.modules).toEqual(MODULE_IDS);
+    expect(configWith(['modules = "skills"']).config.modules).toEqual(DEFAULT_MODULE_IDS);
+    expect(configWith(["modules = [1]"]).config.modules).toEqual(DEFAULT_MODULE_IDS);
   });
 
   it("keeps Workflows selected and off while Skills is off", () => {

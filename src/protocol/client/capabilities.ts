@@ -1,4 +1,5 @@
 import type { ModuleProtocolRow, ModulePreset, RuntimeModulesView, WorkflowsMode } from "../runtime/module-protocol-types.js"
+import { MODULE_PRESETS } from "../runtime/module-ids.js"
 
 /** How every client reads and names the runtime's capability view, so the
  *  terminal and the web client show one vocabulary for one selection. */
@@ -14,11 +15,15 @@ export const CAPABILITY_PRESET_LABELS = { minimal: "Minimal", full: "Full", cust
  *  project, and the entry says so wherever a client offers it. */
 export const CAPABILITIES_DETAIL = "Which tool modules Flywheel can use, in every project"
 
-/** Minimal is no modules at all. Full is every installed module on, with
- *  workflows asking first and no module error. */
+/** Which preset wrote the selection, read from the same `MODULE_PRESETS` that
+ *  the runtime writes: Minimal is no modules at all, and Full is each installed
+ *  module of the Full preset on, every other module off, Workflows On, and no
+ *  module error. */
 export function capabilityPreset(view: Pick<RuntimeModulesView, "moduleIds" | "error" | "workflowsMode" | "modules">): CapabilityPresetReading {
   if (view.moduleIds.length === 0) return "minimal"
-  if (view.error === undefined && view.workflowsMode === "ask" && view.modules.every((module) => !module.installed || module.effective)) return "full"
+  const full = MODULE_PRESETS.full
+  const fullModules: ReadonlySet<string> = new Set(full.moduleIds)
+  if (view.error === undefined && view.workflowsMode === full.workflowsMode && view.modules.every((module) => !module.installed || module.effective === fullModules.has(module.id))) return "full"
   return "custom"
 }
 

@@ -301,6 +301,14 @@ describe("planned session continuation", () => {
     store.close()
   })
 
+  // Remove with the turned_off conversion after 2027-05-28.
+  test("a capacity wait stored with the retired reason turned_off reads as not_offered, so its owed retry stays", async () => {
+    const { store } = openStore()
+    store.putInFlight("chat", PLANNED_SESSION_CONTINUATION_IN_FLIGHT_KIND, "chat", { version: 3, target: { sessionId: "chat", kind: "chat" }, continuesAt: 5, unserved: { model: "gemini-3-pro", reason: "turned_off" } })
+    expect(await readPlannedSessionContinuationAsync(asAsyncEventReadSurface(store), "chat")).toEqual({ version: 3, target: { sessionId: "chat", kind: "chat" }, continuesAt: 5, unserved: { model: "gemini-3-pro", reason: "not_offered" } })
+    store.close()
+  })
+
   test("a row of an unknown version is refused, reported, and left in place", async () => {
     const { store, writer } = openStore()
     const reader = asAsyncEventReadSurface(store)

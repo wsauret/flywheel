@@ -1,6 +1,6 @@
 import { Schema, SchemaTransformation } from "effect"
 import type { FrontendMutation, MutationResult } from "../runtime/app-service-types.js"
-import type { RuntimeAuthLoginResult } from "../auth/auth-login-protocol-types.js"
+import type { LocalProviderAddResult, RuntimeAuthLoginResult } from "../auth/auth-login-protocol-types.js"
 import type { RuntimeAuthProfileMutationResult } from "../auth/auth-profile-selection-protocol-types.js"
 import { SubscriptionSpendConsentViewSchema } from "../auth/auth-status-protocol-schemas.js"
 import { CommandOutcomeSchema } from "../commands/command-catalog-protocol-schemas.js"
@@ -36,13 +36,17 @@ const MutationResultSchema: Schema.Codec<MutationResult> = Schema.Union([
 const RuntimeAuthLoginResultSchema: Schema.Codec<RuntimeAuthLoginResult> = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("ignored"), providerId: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("completed"), providerId: Schema.String, identity: Schema.optionalKey(Schema.String) }),
-  Schema.Struct({ kind: Schema.Literal("needs_opt_in"), providerId: Schema.String, profileId: Schema.String, displayName: Schema.String, warning: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("needs_key"), providerId: Schema.String, displayName: Schema.String, hint: Schema.optionalKey(Schema.String) }),
   Schema.Struct({ kind: Schema.Literal("device_code"), operationId: Schema.NonEmptyString, providerId: Schema.String, userCode: Schema.optionalKey(Schema.String), verificationUri: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("prompt"), operationId: Schema.NonEmptyString, providerId: Schema.String, prompt: Schema.Struct({ message: Schema.String, placeholder: Schema.optionalKey(Schema.String), allowEmpty: Schema.optionalKey(Schema.Boolean) }) }),
   Schema.Struct({ kind: Schema.Literal("browser"), operationId: Schema.NonEmptyString, providerId: Schema.String, authorizeUri: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("unsupported"), providerId: Schema.String, detail: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("failed"), providerId: Schema.String, operationId: Schema.optionalKey(Schema.NonEmptyString), message: Schema.String }),
+])
+/** Adding a local server answers with the entry it wrote, or why it wrote nothing. */
+const LocalProviderAddResultSchema: Schema.Codec<LocalProviderAddResult> = Schema.Union([
+  Schema.Struct({ ok: Schema.Literal(true), id: Schema.String, baseUrl: Schema.String, models: Schema.Array(Schema.String) }),
+  Schema.Struct({ ok: Schema.Literal(false), error: Schema.String }),
 ])
 // Opaque RPC successes require a JSON value; void results use null on the wire.
 const VoidResultSchema = Schema.Null.pipe(Schema.decodeTo(Schema.Void, SchemaTransformation.transform({ decode: (): void => undefined, encode: () => null })))
@@ -63,6 +67,7 @@ const RUNTIME_DISPATCH_RESULT_SCHEMAS = {
   "auth.refresh": MutationResultSchema, "auth.catalog.refresh": MutationResultSchema,
   "auth.login": RuntimeAuthLoginResultSchema, "auth.login.answer": RuntimeAuthLoginResultSchema, "auth.login.complete": MutationResultSchema, "auth.login.cancel": MutationResultSchema, "auth.login.decline": MutationResultSchema,
   "auth.account.disconnect": MutationResultSchema, "auth.account.rename": MutationResultSchema,
+  "auth.local.add": LocalProviderAddResultSchema, "auth.local.remove": MutationResultSchema,
   "auth.profile.select": RuntimeAuthProfileMutationResultSchema, "auth.profile.create": RuntimeAuthProfileMutationResultSchema,
   "auth.profile.rename": RuntimeAuthProfileMutationResultSchema, "auth.profile.delete": RuntimeAuthProfileMutationResultSchema,
   "auth.profile.bind_current_project": RuntimeAuthProfileMutationResultSchema, "auth.profile.unbind_current_project": RuntimeAuthProfileMutationResultSchema,

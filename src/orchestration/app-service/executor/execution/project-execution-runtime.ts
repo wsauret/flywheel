@@ -33,8 +33,9 @@ import { createChildSessionControl } from "../../../session/control/messaging/ch
 import { childSessionProjectionAttachment } from "../../../session-store/child-session-projection.js"
 import { bindRetainedOperationHost, composeRetainedOperationHosts } from "../../../../infra/definitions/modules/retained-operation-hosts.js"
 import { workflowLaunchHost } from "../../../workflow-host/lifecycle/launch-operation-contract.js"
-import { createRuntimeConfigOwner } from "../../../config/runtime-config-owner.js"
+import { createRuntimeConfigOwner, type RuntimeConfigSnapshot } from "../../../config/runtime-config-owner.js"
 import { publishCustomProvidersFromConfig } from "../../../config/custom-providers.js"
+import { createLocalProviderSetup } from "../../auth/login/local-provider-setup.js"
 import { startModulePolicy } from "../../../config/policy/module-policy.js"
 import { createRuntimeModuleComposer } from "./runtime-module-composition.js"
 import { installedAccessProviderIds } from "../../../module-contract/module-composition.js";
@@ -242,7 +243,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   scope.own("persistent-process-client", options.persistentProcesses, (client) => { client.close() })
   const runtimeConfig = scope.own("runtime-config", await createRuntimeConfigOwner({ userDataRoot }), (owner) => owner.dispose())
   const { config: initialConfig, warnings: initialConfigWarnings } = runtimeConfig.snapshot()
-  publishCustomProvidersFromConfig(initialConfig.custom_providers)
+  publishCustomProvidersFromConfig(initialConfig)
   if (initialConfigWarnings.length > 0) log.warn("runtime-config-normalized", { code: "runtime-config-normalized", count: initialConfigWarnings.length })
   // Every mutating and work-admitting root migrates the obsolete Learning
   // opt-out and builds its own capability projection before it can admit
@@ -472,19 +473,20 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     resolveKey,
     launcher: options.launcher,
     admit: capabilities.admit,
-    runtimeConfig,
-    moduleSelection,
     log,
   }), (service) => service.dispose())
   startupTrace("runtime auth runtime created")
   scope.own("module-selection-subscription", runtimeConfig.subscribe("moduleSelection", async () => {
     await subscriptionUsage.refresh()
   }), (unsubscribe) => unsubscribe())
-  scope.own("custom-providers-subscription", runtimeConfig.subscribe("custom_providers", async (snapshot) => {
-    publishCustomProvidersFromConfig(snapshot.config.custom_providers)
+  // One subscriber for both tables: an edit that changes both runs it once.
+  const applyConfigProviders = async (snapshot: RuntimeConfigSnapshot): Promise<void> => {
+    publishCustomProvidersFromConfig(snapshot.config)
     await moduleProjection.refresh()
+    await authRuntime.publishStatus()
     await subscriptionUsage.refresh()
-  }), (unsubscribe) => unsubscribe())
+  }
+  for (const section of ["custom_providers", "local_providers"] as const) scope.own(`${section.replace("_", "-")}-subscription`, runtimeConfig.subscribe(section, applyConfigProviders), (unsubscribe) => unsubscribe())
   const sessionViewLoader = createSessionViewLoader({ reader: eventReader, projectionReader, writer: eventWriter })
 
   startupTrace("runtime session view loader created")
@@ -632,6 +634,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     subscriptionSpendConsent: { mutate: authRuntime.mutateSubscriptionSpendConsent },
     providerModels: authRuntime.providerModels,
     scheduleCatalogRefresh: authRuntime.scheduleCatalogRefresh,
+    localProviders: createLocalProviderSetup({ config: runtimeConfig }),
     capabilities: moduleProjection,
     config: configProjection,
     gitAiAttribution,

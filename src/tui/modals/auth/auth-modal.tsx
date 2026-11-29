@@ -8,7 +8,7 @@ import { ModalFrame } from "@tui/components/modal/modal-frame"
 import { createEffect, createMemo, createSignal, For, Index, Match, on, onCleanup, Show, Switch, type Accessor, type JSX } from "solid-js"
 import { ControlledTextField } from "../../components/controls/controlled-text-field.js"
 import type { TextEditorPresentation } from "../../terminal/keymap/text-entry.js"
-import { filterProviderModelRows, providerModelsCanDeselect, soleAccount, type AuthRow, type AuthView, type DisconnectConfirmation } from "./auth-modal-options.js"
+import { filterProviderModelRows, providerModelsCanDeselect, type AuthRow, type AuthView, type DisconnectConfirmation, type LocalServerDialog } from "./auth-modal-options.js"
 import type { RuntimeAuthLoginPrompt } from "../../../protocol/auth/auth-login-protocol-types.js"
 import type { AuthAccountAttention, AuthProviderAttention, AuthProviderSource, RuntimeAuthLoginQuestion } from "../../../protocol/auth/auth-status-protocol-types.js"
 import { REPLACING_FREE_PLAN } from "../../../protocol/client/auth-login.js"
@@ -16,9 +16,12 @@ import { accountReading, BROWSER_LOGIN_COPY, disconnectConsequence, LOGIN_QUESTI
 import type { ProviderCatalogDiscovery, ProviderModelRow } from "../../../protocol/auth/provider-model-preference-protocol-types.js"
 import { authStatusPresentation } from "./auth-status-presentation.js"
 import { ModalFooter } from "../../components/modal/modal-footer.js"
+import { listFooter } from "./auth-list-footer.js"
+import { LocalServerDialogView } from "./local-server-dialog.js"
+import { LOCAL_SERVER_COPY } from "../../../protocol/client/auth/local-server-copy.js"
 import { Facts, Section, type Fact } from "../../components/modal/modal-section.js"
 import { Button } from "../../components/controls/button.js"
-import { AUTH_CONTROL_COPY, AUTH_LIST_ACTION_COPY, MODAL_FRAME_WIDTHS, SUBSCRIPTION_SPEND_CONSENT_COPY } from "../../components/modal/modal-copy.js"
+import { AUTH_CONTROL_COPY, MODAL_FRAME_WIDTHS, SUBSCRIPTION_SPEND_CONSENT_COPY } from "../../components/modal/modal-copy.js"
 import { CONSENT_ACTION_CURSOR, type SubscriptionSpendConsentControlState } from "./subscription-spend-consent-types.js"
 import { paidUseQuestionFooterRows, paidUseQuestionLines, subscriptionSpendConsentDetail, subscriptionSpendFooterRows, subscriptionSpendWarnsPrepaid } from "./subscription-spend-consent-modal.js"
 import { displayWidth, truncateToWidth } from "../../terminal/text.js"
@@ -35,6 +38,10 @@ interface AuthModalProps {
   view: AuthView
   /** A Disconnect that waits on the person's answer, shown in place of the view. */
   disconnect?: DisconnectConfirmation | undefined
+  /** The Add local server field or a local server's remove question, shown in place of the view. */
+  localServer?: LocalServerDialog | undefined
+  onConfirmLocalRemove?: () => void
+  onCloseLocalServer?: () => void
   profileAttemptPending?: boolean
   rows: AuthRow[]
   cursor: number
@@ -59,9 +66,9 @@ export function AuthModal(props: AuthModalProps) {
   const { modalWidth, listMaxHeight } = useModalDimensions(MODAL_FRAME_WIDTHS.auth)
 
   return (
-    <ModalFrame title={props.disconnect === undefined ? viewTitle(props.view) : `${AUTH} › Disconnect`} width={modalWidth()} onClose={() => props.onClose()} onMouseDown={props.onRenameBlur}>
+    <ModalFrame title={props.localServer !== undefined ? `${AUTH} › ${props.localServer.kind === "add" ? LOCAL_SERVER_COPY.action : "Remove local server"}` : props.disconnect === undefined ? viewTitle(props.view) : `${AUTH} › Disconnect`} width={modalWidth()} onClose={() => props.onClose()} onMouseDown={props.onRenameBlur}>
       <box height={1} />
-      <Show when={props.disconnect} fallback={<Switch>
+      <Show when={props.localServer} fallback={<Show when={props.disconnect} fallback={<Switch>
         <Match when={props.view.kind === "login-question" ? props.view : undefined}>
           {(v) => <LoginQuestionView view={v()} onAnswer={props.onAnswerLoginQuestion} />}
         </Match>
@@ -109,6 +116,8 @@ export function AuthModal(props: AuthModalProps) {
         </Match>
       </Switch>}>
         {(confirmation) => <DisconnectConfirmationView confirmation={confirmation()} onConfirm={props.onConfirmDisconnect ?? (() => {})} onCancel={props.onCancelDisconnect ?? (() => {})} />}
+      </Show>}>
+        {(dialog) => <LocalServerDialogView dialog={dialog()} presentation={props.inputPresentation} width={Math.max(1, modalWidth() - 10)} onConfirmRemove={props.onConfirmLocalRemove ?? (() => {})} onCancel={props.onCloseLocalServer ?? (() => {})} />}
       </Show>
     </ModalFrame>
   )
@@ -144,6 +153,7 @@ function ProviderList(props: { rows: AuthRow[]; cursor: number; maxHeight: numbe
       case "heading": return <HeadingRow label={row.label} first={index() === 0} />
       case "provider-group": return <ProviderGroupRow row={row} />
       case "provider": return <ProviderRow row={row} index={index()} cursor={props.cursor} rowWidth={props.rowWidth} onSelect={props.onSelect} />
+      case "add-local": return <AddLocalRow active={props.cursor === index()} onSelect={() => props.onSelect(index())} />
       default: return <AccountRow row={row} index={index()} cursor={props.cursor} rowWidth={props.rowWidth} onSelect={props.onSelect} />
     }
   }
@@ -193,6 +203,13 @@ function HeadingRow(props: { label: string; first: boolean }) {
       <text fg={theme.textMuted}>{props.label}</text>
     </box>
   )
+}
+
+function AddLocalRow(props: { active: boolean; onSelect: () => void }) {
+  const { theme } = useTheme()
+  return <box selectable={false} backgroundColor={props.active ? theme.backgroundElement : undefined} paddingLeft={2} paddingRight={1} onMouseDown={() => props.onSelect()}>
+    <text fg={props.active ? theme.primary : theme.textMuted} overflow="hidden" wrapMode="none">{`${props.active ? ">" : " "} + ${LOCAL_SERVER_COPY.action}`}</text>
+  </box>
 }
 
 function ProviderGroupRow(props: { row: Extract<AuthRow, { kind: "provider-group" }> }) {
@@ -337,6 +354,7 @@ function connectionFact(status: { readonly source: AuthProviderSource; readonly 
     const reconnect = status.attention === undefined && (status.source === "invalid" || providerCatalogRequiresReconnect(status.catalog))
     return { label: "Status", value: reconnect ? "Needs attention · reconnect to continue" : "Needs attention", tone: "warning" }
   }
+  if (presentation.text === "no key needed") return { label: "Status", value: "Active · no key needed", tone: "success" }
   return presentation.text === "expired" ? { label: "Status", value: "Expired · reconnect to continue", tone: "warning" } : { label: "Status", value: "Active", tone: "success" }
 }
 
@@ -369,7 +387,8 @@ function ProviderSettingsView(props: { view: Extract<AuthView, { kind: "provider
   }
   // The Models button names its own key, so the footer lists only the actions without a button.
   const footer = () => {
-    const rows = accountTarget() === undefined ? [AUTH_CONTROL_COPY.providerSettingsActions] : subscriptionSpendFooterRows(detail(), capability()?.billingUrl !== undefined)
+    const rows = accountTarget() !== undefined ? subscriptionSpendFooterRows(detail(), capability()?.billingUrl !== undefined)
+      : props.view.option.loginMethod === "none" ? [AUTH_CONTROL_COPY.keylessProviderSettingsActions] : [AUTH_CONTROL_COPY.providerSettingsActions]
     return props.view.freeRoutes === undefined ? rows : [`f free routes · ${rows[0]}`, ...rows.slice(1)]
   }
   return <box flexDirection="column">
@@ -518,25 +537,17 @@ function LoginQuestionView(props: { view: Extract<AuthView, { kind: "login-quest
   </box>
 }
 
-/** The labels of each login confirmation: the choice that goes on, and the one that stops. */
-const LOGIN_CONFIRMATION_LABELS = {
-  "replace-free-plan": { go: "Replace", stop: "Keep free account" },
-  "turn-on": { go: "Turn on", stop: "Keep it off" },
-} as const
-
-/** The runtime's question before a login goes on: a new paid account that replaces the free-plan accounts of its
- *  provider, or a provider that the profile keeps off. */
+/** The runtime's question before a new paid account replaces the free-plan accounts of its provider. */
 function LoginConfirmationView(props: { view: Extract<AuthView, { kind: "login-confirmation" }>; onAnswer: (replace: boolean) => void }) {
   const { theme } = useTheme()
-  const labels = () => LOGIN_CONFIRMATION_LABELS[props.view.question]
   return <box flexDirection="column" gap={1}>
     <text fg={theme.text} wrapMode="word">{props.view.message}</text>
     <Show when={!props.view.submitting} fallback={<><text fg={theme.textMuted}>{REPLACING_FREE_PLAN}</text><ModalFooter rows={["esc close"]} /></>}>
       <box flexDirection="row" gap={1}>
-        <Button label={labels().go} focused={props.view.choice === "replace"} onPress={() => props.onAnswer(true)} />
-        <Button label={labels().stop} focused={props.view.choice === "keep"} onPress={() => props.onAnswer(false)} />
+        <Button label="Replace" focused={props.view.choice === "replace"} onPress={() => props.onAnswer(true)} />
+        <Button label="Keep free account" focused={props.view.choice === "keep"} onPress={() => props.onAnswer(false)} />
       </box>
-      <ModalFooter rows={["←/→/tab choose", "enter answer", `esc ${labels().stop.toLowerCase()}`]} />
+      <ModalFooter rows={["←/→/tab choose", "enter answer", "esc keep free account"]} />
     </Show>
   </box>
 }
@@ -628,34 +639,4 @@ function viewTitle(view: AuthView): string {
     case "device-code":
     case "browser-auth": return view.question ? LOGIN_QUESTION_COPY.title : `${AUTH} › ${view.label}`
   }
-}
-
-function listFooter(rows: AuthRow[], cursor: number): readonly [string, string] {
-  const row = rows[cursor]
-  const navigation = AUTH_CONTROL_COPY.navigation
-  if (row?.kind === "profile") {
-    if (row.profile.source === "environment") return [AUTH_CONTROL_COPY.environmentProfile, `a auto models  ${navigation}`]
-    const canDelete = !row.pending && row.profile.availableProfiles.some((profile) => profile.id === row.profile.id)
-    return [AUTH_LIST_ACTION_COPY[canDelete ? 0 : 1], navigation]
-  }
-  if (row?.kind === "account") {
-    if (row.option.loginProgram !== undefined) return [AUTH_LIST_ACTION_COPY[row.option.modelSelectionAvailable ? 7 : 9], navigation]
-    return [AUTH_LIST_ACTION_COPY[row.option.modelSelectionAvailable ? 3 : 4], navigation]
-  }
-  if (row?.kind !== "provider") return [AUTH_LIST_ACTION_COPY[5], navigation]
-  const selected = row.option
-  if (selected.attention !== undefined) {
-    if (selected.kind === "subscription" && soleAccount(selected) !== undefined) return [AUTH_LIST_ACTION_COPY[selected.modelSelectionAvailable ? 8 : 9], navigation]
-    if (authStatusPresentation(selected).configured) return [AUTH_LIST_ACTION_COPY[selected.modelSelectionAvailable ? 12 : 13], navigation]
-    return [AUTH_LIST_ACTION_COPY[14], navigation]
-  }
-  if (selected.source === "misconfigured") return [AUTH_LIST_ACTION_COPY[6], navigation]
-  if (selected.kind === "subscription") {
-    const account = soleAccount(selected)
-    if (account?.expired) return [AUTH_LIST_ACTION_COPY[selected.modelSelectionAvailable ? 8 : 9], navigation]
-    if (account) return [AUTH_LIST_ACTION_COPY[selected.modelSelectionAvailable ? 8 : 9], navigation]
-    return [AUTH_LIST_ACTION_COPY[selected.accounts.length > 0 && selected.modelSelectionAvailable ? 10 : 11], navigation]
-  }
-  if (authStatusPresentation(selected).configured) return [AUTH_LIST_ACTION_COPY[selected.modelSelectionAvailable ? 12 : 13], navigation]
-  return [AUTH_LIST_ACTION_COPY[5], navigation]
 }

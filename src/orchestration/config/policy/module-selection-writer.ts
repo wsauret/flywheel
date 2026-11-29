@@ -1,10 +1,10 @@
-import { configLines, findFieldIndex, findSectionEnd, keyPattern, removeAssignment, removeSection, rootEndIndex, sectionHasKeyLines } from "../config-assignment.js";
+import { configLines, findFieldIndex, findSectionEnd, keyPattern, removeAssignment, removeSection, removeSemanticSubtree, rootEndIndex, sectionHasKeyLines, upsertSemanticAssignment } from "../config-assignment.js";
 import { installedRetiredModuleConfig, moduleIdForSettingControl, selectionPolicyError, type ModuleId } from "../../module-contract/module-catalog.js";
-import { MODULE_PRESETS, migrateLegacyCapabilityModules, moduleSelectionFromConfig, normalizeModuleSelection, workflowsModeOf, decodeModuleState, statedRetiredOptOut } from "../module-descriptor.js";
+import { moduleSelectionFromConfig, normalizeModuleSelection, workflowsModeOf, decodeModuleState, retiredProfileSwitches, statedRetiredOptOut } from "../module-descriptor.js";
 import type { WorkflowsMode } from "../../../protocol/runtime/module-protocol-types.js";
 import { ConfigStaleWriteError, ConfigWriteError, patchRootField, updateConfigTextAwaited, type ConfigWriteResult, type UpdateModelSelectionOptions } from "../writer.js";
 
-import { MODULE_IDS, persistedDisabledModuleIds } from "../../../protocol/runtime/module-ids.js";
+import { isDefaultOffModule, MODULE_IDS, MODULE_PRESETS, persistedDisabledModuleIds, persistedEnabledModuleIds } from "../../../protocol/runtime/module-ids.js";
 type UnknownObject = { [K in string]: unknown };
 
 /** Add or remove one catalog module without restating the rest of the selection.
@@ -42,7 +42,7 @@ export async function updateWorkflowsMode(expected: WorkflowsMode, mode: Workflo
     members.add(moduleId);
     if (mode === "ask") assertExecutableWorkflowSelection(members, true);
     const selection = refusedOrCanonicalModules(members);
-    return patchRootField(patchModuleSelection(source, selection), "require_workflow_confirmation", mode === "ask");
+    return setRootValue(patchModuleSelection(source, selection), "require_workflow_confirmation", String(mode === "ask"));
   }, options);
 }
 
@@ -56,18 +56,26 @@ function statedModuleSelection(source: string): readonly ModuleId[] {
   return normalized.moduleIds;
 }
 
-/** Write the opt-out list and drop retired spellings and the retired opt-in list atomically. */
+/** Write the two lists of changes from the defaults (ARCH-STRUCTURE-024) and drop every retired spelling atomically:
+ *  the two retired spellings of the list, and each module's retired per-profile switch, which the selection read already
+ *  applied. A list with no member is removed, so a default selection states nothing. The keys are edited by their
+ *  TOML path, so a quoted key or a table header with a comment cannot misplace or duplicate them. */
 function patchModuleSelection(source: string, selection: readonly ModuleId[]): string {
-  const disabled = persistedDisabledModuleIds(selection);
-  let patched = disabled.length === 0
-    ? removeRootAssignmentIfPresent(source, "disabled_modules")
-    : patchRootField(source, "disabled_modules", disabled);
-  for (const field of ["modules", "capability_modules", "enabled_modules"]) patched = removeRootAssignmentIfPresent(patched, field);
+  const profileSwitches = retiredProfileSwitches(parseConfigTable(source));
+  let patched = source;
+  for (const [field, members] of [["disabled_modules", persistedDisabledModuleIds(selection)], ["enabled_modules", persistedEnabledModuleIds(selection)]] as const) {
+    patched = members.length === 0 ? removeSemanticSubtree(patched, [field]) : setRootValue(patched, field, `[${members.map((id) => JSON.stringify(id)).join(", ")}]`);
+  }
+  for (const field of ["modules", "capability_modules"]) patched = removeSemanticSubtree(patched, [field]); // retired spelling
+  for (const { key, profileIds } of profileSwitches) {
+    for (const profileId of profileIds) patched = removeSemanticSubtree(patched, ["profiles", profileId, key]);
+  }
   return patched;
 }
 
-function removeRootAssignmentIfPresent(source: string, field: string): string {
-  return Object.hasOwn(parseConfigTable(source), field) ? removeRootAssignment(source, field) : source;
+/** `literal` is a TOML value; module ids and Booleans need no escaping. */
+function setRootValue(source: string, field: string, literal: string): string {
+  return upsertSemanticAssignment(source, [field], literal);
 }
 
 function refusedOrCanonicalModules(members: Iterable<ModuleId>): readonly ModuleId[] {
@@ -125,7 +133,8 @@ export async function updatePersistentProcessPermission(expected: boolean, enabl
 }
 
 /** Apply a named preset as one complete catalog replacement. Full selects every
- * module and sets Workflows to On, with no launch confirmation. Minimal selects no
+ * default-on module, leaves each default-off module off (PI-CAP-002), and sets
+ * Workflows to On, with no launch confirmation. Minimal selects no
  * module. Invalid current bytes are repairable only through this explicit,
  * complete replacement. */
 export async function applyModulePreset(
@@ -136,7 +145,7 @@ export async function applyModulePreset(
   return await updateConfigTextAwaited((source) => {
     const current = decodeModuleState(source);
     if (current.identity !== expected.descriptorIdentity) throw new ConfigStaleWriteError();
-    const selection = preset === "full" ? MODULE_IDS : [];
+    const selection = MODULE_PRESETS[preset].moduleIds;
     const parsed = parseConfigTable(source);
     const hasRetiredSelection = Object.hasOwn(parsed, "modules") || Object.hasOwn(parsed, "capability_modules");
     const hasDisabledSelection = Object.hasOwn(parsed, "disabled_modules");
@@ -146,7 +155,7 @@ export async function applyModulePreset(
     if (hasDisabledSelection && hasLegacyFeatures) throw new ConfigWriteError('flywheel.toml cannot state both "disabled_modules" and legacy "features"');
     if (Object.hasOwn(parsed, "enabled_modules") && (hasLegacyFeatures || hasRetiredSelection)) throw new ConfigWriteError('flywheel.toml cannot state "enabled_modules" with a retired module selection');
     const patched = patchModuleSelection(source, selection);
-    return preset === "full" ? patchRootField(patched, "require_workflow_confirmation", false) : patched;
+    return MODULE_PRESETS[preset].workflowsMode === "on" ? setRootValue(patched, "require_workflow_confirmation", "false") : patched;
   }, options);
 }
 
@@ -182,14 +191,13 @@ export async function migrateCapabilityModules(options: UpdateModelSelectionOpti
     const retired = installedRetiredModuleConfig().map((setting) => ({ setting, state: statedRetiredOptOut(parsed, setting) }));
     const invalid = retired.find(({ state }) => state === "invalid");
     if (invalid) throw new ConfigWriteError(`Invalid obsolete config value "${retiredField(invalid.setting)}": expected a Boolean`);
-    if (!hasRetiredSelection && !hasLegacyFeatures && !Object.hasOwn(parsed, "enabled_modules") && retired.every(({ state }) => state === "absent")) {
+    const profileSwitches = retiredProfileSwitches(parsed);
+    if (!hasRetiredSelection && !hasLegacyFeatures && !statesNonCanonicalEnabledModules(parsed) && profileSwitches.length === 0 && retired.every(({ state }) => state === "absent")) {
       const normalized = moduleSelectionFromConfig(parsed);
       if (!normalized.ok) throw new ConfigWriteError(normalized.error);
       return source;
     }
-    let selection = hasLegacyFeatures
-      ? migrateLegacyCapabilityModules(parsed.features)
-      : moduleSelectionFromConfig(parsed);
+    let selection = moduleSelectionFromConfig(parsed);
     if (!selection.ok) throw new ConfigWriteError(selection.error);
     const optedOut = new Set(retired.flatMap(({ setting, state }) => state === "disabled" ? [setting.moduleId] : []));
     if (optedOut.size > 0 && !hasRetiredSelection && !hasLegacyFeatures && !hasDisabledSelection) {
@@ -271,6 +279,15 @@ function statesOptOutAlone(source: string, setting: RetiredModuleConfig): boolea
   const parsed: unknown = Bun.TOML.parse(source);
   const section = isRecord(parsed) ? parsed[setting.section] : undefined;
   return isRecord(section) && Object.keys(section).length === 1 && Object.hasOwn(section, setting.key);
+}
+
+/** Whether `enabled_modules` holds something other than the default-off modules that a selection write states: an
+ *  empty list, or a module that only an earlier release's opt-in list could name (a conversion to remove after
+ *  2027-04-08). Startup rewrites such a list. */
+function statesNonCanonicalEnabledModules(parsed: UnknownObject): boolean {
+  if (!Object.hasOwn(parsed, "enabled_modules")) return false;
+  const enabled = parsed.enabled_modules;
+  return !Array.isArray(enabled) || enabled.length === 0 || !enabled.every((id) => typeof id === "string" && isDefaultOffModule(id));
 }
 
 function isRecord(value: unknown): value is UnknownObject {

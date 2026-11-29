@@ -16,7 +16,7 @@ export interface ProviderOption {
   kind: "subscription" | "singleton" | "connect"
   source: AuthProviderSource
   expired: boolean
-  loginMethod: "api-key" | "browser-auth" | "device-code"
+  loginMethod: AuthProviderStatus["loginMethod"]
   /** The external program that owns the login, as a person reads it; its accounts take no label. Absent for a stored credential. */
   loginProgram?: string
   group: "model" | "web"
@@ -24,12 +24,20 @@ export interface ProviderOption {
   accounts: readonly AuthProviderAccountStatus[]
   capabilityAccounts: readonly SubscriptionCapabilityAccount[]
   detail?: string
+  /** The [local_providers] entry that the row shows, which d removes. */
+  localProviderId?: string
   keyHint?: string
   keyPrefix?: string
   catalog?: ProviderCatalogDiscovery
   attention?: AuthProviderAttention
   freeRoutes?: { readonly enabled: boolean; readonly eligibilityRevision: number }
 }
+
+/** The Add local server field, or the question before a [local_providers] entry is removed. Like a Disconnect, it
+ *  covers the list without replacing it, so closing it returns to the same row. */
+export type LocalServerDialog =
+  | { readonly kind: "add"; readonly phase: "searching" | "ready" | "checking"; readonly found: boolean; readonly error?: string }
+  | { readonly kind: "remove"; readonly id: string; readonly label: string; readonly removing: boolean; readonly error?: string }
 
 /** A Disconnect target resolved against the published providers. */
 export interface DisconnectConfirmation {
@@ -45,13 +53,12 @@ export type AuthRow =
   | { kind: "provider-group"; option: ProviderOption }
   | { kind: "provider"; option: ProviderOption; capabilityAccount?: SubscriptionCapabilityAccount; saving?: boolean }
   | { kind: "account"; option: ProviderOption; account: AuthProviderAccountStatus; capabilityAccount?: SubscriptionCapabilityAccount; saving?: boolean }
+  /** Opens the Add local server field; it ends the model providers. */
+  | { kind: "add-local" }
 
 export type ProviderSettingsTarget =
   | { readonly kind: "provider"; readonly modelTarget: ProviderModelTarget }
   | { readonly kind: "account"; readonly account: AuthProviderAccountStatus; readonly modelTarget: ProviderModelTarget; readonly capability?: SubscriptionCapabilityAccount }
-
-/** What a login confirmation asks: to replace free-plan accounts, or to turn on a provider that the profile keeps off. */
-export type LoginConfirmationQuestion = "replace-free-plan" | "turn-on"
 
 export type AuthView =
   | { kind: "list" }
@@ -72,9 +79,7 @@ export type AuthView =
   /** A question the provider's login flow asks before it starts. */
   | { kind: "login-prompt"; providerId: CredentialProviderId; label: string; prompt: RuntimeAuthLoginPrompt }
   /** The runtime asks before a new paid account replaces the free-plan accounts of its provider (PI-MODEL-069). */
-  /** A login asks before it goes on: whether a paid account replaces the free-plan accounts of its provider, or whether
-   *  a provider that the profile keeps off turns on (PI-MODEL-096). `replace` is the choice that goes on. */
-  | { kind: "login-confirmation"; providerId: CredentialProviderId; label: string; message: string; question: LoginConfirmationQuestion; choice: "replace" | "keep"; submitting?: true }
+  | { kind: "login-confirmation"; providerId: CredentialProviderId; label: string; message: string; choice: "replace" | "keep"; submitting?: true }
   | { kind: "device-code"; providerId: CredentialProviderId; label: string; userCode?: string; url: string; question?: RuntimeAuthLoginQuestion }
   /** A browser login, with the field for the code or address that the provider's page shows; `submitted` once the
    *  person gave one, while the login checks it. */
@@ -128,6 +133,7 @@ export function buildProviderOptions(statuses: readonly AuthProviderStatus[], co
     accounts: status.accounts,
     capabilityAccounts: consent?.kind === "available" ? (consent.accounts ?? []).filter((account) => account.providerId === status.providerId) : [],
     ...(status.detail === undefined ? {} : { detail: status.detail }),
+    ...(status.localProviderId === undefined ? {} : { localProviderId: status.localProviderId }),
     ...(status.keyHint === undefined ? {} : { keyHint: status.keyHint }),
     ...(status.keyPrefix === undefined ? {} : { keyPrefix: status.keyPrefix }),
     ...(status.catalog === undefined ? {} : { catalog: status.catalog }),
@@ -152,8 +158,9 @@ export function buildAuthRows(providers: readonly ProviderOption[], profile?: Ru
   ]
   const groupedRows = groups.flatMap(({ group, label }) => {
     const options = providers.filter((option) => option.group === group)
-    if (options.length === 0) return []
-    return [{ kind: "heading" as const, label }, ...options.flatMap((option) => providerRows(option, consent))]
+    const action: AuthRow[] = group === "model" ? [{ kind: "add-local" }] : []
+    if (options.length === 0 && action.length === 0) return []
+    return [{ kind: "heading" as const, label }, ...options.flatMap((option) => providerRows(option, consent)), ...action]
   })
   return [...profileRow, ...(fileAttention === undefined ? [] : [{ kind: "file-attention" as const, attention: fileAttention }]), ...groupedRows]
 }

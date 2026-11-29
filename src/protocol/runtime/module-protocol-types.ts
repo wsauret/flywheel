@@ -18,7 +18,9 @@ export type ModuleSettingGroup = "Tools" | "Web retrieval" | "Model providers" |
 export const MODULE_SETTING_GROUPS: readonly ModuleSettingGroup[] = ["Tools", "Web retrieval", "Model providers", "Model & spend", "Interface", "Remote"]
 
 export type ModuleSettingControl =
-  | { readonly control: "binary"; readonly label: string; readonly description: string; readonly group?: ModuleSettingGroup }
+  /** `turnOnWarning`: what every client shows before the module turns on. Turning it on writes only after the person
+   *  confirms; turning it off asks nothing. */
+  | { readonly control: "binary"; readonly label: string; readonly description: string; readonly group?: ModuleSettingGroup; readonly turnOnWarning?: string }
   | { readonly control: "workflow-mode"; readonly label: string; readonly description: string; readonly group?: undefined }
   | ModuleNumberSettingControl
   | ModuleConfigSettingControl

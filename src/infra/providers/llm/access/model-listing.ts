@@ -37,6 +37,10 @@ export function classifyFetchFailure(error: unknown): CatalogDiscovery {
     return { kind: "failed", reason: error.kind === "body_too_large" ? "oversized" : "malformed" };
   }
   if (error instanceof Error && /exceeds|too large|content-length/i.test(error.message)) return { kind: "failed", reason: "oversized" };
+  // Bun's fetch rejects a refused, reset, or unresolved connection with a TypeError that carries a system error
+  // code, such as ECONNREFUSED; a TypeError of a row extractor carries none. A listing never follows a redirect, and
+  // Bun refuses one with the code UnexpectedRedirect: the server answered, so that is an HTTP failure.
+  if (error instanceof TypeError && "code" in error && typeof error.code === "string") return { kind: "failed", reason: error.code === "UnexpectedRedirect" ? "http" : "transport" };
   if (error instanceof SyntaxError || error instanceof TypeError) return { kind: "failed", reason: "malformed" };
   return { kind: "failed", reason: "transport" };
 }
@@ -113,7 +117,7 @@ async function fetchProviderCatalog(
   launcher: LauncherScope | undefined,
 ): Promise<AccessProviderCatalogFetchResult | undefined> {
   const contribution = definition.dynamicCatalog;
-  const credential = instance?.credential ?? apiKeyCredential(auth, definition.id);
+  const credential = instance?.credential ?? singletonCredential(definition, auth);
   if (contribution?.fetch === undefined || !credential) return undefined;
   return contribution.fetch({
     credential,
@@ -126,9 +130,15 @@ async function fetchProviderCatalog(
   });
 }
 
+/** The credential of a provider's one singleton account: its stored key, or none for a provider that takes none. */
+function singletonCredential(definition: AccessProviderDefinition, auth: AuthContext): RuntimeCredential | undefined {
+  return definition.auth.kind === "none" ? { type: "none" } : apiKeyCredential(auth, definition.id);
+}
+
 function runtimeCredentialIdentity(credential: RuntimeCredential): string {
   const material = credential.type === "api_key" ? Redacted.value(credential.key)
     : credential.type === "external" ? credential.configDir
+    : credential.type === "none" ? ""
     : `${Redacted.value(credential.access)}\0${credential.refresh === undefined ? "" : Redacted.value(credential.refresh)}`;
   return createHash("sha256").update(material).digest("hex");
 }
@@ -182,9 +192,6 @@ interface ModelListingRequest {
   /** The caller's launch authority. A provider whose listing runs a local process launches it only in this scope, so
    *  the process ends with the caller; without a scope that listing fails and its fallback applies. */
   readonly launcher?: LauncherScope;
-  /** Providers whose accounts read their saved evidence only, as under `cached-first`, whatever the mode: the
-   *  profile keeps them off, so their listing starts nothing and contacts no one (ARCH-PROVIDERS-088). */
-  readonly savedOnlyProviders?: ReadonlySet<AccessProviderId>;
 }
 
 /** One candidate account to list, captured once with the evidence saved for its exact account lineage. */
@@ -249,8 +256,14 @@ export function createModelListingClient(options: ModelListingClientOptions): Mo
   const definitions = new Map(options.providers.definitions.map((definition) => [definition.id, definition]));
   const now = options.now ?? Date.now;
   const diagnosedDiscoveries = options.diagnosedDiscoveries ?? new Map<string, string>();
+  /** A singleton account's lineage: its stored key's, or the endpoint identity of a provider that takes no key. */
+  function singletonLineage(providerId: AccessProviderId, lineages: CredentialLineages): string | undefined {
+    const auth = definitions.get(providerId)?.auth;
+    return auth?.kind === "none" ? auth.lineage : lineages[providerId];
+  }
+
   function capturedCredentialLineage(candidate: AccessProviderCandidate, auth: AuthContext, instance: CapturedSubscriptionCredential | undefined): string | undefined {
-    return candidate.kind === "subscription" ? instance?.lineageId : auth.credentialLineages[candidate.providerId];
+    return candidate.kind === "subscription" ? instance?.lineageId : singletonLineage(candidate.providerId, auth.credentialLineages);
   }
 
   function credentialIsCurrent(candidate: AccessProviderCandidate, auth: AuthContext, instance: CapturedSubscriptionCredential | undefined, effectiveCredential?: RuntimeCredential): boolean {
@@ -266,7 +279,7 @@ export function createModelListingClient(options: ModelListingClientOptions): Mo
     const liveLineages = options.captureCredentialLineages?.();
     const actual = candidate.kind === "subscription"
       ? current ?? "removed"
-      : (liveLineages === undefined ? auth.credentialLineages[candidate.providerId] : liveLineages[candidate.providerId]) ?? "removed";
+      : singletonLineage(candidate.providerId, liveLineages ?? auth.credentialLineages) ?? "removed";
     return actual === expected;
   }
 
@@ -407,7 +420,7 @@ export function createModelListingClient(options: ModelListingClientOptions): Mo
     signal: AbortSignal,
     pass: ListingPass,
   ): Promise<ListedCandidate> {
-    const credential = instance?.credential ?? apiKeyCredential(auth, definition.id);
+    const credential = instance?.credential ?? singletonCredential(definition, auth);
     const contribution = definition.dynamicCatalog;
     if (!credential || !contribution) return { listed: { models: null }, refusals: {} };
     const lineage = capturedCredentialLineage(candidate, auth, instance);
@@ -507,7 +520,9 @@ export function createModelListingClient(options: ModelListingClientOptions): Mo
     }
     if (fetched) recordProviderCatalogFailure(definition.id, fetched.discovery, outcome);
     const effectiveCredential = fetched?.credential ?? credential;
-    if (fetched?.discovery.kind === "auth-invalid" && lineage !== undefined && options.oauthPersistence !== "access-only") {
+    // A rejected credential and a lineup that the provider states empty both end the rows saved for the account.
+    const savedRowsEnd = fetched?.discovery.kind === "auth-invalid" || (outcome.kind === "catalog" && outcome.rows.length === 0);
+    if (savedRowsEnd && lineage !== undefined && options.oauthPersistence !== "access-only") {
       await withProfile((profile) => deleteProviderModelCatalog(profile, { account, lineage }, contribution.limits));
       evidence.forget({ account, lineage });
     }
@@ -571,12 +586,11 @@ export function createModelListingClient(options: ModelListingClientOptions): Mo
       }
       return baseline;
     };
-    const listingPass: ListingPass = { mode, baselineForListing, onAccessAudit: request.onAccessAudit, recheckAccount: request.recheckAccount, launcher: request.launcher };
-    const savedOnlyPass: ListingPass = { ...listingPass, mode: "cached-first" };
+    const pass: ListingPass = { mode, baselineForListing, onAccessAudit: request.onAccessAudit, recheckAccount: request.recheckAccount, launcher: request.launcher };
     for (const providerId of configured) {
-      const pass = request.savedOnlyProviders?.has(providerId) === true ? savedOnlyPass : listingPass;
       const custom = customProviderById(providerId);
-      if (custom) {
+      // An entry with no declared models lists its endpoint like any provider with a dynamic catalog.
+      if (custom?.modelIds !== undefined) {
         const candidate: AccessProviderCandidate = { kind: "singleton", providerId, spendMode: options.providers.spendMode(providerId) };
         const catalogId = options.providers.catalogId(providerId);
         const catalog = catalogId === undefined || options.modelsClient === undefined ? [] : options.modelsClient.getProviderCatalog([catalogId], DEFAULT_DYNAMIC_CATALOG_LIMITS.canonicalRows);

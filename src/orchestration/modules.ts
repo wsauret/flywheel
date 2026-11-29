@@ -51,10 +51,11 @@ publishModuleSelectionVocabulary({
     ["runtime-tools", ["ask-user", "recall"]],
   ]),
   // IDs shipped after the retired `modules` snapshot format. A retired snapshot
-  // cannot state a decision about them, so migration and reads treat them as enabled.
+  // cannot state a decision about them, so migration and reads treat them as
+  // enabled. A default-off module keeps its default and is not listed.
   enabledSinceModulesSnapshot: [
     "definition-overrides", "experiments", "mcp", "papercuts", "project-notifications", "side-question", "reclaim-storage",
-    "provider-anthropic-api", "provider-chatgpt", "provider-claude-agent-sdk", "provider-deepseek", "provider-github-copilot", "provider-google-antigravity", "provider-google-api",
+    "provider-anthropic-api", "provider-chatgpt", "provider-claude-agent-sdk", "provider-deepseek", "provider-github-copilot", "provider-google-api",
     "provider-google-vertex", "provider-openai-api", "provider-opencode-go", "provider-openrouter", "provider-supergrok",
   ],
   // Each is now on by default (`provider-claude-agent-sdk`) or replaced by one

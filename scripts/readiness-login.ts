@@ -50,7 +50,10 @@ import { createLauncherScope, createProcessSupervisor, guardianCommand } from ".
 import { authDir } from "../src/infra/platform/files/paths.js";
 import { AuthProfileManager } from "../src/orchestration/auth/auth-profile-manager.js";
 import { antigravityAccounts } from "../src/orchestration/modules/provider-google-antigravity/login/login.js";
-import { GOOGLE_ANTIGRAVITY_CLI_FLAG } from "../src/orchestration/modules/provider-google-antigravity/names.js";
+import { GOOGLE_ANTIGRAVITY_CLI_FLAG, GOOGLE_ANTIGRAVITY_MODULE_ID } from "../src/orchestration/modules/provider-google-antigravity/names.js";
+import { readConfigAt } from "../src/orchestration/config/config-file.js";
+import { observeModuleState } from "../src/orchestration/config/module-descriptor.js";
+import { updateModuleMember } from "../src/orchestration/config/policy/module-selection-writer.js";
 import { cliLoginEnvironment } from "../src/orchestration/modules/provider-claude-agent-sdk/engine/cli-environment.js";
 import { CLAUDE_AGENT_SDK_CLI_FLAG } from "../src/orchestration/modules/provider-claude-agent-sdk/names.js";
 import { loginToken, type LoginToken, type TokenProbe } from "../src/orchestration/modules/provider-claude-agent-sdk/login/login-token.js";
@@ -245,14 +248,18 @@ export interface HomeLogin {
  *  that logs in to `engine` in that profile: `flywheel auth login`, from this checkout, which runs the engine's own
  *  login in a login folder of the profile. The live tier reads that profile and refuses a home without it. The
  *  profile is found as the live tier finds it (`liveClaudeAccounts`): by the environment selector, whose display name
- *  match ignores case, as the profile store's name conflict check does. The Antigravity login first shows the warning
- *  of a provider that the profile keeps off, and the person's yes turns it on for that profile (PI-MODEL-096). */
+ *  match ignores case, as the profile store's name conflict check does. The Google Antigravity module is off by
+ *  default (PI-MODEL-096), so an Antigravity login first turns it on in this home, which is not the person's own. */
 export async function inHomeLogin(home: string, bunExecutable: string, root: string, profile: string, engine: ReleaseEngine): Promise<HomeLogin> {
   mkdirSync(home, { recursive: true });
   const userDataRoot = join(canonicalAccountHome(home), FLYWHEEL_DIR_NAME);
   const selected = new AuthProfileManager({ userDataRoot, projectRoot: root, env: { FLYWHEEL_AUTH_PROFILE: profile } }).inspect();
   if (!selected.availableProfiles.some(({ id }) => id === selected.id)) {
     await new AuthProfileManager({ userDataRoot, projectRoot: root, env: {} }).create(profile);
+  }
+  if (engine === "antigravity" && observeModuleState(readConfigAt({ userDataRoot }))?.moduleIds.includes(GOOGLE_ANTIGRAVITY_MODULE_ID) !== true) {
+    const turnedOn = await updateModuleMember(GOOGLE_ANTIGRAVITY_MODULE_ID, false, true, { userDataRoot });
+    if (!turnedOn.ok) throw new Error(`The Google Antigravity module could not be turned on in ${home}: ${turnedOn.error.message}`);
   }
   return {
     ...(engine === "antigravity" ? { prepare: [bunExecutable, "run", join(root, "scripts", "antigravity-engine-asset.ts"), "prepare"] } : {}),

@@ -1,7 +1,7 @@
 import { credentialProviderDisplayName, getAuthStatusWithDiagnostics, rejectedCustomProviderStatusId } from "../../auth/auth-actions.js"
 import type { AuthProfileResolution } from "../../auth/auth-profile-manager.js"
 import { customProviderRejections } from "../../../infra/providers/llm/custom-provider-registry.js"
-import { providerTurnedOffMessage, type AccessProviderCandidate } from "../../../infra/providers/llm/access/access-provider.js"
+import type { AccessProviderCandidate } from "../../../infra/providers/llm/access/access-provider.js"
 import type { ProviderModelEligibilityState, ProviderModelInventoryCandidate } from "./models/provider-model-preference-service.js"
 import type { AuthFileAttention, AuthOperationNotice, AuthProviderStatus, RuntimeAuthStatusScope, RuntimeAuthView } from "../../../protocol/auth/auth-status-protocol-types.js"
 import { webAuthProviderDefinitions, installedAccessProviderDefinitions, installedCredentialSlotClassifier } from "../../module-contract/module-composition.js"
@@ -61,12 +61,13 @@ export function createAuthStatusProjection(deps: AuthStatusProjectionDeps): Auth
 
   function project(profile: AuthProfileResolution, notice?: AuthOperationNotice, composition = deps.moduleSelection()): RuntimeAuthView {
     const registry = accessProviderRegistry(composition)
-    const metadata = new Map<string, Pick<AuthProviderStatus, "group" | "loginMethod" | "loginProgram" | "statusRank" | "keyPrefix"> & { readonly displayName?: string }>()
+    const metadata = new Map<string, Pick<AuthProviderStatus, "group" | "loginMethod" | "loginProgram" | "statusRank" | "keyPrefix">>()
     const servable = new Set<string>()
     for (const definition of registry.selection.definitions) {
       // An external login runs its program's browser flow, which reports the URL it prints and takes a pasted code.
       const loginMethod = definition.auth.kind === "api_key"
         ? "api-key"
+        : definition.auth.kind === "none" ? "none"
         : definition.auth.kind === "external" || definition.auth.flow === "browser" ? "browser-auth" : "device-code"
       const keyPrefix = definition.auth.kind === "api_key" ? definition.auth.keyPrefix?.prefix : undefined
       const loginProgram = definition.auth.kind === "external" ? definition.auth.program : undefined
@@ -76,7 +77,7 @@ export function createAuthStatusProjection(deps: AuthStatusProjectionDeps): Auth
     // Keep rejected config entries visible even though they have no module
     // definition. Without a definition they are never a serving candidate.
     for (const rejection of customProviderRejections()) {
-      metadata.set(rejectedCustomProviderStatusId(rejection.id), { group: "model", loginMethod: "api-key", statusRank: 50, displayName: `[custom_providers.${rejection.id}] (rejected)` })
+      metadata.set(rejectedCustomProviderStatusId(rejection), { group: "model", loginMethod: rejection.section === "local_providers" ? "none" : "api-key", statusRank: 50 })
     }
     for (const definition of webAuthProviderDefinitions(composition)) {
       metadata.set(definition.id, { group: definition.group, loginMethod: "api-key", statusRank: 0 })
@@ -91,14 +92,14 @@ export function createAuthStatusProjection(deps: AuthStatusProjectionDeps): Auth
     const providers: readonly AuthProviderStatus[] = status.providers.flatMap((provider) => {
       const providerMetadata = metadata.get(provider.providerId)
       if (providerMetadata === undefined) return []
-      const displayName = providerMetadata.displayName ?? credentialProviderDisplayName(provider.providerId)
+      const displayName = provider.displayName ?? credentialProviderDisplayName(provider.providerId)
       const kind = credentialSlot(provider.providerId) === "subscription" ? "subscription" : providerMetadata.group === "model" ? "singleton" : "connect"
       const singletonCandidate: AccessProviderCandidate | undefined = kind === "singleton" && servable.has(provider.providerId)
         ? { kind: "singleton", providerId: provider.providerId, spendMode: registry.selection.spendMode(provider.providerId) }
         : undefined
       const singletonEligibility = singletonCandidate === undefined ? undefined : eligibility?.inventoryCandidates.get(accessProviderAccountKey(singletonCandidate))
       const singletonFreeRoutes = singletonEligibility === undefined ? undefined : freeRoutesStatus(singletonEligibility, eligibility?.revision)
-      const configured = provider.source === "stored_key" || provider.source === "oauth"
+      const configured = provider.source === "stored_key" || provider.source === "oauth" || provider.source === "keyless"
       return [{
         providerId: provider.providerId,
         kind,
@@ -126,7 +127,6 @@ export function createAuthStatusProjection(deps: AuthStatusProjectionDeps): Auth
             displayLabel: account.label || account.identity || account.enterpriseDomain || `${displayName} ${index + 1}`,
             ...(account.plan === undefined ? {} : { plan: account.plan }),
             ...(account.attention !== undefined ? { attention: account.attention }
-              : candidateEligibility?.turnedOff !== undefined ? { attention: { kind: "turned-off" as const, message: providerTurnedOffMessage(displayName) } }
               : candidateEligibility?.idleFreePlan !== undefined ? { attention: { kind: "free-plan" as const, message: freePlanAttention(displayName) } } : {}),
             expired: account.expired,
             source: account.source,
@@ -139,6 +139,7 @@ export function createAuthStatusProjection(deps: AuthStatusProjectionDeps): Auth
           }
         }),
         ...(provider.detail === undefined ? {} : { detail: provider.detail }),
+        ...(provider.localProviderId === undefined ? {} : { localProviderId: provider.localProviderId }),
         ...(provider.keyHint === undefined ? {} : { keyHint: provider.keyHint }),
         ...(currentConditions.some((condition) => condition.kind === "malformed" && condition.scope === "provider" && condition.providerId === provider.providerId)
           ? { attention: { kind: "malformed" as const, message: "Stored authentication data is malformed." } }
