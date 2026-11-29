@@ -1,0 +1,230 @@
+bench/shared/runtime.ts
+  h_4b47e9e4a8b456 39
+docs/architecture-intent/providers.md
+  h_4b47e9e4a8b456 19,21,25-29,73,75
+docs/architecture-intent/structure.md
+  h_4b47e9e4a8b456 139,141
+docs/product-intent/capabilities.md
+  h_4b47e9e4a8b456 33,35,63
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 51,249,353-361
+docs/provider-terms.md
+  h_4b47e9e4a8b456 34,258-259,283
+scripts/readiness-login.ts
+  h_4b47e9e4a8b456 53-56,251-252,260-263
+src/cli/commands/auth.ts
+  h_4b47e9e4a8b456 10,21,25-26,28,54-55,79-80,86,91-107,125-126,133,146-150,155-156,168-172,174,183-192,194,202,223-257,394,405
+src/infra/providers/llm/access/access-provider.ts
+  h_4b47e9e4a8b456 3,236,395,398-404,406,439,551-552,577
+src/infra/providers/llm/access/model-listing.ts
+  h_4b47e9e4a8b456 40-43,120,133-137,141,259-264,266,282,423,523-525,589,592-593
+src/infra/substrate/events/error-presentation.ts
+  h_4b47e9e4a8b456 6
+src/infra/substrate/events/session-notice.ts
+  h_4b47e9e4a8b456 24-25
+src/orchestration/agent-runtime/llm/routing/runtime-errors.ts
+  h_4b47e9e4a8b456 32
+src/orchestration/agent-runtime/request/request-inputs.ts
+  h_4b47e9e4a8b456 195,197-198,202,523
+src/orchestration/agent-runtime/runner/failure-message.ts
+  h_4b47e9e4a8b456 140
+src/orchestration/app-service/auth/auth-runtime.ts
+  h_4b47e9e4a8b456 59,109-111,249,626
+src/orchestration/app-service/auth/auth-status-projection.ts
+  h_4b47e9e4a8b456 4,64,70,80,95,102,142
+src/orchestration/app-service/auth/headless/headless-profile-runtime.ts
+  h_4b47e9e4a8b456 22
+src/orchestration/app-service/auth/login/auth-login-composition.ts
+  h_4b47e9e4a8b456 19
+src/orchestration/app-service/auth/login/auth-login-service.ts
+  h_4b47e9e4a8b456 19
+src/orchestration/app-service/auth/models/eligibility-preparation.ts
+  h_4b47e9e4a8b456 27,179-187,256,260,264,269,278,313,315,471-474,613-614,626,670
+src/orchestration/app-service/auth/publication/auth-attention-publisher.ts
+  h_4b47e9e4a8b456 24-25
+src/orchestration/app-service/executor/execution/project-execution-ownership.ts
+  h_4b47e9e4a8b456 46
+src/orchestration/app-service/executor/execution/project-execution-runtime.ts
+  h_4b47e9e4a8b456 36,38,246,482-484,486,488-489,637
+src/orchestration/app-service/headless/run-headless-task.ts
+  h_4b47e9e4a8b456 43
+src/orchestration/app-service/projections/runtime-config-projection.ts
+  h_4b47e9e4a8b456 169
+src/orchestration/config/loader.ts
+  h_4b47e9e4a8b456 9,162,167-170,175,177-183
+src/orchestration/config/models/access-provider-registry.ts
+  h_4b47e9e4a8b456 1
+src/orchestration/config/models/provider-model-eligibility.ts
+  h_4b47e9e4a8b456 109,123,150
+src/orchestration/config/module-descriptor.ts
+  h_4b47e9e4a8b456 1,5,15,81,92-93,103,131,196-198,212-263,265-266,272-273,275-278,282-285,295-297,326
+src/orchestration/config/policy/module-selection-writer.ts
+  h_4b47e9e4a8b456 1,3,7,45,59-62,64-72,76-78,136-137,148,158,194-195,200,284-292
+src/orchestration/config/runtime-config-owner.ts
+  h_4b47e9e4a8b456 53,86-90,221,228,231,242-245,265,371-378,546
+src/orchestration/config/schema/config-reference.ts
+  h_4b47e9e4a8b456 7,92,250,416,420
+src/orchestration/config/schema/setting-definitions.ts
+  h_4b47e9e4a8b456 7,87-88,107,138,180-189,194,200-201,215
+src/orchestration/config/writer.ts
+  h_4b47e9e4a8b456 10,210,213
+src/orchestration/module-contract/module-catalog.ts
+  h_4b47e9e4a8b456 510-513,722-725
+src/orchestration/modules.ts
+  h_4b47e9e4a8b456 54-55,58
+src/orchestration/modules/provider-google-antigravity/client.ts
+  h_4b47e9e4a8b456 134
+src/orchestration/modules/provider-google-antigravity/engine/engine-demand.ts
+  h_4b47e9e4a8b456 3,41,44-46,63-65,73,76
+src/orchestration/modules/provider-google-antigravity/engine/live-engines.ts
+  h_4b47e9e4a8b456 1-4,6-7,12-16
+src/orchestration/modules/provider-google-antigravity/module.ts
+  h_4b47e9e4a8b456 16,40,74,98-101,104-107,114-116,127
+src/orchestration/session/control/planned-session-continuation.ts
+  h_4b47e9e4a8b456 776,835-843
+src/protocol/auth/auth-login-protocol-types.ts
+  h_4b47e9e4a8b456 75-104
+src/protocol/auth/auth-status-protocol-schemas.ts
+  h_4b47e9e4a8b456 37,43,50,57
+src/protocol/auth/auth-status-protocol-types.ts
+  h_4b47e9e4a8b456 14-15,26,28,66-67,79,81-83
+src/protocol/auth/model-assignment-protocol-schemas.ts
+  h_4b47e9e4a8b456 76
+src/protocol/client/capabilities.ts
+  h_4b47e9e4a8b456 2,18-21,24-26
+src/protocol/rpc/runtime-dispatch-result-schemas.ts
+  h_4b47e9e4a8b456 3,46-50,70
+src/protocol/rpc/runtime-protocol-schemas.ts
+  h_4b47e9e4a8b456 219,364,371-372,424,555,584
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 310-320,322
+src/protocol/runtime/module-ids.ts
+  h_4b47e9e4a8b456 67-79,84-91,109-115,118,121-127
+src/protocol/runtime/module-protocol-types.ts
+  h_4b47e9e4a8b456 21-23
+src/protocol/settings/runtime-config-protocol-schemas.ts
+  h_4b47e9e4a8b456 27,33
+src/protocol/settings/runtime-config-protocol-types.ts
+  h_4b47e9e4a8b456 68
+src/protocol/settings/setting-catalog.ts
+  h_4b47e9e4a8b456 122
+src/tui/hooks/overlays/modals/auth/auth-modal-login-input.ts
+  h_4b47e9e4a8b456 3,45-47,52,59
+src/tui/hooks/overlays/modals/auth/auth-modal-login-question.ts
+  h_4b47e9e4a8b456 30,75,78
+src/tui/hooks/overlays/modals/auth/use-auth-modal.ts
+  h_4b47e9e4a8b456 4,9,15-17,22,231-232,318-322,327,420,425-426,428,497,541,563,569,575,585,593,601,655,661
+src/tui/hooks/overlays/modals/settings/settings-capability-rows.ts
+  h_4b47e9e4a8b456 127-136
+src/tui/hooks/overlays/modals/settings/settings-training-routes-row.ts
+  h_4b47e9e4a8b456 6,20-21,24,47-54
+src/tui/hooks/overlays/modals/settings/use-settings-modal.ts
+  h_4b47e9e4a8b456 30,351
+src/tui/hooks/state/create-settings-store.ts
+  h_4b47e9e4a8b456 192,205
+src/tui/hooks/state/runtime/create-runtime-config-cache.ts
+  h_4b47e9e4a8b456 16
+src/tui/modals/auth/auth-modal-options.ts
+  h_4b47e9e4a8b456 19,27-28,36-41,56-57,82,136,161-163
+src/tui/modals/auth/auth-modal.tsx
+  h_4b47e9e4a8b456 11,19-21,24,41-44,69,71,119-120,156,208-214,357,390-391,540,547-548,550
+src/workflows/docs/configuration.md
+  h_4b47e9e4a8b456 225,228,261,267-282,342-417
+tests/integration/providers/_live-client.ts
+  h_4b47e9e4a8b456 27-28,103-105,128-129
+tests/integration/providers/antigravity-subscription-real.test.ts
+  h_4b47e9e4a8b456 17-19,144
+tests/unit/cli/commands/cli-auth.test.ts
+  h_4b47e9e4a8b456 4,6,10,103,154-157,159-178,195,215-223,264-265,455-460
+tests/unit/orchestration/agent-runtime/runner/runtime-assembly-model-selection.test.ts
+  h_4b47e9e4a8b456 182,188
+tests/unit/orchestration/agent-runtime/runner/workflow-deps.test.ts
+  h_4b47e9e4a8b456 181-182
+tests/unit/orchestration/app-service/app-service-capability-settings.test.ts
+  h_4b47e9e4a8b456 13-14,47,90,105-107,110,112,115-116,129,133,148,152,157,172,177,220,223,230
+tests/unit/orchestration/app-service/app-service-catalog.test.ts
+  h_4b47e9e4a8b456 22
+tests/unit/orchestration/app-service/auth/auth-status-projection.test.ts
+  h_4b47e9e4a8b456 52,330-333,337-340,370-371,384-385
+tests/unit/orchestration/app-service/auth/models/eligibility-preparation.test.ts
+  h_4b47e9e4a8b456 31,76,120,163,215,252,280,326,398,451,484,518,584
+tests/unit/orchestration/app-service/auth/models/model-assignment-service.test.ts
+  h_4b47e9e4a8b456 258
+tests/unit/orchestration/app-service/eligibility-preparation-background.test.ts
+  h_4b47e9e4a8b456 25
+tests/unit/orchestration/app-service/eligibility-preparation-models-dev.test.ts
+  h_4b47e9e4a8b456 68,135,295,413
+tests/unit/orchestration/app-service/eligibility-preparation-refusal.test.ts
+  h_4b47e9e4a8b456 22,52
+tests/unit/orchestration/app-service/eligibility-preparation-settlement.test.ts
+  h_4b47e9e4a8b456 42,99,133,206,262,438,492
+tests/unit/orchestration/app-service/model-assignment-read-admission.test.ts
+  h_4b47e9e4a8b456 75,158,526
+tests/unit/orchestration/app-service/model-catalog-auth-eligibility.test.ts
+  h_4b47e9e4a8b456 153,348,406
+tests/unit/orchestration/app-service/projections/runtime-config-projection.test.ts
+  h_4b47e9e4a8b456 28,38,53-54,74,76,203
+tests/unit/orchestration/config/config-application-modes.test.ts
+  h_4b47e9e4a8b456 39-40
+tests/unit/orchestration/config/config-module-settings-persistence.test.ts
+  h_4b47e9e4a8b456 6,18,35,37,40-43,63,89,130-220,222,228,272,383,447,464,486
+tests/unit/orchestration/config/config.test.ts
+  h_4b47e9e4a8b456 13,311,348,356-357
+tests/unit/orchestration/config/policy/module-policy.test.ts
+  h_4b47e9e4a8b456 10,33,190,242,264,287,292
+tests/unit/orchestration/config/request-config.test.ts
+  h_4b47e9e4a8b456 59-60,92,106
+tests/unit/orchestration/config/schema/config-reference.test.ts
+  h_4b47e9e4a8b456 28-30,72,78-80
+tests/unit/orchestration/modules/development/module.test.ts
+  h_4b47e9e4a8b456 15,93
+tests/unit/orchestration/modules/provider-google-antigravity/catalog/catalog.test.ts
+  h_4b47e9e4a8b456 336
+tests/unit/orchestration/modules/provider-google-antigravity/engine/engine-demand.test.ts
+  h_4b47e9e4a8b456 25,76,80
+tests/unit/orchestration/modules/provider-google-antigravity/module.test.ts
+  h_4b47e9e4a8b456 2,47,63,76,89-91,94,97,144
+tests/unit/orchestration/session/control/planned-session-continuation.test.ts
+  h_4b47e9e4a8b456 304-311
+tests/unit/orchestration/workflow-host/workflow-controller-launch.test.ts
+  h_4b47e9e4a8b456 297
+tests/unit/protocol/runtime/module-ids.test.ts
+  h_4b47e9e4a8b456 2,4-8
+tests/unit/scripts/readiness-login.test.ts
+  h_4b47e9e4a8b456 203-204
+tests/unit/tui/modals/settings/_settings-modal-fixtures.ts
+  h_4b47e9e4a8b456 15,21,50,87-88,132-133,264,275,279
+tests/unit/tui/modals/settings/settings-modal-capabilities.test.ts
+  h_4b47e9e4a8b456 5,236-271,301,325,335,341,344-346,350,357-359,362,368-369
+tests/unit/tui/modals/settings/settings-modal.test.ts
+  h_4b47e9e4a8b456 43
+webview/src/app/client-context-fixture.ts
+  h_4b47e9e4a8b456 63
+webview/src/app/sheets/providers/providers-sheet-interaction-fixture.ts
+  h_4b47e9e4a8b456 116,124-127,154,170-171,259-265
+webview/src/app/sheets/providers/providers-sheet-interaction.test.ts
+  h_4b47e9e4a8b456 542-621
+webview/src/app/sheets/providers/providers-sheet.tsx
+  h_4b47e9e4a8b456 7,16-17,65-68,88,159,163-164,302-314,335,338,345,368-369,379-385,452,454-455
+webview/src/app/sheets/settings/capability-preset-interaction-fixture.ts
+  h_4b47e9e4a8b456 34,65,71,163-169
+webview/src/app/sheets/settings/capability-preset-interaction.test.ts
+  h_4b47e9e4a8b456 49-85
+webview/src/app/sheets/settings/setting-rows.tsx
+  h_4b47e9e4a8b456 91,197-204
+webview/src/client/settings-actions.ts
+  h_4b47e9e4a8b456 54,143
+webview/src/modules/workflows/stability-fixture.tsx
+  h_4b47e9e4a8b456 292
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "146feed5dc7a97d4ef7655f7a1bab0817dbe7b98",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
