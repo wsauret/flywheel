@@ -1,0 +1,26 @@
+webview/src/app/app-readiness-fixture.tsx
+  h_4b47e9e4a8b456 127,177
+webview/src/app/app-readiness.test.ts
+  h_4b47e9e4a8b456 41-42,66-84
+webview/src/app/sessions/placement-button.tsx
+  h_4b47e9e4a8b456 1-24
+webview/src/app/sessions/session-rail.tsx
+  h_4b47e9e4a8b456 1,7,13-16,23-25
+webview/src/app/sessions/sessions-screen.tsx
+  h_4b47e9e4a8b456 7,22
+webview/src/modules/remote/menu.ts
+  h_4b47e9e4a8b456 12
+webview/src/styles/app.css
+  h_4b47e9e4a8b456 91-100
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "5f1a79e8aefc0df3e4d518700e5aa7591ddc05a4",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
