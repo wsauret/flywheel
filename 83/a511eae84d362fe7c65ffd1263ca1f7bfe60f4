@@ -1,0 +1,114 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 319-322
+src/tui/components/composer/frame/composer-border-layout.ts
+  h_4b47e9e4a8b456 31,42-43,59-63,69-71,104,107,125-142
+src/tui/components/composer/frame/key-hint-row-state.ts
+  h_4b47e9e4a8b456 4-6,39-40,42,45
+src/tui/components/modal/help/modal-help.tsx
+  h_4b47e9e4a8b456 9-11,18-19,28-35,39,45,53-54,57,66
+src/tui/components/modal/modal-footer.tsx
+  h_4b47e9e4a8b456 3,5-6,8-16,18-22,24-25
+src/tui/components/modal/modal-frame.tsx
+  h_4b47e9e4a8b456 3,22-33,60-62,86,88-89,97
+src/tui/components/modal/use-modal-dimensions.ts
+  h_4b47e9e4a8b456 3-4,10-12,17-32,37-39
+src/tui/hooks/composer/create-composer-border-layout.ts
+  h_4b47e9e4a8b456 113
+src/tui/hooks/state/shell-state.ts
+  h_4b47e9e4a8b456 71
+src/tui/modals/auth/auth-list-footer.ts
+  h_4b47e9e4a8b456 5-12,18
+src/tui/modals/auth/auth-modal.tsx
+  h_4b47e9e4a8b456 7,19,27,66-70,72-74,76-77,88,290-301,319-320,323,325,332,337-344,440-450
+src/tui/modals/background-modal.tsx
+  h_4b47e9e4a8b456 66
+src/tui/modals/command-palette.tsx
+  h_4b47e9e4a8b456 22
+src/tui/modals/model/model-modal.tsx
+  h_4b47e9e4a8b456 19,35,56,124,128,130
+src/tui/modals/profile-modal.tsx
+  h_4b47e9e4a8b456 21
+src/tui/modals/session-changes-modal.tsx
+  h_4b47e9e4a8b456 12,18,39,118
+src/tui/modals/session-picker/session-modal.tsx
+  h_4b47e9e4a8b456 48
+src/tui/modals/session-picker/session-picker-list.tsx
+  h_4b47e9e4a8b456 8,74,196,271-273,276-277,293
+src/tui/modals/settings/settings-modal.tsx
+  h_4b47e9e4a8b456 36-53,129,149,169
+src/tui/modals/theme-modal.tsx
+  h_4b47e9e4a8b456 22-23,35
+src/tui/modules/experiments/dashboard-modal.tsx
+  h_4b47e9e4a8b456 17
+src/tui/modules/mcp/modal.tsx
+  h_4b47e9e4a8b456 22-24,84
+src/tui/modules/project-notifications/modal.tsx
+  h_4b47e9e4a8b456 33
+src/tui/modules/remote/modal.tsx
+  h_4b47e9e4a8b456 13,15,44-51,54-55,60-62,71-91,101-102,106,108-109,113,115-118,120-125,130-131,136-141,147-175,179-201,204
+src/tui/modules/side-question/modal.tsx
+  h_4b47e9e4a8b456 8,13-14,46
+src/tui/modules/subscription-usage/modal.tsx
+  h_4b47e9e4a8b456 417
+src/tui/modules/subscription-usage/stats-surface.tsx
+  h_4b47e9e4a8b456 9,18-19,63-66,105
+src/tui/modules/workflows/agent-viewer.tsx
+  h_4b47e9e4a8b456 250
+src/tui/modules/workflows/card-viewer.tsx
+  h_4b47e9e4a8b456 25,29,264
+src/tui/terminal/hint-lines.ts
+  h_4b47e9e4a8b456 1-45
+tests/unit/tui/components/composer/frame/key-hint-row-state.test.ts
+  h_4b47e9e4a8b456 7,11-12
+tests/unit/tui/components/composer/frame/prompt-border-fixtures.ts
+  h_4b47e9e4a8b456 18,33
+tests/unit/tui/components/composer/frame/prompt-border-layout.test.ts
+  h_4b47e9e4a8b456 475-488
+tests/unit/tui/components/modal/help/modal-help-shortcuts.test.ts
+  h_4b47e9e4a8b456 2,5-7,56-74,76-81
+tests/unit/tui/components/modal/help/modal-help.test.ts
+  h_4b47e9e4a8b456 2-9,130-154
+tests/unit/tui/components/modal/modal-footer.test.tsx
+  h_4b47e9e4a8b456 1-34
+tests/unit/tui/components/modal/select/modal-select.test.tsx
+  h_4b47e9e4a8b456 11,34-43,45,67-69,71
+tests/unit/tui/components/workflow-agent-viewer.test.tsx
+  h_4b47e9e4a8b456 262-266
+tests/unit/tui/components/workflow-card-viewer.test.tsx
+  h_4b47e9e4a8b456 174-180
+tests/unit/tui/hooks/state/session-changes.test.ts
+  h_4b47e9e4a8b456 213
+tests/unit/tui/modals/auth/auth-modal-capability-render.test.tsx
+  h_4b47e9e4a8b456 97,113,118,121-127,143-153
+tests/unit/tui/modals/auth/auth-modal-models-render.test.tsx
+  h_4b47e9e4a8b456 205-232
+tests/unit/tui/modals/auth/auth-modal-render.test.tsx
+  h_4b47e9e4a8b456 18,24,45,48-50,58-59
+tests/unit/tui/modals/background-modal.test.tsx
+  h_4b47e9e4a8b456 279-295
+tests/unit/tui/modals/model/model-modal-regression-rendering.test.ts
+  h_4b47e9e4a8b456 5,148-156
+tests/unit/tui/modals/session-changes-modal.test.tsx
+  h_4b47e9e4a8b456 1-31
+tests/unit/tui/modals/session-picker/session-picker-text-entry.test.tsx
+  h_4b47e9e4a8b456 71-74
+tests/unit/tui/modules/remote/modal.test.tsx
+  h_4b47e9e4a8b456 172-179,317-363
+tests/unit/tui/modules/side-question/modal.test.tsx
+  h_4b47e9e4a8b456 236,253-254
+tests/unit/tui/modules/subscription-usage/stats-surface.test.tsx
+  h_4b47e9e4a8b456 11-12,26-45,84-99
+tests/unit/tui/terminal/hint-lines.test.ts
+  h_4b47e9e4a8b456 1-20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "83a511eae84d362fe7c65ffd1263ca1f7bfe60f4",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
