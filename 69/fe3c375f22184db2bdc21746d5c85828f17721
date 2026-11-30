@@ -1,0 +1,16 @@
+src/tui/modals/session-picker/session-modal.tsx
+  h_4b47e9e4a8b456 6,43,50,73
+tests/unit/tui/modals/session-picker/session-picker-text-entry.test.tsx
+  h_4b47e9e4a8b456 139,162,166,168-172
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "69fe3c375f22184db2bdc21746d5c85828f17721",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
