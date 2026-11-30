@@ -1,0 +1,22 @@
+docs/architecture-intent/providers.md
+  h_4b47e9e4a8b456 82-87
+scripts/antigravity-engine-release.ts
+  h_4b47e9e4a8b456 12-13,36-41,84-96,103,147,159-160,185-186
+src/infra/update/distribution/antigravity-engine-pin.ts
+  h_4b47e9e4a8b456 11-14
+src/orchestration/modules/provider-google-antigravity/engine/private-home.ts
+  h_4b47e9e4a8b456 17-20
+tests/unit/scripts/antigravity-engine-release.test.ts
+  h_4b47e9e4a8b456 104-127,162-170
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "8587c51e1db1ba0f0c32bf038de99183f122e601",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
