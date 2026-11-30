@@ -6,7 +6,7 @@ import { readRetainedQuery, type QueryReading } from "../../../protocol/client/m
 import { generationSpeedLines, USAGE_SPEND_SURFACE, type UsageSessionStats, type UsageStatsSummary, USAGE_STATS_COMMAND_NAME } from "../../../protocol/modules/subscription-usage.js"
 import { Button } from "../../components/controls/button.js"
 import { ModalFrame } from "../../components/modal/modal-frame.js"
-import { computeModalWidth } from "../../components/modal/modal-layout.js"
+import { ModalFooter } from "../../components/modal/modal-footer.js"
 import { createModalScrollController } from "../../components/modal/scroll/modal-scroll-controller.js"
 import type { ModalHandle } from "../../components/modal-stack.js"
 import { useTheme } from "../../context/theme.js"
@@ -14,6 +14,8 @@ import { useModalDimensions } from "../../components/modal/use-modal-dimensions.
 import type { TuiControllerHost } from "../../tui-module.js"
 import { BOLD } from "../../terminal/text-attributes.js"
 import { UsageTokenLines } from "./token-lines.js"
+
+const STATS_CONTROLS = ["↑/↓ scroll · PgUp/PgDn page · esc close"]
 
 function CostLine(props: { label: string; summary: UsageStatsSummary }) {
   const { theme } = useTheme()
@@ -58,9 +60,10 @@ export function createStatsSurface(host: TuiControllerHost): () => void {
   onCleanup(() => { close(); cleanup() })
 
   function StatsModal() {
-    const { termWidth, termHeight } = useModalDimensions(96, 10, Number.MAX_SAFE_INTEGER)
-    return <ModalFrame title={USAGE_STATS_COMMAND_NAME} width={computeModalWidth(termWidth(), 96)} onClose={close} gap={1}>
-      <scrollbox ref={(element: ScrollBoxRenderable) => scroll.attach(element)} maxHeight={Math.max(1, termHeight() - 10)} viewportCulling={true} contentOptions={{ minHeight: 0 }}>
+    // Frame chrome (5), the actions, and the gaps between the rows (4).
+    const { modalWidth, listMaxHeight } = useModalDimensions(96, { maxHeight: Number.MAX_SAFE_INTEGER, footerRows: () => STATS_CONTROLS })
+    return <ModalFrame title={USAGE_STATS_COMMAND_NAME} width={modalWidth()} onClose={close} gap={1}>
+      <scrollbox ref={(element: ScrollBoxRenderable) => scroll.attach(element)} maxHeight={listMaxHeight()} viewportCulling={true} contentOptions={{ minHeight: 0 }}>
         <box flexDirection="column" gap={1}>
           <Show when={sessionId()} fallback={<text fg={theme.textMuted}>Open a session to see its statistics.</text>}>
             <text fg={theme.textMuted}>This session, including descendant work</text>
@@ -99,7 +102,7 @@ export function createStatsSurface(host: TuiControllerHost): () => void {
         <Button label="Overall usage" hotkey="u" onPress={overall} />
         <Button label={error() === undefined ? "Refresh" : "Retry"} hotkey="r" muted onPress={refresh} />
       </box>
-      <text fg={theme.textMuted}>↑/↓ scroll · PgUp/PgDn page · esc close</text>
+      <ModalFooter rows={STATS_CONTROLS} align="left" />
     </ModalFrame>
   }
   return () => {

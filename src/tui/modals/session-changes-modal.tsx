@@ -9,11 +9,13 @@ import { useModalDimensions } from "../components/modal/use-modal-dimensions.js"
 import { useTheme } from "../context/theme.js"
 import { Button } from "../components/controls/button.js"
 import { ModalFrame } from "../components/modal/modal-frame.js"
+import { ModalFooter } from "../components/modal/modal-footer.js"
 import { DiffPreview, parseDiffs } from "../transcript/output-blocks/tools/diff-preview.js"
 import { BOLD } from "../terminal/text-attributes.js"
 import { sessionChangeFileView, sessionChangeFolderLabel, sessionChangesLabel, type SessionChangesRow } from "../../protocol/client/session/changes/session-changes-copy.js"
 import { KERNEL_COMMAND_NAMES } from "../../protocol/commands/command-names.js"
 
+const CHANGES_CONTROLS = ["Up/Down file · Enter expand · v Viewed · u Undo · PgUp/PgDn scroll · Esc close"]
 const DIFF_ACTION = { added: "add", modified: "update", removed: "delete" } as const
 
 function NetDiff(props: { diff: MutationDiff; complete: boolean; expanded: boolean; onToggle: () => void; diffColors: Accessor<DiffColorMode> }) {
@@ -34,7 +36,7 @@ export function SessionChangesModal(props: {
   diffColors: Accessor<DiffColorMode>
 }) {
   const { theme } = useTheme()
-  const { modalWidth, listMaxHeight } = useModalDimensions(150, 12, 40)
+  const { modalWidth, listMaxHeight } = useModalDimensions(150, { reservedRows: 11, maxHeight: 40, footerRows: () => CHANGES_CONTROLS })
   const state = () => props.view?.snapshot()
   const controls = () => props.controls
   const list = () => state()?.list
@@ -113,6 +115,6 @@ export function SessionChangesModal(props: {
         return current.kind === "folder" ? FolderSection(() => { const latest = row(); return latest.kind === "folder" ? latest : current }, index) : FileSection(view, () => { const latest = row(); return latest.kind === "file" ? latest.file : current.file }, index)
       }}</Key>}</Show>
     </scrollbox>
-    <text fg={theme.textMuted}>Up/Down file | Enter expand | v Viewed | u Undo | PgUp/PgDn scroll | Esc close</text>
+    <ModalFooter rows={CHANGES_CONTROLS} align="left" />
   </ModalFrame>
 }

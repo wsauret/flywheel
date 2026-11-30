@@ -15,12 +15,13 @@ const [{ testRender }, { createComponent }, { ThemeProvider }, { AuthModal }, { 
   import("../../../../../src/tui/modals/auth/auth-modal-options.js"),
 ])
 const { createModal, setAuthStatuses } = await import("./auth-modal-test-harness.js")
+const { listFooter } = await import("../../../../../src/tui/modals/auth/auth-list-footer.js")
 
 const noOp = (): void => {}
 const EMPTY_PRESENTATION = { value: "", cursor: 0, selection: null, preferredVisualColumn: null } as const
 
 describe("AuthModal list scrolling", () => {
-  it.each([[80, 14], [80, 20], [160, 40], [80, 24]])("reveals keyboard selection and restores it after settings at %sx%s", async (width, height) => {
+  it.each([[80, 14], [80, 20], [160, 40], [80, 24], [40, 24]])("reveals keyboard selection and restores it after settings at %sx%s", async (width, height) => {
     setAuthStatuses(
       { providerId: "chatgpt", source: "oauth", statusRank: 0, accounts: ["Work", "Personal", "Team", "Research", "Testing"].map((label) => ({ instanceId: label, accountCorrelationId: label, identity: label, displayLabel: label, expired: false, source: "oauth" as const })) },
       { providerId: "exa", source: "stored_key" },
@@ -41,8 +42,12 @@ describe("AuthModal list scrolling", () => {
     }, { width, height })
     const descendants = (node: Renderable): Renderable[] => [node, ...node.getChildren().flatMap(descendants)]
     const list = () => descendants(result.renderer.root).find((node): node is ScrollBoxRenderable => node instanceof ScrollBoxRenderable)!
+    let viewportHeight: number | undefined
     const expectSelectionVisible = () => {
       const scroll = list()
+      // The footer keeps its height as its rows follow the cursor, so the
+      // list viewport never moves (PI-INTERACTION-062).
+      expect(scroll.viewport.height).toBe(viewportHeight ??= scroll.viewport.height)
       const cursor = harness.modal.authModalCursor()
       const selected = scroll.getChildren()[cursor]!
       expect(scroll.getChildren()).toHaveLength(harness.modal.authRows().length)
@@ -50,6 +55,8 @@ describe("AuthModal list scrolling", () => {
       expect(selected.y).toBeGreaterThanOrEqual(scroll.viewport.y)
       expect(selected.y + selected.height).toBeLessThanOrEqual(scroll.viewport.y + scroll.viewport.height)
       expect(result.captureCharFrame()).toContain(">")
+      // The footer wraps whole hints, and the frame keeps its bottom border on screen (PI-INTERACTION-192).
+      if (height >= 24) for (const shown of ["╰", ...listFooter(harness.modal.authRows(), cursor).flatMap((row) => row.split(/ · | {2,}/))]) expect(result.captureCharFrame()).toContain(shown)
       for (let index = cursor - 1; index >= 0; index--) {
         const row = harness.modal.authRows()[index]!
         if (row.kind !== "heading" && row.kind !== "provider-group") break

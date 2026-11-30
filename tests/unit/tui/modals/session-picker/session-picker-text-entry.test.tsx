@@ -68,6 +68,10 @@ describe("session picker text entry", () => {
     const renameFrame = await renderPickerFrame({ result: EMPTY_RESULT, filterQuery: "", inputPresentation: presentation, renaming: true })
     expect(renameFrame).toContain("Tab title (14 characters)")
     expect(renameFrame).toContain("Description")
+    // A narrow list wraps the rename keys whole (PI-INTERACTION-190).
+    const narrowRename = (await renderPickerFrame({ result: EMPTY_RESULT, filterQuery: "", inputPresentation: presentation, renaming: true, rowWidth: 40, height: 16 })).split("\n").map((line) => line.trim())
+    expect(narrowRename).toContain("tab switch field · enter rename")
+    expect(narrowRename).toContain("esc cancel")
   })
 
   it("types every printable letter, j and k included, into the search field", async () => {

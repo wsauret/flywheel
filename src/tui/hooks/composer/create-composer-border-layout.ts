@@ -100,8 +100,6 @@ export function createComposerBorderLayout(deps: ComposerBorderLayoutDeps): Comp
     changesLabel: signals.foregroundId() ? sessionChangesPromptLabel(signals.sessionChanges()?.snapshot().summary) : undefined,
     primaryHints: primaryKeyHints({
       hasPendingQuestion: signals.pendingQuestion() !== undefined,
-      agentState: signals.agentState(),
-      sessionState: signals.sessionState(),
     }),
     showGlobalHints: shouldShowGlobalHints({
       hasPendingQuestion: signals.pendingQuestion() !== undefined,
@@ -112,6 +110,7 @@ export function createComposerBorderLayout(deps: ComposerBorderLayoutDeps): Comp
     resumeHint: deps.resumeOffered() ? { key: deps.chordFor("resume"), label: "resume" } : undefined,
     newHint: { key: deps.chordFor("new"), label: "new" },
     closeHint: { key: deps.chordFor("tab.close"), label: "close tab" },
+    switchHint: { key: deps.chordFor("tab.next"), label: "switch" },
   }))
   return { layout, needsYouCount, dismissUpdate: updateStatus.dismiss }
 }

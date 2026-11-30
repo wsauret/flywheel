@@ -5,9 +5,12 @@ import { Button } from "../../components/controls/button.js"
 import { ComposerBody } from "../../components/composer/frame/composer-frame.js"
 import { ModalFrame, MODAL_FRAME_HORIZONTAL_INSET } from "../../components/modal/modal-frame.js"
 import { useModalDimensions } from "../../components/modal/use-modal-dimensions.js"
+import { ModalFooter } from "../../components/modal/modal-footer.js"
 import { useTheme } from "../../context/theme.js"
 import { MarkdownBody } from "../../transcript/output-blocks/markdown/markdown-body.js"
 import { SIDE_QUESTION_COMMAND_NAME } from "../../../protocol/modules/side-question.js"
+
+const SIDE_QUESTION_CONTROLS = "enter send · shift+enter new line · tab actions · esc close"
 
 /** A bounded answer viewport leaves the follow-up composer and actions visible. */
 export function SideQuestionModal(props: { model: SideQuestionModel }) {
@@ -40,7 +43,7 @@ export function SideQuestionModal(props: { model: SideQuestionModel }) {
     <Show when={props.model.running()}><text flexShrink={0} fg={theme.textMuted}>Answering...</text></Show>
     <Show when={state() === "stopped"}><text flexShrink={0} fg={theme.warning}>Stopped</text></Show>
     <Show when={state() === "error"}><text flexShrink={0} fg={theme.error}>{props.model.request()?.error ?? "The side question failed."}</text></Show>
-    <text flexShrink={0} fg={theme.textMuted}>{props.model.pending() ?? (compact() ? "Enter sends · Tab actions · Esc" : "Enter sends · Shift+Enter adds a line · Tab selects actions · Esc closes")}</text>
+    <ModalFooter rows={[props.model.pending() ?? SIDE_QUESTION_CONTROLS]} align="left" />
     <box flexShrink={0}>
       <ComposerBody theme={theme} width={modalWidth() - MODAL_FRAME_HORIZONTAL_INSET} lines={3} text={props.model.draft()} placeholder="Ask a question or follow up" attach={props.model.attach} onSubmit={() => { if (canAsk()) void props.model.ask() }} />
     </box>

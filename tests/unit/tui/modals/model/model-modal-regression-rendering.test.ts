@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { modelAssignmentText, modelLabelColumn, modelText, providerChainText } from "../../../../../src/tui/modals/model/model-modal-text.js";
 import { contextLine } from "../../../../../src/tui/modals/model/model-modal-chrome.js";
 import { displayWidth } from "../../../../../src/tui/terminal/text.js";
-import { styledTextContent, theme } from "./_model-modal-fixtures";
+import { fakeRow, styledTextContent, theme } from "./_model-modal-fixtures";
 import type { ModelOptionRow } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js";
 
 import { roleSlot } from "../../../../../src/orchestration/config/models/role-selection.js";
@@ -145,6 +145,15 @@ test("catalog publication keeps model renderables and the top visible model afte
         expect(frame).toContain(shortcut);
       }
     }
+    // The compact assignment row is still wider than a 40 column frame, so
+    // its hints wrap, each whole, and the frame stays on screen (PI-INTERACTION-192).
+    setState((previous) => ({
+      ...previous, view: { kind: "assignments" }, query: "", cursor: 0,
+      assignmentItems: [{ kind: "assignment", row: fakeRow("reviewer", "Reviewer"), depth: 0, disclosure: { id: "reviewer", interaction: "primary-and-disclosure", expanded: true } }],
+    }));
+    await result.renderOnce();
+    const assignmentFrame = result.captureCharFrame();
+    for (const shown of ["enter edit", "space collapse", "ctrl+r reset", "esc close", "╰"]) expect(assignmentFrame).toContain(shown);
   } finally { result.renderer.destroy(); }
 });
 test("the picker says it is loading, then opens with the current row in view", async () => {

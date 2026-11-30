@@ -171,6 +171,13 @@ describe("workflow full-size card", () => {
     expect(frame()).toContain("↑↓ select · enter open · → expand · ← fold · esc back")
   })
 
+  it("wraps the keys whole onto more lines in a 40 column terminal (PI-INTERACTION-192)", async () => {
+    const { frame } = await renderCard(mapRun(), {}, {}, 40)
+    expect(frame()).toContain("↑↓ select · enter open")
+    expect(frame()).toContain("→ expand · ← fold · esc back")
+    expect(frame()).toContain("╰")
+  })
+
   it("moves the selection with Up and Down, opens an agent with Enter, folds and expands a phase, and goes back to the chat", async () => {
     const { key, selected, events } = await renderCard(mapRun())
     // The selection starts on the phase that runs.

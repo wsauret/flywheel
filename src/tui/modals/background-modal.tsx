@@ -63,7 +63,7 @@ function FilterToggle(props: { filter: BackgroundIndexFilter; onFilter: (filter:
 
 export function BackgroundModal(props: BackgroundModalProps) {
   const { theme } = useTheme()
-  const { modalWidth, listMaxHeight } = useModalDimensions(MODAL_FRAME_WIDTHS.background)
+  const { modalWidth, listMaxHeight } = useModalDimensions(MODAL_FRAME_WIDTHS.background, { footerRows: () => [MODAL_CONTROL_COPY.background[0]] })
   const [viewport, setViewport] = createSignal<ScrollBoxRenderable>()
   useListSelectionReveal({
     viewport,

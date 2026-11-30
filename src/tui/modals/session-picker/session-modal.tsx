@@ -45,7 +45,7 @@ const SESSION_MODAL_MAX_HEIGHT = 64
 
 export function SessionModal(props: SessionModalProps) {
   const { theme } = useTheme()
-  const { modalWidth, listMaxHeight, termWidth } = useModalDimensions(MODAL_FRAME_WIDTHS.session, SESSION_MODAL_RESERVED_ROWS, SESSION_MODAL_MAX_HEIGHT)
+  const { modalWidth, listMaxHeight, termWidth } = useModalDimensions(MODAL_FRAME_WIDTHS.session, { reservedRows: SESSION_MODAL_RESERVED_ROWS, maxHeight: SESSION_MODAL_MAX_HEIGHT })
   const layout = createMemo(() => {
     const contentWidth = Math.max(0, modalWidth() - MODAL_FRAME_HORIZONTAL_INSET)
     return computeResponsivePaneLayout(termWidth(), contentWidth, listMaxHeight(), sessionListMinHeight(contentWidth, props.renaming, props.result.capped))

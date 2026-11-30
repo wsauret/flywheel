@@ -276,4 +276,21 @@ describe("BackgroundModal", () => {
       rendered.renderer.destroy()
     }
   })
+
+  it.each([[40, 24], [80, 24]])("wraps the footer whole and keeps the frame on a %sx%s screen (PI-INTERACTION-192)", async (width, height) => {
+    const entries = Array.from({ length: 30 }, (_, index) => entry({ id: `tool-${index}`, title: `Process ${index}` }))
+    const result = flattenWithCategories(entries.map((value) => ({ id: value.row.id, title: value.row.title, value })), false)
+    const rendered = await testRender(() => <ThemeProvider mode="dark">
+      <box width="100%" height="100%" alignItems="center" justifyContent="center">
+        <BackgroundModal {...MODAL_ACTIONS} result={result} cursor={0} tail={() => undefined} />
+      </box>
+    </ThemeProvider>, { width, height })
+    try {
+      await rendered.renderOnce()
+      const screen = rendered.captureCharFrame()
+      for (const shown of ["╭", "╰", "space output", "enter open", "x end", "a all", "↑↓ navigate", "esc close"]) expect(screen).toContain(shown)
+    } finally {
+      rendered.renderer.destroy()
+    }
+  })
 })

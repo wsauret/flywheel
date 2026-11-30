@@ -1,9 +1,9 @@
-import type { SessionLifecycleState } from "../../../../orchestration/session/metadata/types.js"
-import type { AgentState } from "../../../hooks/state/shell-state.js"
-
 export interface KeyHintSpec {
   key: string
   label: string
+  /** The shorter name a hint line shows before it drops any hint
+   *  (PI-INTERACTION-192). */
+  shortLabel?: string
   separatorStyle?: "border"
 }
 
@@ -34,22 +34,15 @@ export function keyHintPlainText(hints: readonly KeyHintSpec[]): string {
 
 interface PrimaryKeyHintState {
   hasPendingQuestion: boolean
-  agentState: AgentState
-  sessionState: SessionLifecycleState | null
 }
 
+/** Escape cancels a pending question; otherwise the bar names no Escape
+ *  action, because Escape only interrupts running work. */
 export function primaryKeyHints(state: PrimaryKeyHintState): readonly KeyHintSpec[] {
-  if (state.hasPendingQuestion) {
-    return [{ key: "esc", label: "cancel" }]
-  }
-  if (state.agentState === "active") return []
-  if (state.sessionState === "inactive") {
-    return [{ key: "esc", label: "dismiss" }]
-  }
-  return []
+  return state.hasPendingQuestion ? [{ key: "esc", label: "cancel" }] : []
 }
 
-export function shouldShowGlobalHints(state: Pick<PrimaryKeyHintState, "hasPendingQuestion">): boolean {
+export function shouldShowGlobalHints(state: PrimaryKeyHintState): boolean {
   return !state.hasPendingQuestion
 }
 

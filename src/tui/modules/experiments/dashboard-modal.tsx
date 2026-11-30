@@ -14,7 +14,7 @@ import { renderDashboardLines } from "./dashboard-lines.js"
 export function ExperimentDashboardModal(props: TuiSurfaceProps) {
   const { theme } = useTheme()
   // oxlint-disable-next-line solid/reactivity -- the surface's declared frame width is fixed for the modal's lifetime
-  const { modalWidth, listMaxHeight } = useModalDimensions(props.width, 9, 30)
+  const { modalWidth, listMaxHeight } = useModalDimensions(props.width, { reservedRows: 8, maxHeight: 30, footerRows: () => props.controls })
   const contentWidth = createMemo(() => Math.max(20, modalCopyLimit(modalWidth())))
   const view = () => props.read(experimentViewDomain)
   const lines = createMemo(() => {

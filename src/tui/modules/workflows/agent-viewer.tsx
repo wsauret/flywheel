@@ -247,7 +247,7 @@ export function WorkflowAgentViewer(props: WorkflowAgentViewerProps) {
         messaging={{ admits: messageable, shown: composerOpen, send }} placeholder={address()?.placeholder ?? ""} controls={() => ({})}
         initialMessageLabel={(block) => { const shown = model(); return shown === undefined ? "Request" : workflowBriefLine(shown, block) }}
         header={<WorkflowAgentHeader model={model} seat={seat} now={now} control={agentControl} />}
-        navigation={<box flexDirection="row" gap={1} flexShrink={0}>
+        navigation={<box flexDirection="row" flexWrap="wrap" columnGap={1} flexShrink={0}>
         <Button label="Back" hotkey="← esc" muted onPress={props.onBack} />
         <Button label="Close" muted onPress={props.onClose} />
         <Show when={canMove()}><Button label={model()?.next ?? NEXT_AGENT_LABEL} hotkey="tab" muted onPress={() => move(1)} /></Show>

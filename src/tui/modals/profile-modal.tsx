@@ -18,7 +18,7 @@ interface ProfileModalProps {
 
 export function ProfileModal(props: ProfileModalProps) {
   const { theme } = useTheme()
-  const { modalWidth, listMaxHeight } = useModalDimensions(MODAL_FRAME_WIDTHS.profile)
+  const { modalWidth, listMaxHeight } = useModalDimensions(MODAL_FRAME_WIDTHS.profile, { footerRows: () => MODAL_CONTROL_COPY.profile })
 
   return (
     <ModalFrame title={KERNEL_COMMAND_NAMES.profile} width={modalWidth()} onClose={() => props.onClose()}>

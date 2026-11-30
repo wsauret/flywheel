@@ -28,7 +28,7 @@ export interface ComposerBorderLayoutInput {
   /** How many listed chats other than the one in front need the person. */
   needsYouCount?: number
   changesLabel?: string
-  /** esc cancel / interrupt / dismiss; dropped only as the last resort. */
+  /** esc cancel while a question is pending; dropped only as the last resort. */
   primaryHints: readonly KeyHintSpec[]
   showGlobalHints: boolean
   activeSessionCount: number
@@ -39,6 +39,8 @@ export interface ComposerBorderLayoutInput {
   /** ctrl+n / ctrl+w tab verbs: the persistent tab-is-session teaching surface. */
   newHint: KeyHintSpec | undefined
   closeHint: KeyHintSpec | undefined
+  /** The tab.next chord; shown only while two or more tabs are open. */
+  switchHint: KeyHintSpec
   sessionsHint: KeyHintSpec | undefined
 }
 
@@ -54,12 +56,19 @@ export interface ComposerBorderLayout {
   sessionsClickHint: KeyHintSpec | null
 }
 
+/** The hint as the bar shows it, with the name it chose. */
+function shownHint({ shortLabel, ...hint }: KeyHintSpec, short: boolean): KeyHintSpec {
+  return short && shortLabel !== undefined ? { ...hint, label: shortLabel } : hint
+}
+
 export interface ComposerBorderUpdate {
   readonly label: string
   readonly tone: "error" | "success"
 }
 
-/** Removal hierarchy on width pressure (first dropped → last dropped):
+/** The bar stays one line (PI-INTERACTION-192). Each level first tries full
+ *  names, then each hint's shortLabel, and only then drops the next hint.
+ *  Removal hierarchy on width pressure (first dropped → last dropped):
  *    Tab switch → new/close tab verbs → ctrl+s sessions → ctrl+r resume →
  *    primary hints.
  *  Resume outlives the tab verbs and sessions because it is the one control
@@ -92,10 +101,10 @@ export function computeComposerBorderLayout(input: ComposerBorderLayoutInput): C
   const changesLabel = input.changesLabel && usedWithModules + (usedWithModules > 0 ? 3 : 0) + input.changesLabel.length <= contentWidth ? input.changesLabel : undefined
 
   const tabHint: KeyHintSpec | undefined =
-    input.showGlobalHints && input.activeSessionCount >= 2 ? { key: "tab", label: "switch", separatorStyle: "border" } : undefined
+    input.showGlobalHints && input.activeSessionCount >= 2 ? { ...input.switchHint, separatorStyle: "border" } : undefined
   const sessionsHint: KeyHintSpec | undefined =
     input.sessionsHint
-      ? { key: input.sessionsHint.key, label: sessionCountLabel(input.sessionCount) }
+      ? { key: input.sessionsHint.key, label: sessionCountLabel(input.sessionCount), shortLabel: input.sessionsHint.label }
       : undefined
   const tabVerbHints: readonly KeyHintSpec[] = input.showGlobalHints
     ? [input.newHint, input.closeHint].filter((hint): hint is KeyHintSpec => hint !== undefined)
@@ -113,20 +122,24 @@ export function computeComposerBorderLayout(input: ComposerBorderLayoutInput): C
   ]
 
   for (const level of levels) {
-    const hints: KeyHintSpec[] = level.primary ? [...input.primaryHints] : []
-    if (level.resume && resumeHint) hints.push(resumeHint)
-    if (level.verbs) hints.push(...tabVerbHints)
-    if (level.tab && tabHint) hints.push(tabHint)
-    if (level.sessions && sessionsHint) hints.push(sessionsHint)
-    if (keyHintPlainText(hints).length <= contentWidth) {
-      return {
-        modelLabel,
-        update,
-        composerStatus,
-        ...(needsYouLabel ? { needsYouLabel } : {}),
-        changesLabel,
-        hints,
-        sessionsClickHint: level.sessions && sessionsHint ? sessionsHint : null,
+    const specs: KeyHintSpec[] = level.primary ? [...input.primaryHints] : []
+    if (level.resume && resumeHint) specs.push(resumeHint)
+    if (level.verbs) specs.push(...tabVerbHints)
+    if (level.tab && tabHint) specs.push(tabHint)
+    if (level.sessions && sessionsHint) specs.push(sessionsHint)
+    for (const short of [false, true]) {
+      const hints = specs.map((spec) => shownHint(spec, short))
+      if (keyHintPlainText(hints).length <= contentWidth) {
+        return {
+          modelLabel,
+          update,
+          composerStatus,
+          ...(needsYouLabel ? { needsYouLabel } : {}),
+          changesLabel,
+          hints,
+          // The sessions hint is always last when its level includes it.
+          sessionsClickHint: level.sessions && sessionsHint ? hints.at(-1) ?? null : null,
+        }
       }
     }
   }

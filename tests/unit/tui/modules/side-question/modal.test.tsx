@@ -233,7 +233,7 @@ test("surface owns typing, close, session-switch cleanup and stale request ident
   } finally { rendered.renderer.destroy(); dispose() }
 })
 
-test.each([{ width: 100, height: 18 }, { width: 42, height: 24 }, { width: 42, height: 20 }, { width: 90, height: 35 }])("side question keeps answer, request status and controls visible at $width by $height", async (size) => {
+test.each([{ width: 100, height: 18 }, { width: 42, height: 24 }, { width: 42, height: 20 }, { width: 90, height: 35 }, { width: 40, height: 24 }, { width: 80, height: 24 }])("side question keeps answer, request status and controls visible at $width by $height", async (size) => {
   const [view, setView] = createSignal<SideQuestionView>({ revision: 1, exchanges: [], current: { id: "live", question: "Question", answer: Array.from({ length: 80 }, (_, index) => `Answer line ${index}`).join("\n"), state: "running" } })
   const requests: unknown[] = []
   const answered = async (request: FrontendMutation) => { requests.push(request); return { ok: true as const } }
@@ -250,6 +250,8 @@ test.each([{ width: 100, height: 18 }, { width: 42, height: 24 }, { width: 42, h
     await rendered.renderOnce()
     const frame = rendered.captureCharFrame()
     for (const label of ["Answer line", "Answering...", "Ask", "Copy", "Clear", "Stop", "Keep as fork", "Close", "Ask a question"]) expect(frame).toContain(label)
+    // Every key stays whole, the new line key included (PI-INTERACTION-192).
+    for (const hint of ["enter send", "shift+enter new line", "tab actions", "esc close"]) expect(frame).toContain(hint)
     if (!model) throw new Error("Model did not mount")
     model.scroll.scrollTo(30)
     await rendered.renderOnce()

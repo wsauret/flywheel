@@ -19,7 +19,7 @@ interface CommandPaletteProps {
 
 export function CommandPalette(props: CommandPaletteProps) {
   const { theme } = useTheme()
-  const { modalWidth, listMaxHeight } = useModalDimensions(MODAL_FRAME_WIDTHS.commands)
+  const { modalWidth, listMaxHeight } = useModalDimensions(MODAL_FRAME_WIDTHS.commands, { footerRows: () => [MODAL_CONTROL_COPY.commands[0]] })
 
   return (
     <ModalFrame title={KERNEL_COMMAND_NAMES.help} width={modalWidth()} onClose={() => props.onClose()}>

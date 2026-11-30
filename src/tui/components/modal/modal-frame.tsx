@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 
-import { Show, type JSX } from "solid-js"
+import { createContext, createMemo, Show, useContext, type JSX } from "solid-js"
 import { useTheme } from "@tui/context/theme"
 import { Button } from "@tui/components/controls/button"
 import { OpaqueBox } from "@tui/components/layout/opaque-box"
@@ -18,6 +18,18 @@ const CLOSE_GAP = 2
 /** The columns that the close affordance takes on the title row, with its
  *  gap. A caller that fits its own title content to the row leaves them. */
 export const MODAL_FRAME_CLOSE_WIDTH = CLOSE_GAP + 1
+
+const ModalContentWidth = createContext<() => number>()
+
+/** The columns inside the nearest {@link ModalFrame}: its width less its
+ *  border and side padding. The accessor throws outside a frame. */
+export function useModalContentWidth(): () => number {
+  const width = useContext(ModalContentWidth)
+  return () => {
+    if (width === undefined) throw new Error("useModalContentWidth must be used within ModalFrame")
+    return width()
+  }
+}
 
 /** Every session viewer shares this size so layout does not move between them. */
 export function sessionViewerBodyHeight(terminalHeight: number): number {
@@ -45,6 +57,9 @@ export function ModalFrame(props: {
   width: number
   /** Optional bounded layout for bodies with a flexible viewport. */
   height?: number
+  /** The most rows the frame takes. A body that sets flexShrink gives up
+   *  rows first, so a tall body never pushes the footer off screen. */
+  maxHeight?: number
   onClose: () => void
   /** Receives bubbled clicks so an editor can finish when the person leaves its field. */
   onMouseDown?: () => void
@@ -68,9 +83,10 @@ export function ModalFrame(props: {
 }) {
   const { theme } = useTheme()
   const accent = () => props.accentColor ?? theme.primary
+  const contentWidth = createMemo(() => props.width - MODAL_FRAME_HORIZONTAL_INSET)
   return (
-    <OpaqueBox flexDirection="column" borderColor={accent()} border={["top", "bottom", "left", "right"]} borderStyle="rounded" paddingLeft={MODAL_SIDE_PADDING} paddingRight={MODAL_SIDE_PADDING} paddingTop={1} paddingBottom={1} width={props.width} height={props.height} gap={props.gap} onMouseDown={props.onMouseDown}>
-      <box flexDirection="row" flexShrink={props.height === undefined ? undefined : 0} justifyContent="space-between">
+    <OpaqueBox flexDirection="column" borderColor={accent()} border={["top", "bottom", "left", "right"]} borderStyle="rounded" paddingLeft={MODAL_SIDE_PADDING} paddingRight={MODAL_SIDE_PADDING} paddingTop={1} paddingBottom={1} width={props.width} height={props.height} maxHeight={props.maxHeight} gap={props.gap} onMouseDown={props.onMouseDown}>
+      <box flexDirection="row" flexShrink={props.height === undefined && props.maxHeight === undefined ? undefined : 0} justifyContent="space-between">
         <Show when={props.back}>{(back) => <box flexShrink={0} paddingRight={1}><Button label={backText(back().label)} muted onPress={() => back().onPress()} /></box>}</Show>
         <Show when={props.titleContent} fallback={<text fg={accent()} attributes={BOLD} flexShrink={1} minWidth={0} overflow="hidden" wrapMode="none">{props.title}</text>}>
           <box flexShrink={1} minWidth={0} overflow="hidden">{props.titleContent}</box>
@@ -78,7 +94,7 @@ export function ModalFrame(props: {
         <Show when={props.titleAccessory}><box flexDirection="row" flexGrow={1} flexShrink={0} justifyContent="flex-end" gap={1} paddingLeft={1}>{props.titleAccessory}</box></Show>
         <box selectable={false} flexShrink={0} paddingLeft={CLOSE_GAP} onMouseDown={() => { if (!props.closeDisabled) props.onClose() }}><text selectable={false} fg={theme.textMuted}>x</text></box>
       </box>
-      {props.children}
+      <ModalContentWidth.Provider value={contentWidth}>{props.children}</ModalContentWidth.Provider>
     </OpaqueBox>
   )
 }

@@ -210,7 +210,7 @@ it("renders one styled header per file with a collapsed net diff that Enter expa
     expect(frame()).toContain("line 20")
     expect(frame()).not.toContain("line 21")
     expect(frame()).toContain("+10 lines (click to expand)")
-    expect(frame()).toContain("Up/Down file | Enter expand | v Viewed | u Undo | PgUp/PgDn scroll | Esc close")
+    expect(frame()).toContain("Up/Down file · Enter expand · v Viewed · u Undo · PgUp/PgDn scroll · Esc close")
     h.modal.input({ name: "return" })
     await view.render()
     expect(frame()).toContain("line 30")

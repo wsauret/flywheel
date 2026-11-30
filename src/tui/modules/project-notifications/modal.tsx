@@ -30,7 +30,7 @@ export function NotificationsModal(props: TuiSurfaceProps) {
   const { theme } = useTheme()
   const [scrollbox, setScrollbox] = createSignal<ScrollBoxRenderable>()
   // oxlint-disable-next-line solid/reactivity -- the surface's declared frame width is fixed for the modal's lifetime
-  const { modalWidth, listMaxHeight } = useModalDimensions(props.width)
+  const { modalWidth, listMaxHeight } = useModalDimensions(props.width, { footerRows: () => props.controls })
   const notifications = createMemo(() => visibleRows(props.read))
   const cursor = createMemo(() => notificationCursor(props.read))
   const rowHeights = createMemo(() => {

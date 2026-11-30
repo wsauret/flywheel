@@ -22,9 +22,11 @@ import { workflowFullCardRows, type WorkflowCardAction, type WorkflowCardRow, ty
 import { hitsDrawnContent } from "@tui/terminal/content-hit.js"
 
 const NO_ROWS: WorkflowFullCardRows = { rows: [], bar: undefined }
+const CARD_VIEWER_KEYS = "↑↓ select · enter open · → expand · ← fold · esc back"
 import { bindStyledTextContent } from "@tui/context/find/reactive-text.js"
 import { displayWidth, shareWidth, truncateToWidth } from "@tui/terminal/text.js"
 import { Button } from "@tui/components/controls/button.js"
+import { ModalFooter } from "@tui/components/modal/modal-footer.js"
 import { ModalFrame, MODAL_FRAME_CLOSE_WIDTH, MODAL_FRAME_HORIZONTAL_INSET, modalFrameBackWidth, sessionViewerBodyHeight, sessionViewerWidth } from "@tui/components/modal/modal-frame.js"
 
 type KeyEvent = { name: string; ctrl?: boolean; meta?: boolean; shift?: boolean; preventDefault?: () => void }
@@ -259,7 +261,7 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
       </Show>
       <box height={1} flexShrink={0} />
       <Show when={rows().bar}>{(bar) => <text ref={bindStyledTextContent(() => new StyledText([...bar().content(false)]))} wrapMode="none" overflow="hidden" flexShrink={0} />}</Show>
-      <text fg={theme.textMuted} wrapMode="none" overflow="hidden" flexShrink={0}>{"  ↑↓ select · enter open · → expand · ← fold · esc back"}</text>
+      <box paddingLeft={2} flexShrink={0}><ModalFooter rows={[CARD_VIEWER_KEYS]} align="left" width={contentWidth() - 2} /></box>
     </box>
   </ModalFrame>
 }

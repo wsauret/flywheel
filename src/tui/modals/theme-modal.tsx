@@ -19,7 +19,8 @@ interface ThemeModalProps {
 
 export function ThemeModal(props: ThemeModalProps) {
   const { theme } = useTheme()
-  const { modalWidth, listMaxHeight } = useModalDimensions(MODAL_FRAME_WIDTHS.theme)
+  const footerRows = () => [`${props.saving ? "Saving... · " : ""}${MODAL_CONTROL_COPY.theme[0]}`]
+  const { modalWidth, listMaxHeight } = useModalDimensions(MODAL_FRAME_WIDTHS.theme, { footerRows })
 
   return (
     <ModalFrame title={settingCatalogRow("theme").label} width={modalWidth()} onClose={() => props.onClose()}>
@@ -31,7 +32,7 @@ export function ThemeModal(props: ThemeModalProps) {
         theme={theme}
         listMaxHeight={listMaxHeight()}
         onRowClick={props.onRowClick}
-        footerRows={[`${props.saving ? "Saving... · " : ""}${MODAL_CONTROL_COPY.theme[0]}`]}
+        footerRows={footerRows()}
       />
     </ModalFrame>
   )

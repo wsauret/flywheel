@@ -68,7 +68,7 @@ interface StreamingToolTextById {
   [toolUseId: string]: ToolStreamingText
 }
 
-export type AgentState = "idle" | "active"
+type AgentState = "idle" | "active"
 
 export type ForegroundTarget =
   | { readonly kind: "session"; readonly sessionId: string }

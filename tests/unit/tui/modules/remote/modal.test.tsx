@@ -169,6 +169,14 @@ it("offers repair when an installed build cannot read process initiation", async
   const text = await renderedText({ ...baseView, processInitiation: "unavailable" })
   expect(text).toContain("unavailable · press i to repair")
   expect(text).toContain("i repair")
+  // A 40 column terminal moves the reading under its label and wraps the
+  // footer, each hint whole, and the frame stays on screen (PI-INTERACTION-192).
+  const narrow = await renderModal({ ...baseView, processInitiation: "unavailable" }, 40, 24)
+  try {
+    await narrow.renderOnce()
+    const frame = narrow.captureCharFrame()
+    for (const hint of ["press i to repair", "p pair", "r rename", "d unpair", "↑↓ navigate", "i repair", "esc close", "╰"]) expect(frame).toContain(hint)
+  } finally { narrow.renderer.destroy() }
 })
 
 it("shows each process initiation action explicitly", async () => {
@@ -302,6 +310,53 @@ it.each(fitCases)("keeps the whole modal and its footer on a %dx%d screen while 
     }
     expect(frame).toContain("esc close")
     expect(frame).toContain("╰")
+  } finally {
+    result.renderer.destroy()
+  }
+})
+
+// On a 40x24 screen the body scrolls and the footer, each hint whole, and the
+// bottom border stay on screen (PI-INTERACTION-192).
+it.each<[string, RuntimeRemoteView, readonly string[]]>([
+  ["a pairing window", { ...baseView, pairing: { windowId: "w", code: `https://remote.flywl.sh/#p=1.${"abcDEF0123456789".repeat(8)}`, expiresAt: 60_000 }, lastError: accountFault }, ["c cancel", "esc close"]],
+  ["an account fault and the lingering notice", { ...baseView, ...lingering, lastError: longProblem }, ["p pair", "r rename", "d unpair", "↑↓ navigate", "i turn off", "esc close"]],
+])("keeps the footer and the frame on a 40x24 screen with %s", async (_shows, view, hints) => {
+  const result = await renderModal(view, 40, 24)
+  try {
+    await result.renderOnce()
+    const frame = result.captureCharFrame()
+    for (const shown of [...hints, "╰"]) expect(frame).toContain(shown)
+  } finally {
+    result.renderer.destroy()
+  }
+})
+
+it.each([56, 57])("shows the whole process initiation reading beside its label at %d columns", async (width) => {
+  const result = await renderModal(baseView, width, 30)
+  try {
+    await result.renderOnce()
+    expect(result.captureCharFrame()).toContain("off · press i to turn on")
+  } finally {
+    result.renderer.destroy()
+  }
+})
+
+it("keeps the footer height while a rename starts on a 40 column screen (PI-INTERACTION-062)", async () => {
+  const [rename, setRename] = createSignal<{ deviceId: string; presentation: { value: string; cursor: number; selection: null; preferredVisualColumn: null } } | undefined>(undefined)
+  const result = await testRender(() => createComponent(ThemeProvider, {
+    mode: "dark",
+    get children() {
+      return createComponent(RemoteModal, { view: baseView, now: 0, cursor: 0, currentProjectRoot: "/repo", get rename() { return rename() }, processInitiationPending: false, onSelect: () => {}, onClose: () => {} })
+    },
+  }), { width: 40, height: 24 })
+  try {
+    await result.renderOnce()
+    const bottom = () => result.captureCharFrame().split("\n").findIndex((line) => line.includes("╰"))
+    const before = bottom()
+    setRename({ deviceId: "d1", presentation: { value: "Alice", cursor: 5, selection: null, preferredVisualColumn: null } })
+    await result.renderOnce()
+    expect(result.captureCharFrame()).toContain("enter/esc done · tab back")
+    expect(bottom()).toBe(before)
   } finally {
     result.renderer.destroy()
   }

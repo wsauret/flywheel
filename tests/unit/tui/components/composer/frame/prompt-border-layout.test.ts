@@ -472,7 +472,20 @@ describe("computeComposerBorderLayout", () => {
     const fits = computeComposerBorderLayout({ ...baseInput, terminalWidth: 82 })
     expect(fits.hints.map((h) => h.label)).toEqual(["cancel", "new", "close tab", "switch", "5 sessions"])
     const boundary = computeComposerBorderLayout({ ...baseInput, terminalWidth: 81 })
-    expect(boundary.hints.map((h) => h.label)).toEqual(["cancel", "new", "close tab", "5 sessions"])
+    expect(boundary.hints.map((h) => h.label)).toEqual(["cancel", "new", "close tab", "switch", "sessions"])
+  })
+
+  it("shortens hint names before it drops a hint (PI-INTERACTION-192)", () => {
+    // The short set is 75 cells, so it still fits at terminalWidth 80.
+    const shortened = computeComposerBorderLayout({ ...baseInput, terminalWidth: 80 })
+    expect(shortened.hints.map((h) => `${h.key} ${h.label}`)).toEqual(["esc cancel", "ctrl+n new", "ctrl+w close tab", "tab switch", "ctrl+s sessions"])
+    expect(shortened.sessionsClickHint).toEqual({ key: "ctrl+s", label: "sessions" })
+    expect(shortened.sessionsClickHint).toBe(shortened.hints.at(-1)!)
+
+    // Only when the short set has no room does a hint drop, and the remaining
+    // hints show their full names again while they fit.
+    expect(computeComposerBorderLayout({ ...baseInput, terminalWidth: 79 }).hints.map((h) => h.label)).toEqual(["cancel", "new", "close tab", "5 sessions"])
+    expect(computeComposerBorderLayout({ ...baseInput, terminalWidth: 66 }).hints.map((h) => h.label)).toEqual(["cancel", "new", "close tab", "sessions"])
   })
 
   it("drops ctrl+s sessions before primary hints", () => {

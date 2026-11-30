@@ -32,9 +32,25 @@ interface SettingsModalProps {
 export function SettingsModal(props: SettingsModalProps) {
   const wrappedLineCount = useWrappedLineCount()
   const { theme } = useTheme()
-  const { modalWidth, listMaxHeight } = useModalDimensions(MODAL_FRAME_WIDTHS.settings)
-  const rowContentWidth = createMemo(() => Math.max(0, modalWidth() - 9))
   const visibleItems = createMemo<readonly SettingsVisibleRow[]>(() => props.view.kind === "list" ? props.view.rows : [])
+  const footerControls = createMemo(() => {
+    if (props.view.kind !== "list") return MODAL_CONTROL_COPY.settings.list
+    if (props.view.label !== undefined) return MODAL_CONTROL_COPY.settings.group
+    const row = visibleItems()[props.cursor]
+    return row?.disclosure === undefined ? MODAL_CONTROL_COPY.settings.list : `${modalDisclosureHelp(row.disclosure)} · ↑↓ navigate · esc close`
+  })
+  /** The footer rows of the views that hold a list. */
+  const footerRows = createMemo((): readonly string[] => {
+    const view = props.view
+    if (view.kind === "multiselect") return [MODAL_CONTROL_COPY.settings.multiselect, ""]
+    if (view.kind === "single-select") return [MODAL_CONTROL_COPY.settings.singleSelect, view.hotkeyHint ?? ""]
+    if (view.kind === "confirmation") return [MODAL_CONTROL_COPY.settings.confirmation]
+    return [footerControls()]
+  })
+  // Frame chrome (5), the spacer, the filter and its padding (2), and under
+  // the list its padding and the description (2).
+  const { modalWidth, listMaxHeight } = useModalDimensions(MODAL_FRAME_WIDTHS.settings, { reservedRows: 10, footerRows })
+  const rowContentWidth = createMemo(() => Math.max(0, modalWidth() - 9))
   const valueColumn = createMemo(() => {
     const rows = visibleItems().filter((row): row is SettingsValueRow => row.kind !== "separator")
     // A nested row's label starts `depth * 2` columns further right, so its
@@ -54,12 +70,6 @@ export function SettingsModal(props: SettingsModalProps) {
   // The description wraps, so the list gives up each line past the first
   // and the whole modal still fits the terminal.
   const listHeight = createMemo(() => Math.max(1, listMaxHeight() - (wrappedLineCount(footerDescription() || " ", Math.max(1, modalWidth() - 8)) - 1)))
-  const footerControls = createMemo(() => {
-    if (props.view.kind !== "list") return MODAL_CONTROL_COPY.settings.list
-    if (props.view.label !== undefined) return MODAL_CONTROL_COPY.settings.group
-    const row = visibleItems()[props.cursor]
-    return row?.disclosure === undefined ? MODAL_CONTROL_COPY.settings.list : `${modalDisclosureHelp(row.disclosure)} · ↑↓ navigate · esc close`
-  })
   const [scrollboxRef, setScrollboxRef] = createSignal<ScrollBoxRenderable>()
   const listScroll = createModalScrollController()
   onCleanup(listScroll.detach)
@@ -116,7 +126,7 @@ export function SettingsModal(props: SettingsModalProps) {
               <box paddingTop={1} flexDirection="column" alignItems="center">
                 {/* A reason can be longer than one line, so it wraps whole instead of losing its end. */}
                 <text fg={theme.textMuted} wrapMode="word">{footerDescription() || " "}</text>
-                <ModalFooter rows={[footerControls()]} />
+                <ModalFooter rows={footerRows()} />
               </box>
             </>
           )}
@@ -136,7 +146,7 @@ export function SettingsModal(props: SettingsModalProps) {
                 theme={theme}
                 listMaxHeight={listMaxHeight()}
                 onRowClick={props.onToggle}
-                footerRows={[MODAL_CONTROL_COPY.settings.multiselect, ""]}
+                footerRows={footerRows()}
               />
             </>
           )}
@@ -156,7 +166,7 @@ export function SettingsModal(props: SettingsModalProps) {
                 theme={theme}
                 listMaxHeight={listMaxHeight()}
                 onRowClick={props.onSelect}
-                footerRows={[MODAL_CONTROL_COPY.settings.singleSelect, view().hotkeyHint ?? ""]}
+                footerRows={footerRows()}
               />
             </>
           )}

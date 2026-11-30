@@ -4,29 +4,13 @@ import { keyHintPlainText, keyHintSeparatorBefore, primaryKeyHints, sessionCount
 
 describe("key hint row state", () => {
   it("shows only question cancellation while a question dock is pending", () => {
-    expect(primaryKeyHints({
-      hasPendingQuestion: true,
-      agentState: "active",
-      sessionState: "active",
-    })).toEqual([{ key: "esc", label: "cancel" }])
+    expect(primaryKeyHints({ hasPendingQuestion: true })).toEqual([{ key: "esc", label: "cancel" }])
     expect(shouldShowGlobalHints({ hasPendingQuestion: true })).toBe(false)
   })
 
-  it("keeps active-agent interrupt guidance out of the footer", () => {
-    expect(primaryKeyHints({
-      hasPendingQuestion: false,
-      agentState: "active",
-      sessionState: "active",
-    })).toEqual([])
+  it("names no Escape action without a pending question, because Escape only interrupts running work", () => {
+    expect(primaryKeyHints({ hasPendingQuestion: false })).toEqual([])
     expect(shouldShowGlobalHints({ hasPendingQuestion: false })).toBe(true)
-  })
-
-  it("shows dismiss for inactive sessions", () => {
-    expect(primaryKeyHints({
-      hasPendingQuestion: false,
-      agentState: "idle",
-      sessionState: "inactive",
-    })).toEqual([{ key: "esc", label: "dismiss" }])
   })
 
   it("uses wide separators around hints marked with border separator style", () => {

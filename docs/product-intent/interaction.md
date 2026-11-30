@@ -316,6 +316,10 @@ In the terminal Sessions modal, letters always go to the search box. Each row ac
 
 On every client, the session list shows every action a row offers, and the user can see each action's name and, in the terminal, its key. A narrow layout shortens the names and then wraps them onto more lines. It never drops or cuts an action. In the terminal, the shortcuts list also names every Sessions modal key.
 
+## PI-INTERACTION-192: Terminal key hints are never cut
+
+In the terminal, every key hint line shortens its names and then wraps whole hints onto more lines. It never cuts a hint. This covers modal footers, the workflow card footer, and every other hint line. The one exception is the one-line hint bar under the prompt. It shortens names first and drops a hint only when the line still has no room. The shortcuts list names every hint that it can drop.
+
 ## PI-INTERACTION-030: Files are mentioned from a picker on every client
 
 In the terminal and web client, typing an at sign in the composer lists matching project files and folders, best match first. It never offers ignored files, Flywheel's own state, or the repository's object store. Enter, Tab, or a click inserts a mention: an at sign and the file's project-relative path, quoted when it holds a space, then a space. The agent reads exactly that file. A bare at sign lists the top level, folders first. Picking a folder inserts its mention with a closing slash and lists the folder's contents. Escape closes the list and leaves what was typed.

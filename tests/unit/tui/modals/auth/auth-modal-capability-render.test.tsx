@@ -94,7 +94,7 @@ describe("AuthModal capability detail", () => {
     }
   })
 
-  it("asks the paid-use question in plain words inside a closable frame", async () => {
+  async function renderPaidUseQuestion(size: { width: number; height: number }) {
     const account = { instanceId: "account-1", accountCorrelationId: "opaque", identity: "user@example.com", displayLabel: "user@example.com", expired: false, source: "oauth" as const }
     const option = {
       id: "chatgpt" as const, label: "ChatGPT Subscription", kind: "subscription" as const, source: "oauth" as const, expired: false,
@@ -110,17 +110,22 @@ describe("AuthModal capability detail", () => {
     }
     const consentView = { kind: "available" as const, profileId: "default", usageGeneration: 1, authorityIncarnation: "authority", authorityRevision: 1, accounts: [capability] }
     const consent = { kind: "detail" as const, cursor: 1, savingEnvelopeIds: ["automatic"], consent: consentView, canonicalConsent: consentView, snapshotPosition: 1, envelopeIds: ["prepaid", "automatic"], surface: "question" as const }
-    let continued = false
+    const answers = { continued: false }
     const result = await testRender(() => createComponent(ThemeProvider, {
       mode: "dark",
       get children() {
         return createComponent(AuthModal, { onAnswerLoginQuestion: () => {},
-          view: { kind: "paid-use-question", option, account, capability, originCursor: 1, returnTo: "close" }, rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, consent: () => consent, onSelect: () => {}, onClose: () => {}, onContinueConsent: () => { continued = true },
+          view: { kind: "paid-use-question", option, account, capability, originCursor: 1, returnTo: "close" }, rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, consent: () => consent, onSelect: () => {}, onClose: () => {}, onContinueConsent: () => { answers.continued = true },
         })
       },
-    }), { width: 90, height: 28 })
+    }), size)
+    await result.renderOnce()
+    return { result, answers }
+  }
+
+  it("asks the paid-use question in plain words inside a closable frame", async () => {
+    const { result, answers } = await renderPaidUseQuestion({ width: 90, height: 28 })
     try {
-      await result.renderOnce()
       const frame = result.captureCharFrame()
       expect(frame).toContain("Authentication › ChatGPT Subscription › Paid use")
       expect(frame).toContain("ChatGPT Subscription is connected as user@example.com.")
@@ -135,7 +140,17 @@ describe("AuthModal capability detail", () => {
       expect(frame).toContain(" x ")
       const continueLine = frame.split("\n").findIndex((line) => line.includes("Continue"))
       await result.mockMouse.click(frame.split("\n")[continueLine]!.indexOf("Continue"), continueLine)
-      expect(continued).toBe(true)
+      expect(answers.continued).toBe(true)
+    } finally {
+      result.renderer.destroy()
+    }
+  })
+
+  it.each([[40, 24], [80, 24]])("keeps the paid-use choices, Continue, the footer, and the frame on a %sx%s screen (PI-INTERACTION-192)", async (width, height) => {
+    const { result } = await renderPaidUseQuestion({ width, height })
+    try {
+      const frame = result.captureCharFrame()
+      for (const shown of ["Authentication", "ALLOW PAID USE", "[ ] Prepaid", "[ ] Automatic billing", "Continue", "esc continue", "b billing", "╰"]) expect(frame).toContain(shown)
     } finally {
       result.renderer.destroy()
     }

@@ -259,6 +259,11 @@ describe("workflow agent viewer", () => {
     expect(fromCard.frame()).toMatch(/‹ All agents {2}⚙ Probe each surface/)
   })
 
+  it("wraps its navigation buttons whole onto more lines in a 40 column terminal (PI-INTERACTION-192)", async () => {
+    const { frame } = await renderAgent({ target: { kind: "agent", agentNodeId: stage(1, 1) } }, mapRun, { width: 40 })
+    for (const button of ["Back ← esc", "Close", "Next agent 1/3 tab"]) expect(frame()).toContain(button)
+  })
+
   it("moves with Tab through the agents that started, opens a settled agent pinned, and shows no composer for a finished agent", async () => {
     const { frame, input, render } = await renderAgent({ target: { kind: "agent", agentNodeId: stage(1, 1) } }, mapRun)
     // Item a failed in implement: the view stays on that agent and takes no

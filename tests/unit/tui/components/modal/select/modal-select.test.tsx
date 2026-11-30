@@ -8,6 +8,7 @@ import { ModalSelect } from "../../../../../../src/tui/components/modal/select/m
 import type { ModalSelectOption, FilteredResult } from "../../../../../../src/tui/components/modal/select/modal-select-types.js"
 import { resolveTheme } from "../../../../../../src/tui/context/theme/resolve.js"
 import { ThemeProvider } from "../../../../../../src/tui/context/theme.js"
+import { ModalFrame } from "../../../../../../src/tui/components/modal/modal-frame.js"
 
 const theme = resolveTheme(flywheelTheme, "dark")
 
@@ -30,16 +31,18 @@ describe("ModalSelect", () => {
     }
     const result = await testRender(() => (
       <ThemeProvider mode="dark">
-        <ModalSelect
-          result={resultModel}
-          cursor={0}
-          theme={theme}
-          listMaxHeight={2}
-          onRowClick={() => {}}
-          footerRows={["Enter open"]}
-        />
+        <ModalFrame title="Select" width={24} onClose={() => {}}>
+          <ModalSelect
+            result={resultModel}
+            cursor={0}
+            theme={theme}
+            listMaxHeight={2}
+            onRowClick={() => {}}
+            footerRows={["Enter open"]}
+          />
+        </ModalFrame>
       </ThemeProvider>
-    ), { width: 24, height: 4 })
+    ), { width: 24, height: 10 })
 
     try {
       await result.renderOnce()
@@ -61,9 +64,11 @@ describe("ModalSelect", () => {
     }
     const result = await testRender(() => (
       <ThemeProvider mode="dark">
-        <ModalSelect result={resultModel} cursor={0} current="current" theme={theme} listMaxHeight={3} onRowClick={() => {}} footerRows={["Enter open"]} />
+        <ModalFrame title="Select" width={76} onClose={() => {}}>
+          <ModalSelect result={resultModel} cursor={0} current="current" theme={theme} listMaxHeight={3} onRowClick={() => {}} footerRows={["Enter open"]} />
+        </ModalFrame>
       </ThemeProvider>
-    ), { width: 70, height: 6 })
+    ), { width: 76, height: 12 })
 
     try {
       await result.renderOnce()

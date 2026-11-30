@@ -414,7 +414,7 @@ function ResetConfirmation(props: Pick<UsageModalProps, "resetAttempt" | "onConf
 
 export function UsageModal(props: UsageModalProps) {
   const { theme } = useTheme()
-  const { termWidth, termHeight } = useModalDimensions(MAX_USAGE_MODAL_WIDTH, MODAL_CHROME_ROWS, Number.MAX_SAFE_INTEGER)
+  const { termWidth, termHeight } = useModalDimensions(MAX_USAGE_MODAL_WIDTH, { reservedRows: MODAL_CHROME_ROWS, maxHeight: Number.MAX_SAFE_INTEGER })
   const layout = createMemo(() => computeUsageModalLayout(termWidth()))
   const bodyHeight = createMemo(() => usageBodyHeight(termHeight()))
   const contentMaxHeight = createMemo(() => Math.max(1, bodyHeight() - usageReservedRows(props.view, props.accounts?.sources.length ?? 0)))

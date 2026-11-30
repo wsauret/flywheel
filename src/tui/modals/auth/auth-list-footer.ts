@@ -2,12 +2,20 @@ import { AUTH_CONTROL_COPY, AUTH_LIST_ACTION_COPY } from "../../components/modal
 import { soleAccount, type AuthRow } from "./auth-modal-options.js"
 import { authStatusPresentation } from "./auth-status-presentation.js"
 
+const ENVIRONMENT_PROFILE_FOOTER = [AUTH_CONTROL_COPY.environmentProfile, `a auto models  ${AUTH_CONTROL_COPY.navigation}`] as const
+
+/** Every footer that {@link listFooter} can return. */
+export const AUTH_LIST_FOOTERS: readonly (readonly [string, string])[] = [
+  ENVIRONMENT_PROFILE_FOOTER,
+  ...AUTH_LIST_ACTION_COPY.map((actions) => [actions, AUTH_CONTROL_COPY.navigation] as const),
+]
+
 /** The action keys and the navigation line under the provider list, for the row at the cursor. */
 export function listFooter(rows: AuthRow[], cursor: number): readonly [string, string] {
   const row = rows[cursor]
   const navigation = AUTH_CONTROL_COPY.navigation
   if (row?.kind === "profile") {
-    if (row.profile.source === "environment") return [AUTH_CONTROL_COPY.environmentProfile, `a auto models  ${navigation}`]
+    if (row.profile.source === "environment") return ENVIRONMENT_PROFILE_FOOTER
     const canDelete = !row.pending && row.profile.availableProfiles.some((profile) => profile.id === row.profile.id)
     return [AUTH_LIST_ACTION_COPY[canDelete ? 0 : 1], navigation]
   }

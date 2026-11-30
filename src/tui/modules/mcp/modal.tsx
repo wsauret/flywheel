@@ -19,10 +19,11 @@ import type { McpList } from "./list.js"
 /** Scoped server management uses protocol rows and opening-owned review state. */
 export function McpModal(props: { list: McpList }) {
   const { theme } = useTheme()
-  const { modalWidth, listMaxHeight } = useModalDimensions(72)
+  const review = () => props.list.review()
+  const footerRows = () => [review() ? "←→/tab select · enter choose · esc cancel" : props.list.pending() ? "esc/q close" : "↑↓/j/k navigate · u connectors · esc/q close"]
+  const { modalWidth, listMaxHeight } = useModalDimensions(72, { footerRows })
   const rows = () => props.list.rows()
   const cursor = () => props.list.cursor()
-  const review = () => props.list.review()
   const [viewport, setViewport] = createSignal<ScrollBoxRenderable>()
   const removal = createMemo(() => {
     const state = review()
@@ -80,7 +81,7 @@ export function McpModal(props: { list: McpList }) {
           <Button label="Remove" focused={state().focus === 1} onPress={props.list.confirm} />
         </box>
       </box>}</Show>
-      <box paddingTop={1}><ModalFooter rows={[review() ? "←→/tab select · enter choose · esc cancel" : props.list.pending() ? "esc/q close" : "↑↓/j/k navigate · u connectors · esc/q close"]} /></box>
+      <box paddingTop={1}><ModalFooter rows={footerRows()} /></box>
     </ModalFrame>
   )
 }

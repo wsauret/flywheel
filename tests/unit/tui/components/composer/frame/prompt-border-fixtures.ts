@@ -15,6 +15,7 @@ export const primary: KeyHintSpec[] = [{ key: "esc", label: "cancel" }]
 const sessionsHint: KeyHintSpec = { key: "ctrl+s", label: "sessions" }
 const newHint: KeyHintSpec = { key: "ctrl+n", label: "new" }
 const closeHint: KeyHintSpec = { key: "ctrl+w", label: "close tab" }
+const switchHint: KeyHintSpec = { key: "tab", label: "switch" }
 export const resolvedTheme = resolveTheme(flywheelTheme, "dark")
 
 export const baseInput = {
@@ -29,6 +30,7 @@ export const baseInput = {
   resumeHint: undefined,
   newHint,
   closeHint,
+  switchHint,
 } as const
 
 export function sameColor(a: RGBA, b: RGBA): boolean {

@@ -5,6 +5,7 @@ import type { TuiTheme } from "@tui/context/theme/tui-theme"
 import { useTickPool } from "@tui/context/tick-pool-context"
 import { BOLD } from "@tui/terminal/text-attributes.js"
 import { displayWidth } from "@tui/terminal/text.js"
+import { HINT_SEPARATOR, wrapHintRows, wrapHints } from "@tui/terminal/hint-lines.js"
 import { createMemo, createSignal, Show, type JSX } from "solid-js"
 import { useListSelectionReveal } from "../../components/modal/scroll/use-list-selection-reveal.js"
 import { Key } from "@solid-primitives/keyed"
@@ -70,7 +71,7 @@ export function SessionPickerList(props: SessionPickerListProps): JSX.Element {
   const footerRows = createMemo((): readonly string[] => {
     const { lines } = footerLayout(props.rowWidth)
     const pad = (rows: readonly string[]) => [...rows, ...Array.from({ length: lines - rows.length }, () => "")]
-    if (props.actions.length === 0) return pad([footerHint()])
+    if (props.actions.length === 0) return pad(wrapHintRows([footerHint()], props.rowWidth))
     const selected = props.result.rows[props.cursor]
     const listKeys = selected?.kind === "corrupt" ? [SESSION_LIST_KEYS.close] : [SESSION_LIST_KEYS.open, SESSION_LIST_KEYS.close]
     return pad(hintRows([...props.actions, ...listKeys], props.rowWidth))
@@ -192,7 +193,7 @@ export function SessionPickerList(props: SessionPickerListProps): JSX.Element {
           </text>
         </box>
       </Show>
-      <box paddingTop={1}><ModalFooter rows={footerRows()} /></box>
+      <box paddingTop={1}><ModalFooter rows={footerRows()} width={props.rowWidth} /></box>
     </>
   )
 }
@@ -259,8 +260,6 @@ function HeaderRow(props: { label: string; theme: TuiTheme }): JSX.Element {
 }
 
 
-const HINT_SEPARATOR = " · "
-
 /** The longest hints any row offers, in footer order. Every row's hints are
  *  a subsequence of these, each no wider, so they never take more lines. */
 const WIDEST_HINTS: readonly SessionListKey[] = [
@@ -269,11 +268,13 @@ const WIDEST_HINTS: readonly SessionListKey[] = [
 ]
 
 /** The label kind and footer height at `width` columns. The widest hints
- *  decide both, so moving the cursor between rows changes only the hint
- *  text, never the footer height or the list viewport (PI-INTERACTION-062). */
+ *  and the fallback hints decide both, so moving the cursor between rows or
+ *  starting a rename changes only the hint text, never the footer height or
+ *  the list viewport (PI-INTERACTION-062). */
 function footerLayout(width: number) {
   const fullLabels = displayWidth(fullHintLine(WIDEST_HINTS)) <= width
-  return { fullLabels, lines: fullLabels ? 1 : shortHintRows(WIDEST_HINTS, width).length }
+  const actionLines = fullLabels ? 1 : shortHintRows(WIDEST_HINTS, width).length
+  return { fullLabels, lines: Math.max(actionLines, ...SESSION_CONTROL_COPY.map((row) => wrapHintRows([row], width).length)) }
 }
 
 /** Every hint, each whole, in the order given (PI-INTERACTION-190). The
@@ -289,14 +290,7 @@ function fullHintLine(hints: readonly SessionListKey[]): string {
 }
 
 function shortHintRows(hints: readonly SessionListKey[], width: number): string[] {
-  const rows: string[] = []
-  for (const { key, label, shortLabel } of hints) {
-    const hint = `${key} ${shortLabel ?? label}`
-    const joined = rows.length === 0 ? undefined : `${rows[rows.length - 1]}${HINT_SEPARATOR}${hint}`
-    if (joined !== undefined && displayWidth(joined) <= width) rows[rows.length - 1] = joined
-    else rows.push(hint)
-  }
-  return rows
+  return wrapHints(hints.map(({ key, label, shortLabel }) => `${key} ${shortLabel ?? label}`), width)
 }
 
 function selectableRowCount(rows: readonly PickerRow[]): number {

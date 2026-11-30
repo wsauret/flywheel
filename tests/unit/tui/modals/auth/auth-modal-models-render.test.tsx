@@ -202,3 +202,31 @@ describe("AuthModal provider models", () => {
     }
   })
 })
+
+describe("AuthModal provider models on a small screen", () => {
+  it.each([[40, 24], [80, 24]])("keeps the status lines, the footer, and the frame on a %sx%s screen (PI-INTERACTION-192)", async (width, height) => {
+    const result = await testRender(() => createComponent(ThemeProvider, {
+      mode: "dark",
+      get children() {
+        return createComponent(AuthModal, { onAnswerLoginQuestion: () => {},
+          view: {
+            kind: "provider-models", profileId: "default", eligibilityRevision: 1,
+            target: { kind: "singleton", providerId: "openai_api" }, providerTitle: "OpenAI API",
+            catalog: { kind: "available", provenance: "models-dev-live", liveOutcome: "valid" },
+            rows: Array.from({ length: 30 }, (_, index) => ({ modelId: `gpt-model-${index}`, checked: index % 2 === 0, optInAvailable: true, configured: true })),
+            preferenceAvailable: true, recheckAvailable: true, audit: { remaining: 3, refused: 1 },
+            notice: "Access checks run in the background. New models appear when the provider confirms access for this account.",
+            query: "", loading: false, cursor: 29, originCursor: 0,
+          },
+          rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp,
+        })
+      },
+    }), { width, height })
+    try {
+      await result.renderOnce()
+      await result.renderOnce()
+      const frame = result.captureCharFrame()
+      for (const shown of ["Recheck access", "3 access checks pending", "> [ ] gpt-model-29", "ctrl+d deselect all", "space/enter toggle", "↑↓ navigate", "esc close", "╰"]) expect(frame).toContain(shown)
+    } finally { result.renderer.destroy() }
+  })
+})

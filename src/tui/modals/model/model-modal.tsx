@@ -16,6 +16,7 @@ import type { ModelAssignmentItem, ModelModalState } from "./model-modal-types.j
 import { modalDisclosureMarker } from "../../components/modal/modal-disclosure.js"
 import { scopeChromeColor } from "./model-modal-scope.js"
 import { ModalFooter } from "../../components/modal/modal-footer.js"
+import { MODAL_FRAME_HORIZONTAL_INSET } from "../../components/modal/modal-frame.js"
 import { MODAL_FRAME_WIDTHS } from "../../components/modal/modal-copy.js"
 import { costBarText, modelModalContentWidth, priceHeaderText, priceValueText } from "./model-modal-cost.js"
 import type { ModelOptionRow, ModelSelectionEffort } from "../../../protocol/auth/model-assignment-protocol-types.js"
@@ -31,7 +32,7 @@ export function ModelModal(props: ModelModalProps) {
   const { theme } = useTheme()
   const [scrollboxRef, setScrollboxRef] = createSignal<ScrollBoxRenderable>()
   const [viewportHeight, setViewportHeight] = createSignal(0)
-  const { modalWidth, listMaxHeight, termHeight } = useModalDimensions(MODAL_FRAME_WIDTHS.model, 17)
+  const { modalWidth, listMaxHeight, termHeight } = useModalDimensions(MODAL_FRAME_WIDTHS.model, { reservedRows: 17 })
   const title = createMemo(() => modalTitle(props.state))
   const context = createMemo(() => contextLine(props.state))
   const contextGap = createMemo(() => props.state.view.kind === "assignments")
@@ -52,6 +53,7 @@ export function ModelModal(props: ModelModalProps) {
   const cursorDisplayIndex = createMemo(() => selectedDisplayIndex(rows(), props.state))
   const scrollAnchorIndex = createMemo(() => selectedScrollAnchorIndex(rows(), props.state))
   const contentWidth = createMemo(() => modelModalContentWidth(modalWidth()))
+  const footerWidth = createMemo(() => modalWidth() - MODAL_FRAME_HORIZONTAL_INSET)
   const selectedModel = createMemo(() => props.state.view.kind === "models" ? props.state.modelOptions[props.state.cursor] : undefined)
   const inputPrices = createMemo(() => props.state.modelOptions.flatMap((option) => option.cost ? [option.cost.input] : []))
   const showCost = createMemo(() => props.state.view.kind === "models" && !(props.state.loading && props.state.modelOptions.length === 0))
@@ -119,13 +121,13 @@ export function ModelModal(props: ModelModalProps) {
         </box>
       </Show>
 
-      <Show when={showCost()} fallback={<box paddingTop={1}><ModalFooter rows={[description()]} align="left" /></box>}>
+      <Show when={showCost()} fallback={<box paddingTop={1}><ModalFooter rows={[description()]} align="left" width={footerWidth()} /></box>}>
         <box paddingTop={1} paddingLeft={2} flexShrink={0}>
           <text ref={(el: TextRenderable) => { createEffect(() => { el.content = providerChainText(selectedModel()?.providers ?? [], theme) }) }} wrapMode="word" />
         </box>
-        <Show when={description()}><box paddingTop={1}><ModalFooter rows={[description()]} align="left" /></box></Show>
+        <Show when={description()}><box paddingTop={1}><ModalFooter rows={[description()]} align="left" width={footerWidth()} /></box></Show>
       </Show>
-      <box paddingTop={1}><ModalFooter rows={help()} /></box>
+      <box paddingTop={1}><ModalFooter rows={help()} width={footerWidth()} /></box>
     </OpaqueBox>
   )
 }
