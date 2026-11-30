@@ -14,7 +14,10 @@ import { loginGateHookHandler } from "./hook-command.js"
 // one per-launch file, which the launching owner writes under the login's
 // launch lock.
 
-/** The custom engine agent that every engine of Flywheel runs (`--agent`). */
+/** The custom engine agent that every engine of Flywheel runs (`--agent`). Below agy 1.5.17 it bills at the normal
+ *  rate and sends far fewer tokens than the default agent; from 1.5.17 Google bills it at 4x quota. So the pin stays
+ *  below 1.5.17, which the release gate enforces, and if Google forces a newer engine, Flywheel removes this provider
+ *  (ARCH-PROVIDERS-092). */
 const AGENT_NAME = "flywheel"
 /** The name of Flywheel's MCP server, which prefixes each tool name the model sees. */
 const MCP_SERVER_NAME = "runtime"

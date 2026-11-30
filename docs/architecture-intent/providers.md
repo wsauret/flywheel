@@ -79,6 +79,12 @@ Because: The engine proceeds when its hook process fails, and it retries and com
 
 Antigravity admission is its module's admission. The module is off by default, and module admission controls sign-in, catalog discovery, and request planning. While the module is off, no engine starts, except to log out a kept account when the person deletes its profile.
 
+## ARCH-PROVIDERS-092: Flywheel pins the Antigravity CLI below 1.5.17
+
+Flywheel pins the Antigravity CLI below version 1.5.17 and runs every engine session on its own agent. The release gate refuses a pin of 1.5.17 or later and never asks for a bump to one. If Google stops serving the engine below 1.5.17, or the plan requires a newer one, Flywheel removes the Google Antigravity provider.
+Because: From 1.5.17, Google bills a session of a custom agent at four times the quota of the default agent.
+Not: An upgrade to 1.5.17 or later, or a move to the default agent, which sends far more tokens.
+
 ## ARCH-PROVIDERS-073: Each host agent keeps its own definition and view
 
 Each host agent runs on its own definition's model, effort, and working directory. A grant, depth limit, or disabled module narrows its calls and the text that it alone reads, never the text that it shares with its chat tree.

@@ -8,7 +8,10 @@ import { buildPlatformArch } from "../../platform/native-assets.js"
 // `agy` and the source snapshot that pins it both read it, so it sits below both.
 
 /** The one `agy` version that passed Flywheel's qualification: the version that
- *  `scripts/antigravity-engine-pin.json` pins and every build ships. */
+ *  `scripts/antigravity-engine-pin.json` pins and every build ships. It stays below 1.5.17, which the release gate
+ *  enforces: from 1.5.17 Google bills Flywheel's custom agent at 4x quota, and below it that agent bills at the normal
+ *  rate and sends far fewer tokens than the default agent. If Google forces a newer engine, Flywheel removes the Google
+ *  Antigravity provider (ARCH-PROVIDERS-092). */
 export const QUALIFIED_ANTIGRAVITY_VERSION: string = pin.version
 
 /** The bytes of one platform's pinned `agy`. */

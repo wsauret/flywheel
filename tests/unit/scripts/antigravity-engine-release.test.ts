@@ -101,6 +101,30 @@ describe("the Antigravity CLI pin's freshness", () => {
     expect((await check(google("1.5.15", httpDate(23)), { observedText: record })).status).toBe("fail");
   });
 
+  test("a served version at or above the ceiling is no bump candidate: the gate passes with no hold and requests no artifact date", async () => {
+    const source = google("1.5.20", httpDate(30));
+    expect(await check(source)).toEqual({ status: "pass", lines: [
+      "Antigravity CLI 1.5.14 (build 1.5.14-1) pinned; Google serves 1.5.20",
+      "1.5.20 is not a bump candidate: agy 1.5.17 and later bill Flywheel's custom agent at 4x quota",
+    ] });
+    expect(source.requests).toEqual([`GET ${MANIFEST}`]);
+  });
+
+  test("observation evidence of a version at or above the ceiling dates no supersession", async () => {
+    const record = observed("1.5.14", null, [{ version: "1.5.18", seenOn: daysAgo(40), lastModified: daysAgo(40) }]);
+    const verdict = await check(google("1.5.15", httpDate(2)), { observedText: record });
+    expect(verdict.status).toBe("pass");
+    expect(verdict.lines[1]).toBe(`a newer version superseded 1.5.14 on ${daysAgo(2)}, 2 days ago, and readiness fails after 21`);
+  });
+
+  test("a pin at or above the ceiling fails, naming the 4x quota and the removal rule, and asks Google nothing", async () => {
+    const source = google("1.5.20");
+    expect(await antigravityEngineFreshness({ pinText: pin("1.5.17"), observedText: undefined, holdText: hold("1.5.17", daysAgo(1)), nowMs: NOW, source })).toEqual({ status: "fail", lines: [
+      "Antigravity CLI 1.5.17 (build 1.5.17-1) pinned; agy 1.5.17 and later bill Flywheel's custom agent at 4x quota: pin a version below 1.5.17 or remove the Google Antigravity provider",
+    ] });
+    expect(source.requests).toEqual([]);
+  });
+
   test("a malformed observation fails and states the shape", async () => {
     const verdict = await check(google("1.5.14"), { observedText: JSON.stringify({ pin: "1.5.14", evidence: [{ version: "1.5.15" }] }) });
     expect(verdict).toEqual({ status: "fail", lines: [expect.stringContaining("scripts/antigravity-engine-observed.json is not an observation: run bun run engine:antigravity:pin --observe")] });
@@ -133,6 +157,15 @@ describe("the observer", () => {
 
   test("refuses a served version that does not order against the pin, and writes nothing", async () => {
     await expect(observe(google("unknown"), undefined)).rejects.toThrow(`${MANIFEST} serves "unknown", which is not a release version`);
+  });
+
+  test("records nothing for a served version at or above the ceiling", async () => {
+    const result = await observe(google("1.5.20", httpDate(3)), undefined);
+    expect(JSON.parse(result.text)).toEqual({ pin: "1.5.14", firstSupersededOn: null, evidence: [] });
+    expect(result.lines).toEqual([
+      "Google serves the Antigravity CLI 1.5.20; the pin is 1.5.14",
+      "1.5.20 is not a bump candidate: agy 1.5.17 and later bill Flywheel's custom agent at 4x quota",
+    ]);
   });
 
   test("replaces the observation of an earlier pin and records nothing while Google serves the pin", async () => {

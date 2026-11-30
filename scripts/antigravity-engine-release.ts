@@ -9,6 +9,8 @@
  *    writes and a person commits, and the `Last-Modified` header of the newer version's artifact. The earliest day that
  *    any record establishes is the supersession day, so a later newer version never moves it later. When a newer
  *    version is served and no record dates it, or the manifest does not answer, the question stays open (blocked).
+ *    A version at or above `FIRST_EXCLUDED_VERSION` is never a newer version: it supersedes no pin, the observer records
+ *    no evidence of it, and a pin at or above it fails.
  * 2. A bump. A release whose pin differs from the one its last release tag pinned ships a new agy. It must pass the
  *    fake-host tier under tests/integration/orchestration/modules/provider-google-antigravity on macOS, Linux, and
  *    Windows. No live tier exists yet.
@@ -31,6 +33,12 @@ const OBSERVED_EXAMPLE = '{"pin": "<pinned version>", "firstSupersededOn": "YYYY
 /** Every target of one Google release has the same version, so one target's manifest answers for all of them. */
 const FRESHNESS_TARGET = "linux-x64";
 const OBSERVE_COMMAND = "bun run engine:antigravity:pin --observe";
+/** The first agy version that Flywheel never ships. From it, Google bills a session of a custom agent (`--agent`) at
+ *  four times the quota of the default agent, and every engine session runs Flywheel's own agent. If Google stops
+ *  serving the engine below it, Flywheel removes the Google Antigravity provider instead of upgrading. */
+const FIRST_EXCLUDED_VERSION = "1.5.17";
+const EXCLUDED_REASON = `agy ${FIRST_EXCLUDED_VERSION} and later bill Flywheel's custom agent at 4x quota`;
+const excludedLine = (version: string) => `${version} is not a bump candidate: ${EXCLUDED_REASON}`;
 
 /** Google's release source. The commands use `fetch`; tests give a fake source. */
 export interface ReleaseSource {
@@ -73,18 +81,26 @@ function parseObservation(text: string | undefined): Observation | undefined | E
   return { pin: value["pin"], firstSupersededOn: value["firstSupersededOn"] === null ? null : String(value["firstSupersededOn"]), evidence: entries };
 }
 
-/** Whether `version` is newer than `pin`. A version that is not a release version is never newer. */
-function isNewer(version: string, pin: string): boolean {
-  const candidate = parseSemanticVersion(version);
-  const pinned = parseSemanticVersion(pin);
-  return candidate !== undefined && pinned !== undefined && compareSemanticVersions(candidate, pinned) > 0;
+/** How `version` orders against `other`, or undefined when either is not a release version. */
+function order(version: string, other: string): number | undefined {
+  const parsed = parseSemanticVersion(version);
+  const against = parseSemanticVersion(other);
+  return parsed === undefined || against === undefined ? undefined : compareSemanticVersions(parsed, against);
+}
+
+const isExcluded = (version: string) => (order(version, FIRST_EXCLUDED_VERSION) ?? -1) >= 0;
+
+/** Whether `version` is a newer version that supersedes `pin`: newer than it, and below `FIRST_EXCLUDED_VERSION`. A
+ *  version that is not a release version never supersedes. */
+function supersedes(version: string, pin: string): boolean {
+  return (order(version, pin) ?? 0) > 0 && !isExcluded(version);
 }
 
 /** The days on which `observation` saw a version newer than `pin` superseded it, up to the day of `nowMs`: none when
  *  it records another pin. A day that has not begun is no evidence of a supersession. */
 function supersessionDays(observation: Observation | undefined, pin: string, nowMs: number): number[] {
   if (observation === undefined || observation.pin !== pin) return [];
-  const newer = observation.evidence.filter(({ version }) => isNewer(version, pin));
+  const newer = observation.evidence.filter(({ version }) => supersedes(version, pin));
   return [observation.firstSupersededOn, ...newer.flatMap(({ seenOn, lastModified }) => [seenOn, lastModified])]
     .flatMap((text) => text === null ? [] : [dayMs(text)])
     .filter((ms) => ms <= nowMs);
@@ -128,6 +144,7 @@ async function servedManifest(pin: AntigravityPin, source: ReleaseSource) {
  *  committed observation, and the newer artifact's `Last-Modified`. */
 export async function antigravityEngineFreshness(input: { readonly pinText: string; readonly observedText: string | undefined; readonly holdText: string | undefined; readonly nowMs: number; readonly source: ReleaseSource }): Promise<FreshnessVerdict> {
   const pin = parseAntigravityPin(input.pinText);
+  if (isExcluded(pin.version)) return { status: "fail", lines: [`Antigravity CLI ${pin.version} (build ${pin.build}) pinned; ${EXCLUDED_REASON}: pin a version below ${FIRST_EXCLUDED_VERSION} or remove the Google Antigravity provider`] };
   const hold = parseHold(input.holdText, HOLD_RULE);
   if (hold instanceof Error) return { status: "fail", lines: [hold.message] };
   const observation = parseObservation(input.observedText);
@@ -139,7 +156,8 @@ export async function antigravityEngineFreshness(input: { readonly pinText: stri
     return { status: "blocked", lines: [message(error)] };
   }
   const lines = [`Antigravity CLI ${pin.version} (build ${pin.build}) pinned; Google serves ${served.version}`];
-  if (!isNewer(served.version, pin.version)) return holdVerdict({ pin: pin.version, hold, supersededDays: 0, nowMs: input.nowMs, lines, rule: HOLD_RULE });
+  if (isExcluded(served.version)) lines.push(excludedLine(served.version));
+  if (!supersedes(served.version, pin.version)) return holdVerdict({ pin: pin.version, hold, supersededDays: 0, nowMs: input.nowMs, lines, rule: HOLD_RULE });
   const artifact = await artifactDay(input.source, served.url, input.nowMs);
   const days = [...supersessionDays(observation, pin.version, input.nowMs), ...("ms" in artifact ? [artifact.ms] : [])];
   if ("problem" in artifact && days.length === 0) {
@@ -164,7 +182,8 @@ export async function recordAntigravityObservation(input: { readonly pinText: st
   const served = await servedManifest(pin, input.source);
   let evidence = kept.evidence;
   const lines = [`Google serves the Antigravity CLI ${served.version}; the pin is ${pin.version}`];
-  if (isNewer(served.version, pin.version)) {
+  if (isExcluded(served.version)) lines.push(excludedLine(served.version));
+  if (supersedes(served.version, pin.version)) {
     const artifact = await artifactDay(input.source, served.url, input.nowMs);
     const modified = "ms" in artifact ? day(artifact.ms) : null;
     const earlier = kept.evidence.find(({ version }) => version === served.version);
