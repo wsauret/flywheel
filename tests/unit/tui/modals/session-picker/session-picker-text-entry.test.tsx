@@ -136,7 +136,7 @@ describe("session picker text entry", () => {
   // Stacked below 120 columns, the list pane takes the lines its footer
   // needs before the preview takes the rest, so the modal stays inside the
   // terminal.
-  it("keeps the whole Sessions modal and every footer hint inside a short narrow terminal", async () => {
+  it.each([[44, 20], [80, 24], [160, 40]])("keeps the whole Sessions modal, its panes, and every footer hint inside a %ix%i terminal", async (width, height) => {
     const [{ SessionModal }, { ThemeProvider }, { TickPoolProvider }] = await Promise.all([
       import("../../../../../src/tui/modals/session-picker/session-modal.js"),
       import("../../../../../src/tui/context/theme.js"),
@@ -159,12 +159,17 @@ describe("session picker text entry", () => {
         chatMark={() => undefined}
         now={0}
       />
-    </TickPoolProvider></ThemeProvider>, { width: 44, height: 20 })
+    </TickPoolProvider></ThemeProvider>, { width, height })
     try {
       await rendered.flush()
       const frame = rendered.captureCharFrame()
+      const lines = frame.trimEnd().split("\n").map((line) => line.trim())
       for (const hint of SHORT_HINTS) expect(frame).toContain(hint)
-      expect(frame.trimEnd().split("\n").at(-1)?.trim()).toMatch(/^╰─+╯$/)
+      expect(lines.at(-1)).toMatch(/^╰─+╯$/)
+      // The panes stay inside the frame's side padding, and the frame keeps
+      // one blank line above its bottom border, never two.
+      expect(frame).not.toContain("││")
+      expect(lines.at(-3)).not.toMatch(/^│ *│$/)
     } finally {
       rendered.renderer.destroy()
     }

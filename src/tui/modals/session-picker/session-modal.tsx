@@ -3,7 +3,7 @@
 import { useTheme } from "@tui/context/theme"
 import { computeResponsivePaneLayout } from "@tui/components/modal/modal-layout"
 import { useModalDimensions } from "@tui/components/modal/use-modal-dimensions"
-import { ModalFrame } from "@tui/components/modal/modal-frame"
+import { ModalFrame, MODAL_FRAME_HORIZONTAL_INSET } from "@tui/components/modal/modal-frame"
 import { MODAL_FRAME_WIDTHS } from "@tui/components/modal/modal-copy"
 import { SessionPickerList, sessionListMinHeight } from "./session-picker-list.js"
 import { SessionPreviewPane } from "./session-preview-pane.js"
@@ -40,14 +40,14 @@ interface SessionModalProps {
   diffColors?: Accessor<DiffColorMode>
 }
 
-const SESSION_MODAL_RESERVED_ROWS = 8
+const SESSION_MODAL_RESERVED_ROWS = 7
 const SESSION_MODAL_MAX_HEIGHT = 64
 
 export function SessionModal(props: SessionModalProps) {
   const { theme } = useTheme()
   const { modalWidth, listMaxHeight, termWidth } = useModalDimensions(MODAL_FRAME_WIDTHS.session, SESSION_MODAL_RESERVED_ROWS, SESSION_MODAL_MAX_HEIGHT)
   const layout = createMemo(() => {
-    const contentWidth = Math.max(0, modalWidth() - 4)
+    const contentWidth = Math.max(0, modalWidth() - MODAL_FRAME_HORIZONTAL_INSET)
     return computeResponsivePaneLayout(termWidth(), contentWidth, listMaxHeight(), sessionListMinHeight(contentWidth, props.renaming, props.result.capped))
   })
   const selectedSession = createMemo(() => {
@@ -70,7 +70,7 @@ export function SessionModal(props: SessionModalProps) {
 
   return (
     <ModalFrame title={KERNEL_COMMAND_NAMES.sessions} width={modalWidth()} onClose={() => props.onClose()}>
-      <box paddingTop={1} paddingBottom={1} flexDirection={layout().mode === "split" ? "row" : "column"} gap={layout().gap}>
+      <box paddingTop={1} flexDirection={layout().mode === "split" ? "row" : "column"} gap={layout().gap}>
       <box width={layout().listWidth} flexDirection="column">
         <SessionPickerList
           result={props.result}
