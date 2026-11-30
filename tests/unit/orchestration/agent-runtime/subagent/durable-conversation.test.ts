@@ -288,6 +288,7 @@ describe("subagent durable conversation", () => {
     parent.recordCanonicalMessage({ kind: "assistant", content: [{ type: "text", text: "workflow completed" }] })
     await parent.endTurn()
     parent.beginTurn()
+    parent.recordCanonicalMessage({ kind: "user", content: "finish the cutover" })
     parent.recordCanonicalMessage({
       kind: "assistant",
       content: [{

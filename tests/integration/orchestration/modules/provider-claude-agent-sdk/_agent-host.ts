@@ -4,7 +4,7 @@
  */
 import type { StreamOptions, ToolDef } from "../../../../../src/orchestration/agent-runtime/llm/types.js";
 import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js";
-import { applyContentRepairs } from "../../../../../src/orchestration/agent-runtime/llm/history/content-repair.js";
+import { applyContentSubstitutions } from "../../../../../src/orchestration/agent-runtime/llm/history/content-substitution.js";
 import { projectToolHistory } from "../../../../../src/orchestration/agent-runtime/llm/history/tool-history-projection.js";
 import type { SystemPromptTiers } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import { assistantMessage, type StagedSdkClient, type StreamResult } from "./_claude-sdk-client.js";
@@ -67,7 +67,7 @@ export const lookupThenAnswer = (request: RecordedRequest): FakeReply => {
 function projected(messages: readonly ConversationMessage[], tools: readonly ToolDef[]): ConversationMessage[] {
   const registration = (name: string) => `registration:${name}`;
   return projectToolHistory({
-    messages: applyContentRepairs(messages),
+    messages: applyContentSubstitutions(messages),
     activeRegistrationIds: new Map(tools.map(({ name }) => [name, registration(name)])),
     historicalRegistrationId: (_message, block) => registration(block.name),
   }).messages;

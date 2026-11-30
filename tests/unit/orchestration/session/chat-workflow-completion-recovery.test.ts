@@ -115,6 +115,13 @@ async function recordLaunch(
   return { conversationId: parent.conversationId, toolUseId }
 }
 
+async function acknowledgeLaunch(store: ReturnType<typeof openStore>["store"], parentSessionId: string, launch: { readonly conversationId: string; readonly toolUseId: string }): Promise<void> {
+  const tree = await tryOpenConversationTree({ conversationId: launch.conversationId, sessionId: parentSessionId, store: asAsyncEventReadSurface(store), writer: store })
+  if (!tree) throw new Error("missing launch conversation")
+  await tree.appendMessage({ kind: "toolResult", toolUseId: launch.toolUseId, content: [{ type: "text", text: "Workflow launched" }] })
+  tree.dispose()
+}
+
 function openStore(baseDir: string) {
   const runtime = ManagedRuntime.make(EventStoreLive(resolveEventStoreDbFile(baseDir)))
   const store = runtime.runSync(LocalEventStoreService)
@@ -243,6 +250,9 @@ describe("fresh-store chat workflow completion recovery", () => {
     const runner = await live.supervisor.ensureChatRunner(parentSessionId)
     expect(runnerStarts.value).toBe(1)
     const launch = await recordLaunch(cycle.store, cycle.manager, parentSessionId, "child-after-parent")
+    // The launch turn committed its acknowledgement, which closes the exchange
+    // the completion notice follows (ARCH-SESSIONS-053).
+    await acknowledgeLaunch(cycle.store, parentSessionId, launch)
     expect(await live.supervisor.reconcileChildSessionCompletions(parentSessionId)).toEqual({
       reconciledCount: 1,
       workflowAggregateReads: 1,
@@ -379,6 +389,9 @@ describe("fresh-store chat workflow completion recovery", () => {
     expect(runnerStarts.value).toBe(1)
 
     const launch = await recordLaunch(cycle.store, cycle.manager, parentSessionId, "turn-start-child")
+    // The launch turn committed its acknowledgement, which closes the exchange
+    // the completion notice follows (ARCH-SESSIONS-053).
+    await acknowledgeLaunch(cycle.store, parentSessionId, launch)
     expect(cycle.store.read({ aggregateId: `session:${parentSessionId}`, types: ["tool.result.recorded"] })).toHaveLength(0)
 
     expect(await live.supervisor.sendChat(parentSessionId, "continue after the child")).toEqual({ ok: true })
@@ -458,6 +471,11 @@ describe("fresh-store chat workflow completion recovery", () => {
     const cycle = openStore(baseDir)
     const parentSessionId = await cycle.manager.createChat({ id: "stale-owner-parent", name: "Parent", initialState: "inactive" })
     const finished = await recordLaunch(cycle.store, cycle.manager, parentSessionId, "finished-child")
+    // The first launch's acknowledgement closes its exchange before the next call.
+    const tree = await tryOpenConversationTree({ conversationId: finished.conversationId, sessionId: parentSessionId, store: asAsyncEventReadSurface(cycle.store), writer: cycle.store })
+    if (!tree) throw new Error("missing launch conversation")
+    await tree.appendMessage({ kind: "toolResult", toolUseId: finished.toolUseId, content: [{ type: "text", text: "Workflow launched" }] })
+    tree.dispose()
     const paused = await recordLaunch(cycle.store, cycle.manager, parentSessionId, "paused-child", "paused")
     const reader = asAsyncEventReadSurface(cycle.store)
 

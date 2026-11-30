@@ -15,6 +15,7 @@ import { ToolContentReferenceSchema } from "../../../infra/substrate/runtime-fac
 import { InvariantViolation } from "../../../infra/guards/invariant.js"
 import type { ProjectDirectories } from "../../../infra/platform/files/directory-authorities.js"
 import type { SessionMetadataChange } from "../../session/manager.js"
+import type { HistoryCorrectionOutcome } from "../../session/conversation/tree/conversation-history-correction-pass.js"
 import { CorruptRowSchema, fromCorruptRow, fromStateError, invariantFields, InvariantSchema, StateErrorSchema, toStateError } from "./project-state-errors.js"
 import {
   ProjectStateSessionResultSchema,
@@ -87,6 +88,7 @@ export type ProjectStateResult =
   | { readonly kind: "maintenance"; readonly affected: number }
   | { readonly kind: "checkpoint-maintenance"; readonly afterRowid: number; readonly examined: number; readonly retired: number; readonly complete: boolean; readonly transactionMs: number }
   | { readonly kind: "session-result"; readonly result: ProjectStateSessionResult }
+  | { readonly kind: "history-correction"; readonly outcome: HistoryCorrectionOutcome }
   | { readonly kind: "refused"; readonly reason: "oversize" | "pressure" | "stale-generation" | "closed-generation" | "unsafe-recovery" | "invalid"; readonly message?: string }
   | { readonly kind: "failed"; readonly error: Error }
 
@@ -467,6 +469,7 @@ const WireControlOperationSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("maintenance.incremental-vacuum"), pages: Positive.check(Schema.isLessThanOrEqualTo(65_536)) }),
   Schema.Struct({ kind: Schema.Literal("maintenance.finalized-checkpoints"), afterRowid: Natural, throughRowid: Natural, evidencePositions: Schema.Array(Positive) }),
   Schema.Struct({ kind: Schema.Literal("session.control"), command: WireSessionCommand }),
+  Schema.Struct({ kind: Schema.Literal("history.correct"), conversationId: Schema.NonEmptyString, sessionId: Schema.NonEmptyString }),
 ])
 const WireRequestSchema = Schema.Struct({
   id: Positive,
@@ -515,6 +518,7 @@ const ResponseSchema = Schema.Struct({
     Schema.Struct({ kind: Schema.Literal("maintenance"), affected: Natural }),
     Schema.Struct({ kind: Schema.Literal("checkpoint-maintenance"), afterRowid: Natural, examined: Natural, retired: Natural, complete: Schema.Boolean, transactionMs: Schema.Number }),
     Schema.Struct({ kind: Schema.Literal("session-result"), result: ProjectStateSessionResultSchema }),
+    Schema.Struct({ kind: Schema.Literal("history-correction"), outcome: Schema.Literals(["clean", "corrected", "unclassified", "failed"]) }),
     Schema.Struct({ kind: Schema.Literal("refused"), reason: Schema.Literals(["oversize", "pressure", "stale-generation", "closed-generation", "unsafe-recovery", "invalid"]), message: Schema.optional(Schema.String) }),
     Schema.Struct({ kind: Schema.Literal("failed"), error: StateErrorSchema }),
   ]),
@@ -532,5 +536,5 @@ function operationBelongsToLane(kind: string, lane: ProjectStateLane): boolean {
     || kind === "maintenance.prune" || kind === "maintenance.prune-keyed"
     || kind === "maintenance.prune-retired" || kind === "maintenance.drop-retired-indexes" || kind === "maintenance.finalized-checkpoints"
     || kind === "maintenance.prune-superseded" || kind === "maintenance.incremental-vacuum"
-    || kind === "session.control"
+    || kind === "session.control" || kind === "history.correct"
 }

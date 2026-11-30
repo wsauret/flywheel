@@ -222,7 +222,7 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
     store.close()
   })
 
-  test("replays the content-repair decisions on the recorded branch and verifies the repaired prompt sha256", async () => {
+  test("replays the content-substitution decisions on the recorded branch and verifies the substituted prompt sha256", async () => {
     const sessionId = "recon-repair"
     const conversationId = "conv-recon-repair"
     const withholdNote = "The provider refused the image of read shot.png, so it is withheld."

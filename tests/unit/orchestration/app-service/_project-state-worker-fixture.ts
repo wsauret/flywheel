@@ -87,6 +87,7 @@ export async function fixture(
     },
     owedRecoveries: () => [],
     settleRecovery: async () => {},
+    historyCorrection: { corrected: async () => "clean" },
     appendWriteItem: async (item) => {
       if (item.sessionContentNodes) await stagingGate
       if (item.sessionContentNodes && stagingError) throw new Error(stagingError.message, { cause: stagingError })

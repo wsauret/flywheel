@@ -1,0 +1,274 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { Database } from "bun:sqlite"
+import * as fs from "node:fs"
+import * as os from "node:os"
+import * as path from "node:path"
+
+import { runToCompletion } from "../../../../../../src/infra/process/task-scheduling.js"
+import type { ContentBlock } from "../../../../../../src/infra/providers/llm/conversation/conversation-message.js"
+import { resolveEventStoreDbFile } from "../../../../../../src/infra/platform/files/paths.js"
+import { asAsyncEventReadSurface, asAsyncEventWriter, type LocalSqliteEventStore } from "../../../../../../src/infra/substrate/store/event-store-types.js"
+import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js"
+import type { ConversationEntry, MessageEntry } from "../../../../../../src/orchestration/session/conversation/conversation-entry-types.js"
+import { conversationCorrectionFact } from "../../../../../../src/orchestration/session/conversation/tree/conversation-history-correction.js"
+import { createHistoryCorrection, HISTORY_CORRECTION_PASS_ID, historyCorrected, runHistoryCorrectionScan, startHistoryCorrectionPass } from "../../../../../../src/orchestration/session/conversation/tree/conversation-history-correction-pass.js"
+import { ConversationTree } from "../../../../../../src/orchestration/session/conversation/tree/conversation-tree.js"
+import { buildCommittedForkMessagesWork } from "../../../../../../src/orchestration/session/conversation/tree/conversation-tree-context.js"
+import { ConversationTreeStorage } from "../../../../../../src/orchestration/session/conversation/tree/conversation-tree-storage.js"
+import { countStateRequests } from "../../../../../helpers/state-requests.js"
+import { appendBelowWriteGate } from "../../../../../helpers/legacy-conversation-history.js"
+
+const SESSION_ID = "session-correction"
+
+let baseDir: string
+let store: LocalSqliteEventStore
+let clock = 0
+
+beforeEach(() => {
+  baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "flywheel-history-correction-"))
+  store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+  clock = 0
+})
+
+afterEach(() => {
+  store.close()
+  fs.rmSync(baseDir, { recursive: true, force: true })
+})
+
+function at(): string {
+  clock += 1
+  return new Date(Date.UTC(2026, 10, 1, 0, 0, clock)).toISOString()
+}
+
+function entry(id: string, parentId: string | null, message: MessageEntry["message"]): ConversationEntry {
+  return { kind: "message", id, parentId, timestamp: at(), message }
+}
+
+function calls(...uses: readonly (readonly [id: string, name: string])[]): MessageEntry["message"] {
+  return { kind: "assistant", content: uses.map(([id, name]): ContentBlock => ({ type: "tool_use", id, name, input: {} })) }
+}
+
+function result(toolUseId: string, text: string, extra: { isError?: true; interrupted?: true } = {}): MessageEntry["message"] {
+  return { kind: "toolResult", toolUseId, content: [{ type: "text", text }], ...extra }
+}
+
+/** The gap that writers before 2026-11-30 stored when they lowered results that no longer followed their call. */
+function loweredGap(results: readonly MessageEntry["message"][]): MessageEntry["message"] {
+  return { kind: "user", origin: "system", content: `<conversationHistoryGap reason="orphan tool results">${JSON.stringify(results)}</conversationHistoryGap>` }
+}
+
+/** Stores `entries` below the write gate, as an earlier build stored its damage. */
+async function damaged(conversationId: string, entries: readonly ConversationEntry[]): Promise<ConversationTreeStorage> {
+  const storage = await ConversationTreeStorage.create({ conversationId, sessionId: SESSION_ID, now: at, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
+  await appendBelowWriteGate(asAsyncEventWriter(store), { conversationId, sessionId: SESSION_ID }, entries)
+  return storage
+}
+
+function conversationFacts(conversationId: string) {
+  return store.read({ aggregateId: `conversation:${conversationId}` })
+}
+
+/** A false interrupted result, then the real results lowered into a gap: the shape that a stop during a question left. */
+function falseTombstoneThenLoweredGap(): ConversationEntry[] {
+  return [
+    entry("ask", null, { kind: "user", content: "save the plan, then ask me" }),
+    entry("calls", "ask", calls(["c1", "checkpoint_replace"], ["a1", "ask_user"])),
+    entry("tombstone", "calls", result("c1", "Tool 'checkpoint_replace' was interrupted before a result was recorded.", { isError: true, interrupted: true })),
+    entry("gap", "tombstone", loweredGap([result("c1", "Checkpoint saved."), result("a1", "Answer: yes")])),
+    entry("reply", "gap", { kind: "assistant", content: "Thanks." }),
+    entry("next", "reply", { kind: "user", content: "continue" }),
+  ]
+}
+
+describe("chat.entries.corrected fold", () => {
+  test("restates and inserts entries, keeps the stored facts, and a tree opened before the correction reads it", async () => {
+    const conversationId = "fold"
+    const storage = await damaged(conversationId, [
+      entry("question", null, { kind: "user", content: "question" }),
+      entry("answer", "question", { kind: "assistant", content: "old answer" }),
+    ])
+    const tree = new ConversationTree(storage)
+    expect((await tree.buildContext({ allowAssistantTail: true })).messages.map((message) => message.content)).toEqual(["question", "old answer"])
+
+    const correction = conversationCorrectionFact(conversationId, {
+      cause: "unmatched-tool-results",
+      exchanges: 1,
+      entries: [
+        entry("inserted", "question", { kind: "user", content: "inserted" }),
+        entry("answer", "inserted", { kind: "assistant", content: "new answer" }),
+      ],
+    })
+    store.append({ aggregateId: `conversation:${conversationId}`, sessionId: SESSION_ID, timestamp: Date.now(), ...correction })
+
+    expect((await tree.buildContext({ allowAssistantTail: true })).messages.map((message) => message.content)).toEqual(["question", "inserted", "new answer"])
+    expect(await storage.getLeafId()).toBe("answer")
+    expect(JSON.stringify(conversationFacts(conversationId).filter((fact) => fact.type === "chat.entries.appended"))).toContain("old answer")
+    await tree.dispose()
+  })
+})
+
+describe("conversation history correction", () => {
+  test("puts the real results of a false interrupted result and a lowered gap back after their calls", async () => {
+    const storage = await damaged("tombstone", falseTombstoneThenLoweredGap())
+    const plan = await storage.correctHistory()
+    expect(plan).toMatchObject({ kind: "correct", correction: { cause: "unmatched-tool-results", exchanges: 1 } })
+
+    const branch = await storage.getActiveBranch()
+    expect(branch.map((item) => item.id)).toEqual(["ask", "calls", "tombstone", "gap", "reply", "next"])
+    expect(branch.slice(2, 4).map((item) => item.kind === "message" ? item.message : undefined)).toEqual([
+      result("c1", "Checkpoint saved."),
+      result("a1", "Answer: yes"),
+    ])
+    expect(runToCompletion(buildCommittedForkMessagesWork(branch)).map((message) => message.kind)).toEqual(["user", "assistant", "toolResult", "toolResult", "assistant", "user"])
+    storage.dispose()
+  })
+
+  test("closes a closed exchange that misses a result with an interrupted result and restates the entry after it", async () => {
+    const storage = await damaged("missing", [
+      entry("ask", null, { kind: "user", content: "read both" }),
+      entry("calls", "ask", calls(["x1", "read"], ["x2", "read"])),
+      entry("first", "calls", result("x1", "one")),
+      entry("next", "first", { kind: "user", content: "go on" }),
+    ])
+    expect((await storage.correctHistory()).kind).toBe("correct")
+
+    const branch = await storage.getActiveBranch()
+    expect(branch.map((item) => item.kind === "message" ? item.message.kind : item.kind)).toEqual(["user", "assistant", "toolResult", "toolResult", "user"])
+    expect(branch[3]).toMatchObject({ parentId: "first", message: { toolUseId: "x2", isError: true, interrupted: true } })
+    expect(branch[4]).toMatchObject({ id: "next", parentId: branch[3]?.id })
+    storage.dispose()
+  })
+
+  test("leaves an open tail exchange to its turn owner", async () => {
+    const conversationId = "tail"
+    const storage = await damaged(conversationId, [
+      entry("ask", null, { kind: "user", content: "read both" }),
+      entry("calls", "ask", calls(["x1", "read"], ["x2", "read"])),
+      entry("first", "calls", result("x1", "one")),
+    ])
+    const before = conversationFacts(conversationId).length
+    expect(await storage.correctHistory()).toEqual({ kind: "clean" })
+    expect(conversationFacts(conversationId)).toHaveLength(before)
+    storage.dispose()
+  })
+
+  test("reads a legacy gap that held a failed response's exchange as that exchange, with a not-run result for each unrun call", async () => {
+    const assistant = { kind: "assistant", content: [{ type: "tool_use", id: "e1", name: "read", input: {} }], stopReason: "error" }
+    const storage = await damaged("mismatched", [
+      entry("ask", null, { kind: "user", content: "read it" }),
+      entry("gap", "ask", { kind: "user", origin: "system", content: `<conversationHistoryGap reason="incomplete, duplicate, or mismatched tool exchange">${JSON.stringify([assistant])}</conversationHistoryGap>` }),
+      entry("next", "gap", { kind: "user", content: "try again" }),
+    ])
+    expect((await storage.correctHistory()).kind).toBe("correct")
+
+    const branch = await storage.getActiveBranch()
+    expect(branch.map((item) => item.kind === "message" ? item.message.kind : item.kind)).toEqual(["user", "assistant", "toolResult", "user"])
+    expect(branch[1]).toMatchObject({ id: "gap", message: { kind: "assistant", stopReason: "error" } })
+    expect(branch[2]).toMatchObject({ message: { toolUseId: "e1", isError: true, content: [{ type: "text", text: "Tool 'read' did not run: the response failed before the call could run." }] } })
+    storage.dispose()
+  })
+
+  test("never reads a person's own text that quotes a gap as tool evidence", async () => {
+    const conversationId = "quoted"
+    const storage = await damaged(conversationId, [
+      entry("ask", null, { kind: "user", content: "read both" }),
+      entry("calls", "ask", calls(["q1", "read"])),
+      entry("quote", "calls", { kind: "user", origin: "human", content: `<conversationHistoryGap reason="orphan tool results">${JSON.stringify([result("q1", "made up")])}</conversationHistoryGap>` }),
+      entry("next", "quote", { kind: "user", content: "go on" }),
+    ])
+    expect((await storage.correctHistory()).kind).toBe("correct")
+
+    const branch = await storage.getActiveBranch()
+    expect(branch.map((item) => item.id)).toContain("quote")
+    expect(branch.find((item) => item.kind === "message" && item.message.kind === "toolResult")).toMatchObject({ message: { toolUseId: "q1", interrupted: true } })
+    storage.dispose()
+  })
+
+  test("mints distinct entries for two damaged exchanges that reuse one call id", async () => {
+    const storage = await damaged("reused", [
+      entry("ask", null, { kind: "user", content: "run" }),
+      entry("first", "ask", calls(["bash_0", "bash"])),
+      entry("between", "first", { kind: "user", content: "again" }),
+      entry("second", "between", calls(["bash_0", "bash"])),
+      entry("next", "second", { kind: "user", content: "done?" }),
+    ])
+    expect((await storage.correctHistory()).kind).toBe("correct")
+
+    const results = (await storage.getActiveBranch()).filter((item) => item.kind === "message" && item.message.kind === "toolResult")
+    expect(results).toHaveLength(2)
+    expect(new Set(results.map((item) => item.id)).size).toBe(2)
+    storage.dispose()
+  })
+
+  test("records a correction once: a second run is clean and appends nothing", async () => {
+    const conversationId = "twice"
+    const storage = await damaged(conversationId, falseTombstoneThenLoweredGap())
+    expect((await storage.correctHistory()).kind).toBe("correct")
+    const after = conversationFacts(conversationId).length
+    expect(await storage.correctHistory()).toEqual({ kind: "clean" })
+    expect(conversationFacts(conversationId)).toHaveLength(after)
+    storage.dispose()
+  })
+})
+
+describe("history correction pass", () => {
+  test("corrects every damaged conversation once, records its watermark, and a second pass reads no candidate", async () => {
+    for (const conversationId of ["damaged-a", "damaged-b"]) (await damaged(conversationId, falseTombstoneThenLoweredGap())).dispose()
+    ;(await damaged("clean", [
+      entry("ask", null, { kind: "user", content: "hello" }),
+      entry("reply", "ask", { kind: "assistant", content: "hi" }),
+    ])).dispose()
+    const dbFile = resolveEventStoreDbFile(baseDir)
+
+    const corrected = (conversationId: string) => conversationFacts(conversationId).filter((fact) => fact.type === "chat.entries.corrected").length
+    const reader = asAsyncEventReadSurface(store)
+    const first = startHistoryCorrectionPass({ dbFile, store: reader, writer: asAsyncEventWriter(store) })
+    // A reader that asks before the store-wide scan ends gets its conversation corrected first.
+    await historyCorrected(reader, "damaged-a", SESSION_ID)
+    expect(corrected("damaged-a")).toBe(1)
+    await first.done
+    expect([corrected("damaged-a"), corrected("damaged-b"), corrected("clean")]).toEqual([1, 1, 0])
+    const watermarks = () => store.read({ aggregateId: "workspace", types: ["workspace.facts.checked"] }).filter((fact) => JSON.stringify(fact.payload) === JSON.stringify({ migrationId: HISTORY_CORRECTION_PASS_ID }))
+    expect(watermarks()).toHaveLength(1)
+
+    const factCount = () => store.read({}).length
+    const before = factCount()
+    const counter = countStateRequests(asAsyncEventReadSurface(store))
+    const second = startHistoryCorrectionPass({ dbFile, store: counter.reader, writer: asAsyncEventWriter(store) })
+    await second.done
+    await historyCorrected(counter.reader, "damaged-a", SESSION_ID)
+    expect(factCount()).toBe(before)
+    expect(watermarks()).toHaveLength(1)
+    expect(counter.take()).toEqual([])
+  })
+
+  test("keeps the watermark when a candidate fails, so the next start selects it again", async () => {
+    (await damaged("damaged", falseTombstoneThenLoweredGap())).dispose()
+    const dbFile = resolveEventStoreDbFile(baseDir)
+    const selected: string[] = []
+    const scan = (outcome: "failed" | "corrected") => runHistoryCorrectionScan({
+      dbFile, writer: asAsyncEventWriter(store), signal: new AbortController().signal,
+      correct: async (candidate) => { selected.push(candidate.conversationId); return outcome },
+    })
+    await scan("failed")
+    expect(store.read({ aggregateId: "workspace", types: ["workspace.facts.checked"] })).toHaveLength(0)
+    await scan("corrected")
+    expect(selected).toEqual(["damaged", "damaged"])
+    expect(store.read({ aggregateId: "workspace", types: ["workspace.facts.checked"] })).toHaveLength(1)
+  })
+
+  test("a question fact whose payload is not JSON stops neither the scan nor a reader's wait", async () => {
+    (await damaged("damaged", falseTombstoneThenLoweredGap())).dispose()
+    store.append({ aggregateId: `session:${SESSION_ID}`, sessionId: SESSION_ID, timestamp: Date.now(), type: "agent_input.requested", version: 1, actor: "flywheel", payload: { conversationId: "damaged" } })
+    const dbFile = resolveEventStoreDbFile(baseDir)
+    const raw = new Database(dbFile)
+    raw.run("update event set payload = '{not json' where type = 'agent_input.requested'")
+    raw.close()
+
+    const correction = createHistoryCorrection({ dbFile, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
+    expect(await correction.corrected("damaged", SESSION_ID)).toBe("corrected")
+    const selected: string[] = []
+    await runHistoryCorrectionScan({ dbFile, writer: asAsyncEventWriter(store), signal: new AbortController().signal, correct: async (candidate) => { selected.push(candidate.conversationId); return "clean" } })
+    expect(selected).toEqual(["damaged"])
+  })
+})

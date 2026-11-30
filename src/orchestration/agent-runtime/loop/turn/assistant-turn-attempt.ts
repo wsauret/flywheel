@@ -505,7 +505,7 @@ function classifyRecoverable(typed: AgentRuntimeError): TurnOutcome | null {
 type TurnIdentity = Omit<ProviderHistoryTarget, "sharedHost">;
 
 /** Single site that records the outcome and tags assistantMetadata so
- *  heal-messages can filter the persisted turn by stopReason on replay.
+ *  provider tool pairing can filter the persisted turn by stopReason on replay.
  *  A turn that ended without the provider's metadata takes `identity`, the
  *  exact replay identity of the adapter that served it, so a later request
  *  replays its deliberation only where that adapter would, and the effort

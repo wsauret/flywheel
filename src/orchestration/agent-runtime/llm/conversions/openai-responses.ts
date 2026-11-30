@@ -1,6 +1,6 @@
 import { imageOmittedPlaceholder, splitToolOutputParts } from "../../../../infra/providers/llm/tool-output-part-schema.js";
 import type { ReasoningEffort } from "../../../../infra/providers/llm/models/models.js";
-import { healConversation } from "../../../session/conversation/tree/heal-messages.js";
+import { pairToolResultsForProvider } from "../../../session/conversation/tree/provider-tool-pairing.js";
 import { lowerProviderHistory, type ProviderHistoryTarget } from "../history/provider-history.js";
 import { isSameAccessProviderReplay, isSameProviderReplay } from "../../../../infra/providers/llm/conversation/messages.js"
 import type { ContentBlock, ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
@@ -264,7 +264,7 @@ export function toOpenAIResponsesRequestInput(
   rawHistory: ConversationMessage[],
   effortUpdates?: ReasoningEffortUpdates,
 ): OpenAIResponsesRequestInput {
-  const history = lowerProviderHistory(healConversation(rawHistory), options);
+  const history = lowerProviderHistory(pairToolResultsForProvider(rawHistory), options);
   const wireCallIds = collectWireCallIds(history, options);
   const plan = effortUpdates ? planReasoningEffortUpdates(history, options.model, effortUpdates) : undefined;
   const input: OpenAIResponseInputItem[] = [];

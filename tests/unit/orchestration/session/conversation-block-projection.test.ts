@@ -528,7 +528,7 @@ describe("tree -> output blocks re-projection", () => {
     ])
   })
 
-  it("renders a content-repair decision as one system block whose message is its note", () => {
+  it("renders a content-substitution decision as one system block whose message is its note", () => {
     const decision = entry({ kind: "system", content: "The provider refused an image; it is withheld.", contentRepair: { kind: "withhold", toolUseId: "toolu_1", partIndex: 0, partKind: "image" } })
 
     expect(project([decision])).toEqual([

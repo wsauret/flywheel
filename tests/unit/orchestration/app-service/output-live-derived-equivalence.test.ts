@@ -333,6 +333,7 @@ describe("live/derived output equivalence", () => {
       live.dispatchRuntimeEvent({ type: "tool.result.recorded", data: { tool_use_id: "bash-1", is_error: true, content: [{ type: "text", text: "sanitized failure" }] } })
       live.dispatchRuntimeEvent({ type: "tool.result.recorded", data: { tool_use_id: "code-1", content: [{ type: "text", text: "exact  \n" }] } })
       live.dispatchRuntimeEvent({ type: "tool.result.recorded", data: { tool_use_id: "memory-1", is_error: true, content: [{ type: "text", text: "Memory write failed" }] } })
+      live.dispatchRuntimeEvent({ type: "tool.result.recorded", data: { tool_use_id: "process-1", content: [{ type: "text", text: "No processes." }] } })
       live.dispatchRuntimeEvent({ type: "tool.result.recorded", data: { tool_use_id: "background-1", content: [{ type: "text", text: "started" }] } })
       live.dispatchRuntimeEvent({ type: "tool.background_command.recorded", data: backgroundSettled })
       live.pushSystemMessage("Sanitized stream interrupted", 1_000)
@@ -359,6 +360,7 @@ describe("live/derived output equivalence", () => {
         { kind: "toolResult", toolUseId: "bash-1", content: [{ type: "text", text: "sanitized failure" }], isError: true },
         { kind: "toolResult", toolUseId: "code-1", content: [{ type: "text", text: "exact  \n" }] },
         { kind: "toolResult", toolUseId: "memory-1", content: [{ type: "text", text: "Memory write failed" }], isError: true },
+        { kind: "toolResult", toolUseId: "process-1", content: [{ type: "text", text: "No processes." }] },
         { kind: "toolResult", toolUseId: "background-1", content: [{ type: "text", text: "started" }] },
         { kind: "system", content: "Sanitized stream interrupted" },
       ], [userEntryId, assistantEntryId])

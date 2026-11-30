@@ -79,6 +79,8 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     "chat.follow_up_turn.completed": HISTORY,
     "chat.reasoning.reported": HISTORY,
     "chat.reasoning_effort.recorded": HISTORY,
+    // A correction of stored damage restates entries; the originals stay (ARCH-SUBSTRATE-048).
+    "chat.entries.corrected": HISTORY,
     // Earlier intent and decisions remain inspectable after every revision.
     "conversation.checkpoint.updated": HISTORY,
     // Written once at a subagent's publication.

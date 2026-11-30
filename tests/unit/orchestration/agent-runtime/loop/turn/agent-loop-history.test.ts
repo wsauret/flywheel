@@ -24,6 +24,7 @@ import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../../s
 import { resolveEventStoreDbFile } from "../../../../../../src/infra/platform/files/paths.js"
 import { createConversationTreeWriterController } from "../../../../../../src/orchestration/chat/tree-writer.js"
 import { stableSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js"
+import { notRunToolResult } from "../../../../../../src/orchestration/session/conversation/tree/conversation-history-correction.js"
 
 describe("captureForkMessages", () => {
   it("prefers refreshed committed history over a stale live conversation", async () => {
@@ -106,6 +107,23 @@ describe("resume-seeded turn echo", () => {
     expect(echoed).toEqual([])
     await seedResume([], (content) => echoed.push(content))
     expect(echoed).toEqual([])
+  })
+})
+
+describe("assistant append", () => {
+  it("starts the append of every result that closes the assistant's calls in the tick of the assistant's own append", async () => {
+    const appended: string[] = []
+    const writers = createLoopMessageWriters({
+      messages: () => [],
+      // A save point can drain the writer whenever an append yields, so a result
+      // that starts after the assistant's append yields can miss its batch.
+      history: { append: (message) => { appended.push(message.kind); return Bun.sleep(1) } },
+      onUserMessage: undefined, onSystemMessage: undefined, assistantContentCommitted: () => {},
+    })
+    const call = { id: "tool_write", name: "write" }
+    const pending = writers.pushAssistant([{ type: "tool_use", ...call, input: {} }], undefined, true, undefined, [notRunToolResult(call, "stopped")])
+    expect(appended).toEqual(["assistant", "toolResult"])
+    await pending
   })
 })
 

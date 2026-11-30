@@ -11,10 +11,12 @@ import {
 } from "../../session/runtime-facts/provider-request-audit-types.js"
 import { buildSessionContext, walkBranchFromLeaf } from "../../session/conversation/tree/conversation-tree-context.js"
 import { maskToolResultsById } from "../compaction/stale-tool-result-masker.js"
-import { createConversationTreeProjection } from "../../session/conversation/conversation-projection.js"
+import { readConversationSnapshot } from "../../session/conversation/conversation-projection.js"
+import { errorMessage } from "../../../infra/diagnostics/error-message.js"
+import type { ConversationMessage } from "../../../infra/providers/llm/conversation/conversation-message.js"
 import type { ConversationEntry } from "../../session/conversation/conversation-entry-types.js"
 import { lowerToolHistoryById } from "../llm/history/tool-history-projection.js"
-import { applyContentRepairs } from "../llm/history/content-repair.js"
+import { applyContentSubstitutions } from "../llm/history/content-substitution.js"
 import { applyHistoryLowering } from "../llm/history/provider-history.js"
 import { FUNCTION_TOOL_PRESENTATION, presentToolHistory } from "../llm/types.js"
 
@@ -32,6 +34,9 @@ interface ReconstructedProviderRequestPrompt {
    *  conversation is later compacted, because the fold walks the immutable
    *  parent chain of the recorded leaf rather than the live branch. */
   verified: boolean
+  /** Why the recorded history at the request's position failed the strict
+   *  check, when it did; the prompt is then not verified. */
+  unverifiedReason?: string
 }
 
 /** A recorded request whose bytes cannot be recovered from durable facts. The
@@ -117,8 +122,15 @@ export async function reconstructProviderRequestPrompt(
     if (hashToolSurface(tools, entry.toolSurface?.omittedTools ?? []) !== prompt.toolSurfaceHash) throw new Error(`tool surface body does not match hash ${prompt.toolSurfaceHash}`)
   }
 
-  const branch = await foldBranchToLeaf(deps.store, treePointer.conversationId, treePointer.leafEntryId)
-  const assembled = buildSessionContext(branch).messages
+  const branch = await foldBranchToLeaf(deps.store, treePointer.conversationId, treePointer.leafEntryId, requestPosition(deps.sessionEvents, entry.identity))
+  let assembled: ConversationMessage[]
+  try {
+    assembled = buildSessionContext(branch).messages
+  } catch (error) {
+    // A history that the strict check refuses at the request's position is
+    // reported, never thrown: the audit states what the store holds.
+    return { kind: "reconstructed", systemPrompt, messages: [], tools, computedSha256: "", verified: false, unverifiedReason: errorMessage(error) }
+  }
   // Replay the recorded stale-result mask (deterministic placeholders keyed by
   // toolUseId) so the reassembled prompt matches the masked bytes that were
   // actually sent and hashed.
@@ -126,12 +138,12 @@ export async function reconstructProviderRequestPrompt(
   const maskedMessages = staleMasking
     ? maskToolResultsById(assembled, staleMasking.maskedToolUseIds, staleMasking.maskedToolUseInputIds ?? [])
     : assembled
-  // The recorded branch holds every content-repair decision the request applied;
+  // The recorded branch holds every content-substitution decision the request applied;
   // replay them between masking and lowering, the order of the live rebuild.
   // The provider-history edits follow, as the serving attempt applied them. A
   // request whose lowering changed nothing, or recorded before 2026-10-27, has none.
   const canonicalMessages = applyHistoryLowering(lowerToolHistoryById(
-    applyContentRepairs(maskedMessages),
+    applyContentSubstitutions(maskedMessages),
     prompt.toolHistoryProjection?.loweredToolUseIds ?? [],
   ), prompt.historyLowering?.edits ?? [])
   const toolNames = new Map(tools.flatMap((tool) => "executableId" in tool ? [[tool.executableId, tool.name] as const] : []))
@@ -154,19 +166,34 @@ export async function reconstructProviderRequestPrompt(
   }
 }
 
-// Fold the recorded conversation tree up to the recorded leaf via its immutable
-// parent chain, reproducing the branch as it existed when the request was
-// made, independent of later appends or compaction.
+// Fold the recorded conversation tree through the request's own fact and up
+// to the recorded leaf via its parent chain, reproducing the branch as it
+// existed when the request was made, independent of later appends,
+// compaction, or a later correction of stored damage (ARCH-SUBSTRATE-048).
 async function foldBranchToLeaf(
   store: EventStoreReadSurface,
   conversationId: string,
   leafEntryId: string | null,
+  throughPosition: number,
 ): Promise<ConversationEntry[]> {
-  const { entriesById } = await createConversationTreeProjection(asAsyncEventReadSurface(store), conversationId).replay()
+  const { entriesById } = await readConversationSnapshot(asAsyncEventReadSurface(store), conversationId, throughPosition)
   return walkBranchFromLeaf(entriesById, leafEntryId, (gap) => {
     if (gap.kind === "leaf") throw new Error(`conversation ${conversationId} has no entry ${gap.leafEntryId} to fold from`)
     throw new Error(`conversation ${conversationId} entry ${gap.childId} references missing parent ${gap.parentId}`)
   })
+}
+
+/** The position of the request's `prompt.assembled` fact, which its
+ *  conversation's facts at that moment precede. The head of the store when
+ *  the fact is missing, which an earlier build could leave. */
+function requestPosition(sessionEvents: readonly StoredFact[], identity: ProviderRequestIdentity): number {
+  const key = providerRequestIdentityKey(identity)
+  for (const event of sessionEvents) {
+    if (event.type !== "prompt.assembled") continue
+    const fact = readProviderRequestAuditFact(event)
+    if (fact.type === "prompt.assembled" && providerRequestIdentityKey(providerRequestIdentityFromPayload(fact.payload)) === key) return event.position
+  }
+  return Number.MAX_SAFE_INTEGER
 }
 
 /** The system prompt body is stored once per distinct hash within a

@@ -64,7 +64,7 @@ describe.each<ResultLanding>(["loop", "checkpoint"])("a turn suspended on a ques
   }
 
   function reconcile() {
-    return reconcileAgentInput({ conversationId: ctx.conversationId, sessionId: ctx.sessionId, store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store) });
+    return reconcileAgentInput({ conversationId: ctx.conversationId, sessionId: ctx.sessionId, store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store), exchangeOwner: "gone" });
   }
 
   /** A turn that asked beside a search whose result finished, stopped by

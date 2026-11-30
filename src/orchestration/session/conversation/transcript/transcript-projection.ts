@@ -145,7 +145,10 @@ export class SessionTranscriptProjection {
     if (baseChanged) {
       const branch = branchVisibleTranscriptEntries(branchFromState(state, this.options.conversationId), state.degraded)
       const degradedUnchanged = this.branch.filter((entry) => entry.kind === "degraded").length === branch.filter((entry) => entry.kind === "degraded").length
-      if (this.builder && !agentInputChanged && !runtimeInvocationsChanged && isBranchPrefix(this.branch, branch) && degradedUnchanged) {
+      // A correction restates entries under their ids, so a prefix of ids
+      // proves nothing after one (ARCH-SUBSTRATE-048): rebuild.
+      const uncorrected = state.corrections === this.state?.corrections
+      if (this.builder && !agentInputChanged && !runtimeInvocationsChanged && uncorrected && isBranchPrefix(this.branch, branch) && degradedUnchanged) {
         for (const entry of branch.slice(this.branch.length)) this.builder.add(entry)
       } else {
         this.builder = new BranchHistoryBuilder({
@@ -215,7 +218,7 @@ export class SessionTranscriptProjection {
     const slots: DisplaySlot[] = []
     const groups = new Map<string, () => IndexedGroupChildren | Promise<IndexedGroupChildren>>()
     const token = createHash("sha256")
-    token.update(JSON.stringify([this.state?.leafId, agentInputPosition, runtimeInvocationPosition, this.branch.map(transcriptEntryKey)]))
+    token.update(JSON.stringify([this.state?.leafId, this.state?.corrections, agentInputPosition, runtimeInvocationPosition, this.branch.map(transcriptEntryKey)]))
     for (const base of this.baseBlocks) {
       const id = blockIdentity(base)
       const toolId = base.kind === "tool" || base.kind === "agentGroup" ? rawToolUseId(base.id) : undefined

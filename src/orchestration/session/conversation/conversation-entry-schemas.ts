@@ -3,7 +3,7 @@ import { Effect, Schema, SchemaGetter, SchemaIssue, SchemaTransformation } from 
 import { LlmToolOutputPartSchema } from "../../../infra/providers/llm/tool-output-part-schema.js";
 import { ToolContentReferencePartSchema } from "../../../infra/substrate/runtime-facts/tool-content.js";
 import { AccessProviderIdSchema } from "../../../infra/providers/llm/access/access-provider.js";
-import { ContentRepairSchema } from "../../../infra/providers/llm/content-repair.js";
+import { ContentSubstitutionSchema } from "../../../infra/providers/llm/content-substitution.js";
 import { SessionRelationSchema } from "../../../infra/substrate/events/chat-input-schema.js";
 import { LLM_APIS, LLM_STOP_REASONS, MODEL_FAMILIES } from "../../../infra/providers/llm/conversation/messages.js";
 import { REASONING_EFFORTS } from "../../../infra/providers/llm/models/models.js";
@@ -240,13 +240,15 @@ const ReferenceSystemAgentMessageSchema = Schema.Struct({
   ...ReferenceReviewNoticeFields,
 });
 
-/** A recorded decision that repairs conversation content a provider refused.
+/** A recorded decision that substitutes a note for conversation content a
+ *  provider refused.
  *  `content` is the one note of the decision: the person reads it in the
  *  transcript and the rebuilt context gives the same text to the model. */
-const ContentRepairSystemAgentMessageSchema = Schema.Struct({
+const ContentSubstitutionSystemAgentMessageSchema = Schema.Struct({
   kind: Schema.Literal("system"),
   content: Schema.String,
-  contentRepair: ContentRepairSchema,
+  // The stored key keeps its earlier name: it is durable user state.
+  contentRepair: ContentSubstitutionSchema,
 });
 
 const CompactionSummaryAgentMessageSchema = Schema.Struct({
@@ -348,8 +350,8 @@ function entrySchemas<P extends Schema.Codec<typeof CurrentProducerSchema.Type, 
   return { PersistedAgentMessageSchema, MessageEntrySchema, RecoveredMessageEntrySchema, StoredMessageEntrySchema };
 }
 
-const current = entrySchemas(CurrentProducerSchema, AssistantAgentMessageSchema, Schema.Union([SystemAgentMessageSchema, ReferenceSystemAgentMessageSchema, ContentRepairSystemAgentMessageSchema]));
-const v8 = entrySchemas(CurrentProducerSchema, StoredAssistantAgentMessageSchema, Schema.Union([ReferenceSystemAgentMessageSchema, ContentRepairSystemAgentMessageSchema]));
+const current = entrySchemas(CurrentProducerSchema, AssistantAgentMessageSchema, Schema.Union([SystemAgentMessageSchema, ReferenceSystemAgentMessageSchema, ContentSubstitutionSystemAgentMessageSchema]));
+const v8 = entrySchemas(CurrentProducerSchema, StoredAssistantAgentMessageSchema, Schema.Union([ReferenceSystemAgentMessageSchema, ContentSubstitutionSystemAgentMessageSchema]));
 const v7 = entrySchemas(CurrentProducerSchema, StoredAssistantAgentMessageSchema, ReferenceSystemAgentMessageSchema);
 const v6 = entrySchemas(CurrentProducerSchema, StoredAssistantAgentMessageSchema, SystemAgentMessageSchema);
 const v5 = entrySchemas(ProducerV5Schema, StoredAssistantAgentMessageSchema, SystemAgentMessageSchema);
@@ -445,7 +447,7 @@ export const ConversationEntrySchema = Schema.Union([current.MessageEntrySchema,
  *  to ConversationEntry before anything downstream sees it. */
 const StoredConversationEntrySchema = Schema.Union([current.StoredMessageEntrySchema, ...storedOtherEntrySchemas]);
 
-/** Version 8 also stores content-repair decisions. */
+/** Version 8 also stores content-substitution decisions. */
 export const StoredConversationEntryV8Schema = Schema.Union([v8.StoredMessageEntrySchema, ...storedOtherEntrySchemas]);
 
 /** Version 7 retains review evidence as one bounded manifest, never inline patches. */

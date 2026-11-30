@@ -7,7 +7,8 @@
  * it:
  *
  *  1. capture the provider exit and the work's own settlement;
- *  2. append the complete or partial assistant message durably;
+ *  2. append the complete or partial assistant message durably, with an explicit
+ *     not-run result for each call that a stopped turn never started;
  *  3. cross the assistant durability barrier and release calls gated on it;
  *  4. interrupt unresolved tool fibers before waiting, when the provider exit
  *     carries interruption;
@@ -39,6 +40,11 @@ import type { SettledToolBatch, SettledToolCall, ToolBatchEvent, TurnDispatcher 
 import { bridgeExternalPromise } from "../../external-promise-bridge.js";
 import type { ToolResultEntry } from "../turn/agent-state.js";
 import type { ToolCall } from "../../llm/types.js";
+import type { ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
+import { toolOutcomeFromProvider } from "../../../../infra/substrate/runtime-facts/tool-outcome.js";
+import { notRunToolResult } from "../../../session/conversation/tree/conversation-history-correction.js";
+
+type ToolResultMessage = Extract<ConversationMessage, { kind: "toolResult" }>;
 
 export interface TurnSettlementRequest<A> {
   dispatcher: TurnDispatcher;
@@ -50,10 +56,13 @@ export interface TurnSettlementRequest<A> {
    *  the provider returned an outcome instead of failing. */
   turnSignal?: AbortSignal;
   /** Durable assistant append for whatever the provider produced, complete or
-   *  partial. Returns the calls this turn must settle, in call order: exactly
-   *  the `tool_use` blocks the appended assistant message carries, so a canonical
-   *  result is never appended for a call no durable message references. */
-  commitAssistant: (exit: Exit.Exit<A>) => readonly ToolCall[] | Promise<readonly ToolCall[]>;
+   *  partial, with the `notRun` results of calls that the turn will never run
+   *  in the same append (ARCH-SESSIONS-053). Returns the calls this turn must
+   *  settle, in call order: exactly the `tool_use` blocks the appended
+   *  assistant message carries, less the ones `notRun` closed, so a canonical
+   *  result is never appended for a call no durable message references, and
+   *  never twice for one call. */
+  commitAssistant: (exit: Exit.Exit<A>, notRun: readonly ToolResultMessage[]) => readonly ToolCall[] | Promise<readonly ToolCall[]>;
   commitAssistantBarrier?: (calls: readonly ToolCall[]) => Promise<void>;
   /** Canonical conversation append of the settled results. Resolves when the
    *  host's durability barrier has run; publication waits for it. */
@@ -96,7 +105,12 @@ export function settleTurn<A>(request: TurnSettlementRequest<A>): Effect.Effect<
     // fiber discards what the work actually did on its way out.
     const exit = provider.settlement() ?? joined;
 
-    const calls = yield* Effect.promise(async () => request.commitAssistant(exit));
+    // A stopped turn never runs a call that has not passed its gate. Its
+    // result joins the assistant's append, so no later commit, which a stopped
+    // run can lose, owes it.
+    const stopped = interrupted(joined) || request.turnSignal?.aborted === true;
+    const notRun = stopped ? dispatcher.withdrawUnstarted().map((call) => ({ call, result: notRunToolResult(call, "stopped") })) : [];
+    const calls = yield* Effect.promise(async () => request.commitAssistant(exit, notRun.map(({ result }) => result)));
     yield* Effect.promise(() => request.commitAssistantBarrier?.(calls) ?? Promise.resolve());
     yield* dispatcher.releaseCalls(calls);
 
@@ -107,6 +121,7 @@ export function settleTurn<A>(request: TurnSettlementRequest<A>): Effect.Effect<
 
     const batch = yield* dispatcher.collect(calls);
     yield* Effect.sync(() => {
+      for (const { call, result } of notRun) publishNotRun(call, result, request.onEvent);
       for (const call of batch.published) publish(call, request.onEvent);
     });
     yield* Effect.promise(() => request.commitDisplayBarrier?.() ?? Promise.resolve());
@@ -121,6 +136,16 @@ export function settleTurn<A>(request: TurnSettlementRequest<A>): Effect.Effect<
     yield* Effect.sync(() => request.publishSettlement(settled));
     return settled;
   }));
+}
+
+function publishNotRun(call: ToolCall, result: ToolResultMessage, onEvent: (event: ToolBatchEvent) => void): void {
+  onEvent({
+    kind: "tool_result",
+    toolUseId: call.id,
+    content: result.content,
+    outcome: toolOutcomeFromProvider(result.isError, result.interrupted),
+    ...(call.modelRequestId ? { modelRequestId: call.modelRequestId } : {}),
+  });
 }
 
 function interrupted<A, E>(exit: Exit.Exit<A, E>): boolean {

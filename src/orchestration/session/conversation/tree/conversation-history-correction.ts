@@ -1,0 +1,323 @@
+import { Schema } from "effect"
+import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
+import { runToCompletion } from "../../../../infra/process/task-scheduling.js"
+import type { ContentBlock, ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js"
+import type { ConversationEntry, MessageEntry } from "../conversation-entry-types.js"
+import { PersistedAgentMessageSchema } from "../conversation-entry-schemas.js"
+import { CONVERSATION_CORRECTION_CAUSES, parseConversationTreeFact, type ConversationTreeFact } from "../conversation-facts.js"
+import type { ConversationTreeProjectionState } from "../conversation-projection.js"
+import { lastExchangeOf, newestFirst } from "../turn-end-record.js"
+import { createConversationMessageEntry } from "./conversation-message-entry.js"
+import { buildCommittedForkMessagesWork, persistedToConversationMessage, walkBranchFromLeaf } from "./conversation-tree-context.js"
+import { interruptedToolResult } from "./provider-tool-pairing.js"
+
+// The one owner of conversation history correction (ARCH-SUBSTRATE-048). It
+// decides every result that completes an exchange its turn owner can no
+// longer complete, and every correction of stored damage. Readers never
+// detect or correct damage: they read the corrected fold.
+
+type ToolUseBlock = Extract<ContentBlock, { type: "tool_use" }>
+type ToolResultMessage = Extract<ConversationMessage, { kind: "toolResult" }>
+type AssistantMessage = Extract<ConversationMessage, { kind: "assistant" }>
+
+/** Why a call never ran: its turn stopped before it, or, for a call that a
+ *  legacy gap holds, the response that made it failed. */
+export type NotRunCause = "stream-error" | "stopped"
+
+function notRunReason(cause: NotRunCause): string {
+  switch (cause) {
+    case "stream-error": return "the response failed before the call could run"
+    case "stopped": return "the turn stopped before the call ran"
+  }
+}
+
+/** The explicit result that a turn owner commits, in the batch of its
+ *  assistant message, for a call that it will never run (ARCH-SESSIONS-053). */
+export function notRunToolResult(use: { readonly id: string; readonly name: string }, cause: NotRunCause): ToolResultMessage {
+  return {
+    kind: "toolResult",
+    toolUseId: use.id,
+    isError: true,
+    content: [{ type: "text", text: `Tool '${use.name}' did not run: ${notRunReason(cause)}.` }],
+  }
+}
+
+/** The results that close the open exchange at the end of `branch` after its
+ *  owner process is proven gone: an interrupted result for each call without
+ *  one, except the calls in `protectedToolUseIds`, whose own owner (a
+ *  question, a linked workflow) settles them. Empty when the branch does not
+ *  end in an open exchange. The tail is read by `lastExchangeOf`, the rule
+ *  that the write gate applies, so the results land where the gate takes
+ *  them. The caller proves the owner gone (ARCH-SESSIONS-054). */
+export function abandonedExchangeResults(branch: readonly ConversationEntry[], protectedToolUseIds: ReadonlySet<string> = new Set()): ToolResultMessage[] {
+  const [caller, ...rest] = lastExchangeOf(newestFirst(branch))
+  if (!caller) return []
+  const answered = new Set(rest.flatMap((entry) => entry.kind === "message" && entry.message.kind === "toolResult" ? [entry.message.toolUseId] : []))
+  return toolUsesOf(caller)
+    .filter((use) => !answered.has(use.id) && !protectedToolUseIds.has(use.id))
+    .map((use) => interruptedToolResult(use))
+}
+
+/** The correction that one conversation's stored damage needs, as the
+ *  `chat.entries.corrected` fact records it. */
+export interface ConversationCorrection {
+  readonly cause: (typeof CONVERSATION_CORRECTION_CAUSES)[number]
+  readonly entries: readonly ConversationEntry[]
+  /** How many closed tool exchanges the correction makes whole. */
+  readonly exchanges: number
+}
+
+/** What the owner decided for one conversation: nothing to correct, a
+ *  correction, or damage that no correction rule covers, which stays as it
+ *  is and is reported. */
+export type ConversationCorrectionPlan =
+  | { readonly kind: "clean" }
+  | { readonly kind: "correct"; readonly correction: ConversationCorrection }
+  | { readonly kind: "unclassified"; readonly reason: string }
+
+/** The gaps that a writer before 2026-11-30 wrote in place of an exchange
+ *  that did not pair (ARCH-SESSIONS-053 ended that): a user message of
+ *  origin `system` with no producer, whose body is the JSON of the messages
+ *  it lowered. `orphan tool results` holds results that no longer followed
+ *  their call; `incomplete, duplicate, or mismatched tool exchange` holds an
+ *  assistant message and the results after it. The body is the real
+ *  evidence of those calls. */
+const LEGACY_GAP = /^<conversationHistoryGap reason="(orphan tool results|incomplete, duplicate, or mismatched tool exchange)">([\s\S]*)<\/conversationHistoryGap>$/
+
+type LegacyGap =
+  | { readonly kind: "orphan-results"; readonly results: readonly ToolResultMessage[] }
+  | { readonly kind: "exchange"; readonly assistant: AssistantMessage; readonly results: readonly ToolResultMessage[] }
+
+/** Decides the correction of the active branch of one folded conversation
+ *  (ARCH-SUBSTRATE-048). Only closed exchanges are corrected: an exchange
+ *  that a later model-visible entry follows, or whose results a legacy gap
+ *  holds, since the gap's writer is gone and its evidence is final. A tail
+ *  exchange stays with its turn owner, or with `abandonedExchangeResults`
+ *  once that owner is gone.
+ *
+ *  For each call of a damaged exchange the corrected result prefers real
+ *  evidence: a result that the exchange holds, then a result that a legacy
+ *  gap holds, a finished result before an interrupted one; else a not-run
+ *  result when the response that made the call failed, and an interrupted
+ *  result otherwise, which says that none was recorded. A gap that holds a
+ *  whole exchange reads again as its assistant message. The stored result
+ *  and gap entries of the exchange are reused in order for those results,
+ *  new entries are inserted when there are more calls than entries, and the
+ *  extra entries fall off the branch when there are fewer. The entry after
+ *  the exchange is restated onto the new chain. The corrected branch must
+ *  pass the strict check a fork applies, or the plan is `unclassified`. */
+export function planConversationCorrection(state: Pick<ConversationTreeProjectionState, "conversationId" | "leafId" | "entriesById">): ConversationCorrectionPlan {
+  let branch: ConversationEntry[]
+  try {
+    branch = walkBranchFromLeaf(state.entriesById, state.leafId, (gap) => {
+      throw new Error(gap.kind === "leaf" ? `missing leaf ${gap.leafEntryId}` : `entry ${gap.childId} names missing parent ${gap.parentId}`)
+    })
+  } catch (error) {
+    return { kind: "unclassified", reason: errorMessage(error) }
+  }
+  const lastVisible = branch.findLastIndex(isModelVisible)
+  // Ids minted in this plan, so two exchanges that reuse a call id never
+  // mint one entry id twice.
+  const minted = new Set<string>()
+  const corrected: ConversationEntry[] = []
+  let exchanges = 0
+  for (let index = 0; index < branch.length; index += 1) {
+    const entry = branch[index]
+    if (!entry) continue
+    const legacy = legacyGapOf(entry)
+    const caller = legacy?.kind === "exchange" ? createConversationMessageEntry(legacy.assistant, entry.id, entry.parentId, entry.timestamp) : entry
+    const uses = toolUsesOf(caller)
+    if (uses.length === 0) continue
+    const exchange = readExchange(branch, index + 1, new Set(uses.map((use) => use.id)))
+    const closed = legacy !== undefined || exchange.gaps.length > 0 || lastVisible >= exchange.end
+    if (!closed) break
+    index = exchange.end - 1
+    if (legacy === undefined && exchange.gaps.length === 0 && matchesCalls(uses, exchange.results.map(({ message }) => message.toolUseId))) continue
+    exchanges += 1
+    const evidence = [
+      ...(legacy?.kind === "exchange" ? legacy.results : []),
+      ...exchange.results.flatMap(({ message }) => toolResultOf(message) ?? []),
+      ...exchange.gaps.flatMap(({ results }) => results),
+    ]
+    const missing = legacy?.kind === "exchange" && legacy.assistant.stopReason === "error"
+      ? (use: ToolUseBlock) => notRunToolResult(use, "stream-error")
+      : interruptedToolResult
+    const chain = [...(caller === entry ? [] : [caller]), ...correctExchange(caller, uses, exchange, evidence, missing, state.entriesById, minted)]
+    corrected.push(...chain)
+    const next = branch[exchange.end]
+    const tip = chain.at(-1)?.id ?? caller.id
+    if (next && next.parentId !== tip) corrected.push({ ...next, parentId: tip })
+  }
+  if (corrected.length === 0) return { kind: "clean" }
+  try {
+    const correctedIndex = { ...state.entriesById, ...Object.fromEntries(corrected.map((entry) => [entry.id, entry])) }
+    runToCompletion(buildCommittedForkMessagesWork(correctedBranchOf(correctedIndex, state.leafId)))
+  } catch (error) {
+    return { kind: "unclassified", reason: errorMessage(error) }
+  }
+  return { kind: "correct", correction: { cause: "unmatched-tool-results", entries: corrected, exchanges } }
+}
+
+/** The `chat.entries.corrected` fact that records `correction`. Assistant
+ *  entries leave out their reasoning count and effort, which their own facts
+ *  hold, as an entries fact does (`chatEntriesFacts`); the fold keeps the
+ *  ones it read for that id. */
+export function conversationCorrectionFact(conversationId: string, correction: ConversationCorrection): ConversationTreeFact {
+  return parseConversationTreeFact({
+    type: "chat.entries.corrected",
+    version: 1,
+    actor: "flywheel",
+    payload: {
+      conversationId,
+      cause: correction.cause,
+      entries: correction.entries.map((entry) => {
+        if (entry.kind !== "message" || entry.message.kind !== "assistant") return entry
+        const { reasoningTokens: _tokens, reasoningEffort: _effort, ...message } = entry.message
+        return { ...entry, message }
+      }),
+    },
+  })
+}
+
+type EntryIndex = ConversationTreeProjectionState["entriesById"]
+
+/** The branch that the corrected index walks to `leafId`. A plan whose
+ *  restated parents lose an entry or close a loop is refused here, before
+ *  any fold reads it. */
+function correctedBranchOf(entriesById: EntryIndex, leafId: string | null): ConversationEntry[] {
+  const reversed: ConversationEntry[] = []
+  const seen = new Set<string>()
+  for (let id = leafId; id !== null;) {
+    const entry = entriesById[id]
+    if (!entry) throw new Error("the corrected branch lost an entry")
+    if (seen.has(id)) throw new Error(`the corrected branch loops at entry ${id}`)
+    seen.add(id)
+    reversed.push(entry)
+    id = entry.parentId
+  }
+  return reversed.toReversed()
+}
+
+const decodePersistedMessage = Schema.decodeUnknownExit(PersistedAgentMessageSchema)
+
+function toolResultOf(message: MessageEntry["message"]): ToolResultMessage | undefined {
+  const canonical = persistedToConversationMessage(message)
+  return canonical.kind === "toolResult" ? canonical : undefined
+}
+
+function isModelVisible(entry: ConversationEntry): boolean {
+  return entry.kind !== "leaf" && entry.kind !== "session_info" && !(entry.kind === "message" && entry.displayOnly === true)
+}
+
+type StoredToolResult = MessageEntry & { readonly message: Extract<MessageEntry["message"], { kind: "toolResult" }> }
+
+interface Exchange {
+  /** Result entries right after the call, in branch order. */
+  readonly results: readonly StoredToolResult[]
+  /** Legacy gaps of orphan results after those results, with the results they carry. */
+  readonly gaps: readonly { readonly entry: ConversationEntry; readonly results: readonly ToolResultMessage[] }[]
+  /** Display-only entries among them, which keep their place after the results. */
+  readonly displayOnly: readonly ConversationEntry[]
+  /** Index of the first branch entry after the exchange. */
+  readonly end: number
+}
+
+function readExchange(branch: readonly ConversationEntry[], start: number, callIds: ReadonlySet<string>): Exchange {
+  const results: StoredToolResult[] = []
+  const gaps: { entry: ConversationEntry; results: readonly ToolResultMessage[] }[] = []
+  const displayOnly: ConversationEntry[] = []
+  let end = start
+  for (; end < branch.length; end += 1) {
+    const entry = branch[end]
+    if (!entry) break
+    if (entry.kind === "message" && entry.displayOnly === true) {
+      displayOnly.push(entry)
+      continue
+    }
+    if (gaps.length === 0 && entry.kind === "message" && entry.message.kind === "toolResult") {
+      results.push({ ...entry, message: entry.message })
+      continue
+    }
+    const gap = legacyGapOf(entry)
+    if (gap?.kind !== "orphan-results" || !gap.results.every((result) => callIds.has(result.toolUseId))) break
+    gaps.push({ entry, results: gap.results })
+  }
+  // Display-only entries after the last slot are not part of the exchange.
+  while (displayOnly.length > 0 && branch[end - 1] === displayOnly.at(-1)) {
+    displayOnly.pop()
+    end -= 1
+  }
+  return { results, gaps, displayOnly, end }
+}
+
+/** The messages that one legacy gap lowered, decoded at this boundary.
+ *  Undefined for any other entry, a user's own text among them: only the
+ *  legacy writer's provenance (origin `system`, no producer) and a body
+ *  that decodes to the shape of its reason count. */
+function legacyGapOf(entry: ConversationEntry): LegacyGap | undefined {
+  if (entry.kind !== "message" || entry.displayOnly === true) return undefined
+  const message = entry.message
+  if (message.kind !== "user" || message.origin !== "system" || message.producer !== undefined || typeof message.content !== "string") return undefined
+  const match = LEGACY_GAP.exec(message.content)
+  if (!match) return undefined
+  let body: unknown
+  try { body = JSON.parse(match[2] ?? "") } catch { return undefined }
+  if (!Array.isArray(body) || body.length === 0) return undefined
+  const messages: ConversationMessage[] = []
+  for (const item of body) {
+    const decoded = decodePersistedMessage(item)
+    if (decoded._tag !== "Success") return undefined
+    messages.push(persistedToConversationMessage(decoded.value))
+  }
+  const [first, ...rest] = messages
+  if (match[1] === "orphan tool results") {
+    const results = messages.filter((each): each is ToolResultMessage => each.kind === "toolResult")
+    return results.length === messages.length ? { kind: "orphan-results", results } : undefined
+  }
+  const results = rest.filter((each): each is ToolResultMessage => each.kind === "toolResult")
+  return first?.kind === "assistant" && results.length === rest.length ? { kind: "exchange", assistant: first, results } : undefined
+}
+
+function correctExchange(
+  caller: ConversationEntry,
+  uses: readonly ToolUseBlock[],
+  exchange: Exchange,
+  evidence: readonly ToolResultMessage[],
+  missing: (use: ToolUseBlock) => ToolResultMessage,
+  entriesById: EntryIndex,
+  minted: Set<string>,
+): ConversationEntry[] {
+  const slots: ConversationEntry[] = [...exchange.results, ...exchange.gaps.map(({ entry }) => entry)]
+  const corrected: ConversationEntry[] = []
+  let parentId = caller.id
+  for (const [ordinal, use] of uses.entries()) {
+    const candidates = evidence.filter((result) => result.toolUseId === use.id)
+    const result = candidates.find((candidate) => candidate.interrupted !== true) ?? candidates[0] ?? missing(use)
+    const slot = slots[ordinal]
+    const id = slot?.id ?? freeId(`corrected-result:${use.id}`, entriesById, minted)
+    corrected.push(createConversationMessageEntry(result, id, parentId, slot?.timestamp ?? caller.timestamp))
+    parentId = id
+  }
+  for (const entry of exchange.displayOnly) {
+    corrected.push({ ...entry, parentId })
+    parentId = entry.id
+  }
+  return corrected
+}
+
+function freeId(base: string, entriesById: EntryIndex, minted: Set<string>): string {
+  let id = base
+  for (let suffix = 1; entriesById[id] || minted.has(id); suffix += 1) id = `${base}:${suffix}`
+  minted.add(id)
+  return id
+}
+
+function toolUsesOf(entry: ConversationEntry): ToolUseBlock[] {
+  if (entry.kind !== "message" || entry.displayOnly === true || entry.message.kind !== "assistant" || !Array.isArray(entry.message.content)) return []
+  return entry.message.content.filter((block): block is ToolUseBlock => block.type === "tool_use")
+}
+
+function matchesCalls(uses: readonly ToolUseBlock[], resultIds: readonly string[]): boolean {
+  const results = new Set(resultIds)
+  return results.size === resultIds.length && resultIds.length === uses.length && uses.every((use) => results.has(use.id))
+}

@@ -49,7 +49,7 @@ Not: Claiming that a replay of recorded history reproduces the external world by
 
 ## ARCH-SUBSTRATE-009: Meaning arrives only by appending
 
-Correction, supersession, retry, re-specification, and recovery are new facts, never edits to recorded history. A different future forks from a coherent prefix and appends. Git history is not a substitute for runtime causality.
+Correction, supersession, retry, re-specification, and recovery are new facts, never edits to recorded history. A correction names the entries it replaces and states what each now reads as, and the fold that reads that history applies it. A different future forks from a coherent prefix and appends. Git history is not a substitute for runtime causality.
 
 ## ARCH-SUBSTRATE-010: Runtime events are one closed union
 
@@ -63,7 +63,7 @@ Because: Hand extraction validates and discards, then derives again what the sch
 
 ## ARCH-SUBSTRATE-012: History crosses one strict-first recovery boundary
 
-Historical facts cross one reviewed recovery boundary: strict parsing first, then only family-owned salvage rules, then typed degraded gaps that preserve chronology for bytes that stay unreadable, without inventing parentage or executable evidence. Recovery never changes stored parentage, and the one recovered history feeds both transcript display and provider context.
+Historical facts cross one reviewed recovery boundary: strict parsing first, then only family-owned salvage rules, then typed degraded gaps that preserve chronology for bytes that stay unreadable, without inventing parentage or executable evidence. Recovery never changes stored parentage. Recorded corrections apply in the same fold, so the one recovered and corrected history feeds both transcript display and provider context.
 
 Because: Separate recovery paths for display and execution would let the transcript and the model disagree about the readable past.
 
@@ -74,6 +74,12 @@ Not: Separate tolerant readers for display and for provider context.
 Bytes that cannot be decoded are never rewritten, retired, deleted, or replaced by a reader or a migration, and recovery projects typed gaps around them. Startup and passive reads do not mutate the store, and a session-local decode or migration failure never blocks workspace startup, another session, or later appends; the session catalog records it as a per-session error. Only a failure to open the project-wide store or the project directory is a startup failure, because no session boundary exists below it.
 
 Not: Rewriting or deleting unreadable facts to repair a session.
+
+## ARCH-SUBSTRATE-048: Conversation damage is corrected once by one owner
+
+One conversation-history owner decides every structural and semantic correction of a conversation. It records each correction once, as an appended fact, and only from final evidence. Readers never detect or repair damage; they read the corrected fold. Unreadable bytes keep their typed gaps instead.
+Because: Repairs in each reader disagree, so fork, display, and model context saw different histories.
+Not: Rewriting stored entries in place, or repairing history on every read.
 
 ## ARCH-SUBSTRATE-014: Notification history is the one disposable domain
 

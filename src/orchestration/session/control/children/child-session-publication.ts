@@ -10,7 +10,7 @@ import type { WorkflowCapabilityBoundary } from "../../../../workflows/run/run-f
 import { workflowRunOwner } from "../../../module-contract/module-catalog.js"
 import type { ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js"
 import { tryOpenConversationTree } from "../../conversation/tree/conversation-tree-handle.js"
-import { createConversationMessageEntries } from "../../conversation/tree/conversation-tree.js"
+import { createConversationMessageEntries } from "../../conversation/tree/conversation-message-entry.js"
 import { ConversationTreeStorage } from "../../conversation/tree/conversation-tree-storage.js"
 import { prepareChildExecutionOwner } from "./child-execution-owner.js"
 import type { SessionLaunchedFrom } from "../../metadata/catalog/session-catalog-types.js"

@@ -3,9 +3,8 @@ import { ConversationTree } from "./conversation-tree.js";
 import { isSessionOwnerGone } from "../../pid-lock.js";
 import type { ConversationTreeTranscriptEntry } from "../conversation-projection.js";
 import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../../infra/substrate/store/event-store-types.js";
-import type { ContentBlock, ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
-import { interruptedToolResult } from "./heal-messages.js";
 import type { ConversationEntry } from "../conversation-entry-types.js";
+import { abandonedExchangeResults } from "./conversation-history-correction.js";
 
 interface OpenConversationTreeOptions {
   /** Aggregate key for the conversation tree (`conversation:<conversationId>`). */
@@ -91,50 +90,17 @@ async function reconcileConversationTree(
 }
 
 
-/** Crash repair, persisted: a process that died between save points can leave
- *  the durable branch ending in an assistant message whose tool_use blocks
- *  never received results. Append the interrupted tombstones once at adoption
- *  time so the durable record reflects reality, instead of every reader
- *  re-repairing the same gap in memory forever. Runs only when the owning
- *  process is proven gone: a live owner's in-flight results must not be raced. */
+/** Closes the open exchange that a dead owner left at the end of the branch,
+ *  once, with the results that the history owner decides
+ *  (`abandonedExchangeResults`). Runs only when the owning process is proven
+ *  gone: a live owner's in-flight results must not be raced (ARCH-SESSIONS-054). */
 async function persistDanglingToolResults(tree: ConversationTree, protectedToolUseIds?: ReadonlySet<string>): Promise<void> {
-  const dangling = trailingUnansweredToolUses(await tree.getBranch());
-  const repairable = dangling.filter((use) => !protectedToolUseIds?.has(use.id));
-  if (repairable.length === 0) return;
-  const tombstones: ConversationMessage[] = repairable.map((use) => interruptedToolResult(use));
-  const outcome = await tree.appendMessages(tombstones);
-  if (outcome.kind === "notCommitted") {
-    // A concurrent ownerless reader may have repaired first; re-read and
-    // require the gap to be closed before treating the race as benign.
-    const remaining = trailingUnansweredToolUses(await tree.getBranch())
-      .filter((use) => !protectedToolUseIds?.has(use.id));
-    if (remaining.length > 0) throw outcome.cause;
-  }
-}
-
-type ToolUseBlock = Extract<ContentBlock, { type: "tool_use" }>;
-
-/** Unanswered tool_use blocks on the branch's trailing assistant message.
- *  Only the tail is durably repairable: results must immediately follow their
- *  assistant message, so an append can close the gap only there. */
-function trailingUnansweredToolUses(entries: readonly ConversationEntry[]): ToolUseBlock[] {
-  const answered = new Set<string>();
-  for (let index = entries.length - 1; index >= 0; index -= 1) {
-    const entry = entries[index];
-    if (entry?.kind !== "message") continue;
-    const message = entry.message;
-    if (message.kind === "toolResult") {
-      answered.add(message.toolUseId);
-      continue;
-    }
-    if (message.kind === "assistant" && Array.isArray(message.content)) {
-      return message.content.filter(
-        (block): block is ToolUseBlock => block.type === "tool_use" && !answered.has(block.id),
-      );
-    }
-    return [];
-  }
-  return [];
+  const results = abandonedExchangeResults(await tree.getBranch(), protectedToolUseIds);
+  if (results.length === 0) return;
+  const outcome = await tree.appendMessages(results);
+  // A concurrent ownerless reader may have closed it first; re-read and
+  // require the exchange to be closed before treating the race as benign.
+  if (outcome.kind === "notCommitted" && abandonedExchangeResults(await tree.getBranch(), protectedToolUseIds).length > 0) throw outcome.cause;
 }
 
 export async function durableBranchHasUserMessage(options: OpenConversationTreeOptions): Promise<boolean> {

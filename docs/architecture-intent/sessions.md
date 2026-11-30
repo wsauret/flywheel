@@ -178,7 +178,7 @@ Session close stops new admission and aborts foreground and queued shell operati
 
 ## ARCH-SESSIONS-042: A fork carries complete causal state and publishes only when valid
 
-A fork begins at a coherent committed boundary. It inherits every durable state slice that can affect later context, including the conversation checkpoint, or it invalidates and rebuilds that slice. Resume does the same by verifying a complete durable prefix. A fork writes the selected branch into a new conversation and validates it before it publishes the destination session and fork relationship. A failure leaves no half-listed session. A fork point that would orphan tool-call structure is refused. Workflow-agent conversations are resumable but are not chat forks.
+A fork begins at a coherent committed boundary. It inherits every durable state slice that can affect later context, including the conversation checkpoint, or it invalidates and rebuilds that slice. Resume does the same by verifying a complete durable prefix. A fork writes the selected branch, its recorded corrections applied, into a new conversation and validates it before it publishes the destination session and fork relationship. A failure leaves no half-listed session. A tool exchange still open at the fork point stays out of the copy and never refuses the fork. Workflow-agent conversations are resumable but are not chat forks.
 Not: Forking only the conversation messages while keeping incompatible workflow, handoff, file, or tool state.
 
 ## ARCH-SESSIONS-043: A side conversation never writes into the main conversation
@@ -200,7 +200,7 @@ Interrupt and crash records are model-visible facts, never instructions to conti
 
 ## ARCH-SESSIONS-047: Each session owns an append-only conversation tree
 
-Each session owns its own append-only conversation tree whose entries have stable identity, parentage, time, and a discriminated kind. The tree carries model-visible messages, display-only entries, compaction entries with explicit reconstruction boundaries, branch summaries, and leaf movement. Compaction and fork never destructively rewrite source history.
+Each session owns its own append-only conversation tree whose entries have stable identity, parentage, time, and a discriminated kind. The tree carries model-visible messages, display-only entries, compaction entries with explicit reconstruction boundaries, branch summaries, leaf movement, and corrections. Compaction, fork, and correction never destructively rewrite source history.
 Because: Branching, compaction, display-only filtering, and save points become destructive rewrites in a flat log.
 Not: A flat message log, or one project-wide tree that couples session durability and conflates session relationships with conversation parentage.
 
@@ -231,3 +231,13 @@ Not: A stop inferred from the conversation's tail, or a turn state on session me
 Each chat has one durable read position in the project store. A client reports which chat the person is at, as live connection state. The account service records the read position when that presence ends, when the chat stops while it holds, and on an explicit mark. Rendering, attachment, and transcript reads record nothing.
 Because: Every client and device must agree, and a write for each message would grow with output.
 Not: Read state in a client, on a device, or on the session row.
+
+## ARCH-SESSIONS-053: The write gate keeps every tool exchange whole
+
+Every append to a conversation keeps each tool exchange whole. Results follow their call with no other entry between them, possibly over several commits, and each call gets at most one result. The conversation's write gate refuses any other extension, and no writer lowers it into a gap entry. A turn owner commits an explicit result for each call that it will never run.
+Not: Storing a damaged batch as a gap entry that hides the damage.
+
+## ARCH-SESSIONS-054: Only the turn owner closes its open exchange
+
+Only the live turn owner writes results into its conversation's open tool exchange. Activation, reattach, Resume, and recovery write there only when no turn owns it: no live turn runs in this process, and the owning process is proven gone. A result that says a call did not finish needs that evidence.
+Because: The committed branch does not show results that a live turn still holds.

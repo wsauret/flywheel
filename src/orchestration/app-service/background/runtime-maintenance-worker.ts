@@ -20,6 +20,7 @@ import { createProjectExecutionState } from "../project-state/project-execution-
 import type { ProjectStateClient } from "../project-state/project-state-client.js"
 import { connectProjectStateChannel } from "../project-state/project-state-channel.js"
 import { planFinalizedToolResultCheckpointPage } from "../../workspace-state/migrations/finalized-tool-result-checkpoints.js"
+import { runHistoryCorrectionScan } from "../../session/conversation/tree/conversation-history-correction-pass.js"
 
 /* The jobs one maintenance Worker runs:
  *  - `startup`: the upkeep a project's open defers until its foreground is ready.
@@ -265,6 +266,15 @@ async function runStartupSteps(directories: StartupDirectories, launcher: Launch
       })
     }),
     contained("startup module maintenance failed after store maintenance", () => runModuleMaintenance("after-store", input)),
+    // The scan's payload reads run on this Worker's own connection; the
+    // state Worker, the store's one writer, corrects each candidate
+    // (ARCH-SUBSTRATE-048).
+    contained("conversation history correction pass failed", () => runHistoryCorrectionScan({
+      dbFile: dbPath,
+      correct: (candidate) => state.upkeep.correctHistory(candidate.conversationId, candidate.sessionId),
+      writer,
+      signal,
+    })),
     // Last, because its walk can visit millions of files in a project whose
     // agents left clones behind, and nothing else waits on it.
     contained("idle scratch sweep failed", async () => {

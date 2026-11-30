@@ -7,7 +7,7 @@ import { ContentFilteredError, ContentRefusedError, ContextLengthExceededError, 
 import { createChatCompletionsAdapter } from "../../../../../../../src/orchestration/agent-runtime/llm/adapters/chat-completions/chat-completions.js";
 import { isProviderAttributedFailure, normalizeProviderAttemptFailure, ProviderAttemptFailure } from "../../../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";
 import { ApiError, fromStreamError } from "../../../../../../../src/orchestration/agent-runtime/llm/routing/runtime-errors.js";
-import { repairContentRefusal } from "../../../../../../../src/orchestration/agent-runtime/llm/history/content-repair.js";
+import { planRefusalSubstitution } from "../../../../../../../src/orchestration/agent-runtime/llm/history/content-substitution.js";
 import type { ConversationMessage } from "../../../../../../../src/infra/providers/llm/conversation/conversation-message.js";
 import type { ModelInfo } from "../../../../../../../src/infra/providers/llm/models/models.js";
 import { providerModelInfo } from "../../../../../../../src/infra/providers/llm/catalog/provider-model-info.js";
@@ -394,7 +394,7 @@ describe("chat-completions error classification", () => {
     test.each([
       { name: "a 415 with the host's detail", status: 415, error: unsupportedMediaType, reason: "415 Provider returned error: Unsupported Media Type" },
       { name: "a 400 that names image decoding", status: 400, error: { message: "Failed to decode image", type: "invalid_request_error" }, reason: "400 Failed to decode image" },
-    ])("$name is an unlocated content refusal, which the loop repairs by removing the newest tool batch", async ({ status, error, reason }) => {
+    ])("$name is an unlocated content refusal, which the loop answers by removing the newest tool batch", async ({ status, error, reason }) => {
       const classified = await chatCompletionsFailure(status, error, withImage);
       expect(classified).toBeInstanceOf(ContentRefusedError);
       if (!(classified instanceof ContentRefusedError)) throw new Error("expected ContentRefusedError");
@@ -402,7 +402,7 @@ describe("chat-completions error classification", () => {
       // Two new images in one batch, and the provider names neither, so the refusal guesses no part.
       expect(classified.part).toBeUndefined();
       expect(fromStreamError(classified)._tag).toBe("ContentRefused");
-      expect(repairContentRefusal(withImage.messages, classified, "openrouter")?.contentRepair).toEqual({ kind: "remove", toolUseIds: ["call-a", "call-b"] });
+      expect(planRefusalSubstitution(withImage.messages, classified, "openrouter")?.contentRepair).toEqual({ kind: "remove", toolUseIds: ["call-a", "call-b"] });
     });
 
     test("a 415 on a request that carries no image, and a 404 with images, stay provider errors", async () => {

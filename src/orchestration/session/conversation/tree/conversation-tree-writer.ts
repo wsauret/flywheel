@@ -2,10 +2,10 @@ import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
 import { PersistenceWriteRefused } from "../../../../infra/substrate/store/event-store-types.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
 import { createOrderedLane } from "../../../../infra/async/ordered-lane.js";
-import { runInTaskSlices } from "../../../../infra/process/task-scheduling.js";
 import type { ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
-import { repairToolAdjacencyWork } from "./conversation-tool-adjacency.js";
 import type { ConversationTree } from "./conversation-tree.js";
+import type { ConversationEntry } from "../conversation-entry-types.js";
+import { notRunToolResult } from "./conversation-history-correction.js";
 import type { QueuedUserInputCell, QueuedUserInputCommitResult } from "../queued-user-inputs.js";
 import { cutRunningToolCall, interruptedTurnEnd, interruptedTurnMessage, questionExchangeOf, turnEndEntryId, type TurnEndEntry, type TurnInterruption } from "../turn-end-record.js";
 import type { HeldRetainedOperation } from "../../../module-contract/module-seams.js";
@@ -320,10 +320,9 @@ export function createConversationTreeWriter(deps: ConversationTreeWriterDeps): 
   async function drainSavePoint(drained: number, options: DrainOptions): Promise<void> {
     const owned = Math.min(drained, pending.length);
     const records = pending.slice(0, owned);
-    const messages = records.map(({ message }) => message);
-    const reservedIds = await Promise.all(records.map(({ id }) => id));
-    const reservations = new Map(messages.map((message, index) => [message, reservedIds[index]]));
-    const turnBatch = await repairSavePointExtension(tree, messages, options.protectedToolUseIds ?? new Set());
+    // The batch lands as the turn wrote it, or the tree's write gate refuses
+    // it whole (ARCH-SESSIONS-053): nothing lowers it into a gap.
+    const turnBatch = records.map(({ message }) => message);
     // Idle is no exception: a question a stop left open is a tool call that
     // still awaits its result, and its answer must land right after it.
     const tail = turnBatch.at(-1) ?? await committedTail(tree);
@@ -344,9 +343,7 @@ export function createConversationTreeWriter(deps: ConversationTreeWriterDeps): 
     const released = releasing ? held.length : 0;
     const releasedHeld = held.slice(0, released);
     const batch = [...turnBatch];
-    // Adjacency repair keeps original message objects and synthesizes only gap
-    // records. An original keeps its reservation; a new gap gets a new id.
-    const ids = turnBatch.map((message) => reservations.get(message));
+    const ids: (string | undefined)[] = await Promise.all(records.map(({ id }) => id));
     let committed: readonly TurnEndEntry[] | undefined;
     for (const notice of releasedHeld) {
       if ("turnEnd" in notice) {
@@ -357,6 +354,7 @@ export function createConversationTreeWriter(deps: ConversationTreeWriterDeps): 
       }
       ids.push(notice.id);
     }
+    closeAbandonedCalls(tree.lastExchange(), batch, ids, options.protectedToolUseIds ?? new Set());
     if (batch.length > 0) {
       const keyedIds = await notificationEntryIds(batch, ids);
       const outcome = await tree.appendMessages(batch, keyedIds, (options.finalizedCheckpointSwaps ?? []).map((swap) => ({
@@ -459,6 +457,52 @@ function turnEndRecord(by: TurnInterruption, tail: readonly TurnEndEntry[]): Con
 }
 
 /** An uncommitted message as the turn-end readers see an entry. */
+/** The turn owner closes its own exchange (ARCH-SESSIONS-053): when the
+ *  batch places another entry after tool calls that still have no result,
+ *  the turn moved on and will never run them, so each gets an explicit
+ *  not-run result right before that entry. A protected call (a question, a
+ *  linked workflow) is left to its own owner, and the write gate then holds
+ *  the entry behind it. Display-only records stand outside the exchange.
+ *  `batch` and `ids` are parallel and change together. */
+function closeAbandonedCalls(
+  lastExchange: readonly ConversationEntry[],
+  batch: ConversationMessage[],
+  ids: (string | undefined)[],
+  protectedToolUseIds: ReadonlySet<string>,
+): void {
+  let open = unansweredCalls(lastExchange.flatMap((entry) => entry.kind === "message" ? [entry.message] : []));
+  for (let index = 0; index < batch.length; index += 1) {
+    const message = batch[index];
+    if (!message || (message.kind === "system" && message.displayOnly === true)) continue;
+    if (message.kind === "toolResult") {
+      open.delete(message.toolUseId);
+      continue;
+    }
+    const notRun = [...open.values()].filter((use) => !protectedToolUseIds.has(use.id)).map((use) => notRunToolResult(use, "stopped"));
+    if (notRun.length > 0) {
+      log.info("turn closed calls it will never run", { calls: notRun.length });
+      batch.splice(index, 0, ...notRun);
+      ids.splice(index, 0, ...notRun.map(() => undefined));
+      index += notRun.length;
+    }
+    open = unansweredCalls([message]);
+  }
+}
+
+/** The calls of the last assistant message in `messages` that no later result answers. */
+function unansweredCalls(messages: readonly (ConversationMessage | Extract<ConversationEntry, { kind: "message" }>["message"])[]): Map<string, { readonly id: string; readonly name: string }> {
+  const open = new Map<string, { readonly id: string; readonly name: string }>();
+  for (const message of messages) {
+    if (message.kind === "assistant" && Array.isArray(message.content)) {
+      open.clear();
+      for (const block of message.content) if (block.type === "tool_use") open.set(block.id, block);
+    } else if (message.kind === "toolResult") {
+      open.delete(message.toolUseId);
+    }
+  }
+  return open;
+}
+
 function tailEntry(message: ConversationMessage, id = ""): TurnEndEntry {
   return { kind: "message", id, message };
 }
@@ -481,32 +525,6 @@ function awaitsToolResults(message: MessageTail | undefined): boolean {
 async function committedTail(conversationTree: ConversationTree): Promise<MessageTail | undefined> {
   const tail = (await conversationTree.getBranch()).at(-1);
   return tail?.kind === "message" ? tail.message : undefined;
-}
-
-async function repairSavePointExtension(
-  conversationTree: ConversationTree,
-  messages: readonly ConversationMessage[],
-  protectedToolUseIds: ReadonlySet<string>,
-): Promise<ConversationMessage[]> {
-  const tail = (await conversationTree.getBranch()).at(-1);
-  if (tail?.kind !== "message" || tail.message.kind !== "assistant" || typeof tail.message.content === "string") {
-    return runInTaskSlices("conversation:repair-tool-adjacency", repairToolAdjacencyWork(messages, protectedToolUseIds));
-  }
-  const resultCount = messages.findIndex((message) => message.kind !== "toolResult");
-  const leadingResults = messages.slice(0, resultCount < 0 ? messages.length : resultCount);
-  const actualIds = leadingResults.flatMap((message) => message.kind === "toolResult" ? [message.toolUseId] : []);
-  // A question a stop suspended has no result in its turn's batch: it is
-  // answered later through its own durable facts, so the other calls'
-  // results close the exchange without it (PI-INTERACTION-009).
-  const expectedIds = tail.message.content.flatMap((block) =>
-    block.type === "tool_use" && !(block.name === "ask_user" && !actualIds.includes(block.id)) ? [block.id] : []);
-  const complete = expectedIds.length > 0
-    && expectedIds.length === actualIds.length
-    && new Set(expectedIds).size === expectedIds.length
-    && new Set(actualIds).size === actualIds.length
-    && expectedIds.every((id) => actualIds.includes(id));
-  if (!complete) return runInTaskSlices("conversation:repair-tool-adjacency", repairToolAdjacencyWork(messages, protectedToolUseIds));
-  return [...leadingResults, ...await runInTaskSlices("conversation:repair-tool-adjacency", repairToolAdjacencyWork(messages.slice(leadingResults.length), protectedToolUseIds))];
 }
 
   return {

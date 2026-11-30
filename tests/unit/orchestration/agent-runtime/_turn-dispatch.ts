@@ -37,6 +37,8 @@ export function turnDispatchHarnesses() {
     outputBound?: TurnOutputBound
   }) {
     const events: StreamEvent[] = []
+    /** The not-run results that the settlement handed to the assistant append. */
+    const notRun: string[] = []
     const onEvent = (event: StreamEvent): void => { events.push(event) }
     const turnScope = Scope.makeUnsafe()
     const dispatcher = createTurnDispatcher({
@@ -55,6 +57,7 @@ export function turnDispatchHarnesses() {
     })
     return {
       events,
+      notRun,
       onToolUse: (tc: ToolCall) => dispatcher.onToolUse(tc),
       settle: async (calls: readonly ToolCall[]) => {
         try {
@@ -62,9 +65,10 @@ export function turnDispatchHarnesses() {
             dispatcher,
             ...(input.signal ? { turnSignal: input.signal } : {}),
             stream: () => Promise.resolve(),
-            commitAssistant: () => {
+            commitAssistant: (_exit, closing) => {
               input.commitAssistant?.()
-              return calls
+              notRun.push(...closing.map((result) => result.toolUseId))
+              return calls.filter((call) => !notRun.includes(call.id))
             },
             commitAssistantBarrier: async () => {},
             commitResults: async () => {},

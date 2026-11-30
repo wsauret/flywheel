@@ -113,7 +113,7 @@ interface BudgetExhaustionInput {
   reserveMessageId?: () => Promise<string>;
   releaseMessageId?: (id: string) => void;
   /** The loop's assistant writer, the one the main turn settles through. */
-  pushAssistant(content: ContentBlock[], provenance?: AssistantProvenance, incomplete?: true, entryId?: string): void | Promise<void>;
+  pushAssistant(content: ContentBlock[], provenance?: AssistantProvenance, incomplete?: true, entryId?: string, closingResults?: readonly Extract<ConversationMessage, { kind: "toolResult" }>[]): void | Promise<void>;
   pushUser(content: string | ContentBlock[]): void | Promise<void>;
   pushToolResults(results: ReadonlyArray<ToolResultEntry>): void | Promise<void>;
   usageSettlement?: AssistantAttemptInput["usageSettlement"];

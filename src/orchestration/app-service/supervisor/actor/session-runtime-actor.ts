@@ -9,7 +9,7 @@ import { createSessionWorkSettlement } from "../runtime-work-settlement.js"
 import type { ChatRunner } from "../../../chat/runner-types.js"
 import type { ChatDurabilityContext } from "./session-chat-durability.js"
 import { chatDurabilityContext, ensureDurableChatSession, recordedChatMessage, renderPreRunnerTurn, renderUnsavedPreRunnerTurn, writePreReadinessTurn } from "./session-chat-durability.js"
-import { activateDurableChat, readOpenChatDisplaySeed, refreshOpenChatDisplay, replaceDisplaySeed } from "./session-reactivation.js"
+import { activateDurableChat, chatExchangeOwner, readOpenChatDisplaySeed, refreshOpenChatDisplay, replaceDisplaySeed } from "./session-reactivation.js"
 import { editedSessionLabels } from "../../../session/metadata/session-label.js"
 import type { QuestionRefusal, QuestionSettlementOutcome, RuntimeRunnerCapabilities, SendChatOutcome } from "../runtime-supervisor-types.js"
 import { isTurnAtRest, type SessionTitlePatch } from "../../../../protocol/runtime/app-service-types.js"
@@ -580,7 +580,7 @@ export function createSessionRuntimeActor(sessionId: string, ctx: SessionRuntime
       const entry = ctx.sessionStore.get(sessionId)
       if (entry?.kind === "chat") {
         const recovered = activation.status === "opened" ? activation
-          : await reconcileAgentInput({ conversationId: entry.conversationId, sessionId, store: ctx.projectionReader, projectionReader: ctx.projectionReader, writer: ctx.eventWriter })
+          : await reconcileAgentInput({ conversationId: entry.conversationId, sessionId, store: ctx.projectionReader, projectionReader: ctx.projectionReader, writer: ctx.eventWriter, exchangeOwner: chatExchangeOwner(ctx, sessionId) })
         // The settlement above is already durable; the wake reports whether a
         // runner resumed it. Its turn lands the input held behind the
         // question after the result, in arrival order (ARCH-SESSIONS-050).

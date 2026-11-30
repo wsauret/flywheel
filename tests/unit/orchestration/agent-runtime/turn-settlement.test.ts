@@ -4,7 +4,13 @@ import type { PersistenceWriteRefused, InFlightPayload } from "../../../../src/i
 
 import { createTurnDispatcher, type SettledToolBatch } from "../../../../src/orchestration/agent-runtime/loop/tool-calls/agent-loop-tools.js"
 import { fixedTurnOutputBound } from "../../../../src/orchestration/agent-runtime/compaction/compaction-policy.js"
-import { settleTurn } from "../../../../src/orchestration/agent-runtime/loop/tool-calls/agent-turn-settlement.js"
+import { settleTurn, type TurnSettlementRequest } from "../../../../src/orchestration/agent-runtime/loop/tool-calls/agent-turn-settlement.js"
+import { createAssistantMessageSettlement } from "../../../../src/orchestration/agent-runtime/loop/turn/assistant-message-settlement.js"
+import { createLoopMessageWriters } from "../../../../src/orchestration/agent-runtime/loop/turn/agent-loop-history.js"
+import type { AssistantTurnResult } from "../../../../src/orchestration/agent-runtime/loop/turn/assistant-turn-result.js"
+import { StreamStalled } from "../../../../src/orchestration/agent-runtime/llm/routing/runtime-errors.js"
+import { notRunToolResult } from "../../../../src/orchestration/session/conversation/tree/conversation-history-correction.js"
+import type { ConversationMessage } from "../../../../src/infra/providers/llm/conversation/conversation-message.js"
 import type { RuntimeTool, ToolContext } from "../../../../src/orchestration/agent-runtime/tools/types.js"
 import type { ToolCall } from "../../../../src/orchestration/agent-runtime/llm/types.js"
 import type { ToolResultEntry } from "../../../../src/orchestration/agent-runtime/loop/turn/agent-state.js"
@@ -42,10 +48,11 @@ interface Harness {
   close: () => Promise<void>
 }
 
-function harness(input: {
+function harness<A = void>(input: {
   tools: RuntimeTool[]
   signal?: AbortSignal
-  stream?: () => Promise<void>
+  stream?: () => Promise<A>
+  commitAssistant?: TurnSettlementRequest<A>["commitAssistant"]
   checkpoint?: (kind: string, key: string, payload: InFlightPayload) => Promise<void>
   displayBarrier?: () => Promise<void>
   commitConversationSavePoint?: (calls: readonly ToolCall[]) => Promise<void>
@@ -97,11 +104,12 @@ function harness(input: {
     settle: (calls) => settleTurn({
       dispatcher,
       ...(input.signal ? { turnSignal: input.signal } : {}),
-      stream: input.stream ?? (() => Promise.resolve()),
-      commitAssistant: () => {
+      // oxlint-disable-next-line typescript/consistent-type-assertions -- a harness without a stream settles the default void response
+      stream: input.stream ?? (() => Promise.resolve(undefined as A)),
+      commitAssistant: input.commitAssistant ?? (() => {
         log.push("assistant-appended")
         return calls
-      },
+      }),
       commitAssistantBarrier: async (assistantCalls) => {
         await Bun.sleep(1)
         log.push(`assistant-canonical:${assistantCalls.map((call) => call.id).join(",")}`)
@@ -403,5 +411,69 @@ describe("settleTurn", () => {
 
     expect(Exit.isFailure(exit)).toBe(true)
     expect(turn.log).toEqual(["assistant-appended", "assistant-canonical:tool_1", "projection:tool_1", "display-durable", "canonical:tool_1", "retired:tool_1", "terminal"])
+  })
+
+  // The 2026-11-20 shape: a stop lands while the response fails, after the
+  // response named a call that never started. The results of the turn's
+  // later commit can be lost with the stopped run, so the call is closed in
+  // the batch of its assistant message (ARCH-SESSIONS-053).
+  it("commits a not-run result with the assistant of a stopped turn for each call that never started, and none for a suspended question", async () => {
+    const stop = new AbortController()
+    const asked = Promise.withResolvers<void>()
+    const question = makeTool(async (_input, context) => {
+      asked.resolve()
+      await new Promise<void>((resolve) => context.signal?.addEventListener("abort", () => resolve(), { once: true }))
+      return { content: "", outcome: "interrupted", suspendTurn: true }
+    }, "question")
+    let wrote = false
+    const write = makeTool(async () => {
+      wrote = true
+      return { content: "written", outcome: "ok" }
+    }, "write", { deferUntilAssistantCommitted: true })
+    const questionCall = toolCall("tool_question", "question")
+    const writeCall = toolCall("tool_write", "write")
+    const appended: ConversationMessage[] = []
+    const writers = createLoopMessageWriters({
+      messages: () => [],
+      history: { append: (message) => { appended.push(message); turn.log.push(`append:${message.kind}`) } },
+      onUserMessage: undefined, onSystemMessage: undefined, assistantContentCommitted: () => {},
+    })
+    const commit = createAssistantMessageSettlement({
+      interruptSignal: stop.signal,
+      observedCalls: () => [questionCall, writeCall],
+      pushAssistant: writers.pushAssistant,
+    })
+    const turn = harness<AssistantTurnResult>({
+      tools: [question, write],
+      signal: stop.signal,
+      stream: async () => {
+        await asked.promise
+        stop.abort()
+        return {
+          outcome: { kind: "stream_error", error: new StreamStalled({ message: "stalled", attribution: { kind: "unattributed" } }) },
+          assistantContent: [{ type: "tool_use", ...questionCall }, { type: "tool_use", ...writeCall }],
+          toolCalls: [questionCall, writeCall],
+          assistantMetadata: undefined, lastAssistantMetadata: undefined, usageAnchor: undefined, terminalEvent: undefined, transportContext: undefined,
+        }
+      },
+      commitAssistant: commit,
+    })
+
+    turn.onToolUse(questionCall)
+    turn.onToolUse(writeCall)
+    const settled = await Effect.runPromise(turn.settle([questionCall, writeCall]))
+    await turn.close()
+
+    expect(wrote).toBe(false)
+    expect(settled.batch.suspended).toBe(true)
+    expect(appended).toEqual([
+      { kind: "assistant", content: [{ type: "tool_use", ...questionCall }, { type: "tool_use", ...writeCall }], incomplete: true },
+      notRunToolResult(writeCall, "stopped"),
+    ])
+    expect(turn.log.slice(0, 3)).toEqual(["append:assistant", "append:toolResult", "assistant-canonical:tool_question"])
+    expect(turn.results).toEqual([])
+    expect(turn.events.filter((event) => event.kind === "tool_result")).toEqual([
+      { kind: "tool_result", toolUseId: "tool_write", content: notRunToolResult(writeCall, "stopped").content, outcome: "error" },
+    ])
   })
 })

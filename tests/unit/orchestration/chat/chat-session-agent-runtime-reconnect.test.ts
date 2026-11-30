@@ -137,7 +137,7 @@ describe("chat session with agent runtime request-owned recovery", () => {
       })
       const branch = await storage.captureCommittedActiveBranch()
       storage.dispose()
-      await forkConversationTree({ source: branch, destinationSessionId: "fork", destinationConversationId: "fork", store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
+      await forkConversationTree({ source: branch, sourceSessionId: "source", destinationSessionId: "fork", destinationConversationId: "fork", store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
       const prefix = await reader.captureCommittedForkMessages()
       session = openSession()
       expect(session.requestWithContext(goal, privateContext)).toBe(true)

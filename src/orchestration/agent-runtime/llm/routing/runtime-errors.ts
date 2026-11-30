@@ -3,7 +3,7 @@ import { PersistenceWriteRefused } from "../../../../infra/substrate/store/event
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { AccessProviderIdSchema } from "../../../../infra/providers/llm/access/access-provider.js"
 import type { ProviderErrorCopy, ProviderRecovery } from "../../../../infra/providers/llm/errors/provider-error-copy.js"
-import { RefusedPartKindSchema } from "../../../../infra/providers/llm/content-repair.js"
+import { RefusedPartKindSchema } from "../../../../infra/providers/llm/content-substitution.js"
 import { AllCandidatesExhaustedError, ContentFilteredError, ContentRefusedError, ContextLengthExceededError, LlmStreamError, OutputLengthExceededError, QuotaCoordinationError, StreamIdleTimeoutError } from "../errors.js"
 import { classifyProviderFailure, ProviderAttemptFailure, providerRecovery, type ProviderFailure } from "../stream/provider-failure.js"
 import { DegenerateRepetitionError } from "../stream/reasoning-repetition.js"

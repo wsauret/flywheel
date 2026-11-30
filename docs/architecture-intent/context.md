@@ -45,7 +45,7 @@ A rendered pane or live output buffer is not model history unless its owning dom
 
 ## ARCH-CONTEXT-010: Exclusion and transformation are recorded, and no module transforms context
 
-Content withheld from the model, truncated, summarized, compacted, superseded, masked, or lowered across incompatible model contracts carries a recorded decision and reason, not a silent filter. A recorded transformation keeps enough identity that reconstruction replays the same provider-facing history from the unchanged conversation. The agent loop repairs a provider's refusal of conversation content, and neither the walk nor the runner retries it. The loop appends one decision entry whose note replaces the withheld content for the model. Every later request applies the decisions its branch holds, and each decision withholds a new part of a finite set.
+Content withheld from the model, truncated, summarized, compacted, superseded, masked, or lowered across incompatible model contracts carries a recorded decision and reason, not a silent filter. A recorded transformation keeps enough identity that reconstruction replays the same provider-facing history from the unchanged conversation. The agent loop answers a provider's refusal of conversation content by withholding that content, and neither the walk nor the runner retries it. The loop appends one decision entry whose note replaces that content for the model. Every later request applies the decisions its branch holds, and each decision withholds a new part of a finite set.
 Not: Failing over to another provider on a content refusal.
 
 ## ARCH-CONTEXT-031: Unheld tool registrations lower to neutral context

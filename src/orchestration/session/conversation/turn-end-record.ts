@@ -839,6 +839,31 @@ export function pendingTurnEndEntry(tail: readonly TurnEndEntry[]): TurnEndEntry
   })
 }
 
+/** The exchange that ends a branch, given its entries newest first: the
+ *  trailing results and the records a turn walk skips (display-only notices
+ *  among them), and the entry before them, returned in branch order. The
+ *  write gate, the fold's admission, owner-gone recovery, and question
+ *  reconciliation all read the tail by this one rule, so they agree on which
+ *  exchange is open (ARCH-SESSIONS-053). The walk stops at that entry, so it
+ *  costs the exchange, never the history. */
+export function lastExchangeOf<E extends TurnEndEntry>(entries: Iterable<E>): E[] {
+  const walked: E[] = []
+  for (const entry of entries) {
+    walked.push(entry)
+    if (!isSkippedByWalk(entry) && !(entry.kind === "message" && entry.message?.kind === "toolResult")) break
+  }
+  return walked.toReversed()
+}
+
+/** The entries of `branch`, newest first, for `lastExchangeOf`.
+ *  @yields {E} The next older entry of the branch. */
+export function* newestFirst<E>(branch: readonly E[]): Generator<E> {
+  for (let index = branch.length - 1; index >= 0; index -= 1) {
+    const entry = branch[index]
+    if (entry !== undefined) yield entry
+  }
+}
+
 /** Whether the branch ends at a person's question: an assistant message
  *  that called `ask_user`, with nothing after it but results of that
  *  message's calls. `waiting` while an ask has no result: the turn is the

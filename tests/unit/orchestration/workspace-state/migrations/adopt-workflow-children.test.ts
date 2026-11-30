@@ -19,7 +19,7 @@ import { createRuntimeEvent } from "../../../../../src/infra/substrate/runtime-f
 import { mapRuntimeEventToSessionRuntimeFacts } from "../../../../../src/infra/substrate/runtime-facts/runtime-fact-mapper.js"
 import { prepareWorkspaceState } from "../../../../../src/orchestration/workspace-state/workspace-state.js"
 import { temporaryDirectories, testDirectories } from "../../../../helpers/directories.js"
-import { createConversationMessageEntry } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree.js"
+import { createConversationMessageEntry } from "../../../../../src/orchestration/session/conversation/tree/conversation-message-entry.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { createSessionManager } from "../../../../../src/orchestration/session/manager.js"
 import { chatSessionActions, readChatTurnEnd } from "../../../../../src/orchestration/session/control/chat-session-run-evidence.js"

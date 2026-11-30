@@ -20,6 +20,7 @@ import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import type { ContentResolver } from "../../../infra/substrate/runtime-facts/tool-content.js"
 import { storedToolContentReferences } from "../../../infra/substrate/store/tool-content-hydration.js"
 import type { SessionMetadataChange } from "../../session/manager.js"
+import { registerHistoryCorrection, type HistoryCorrectionOutcome } from "../../session/conversation/tree/conversation-history-correction-pass.js"
 import { createProjectStateSessionManager, type ProjectStateSessionManager } from "./project-state-sessions.js"
 import { createProjectStateCommitWindow } from "./project-state-commit-window.js"
 import { createProjectStateFreshness } from "./project-state-freshness.js"
@@ -82,6 +83,8 @@ interface ProjectStateUpkeep {
   incrementalVacuumStep(pages: number): Promise<number>
   /** Rechecks and retires one page of fully recorded finalized results. */
   retireFinalizedCheckpointPage(plan: Omit<Extract<ProjectStateControlOperation, { kind: "maintenance.finalized-checkpoints" }>, "kind">): Promise<Extract<ProjectStateResult, { kind: "checkpoint-maintenance" }>>
+  /** Makes one conversation read corrected; answers what the owner decided. */
+  correctHistory(conversationId: string, sessionId: string): Promise<HistoryCorrectionOutcome>
 }
 
 export interface ProjectStateClient extends AsyncEventStateReadSurface {
@@ -228,6 +231,12 @@ export function createProjectStateClient(
     const settlement = result.settlements[0]
     if (!settlement || result.settlements.length !== 1) throw new ProjectStateUnavailableError("append returned an invalid settlement count")
     return storedSettlement(item, settlement)
+  }
+
+  async function correctHistory(conversationId: string, sessionId: string): Promise<HistoryCorrectionOutcome> {
+    const result = await request("control", { kind: "history.correct", conversationId, sessionId })
+    if (result.kind !== "history-correction") throw stateReadError(result)
+    return result.outcome
   }
 
   async function maintenance(operation: Extract<ProjectStateControlOperation, { kind: `maintenance.${string}` }>): Promise<number> {
@@ -468,6 +477,7 @@ export function createProjectStateClient(
         if (result.kind !== "checkpoint-maintenance") throw stateReadError(result)
         return result
       },
+      correctHistory,
     },
     onStored(listener) {
       storedListeners.add(listener)
@@ -570,6 +580,9 @@ export function createProjectStateClient(
       return closing
     },
   }
+  // The conversations this client opens read corrected once the state
+  // Worker, which owns their correction, has decided them.
+  registerHistoryCorrection(client, { corrected: correctHistory })
   return client
 }
 

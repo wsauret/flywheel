@@ -6,7 +6,7 @@ import { reconcileLearning } from "../../../../../../src/orchestration/modules/l
 import { inMemoryEventReader } from "../../../../../helpers/in-memory-event-reader.js";
 import { countStateRequests, factsRead } from "../../../../../helpers/state-requests.js";
 import { chatEntriesFacts } from "../../../../../../src/orchestration/session/conversation/conversation-facts.js";
-import { createConversationMessageEntry } from "../../../../../../src/orchestration/session/conversation/tree/conversation-tree.js";
+import { createConversationMessageEntry } from "../../../../../../src/orchestration/session/conversation/tree/conversation-message-entry.js";
 import type { ConversationEntry } from "../../../../../../src/orchestration/session/conversation/conversation-entry-types.js";
 
 const SESSION = "sess-1";

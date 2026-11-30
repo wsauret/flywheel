@@ -142,7 +142,7 @@ const IMAGE_DECODE_FAILURE = /\bdecod\w*\b[^.]*\bimage|\bimage\b[^.]*\bdecod/i;
  *  detail names image decoding; otherwise undefined. The host that could not decode an image refuses every later
  *  request with the same bytes. A 404 is never one, because OpenRouter answers a provider pin that cannot serve the
  *  model at all with the same 404 text as one that cannot take the images. The refusal names no part, because the
- *  provider names none and one tool batch can carry several new images; the loop repairs it without a locator. */
+ *  provider names none and one tool batch can carry several new images; the loop answers it without a locator. */
 function chatCompletionsImageRefusal(err: InstanceType<typeof OpenAI.APIError>, status: number | undefined, wire: readonly ChatCompletionMessageParam[]): ContentRefusedError | undefined {
   if (status !== 415 && status !== 400) return undefined;
   const carriesImage = wire.some((message) => Array.isArray(message.content) && message.content.some((part) => part.type === "image_url"));

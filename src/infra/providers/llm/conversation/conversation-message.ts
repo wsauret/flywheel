@@ -1,5 +1,5 @@
 import type { MessageProducer } from "../../../substrate/events/chat-input.js";
-import type { ContentRepair } from "../content-repair.js";
+import type { ContentSubstitution } from "../content-substitution.js";
 import type { AccessProviderId } from "../access/access-provider.js";
 import type { ModelFamily } from "../models/model-family.js";
 import type { ReasoningEffort } from "../models/models.js";
@@ -74,8 +74,9 @@ export type ConversationMessage =
       /** One paged display manifest, excluded from provider context. */
       mutationEvidence?: MutationEvidence;
       /** The decision this message records about content a provider refused;
-       *  `content` is its note. Never sent to a provider: the rebuild reads it. */
-      contentRepair?: ContentRepair;
+       *  `content` is its note. Never sent to a provider: the rebuild reads it.
+       *  The key keeps its earlier name because stored entries carry it. */
+      contentRepair?: ContentSubstitution;
       /** When true, the persisted entry is excluded from the rebuilt model
        *  context, recall, and FTS; it survives only for transcript display and
        *  forensics. Set by writers of pure interaction markers (e.g. the durable

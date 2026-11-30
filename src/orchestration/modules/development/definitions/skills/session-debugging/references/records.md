@@ -4,7 +4,7 @@ Each entry names the records that explain one symptom and the fields to read. Re
 
 ## Content refusal
 
-For a run that recovered from a provider's content refusal, or ended with it, search `log.info` for `content refusal repair` and the session id. Each refusal that the agent loop handles writes one record with `decision` (`withhold`, `remove`, or `unrepaired`), `accessProvider`, `located`, and, when present, `partKind` and `removedCalls`. The decision, with its note, is a system message that carries `contentRepair` in a `chat.entries.appended` fact: `flywheel events search --session <sessionId> --type chat.entries.appended contentRepair`.
+For a run that recovered from a provider's content refusal, or ended with it, search `log.info` for `content refusal` and the session id: builds since 2026-11-30 write `content refusal substitution`, and earlier builds wrote `content refusal repair`. Each refusal that the agent loop handles writes one record with `decision` (`withhold`, `remove`, or `none`; earlier builds wrote `unrepaired` for `none`), `accessProvider`, `located`, and, when present, `partKind` and `removedCalls`. The decision, with its note, is a system message that carries `contentRepair` in a `chat.entries.appended` fact: `flywheel events search --session <sessionId> --type chat.entries.appended contentRepair`.
 
 ## Unattended recovery
 

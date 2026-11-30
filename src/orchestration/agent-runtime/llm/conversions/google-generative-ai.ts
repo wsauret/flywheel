@@ -9,7 +9,7 @@
 import type { Content, Part } from "@google/genai";
 import { imageOmittedPlaceholder, splitToolOutputParts } from "../../../../infra/providers/llm/tool-output-part-schema.js";
 import type { AccessProviderId } from "../../../../infra/providers/llm/access/access-provider.js";
-import { healConversation } from "../../../session/conversation/tree/heal-messages.js";
+import { pairToolResultsForProvider } from "../../../session/conversation/tree/provider-tool-pairing.js";
 import { lowerProviderHistory, type ProviderHistoryTarget } from "../history/provider-history.js";
 import { isSameProviderReplay } from "../../../../infra/providers/llm/conversation/messages.js"
 import { geminiThinkingConfigMode } from "../../../../infra/providers/llm/models/model-compat.js";
@@ -199,7 +199,7 @@ export function toGoogleGenerativeAiRequest(
 ): Content[] {
   const supportsImages = options.supportsImages !== false;
   const target = googleHistoryTarget(options);
-  const history = lowerProviderHistory(healConversation(rawHistory), target);
+  const history = lowerProviderHistory(pairToolResultsForProvider(rawHistory), target);
   const toolNamesById = collectToolNames(history);
   const contents: Content[] = [];
   let index = 0;

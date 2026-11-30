@@ -258,7 +258,7 @@ Deleting a parent chat stops and deletes its workflows, their agent sessions, an
 
 ## PI-INTERACTION-023: A chat can fork without changing its source
 
-Running the fork command in a chat copies its committed active conversation branch and its current checkpoint into an independent paused chat. The source stays unchanged. The copy gets a distinct derived title and opens as the current chat. In the terminal, the copy opens in a new tab.
+Running the fork command in a chat copies its committed active conversation branch, as the chat reads it, and its current checkpoint into an independent paused chat. A tool call still running at the end of the branch stays out of the copy, so it never blocks the fork. The source stays unchanged. The copy gets a distinct derived title and opens as the current chat. In the terminal, the copy opens in a new tab.
 
 ## PI-INTERACTION-024: Submitted messages appear immediately
 

@@ -140,7 +140,7 @@ describe("redactMessage", () => {
     expect(summary.content).toBe("PASSWORD=[redacted secret]")
   })
 
-  it("keeps a content-repair decision and masks a secret in its note", () => {
+  it("keeps a content-substitution decision and masks a secret in its note", () => {
     const contentRepair = { kind: "withhold", toolUseId: "t1", partIndex: 0, partKind: "text" } as const
     const decision = redactMessage({ kind: "system", content: `Refused: AUTH_TOKEN=${recognizedSecret}`, contentRepair }, false)
     expect(decision).toEqual({ kind: "system", content: "Refused: AUTH_TOKEN=[redacted secret]", contentRepair })

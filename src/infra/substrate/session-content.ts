@@ -87,6 +87,24 @@ function* completeLeaves(link: Link, tree: "text" | "records", read: ReadSession
   } else yield node
 }
 
+/** Copies the content tree at `root` that `read` serves into the content
+ *  that `stage` admits, children before their index, as the writer requires.
+ *  A copy of a fact that references content into another session needs it
+ *  there, because each session proves only its own content (a fork). `record`
+ *  sees each record of a records tree.
+ *  @throws {Error} When a node is missing or corrupt. */
+export async function copySessionContentTree(root: string, read: ReadSessionContentNode, stage: StageSessionContentNodes, record?: (value: string) => void): Promise<void> {
+  const raw = await read(root)
+  if (raw === null) throw new Unavailable("missing")
+  const row = parseSessionContentNodeRow({ sha256: root, node: raw })
+  if (row.node.kind === "index") {
+    for (const child of row.node.children) await copySessionContentTree(child.sha256, read, stage, record)
+  } else if (row.node.kind === "records" && record) {
+    for (const value of row.node.records) record(value)
+  }
+  await stage([row])
+}
+
 /** Admit an index only after its measured children have been staged. */
 export function assertSessionContentNodeChildren(row: SessionContentNodeRow, read: ReadSessionContentNodeSync): void {
   if (row.node.kind !== "index") return

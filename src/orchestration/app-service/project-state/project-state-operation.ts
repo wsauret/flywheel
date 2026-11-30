@@ -60,6 +60,9 @@ export type ProjectStateControlOperation =
   | { readonly kind: "maintenance.incremental-vacuum"; readonly pages: number }
   | { readonly kind: "maintenance.finalized-checkpoints"; readonly afterRowid: number; readonly throughRowid: number; readonly evidencePositions: readonly number[] }
   | { readonly kind: "session.control"; readonly command: ProjectStateSessionCommand }
+  /** Makes one conversation read corrected before its reader reads it
+   *  (ARCH-SUBSTRATE-048); startup maintenance asks it of each candidate. */
+  | { readonly kind: "history.correct"; readonly conversationId: string; readonly sessionId: string }
 
 export type ProjectStateExecutionOperation =
   | { readonly kind: "generation.admit"; readonly projectId: string; readonly generation: number }

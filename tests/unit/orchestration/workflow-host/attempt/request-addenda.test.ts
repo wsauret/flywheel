@@ -91,6 +91,7 @@ test("message, entry, and tool-call lookups share an advancing conversation inde
     for (const history of [3, 30]) {
       for (let index = 0; index < history; index += 1) {
         await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: `call-${history}-${index}`, name: "read", input: {} }] }, `assistant-${history}-${index}`)
+        await tree.appendMessage({ kind: "toolResult", toolUseId: `call-${history}-${index}`, content: [{ type: "text", text: "Read." }] })
       }
       await readParentMessages(counter.reader, conversationId)
       counter.take()

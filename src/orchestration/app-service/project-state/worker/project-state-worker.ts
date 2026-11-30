@@ -14,6 +14,7 @@ import type { SessionMetadataChange } from "../../../session/manager.js"
 import { sessionsWrittenBy, type ProjectStateSessionsService } from "../project-state-sessions.js"
 import { projectStateComposition } from "./project-state-recovery.js"
 import { recoveryOwnersOf } from "./session-recovery-gate.js"
+import { createHistoryCorrection, registerHistoryCorrection, type HistoryCorrection } from "../../../session/conversation/tree/conversation-history-correction-pass.js"
 import {
   boundedProjectStatePage,
   boundedProjectStateSlice,
@@ -173,6 +174,8 @@ export interface ProjectStateServicePorts {
   incrementalVacuumStep(pages: number): number | Promise<number>
   retireFinalizedCheckpointPage(plan: Omit<Extract<ProjectStateControlOperation, { kind: "maintenance.finalized-checkpoints" }>, "kind">): Promise<Extract<ProjectStateResult, { kind: "checkpoint-maintenance" }>> | Extract<ProjectStateResult, { kind: "checkpoint-maintenance" }>
   readonly sessions: ProjectStateSessionsService
+  /** The one owner of this store's conversation corrections (ARCH-SUBSTRATE-048). */
+  readonly historyCorrection: HistoryCorrection
   notifySessionChange(change: SessionMetadataChange): void
   onStored(listener: (events: readonly StoredFact[]) => void): () => void
   notifyStored(events: readonly StoredFact[]): void
@@ -344,6 +347,9 @@ export function createProjectStateService(ports: ProjectStateServicePorts) {
         case "session.control":
           await ports.settleRecovery(sessionsWrittenBy(operation.command))
           return { kind: "session-result", result: await ports.sessions.request(operation.command) }
+        case "history.correct":
+          await ports.settleRecovery([operation.sessionId])
+          return { kind: "history-correction", outcome: await ports.historyCorrection.corrected(operation.conversationId, operation.sessionId) }
         case "append.batch":
           return { kind: "stored", settlements: await settleItems(operation.items, appendAndPublishAdmission) }
         case "maintenance.prune":
@@ -501,6 +507,10 @@ async function createWorkerProjectStateService(init: ProjectStateWorkerInit) {
     const ownedPreparation = prepared
     const owners = composition.open(projectionReader, writer)
     const { gate } = owners
+    // This Worker is the store's state authority, so it owns the history
+    // correction that its own fork and every client's turn context wait for.
+    const historyCorrection = createHistoryCorrection({ dbFile: prepared.dbFile, store: projectionReader, writer })
+    registerHistoryCorrection(projectionReader, historyCorrection)
     // A process that opens the store claims what the last process left before
     // anything else writes: a session still marked active whose owner is gone
     // was cut by an unclean exit. The claim reads no history. Each claimed
@@ -531,6 +541,7 @@ async function createWorkerProjectStateService(init: ProjectStateWorkerInit) {
         ...(await import("../../../workspace-state/migrations/finalized-tool-result-checkpoints.js")).retireRecordedFinalizedToolResultCheckpointPage(ownedPreparation.dbFile, plan.afterRowid, plan),
       }),
       sessions: owners.sessions,
+      historyCorrection,
       onStored: store.onStored,
       notifyStored: (events) => {
         // oxlint-disable-next-line unicorn/require-post-message-target-origin -- boundary: MessagePort.postMessage has no target origin

@@ -9,13 +9,16 @@ import type { DegradedEntrySource, SalvagedConversationEntry } from "./conversat
  *  tool calls. A reader that keeps only links keeps no message text. */
 export interface EntryLink {
   readonly parentId: string | null
-  readonly kind: "assistant" | "toolResult" | "other"
+  /** `displayOnly`: a record that stands outside the model's history, which
+   *  a tool exchange passes over (ARCH-SESSIONS-053). */
+  readonly kind: "assistant" | "toolResult" | "displayOnly" | "other"
   /** The ids of the tool_use blocks of an assistant message whose content
    *  is blocks; absent for any other entry. */
   readonly toolUseIds?: readonly string[]
 }
 
 export function entryLink(entry: ConversationEntry): EntryLink {
+  if (entry.kind === "message" && entry.displayOnly === true && entry.message.kind !== "toolResult") return { parentId: entry.parentId, kind: "displayOnly" }
   if (entry.kind !== "message" || (entry.message.kind !== "assistant" && entry.message.kind !== "toolResult")) return { parentId: entry.parentId, kind: "other" }
   if (entry.message.kind === "toolResult") return { parentId: entry.parentId, kind: "toolResult" }
   const content = entry.message.content
@@ -106,7 +109,7 @@ function continuedAfterUnreadable(entry: ConversationEntry, link: LinkLookup, le
  *  past the chain of tool results under it. */
 function answeredAssistant(entry: ConversationEntry, link: LinkLookup): EntryLink | undefined {
   let parent = link(entry.parentId)
-  while (parent?.kind === "toolResult") parent = link(parent.parentId)
+  while (parent?.kind === "toolResult" || parent?.kind === "displayOnly") parent = link(parent.parentId)
   return parent?.kind === "assistant" ? parent : undefined
 }
 

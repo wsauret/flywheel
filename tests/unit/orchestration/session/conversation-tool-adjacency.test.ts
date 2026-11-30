@@ -65,7 +65,7 @@ describe("buildSessionContext tool adjacency", () => {
     expect(asToolResult(context.messages[3]).interrupted).toBeUndefined();
   });
 
-  it("replaces fragmented tool exchanges with typed gaps", () => {
+  it("refuses to read fragmented tool exchanges instead of repairing them", () => {
     const toolA = message(null, "11111111", {
       kind: "assistant",
       content: [toolUse("tool_a", "alpha")],
@@ -79,14 +79,11 @@ describe("buildSessionContext tool adjacency", () => {
     const resultB = toolResult("44444444", "55555555", "tool_b", "beta result");
     const followUp = userText("55555555", "66666666", "next");
 
-    const context = buildSessionContext([toolA, toolB, text, resultA, resultB, followUp]);
-
-    expect(context.messages.map((entry) => entry.kind)).toEqual(["user", "user", "assistant", "user", "user"]);
-    expect([context.messages[0], context.messages[1], context.messages[3]].every((entry) => entry?.kind === "user" && entry.origin === "system")).toBe(true);
-    expect([context.messages[0], context.messages[1], context.messages[3]].every((entry) => typeof entry?.content === "string" && entry.content.startsWith("<conversationHistoryGap"))).toBe(true);
+    // Readers never repair damage (ARCH-SUBSTRATE-048); the history correction owns it.
+    expect(() => buildSessionContext([toolA, toolB, text, resultA, resultB, followUp])).toThrow(/tool_use blocks without an immediate following toolResult run/);
   });
 
-  it("replaces duplicate and unexpected tool results with one typed gap", () => {
+  it("refuses to read duplicate and unexpected tool results instead of repairing them", () => {
     const ask = userText(null, "11111111", "find one");
     const assistant = message("11111111", "22222222", {
       kind: "assistant",
@@ -97,9 +94,16 @@ describe("buildSessionContext tool adjacency", () => {
     const unexpected = toolResult("44444444", "55555555", "tool_x", "never asked");
     const followUp = userText("55555555", "66666666", "next");
 
-    const context = buildSessionContext([ask, assistant, real, duplicate, unexpected, followUp]);
+    expect(() => buildSessionContext([ask, assistant, real, duplicate, unexpected, followUp])).toThrow(/duplicate toolUse ids/);
+    expect(() => buildSessionContext([ask, assistant, real, unexpected, followUp])).toThrow(/ids do not match/);
+  });
 
-    expect(context.messages.map((entry) => entry.kind)).toEqual(["user", "user", "user"]);
-    expect(context.messages[1]).toMatchObject({ kind: "user", origin: "system" });
+  it("reads an open tail exchange only when the caller allows an assistant tail", () => {
+    const ask = userText(null, "11111111", "find both");
+    const assistant = message("11111111", "22222222", { kind: "assistant", content: [toolUse("tool_a", "alpha"), toolUse("tool_b", "beta")] });
+    const resultA = toolResult("22222222", "33333333", "tool_a", "alpha result");
+
+    expect(buildSessionContext([ask, assistant, resultA], { allowAssistantTail: true }).messages.map((entry) => entry.kind)).toEqual(["user", "assistant", "toolResult"]);
+    expect(() => buildSessionContext([ask, assistant, resultA])).toThrow();
   });
 });

@@ -26,7 +26,10 @@ export async function reconcileWorkflowAgentInput(options: {
   const protectedToolUseIds = new Set<string>()
   for (const conversationId of conversationIds) {
     const scoped = { conversationId, sessionId: options.sessionId, store: options.store, projectionReader: options.projectionReader, writer: options.writer } as const
-    const outcome = await reconcileAgentInput({ ...scoped, interactionScope: "conversation" })
+    // The host collection starts a run only after the previous host of the
+    // workflow is disposed, and this runs before the new host runs a turn, so
+    // no turn owns the open exchange (ARCH-SESSIONS-054).
+    const outcome = await reconcileAgentInput({ ...scoped, interactionScope: "conversation", exchangeOwner: "gone" })
     for (const id of outcome.protectedToolUseIds) protectedToolUseIds.add(id)
   }
   return { protectedToolUseIds }

@@ -112,7 +112,7 @@ const ChatEntriesAppendedV7FactSchema = defineFact({
   }),
 })
 
-/** Version 8 also stores content-repair decisions. The writer uses it only for
+/** Version 8 also stores content-substitution decisions. The writer uses it only for
  *  a batch that holds one, so an earlier build reads every other batch. */
 const ChatEntriesAppendedV8FactSchema = defineFact({
   type: "chat.entries.appended",
@@ -161,6 +161,34 @@ const ChatReasoningEffortRecordedFactSchema = defineFact({
   }),
 })
 
+/** What a correction of stored damage repairs. A cause names the damage, not
+ *  the reader: every reader reads the corrected fold. */
+export const CONVERSATION_CORRECTION_CAUSES = [
+  // The results of one closed exchange do not match its calls: a call
+  // without a result, a result for no call, or a second result for a call.
+  "unmatched-tool-results",
+] as const
+
+/** The one correction of stored conversation damage (ARCH-SUBSTRATE-048,
+ *  ARCH-SUBSTRATE-009). Each entry is complete and keyed by id: a stored id
+ *  now reads as the entry given, and a new id is inserted where its parent
+ *  and the restated entry after it place it. The original entries stay
+ *  stored. It is its own fact type, so the fold of an earlier build, which
+ *  selects only the types it knows, reads the history as it always did. No
+ *  stored shape changes, so it needs no conversion. Its entries take the
+ *  stored shape of an entries fact, so a long recovered result is stored once
+ *  as tool content, and the fold hydrates them the same way. */
+const ChatEntriesCorrectedFactSchema = defineFact({
+  type: "chat.entries.corrected",
+  version: 1,
+  actor: Schema.Literal("flywheel"),
+  payload: Schema.Struct({
+    conversationId: Schema.NonEmptyString,
+    cause: Schema.Literals(CONVERSATION_CORRECTION_CAUSES),
+    entries: Schema.mutable(Schema.Array(StoredConversationEntryV8Schema)).check(Schema.isNonEmpty()),
+  }),
+})
+
 export const ConversationTreeFactSchemas = [
   ConversationTreeCreatedFactSchema,
   ChatEntriesAppendedFactSchema,
@@ -174,6 +202,7 @@ export const ConversationTreeFactSchemas = [
   ChatFollowUpTurnCompletedFactSchema,
   ChatReasoningReportedFactSchema,
   ChatReasoningEffortRecordedFactSchema,
+  ChatEntriesCorrectedFactSchema,
 ] as const
 
 const ConversationTreeFactSchema = Schema.Union(ConversationTreeFactSchemas)
@@ -181,12 +210,21 @@ const ConversationTreeFactSchema = Schema.Union(ConversationTreeFactSchemas)
 export type ConversationTreeFact = typeof ConversationTreeFactSchema.Type
 
 /** The fold sees only hydrated entries, regardless of the stored history version. */
-export type InlineConversationTreeFact = Exclude<ConversationTreeFact, { type: "chat.entries.appended" }> | {
+export type InlineConversationTreeFact = Exclude<ConversationTreeFact, { type: "chat.entries.appended" | "chat.entries.corrected" }> | {
   readonly type: "chat.entries.appended"
   readonly version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8
   readonly actor: "flywheel"
   readonly payload: {
     readonly conversationId: string
+    readonly entries: readonly typeof ConversationEntrySchema.Type[]
+  }
+} | {
+  readonly type: "chat.entries.corrected"
+  readonly version: 1
+  readonly actor: "flywheel"
+  readonly payload: {
+    readonly conversationId: string
+    readonly cause: (typeof CONVERSATION_CORRECTION_CAUSES)[number]
     readonly entries: readonly typeof ConversationEntrySchema.Type[]
   }
 }
@@ -214,7 +252,7 @@ export function chatEntriesFacts(conversationId: string, entries: readonly (type
 
 /** The version a current writer gives a batch of entries: the lowest version
  *  that stores every producer in it, so an earlier build still reads every
- *  other batch. A content-repair decision requires 8; otherwise reference-backed
+ *  other batch. A content-substitution decision requires 8; otherwise reference-backed
  *  review evidence requires 7, a launch producer requires 6, a session producer
  *  requires 5, and other entries use 3. */
 function chatEntriesAppendedVersion(entries: readonly { readonly kind: string; readonly message?: { readonly kind: string; readonly contentRepair?: unknown; readonly mutationEvidence?: unknown; readonly producer?: { readonly kind: string } } }[]): 3 | 5 | 6 | 7 | 8 {

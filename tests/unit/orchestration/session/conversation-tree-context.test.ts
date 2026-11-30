@@ -7,7 +7,8 @@ import { asAsyncEventReadSurface, asAsyncEventWriter, type LocalSqliteEventStore
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths";
 import { createModelReminders } from "../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders";
 import { ENGINE_INSTRUCTIONS } from "../../../helpers/hosted-engine-text.js";
-import { buildSessionContext } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-context";
+import { buildSessionContext, validateBranchExtensionWork } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-context";
+import { runToCompletion } from "../../../../src/infra/process/task-scheduling";
 import type { ConversationEntry } from "../../../../src/orchestration/session/conversation/conversation-entry-types";
 import { ConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree";
 import { ConversationTreeStorage } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-storage";
@@ -178,7 +179,11 @@ describe("ConversationTree.appendMessage", () => {
     });
     await tree.appendMessage({ kind: "system", content: "returned words", displayOnly: true });
     await tree.appendMessage({ kind: "toolResult", toolUseId: "tool_a", content: [{ type: "text", text: "first" }] });
-    expect(JSON.stringify(await tree.buildContext())).not.toContain("returned words");
+    // A display-only notice can land while the exchange is open, such as a
+    // subagent's returned input; the result after it still answers its call.
+    const context = await tree.buildContext({ allowAssistantTail: true });
+    expect(context.messages.map((item) => item.kind)).toEqual(["user", "assistant", "toolResult"]);
+    expect(JSON.stringify(context)).not.toContain("returned words");
 
     await expect(tree.appendMessage({
       kind: "toolResult",
@@ -245,27 +250,26 @@ describe("buildSessionContext", () => {
 
   it("reconstructs retained messages, summary, source suffix, and post-compaction entries in order", () => {
     const old = message(null, "11111111", "user", "old dropped");
-    const source: ConversationEntry = {
+    const call: ConversationEntry = {
       kind: "message", id: "22222222", parentId: "11111111", timestamp: nextTimestamp(),
       message: { kind: "assistant", content: [{ type: "tool_use", id: "tool_a", name: "search", input: {} }] },
     };
-    const orphanResult: ConversationEntry = {
+    const source: ConversationEntry = {
       kind: "message", id: "33333333", parentId: "22222222", timestamp: nextTimestamp(),
       message: { kind: "toolResult", toolUseId: "tool_a", content: [{ type: "text", text: "model.turn.completed" }] },
     };
     const suffix = message("33333333", "44444444", "user", "source suffix");
-    const compacted = compaction("44444444", "55555555", "22222222", [
+    const compacted = compaction("44444444", "55555555", "33333333", [
       { kind: "user", content: "retained one" },
       { kind: "user", content: "retained two" },
     ]);
     const after = message("55555555", "66666666", "user", "after compaction");
 
-    const ctx = buildSessionContext([old, source, orphanResult, suffix, compacted, after]);
+    const ctx = buildSessionContext([old, call, source, suffix, compacted, after]);
     expect(ctx.messages.map((m) => (typeof m.content === "string" ? m.content : ""))).toEqual([
       "retained one",
       "retained two",
       "compressed earlier turns",
-      expect.stringContaining("model.turn.completed"),
       "source suffix",
       "after compaction",
     ]);
@@ -324,49 +328,7 @@ describe("buildSessionContext", () => {
   });
 });
 
-describe("recovered tool history lowering", () => {
-  it("lowers incomplete multi-tool evidence to one user-origin gap without invented results", () => {
-    const ask = message(null, "11111111", "user", "start");
-    const assistant: ConversationEntry = {
-      kind: "message", id: "22222222", parentId: "11111111", timestamp: nextTimestamp(),
-      message: { kind: "assistant", content: [
-        { type: "tool_use", id: "tool_a", name: "search", input: { query: "kept" } },
-        { type: "tool_use", id: "tool_b", name: "read", input: { path: "missing" } },
-      ] },
-    };
-    const result: ConversationEntry = {
-      kind: "message", id: "33333333", parentId: "22222222", timestamp: nextTimestamp(),
-      message: { kind: "toolResult", toolUseId: "tool_a", content: [{ type: "text", text: "recoverable result" }] },
-    };
-    const next = message("33333333", "44444444", "user", "continue");
-
-    const context = buildSessionContext([ask, assistant, result, next]);
-
-    expect(context.messages.map((item) => item.kind)).toEqual(["user", "user", "user"]);
-    const gap = context.messages[1];
-    expect(gap?.kind).toBe("user");
-    if (gap?.kind !== "user") throw new Error("expected recovered user-origin gap");
-    expect(gap.origin).toBe("system");
-    expect(gap.content).toBe(`<conversationHistoryGap reason="incomplete, duplicate, or mismatched tool exchange">${JSON.stringify([assistant.message, result.message])}</conversationHistoryGap>`);
-  });
-
-  it("retains orphan tool-result evidence in a user-origin gap", () => {
-    const ask = message(null, "11111111", "user", "start");
-    const orphan: ConversationEntry = {
-      kind: "message", id: "22222222", parentId: "11111111", timestamp: nextTimestamp(),
-      message: { kind: "toolResult", toolUseId: "orphan_tool", content: [{ type: "text", text: "orphan output" }] },
-    };
-    const next = message("22222222", "33333333", "user", "continue");
-
-    const context = buildSessionContext([ask, orphan, next]);
-    const gap = context.messages[1];
-    expect(gap?.kind).toBe("user");
-    if (gap?.kind !== "user") throw new Error("expected recovered user-origin gap");
-    expect(gap.origin).toBe("system");
-    expect(String(gap.content)).toContain("orphan_tool");
-    expect(String(gap.content)).toContain("orphan output");
-  });
-
+describe("unreadable history gaps", () => {
   it("gives each unreadable entry of a batch one gap that holds only that entry", async () => {
     const tree = await openTree();
     await tree.appendMessage({ kind: "user", content: "start" });
@@ -389,6 +351,41 @@ describe("recovered tool history lowering", () => {
     }
     // Linear in the batch: the k gaps together cost about one copy of the batch, not k copies.
     expect(gaps.slice(0, k).join("").length).toBeLessThan(2 * JSON.stringify(newer).length);
+  });
+});
+
+describe("unreadable tool results", () => {
+  it("an unreadable result inside an exchange reads as a result that could not be read, with its gap after the exchange", async () => {
+    const tree = await openTree();
+    await tree.appendMessage({ kind: "user", content: "read it" });
+    await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "u1", name: "read", input: {} }] });
+    const callId = await tree.getLeafId();
+    // A result row that this release cannot decode, then a readable reply chained after it.
+    store.append({
+      aggregateId: `conversation:${conversationId}`, sessionId, type: "chat.entries.appended",
+      version: 9, actor: "flywheel", timestamp: Date.now(), payload: { conversationId, entries: [{ kind: "future", id: "lost", parentId: callId }] },
+    });
+    await tree.appendMessage({ kind: "user", content: "and then?" });
+
+    const messages = (await tree.buildContext()).messages;
+    expect(messages.map((item) => item.kind)).toEqual(["user", "assistant", "toolResult", "user", "user"]);
+    expect(messages[2]).toMatchObject({ toolUseId: "u1", isError: true, content: [{ type: "text", text: "The result of tool 'read' could not be read from the stored history." }] });
+    expect(String(messages[3]?.content)).toStartWith("<conversationHistoryGap");
+  });
+});
+
+describe("write gate", () => {
+  it("reads only the branch's last exchange, however long the history", () => {
+    const history: ConversationEntry[] = Array.from({ length: 5_000 }, (_, index) => message(index === 0 ? null : `m${index - 1}`, `m${index}`, index % 2 === 0 ? "user" : "assistant", `turn ${index}`));
+    let pulled = 0;
+    function* newestFirst(): Generator<ConversationEntry> {
+      for (let index = history.length - 1; index >= 0; index -= 1) {
+        pulled += 1;
+        yield history[index]!;
+      }
+    }
+    runToCompletion(validateBranchExtensionWork(newestFirst(), [message("m4999", "next", "user", "go on")]));
+    expect(pulled).toBe(1);
   });
 });
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import type { ConversationMessage } from "../../../../../../src/infra/providers/llm/conversation/conversation-message.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventStateReadSurface, type StoredFact } from "../../../../../../src/infra/substrate/store/event-store-types.js"
 import { resolveEventStoreDbFile } from "../../../../../../src/infra/platform/files/paths.js"
 import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js"
@@ -362,7 +363,11 @@ describe("workflow live protocol projection", () => {
         if (!tree) throw new Error(`Missing conversation ${conversationId}`)
         return tree
       }
-      const toolUse = (id: string) => ({ kind: "assistant" as const, content: [{ type: "tool_use" as const, id, name: "bash", input: {} }] })
+      // One finished call: its assistant message and its result, in one batch.
+      const toolUse = (id: string): ConversationMessage[] => [
+        { kind: "assistant", content: [{ type: "tool_use", id, name: "bash", input: {} }] },
+        { kind: "toolResult", toolUseId: id, content: [{ type: "text", text: "ok" }] },
+      ]
       const entries = new Map<string, Pick<SessionEntry, "outputBlocks" | "runnerState" | "streamPhase" | "accumulatedActiveMs" | "streamingStartedAt">>()
       let storeChanged: (changed: ReadonlySet<string> | undefined) => void = () => {}
       const published: RuntimeUiPatchInput[] = []
@@ -384,7 +389,7 @@ describe("workflow live protocol projection", () => {
         expect(agents(snapshot)).toEqual({ a: { operations: 0, revision: 0 }, b: { operations: 0, revision: 0 } })
 
         const treeA = await conversation(sessionA, "conv-a")
-        await treeA.appendMessage(toolUse("a-1"))
+        await treeA.appendMessages(toolUse("a-1"))
         expect(agents(await latest())).toEqual({ a: { operations: 1, revision: 0 }, b: { operations: 0, revision: 0 } })
 
         // A planned replacement that cuts an agent in a process wait leaves
@@ -402,7 +407,7 @@ describe("workflow live protocol projection", () => {
         // A fact can reach the projection before the runner opens the runtime
         // entry; the entry that opens later composes with the durable count.
         const treeB = await conversation(sessionB, "conv-b")
-        await treeB.appendMessage(toolUse("b-1"))
+        await treeB.appendMessages(toolUse("b-1"))
         expect(agents(await latest()).b).toEqual({ operations: 1, revision: 0 })
         let readsOfA = 0
         entries.set(sessionA, { accumulatedActiveMs: 0, streamingStartedAt: 1, runnerState: "streaming", streamPhase: "waiting", outputBlocks: () => { readsOfA++; return [] } })
@@ -451,8 +456,8 @@ describe("workflow live protocol projection", () => {
         // The failed attempt keeps its line with no live operations.
         expect(agents(await latest())).toEqual({ a: interrupted, b: { operations: undefined, revision: 0 }, [retry]: { operations: 0, revision: 0 } })
         const treeB2 = await conversation(sessionRetry, "conv-b2")
-        await treeB2.appendMessage(toolUse("b2-1"))
-        await treeB2.appendMessage(toolUse("b2-2"))
+        await treeB2.appendMessages(toolUse("b2-1"))
+        await treeB2.appendMessages(toolUse("b2-2"))
         expect(agents(await latest())[retry]).toEqual({ operations: 2, revision: 0 })
 
         const plan = await manager.admitDeletion(sessionRetry)
@@ -481,7 +486,11 @@ describe("workflow live protocol projection", () => {
 
   it("reads no tree of a running agent and composes and publishes only the agent that moved, whatever the number of agents", async () => {
     const HISTORY = 12
-    const toolUse = (id: string) => ({ kind: "assistant" as const, content: [{ type: "tool_use" as const, id, name: "bash", input: {} }] })
+    // One finished call: its assistant message and its result, in one batch.
+    const toolUse = (id: string): ConversationMessage[] => [
+      { kind: "assistant", content: [{ type: "tool_use", id, name: "bash", input: {} }] },
+      { kind: "toolResult", toolUseId: id, content: [{ type: "text", text: "ok" }] },
+    ]
     /** The most facts that one conversation fact made the projection read,
      *  and the most state requests (durable reads and live entry reads) that
      *  one store change and one conversation fact made, over the second half
@@ -499,7 +508,7 @@ describe("workflow live protocol projection", () => {
           const sessionId = (await members.attempt("wf", attemptId))!.sessionId
           const tree = await tryOpenConversationTree({ conversationId, sessionId, store: base, writer })
           if (!tree) throw new Error(`Missing conversation ${conversationId}`)
-          for (let call = 0; call < HISTORY; call++) await tree.appendMessage(toolUse(`${attemptId}-${call}`))
+          for (let call = 0; call < HISTORY; call++) await tree.appendMessages(toolUse(`${attemptId}-${call}`))
           return { attemptId, sessionId, tree }
         }))
         // Every agent runs, and its attempt counts its operations on its entry.
@@ -544,7 +553,7 @@ describe("workflow live protocol projection", () => {
             // A change of one member composes that member and publishes it alone.
             expect(composed - composedBefore).toBe(1)
             expect(published.slice(publishedBefore).map(({ payload }) => payload.kind === "workflow_live.changed" ? payload.agents.map(({ attemptId }) => attemptId) : [])).toEqual([[agent.attemptId]])
-            await agent.tree.appendMessage(toolUse(`${agent.attemptId}-live-${change}`))
+            await agent.tree.appendMessages(toolUse(`${agent.attemptId}-live-${change}`))
             await projection.settled()
             factRequests.push(stateRequests())
             perChange.push(counted.facts - before)

@@ -540,7 +540,9 @@ function formatReconstructed(
   // Mid-turn requests share the pre-turn leaf pointer because the durable leaf
   // only advances at the turn-end save point, so their sha legitimately differs
   // from the first-of-turn assembly. Flag it so a reader does not read drift.
-  if (!result.verified) {
+  if (result.unverifiedReason !== undefined) {
+    lines.push("", `Note: the stored history at this request fails the strict check: ${result.unverifiedReason}`)
+  } else if (!result.verified) {
     lines.push(
       "",
       "Note: verified=false is expected for mid-turn requests (additional LLM",

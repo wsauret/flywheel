@@ -7,7 +7,7 @@ import type { AgentInputAnswer, AgentInputAnswers } from "../../../../../src/pro
 import type { AgentInputDecision } from "../../../../../src/orchestration/session/agent-input/agent-input-facts.js"
 import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js"
 import { loadAgentInputProjection } from "../../../../../src/orchestration/session/agent-input/agent-input-projection.js"
-import { reconcileAgentInput } from "../../../../../src/orchestration/session/history/agent-input-reconciliation.js"
+import { reconcileAgentInput, type ExchangeOwner } from "../../../../../src/orchestration/session/history/agent-input-reconciliation.js"
 import { createSavePointContext, disposeSavePointContext, type SavePointTestContext, userMessage } from "../_save-point-fixtures.js"
 
 let ctx: SavePointTestContext
@@ -109,14 +109,19 @@ function inputFacts() {
 
 type SessionEntry = Awaited<ReturnType<SavePointTestContext["tree"]["getBranch"]>>[number]
 
-function reconcile() {
+function reconcile(exchangeOwner: ExchangeOwner = "gone") {
   return reconcileAgentInput({
     conversationId: ctx.conversationId,
     sessionId: ctx.sessionId,
     store: asAsyncEventReadSurface(ctx.store),
     projectionReader: asAsyncEventReadSurface(ctx.store),
     writer: asAsyncEventWriter(ctx.store),
+    exchangeOwner,
   })
+}
+
+function resultIds(entries: readonly SessionEntry[] | null) {
+  return messages(entries ?? []).flatMap((message) => message.kind === "toolResult" ? [message.toolUseId] : [])
 }
 
 describe("agent input projection", () => {
@@ -351,20 +356,63 @@ describe("agent input reconciliation", () => {
     expect(context.messages.some((message) => message.kind === "system" && message.content === "Interrupted by user.")).toBe(false)
   })
 
-  test("parallel batches wait for a pending ask then emit ordered answer and interrupted siblings", async () => {
+  test("a gone owner's parallel batch waits for a pending ask then emits ordered answer and interrupted siblings", async () => {
     await ctx.tree.appendMessage(userMessage("ask"))
     await ctx.tree.appendMessage(askBatch(["search-1", "search"], ["ask-1", "ask_user"], ["search-2", "search"]))
     request("ask-1")
 
-    const pending = await reconcile()
+    const pending = await reconcile("gone")
     expect(pending.protectedPending).toBe(true)
-    expect(messages(pending.entries ?? []).flatMap((message) => message.kind === "toolResult" ? [message.toolUseId] : [])).toEqual(["search-1", "search-2"])
+    expect(pending.completedLeaf).toBe(false)
+    expect(resultIds(pending.entries)).toEqual(["search-1", "search-2"])
 
     fact("agent_input.answered", "ask-1", { answers: CONTINUE_ANSWER }, 2)
-    const settled = await reconcile()
+    const settled = await reconcile("gone")
     const results = messages(settled.entries ?? []).filter((message) => message.kind === "toolResult")
+    expect(settled.completedLeaf).toBe(true)
+    expect(settled.protectedPending).toBe(false)
     expect(results.map((message) => message.kind === "toolResult" ? message.toolUseId : "")).toEqual(["search-1", "search-2", "ask-1"])
     expect(results.map((message) => message.kind === "toolResult" ? message.isError === true : false)).toEqual([true, true, false])
+  })
+
+  // ARCH-SESSIONS-054: the live turn holds the checkpoint result in its
+  // writer while the ask waits, so the committed branch does not show it.
+  test("a live turn's open exchange receives nothing while its ask waits or after it settles", async () => {
+    await ctx.tree.appendMessage(userMessage("ask"))
+    await ctx.tree.appendMessage(askBatch(["checkpoint-1", "checkpoint_replace"], ["ask-1", "ask_user"]))
+    toolInput("ask-1")
+    request("ask-1")
+
+    const pending = await reconcile("live")
+    expect(pending.protectedPending).toBe(true)
+    expect(pending.pendingToolUseIds).toEqual(["ask-1"])
+    expect(pending.completedLeaf).toBe(false)
+    expect(resultIds(await ctx.tree.getBranch())).toEqual([])
+
+    fact("agent_input.answered", "ask-1", { answers: CONTINUE_ANSWER }, 2)
+    const settled = await reconcile("live")
+    expect(settled.completedLeaf).toBe(false)
+    expect(settled.protectedToolUseIds).toEqual(["ask-1"])
+    expect(resultIds(await ctx.tree.getBranch())).toEqual([])
+    expect(ctx.store.read({ aggregateId: `session:${ctx.sessionId}`, types: ["tool.result.recorded"] })).toEqual([])
+  })
+
+  test("an idle owner in this process lands the settled ask and writes no result for its other calls", async () => {
+    await ctx.tree.appendMessage(userMessage("ask"))
+    await ctx.tree.appendMessage(askBatch(["checkpoint-1", "checkpoint_replace"], ["ask-1", "ask_user"]))
+    toolInput("ask-1")
+    request("ask-1")
+    fact("agent_input.answered", "ask-1", { answers: CONTINUE_ANSWER }, 2)
+
+    const unfinished = await reconcile("idle")
+    expect(resultIds(unfinished.entries)).toEqual(["ask-1"])
+    expect(unfinished.completedLeaf).toBe(false)
+
+    // The turn committed its other call's result, so the answer continues it.
+    await ctx.tree.appendMessage({ kind: "toolResult", toolUseId: "checkpoint-1", content: [{ type: "text", text: "saved" }] })
+    const committed = await reconcile("idle")
+    expect(resultIds(committed.entries)).toEqual(["ask-1", "checkpoint-1"])
+    expect(committed.completedLeaf).toBe(true)
   })
 
   test("wrong conversation ID throws before mutating the tree", async () => {
@@ -392,6 +440,7 @@ describe("conversation-scoped reconciliation", () => {
       projectionReader: asAsyncEventReadSurface(ctx.store),
       writer: asAsyncEventWriter(ctx.store),
       interactionScope: "conversation",
+      exchangeOwner: "gone",
     })
 
     expect(outcome.completedLeaf).toBe(true)

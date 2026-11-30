@@ -97,6 +97,9 @@ export type ConversationTreeProjectionState = {
    *  first record's id, find it present, and go unreported. */
   assistantWatermark: number
   degraded: DegradedTranscriptSequence
+  /** How many corrections the fold applied. A correction restates entries
+   *  without moving the leaf, so a cache of the branch keys on it too. */
+  corrections: number
 }
 
 export function branchVisibleTranscriptEntries(
@@ -145,7 +148,7 @@ export function* branchVisibleTranscriptWork(
 // the whole compatibility story: the fold selects by type, so an unlisted type
 // is never read and an old conversation opens as the committed turns it
 // always was.
-export const CHAT_TREE_FACT_TYPES = ["chat.tree.created", "chat.entries.appended", "chat.reasoning.reported", "chat.reasoning_effort.recorded"] as const
+export const CHAT_TREE_FACT_TYPES = ["chat.tree.created", "chat.entries.appended", "chat.reasoning.reported", "chat.reasoning_effort.recorded", "chat.entries.corrected"] as const
 
 function conversationTreeKey(conversationId: string): string {
   return `conversation-tree:${conversationId}`
@@ -180,7 +183,7 @@ export function releaseConversationTreeProjection(reader: AsyncEventReadSurface,
 }
 
 function initialState(): ConversationTreeProjectionState {
-  return { created: false, entriesById: {}, entrySourcesById: {}, contextIdentities: new ConversationContextIdentities(), completedNotificationRunIds: new Set(), leafId: null, createdPosition: -1, assistantWatermark: -1, degraded: new DegradedTranscriptSequence() }
+  return { created: false, entriesById: {}, entrySourcesById: {}, contextIdentities: new ConversationContextIdentities(), completedNotificationRunIds: new Set(), leafId: null, createdPosition: -1, assistantWatermark: -1, degraded: new DegradedTranscriptSequence(), corrections: 0 }
 }
 
 /** Synchronous startup recovery uses the same historical fold before async owners exist.
@@ -302,7 +305,82 @@ function reduceConversationTreeEvent(
       Object.assign(state.entriesById, recorded)
       return { ...state }
     }
+    case "chat.entries.corrected":
+      return applyCorrection(state, event, fact.payload.entries)
   }
+}
+
+/** Applies one recorded correction where the entry index is built, so every
+ *  reader of the fold reads the corrected history (ARCH-SUBSTRATE-012,
+ *  ARCH-SUBSTRATE-048). Each entry replaces the entry of its id or, for a new
+ *  id, is inserted; the leaf never moves. Only the correction owner records
+ *  one, after it checked the corrected exchange, so the fold trusts it.
+ *
+ *  A restated entry changes an entry that earlier captures hold, so the
+ *  correction publishes a new revision of the index instead of writing into
+ *  the shared one: a capture taken before it keeps the history it captured.
+ *  `corrections` counts the revisions, so a cache of a branch keys on it.
+ *  The content identities of every restated entry and of its descendants
+ *  are recomputed once for the new revision. A correction is recorded once
+ *  per damaged conversation, so this copy is not on a hot path. */
+function applyCorrection(
+  state: ConversationTreeProjectionState,
+  event: StoredFact,
+  entries: readonly ConversationEntry[],
+): ConversationTreeProjectionState {
+  const entriesById: StringMap<ConversationEntry> = { ...state.entriesById }
+  for (const [ordinal, corrected] of entries.entries()) {
+    // Parents come first, so an inserted entry's parent is already indexed.
+    if (corrected.parentId !== null && !entriesById[corrected.parentId]) {
+      throw chatTreeViolation(event, "orphan-event", `correction entry ${corrected.id} names missing parent ${corrected.parentId}`)
+    }
+    entriesById[corrected.id] = withFoldedAnnotations(corrected, entriesById[corrected.id])
+    if (!state.entrySourcesById[corrected.id]) {
+      Object.assign(state.entrySourcesById, { [corrected.id]: Object.freeze({ position: event.position, eventId: event.id, entryOrdinal: ordinal }) })
+    }
+  }
+  for (const restated of descendantsInOrder(entriesById, new Set(entries.map((entry) => entry.id)))) state.contextIdentities.append(restated, entriesById)
+  return { ...state, entriesById, corrections: state.corrections + 1 }
+}
+
+/** The reasoning count and effort that their own facts folded into the
+ *  assistant entry a correction restates, which the correction does not carry. */
+function withFoldedAnnotations(corrected: ConversationEntry, folded: ConversationEntry | undefined): ConversationEntry {
+  if (corrected.kind !== "message" || corrected.message.kind !== "assistant" || folded?.kind !== "message" || folded.message.kind !== "assistant") return corrected
+  const { reasoningTokens, reasoningEffort } = folded.message
+  return { ...corrected, message: { ...corrected.message, ...(reasoningTokens === undefined ? {} : { reasoningTokens }), ...(reasoningEffort === undefined ? {} : { reasoningEffort }) } }
+}
+
+/** The entries `roots` and every entry below them, each after its parent. */
+function descendantsInOrder(entriesById: Readonly<StringMap<ConversationEntry>>, roots: ReadonlySet<string>): ConversationEntry[] {
+  const children = new Map<string, ConversationEntry[]>()
+  for (const entry of Object.values(entriesById)) {
+    if (entry.parentId === null) continue
+    const siblings = children.get(entry.parentId)
+    if (siblings) siblings.push(entry)
+    else children.set(entry.parentId, [entry])
+  }
+  // A root below another root is reached from that root, in parent order.
+  const ordered: ConversationEntry[] = []
+  const queue = [...roots].flatMap((id) => {
+    const entry = entriesById[id]
+    return entry && !(entry.parentId !== null && hasAncestorIn(entriesById, entry.parentId, roots)) ? [entry] : []
+  })
+  for (let entry = queue.shift(); entry; entry = queue.shift()) {
+    ordered.push(entry)
+    queue.push(...children.get(entry.id) ?? [])
+  }
+  return ordered
+}
+
+function hasAncestorIn(entriesById: Readonly<StringMap<ConversationEntry>>, id: string, set: ReadonlySet<string>): boolean {
+  const seen = new Set<string>()
+  for (let current: string | null = id; current !== null && !seen.has(current);) {
+    if (set.has(current)) return true
+    seen.add(current)
+    current = entriesById[current]?.parentId ?? null
+  }
+  return false
 }
 
 /** A recovered fact other than the creation needs a readable creation before
@@ -397,6 +475,11 @@ export function admitTreeFact(topology: ConversationTopology, row: StoredFact | 
     }
     requireCreation(topology.created, row)
   }
+  if (decoded.kind === "recovered" && decoded.fact.type === "chat.entries.corrected") {
+    // A correction restates links in place and adds no tool call, as in the tree.
+    for (const entry of decoded.fact.payload.entries) topology.links.set(entry.id, entryLink(entry))
+    return []
+  }
   const items = decoded.kind === "degraded" ? decoded.sources.map((source) => ({ kind: "degraded" as const, source }))
     : decoded.kind === "entries" ? decoded.items
     : decoded.fact.type === "chat.entries.appended" ? decoded.fact.payload.entries
@@ -483,6 +566,9 @@ function hydrateConversationTreeFact(
   event: StoredFact,
   toolContent: ContentResolver,
 ): InlineConversationTreeFact {
+  if (fact.type === "chat.entries.corrected") {
+    return { ...fact, payload: { ...fact.payload, entries: fact.payload.entries.map((entry) => hydrateConversationEntry(entry, event, toolContent)) } }
+  }
   if (fact.type !== "chat.entries.appended" || fact.version === 1) return fact
   return {
     type: fact.type,

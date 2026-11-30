@@ -490,6 +490,26 @@ describe("ConversationTree — projection gate", () => {
     ]);
   });
 
+  it("refuses a duplicate result, an orphan result, and a user entry inside an open exchange", async () => {
+    await tree.appendMessage(userMessage("run"));
+    await tree.appendMessages([assistantToolUseMessage("t1"), toolResultMessage("t1", "ok")]);
+
+    expect((await tree.appendMessages([toolResultMessage("t1", "again")])).kind).toBe("notCommitted");
+    expect((await tree.appendMessages([toolResultMessage("stray", "orphan")])).kind).toBe("notCommitted");
+
+    await tree.appendMessages([assistantToolUseMessage("t2")]);
+    expect((await tree.appendMessages([userMessage("too early")])).kind).toBe("notCommitted");
+    expect((await readEntries(tree)).map((entry) => messageContent(entry)?.kind)).toEqual(["user", "assistant", "toolResult", "assistant"]);
+  });
+
+  it("accepts a result run that completes its exchange over two commits", async () => {
+    await tree.appendMessage(userMessage("run"));
+    expect((await tree.appendMessages([assistantToolUseMessage("t1", "t2"), toolResultMessage("t1", "one")])).kind).toBe("committed");
+    expect((await tree.appendMessages([toolResultMessage("t2", "two")])).kind).toBe("committed");
+    expect((await tree.appendMessages([assistantMessage("done")])).kind).toBe("committed");
+    expect((await tree.buildContext({ allowAssistantTail: true })).messages.map((message) => message.kind)).toEqual(["user", "assistant", "toolResult", "toolResult", "assistant"]);
+  });
+
   it("a blocked batch stays pending in the writer and never lands on disk", async () => {
     const writer = createConversationTreeWriter({ tree });
     await writer.commitUserTurn(userMessage("hi"));
@@ -498,29 +518,33 @@ describe("ConversationTree — projection gate", () => {
     await writer.flushSavePoint();
     writer.beginTurn();
     writer.enqueueMessage(assistantMessage("second"));
-    await expect(writer.flushSavePoint()).rejects.toThrow(/adjacent assistant/);
+    await expect(writer.flushSavePoint()).rejects.toThrow(/would follow another complete assistant message/);
     expect(writer.pendingCount()).toBe(1);
     expect((await readEntries(tree)).length).toBe(2);
   });
 });
 
 describe("ConversationTreeWriter — turn-boundary behavior", () => {
-  it("replaces dangling tool_use blocks with a typed gap before a queued follow-up", async () => {
+  it("closes dangling tool_use blocks with not-run results before a queued follow-up", async () => {
     const writer = createConversationTreeWriter({ tree });
     await writer.commitUserTurn(userMessage("first"));
     writer.beginTurn();
     writer.enqueueMessage(assistantToolUseMessage("test_call", "lint_call"));
     await writer.commitUserTurn(userMessage("follow-up"));
 
+    // The follow-up waits behind the calls while the turn can still answer them.
     await writer.flushSavePoint();
+    expect((await readEntries(tree)).map((entry) => messageContent(entry)?.kind)).toEqual(["user", "assistant"]);
 
+    await writer.endTurn();
     const branch = await readEntries(tree);
-    expect(branch.length).toBe(3);
-    const gap = messageContent(branch[1]);
-    expect(gap).toMatchObject({ kind: "user", origin: "system" });
-    expect(gap?.content).toStartWith("<conversationHistoryGap");
-    expect(messageContent(branch[2])?.content).toBe("follow-up");
-    expect((await tree.buildContext()).messages.map((message) => message.kind)).toEqual(["user", "user", "user"]);
+    expect(branch.map((entry) => messageContent(entry)?.kind)).toEqual(["user", "assistant", "toolResult", "toolResult", "user"]);
+    expect([branch[2], branch[3]].map(messageContent)).toEqual([
+      { kind: "toolResult", toolUseId: "test_call", isError: true, content: [{ type: "text", text: "Tool 'search' did not run: the turn stopped before the call ran." }] },
+      { kind: "toolResult", toolUseId: "lint_call", isError: true, content: [{ type: "text", text: "Tool 'search' did not run: the turn stopped before the call ran." }] },
+    ]);
+    expect(messageContent(branch[4])?.content).toBe("follow-up");
+    expect((await tree.buildContext()).messages.map((message) => message.kind)).toEqual(["user", "assistant", "toolResult", "toolResult", "user"]);
   });
 
   it("preserves complete tool results without synthetic entries", async () => {
@@ -663,7 +687,9 @@ describe("ConversationTreeWriter — the turn owner declares the phase", () => {
     await expect(writer.commitUserTurn(systemNotice("Interrupted by user."))).resolves.toBeNull();
 
     await writer.endTurn();
-    expect(await branchKinds()).toEqual(["user", "assistant", "system"]);
+    // The notice closes the exchange, so the call it never ran gets its not-run result first.
+    expect(await branchKinds()).toEqual(["user", "assistant", "toolResult", "system"]);
+    expect(messageContent((await readEntries(tree))[2])).toMatchObject({ toolUseId: "t1", isError: true });
     await expect(writer.commitUserTurn(userMessage("carry on"))).resolves.not.toBeNull();
   });
 

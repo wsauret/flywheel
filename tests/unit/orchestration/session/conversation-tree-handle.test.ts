@@ -446,7 +446,7 @@ describe("model deliberation persistence", () => {
     await tree.dispose();
   });
 
-  it("round-trips a content-repair decision into the rebuilt context", async () => {
+  it("round-trips a content-substitution decision into the rebuilt context", async () => {
     const mgr = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store });
     const id = await mgr.createChat({ name: "Repair Chat" });
     const conversationId = await conversationIdOf(mgr, id);

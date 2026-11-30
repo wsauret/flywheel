@@ -40,6 +40,7 @@ export function servedProjectState(directories: ProjectDirectories, options: Ser
     recover: async () => { throw new Error("unexpected recovery") },
     owedRecoveries: () => [],
     settleRecovery: async () => {},
+    historyCorrection: { corrected: async () => "clean" },
     appendWriteItem: store.writerLane.appendWriteItem,
     pruneSupersededEvents: store.pruneSupersededEvents,
     pruneSupersededKeyedEvents: (aggregate, type, key) => store.pruneSupersededKeyedEvents(aggregate, type, key),

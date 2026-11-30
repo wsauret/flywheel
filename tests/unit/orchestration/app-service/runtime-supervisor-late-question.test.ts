@@ -4,8 +4,10 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { asAsyncEventReadSurface } from "../../../../src/infra/substrate/store/event-store-types.js"
 import { loadAgentInputProjection } from "../../../../src/orchestration/session/agent-input/agent-input-projection.js"
-import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
+import { createConversationMessageEntry } from "../../../../src/orchestration/session/conversation/tree/conversation-message-entry.js"
+import { ConversationTreeStorage } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-storage.js"
 import { settleLateQuestion } from "../../../../src/orchestration/session/history/agent-input-reconciliation.js"
+import { appendBelowWriteGate } from "../../../helpers/legacy-conversation-history.js"
 import { type Step, askCall, ask, reply, type Chat, newSupervisor, until, quiesce, describeMessage, fromAsk, heldCells, pendingAsk, settle, questionAtRest, attach, questionHoldChats } from "./_question-hold-fixtures.js"
 
 const withChat = questionHoldChats()
@@ -13,11 +15,17 @@ const withChat = questionHoldChats()
 setDefaultTimeout(30_000)
 
 /** The previous shape (ANS-4): an earlier build committed a notice after the
- *  ask while its question waited. Remove with the conversion after 2027-05-24. */
+ *  ask while its question waited. The current write gate refuses that, so the
+ *  fixture writes below it, as the earlier build did, and then corrects it,
+ *  as the history correction pass does at the next start (ARCH-SUBSTRATE-048).
+ *  Remove with the conversion after 2027-05-24. */
 async function appendAfterAsk(chat: Chat, text: string): Promise<void> {
-  const tree = await tryOpenConversationTree({ conversationId: chat.conversationId, sessionId: chat.sessionId, store: asAsyncEventReadSurface(chat.ctx.store), writer: chat.writer })
-  if (!tree) throw new Error("missing conversation tree")
-  try { await tree.appendMessage({ kind: "user", content: text, origin: "system" }) } finally { tree.dispose() }
+  const storage = await ConversationTreeStorage.open({ conversationId: chat.conversationId, sessionId: chat.sessionId, store: asAsyncEventReadSurface(chat.ctx.store), writer: chat.writer })
+  try {
+    const entry = createConversationMessageEntry({ kind: "user", content: text, origin: "system" }, await storage.allocateId(), await storage.getLeafId(), new Date().toISOString())
+    await appendBelowWriteGate(chat.writer, chat, [entry])
+    expect((await storage.correctHistory()).kind).toBe("correct")
+  } finally { storage.dispose() }
 }
 
 describe("a question an earlier build left behind a later entry", () => {
@@ -30,10 +38,12 @@ describe("a question an earlier build left behind a later entry", () => {
       await until("the reply", async () => chat.model.requests.length > mark && (await fromAsk(chat)).at(-1)?.startsWith("assistant(") === true)
       await quiesce()
       const branch = await fromAsk(chat)
-      expect(branch).toHaveLength(4)
-      expect(branch[1]).toContain("An earlier notice.")
-      expect(branch[2]).toContain("<late-question-settlement")
-      expect(branch[2]).toContain(how === "answer" ? "Continue?" : "User skipped the question")
+      // The corrected exchange: the ask reads as interrupted, then the notice, then the settlement.
+      expect(branch).toHaveLength(5)
+      expect(branch[1]).toStartWith("toolResult#ask-1")
+      expect(branch[2]).toContain("An earlier notice.")
+      expect(branch[3]).toContain("<late-question-settlement")
+      expect(branch[3]).toContain(how === "answer" ? "Continue?" : "User skipped the question")
       expect(chat.model.requests.length).toBe(mark + 1)
       const request = chat.model.requests[mark]?.map(describeMessage) ?? []
       expect(request.filter((entry) => entry.includes("<late-question-settlement"))).toHaveLength(1)

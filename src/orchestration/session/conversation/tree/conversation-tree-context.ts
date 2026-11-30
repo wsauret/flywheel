@@ -2,7 +2,6 @@ import { runToCompletion } from "../../../../infra/process/task-scheduling.js";
 import { type ContentBlock, type ConversationMessage, trailingAlternatingMessage, conversationRole } from "../../../../infra/providers/llm/conversation/conversation-message.js";
 import type { CompactionEntry, MessageEntry, ConversationEntry } from "../conversation-entry-types.js";
 import type { DegradedTranscriptRecord } from "../conversation-projection.js";
-import { repairToolAdjacencyWork } from "./conversation-tool-adjacency.js";
 import { parseRuntimeReminder } from "../../../../infra/providers/llm/runtime-reminder-format.js";
 import { installedModules } from "../../../module-contract/module-catalog.js";
 import type { ModuleHistoricalFraming } from "../../../module-contract/module-seams.js";
@@ -23,7 +22,7 @@ function toConversationContent(content: PersistedTextContent): string | ContentB
 
 /** Maps a schema-validated persisted message into the canonical model shape.
  * Preserves its role and available model metadata without validation, history
- * repair, or source mutation. Content arrays are copied; their blocks are shared.
+ * correction, or source mutation. Content arrays are copied; their blocks are shared.
  * The persisted system kinds share one struct, so each maps to its own member. */
 export function persistedToConversationMessage(message: PersistedMessage): ConversationMessage {
   switch (message.kind) {
@@ -213,9 +212,10 @@ export interface BuildSessionContextOptions {
   allowAssistantTail?: boolean;
 }
 
-/** Reconstruct provider messages from raw branch entries without repairing or
- * validating their adjacency. Consumers that copy history must validate this
- * result before any repair can hide malformed persisted structure.
+/** Reconstruct provider messages from branch entries without validating their
+ * adjacency. Consumers that copy history validate this result, so malformed
+ * structure that the correction owner has not corrected stays visible
+ * (ARCH-SUBSTRATE-048).
  * @yields {void} A boundary between two entries or messages, where the runner can give the task queue a turn. */
 export function* reconstructRawSessionMessages(branch: readonly (ConversationEntry | DegradedTranscriptRecord)[]): Generator<void, ConversationMessage[]> {
   return yield* labelHistoricalFraming(yield* assembleRawSessionMessages(branch));
@@ -234,30 +234,59 @@ function* assembleRawSessionMessages(branch: readonly (ConversationEntry | Degra
       messages.push(compactionMessage(compaction.entry));
     }
     const sourceIndex = yield* findSourceIndex(branch, compaction.index, compaction.entry.sourceLeafId);
-    const suffix = branch.slice(sourceIndex + 1, compaction.index);
-    const after = branch.slice(compaction.index + 1);
-    for (const entry of suffix) {
-      yield;
-      const m = entryToMessage(entry);
-      if (m) messages.push(m);
-    }
-    for (const entry of after) {
-      yield;
-      const m = entryToMessage(entry);
-      if (m) messages.push(m);
-    }
+    messages.push(...yield* modelViewWork([...branch.slice(sourceIndex + 1, compaction.index), ...branch.slice(compaction.index + 1)]));
     return messages;
   }
 
-  for (const entry of branch) {
-    yield;
-    const message = entryToMessage(entry);
-    if (message) messages.push(message);
-  }
+  messages.push(...yield* modelViewWork(branch));
   return messages;
 }
 
-/** Validate forkable history before repair. A settled assistant tail is a
+/** The model's view of a branch, entry by entry. An unreadable row inside
+ *  a tool exchange is part of the unreadable-bytes recovery boundary
+ *  (ARCH-SUBSTRATE-013): its gap moves to the end of the exchange, and each
+ *  call that no readable result answers reads as one whose result could not
+ *  be read, so the gap never splits an exchange. Nothing else is changed:
+ *  any other broken exchange still fails the strict check after this. */
+function* modelViewWork(entries: readonly (ConversationEntry | DegradedTranscriptRecord)[]): Generator<void, ConversationMessage[]> {
+  const messages: ConversationMessage[] = [];
+  let unanswered = new Map<string, string>();
+  let gaps: ConversationMessage[] = [];
+  const closeExchange = (): void => {
+    if (gaps.length > 0) {
+      for (const [id, name] of unanswered) messages.push(unreadableToolResult(id, name));
+      messages.push(...gaps);
+    }
+    unanswered = new Map();
+    gaps = [];
+  };
+  for (const entry of entries) {
+    yield;
+    const message = entryToMessage(entry);
+    if (!message) continue;
+    if (entry.kind === "degraded" && unanswered.size > 0) {
+      gaps.push(message);
+      continue;
+    }
+    if (message.kind === "toolResult" && unanswered.delete(message.toolUseId)) {
+      messages.push(message);
+      continue;
+    }
+    closeExchange();
+    messages.push(message);
+    if (message.kind === "assistant" && Array.isArray(message.content)) {
+      for (const block of message.content) if (block.type === "tool_use") unanswered.set(block.id, block.name);
+    }
+  }
+  closeExchange();
+  return messages;
+}
+
+function unreadableToolResult(toolUseId: string, name: string): ConversationMessage {
+  return { kind: "toolResult", toolUseId, isError: true, content: [{ type: "text", text: `The result of tool '${name}' could not be read from the stored history.` }] };
+}
+
+/** Validate forkable history. A settled assistant tail is a
  * complete conversation boundary and is therefore accepted.
  * @yields {void} A boundary between two entries or messages, where the runner can give the task queue a turn. */
 function* validateRawForkMessages(messages: readonly ConversationMessage[]): Generator<void, void> {
@@ -286,14 +315,22 @@ export function* validateRawForkBranchWork(branch: readonly ConversationEntry[])
   return rebuilt;
 }
 
-/** Build a fork seed from committed history. A running tool turn can have a
- * durable assistant call plus a proper subset of its results; that whole
- * exchange is not yet history for a child and is excluded as one suffix.
- * Every retained entry remains subject to strict raw validation.
+/** Build a fork seed from committed history, without its open tool exchange
+ * (`withoutOpenToolExchangeWork`). Every retained entry remains subject to
+ * strict raw validation.
  * @yields {void} A boundary between two entries or messages, where the runner can give the task queue a turn. */
 export function* buildCommittedForkMessagesWork(branch: readonly ConversationEntry[]): Generator<void, ConversationMessage[]> {
+  return yield* validateRawForkBranchWork(yield* withoutOpenToolExchangeWork(branch));
+}
+
+/** The committed branch that a fork copies. A running tool turn can have a
+ * durable assistant call plus a proper subset of its results; that whole
+ * exchange is not yet history for a copy and stays out as one suffix, so it
+ * never refuses the fork (ARCH-SESSIONS-042).
+ * @yields {void} A boundary between two entries, where the runner can give the task queue a turn. */
+export function* withoutOpenToolExchangeWork(branch: readonly ConversationEntry[]): Generator<void, readonly ConversationEntry[]> {
   const openExchange = yield* openToolExchangeSuffixWork(branch);
-  return yield* validateRawForkBranchWork(openExchange === null ? branch : branch.slice(0, openExchange.index));
+  return openExchange === null ? branch : branch.slice(0, openExchange.index);
 }
 
 export interface OpenToolExchange {
@@ -372,19 +409,87 @@ function* findSourceIndex(branch: readonly (ConversationEntry | DegradedTranscri
 }
 
 function* finalizeMessages(messages: ConversationMessage[], allowAssistantTail: boolean): Generator<void, SessionContext> {
-  const finalized = yield* repairToolAdjacencyWork(messages);
-  // Validator order is load-bearing: the write gate
-  // (ConversationTree.rejectInvalidExtension) tolerates only
-  // AssistantPrefillSessionContextError as the benign mid-conversation state.
-  // If the trailing-user check ran first, a batch that is BOTH internally
-  // corrupt and assistant-trailing would read as benign prefill and land on
-  // disk, so adjacency validation must precede it.
-  yield* validateToolAdjacency(finalized);
-  yield* validateAssistantAdjacency(finalized);
-  if (!allowAssistantTail) validateTrailingUser(finalized);
-  return { messages: finalized };
+  // History is read as stored: its owner corrected damage once, durably
+  // (ARCH-SUBSTRATE-048), so nothing here repairs it. A read that allows an
+  // assistant tail is the loop's own working history, whose last tool
+  // exchange can still be open.
+  yield* validateToolAdjacency(messages, allowAssistantTail);
+  yield* validateAssistantAdjacency(messages);
+  if (!allowAssistantTail) validateTrailingUser(messages);
+  return { messages };
 }
 
+/** The write gate's rule (ARCH-SESSIONS-053), judged on the batch `entries`
+ * that extends the recovered branch whose entries `newestFirst` yields, gaps
+ * included: each result follows its call's assistant message with only
+ * results between them, possibly over several commits; each call gets at
+ * most one result; no other model-visible entry lands while an exchange is
+ * open; and two complete assistant messages never meet. The walk stops at
+ * the entry that opens the branch's last exchange, so the gate's work is
+ * bounded by that exchange and the batch, never by the history. A waiting
+ * question is open like any other exchange: its writer holds other input
+ * until it settles (ARCH-SESSIONS-050).
+ * @throws {Error} When the batch breaks one of these rules.
+ * @yields {void} A boundary between two entries, where the runner can give the task queue a turn. */
+export function* validateBranchExtensionWork(
+  newestFirst: Iterable<ConversationEntry | DegradedTranscriptRecord>,
+  entries: readonly ConversationEntry[],
+): Generator<void, void> {
+  let open: { readonly callerId: string; readonly expected: ReadonlySet<string>; readonly answered: Set<string> } | null = null;
+  // Whether the last model-visible message is a complete assistant reply,
+  // which another assistant message must not follow.
+  let assistantTail = false;
+  const tailResults: string[] = [];
+  for (const entry of newestFirst) {
+    yield;
+    if (entry.kind === "compaction") break;
+    const message = entryToMessage(entry);
+    if (!message || message.kind === "system") continue;
+    if (message.kind === "toolResult") {
+      tailResults.push(message.toolUseId);
+      continue;
+    }
+    assistantTail = tailResults.length === 0 && completesAssistantTurn(message);
+    const expected = new Set(toolUseIdsForMessage(message));
+    if (message.kind === "assistant" && entry.kind !== "degraded" && isOpenResultRun(expected, tailResults)) {
+      open = { callerId: entry.id, expected, answered: new Set(tailResults) };
+    }
+    break;
+  }
+  for (const entry of entries) {
+    yield;
+    if (entry.kind === "compaction") {
+      if (open) throw new Error(`ConversationTree: a compaction cannot land inside the open tool exchange of entry ${open.callerId}`);
+      assistantTail = false;
+      continue;
+    }
+    const message = entryToMessage(entry);
+    if (!message) continue;
+    if (message.kind === "toolResult") {
+      if (!open?.expected.has(message.toolUseId)) throw new Error(`ConversationTree: tool result ${message.toolUseId} does not follow its tool_use message`);
+      if (open.answered.has(message.toolUseId)) throw new Error(`ConversationTree: tool result ${message.toolUseId} answers a call that already has a result`);
+      open.answered.add(message.toolUseId);
+      if (open.answered.size === open.expected.size) open = null;
+      assistantTail = false;
+      continue;
+    }
+    if (open) throw new Error(`ConversationTree: ${message.kind} entry ${entry.id} cannot land inside the open tool exchange of entry ${open.callerId}`);
+    if (message.kind === "system") continue;
+    if (assistantTail && conversationRole(message) === "assistant") {
+      throw new Error(`ConversationTree: assistant entry ${entry.id} would follow another complete assistant message`);
+    }
+    assistantTail = completesAssistantTurn(message);
+    const toolUseIds = toolUseIdsForMessage(message);
+    if (toolUseIds.length === 0) continue;
+    const expected = new Set(toolUseIds);
+    if (expected.size !== toolUseIds.length) throw new Error(`ConversationTree: assistant entry ${entry.id} contains duplicate tool_use ids`);
+    open = { callerId: entry.id, expected, answered: new Set() };
+  }
+}
+
+function completesAssistantTurn(message: ConversationMessage): boolean {
+  return conversationRole(message) === "assistant" && !isIncompleteTextAssistant(message);
+}
 
 // Adjacency is judged on the alternating subsequence: a system notice between
 // two assistant messages does not separate them on the wire, so it must not
@@ -422,7 +527,7 @@ function isIncompleteTextAssistant(message: ConversationMessage): boolean {
   return message.kind === "assistant" && message.incomplete === true && toolUseIdsForMessage(message).length === 0;
 }
 
-function* validateToolAdjacency(messages: readonly ConversationMessage[]): Generator<void, void> {
+function* validateToolAdjacency(messages: readonly ConversationMessage[], allowOpenTail = false): Generator<void, void> {
   let pendingToolUseIds: Set<string> | null = null;
   let pendingAssistantIndex = -1;
 
@@ -440,7 +545,9 @@ function* validateToolAdjacency(messages: readonly ConversationMessage[]): Gener
         throw new Error(`buildSessionContext: unexpected toolResult message at ${index} without a preceding assistant tool_use message`);
       }
       const run = collectToolResultRun(messages, index);
-      assertToolResultsMatch(run.start, pendingAssistantIndex, pendingToolUseIds, run.resultIds);
+      if (!(allowOpenTail && run.nextIndex === messages.length && isOpenResultRun(pendingToolUseIds, run.resultIds))) {
+        assertToolResultsMatch(run.start, pendingAssistantIndex, pendingToolUseIds, run.resultIds);
+      }
       pendingToolUseIds = null;
       pendingAssistantIndex = -1;
       index = run.nextIndex;
@@ -468,9 +575,14 @@ function* validateToolAdjacency(messages: readonly ConversationMessage[]): Gener
     index += 1;
   }
 
-  if (pendingToolUseIds) {
+  if (pendingToolUseIds && !allowOpenTail) {
     throw new Error(`buildSessionContext: assistant message ${pendingAssistantIndex} ends the context with unresolved tool_use blocks`);
   }
+}
+
+/** Whether `resultIds` is a proper, duplicate-free part of the calls `expected`. */
+function isOpenResultRun(expected: ReadonlySet<string>, resultIds: readonly string[]): boolean {
+  return new Set(resultIds).size === resultIds.length && resultIds.length < expected.size && resultIds.every((id) => expected.has(id));
 }
 
 function collectToolResultRun(messages: readonly ConversationMessage[], start: number) {

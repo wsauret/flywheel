@@ -6,6 +6,7 @@ import { loggedOperation } from "../../../infra/diagnostics/operation-log.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { prepareWorkspaceState } from "../../workspace-state/workspace-state.js"
 import { createSessionManager, type SessionManager } from "../../session/manager.js"
+import { startHistoryCorrectionPass } from "../../session/conversation/tree/conversation-history-correction-pass.js"
 import { createSessionStore } from "../../session-store/store.js"
 import type { SessionStore } from "../../session-store/types.js"
 import { workflowRunOwner } from "../../module-contract/module-catalog.js"
@@ -70,6 +71,9 @@ export async function createRuntimeChatKernel(
   startupTrace("runtime writer lane ready")
 
   const projectionReader = eventReader
+  // Corrects stored conversation damage once, in the background after startup (ARCH-SUBSTRATE-048).
+  scope.own("history-correction-pass", startHistoryCorrectionPass({ dbFile: workspaceState.dbFile, store: projectionReader, writer: eventWriter }),
+    (pass) => { pass.stop(); return pass.done })
   const manager = createSessionManager({
     projectRoot: directories.projectRoot,
     executionCwd: directories.executionCwd,

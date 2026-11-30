@@ -1,4 +1,5 @@
 import type { ConversationMessage } from "../../infra/providers/llm/conversation/conversation-message.js"
+import { historyCorrected } from "../session/conversation/tree/conversation-history-correction-pass.js"
 import { carriedTurnEndRecord, contextResetRecordId, type TurnInterruption } from "../session/conversation/turn-end-record.js"
 import { redactMessage } from "../session/conversation/redact-message.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../infra/substrate/store/event-store-types.js"
@@ -15,7 +16,8 @@ import { conversationPersonMessage, type PersonMessageRecord } from "../session/
 import { dropQueuedBackgroundNotification, holdQueuedBackgroundNotification, type HeldBackgroundNotification } from "../session/conversation/queued-background-notifications.js"
 import { createConversationTreeWriter, type ConversationTreeWriter, type FinalizedCheckpointSwap } from "../session/conversation/tree/conversation-tree-writer.js"
 import { createConversationTreeProjection, type ConversationTreeProjectionState } from "../session/conversation/conversation-projection.js"
-import { createConversationMessageEntry, type ContextOpening, type ConversationTree } from "../session/conversation/tree/conversation-tree.js"
+import type { ContextOpening, ConversationTree } from "../session/conversation/tree/conversation-tree.js"
+import { createConversationMessageEntry } from "../session/conversation/tree/conversation-message-entry.js"
 import type { RecordCompaction } from "../agent-runtime/agent-loop-types.js"
 import { recoverFinalizedToolResultCheckpoints } from "../agent-runtime/loop/tool-calls/finalized-tool-result-checkpoint.js"
 import type { HeldRetainedOperation } from "../module-contract/module-seams.js"
@@ -248,6 +250,8 @@ export function createConversationTreeWriterController(
   async function ensureResolved(): Promise<ResolvedWriter> {
     if (resolved) return resolved
     const handle = { conversationId: deps.conversationId, sessionId: deps.sessionId, ...(deps.workflowId ? { workflowId: deps.workflowId } : {}), projectRoot: deps.projectRoot, store: deps.projectionReader, writer: deps.writer }
+    // The turn context reads the corrected history (ARCH-SUBSTRATE-048).
+    await historyCorrected(deps.projectionReader, deps.conversationId, deps.sessionId)
     const tree = await tryOpenConversationTree(handle) ?? await createConversationTree(handle)
     const writer = createConversationTreeWriter({
       tree,

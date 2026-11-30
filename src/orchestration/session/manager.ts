@@ -1,4 +1,5 @@
 import { canonicalDirectory } from "../../infra/platform/files/directory-authorities.js"
+import { historyCorrected } from "./conversation/tree/conversation-history-correction-pass.js"
 import { workflowRunOwner } from "../module-contract/module-catalog.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventStateReadSurface, type AsyncEventWriter, type EventStoreAppend, type EventStoreReadSurface, type LocalEventWrites, type GuardedAppendResult, type GuardedEventStoreAppend } from "../../infra/substrate/store/event-store-types.js"
 import { createWorkflowPublication, type WorkflowAdoption, type WorkflowCommitPublication } from "./publication/workflow-publication.js"
@@ -356,6 +357,8 @@ export function createSessionManager(deps: SessionManagerDeps): SessionManager {
     const targetConversationId = metadata.allocateId()
     const now = new Date().toISOString()
     const timestamp = Date.parse(now)
+    // A fork copies the corrected history, so it waits for its correction (ARCH-SUBSTRATE-048).
+    await historyCorrected(projectionReader, source.conversationId, sourceSessionId)
     const sourceTree = await ConversationTreeStorage.open({
       conversationId: source.conversationId,
       sessionId: sourceSessionId,
@@ -376,6 +379,7 @@ export function createSessionManager(deps: SessionManagerDeps): SessionManager {
     if (capture.degraded) throw new SessionForkRefusal("A conversation with unreadable history cannot be forked")
     const copied = await forkConversationTree({
       source: capture,
+      sourceSessionId,
       destinationConversationId: targetConversationId,
       destinationSessionId: targetSessionId,
       store: projectionReader,

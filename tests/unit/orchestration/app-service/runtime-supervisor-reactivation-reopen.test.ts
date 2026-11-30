@@ -163,6 +163,57 @@ describe("RuntimeSupervisor re-activation across SQLite reopen cycles", () => {
     }
   })
 
+  // ARCH-SESSIONS-054: the turn parked on the ask holds the result of its
+  // other call in its writer, so the committed branch does not show it.
+  test("activating an open session whose turn waits on a question writes nothing into its open exchange", async () => {
+    const baseDir = mkdtempSync(join(tmpdir(), "flywheel-reactivation-live-exchange-"))
+    const runtime = ManagedRuntime.make(EventStoreLive(resolveEventStoreDbFile(baseDir)))
+    const store = runtime.runSync(LocalEventStoreService)
+    const manager = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store })
+    const sessionStore = createSessionStore(runtime, runtime.runSync(EventReaderService))
+    const workflowHosts = createWorkflowHosts({ runtime, projectionReader: runtime.runSync(EventReaderService), attachChildProjection: childSessionProjectionAttachment(sessionStore) })
+    const sessionId = await manager.createChat({ id: "live-exchange", name: "Live exchange", initialState: "inactive" })
+    const session = await manager.read(sessionId)
+    if (session?.kind !== "chat") throw new Error("missing durable chat")
+    const supervisor = createRuntimeSupervisor({
+      ...supervisorBaseDeps({ baseDir, runtime, store, manager, sessionStore, workflowHosts, continuationLanes: createContinuationLanes() }, sessionStore, { createRunner: async (deps) => mockRunner(deps.sessionId) }),
+      sessionViewLoader: createSessionViewLoader({ reader: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store) }),
+    })
+    const commit = async (message: ConversationMessage) => {
+      const tree = await openExistingTree({ conversationId: session.conversationId, sessionId, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
+      const appended = await tree.appendMessages([message])
+      tree.dispose()
+      if (appended.kind !== "committed") throw new Error(`tree append failed: ${appended.kind}`)
+    }
+    const branch = async () => {
+      const tree = await openExistingTree({ conversationId: session.conversationId, sessionId, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
+      try { return await tree.getBranch() } finally { tree.dispose() }
+    }
+    await commit({ kind: "user", content: "save, then ask" })
+
+    try {
+      expect(await supervisor.activateSession(sessionId)).toBe(true)
+      await supervisor.ensureChatRunner(sessionId)
+      await commit({ kind: "assistant", content: [
+        { type: "tool_use", id: "checkpoint-1", name: "checkpoint_replace", input: {} },
+        { type: "tool_use", id: "ask-1", name: "ask_user", input: {} },
+      ] })
+      store.append({
+        aggregateId: `session:${sessionId}`, sessionId, type: "agent_input.requested", version: 3, actor: "agent", timestamp: Date.now(),
+        payload: { interactionId: "ask-1", conversationId: session.conversationId, toolUseId: "ask-1", request: [{ question: "Continue?", choices: [{ kind: "option", choiceId: "yes", label: "Yes" }], multiSelect: false }] },
+      })
+      sessionStore.updateEntry(sessionId, { runnerState: "awaiting_user", streamingStartedAt: Date.now() })
+      const before = await branch()
+
+      expect(await supervisor.activateSession(sessionId)).toBe(true)
+      expect(await branch()).toEqual(before)
+    } finally {
+      await supervisor.disposeAll()
+      await runtime.dispose()
+      rmSync(baseDir, { recursive: true, force: true })
+    }
+  })
+
   test.each([
     ["streaming", { runnerState: "streaming", waitingOnBackgroundWork: false }],
     ["parked on a question", { runnerState: "awaiting_user", waitingOnBackgroundWork: false }],

@@ -2,7 +2,7 @@ import { dirname } from "node:path"
 import { Schema } from "effect"
 import { buildMutationDiff, mutationDiffLineCounts, type MutationDiffTarget } from "./mutation-diff.js"
 import {
-  buildSessionContent, buildSessionContentManifest, readSessionContentRecords,
+  buildSessionContent, buildSessionContentManifest, readSessionContentRecords, copySessionContentTree,
   assertSessionContentReferenceSync, assertSessionContentManifestSync,
   type ReadSessionContentNodeSync,
   type ReadSessionContentNode, type StageSessionContentNodes, type SessionContentUnavailable,
@@ -47,6 +47,21 @@ export function assertMutationEvidence(value: unknown, read: ReadSessionContentN
   if (applied !== evidence.applied || retainedFiles !== evidence.retainedFiles || notApplied !== evidence.notApplied) throw new Error("Mutation evidence count mismatch")
   if (unknownChanges !== (evidence.unknownChanges ?? 0)) throw new Error("Unknown change count mismatch")
   if (removedDirectories !== (evidence.removedDirectories ?? 0)) throw new Error("Removed directory count mismatch")
+}
+
+/** Copies every node that version 2 mutation evidence `value` references,
+ *  its manifest and each retained patch, from `read` into `stage`, so a copy
+ *  of the message that carries it proves in another session. Earlier
+ *  versions reference no session content and copy nothing. */
+export async function copyMutationEvidence(value: unknown, read: ReadSessionContentNode, stage: StageSessionContentNodes): Promise<void> {
+  if (typeof value !== "object" || value === null || !("version" in value) || value.version !== 2) return
+  const evidence = decodeSummary(value)
+  const patches: string[] = []
+  await copySessionContentTree(evidence.manifest.root, read, stage, (record) => {
+    const entry = decodeEntry(JSON.parse(record))
+    if ((entry.kind === "applied" || entry.kind === "display") && entry.file.patch.kind === "retained") patches.push(entry.file.patch.reference.root)
+  })
+  for (const root of patches) await copySessionContentTree(root, read, stage)
 }
 
 function identity(endpoint: MutationDiffTarget["before"]): MutationFileEvidence["before"] {

@@ -7,16 +7,19 @@ import { Log } from "../../../infra/diagnostics/log.js"
 import { DebugLog } from "../../../infra/diagnostics/debug-log.js"
 import { retiredWorkflowLaunchText, answeredAskUserResult } from "./ask-user-answer.js"
 import { ASK_USER_CANCELLED_RESULT } from "../../../infra/substrate/output/tools/displays/ask-user.js"
-import { interruptedToolResult } from "../conversation/tree/heal-messages.js"
+import { abandonedExchangeResults } from "../conversation/tree/conversation-history-correction.js"
 import type { ConversationMessage } from "../../../infra/providers/llm/conversation/conversation-message.js"
 import { loadAgentInputProjection, type AgentInputEntry } from "../agent-input/agent-input-projection.js"
 import { createSessionFactWriter } from "../persistence/session-fact-writer.js"
 import type { ConversationEntry } from "../conversation/conversation-entry-types.js"
+import { lastExchangeOf, newestFirst } from "../conversation/turn-end-record.js"
 import { tryOpenConversationTree } from "../conversation/tree/conversation-tree-handle.js"
 import { holdQueuedBackgroundNotification } from "../conversation/queued-background-notifications.js"
 import type { AgentInputAnswers } from "../../../protocol/session/question-protocol-types.js"
 
 const log = Log.create({ service: "agent-input-reconciliation" })
+
+type ToolResultMessage = Extract<ConversationMessage, { kind: "toolResult" }>
 
 /** The result of a question that an agent of a workflow asked before such
  *  agents stopped asking the person (PI-AGENT-024). Remove after 2027-04-03 with the
@@ -25,6 +28,20 @@ const RETIRED_CHILD_QUESTION_RESULT = {
   content: "This question was withdrawn: only the root chat asks the person. If you still need the answer, send your parent the question with message_session and wait for its reply.",
   outcome: "cancelled",
 } as const
+
+/** Who owns the open tool exchange at the end of a conversation
+ *  (ARCH-SESSIONS-054). Only the turn owner writes there, so the caller
+ *  states what it knows about that owner:
+ *  - `gone`: the owning process is proven gone, or the owning host is
+ *    disposed. Settled questions land, and every other call without a result
+ *    closes as interrupted.
+ *  - `idle`: this process owns the session and runs no turn of it. Settled
+ *    questions land. The other calls are their turn's: it committed their
+ *    results, or it commits the results of the calls it did not run.
+ *  - `live`: a turn of this process runs or waits on a question, or a
+ *    process that is not proven gone owns the session. Nothing is written:
+ *    the committed branch does not show the results that the turn holds. */
+export type ExchangeOwner = "gone" | "idle" | "live"
 
 interface ReconcileAgentInputOptions {
   conversationId: string
@@ -44,18 +61,21 @@ export interface AgentInputReconciliation {
   protectedPending: boolean
   completedLeaf: boolean
   /** Ask User owns terminal and pending state for these tool calls, so generic
-   *  interrupted-tool repair must not synthesize a competing result. */
+   *  owner-gone tail recovery must not write a competing result (ARCH-SESSIONS-054). */
   protectedToolUseIds: readonly string[]
   /** Ask ids still awaiting an answer in the current open exchange. */
   pendingToolUseIds: readonly string[]
 }
 
-/** Reconciles human-input batches at activation.
+/** Reconciles human-input batches at activation, reattach, Resume, and
+ *  recovery: it places the results of settled questions in the
+ *  conversation's open exchange, and closes that exchange when its owner is
+ *  gone, as `options.exchangeOwner` allows (ARCH-SESSIONS-054).
  *
  *  Reads the committed branch only. This runs on a freshly opened tree, whose
  *  held turn belongs to whichever process is writing it and is therefore not
  *  visible here by construction. */
-export async function reconcileAgentInput(options: ReconcileAgentInputOptions): Promise<AgentInputReconciliation> {
+export async function reconcileAgentInput(options: ReconcileAgentInputOptions & { readonly exchangeOwner: ExchangeOwner }): Promise<AgentInputReconciliation> {
   const interactions = await withdrawRetiredWorkflowLaunches(options, await conversationInteractions(options))
   const interactionToolUseIds = [...interactions.values()].map((interaction) => interaction.toolUseId)
   const tree = await tryOpenConversationTree({
@@ -102,28 +122,33 @@ export async function reconcileAgentInput(options: ReconcileAgentInputOptions): 
         : { content: ASK_USER_CANCELLED_RESULT, outcome: "cancelled" as const }
       return [[use.id, settled] as const]
     }))
-    await recordRecoveredToolResults(options, settledAskResults)
-
-    const committedResultIds = toolResultIds(committed)
-    const results: ConversationMessage[] = uses.flatMap((use) => {
-      if (committedResultIds.has(use.id)) return []
-      if (use.name !== "ask_user") return [interruptedToolResult(use)]
-      const state = interactions.get(use.id)
-      if (state?.kind === "pending") return []
-      const settled = settledAskResults.get(use.id)
-      if (!settled) return [interruptedToolResult(use)]
-      return [{
-        kind: "toolResult" as const,
-        toolUseId: use.id,
-        content: [{ type: "text" as const, text: settled.content }],
+    // ARCH-SESSIONS-054: only the turn owner writes into its open exchange.
+    // A live owner holds results that the committed branch does not show.
+    if (options.exchangeOwner !== "live") {
+      await recordRecoveredToolResults(options, settledAskResults)
+      const settledMessages = [...settledAskResults].map(([toolUseId, settled]): ToolResultMessage => ({
+        kind: "toolResult",
+        toolUseId,
+        content: [{ type: "text", text: settled.content }],
         ...(settled.outcome === "cancelled" ? { isError: true } : {}),
-      }]
-    })
-    if (results.length > 0) {
-      const outcome = await tree.appendMessages(results)
-      if (outcome.kind === "notCommitted") {
-        const refreshedResultIds = toolResultIds(await tree.getBranch())
-        if (!results.every((result) => result.kind !== "toolResult" || refreshedResultIds.has(result.toolUseId))) throw outcome.cause
+      }))
+      // Only the calls of a gone owner close as interrupted: an idle owner
+      // in this process committed its calls' results, or commits them.
+      const abandoned = options.exchangeOwner === "gone"
+        ? abandonedExchangeResults(committed, new Set([...pendingToolUseIds, ...settledAskResults.keys()]))
+        : []
+      const resultsById = new Map([...abandoned, ...settledMessages].map((result) => [result.toolUseId, result]))
+      const committedResultIds = toolResultIds(committed)
+      const results = uses.flatMap((use) => {
+        const result = resultsById.get(use.id)
+        return result && !committedResultIds.has(use.id) ? [result] : []
+      })
+      if (results.length > 0) {
+        const outcome = await tree.appendMessages(results)
+        if (outcome.kind === "notCommitted") {
+          const refreshedResultIds = toolResultIds(await tree.getBranch())
+          if (!results.every((result) => refreshedResultIds.has(result.toolUseId))) throw outcome.cause
+        }
       }
     }
     const refreshed = await tree.getBranch()
@@ -171,9 +196,14 @@ export async function settleLateQuestion(
     const askIndex = branch.findIndex((entry) => entry.kind === "message" && entry.message.kind === "assistant" && typeof entry.message.content !== "string"
       && entry.message.content.some((block) => block.type === "tool_use" && block.id === toolUseId))
     const ask = branch[askIndex]
-    // In place when only results follow the ask: activation's reconciliation
-    // appends the answer as the call's result there.
-    if (!ask || toolResultIds(branch).has(toolUseId) || branch.slice(askIndex + 1).every((entry) => entry.kind === "message" && entry.message.kind === "toolResult")) return { kind: "in_place" }
+    // In place when the ask opens the branch's last exchange, by the rule
+    // the write gate applies: activation's reconciliation appends the answer
+    // as the call's result there, beside any sibling's result. Only the
+    // ask's own interrupted result is no answer: the history owner closes a
+    // question's exchange with one when later entries followed it
+    // (ARCH-SUBSTRATE-048).
+    const answered = branch.some((entry) => entry.kind === "message" && entry.message.kind === "toolResult" && entry.message.toolUseId === toolUseId && entry.message.interrupted !== true)
+    if (!ask || answered || lastExchangeOf(newestFirst(branch))[0]?.id === ask.id) return { kind: "in_place" }
     const entryId = `late-question-settlement:${toolUseId}`
     if (await tree.getEntry(entryId)) return { kind: "appended" }
     const settled = settlement.kind === "answered"
@@ -323,6 +353,8 @@ function toolUseIdsWithoutResults(toolUseIds: readonly string[], entries: readon
   return toolUseIds.filter((toolUseId) => !results.has(toolUseId))
 }
 
+// A crash-shaped leaf: the results end the branch. A display-only marker
+// after them, such as a person's interrupt, means the turn did not crash.
 function hasCompleteToolResultTail(entries: readonly ConversationEntry[], toolUseIds: readonly string[]): boolean {
   if (toolUseIds.length === 0) return false
   const tail = entries.slice(-toolUseIds.length)
@@ -331,6 +363,10 @@ function hasCompleteToolResultTail(entries: readonly ConversationEntry[], toolUs
   return resultIds.length === toolUseIds.length && toolUseIds.every((id) => resultIds.includes(id))
 }
 
+/** The index of the assistant message whose question results end the
+ *  branch, else -1. A display-only entry after them, such as a person's
+ *  interrupt marker, closes the question for reconciliation, so the walk
+ *  stops there. */
 function findOpenAskAssistant(entries: readonly ConversationEntry[], interactions: ReadonlyMap<string, unknown>): number {
   let index = entries.length - 1
   while (index >= 0) {

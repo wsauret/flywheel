@@ -20,10 +20,10 @@ async function openExistingTree(options: Parameters<typeof tryOpenConversationTr
 
 describe("bounded output history content deferral", () => {
   it("indexes 25 Code parents without resolving off-page child content on cold or cached reads", async () => {
-    const messages: ConversationMessage[] = Array.from({ length: 25 }, (_, index) => ({
-      kind: "assistant",
-      content: [{ type: "tool_use", id: `code-${index}`, name: "code", input: { code: "return 1" } }],
-    }))
+    const messages: ConversationMessage[] = Array.from({ length: 25 }, (_, index): ConversationMessage[] => [
+      { kind: "assistant", content: [{ type: "tool_use", id: `code-${index}`, name: "code", input: { code: "return 1" } }] },
+      { kind: "toolResult", toolUseId: `code-${index}`, content: [{ type: "text", text: "1" }] },
+    ]).flat()
     messages.push({ kind: "assistant", content: "tail" })
     await withDerivedChatHistory(messages, async (projection, store) => {
       for (let index = 0; index < 25; index += 1) {

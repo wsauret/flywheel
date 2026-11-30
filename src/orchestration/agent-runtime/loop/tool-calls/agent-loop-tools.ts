@@ -30,7 +30,7 @@ import { createToolOutputRecovery, measureOriginalContent, type ToolOutputRecove
 import type { StreamEvent, ToolCall } from "../../llm/types.js";
 import { toTextParts } from "../../../../infra/providers/llm/tool-output-part-schema.js";
 import type { LlmToolOutputPart } from "../../../../infra/providers/llm/tool-output-part-schema.js";
-import { interruptedToolText } from "../../../session/conversation/tree/heal-messages.js";
+import { interruptedToolText } from "../../../session/conversation/tree/provider-tool-pairing.js";
 import { prepareToolCall, type ExecutionAdmission, type PreparedToolCall, type ToolExecutionGate } from "../../tools/dispatch/tool-dispatch.js";
 import { createNestedToolDispatchBatch, createNestedToolFactPublisher, executeDispatchedTool } from "../../tools/dispatch/nested-tool-dispatch.js";
 import { runtimeToolExecution, type RuntimeTool, type ToolAttributionIdentity, type ToolContext, type ToolDispatchContext, type ToolResult } from "../../tools/types.js";
@@ -133,6 +133,10 @@ export interface TurnDispatcher {
    *  defers on the assistant commit, waits for canonical assistant durability
    *  before opening the commit gate that releases those deferred calls. */
   releaseCalls(allToolCalls: readonly ToolCall[]): Effect.Effect<void>;
+  /** Withdraws every foreground call that still waits on its gate, so it never
+   *  runs, and returns those calls in dispatch order. The caller owns their
+   *  results; settlement never synthesizes one for them. */
+  withdrawUnstarted(): readonly ToolCall[];
   /** Interrupts every retained fiber that has not settled its call yet. */
   interruptUnresolved(): Effect.Effect<void>;
   /** Awaits every retained fiber exit. Interruptible on purpose: a new ESC
@@ -210,6 +214,12 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
    *  turn's assistant message (and the loop state derived from it) is
    *  committed. */
   const commitGate = Deferred.makeUnsafe<void>();
+  /** Foreground calls whose handler has not started: behind the stream
+   *  gate, in admission, or waiting for a concurrency permit. A stop
+   *  withdraws them, and they never run (ARCH-SESSIONS-053). */
+  const gated = new Set<ToolEntry>();
+  /** Calls a stop withdrew; their turn committed a not-run result for each. */
+  const withdrawn = new Set<ToolEntry>();
   const concurrencyGate = createToolConcurrencyGate(MAX_CONCURRENT_TOOLS);
 
   function openStreamGate(): void {
@@ -271,7 +281,8 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
    *  exactly once, wherever the result came from: the fiber's own completion or
    *  its settlement proof. */
   function settle(entry: ToolEntry, result: ToolResult): void {
-    if (entry.result || entry.error) return;
+    if (entry.result || entry.error || withdrawn.has(entry)) return;
+    gated.delete(entry);
     if (entry.context) publishFileMutationAttribution(entry.context);
     let finalResult = result;
     if (deps.afterToolCall) {
@@ -322,6 +333,7 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
       writeToolLifecycleDiagnostic(call, "fiber-entered");
       yield* Deferred.await(deferred ? commitGate : streamGate);
       writeToolLifecycleDiagnostic(call, "stream-gate-released");
+      if (!gated.has(entry)) return;
       if (deps.signal?.aborted === true) {
         settle(entry, interruptedByInput(call));
         return;
@@ -334,11 +346,13 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
         signal: deps.signal,
         ...(deps.executionWhitelist ? { executionWhitelist: deps.executionWhitelist } : {}),
         ...(deps.toolExecutionGate ? { toolExecutionGate: deps.toolExecutionGate } : {}),
+        claim: () => gated.delete(entry),
         onSettled: (result) => settle(entry, result),
       });
     }).pipe(Effect.ensuring(Effect.sync(() => writeToolLifecycleDiagnostic(call, "fiber-exited"))));
 
     writeToolLifecycleDiagnostic(call, "registration-started");
+    gated.add(entry);
     const fiber = Effect.runSync(Effect.forkIn(body, deps.turnScope));
     entry.fiber = fiber;
     entry.drain = drainEntry(entry, fiber);
@@ -424,6 +438,12 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
         }
         openCommitGate();
       });
+    },
+
+    withdrawUnstarted(): readonly ToolCall[] {
+      for (const entry of gated) withdrawn.add(entry);
+      gated.clear();
+      return [...withdrawn].map((entry) => entry.tc);
     },
 
     interruptUnresolved(): Effect.Effect<void> {

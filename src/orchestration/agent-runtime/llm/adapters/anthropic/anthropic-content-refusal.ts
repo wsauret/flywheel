@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
-import type { RefusedPart } from "../../../../../infra/providers/llm/content-repair.js";
+import type { RefusedPart } from "../../../../../infra/providers/llm/content-substitution.js";
 import { isRecord } from "../../../../../infra/guards/record.js";
 import type { AnthropicWireMessage } from "./anthropic-adapter-helpers.js";
 import { anthropicToolResultParts, type BlockOrigins } from "../../conversions/anthropic-messages.js";

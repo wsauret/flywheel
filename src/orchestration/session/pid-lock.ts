@@ -78,6 +78,21 @@ export function isSessionOwnerGone(sessionId: string, projectRoot: string, scope
   return state.kind === "gone";
 }
 
+/** Whether this process holds the session's owner record: the record names
+ *  this pid and, when it names an identity, this process's identity. A record
+ *  that cannot be read is not this process's. */
+export function isSessionOwnedHere(sessionId: string, projectRoot: string): boolean {
+  let bytes: Buffer | undefined;
+  try {
+    bytes = readFileUnder(projectRoot, ownerPidRelativePath(sessionId, "session"), { maxBytes: MAX_PID_BYTES });
+  } catch {
+    return false;
+  }
+  const holder = bytes === undefined ? undefined : decodeHolderText(bytes.toString("utf-8"));
+  if (holder?.pid !== process.pid) return false;
+  return holder.kind !== "identified" || holder.identity.start === processHolders.own()?.start;
+}
+
 /** An owner record whose holder is neither proven alive nor proven gone. */
 interface UnknownOwner {
   readonly sessionId: string;

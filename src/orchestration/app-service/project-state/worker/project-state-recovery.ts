@@ -298,7 +298,8 @@ function createProjectRecovery(input: ProjectRecoveryPorts & {
         if (!tree) continue
         try {
           await recoverFinalizedToolResultCheckpoints({ ...options, store: projectionReader, tree })
-          const interaction = await reconcileAgentInput({ ...options, projectionReader, interactionScope: "conversation" })
+          // The claim proved this session's owner gone (ARCH-SESSIONS-054).
+          const interaction = await reconcileAgentInput({ ...options, projectionReader, interactionScope: "conversation", exchangeOwner: "gone" })
           for (const id of interaction.protectedToolUseIds) protectedToolUseIds.add(id)
           if (!interaction.protectedPending && !settledMember) {
             await readReconciledTranscript({ ...options, store: projectionReader })

@@ -588,6 +588,7 @@ describe("SessionTranscriptProjection child indexes", () => {
     await auxiliary()
     expect((await projection.read(await auxiliary()))?.blockCount).toBe(0)
     await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "code", name: "code", input: { code: "return 1" } }] })
+    await tree.appendMessage({ kind: "toolResult", toolUseId: "code", content: [{ type: "text", text: "1" }] })
     await tree.appendMessage({ kind: "user", content: "suffix" })
     const first = await projection.read(await auxiliary())
     if (!first) throw new Error("Missing indexed transcript")

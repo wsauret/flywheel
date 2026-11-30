@@ -18,7 +18,7 @@ import { formatSubagentNotificationBatch } from "../../../../../src/orchestratio
 import { CONTINUATION_MESSAGES } from "../../../../../src/orchestration/session/conversation/turn-end-record.js";
 import { createAnthropicAdapter, prepareAnthropicRequest } from "../../../../../src/orchestration/agent-runtime/llm/adapters/anthropic/anthropic.js";
 import { createClaudeReminders } from "../../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders.js";
-import { interruptedToolText } from "../../../../../src/orchestration/session/conversation/tree/heal-messages.js";
+import { interruptedToolText } from "../../../../../src/orchestration/session/conversation/tree/provider-tool-pairing.js";
 import type { ProviderStreamEvent, StreamOptions } from "../../../../../src/orchestration/agent-runtime/llm/types.js";
 import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js";
 import { SILENT_REPLY_NUDGE } from "../../../../../src/orchestration/agent-runtime/loop/reply-nudge.js";

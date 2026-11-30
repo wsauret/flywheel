@@ -1,10 +1,11 @@
 import type { AsyncEventAppender, AsyncEventStateReadSurface, GuardedAppendResult, GuardedEventStoreAppend, InFlightRecord, InFlightWrite, StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
+import { conversationCorrectionFact, planConversationCorrection, type ConversationCorrectionPlan } from "./conversation-history-correction.js"
 import { runInTaskSlices, runToCompletion, type TaskSliceScheduling } from "../../../../infra/process/task-scheduling.js"
 import { chatEntriesFacts, parseConversationTreeFact, type ConversationTreeFact } from "../conversation-facts.js"
 import { extractTreeFactContent } from "./conversation-tree-content-extraction.js"
-import { branchVisibleTranscriptWork, createConversationTreeProjection, type ConversationTreeProjectionState, type ConversationTreeTranscriptEntry, type DegradedTranscriptSequence } from "../conversation-projection.js"
+import { branchVisibleTranscriptWork, createConversationTreeProjection, type ConversationTreeProjectionState, type ConversationTreeTranscriptEntry, type DegradedTranscriptRecord, type DegradedTranscriptSequence } from "../conversation-projection.js"
 import type { LeafEntry, ConversationEntry } from "../conversation-entry-types.js"
-import { walkBranchWork, type BranchWalkGap } from "./conversation-tree-context.js"
+import { validateBranchExtensionWork, walkBranchWork, type BranchWalkGap } from "./conversation-tree-context.js"
 import { readInterruptedWork, type InterruptedWork } from "./interrupted-turn-summary.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 
@@ -15,6 +16,8 @@ export interface ConversationInputCapture {
   readonly entriesById: ConversationTreeProjectionState["entriesById"]
   readonly degraded: DegradedTranscriptSequence
   readonly degradedLength: number
+  /** Corrections the fold applied, which restate entries in place. */
+  readonly corrections: number
   readonly foldedPosition: number
   readonly pending: readonly ConversationEntry[]
 }
@@ -248,6 +251,7 @@ export class ConversationTreeStorage {
       entriesById: this.state.entriesById,
       degraded: this.state.degraded,
       degradedLength: this.state.degraded.length,
+      corrections: this.state.corrections,
       foldedPosition: this.projection.getPosition(),
       pending: this.pending,
     }
@@ -420,6 +424,7 @@ export class ConversationTreeStorage {
     const entries = await extend(state)
     if (isRefusal(entries)) throw entries.cause
     if (entries.length === 0) return []
+    await runInTaskSlices("conversation:extension-check", validateBranchExtensionWork(branchTailNewestFirst(state, entries), entries))
     return ConversationTreeStorage.prepareAppend({ conversationId: this.conversationId, sessionId: this.sessionId, entries, committed: state.entriesById, expectedSeq })
   }
 
@@ -456,7 +461,7 @@ export class ConversationTreeStorage {
    *  commit, `extend` refuses, or the store refuses. Nothing to append
    *  commits nothing. A signal withdraws before writer admission only; an
    *  accepted append must finish and advance the projection. */
-  async extendBranch(extend: BranchExtension, inFlight?: readonly InFlightWrite[], signal?: AbortSignal): Promise<AppendOutcome> {
+  async extendBranch(extend: BranchExtension, inFlight?: readonly InFlightWrite[], signal?: AbortSignal, scheduling?: TaskSliceScheduling): Promise<AppendOutcome> {
     for (;;) {
       // Guard token BEFORE refresh: the batch must extend exactly the state
       // `extend` and the validation below see. Captured after refresh, a
@@ -468,7 +473,15 @@ export class ConversationTreeStorage {
       const entries = await extend(state)
       if (isRefusal(entries)) return entries
       if (entries.length === 0) return { kind: "committed" }
-      await runInTaskSlices("conversation:validate-append", validateEntriesWork(this.conversationId, entries, state.entriesById))
+      await runInTaskSlices("conversation:validate-append", validateEntriesWork(this.conversationId, entries, state.entriesById), scheduling)
+      // The write gate (ARCH-SESSIONS-053): every durable extension of a
+      // branch, a queued input and a cell swap included, passes it here. A
+      // refused batch lands no byte, and its caller keeps what it holds.
+      try {
+        await runInTaskSlices("conversation:extension-check", validateBranchExtensionWork(branchTailNewestFirst(state, entries), entries), scheduling)
+      } catch (cause) {
+        return { kind: "notCommitted", cause }
+      }
       let result: GuardedAppendResult
       try {
         if (signal?.aborted) {
@@ -484,6 +497,23 @@ export class ConversationTreeStorage {
       for (const event of result.events) this.state = await this.projection.apply(event)
       for (const entry of entries) this.issued.delete(entry.id)
       return { kind: "committed" }
+    }
+  }
+
+  /** Records the correction that the history owner plans for this
+   *  conversation's stored damage (ARCH-SUBSTRATE-048), guarded on the state
+   *  it planned from, so a racing append replans. Returns the plan that
+   *  committed, or the clean or unclassified plan that recorded nothing. */
+  async correctHistory(): Promise<ConversationCorrectionPlan> {
+    for (;;) {
+      const expectedSeq = await this.store.aggregateSeq(this.aggregateId) + 1
+      await this.refresh()
+      const plan = planConversationCorrection(this.state)
+      if (plan.kind !== "correct") return plan
+      const result = await this.appendGuardedFacts([conversationCorrectionFact(this.conversationId, plan.correction)], expectedSeq)
+      if (result.kind === "conflict") continue
+      for (const event of result.events) this.state = await this.projection.apply(event)
+      return plan
     }
   }
 
@@ -582,6 +612,31 @@ export class ConversationTreeStorage {
     if (this.disposed) throw new Error("Session tree storage is disposed")
     this.state = await this.projection.replay()
   }
+}
+
+/** The committed branch that `entries` extends, newest first, with the
+ *  typed gaps of unreadable rows in their transcript places: the walk starts
+ *  at the first entry's parent and runs only as far as its reader asks, so
+ *  the write gate reads the last exchange, not the history.
+ *  @yields {ConversationEntry | DegradedTranscriptRecord} The next older entry or gap of the branch. */
+function* branchTailNewestFirst(state: ConversationTreeProjectionState, entries: readonly ConversationEntry[]): Generator<ConversationEntry | DegradedTranscriptRecord> {
+  const records = state.degraded.materialize()
+  const byAnchor = new Map<string | null, DegradedTranscriptRecord[]>()
+  for (const record of records) {
+    const anchored = byAnchor.get(record.anchorLeafId)
+    if (anchored) anchored.push(record)
+    else byAnchor.set(record.anchorLeafId, [record])
+  }
+  const seen = new Set<string>()
+  for (let id = entries[0]?.parentId ?? null; id !== null && !seen.has(id);) {
+    seen.add(id)
+    const entry = state.entriesById[id]
+    if (!entry) return
+    yield* (byAnchor.get(id) ?? []).toReversed()
+    yield entry
+    id = entry.parentId
+  }
+  yield* (byAnchor.get(null) ?? []).toReversed()
 }
 
 const refuseReadOnlyAppend = async (): Promise<never> => {

@@ -1,10 +1,12 @@
 /**
- * Unified pre-send invariant pass over canonical ConversationMessage[] history.
+ * Unified pre-send tool pairing over canonical ConversationMessage[] history.
  *
- * Every provider converter calls this before building its wire payload. The
+ * Every provider converter calls this before building its wire payload. It
+ * shapes one request only and never changes stored history (ARCH-CONTEXT-010);
+ * the history correction owner records every correction of stored history. The
  * rules are the intersection of all four vendor protocols (Anthropic Messages,
  * OpenAI Responses, OpenAI Chat Completions, Google Generative AI), emitted in
- * the strictest common shape so the same healed history is valid everywhere.
+ * the strictest common shape so the same paired history is valid everywhere.
  * Vendor-specific shaping (Anthropic tool_result grouping and cache_control,
  * OpenAI image follow-ups, Google functionResponse naming) stays in the
  * converters; Anthropic's post-conversion assert verifies this pass did its
@@ -33,14 +35,14 @@
 import { Log } from "../../../../infra/diagnostics/log.js";
 import type { ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
 
-const log = Log.create({ service: "heal-messages" });
+const log = Log.create({ service: "provider-tool-pairing" });
 
 type ToolResultMessage = Extract<ConversationMessage, { kind: "toolResult" }>;
 
-/** A tool_use awaiting its result. Matching, synthesis, and the durable
- *  session-tree repair all key on the canonical `block.id`; wire-specific
- *  call ids (`providerCallId`) are mapped inside the converters that
- *  need them (OpenAI Responses and chat completions). */
+/** A tool_use awaiting its result. Matching and synthesis key on the
+ *  canonical `block.id`; wire-specific call ids (`providerCallId`) are mapped
+ *  inside the converters that need them (OpenAI Responses and chat
+ *  completions). */
 interface PendingToolUse {
   id: string;
   name: string;
@@ -49,16 +51,17 @@ interface PendingToolUse {
 interface PendingToolUses { uses: PendingToolUse[]; aborted: boolean }
 
 /** The one sentence a tombstone carries, wherever it is built: the turn
- *  dispatcher synthesizes a `ToolResult` with it, this module and the session
- *  tree's adjacency repair build canonical messages with it. */
+ *  dispatcher synthesizes a `ToolResult` with it, and `interruptedToolResult`
+ *  builds canonical messages with it. */
 export function interruptedToolText(name: string): string {
   return `Tool '${name}' was interrupted before a result was recorded.`;
 }
 
 /** Tombstone for a tool call that was interrupted before a result was
- *  recorded. Single source of truth for the tombstone shape: synthesized by
- *  `healConversation` for aborted turns replayed without tombstones, and
- *  injected by the session tree's durable-layer adjacency repair. */
+ *  recorded. Single source of truth for the tombstone shape: the history
+ *  correction owner records it in stored history, and
+ *  `pairToolResultsForProvider` synthesizes it per request for aborted turns
+ *  that reach it without tombstones. */
 export function interruptedToolResult(use: { id: string; name: string }): ToolResultMessage {
   return {
     kind: "toolResult",
@@ -69,7 +72,7 @@ export function interruptedToolResult(use: { id: string; name: string }): ToolRe
   };
 }
 
-export function healConversation(history: ConversationMessage[]): ConversationMessage[] {
+export function pairToolResultsForProvider(history: ConversationMessage[]): ConversationMessage[] {
   const result: ConversationMessage[] = [];
   let pending: PendingToolUses = { uses: [], aborted: false };
 
@@ -98,7 +101,7 @@ export function healConversation(history: ConversationMessage[]): ConversationMe
 
     if (message.kind === "toolResult") {
       const use = markPendingSatisfied(pending, message.toolUseId);
-      if (use) result.push(repairEmptyErrorToolResult(use, message));
+      if (use) result.push(fillEmptyErrorToolResult(use, message));
       continue;
     }
 
@@ -134,7 +137,7 @@ function markPendingSatisfied(pending: Pick<PendingToolUses, "uses">, toolUseId:
   return match;
 }
 
-function repairEmptyErrorToolResult(use: PendingToolUse, message: ToolResultMessage): ToolResultMessage {
+function fillEmptyErrorToolResult(use: PendingToolUse, message: ToolResultMessage): ToolResultMessage {
   const hasContent = message.content.some((part) => part.type === "image" || part.text.trim().length > 0);
   if (!message.isError || hasContent) return message;
   if (message.interrupted) return interruptedToolResult(use);

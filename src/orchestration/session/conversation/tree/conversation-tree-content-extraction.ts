@@ -7,12 +7,18 @@ export interface ExtractedTreeFact {
   readonly contentRows: readonly ToolContentRow[]
 }
 
-/** Write-side extraction for the entry-carrying chat fact, the inverse of the
- *  fold's hydration: toolResult text parts over the inline threshold become
- *  reference parts. Current facts keep their version; historical
- *  version-1 facts advance to version 2 only when extraction produces
- *  references. */
+/** Write-side extraction for the entry-carrying chat facts, the inverse of
+ *  the fold's hydration: toolResult text parts over the inline threshold
+ *  become reference parts. Current facts keep their version; historical
+ *  version-1 entries facts advance to version 2 only when extraction
+ *  produces references. */
 export function extractTreeFactContent(fact: ConversationTreeFact): ExtractedTreeFact {
+  if (fact.type === "chat.entries.corrected") {
+    const rows: ToolContentRow[] = []
+    const entries = fact.payload.entries.map((entry) => extractEntryContent(entry, rows))
+    if (rows.length === 0) return { fact, contentRows: [] }
+    return { fact: parseConversationTreeFact({ ...fact, payload: { ...fact.payload, entries } }), contentRows: dedupedRows(rows) }
+  }
   if (fact.version === 2) return { fact, contentRows: [] }
   if (fact.type === "chat.entries.appended") {
     const rows: ToolContentRow[] = []

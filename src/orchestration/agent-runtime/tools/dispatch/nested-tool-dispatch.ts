@@ -61,6 +61,10 @@ export interface ToolDispatchExecutionOptions {
   readonly admissionSignal?: AbortSignal;
   readonly onSettled?: (result: ToolResult) => void;
   readonly toolExecutionGate?: ToolExecutionGate;
+  /** Claims the call as its permit admits it. False when its owner withdrew
+   *  it meanwhile: the handler never starts, and the interrupted result this
+   *  returns is dropped, because the owner already committed a not-run result. */
+  readonly claim?: () => boolean;
 }
 
 /** Shared Effect-native admission and Promise-bridge path for provider and code callers. */
@@ -111,6 +115,7 @@ export function executeDispatchedTool(options: ToolDispatchExecutionOptions): Ef
       if (Exit.isFailure(admissionExit) && Cause.hasInterrupts(admissionExit.cause)) {
         return { content: `Tool '${prepared.call.name}' was interrupted before it could complete.`, outcome: "interrupted" as const };
       }
+      if (options.claim?.() === false) return { content: `Tool '${prepared.call.name}' was withdrawn before it started.`, outcome: "interrupted" as const };
       writeToolLifecycleDiagnostic(prepared.call, "handler-started");
       bridge = bridgeExternalPromise<ToolResult>((bridgeSignal) => {
         const closed = context.refuseAfterHandoff?.(prepared.call);

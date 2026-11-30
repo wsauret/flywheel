@@ -368,9 +368,34 @@ describe("createTurnDispatcher", () => {
     const batch = await turn.settle([call])
 
     expect(deferredRuns).toBe(0)
-    expect(batch.toolResults.map(({ toolUseId, outcome }) => ({ toolUseId, outcome }))).toEqual([
-      { toolUseId: "tool_deferred", outcome: "interrupted" },
-    ])
+    // The assistant append carries its not-run result, so settlement owes it none.
+    expect(turn.notRun).toEqual(["tool_deferred"])
+    expect(batch.toolResults).toEqual([])
+  })
+
+  it("A call that waits for a concurrency permit when its turn stops never runs, and its not-run result joins the assistant", async () => {
+    const turnAbort = new AbortController()
+    const firstStarted = Promise.withResolvers<void>()
+    const runs: string[] = []
+    const tool = makeTool(async (input, context): Promise<ToolResult> => {
+      runs.push(JSON.stringify(input))
+      firstStarted.resolve()
+      await new Promise<void>((resolve) => { context.signal!.addEventListener("abort", () => resolve(), { once: true }) })
+      return { content: "stopped", outcome: "error" }
+    })
+    const turn = harness({ tools: new RequestToolMap([[tool.name, tool]]), signal: turnAbort.signal })
+
+    const first: ToolCall = { id: "tool_first", name: tool.name, input: { id: "first" } }
+    const second: ToolCall = { id: "tool_second", name: tool.name, input: { id: "second" } }
+    turn.onToolUse(first)
+    turn.onToolUse(second)
+    await firstStarted.promise
+    turnAbort.abort()
+    const batch = await turn.settle([first, second])
+
+    expect(runs).toEqual([JSON.stringify({ id: "first" })])
+    expect(turn.notRun).toEqual(["tool_second"])
+    expect(batch.toolResults.map((result) => result.toolUseId)).toEqual(["tool_first"])
   })
 
   it("uses one normalized input object for dynamic admission and execution", async () => {

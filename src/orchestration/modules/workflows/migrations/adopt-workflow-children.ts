@@ -30,7 +30,7 @@ import { readConversationSnapshotSync, type ConversationTreeProjectionState } fr
 import { sessionMessageSourcesSync, type SessionMessageSources } from "../../../session/metadata/session-message-sources.js"
 import { salvageConversationTreeFact } from "../../../session/conversation/conversation-facts.js"
 import { ConversationTreeStorage } from "../../../session/conversation/tree/conversation-tree-storage.js"
-import { createConversationMessageEntry } from "../../../session/conversation/tree/conversation-tree.js"
+import { createConversationMessageEntry } from "../../../session/conversation/tree/conversation-message-entry.js"
 import type { MessageEntry } from "../../../session/conversation/conversation-entry-types.js"
 import { decodeQueuedUserInputCell, queuedInputMessage, QUEUED_USER_INPUT_IN_FLIGHT_KIND } from "../../../session/conversation/queued-user-inputs.js"
 import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../session/conversation/queued-background-notifications.js"

@@ -1,5 +1,5 @@
 import { imageOmittedPlaceholder } from "../../../../infra/providers/llm/tool-output-part-schema.js";
-import { healConversation } from "../../../session/conversation/tree/heal-messages.js";
+import { pairToolResultsForProvider } from "../../../session/conversation/tree/provider-tool-pairing.js";
 import { originOf, type BlockOrigin } from "../history/block-origin.js";
 import { lowerProviderHistory, type ProviderHistoryTarget } from "../history/provider-history.js";
 import { ProviderRequestValidationError } from "../errors.js";
@@ -145,7 +145,7 @@ function convertAnthropicToolResult(
 }
 
 export function toAnthropicMessagesRequest(options: AnthropicMessagesConversionOptions, rawHistory: ConversationMessage[]): AnthropicMessagesRequest {
-  const history = lowerProviderHistory(healConversation(rawHistory), options);
+  const history = lowerProviderHistory(pairToolResultsForProvider(rawHistory), options);
   const wireIds = collectAnthropicWireIds(history, options);
   const { messages, origins } = projectAnthropicMessages(options, history, wireIds);
   const cachingDisabled = options.cacheRetention === "none";

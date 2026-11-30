@@ -12,6 +12,9 @@ import { createSessionFactWriter } from "../../../../src/orchestration/session/p
 import { mapRuntimeEventToSessionRuntimeFacts } from "../../../../src/infra/substrate/runtime-facts/runtime-fact-mapper.js"
 import type { SessionStore } from "../../../../src/orchestration/session-store/types.js"
 import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
+import { createConversationMessageEntry } from "../../../../src/orchestration/session/conversation/tree/conversation-message-entry.js"
+import { ConversationTreeStorage } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-storage.js"
+import { appendBelowWriteGate } from "../../../helpers/legacy-conversation-history.js"
 import { SessionTranscriptProjection } from "../../../../src/orchestration/session/conversation/transcript/transcript-projection.js"
 import { createToolExecutionProjection, loadToolExecutionTimelineFromEvents, TOOL_EXECUTION_FACT_TYPES } from "../../../../src/orchestration/session/runtime-facts/tool-execution-projection.js"
 import { reconcileChildSessionCompletions } from "../../../../src/orchestration/session/control/children/child-session-reconciliation.js"
@@ -52,6 +55,14 @@ async function appendPendingQuestion(sessionId: string, interrupted = false): Pr
     },
   })
   return conversationId
+}
+
+/** The later entry an earlier build committed behind a waiting question,
+ *  written below the current write gate as that build did, then the
+ *  correction that the history correction pass records at the next start. */
+async function appendBehindQuestionAndCorrect(sessionId: string, conversationId: string): Promise<void> {
+  const storage = await ConversationTreeStorage.open({ conversationId, sessionId, store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store) })
+  try { await appendBelowWriteGate(asAsyncEventWriter(ctx.store), { conversationId, sessionId }, [createConversationMessageEntry({ kind: "user", content: "An earlier notice.", origin: "system" }, await storage.allocateId(), await storage.getLeafId(), new Date().toISOString())]); expect((await storage.correctHistory()).kind).toBe("correct") } finally { storage.dispose() }
 }
 
 let ctx: SupervisorTestContext
@@ -115,6 +126,7 @@ describe("RuntimeSupervisor re-activation seeds prior history into the shell", (
     await ctx.manager.createChat({ name: "Nested Execute", initialState: "inactive", id: sessionId })
     const messages: ConversationMessage[] = [
       { kind: "assistant", content: [{ type: "tool_use", id: "code-before-tail", name: "code", input: { source: "before tail" } }] },
+      { kind: "toolResult", toolUseId: "code-before-tail", content: [{ type: "text", text: "done" }] },
       ...Array.from({ length: 70 }, (_, index): ConversationMessage => ({ kind: "user", content: `line ${index}` })),
       { kind: "assistant", content: [{ type: "tool_use", id: "code-in-tail", name: "code", input: { source: "in tail" } }] },
     ]
@@ -334,11 +346,13 @@ describe("RuntimeSupervisor re-activation seeds prior history into the shell", (
   })
 
   // The previous shape (ANS-4): an earlier build left the open question
-  // behind a later entry. Remove with the conversion after 2027-05-24.
+  // behind a later entry, which the history correction pass then closed
+  // (ARCH-SUBSTRATE-048). Remove with the conversion after 2027-05-24.
   test.each(["answer", "dismiss"] as const)("%s of a question an earlier build left behind a later entry reaches the model as one entry and continues the chat once", async (action) => {
     const sessionId = `reactivate-interrupted-question-${action}`
     await ctx.manager.createChat({ name: "Interrupted Chat", initialState: "inactive", id: sessionId })
     const conversationId = await appendPendingQuestion(sessionId, true)
+    await appendBehindQuestionAndCorrect(sessionId, conversationId)
     removeOwnerPid(sessionId, ctx.baseDir)
     let resumes = 0
     const supervisor = createRuntimeSupervisor({
@@ -361,8 +375,8 @@ describe("RuntimeSupervisor re-activation seeds prior history into the shell", (
     const branch = await tree.getBranch()
     const context = await tree.buildContext()
     await tree.dispose()
-    expect(branch.some((entry) => entry.kind === "message" && entry.message.kind === "toolResult" && entry.message.toolUseId === "ask-1")).toBe(false)
-    expect(branch.at(-2)).toMatchObject({ kind: "message", message: { kind: "system", content: "Interrupted by user." }, displayOnly: true })
+    expect(branch.filter((entry) => entry.kind === "message" && entry.message.kind === "toolResult" && entry.message.toolUseId === "ask-1")).toMatchObject([{ message: { interrupted: true } }])
+    expect(branch.at(-2)).toMatchObject({ kind: "message", message: { kind: "user", content: "An earlier notice." } })
     expect(branch.at(-1)).toMatchObject({ kind: "message", id: "late-question-settlement:ask-1", message: { kind: "user", origin: "system" } })
     const delivered = context.messages.at(-1)
     expect(delivered?.kind).toBe("user")

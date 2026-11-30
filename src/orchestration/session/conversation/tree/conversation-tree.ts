@@ -1,6 +1,7 @@
 import type { ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
+import { createConversationMessageEntries, createConversationMessageEntry } from "./conversation-message-entry.js";
 import { hasInterruptedWork, interruptedTurnEntryId, interruptedWorkMessage, isRecoveredToolResultEntryId, type InterruptedTurnReason } from "./interrupted-turn-summary.js";
-import { chatTurnEndOf, endsAtTurnEnd, isPlannedCut, isSkippedByWalk, questionExchangeOf } from "../turn-end-record.js";
+import { chatTurnEndOf, endsAtTurnEnd, isPlannedCut, isSkippedByWalk, lastExchangeOf, questionExchangeOf } from "../turn-end-record.js";
 import { decodeQueuedUserInput, QUEUED_USER_INPUT_IN_FLIGHT_KIND, queuedInputDrops, queuedInputMessage, type QueuedUserInputCell, type QueuedUserInputCommitResult } from "../queued-user-inputs.js";
 import { decodeQueuedBackgroundNotification, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND, queuedBackgroundNotificationDrops, queuedBackgroundNotificationMessage, type QueuedBackgroundNotification } from "../queued-background-notifications.js";
 import { replyWaitRetirements } from "../reply-wait-cells.js";
@@ -10,89 +11,8 @@ import { runInTaskSlices, type TaskSliceScheduling } from "../../../../infra/pro
 import { InvariantViolation } from "../../../../infra/guards/invariant.js";
 import type { ConversationTreeProjectionState, ConversationTreeTranscriptEntry } from "../conversation-projection.js";
 import type { BranchSummaryEntry, CompactionEntry, MessageEntry, ConversationEntry } from "../conversation-entry-types.js";
-import { AssistantPrefillSessionContextError, buildCommittedForkMessagesWork, buildSessionContextWork, reconstructRawSessionMessages, type BuildSessionContextOptions, type SessionContext } from "./conversation-tree-context.js";
+import { buildCommittedForkMessagesWork, buildSessionContextWork, reconstructRawSessionMessages, type BuildSessionContextOptions, type SessionContext } from "./conversation-tree-context.js";
 
-
-function persistedMessage(message: ConversationMessage): MessageEntry["message"] {
-  switch (message.kind) {
-    case "toolResult":
-      // Tool output parts persist verbatim; schema validates the shape on load.
-      return {
-        kind: "toolResult",
-        toolUseId: message.toolUseId,
-        content: message.content,
-        ...(message.isError ? { isError: true } : {}),
-        ...(message.interrupted ? { interrupted: true } : {}),
-        ...(message.blocked ? { blocked: true } : {}),
-      };
-    case "system":
-      return {
-        kind: "system",
-        content: message.content,
-        ...(message.mutationEvidence ? { mutationEvidence: message.mutationEvidence } : {}),
-        ...(message.contentRepair ? { contentRepair: message.contentRepair } : {}),
-      };
-    case "compactionSummary":
-      return { kind: "compactionSummary", content: message.content };
-    case "assistant":
-      return {
-        kind: "assistant",
-        content: message.content,
-        ...(message.incomplete === true ? { incomplete: true } : {}),
-        // Serving attribution travels with the content so the same-provider
-        // replay gates still hold after a rebuild (a message without it is
-        // treated as cross-provider and its opaque blocks are downgraded).
-        ...(message.accessProvider ? { accessProvider: message.accessProvider } : {}),
-        ...(message.provider ? { provider: message.provider } : {}),
-        ...(message.api ? { api: message.api } : {}),
-        ...(message.model ? { model: message.model } : {}),
-        ...(message.timestamp !== undefined ? { timestamp: message.timestamp } : {}),
-        ...(message.stopReason ? { stopReason: message.stopReason } : {}),
-        ...(message.responseId ? { responseId: message.responseId } : {}),
-        ...(message.reasoningEffort ? { reasoningEffort: message.reasoningEffort } : {}),
-        ...(message.reasoningTokens !== undefined ? { reasoningTokens: message.reasoningTokens } : {}),
-      };
-    case "user":
-      return {
-        kind: "user",
-        content: message.content,
-        ...(message.origin ? { origin: message.origin } : {}),
-        ...(message.producer ? { producer: message.producer } : {}),
-        ...(message.invocation ? { invocation: message.invocation } : {}),
-        ...(message.submissionIds?.length ? { submissionIds: message.submissionIds } : {}),
-        ...(message.replyRequired === true ? { replyRequired: true } : {}),
-        ...(message.runtimeNotice === true ? { runtimeNotice: true } : {}),
-        ...(message.framing ? { framing: message.framing } : {}),
-      };
-  }
-}
-
-/** The display-only flag travels on the message but persists at the entry
- *  level, where every reader (context rebuild, recall, FTS) already checks it. */
-function displayOnlyEntry(message: ConversationMessage): boolean {
-  return message.kind === "system" && message.displayOnly === true;
-}
-
-export async function createConversationMessageEntries(
-  messages: readonly ConversationMessage[],
-  parentId: string | null,
-  allocateId: () => string | Promise<string>,
-  now: () => string,
-): Promise<MessageEntry[]> {
-  const entries: MessageEntry[] = [];
-  let nextParentId = parentId;
-  for (const message of messages) {
-    const entry = createConversationMessageEntry(message, await allocateId(), nextParentId, now());
-    nextParentId = entry.id;
-    entries.push(entry);
-  }
-  return entries;
-}
-
-/** Prepares one canonical message for synchronous atomic recovery publication. */
-export function createConversationMessageEntry(message: ConversationMessage, id: string, parentId: string | null, timestamp: string): MessageEntry {
-  return { kind: "message", id, parentId, timestamp, message: persistedMessage(message), ...(displayOnlyEntry(message) ? { displayOnly: true } : {}) };
-}
 
 /** In-flight cells retired by the append that makes their messages durable,
  *  with the cells of the reply waits whose end notices those messages are. */
@@ -218,12 +138,9 @@ export class ConversationTree {
    *  exchange's results, never the history. */
   lastExchange(): readonly ConversationEntry[] {
     const state = this.storage.openedState();
-    const walked: ConversationEntry[] = [];
-    for (let entry = state.leafId === null ? undefined : state.entriesById[state.leafId]; entry; entry = entry.parentId === null ? undefined : state.entriesById[entry.parentId]) {
-      walked.push(entry);
-      if (!isSkippedByWalk(entry) && !(entry.kind === "message" && entry.message.kind === "toolResult")) break;
-    }
-    return walked.toReversed();
+    return lastExchangeOf((function* () {
+      for (let entry = state.leafId === null ? undefined : state.entriesById[state.leafId]; entry; entry = entry.parentId === null ? undefined : state.entriesById[entry.parentId]) yield entry;
+    })());
   }
 
   /** The newest value that `select` returns for an entry of the selected
@@ -268,7 +185,8 @@ export class ConversationTree {
     // The pending tip joins the key: a held turn extends the branch without
     // moving the durable leaf, so the leaf alone would serve a stale context.
     const branchKey = pending.length === 0 ? leafId : `${leafId ?? "root"}+${pending.at(-1)?.id ?? ""}`;
-    const cacheKey = `${branchKey ?? "root"}:${input.degradedLength}:${options?.allowAssistantTail === true ? "assistant-tail" : "user-tail"}`;
+    // A correction restates entries without moving the leaf, so it joins the key.
+    const cacheKey = `${branchKey ?? "root"}:${input.degradedLength}:${input.corrections}:${options?.allowAssistantTail === true ? "assistant-tail" : "user-tail"}`;
     if (this.cachedContext !== null && this.cachedBranchLeaf === cacheKey) {
       return this.cachedContext;
     }
@@ -340,8 +258,7 @@ export class ConversationTree {
     return this.storage.prepareEntriesAppend(async (state) => {
       const absent = messages.filter(({ id }) => !state.entriesById[id]);
       if (absent.length === 0) return [];
-      const entries = await this.createMessageEntries(absent.map(({ message }) => message), state.leafId, absent.map(({ id }) => id));
-      return await this.rejectInvalidExtension(state.leafId, entries) ?? entries;
+      return await this.createMessageEntries(absent.map(({ message }) => message), state.leafId, absent.map(({ id }) => id));
     });
   }
 
@@ -493,11 +410,11 @@ export class ConversationTree {
     let entries: readonly MessageEntry[] = [];
     const outcome = await this.storage.extendBranch(async (state) => {
       entries = await this.createMessageEntries(messages, state.leafId, ids);
-      return await this.rejectInvalidExtension(state.leafId, entries) ?? entries;
+      return entries;
     }, [
       ...(queuedMessageDrops(messages, this.storage.getWorkflowId()) ?? []),
       ...guardedSwaps,
-    ]);
+    ], undefined, this.scheduling);
     if (outcome.kind === "committed") {
       this.invalidateCache();
       return { kind: "committed", ids: entries.map((entry) => entry.id) };
@@ -515,14 +432,7 @@ export class ConversationTree {
     const reservedId = id ?? await this.storage.allocateId();
     const leafId = await this.storage.getLeafId();
     const pending = this.storage.getPendingEntries();
-    const entry: MessageEntry = {
-      kind: "message",
-      id: reservedId,
-      parentId: pending.at(-1)?.id ?? leafId,
-      timestamp: new Date().toISOString(),
-      message: persistedMessage(message),
-      ...(displayOnlyEntry(message) ? { displayOnly: true } : {}),
-    };
+    const entry = createConversationMessageEntry(message, reservedId, pending.at(-1)?.id ?? leafId, new Date().toISOString());
     this.storage.appendPending(entry);
     this.invalidateCache();
   }
@@ -531,41 +441,6 @@ export class ConversationTree {
   releasePendingMessages(): void {
     this.storage.clearPending();
     this.invalidateCache();
-  }
-
-  /** Structural gate: an entry batch may extend the branch only if the
-   *  extended branch still projects into a provider-valid context. Trailing
-   *  assistant prefill is the expected mid-conversation state (the next user
-   *  turn resolves it), so it passes. Any other violation - e.g. a lost user
-   *  turn leaving two complete assistant messages adjacent - is refused
-   *  before a byte lands; the writer keeps the batch pending instead of
-   *  durably corrupting the branch. */
-  private async rejectInvalidExtension(
-    leafId: string | null,
-    entries: readonly ConversationEntry[],
-  ): Promise<Extract<AppendMessagesOutcome, { kind: "notCommitted" }> | null> {
-    const input = await this.storage.captureInput();
-    return runInTaskSlices("conversation:extension-check", this.extensionRejectionWork({ ...input, leafId }, entries), this.scheduling);
-  }
-
-  private *extensionRejectionWork(
-    input: ConversationInputCapture,
-    entries: readonly ConversationEntry[],
-  ): Generator<void, Extract<AppendMessagesOutcome, { kind: "notCommitted" }> | null> {
-    // A broken stored branch is a storage error, not a refused batch, so the walk stays outside the try.
-    // The gate judges the recovered branch the provider receives, gaps
-    // included: a gap stands where an unreadable turn was, so the readable
-    // reply after it does not sit next to the reply before it.
-    const recovered = yield* this.storage.transcriptWork(input, true);
-    const branch = recovered.filter((entry): entry is ConversationEntry => entry.kind !== "degraded");
-    try {
-      yield* validateRawToolResultOwnership(branch, entries);
-      yield* buildSessionContextWork([...recovered, ...entries]);
-      return null;
-    } catch (err) {
-      if (err instanceof AssistantPrefillSessionContextError) return null;
-      return { kind: "notCommitted", cause: err };
-    }
   }
 
   private async createMessageEntries(messages: readonly ConversationMessage[], leafId: string | null, ids: string | ReadonlyArray<string | undefined> = []): Promise<MessageEntry[]> {
@@ -634,19 +509,14 @@ export class ConversationTree {
     let entry: ConversationEntry | undefined;
     const outcome = await this.storage.extendBranch(async (state) => {
       const built = await build(state);
-      // Typed entries (compaction, branch_summary) pass the same projection
-      // gate as message batches; every durable extension of the branch flows
-      // through one validity oracle.
-      const rejected = await this.rejectInvalidExtension(built[0].parentId, built);
-      if (rejected) {
-        const cause = rejected.cause instanceof Error ? `: ${rejected.cause.message}` : "";
-        throw new Error(`ConversationTree.appendTyped rejected ${built[0].kind} entry${cause}`);
-      }
       entry = built[0];
       return built;
-    }, undefined, signal);
+    }, undefined, signal, this.scheduling);
     if (outcome.kind !== "committed" || !entry) {
-      throw new Error(`ConversationTree.appendTyped failed: ${outcome.kind}`);
+      // Typed entries pass the write gate in `extendBranch` as message
+      // batches do (ARCH-SESSIONS-053).
+      const cause = outcome.kind === "notCommitted" && outcome.cause instanceof Error ? `: ${outcome.cause.message}` : "";
+      throw new Error(`ConversationTree.appendTyped failed: ${outcome.kind}${cause}`, outcome.kind === "notCommitted" ? { cause: outcome.cause } : undefined);
     }
     this.invalidateCache();
     return entry.id;
@@ -655,42 +525,5 @@ export class ConversationTree {
   private invalidateCache(): void {
     this.cachedContext = null;
     this.cachedBranchLeaf = undefined;
-  }
-}
-
-/** Validate only the new result run and the ancestor chain that owns it. This
- * keeps current writes strict without revalidating unrelated historical data. */
-function* validateRawToolResultOwnership(
-  branch: readonly ConversationEntry[],
-  entries: readonly ConversationEntry[],
-): Generator<void, void> {
-  const byId = new Map<string, ConversationEntry>();
-  for (const entry of [...branch, ...entries]) {
-    yield;
-    byId.set(entry.id, entry);
-  }
-  for (const entry of entries) {
-    yield;
-    if (entry.kind !== "message" || entry.message.kind !== "toolResult") continue;
-    const resultIds: string[] = [];
-    let cursor: ConversationEntry | undefined = entry;
-    while (cursor?.kind === "message" && (cursor.message.kind === "toolResult" || (cursor.message.kind === "system" && cursor.displayOnly === true))) {
-      yield;
-      if (cursor.message.kind === "toolResult" && (cursor === entry || cursor.displayOnly !== true)) resultIds.push(cursor.message.toolUseId);
-      cursor = cursor.parentId === null ? undefined : byId.get(cursor.parentId);
-    }
-    if (cursor?.kind !== "message" || cursor.message.kind !== "assistant" || !Array.isArray(cursor.message.content)) {
-      throw new Error(`ConversationTree: tool result ${entry.message.toolUseId} has no preceding assistant tool_use message`);
-    }
-    const expectedIds = cursor.message.content.filter((block) => block.type === "tool_use").map((block) => block.id);
-    const expected = new Set(expectedIds);
-    const actual = new Set(resultIds);
-    if (
-      expected.size !== expectedIds.length
-      || actual.size !== resultIds.length
-      || resultIds.some((id) => !expected.has(id))
-    ) {
-      throw new Error(`ConversationTree: tool result ${entry.message.toolUseId} does not belong to the preceding assistant tool_use message`);
-    }
   }
 }

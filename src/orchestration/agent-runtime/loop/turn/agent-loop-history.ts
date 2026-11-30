@@ -3,13 +3,15 @@ import { stripProviderReasoningBlocks } from "../../../../infra/providers/llm/pr
 import type { ServingAttempt } from "../../llm/types.js";
 import type { ContentBlock, ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
 import { redactMessage } from "../../../session/conversation/redact-message.js";
-import { healConversation } from "../../../session/conversation/tree/heal-messages.js";
+import { pairToolResultsForProvider } from "../../../session/conversation/tree/provider-tool-pairing.js";
 
 import type { AgentLoopOptions, AgentLoopPersistence, AgentLoopSeed, HistorySink } from "../../agent-loop-types.js";
 import type { UserInputProducer } from "../../../../infra/substrate/events/chat-input.js";
 import type { AssistantProvenance } from "./assistant-message-settlement.js";
 import { toolResultMessages, type ToolResultEntry } from "./agent-state.js";
 import { isAnthropicNarration } from "../../../../infra/providers/llm/anthropic-narration.js";
+
+type ToolResultMessage = Extract<ConversationMessage, { kind: "toolResult" }>;
 
 /** One canonical append funnel for produced content, tool results, and user input.
  * Produced content is redacted; human-typed content passes through unchanged. A system message is echoed to
@@ -31,10 +33,16 @@ export function createLoopMessageWriters(input: {
   return {
     pushMessage,
     pushUser: createLoopUserWriter(pushMessage, input.onUserMessage),
-    async pushAssistant(content: ContentBlock[], provenance?: AssistantProvenance, incomplete?: true, entryId?: string): Promise<void> {
+    /** Appends an assistant message and the `closingResults` of calls that it holds and that will never run. Every
+     *  append starts in this call's tick, before any of them yields, so the save point that owns the message owns
+     *  its closing results too, and the message never lands without them (ARCH-SESSIONS-053). */
+    async pushAssistant(content: ContentBlock[], provenance?: AssistantProvenance, incomplete?: true, entryId?: string, closingResults: readonly ToolResultMessage[] = []): Promise<void> {
       input.assistantContentCommitted(content.some((block) =>
         block.type === "text" ? block.text.trim().length > 0 : block.type === "thinking" && isAnthropicNarration(block)));
-      await pushMessage({ kind: "assistant", content, ...(incomplete ? { incomplete } : {}), ...provenance }, false, entryId);
+      await Promise.all([
+        pushMessage({ kind: "assistant", content, ...(incomplete ? { incomplete } : {}), ...provenance }, false, entryId),
+        ...closingResults.map((result) => pushMessage(result)),
+      ]);
     },
     async pushToolResults(results: ReadonlyArray<ToolResultEntry>): Promise<void> {
       for (const message of toolResultMessages(results)) await pushMessage(message);
@@ -122,7 +130,7 @@ export function captureForkMessages(
   if (captureCommitted) {
     return captureCommitted().then((committed) => stripProviderReasoningBlocks(committed.filter(isForkable)));
   }
-  return Promise.resolve(stripProviderReasoningBlocks(healConversation(messages.filter(isForkable))));
+  return Promise.resolve(stripProviderReasoningBlocks(pairToolResultsForProvider(messages.filter(isForkable))));
 }
 
 function isForkable(message: ConversationMessage): boolean {

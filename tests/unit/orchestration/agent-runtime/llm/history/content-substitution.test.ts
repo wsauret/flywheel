@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { applyContentRepairs, repairContentRefusal } from "../../../../../../src/orchestration/agent-runtime/llm/history/content-repair.js";
+import { applyContentSubstitutions, planRefusalSubstitution } from "../../../../../../src/orchestration/agent-runtime/llm/history/content-substitution.js";
 import type { ConversationMessage } from "../../../../../../src/infra/providers/llm/conversation/conversation-message.js";
 
 const WITHHOLD_NOTE = "The provider refused the image of read call-1, so it is withheld.";
@@ -8,7 +8,7 @@ const REMOVE_NOTE = "The provider refused the calls call-2 and call-3, so they a
 
 const image = { type: "image" as const, mediaType: "image/png", data: "aGVsbG8=" };
 
-describe("applyContentRepairs", () => {
+describe("applyContentSubstitutions", () => {
   test("a withhold replaces exactly that part with the decision's note", () => {
     const result: ConversationMessage = { kind: "toolResult", toolUseId: "call-1", content: [{ type: "text", text: "before" }, image, { type: "text", text: "after" }] };
     const messages: ConversationMessage[] = [
@@ -19,12 +19,12 @@ describe("applyContentRepairs", () => {
     ];
     const stored = structuredClone(result);
 
-    const repaired = applyContentRepairs(messages);
+    const substituted = applyContentSubstitutions(messages);
 
-    expect(repaired).toHaveLength(4);
-    expect(repaired[2]).toEqual({ kind: "toolResult", toolUseId: "call-1", content: [{ type: "text", text: "before" }, { type: "text", text: WITHHOLD_NOTE }, { type: "text", text: "after" }] });
+    expect(substituted).toHaveLength(4);
+    expect(substituted[2]).toEqual({ kind: "toolResult", toolUseId: "call-1", content: [{ type: "text", text: "before" }, { type: "text", text: WITHHOLD_NOTE }, { type: "text", text: "after" }] });
     expect(result).toEqual(stored);
-    expect(repaired[3]).toBe(messages[3]!);
+    expect(substituted[3]).toBe(messages[3]!);
   });
 
   test("a withhold whose part is absent or of another kind changes nothing", () => {
@@ -34,9 +34,9 @@ describe("applyContentRepairs", () => {
       { kind: "system", content: WITHHOLD_NOTE, contentRepair: { kind: "withhold", toolUseId: "call-1", partIndex: 4, partKind: "image" } },
     ];
 
-    const repaired = applyContentRepairs(messages);
+    const substituted = applyContentSubstitutions(messages);
 
-    expect(repaired[0]).toBe(messages[0]!);
+    expect(substituted[0]).toBe(messages[0]!);
   });
 
   test("a remove drops the calls and results, drops an emptied assistant message, and places the note as a system-origin user message", () => {
@@ -51,9 +51,9 @@ describe("applyContentRepairs", () => {
       { kind: "assistant", content: "continuing" },
     ];
 
-    const repaired = applyContentRepairs(messages);
+    const substituted = applyContentSubstitutions(messages);
 
-    expect(repaired).toEqual([
+    expect(substituted).toEqual([
       { kind: "user", content: "work" },
       { kind: "assistant", content: [{ type: "text", text: "checking" }, { type: "tool_use", id: "call-4", name: "read", input: {} }] },
       { kind: "toolResult", toolUseId: "call-4", content: [{ type: "text", text: "kept" }] },
@@ -76,12 +76,12 @@ describe("applyContentRepairs", () => {
       { kind: "user", content: "next" },
     ];
 
-    const repaired = applyContentRepairs(messages);
+    const substituted = applyContentSubstitutions(messages);
 
     const untouched = [0, 1, 5, 6, 7, 9].map((index) => messages[index]!);
-    for (const message of untouched) expect(repaired).toContain(message);
-    expect(repaired).toHaveLength(8);
-    expect(repaired.filter((message) => !untouched.includes(message))).toEqual([
+    for (const message of untouched) expect(substituted).toContain(message);
+    expect(substituted).toHaveLength(8);
+    expect(substituted.filter((message) => !untouched.includes(message))).toEqual([
       { kind: "toolResult", toolUseId: "call-1", content: [{ type: "text", text: WITHHOLD_NOTE }] },
       { kind: "user", origin: "system", content: REMOVE_NOTE },
     ]);
@@ -94,11 +94,11 @@ describe("applyContentRepairs", () => {
       { kind: "assistant", content: "done" },
     ];
 
-    expect(applyContentRepairs(messages)).toBe(messages);
+    expect(applyContentSubstitutions(messages)).toBe(messages);
   });
 });
 
-describe("repairContentRefusal", () => {
+describe("planRefusalSubstitution", () => {
   const reason = "Could not process image";
 
   test("a withhold note names the part kind, the call its result answers, and the provider's reason", () => {
@@ -107,7 +107,7 @@ describe("repairContentRefusal", () => {
       { kind: "toolResult", toolUseId: "call-1", content: [image] },
     ];
 
-    expect(repairContentRefusal(history, { reason, part: { toolUseId: "call-1", partIndex: 0, kind: "image" } }, "anthropic_api")).toEqual({
+    expect(planRefusalSubstitution(history, { reason, part: { toolUseId: "call-1", partIndex: 0, kind: "image" } }, "anthropic_api")).toEqual({
       kind: "system",
       content: '[Flywheel withheld this image from the result of read {"path":"a.png"} because the provider refused it: Could not process image]',
       contentRepair: { kind: "withhold", toolUseId: "call-1", partIndex: 0, partKind: "image" },
@@ -123,7 +123,7 @@ describe("repairContentRefusal", () => {
       { kind: "toolResult", toolUseId: "call-3", content: [{ type: "text", text: "b.png" }] },
     ];
 
-    expect(repairContentRefusal(history, { reason }, "anthropic_api")).toEqual({
+    expect(planRefusalSubstitution(history, { reason }, "anthropic_api")).toEqual({
       kind: "system",
       content: 'Flywheel removed your most recent tool calls (read {"path":"b.png"}; bash {"command":"ls"}) and their results from this conversation, because the provider refused the request that contained them: Could not process image. Running them again would repeat the refusal. Do not run them again; continue the task without their results, or tell the person that you cannot continue without them.',
       contentRepair: { kind: "remove", toolUseIds: ["call-2", "call-3"] },

@@ -35,7 +35,7 @@ import { createRunEndProcessNotice } from "./nudges/run-end-process-notice.js";
 import { worktreeReminder } from "./nudges/worktree-reminder.js";
 import { createContextAdmission } from "../compaction/compaction-policy.js";
 import type { ToolCall } from "../llm/types.js";
-import { repairContentRefusal } from "../llm/history/content-repair.js";
+import { planRefusalSubstitution } from "../llm/history/content-substitution.js";
 import { createStreamedEditTurn } from "./tool-calls/streamed-edit-turn.js";
 import { prepareLocalTokenizer } from "../../../infra/providers/local-tokenizer.js";
 import { trackTurnHop } from "./turn-hop.js";
@@ -697,7 +697,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       case "stream_error": {
         if (compactionState.hasPlanned()) break;
         if (outcome.error._tag === "ContentRefused") {
-          const decision = repairContentRefusal(preparation.messages, outcome.error, preparation.planned.accessProvider);
+          const decision = planRefusalSubstitution(preparation.messages, outcome.error, preparation.planned.accessProvider);
           if (decision) {
             await pushMessage(decision);
             continue;

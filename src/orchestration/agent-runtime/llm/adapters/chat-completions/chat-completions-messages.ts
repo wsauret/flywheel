@@ -6,7 +6,7 @@ import type {
 } from "openai/resources/chat/completions.js";
 import type { AccessProviderId } from "../../../../../infra/providers/llm/access/access-provider.js";
 import { imageOmittedPlaceholder, splitToolOutputParts } from "../../../../../infra/providers/llm/tool-output-part-schema.js";
-import { healConversation } from "../../../../session/conversation/tree/heal-messages.js";
+import { pairToolResultsForProvider } from "../../../../session/conversation/tree/provider-tool-pairing.js";
 import { lowerProviderHistory, type ProviderHistoryTarget } from "../../history/provider-history.js";
 import { sanitizeSurrogates } from "../../history/sanitize-unicode.js";
 import type { ToolChoice } from "../../types.js";
@@ -55,9 +55,9 @@ export function toChatCompletionsMessages(
   interleavedReasoningField?: string,
 ): ChatCompletionMessageParam[] {
   const { accessProvider } = target;
-  // Heal inside the converter so every caller gets the pre-send invariant
-  // pass, matching the other three provider converters.
-  const history = lowerProviderHistory(healConversation(rawHistory), target);
+  // Pair tool results inside the converter so every caller gets the pre-send
+  // pairing, matching the other three provider converters.
+  const history = lowerProviderHistory(pairToolResultsForProvider(rawHistory), target);
   const requiredReasoningField = isReasoningFieldSignature(interleavedReasoningField) ? interleavedReasoningField : undefined;
   const wireIds = collectWireToolCallIds(history, accessProvider);
   const out: ChatCompletionMessageParam[] = [];

@@ -101,7 +101,7 @@ describe("agent loop stream_error recovery", () => {
   // tool_use block and the call settles: one canonical result, no continuation
   // user message.
 
-  describe("content refusal repair", () => {
+  describe("content refusal substitution", () => {
     const PROVIDER_MESSAGE = "400 invalid_request_error: Could not process image";
     const REASON = "Could not process image";
     const image = { type: "image" as const, mediaType: "image/png", data: "aGVsbG8=" };

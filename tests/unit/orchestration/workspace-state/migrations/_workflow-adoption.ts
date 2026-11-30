@@ -16,7 +16,7 @@ import { buildRuntimeWorkflowInvocationAppend } from "../../../../../src/orchest
 import type { ConversationEntry } from "../../../../../src/orchestration/session/conversation/conversation-entry-types.js"
 import { readConversationSnapshotSync } from "../../../../../src/orchestration/session/conversation/conversation-projection.js"
 import { ConversationTreeStorage } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree-storage.js"
-import { createConversationMessageEntry } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree.js"
+import { createConversationMessageEntry } from "../../../../../src/orchestration/session/conversation/tree/conversation-message-entry.js"
 import { buildSessionChildLinkedFact, buildSessionCreatedFact } from "../../../../../src/orchestration/session/metadata/session-metadata-facts.js"
 import { recoverSessionMetadata } from "../../../../../src/orchestration/session/metadata/session-metadata-projection.js"
 import { buildSessionMetadataAppend } from "../../../../../src/orchestration/session/metadata/catalog/session-metadata-store.js"

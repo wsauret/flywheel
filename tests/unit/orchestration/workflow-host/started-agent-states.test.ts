@@ -125,7 +125,10 @@ describe("started agent states", () => {
     try {
       const [tree] = f.trees
       if (!tree) throw new Error("Expected the agent's conversation")
-      const first = await f.call(tree, "first")
+      await f.call(tree, "first")
+      // The rewind point closes the first exchange: its result, not its call.
+      const first = (await tree.getBranch()).at(-1)?.id
+      if (!first) throw new Error("Expected the first result")
       await f.call(tree, "second")
       await tree.moveTo(first)
       await f.call(tree, "rewound")

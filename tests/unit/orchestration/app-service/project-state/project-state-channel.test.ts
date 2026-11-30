@@ -150,6 +150,7 @@ function stateHarness() {
       pruneSupersededStep: async () => 0,
       incrementalVacuumStep: async () => 0,
       retireFinalizedCheckpointPage: async ({ afterRowid }) => ({ kind: "checkpoint-maintenance", afterRowid, examined: 0, retired: 0, complete: true, transactionMs: 0 }),
+      correctHistory: async () => "clean",
     },
     onStored(listener) {
       storedListeners.add(listener)

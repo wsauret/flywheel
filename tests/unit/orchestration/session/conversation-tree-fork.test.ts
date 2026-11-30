@@ -89,7 +89,7 @@ describe("forkConversationTree", () => {
     expect(capture.foldedPosition).toBeGreaterThan(0)
     expect(capture.degraded).toBe(false)
 
-    const result = await forkConversationTree({ source: capture, destinationConversationId: DESTINATION_ID, destinationSessionId: DESTINATION_SESSION_ID, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), now })
+    const result = await forkConversationTree({ source: capture, sourceSessionId: SOURCE_SESSION_ID, destinationConversationId: DESTINATION_ID, destinationSessionId: DESTINATION_SESSION_ID, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), now })
     expect(result).toEqual({ sourcePrefixPosition: capture.foldedPosition, entryCount: 2, rootEntryId: "root", leafEntryId: "active" })
     const copied = await destination()
     if (!copied) throw new Error("expected destination")
@@ -114,7 +114,7 @@ describe("forkConversationTree", () => {
     if (toolResult?.kind !== "message" || toolResult.message.kind !== "toolResult") throw new Error("expected hydrated tool result")
     expect(toolResult.message.content[0]).toEqual({ type: "text", text: LARGE_TOOL_CONTENT })
 
-    await forkConversationTree({ source: capture, destinationConversationId: DESTINATION_ID, destinationSessionId: DESTINATION_SESSION_ID, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), now })
+    await forkConversationTree({ source: capture, sourceSessionId: SOURCE_SESSION_ID, destinationConversationId: DESTINATION_ID, destinationSessionId: DESTINATION_SESSION_ID, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), now })
     const copied = await destination()
     if (!copied) throw new Error("expected destination")
     const copiedResult = await copied.getEntry("tool-result")
@@ -125,15 +125,22 @@ describe("forkConversationTree", () => {
     source.dispose()
   })
 
-  test("rejects unresolved tool calls before creating the destination", async () => {
+  test("leaves an open last tool exchange out of the copy instead of refusing", async () => {
     const source = await createSource()
     await source.appendEntries([
       message("root", null, { kind: "user", content: "question" }),
-      message("tool-call", "root", { kind: "assistant", content: [{ type: "tool_use", id: "tool-1", name: "read", input: {} }] }),
+      message("answer", "root", { kind: "assistant", content: "answer" }),
+      message("next", "answer", { kind: "user", content: "read both" }),
+      message("tool-call", "next", { kind: "assistant", content: [{ type: "tool_use", id: "tool-1", name: "read", input: {} }, { type: "tool_use", id: "tool-2", name: "read", input: {} }] }),
+      message("tool-result", "tool-call", { kind: "toolResult", toolUseId: "tool-1", content: [{ type: "text", text: "first" }] }),
     ])
 
-    await expect(forkConversationTree({ source: await source.captureCommittedActiveBranch(), destinationConversationId: DESTINATION_ID, destinationSessionId: DESTINATION_SESSION_ID, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), now })).rejects.toThrow(/unresolved tool_use/)
-    expect(await destination()).toBeNull()
+    const result = await forkConversationTree({ source: await source.captureCommittedActiveBranch(), sourceSessionId: SOURCE_SESSION_ID, destinationConversationId: DESTINATION_ID, destinationSessionId: DESTINATION_SESSION_ID, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), now })
+    expect(result).toMatchObject({ entryCount: 3, rootEntryId: "root", leafEntryId: "next" })
+    const copied = await destination()
+    if (!copied) throw new Error("expected destination")
+    expect((await copied.getPathToRoot(await copied.getLeafId())).map((entry) => entry.id)).toEqual(["root", "answer", "next"])
+    copied.dispose()
     source.dispose()
   })
 
@@ -158,7 +165,7 @@ describe("forkConversationTree", () => {
 
     const capture = await source.captureCommittedActiveBranch()
     expect(capture.degraded).toBe(true)
-    await expect(forkConversationTree({ source: capture, destinationConversationId: DESTINATION_ID, destinationSessionId: DESTINATION_SESSION_ID, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), now })).rejects.toThrow(/degraded/)
+    await expect(forkConversationTree({ source: capture, sourceSessionId: SOURCE_SESSION_ID, destinationConversationId: DESTINATION_ID, destinationSessionId: DESTINATION_SESSION_ID, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), now })).rejects.toThrow(/degraded/)
     expect(await destination()).toBeNull()
     source.dispose()
   })

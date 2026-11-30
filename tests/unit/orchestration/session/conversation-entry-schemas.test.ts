@@ -408,7 +408,7 @@ describe("entry shapes that no current build writes", () => {
 
       // A fork copies the recovered branch through the current writer.
       const capture = await storage.captureCommittedActiveBranch();
-      await forkConversationTree({ source: capture, destinationConversationId: "fork", destinationSessionId: "fork-session", store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), now: () => at(9) });
+      await forkConversationTree({ source: capture, sourceSessionId: sessionId, destinationConversationId: "fork", destinationSessionId: "fork-session", store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), now: () => at(9) });
       const copied = await ConversationTreeStorage.open({ conversationId: "fork", sessionId: "fork-session", store: asAsyncEventReadSurface(store) });
       expect((await copied.getPathToRoot(await copied.getLeafId())).map((entry) => entry.kind)).toEqual(["message", "message", "compaction", "session_info", "session_info", "message"]);
       copied.dispose();

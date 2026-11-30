@@ -1,7 +1,8 @@
 import { isVisibleMessageBlock, type AnyBlock } from "../../../../infra/substrate/events/output-blocks.js"
 import { readTranscript, readReconciledTranscript } from "../../../session/conversation/tree/conversation-tree-handle.js"
 import { recoverSessionHistory } from "../../../module-contract/module-catalog.js"
-import { reconcileAgentInput } from "../../../session/history/agent-input-reconciliation.js"
+import { reconcileAgentInput, type ExchangeOwner } from "../../../session/history/agent-input-reconciliation.js"
+import { isSessionOwnedHere, isSessionOwnerGone } from "../../../session/pid-lock.js"
 import { createSessionToolExecutionStore, repairInterruptedToolExecutions } from "../../../session/persistence/tool-execution-store.js"
 import { createToolExecutionProjection } from "../../../session/runtime-facts/tool-execution-projection.js"
 import { createSessionFactWriter } from "../../../session/persistence/session-fact-writer.js"
@@ -60,7 +61,7 @@ export async function activateDurableChat(deps: ReactivationDeps, sessionId: str
     writer: deps.eventWriter,
     projectRoot: deps.directories.projectRoot,
   }
-  const agentInput = await reconcileAgentInput(treeOptions)
+  const agentInput = await reconcileAgentInput({ ...treeOptions, exchangeOwner: chatExchangeOwner(deps, sessionId) })
   const protectedToolUseIds = new Set([
     ...agentInput.protectedToolUseIds,
     ...(childWorkflows.linkedNonterminalWorkflowToolUseIds ?? []),
@@ -106,6 +107,18 @@ export async function activateDurableChat(deps: ReactivationDeps, sessionId: str
     transcriptBuildDurationMs: durationMs(transcriptStart),
   })
   return { status: "opened", completedLeaf: agentInput.completedLeaf, protectedPending: agentInput.protectedPending }
+}
+
+/** Who owns the open tool exchange of a chat's conversation, as this
+ *  process knows it (ARCH-SESSIONS-054). A resident chat is this process's:
+ *  its turn owns the exchange while it runs or waits on a question or on
+ *  background work. A chat that is not resident runs no turn here, so the
+ *  owner record decides. */
+export function chatExchangeOwner(deps: Pick<SessionRuntimeActorContext, "sessionStore" | "directories">, sessionId: string): ExchangeOwner {
+  const entry = deps.sessionStore.get(sessionId)
+  if (entry) return entry.runner !== null && turnInFlight(entry) ? "live" : "idle"
+  if (isSessionOwnerGone(sessionId, deps.directories.projectRoot)) return "gone"
+  return isSessionOwnedHere(sessionId, deps.directories.projectRoot) ? "idle" : "live"
 }
 
 /** Puts `seed` in place of the open chat's display in the store. */

@@ -20,7 +20,7 @@ import type { ModelInteractionProfile } from "./prompt/model-interaction-profile
 import type { FirstPartyModuleComposition } from "../../module-contract/module-catalog.js";
 import type { ToolExecutionGate } from "../tools/dispatch/tool-dispatch.js";
 import { projectToolHistory, type ToolHistoryProjection } from "../llm/history/tool-history-projection.js";
-import { applyContentRepairs } from "../llm/history/content-repair.js";
+import { applyContentSubstitutions } from "../llm/history/content-substitution.js";
 
 type Surface = ReturnType<RequestToolSurfaceOwner["current"]>;
 
@@ -144,10 +144,10 @@ export function createActiveRequestContext(input: {
     const history = input.messages();
     if (!selected) throw new Error("Select a request surface before building its history");
     const prepared = preparedOverride ?? selected.prepared;
-    // Repairs follow masking, so the mask cutoff reads the unchanged history,
+    // Content substitutions follow masking, so the mask cutoff reads the unchanged history,
     // and precede projection, so lowering never sees a removed call.
     const projected = projectToolHistory({
-      messages: applyContentRepairs(mask.messages),
+      messages: applyContentSubstitutions(mask.messages),
       activeRegistrationIds: activeRegistrationIds(prepared),
       historicalRegistrationId: (message, block) => selected?.surface.historicalRegistrationId(block.name, message.model, message.provider),
     });

@@ -396,7 +396,7 @@ describe("appendEntries", () => {
     }
   })
 
-  it("stores a content-repair decision at version 8 and keeps every other batch at its earlier version", async () => {
+  it("stores a content-substitution decision at version 8 and keeps every other batch at its earlier version", async () => {
     const storage = await createStorage()
     const contentRepair = { kind: "withhold", toolUseId: "toolu_1", partIndex: 1, partKind: "image" } as const
     const decision: ConversationEntry = {
