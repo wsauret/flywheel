@@ -1,0 +1,14 @@
+tests/unit/cli/module-registry-loading.test.ts
+  h_4b47e9e4a8b456 37-49,52,64,139,141-142,149,256-257,259,267,269
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "c6fabbad743f16dd1aeddbd417d0a5a9f43c5d67",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
