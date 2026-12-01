@@ -1,0 +1,18 @@
+src/orchestration/modules/mcp/claude-engine/claude-engine-session.ts
+  h_4b47e9e4a8b456 22-30
+src/orchestration/modules/mcp/claude-engine/claude-engine.ts
+  h_4b47e9e4a8b456 10-11,374-381,383-384,388
+tests/unit/orchestration/modules/mcp/claude-engine/claude-engine.test.ts
+  h_4b47e9e4a8b456 22-23,44,122,125-133
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "cb288872460bc42e232be7dcbf5a7cd78c564776",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
