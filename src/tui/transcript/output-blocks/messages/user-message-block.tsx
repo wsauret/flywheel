@@ -1,24 +1,19 @@
 /** @jsxImportSource @opentui/solid */
 
-import type { UserMessageBlock as UserMessageBlockType, UserMessageImage } from "@infra/substrate/events/output-blocks"
+import type { UserMessageBlock as UserMessageBlockType } from "@infra/substrate/events/output-blocks"
 import { StyledText, bold as stBold, fg as stFg, type TextChunk } from "@opentui/core"
 import { useTheme } from "@tui/context/theme"
 import { VerticalBarBorder } from "@tui/transcript/output-blocks/border"
 import { bindSelectableStyledTextContent, bindStyledTextContent } from "@tui/context/find/reactive-text.js"
 import { ITALIC } from "@tui/terminal/text-attributes"
 import { useBodyToggle, useHeaderToggle, useUnifiedToggle } from "@tui/transcript/output-blocks/use-body-toggle.js"
-import { createContext, createEffect, createMemo, createSignal, For, on, Show, useContext, type Accessor } from "solid-js"
+import { createContext, createEffect, createMemo, createSignal, on, Show, useContext, type Accessor } from "solid-js"
 import { useBlockDisclosure } from "../../../context/transcript/block-disclosure.js"
 import { blockEntryKeys, blockIdentity } from "../../../../protocol/transcript/block-identity.js"
 import { useLanded } from "@tui/context/transcript/landing-highlight.js"
-import { useRowWidth } from "@tui/context/transcript/row-width.js"
-import { useTranscriptViewportHeight } from "@tui/context/transcript/transcript-viewport.js"
-import { createMeasuredWidth } from "@tui/components/layout/create-measured-width.js"
 import { MarkdownBody } from "../markdown/markdown-body.js"
 import { markdownTextChunk } from "../markdown/format-token.js"
-import { AttachmentImage } from "@tui/components/image/attachment-image.js"
-import { ImageClip } from "@tui/components/image/image-clip.js"
-import { useAttachmentImages } from "@tui/context/attachment-images.js"
+import { MessageImages } from "../message-images.js"
 import { messageDisclosureEntry, messageSenderLabel, PERSON_WORDS_LABEL } from "../../../../protocol/client/chat/message-sender.js"
 import { ToolEntry } from "../tools/tool-entry.js"
 
@@ -26,29 +21,6 @@ interface UserMessageBlockProps {
   block: UserMessageBlockType & { imageCount?: number }
   deliveryUnconfirmed?: boolean
   onHydrateBody?: (blockId: string) => void
-}
-
-function ImagePreview(props: { image: UserMessageImage; width: number; label: string }) {
-  const viewportHeight = useTranscriptViewportHeight()
-  const presentation = useAttachmentImages()
-  const { theme } = useTheme()
-  const click = useBodyToggle(() => presentation.open !== undefined, () => presentation.open?.(props.image, props.label))
-  return <ImageClip selectable={false} border={false} flexDirection="column"
-    {...click.handlers}>
-    <AttachmentImage image={props.image} width={Math.min(60, props.width)}
-      height={Math.min(10, Math.floor(viewportHeight() / 3))} />
-    <Show when={presentation.open}><text selectable={false} fg={click.hovered() ? theme.primary : theme.textMuted}>View {props.label}</text></Show>
-  </ImageClip>
-}
-
-function MessageImages(props: { images: readonly UserMessageImage[] | undefined }) {
-  const row = useRowWidth()
-  const measured = createMeasuredWidth(() => row.width() - 2)
-  return <Show when={props.images?.length}>
-    <box ref={measured.ref} width="100%" flexDirection="column">
-      <For each={props.images}>{(image, index) => <ImagePreview image={image} width={measured.width()} label={`Image #${index() + 1}`} />}</For>
-    </box>
-  </Show>
 }
 
 /** A sent message's words exactly as they were sent, as every client shows
@@ -211,7 +183,7 @@ function UserMessageContent(props: UserMessageBlockProps) {
         </box>
       </Show>
     }>
-      {(from) => <ToolEntry block={messageDisclosureEntry(props.block, from())} disclosureId={`userMessage:${props.block.id}`} onHydrateBody={props.onHydrateBody} />}
+      {(from) => <ToolEntry block={messageDisclosureEntry(props.block, from())} disclosureId={`userMessage:${props.block.id}`} onHydrateBody={props.onHydrateBody} images={props.block.images} />}
     </Show>
   )
 }

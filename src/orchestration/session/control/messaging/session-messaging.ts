@@ -1,4 +1,4 @@
-import type { SessionInputProducer } from "../../../../infra/substrate/events/chat-input.js"
+import type { ChatAttachment, SessionInputProducer } from "../../../../infra/substrate/events/chat-input.js"
 import { DebugLog } from "../../../../infra/diagnostics/debug-log.js"
 import { coalesceRepeats } from "../../../../infra/diagnostics/repeat-coalescer.js"
 import type { SessionRelation } from "../../../../infra/substrate/events/chat-input-schema.js"
@@ -84,12 +84,15 @@ export interface SessionMessaging {
    *  opens the wait. A wait on a session that is neither the sender's parent
    *  nor its own child refuses the whole call. A text that repeats the last
    *  text of the sender to `to` in the same `exchange`, less than 30 seconds
-   *  after delivery accepted it, is refused as `duplicate`. */
+   *  after delivery accepted it, is refused as `duplicate`; the same text
+   *  with other images is another message. */
   send(input: {
     readonly sender: SendingCall
     readonly target: "session" | "workflow"
     readonly to: string
     readonly text?: string
+    /** Images that ride with `text`; the recipient reads each as an image. */
+    readonly attachments?: readonly ChatAttachment[]
     /** Items or agents of the workflow `to` that the text is for: item keys
      *  of a phase over a list, or agent ids of a phase of named agents. Only
      *  the workflow's parent sends them, always with a text. The whole call is
@@ -232,7 +235,7 @@ interface SentTexts {
    *  and delivery accepted that text. Otherwise it resolves to the function
    *  that settles this send. The same text to another item is another
    *  message. */
-  claim(input: { readonly sender: string; readonly to: string; readonly exchange: string | undefined; readonly address: string | undefined; readonly text: string }): Promise<SettleSend | undefined>
+  claim(input: { readonly sender: string; readonly to: string; readonly exchange: string | undefined; readonly address: string | undefined; readonly text: string; readonly attachments: readonly ChatAttachment[] | undefined }): Promise<SettleSend | undefined>
 }
 
 /** The last text that one sender sent one recipient. */
@@ -269,10 +272,12 @@ function sentTexts(): SentTexts {
     }
   }
   return {
-    async claim({ sender, to, exchange, address, text }) {
+    async claim({ sender, to, exchange, address, text, attachments }) {
       const pair = `${sender}\0${to}`
       const textSha256 = new Bun.CryptoHasher("sha256").update(text).digest("hex")
-      const key = `${exchange ?? ""}\0${address ?? ""}\0${textSha256}`
+      const images = new Bun.CryptoHasher("sha256")
+      for (const attachment of attachments ?? []) images.update(attachment.mediaType).update("\0").update(attachment.data).update("\0")
+      const key = `${exchange ?? ""}\0${address ?? ""}\0${textSha256}\0${attachments?.length ? images.digest("hex") : ""}`
       for (;;) {
         expire(performance.now())
         const last = lastSends.get(pair)
@@ -376,7 +381,7 @@ export function createSessionMessaging(deps: SessionInputDeliveryDeps, children:
   return {
     children,
 
-    async send({ sender, target, to, text, exchange, wait, handBack, personWords, targets }) {
+    async send({ sender, target, to, text, attachments, exchange, wait, handBack, personWords, targets }) {
       if (target === "workflow" && wait) return { status: "refused", reason: "workflow_wait", to }
       if (target === "session" && targets !== undefined) return { status: "refused", reason: "address", detail: "An agent-session target takes no targets. Select a workflow target for direction.", to }
       if (target === "workflow") {
@@ -388,7 +393,7 @@ export function createSessionMessaging(deps: SessionInputDeliveryDeps, children:
         if (text === undefined) throw new Error("Workflow direction requires text")
         const address = targets === undefined ? undefined : await addressOf(sender.sessionId, to, targets)
         if (address && !address.ok) return { status: "refused", reason: "address", detail: address.refusal, ...addressed }
-        const settle = await sent.claim({ sender: sender.sessionId, to: `workflow:${to}`, exchange, address: address?.address.addressedTo.map(addressKey).join(","), text })
+        const settle = await sent.claim({ sender: sender.sessionId, to: `workflow:${to}`, exchange, address: address?.address.addressedTo.map(addressKey).join(","), text, attachments })
         if (!settle) return { status: "refused", reason: "duplicate", ...addressed }
         let accepted = false
         try {
@@ -399,7 +404,7 @@ export function createSessionMessaging(deps: SessionInputDeliveryDeps, children:
             relation: run?.launchedFrom.parentSessionId === sender.sessionId ? "parent" : "other", waits: false,
             ...(words ? { personWords: words } : {}),
           } }
-          const outcome = await deliverWorkflowInput(deps, to, { text, producer }, address?.address)
+          const outcome = await deliverWorkflowInput(deps, to, { text, ...(attachments?.length ? { attachments } : {}), producer }, address?.address)
           accepted = outcome.status !== "refused"
           return outcome.status === "refused" ? { ...outcome, ...addressed } : { ...outcome, ...addressed, waiting: false }
         } finally { settle(accepted) }
@@ -416,7 +421,7 @@ export function createSessionMessaging(deps: SessionInputDeliveryDeps, children:
         if (!wait) throw new Error("message_session sends text, opens a wait, or both")
         return await waitWithoutText(sender, to, wait, recipient, addressed)
       }
-      const settle = await sent.claim({ sender: sender.sessionId, to: `session:${to}`, exchange, address: undefined, text })
+      const settle = await sent.claim({ sender: sender.sessionId, to: `session:${to}`, exchange, address: undefined, text, attachments })
       if (!settle) return { status: "refused", reason: "duplicate", ...addressed }
       // Every path settles the claim, also a throw, so a copy that waits on
       // this send never waits forever.
@@ -439,7 +444,7 @@ export function createSessionMessaging(deps: SessionInputDeliveryDeps, children:
         const opened = wait && recipient
           ? await openReplyWait(waitDeps, { waiter: { sessionId: sender.sessionId, tasks: wait }, addressee: { sessionId: to, name: addressed.name ?? to }, toolUseId: sender.toolUseId, readKey: queuedUserInputKey(producer, undefined) })
           : undefined
-        const delivered = await deliverSessionInput(deps, to, { text, producer }).catch((error: unknown) => {
+        const delivered = await deliverSessionInput(deps, to, { text, ...(attachments?.length ? { attachments } : {}), producer }).catch((error: unknown) => {
           opened?.withdraw()
           throw error
         })

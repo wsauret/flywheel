@@ -287,7 +287,7 @@ export interface AgentLoopOptions {
   checkpoint?: import("../session/conversation-records/conversation-checkpoint.js").ConversationCheckpointOwner;
   /** The recorded brief of an unattended agent, which every reset opening
    *  restates (PI-AGENT-089). Read once per reset; absent or undefined omits it. */
-  standingBrief?: () => Promise<string | undefined>;
+  standingBrief?: () => Promise<import("../session/conversation/tree/brief-entry.js").StandingBrief | undefined>;
   /** Launch authority handed to the tool context. See AgentOptions. */
   launcher?: LauncherScope;
   /** The runtimes of this runner's enabled modules, handed to the tool context. See ToolContext. */

@@ -1,3 +1,4 @@
+import { ChatInputObjectSchema } from "../../../infra/substrate/events/chat-input-schema.js"
 import { Schema } from "effect"
 import { RuntimeWorkflowInvocationPayloadSchema } from "../../../infra/substrate/runtime-facts/runtime-fact-types.js"
 import type { SessionManager, SessionMetadataChange } from "../../session/manager.js"
@@ -157,7 +158,7 @@ export const PublishSubagentInputSchema = Schema.Struct({
   runBinding: EventStoreAppendSchema,
   promptFact: EventStoreAppendSchema,
   forkHistory: Schema.optionalKey(Schema.Array(PersistedAgentMessageSchema)),
-  assignment: Schema.String,
+  assignment: Schema.Union([Schema.String, ChatInputObjectSchema]),
 })
 const CreateChatInputSchema = Schema.Struct({
   id: Schema.optionalKey(Schema.String),

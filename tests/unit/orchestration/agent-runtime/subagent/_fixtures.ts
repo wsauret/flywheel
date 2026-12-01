@@ -37,6 +37,7 @@ import { subscribeSessionRuntimeFacts } from "../../../../../src/orchestration/s
 import { agentCapabilityCheck } from "../../../../../src/orchestration/agent-runtime/request/prompt/capability-checks.js";
 import type { CapabilityCheck } from "../../../../../src/infra/definitions/capability-text.js";
 import { discardingSessionFactWriter } from "../../../../helpers/event-writer-doubles.js";
+import { chatInputContent } from "../../../../../src/infra/substrate/events/chat-input.js";
 
 interface UnknownRecord { [key: string]: unknown }
 let nextTestChildId = 0;
@@ -346,7 +347,7 @@ function testSubagentSessionAuthority(getDeps: () => SubagentDispatchDeps): Chil
       if ((await conversation.buildContext()).messages.length === 0) {
         conversation.beginTurn()
         for (const message of input.forkHistory ?? []) await conversation.recordCanonicalMessage(message)
-        await conversation.recordCanonicalMessage({ kind: "user", content: input.assignment })
+        await conversation.recordCanonicalMessage({ kind: "user", content: chatInputContent(input.assignment) })
         await conversation.endTurn()
       }
       for (const fact of [input.runBinding, input.promptFact]) {
@@ -429,7 +430,7 @@ function memoryConversation(): ConversationTreeWriterController {
     commitSystemTurn: async (text, key) => {
       if (key !== undefined && keys.has(key)) return key;
       if (key !== undefined) keys.add(key);
-      messages.push({ kind: "user", content: text, origin: "system" });
+      messages.push({ kind: "user", content: chatInputContent(text), origin: "system" });
       return key ?? null;
     },
     commitBackgroundNotification: async () => null,

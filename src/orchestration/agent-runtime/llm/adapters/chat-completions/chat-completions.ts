@@ -241,7 +241,7 @@ function prepareChatCompletionsRequest(input: {
   providerOutputCap?: number;
 }): PreparedChatCompletionsRequest {
   const { accessProvider, model, wireModel, info, options, providerOutputCap } = input;
-  const messages = toChatCompletionsMessages(options.messages, info.modalities.input.includes("image"), chatCompletionsTarget(accessProvider, model), info.interleavedReasoningField);
+  const messages = toChatCompletionsMessages(options.messages, info.modalities.input.includes("image"), chatCompletionsTarget(accessProvider, model), info.interleavedReasoningField, options.labelImage);
   const systemPrompt = renderSystemPrompt(options.systemPrompt);
   if (systemPrompt) {
     const role = accessProvider === "openrouter" && wireModel.startsWith("openai/") && info.reasoning ? "developer" : "system"; // provider-model-literal-allow: payload -- OpenRouter system-role wire compatibility

@@ -175,11 +175,12 @@ export function anthropicHistoryTarget(accessProvider: AccessProviderId, model: 
   return { accessProvider, provider: "anthropic", api: "anthropic-messages", model, sharedHost };
 }
 
-export function convertMessages(options: { messages: ConversationMessage[]; target: ProviderHistoryTarget; systemPrompt?: SystemPromptTiers; cacheRetention?: StreamOptions["cacheRetention"]; supportsImages?: boolean }) {
+export function convertMessages(options: { messages: ConversationMessage[]; target: ProviderHistoryTarget; systemPrompt?: SystemPromptTiers; cacheRetention?: StreamOptions["cacheRetention"]; supportsImages?: boolean; labelImage?: StreamOptions["labelImage"] }) {
   const request = toAnthropicMessagesRequest({
     ...options.target,
     systemPrompt: options.systemPrompt,
     supportsImages: options.supportsImages ?? true,
+    ...(options.labelImage === undefined ? {} : { labelImage: options.labelImage }),
     cacheRetention: options.cacheRetention === "none" ? "none" : options.cacheRetention === "1h" ? "1h" : "5m",
   }, options.messages);
   // SAFETY: toAnthropicMessagesRequest emits Flywheel's own AnthropicBlock union

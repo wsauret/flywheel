@@ -286,7 +286,7 @@ describe("duplicate messages", () => {
     const tasks = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} })
     const tool = createMessageSessionTool(messaging, tasks)
     const history: ConversationMessage[] = []
-    const send = async (to: string, toolUseId: string, input: { readonly text?: string; readonly wait?: boolean }) =>
+    const send = async (to: string, toolUseId: string, input: { readonly text?: string; readonly wait?: boolean; readonly images?: readonly string[] }) =>
       String((await tool.execute({ target: "session", to, ...input }, context(sender, toolUseId, history))).content)
     const refusal = `Not delivered to ${recipient}: you sent it the same text less than 30 seconds ago, so it already has this message. This refusal is final: do not send this message to ${recipient} again or send a reminder.`
     try {
@@ -303,14 +303,48 @@ describe("duplicate messages", () => {
       // Only the sender's last text counts as a repeat.
       expect(await send(recipient, "send-5", { text: "Which test covers it?" })).toStartWith(`Delivered to ${recipient}`)
       expect(await send(recipient, "send-6", { text: "Yes." })).toStartWith(`Delivered to ${recipient}`)
-      // A bare wait sends no text, so a second one is never a copy.
-      for (const toolUseId of ["wait-1", "wait-2"]) expect(await send(child, toolUseId, { wait: true })).toStartWith(`Not waiting on ${child}: it cannot answer now`)
+      // A bare wait sends no text, so a second one is never a copy; an empty list of images is no image.
+      for (const toolUseId of ["wait-1", "wait-2"]) expect(await send(child, toolUseId, { wait: true, images: [] })).toStartWith(`Not waiting on ${child}: it cannot answer now`)
       jest.advanceTimersByTime(30_001)
       expect(await send(recipient, "send-7", { text: "Yes." })).toStartWith(`Delivered to ${recipient}`)
       expect(producers(recipient)).toHaveLength(5)
     } finally {
       jest.useRealTimers()
       await tasks.terminateAll()
+      for (const off of unregister) off()
+    }
+  })
+
+  test("images reach a session and a workflow as image parts, and the same text with other images is another message", async () => {
+    const { manager, reader, messaging } = project()
+    const sender = await manager.createChat({ name: "Sender" })
+    const recipient = await manager.createChat({ name: "Recipient" })
+    const workflow = await publishTestWorkflow(manager, { name: "Images", launchedFrom: await workflowParentBinding(manager, { workflowDefinitionId: "fixture-workflow", parentSessionId: sender }) })
+    const delivered: ChatInput[] = []
+    const unregister = [
+      registerLiveSessionControl(reader, { sessionId: recipient, state: async () => "running", deliver: async (input, decide) => { delivered.push(input); return decide("running") }, notify: async () => false }),
+      registerLiveWorkflowControl(reader, { kind: "workflow", workflowId: workflow, handBackMember: async (continueMember) => continueMember(), memberHost: async () => undefined, state: async () => "running", deliver: async (input, decide) => { delivered.push(input); return decide("running") }, notify: async () => false }),
+    ]
+    const first = { type: "image" as const, mediaType: "image/png", data: "AAAA" }
+    const second = { type: "image" as const, mediaType: "image/jpeg", data: "BBBB" }
+    const images = new Map([["img-709e80c88487", first], ["img-09c08a63fc2b", second]])
+    const withImages = (toolUseId: string) => ({ ...context(sender, toolUseId), servedImages: { resolve: (id: string) => images.get(id) } })
+    const tool = createMessageSessionTool(messaging)
+    try {
+      for (const [toolUseId, image] of [["send-1", "img-709e80c88487"], ["send-2", "img-09c08a63fc2b"]] as const) {
+        expect(String((await tool.execute({ target: "session", to: recipient, text: "Look at this.", images: [image] }, withImages(toolUseId))).content)).toStartWith(`Delivered to ${recipient}`)
+      }
+      expect(String((await tool.execute({ target: "session", to: recipient, text: "Look at this.", images: ["img-09c08a63fc2b"] }, withImages("send-3"))).content)).toStartWith(`Not delivered to ${recipient}: you sent it the same text`)
+      expect(String((await tool.execute({ target: "workflow", to: workflow, text: "Use this.", images: ["img-709e80c88487"] }, withImages("send-4"))).content)).toStartWith(`Delivered to workflow ${workflow}`)
+      expect(delivered.map((input) => input.attachments?.map(({ mediaType, data }) => ({ mediaType, data })))).toEqual([
+        [{ mediaType: "image/png", data: "AAAA" }],
+        [{ mediaType: "image/jpeg", data: "BBBB" }],
+        [{ mediaType: "image/png", data: "AAAA" }],
+      ])
+      const refused = await tool.execute({ target: "session", to: recipient, text: "And this.", images: ["img-ffffffffffff"] }, withImages("send-5"))
+      expect(refused.outcome).toBe("error")
+      expect(delivered).toHaveLength(3)
+    } finally {
       for (const off of unregister) off()
     }
   })

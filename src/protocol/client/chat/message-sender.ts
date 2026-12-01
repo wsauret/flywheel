@@ -22,9 +22,11 @@ export function messageSessionLabel(name: string, typeLabel?: string): string {
   return typeLabel === undefined ? name : `${typeLabel} · ${name}`
 }
 
-/** Client-only view adapter for the shared tool disclosure. The original message remains a userMessage in history and on the wire. */
-export function messageDisclosureEntry(block: Pick<UserMessageBlock, "id" | "content" | "timestamp">, from: FrontendMessageSender): ToolEntry {
+/** Client-only view adapter for the shared tool disclosure. The original message remains a userMessage in history and
+ *  on the wire. The entry keeps the number of the message's images, whose previews its open body shows. */
+export function messageDisclosureEntry(block: Pick<UserMessageBlock, "id" | "content" | "timestamp"> & { readonly imageCount?: number }, from: FrontendMessageSender): ToolEntry & { readonly imageCount?: number } {
   return {
+    ...(block.imageCount === undefined ? {} : { imageCount: block.imageCount }),
     kind: "tool", id: block.id, name: "message_session", action: "ui_meta", status: "completed", timestamp: block.timestamp,
     presentation: { name: "Message from", detail: messageSessionLabel(from.name, from.typeLabel) },
     invocationBody: {

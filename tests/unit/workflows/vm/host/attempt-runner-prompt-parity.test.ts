@@ -4,7 +4,7 @@ import { assembleAgentPrompt } from "../../../../../src/workflows/context-bundle
 import { renderWorkflowRequestSection } from "../../../../../src/workflows/context-bundle/workflow-request.js";
 import type { AttemptRow } from "../../../../../src/workflows/view/types.js";
 import type { CapabilityCheck } from "../../../../../src/infra/definitions/capability-text.js";
-import { createAttemptExecutor } from "../../../../../src/workflows/vm/host/attempt-runner.js";
+import { createAttemptExecutor, type AttemptExecutorDeps } from "../../../../../src/workflows/vm/host/attempt-runner.js";
 import { testResolvedAgent } from "../../../../helpers/skill-fixtures.js";
 import { attempt, binding, committedControl, completed, deps, run, skills, workSkill } from "../attempt-runner-test-support.js";
 import { EVERY_CAPABILITY } from "../../../../helpers/attempt-brief.js";
@@ -73,6 +73,28 @@ describe("attempt runner prompt parity", () => {
     expect(contextReads).toBe(1);
     expect(inheritedIntent).toBe("Preserve exact approved intent.");
     expect(userPrompt).not.toContain("Preserve exact approved intent.");
+  });
+
+  // Launch images reach every agent of the run, also one that starts after an earlier agent handed off (PI-INTERACTION-193).
+  it("gives the brief of an agent that starts after launch the images of the launch, then those of each message that reaches it", async () => {
+    const attachments = [{ marker: "[Image #1]", mediaType: "image/png", data: "iVBORw0KGgo=" }];
+    const forwarded = { marker: "[Image #1]", mediaType: "image/jpeg", data: "/9j/4AAQ" };
+    const accumulator = createContextAccumulator();
+    accumulator.seedInput({ workflowDefinitionId: "workflow", userRequest: "Implement secure login.", attachments, timestamp: 1 });
+    accumulator.accumulate({
+      entryId: "phase-attempt", agentName: "Plan", definitionId: "work", workflowDefinitionId: "workflow",
+      recipientAttemptId: null, writes: [], timestamp: 2, handoff: { summary: "planned" },
+    });
+    // A message to the whole workflow reaches every later agent; one to another agent does not.
+    accumulator.address({ key: "msg-1", source: { kind: "parent", name: "Chat" }, text: "Use this screenshot.", attachments: [forwarded], addressedTo: [{ _tag: "workflow" }] }, { position: 3, aggregateId: "workflow" });
+    accumulator.address({ key: "msg-2", source: { kind: "person" }, text: "Only for review.", attachments: [{ marker: "[Image #1]", mediaType: "image/gif", data: "R0lGOD" }], addressedTo: [{ _tag: "agent", nodeId: "other-node", definitionId: "review" }] }, { position: 4, aggregateId: "workflow" });
+    let brief: Awaited<ReturnType<Parameters<AttemptExecutorDeps["worker"]>[1]>> | undefined;
+    await run({
+      worker: async (_row, compose) => { brief = await compose(EVERY_CAPABILITY); return completed(); },
+      context: { getContext: async (recipient) => accumulator.getContext(recipient) },
+    });
+    expect(brief?.attachments).toEqual([...attachments, forwarded]);
+    expect(brief?.userPrompt).toContain("You receive the 1 attachment(s) of this message after this request.");
   });
 
   it("gives an overflow continuation the latest checkpoint and the file edits of its earlier conversations", async () => {

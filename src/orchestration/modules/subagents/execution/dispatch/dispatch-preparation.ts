@@ -17,6 +17,8 @@ import type { PromptKind } from "../../../../agent-runtime/request/prompt/system
 import { CHECKPOINT_TOOL_NAMES } from "../../../../../infra/definitions/agent-assets/session-notes.js"
 import { availableToolNames, isReadOnlyPersona } from "../../../../agent-runtime/request/prompt/persona-tool-rules.js"
 import type { TurnBudget } from "../../../../../infra/definitions/turn-budget.js"
+import type { ChatInput } from "../../../../../infra/substrate/events/chat-input.js"
+import { resolveForwardedImages } from "../../../../agent-runtime/tools/read/forwarded-images.js"
 
 interface PreparedDispatch {
   readonly ok: true
@@ -29,8 +31,9 @@ interface PreparedDispatch {
   readonly maxTurns: TurnBudget
   /** The parent conversation that a fork starts from. */
   readonly forkHistory?: ConversationMessage[]
-  /** The words the child works on: the prompt, which a fork prefixes. */
-  readonly assignment: string
+  /** The words the child works on, the prompt, which a fork prefixes, and
+   *  the images that the call forwards. */
+  readonly assignment: ChatInput
   readonly access: CapabilityAccess
   readonly model?: string
   readonly effort?: AgentOptions["effort"]
@@ -152,6 +155,9 @@ export async function prepareSubagentDispatch(
     }
   }
 
+  const images = await resolveForwardedImages(input.images, context)
+  if (!images.ok) return { ok: false, error: { content: images.error, outcome: "error" } }
+
   const { agentType, prompt, agent, fork, maxTurns } = validation.dispatch
   const availability = deps.definitionAvailability.personas.get(agentType)
   // A continuation keeps the modules its first dispatch was admitted with, but an agent type turned off since then
@@ -216,7 +222,7 @@ export async function prepareSubagentDispatch(
     fork,
     maxTurns,
     ...(forkHistory ? { forkHistory } : {}),
-    assignment: fork ? forkAssignment(prompt) : prompt,
+    assignment: { text: fork ? forkAssignment(prompt) : prompt, ...(images.attachments.length > 0 ? { attachments: images.attachments } : {}) },
     access: admittedAccess,
     model: resolvedModel.model,
     ...(resolvedModel.effort ? { effort: resolvedModel.effort } : {}),

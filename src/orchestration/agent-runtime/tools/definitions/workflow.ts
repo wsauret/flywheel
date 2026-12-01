@@ -5,6 +5,7 @@ import {
 import type { RuntimeTool, RuntimeToolInput } from "../types.js";
 import type { CapabilityCheck } from "../../../../infra/definitions/capability-text.js";
 import type { ModuleRuntimeInvocationTool } from "../../../module-contract/module-seams.js";
+import { FORWARD_IMAGES_GUIDELINE, forwardedImagesSchema } from "../read/forwarded-images.js";
 
 const LAUNCH_DESCRIPTION = "Launch a workflow as a background child of this chat. It keeps running when this chat is interrupted, and its completion or Stop delivers one hidden runtime notification.";
 
@@ -63,6 +64,7 @@ function workflowInputSchema(confirmation: ConfirmationField): RuntimeToolInput 
         type: "object",
         description: "The launch input: one inline JSON object that matches the file's `input` contract. Pass a list that a phase runs `over` inline, never as a file path that an agent reads back. A phase over an empty list runs no agents; declare `min: 1` on a list that must not be empty, and the launch refuses an empty one. To give agents a long prose document, such as a design, write it to a file in your scratch directory and pass its absolute path in a string field that the briefs tell agents to read. Omit it when the file declares no input contract.",
       },
+      images: forwardedImagesSchema("every agent of the run"),
       ...(confirmation === "omitted" ? {} : { confirmation_id: { type: "string", description: CONFIRMATION_ID_DESCRIPTION } }),
     },
     required: confirmation === "required"
@@ -111,7 +113,7 @@ const WORKFLOW_BASE: Pick<RuntimeTool, "name" | "action" | "execution" | "isConc
  *  from `capabilities`, the tree check, so every agent of a tree reads one text. */
 export function createWorkflowTool(deps: LaunchableWorkflowToolDeps & { readonly capabilities: CapabilityCheck }): RuntimeTool {
   const core = createWorkflowToolCore(deps);
-  const promptGuidelines = [...core.promptGuidelines];
+  const promptGuidelines = [...core.promptGuidelines, FORWARD_IMAGES_GUIDELINE];
   if (deps.mode === "on") promptGuidelines.push(ON_GUIDANCE);
   else if (deps.askUserAvailable) promptGuidelines.push(ASK_GUIDANCE);
   return {
@@ -126,6 +128,8 @@ export function createWorkflowTool(deps: LaunchableWorkflowToolDeps & { readonly
       parentToolUseId: context.parentToolUseId,
       conversationId: context.conversationId,
       ...(context.capabilityAccess ? { capabilityAccess: context.capabilityAccess } : {}),
+      ...(context.servedImages ? { servedImages: context.servedImages } : {}),
+      ...(context.availableTools ? { availableTools: context.availableTools } : {}),
     }),
   };
 }

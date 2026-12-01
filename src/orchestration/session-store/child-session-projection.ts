@@ -1,5 +1,6 @@
 import { createEmit } from "../../infra/substrate/events/event-bus.js"
 import { isVisibleMessageBlock, messageSenderOf } from "../../infra/substrate/events/output-blocks.js"
+import { chatInputImages } from "../../infra/substrate/events/chat-input.js"
 import type { AttachChildSessionProjection } from "../module-contract/module-seams.js"
 import { SessionTranscriptProjection } from "../session/conversation/transcript/transcript-projection.js"
 import { SessionEventAdapter } from "./event-adapter.js"
@@ -53,6 +54,7 @@ export function childSessionProjectionAttachment(store: Pick<SessionStore, "open
       },
       queueUserMessage(message) {
         const from = messageSenderOf(message.producer)
+        const images = message.invocation ? [] : chatInputImages(message)
         emit("agent.message.injected", {
           sessionId: input.sessionId,
           data: {
@@ -62,6 +64,7 @@ export function childSessionProjectionAttachment(store: Pick<SessionStore, "open
             ...(message.submissionIds?.length ? { submissionIds: message.submissionIds } : {}),
             ...(message.dispatchIds?.length ? { dispatchIds: message.dispatchIds } : {}),
             ...(from ? { from } : {}),
+            ...(images.length ? { images } : {}),
           },
         })
       },

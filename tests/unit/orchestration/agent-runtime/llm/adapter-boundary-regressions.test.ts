@@ -321,13 +321,13 @@ const remindedGreeting: ConversationMessage[] = [{ kind: "user", content: "Say h
 
 describe("Anthropic content refusals", () => {
   it.each(ENTRIES.flatMap((entry): LocatedCase[] => [
-    { entry, name: "native route", history: twoReads([{ type: "text", text: "b" }, imagePart]), path: "messages.2.content.1.tool_result.content.1.image.source.base64", id: "toolu_b", partIndex: 1 },
-    { entry, name: "native route behind the per-turn effort message", history: twoReads([{ type: "text", text: "b" }, imagePart]), path: "messages.3.content.1.tool_result.content.1.image.source.base64", id: "toolu_b", partIndex: 1, effort: true },
-    { entry, name: "Claude engine, which adds a message after the first", history: twoReads([{ type: "text", text: "b" }, imagePart]), path: "messages.3.content.1.tool_result.content.1.image.source.base64", id: "toolu_b", partIndex: 1, engine: true },
-    { entry, name: "reminders after the tool results on the Claude engine", history: twoReads([{ type: "text", text: "b" }, imagePart], undefined, sameProvider, [reminder]), path: "messages.3.content.1.tool_result.content.1.image.source.base64", id: "toolu_b", partIndex: 1, engine: true },
-    { entry, name: "an earlier reminder, which the Claude engine sends as its own message", history: [...remindedGreeting, ...twoReads([{ type: "text", text: "b" }, imagePart])], path: "messages.6.content.1.tool_result.content.1.image.source.base64", id: "toolu_b", partIndex: 1, engine: true },
-    { entry, name: "a whitespace text part that the wire drops (probe d4)", history: twoReads([{ type: "text", text: "  " }, imagePart, imagePart]), path: "messages.2.content.1.tool_result.content.0.image.source.base64", id: "toolu_b", partIndex: 1 },
-    { entry, name: "a foreign call id that the request rewrites", history: twoReads([{ type: "text", text: "b" }, imagePart], ["fc/a", "fc/b"], otherProvider), path: "messages.2.content.1.tool_result.content.1.image.source.base64", id: "fc/b", partIndex: 1 },
+    { entry, name: "native route", history: twoReads([{ type: "text", text: "b" }, imagePart]), path: "messages.2.content.1.tool_result.content.2.image.source.base64", id: "toolu_b", partIndex: 1 },
+    { entry, name: "native route behind the per-turn effort message", history: twoReads([{ type: "text", text: "b" }, imagePart]), path: "messages.3.content.1.tool_result.content.2.image.source.base64", id: "toolu_b", partIndex: 1, effort: true },
+    { entry, name: "Claude engine, which adds a message after the first", history: twoReads([{ type: "text", text: "b" }, imagePart]), path: "messages.3.content.1.tool_result.content.2.image.source.base64", id: "toolu_b", partIndex: 1, engine: true },
+    { entry, name: "reminders after the tool results on the Claude engine", history: twoReads([{ type: "text", text: "b" }, imagePart], undefined, sameProvider, [reminder]), path: "messages.3.content.1.tool_result.content.2.image.source.base64", id: "toolu_b", partIndex: 1, engine: true },
+    { entry, name: "an earlier reminder, which the Claude engine sends as its own message", history: [...remindedGreeting, ...twoReads([{ type: "text", text: "b" }, imagePart])], path: "messages.6.content.1.tool_result.content.2.image.source.base64", id: "toolu_b", partIndex: 1, engine: true },
+    { entry, name: "a whitespace text part that the wire drops (probe d4)", history: twoReads([{ type: "text", text: "  " }, imagePart, imagePart]), path: "messages.2.content.1.tool_result.content.1.image.source.base64", id: "toolu_b", partIndex: 1 },
+    { entry, name: "a foreign call id that the request rewrites", history: twoReads([{ type: "text", text: "b" }, imagePart], ["fc/a", "fc/b"], otherProvider), path: "messages.2.content.1.tool_result.content.2.image.source.base64", id: "fc/b", partIndex: 1 },
   ]))("names the canonical tool result part: $name ($entry)", async ({ entry, history, path, id, partIndex, effort, engine }) => {
     const failure = await refusalOf(entry, history, `${path}: ${D1_REASON}`, engine ? { preparedBlock: engineBlockLocation } : {}, { reasoningEffort: effort ? "low" : "off" });
     expect(failure.failure._tag).toBe("InvalidRequestFailure");
@@ -350,8 +350,8 @@ describe("Anthropic content refusals", () => {
   });
 
   it.each(ENTRIES.flatMap((entry): UnlocatedCase[] => [
-    { entry, name: "the message that holds the Claude engine's copy of earlier reminders", history: [...remindedGreeting, ...twoReads([{ type: "text", text: "b" }, imagePart])], message: `messages.4.content.1.tool_result.content.1.image.source.base64: ${D1_REASON}`, engine: true },
-    { entry, name: "the Claude engine's own section message", history: twoReads([{ type: "text", text: "b" }, imagePart]), message: `messages.1.content.1.tool_result.content.1.image.source.base64: ${D1_REASON}`, engine: true },
+    { entry, name: "the message that holds the Claude engine's copy of earlier reminders", history: [...remindedGreeting, ...twoReads([{ type: "text", text: "b" }, imagePart])], message: `messages.4.content.1.tool_result.content.2.image.source.base64: ${D1_REASON}`, engine: true },
+    { entry, name: "the Claude engine's own section message", history: twoReads([{ type: "text", text: "b" }, imagePart]), message: `messages.1.content.1.tool_result.content.2.image.source.base64: ${D1_REASON}`, engine: true },
     { entry, name: "a path whose wire part has another kind", history: twoReads([{ type: "text", text: "b" }, imagePart]), message: `messages.2.content.1.tool_result.content.0.image.source.base64: ${D1_REASON}` },
     { entry, name: "a wire placeholder for an image that the model cannot read", history: twoReads([{ type: "text", text: "b" }, imagePart]), message: "messages.2.content.1.tool_result.content.1.text: The text is invalid", model: textOnlyModel },
     { entry, name: "a user attachment", history: [{ kind: "user", content: [{ type: "text", text: "Look." }, imagePart] }], message: `messages.0.content.1.image.source.base64: ${D1_REASON}` },

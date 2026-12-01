@@ -41,7 +41,7 @@ function initialized(phases: readonly unknown[]) {
   return root
 }
 
-function history() {
+function history(seed = buildContextInputSeededFact("recovery", "Original task")) {
   const db = new Database(":memory:")
   databases.push(db)
   const inserter = createSqliteEventInserter(db)
@@ -53,7 +53,7 @@ function history() {
   append([root])
   const companions = [
     parseWorkflowSessionFact({ type: "queue.deleted", version: 1, actor: "flywheel", payload: {} }),
-    buildContextInputSeededFact("recovery", "Original task"),
+    seed,
   ]
   const commit = (result: ReturnType<typeof transitionDecodedWorkflow>) => {
     const composed = composeWorkflowProposal(result, companions)
@@ -119,6 +119,27 @@ describe("semantic workflow recovery basis", () => {
     expect(guarded[0]).toMatchObject({ type: "workflow.control.recovered", payload: {
       control: { attempts: control.attempts },
     } })
+  })
+
+  // Every seed version that carries structured input gives it back to the recompiled launch.
+  it.each([
+    ["2", buildContextInputSeededFact("recovery", "Original task", { ticket: 7 })],
+    ["3", buildContextInputSeededFact("recovery", "Original task", { ticket: 7 }, "Keep the intent.")],
+    ["4", buildContextInputSeededFact("recovery", "Original task", { ticket: 7 }, undefined, [{ marker: "[Image #1]", mediaType: "image/png", data: "iVBORw0KGgo=" }])],
+  ])("prepares a Restart with the structured input of a version %s seed", async (version, seed) => {
+    expect(String(seed.version)).toBe(version)
+    const { reader, control } = history(seed)
+    const inputs: unknown[] = []
+    await commitWorkflowRecovery({
+      sessionId: "session", timestamp: new Date(1).toISOString(), reader: asAsyncEventReadSurface(reader),
+      writer: { ...createMemoryStore([]), appendBatchGuarded: async () => ({ kind: "conflict", conflict: { aggregateId: "workflow:session", expectedSeq: 0, actualSeq: 1 } }) },
+      runtimeIdentity: async () => ({ version: "test", buildId: "test" }),
+      prepare: async (_basis, input) => {
+        inputs.push(input)
+        return { control, resolvedAgents: resolveWorkflowAgents(definitionOf(HISTORY_PHASES)) }
+      },
+    })
+    expect(inputs).toEqual([{ ticket: 7 }])
   })
 
   it("retains executing control verbatim in current roots without weakening historical v1", () => {

@@ -12,6 +12,9 @@ import { applyHistoryLowering, lowerProviderHistory, planHistoryLowering, type P
 import { stableSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import type { ConversationMessage } from "../../../../../../src/infra/providers/llm/conversation/conversation-message.js";
 import { chatCompletionsRequestBody } from "../_wire-fixtures.js";
+import { createServedImages, imageLabel } from "../../../../../../src/orchestration/agent-runtime/llm/image-ids.js";
+import { chatCompletionsTarget, toChatCompletionsMessages } from "../../../../../../src/orchestration/agent-runtime/llm/adapters/chat-completions/chat-completions-messages.js";
+import type { StreamOptions } from "../../../../../../src/orchestration/agent-runtime/llm/types.js";
 
 const UPSTREAM_MODEL_REQUEST = resolve("inspiration/opencode/packages/core/src/session/model-request.ts");
 const NOTE_REPLACEMENT = ["to reduce the request size", "to stay within the model's image limit"] as const;
@@ -138,6 +141,29 @@ describe("replayed images past the model's image limit", () => {
       debug.mockRestore();
       info.mockRestore();
     }
+  });
+
+  test("the calls of a request resolve the ids of the images that it sent, never of the images that its limit replaced", async () => {
+    const client = asModelClient({
+      ...fakeAttempt("openrouter", "deepseek-v4.1-flash"),
+      async *streamWithTools(options: StreamOptions) {
+        toChatCompletionsMessages(options.messages, true, chatCompletionsTarget("openrouter", "deepseek-v4.1-flash"), undefined, options.labelImage);
+        yield { kind: "done", stopReason: "end_turn" } as const;
+      },
+    });
+    const servedImages = createServedImages();
+    const messages = screenshots(31);
+    await streamAssistantTurn({
+      client, executionCwd: "/scratch", interactionProfile: DEFAULT_MODEL_INTERACTION_PROFILE,
+      messages, tools: [], systemPrompt: stableSystemPrompt("system"),
+      reasoningEffort: undefined, signal: undefined, cacheRetention: undefined,
+      providerSessionKey: undefined, promptCacheKey: undefined, providerOptions: undefined, requestAudit: undefined,
+      staleMasking: undefined, turn: 1, messageCount: messages.length,
+      estimatedContextTokens: 0, onEvent: () => {}, servedImages,
+    });
+    const idOf = (index: number) => /img-[0-9a-f]{12}/.exec(imageLabel({ type: "image", mediaType: "image/png", data: `image-${index}` }))?.[0] ?? "";
+    expect(servedImages.resolve(idOf(15))).toBeUndefined();
+    expect(servedImages.resolve(idOf(16))).toEqual({ type: "image", mediaType: "image/png", data: "image-16" });
   });
 
   test.skipIf(!existsSync(UPSTREAM_MODEL_REQUEST))("the note is the upstream IMAGE_REMOVED text with only the recorded replacement", () => {

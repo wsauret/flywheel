@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 
+import { MessageImages } from "../message-images.js"
 import type { ToolStreamingText } from "@infra/substrate/events/output-blocks"
 import { blockIdentity } from "../../../../protocol/transcript/block-identity.js"
 import { getToolDisplay } from "@infra/substrate/output/tools/tool-display-registry.js"
@@ -118,6 +119,9 @@ export function ToolRow(props: ToolRowProps) {
   // next toggle.
   createEffect(() => {
     if (outputExpanded() && (remoteContentOmitted() > 0 || remoteInvocationOmitted() > 0)) props.onHydrateBody?.(identity())
+  })
+  createEffect(() => {
+    if (outputExpanded() && (props.tool.imageCount ?? 0) > 0 && props.tool.images === undefined) props.onHydrateBody?.(identity())
   })
 
   const handleClick = () => {
@@ -338,8 +342,9 @@ export function ToolRow(props: ToolRowProps) {
         </box>
       </Show>
       <Show when={hasExpandableOutput() && outputExpanded()}>
-        <box ref={toggle.body} paddingLeft={props.padLeft ?? 1}>
+        <box ref={toggle.body} paddingLeft={props.padLeft ?? 1} flexDirection="column">
           <text ref={bindStyledTextContent(outputContent)} wrapMode="word" />
+          <MessageImages images={props.tool.images} />
         </box>
       </Show>
     </box>

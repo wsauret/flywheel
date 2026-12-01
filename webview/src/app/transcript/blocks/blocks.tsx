@@ -24,7 +24,7 @@ import { turnFoldSummary } from "../../../client/session/residents/turn-folds.js
 import type { SessionReadingSource } from "./agents/session-reading.js"
 import { renderCode, renderDiff } from "./text/markdown.js"
 import { Markdown } from "./text/markdown-view.js"
-import { UserMessage } from "./message/message.js"
+import { MessageImagePreviews, UserMessage } from "./message/message.js"
 import { formatClock } from "../../../client/format/format-time.js"
 import { writeSyntaxPresentation } from "./text/write-syntax.js"
 import "../../../styles/blocks.css"
@@ -363,6 +363,8 @@ export function createToolPresentation(props: ToolProps) {
   // way a subagent's compact rows do in the terminal, and a three-file patch
   // reads as more than a bare "Edit".
   const detail = () => toolRowDetail(props.entry, activity().active) || fileChangeDetail(fileChangeBody())
+  // The disclosure entry of a session message carries the number of its images (`messageDisclosureEntry`).
+  const imageCount = () => "imageCount" in props.entry && typeof props.entry.imageCount === "number" ? props.entry.imageCount : 0
   const hidesMessageOutput = () => props.entry.name === "message_session"
     && (invocationBody() !== undefined || (props.entry.invocationBodyOmittedBytes ?? 0) > 0 || props.entry.status === "error" || props.entry.status === "blocked")
 
@@ -401,6 +403,7 @@ export function createToolPresentation(props: ToolProps) {
       || hydrated() !== undefined
       || fileChangeBody().kind !== "unavailable"
       || (props.entry.name === "message_session" && (props.entry.status === "error" || props.entry.status === "blocked"))
+      || imageCount() > 0
     )
 
   const diffBody = () => hydrated()?.diff ?? props.entry.diff
@@ -434,7 +437,7 @@ export function createToolPresentation(props: ToolProps) {
     setTimeout(() => setAwaitingHydration(false), 4000)
   }
   createEffect(() => {
-    if (!hasEvidenceReference() && hasBody() && open() && anyOmitted() && hydrated() === undefined && !hydrationRequested) requestHydration()
+    if (!hasEvidenceReference() && hasBody() && open() && (anyOmitted() || imageCount() > 0) && hydrated() === undefined && !hydrationRequested) requestHydration()
   })
 
   const expand = () => {
@@ -534,6 +537,7 @@ export function createToolPresentation(props: ToolProps) {
               return <pre class="code" classList={{ "message-text": props.entry.name === "message_session" }} innerHTML={html()} />
             }}
           </Show>
+          <MessageImagePreviews images={hydrated()?.images} />
           <Show when={fileChangeBody().kind !== "unavailable"}>
             <FileDiff
               body={fileChangeBody()}

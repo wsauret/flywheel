@@ -43,7 +43,6 @@ export function UserMessage(props: {
   /** Present for a local message: `notice` says that it is not delivered or not confirmed, and why. */
   delivery?: { readonly notice: string | undefined; readonly onEdit: () => void }
 }) {
-  const [viewing, setViewing] = createSignal<{ image: NonNullable<HydratedOutputBlockBody["images"]>[number]; label: string }>()
   const imageBodyId = createMemo(() => props.block.imageCount ? props.block.id : undefined)
   createEffect(on(
     imageBodyId,
@@ -73,24 +72,7 @@ export function UserMessage(props: {
             </div>
           )}
         </Show>
-        <Show when={props.body?.images?.length}>
-          <div class="user-images">
-            <For each={props.body?.images}>
-              {(image, index) => (
-                <button class="image-preview" aria-label={`View Image #${index() + 1}`}
-                  onClick={() => setViewing({ image, label: `Image #${index() + 1}` })}>
-                <img
-                  src={`data:${image.mediaType};base64,${image.data}`}
-                  alt={`Image #${index() + 1}`}
-                  loading="lazy"
-                  decoding="async"
-                  onLoad={() => props.onImageLoad?.()}
-                />
-                </button>
-              )}
-            </For>
-          </div>
-        </Show>
+        <MessageImagePreviews images={props.body?.images} onImageLoad={props.onImageLoad} />
         <Show when={props.delivery?.notice} fallback={<Show when={props.block.pending}><div class="user-delivery">Queued</div></Show>}>
           {(notice) => (
             <div class="user-delivery failed">
@@ -101,7 +83,32 @@ export function UserMessage(props: {
         </Show>
       </div>
       </Show>
-      <Show when={viewing()} keyed>{(selection) => <ImageViewer image={selection.image} label={selection.label} onClose={() => setViewing(undefined)} />}</Show>
     </div>
   )
+}
+
+/** The previews of the images of a message, in attachment order; a click opens one in the viewer. */
+export function MessageImagePreviews(props: { images: HydratedOutputBlockBody["images"]; onImageLoad?: (() => void) | undefined }) {
+  const [viewing, setViewing] = createSignal<{ image: NonNullable<HydratedOutputBlockBody["images"]>[number]; label: string }>()
+  return <>
+    <Show when={props.images?.length}>
+      <div class="user-images">
+        <For each={props.images}>
+          {(image, index) => (
+            <button class="image-preview" aria-label={`View Image #${index() + 1}`}
+              onClick={() => setViewing({ image, label: `Image #${index() + 1}` })}>
+            <img
+              src={`data:${image.mediaType};base64,${image.data}`}
+              alt={`Image #${index() + 1}`}
+              loading="lazy"
+              decoding="async"
+              onLoad={() => props.onImageLoad?.()}
+            />
+            </button>
+          )}
+        </For>
+      </div>
+    </Show>
+    <Show when={viewing()} keyed>{(selection) => <ImageViewer image={selection.image} label={selection.label} onClose={() => setViewing(undefined)} />}</Show>
+  </>
 }

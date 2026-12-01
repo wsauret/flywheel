@@ -1,4 +1,4 @@
-import { TOOL_PREVIEW_LINE_LIMIT } from "@infra/substrate/events/output-blocks"
+import { TOOL_PREVIEW_LINE_LIMIT, type UserMessageImage } from "@infra/substrate/events/output-blocks"
 import type { FrontendToolEntry } from "../../../protocol/runtime/app-service-types.js"
 import { foldReadRuns, mergeableRead, readRowLabel, type ReadRun } from "../../../protocol/client/chat/transcript/tool-run-category.js"
 
@@ -10,6 +10,9 @@ type ToolEntryDetailSegment = {
 export type ToolRenderEntry = FrontendToolEntry & {
   /** Native identity when a session message uses a tool disclosure. */
   disclosureId?: string
+  /** The images of that session message, once hydrated (`messageDisclosureEntry` counts them in `imageCount`). */
+  images?: readonly UserMessageImage[]
+  imageCount?: number
   detailSegments?: readonly ToolEntryDetailSegment[]
   /** Raw children folded into this row (merged read runs); absent means 1.
    *  The agent-group header uses it to convert shown rows back into raw

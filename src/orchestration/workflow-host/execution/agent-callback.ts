@@ -55,7 +55,7 @@ import { historicalWorkerTaskRootId } from "../attempt/historical-worker-task.js
 import { awaitPlannedChildResumes } from "../../session/control/planned-session-continuation.js"
 import { createWorkflowTurnInterruptions, type WorkflowTurnInterruptions } from "./turn-interruptions.js"
 import type { RuntimeEvent } from "../../../infra/substrate/runtime-facts/runtime-event-types.js"
-import { briefEntryId, recordedEntryText } from "../../session/conversation/tree/brief-entry.js"
+import { briefEntryId, recordedEntryBrief } from "../../session/conversation/tree/brief-entry.js"
 import { createToolUseCounter } from "../../../infra/substrate/runtime-facts/runtime-tool-records.js"
 import { conversationToolUseIds } from "../started-agent-states.js"
 import { openChildExecutionResources, type ChildExecutionResources } from "../../chat/children/child-execution-resources.js"
@@ -499,7 +499,7 @@ export function createWorkerCallback(
         }),
         memorySnapshot,
         moduleSelection: () => opts.moduleSelection,
-        standingBrief: async () => recordedEntryText(await treeWriter.getState(), briefEntry),
+        standingBrief: async () => recordedEntryBrief(await treeWriter.getState(), briefEntry),
         conversation: {
           kind: "durable-tree",
           sessionId, conversationId,
@@ -608,7 +608,7 @@ export function createWorkerCallback(
     userPrompt = brief.userPrompt
     task = personaTask(persona, brief.task, capabilities)
     reopenedFailure = brief.reopenedFailure
-    if (fresh) await treeWriter.commitSystemTurn([userPrompt, task].filter(Boolean).join("\n\n"), briefEntry)
+    if (fresh) await treeWriter.commitSystemTurn({ text: [userPrompt, task].filter(Boolean).join("\n\n"), ...(brief.attachments === undefined ? {} : { attachments: brief.attachments }) }, briefEntry)
     await resources.attach(opts.attachChildProjection)
     reportToolUses()
     const initialEnd = await readChatTurnEndEvidence(opts.projectionReader, conversationId)

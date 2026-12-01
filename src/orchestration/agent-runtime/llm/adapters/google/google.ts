@@ -116,6 +116,7 @@ export async function createGoogleAdapter(
           provider: "google",
           model: modelId,
           supportsImages: supportsGoogleImages(info),
+          ...(options.labelImage === undefined ? {} : { labelImage: options.labelImage }),
         }, options.messages);
 
         const googleOpts = options.providerOptions?.google;

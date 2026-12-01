@@ -1,3 +1,4 @@
+import { queuedInputMessage } from "../../../../../src/orchestration/session/conversation/queued-user-inputs.js";
 import { applyHistoryLowering, lowerProviderHistory, planHistoryLowering } from "../../../../../src/orchestration/agent-runtime/llm/history/provider-history.js";
 import { describe, expect, test } from "bun:test";
 import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js";
@@ -69,6 +70,13 @@ describe("canonical shell replay", () => {
       const text = [`<session_message from="child-1" name="Root" relation="${relation}" waits="${waits}">`, "Which parser?", "</session_message>", line].join("\n");
       expect(toAnthropicMessagesRequest(anthropic, message)).toEqual(toAnthropicMessagesRequest(anthropic, [{ kind: "user", content: text }]));
     }
+    // A forwarded message keeps its images after its enveloped text (PI-INTERACTION-193).
+    const image = { type: "image" as const, mediaType: "image/png", data: "iVBORw0KGgo=" };
+    const forwarded = queuedInputMessage({ key: "forwarded-1",
+      text: "Which parser?", attachments: [{ marker: "[Image #1]", mediaType: "image/png", data: "iVBORw0KGgo=" }],
+      producer: { ...producer, envelope: { name: "Parser \"fix\"", relation: "child", waits: false, personWords: "use the old one" } },
+    });
+    expect(lowerProviderHistory([forwarded], anthropic)).toEqual([{ ...forwarded, content: [{ type: "text", text: expected }, image] }]);
     // A message stored before the envelope existed reads as its text.
     const older: ConversationMessage[] = [{ kind: "user", content: "Which parser?", producer }];
     expect(toAnthropicMessagesRequest(anthropic, older)).toEqual(toAnthropicMessagesRequest(anthropic, [{ kind: "user", content: "Which parser?" }]));
@@ -263,7 +271,9 @@ describe("OpenAI Responses converter", () => {
     const fnOut = converted.find((item) => item.type === "function_call_output");
     if ((fnOut?.type !== "function_call_output" && fnOut?.type !== "custom_tool_call_output") || !Array.isArray(fnOut.output)) throw new Error("expected multimodal tool output");
     expect(fnOut.output).toEqual([
+      { type: "input_text", text: "[image id img-709e80c88487]" },
       { type: "input_image", image_url: "data:image/png;base64,AAAA", detail: "auto" },
+      { type: "input_text", text: "[image id img-09c08a63fc2b]" },
       { type: "input_image", image_url: "data:image/jpeg;base64,BBBB", detail: "auto" },
     ]);
   });
@@ -322,7 +332,7 @@ describe("OpenAI Responses canonical identities", () => {
     expect(calls.every((item) => item.id?.startsWith("fc_") && item.id.length <= 64)).toBe(true);
     const imageOutput = converted.find((item) => item.type === "function_call_output");
     if (imageOutput?.type !== "function_call_output") throw new Error("expected function output");
-    expect(imageOutput.output).toEqual([{ type: "input_image", image_url: "data:image/png;base64,AAAA", detail: "auto" }]);
+    expect(imageOutput.output).toEqual([{ type: "input_text", text: "[image id img-709e80c88487]" }, { type: "input_image", image_url: "data:image/png;base64,AAAA", detail: "auto" }]);
   });
 
   test("assistant text without a replay signature gets a deterministic bounded message ID", () => {
@@ -550,3 +560,30 @@ describe("provider history after a model switch", () => {
   });
 });
 
+
+describe("image id labels", () => {
+  const attachment: ConversationMessage[] = [{ kind: "user", content: [{ type: "text", text: "look" }, { type: "image", mediaType: "image/png", data: "AAAA" }] }];
+  const label = "[image id img-709e80c88487]";
+
+  test("each conversion sends a user image right after its id label", () => {
+    const anthropicBlocks = toAnthropicMessagesRequest({ ...anthropic, cacheRetention: "none", supportsImages: true }, attachment).messages[0]?.content;
+    expect(anthropicBlocks).toEqual([
+      { type: "text", text: "look" },
+      { type: "text", text: label },
+      { type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } },
+    ]);
+    const responses = toOpenAIResponsesRequestInput({ ...openai, supportsImages: true }, attachment).input[0];
+    expect(responses).toMatchObject({ role: "user", content: [
+      { type: "input_text", text: "look" },
+      { type: "input_text", text: label },
+      { type: "input_image", image_url: "data:image/png;base64,AAAA", detail: "auto" },
+    ] });
+    const googleParts = toGoogleGenerativeAiRequest({ accessProvider: "google_api", provider: "google", model: "gemini-3-pro", supportsImages: true }, attachment)[0]?.parts;
+    expect(googleParts).toEqual([{ text: "look" }, { text: label }, { inlineData: { mimeType: "image/png", data: "AAAA" } }]);
+  });
+
+  test("an image that a model cannot read gets no label", () => {
+    const blocks = toAnthropicMessagesRequest({ ...anthropic, cacheRetention: "none", supportsImages: false }, attachment).messages[0]?.content;
+    expect(JSON.stringify(blocks)).not.toContain("image id");
+  });
+});

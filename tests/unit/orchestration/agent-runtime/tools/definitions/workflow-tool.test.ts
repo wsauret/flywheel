@@ -151,6 +151,27 @@ describe("createWorkflowTool", () => {
     expect(calls).toHaveLength(3);
   });
 
+  // Launch images reach every agent of the run (PI-INTERACTION-193).
+  it("resolves `images` from the request that made the call into the launch, and refuses an unknown image before calling the workflow host", async () => {
+    const calls: ModelWorkflowLaunch[] = [];
+    const tool = createWorkflowTool(makeDeps({
+      startWorkflow: async (launch) => {
+        calls.push(launch);
+        return { workflowId: "run-1", parentSessionId: "parent", done: Promise.resolve({ status: "completed" as const, content: "done" }), terminate: async () => {}, interruption: NOT_INTERRUPTED, stepModels: AGENT_MODELS };
+      },
+    }));
+    const image = { type: "image", mediaType: "image/png", data: "iVBORw0KGgo=" } as const;
+    const context = makeToolContext({ toolUseId: "tc_img", conversationId: "conv-1", servedImages: { resolve: (id) => id === "img-0123456789ab" ? image : undefined } });
+
+    await tool.execute({ source: SOURCE, description: "Fix the layout", images: ["img-0123456789ab"] }, context);
+    expect(calls.map((launch) => launch.attachments)).toEqual([[{ marker: "[Image #1]", mediaType: "image/png", data: "iVBORw0KGgo=" }]]);
+
+    const refused = await tool.execute({ source: SOURCE, description: "Fix the layout", images: ["img-ffffffffffff"] }, context);
+    expect(refused).toMatchObject({ outcome: "error", content: expect.stringContaining("No image with id img-ffffffffffff") });
+    expect(calls).toHaveLength(1);
+    expect(tool.inputSchema.properties).toMatchObject({ images: { type: "array", items: { type: "string" } } });
+  });
+
   it("advertises optional file input with a single object source schema", () => {
     const tool = createWorkflowTool(makeDeps());
     expect(tool.inputSchema).toMatchObject({ type: "object", properties: { input: { type: "object" } } });

@@ -1,4 +1,5 @@
 import { imageOmittedPlaceholder, splitToolOutputParts } from "../../../../infra/providers/llm/tool-output-part-schema.js";
+import { imageLabel, type ImageLabeler } from "../image-ids.js";
 import type { ReasoningEffort } from "../../../../infra/providers/llm/models/models.js";
 import { pairToolResultsForProvider } from "../../../session/conversation/tree/provider-tool-pairing.js";
 import { lowerProviderHistory, type ProviderHistoryTarget } from "../history/provider-history.js";
@@ -10,6 +11,7 @@ import { deterministicMessageId, ProviderIdConversionError, ProviderIdNormalizer
 interface OpenAIResponsesConversionOptions extends ProviderHistoryTarget {
   supportsImages?: boolean;
   customToolNames?: ReadonlySet<string>;
+  labelImage?: ImageLabeler;
 }
 
 /** How a request whose route and model take an appended configuration update sends a change of effort
@@ -69,7 +71,7 @@ function convertOpenAIUserContent(content: string | ContentBlock[], options: Ope
       blocks.push({ type: "input_text", text: sanitizeSurrogates(block.text) });
     } else if (block.type === "image") {
       if (options.supportsImages) {
-        blocks.push({ type: "input_image", image_url: `data:${block.mediaType};base64,${block.data}`, detail: "auto" });
+        blocks.push({ type: "input_text", text: (options.labelImage ?? imageLabel)(block) }, { type: "input_image", image_url: `data:${block.mediaType};base64,${block.data}`, detail: "auto" });
       } else {
         // Non-vision models reject image parts; the placeholder tells the
         // model an image was present (same contract as tool-result images).
@@ -306,7 +308,10 @@ function appendOpenAIToolResult(
   const output: string | OpenAIResponseContent[] = split.images.length > 0
     ? [
         ...(text ? [{ type: "input_text" as const, text }] : []),
-        ...split.images.map((part) => ({ type: "input_image" as const, image_url: `data:${part.mediaType};base64,${part.data}`, detail: "auto" as const })),
+        ...split.images.flatMap((part) => [
+          { type: "input_text" as const, text: (options.labelImage ?? imageLabel)(part) },
+          { type: "input_image" as const, image_url: `data:${part.mediaType};base64,${part.data}`, detail: "auto" as const },
+        ]),
       ]
     : text || "(no tool output)";
   const ids = wireCallIds.get(message.toolUseId);

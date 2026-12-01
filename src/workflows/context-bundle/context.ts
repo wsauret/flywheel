@@ -7,6 +7,8 @@ import { ArtifactContractSchema, USER_REQUEST_ARTIFACT_ID } from "../schema/arti
 import { AddressedAddendumSchema, HandoffEntrySchema, RequestAddendumSchema, type AddressedAddendum, type HandoffEntry, type ItemScope, type RecipientScope, type RequestAddendum } from "./context-facts.js";
 import { WorkflowInputValueSchema, type WorkflowInputValue } from "../output-contract/compile.js";
 import type { AgentRead } from "../schema/workflow-schema.js";
+import { ChatAttachmentSchema } from "../../infra/substrate/events/chat-input-schema.js";
+import type { ChatAttachment } from "../../infra/substrate/events/chat-input.js";
 
 /** Transient contract a blocked attempt wrote instead of its declared durable
  *  artifacts: the blocker report reached the immediate next attempt, the one
@@ -25,7 +27,7 @@ export const JOIN_EXPANSION_CAP_BYTES = 64 * 1024;
 export type { HandoffEntry } from "./context-facts.js";
 
 /** The launch seed in the artifact index: the verbatim request, and the
- *  structured input when the launch passed one. */
+ *  structured input and the images when the launch passed them. */
 const WorkflowInputArtifactIndexEntrySchema = Schema.Struct({
   id: Schema.Literal(USER_REQUEST_ARTIFACT_ID),
   origin: Schema.Literal("workflow_input"),
@@ -33,6 +35,7 @@ const WorkflowInputArtifactIndexEntrySchema = Schema.Struct({
   value: Schema.String,
   input: Schema.optionalKey(WorkflowInputValueSchema),
   inheritedIntent: Schema.optionalKey(Schema.NonEmptyString),
+  attachments: Schema.optionalKey(Schema.Array(ChatAttachmentSchema)),
   timestamp: Schema.Number,
 });
 
@@ -75,6 +78,8 @@ export interface WorkflowRequest {
   readonly original: string;
   readonly input?: WorkflowInputValue;
   readonly inheritedIntent?: string;
+  /** The images of the launch, which open every agent of the run. */
+  readonly attachments?: readonly ChatAttachment[];
   readonly addenda: readonly ContextAddendum[];
 }
 
@@ -180,6 +185,7 @@ interface WorkflowInputSeed {
    *  request only. */
   input?: WorkflowInputValue;
   inheritedIntent?: string;
+  attachments?: readonly ChatAttachment[];
   timestamp: number;
 }
 
@@ -389,6 +395,7 @@ export function createContextAccumulator(): ContextAccumulator {
       value: input.userRequest,
       ...(input.input === undefined ? {} : { input: input.input }),
       ...(input.inheritedIntent === undefined ? {} : { inheritedIntent: input.inheritedIntent }),
+      ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
       timestamp: input.timestamp,
     });
   }
@@ -689,6 +696,7 @@ export function createContextAccumulator(): ContextAccumulator {
       original: seed.value,
       ...(seed.input === undefined ? {} : { input: seed.input }),
       ...(seed.inheritedIntent === undefined ? {} : { inheritedIntent: seed.inheritedIntent }),
+      ...(seed.attachments === undefined ? {} : { attachments: seed.attachments }),
       addenda: visibleAddenda(recipient, settled, exclusions),
     };
     return {

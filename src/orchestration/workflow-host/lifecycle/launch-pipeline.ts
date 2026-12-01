@@ -140,7 +140,7 @@ export function createWorkflowLaunchPipeline(
    *  any. A launch of a workflow file names `file`, so a refusal of its flow
    *  or of its input contract is located in the file and tells the author
    *  how to repair it. */
-  async function prepare(intent: Pick<ModelWorkflowLaunchRequest, "description" | "launchCwd" | "input">, origin: ModelWorkflowLaunchOrigin, admission: Admitted, file: PathWorkflowLaunch): Promise<Preparation> {
+  async function prepare(intent: Pick<ModelWorkflowLaunchRequest, "description" | "launchCwd" | "input" | "attachments">, origin: ModelWorkflowLaunchOrigin, admission: Admitted, file: PathWorkflowLaunch): Promise<Preparation> {
     const { chatSessionId: parentSessionId, conversationId: parentConversationId } = origin
     const { workflow } = admission
     const definitionRevision = admission.availability.definitionRevision
@@ -182,6 +182,7 @@ export function createWorkflowLaunchPipeline(
         projectRoot,
         definitionRevision,
         ...(intent.input === undefined ? {} : { input: intent.input }),
+        ...(intent.attachments === undefined ? {} : { attachments: intent.attachments }),
         verification: file.verification.result,
         warnings: launchWarningLines(file),
         buildDefinitionLineageFacts: deps.buildDefinitionLineageFacts,

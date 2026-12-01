@@ -33,6 +33,7 @@ import type { LlmToolOutputPart } from "../../../../infra/providers/llm/tool-out
 import { interruptedToolText } from "../../../session/conversation/tree/provider-tool-pairing.js";
 import { prepareToolCall, type ExecutionAdmission, type PreparedToolCall, type ToolExecutionGate } from "../../tools/dispatch/tool-dispatch.js";
 import { createNestedToolDispatchBatch, createNestedToolFactPublisher, executeDispatchedTool } from "../../tools/dispatch/nested-tool-dispatch.js";
+import { createServedImages, type ServedImages } from "../../llm/image-ids.js";
 import { runtimeToolExecution, type RuntimeTool, type ToolAttributionIdentity, type ToolContext, type ToolDispatchContext, type ToolResult } from "../../tools/types.js";
 import { writeToolLifecycleDiagnostic } from "../../tools/dispatch/tool-lifecycle-diagnostics.js";
 import { assertNever } from "../../../../infra/guards/assert-never.js";
@@ -124,6 +125,10 @@ export interface SettledToolBatch extends ToolBatchResult {
  *  drives. Each settlement method is one documented step of that order and has
  *  exactly one caller (agent-turn-settlement.ts). */
 export interface TurnDispatcher {
+  /** The images of the request whose calls this dispatcher runs. The attempt
+   *  records the request into it, and each call's dispatch context resolves
+   *  `images` ids against it. */
+  readonly servedImages: ServedImages;
   /** Prepares and dispatches one tool call, returning the call as executed
    *  (name repaired, input coercions stamped) so the caller can emit the
    *  runtime event that matches what actually ran. */
@@ -201,6 +206,7 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
     onEvent: deps.onEvent,
   };
 
+  const servedImages = createServedImages();
   const entries: ToolEntry[] = [];
   /** Calls already dispatched during the stream, so `releaseCalls` and a
    *  repeated `onToolUse` never dispatch one twice. */
@@ -237,6 +243,7 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
       ...deps.toolContext,
       signal,
       ...(deps.toolResultWireBytes === undefined ? {} : { toolResultWireBytes: deps.toolResultWireBytes }),
+      servedImages,
       ...(attributionIdentity ? {
         attributionIdentity,
         gitAiAttribution: attributionIdentity.service,
@@ -424,6 +431,7 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
   }
 
   return {
+    servedImages,
     onToolUse,
 
     releaseCalls(allToolCalls: readonly ToolCall[]): Effect.Effect<void> {

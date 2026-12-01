@@ -338,6 +338,16 @@ describe("capability render matrix", () => {
     expect(duplicates.flat()).toEqual([]);
   });
 
+  // An agent that delegates work on an image that it sees forwards the image, not a description (PI-AGENT-142). The
+  // subagent, message_session, and workflow tools each give the rule, and the request states it once.
+  test("a chat with several tools that forward images states the rule to forward the image itself once", async () => {
+    const capture = selection([]);
+    const { rendered, planned } = await render(capture, capture, CHAT, PROFILES[0]!);
+    expect(["subagent", "workflow"].filter((name) => !planned.tools.has(name))).toEqual([]);
+    const context = rendered.find((entry) => entry.surface === "prompt tool context")?.text ?? "";
+    expect(context.split("pass the image itself in `images`, by the id shown next to it, and never only a description of it.")).toHaveLength(2);
+  });
+
   test("Minimal turns every module off, and no text names one", async () => {
     const composition = selection(ALL_IDS);
     expect(composition.enabledModuleIds).toEqual([]);

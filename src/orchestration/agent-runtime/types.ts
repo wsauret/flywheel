@@ -281,7 +281,7 @@ interface AgentBaseOptions {
   roleHold?: RoleHold;
   providerOptions?: ProviderRequestOptions;
   /** The recorded brief of an unattended agent, which every reset opening restates. */
-  standingBrief?: () => Promise<string | undefined>;
+  standingBrief?: () => Promise<import("../session/conversation/tree/brief-entry.js").StandingBrief | undefined>;
   /** Token cap for proactive compaction before ratio-based context pressure.
    *  An accessor read per compaction check so live settings edits apply. */
   proactiveCompactionThreshold?: () => number;

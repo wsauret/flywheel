@@ -46,7 +46,7 @@ import type { SubagentDispatchDeps } from "./dispatch/dispatch-deps.js";
 import { resolveChildRole } from "./dispatch/dispatch-configuration.js";
 import { canonicalModelId } from "../../../../infra/providers/model-id.js";
 import { AssistantPrefillSessionContextError } from "../../../session/conversation/tree/conversation-tree-context.js";
-import { launchAssignmentText, recordedEntryText } from "../../../session/conversation/tree/brief-entry.js";
+import { launchAssignmentBrief, recordedEntryBrief } from "../../../session/conversation/tree/brief-entry.js";
 import { readRecordedInheritedIntent } from "../../../session/conversation-records/conversation-checkpoint.js";
 import { readAuthorizedRestoredWait } from "../../../session/control/chat-session-run-evidence.js";
 import { awaitPlannedChildResumes } from "../../../session/control/planned-session-continuation.js";
@@ -462,8 +462,8 @@ export function createChildExecution(options: {
           providerOptions: selectedModel?.providerOptions ?? providerOptionsForRunner,
           standingBrief: async () => {
             const tree = await childConversation.getState();
-            const brief = [launchAssignmentText(tree, deps.sessionId), recordedEntryText(tree, subagentTaskEntryId(childConversationId))].filter((part) => part !== undefined);
-            return brief.length > 0 ? brief.join("\n\n") : undefined;
+            const brief = [launchAssignmentBrief(tree, deps.sessionId), recordedEntryBrief(tree, subagentTaskEntryId(childConversationId))].filter((part) => part !== undefined);
+            return brief.length > 0 ? { text: brief.map((part) => part.text).join("\n\n"), images: brief.flatMap((part) => part.images) } : undefined;
           },
           conversation: {
             kind: "durable-tree",

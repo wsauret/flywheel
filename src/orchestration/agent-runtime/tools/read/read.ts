@@ -306,7 +306,10 @@ function openFile(path: string): ReadableFile {
   };
 }
 
-async function readImage(filePath: string): Promise<ToolResult> {
+/** Reads the image file at the absolute `filePath` as the read tool returns it: one image part, downscaled to the
+ *  read limits, and a size note, or an error result for an unsupported type, a file over 20 MB, or bytes that do not
+ *  decode. Throws when the file cannot be opened. */
+export async function readImage(filePath: string): Promise<ToolResult> {
   const ext = extname(filePath).toLowerCase();
   const mediaType = MIME_MAP[ext];
   if (!mediaType) {

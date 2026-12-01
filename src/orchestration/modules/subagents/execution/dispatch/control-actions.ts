@@ -1,5 +1,5 @@
 import type { ConversationMessage } from "../../../../../infra/providers/llm/conversation/conversation-message.js"
-import type { CapabilityAccess } from "../../../../agent-runtime/tools/types.js"
+import type { CapabilityAccess, ToolContext } from "../../../../agent-runtime/tools/types.js"
 import type { CapabilityCheck } from "../../../../../infra/definitions/capability-text.js"
 import type { ContextAdmission } from "../../../../agent-runtime/compaction/compaction-policy.js"
 import type { ToolOutcome } from "../../../../../infra/substrate/runtime-facts/tool-outcome.js"
@@ -28,6 +28,8 @@ export interface SubagentContext {
   signal?: AbortSignal
   toolUseId?: string
   modelRequestId?: string
+  /** The images of the request that made the call, which its `images` ids name. */
+  servedImages?: ToolContext["servedImages"]
   parentToolUseId?: string
   conversationId?: string
   availableTools?: ReadonlySet<string>

@@ -1,5 +1,13 @@
 import type { ConversationEntry } from "../conversation-entry-types.js"
 import type { CommittedTree } from "../conversation-projection.js"
+import type { ContentBlock } from "../../../../infra/providers/llm/conversation/conversation-message.js"
+
+/** The recorded brief of an unattended agent, which every reset opening restates (PI-AGENT-089): its words, and the
+ *  images that came with it, such as images forwarded to a subagent or a workflow (PI-INTERACTION-193). */
+export interface StandingBrief {
+  readonly text: string
+  readonly images: readonly Extract<ContentBlock, { type: "image" }>[]
+}
 
 const BRIEF_ENTRY_PREFIX = "workflow-step-task:"
 
@@ -15,23 +23,27 @@ export function isBriefEntry(entryId: string): boolean {
   return entryId.startsWith(BRIEF_ENTRY_PREFIX)
 }
 
-function userText(entry: ConversationEntry | undefined): string | undefined {
+function userBrief(entry: ConversationEntry | undefined): StandingBrief | undefined {
   if (entry?.kind !== "message" || entry.message.kind !== "user") return undefined
   const { content } = entry.message
-  return typeof content === "string" ? content : content.flatMap((block) => block.type === "text" ? [block.text] : []).join("\n")
+  if (typeof content === "string") return { text: content, images: [] }
+  return {
+    text: content.flatMap((block) => block.type === "text" ? [block.text] : []).join("\n"),
+    images: content.filter((block) => block.type === "image"),
+  }
 }
 
-/** The text of the user message that the entry `entryId` holds, or
- *  undefined when the tree has no such entry. */
-export function recordedEntryText(tree: CommittedTree, entryId: string): string | undefined {
-  return userText(tree.entriesById[entryId])
+/** The user message that the entry `entryId` holds, or undefined when the
+ *  tree has no such entry. */
+export function recordedEntryBrief(tree: CommittedTree, entryId: string): StandingBrief | undefined {
+  return userBrief(tree.entriesById[entryId])
 }
 
 /** The assignment that `parentSessionId` gave a child at launch. A forked
  *  child also holds the launch entries of its parent's history, which name
  *  other parents, so the parent identifies the child's own assignment. */
-export function launchAssignmentText(tree: CommittedTree, parentSessionId: string): string | undefined {
-  return userText(Object.values(tree.entriesById).find((entry) =>
+export function launchAssignmentBrief(tree: CommittedTree, parentSessionId: string): StandingBrief | undefined {
+  return userBrief(Object.values(tree.entriesById).find((entry) =>
     entry.kind === "message" && entry.message.kind === "user"
     && entry.message.producer?.kind === "launch" && entry.message.producer.sessionId === parentSessionId))
 }

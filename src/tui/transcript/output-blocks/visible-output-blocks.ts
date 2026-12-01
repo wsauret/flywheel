@@ -1,3 +1,4 @@
+import type { UserMessageBlock } from "@infra/substrate/events/output-blocks"
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../protocol/runtime/app-service-types.js"
 import { blockIdentity } from "../../../protocol/transcript/block-identity.js"
 import { toolRunCategoryFor, type ToolRunCategory } from "../../../protocol/client/chat/transcript/tool-run-category.js"
@@ -42,6 +43,7 @@ export type PresentedTerminalRow = VisibleBlock & { readonly [presented]: true }
 /** blockIdentity extended over the renderer's row vocabulary: the display fold
  *  keys by its window-stable synthetic id; every durable block keeps the shared
  *  identity so live and derived rows reconcile identically. */
+
 export function visibleBlockIdentity(block: VisibleBlock): string {
   return block.kind === "toolRun" ? `toolRun:${block.id}` : blockIdentity(block)
 }
@@ -139,7 +141,12 @@ function presentTerminalTranscript(model: TranscriptModel): TerminalTranscript {
       }
       let child: ToolRenderEntry
       if (member.kind === "userMessage") {
-        child = messageEntryCache.get(member) ?? { ...messageDisclosureEntry(member, member.from), disclosureId: blockIdentity(member) }
+        // The client hydrates the images of a message onto its row (`presentBlock`), which the wire type does not name.
+        const { images }: Pick<UserMessageBlock, "id" | "images"> = member
+        child = messageEntryCache.get(member) ?? {
+          ...messageDisclosureEntry(member, member.from), disclosureId: blockIdentity(member),
+          ...(images === undefined ? {} : { images }),
+        }
         messageEntryCache.set(member, child)
       } else {
         child = carrierOf(member)

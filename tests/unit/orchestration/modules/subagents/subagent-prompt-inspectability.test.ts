@@ -26,6 +26,7 @@ import { liveChildRun } from "../../../../../src/orchestration/session/control/l
 import { createConversationCheckpointOwner, readRecordedInheritedIntent } from "../../../../../src/orchestration/session/conversation-records/conversation-checkpoint.js";
 import { createSessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js";
 import { createProjectStateSessionManager, createProjectStateSessionsService } from "../../../../../src/orchestration/app-service/project-state/project-state-sessions.js";
+import { encodeProjectStateRequest } from "../../../../../src/orchestration/app-service/project-state/project-state-protocol.js";
 
 // What a dispatched subagent leaves behind must describe what actually
 // happened: the launch fact states the task instructions it was given, and the
@@ -209,6 +210,87 @@ describe("inherited intent below a subagent", () => {
   });
 });
 
+describe("dispatched subagent images", () => {
+  const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+  const served = { type: "image" as const, mediaType: "image/png", data: "AAAA" };
+  const servedImages = { resolve: (id: string) => id === "img-709e80c88487" ? served : undefined };
+
+  async function dispatch(images: readonly string[], context: { availableTools?: ReadonlySet<string>; servedImages?: typeof servedImages }, boundary: "direct" | "project state" = "direct") {
+    const requests: StreamOptions[] = [];
+    const harness = createHarness((options) => newTestRunner(options, async () => asModelClient({ historyTarget: ownHistoryTarget,
+      accessProvider: "anthropic_api", modelFamily: "anthropic", model: "claude-test", contextLimit: 100_000, outputLimit: 8_000,
+      supportsReasoning: false, toolPresentation: FUNCTION_TOOL_PRESENTATION,
+      priceFor: () => ({ status: "unavailable", reason: "missing-rate-card" }),
+      async *streamWithTools(request: StreamOptions) {
+        requests.push(request);
+        yield { kind: "tool_use", toolCall: { id: "handoff-1", name: "handoff", input: { summary: "seen" } } } as const;
+        yield { kind: "done", stopReason: "tool_use" } as const;
+      },
+    })), boundary === "direct" ? undefined : (manager) => {
+      const service = createProjectStateSessionsService(manager);
+      return createProjectStateSessionManager({
+        // Every command crosses the boundary in one frame that the real encoder measures.
+        request: async (command) => {
+          encodeProjectStateRequest({ id: 1, lane: "control", operation: { kind: "session.control", command } });
+          return structuredClone(await service.request(structuredClone(command)));
+        },
+        subscribe: (listener) => service.subscribe((change) => listener(structuredClone(change))),
+      });
+    });
+    const reconciled = Promise.withResolvers<void>();
+    harness.authority.reconcileParentCompletion = (parentSessionId) => {
+      void reconcileChildSessionCompletions({ parentSessionId, reader: harness.reader, projectionReader: harness.reader, writer: harness.writer })
+        .then(() => reconciled.resolve(), reconciled.reject);
+    };
+    try {
+      writeFileSync(join(harness.projectRoot, "shot.png"), Buffer.from(PNG, "base64"));
+      const conversationId = "subagent-images-conversation";
+      const sessionId = await harness.manager.createChat({ id: "subagent-images", conversationId, name: "subagent-images" });
+      const result = await harness.tool(sessionId, {
+        agentRegistry: new Map([["explorer", EXPLORER]]), skills: repoDefinitions().skills(), modelFamily: "anthropic", parentModel: "claude-test",
+        providerSessionKey: sessionId, captureRuntimeConfig: testRuntimeConfigCapture, moduleSelection: testCapabilityModules,
+        resolveRoles: async () => new Map([["explorer", { roleId: "explorer", model: "claude-test", effort: "medium" }]]),
+      }).execute(
+        { persona: "explorer", rationale: RATIONALE, prompt: "describe the screenshots", images },
+        { executionCwd: harness.projectRoot, projectRoot: harness.projectRoot, artifactScopeId: sessionId, toolUseId: "tc-1", conversationId,
+          capabilityAccess: capabilityAccessHolding(["subagents"]), snapshotConversation: async () => [], ...context },
+      );
+      if (result.outcome === "ok") await reconciled.promise;
+      return { result, opening: requests[0]?.messages[0] };
+    } finally {
+      await harness.close();
+    }
+  }
+
+  for (const boundary of ["direct", "project state"] as const) test(`a served id and a readable path reach the child's opening as images through ${boundary} publication`, async () => {
+    const { opening } = await dispatch(["img-709e80c88487", "shot.png"], { availableTools: new Set(["read"]), servedImages }, boundary);
+    if (opening?.kind !== "user" || typeof opening.content === "string") throw new Error("expected an opening with images");
+    expect(opening.content[0]).toEqual({ type: "text", text: "describe the screenshots" });
+    expect(opening.content.slice(1).map((part) => part.type === "image" ? part.mediaType : part.type)).toEqual(["image/png", "image/png"]);
+    expect(opening.content[1]).toEqual(served);
+  });
+
+  test("images at the limit of one message reach the child through one project-state frame", async () => {
+    const large = (fill: string) => ({ ...served, data: fill.repeat(3 * 1024 * 1024) });
+    const images = new Map([["img-aaaaaaaaaaaa", large("A")], ["img-bbbbbbbbbbbb", large("B")]]);
+    const { result, opening } = await dispatch([...images.keys()], { servedImages: { resolve: (id) => images.get(id) } }, "project state");
+    expect(result.outcome).toBe("ok");
+    if (opening?.kind !== "user" || typeof opening.content === "string") throw new Error("expected an opening with images");
+    expect(opening.content.filter((part) => part.type === "image")).toHaveLength(2);
+  });
+
+  test.each([
+    { name: "an id that the request did not send", images: ["img-000000000000"], context: { servedImages }, refusal: "No image with id img-000000000000" },
+    { name: "a path without the read tool", images: ["shot.png"], context: { availableTools: new Set<string>(), servedImages }, refusal: "You cannot read files" },
+    { name: "images over the limit of one message", images: ["img-709e80c88487"], context: { servedImages: { resolve: () => ({ ...served, data: "A".repeat(6 * 1024 * 1024 + 1) }) } }, refusal: "With img-709e80c88487, the images are over the limit of 6 MB" },
+  ])("refuses $name and starts no child", async ({ images, context, refusal }) => {
+    const { result, opening } = await dispatch(images, context);
+    expect(result.outcome).toBe("error");
+    expect(result.content).toContain(refusal);
+    expect(opening).toBeUndefined();
+  });
+});
+
 describe("dispatched subagent reset", () => {
   test("the opening after a reset restates the launch assignment and the task, and the system tier still carries the inherited intent", async () => {
     const requests: StreamOptions[] = [];
@@ -276,7 +358,7 @@ describe("resumed subagent", () => {
       const resumed = runner.options.at(-1)!
       expect(runner.options).toHaveLength(2)
       expect(await resumed.standingBrief?.()).toEqual(await runner.options[0]!.standingBrief?.())
-      expect(await resumed.standingBrief?.()).toContain("Inspect the saved assignment.")
+      expect((await resumed.standingBrief?.())?.text).toContain("Inspect the saved assignment.")
       expect(resumed.purpose).toMatchObject({ kind: "subagent", inheritedIntent: expect.stringContaining("# Design intent (approved)\n\nPreserve the root intent.") })
     } finally { await host.close(); await harness.close() }
   })

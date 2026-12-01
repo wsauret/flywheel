@@ -411,6 +411,9 @@ export interface ToolContext {
   outputByteBudget?: number;
   /** Provider request that emitted the tool_use block. */
   modelRequestId?: string;
+  /** The images that the request which emitted this call sent its model, by the id of their labels. A tool that
+   *  takes image ids resolves them only here. Absent outside a turn dispatcher, where no id resolves. */
+  servedImages?: Pick<import("../llm/image-ids.js").ServedImages, "resolve">;
   /** Tool-use id this runner nests under (constant per runner; absent at top
    *  level). With `modelRequestId` it is the identity pair every durable fact
    *  of this call must echo, or startup replay rejects the ledger. */

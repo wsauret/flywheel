@@ -9,6 +9,7 @@ import { workflowAggregateId } from "../../../../workflows/run/run-facts.js"
 import type { WorkflowCapabilityBoundary } from "../../../../workflows/run/run-facts.js"
 import { workflowRunOwner } from "../../../module-contract/module-catalog.js"
 import type { ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js"
+import { chatInputContent, type ChatInputLike } from "../../../../infra/substrate/events/chat-input.js"
 import { tryOpenConversationTree } from "../../conversation/tree/conversation-tree-handle.js"
 import { createConversationMessageEntries } from "../../conversation/tree/conversation-message-entry.js"
 import { ConversationTreeStorage } from "../../conversation/tree/conversation-tree-storage.js"
@@ -173,9 +174,10 @@ export interface SubagentSessionPublication {
   promptFact: GuardedEventStoreAppend
   /** The parent conversation that a fork starts from. */
   forkHistory?: readonly ConversationMessage[]
-  /** The words of the launching call that the child works on. The child's
-   *  conversation starts with them as a message from the parent. */
-  assignment: string
+  /** The words of the launching call that the child works on, with the
+   *  images that the call forwarded. The child's conversation starts with
+   *  them as a message from the parent. */
+  assignment: ChatInputLike
 }
 
 interface ChildSessionPublicationPorts {
@@ -371,7 +373,7 @@ export function createChildSessionPublication(ports: ChildSessionPublicationPort
     }
     const assignment: ConversationMessage = {
       kind: "user",
-      content: input.assignment,
+      content: chatInputContent(input.assignment),
       producer: { kind: "launch", sessionId: parentId, toolUseId: input.launchedFrom.toolUseId, name: sessionDisplayName({ id: parentId, session: parent }) },
     }
     // A parent subagent whose own checkpoint holds no approved intent passes

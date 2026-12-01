@@ -12,7 +12,8 @@ import type { LaunchingSessionAuthority } from "../../../workflow-host/lifecycle
 import { stageWorkflowSource } from "./workflow-staging.js";
 import type { VerificationUncertaintyKind, WorkflowVerificationResult } from "../../../../workflows/vm/compile/verify-types.js";
 
-import type { CapabilityAccess, RuntimeToolInput } from "../types.js";
+import type { CapabilityAccess, RuntimeToolInput, ToolContext } from "../types.js";
+import { resolveForwardedImages } from "../read/forwarded-images.js";
 /** Result of an atomic workflow aggregate publication. The parent is the
  * invocation-owning chat, not a workflow/session alias. */
 export interface PublishedWorkflowLaunch {
@@ -95,8 +96,9 @@ export interface WorkflowToolResult {
 }
 
 /** Trusted context of one model `workflow` call. The tool attests it; it never
- *  reads identity out of the model's own input. */
-interface WorkflowToolCallContext {
+ *  reads identity out of the model's own input. The images that the call's
+ *  request served and the caller's tools resolve `images`. */
+interface WorkflowToolCallContext extends Pick<ToolContext, "servedImages" | "availableTools"> {
   readonly toolUseId?: string;
   readonly modelRequestId?: string;
   readonly parentToolUseId?: string;
@@ -225,6 +227,8 @@ export function createWorkflowToolCore(deps: LaunchableWorkflowToolDeps): Workfl
       if (!toolUseId || !conversationId) {
         return refuse({ error: "The workflow tool requires durable session context." });
       }
+      const images = await resolveForwardedImages(input.images, { ...context, executionCwd: deps.executionCwd });
+      if (!images.ok) return refuse({ error: images.error });
 
       const launch = await deps.startWorkflow({
         source,
@@ -233,6 +237,7 @@ export function createWorkflowToolCore(deps: LaunchableWorkflowToolDeps): Workfl
         ...(typeof input.cwd === "string" ? { launchCwd: input.cwd } : {}),
         ...(taskSummary(input) === undefined ? {} : { summary: taskSummary(input) }),
         ...(launchInput === undefined ? {} : { input: launchInput }),
+        ...(images.attachments.length === 0 ? {} : { attachments: images.attachments }),
         model: {
           conversationId,
           toolUseId,

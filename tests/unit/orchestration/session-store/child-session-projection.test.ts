@@ -82,7 +82,7 @@ test("a workflow member opens its ordinary session and keeps reconnect and compa
   } finally { await Promise.all(members.map((member) => member.dispose())) }
 })
 
-test("a child projection shows a queued message immediately, under the identity and the sender it came from, and sends the batch together", async () => {
+test("a child projection shows a queued message immediately, under the identity and the sender it came from and with its images, and sends the batch together", async () => {
   let blocks: readonly AnyBlock[] = []
   const store: Pick<SessionStore, "openSessionRuntime" | "updateChatEntry" | "remove"> = {
     openSessionRuntime: () => "child",
@@ -103,23 +103,25 @@ test("a child projection shows a queued message immediately, under the identity 
   try {
     projection.queueUserMessage({
       text: "parent guidance",
+      attachments: [{ marker: "[Image #1]", mediaType: "image/png", data: "AAAA" }],
       producer: { kind: "session", sessionId: "parent", conversationId: "parent-conversation", toolUseId: "call-1", hop: 0, envelope: { name: "Root", relation: "parent", waits: false } },
     })
     projection.queueUserMessage({ text: "human guidance", submissionIds: ["local-1"], producer: { kind: "human" } })
     const queued = blocks.filter((block) => block.kind === "userMessage")
     expect(queued).toEqual([
-      expect.objectContaining({ content: "parent guidance", pending: true, from: { sessionId: "parent", name: "Root", relation: "parent" } }),
+      expect.objectContaining({ content: "parent guidance", pending: true, from: { sessionId: "parent", name: "Root", relation: "parent" }, images: [{ mediaType: "image/png", data: "AAAA" }] }),
       expect.objectContaining({ content: "human guidance", pending: true, submissionIds: ["local-1"] }),
     ])
     expect(queued[0]).not.toHaveProperty("submissionIds")
     expect(queued[1]).not.toHaveProperty("from")
+    expect(queued[1]).not.toHaveProperty("images")
 
     projection.onEvent(createRuntimeEvent("model.user_message.recorded", {
       type: "model.user_message.recorded",
       message: { origin: "user", content: [{ type: "text", text: "parent guidance" }] },
     }))
     expect(blocks.filter((block) => block.kind === "userMessage")).toEqual([
-      expect.objectContaining({ content: "parent guidance", pending: false }),
+      expect.objectContaining({ content: "parent guidance", pending: false, images: [{ mediaType: "image/png", data: "AAAA" }] }),
       expect.objectContaining({ content: "human guidance", pending: false }),
     ])
   } finally {

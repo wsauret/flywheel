@@ -13,7 +13,7 @@ import { promptPrefixKey, type PrefixHoldTicket, type PromptPrefixHold } from ".
 
 type Attempt = ReturnType<typeof createAssistantAttempt>;
 type SettledAttempt<T> = { value: T; stop: boolean };
-type ExecutionInput = Pick<AssistantAttemptInput, "signal" | "observeToolInput" | "canonicalizeToolCall" | "canonicalizeToolName" | "onStreamAbandoned" | "onHandoffStarted">;
+type ExecutionInput = Pick<AssistantAttemptInput, "signal" | "observeToolInput" | "canonicalizeToolCall" | "canonicalizeToolName" | "onStreamAbandoned" | "onHandoffStarted" | "servedImages">;
 type FoldAttempt<T> = (input: Partial<ExecutionInput>, settle: (attempt: Attempt) => Promise<SettledAttempt<T>>) => Promise<AdmittedModelRequestExecution<T>>;
 type StreamRetryEvent = Extract<ProviderStreamEvent, { kind: "stream_retry" }>;
 type StreamResampleEvent = Extract<ProviderStreamEvent, { kind: "stream_resample" }>;

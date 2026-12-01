@@ -697,7 +697,8 @@
               "Delegate when a task would need 3+ lookups, spans 2+ subsystems you have not read yet, or its intermediate output is not worth keeping in your context. Do not delegate work a single lookup would cover.",
               "A question about what an external service returns, which endpoints exist, or how a dependency or the runtime behaves is not a lookup: it needs an experiment against the real thing, which a read-only agent cannot run. Run it inline or dispatch general.",
               "Do not also investigate a question that you delegated, except to check an audit or a review independently and reconcile both results.",
-              "After dispatching, continue independent work. Never fill the gap with busywork, re-reading known files, or status chatter."
+              "After dispatching, continue independent work. Never fill the gap with busywork, re-reading known files, or status chatter.",
+              "When work that you delegate or a message that you send concerns an image that you can see, such as one that the user attached, pass the image itself in `images`, by the id shown next to it, and never only a description of it."
             ],
             "promptExamples": null,
             "codeMode": null,
@@ -792,7 +793,9 @@
             "name": "message_session",
             "action": "ui_meta",
             "description": "Send one message to another session or a workflow of this project. Use it only to: ask a question that blocks your work and that your own tools cannot answer; answer a question that a session asked you; revise the instructions of your own child; deliver what your person asked you to send; or tell another root chat once that a check fails in a file that it owns. A message is not a conversation. Put everything the recipient needs in one message. A question gets one answer, and an answer ends the exchange: do not reply to it unless it asks you a new question. Do not send acknowledgements, thanks, confirmations, status or progress reports, promises such as \"I will notify you when\", requests such as \"tell me when it lands\", \"are you done?\" checks, or news that you finished: a completion notice tells your parent. Do not pass on a message to a session that already has it, or send one message to several sessions other than your own children. Your person sees every message that you send or receive, so do not quote or restate one to your person unless your person asks. When you cannot answer a question that your child asked, ask only that question, in your own words, of your parent, or of your person if you have no parent. Peers are not your workers: never ask a session that is not your own child to fix, commit, publish, or revert its files for you. A message to your own interrupted child continues its work, unless a person made its latest interrupt. To direct a workflow that you launched, target its workflow id; a message to an agent session reaches only that agent and never becomes workflow direction. A peer message to a workflow is information for one agent, not direction. With wait true, your turn parks until the reply arrives or a notice ends the wait; with no text, you wait without sending anything. A session that does not reply has not agreed to anything, so do not act as if it had.",
-            "promptGuidelines": [],
+            "promptGuidelines": [
+              "When work that you delegate or a message that you send concerns an image that you can see, such as one that the user attached, pass the image itself in `images`, by the id shown next to it, and never only a description of it."
+            ],
             "promptExamples": null,
             "codeMode": null,
             "codeModeOutput": null,

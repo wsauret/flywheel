@@ -549,7 +549,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       contextAnchor.emit();
       try {
       const execution = await fold({
-          onHandoffStarted: handoffAdmission.start, signal: turnSignal,
+          onHandoffStarted: handoffAdmission.start, signal: turnSignal, servedImages: dispatcher.servedImages,
           canonicalizeToolName: (name) => repairToolName(name, requestSurface.tools) ?? name,
           canonicalizeToolCall: (toolCall) => {
             streamedEditTurn.retire(toolCall.id);

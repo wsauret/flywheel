@@ -100,6 +100,9 @@ export interface AssistantAttemptInput {
   canonicalizeToolCall?: (toolCall: import("../../llm/types.js").ToolCall) => import("../../llm/types.js").ToolCall;
   /** The owners of the request's tool output (`StreamOptions.executionCwd`, `artifactScopeId`, `savedOutputPath`). */
   toolOutputs?: import("../../llm/types.js").ToolOutputOwners;
+  /** Records the images that this attempt's conversion sends (`StreamOptions.labelImage`), so the calls of its
+   *  response resolve the image ids of exactly this request. Absent for a request whose calls take no image ids. */
+  servedImages?: import("../../llm/image-ids.js").ServedImages;
 }
 
 function publishToConsumers(input: AssistantAttemptInput, event: ProviderStreamEvent, signal: AbortSignal | undefined): void | Promise<void> {
@@ -251,6 +254,7 @@ export function createAssistantAttempt(candidate: Readonly<{ attempt: ServingAtt
         const options: StreamOptions = {
           ...request,
           messages,
+          ...(input.servedImages === undefined ? {} : { labelImage: input.servedImages.request() }),
           telemetry: streamTelemetry,
           onDispatch: () => {
             dispatched = true;

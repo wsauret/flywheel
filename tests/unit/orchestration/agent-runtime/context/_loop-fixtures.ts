@@ -1,5 +1,6 @@
 import { FUNCTION_TOOL_PRESENTATION, type LLMClient, type ModelClient, type ProviderStreamEvent as StreamEvent, type ServingAttempt, type StreamOptions } from "../../../../../src/orchestration/agent-runtime/llm/types.js";
-import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js";
+import type { ContentBlock, ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js";
+import type { StandingBrief } from "../../../../../src/orchestration/session/conversation/tree/brief-entry.js";
 import type { ToolPromptFields } from "../../../../helpers/prompt-capabilities.js";
 import { fixedRequestToolSurface, RequestToolMap, testBaseTools, testCapabilityModules, testKernelToolDeps, testRuntimeConfigCapture } from "../../../../helpers/request-tool-surface.js";
 import type { CapabilityCheck } from "../../../../../src/infra/definitions/capability-text.js";
@@ -197,13 +198,20 @@ export function throwLoopError(error: Error | undefined): void {
 /** The text that opens the fresh context of a reset, as the loop's compaction state records it: the reset after a save
  *  round that `saved` states, with `checkpoint` and `brief` stored and `capabilities` as the check of the request that
  *  opens the fresh context. */
-export async function resetOpening(input: {
+export async function resetOpening(input: Parameters<typeof resetOpeningContent>[0]): Promise<string> {
+  const content = await resetOpeningContent(input);
+  if (typeof content !== "string") throw new Error("expected one text opening");
+  return content;
+}
+
+/** The content of the opening of `resetOpening`, whose `brief` can carry images. */
+export async function resetOpeningContent(input: {
   readonly checkpoint: ConversationCheckpoint | undefined;
-  readonly brief: string | undefined;
+  readonly brief: string | StandingBrief | undefined;
   readonly saved: boolean;
   readonly recallAvailable: boolean;
   readonly capabilities: CapabilityCheck;
-}): Promise<string> {
+}): Promise<string | ContentBlock[]> {
   const attempt: ServingAttempt = {
     accessProvider: "anthropic_api", modelFamily: "anthropic", model: "test-model", toolPresentation: FUNCTION_TOOL_PRESENTATION,
     contextLimit: 100_000, outputLimit: 8_000, supportsReasoning: false,
@@ -221,7 +229,7 @@ export async function resetOpening(input: {
       executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
       providerSessionKey: "reset-opening", promptCacheKey: "reset-opening", artifactScopeId: "reset-opening", retrievalSessionId: "reset-opening",
       persistence: { history: { append: () => {} } }, seed: { kind: "fresh" }, onEvent: () => {},
-      standingBrief: async () => input.brief, checkpoint,
+      standingBrief: async () => typeof input.brief === "string" ? { text: input.brief, images: [] } : input.brief, checkpoint,
     },
     messages: () => messages, surface,
     requestContext: createActiveRequestContext({ messages: () => messages, attempt: () => attempt, onEvent: () => {} }),
@@ -231,6 +239,6 @@ export async function resetOpening(input: {
     onEvent: () => {}, pushUser: unused, pushMessage: unused, checkpoint, recallAvailable: () => input.recallAvailable,
   });
   const [opening] = (await state.prepareCompactedHistory({ saved: input.saved })).additions;
-  if (opening?.kind !== "user" || typeof opening.content !== "string") throw new Error("expected one text opening");
+  if (opening?.kind !== "user") throw new Error("expected one user opening");
   return opening.content;
 }

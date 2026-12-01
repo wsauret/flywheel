@@ -97,6 +97,7 @@ export function buildOpenAIResponseInput(options: {
   accessProvider: AccessProviderId;
   model: string;
   supportsImages: boolean;
+  labelImage?: StreamOptions["labelImage"];
   tools: StreamOptions["tools"];
   effortUpdates?: ReasoningEffortUpdates;
 }): OpenAIResponseInput {
@@ -104,6 +105,7 @@ export function buildOpenAIResponseInput(options: {
     {
       ...openAIResponsesTarget(options.accessProvider, options.model),
       supportsImages: options.supportsImages,
+      ...(options.labelImage === undefined ? {} : { labelImage: options.labelImage }),
       customToolNames: new Set(options.tools.filter((tool) => tool.wire?.kind === "custom").map((tool) => tool.name)),
     },
     options.messages,

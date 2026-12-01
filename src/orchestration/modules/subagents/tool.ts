@@ -6,6 +6,7 @@ import type { SubagentDispatchDeps } from "./execution/dispatch/dispatch-deps.js
 import { summarizeSubagentWork } from "./execution/result/summarize-work.js";
 import { SUBAGENT_SUMMARY_ROLE_ID } from "../../config/roles.js";
 import type { AdvertisedTool, RuntimeTool } from "../../agent-runtime/tools/types.js";
+import { FORWARD_IMAGES_GUIDELINE, forwardedImagesSchema } from "../../agent-runtime/tools/read/forwarded-images.js";
 import type { SubagentContext, SubagentResult } from "./execution/dispatch/control-actions.js";
 
 // The tool only dispatches: `process` controls a child after its launch.
@@ -47,6 +48,7 @@ function subagentInputSchema(has: CapabilityCheck) {
         type: "string",
         description: "Child working directory; a relative path resolves from yours.",
       },
+      images: forwardedImagesSchema("the child"),
       max_llm_calls: turnBudgetInputSchema("The child's budget of LLM calls: an integer, or 'none' for no limit. Omit for its persona's default."),
     },
     required: ["persona", "rationale", "prompt"],
@@ -60,6 +62,7 @@ const subagentPromptGuidelines = (has: CapabilityCheck): string[] => [
     : "A question about what an external service returns, which endpoints exist, or how a dependency or the runtime behaves is not a lookup: it needs an experiment against the real thing, which a read-only agent cannot run. Run it inline.",
   "Do not also investigate a question that you delegated, except to check an audit or a review independently and reconcile both results.",
   "After dispatching, continue independent work. Never fill the gap with busywork, re-reading known files, or status chatter.",
+  FORWARD_IMAGES_GUIDELINE,
 ]
 
 /** The dispatch tool as the model sees it under the tree check `has`, the same bytes for every agent of the tree. */

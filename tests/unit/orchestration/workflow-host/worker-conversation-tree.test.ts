@@ -1,3 +1,4 @@
+import type { StandingBrief } from "../../../../src/orchestration/session/conversation/tree/brief-entry.js"
 import { attemptBrief, planEveryCapability } from "../../../helpers/attempt-brief"
 import { fixedAvailability } from "../../../helpers/project-definitions.js"
 import { workflowAgentInputs } from "../../../helpers/workflow-agent-inputs"
@@ -332,6 +333,18 @@ describe("worker conversation tree", () => {
     expect(branch2).toHaveLength(4)
   })
 
+  // Launch images open every agent of the run as images (PI-INTERACTION-193).
+  it("opens a fresh agent with the images of its brief as image blocks after the brief text", async () => {
+    const captured: CapturedRun[] = []
+    const attachments = [{ marker: "[Image #1]", mediaType: "image/png", data: "iVBORw0KGgo=" }]
+    await makeWorker(makeCapturingFactory(captured, "answer"))(makeStep(), async () => ({ userPrompt: "do the work", task: "step task", attachments }), undefined, "conv-worker-images")
+    expect(captured[0]?.priorMessages).toEqual([{
+      kind: "user",
+      content: [{ type: "text", text: "do the work\n\nstep task" }, { type: "image", mediaType: "image/png", data: "iVBORw0KGgo=" }],
+      origin: "system",
+    }])
+  })
+
   // A build before 2026-10-14 kept the step task in the system prompt, so the
   // tree that it seeded holds only the context. Remove after 2027-04-13.
   // The live view of a running agent holds the turns its tree held when the
@@ -349,16 +362,18 @@ describe("worker conversation tree", () => {
     ])
   })
 
-  it("gives the reset opening the brief read from its recorded entry, fresh and after a resume", async () => {
-    const briefs: Array<string | undefined> = []
+  it("gives the reset opening the brief read from its recorded entry with its images, fresh and after a resume", async () => {
+    const briefs: Array<StandingBrief | undefined> = []
     const factory: AgentFactory = (options) => {
       const agent = makeCapturingFactory([], "answer")(options)
       return { ...agent, done: agent.done.then(async (result) => { briefs.push(await options.standingBrief?.()); return result }) }
     }
     const worker = makeWorker(factory)
-    await worker(makeStep(), attemptBrief("do the work", "step task"), undefined, "conv-worker-standing-brief")
-    await worker(makeStep(), attemptBrief("do the work", "step task"), undefined, "conv-worker-standing-brief")
-    expect(briefs).toEqual(["do the work\n\nstep task", "do the work\n\nstep task"])
+    const brief = async () => ({ userPrompt: "do the work", task: "step task", attachments: [{ marker: "[Image #1]", mediaType: "image/png", data: "iVBORw0KGgo=" }] })
+    await worker(makeStep(), brief, undefined, "conv-worker-standing-brief")
+    await worker(makeStep(), brief, undefined, "conv-worker-standing-brief")
+    const expected = { text: expect.stringContaining("do the work\n\nstep task"), images: [{ type: "image" as const, mediaType: "image/png", data: "iVBORw0KGgo=" }] }
+    expect(briefs).toEqual([expected, expected])
   })
 
   it("restates the task once to a step whose tree an earlier build seeded without it", async () => {

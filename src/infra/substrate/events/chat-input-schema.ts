@@ -6,7 +6,7 @@ export const SESSION_RELATIONS = ["parent", "child", "sibling", "other"] as cons
 export const SessionRelationSchema = Schema.Literals(SESSION_RELATIONS);
 export type SessionRelation = typeof SessionRelationSchema.Type;
 
-const ChatAttachmentSchema = Schema.Struct({ marker: Schema.String, mediaType: Schema.String, data: Schema.String, name: Schema.optionalKey(Schema.String) });
+export const ChatAttachmentSchema = Schema.Struct({ marker: Schema.String, mediaType: Schema.String, data: Schema.String, name: Schema.optionalKey(Schema.String) });
 const ChatInvocationSchema = Schema.Struct({ label: Schema.String, args: Schema.optionalKey(Schema.String) });
 export const ChatInputObjectSchema = Schema.Struct({
   text: Schema.String,

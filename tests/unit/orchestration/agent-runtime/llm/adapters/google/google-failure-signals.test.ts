@@ -487,7 +487,7 @@ describe("Google tool-result image wire shape", () => {
     const responseTurn = contents.at(-1);
     const fnPart = responseTurn?.parts?.find((p) => p.functionResponse);
 
-    expect(fnPart?.functionResponse?.response).toEqual({ output: "(see attached image)" });
+    expect(fnPart?.functionResponse?.response).toEqual({ output: "(see attached image)\n[image id img-96a296d224f2]" });
     expect(fnPart?.functionResponse?.parts).toHaveLength(1);
     expect(responseTurn?.parts?.some((p) => p.inlineData)).toBe(false);
   });
@@ -500,7 +500,7 @@ describe("Google tool-result image wire shape", () => {
     expect(responseTurn?.parts?.some((p) => p.functionResponse)).toBe(true);
     expect(responseTurn?.parts?.some((p) => p.inlineData)).toBe(false);
     expect(imageTurn?.parts?.[0]).toEqual({ text: "Tool result image:" });
-    expect(imageTurn?.parts?.some((p) => p.inlineData)).toBe(true);
+    expect(imageTurn?.parts?.slice(1)).toEqual([{ text: "[image id img-96a296d224f2]" }, { inlineData: { mimeType: "image/png", data: "AAA" } }]);
   });
 
   it("gives a non-vision model the omitted-image placeholder in user content", () => {

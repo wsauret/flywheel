@@ -8,6 +8,7 @@ import type { ContentBlock, ConversationMessage } from "../../../../infra/provid
 import type { SystemPromptTiers } from "../system-prompt-tiers.js";
 import { sanitizeSurrogates } from "../history/sanitize-unicode.js";
 import { assertNever } from "../../../../infra/guards/assert-never.js";
+import { imageLabel, type ImageLabeler } from "../image-ids.js";
 import { ProviderIdConversionError, ProviderIdNormalizer } from "./provider-id.js";
 
 interface UnknownFields { [key: string]: unknown }
@@ -16,6 +17,7 @@ interface AnthropicMessagesConversionOptions extends ProviderHistoryTarget {
   systemPrompt?: SystemPromptTiers;
   supportsImages?: boolean;
   cacheRetention?: "none" | "5m" | "1h";
+  labelImage?: ImageLabeler;
 }
 
 /** One origin for each block of a request's messages, aligned by message and block index. */
@@ -69,7 +71,7 @@ function convertAnthropicUserContent(content: string | ContentBlock[], options: 
     if (block.type === "image") {
       // Non-vision models reject image parts; the placeholder tells the model
       // an image was present (same contract as the other converters).
-      if (supportsImages) blocks.push({ type: "image", source: { type: "base64", media_type: block.mediaType, data: block.data } });
+      if (supportsImages) blocks.push({ type: "text", text: (options.labelImage ?? imageLabel)(block) }, { type: "image", source: { type: "base64", media_type: block.mediaType, data: block.data } });
       else blocks.push({ type: "text", text: imageOmittedPlaceholder(block.mediaType) });
     }
   }
@@ -106,12 +108,14 @@ function convertAnthropicAssistantContent(
 }
 
 /** The wire blocks of one tool result, each with the index of the canonical part that it carries. A text part that is
- *  only whitespace sends no block, and an image becomes a text placeholder for a model without image input. The
+ *  only whitespace sends no block, an image follows its id label (`imageLabel`), which carries the image's index too,
+ *  and an image becomes a text placeholder for a model without image input. The
  *  converter and the content-refusal locator both read this one rule, so a wire part index always maps back to the
  *  canonical part that it came from. */
 export function anthropicToolResultParts(
   message: Extract<ConversationMessage, { kind: "toolResult" }>,
   supportsImages: boolean,
+  labelImage: ImageLabeler = imageLabel,
 ): { partIndex: number; block: AnthropicToolResultBlock[number] }[] {
   return message.content.flatMap((part, partIndex): { partIndex: number; block: AnthropicToolResultBlock[number] }[] => {
     switch (part.type) {
@@ -120,9 +124,9 @@ export function anthropicToolResultParts(
         return text.trim() ? [{ partIndex, block: { type: "text", text } }] : [];
       }
       case "image":
-        return [{ partIndex, block: supportsImages
-          ? { type: "image", source: { type: "base64", media_type: part.mediaType, data: part.data } }
-          : { type: "text", text: imageOmittedPlaceholder(part.mediaType) } }];
+        return supportsImages
+          ? [{ partIndex, block: { type: "text", text: labelImage(part) } }, { partIndex, block: { type: "image", source: { type: "base64", media_type: part.mediaType, data: part.data } } }]
+          : [{ partIndex, block: { type: "text", text: imageOmittedPlaceholder(part.mediaType) } }];
       default:
         return assertNever(part);
     }
@@ -139,7 +143,7 @@ function convertAnthropicToolResult(
   return {
     type: "tool_result",
     tool_use_id: toolUseId,
-    content: anthropicToolResultParts(message, options.supportsImages !== false).map(({ block }) => block),
+    content: anthropicToolResultParts(message, options.supportsImages !== false, options.labelImage).map(({ block }) => block),
     ...(message.isError ? { is_error: true } : {}),
   };
 }

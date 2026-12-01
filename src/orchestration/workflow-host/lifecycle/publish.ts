@@ -28,6 +28,7 @@ import { buildWorkflowDefinitionLineageFacts } from "./definition-lineage.js"
 import type { WorkflowDeps } from "../../agent-runtime/runner/workflow-deps.js"
 import type { CommittedWorkflowControl } from "../../../workflows/control-facts/committed-control.js"
 import type { WorkflowLaunchAgentModels } from "../../../infra/definitions/workflow/workflow-types.js"
+import type { ChatAttachment } from "../../../infra/substrate/events/chat-input.js"
 
 /** A launch whose agents require a package the captured registry revision does
  *  not install. Startup validation cannot decide this: packages hot reload, so
@@ -116,6 +117,8 @@ interface PrepareWorkflowLaunchInput {
   input?: unknown
   /** Approved parent checkpoint intent, rendered with source identity at launch. */
   inheritedIntent?: string
+  /** The images of the launch, which the run keeps as its own copy. */
+  attachments?: readonly ChatAttachment[]
   agents?: WorkflowLaunchAgentModels
   /** The verifier result of a workflow file's launch. */
   verification?: WorkflowVerificationResult
@@ -155,7 +158,7 @@ export async function prepareWorkflowLaunch(input: PrepareWorkflowLaunchInput): 
   })
   const initialRoles = bound.roles
   const worstCase = Math.min(worstCaseAttempts(compiled), compiled.guardrails.maxAttempts)
-  const inputSeed = buildContextInputSeededFact(workflow.id, input.description, launchInput, input.inheritedIntent)
+  const inputSeed = buildContextInputSeededFact(workflow.id, input.description, launchInput, input.inheritedIntent, input.attachments)
   const definitionLineage = (input.buildDefinitionLineageFacts ?? buildWorkflowDefinitionLineageFacts)({
     workflow,
     agents: [...resolvedAgents.values()],

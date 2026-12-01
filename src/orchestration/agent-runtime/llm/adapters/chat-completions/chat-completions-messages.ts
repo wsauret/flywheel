@@ -6,6 +6,7 @@ import type {
 } from "openai/resources/chat/completions.js";
 import type { AccessProviderId } from "../../../../../infra/providers/llm/access/access-provider.js";
 import { imageOmittedPlaceholder, splitToolOutputParts } from "../../../../../infra/providers/llm/tool-output-part-schema.js";
+import { imageLabel, type ImageLabeler } from "../../image-ids.js";
 import { pairToolResultsForProvider } from "../../../../session/conversation/tree/provider-tool-pairing.js";
 import { lowerProviderHistory, type ProviderHistoryTarget } from "../../history/provider-history.js";
 import { sanitizeSurrogates } from "../../history/sanitize-unicode.js";
@@ -53,6 +54,7 @@ export function toChatCompletionsMessages(
   supportsImages: boolean,
   target: ProviderHistoryTarget,
   interleavedReasoningField?: string,
+  labelImage: ImageLabeler = imageLabel,
 ): ChatCompletionMessageParam[] {
   const { accessProvider } = target;
   // Pair tool results inside the converter so every caller gets the pre-send
@@ -73,13 +75,13 @@ export function toChatCompletionsMessages(
       continue;
     }
     if (current.kind === "user" || current.kind === "compactionSummary") {
-      out.push(convertUserMessage(current.content, supportsImages));
+      out.push(convertUserMessage(current.content, supportsImages, labelImage));
     } else if (current.kind === "toolResult") {
       // Consume the whole run of consecutive tool results, then attach their
       // images as one labeled user message so the contiguous tool-message
       // block stays intact (the upstream adapter does the same;
       // providers reject interleaved user messages between tool results).
-      index = appendToolResultRun(out, history, index, supportsImages, wireIds);
+      index = appendToolResultRun(out, history, index, supportsImages, labelImage, wireIds);
       continue;
     } else {
       const assistant = convertAssistantMessage(current, wireIds, requiredReasoningField);
@@ -117,9 +119,11 @@ function appendToolResultRun(
   history: ConversationMessage[],
   start: number,
   supportsImages: boolean,
+  labelImage: ImageLabeler,
   wireIds: ReadonlyMap<string, string>,
 ): number {
-  const images: ChatCompletionContentPartImage[] = [];
+  // Each pooled image follows its id label, so the label names the image wherever the run's images land.
+  const images: (ChatCompletionContentPartImage | { type: "text"; text: string })[] = [];
   let index = start;
   while (index < history.length) {
     const message = history[index];
@@ -131,7 +135,7 @@ function appendToolResultRun(
     const content = text.length > 0 ? text : split.images.length > 0 ? "(see attached image)" : "(no tool output)";
     out.push({ role: "tool", tool_call_id: wireToolCallId(wireIds, message.toolUseId), content });
     for (const part of split.images) {
-      images.push({ type: "image_url", image_url: { url: `data:${part.mediaType};base64,${part.data}` } });
+      images.push({ type: "text", text: labelImage(part) }, { type: "image_url", image_url: { url: `data:${part.mediaType};base64,${part.data}` } });
     }
     index += 1;
   }
@@ -144,6 +148,7 @@ function appendToolResultRun(
 function convertUserMessage(
   content: string | ContentBlock[],
   supportsImages: boolean,
+  labelImage: ImageLabeler,
 ): ChatCompletionMessageParam {
   const blocks = contentBlocks(content);
   const onlyText = blocks.every((b) => b.type === "text");
@@ -156,7 +161,7 @@ function convertUserMessage(
     else if (block.type === "image") {
       // Non-vision models reject image parts; the placeholder tells the model
       // an image was present (same contract as the other converters).
-      if (supportsImages) parts.push({ type: "image_url", image_url: { url: `data:${block.mediaType};base64,${block.data}` } });
+      if (supportsImages) parts.push({ type: "text", text: labelImage(block) }, { type: "image_url", image_url: { url: `data:${block.mediaType};base64,${block.data}` } });
       else parts.push({ type: "text", text: imageOmittedPlaceholder(block.mediaType) });
     }
   }

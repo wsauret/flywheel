@@ -33,13 +33,16 @@ function run(row: VisibleBlock | undefined): ToolRun {
 }
 
 describe("terminal presentation: runs by category", () => {
-  it("groups sent and received messages between shell calls under Ran without losing disclosure identity", () => {
-    const incoming: FrontendOutputBlock = { kind: "userMessage", id: "received", content: "Use main.ts", timestamp: 2, pending: false, injected: false, from: { sessionId: "sender", name: "Sender", relation: "sibling" } }
+  it("groups sent and received messages between shell calls under Ran without losing disclosure identity or images", () => {
+    const images = [{ mediaType: "image/png", data: "iVBORw0KGgo=" }]
+    // The client hydrates the images of a message onto its row (`presentBlock`).
+    const presented = { kind: "userMessage" as const, id: "received", content: "Use main.ts", timestamp: 2, pending: false, injected: false, imageCount: 1, from: { sessionId: "sender", name: "Sender", relation: "sibling" as const }, images }
+    const incoming: FrontendOutputBlock = presented
     const result = terminalTranscript([tool("bash", 1), incoming, tool("message_session", 3), tool("bash", 4)], false)
     expect(result.timelineBlocks).toHaveLength(1)
     expect(run(result.timelineBlocks[0]).category).toBe("exec")
     expect(run(result.timelineBlocks[0]).children.map(child => child.id)).toEqual(["bash-1", "received", "message_session-3", "bash-4"])
-    expect(run(result.timelineBlocks[0]).children[1]?.disclosureId).toBe("userMessage:received")
+    expect(run(result.timelineBlocks[0]).children[1]).toMatchObject({ disclosureId: "userMessage:received", imageCount: 1, images })
     expect(result.hasBoundaryBefore).toEqual([false])
     expect(result.timelineBlockIndices).toEqual([0])
     expect(result.zeroHeightBlockIndices).toEqual([1, 2, 3])

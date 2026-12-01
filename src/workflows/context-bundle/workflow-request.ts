@@ -1,5 +1,6 @@
 import type { WorkflowMessageAddress } from "./context-facts.js";
 import type { ContextAddendum, WorkflowRequest } from "./context.js";
+import type { ChatAttachment } from "../../infra/substrate/events/chat-input.js";
 
 /** The tier rule that every reader of addenda follows (ARCH-AGENCY-016). */
 const ADDENDUM_TIER_RULE = "Each addition is direction unless it has a \"Design intent\" heading. Direction never overrides the Design intent above. Follow direction, and record a deviation when evidence contradicts it. Within one tier, later text applies where it conflicts with earlier text.";
@@ -26,6 +27,7 @@ function renderAddendum(addendum: ContextAddendum, index: number): string {
     `${index + 1}. ${addendumHeading(addendum)}`,
     addendum.text,
     ...(addendum.personWords === undefined ? [] : [`The person said: ${addendum.personWords}`]),
+    ...("attachments" in addendum && addendum.attachments !== undefined ? [`You receive the ${addendum.attachments.length} attachment(s) of this message after this request.`] : []),
     ...(addendum.attachmentCount === undefined ? [] : ["This message had attachments that later agents do not receive."]),
   ].join("\n");
 }
@@ -63,4 +65,10 @@ const ADDENDA_FRAMING = "Each addition under \"Added since launch\" is direction
 export function renderWorkflowRequestSection(request: WorkflowRequest): string {
   const framing = request.addenda.length === 0 ? REQUEST_FRAMING : `${REQUEST_FRAMING} ${ADDENDA_FRAMING}`;
   return ["## How To Use The User Request", framing, "## User Request", renderWorkflowRequest(request)].join("\n\n");
+}
+
+/** The attachments that open an agent with `request`: the launch images, then the attachments of each addressed
+ *  message that the agent reads, in recorded order (PI-INTERACTION-193). */
+export function workflowRequestAttachments(request: WorkflowRequest): readonly ChatAttachment[] {
+  return [...request.attachments ?? [], ...request.addenda.flatMap((addendum) => "attachments" in addendum ? addendum.attachments ?? [] : [])];
 }

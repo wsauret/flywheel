@@ -8,6 +8,7 @@ import type { WorkflowCallSource, WorkflowLaunchSource } from "../../../../infra
 import type { WorkflowLaunchApprovalSource } from "../../../session/agent-input/agent-input-facts.js"
 import type { LaunchingSessionAuthority } from "../../../workflow-host/lifecycle/path-workflow.js"
 import type { CapabilityAccess } from "../types.js"
+import type { ChatAttachment } from "../../../../infra/substrate/events/chat-input.js"
 
 /** Why a session without a scratch directory launches no workflow file. */
 export const NO_WORKFLOW_DIRECTORY = "This session has no scratch directory, so it cannot launch a workflow file."
@@ -43,6 +44,8 @@ export interface ModelWorkflowLaunchIntent {
   readonly launchCwd?: string
   /** The bytes saved by this content call, carried only until definition admission. */
   readonly savedContent?: string
+  /** The images of the call, which open every agent of the run. */
+  readonly attachments?: readonly ChatAttachment[]
 }
 
 const APPROVE_CHOICE_ID = "approve"

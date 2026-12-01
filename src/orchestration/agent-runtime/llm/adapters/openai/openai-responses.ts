@@ -32,6 +32,7 @@ export function prepareOpenAIResponsesRequest(input: {
     accessProvider,
     model,
     supportsImages: info.modalities.input.includes("image"),
+    ...(options.labelImage === undefined ? {} : { labelImage: options.labelImage }),
     tools: options.tools,
     ...(takesEffortUpdates ? { effortUpdates: { current: effort, wireEffort: (requested) => openAIWireReasoningEffort(requested, info) } } : {}),
   });

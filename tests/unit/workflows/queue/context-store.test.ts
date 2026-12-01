@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths"
 import { createWorkflowContextStore } from "../../../../src/workflows/context-bundle/context-store"
-import { buildContextAccumulatedFact, buildContextInputSeededFact, type WorkflowContextFact } from "../../../../src/workflows/context-bundle/context-facts"
+import { buildContextAccumulatedFact, buildContextInputAddedFact, buildContextInputSeededFact, type WorkflowContextFact } from "../../../../src/workflows/context-bundle/context-facts"
 import type { AccumulatorState } from "../../../../src/workflows/context-bundle/context"
 import { makeQueueStores } from "./_persistence-fixtures.js"
 import { initializedWorkflowRoot } from "../../../helpers/workflow-root-fixtures.js"
@@ -105,6 +105,50 @@ describe("createWorkflowContextStore", () => {
     const types = eventStore.read({ aggregateId: `workflow:${sessionId}` }).map((event) => event.type)
     eventStore.close()
     expect(types).toEqual(["workflow.control.initialized", "context.input.seeded", "context.accumulated"])
+  })
+
+  // The run keeps its own copy of the launch images, which every agent reads (PI-INTERACTION-193).
+  test("gives the request the launch images of a seed that holds them, and none to a seed of the previous shape", async () => {
+    const attachments = [{ marker: "[Image #1]", mediaType: "image/png", data: "iVBORw0KGgo=" }]
+    const seeds: Array<[string, WorkflowContextFact]> = [
+      ["with-images", buildContextInputSeededFact("wf", "exact request", null, "Keep intent.", attachments)],
+      // A launch before images recorded version 3.
+      ["previous", { type: "context.input.seeded", version: 3, actor: "flywheel", payload: { workflowDefinitionId: "wf", userRequest: "exact request", inheritedIntent: "Keep intent." } }],
+    ]
+    const stores = makeQueueStores(root, "session-images")
+    const requests = []
+    for (const [sessionId, seed] of seeds) {
+      appendWorkflowFacts(stores.store, sessionId, [seed])
+      const context = createWorkflowContextStore({ sessionId, reader: asAsyncEventReadSurface(stores.store) })
+      requests.push((await context.getContext()).request)
+      context.dispose()
+    }
+    stores.writer.dispose()
+    stores.store.close()
+    expect(requests).toEqual([
+      { original: "exact request", inheritedIntent: "Keep intent.", attachments, addenda: [] },
+      { original: "exact request", inheritedIntent: "Keep intent.", addenda: [] },
+    ])
+  })
+
+  // A message to the workflow keeps its attachments for every agent that its address reaches (PI-INTERACTION-193).
+  test("gives the request the attachments of an addressed message, and a stored message of the previous shape its count", async () => {
+    const attachments = [{ marker: "[Image #1]", mediaType: "image/png", data: "iVBORw0KGgo=" }] as const
+    const withImages = buildContextInputAddedFact({ key: "msg-1", source: { kind: "person" }, text: "Use this.", attachments: [...attachments], addressedTo: [{ _tag: "workflow" }] })
+    // A build before attachments in records recorded version 4 with a count only.
+    const previous: WorkflowContextFact = { type: "step_context.input.added", version: 4, actor: "flywheel", payload: { key: "msg-0", source: { kind: "person" }, text: "Earlier.", attachmentCount: 1, addressedTo: [{ _tag: "workflow" }] } }
+    expect(withImages.version).toBe(5)
+    const stores = makeQueueStores(root, "session-addressed-images")
+    appendWorkflowFacts(stores.store, "session-addressed-images", [buildContextInputSeededFact("wf", "exact request"), previous, withImages])
+    const context = createWorkflowContextStore({ sessionId: "session-addressed-images", reader: asAsyncEventReadSurface(stores.store) })
+    const request = (await context.getContext()).request
+    context.dispose()
+    stores.writer.dispose()
+    stores.store.close()
+    expect(request?.addenda).toEqual([
+      { key: "msg-0", source: { kind: "person" }, text: "Earlier.", attachmentCount: 1, addressedTo: [{ _tag: "workflow" }] },
+      { key: "msg-1", source: { kind: "person" }, text: "Use this.", attachments, addressedTo: [{ _tag: "workflow" }] },
+    ])
   })
 
 })

@@ -1,3 +1,4 @@
+import { chatCompletionsTarget, toChatCompletionsMessages } from "../../../../../src/orchestration/agent-runtime/llm/adapters/chat-completions/chat-completions-messages.js"
 import { tmpdir } from "node:os"
 
 import { describe, expect, it } from "bun:test"
@@ -272,14 +273,16 @@ describe("per-request persistent-process policy", () => {
     expect(results).toContain("Persistent execution is disabled. Enable allow_persistent_processes or start the runtime with --allow-persistent-processes.")
   })
 
-  it("persists canonical calls and copies request attribution before response retirement", async () => {
+  it("persists canonical calls and copies request attribution before response retirement, and each call resolves the image ids of its request", async () => {
+    const image = { type: "image" as const, mediaType: "image/png", data: "AAAA" }
+    const resolved: unknown[] = []
     const bash: RuntimeTool = {
       name: "bash",
       action: "ui_meta",
       description: "bash tool",
       inputSchema: { type: "object", properties: { command: { type: "string" } } },
       isConcurrencySafe: true,
-      execute: async () => ({ content: "ran", outcome: "ok" }),
+      execute: async (_input, context) => { resolved.push(context.servedImages?.resolve("img-709e80c88487")); return { content: "ran", outcome: "ok" } },
     }
     const surface = await createRequestToolSurface(
       () => ({
@@ -303,7 +306,9 @@ describe("per-request persistent-process policy", () => {
       contextLimit: 100_000,
       outputLimit: 8_000,
       supportsReasoning: false,
-      async *streamWithTools(): AsyncGenerator<ProviderStreamEvent> {
+      async *streamWithTools(options: StreamOptions): AsyncGenerator<ProviderStreamEvent> {
+        // The conversion of a real route labels the images that the request sends.
+        toChatCompletionsMessages(options.messages, true, chatCompletionsTarget("openai_api", "gpt-6-luna"), undefined, options.labelImage)
         if (request++ === 0) {
           yield { kind: "tool_use", toolCall: { id: "tc_bash", name: "Bash", input: { command: "pwd" } } }
           yield { kind: "tool_use", toolCall: { id: "tc_exec", name: "exec", input: { command: "pwd" } } }
@@ -346,7 +351,7 @@ describe("per-request persistent-process policy", () => {
       executionCwd: tmpdir(),
       userDataRoot: `${tmpdir()}/.test-account`, projectRoot: tmpdir(),
       persistence: { history: { append: (message) => { canonical.push(message) } } },
-      seed: { kind: "fresh" },
+      seed: { kind: "resume", priorMessages: [{ kind: "user", content: [{ type: "text", text: "Look." }, image] }] },
       onEvent: (event) => { events.push(event) },
       providerSessionKey: "provider-session", promptCacheKey: "provider-session",
       artifactScopeId: "artifact-scope",
@@ -375,6 +380,7 @@ describe("per-request persistent-process policy", () => {
     expect(events.find((event) => event.kind === "tool_result" && event.toolUseId === "tc_bash")).toMatchObject({ outcome: "ok", content: [{ type: "text", text: "ran" }] })
     expect(interactionProfileIds).toEqual(["default", "default"])
     expect(attributionAdmissions).toEqual(["request-1", "request-1"])
+    expect(resolved).toEqual([image])
   })
 
   it("refuses a repaired call to a tool that needs a module that the request's captured module set disables", async () => {

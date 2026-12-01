@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import { RUNTIME_EVENT_DEFINITIONS, RUNTIME_EVENT_TYPES, type RuntimeEvent } from "../runtime-facts/runtime-event-types.js";
 import { ReferenceReviewNoticeFields, ReviewNoticeMutationSchema } from "./review-notice.js";
-import { MessageSenderSchema } from "./output-blocks.js";
+import { MessageSenderSchema, UserMessageImageSchema } from "./output-blocks.js";
 import { CAPACITY_WAIT_REASONS, SESSION_NOTICE_PRESENTATION_IDS } from "./error-presentation.js";
 import type { SessionNoticeOperation } from "./session-notice.js";
 
@@ -178,6 +178,8 @@ const AgentInjected = defineEvent({
     dispatchIds: Schema.optionalKey(Schema.Array(Schema.String)),
     /** The session that sent the message, when one did. */
     from: Schema.optionalKey(MessageSenderSchema),
+    /** The images that the message carries, for the row's previews. */
+    images: Schema.optionalKey(Schema.Array(UserMessageImageSchema)),
   }),
 });
 

@@ -565,3 +565,7 @@ An agent sees every tool that it can use, but a tool that agents of its kind rar
 ## PI-AGENT-132: Review lenses are composed, not listed
 
 A skill that only adds one lens to a review, or that only a reviewer agent runs, is a dependency of that review or reviewer. It never appears in the skill list that agents choose from, so an agent never loads it on its own.
+
+## PI-AGENT-142: Delegated work gets the images it is about
+
+When an agent delegates work that concerns an image it can see, such as one the person attached, it passes the image itself to the subagent, workflow, or session, never only a description of it. The agent adds its own words about the image beside it.

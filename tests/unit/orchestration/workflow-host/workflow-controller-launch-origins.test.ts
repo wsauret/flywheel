@@ -15,6 +15,7 @@ import { createConversationCheckpointOwner } from "../../../../src/orchestration
 import { createSessionFactWriter } from "../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { loadAccumulatedContextFromEvents } from "../../../../src/workflows/context-bundle/context-projection.js"
 import { renderWorkflowRequestSection } from "../../../../src/workflows/context-bundle/workflow-request.js"
+import type { ChatAttachment } from "../../../../src/infra/substrate/events/chat-input.js"
 
 const CHAT = "chat-1"
 const CONVERSATION = "conv-1"
@@ -43,8 +44,9 @@ async function askSetup(overrides: Parameters<typeof createDeps>[0] = {}) {
   const target = await workflowLaunchTargets({ revision: () => deps.definitions.captureRevision(), sessionDir: resolveSessionDir(CHAT, deps.projectRoot), executionCwd: deps.projectRoot })(source)
   if ("error" in target) throw new Error(target.error)
   const controller = launchingController(deps)
-  const launch = (input: { confirmationId?: string | null; conversationId?: string; toolUseId?: string; summary?: string; description?: string } = {}) => controller.startWorkflow({
+  const launch = (input: { confirmationId?: string | null; conversationId?: string; toolUseId?: string; summary?: string; description?: string; attachments?: readonly ChatAttachment[] } = {}) => controller.startWorkflow({
     source, summary: input.summary ?? APPROVED_INTENT.summary, description: input.description ?? APPROVED_INTENT.description,
+    ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
     origin: { kind: "model", chatSessionId: CHAT, conversationId: input.conversationId ?? CONVERSATION, toolUseId: input.toolUseId ?? TOOL_CALL, confirmation: input.confirmationId === null ? { kind: "absent" } : { kind: "supplied", confirmationId: input.confirmationId ?? CONFIRMATION }, authority: fullAuthority() },
   })
   const approve = (input: Partial<Parameters<typeof seedLaunchApproval>[0]> = {}) => seedLaunchApproval({ store, chatSessionId: CHAT, conversationId: CONVERSATION, confirmationId: CONFIRMATION, target, ...input })
@@ -66,14 +68,16 @@ async function refused(setup: Awaited<ReturnType<typeof askSetup>>, result: Awai
 }
 
 describe("model file launches under Workflows Ask", () => {
-  it.each([true, false])("retains only approved checkpoint intent apart from the per-agent request (approved: %s)", async (approved) => {
+  // The run keeps its own copy of the launch images for every agent (PI-INTERACTION-193).
+  it.each([true, false])("retains only approved checkpoint intent apart from the per-agent request, and the launch images for every agent (approved: %s)", async (approved) => {
     const setup = await askSetup()
     const checkpoint = createConversationCheckpointOwner(asAsyncEventReadSurface(setup.store), createSessionFactWriter({ sessionId: CHAT, writer: asAsyncEventWriter(setup.store) }), { kind: "session", sessionId: CHAT }, CONVERSATION)
     await checkpoint.replace("designIntent", { text: "Keep the user's exact intent.", approved })
     await checkpoint.decide({ date: "2026-10-21", words: "Do not share working notes.", replaces: null })
     await checkpoint.replace("workingNotes", "PRIVATE-PARENT-NOTES")
     setup.approve()
-    const result = await setup.launch()
+    const attachments = [{ marker: "[Image #1]", mediaType: "image/png", data: "iVBORw0KGgo=" }]
+    const result = await setup.launch({ attachments })
     if ("error" in result) throw new Error(result.error)
     // The launch snapshot is immutable even if the parent changes its checkpoint later.
     await checkpoint.replace("designIntent", { text: "Later parent intent.", approved: true })
@@ -83,6 +87,7 @@ describe("model file launches under Workflows Ask", () => {
     const request = requests[0]
     if (!request) throw new Error("Workflow request is missing")
     expect(request.original).toBe(APPROVED_INTENT.description)
+    expect(request.attachments).toEqual(attachments)
     const rendered = renderWorkflowRequestSection(request)
     if (approved) {
       expect(request.inheritedIntent).toContain(`Source session: ${CHAT}\nSource conversation: ${CONVERSATION}`)

@@ -562,6 +562,10 @@ Each session message, sent or received, shows in its transcript as a collapsed r
 
 Only a message from the session's direct parent shows as a fully visible message block with its own bar and the sender's color, and the person's messages keep their own color. A subagent's brief opens its transcript as such a message from its parent and never returns to the person's composer. A reply that the parent sends after the person spoke to it shows what the person said.
 
+## PI-INTERACTION-193: Agents pass images to other agents as images
+
+An agent can pass any image that it sees, or an image file that it may read, to another agent. It can send them with a subagent's brief, to every agent of a workflow it launches, or in a message to another session. The recipient sees each one as an image and its transcript shows a preview. A message too large to deliver is refused with its reason.
+
 ## PI-INTERACTION-135: Peer messages cannot keep sessions working
 
 After a short chain of peer messages, a further peer message starts no work in a session that answered its turn, also while that session waits on background work. The session reads the message later, and only a person's message ends the chain. The limit never holds a message between a session and its own parent or child. A peer message to a workflow is under the same limit.

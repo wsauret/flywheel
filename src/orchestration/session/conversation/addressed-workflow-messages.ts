@@ -89,18 +89,18 @@ export async function readHeldAddressedMessages(reader: AsyncEventStateReadSurfa
 }
 
 /** The context record of one held message: its sender, its words, the
- *  person's words that a session sender read, and its address. Only the
+ *  person's words that a session sender read, its attachments, and its address. Only the
  *  workflow's parent and a person send to a workflow. */
 function addressedAddendum({ input, addressedTo }: HeldAddressedMessage): AddressedAddendum {
   const producer = input.producer?.kind === "session" ? input.producer : undefined
   const personWords = producer?.envelope?.personWords
-  const attachments = input.attachments?.length ?? 0
+  const [first, ...rest] = input.attachments ?? []
   return {
     key: input.key,
     source: producer ? { kind: "parent", name: producer.envelope?.name || producer.sessionId } : { kind: "person" },
     text: input.text,
     ...(personWords ? { personWords } : {}),
-    ...(attachments > 0 ? { attachmentCount: attachments } : {}),
+    ...(first === undefined ? {} : { attachments: [first, ...rest] }),
     addressedTo,
   }
 }

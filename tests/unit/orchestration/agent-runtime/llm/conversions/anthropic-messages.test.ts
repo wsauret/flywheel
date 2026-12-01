@@ -141,7 +141,7 @@ describe("Anthropic Messages converter", () => {
     expect(JSON.stringify(history)).not.toContain("cache_control");
   });
 
-  test("image part in tool_result passes through to wire-shape image block, and a whitespace-only text part sends no block", () => {
+  test("image part in tool_result passes through to wire-shape image block after its id label, and a whitespace-only text part sends no block", () => {
     const history: ConversationMessage[] = [
       { kind: "assistant", content: [{ type: "tool_use", id: "call_img", name: "read", input: {} }], ...anthropic, timestamp: 1 },
       {
@@ -155,7 +155,7 @@ describe("Anthropic Messages converter", () => {
     expect(toolResult).toEqual({
       type: "tool_result",
       tool_use_id: "call_img",
-      content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } }, { type: "text", text: "caption" }],
+      content: [{ type: "text", text: "[image id img-709e80c88487]" }, { type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } }, { type: "text", text: "caption" }],
     });
   });
 

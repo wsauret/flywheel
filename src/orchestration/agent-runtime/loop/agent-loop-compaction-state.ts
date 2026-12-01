@@ -6,7 +6,7 @@ import type { AgentLoopOptions, CompactionInstallation } from "../agent-loop-typ
 import { createTokenEstimationCache, estimateConversationTokens } from "../compaction/token-counter.js";
 import type { PlannedCompactionOperation } from "../compaction/triggers.js";
 import type { CacheRetention, StreamEvent, ServingAttempt } from "../llm/types.js";
-import type { ConversationMessage } from "../../../infra/providers/llm/conversation/conversation-message.js";
+import type { ContentBlock, ConversationMessage } from "../../../infra/providers/llm/conversation/conversation-message.js";
 import { redactMessage } from "../../session/conversation/redact-message.js";
 import { turnContextEntry } from "../request/prompt/agent-loop-turn-context.js";
 import { modelRequestRoute, type createActiveRequestContext } from "../request/active-request-context.js";
@@ -99,6 +99,10 @@ interface CompactionStateInput {
   recallAvailable(): boolean;
 }
 
+function openingContent(text: string, images: readonly Extract<ContentBlock, { type: "image" }>[]): string | ContentBlock[] {
+  return images.length === 0 ? text : [{ type: "text", text }, ...images];
+}
+
 /** Owns the loop's compaction plan and all history replacement side effects. */
 export function createAgentLoopCompactionState(input: CompactionStateInput) {
   let planned: { operation: PlannedCompactionOperation; requests: number; announced: boolean; unsavedNotice: boolean } | null = null;
@@ -123,14 +127,15 @@ export function createAgentLoopCompactionState(input: CompactionStateInput) {
     input.requestContext.anchor.reset();
   };
 
-  /** The one recorded message that opens the fresh context (ARCH-CONTEXT-027).
-   *  `saved` says whether the agent saved its checkpoint for this reset. */
+  /** The one recorded message that opens the fresh context (ARCH-CONTEXT-027),
+   *  with the images of the brief after its text. `saved` says whether the
+   *  agent saved its checkpoint for this reset. */
   const prepareCompactedHistory = async ({ saved }: { saved: boolean }): Promise<CompactionInstallation> => {
     const checkpoint = await input.checkpoint?.read();
     const brief = await input.options.standingBrief?.();
     const turnContext = input.turnContext();
     const additions = [
-      redactMessage({ kind: "user", content: renderCompactionOpening({ checkpoint, brief, saved, recallAvailable: input.recallAvailable(), capabilities: input.surface.current().capabilities }) }, false),
+      redactMessage({ kind: "user", content: openingContent(renderCompactionOpening({ checkpoint, brief: brief?.text, saved, recallAvailable: input.recallAvailable(), capabilities: input.surface.current().capabilities }), brief?.images ?? []) }, false),
       ...turnContext === undefined ? [] : [redactMessage(turnContextEntry(turnContext), false)],
     ];
     const tokenPolicy = input.requestContext.tokenPolicy();

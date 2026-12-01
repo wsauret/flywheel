@@ -10,7 +10,7 @@ import { emptyConversationCheckpoint } from "../../../../../src/orchestration/se
 import type { ConversationCheckpoint } from "../../../../../src/orchestration/session/persistence/conversation-checkpoint-facts.js";
 import type { RuntimeTool } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
 import { RequestToolMap } from "../../../../helpers/request-tool-surface.js";
-import { budgetCaptureSurface, makeCaptureClient, resetOpening, withSessionNotes } from "./_loop-fixtures.js";
+import { budgetCaptureSurface, makeCaptureClient, resetOpening, resetOpeningContent, withSessionNotes } from "./_loop-fixtures.js";
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import { OutputLengthExceededError, ProviderRequestValidationError } from "../../../../../src/orchestration/agent-runtime/llm/errors.js";
 import { normalizeProviderAttemptFailure } from "../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";
@@ -301,7 +301,7 @@ describe("planned agent-loop compaction", () => {
       client, ...notes, systemPrompt: stableSystemPrompt("test"), instruction: "do it",
       executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
       providerSessionKey: "save-round", promptCacheKey: "save-round", artifactScopeId: "save-round", retrievalSessionId: "save-round",
-      standingBrief: async () => "The recorded brief.",
+      standingBrief: async () => ({ text: "The recorded brief.", images: [] }),
       persistence: { history: { append: (message) => { history.push(message); } } },
       seed: { kind: "fresh" }, onEvent: () => {},
       inputSource: { drainPending: () => null, prepareWaitForInput: () => ({ commit: async () => waits.shift() ?? null, cancel: async () => {} }) },
@@ -357,7 +357,7 @@ describe("planned agent-loop compaction", () => {
       client, ...notes, systemPrompt: stableSystemPrompt("test"), instruction: null,
       executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch",
       providerSessionKey: name, promptCacheKey: name, artifactScopeId: name, retrievalSessionId: name,
-      standingBrief: async () => { briefReads++; return BRIEF; },
+      standingBrief: async () => { briefReads++; return { text: BRIEF, images: [] }; },
       persistence: { history: { append: (message) => { history.push(message); } } },
       seed: { kind: "resume", priorMessages: prior },
       onEvent: (event) => {
@@ -435,6 +435,14 @@ describe("planned agent-loop compaction", () => {
     const open = (tools: { name: string }[]) => resetOpening({ checkpoint, brief: undefined, saved: true, recallAvailable: false, capabilities: promptCapabilities(tools) });
     expect(await open([{ name: "skill" }])).toEndWith("Reload the listed relevant skills that still apply with the `skill` tool. Continue the task from the checkpoint above.");
     expect(await open([])).not.toContain("`skill` tool");
+  });
+
+  test("the reset opening restates the images of the brief after its text", async () => {
+    const image = { type: "image" as const, mediaType: "image/png", data: "iVBORw0KGgo=" };
+    const opening = await resetOpeningContent({ checkpoint: undefined, brief: { text: "Describe the screenshot.", images: [image] }, saved: false, recallAvailable: false, capabilities: promptCapabilities([]) });
+    if (typeof opening === "string") throw new Error("expected an opening with the brief's images");
+    expect(opening[0]).toMatchObject({ type: "text", text: expect.stringContaining("Describe the screenshot.") });
+    expect(opening.slice(1)).toEqual([image]);
   });
 
   test("prepareWaitForInput compact control checkpoints, resets, and re-parks", async () => {

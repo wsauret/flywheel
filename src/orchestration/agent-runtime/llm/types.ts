@@ -367,6 +367,9 @@ export interface StreamOptions {
    *  result, or nothing when the runtime kept the output whole or holds no record of the call. Such a route names this
    *  file instead of saving a second copy. */
   savedOutputPath?: (toolUseId: string) => Promise<string | undefined>;
+  /** Labels each image that the conversion sends, and so records the images of this request for the calls of its
+   *  response (`ServedImages.request`). Without it a conversion labels with `imageLabel` and records nothing. */
+  labelImage?: import("./image-ids.js").ImageLabeler;
 }
 
 /** The owners of a request's tool output that the agent loop gives every request (`StreamOptions`). */

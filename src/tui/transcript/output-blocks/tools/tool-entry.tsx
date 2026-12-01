@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 
-import { TOOL_PREVIEW_LINE_LIMIT, type ToolEntry as ToolEntryType, type ToolStreamingText } from "@infra/substrate/events/output-blocks"
+import { TOOL_PREVIEW_LINE_LIMIT, type ToolEntry as ToolEntryType, type ToolStreamingText, type UserMessageImage } from "@infra/substrate/events/output-blocks"
 import { blockIdentity } from "../../../../protocol/transcript/block-identity.js"
 import { toolActivity, toolProcess } from "../../../../protocol/client/chat/transcript/transcript-model.js"
 import { isShellMutationEntry, isShellMutationRunning, mutationEvidenceNotices, presentsAsFileChange, rowPresentation, rowWritePolicy, selectFileChangeBody, shellMutationFiles, showsShellMutationOutput } from "../../../../protocol/client/chat/transcript/file-change-body.js"
@@ -38,6 +38,7 @@ import { wrapToolRowChunks } from "./tool-row-wrap.js"
 import { processControlChunks, processorWaitChunks, rowProcessControl, rowWaitsForProcessor, type RowProcessControl, type RowProcessControls } from "../stop-affordance.js"
 import { markToolResultMounted } from "../../../../infra/substrate/output/render-probe.js"
 import { PreviewViewport } from "./preview-viewport.js"
+import { MessageImages } from "../message-images.js"
 
 
 type ContentPresentation = "preview" | "collapsed-full"
@@ -59,6 +60,9 @@ interface ToolEntryProps {
   embedded?: boolean
   /** Non-tool client views retain their own block identity and do not mark a tool result as mounted. */
   disclosureId?: string
+  /** The images of a session message that this disclosure shows, once hydrated. The open body shows their previews
+   *  and hydrates them through `onHydrateBody` while they are missing (`messageDisclosureEntry` counts them). */
+  images?: readonly UserMessageImage[]
 }
 
 export function ToolEntry(props: ToolEntryProps) {
@@ -272,6 +276,11 @@ export function ToolEntry(props: ToolEntryProps) {
       : contentExpanded() || (bodyExpanded() && !keepsPreviewVisible())
     if (revealed && hasRemoteBody()) props.onHydrateBody?.(identity())
   })
+  createEffect(() => {
+    const block: object = props.block
+    const imageCount = "imageCount" in block && typeof block.imageCount === "number" ? block.imageCount : 0
+    if (showsBody() && imageCount > 0 && props.images === undefined) props.onHydrateBody?.(identity())
+  })
 
   const toggleHeader = () => {
     if (hasFileDiffDisclosure() && fileCount() === 1) {
@@ -458,6 +467,7 @@ export function ToolEntry(props: ToolEntryProps) {
           <Show when={disclosedInvocation() && props.block.invocationBody !== undefined}>
             <text ref={bindSelectableStyledTextContent(invocationBodyContent)} wrapMode="word" />
           </Show>
+          <MessageImages images={props.images} />
           <Show when={messageOutcome() && props.block.status === "error" ? props.block.errorMessage : undefined}>
             {(message) => <text fg={theme.error} wrapMode="word">{message()}</text>}
           </Show>

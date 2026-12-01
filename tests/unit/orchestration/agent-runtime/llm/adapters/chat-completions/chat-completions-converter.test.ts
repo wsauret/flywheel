@@ -26,7 +26,7 @@ const LEGACY_CHAT_TURN = { api: "openai-responses", provider: "openai", model: "
 const CHAT_TURN = { accessProvider: "openrouter", api: "chat-completions", provider: "chat-completions", model: "test-model" } as const;
 
 describe("tool-result runs", () => {
-  test("keeps parallel tool results contiguous and appends their images once", () => {
+  test("keeps parallel tool results contiguous and appends their images once, each after its id label", () => {
     const history: ConversationMessage[] = [
       { kind: "user", content: "go" },
       {
@@ -37,7 +37,7 @@ describe("tool-result runs", () => {
         ],
       },
       { kind: "toolResult", toolUseId: "c1", content: [{ type: "text", text: "one" }, PNG] },
-      { kind: "toolResult", toolUseId: "c2", content: [{ type: "text", text: "two" }, PNG] },
+      { kind: "toolResult", toolUseId: "c2", content: [{ type: "text", text: "two" }, { type: "image", mediaType: "image/jpeg", data: "BBBB" }] },
       { kind: "user", content: "thanks" },
     ];
 
@@ -48,7 +48,13 @@ describe("tool-result runs", () => {
     expect(roles).toEqual(["user", "assistant", "tool", "tool", "user", "user"]);
     const imageMessage = out[4];
     if (imageMessage?.role !== "user" || typeof imageMessage.content === "string") throw new Error("expected an image user message");
-    expect(imageMessage.content.filter((part) => part.type === "image_url")).toHaveLength(2);
+    expect(imageMessage.content).toEqual([
+      { type: "text", text: "Attached image(s) from tool result:" },
+      { type: "text", text: "[image id img-96a296d224f2]" },
+      { type: "image_url", image_url: { url: "data:image/png;base64,AAA" } },
+      { type: "text", text: "[image id img-09c08a63fc2b]" },
+      { type: "image_url", image_url: { url: "data:image/jpeg;base64,BBBB" } },
+    ]);
   });
 
   test("an image-only tool result sends a placeholder rather than empty content", () => {
@@ -232,6 +238,15 @@ describe("assistant messages", () => {
 });
 
 describe("user images", () => {
+  test("a vision model gets each image after its id label", () => {
+    const out = toChatCompletionsMessages([{ kind: "user", content: [{ type: "text", text: "look" }, PNG] }], true, chatCompletionsTarget("openrouter", "test-model"));
+    expect(out[0]).toEqual({ role: "user", content: [
+      { type: "text", text: "look" },
+      { type: "text", text: "[image id img-96a296d224f2]" },
+      { type: "image_url", image_url: { url: "data:image/png;base64,AAA" } },
+    ] });
+  });
+
   test("a non-vision model gets an omitted-image placeholder instead of a dropped part", () => {
     const history: ConversationMessage[] = [
       { kind: "user", content: [{ type: "text", text: "look" }, PNG] },

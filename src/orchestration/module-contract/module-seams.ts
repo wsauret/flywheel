@@ -16,7 +16,7 @@ import type { AskUserToolDeps } from "../agent-runtime/tools/sessions/ask-user.j
 import type { KernelToolDeps } from "../agent-runtime/tools/kernel-tool-deps.js"
 import type { ExternalSkillChildGrant } from "../agent-runtime/tools/definitions/skill.js"
 import type { SessionFactWriter } from "../session/persistence/session-fact-writer.js"
-import type { ChatInput } from "../../infra/substrate/events/chat-input.js"
+import type { ChatInput, ChatInputLike } from "../../infra/substrate/events/chat-input.js"
 import type { RecallInput, RecallResult } from "../../protocol/transcript/conversation-recall.js"
 import type { ReplayedSession, RoleSettings } from "../session/metadata/schemas.js"
 import type { SessionManager } from "../session/manager.js"
@@ -443,9 +443,10 @@ interface PublishChildSessionExecution {
   readonly promptFact: GuardedEventStoreAppend
   /** The parent conversation that a fork starts from. */
   readonly forkHistory?: readonly ConversationMessage[]
-  /** The words the child works on, which its conversation starts with as a
-   *  message from the parent. */
-  readonly assignment: string
+  /** The words the child works on, with the images that the launching call
+   *  forwarded, which its conversation starts with as a message from the
+   *  parent. */
+  readonly assignment: ChatInputLike
 }
 
 export interface ChildSessionConversation extends ChildConversation {

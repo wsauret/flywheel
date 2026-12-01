@@ -497,6 +497,11 @@ for (const relation of ["child", "sibling", "other"] as const) test(`a received 
   assert.match(opened, /aria-expanded="true"/)
   assert.ok(opened.includes("Use main.ts"), opened)
   assert.ok(opened.includes("keep the tests green"), opened)
+  // The images of the message show behind the same arrow, once their body is hydrated (PI-INTERACTION-193).
+  const withImages = { ...block, imageCount: 1 }
+  const body = { blockId: "received", images: [{ mediaType: "image/png", data: "iVBORw0KGgo=" }] }
+  assert.ok(!renderBlock(withImages, { collapsed: true, body }).includes("data:image/png;base64,iVBORw0KGgo="))
+  assert.ok(renderBlock(withImages, { body }).includes("data:image/png;base64,iVBORw0KGgo="))
 })
 
 test("a Message to row opens the sent words without a delivery receipt", () => {

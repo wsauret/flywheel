@@ -8,6 +8,7 @@
 
 import type { Content, Part } from "@google/genai";
 import { imageOmittedPlaceholder, splitToolOutputParts } from "../../../../infra/providers/llm/tool-output-part-schema.js";
+import { imageLabel, type ImageLabeler } from "../image-ids.js";
 import type { AccessProviderId } from "../../../../infra/providers/llm/access/access-provider.js";
 import { pairToolResultsForProvider } from "../../../session/conversation/tree/provider-tool-pairing.js";
 import { lowerProviderHistory, type ProviderHistoryTarget } from "../history/provider-history.js";
@@ -24,6 +25,7 @@ interface GoogleGenerativeAiConversionOptions {
   provider: ModelFamily;
   model: string;
   supportsImages?: boolean;
+  labelImage?: ImageLabeler;
 }
 
 const base64SignaturePattern = /^[A-Za-z0-9+/]+={0,2}$/;
@@ -68,14 +70,14 @@ function contentBlocks(content: string | ContentBlock[]): ContentBlock[] {
   return typeof content === "string" ? [{ type: "text", text: content }] : content;
 }
 
-function convertUser(content: string | ContentBlock[], supportsImages: boolean): Part[] {
+function convertUser(content: string | ContentBlock[], supportsImages: boolean, labelImage: ImageLabeler): Part[] {
   const parts: Part[] = [];
   for (const block of contentBlocks(content)) {
     if (block.type === "text") parts.push({ text: sanitizeSurrogates(block.text) });
     else if (block.type === "image") {
       // Non-vision models reject inlineData parts; the placeholder tells the
       // model an image was present (same contract as the other converters).
-      if (supportsImages) parts.push({ inlineData: { mimeType: block.mediaType, data: block.data } });
+      if (supportsImages) parts.push({ text: labelImage(block) }, { inlineData: { mimeType: block.mediaType, data: block.data } });
       else parts.push({ text: imageOmittedPlaceholder(block.mediaType) });
     }
   }
@@ -133,6 +135,7 @@ function appendToolResultRun(
   toolNamesById: ReadonlyMap<string, string>,
   modelId: string,
   supportsImages: boolean,
+  labelImage: ImageLabeler,
 ): number {
   const nestImages = supportsMultimodalFunctionResponse(modelId);
   const fnParts: Part[] = [];
@@ -150,17 +153,20 @@ function appendToolResultRun(
     // An image-only result still needs a textual response value; the placeholder
     // points the model at the attached image (pi `google-shared.ts:194`).
     const textOutput = text.length > 0 ? text : hasImages ? "(see attached image)" : "";
+    // A nested image part carries no text, so the response names the ids of its images in their order.
+    const labels = split.images.map(labelImage);
+    const labeledOutput = hasImages && nestImages ? [textOutput, ...labels].join("\n") : textOutput;
     fnParts.push({
       functionResponse: {
         // Use the originating tool name when known (resolved from the matching
         // tool_use block). Falls back to "tool" for results whose call is gone.
         name: toolNamesById.get(message.toolUseId) ?? "tool",
-        response: message.isError === true ? { error: textOutput } : { output: textOutput },
+        response: message.isError === true ? { error: labeledOutput } : { output: labeledOutput },
         ...(hasImages && nestImages ? { parts: imageParts } : {}),
         ...(requiresToolCallId(modelId) ? { id: normalizeToolCallId(modelId, message.toolUseId) } : {}),
       },
     });
-    if (hasImages && !nestImages) trailingImages.push(...imageParts);
+    if (hasImages && !nestImages) trailingImages.push(...imageParts.flatMap((part, at) => [{ text: labels[at] }, part]));
     index += 1;
   }
   const last = contents[contents.length - 1];
@@ -198,6 +204,7 @@ export function toGoogleGenerativeAiRequest(
   rawHistory: ConversationMessage[],
 ): Content[] {
   const supportsImages = options.supportsImages !== false;
+  const labelImage = options.labelImage ?? imageLabel;
   const target = googleHistoryTarget(options);
   const history = lowerProviderHistory(pairToolResultsForProvider(rawHistory), target);
   const toolNamesById = collectToolNames(history);
@@ -207,11 +214,11 @@ export function toGoogleGenerativeAiRequest(
     const message = history[index];
     if (!message) break;
     if (message.kind === "toolResult") {
-      index = appendToolResultRun(contents, history, index, toolNamesById, options.model, supportsImages);
+      index = appendToolResultRun(contents, history, index, toolNamesById, options.model, supportsImages, labelImage);
       continue;
     }
     if (message.kind === "user" || message.kind === "compactionSummary") {
-      const parts = convertUser(message.content, supportsImages);
+      const parts = convertUser(message.content, supportsImages, labelImage);
       if (parts.length) contents.push({ role: "user", parts });
     } else if (message.kind === "assistant") {
       const sameProvider = isSameProviderReplay(message, target);

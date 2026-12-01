@@ -117,8 +117,9 @@ export interface ConversationTreeWriterController {
    *  continuation nudge, assembled brief) outside a running agent loop.
    *  Routes through redactMessage so masking and the origin="system" provenance
    *  stamp stay one invariant at one boundary, mirroring the in-loop
-   *  pushMessage path. Human-typed input uses commitUserTurn. */
-  commitSystemTurn(text: string, idempotencyKey?: string): Promise<string | null>
+   *  pushMessage path. Human-typed input uses commitUserTurn. An input with
+   *  attachments commits them as the content that `chatInputContent` gives. */
+  commitSystemTurn(input: ChatInputLike, idempotencyKey?: string): Promise<string | null>
   /** Commit one held background notification without changing human-turn
    *  semantics. A keyed notification the conversation already committed
    *  commits nothing again: its entry id answers, and a cell a repeat left
@@ -352,9 +353,9 @@ export function createConversationTreeWriterController(
   }
 
 
-  async function commitSystemTurn(text: string, idempotencyKey?: string): Promise<string | null> {
+  async function commitSystemTurn(input: ChatInputLike, idempotencyKey?: string): Promise<string | null> {
     const { writer } = await ensureResolved()
-    return writer.commitUserTurn(redactMessage({ kind: "user", content: text }, false), idempotencyKey)
+    return writer.commitUserTurn(redactMessage({ kind: "user", content: chatInputContent(input) }, false), idempotencyKey)
   }
 
   /** Whether the notification held under `key` is committed already. A cell

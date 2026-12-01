@@ -78,6 +78,7 @@ export class SessionEventAdapter {
           ...(event.data.submissionIds ? { submissionIds: event.data.submissionIds } : {}),
           ...(event.data.dispatchIds ? { dispatchIds: event.data.dispatchIds } : {}),
           ...(event.data.from ? { from: event.data.from } : {}),
+          ...(event.data.images ? { images: event.data.images } : {}),
         })
         break
       case "agent.system_message.recorded":

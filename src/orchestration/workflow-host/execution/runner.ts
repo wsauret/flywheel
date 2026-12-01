@@ -21,7 +21,7 @@ import type { WorkflowRunnerFactoryOptions } from "../host-collection.js"
 import { generateSessionTitle, type SessionTitleGeneration } from "../../agent-runtime/session-title-generation.js"
 import { treeRootSessionIdOf } from "../../session/control/messaging/session-messaging.js"
 import { automaticWake, type WorkflowHandBack, type WorkflowResult, type WorkflowRunner } from "../runner-types.js"
-import type { ChatInput, ChatInputLike } from "../../../infra/substrate/events/chat-input.js"
+import { chatInputImages, type ChatInput, type ChatInputLike } from "../../../infra/substrate/events/chat-input.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { messageSenderOf } from "../../../infra/substrate/events/output-blocks.js"
 import { notifyLiveWorkChanged, registerLiveWorkflowControl, type LiveWorkflowControl } from "../../session/control/live-session-control.js"
@@ -580,9 +580,11 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
 
   /** Shows a message that waits for its reader in the transcript of each
    *  agent in `attemptIds` that took it. */
-  function showQueuedMessage({ text, submissionIds, dispatchIds, producer }: Parameters<LiveWorkflowControl["deliver"]>[0], attemptIds: readonly string[]): void {
+  function showQueuedMessage(input: Parameters<LiveWorkflowControl["deliver"]>[0], attemptIds: readonly string[]): void {
+    const { text, submissionIds, dispatchIds, producer } = input
     const from = messageSenderOf(producer)
-    for (const attemptId of attemptIds) emitToAgent(attemptId)("agent.message.injected", { sessionId, data: { message: text, origin: "user", pending: true, ...(submissionIds?.length ? { submissionIds } : {}), ...(dispatchIds?.length ? { dispatchIds } : {}), ...(from ? { from } : {}) } })
+    const images = chatInputImages(input)
+    for (const attemptId of attemptIds) emitToAgent(attemptId)("agent.message.injected", { sessionId, data: { message: text, origin: "user", pending: true, ...(submissionIds?.length ? { submissionIds } : {}), ...(dispatchIds?.length ? { dispatchIds } : {}), ...(from ? { from } : {}), ...(images.length ? { images } : {}) } })
   }
 
   function recallQueuedMessage(): Promise<ChatInputLike | null> {

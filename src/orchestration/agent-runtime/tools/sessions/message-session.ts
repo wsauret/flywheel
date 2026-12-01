@@ -5,6 +5,7 @@ import type { ReplayedSession } from "../../../session/metadata/schemas.js";
 import type { ContentBlock, ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
 import type { AdvertisedTool, RuntimeTool, ToolResult } from "../types.js";
 import { parseWorkflowTargets } from "./workflow-targets.js";
+import { FORWARD_IMAGES_GUIDELINE, forwardedImagesSchema, resolveForwardedImages } from "../read/forwarded-images.js";
 
 const ASK_USER_TOOL_NAME = "ask_user";
 
@@ -188,6 +189,7 @@ export function messageSessionToolDefinition(unattendedChat: boolean, workflowTa
     name: MESSAGE_SESSION_TOOL_NAME,
     action: "ui_meta",
     description: `Send one message to another session${workflowTargets ? " or a workflow" : ""} of this project. Use it only to: ask a question that blocks your work and that your own tools cannot answer; ${uses}. A message is not a conversation. Put everything the recipient needs in one message. A question gets one answer, and an answer ends the exchange: do not reply to it unless it asks you a new question. Do not send acknowledgements, thanks, confirmations, status or progress reports, promises such as "I will notify you when", requests such as "tell me when it lands", "are you done?" checks, or news that you finished: a completion notice tells your parent. Do not pass on a message to a session that already has it, or send one message to several sessions other than your own children. ${askUp} Peers are not your workers: never ask a session that is not your own child to fix, commit, publish, or revert its files for you. A message to your own interrupted child continues its work, unless a person made its latest interrupt.${workflowRules} With wait true, your turn parks until the reply arrives or a notice ends the wait; with no text, you wait without sending anything. A session that does not reply has not agreed to anything, so do not act as if it had.`,
+    promptGuidelines: [FORWARD_IMAGES_GUIDELINE],
     inputSchema: {
       type: "object",
       properties: {
@@ -196,6 +198,7 @@ export function messageSessionToolDefinition(unattendedChat: boolean, workflowTa
           : { type: "string", enum: ["session"] },
         to: { type: "string", description: `The target id. Find your own work with process(action='list')${unattendedChat ? "" : " and other targets with list_sessions"}. To answer an agent, use its session id${workflowTargets ? ", never the workflow id" : ""}.` },
         text: { type: "string", description: "Its first sentence says what the message is about and what you need from the recipient, if anything. Write complete sentences in plain English, with a space between all words and numbers. Do not start with a greeting or a preamble. The recipient does not see your conversation. Required unless wait is true." },
+        images: forwardedImagesSchema("the recipient"),
         ...(workflowTargets ? { targets: { type: "array", items: { type: "string" }, description: "Only for a workflow that you launched: item keys or named-agent ids from process status; later agents that the address covers also read it. Omit for the whole workflow." } } : {}),
         wait: { type: "boolean", description: `Wait for a reply from your parent session or your own child session, only when you cannot continue without it.${workflowTargets ? " To wait for a workflow to complete, use process wait." : ""}` },
       },
@@ -231,6 +234,9 @@ export function createMessageSessionTool(sessions: SessionMessaging, tasks?: Rep
       if (targets === null) return { content: "message_session `targets` must be a list of item keys or agent ids, each a non-empty string.", outcome: "error" };
       if (targets !== undefined && !text) return { content: "message_session `targets` needs a `text` for those items or agents.", outcome: "error" };
       if (wait && !tasks) return { content: "This session cannot wait for a reply. Send the message without `wait`.", outcome: "error" };
+      const images = await resolveForwardedImages(input.images, context);
+      if (!images.ok) return { content: images.error, outcome: "error" };
+      if (images.attachments.length > 0 && !text) return { content: "message_session `images` needs a `text` that tells the recipient what the images are for.", outcome: "error" };
       const { sessionId, conversationId, toolUseId } = context;
       if (!sessionId || !conversationId || !toolUseId) return { content: "message_session runs only in a session conversation.", outcome: "error" };
       const history = context.conversationHistory?.() ?? [];
@@ -240,6 +246,7 @@ export function createMessageSessionTool(sessions: SessionMessaging, tasks?: Rep
         target,
         to,
         ...(text ? { text } : {}),
+        ...(images.attachments.length > 0 ? { attachments: images.attachments } : {}),
         ...(targets ? { targets } : {}),
         ...(exchange ? { exchange } : {}),
         ...(wait && tasks ? { wait: tasks } : {}),

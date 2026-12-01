@@ -1,3 +1,4 @@
+import { workflowRequestAttachments } from "../../context-bundle/workflow-request.js";
 import { assertNever } from "../../../infra/guards/assert-never.js";
 import type { CapabilityCheck } from "../../../infra/definitions/capability-text.js";
 import { isAbortError } from "../../../infra/timing/abort.js";
@@ -30,6 +31,7 @@ import type {
 import { reassessesRetiredFor, reassessmentIssues, reassessmentProposal, type ReassessmentControl, type ReassessmentHandoff } from "../transitions/reassessment.js";
 import type { AgentOutput } from "./agent-outcome.js";
 import type { TurnBudget } from "../../../infra/definitions/turn-budget.js";
+import type { ChatAttachment } from "../../../infra/substrate/events/chat-input.js";
 
 const log = Log.create({ service: "workflow-attempt" });
 
@@ -45,12 +47,14 @@ interface AttemptRunHost {
   readonly conversationsOf: (attemptId: string) => Promise<readonly string[]>;
 }
 
-/** What an attempt's agent reads first: its user prompt and its task. An
- *  attempt that reopens a failed one also gives the failure reason that the
- *  failed attempt recorded, which its continued conversation states. */
+/** What an attempt's agent reads first: its user prompt, its task, and the
+ *  images of the launch, which follow them as images. An attempt that
+ *  reopens a failed one also gives the failure reason that the failed
+ *  attempt recorded, which its continued conversation states. */
 interface AttemptBrief {
   readonly userPrompt: string;
   readonly task: string;
+  readonly attachments?: readonly ChatAttachment[];
   readonly reopenedFailure?: string;
 }
 
@@ -316,7 +320,8 @@ export function createAttemptExecutor(deps: AttemptExecutorDeps): AttemptExecuto
           host.signal.throwIfAborted();
           await deps.recordInvocation();
           host.signal.throwIfAborted();
-          return { task, userPrompt, ...(reopenedFailure === undefined ? {} : { reopenedFailure }) };
+          const attachments = context.request === null ? [] : workflowRequestAttachments(context.request);
+          return { task, userPrompt, ...(attachments.length === 0 ? {} : { attachments }), ...(reopenedFailure === undefined ? {} : { reopenedFailure }) };
         };
 
         host.signal.throwIfAborted();
