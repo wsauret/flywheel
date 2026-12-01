@@ -1,0 +1,40 @@
+src/orchestration/app-service/executor/execution/project-execution-composition.ts
+  h_4b47e9e4a8b456 14-18,21,28,54-55
+src/orchestration/app-service/executor/execution/project-execution-runtime.ts
+  h_4b47e9e4a8b456 302,568
+src/orchestration/app-service/executor/execution/project-executor-main.ts
+  h_4b47e9e4a8b456 222
+src/orchestration/app-service/executor/project-executor-client.ts
+  h_4b47e9e4a8b456 281
+src/orchestration/app-service/executor/project-executor-protocol.ts
+  h_4b47e9e4a8b456 70-73
+src/orchestration/app-service/supervisor/actor/session-reactivation.ts
+  h_4b47e9e4a8b456 5,25,116-118,122
+src/orchestration/app-service/supervisor/actor/session-runtime-actor-types.ts
+  h_4b47e9e4a8b456 98-102
+src/orchestration/app-service/supervisor/runtime-chat-kernel.ts
+  h_4b47e9e4a8b456 35-36,86,96
+src/orchestration/app-service/supervisor/runtime-supervisor-types.ts
+  h_4b47e9e4a8b456 85-88
+src/orchestration/app-service/supervisor/runtime-supervisor.ts
+  h_4b47e9e4a8b456 79
+src/orchestration/session/pid-lock.ts
+  h_4b47e9e4a8b456 81-84,92-93
+tests/unit/orchestration/app-service/executor/execution/project-execution-runtime.test.ts
+  h_4b47e9e4a8b456 51
+tests/unit/orchestration/app-service/executor/project-executor-protocol.test.ts
+  h_4b47e9e4a8b456 80
+tests/unit/orchestration/app-service/runtime-supervisor-question-lifecycle.test.ts
+  h_4b47e9e4a8b456 2-4,283-346
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "434129f2bae7d7fdb0a06b788f0adb466a1c8e6f",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
