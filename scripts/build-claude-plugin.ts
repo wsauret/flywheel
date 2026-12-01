@@ -1,7 +1,8 @@
 /** Build Flywheel's Claude plugin from the prompt sources that this release bundles.
  *
- *  The plugin makes Flywheel's chat agent the main agent of the host (`settings.json` names it), and ships each
- *  bundled skill and persona whose text the host can honor as a plugin skill or agent. It reads only bundled
+ *  The plugin offers Flywheel's chat agent as the host's main agent, which the person chooses with `--agent` or the
+ *  `agent` setting (its listing says how), and ships each bundled skill and persona whose text the host can honor
+ *  as a plugin skill or agent. It reads only bundled
  *  sources: the skill packages, the shared references, the personas, the engineering doctrine, the chat body, and
  *  package.json. It never reads AGENTS.md, memory, user or project overlays, or configuration, so the plugin is the
  *  same on every machine that builds one revision.
@@ -41,7 +42,7 @@ import { resolveSkillBody } from "../src/workflows/skills/skill-references.js";
 import { publishSkillRevision, type SkillDefinition } from "../src/workflows/skills/skill-schema.js";
 import { BUNDLED_SKILL_DIR } from "../src/workflows/skills/skill-source-inventory.js";
 import { loadSkillDefinitions } from "../src/workflows/skills/skills.js";
-import { CLAUDE_MARKETPLACE_FILE, CLAUDE_PLUGIN, CLAUDE_PLUGIN_ARCHIVE, claudeMarketplace } from "./release-contract.js";
+import { CLAUDE_MARKETPLACE_FILE, CLAUDE_PLUGIN, CLAUDE_PLUGIN_ARCHIVE, CLAUDE_PLUGIN_LISTING, claudeMarketplace } from "./release-contract.js";
 import { CLAUDE_PLUGIN_HOST, HOST_REWRITES, NATIVE_TOOLS, qualifyPluginNames, translateForHost } from "./claude-plugin-host.js";
 import { zipArchive } from "./zip-archive.js";
 
@@ -198,8 +199,7 @@ export function buildClaudePlugin(version: string, author: string): ClaudePlugin
   const rewritten = new Set<string>();
   const hostText = (text: string): string => qualifyPluginNames(translateForHost(text, rewritten), CLAUDE_PLUGIN.name, pluginNames);
   const files = new Map<string, string>();
-  files.set(".claude-plugin/plugin.json", `${JSON.stringify({ name: CLAUDE_PLUGIN.name, version, description: CLAUDE_PLUGIN.description, author: { name: author } }, null, 2)}\n`);
-  files.set("settings.json", `${JSON.stringify({ agent: CLAUDE_PLUGIN.name }, null, 2)}\n`);
+  files.set(".claude-plugin/plugin.json", `${JSON.stringify({ name: CLAUDE_PLUGIN.name, version, description: CLAUDE_PLUGIN_LISTING, author: { name: author } }, null, 2)}\n`);
   const chatBody = renderChatBody(CHAT_GUIDANCE, has, CLAUDE_PLUGIN_HOST);
   files.set(`agents/${CLAUDE_PLUGIN.name}.md`, frontmatter(
     { name: CLAUDE_PLUGIN.name, description: CLAUDE_PLUGIN.description },

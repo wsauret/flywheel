@@ -21,11 +21,16 @@ export type ReleaseTargetName = ReleaseTarget["platformArch"];
 export const RELEASE_TARGETS = RELEASE_TARGET_MATRIX.map(({ platformArch }) => platformArch);
 export const RELEASE_ARCHIVES = RELEASE_TARGET_MATRIX.map(({ platformArch }) => `flywheel-${platformArch}.tar.gz`);
 /** The Claude plugin that each release ships beside the binaries (scripts/build-claude-plugin.ts). The repository's
- *  marketplace offers it under the same name. */
+ *  marketplace offers it under the same name. `mainAgent` is its chat agent as `--agent` and the `agent` setting
+ *  name it: the host deprecates a plugin's own `agent` setting, so only the person makes it the main agent. */
 export const CLAUDE_PLUGIN = {
   name: "flywheel",
   description: "Flywheel's chat agent, engineering method, skills, and specialist agents.",
+  mainAgent: "flywheel:flywheel",
 } as const;
+/** The description that the plugin manifest and the marketplace show to the person who installs the plugin. It tells
+ *  that person how to start a session with the plugin's chat agent. */
+export const CLAUDE_PLUGIN_LISTING = `${CLAUDE_PLUGIN.description} To make its chat agent the main agent, start a session with \`claude --agent ${CLAUDE_PLUGIN.mainAgent}\` or set "agent": "${CLAUDE_PLUGIN.mainAgent}" in your settings.`;
 export const CLAUDE_PLUGIN_ARCHIVE = "flywheel-claude-plugin.zip";
 /** The marketplace manifest at the repository root, which the host reads when a person adds the repository as a
  *  marketplace. */
@@ -50,10 +55,10 @@ export function claudeMarketplace(repository: string, version: string, owner: st
   return `${JSON.stringify({
     name: CLAUDE_PLUGIN.name,
     owner: { name: owner },
-    description: CLAUDE_PLUGIN.description,
+    description: CLAUDE_PLUGIN_LISTING,
     plugins: [{
       name: CLAUDE_PLUGIN.name,
-      description: CLAUDE_PLUGIN.description,
+      description: CLAUDE_PLUGIN_LISTING,
       source: { source: "archive", url: `https://github.com/${repository}/releases/download/v${version}/${CLAUDE_PLUGIN_ARCHIVE}`, sha256 },
     }],
   }, null, 2)}\n`;

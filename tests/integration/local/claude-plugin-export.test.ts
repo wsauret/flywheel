@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { enginePath } from "../../../src/infra/providers/claude-engine.js";
 import { parseFrontmatter } from "../../../src/infra/parsing/yaml/frontmatter.js";
 import { buildClaudePlugin, writePluginDirectory } from "../../../scripts/build-claude-plugin.js";
-import { CLAUDE_MARKETPLACE_FILE, claudeMarketplace } from "../../../scripts/release-contract.js";
+import { CLAUDE_MARKETPLACE_FILE, CLAUDE_PLUGIN, claudeMarketplace } from "../../../scripts/release-contract.js";
 import { zipArchive } from "../../../scripts/zip-archive.js";
 import { temporaryDirectories } from "../../helpers/directories.js";
 import { declaredTools, startFakeHost, type FakeReply, type RecordedRequest } from "../orchestration/modules/provider-claude-agent-sdk/_fake-host.js";
@@ -59,7 +59,8 @@ function toolResults(request: RecordedRequest): number {
   return blocks(request).filter((block) => block.type === "tool_result").length;
 }
 
-/** One print-mode turn of the engine with `pluginPath`, if any, against a fake endpoint that answers with `reply`. */
+/** One print-mode turn of the engine with `pluginPath`, if any, against a fake endpoint that answers with `reply`. A
+ *  plugin run starts the plugin's chat agent as the main agent, as its listing tells the person to. */
 async function runEngine(pluginPath: string | undefined, reply: (request: RecordedRequest) => FakeReply): Promise<readonly RecordedRequest[]> {
   const root = temporary("flywheel-claude-plugin-");
   const project = join(root, "project");
@@ -68,7 +69,7 @@ async function runEngine(pluginPath: string | undefined, reply: (request: Record
   mkdirSync(home);
   const host = startFakeHost(reply);
   try {
-    const engine = Bun.spawn([enginePath(), "-p", "hello", ...(pluginPath === undefined ? [] : ["--plugin-dir", pluginPath])], {
+    const engine = Bun.spawn([enginePath(), "-p", "hello", ...(pluginPath === undefined ? [] : ["--plugin-dir", pluginPath, "--agent", CLAUDE_PLUGIN.mainAgent])], {
       cwd: project,
       env: {
         PATH: process.env["PATH"] ?? "",

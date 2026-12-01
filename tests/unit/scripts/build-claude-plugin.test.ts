@@ -32,9 +32,11 @@ function document(path: string) {
 const pluginNames = [...plugin.files.keys()].flatMap((path) => /^(?:skills\/([^/]+)\/SKILL|agents\/([^/]+))\.md$/.exec(path)?.slice(1).filter((name) => name !== undefined) ?? []);
 
 describe("Claude plugin export", () => {
-  test("the manifest carries the release version and the settings make Flywheel's chat agent the main agent", () => {
+  test("the manifest carries the release version and tells the person how to make Flywheel's chat agent the main agent", () => {
     expect(JSON.parse(plugin.files.get(".claude-plugin/plugin.json") ?? "")).toMatchObject({ name: "flywheel", version: "9.8.7", author: { name: "Plugin Author" } });
-    expect(JSON.parse(plugin.files.get("settings.json") ?? "")).toEqual({ agent: "flywheel" });
+    expect(JSON.parse(plugin.files.get(".claude-plugin/plugin.json") ?? "").description).toContain("`claude --agent flywheel:flywheel`");
+    // The host deprecates a plugin's own `agent` setting and warns on every session that the plugin sets.
+    expect(plugin.files.has("settings.json")).toBe(false);
   });
 
   test("the main agent is the chat body for the host plus the engineering doctrine, with every host tool", () => {
