@@ -295,6 +295,11 @@ if (provider.port === undefined) throw new Error("the fixture provider has no po
 fs.mkdirSync(USER_DATA_ROOT, { recursive: true })
 writeAccountConfig(provider.port)
 copyCheckout()
+// One tmux server serves every test until afterAll kills it. By default the
+// server exits once its last session ends, so a test that opens its pane
+// just after the previous test killed its own could reach a server that is
+// exiting and fail with "server exited unexpectedly".
+if (process.platform !== "win32") tmux("start-server", ";", "set-option", "-g", "exit-empty", "off")
 
 afterAll(async () => {
   spawnSync("tmux", ["-S", TMUX_SOCKET, "kill-server"], { windowsHide: true })
