@@ -1,0 +1,14 @@
+tests/integration/providers/antigravity-subscription-real.test.ts
+  h_4b47e9e4a8b456 3,42-44
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "c0d90fb58702295f18e6c26411881a2caae4d0c7",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
