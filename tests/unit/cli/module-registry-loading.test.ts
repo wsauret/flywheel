@@ -34,9 +34,22 @@ const STANDALONE_ROOTS = ["scripts", "bench", "tests/release"];
 const BENCHMARK_INPUTS = ["bench/tasks", "bench/chat-ab/tasks", "bench/ab-persona/fixtures"].map((path) => resolve(REPO_ROOT, path) + sep);
 // The files that can import a standalone file: a file that nothing imports is an entry.
 const IMPORTER_ROOTS = ["scripts", "bench", "tests"];
+// The walks and the inventory read thousands of files, and one read at a time
+// dominates the run on a loaded machine, so every source under these roots is
+// read once, in parallel, before the tests run.
+const SOURCE_ROOTS = ["src", "scripts", "bench", "tests"];
+const sources = new Map(await Promise.all(SOURCE_ROOTS.flatMap((root) => [...new Glob(`${root}/**/*.{ts,tsx}`).scanSync(REPO_ROOT)])
+  .map(async (path) => {
+    const file = resolve(REPO_ROOT, path);
+    return [file, await Bun.file(file).text()] as const;
+  })));
+const filesUnder = (roots: readonly string[]): string[] => {
+  const prefixes = roots.map((root) => resolve(REPO_ROOT, root) + sep);
+  return [...sources.keys()].filter((file) => prefixes.some((prefix) => file.startsWith(prefix)));
+};
 /** Sources that a test plants at a path in the repository, without writing a file. */
 const planted = new Map<string, string>();
-const sourceOf = (file: string): string => planted.get(file) ?? readFileSync(file, "utf8");
+const sourceOf = (file: string): string => planted.get(file) ?? sources.get(file) ?? readFileSync(file, "utf8");
 const transpilers = { ts: new Bun.Transpiler({ loader: "ts" }), tsx: new Bun.Transpiler({ loader: "tsx" }) };
 
 interface Edge {
@@ -48,7 +61,7 @@ interface Edge {
 function resolveSource(from: string, specifier: string): string | undefined {
   if (!specifier.startsWith(".")) return undefined;
   const base = resolve(dirname(from), specifier.replace(/\.(?:js|ts|tsx)$/u, ""));
-  return [`${base}.ts`, `${base}.tsx`].find((candidate) => planted.has(candidate) || existsSync(candidate));
+  return [`${base}.ts`, `${base}.tsx`].find((candidate) => planted.has(candidate) || sources.has(candidate) || existsSync(candidate));
 }
 
 const edgeCache = new Map<string, readonly Edge[]>();
@@ -123,20 +136,17 @@ function standaloneEntries(): readonly string[] {
   const scripts: { readonly [name: string]: string } = JSON.parse(readFileSync(resolve(REPO_ROOT, "package.json"), "utf8")).scripts;
   const run = new Set(Object.values(scripts).flatMap((command) =>
     [...command.matchAll(/\bbun(?: run)?(?: --\S+)* ((?:scripts|bench|tests\/release)\/\S+\.tsx?)/gu)].map((match) => resolve(REPO_ROOT, match[1]!))));
-  const candidates = new Set(STANDALONE_ROOTS.flatMap((root) => [...new Glob(`${root}/**/*.{ts,tsx}`).scanSync(REPO_ROOT)])
-    .map((path) => resolve(REPO_ROOT, path))
-    .filter((file) => !BENCHMARK_INPUTS.some((inputs) => file.startsWith(inputs))));
+  const candidates = new Set(filesUnder(STANDALONE_ROOTS).filter((file) => !BENCHMARK_INPUTS.some((inputs) => file.startsWith(inputs))));
   const imported = new Set<string>();
-  for (const path of IMPORTER_ROOTS.flatMap((root) => [...new Glob(`${root}/**/*.{ts,tsx}`).scanSync(REPO_ROOT)])) {
-    const file = resolve(REPO_ROOT, path);
-    for (const match of readFileSync(file, "utf8").matchAll(/(?:\bfrom|\bimport\(?)\s*["'](\.[^"']+)["']/gu)) {
+  for (const file of filesUnder(IMPORTER_ROOTS)) {
+    for (const match of sourceOf(file).matchAll(/(?:\bfrom|\bimport\(?)\s*["'](\.[^"']+)["']/gu)) {
       const base = resolve(dirname(file), match[1]!.replace(/\.(?:js|ts|tsx)$/u, ""));
       for (const target of [`${base}.ts`, `${base}.tsx`]) if (candidates.has(target)) imported.add(target);
     }
   }
   inventory = [...candidates].filter((file) => {
     if (!imported.has(file) || run.has(file)) return true;
-    const source = readFileSync(file, "utf8");
+    const source = sourceOf(file);
     return source.startsWith("#!") || source.includes("import.meta.main");
   }).toSorted();
   return inventory;
@@ -243,12 +253,10 @@ describe("module registry loading", () => {
   test("every import through importComposing loads code that reads the module catalog", () => {
     // A load that no catalog read follows only slows the process down.
     const needless: string[] = [];
-    for (const path of new Glob("src/**/*.{ts,tsx}").scanSync(REPO_ROOT)) {
-      const file = resolve(REPO_ROOT, path);
-      const source = readFileSync(file, "utf8");
-      for (const match of source.matchAll(/importComposing\(\s*\(\)\s*=>\s*import\(\s*"([^"]+)"\s*\)\s*\)/gu)) {
+    for (const file of filesUnder(["src"])) {
+      for (const match of sourceOf(file).matchAll(/importComposing\(\s*\(\)\s*=>\s*import\(\s*"([^"]+)"\s*\)\s*\)/gu)) {
         const target = resolveSource(file, match[1]!);
-        if (target === undefined || !reachesCatalog(target)) needless.push(`${path} -> ${match[1]}`);
+        if (target === undefined || !reachesCatalog(target)) needless.push(`${repoPath(file)} -> ${match[1]}`);
       }
     }
     expect(needless).toEqual([]);
@@ -256,10 +264,9 @@ describe("module registry loading", () => {
 
   test("only the process entry loader imports a module registry", () => {
     const importers: string[] = [];
-    for (const path of new Glob("src/**/*.{ts,tsx}").scanSync(REPO_ROOT)) {
-      const file = resolve(REPO_ROOT, path);
+    for (const file of filesUnder(["src"])) {
       if (file === LOADER || REGISTRIES.has(file)) continue;
-      if (edges(file).some((edge) => REGISTRIES.has(edge.target))) importers.push(path);
+      if (edges(file).some((edge) => REGISTRIES.has(edge.target))) importers.push(repoPath(file));
     }
     expect(importers).toEqual([]);
   });
