@@ -1,0 +1,14 @@
+tests/fixtures/output-seam-corpus/corpus.json
+  h_4b47e9e4a8b456 3765,3777,3961,6565,6577,31718
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "425258abc46b68e1b32516551e7dc9599e3d3dfa",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
