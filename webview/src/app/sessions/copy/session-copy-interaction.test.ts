@@ -2,8 +2,8 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 
-import { importBuiltModule } from "../../test-support/import-built-module.js"
-import { loadSolidFixture } from "../../test-support/solid-transform.js"
+import { importBuiltModule } from "../../../test-support/import-built-module.js"
+import { loadSolidFixture } from "../../../test-support/solid-transform.js"
 
 const build = await Bun.build({
   entrypoints: [fileURLToPath(new URL("session-copy-interaction-fixture.ts", import.meta.url))],
