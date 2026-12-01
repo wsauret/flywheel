@@ -1,0 +1,46 @@
+src/tui/child-viewer/child-session-body.tsx
+  h_4b47e9e4a8b456 5,25,33,43-45,98-99,180
+src/tui/child-viewer/child-session-viewer.tsx
+  h_4b47e9e4a8b456 4,18,21-24,41,53-59,64-68,73-74,85-92,94-97,99-100,103-108,111,114,116,119-138,142,146-153,159,166-174,191-194,210-217,227,229,231-234,284,287
+src/tui/child-viewer/create-child-viewer-opener.tsx
+  h_4b47e9e4a8b456 3,23,62-63
+src/tui/components/composer/attachments/create-composer-attach-slot.ts
+  h_4b47e9e4a8b456 3-5,7-10,12-14,19,21-34
+src/tui/components/modal-stack.ts
+  h_4b47e9e4a8b456 3,7-9,125,128,176,195,197,201
+src/tui/components/modal/modal.tsx
+  h_4b47e9e4a8b456 98
+src/tui/modules/workflows/agent-viewer.tsx
+  h_4b47e9e4a8b456 8,138,144
+src/tui/modules/workflows/index.tsx
+  h_4b47e9e4a8b456 52-53
+src/tui/shell/shell-navigation.ts
+  h_4b47e9e4a8b456 16,27-28,44,80,102
+src/tui/shell/shell.tsx
+  h_4b47e9e4a8b456 163
+src/tui/tui-module-client.ts
+  h_4b47e9e4a8b456 5,27-28
+tests/unit/tui/child-viewer/_child-session-viewer-fixtures.ts
+  h_4b47e9e4a8b456 5-6,49-54
+tests/unit/tui/child-viewer/child-session-viewer-background.test.tsx
+  h_4b47e9e4a8b456 10,27
+tests/unit/tui/child-viewer/child-session-viewer-input.test.tsx
+  h_4b47e9e4a8b456 3-5,12-13,22,25-27,30-31,34-35,42,59,120,194,201,204,212,229,242,280-355
+tests/unit/tui/child-viewer/child-session-viewer.test.tsx
+  h_4b47e9e4a8b456 22,95,109,121,144,160,255,306,331,385,414,482,550,565
+tests/unit/tui/components/composer/prompt-area-fixture.ts
+  h_4b47e9e4a8b456 93
+tests/unit/tui/components/workflow-agent-viewer.test.tsx
+  h_4b47e9e4a8b456 14,56,250
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a3211cbe6649d8ac9911699744a821390cfda8ed",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
