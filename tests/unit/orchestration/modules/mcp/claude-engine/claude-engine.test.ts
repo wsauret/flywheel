@@ -19,8 +19,8 @@ type HttpServer = Extract<McpServerRegistry[string], { readonly url: string }>;
 /** What the fake engine answers for one server URL. */
 interface ServerBehavior {
   readonly status: EngineServerStatus["status"];
-  readonly tools?: ReadonlyArray<{ readonly name: string; readonly description: string; readonly schema: unknown; readonly annotations?: { readonly readOnly?: boolean } }>;
-  /** Tool names whose definitions the token count leaves out. */
+  readonly tools?: ReadonlyArray<{ readonly name: string; readonly description: string; readonly schema: unknown; readonly annotations?: { readonly readOnly?: boolean }; readonly visibility?: readonly string[] }>;
+  /** Tool names whose definitions the token count leaves out, as the engine leaves out a tool it keeps from the model. */
   readonly uncaptured?: readonly string[];
 }
 
@@ -41,7 +41,7 @@ function fakeEngine(behaviors: { readonly [url: string]: ServerBehavior }) {
     async setServers(servers) { current = servers; sets.push(servers); },
     status: async () => Object.keys(current).map((name) => {
       const behavior = behaviorOf(name);
-      return { name, status: behavior?.status ?? "failed", ...(behavior?.status === "connected" ? { tools: (behavior.tools ?? []).map((tool) => ({ name: tool.name, ...(tool.annotations === undefined ? {} : { annotations: tool.annotations }) })) } : {}) };
+      return { name, status: behavior?.status ?? "failed", ...(behavior?.status === "connected" ? { tools: (behavior.tools ?? []).map((tool) => ({ name: tool.name, ...(tool.annotations === undefined ? {} : { annotations: tool.annotations }), ...(tool.visibility === undefined ? {} : { _meta: { ui: { visibility: tool.visibility } } }) })) } : {}) };
     }),
     captureTools: async () => Object.keys(current).flatMap((name): CapturedTool[] => {
       const behavior = behaviorOf(name);
@@ -119,10 +119,18 @@ describe("MCP servers that use Claude as their client", () => {
     expect(fake.closes()).toBe(1);
   });
 
-  it("lists tools from the captured definitions with the status annotations, and fails a server whose definitions did not arrive", async () => {
+  it("lists tools from the captured definitions with the status annotations, leaves out a tool only for the app, and fails a server whose definitions did not arrive", async () => {
     const schema = { type: "object", properties: { channel: { type: "string" } }, required: ["channel"] };
     const fake = fakeEngine({
-      [SLACK]: { status: "connected", tools: [{ name: "read.channel", description: "Reads a channel in full.", schema, annotations: { readOnly: true } }] },
+      [SLACK]: {
+        status: "connected",
+        tools: [
+          { name: "read.channel", description: "Reads a channel in full.", schema, annotations: { readOnly: true }, visibility: ["model", "app"] },
+          // An MCP Apps tool only for the app: the engine lists it in its status and keeps it from the model.
+          { name: "refresh_view", description: "", schema: {}, visibility: ["app"] },
+        ],
+        uncaptured: ["refresh_view"],
+      },
       "https://broken.example/mcp": { status: "connected", tools: [{ name: "lost", description: "", schema: {} }], uncaptured: ["lost"] },
     });
     const engine = fake.engine();

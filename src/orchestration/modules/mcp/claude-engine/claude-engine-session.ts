@@ -19,7 +19,15 @@ export interface EngineServerStatus {
   readonly name: string;
   readonly status: "connected" | "failed" | "needs-auth" | "pending" | "disabled";
   readonly config?: { readonly type?: string; readonly url?: string; readonly id?: string };
-  readonly tools?: ReadonlyArray<{ readonly name: string; readonly annotations?: { readonly readOnly?: boolean; readonly destructive?: boolean; readonly openWorld?: boolean } }>;
+  readonly tools?: ReadonlyArray<EngineStatusTool>;
+}
+
+/** One tool of a server as the engine's status lists it. `_meta` holds only the tool's MCP Apps members, such as
+ *  `ui.visibility`, which the engine reduces to the "model" and "app" entries the server listed. */
+export interface EngineStatusTool {
+  readonly name: string;
+  readonly annotations?: { readonly readOnly?: boolean; readonly destructive?: boolean; readonly openWorld?: boolean };
+  readonly _meta?: { readonly [key: string]: unknown };
 }
 
 /** One tool definition as the engine sends it to the model API, named `mcp__<server>__<tool>`. */

@@ -7,7 +7,8 @@ import { osAccount } from "../../../../infra/platform/os-account.js";
 import type { LauncherScope } from "../../../../infra/process-supervisor.js";
 import { createOrderedLane } from "../../../../infra/async/ordered-lane.js";
 import type { ClaudeClientOAuth } from "../clients.js";
-import { EngineServerAnswer, launchClaudeEngineSession, type CapturedTool, type ClaudeEngineControl, type ClaudeEngineSession, type EngineServerConfig, type EngineServerStatus } from "./claude-engine-session.js";
+import { isRecord } from "../../../../infra/guards/record.js";
+import { EngineServerAnswer, launchClaudeEngineSession, type CapturedTool, type ClaudeEngineControl, type ClaudeEngineSession, type EngineServerConfig, type EngineServerStatus, type EngineStatusTool } from "./claude-engine-session.js";
 import { redactMcpError } from "../config.js";
 import type { McpCallResult, McpConnection, McpToolHit } from "../connection.js";
 import { McpNeedsAuthError, McpOutcomeUnknownError, McpSignInPortBusyError } from "../errors.js";
@@ -370,13 +371,21 @@ function toolNamesOf(status: EngineServerStatus): string {
   return JSON.stringify((status.tools ?? []).map((tool) => tool.name).toSorted());
 }
 
+/** Whether a tool is for the model. An MCP Apps tool whose `_meta.ui.visibility` omits "model" serves only the app
+ *  that renders the server's UI: the engine keeps it from the model, so no token count carries its definition. */
+function forModel(tool: EngineStatusTool): boolean {
+  const ui = tool._meta?.["ui"];
+  const visibility = isRecord(ui) ? ui["visibility"] : undefined;
+  return !Array.isArray(visibility) || visibility.includes("model");
+}
+
 /** The tools of one server: the engine's status names them and gives their annotations, and the captured token count
- *  gives each one's description and input schema. A status tool with no captured definition fails the whole list,
- *  because a tool without its schema cannot be called. */
+ *  gives each one's description and input schema. A tool that the engine keeps from the model is left out. Any other
+ *  status tool with no captured definition fails the whole list, because a tool without its schema cannot be called. */
 export function toolsOf(server: string, engineName: string, status: EngineServerStatus, captured: readonly CapturedTool[]): EngineTools {
   const prefix = `mcp__${engineName}__`;
   const definitions = new Map(captured.filter((tool) => tool.name.startsWith(prefix)).map((tool) => [tool.name, tool]));
-  const listed = status.tools ?? [...definitions.keys()].map((name) => ({ name: name.slice(prefix.length) }));
+  const listed = status.tools?.filter(forModel) ?? [...definitions.keys()].map((name) => ({ name: name.slice(prefix.length) }));
   const qualified = new Map<string, string>();
   const tools = listed.map((tool): McpToolHit => {
     const name = `${prefix}${engineToolPart(tool.name)}`;
