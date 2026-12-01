@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite"
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, resolve as resolvePath } from "node:path"
 import { createUnreadChatsProjection, type UnreadChatsProjectionDeps } from "../../../../../src/orchestration/app-service/projections/unread-chats-projection.js"
 import { parseSessionFact } from "../../../../../src/orchestration/session/persistence/session-fact-registry.js"
 import type { ChatReadRecordedFact } from "../../../../../src/orchestration/session/persistence/chat-read-receipt-facts.js"
@@ -55,12 +55,16 @@ function stopped(store: LocalSqliteEventStore, sessionId: string, answer?: { rea
   return sessionFact(store, sessionId, "chat.turn.stopped", { conversationId: `conv-${sessionId}`, ending, ...(answer ? { finalEntryId: answer.entryId, firstLine: answer.firstLine } : {}) })
 }
 
+// The startup boundary records only a canonical directory, and "/workspace"
+// is not one on Windows, where it resolves onto the current drive.
+const EXECUTION_CWD = resolvePath("/workspace")
+
 /** A session's creation, as the metadata store records it. */
 function created(store: LocalSqliteEventStore, sessionId: string, kind: "chat" | "subagent" = "chat"): StoredFact {
   const at = new Date(clock).toISOString()
   return store.append({
     aggregateId: `session:${sessionId}`, sessionId, type: "session.created", version: 6, actor: "flywheel", timestamp: clock++,
-    payload: { label: sessionId, lastUpdated: at, createdAt: at, lifecycleState: "inactive", kind, command: kind, conversationId: `conv-${sessionId}`, executionCwd: "/workspace", ...(kind === "subagent" ? { launchedFrom: { parentSessionId: "parent" } } : {}) },
+    payload: { label: sessionId, lastUpdated: at, createdAt: at, lifecycleState: "inactive", kind, command: kind, conversationId: `conv-${sessionId}`, executionCwd: EXECUTION_CWD, ...(kind === "subagent" ? { launchedFrom: { parentSessionId: "parent" } } : {}) },
   })
 }
 
