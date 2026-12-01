@@ -339,7 +339,9 @@ const DISPATCHER_AGENT = "dispatcher";
  * The factory for shared agent hosts. The engine's main thread is the dispatcher: a custom prompt and the
  * `SendMessage` tool only. The main thread runs as its own agent definition, whose tool list holds only `SendMessage`,
  * because the engine otherwise offers the main thread every tool of every MCP server, so each dispatcher request
- * would carry every Flywheel tool's schema. Every agent that the host runs reads Flywheel's tools from the `runtime`
+ * would carry every Flywheel tool's schema. The session's tool list also names `Agent`, which the definition does not
+ * offer: since engine 2.1.332 a SendMessage that resumes an agent from the main thread is refused when the session's
+ * tools leave out `Agent` ("This session's permission rules block the Agent tool, ..."). Every agent that the host runs reads Flywheel's tools from the `runtime`
  * MCP server through its own definition's tool list, and the
  * engine persists its session, because the agent files are where Flywheel reads each response's signed thinking
  * (agent-host/agent-file.ts). The thinking option names the agents' thinking; the environment puts the field in
@@ -364,7 +366,7 @@ export function createHostLauncher(config: QueryLauncherConfig, sdkQuery: QueryF
           pathToClaudeCodeExecutable: config.enginePath,
           spawnClaudeCodeProcess: owned.spawn,
           systemPrompt: { type: "custom", prompt: launch.dispatcherPrompt, snapshot: false },
-          tools: ["SendMessage"],
+          tools: ["SendMessage", "Agent"],
           agents: { [DISPATCHER_AGENT]: { description: "Starts Flywheel agents", prompt: launch.dispatcherPrompt, tools: ["SendMessage"] } },
           agent: DISPATCHER_AGENT,
           plugins: [{ type: "local", path: launch.gate.pluginPath }],
