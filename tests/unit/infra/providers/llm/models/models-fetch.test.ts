@@ -3,12 +3,17 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { createModelsClient } from "../../../../../../src/infra/providers/llm/models/models.js";
+import bundledModelsJson from "../../../../../../src/infra/providers/llm/models/models-bundled.txt";
 import { admitCurrentModelsDocument } from "../../../../../../src/infra/providers/llm/models/models-document.js";
 import { normalizeResolvedCatalogRows } from "../../../../../../src/infra/providers/llm/catalog/model-catalog-resolution.js";
 import { combinedModelsDevJson, combinedModelsDevProviders, modelsDevDocument, modelsDevJson } from "../../../../../helpers/model-catalog-fixtures.js";
 
 const ANTHROPIC_JSON = combinedModelsDevJson({ cost: { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75, reasoning: 15 } });
 const CATALOG_ROW_LIMIT = 100;
+// A current Anthropic model of the bundled snapshot. Each release refreshes the snapshot from models.dev, which
+// retires old models, so the tests read one from it rather than naming a model that a refresh can drop.
+const bundledAnthropicModels: { readonly [id: string]: { readonly status?: string } } = JSON.parse(bundledModelsJson).providers.anthropic.models;
+const BUNDLED_ANTHROPIC_MODEL = Object.entries(bundledAnthropicModels).find(([, model]) => model.status !== "deprecated")![0];
 
 describe("createModelsClient fetch path", () => {
   const originalFetch = globalThis.fetch;
@@ -205,7 +210,7 @@ describe("createModelsClient fetch path", () => {
 
     await client.refresh(new AbortController().signal);
 
-    const row = client.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT).find((candidate) => candidate.wireModelId === "claude-sonnet-4-5");
+    const row = client.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT).find((candidate) => candidate.wireModelId === BUNDLED_ANTHROPIC_MODEL);
     expect(row?.metadata.provider).toBe("anthropic");
     expect(row?.provenance).toBe("bundled");
     expect(fetchCalls).toBe(1);
@@ -380,7 +385,7 @@ describe("createModelsClient fetch path", () => {
 
     const rows = client.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT);
     expect(rows.some((row) => row.wireModelId === "claude-definitely-missing-9.9")).toBe(false);
-    expect(rows.find((row) => row.wireModelId === "claude-sonnet-4-5")?.metadata.provider).toBe("anthropic");
+    expect(rows.find((row) => row.wireModelId === BUNDLED_ANTHROPIC_MODEL)?.metadata.provider).toBe("anthropic");
   });
 
   it("serves the bundled snapshot when the fetch fails with no archive, and memoizes it", async () => {
@@ -388,7 +393,7 @@ describe("createModelsClient fetch path", () => {
     const client = makeClient();
     await client.refresh(new AbortController().signal);
 
-    const bundled = (client.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT)).find((row) => row.wireModelId === "claude-sonnet-4-5");
+    const bundled = (client.getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT)).find((row) => row.wireModelId === BUNDLED_ANTHROPIC_MODEL);
     expect(bundled?.metadata.provider).toBe("anthropic");
     expect(bundled?.metadata.cost.input).toBeGreaterThan(0);
     expect(bundled?.metadata.pricing.status === "available"
@@ -562,7 +567,7 @@ describe("createModelsClient fetch path", () => {
     mockFetch(() => new Response("unavailable", { status: 503 }));
     const rows = makeClient().getProviderCatalog(["anthropic"], CATALOG_ROW_LIMIT);
     expect(rows.some((row) => row.wireModelId === "claude-definitely-missing-9.9")).toBe(false);
-    expect(rows.find((row) => row.wireModelId === "claude-sonnet-4-5")?.metadata.provider).toBe("anthropic");
+    expect(rows.find((row) => row.wireModelId === BUNDLED_ANTHROPIC_MODEL)?.metadata.provider).toBe("anthropic");
   });
 
   it("reports provider-catalog provenance through malformed and oversized fallback", async () => {
