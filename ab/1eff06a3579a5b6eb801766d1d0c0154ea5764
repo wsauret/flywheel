@@ -1,0 +1,14 @@
+tests/unit/infra/providers/llm/models/models-fetch.test.ts
+  h_4b47e9e4a8b456 6,13-16,213,388,396,570
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ab1eff06a3579a5b6eb801766d1d0c0154ea5764",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
