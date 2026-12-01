@@ -1,0 +1,14 @@
+tests/integration/orchestration/modules.test.ts
+  h_4b47e9e4a8b456 53,270,397,483,581
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "616cb9f9f41aa15ae4bda2f7d3234990b400324a",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
