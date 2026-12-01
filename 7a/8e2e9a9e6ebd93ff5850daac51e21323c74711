@@ -1,0 +1,184 @@
+bench/chat-ab/workflow-authorship/patches/handcrafted-forced.patch
+  h_4b47e9e4a8b456 4
+bench/chat-ab/workflow-authorship/patches/handcrafted.patch
+  h_4b47e9e4a8b456 4
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 568-571
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 565-568
+src/infra/substrate/events/chat-input-schema.ts
+  h_4b47e9e4a8b456 9
+src/infra/substrate/events/events.ts
+  h_4b47e9e4a8b456 4,181-182
+src/orchestration/agent-runtime/agent-loop-types.ts
+  h_4b47e9e4a8b456 290
+src/orchestration/agent-runtime/llm/adapters/anthropic/anthropic-adapter-helpers.ts
+  h_4b47e9e4a8b456 178,183
+src/orchestration/agent-runtime/llm/adapters/chat-completions/chat-completions-messages.ts
+  h_4b47e9e4a8b456 9,57,78,84,122,125-126,138,151,164
+src/orchestration/agent-runtime/llm/adapters/chat-completions/chat-completions.ts
+  h_4b47e9e4a8b456 244
+src/orchestration/agent-runtime/llm/adapters/google/google.ts
+  h_4b47e9e4a8b456 119
+src/orchestration/agent-runtime/llm/adapters/openai/openai-adapter-helpers.ts
+  h_4b47e9e4a8b456 100,108
+src/orchestration/agent-runtime/llm/adapters/openai/openai-responses.ts
+  h_4b47e9e4a8b456 35
+src/orchestration/agent-runtime/llm/conversions/anthropic-messages.ts
+  h_4b47e9e4a8b456 11,20,74,111-112,118,127-129,146
+src/orchestration/agent-runtime/llm/conversions/google-generative-ai.ts
+  h_4b47e9e4a8b456 11,28,73,80,138,156-158,164,169,207,217,221
+src/orchestration/agent-runtime/llm/conversions/openai-responses.ts
+  h_4b47e9e4a8b456 2,14,74,311-314
+src/orchestration/agent-runtime/llm/image-ids.ts
+  h_4b47e9e4a8b456 1-91
+src/orchestration/agent-runtime/llm/types.ts
+  h_4b47e9e4a8b456 370-372
+src/orchestration/agent-runtime/loop/agent-loop-compaction-state.ts
+  h_4b47e9e4a8b456 9,102-105,130-132,138
+src/orchestration/agent-runtime/loop/agent-loop.ts
+  h_4b47e9e4a8b456 552
+src/orchestration/agent-runtime/loop/tool-calls/agent-loop-tools.ts
+  h_4b47e9e4a8b456 36,128-131,209,246,434
+src/orchestration/agent-runtime/loop/turn/assistant-turn-attempt.ts
+  h_4b47e9e4a8b456 103-105,257
+src/orchestration/agent-runtime/loop/turn/assistant-turn-stream.ts
+  h_4b47e9e4a8b456 16
+src/orchestration/agent-runtime/tools/definitions/workflow-launch.ts
+  h_4b47e9e4a8b456 11,47-48
+src/orchestration/agent-runtime/tools/definitions/workflow-tool.ts
+  h_4b47e9e4a8b456 15-16,99-101,230-231,240
+src/orchestration/agent-runtime/tools/definitions/workflow.ts
+  h_4b47e9e4a8b456 8,67,116,131-132
+src/orchestration/agent-runtime/tools/read/forwarded-images.ts
+  h_4b47e9e4a8b456 1-75
+src/orchestration/agent-runtime/tools/read/read.ts
+  h_4b47e9e4a8b456 309-312
+src/orchestration/agent-runtime/tools/sessions/message-session.ts
+  h_4b47e9e4a8b456 8,192,201,237-239,249
+src/orchestration/agent-runtime/tools/types.ts
+  h_4b47e9e4a8b456 414-416
+src/orchestration/agent-runtime/types.ts
+  h_4b47e9e4a8b456 284
+src/orchestration/app-service/project-state/project-state-sessions.ts
+  h_4b47e9e4a8b456 1,161
+src/orchestration/chat/tree-writer.ts
+  h_4b47e9e4a8b456 120-122,356,358
+src/orchestration/module-contract/module-seams.ts
+  h_4b47e9e4a8b456 19,446-449
+src/orchestration/modules/subagents/execution/child-execution.ts
+  h_4b47e9e4a8b456 49,465-466
+src/orchestration/modules/subagents/execution/dispatch/control-actions.ts
+  h_4b47e9e4a8b456 2,31-32
+src/orchestration/modules/subagents/execution/dispatch/dispatch-preparation.ts
+  h_4b47e9e4a8b456 20-21,34-36,158-160,225
+src/orchestration/modules/subagents/tool.ts
+  h_4b47e9e4a8b456 9,51,65
+src/orchestration/session-store/child-session-projection.ts
+  h_4b47e9e4a8b456 3,57,67
+src/orchestration/session-store/event-adapter.ts
+  h_4b47e9e4a8b456 81
+src/orchestration/session/control/children/child-session-publication.ts
+  h_4b47e9e4a8b456 12,177-180,376
+src/orchestration/session/control/messaging/session-messaging.ts
+  h_4b47e9e4a8b456 1,87-88,94-95,238,275,278-280,384,396,407,424,447
+src/orchestration/session/conversation/addressed-workflow-messages.ts
+  h_4b47e9e4a8b456 92,97,103
+src/orchestration/session/conversation/tree/brief-entry.ts
+  h_4b47e9e4a8b456 3-10,26,29-33,36-39,45-46
+src/orchestration/workflow-host/execution/agent-callback.ts
+  h_4b47e9e4a8b456 58,502,611
+src/orchestration/workflow-host/execution/runner.ts
+  h_4b47e9e4a8b456 24,583-584,586-587
+src/orchestration/workflow-host/lifecycle/launch-pipeline.ts
+  h_4b47e9e4a8b456 143,185
+src/orchestration/workflow-host/lifecycle/publish.ts
+  h_4b47e9e4a8b456 31,120-121,161
+src/orchestration/workflow-host/recovery-commit.ts
+  h_4b47e9e4a8b456 119-120
+src/protocol/client/chat/message-sender.ts
+  h_4b47e9e4a8b456 25-27,29
+src/tui/transcript/output-blocks/message-images.tsx
+  h_4b47e9e4a8b456 1-36
+src/tui/transcript/output-blocks/messages/user-message-block.tsx
+  h_4b47e9e4a8b456 3,10,16,186
+src/tui/transcript/output-blocks/tool-entry-helpers.ts
+  h_4b47e9e4a8b456 1,13-15
+src/tui/transcript/output-blocks/tools/tool-entry.tsx
+  h_4b47e9e4a8b456 3,41,63-65,279-283,470
+src/tui/transcript/output-blocks/tools/tool-row.tsx
+  h_4b47e9e4a8b456 3,123-125,345,347
+src/tui/transcript/output-blocks/visible-output-blocks.ts
+  h_4b47e9e4a8b456 1,46,144-149
+src/workflows/context-bundle/context-facts.ts
+  h_4b47e9e4a8b456 5-6,45-60,185,193,197-203,238,294,298-308,344,351-352,363-364,370,372-374,387-392,432
+src/workflows/context-bundle/context.ts
+  h_4b47e9e4a8b456 10-11,30,38,81-82,188,398,699
+src/workflows/context-bundle/workflow-request.ts
+  h_4b47e9e4a8b456 3,30,69-74
+src/workflows/vm/host/attempt-runner.ts
+  h_4b47e9e4a8b456 1,34,50-53,57,323-324
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 700-701,796-798
+tests/unit/orchestration/agent-runtime/capability-render-matrix.test.ts
+  h_4b47e9e4a8b456 341-350
+tests/unit/orchestration/agent-runtime/context/_loop-fixtures.ts
+  h_4b47e9e4a8b456 2-3,201-208,210,214,232,242
+tests/unit/orchestration/agent-runtime/context/loop-planned-compaction.test.ts
+  h_4b47e9e4a8b456 13,304,360,440-447
+tests/unit/orchestration/agent-runtime/llm/adapter-boundary-regressions.test.ts
+  h_4b47e9e4a8b456 324-330,353-354
+tests/unit/orchestration/agent-runtime/llm/adapters/chat-completions/chat-completions-converter.test.ts
+  h_4b47e9e4a8b456 29,40,51-57,241-249
+tests/unit/orchestration/agent-runtime/llm/adapters/google/google-failure-signals.test.ts
+  h_4b47e9e4a8b456 490,503
+tests/unit/orchestration/agent-runtime/llm/conversions/anthropic-messages.test.ts
+  h_4b47e9e4a8b456 144,158
+tests/unit/orchestration/agent-runtime/llm/history/image-limit.test.ts
+  h_4b47e9e4a8b456 15-17,146-168
+tests/unit/orchestration/agent-runtime/llm/image-ids.test.ts
+  h_4b47e9e4a8b456 1-53
+tests/unit/orchestration/agent-runtime/llm/llm-converters.test.ts
+  h_4b47e9e4a8b456 1,73-79,274,276,335,563-589
+tests/unit/orchestration/agent-runtime/loop/agent-loop-request-surface.test.ts
+  h_4b47e9e4a8b456 1,276-278,285,309-311,354,383
+tests/unit/orchestration/agent-runtime/subagent/_fixtures.ts
+  h_4b47e9e4a8b456 40,350,433
+tests/unit/orchestration/agent-runtime/tools/definitions/workflow-tool.test.ts
+  h_4b47e9e4a8b456 154-174
+tests/unit/orchestration/modules/subagents/subagent-prompt-inspectability.test.ts
+  h_4b47e9e4a8b456 29,213-293,361
+tests/unit/orchestration/session-store/child-session-projection.test.ts
+  h_4b47e9e4a8b456 85,106,112,117,124
+tests/unit/orchestration/session/control/messaging/session-messaging.test.ts
+  h_4b47e9e4a8b456 289,306-307,318-351
+tests/unit/orchestration/workflow-host/worker-conversation-tree.test.ts
+  h_4b47e9e4a8b456 1,336-347,365-366,372-376
+tests/unit/orchestration/workflow-host/workflow-controller-launch-origins.test.ts
+  h_4b47e9e4a8b456 18,47,49,71-72,79-80,90
+tests/unit/tui/transcript/output-blocks/visible-output-blocks.test.ts
+  h_4b47e9e4a8b456 36-40,45
+tests/unit/workflows/queue/context-store.test.ts
+  h_4b47e9e4a8b456 8,110-153
+tests/unit/workflows/vm/host/attempt-runner-prompt-parity.test.ts
+  h_4b47e9e4a8b456 7,78-99
+tests/unit/workflows/vm/recovery/recovery.test.ts
+  h_4b47e9e4a8b456 44,56,124-144
+webview/src/app/transcript/blocks/blocks-render.test.ts
+  h_4b47e9e4a8b456 500-504
+webview/src/app/transcript/blocks/blocks.tsx
+  h_4b47e9e4a8b456 27,366-367,406,440,540
+webview/src/app/transcript/blocks/message/message.tsx
+  h_4b47e9e4a8b456 75,89-114
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7a8e2e9a9e6ebd93ff5850daac51e21323c74711",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
