@@ -76,7 +76,7 @@ function executor(order: string[], flushDurableState: () => Promise<void>) {
   spyOn(executionComposition, "createProjectExecutionRuntime").mockResolvedValue(runtime as RuntimeComposition)
   process.env.FLYWHEEL_PROJECT_EXECUTOR = JSON.stringify({
     projectId: "project", projectLabel: "project", generation: 1, workerUrl: "file:///worker.ts",
-    allowPersistentProcesses: false, heartbeatIntervalMs: 60_000,
+    allowPersistentProcesses: false, heartbeatIntervalMs: 60_000, accountPid: process.ppid,
     directories: { userDataRoot: "/scratch/account/.flywheel", accountHome: "/scratch/account", projectRoot: "/scratch/project", executionCwd: "/scratch/project" },
     endpoints: Object.fromEntries(ENDPOINT_KINDS.map((kind) => [kind, kind])),
     credentials: Object.fromEntries(ENDPOINT_KINDS.map((kind) => [kind, CREDENTIAL])),
