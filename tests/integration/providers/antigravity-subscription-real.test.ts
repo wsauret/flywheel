@@ -1,6 +1,6 @@
 /**
  * Live qualification of the bundled Antigravity CLI, the tier that every agy bump passes on macOS, Linux, and Windows
- * during release readiness, after the fake-host tier. It runs a few short Gemini 3.8 Flash requests at the low
+ * during release readiness, after the fake-host tier. It runs a few short Gemini 4 Hydrogen requests at the low
  * thinking level on the `LIVE_AUTH_PROFILE` auth profile through the production route: the provider plan, request
  * admission, and failover walk of a headless run choose the Google Antigravity login that serves each request. Each
  * request must reach the pinned `agy acp` engine on the login's included plan: the test refuses any other route that
@@ -39,7 +39,9 @@ import { AuthProfileManager } from "../../../src/orchestration/auth/auth-profile
 import { temporaryDirectories } from "../../helpers/directories.js";
 import { LIVE_AUTH_PROFILE, liveDirectories, withLiveClient } from "./_live-client.js";
 
-const MODEL = "gemini-3.8-flash";
+/** A Gemini family that the engine offers the login. agy 1.5.14 stopped listing Gemini 3.8 Flash in late November
+ *  2026, and a family that the login does not list is no candidate of the walk. */
+const MODEL = "gemini-4-hydrogen";
 const ECHO_TOOL = { name: "echo", description: "Returns the text it is given.", input_schema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } };
 const SYSTEM = { stable: "You are a terse assistant in a test. Follow each instruction exactly.", session: "", conversation: "" };
 /** A stable system text long enough for Gemini's implicit prompt cache, which skips a short prompt. */
