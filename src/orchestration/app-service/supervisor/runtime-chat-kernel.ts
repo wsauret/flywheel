@@ -32,6 +32,8 @@ export interface RuntimeChatKernel {
   readonly eventStore: RuntimeEventState
   readonly eventWriter: AsyncEventWriter
   readonly manager: SessionManager
+  /** The pid of the process whose `manager` writes the sessions' owner records. */
+  readonly sessionOwnerPid: number
   readonly sessionStore: SessionStore
   readonly workflowHosts: WorkflowHosts
   /** The host of the handed-over commands no session host holds; the runtime
@@ -81,7 +83,7 @@ export async function createRuntimeChatKernel(
     writer: eventWriter,
   })
   return assembleRuntimeChatKernel(directories.projectRoot, scope, backgroundLane, {
-    runtime, eventReader, projectionReader, eventStore, eventWriter, manager,
+    runtime, eventReader, projectionReader, eventStore, eventWriter, manager, sessionOwnerPid: process.pid,
     stateReleaseResources: ["event-store-runtime", "workspace-state-generation"],
   })
 }
@@ -91,7 +93,7 @@ export async function assembleRuntimeChatKernel(
   projectRoot: string,
   scope: RuntimeOwnership,
   backgroundLane: RuntimeBackgroundLane,
-  state: Pick<RuntimeChatKernel, "runtime" | "eventReader" | "projectionReader" | "eventStore" | "eventWriter" | "manager" | "stateReleaseResources">,
+  state: Pick<RuntimeChatKernel, "runtime" | "eventReader" | "projectionReader" | "eventStore" | "eventWriter" | "manager" | "sessionOwnerPid" | "stateReleaseResources">,
 ): Promise<RuntimeChatKernel> {
   const { runtime, eventReader, projectionReader, eventStore, eventWriter, manager } = state
   const sessionStore = scope.own(

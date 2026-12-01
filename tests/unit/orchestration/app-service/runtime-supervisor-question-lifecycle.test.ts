@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, expect, mock, test } from "bun:test"
+import { mkdirSync, writeFileSync } from "node:fs"
+import { dirname } from "node:path"
+import { resolveOwnerPidPath } from "../../../../src/infra/platform/files/paths.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../src/infra/substrate/store/event-store-types.js"
 import { createRuntimeSupervisor } from "../../../../src/orchestration/app-service/supervisor/runtime-supervisor.js"
 import { createChatTurnDurability } from "../../../../src/orchestration/chat/runner-completion.js"
@@ -273,6 +276,70 @@ test("activating a closed chat whose question still waits starts no turn, and it
     await Bun.sleep(5)
     expect(starts).toEqual(["resumeCommitted"])
     expect((await loadAgentInputProjection(asAsyncEventReadSurface(ctx.store), sessionId)).get("ask-1")?.kind).toBe("answered")
+  } finally {
+    await supervisor.disposeAll()
+  }
+})
+
+// A project executor runs its chats' turns, but the account's state Worker
+// writes their owner records, so an active chat's record names the account.
+// An answer to such a chat that no runner here holds lands its result and
+// continues the turn; a record that names any other live process keeps the
+// exchange that process's (ARCH-SESSIONS-054, PI-INTERACTION-185).
+test.each([
+  ["names the process that writes this runtime's records, lands its result and continues the turn", true],
+  ["names another live process, writes nothing into its exchange", false],
+] as const)("an answer to an active chat that no runner here holds, whose owner record %s", async (_case, continues) => {
+  const sessionId = continues ? "question-account-owned" : "question-elsewhere-owned"
+  await ctx.manager.createChat({ name: "Waiting Chat", initialState: "inactive", id: sessionId })
+  const session = await ctx.manager.read(sessionId)
+  if (session?.kind !== "chat") throw new Error("missing chat session")
+  const tree = await tryOpenConversationTree({ conversationId: session.conversationId, sessionId, store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store) })
+  if (!tree) throw new Error("missing conversation tree")
+  const appended = await tree.appendMessages([
+    { kind: "user", content: "Ask me" },
+    { kind: "assistant", content: [{ type: "tool_use", id: "ask-1", name: "ask_user", input: {} }] },
+  ])
+  await tree.dispose()
+  if (appended.kind !== "committed") throw new Error(`tree append failed: ${appended.kind}`)
+  await ctx.store.append({
+    aggregateId: `session:${sessionId}`, sessionId, type: "agent_input.requested", version: 3, actor: "agent", timestamp: 1,
+    payload: {
+      interactionId: "ask-1", conversationId: session.conversationId, toolUseId: "ask-1",
+      request: [{ question: "Continue?", choices: [{ kind: "option", choiceId: "yes", label: "Yes" }], multiSelect: false }],
+    },
+  })
+  // The test runner's parent stands in for the account: a live process other than this one.
+  const accountPid = process.ppid
+  mkdirSync(dirname(resolveOwnerPidPath(sessionId, ctx.baseDir)), { recursive: true })
+  writeFileSync(resolveOwnerPidPath(sessionId, ctx.baseDir), String(accountPid))
+  const starts: string[] = []
+  const deps = supervisorBaseDeps(ctx)
+  const capabilities = await deps.runnerCapabilities()
+  const supervisor = createRuntimeSupervisor({
+    ...deps,
+    sessionOwnerPid: continues ? accountPid : process.pid,
+    runnerCapabilities: async () => ({
+      ...capabilities,
+      runnerLoader: {
+        ...capabilities.runnerLoader,
+        createRunner: async () => mockRunner(sessionId, {
+          resumeCommitted: () => { starts.push("resumeCommitted"); return true },
+          resume: () => { starts.push("resume"); return false },
+        }),
+      },
+    }),
+    sessionViewLoader: createSessionViewLoader({ reader: asAsyncEventReadSurface(ctx.store), projectionReader: asAsyncEventReadSurface(ctx.store) }),
+  })
+  try {
+    expect(await supervisor.answerQuestion(sessionId, "ask-1", { "Continue?": { kind: "choice", selections: [{ choiceId: "yes" }], text: "Yes" } })).toEqual({ ok: true })
+    await Bun.sleep(5)
+    expect(starts).toEqual(continues ? ["resumeCommitted"] : [])
+    const recovered = await tryOpenConversationTree({ conversationId: session.conversationId, sessionId, store: asAsyncEventReadSurface(ctx.store) })
+    if (!recovered) throw new Error("missing recovered conversation tree")
+    const leaf = (await recovered.getBranch()).at(-1)
+    await recovered.dispose()
+    expect(leaf?.kind === "message" && leaf.message.kind === "toolResult" ? leaf.message.toolUseId : null).toBe(continues ? "ask-1" : null)
   } finally {
     await supervisor.disposeAll()
   }

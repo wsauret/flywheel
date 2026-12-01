@@ -2,7 +2,7 @@ import { isVisibleMessageBlock, type AnyBlock } from "../../../../infra/substrat
 import { readTranscript, readReconciledTranscript } from "../../../session/conversation/tree/conversation-tree-handle.js"
 import { recoverSessionHistory } from "../../../module-contract/module-catalog.js"
 import { reconcileAgentInput, type ExchangeOwner } from "../../../session/history/agent-input-reconciliation.js"
-import { isSessionOwnedHere, isSessionOwnerGone } from "../../../session/pid-lock.js"
+import { isSessionOwnedBy, isSessionOwnerGone } from "../../../session/pid-lock.js"
 import { createSessionToolExecutionStore, repairInterruptedToolExecutions } from "../../../session/persistence/tool-execution-store.js"
 import { createToolExecutionProjection } from "../../../session/runtime-facts/tool-execution-projection.js"
 import { createSessionFactWriter } from "../../../session/persistence/session-fact-writer.js"
@@ -22,7 +22,7 @@ const log = Log.create({ service: "session-reactivation" })
 // scroll pages; older history is served by derived history queries.
 const REACTIVATION_SEED_BLOCKS = 64
 
-type ReactivationDeps = Pick<SessionRuntimeActorContext, "sessionStore" | "manager" | "projectionReader" | "eventWriter" | "sessionViewLoader" | "directories" | "transcriptCache" | "reconcileChildSessionCompletions">
+type ReactivationDeps = Pick<SessionRuntimeActorContext, "sessionStore" | "manager" | "projectionReader" | "eventWriter" | "sessionViewLoader" | "directories" | "sessionOwnerPid" | "transcriptCache" | "reconcileChildSessionCompletions">
 type DisplaySeedDeps = Pick<SessionRuntimeActorContext, "projectionReader"> & {
   readonly transcriptCache: Pick<SessionRuntimeActorContext["transcriptCache"], "read">
 }
@@ -113,12 +113,13 @@ export async function activateDurableChat(deps: ReactivationDeps, sessionId: str
  *  process knows it (ARCH-SESSIONS-054). A resident chat is this process's:
  *  its turn owns the exchange while it runs or waits on a question or on
  *  background work. A chat that is not resident runs no turn here, so the
- *  owner record decides. */
-export function chatExchangeOwner(deps: Pick<SessionRuntimeActorContext, "sessionStore" | "directories">, sessionId: string): ExchangeOwner {
+ *  owner record decides: a record that names the process whose session
+ *  manager writes this runtime's records is this runtime's own. */
+export function chatExchangeOwner(deps: Pick<SessionRuntimeActorContext, "sessionStore" | "directories" | "sessionOwnerPid">, sessionId: string): ExchangeOwner {
   const entry = deps.sessionStore.get(sessionId)
   if (entry) return entry.runner !== null && turnInFlight(entry) ? "live" : "idle"
   if (isSessionOwnerGone(sessionId, deps.directories.projectRoot)) return "gone"
-  return isSessionOwnedHere(sessionId, deps.directories.projectRoot) ? "idle" : "live"
+  return isSessionOwnedBy(sessionId, deps.directories.projectRoot, deps.sessionOwnerPid) ? "idle" : "live"
 }
 
 /** Puts `seed` in place of the open chat's display in the store. */

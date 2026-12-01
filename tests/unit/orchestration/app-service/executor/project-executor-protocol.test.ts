@@ -77,6 +77,7 @@ function initialization(auth: ReturnType<typeof createProjectExecutorAuthenticat
     workerUrl: "worker.ts",
     allowPersistentProcesses: false,
     heartbeatIntervalMs: 1_000,
+    accountPid: 4_242,
     directories: {
       userDataRoot: "/user",
       accountHome: "/account",

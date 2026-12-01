@@ -95,6 +95,11 @@ export interface SessionRuntimeActorContext {
   readonly sessionViewLoader: SessionViewLoader
   /** Directory authorities every runner this session starts resolves paths from. */
   readonly directories: ProjectDirectories
+  /** The pid of the process whose session manager writes the sessions' owner
+   *  records: this process, or for a project executor the account process
+   *  whose state Worker runs the manager. A record that names it belongs to
+   *  this runtime, which alone runs the project's turns (ARCH-SESSIONS-054). */
+  readonly sessionOwnerPid: number
   readonly runtime: EventStoreRuntime
   readonly runnerCapabilities: () => Promise<RuntimeRunnerCapabilities>
   readonly onRunnerError: (id: string, message: string) => void

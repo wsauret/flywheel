@@ -67,6 +67,10 @@ const ProjectExecutorInitializationDtoSchema = Schema.Struct({
    *  initialization reaches only an executor of the account's own build, so
    *  the field needs no conversion. */
   heartbeatIntervalMs: PositiveInteger,
+  /** The account process's pid. Its project state Worker runs the session
+   *  manager, which writes every owner record of the project's sessions, so
+   *  a record that names it is this executor's side (ARCH-SESSIONS-054). */
+  accountPid: PositiveInteger,
   directories: Schema.Struct({
     userDataRoot: NonEmptyString,
     accountHome: NonEmptyString,

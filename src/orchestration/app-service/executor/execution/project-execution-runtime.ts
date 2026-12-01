@@ -299,7 +299,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   // most once for everything composed below.
   const resolveKey = createKeyResolver(createOwnedCredentialCommandRunner(options.launcher))
   startupTrace("runtime definition registry created")
-  const { runtime, eventReader, projectionReader, eventStore, eventWriter, manager, sessionStore, workflowHosts, keeper, bus, transcriptCache, projections } = kernel
+  const { runtime, eventReader, projectionReader, eventStore, eventWriter, manager, sessionOwnerPid, sessionStore, workflowHosts, keeper, bus, transcriptCache, projections } = kernel
   // A person's message to an agent of a workflow that they interrupted waits
   // while a module the run requires is off. Each selection change offers it to
   // the agent again, and the agent continues once its run is admitted (ARCH-RUNTIME-068, ARCH-WORKFLOWS-031).
@@ -565,7 +565,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   const retainedOperations = bindRetainedOperations({ reader: projectionReader, writer: eventWriter, hosts: moduleHosts })
   const runtimeSupervisor = scope.own("runtime-supervisor", createRuntimeSupervisor({
     undoChanges: async (request, signal) => (await sessionChanges()).undo(request, signal),
-    transcriptCache, sessionStore, manager, workflowHosts,
+    transcriptCache, sessionStore, manager, sessionOwnerPid, workflowHosts,
     directories,
     runtime, projectionReader, writer: eventWriter, sessionViewLoader,
     runnerCapabilities: () => runnerCapabilities,

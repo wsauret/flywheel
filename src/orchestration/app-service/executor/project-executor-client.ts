@@ -278,6 +278,7 @@ export function createProjectExecutorClient(input: {
     projectId: input.projectId, projectLabel: input.projectLabel, generation: input.generation,
     directories: input.directories, endpoints: input.endpoints, credentials,
     workerUrl: input.workerUrl, allowPersistentProcesses: input.allowPersistentProcesses, heartbeatIntervalMs,
+    accountPid: process.pid,
   })
   const scope = input.launcher.scope.open({ priority: "background" })
   const servers: InternalProcessChannelServer[] = []

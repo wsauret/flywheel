@@ -76,6 +76,7 @@ export function createRuntimeSupervisor(deps: RuntimeSupervisorDeps): RuntimeSup
     authProfileId: deps.authProfileId,
     sessionViewLoader: deps.sessionViewLoader,
     directories: deps.directories,
+    sessionOwnerPid: deps.sessionOwnerPid ?? process.pid,
     runtime: deps.runtime,
     runnerCapabilities: deps.runnerCapabilities,
     onRunnerError: deps.onRunnerError,

@@ -11,16 +11,21 @@ import { attachProjectionFoldCache, openProjectionFoldCache } from "../../../../
  * The caller keeps state alive until disposal completes. No startup maintenance
  * or public protocol listener is started here: the account owns both. */
 export async function createProjectExecutionRuntime(
-  options: RuntimeCompositionOptions & { readonly state: ProjectStateClient },
+  options: RuntimeCompositionOptions & {
+    readonly state: ProjectStateClient
+    /** The account process whose state Worker serves `state`. */
+    readonly accountPid: number
+  },
 ): Promise<RuntimeComposition> {
   return await assembleProjectRuntime(options, (scope, backgroundLane) =>
-    createProjectExecutionKernel(options.projectRoot, options.state, scope, backgroundLane))
+    createProjectExecutionKernel(options.projectRoot, options.state, options.accountPid, scope, backgroundLane))
 }
 
 /** Owns only the executor's reader, write queue, runner pool, and projections. */
 async function createProjectExecutionKernel(
   projectRoot: string,
   state: ProjectStateClient,
+  accountPid: number,
   scope: RuntimeOwnership,
   backgroundLane: import("../../background/runtime-background-lane.js").RuntimeBackgroundLane,
 ): Promise<RuntimeChatKernel> {
@@ -46,6 +51,8 @@ async function createProjectExecutionKernel(
     eventStore: execution.eventStore,
     eventWriter: execution.eventWriter,
     manager: execution.sessionManager,
+    // The state Worker's session manager writes the owner records, so they name the account.
+    sessionOwnerPid: accountPid,
     stateReleaseResources: ["event-store-runtime"],
   })
 }

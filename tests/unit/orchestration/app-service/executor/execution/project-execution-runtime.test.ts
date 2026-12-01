@@ -48,7 +48,7 @@ const WORKER_BOOT_TEST_TIMEOUT_MS = 60_000
 
 function composeExecution(f: ReturnType<typeof fixture>, persistent: ReturnType<typeof createPersistentProcessManager>) {
   return createProjectExecutionRuntime({
-    ...f.paths, state: f.state,
+    ...f.paths, state: f.state, accountPid: process.pid,
     workerUrl: new URL("../../../../../../src/cli/composition/worker-entry.ts", import.meta.url).href,
     launcher: {
       spawnOwned: async () => { throw new Error("No process may start during this test") },

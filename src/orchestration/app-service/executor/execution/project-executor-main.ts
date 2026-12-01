@@ -219,7 +219,7 @@ export async function runProjectExecutorMain(): Promise<void> {
           if (stopping) throw new Error("project executor is stopping")
           starting = (async () => {
             runtime = await createProjectExecutionRuntime({
-              ...init.directories, projectLabel: init.projectLabel, workerUrl: init.workerUrl, state, launcher,
+              ...init.directories, projectLabel: init.projectLabel, workerUrl: init.workerUrl, state, accountPid: init.accountPid, launcher,
               persistentProcesses, allowPersistentProcesses: init.allowPersistentProcesses,
               notify, interactive: true, chatDefault, recordCapacityWake,
             })

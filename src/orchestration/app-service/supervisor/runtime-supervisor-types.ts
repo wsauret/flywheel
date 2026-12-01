@@ -82,6 +82,10 @@ export interface RuntimeSupervisorDeps {
   readonly transcriptCache: TranscriptProjectionCache
   readonly sessionStore: SessionStore
   readonly manager: SessionManager
+  /** The pid of the process whose session manager writes the owner records
+   *  of `manager`'s sessions (`SessionRuntimeActorContext.sessionOwnerPid`).
+   *  Defaults to this process, where the manager runs in this process. */
+  readonly sessionOwnerPid?: number
   /** Directory authorities every chat runner this supervisor starts resolves
    *  paths from. */
   readonly directories: ProjectDirectories
