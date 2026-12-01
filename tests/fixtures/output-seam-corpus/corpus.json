@@ -3762,7 +3762,7 @@
       },
       "artifacts": {
         "history": {
-          "consistencyToken": "chat-tree:v2:75313fd23e0f07b8bf168d85",
+          "consistencyToken": "chat-tree:v2:be13c84c4e2f0c65e08b9674",
           "totalBlocks": 131,
           "window": {
             "startBlockIndex": 119,
@@ -3774,7 +3774,7 @@
         },
         "range": {
           "kind": "ok",
-          "consistencyToken": "chat-tree:v2:75313fd23e0f07b8bf168d85",
+          "consistencyToken": "chat-tree:v2:be13c84c4e2f0c65e08b9674",
           "anchor": {
             "kind": "tail"
           },
@@ -3958,7 +3958,7 @@
         },
         "boundedRange": {
           "kind": "ok",
-          "consistencyToken": "chat-tree:v2:75313fd23e0f07b8bf168d85",
+          "consistencyToken": "chat-tree:v2:be13c84c4e2f0c65e08b9674",
           "anchor": {
             "kind": "tail"
           },
@@ -6562,7 +6562,7 @@
       },
       "artifacts": {
         "history": {
-          "consistencyToken": "chat-tree:v2:541c4179214417a64d4a817a",
+          "consistencyToken": "chat-tree:v2:3c2313c285c60aeb1a2fecdb",
           "totalBlocks": 89,
           "window": {
             "startBlockIndex": 77,
@@ -6574,7 +6574,7 @@
         },
         "range": {
           "kind": "ok",
-          "consistencyToken": "chat-tree:v2:541c4179214417a64d4a817a",
+          "consistencyToken": "chat-tree:v2:3c2313c285c60aeb1a2fecdb",
           "anchor": {
             "kind": "tail"
           },
@@ -31715,7 +31715,7 @@
               }
             }
           ],
-          "consistencyToken": "chat-tree:v2:05aba54d496f65e7117dee53",
+          "consistencyToken": "chat-tree:v2:02d5f94baa489db066cb9b0b",
           "kind": "ok",
           "streamingToolText": {},
           "window": {
