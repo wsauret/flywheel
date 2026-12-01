@@ -2,6 +2,8 @@ import type { SessionSurface } from "../../../../src/tui/hooks/state/sessions/cr
 import type { WorkflowCards } from "../../../../src/tui/modules/workflows/cards.js"
 import { transcriptOf } from "../transcript/output-window/_output-window-transcript.js"
 import type { ChildSessionBodyProps } from "../../../../src/tui/child-viewer/child-session-body.js"
+import type { ViewerComposerHost } from "../../../../src/tui/child-viewer/child-session-viewer.js"
+import { createComposerAttachSlot } from "../../../../src/tui/components/composer/attachments/create-composer-attach-slot.js"
 
 /** Workflow cards for viewers that show no workflow card. */
 export const noWorkflowCards: WorkflowCards = {
@@ -43,4 +45,10 @@ export function childBodyProps(): Pick<ChildSessionBodyProps, "layoutSlot" | "cr
     showThinking: () => false, diffColors: () => "theme", roleView: () => undefined, childStatus: () => ({ waitingOn: undefined }), ensureChildViews: () => {},
     modelLabel: () => undefined, onOpenModel: () => {}, transcriptInView: { show: () => {} }, onOpenBackground: () => {}, followBackground: () => () => {},
   }
+}
+
+/** A viewer composer's host with an empty clipboard and a slot of its own,
+ *  and nowhere to say an attachment refusal. */
+export function viewerComposer(overrides: Partial<ViewerComposerHost> = {}): ViewerComposerHost & { report: (message: string) => void } {
+  return { clipboard: { copy: async () => {}, readImage: async () => null }, attachSlot: createComposerAttachSlot(), report: () => {}, ...overrides }
 }

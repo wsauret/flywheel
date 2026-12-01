@@ -160,7 +160,7 @@ function ShellLayout(props: FlywheelShellProps) {
     tabsHintDismissed: tabsHint.dismissed,
     onDismissTabsHint: () => { void tabsHint.dismiss() },
   }
-  const navigation = createShellNavigation({ appService, stateRoot, launchState, composer, places, overlays, processControls, transcriptLayout, sessionIntro, dispatchCommand: dispatchCommand.call })
+  const navigation = createShellNavigation({ appService, stateRoot, launchState, composer, places, overlays, processControls, transcriptLayout, sessionIntro, clipboard, dispatchCommand: dispatchCommand.call })
   openSession.bind(navigation.activateSessionById)
   openTarget.bind(navigation.openTarget)
   const commands = createShellCommands({ appService, attach, runtimeConfig, directories, launcher, composer, places, overlays, providerSetup: setup, dispatchOutputCommand, findBar })

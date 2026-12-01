@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import { useTerminalDimensions } from "@opentui/solid"
-import { KeyEvent as NativeKeyEvent, RenderableEvents, StyledText, fg as stFg, type TextareaRenderable } from "@opentui/core"
+import { KeyEvent as NativeKeyEvent, RenderableEvents, StyledText, fg as stFg, type PasteEvent, type TextareaRenderable } from "@opentui/core"
 import { createEffect, createMemo, createSignal, untrack, type Accessor } from "solid-js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import type { RuntimeClient } from "../../protocol/runtime/app-service-types.js"
@@ -15,9 +15,13 @@ import { sessionHeaderParts } from "../hooks/state/create-header-display.js"
 import { ModalFrame, MODAL_FRAME_HORIZONTAL_INSET, sessionViewerBodyHeight, sessionViewerWidth } from "../components/modal/modal-frame.js"
 import { bindStyledTextContent } from "../context/find/reactive-text.js"
 import { ChildSessionBody, type ChildMessaging, type ChildSessionBodyInput, type ChildSessionBodyProps } from "./child-session-body.js"
-import { normalizeChatInput } from "../../infra/substrate/events/chat-input.js"
+import { normalizeChatInput, type ChatInput } from "../../infra/substrate/events/chat-input.js"
 import { recallOnUp } from "../components/composer/composer-recall.js"
 import type { ChatSubmissions } from "../../protocol/client/chat/chat-submissions.js"
+import { createPromptAttachments } from "../components/composer/attachments/composer-attachments.js"
+import type { ComposerAttachSlot } from "../components/composer/attachments/create-composer-attach-slot.js"
+import { mergeComposerDrafts } from "../components/composer/composer-draft.js"
+import type { Clipboard } from "../terminal/clipboard.js"
 
 type KeyEvent = TextEntryKeyEvent
 
@@ -34,7 +38,7 @@ export function childSessionStats(surface: Pick<SessionSurface, "budget" | "elap
 export interface ChildSessionViewerInput extends ChildSessionBodyInput {
   finish(): void
   onKey(event: KeyEvent): void
-  onPaste(text: string): void
+  onPaste(text: string, event?: PasteEvent): void
   /** The viewer binds what Left does while the composer is empty or
    *  absent: going back (`close`), as a workflow agent's view does, or
    *  `none`, as a subagent's viewer answers, and Left then moves the
@@ -46,16 +50,28 @@ export interface ChildSessionViewerInput extends ChildSessionBodyInput {
   bindAgentMove(move: (direction: 1 | -1) => boolean): void
 }
 
+/** What a viewer's composer shares with the chat composer: the clipboard
+ *  that ctrl+v reads an image from, and the slot that `/attach` writes to. */
+export interface ViewerComposerHost {
+  readonly clipboard: Clipboard
+  readonly attachSlot: ComposerAttachSlot
+}
+
 const NO_MESSAGING: ChildMessaging = { admits: () => false, shown: () => false, send: async () => false }
 
 /** One viewer-local input owner, so mounting and popping nested viewers
  * preserves its identity and its draft. A child asks its parent, never the
- * person, so the viewer routes no question input (PI-AGENT-024). */
-export function createChildSessionViewerInput(deps: {
+ * person, so the viewer routes no question input (PI-AGENT-024). Its
+ * attachments go through the chat composer's attachment owner, so a pasted
+ * image, a dropped image path, and `/attach` become `[Image #n]` markers
+ * that the message carries as images (PI-INTERACTION-031). */
+export function createChildSessionViewerInput(deps: ViewerComposerHost & {
   onClose: () => void
   /** Routes slash text the way the chat composer does, and resolves true
    *  when a command took it. Slash text is never a message to the agent. */
   dispatchCommand: (text: string) => Promise<boolean>
+  /** Says why an attachment did not attach. */
+  report: (message: string) => void
 }): ChildSessionViewerInput {
   const [text, setText] = createSignal("")
   const [lines, setLines] = createSignal(1)
@@ -66,51 +82,96 @@ export function createChildSessionViewerInput(deps: {
   let moveAgent: (direction: 1 | -1) => boolean = () => false
   let submitting = false
   let finished = false
+  // A rewrite of the whole draft passes through an empty buffer; its markers
+  // are not deleted by the person, so their loading images stay claimed.
+  let rewriting = false
+  // The extmark styles resolve against the textarea's own syntax style.
+  const promptSyntax = { resolveStyleId: (name: string) => prompt?.syntaxStyle?.resolveStyleId(name) }
+  // One viewer composer shows one draft, so its attachments have one owner.
+  const attachments = createPromptAttachments(() => promptSyntax, () => undefined, deps.clipboard, { onChange: edited, onReady: edited, report: deps.report })
+  const draftText = (): string => prompt?.plainText ?? untrack(text)
   function writeDraft(value: string): void {
-    if (prompt) { prompt.clear(); prompt.insertText(value); sync() }
-    else setText(value)
+    if (!prompt) { setText(value); return }
+    rewriting = true
+    try { prompt.clear(); prompt.insertText(value) } finally { rewriting = false }
+    edited()
   }
-  function sync(): void {
-    const nextText = prompt?.plainText ?? ""
-    setText(nextText)
+  function measure(): void {
+    setText(prompt?.plainText ?? "")
     setLines(Math.max(1, prompt?.editorView.getTotalVirtualLineCount() ?? 1))
+  }
+  function edited(): void {
+    if (rewriting) return
+    attachments.reconcilePendingMarkers()
+    measure()
+    attachments.syncExtmarks()
   }
   function returnDraft(): void {
     if (!finished || submitting) return
-    const value = prompt?.plainText ?? untrack(text)
+    const value = draftText()
     const id = messaging.sessionId?.()
     if (value.length > 0 && id && messaging.returnToParent) {
-      messaging.returnToParent(id, { text: value })
+      messaging.returnToParent(id, attachments.toSubmission(value))
       writeDraft("")
+      attachments.clear()
     }
+  }
+  /** Removes the accepted text from the front of the draft, keeping what the
+   *  person typed while the submission was in flight. */
+  function removeSubmitted(raw: string): boolean {
+    const current = draftText()
+    if (!current.startsWith(raw)) return false
+    writeDraft(current.slice(raw.length))
+    return true
+  }
+  /** Waits for the images this message names to load, as the chat composer
+   *  does, and never sends a message whose image failed. */
+  async function sendMessage(raw: string, value: string): Promise<boolean> {
+    if (!attachments.hasPending(value, undefined)) return messaging.send(attachments.toSubmission(value))
+    const input = await attachments.prepareSubmission(value, undefined)
+    if (!input) return false
+    if (draftText() !== raw) {
+      deps.report("The message changed while an image was loading. Press Enter to send.")
+      return false
+    }
+    return messaging.send(input)
   }
   function submit(): void {
     if (!messaging.admits()) return
     if (!messaging.shown()) return
-    const raw = prompt?.plainText ?? untrack(text)
+    const raw = draftText()
     const value = raw.trim()
     if (!value || submitting) return
     submitting = true
-    const submission = value.startsWith("/") ? deps.dispatchCommand(value) : messaging.send(value)
-    void submission.then((accepted) => {
-      const current = prompt?.plainText ?? untrack(text)
-      if (accepted && current.startsWith(raw)) writeDraft(current.slice(raw.length))
-    }).finally(() => { submitting = false; returnDraft() })
+    // A command keeps the attachment state: `/attach` captured this draft and
+    // adds its files once the chooser closes.
+    const submission = value.startsWith("/")
+      ? deps.dispatchCommand(value).then((accepted) => { if (accepted) removeSubmitted(raw) })
+      : sendMessage(raw, value).then((accepted) => {
+        if (accepted && removeSubmitted(raw)) attachments.restore(attachments.serialize(draftText()))
+      })
+    void submission.finally(() => { submitting = false; returnDraft() })
   }
   return {
     text,
     lines,
     finish() { finished = true; returnDraft() },
-    attach(value) {
+    attach(value, syntax) {
       prompt = value
       // The draft outlives the textarea: a composer that hides and shows
       // again takes the draft back.
       value.once(RenderableEvents.DESTROYED, () => { if (prompt === value) prompt = undefined })
       const draft = untrack(text)
       if (draft.length > 0 && value.plainText.length === 0) value.insertText(draft)
-      value.onContentChange = sync
-      value.onCursorChange = sync
-      sync()
+      value.onContentChange = edited
+      value.onCursorChange = measure
+      attachments.attach(value)
+      value.once(RenderableEvents.DESTROYED, deps.attachSlot.register(attachments.captureAppender))
+      createEffect(() => {
+        value.syntaxStyle = syntax()
+        attachments.syncExtmarks()
+      })
+      measure()
     },
     focus() { prompt?.focus() },
     onKey(event) {
@@ -127,6 +188,10 @@ export function createChildSessionViewerInput(deps: {
       }
       if (!messaging.shown()) return
       finished = false
+      if (event.name === "v" && (event.ctrl || event.super)) {
+        void attachments.pasteFromClipboard(undefined).then((pasted) => { if (pasted) edited() })
+        return
+      }
       if (event.name === "up" && prompt && recallOnUp({
         ready: messaging.ready?.() ?? true, row: prompt.editorView.getCursor().row, text: prompt.plainText, active: true,
         queued: () => {
@@ -142,10 +207,14 @@ export function createChildSessionViewerInput(deps: {
         settle: (pending) => {
           void Promise.resolve(pending).then((recalled) => {
             if (!recalled) return
-            const value = normalizeChatInput(recalled).text
-            const existing = prompt?.plainText ?? untrack(text)
-            const merged = existing ? `${existing}\n\n${value}` : value
-            writeDraft(merged)
+            const input = normalizeChatInput(recalled)
+            const current = draftText()
+            const merged = mergeComposerDrafts(
+              { text: current, pastes: [], attachments: attachments.serialize(current) },
+              { text: input.text, pastes: [], attachments: input.attachments ?? [] },
+            )
+            writeDraft(merged.text)
+            attachments.restore(merged.attachments)
             returnDraft()
           })
         },
@@ -155,12 +224,14 @@ export function createChildSessionViewerInput(deps: {
         super: event.super, option: false, number: false, sequence: event.sequence ?? event.raw ?? event.name,
         raw: event.raw ?? event.sequence ?? "", eventType: "press", source: "raw",
       }))
-      sync()
+      measure()
     },
-    onPaste(pastedText) {
+    onPaste(pastedText, event) {
       if (!messaging.shown()) return
-      prompt?.insertText(pastedText)
-      sync()
+      if (event?.metadata?.mimeType?.startsWith("image/") && attachments.handlePaste(event)) { edited(); return }
+      const normalized = pastedText.replaceAll("\r\n", "\n").replaceAll("\r", "\n")
+      if (!attachments.claimPasteText(normalized)) prompt?.insertText(normalized)
+      measure()
     },
     submit,
     bindOutput(dispatch) { dispatchOutput = dispatch },
@@ -210,10 +281,10 @@ export function ChildSessionViewer(props: ChildSessionViewerProps) {
   })
   // A message reads the same row as every other control, so a message the
   // row does not admit is never sent, and a refused one shows its reason.
-  const send = async (text: string): Promise<boolean> => {
+  const send = async (input: ChatInput): Promise<boolean> => {
     if (!messageable()) return false
     try {
-      const outcome = await props.submissions.send(props.sessionId, { text })
+      const outcome = await props.submissions.send(props.sessionId, input)
       if (outcome.kind === "draft_kept") { props.showToast({ message: outcome.error, variant: "warning" }); return false }
       return outcome.kind === "failed" ? report({ ok: false, error: outcome.error }) : true
     } catch (error) {

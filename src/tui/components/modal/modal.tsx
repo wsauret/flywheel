@@ -95,7 +95,7 @@ export function ModalProvider(props: ParentProps) {
   // prompt's own onPaste, so only consume when one of the two claims it.
   usePaste((event) => {
     const text = new TextDecoder().decode(event.bytes)
-    if (overlay.paste(text) || questionInput.paste(text)) event.preventDefault()
+    if (overlay.paste(text, event) || questionInput.paste(text)) event.preventDefault()
   })
 
   // Pure overlay provider. The prompt owns its own cursor (createComposerFocus),

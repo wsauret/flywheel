@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { createSignal } from "solid-js"
-import { ChildSessionViewer, createChildSessionViewerInput, type ChildSessionViewerProps } from "./child-session-viewer.js"
+import { ChildSessionViewer, createChildSessionViewerInput, type ChildSessionViewerProps, type ViewerComposerHost } from "./child-session-viewer.js"
 import type { ViewerContext, ViewerHandle } from "../components/modal-stack.js"
 import type { SessionSurface } from "../hooks/state/sessions/create-session-surface.js"
 import type { RuntimeClient, SessionRow } from "../../protocol/runtime/app-service-types.js"
@@ -20,6 +20,7 @@ interface ChildViewerOpenerDeps {
   readonly client: Pick<RuntimeClient, "query">
   /** Routes slash text typed in a child view, as the chat composer does. */
   readonly dispatchCommand: (text: string) => Promise<boolean>
+  readonly composer: ViewerComposerHost
   readonly viewer: (sessionId: string) => Omit<ChildSessionViewerProps, "sessionId" | "input" | "onClose" | "showToast" | "active" | "focused">
 }
 
@@ -58,7 +59,8 @@ export function createChildViewerOpener(deps: ChildViewerOpenerDeps): ChildPlace
     let surface: SessionSurface | undefined
     const [handle, setHandle] = createSignal<ViewerHandle>()
     const close = () => { handle()?.close() }
-    const input = createChildSessionViewerInput({ onClose: close, dispatchCommand: deps.dispatchCommand })
+    const input = createChildSessionViewerInput({ ...deps.composer, onClose: close, dispatchCommand: deps.dispatchCommand,
+      report: (message) => deps.showToast({ message, variant: "warning" }) })
     const navigate = viewerLinkNavigator({ surface: () => surface, client: deps.client, openChild: places.openChild, navigateUri: deps.navigateUri, showToast: deps.showToast })
     const opened = deps.viewerLayer.push(() => {
       const viewer = deps.viewer(sessionId)

@@ -49,7 +49,8 @@ function createWorkflowClient(host: TuiModuleClientHost): TuiModuleClient {
     let surface: SessionSurface | undefined
     const [handle, setHandle] = createSignal<ViewerHandle>()
     const back = () => { handle()?.close() }
-    const input = createChildSessionViewerInput({ onClose: back, dispatchCommand: host.dispatchCommand })
+    const input = createChildSessionViewerInput({ ...host.composer, onClose: back, dispatchCommand: host.dispatchCommand,
+      report: (message) => host.showToast({ message, variant: "warning" }) })
     let route: typeof Route.Type = { workflowId, ...(target.kind === "agent" ? { agentNodeId: target.agentNodeId, follow: target.follow ?? false, ...(target.historySessionId ? { historySessionId: target.historySessionId } : {}) } : {}) }
     const navigate = viewerLinkNavigator({ surface: () => surface, client: host.client, openChild: host.openChild, navigateUri: host.navigateUri, showToast: host.showToast })
     const opened = host.viewerLayer.push(() => {

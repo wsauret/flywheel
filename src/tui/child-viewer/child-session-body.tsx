@@ -2,7 +2,7 @@
 
 import type { AgentViewKind } from "../../protocol/client/commands/slash-route.js"
 import { createEffect, createSignal, onCleanup, Show, untrack, type Accessor, type JSX } from "solid-js"
-import type { TextareaRenderable } from "@opentui/core"
+import type { SyntaxStyle, TextareaRenderable } from "@opentui/core"
 import { selectPrimarySessionNotice, sessionNoticeChannel } from "../../infra/substrate/events/session-notice.js"
 import type { DiffColorMode } from "../../orchestration/config/schema/schema.js"
 import type { RoleAssignmentView } from "../../protocol/auth/role-protocol-types.js"
@@ -22,7 +22,7 @@ import { ComposerBody, ComposerFrame, composerBodyGeometry } from "../components
 import { createPromptBorderChunks } from "../components/composer/frame/composer-border-labels.js"
 import { InitialMessageProvider } from "../transcript/output-blocks/messages/user-message-block.js"
 import type { UserMessageBlock } from "../../infra/substrate/events/output-blocks.js"
-import type { ChatInputLike } from "../../infra/substrate/events/chat-input.js"
+import type { ChatInput, ChatInputLike } from "../../infra/substrate/events/chat-input.js"
 import { useWrappedLineCount } from "../terminal/text.js"
 
 /** A hidden composer keeps its draft. Sending resolves true only after runtime acceptance. */
@@ -30,7 +30,7 @@ export interface ChildMessaging {
   readonly ready?: () => boolean
   readonly admits: Accessor<boolean>
   readonly shown: Accessor<boolean>
-  send(text: string): Promise<boolean>
+  send(input: ChatInput): Promise<boolean>
   readonly sessionId?: Accessor<string | undefined>
   recall?(): Promise<ChatInputLike | null>
   returnToParent?(sourceSessionId: string, input: ChatInputLike): void
@@ -40,7 +40,9 @@ export interface ChildMessaging {
 export interface ChildSessionBodyInput {
   readonly text: Accessor<string>
   readonly lines: Accessor<number>
-  attach(prompt: TextareaRenderable): void
+  /** Takes the mounted textarea and the theme's syntax style, which styles
+   *  its attachment markers. */
+  attach(prompt: TextareaRenderable, syntax: Accessor<SyntaxStyle>): void
   focus(): void
   submit(): void
   bindOutput(dispatch: (command: OutputWindowCommandType) => void): void
@@ -93,7 +95,8 @@ export interface ChildSessionBodyProps {
  * The caller owns the surface lifetime and supplies admitted messaging and controls. */
 export function ChildSessionBody(props: ChildSessionBodyProps) {
   const wrappedLineCount = useWrappedLineCount()
-  const { theme } = useTheme()
+  const themeContext = useTheme()
+  const { theme } = themeContext
   const surface = untrack(() => props.surface)
   const processControls = untrack(() => props.createProcessControls(props.sessionId))
   const [outputCommand, setOutputCommand] = createSignal<OutputWindowCommand>()
@@ -174,7 +177,7 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
           <ComposerBody theme={theme} width={props.width} lines={props.input.lines()} text={props.input.text()}
             placeholder={props.placeholder} onSubmit={props.input.submit}
             attach={(prompt) => {
-              props.input.attach(prompt)
+              props.input.attach(prompt, () => themeContext.syntax)
               createEffect(() => { if (props.focused()) prompt.focus(); else prompt.blur() })
               onCleanup(() => prompt.blur())
             }} />

@@ -1,9 +1,12 @@
 import { batch, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
+import type { PasteEvent } from "@opentui/core"
 import type { LaunchModalRoute } from "../../infra/update/distribution/launch-state.js"
 
 type KeyHandler = (evt: { name: string; ctrl?: boolean; meta?: boolean; super?: boolean; shift?: boolean; sequence?: string; raw?: string; preventDefault?: () => void }) => void
-type PasteHandler = (text: string) => void
+/** The decoded text of one paste, and the terminal's event when the paste
+ *  came from the terminal, whose metadata names an image's media type. */
+type PasteHandler = (text: string, event?: PasteEvent) => void
 type ModalElement = JSX.Element | (() => JSX.Element)
 /** A modal's route, or a reader of it for a modal whose place moves while
  *  it is open, such as a workflow agent's view that moves to a sibling. */
@@ -119,10 +122,10 @@ export function createModalStack() {
       return true
     },
 
-    paste(text: string): boolean {
+    paste(text: string, event?: PasteEvent): boolean {
       const top = store.stack.at(-1)
       if (!top?.onPaste) return false
-      top.onPaste(text)
+      top.onPaste(text, event)
       return true
     },
   }
@@ -170,7 +173,7 @@ export function createOverlayLayers() {
     pop: () => viewerStack.pop(),
     clear: () => viewerStack.clear(),
     input: (evt) => viewerStack.input(evt),
-    paste: (text) => viewerStack.paste(text),
+    paste: (text, event) => viewerStack.paste(text, event),
   }
 
   return {
@@ -189,13 +192,13 @@ export function createOverlayLayers() {
       return false
     },
 
-    paste(text: string): boolean {
+    paste(text: string, event?: PasteEvent): boolean {
       if (dialog.stack.length > 0) {
-        dialog.paste(text)
+        dialog.paste(text, event)
         return true
       }
       if (viewer.stack.length > 0) {
-        viewer.paste(text)
+        viewer.paste(text, event)
         return true
       }
       return false

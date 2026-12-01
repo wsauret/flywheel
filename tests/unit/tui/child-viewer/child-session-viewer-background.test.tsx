@@ -7,7 +7,7 @@ import { TickPoolProvider } from "../../../../src/tui/context/tick-pool-context.
 import type { BackgroundModalTarget } from "../../../../src/tui/hooks/overlays/modals/use-background-modal.js"
 import type { StatusView } from "../../../../src/protocol/session/status-protocol-types.js"
 import { transcriptOf } from "../transcript/output-window/_output-window-transcript.js"
-import { viewerSurface } from "./_child-session-viewer-fixtures.js"
+import { viewerSurface, viewerComposer } from "./_child-session-viewer-fixtures.js"
 import { createChatSubmissions } from "../../../../src/protocol/client/chat/chat-submissions.js"
 
 test("follows the subagent's background index while open, opens it from the chip, and lands in its viewer's transcript", async () => {
@@ -24,7 +24,7 @@ test("follows the subagent's background index while open, opens it from the chip
     streamingToolText: () => ({ "bash-bg": { content: "viewer output" } }),
     transcript: { ...transcriptOf([{ kind: "text", id: "background-entry", content: "Background command output", timestamp: 1 }]), loadAround },
   })
-  const input = createChildSessionViewerInput({ onClose: () => {}, dispatchCommand: async () => false })
+  const input = createChildSessionViewerInput({ onClose: () => {}, dispatchCommand: async () => false, ...viewerComposer() })
   const onOpenBackground = mock((_target: BackgroundModalTarget) => {})
   const unfollow = mock(() => {})
   const followBackground = mock((_sessionId: string) => unfollow)

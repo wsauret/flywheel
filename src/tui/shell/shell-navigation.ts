@@ -13,6 +13,7 @@ import { createLateBinding } from "../hooks/wiring/late-binding.js"
 import { createLinkNavigator, createSessionActivatorById, readSessionRoute } from "../hooks/foreground/session-activation.js"
 import { useShellState } from "../hooks/state/shell-state.js"
 import type { ShellComposerCore } from "./shell-composer-core.js"
+import type { Clipboard } from "../terminal/clipboard.js"
 import type { ShellPlaces } from "./shell-places.js"
 import type { ShellOverlays } from "./shell-overlays.js"
 
@@ -23,7 +24,8 @@ interface ShellNavigationDeps {
   readonly appService: AttachedRuntimeClient
   readonly stateRoot: string
   readonly launchState: LaunchState | undefined
-  readonly composer: Pick<ShellComposerCore, "draftCache" | "submissions" | "composerReturns" | "handle">
+  readonly composer: Pick<ShellComposerCore, "draftCache" | "submissions" | "composerReturns" | "handle" | "attachSlot">
+  readonly clipboard: Clipboard
   readonly places: ShellPlaces
   readonly overlays: Pick<ShellOverlays, "modals" | "transcriptInView">
   readonly processControls: (sessionId: string) => RowProcessControls
@@ -39,6 +41,7 @@ export function createShellNavigation(deps: ShellNavigationDeps) {
   const { signals, services } = useShellState()
   const overlay = useOverlay()
   const { places, composer } = deps
+  const viewerComposer = { clipboard: deps.clipboard, attachSlot: composer.attachSlot }
   const { openActiveModelPicker, openBackgroundModal, openSessionsModal, openThemeModal } = deps.overlays.modals
   const viewer: Parameters<typeof createChildViewerOpener>[0]["viewer"] = (sessionId) => ({
     createSurface: services.createSessionSurface,
@@ -74,7 +77,7 @@ export function createShellNavigation(deps: ShellNavigationDeps) {
   const childPlaces = createChildViewerOpener({
     navigateUri: followLink.call, viewer, viewerLayer: overlay.viewer, showToast: services.showToast,
     returnDraft: composer.composerReturns.returnDraft,
-    client: deps.appService, dispatchCommand: deps.dispatchCommand,
+    client: deps.appService, dispatchCommand: deps.dispatchCommand, composer: viewerComposer,
     openModuleSession: openModuleSession.call,
   })
   const activateSessionById = createSessionActivatorById({
@@ -96,6 +99,7 @@ export function createShellNavigation(deps: ShellNavigationDeps) {
       return row === undefined ? undefined : effectiveSessionShortTitle(row.title, row.shortTitle)
     },
     navigateUri: followLink.call, navigateSession: activateSessionById, showToast: services.showToast, dispatchCommand: deps.dispatchCommand,
+    composer: viewerComposer,
   })
   const modules = moduleNavigation(moduleClients)
   openModuleSession.bind(modules.openSession)

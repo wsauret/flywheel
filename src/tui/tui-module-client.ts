@@ -2,7 +2,7 @@ import type { JSX } from "solid-js"
 import type { LaunchModalRoute } from "../infra/update/distribution/launch-state.js"
 import type { AgentGroupBlock } from "../infra/substrate/events/output-blocks.js"
 import type { RuntimeClient, SessionRow } from "../protocol/runtime/app-service-types.js"
-import type { ChildSessionViewerProps } from "./child-viewer/child-session-viewer.js"
+import type { ChildSessionViewerProps, ViewerComposerHost } from "./child-viewer/child-session-viewer.js"
 import type { ViewerContext } from "./components/modal-stack.js"
 import type { ModuleDomainIntakes } from "./hooks/state/domains/create-module-domain-intakes.js"
 import type { ShellSignals } from "./hooks/state/shell-state.js"
@@ -24,6 +24,8 @@ export interface TuiModuleClientHost {
   readonly showToast: ChildSessionViewerProps["showToast"]
   /** Routes slash text typed in an agent view, as the chat composer does. */
   readonly dispatchCommand: (text: string) => Promise<boolean>
+  /** What an agent view's composer shares with the chat composer. */
+  readonly composer: ViewerComposerHost
 }
 export interface TuiModuleClient {
   readonly provide: (children: () => JSX.Element) => JSX.Element

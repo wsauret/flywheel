@@ -19,7 +19,7 @@ import type { TranscriptLayoutSlot } from "../../../../src/tui/transcript/output
 import type { StatusView } from "../../../../src/protocol/session/status-protocol-types.js"
 import { sessionServingLabel, type RoleAssignmentView } from "../../../../src/protocol/auth/role-protocol-types.js"
 import type { FrontendMutation, SubagentSessionAction } from "../../../../src/protocol/runtime/app-service-types.js"
-import { viewerSurface } from "./_child-session-viewer-fixtures.js"
+import { viewerSurface, viewerComposer } from "./_child-session-viewer-fixtures.js"
 import flywheelTheme from "../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../src/tui/context/theme/resolve.js"
 import { ChildSessionBody } from "../../../../src/tui/child-viewer/child-session-body.js"
@@ -92,7 +92,7 @@ describe("child session viewer", () => {
       lifecycleState: settled() ? "inactive" : "active", runOutcome: settled() ? runOutcome : undefined,
       admittedActions: settled() ? ["subagent.resume"] : ["session.send"] }) })
     const returned = mock(() => {})
-    const input = createInput({ onClose: () => {}, dispatchCommand: async () => false })
+    const input = createInput({ onClose: () => {}, dispatchCommand: async () => false, ...viewerComposer() })
     const render = await renderViewer(surface, input, { width: 100, height: 32 }, { returnDraft: returned })
     input.onPaste("keep for Resume")
     setSettled(true)
@@ -106,7 +106,7 @@ describe("child session viewer", () => {
     const original = viewerSurface("subagent").summary()!
     const surface = viewerSurface("subagent", { summary: () => ({ ...original, kind: "subagent", inputMode: { kind: "message" },
       runOutcome, admittedActions: [], lifecycleState: "inactive" }) })
-    const render = await renderViewer(surface, createInput({ onClose: () => {}, dispatchCommand: async () => false }), { width, height: 32 })
+    const render = await renderViewer(surface, createInput({ onClose: () => {}, dispatchCommand: async () => false, ...viewerComposer() }), { width, height: 32 })
     await render.flush()
     const rows = render.captureCharFrame().split("\n")
     const first = rows.findIndex(row => row.includes("This subagent finished."))
@@ -118,7 +118,7 @@ describe("child session viewer", () => {
   })
   it("accepts a header and geometry without modal width limits or implicit Cancel", async () => {
     const supplied = openerViewerProps()
-    const input = createInput({ onClose: () => {}, dispatchCommand: async () => false })
+    const input = createInput({ onClose: () => {}, dispatchCommand: async () => false, ...viewerComposer() })
     const render = await testRender(() => <ThemeProvider mode="dark"><TickPoolProvider>
       <ChildSessionBody {...supplied} agentKind="subagent" sessionId="child" surface={viewerSurface("subagent")}
         input={input} active={() => true} focused={() => true} width={124} height={24}
@@ -141,7 +141,7 @@ describe("child session viewer", () => {
     const onOpenModel = mock((_agentName: string) => {})
     const transcriptInView = createTranscriptInView(openChatModel)
     const surface = viewerSurface("subagent")
-    const render = await renderViewer(surface, createInput({ onClose: () => {}, dispatchCommand: async () => false }), { width: 100, height: 32 }, { active, onOpenModel, transcriptInView })
+    const render = await renderViewer(surface, createInput({ onClose: () => {}, dispatchCommand: async () => false, ...viewerComposer() }), { width: 100, height: 32 }, { active, onOpenModel, transcriptInView })
     await render.flush()
     transcriptInView.openModel()
     expect(onOpenModel.mock.calls).toEqual([[surface.summary()!.title]])
@@ -157,7 +157,7 @@ describe("child session viewer", () => {
   it("preserves viewer state across overlays", async () => {
     const [active, setActive] = createSignal(true)
     const [focused, setFocused] = createSignal(true)
-    const input = createInput({ onClose: () => {}, dispatchCommand: async () => false })
+    const input = createInput({ onClose: () => {}, dispatchCommand: async () => false, ...viewerComposer() })
     const layoutSlot: TranscriptLayoutSlot = {}
     const transcript = transcriptOf(Array.from({ length: 60 }, (_, index) => ({ kind: "text", id: `row-${index}`, content: `Transcript row ${index}`, timestamp: 1 })))
     const [budget, setBudget] = createSignal({ totalsLoading: false as const, tokens: 20_000, contextPromptTokens: 20_000, contextPercent: 5, cost: 1.2, billedCost: 1.2, priceUnavailable: false })
@@ -252,7 +252,7 @@ describe("child session viewer", () => {
     const places = createChildViewerOpener({
       viewerLayer: overlay.viewer, navigateUri, showToast: () => {}, openModuleSession: async () => false,
       client: { query: runtimeQuery({ sessionDetail: (request) => ({ view: request.sessionId === "subagent" ? subagentDetail("subagent") : null }) }) },
-      dispatchCommand: async () => false,
+      dispatchCommand: async () => false, composer: viewerComposer(),
       viewer: (sessionId) => openerViewerProps({ createSurface: () => surfaces.get(sessionId)! }),
     })
     places.openChild({ id: "outer", kind: "subagent" })
@@ -303,7 +303,7 @@ describe("child session viewer", () => {
     const timeout = RuntimeCallTimeout.forDeadline(5_000)
     const places = createChildViewerOpener({
       viewerLayer: overlay.viewer, navigateUri: () => {}, showToast: (toast) => { toasts.push(toast.message) },
-      openModuleSession: () => Promise.reject(timeout), client: { query: unexpectedQuery }, dispatchCommand: async () => false, viewer: () => openerViewerProps(),
+      openModuleSession: () => Promise.reject(timeout), client: { query: unexpectedQuery }, dispatchCommand: async () => false, composer: viewerComposer(), viewer: () => openerViewerProps(),
     })
     places.openChild({ id: "member", kind: "workflow-agent" })
     // A rejection nobody handled fails this test once this turn ends.
@@ -328,7 +328,7 @@ describe("child session viewer", () => {
       const open = createChildViewerOpener({
         viewerLayer: overlay.viewer, navigateUri: () => {}, showToast: (toast) => { toasts.push(toast) }, openModuleSession: async () => false,
         client: { query: unexpectedQuery },
-        dispatchCommand: async () => false,
+        dispatchCommand: async () => false, composer: viewerComposer(),
         viewer: () => openerViewerProps({
           submissions: createChatSubmissions({ lanes: { onLane: () => () => {} }, dispatch: async (sessionId, input) => {
             dispatched.push({ type: "session.send", sessionId, input })
@@ -382,7 +382,7 @@ describe("child session viewer", () => {
 
   it("keeps Left for the cursor of a subagent's composer, and Escape closes the viewer", async () => {
     const closed: string[] = []
-    const input = createInput({ onClose: () => closed.push("closed"), dispatchCommand: async () => false })
+    const input = createInput({ onClose: () => closed.push("closed"), dispatchCommand: async () => false, ...viewerComposer() })
     await renderViewer(viewerSurface("subagent"), input, { width: 100, height: 32 })
     input.onKey({ name: "left" })
     expect(closed).toEqual([])
@@ -411,7 +411,7 @@ describe("child session viewer", () => {
       compactionStartedAt: null,
       replyWaits: [],
     })
-    const input = createInput({ onClose: () => {}, dispatchCommand: async () => false })
+    const input = createInput({ onClose: () => {}, dispatchCommand: async () => false, ...viewerComposer() })
     const surface: SessionSurface = {
       sessionId: () => "child",
       summary: () => ({
@@ -479,7 +479,7 @@ describe("child session viewer", () => {
     const [agentState, setAgentState] = createSignal<"active" | "idle">("active")
     const dispatched: FrontendMutation[] = []
     const answered = async (command: FrontendMutation) => { dispatched.push(command); return { ok: true as const } }
-    const input = createInput({ onClose: () => {}, dispatchCommand: async () => false })
+    const input = createInput({ onClose: () => {}, dispatchCommand: async () => false, ...viewerComposer() })
     const surface: SessionSurface = {
       sessionId: () => "child",
       summary: () => ({
@@ -547,7 +547,7 @@ describe("child session viewer", () => {
         choices: [{ kind: "option", choiceId: "choice-0", label: "Red" }, { kind: "freeform", label: "Other" }],
       }] }),
     })
-    const render = await renderViewer(surface, createInput({ onClose: () => {}, dispatchCommand: async () => false }), { width: 90, height: 32 })
+    const render = await renderViewer(surface, createInput({ onClose: () => {}, dispatchCommand: async () => false, ...viewerComposer() }), { width: 90, height: 32 })
     await render.flush()
     const frame = render.captureCharFrame()
     expect(frame).not.toContain("Ask User")
@@ -562,7 +562,7 @@ describe("child session viewer", () => {
       accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [{ sessionId: "parent", name: "Design chat" }],
     }
     const surface = viewerSurface("subagent", { status: () => status, waitingOnBackgroundWork: () => true })
-    const render = await renderViewer(surface, createInput({ onClose: () => {}, dispatchCommand: async () => false }), { width: 90, height: 32 })
+    const render = await renderViewer(surface, createInput({ onClose: () => {}, dispatchCommand: async () => false, ...viewerComposer() }), { width: 90, height: 32 })
     await render.flush()
     expect(render.captureCharFrame()).toContain("Waiting on parent")
   })

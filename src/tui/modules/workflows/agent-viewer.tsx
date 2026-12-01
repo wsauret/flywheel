@@ -5,6 +5,7 @@ import { StyledText, bold as stBold, fg as stFg, type TextChunk } from "@opentui
 import { createEffect, createMemo, createSignal, Show, untrack, type Accessor } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
+import type { ChatInput } from "../../../infra/substrate/events/chat-input.js"
 import type { RuntimeClient } from "../../../protocol/runtime/app-service-types.js"
 import { dispatchInterrupt, offeredSessionControls, resumeMutation, resumeNotice, sessionControls, type ControlRefusal } from "../../../protocol/client/work/session-controls.js"
 import { workflowAgentPlace, workflowOutline } from "../../../protocol/client/work/workflow/workflow-outline.js"
@@ -134,13 +135,13 @@ export function WorkflowAgentViewer(props: WorkflowAgentViewerProps) {
     if (notice) props.showToast({ message: notice, variant: "info" })
     return true
   }
-  const send = async (text: string): Promise<boolean> => {
+  const send = async (input: ChatInput): Promise<boolean> => {
     const to = untrack(address)
     if (!messageable() || to === undefined) return false
     try {
       const sessionId = untrack(shownSessionId)
       if (sessionId === undefined) return false
-      return report(await props.appService.dispatch({ type: "session.send", sessionId, input: text }))
+      return report(await props.appService.dispatch({ type: "session.send", sessionId, input }))
     } catch (error) {
       props.showToast({ message: `Message failed: ${errorMessage(error)}`, variant: "error" })
       return false

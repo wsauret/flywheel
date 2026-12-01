@@ -11,7 +11,7 @@ import type { FrontendMutation, FrontendOutputBlock, RuntimeQuery } from "../../
 import type { LoadedWorkflowView, WorkflowAgentLive } from "../../../../src/protocol/session/workflow-view-protocol-types.js"
 import { attemptOf, stage } from "../../workflows/vm/_map-fixtures.js"
 import { drive, frontendView, items, mapBindings, mapControl, mapOutcome, phaseBindings, phaseControl, startNext } from "../../workflows/vm/_tree-fixtures.js"
-import { childBodyProps, viewerSurface } from "../child-viewer/_child-session-viewer-fixtures.js"
+import { childBodyProps, viewerSurface, viewerComposer } from "../child-viewer/_child-session-viewer-fixtures.js"
 import { workflowDetail } from "../../../helpers/runtime-views.js"
 import { transcriptOf } from "../transcript/output-window/_output-window-transcript.js"
 import type { StatusView } from "../../../../src/protocol/session/status-protocol-types.js"
@@ -53,7 +53,7 @@ async function renderAgent(props: Partial<WorkflowAgentViewerProps> & Pick<Workf
   const dispatched: FrontendMutation[] = []
   const answered = async (command: FrontendMutation) => { dispatched.push(command); return { ok: true as const } }
   const events: string[] = []
-  const input = createChildSessionViewerInput({ onClose: () => events.push("back"), dispatchCommand: async () => false })
+  const input = createChildSessionViewerInput({ onClose: () => events.push("back"), dispatchCommand: async () => false, ...viewerComposer() })
   const render = await testRender(() => <ThemeProvider mode="dark"><TickPoolProvider>
     <WorkflowAgentViewer workflowId="child" origin="chat" createSurface={surfaces}
       inspectWorkflow={() => ({ detail: () => workflowDetail(), view: loaded, live: options.live ?? (() => []) })}
@@ -247,7 +247,7 @@ describe("workflow agent viewer", () => {
     await fromChat.render.flush()
     await fromChat.press("Interrupt")
     expect(fromChat.dispatched).toEqual([
-      { type: "session.send", sessionId: `member-${attemptOf(stage(2, 1))}`, input: "Keep the old flag names." },
+      { type: "session.send", sessionId: `member-${attemptOf(stage(2, 1))}`, input: { text: "Keep the old flag names." } },
       expect.objectContaining({ type: "chat.interrupt", sessionId: `member-${attemptOf(stage(2, 1))}` }),
     ])
     fromChat.input.onKey({ name: "left" })

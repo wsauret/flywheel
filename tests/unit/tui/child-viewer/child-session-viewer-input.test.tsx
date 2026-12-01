@@ -1,13 +1,16 @@
 /** @jsxImportSource @opentui/solid */
 import { afterEach, describe, expect, it, mock } from "bun:test"
+import * as fs from "node:fs"
+import * as path from "node:path"
+import { PasteEvent } from "@opentui/core"
 import { createSignal } from "solid-js"
 import { testRender, useKeyboard } from "@opentui/solid"
 import { ChildSessionViewer, createChildSessionViewerInput as createInput } from "../../../../src/tui/child-viewer/child-session-viewer.js"
 import { createTerminalChatSubmissions } from "../../../../src/tui/hooks/create-chat-submissions.js"
 import { createComposerReturns } from "../../../../src/protocol/client/chat/composer-returns.js"
 import type { FrontendMutation } from "../../../../src/protocol/runtime/app-service-types.js"
-import { normalizeChatInput } from "../../../../src/infra/substrate/events/chat-input.js"
-import { childBodyProps, viewerSurface } from "./_child-session-viewer-fixtures.js"
+import { normalizeChatInput, type ChatInput, type ChatInputLike } from "../../../../src/infra/substrate/events/chat-input.js"
+import { childBodyProps, viewerComposer, viewerSurface } from "./_child-session-viewer-fixtures.js"
 import { transcriptOf } from "../transcript/output-window/_output-window-transcript.js"
 import { ComposerBody, ComposerFrame, composerBodyGeometry } from "../../../../src/tui/components/composer/frame/composer-frame.js"
 import { ThemeProvider, useTheme } from "../../../../src/tui/context/theme.js"
@@ -16,22 +19,27 @@ import { createPromptBorderChunks } from "../../../../src/tui/components/compose
 import { TickPoolProvider } from "../../../../src/tui/context/tick-pool-context.js"
 import flywheelTheme from "../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../src/tui/context/theme/resolve.js"
+import { temporaryDirectories } from "../../../helpers/directories.js"
 
 const renders: Awaited<ReturnType<typeof testRender>>[] = []
+const temporaryDirectory = temporaryDirectories()
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64")
+const imagePaste = (bytes: Buffer) => new PasteEvent(bytes, { mimeType: "image/png" })
 afterEach(() => { for (const render of renders.splice(0)) render.renderer.destroy() })
 
-async function createChildSessionViewerInput(deps: { onClose: () => void; onSubmit: (text: string) => Promise<boolean>; dispatchCommand?: (text: string) => Promise<boolean> }, openModel = () => {}) {
-  const input = createInput({ onClose: deps.onClose, dispatchCommand: deps.dispatchCommand ?? (async () => false) })
+async function createChildSessionViewerInput(deps: { onClose: () => void; onSubmit: (input: ChatInput) => Promise<boolean>; dispatchCommand?: (text: string) => Promise<boolean>; composer?: ReturnType<typeof viewerComposer> }, openModel = () => {}) {
+  const input = createInput({ ...deps.composer ?? viewerComposer(), onClose: deps.onClose, dispatchCommand: deps.dispatchCommand ?? (async () => false) })
   input.bindMessaging({ admits: () => true, shown: () => true, send: deps.onSubmit })
   function Prompt() {
-    const { theme } = useTheme()
+    const themeContext = useTheme()
+    const { theme } = themeContext
     useKeyboard(input.onKey)
     const border = createPromptBorderChunks({ theme, lineWidth: () => 80, idle: () => false, status: () => null,
       layout: () => ({ modelLabel: "Child model high", hints: [], update: undefined, sessionsClickHint: null }) })
     return <ComposerFrame theme={theme} width={80} bodyHeight={composerBodyGeometry(80, input.lines()).height}
       topRightChunks={border.topRightChunks} bottomLeftChunks={border.bottomLeftChunks} bottomRightChunks={border.bottomRightChunks} controls={border.controls} actions={{ model: openModel }}>
       <ComposerBody theme={theme} width={80} lines={input.lines()} text={input.text()} placeholder="Message this subagent"
-        attach={(prompt) => { input.attach(prompt); prompt.focus() }} onSubmit={input.submit} />
+        attach={(prompt) => { input.attach(prompt, () => themeContext.syntax); prompt.focus() }} onSubmit={input.submit} />
     </ComposerFrame>
   }
   const render = await testRender(() => <ThemeProvider mode="dark"><TickPoolProvider><Prompt /></TickPoolProvider></ThemeProvider>, { width: 80, height: 12 })
@@ -48,7 +56,7 @@ describe("child session viewer input owner", () => {
     const submissions = createTerminalChatSubmissions({
       lanes, dispatch: (sessionId, input) => dispatch({ type: "session.send", sessionId, input }), report: () => {},
     })
-    const input = createInput({ onClose: () => {}, dispatchCommand: async () => false })
+    const input = createInput({ onClose: () => {}, dispatchCommand: async () => false, ...viewerComposer() })
     const [transcript, setTranscript] = createSignal(transcriptOf([]))
     const surface = viewerSurface("subagent", { transcript: { ...transcript(), visibleRange: () => transcript().visibleRange() } })
     const render = await testRender(() => <ThemeProvider mode="dark"><TickPoolProvider>
@@ -109,7 +117,7 @@ describe("child session viewer input owner", () => {
   it("routes slash text through the command dispatcher, never to the agent, and keeps a refused command", async () => {
     const sent: string[] = []
     const dispatched: string[] = []
-    const input = await createChildSessionViewerInput({ onClose: () => {}, onSubmit: async (text) => { sent.push(text); return true }, dispatchCommand: async (text) => { dispatched.push(text); return text === "/effort" } })
+    const input = await createChildSessionViewerInput({ onClose: () => {}, onSubmit: async (message) => { sent.push(message.text); return true }, dispatchCommand: async (text) => { dispatched.push(text); return text === "/effort" } })
     for (const typed of ["/xyzzy", "/compact"]) {
       input.onPaste(typed)
       input.submit()
@@ -183,17 +191,17 @@ describe("child session viewer input owner", () => {
   })
 
   it("preserves a multiline message and uses modified Enter for a newline", async () => {
-    const submit = mock(async (_text: string) => true)
+    const submit = mock(async (_input: ChatInput) => true)
     const input = await createChildSessionViewerInput({ onClose: () => {}, onSubmit: submit })
     input.onPaste("first\nsecond")
     input.onKey({ name: "return", shift: true })
     input.onPaste("third")
     input.onKey({ name: "return" })
     await Promise.resolve()
-    expect(submit).toHaveBeenCalledWith("first\nsecond\nthird")
+    expect(submit).toHaveBeenCalledWith({ text: "first\nsecond\nthird" })
   })
   it("owns paste and submission without touching foreground input", async () => {
-    const submit = mock(async (_text: string) => true)
+    const submit = mock(async (_input: ChatInput) => true)
     const close = mock(() => {})
     const input = await createChildSessionViewerInput({ onClose: close, onSubmit: submit })
 
@@ -201,7 +209,7 @@ describe("child session viewer input owner", () => {
     input.onKey({ name: "return" })
     await Promise.resolve()
 
-    expect(submit).toHaveBeenCalledWith("inspect this")
+    expect(submit).toHaveBeenCalledWith({ text: "inspect this" })
     expect(close).not.toHaveBeenCalled()
   })
 
@@ -218,7 +226,7 @@ describe("child session viewer input owner", () => {
   })
 
   it("closes the viewer on Escape and sends nothing", async () => {
-    const submit = mock(async (_text: string) => true)
+    const submit = mock(async (_input: ChatInput) => true)
     const close = mock(() => {})
     const input = await createChildSessionViewerInput({ onClose: close, onSubmit: submit })
 
@@ -231,7 +239,7 @@ describe("child session viewer input owner", () => {
 
   it("preserves the draft when admission refuses keyboard, paste, and submit", async () => {
     const [messageable, setMessageable] = createSignal(true)
-    const submit = mock(async (_text: string) => true)
+    const submit = mock(async (_input: ChatInput) => true)
     const input = await createChildSessionViewerInput({ onClose: () => {}, onSubmit: submit })
     input.bindMessaging({ admits: messageable, shown: messageable, send: submit })
 
@@ -267,6 +275,82 @@ describe("child session viewer input owner", () => {
     recalled.resolve({ text: "recalled words" })
     await Bun.sleep(0)
     expect(moved).toEqual(["recalled words"])
+    expect(input.text()).toBe("")
+  })
+
+  it("routes a terminal image paste through the modal into an image marker and sends its bytes", async () => {
+    const sent: ChatInput[] = []
+    const input = await createChildSessionViewerInput({ onClose: () => {}, onSubmit: async (message) => { sent.push(message); return true } })
+    const modal = createModalStack()
+    modal.push(null, { onKey: input.onKey, onPaste: input.onPaste })
+    const bytes = Buffer.from("image-bytes")
+    modal.paste(new TextDecoder().decode(bytes), imagePaste(bytes))
+    input.onPaste(" what is this?")
+    expect(input.text()).toBe("[Image #1] what is this?")
+    input.submit()
+    await Bun.sleep(0)
+    expect(sent).toEqual([{ text: "[Image #1] what is this?", attachments: [{ marker: "[Image #1]", mediaType: "image/png", data: bytes.toString("base64") }] }])
+    expect(input.text()).toBe("")
+  })
+  it("turns a dropped image path into a marker and sends the image once it loads", async () => {
+    const file = path.join(temporaryDirectory("viewer-drop-"), "photo.png")
+    fs.writeFileSync(file, PNG)
+    const sent = Promise.withResolvers<ChatInput>()
+    const input = await createChildSessionViewerInput({ onClose: () => {}, onSubmit: async (message) => { sent.resolve(message); return true } })
+    input.onPaste(file)
+    expect(input.text()).toBe("[Image #1]")
+    input.submit()
+    expect(await sent.promise).toMatchObject({ text: "[Image #1]", attachments: [{ marker: "[Image #1]", mediaType: "image/png", name: "photo.png" }] })
+    await Bun.sleep(0)
+    expect(input.text()).toBe("")
+  })
+  it("pastes a clipboard image on ctrl+v", async () => {
+    const composer = viewerComposer({ clipboard: { copy: async () => {}, readImage: async () => ({ mediaType: "image/png", data: "aW1n" }) } })
+    const sent: ChatInput[] = []
+    const input = await createChildSessionViewerInput({ onClose: () => {}, onSubmit: async (message) => { sent.push(message); return true }, composer })
+    input.onKey({ name: "v", ctrl: true })
+    await Bun.sleep(0)
+    expect(input.text()).toBe("[Image #1]")
+    input.submit()
+    await Bun.sleep(0)
+    expect(sent).toEqual([{ text: "[Image #1]", attachments: [{ marker: "[Image #1]", mediaType: "image/png", data: "aW1n" }] }])
+  })
+  it("takes /attach files while its composer is mounted and gives them back to the chat composer after", async () => {
+    const composer = viewerComposer()
+    const chat: string[] = []
+    composer.attachSlot.register(() => (items) => { chat.push(...items.map((item) => item.data)); return { attached: items.length, stopped: null } })
+    const input = await createChildSessionViewerInput({ onClose: () => {}, onSubmit: async () => true, composer })
+    expect(composer.attachSlot.capture()?.([{ mediaType: "image/png", data: "aW1n" }])).toEqual({ attached: 1, stopped: null })
+    expect(input.text()).toBe("[Image #1]")
+    renders.pop()!.renderer.destroy()
+    composer.attachSlot.capture()?.([{ mediaType: "image/png", data: "Y2hhdA==" }])
+    expect(chat).toEqual(["Y2hhdA=="])
+  })
+  it("recalls a queued message with its images after the draft's own, renumbered past them", async () => {
+    const recalled = Promise.withResolvers<ChatInput | null>()
+    const sent: ChatInput[] = []
+    const input = await createChildSessionViewerInput({ onClose: () => {}, onSubmit: async (message) => { sent.push(message); return true } })
+    input.bindMessaging({ admits: () => true, shown: () => true, send: async (message) => { sent.push(message); return true }, sessionId: () => "child", recall: () => recalled.promise })
+    input.onKey({ name: "up" })
+    input.onPaste("", imagePaste(Buffer.from("mine")))
+    recalled.resolve({ text: "[Image #1] queued", attachments: [{ marker: "[Image #1]", mediaType: "image/png", data: "cXVldWVk" }] })
+    await Bun.sleep(0)
+    expect(input.text()).toBe("[Image #1]\n\n[Image #2] queued")
+    input.submit()
+    await Bun.sleep(0)
+    expect(sent).toEqual([{ text: "[Image #1]\n\n[Image #2] queued", attachments: [
+      { marker: "[Image #1]", mediaType: "image/png", data: Buffer.from("mine").toString("base64") },
+      { marker: "[Image #2]", mediaType: "image/png", data: "cXVldWVk" },
+    ] }])
+  })
+  it("returns a finished viewer's draft to the parent with its images", async () => {
+    const moved: ChatInputLike[] = []
+    const input = await createChildSessionViewerInput({ onClose: () => {}, onSubmit: async () => true })
+    input.bindMessaging({ admits: () => true, shown: () => true, sessionId: () => "child", send: async () => true, returnToParent: (_id, value) => { moved.push(value) } })
+    input.onPaste("look ")
+    input.onPaste("", imagePaste(Buffer.from("draft")))
+    input.finish()
+    expect(moved).toEqual([{ text: "look [Image #1]", attachments: [{ marker: "[Image #1]", mediaType: "image/png", data: Buffer.from("draft").toString("base64") }] }])
     expect(input.text()).toBe("")
   })
 })

@@ -90,7 +90,7 @@ export async function mountPrompt(options: MountOptions) {
                   get slashCatalog() { return options.slashCatalog?.() ?? [] },
                   projectFiles: async () => [],
                   promptPopupKeySlot: options.promptPopupKeySlot ?? { register: () => {}, input: () => false },
-                  promptAttachSlot: { register: () => {}, capture: () => undefined },
+                  promptAttachSlot: { register: () => () => {}, capture: () => undefined },
                   spinnerSource: options.spinnerSource ?? idleSpinnerSource(),
                   promptBorderLayout: () => ({ modelLabel: undefined, update: undefined, composerStatus: [], hints: [], sessionsClickHint: null }),
                   needsYouCount: () => 0,
