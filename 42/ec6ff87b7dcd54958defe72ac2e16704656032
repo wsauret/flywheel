@@ -1,0 +1,20 @@
+webview/src/app/composer/menus/command-panel.tsx
+  h_4b47e9e4a8b456 13
+webview/src/app/sessions/copy/session-copy-interaction-fixture.ts
+  h_4b47e9e4a8b456 3-9
+webview/src/app/sessions/copy/session-copy-interaction.test.ts
+  h_4b47e9e4a8b456 5-6
+webview/src/app/sessions/session-actions.ts
+  h_4b47e9e4a8b456 4
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "42ec6ff87b7dcd54958defe72ac2e16704656032",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
