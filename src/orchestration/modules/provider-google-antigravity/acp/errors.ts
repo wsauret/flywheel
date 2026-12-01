@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { Log } from "../../../../infra/diagnostics/log.js";
-import { ContextLengthExceededError, LlmStreamError, RouteUnavailableError } from "../../../agent-runtime/llm/errors.js";
+import { ContextLengthExceededError, LlmStreamError, QuotaExhaustedError, RouteUnavailableError } from "../../../agent-runtime/llm/errors.js";
 import { classifyGoogleError } from "../../../agent-runtime/llm/adapters/google/google-errors.js";
 import { ProviderAuthenticationError } from "../../../agent-runtime/llm/stream/provider-failure.js";
 import type { AcpCloseReason, AcpRequestError } from "./connection.js";
@@ -39,6 +39,21 @@ const SERVICE_ERROR = /Error (\d{3}), Message: [\s\S]*$/u;
 /** The same error in agy's error-report form: `PERMISSION_DENIED (code 403): Verify your account to continue.` */
 const SERVICE_STATUS = /[A-Z_]+ \(code (\d{3})\): [\s\S]*$/u;
 
+/** agy's notice that the account's subscription quota for the model is spent, such as `Individual quota reached.
+ *  Please upgrade your subscription to increase your limits. Resets in 55h4m19s.` agy sends it with no status code,
+ *  although its own log shows the Gemini response as `RESOURCE_EXHAUSTED (code 429)`. */
+const QUOTA_REACHED = /quota reached/iu;
+/** The countdown of the notice: hours, minutes, and seconds, each optional, such as `55h4m19s` or `4m19s`. */
+const QUOTA_RESET = /Resets in (?=\d)(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?/u;
+
+/** The wait that a quota notice states until its reset, in milliseconds, or undefined when it states none. */
+function quotaResetMs(detail: string): number | undefined {
+  const countdown = QUOTA_RESET.exec(detail);
+  if (countdown === null) return undefined;
+  const [, hours = "0", minutes = "0", seconds = "0"] = countdown;
+  return ((Number(hours) * 60 + Number(minutes)) * 60 + Number(seconds)) * 1_000;
+}
+
 /** A Gemini API error that agy relayed as text: the message is the API's own error text, and `status` its HTTP status. */
 class EngineServiceError extends Error {
   constructor(message: string, readonly status: number) {
@@ -61,6 +76,11 @@ export function engineFailure(detail: string): Error {
   }
   // agy refuses a session whose system text leaves no room in the model's window, and sends no request.
   if (/maxMessageTokens must be positive/u.test(detail)) return new ContextLengthExceededError(`Google Antigravity: ${detail}`);
+  // The stated reset refuses only the request's model on the account until then, so the walk fails over at once.
+  if (QUOTA_REACHED.test(detail)) {
+    const retryAfterMs = quotaResetMs(detail);
+    return new QuotaExhaustedError("Google Antigravity reports that the account's quota for this model is spent", retryAfterMs === undefined ? undefined : { retryAfterMs });
+  }
   const service = SERVICE_ERROR.exec(detail) ?? SERVICE_STATUS.exec(detail);
   if (service !== null) {
     const error = new EngineServiceError(service[0], Number(service[1]));

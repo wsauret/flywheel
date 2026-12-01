@@ -189,6 +189,14 @@ describe("request stream", () => {
     expect(classifyProviderFailure(stream.connectionEnded({ kind: "ended" }))._tag).toBe("RouteUnavailableFailure");
   });
 
+  test("a spent-quota notice then end_turn with zero usage throws the quota failure with its reset and emits no text", () => {
+    const { stream } = requestStream();
+    const notice = { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 55h4m19s.\n" } };
+    expect(feed(stream, [notice])).toEqual([]);
+    const zero: AcpUsage = { inputTokens: 0, outputTokens: 0, cachedReadTokens: 0, cachedWriteTokens: 0, thoughtTokens: 0, totalTokens: 0 };
+    expect(failureOf(() => stream.promptEnded({ stopReason: "end_turn", usage: zero }))).toMatchObject({ _tag: "QuotaExhaustedFailure", retryAfterMs: ((55 * 60 + 4) * 60 + 19) * 1000 });
+  });
+
   test("a final chunk of the notice form in a prompt that reports usage is the model's answer", () => {
     const { stream } = requestStream();
     expect(feed(stream, [RATE_LIMIT_NOTICE])).toEqual([]);

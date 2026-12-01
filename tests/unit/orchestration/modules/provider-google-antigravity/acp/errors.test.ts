@@ -30,6 +30,7 @@ describe("engineFailure", () => {
     ["500", "OverloadedFailure", "\n⚠ agent executor error: generating and executing: Error 500, Message: scripted 500, Status: INTERNAL, Details: []\n"],
     ["a system text too large for the model", "ContextOverflowFailure", "\n⚠ agent executor error: generating and executing: serializing trajectory: maxMessageTokens must be positive, got 0\n"],
     ["account verification", "AuthFailure", "\n⚠ Verification Required\n"],
+    ["a spent subscription quota", "QuotaExhaustedFailure", "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 55h4m19s.\n"],
   ];
   test.each(notices)("a notice of %s fails as %s", (_name, tag, chunk) => {
     expect(noticeFailure(chunk)._tag).toBe(tag);
@@ -46,6 +47,20 @@ describe("engineFailure", () => {
     expect(overloaded._tag).toBe("OverloadedFailure");
     const throttled = classifyProviderFailure(engineFailure("Run: attempt 1 failed (Error 429, Message: scripted 429, Status: RESOURCE_EXHAUSTED, Details: [map[@type:type.googleapis.com/google.rpc.RetryInfo retryDelay:12s]]), retrying in 13s"));
     expect(throttled).toMatchObject({ _tag: "RateLimitFailure", retryAfterMs: 12_000 });
+  });
+
+  test.each([
+    ["55h4m19s", { retryAfterMs: ((55 * 60 + 4) * 60 + 19) * 1000 }],
+    ["4m19s", { retryAfterMs: (4 * 60 + 19) * 1000 }],
+    ["3h", { retryAfterMs: 3 * 3_600_000 }],
+  ] as const)("a spent quota that resets in %s refuses the model on the account until the reset", (reset, expected) => {
+    expect(classifyProviderFailure(engineFailure(`Individual quota reached. Please upgrade your subscription to increase your limits. Resets in ${reset}.`))).toMatchObject({ _tag: "QuotaExhaustedFailure", ...expected });
+  });
+
+  test("a spent quota that states no reset marks the account without a stated wait", () => {
+    const failure = classifyProviderFailure(engineFailure("Team quota reached. Please upgrade your subscription to increase your limits."));
+    expect(failure._tag).toBe("QuotaExhaustedFailure");
+    expect("retryAfterMs" in failure ? failure.retryAfterMs : undefined).toBeUndefined();
   });
 
   const SENTINEL = "SENTINEL-7f3a";

@@ -257,7 +257,11 @@ export function createRequestStream(options: RequestStreamOptions): RequestStrea
     promptEnded(result) {
       if (settled) return [];
       settled = true;
-      if (notice !== undefined && result.usage === undefined) throw engineFailure(engineNoticeDetail(notice) ?? notice);
+      // A held notice is agy's failure when no model tokens were spent: agy reports no usage for a failed turn, or zero
+      // usage when it refused the turn before a model request, as for a spent quota. A turn that spent tokens answered.
+      if (notice !== undefined && (result.usage === undefined || (result.usage.inputTokens === 0 && result.usage.outputTokens === 0))) {
+        throw engineFailure(engineNoticeDetail(notice) ?? notice);
+      }
       switch (result.stopReason) {
         case "end_turn": return done("end_turn", result.usage);
         // A refusal of the content completes the turn, as a Gemini safety stop does on the native route.
