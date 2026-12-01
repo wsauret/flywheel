@@ -74,6 +74,9 @@ export async function createRuntimeChatKernel(
   // Corrects stored conversation damage once, in the background after startup (ARCH-SUBSTRATE-048).
   scope.own("history-correction-pass", startHistoryCorrectionPass({ dbFile: workspaceState.dbFile, store: projectionReader, writer: eventWriter }),
     (pass) => { pass.stop(); return pass.done })
+  // The pass writes through the writer lane, so it settles in the first phase,
+  // before the lane drains; the pass resumes from its watermark on the next open.
+  scope.shutdown("history-correction-pass", "stop-runners")
   const manager = createSessionManager({
     projectRoot: directories.projectRoot,
     executionCwd: directories.executionCwd,

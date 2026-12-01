@@ -50,7 +50,7 @@ import { moduleRequirementsForContribution } from "../../../src/orchestration/mo
 import { createProjectDefinitionRegistry } from "../../../src/workflows/definitions/definition-registry.js";
 import { makeContext } from "../../unit/orchestration/agent-runtime/tools/_fixtures.js";
 import { accessProviderRegistry } from "../../../src/orchestration/config/models/access-provider-registry.js";
-import { canonicalModuleIds, missingModuleIds, MODULE_IDS, moduleDisabledReason } from "../../../src/protocol/runtime/module-ids.js";
+import { canonicalModuleIds, DEFAULT_MODULE_IDS, missingModuleIds, MODULE_IDS, moduleDisabledReason } from "../../../src/protocol/runtime/module-ids.js";
 
 const REPO = join(import.meta.dir, "..", "..", "..");
 /** One installed workflow every case admits against. */
@@ -267,7 +267,7 @@ describe("one runtime's optional capability surfaces", () => {
   it("offers the complete roster under Full and launches a model workflow without a question", async () => {
     const harness = await startHarness();
 
-    expect(harness.moduleProjection.view()).toEqual(expectedCapabilityView(MODULE_IDS));
+    expect(harness.moduleProjection.view()).toEqual(expectedCapabilityView(DEFAULT_MODULE_IDS));
     expect(availableSkillIds(harness)).toContain("probe.plain");
     expect(harness.commandCatalog.snapshot()).not.toHaveProperty("workflows");
     expect(harness.commandCatalog.snapshot()).not.toHaveProperty("assignableBriefs");
@@ -394,7 +394,7 @@ describe("one runtime's optional capability surfaces", () => {
     // shipped after it, so migration reads them as enabled.
     const harness = await startHarness('modules = ["skills"]\n');
 
-    expect(harness.moduleProjection.view().capabilities).toEqual(canonicalModuleIds(["definition-overrides", "experiments", "mcp", "papercuts", "project-notifications", ...MODULE_IDS.filter((id) => id.startsWith("provider-")), "reclaim-storage", "side-question", "skills"]));
+    expect(harness.moduleProjection.view().capabilities).toEqual(canonicalModuleIds(["definition-overrides", "experiments", "mcp", "papercuts", "project-notifications", ...DEFAULT_MODULE_IDS.filter((id) => id.startsWith("provider-")), "reclaim-storage", "side-question", "skills"]));
     expect(composeRealmModuleSnapshot(harness.policy.state()).enabledModuleIds).toContain("experiments");
     expect(builtIn(harness, "experiment")).toBe(true);
   });
@@ -480,7 +480,7 @@ describe("one runtime's optional capability surfaces", () => {
     expect(harness.configText()).toBe(source);
 
     expect(await harness.moduleProjection.setModules("full", harness.moduleProjection.view())).toEqual({ ok: true });
-    expect(harness.moduleProjection.view()).toEqual(expectedCapabilityView(MODULE_IDS, false, harness.policy.state().identity));
+    expect(harness.moduleProjection.view()).toEqual(expectedCapabilityView(DEFAULT_MODULE_IDS, false, harness.policy.state().identity));
     expect((await harness.policy.admit({
       operation: "skill lifecycle maintenance",
       required: moduleRequirementsForContribution("tools", "skill_manage"),
@@ -578,7 +578,7 @@ if (!result.ok) {
     if (admission.ok) throw new Error("expected a refusal");
     expect(admission.missing).toEqual(["learning"]);
     expect(harness.policy.state().capabilities).toEqual(
-      canonicalModuleIds(MODULE_IDS.filter((id) => id !== "learning" && id !== "subagents")),
+      canonicalModuleIds(DEFAULT_MODULE_IDS.filter((id) => id !== "learning" && id !== "subagents")),
     );
   }, 60_000);
 
