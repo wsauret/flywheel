@@ -1,0 +1,14 @@
+tests/integration/local/terminal-reexecution.test.ts
+  h_4b47e9e4a8b456 298-302
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3129042bc2021572f1c3739c31faf19c75fb7d7d",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
