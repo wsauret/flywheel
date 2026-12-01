@@ -3,15 +3,15 @@
   "owner": {
     "name": "Wesley Sauret"
   },
-  "description": "Flywheel's chat agent, engineering method, skills, and specialist agents.",
+  "description": "Flywheel's chat agent, engineering method, skills, and specialist agents. To make its chat agent the main agent, start a session with `claude --agent flywheel:flywheel` or set \"agent\": \"flywheel:flywheel\" in your settings.",
   "plugins": [
     {
       "name": "flywheel",
-      "description": "Flywheel's chat agent, engineering method, skills, and specialist agents.",
+      "description": "Flywheel's chat agent, engineering method, skills, and specialist agents. To make its chat agent the main agent, start a session with `claude --agent flywheel:flywheel` or set \"agent\": \"flywheel:flywheel\" in your settings.",
       "source": {
         "source": "archive",
-        "url": "https://github.com/wsauret/flywheel/releases/download/v0.1.4/flywheel-claude-plugin.zip",
-        "sha256": "9b47f73b4cdc5e6fc381ce19696404d1dd6382b4e19e60c98c7e6cbea4353b00"
+        "url": "https://github.com/wsauret/flywheel/releases/download/v0.1.5/flywheel-claude-plugin.zip",
+        "sha256": "0895ee0d2c13b5b30b9d3dc20572827b777763c81e4b443e6c1fd8ca017b13ec"
       }
     }
   ]
