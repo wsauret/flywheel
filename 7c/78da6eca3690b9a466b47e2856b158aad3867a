@@ -1,0 +1,40 @@
+THIRD-PARTY-LICENSES.txt
+  h_4b47e9e4a8b456 10808-10809,10816-10817,10824-10825,10832-10833,10840-10841,10848-10849,10856-10857,10864-10865,10872-10873
+THIRD-PARTY-NOTICES.md
+  h_4b47e9e4a8b456 95
+bench/harbor/harbor_agent/pyproject.toml
+  h_4b47e9e4a8b456 11
+bench/harbor/harbor_agent/uv.lock
+  h_4b47e9e4a8b456 22,24,26,38
+bun.lock
+  h_4b47e9e4a8b456 8,114,116,118,120,122,124,126,128,130
+package.json
+  h_4b47e9e4a8b456 127
+src/orchestration/modules/provider-claude-agent-sdk/agent-host/engine-text.ts
+  h_4b47e9e4a8b456 19-22,24-26,33-40,89,91,155
+src/orchestration/modules/provider-claude-agent-sdk/engine/query-launcher.ts
+  h_4b47e9e4a8b456 342-344,369
+src/orchestration/modules/provider-claude-agent-sdk/engine/transcript.ts
+  h_4b47e9e4a8b456 243
+src/orchestration/modules/provider-claude-agent-sdk/query/in-place-check.ts
+  h_4b47e9e4a8b456 23
+tests/helpers/hosted-engine-text.ts
+  h_4b47e9e4a8b456 19-22
+tests/unit/orchestration/modules/provider-claude-agent-sdk/agent-host/engine-text.test.ts
+  h_4b47e9e4a8b456 9,25,122-123,130,132-133
+tests/unit/orchestration/modules/provider-claude-agent-sdk/engine/transcript.test.ts
+  h_4b47e9e4a8b456 75
+tests/unit/orchestration/session/conversation-tree-context.test.ts
+  h_4b47e9e4a8b456 9,72-73
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7c78da6eca3690b9a466b47e2856b158aad3867a",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
