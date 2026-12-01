@@ -1,0 +1,20 @@
+src/orchestration/modules/provider-google-antigravity/acp/errors.ts
+  h_4b47e9e4a8b456 3,42-56,79-83
+src/orchestration/modules/provider-google-antigravity/stream-map.ts
+  h_4b47e9e4a8b456 260-264
+tests/unit/orchestration/modules/provider-google-antigravity/acp/errors.test.ts
+  h_4b47e9e4a8b456 33,52-65
+tests/unit/orchestration/modules/provider-google-antigravity/stream-map.test.ts
+  h_4b47e9e4a8b456 192-199
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3e0d59e51635bd7f09ff22eb5b30176260887d69",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
