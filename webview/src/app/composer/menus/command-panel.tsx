@@ -10,7 +10,7 @@ import { catalogSummary, COMMAND_MENU_SECTIONS } from "../../../client/commands/
 import type { PanelSettings } from "../../../client/session-settings.js"
 import { offeredControls, summaryOf } from "../../../client/session/view-state.js"
 import type { ClientContextValue } from "../../client-context.js"
-import { copySessionId } from "../../sessions/session-copy.js"
+import { copySessionId } from "../../sessions/copy/session-copy.js"
 import { promptSessionRename } from "../../sessions/session-actions.js"
 import { createInPlaceSettingRows, createSettingRowState, type InPlaceSettingRow } from "../../sheets/settings/setting-rows.js"
 import { commandReading, commandRefusal, offeredCommandGroups } from "../../sheets/commands/surfaces.js"
