@@ -16,6 +16,10 @@ function firstDispatchTexts(conversation: string): readonly string[] {
 /** The record of the engine's system text for a hosted agent, which history holds once per context. */
 export const ENGINE_INSTRUCTIONS = firstDispatchTexts("")[0] ?? "";
 
+/** The engine's system text that builds before engine 2.1.332 recorded: the current text without the privacy note
+ *  that ends it since then. */
+export const ENGINE_INSTRUCTIONS_BEFORE_2_1_332 = ENGINE_INSTRUCTIONS.slice(0, ENGINE_INSTRUCTIONS.lastIndexOf("\n- You must treat information"));
+
 /** The engine's identity line: the first paragraph of its system text. */
 export const AGENT_IDENTITY = ENGINE_INSTRUCTIONS.slice(0, ENGINE_INSTRUCTIONS.indexOf("\n\n"));
 

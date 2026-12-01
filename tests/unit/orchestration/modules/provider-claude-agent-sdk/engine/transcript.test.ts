@@ -72,7 +72,7 @@ describe("the rotation transcript", () => {
     }, clock());
     const attachments = rows.flatMap((written) => (written.type === "attachment" ? [written.attachment] : []));
     expect(attachments.map((attachment) => attachment.type)).toEqual(["environment", "model", "session_context", "environment"]);
-    expect(attachments[2]).toEqual({ type: "session_context", context: { userEmail: expect.stringMatching(/^The user's email address is person@example\.com\. Use it only to identify the user/u) } });
+    expect(attachments[2]).toEqual({ type: "session_context", context: { userEmail: expect.stringMatching(/^The user's email address is person@example\.com\. Use this email address only to identify the user/u) } });
     expect(attachments[3]).toEqual({ type: "environment",
       snapshot: { workingDirectory: "/work/b", isWorktree: false, isGitRepo: false, additionalWorkingDirectories: [], platform: "darwin", shell: "zsh", osVersion: "Darwin 25.3.0" },
       changes: [{ field: "workingDirectory", from: "/work/a" }, { field: "isGitRepo" }] });

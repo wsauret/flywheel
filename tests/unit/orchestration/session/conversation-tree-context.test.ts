@@ -6,7 +6,7 @@ import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sq
 import { asAsyncEventReadSurface, asAsyncEventWriter, type LocalSqliteEventStore } from "../../../../src/infra/substrate/store/event-store-types";
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths";
 import { createModelReminders } from "../../../../src/orchestration/agent-runtime/llm/history/runtime-reminders";
-import { ENGINE_INSTRUCTIONS } from "../../../helpers/hosted-engine-text.js";
+import { ENGINE_INSTRUCTIONS_BEFORE_2_1_332 } from "../../../helpers/hosted-engine-text.js";
 import { buildSessionContext, validateBranchExtensionWork } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-context";
 import { runToCompletion } from "../../../../src/infra/process/task-scheduling";
 import type { ConversationEntry } from "../../../../src/orchestration/session/conversation/conversation-entry-types";
@@ -69,8 +69,8 @@ describe("ConversationTree.appendMessage", () => {
     // A build before 2026-10-27 labeled the shared host's engine text `claude`, which reads as the host's; a model
     // reminder right before it keeps its Claude framing.
     await tree.appendMessage({ kind: "user", content: reminder, origin: "system", framing: "claude" });
-    await tree.appendMessage({ kind: "user", content: ENGINE_INSTRUCTIONS, origin: "system", framing: "claude" });
-    expect((await tree.buildContext()).messages.slice(-2)).toEqual([{ kind: "user", content: reminder, origin: "system", framing: "claude" }, { kind: "user", content: ENGINE_INSTRUCTIONS, origin: "system", framing: "agent-host" }]);
+    await tree.appendMessage({ kind: "user", content: ENGINE_INSTRUCTIONS_BEFORE_2_1_332, origin: "system", framing: "claude" });
+    expect((await tree.buildContext()).messages.slice(-2)).toEqual([{ kind: "user", content: reminder, origin: "system", framing: "claude" }, { kind: "user", content: ENGINE_INSTRUCTIONS_BEFORE_2_1_332, origin: "system", framing: "agent-host" }]);
   });
 
   it("keeps the turn-context label, and reads an unlabeled system entry of an earlier build unchanged", async () => {

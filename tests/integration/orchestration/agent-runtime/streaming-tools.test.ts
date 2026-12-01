@@ -437,7 +437,10 @@ describe("deterministic provider streaming and recovery", () => {
     const reopened = await tryOpenConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(reopenedStore), writer: asAsyncEventWriter(reopenedStore) });
     if (!reopened) throw new Error("missing recovered crash tree");
     expect(reopenedStore.read({ aggregateId: `session:${sessionId}`, types: ["tool.result.recorded"] })).toHaveLength(1);
-    expect((await reopened.buildContext()).messages.filter((message) => message.kind === "toolResult")).toHaveLength(0);
+    // The stored history still ends at the open call: a provider context
+    // refuses it until recovery closes the exchange (ARCH-SUBSTRATE-048).
+    expect((await reopened.captureRawLiveMessages()).filter((message) => message.kind === "toolResult")).toHaveLength(0);
+    expect(await reopened.buildContext().catch((error: unknown) => error)).toHaveProperty("message", expect.stringContaining("ends the context with unresolved tool_use blocks"));
     expect(reopenedStore.readInFlight(sessionId, "finalized-tool-result")).toHaveLength(1);
 
     await recoverFinalizedToolResultCheckpoints({
