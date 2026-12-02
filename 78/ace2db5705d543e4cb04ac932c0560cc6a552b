@@ -1,0 +1,158 @@
+docs/architecture-intent/workflows.md
+  h_4b47e9e4a8b456 167-171
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 15,333-336,389-392
+src/agent-skills/codebase-orientation/SKILL.md
+  h_4b47e9e4a8b456 1-11
+src/agent-skills/surface-mapping/SKILL.md
+  h_4b47e9e4a8b456 9-11
+src/orchestration/agent-runtime/agent-loop-types.ts
+  h_4b47e9e4a8b456 28,225
+src/orchestration/agent-runtime/loop/agent-loop.ts
+  h_4b47e9e4a8b456 80
+src/orchestration/agent-runtime/tools/sessions/handoff-tool-schema.ts
+  h_4b47e9e4a8b456 5,15,84-86,89,99-100
+src/orchestration/agent-runtime/tools/sessions/handoff-tool.ts
+  h_4b47e9e4a8b456 4,26,251
+src/orchestration/agent-runtime/tools/sessions/output-accept-context.ts
+  h_4b47e9e4a8b456 3,11,17
+src/orchestration/agent-runtime/tools/types.ts
+  h_4b47e9e4a8b456 15,374
+src/orchestration/agent-runtime/types.ts
+  h_4b47e9e4a8b456 22,222
+src/orchestration/modules/workflows/cli/verify.ts
+  h_4b47e9e4a8b456 263,279
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/SKILL.md
+  h_4b47e9e4a8b456 163,199,223-224,292
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/examples/map-loop.workflow.yaml
+  h_4b47e9e4a8b456 1-94
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/references/reducers.md
+  h_4b47e9e4a8b456 11,16,33-34,36-45
+src/orchestration/workflow-host/attempt/command-evidence.ts
+  h_4b47e9e4a8b456 4,25-27,30-33,37,39,41-42,47,50-53,56,101-106,108,110-111,113,115,133
+src/orchestration/workflow-host/execution/agent-callback.ts
+  h_4b47e9e4a8b456 527
+src/workflows/context-bundle/attempt-artifacts.ts
+  h_4b47e9e4a8b456 4,42-50,58,128,141
+src/workflows/context-bundle/context-facts.ts
+  h_4b47e9e4a8b456 159-161
+src/workflows/context-bundle/context.ts
+  h_4b47e9e4a8b456 347-348,357,659-661
+src/workflows/control-facts/committed-control.ts
+  h_4b47e9e4a8b456 4,82,91-93,104-108
+src/workflows/control-facts/family.ts
+  h_4b47e9e4a8b456 7,117-120,155-156,411,425,531
+src/workflows/control-facts/graph-types.ts
+  h_4b47e9e4a8b456 3,211,215,218-245,248-249,251,259,265,284,307,312,380,382-383,510-512,518-523,537,539-540
+src/workflows/control-facts/historical-codecs.ts
+  h_4b47e9e4a8b456 6,295
+src/workflows/definitions/agent-resolution.ts
+  h_4b47e9e4a8b456 6,98
+src/workflows/definitions/brief.ts
+  h_4b47e9e4a8b456 290-292,313-326,329
+src/workflows/output-contract/accept.ts
+  h_4b47e9e4a8b456 8,165-168
+src/workflows/output-contract/compile.ts
+  h_4b47e9e4a8b456 6,40-41,123,220-221,375
+src/workflows/output-contract/evidence.ts
+  h_4b47e9e4a8b456 1,3,7-8,11-12,169-315
+src/workflows/output-contract/grammar.ts
+  h_4b47e9e4a8b456 11,32-36,63-65,96,163-165,167-170,177-179,185-189,276-283,286-296
+src/workflows/output-contract/instructions.ts
+  h_4b47e9e4a8b456 29,76-98,101,103,109,111-112,115,120-121,125-129,160
+src/workflows/output-contract/render.ts
+  h_4b47e9e4a8b456 1-3,13-19,26,29,31-34,70-90
+src/workflows/output-contract/types.ts
+  h_4b47e9e4a8b456 3,15
+src/workflows/reducers/coverage.ts
+  h_4b47e9e4a8b456 14-16,42-43,51,171,179-180,192,206,211-212,263-272,276-285,287-295
+src/workflows/reducers/dedupe.ts
+  h_4b47e9e4a8b456 96
+src/workflows/reducers/latest.ts
+  h_4b47e9e4a8b456 1-262
+src/workflows/reducers/list-selection.ts
+  h_4b47e9e4a8b456 162
+src/workflows/reducers/reducer.ts
+  h_4b47e9e4a8b456 38-45,94-95,97-103,109-116,149-154,193-204,264-266,290-292
+src/workflows/reducers/registry.ts
+  h_4b47e9e4a8b456 5,7,15
+src/workflows/schema/phase-references.ts
+  h_4b47e9e4a8b456 70-73,75,100
+src/workflows/schema/workflow-schema.ts
+  h_4b47e9e4a8b456 553-556,568,580
+src/workflows/vm/compile/compile-sources.ts
+  h_4b47e9e4a8b456 43-44,120-123,149,155,158-159,168-170,182,217-219,230-254,260-267,288-297,299
+src/workflows/vm/compile/compile.ts
+  h_4b47e9e4a8b456 30,132,290,297
+src/workflows/vm/graph/node-outputs.ts
+  h_4b47e9e4a8b456 4-5,17-18,110-111,135,151-152,154-159,161,169-170,175-206,209-210,231-234,237-246,275-277,279-289,302-310
+src/workflows/vm/recovery/workflow-completion.ts
+  h_4b47e9e4a8b456 453
+src/workflows/vm/transitions/list-transitions.ts
+  h_4b47e9e4a8b456 287-289,295-299,305,309-311,356-357
+src/workflows/vm/transitions/resume-transitions.ts
+  h_4b47e9e4a8b456 203,205,212-219,221
+tests/integration/orchestration/workflow-authoring-examples.test.ts
+  h_4b47e9e4a8b456 100-101,175,231
+tests/unit/bench/chat-ab-claude-code-test1.test.ts
+  h_4b47e9e4a8b456 138
+tests/unit/cli/workflow-verify.test.ts
+  h_4b47e9e4a8b456 347,354
+tests/unit/orchestration/agent-runtime/tools/sessions/tools-handoff-refusal.test.ts
+  h_4b47e9e4a8b456 65-85
+tests/unit/orchestration/workflow-host/_worker-step-fixtures.ts
+  h_4b47e9e4a8b456 43
+tests/unit/orchestration/workflow-host/attempt/command-evidence.test.ts
+  h_4b47e9e4a8b456 185-193
+tests/unit/orchestration/workflow-host/worker-callback-budget.test.ts
+  h_4b47e9e4a8b456 4,10-14,88-126
+tests/unit/workflows/built-in-skills.test.ts
+  h_4b47e9e4a8b456 33
+tests/unit/workflows/definitions/skill-corpus-boundary.test.ts
+  h_4b47e9e4a8b456 71
+tests/unit/workflows/output-contract/check.test.ts
+  h_4b47e9e4a8b456 211-281
+tests/unit/workflows/output-contract/compile.test.ts
+  h_4b47e9e4a8b456 330-339
+tests/unit/workflows/output-contract/facts.test.ts
+  h_4b47e9e4a8b456 81
+tests/unit/workflows/output-contract/render.test.ts
+  h_4b47e9e4a8b456 2,5-7,12,32,54,61,75,87-88,91-114
+tests/unit/workflows/queue/attempt-artifacts.test.ts
+  h_4b47e9e4a8b456 90
+tests/unit/workflows/queue/context-accumulator-boundaries.test.ts
+  h_4b47e9e4a8b456 357
+tests/unit/workflows/reducers/registry.test.ts
+  h_4b47e9e4a8b456 7-9,34,36,100,106-146,221,458,515-518,535-538
+tests/unit/workflows/vm/commit-protocol.test.ts
+  h_4b47e9e4a8b456 40
+tests/unit/workflows/vm/compile/compile.test.ts
+  h_4b47e9e4a8b456 180,187-189,338,346-347
+tests/unit/workflows/vm/follow-up-input.test.ts
+  h_4b47e9e4a8b456 34,43
+tests/unit/workflows/vm/golden/coverage-v1-run.json
+  h_4b47e9e4a8b456 1-111
+tests/unit/workflows/vm/historical-replay.test.ts
+  h_4b47e9e4a8b456 231-232
+tests/unit/workflows/vm/map-loop.test.ts
+  h_4b47e9e4a8b456 1-378
+tests/unit/workflows/vm/pipeline-ordering.test.ts
+  h_4b47e9e4a8b456 135,138,316,607,639
+tests/unit/workflows/vm/recovery-atomicity.test.ts
+  h_4b47e9e4a8b456 526
+tests/unit/workflows/vm/recovery/recovery.test.ts
+  h_4b47e9e4a8b456 156,176
+tests/unit/workflows/vm/session-fact-types.test.ts
+  h_4b47e9e4a8b456 107,156
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "78ace2db5705d543e4cb04ac932c0560cc6a552b",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
