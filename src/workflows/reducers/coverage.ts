@@ -291,6 +291,7 @@ export const coverageV2 = defineReducer({
   id: "coverage",
   version: 2,
   ...coverageVersion,
+  listsDeliveredIssues: true,
   output: (_params, _contracts, width) => coverageV2Output(width),
   reduce: foldCoverage(true),
 });

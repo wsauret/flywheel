@@ -198,6 +198,11 @@ export interface RegisteredReducer {
    *  repeat, as `latest@1` does. A reader outside the repeat then reads the
    *  last round's output alone, and each fold reads only the round before. */
   readonly cumulative: boolean;
+  /** Whether a list of the output can name a slot only because the runtime
+   *  delivered its handoff with issues after the correction ran out, as
+   *  the `unverified` list of `coverage@2` does. The verifier then also
+   *  explores such a delivery, so a phase that reads that list can run. */
+  readonly listsDeliveredIssues: boolean;
   /** The `<phase>.<field>` that seeds the join's first fold, which a
    *  parameter names, or undefined for a join without a seed. Compilation
    *  resolves it to a list of a phase outside every repeat and pins it. */
@@ -263,6 +268,7 @@ interface ReducerDefinition<Params extends ReducerParams> {
   readonly countsVotes?: boolean;
   readonly remembersRounds?: boolean;
   readonly cumulative?: boolean;
+  readonly listsDeliveredIssues?: boolean;
   readonly seedList?: (params: Params) => string | undefined;
   readonly params: Schema.Decoder<Params>;
   readonly check?: (params: Params, contracts: JoinContracts) => string | undefined;
@@ -289,6 +295,7 @@ export function defineReducer<Params extends ReducerParams>(definition: ReducerD
     countsVotes: definition.countsVotes ?? false,
     remembersRounds: definition.remembersRounds ?? false,
     cumulative: definition.cumulative ?? false,
+    listsDeliveredIssues: definition.listsDeliveredIssues ?? false,
     seedList: (params) => definition.seedList?.(decode(params)),
     decodeParams: (params) => decode(params ?? {}),
     check: (params, contracts) => definition.check?.(decode(params), contracts),

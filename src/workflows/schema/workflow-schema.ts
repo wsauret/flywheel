@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect";
+import { Effect, Schema, SchemaIssue, SchemaParser } from "effect";
 import { isQualifiedSkillId } from "../../infra/definitions/learning/skill-id.js";
 import { EffortSchema } from "../../infra/definitions/workflow/workflow-types.js";
 import { isWorkflowLocalId } from "../../infra/definitions/workflow/workflow-identifiers.js";
@@ -49,6 +49,28 @@ const RetrySchema = Schema.Struct({
   max: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 })),
   stuck: Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(false))),
 });
+
+/** A union of object shapes that an author tells apart by a key, not by a
+ *  literal tag: the first key of `members` that an object holds picks its
+ *  member, and only that member decodes it. A failure then states that
+ *  member's problems once each, where a plain union would state every
+ *  member's. An object that holds no member key fails with one problem at
+ *  its own key path; any other value fails as the first member would. */
+function keyedUnion<const Members extends { readonly [key: string]: Schema.Codec<unknown, unknown, never, never> }>(members: Members) {
+  const keys = Object.keys(members);
+  const needs = `needs a ${keys.map((key) => `\`${key}\``).join(" or ")} key`;
+  return Schema.declareConstructor<Members[keyof Members]["Type"], Members[keyof Members]["Encoded"]>()(
+    Object.values(members),
+    (codecs) => (input, _self, options) => {
+      const isObject = typeof input === "object" && input !== null && !Array.isArray(input);
+      const index = isObject ? keys.findIndex((key) => key in input) : 0;
+      const codec = codecs[index];
+      return codec === undefined
+        ? Effect.fail(new SchemaIssue.InvalidValue({ message: needs }, input, options))
+        : SchemaParser.decodeUnknownEffect(codec)(input, options);
+    },
+  );
+}
 
 /** The keys of an agent record (docs/terminology.md "agent record"): which brief it runs,
  *  who runs it, and the policy the workflow imposes on it. `output`,
@@ -132,24 +154,33 @@ export type WorkflowPhase = typeof WorkflowPhaseSchema.Type;
 
 /** The loop of a repeat: rounds while a field is not empty, or one round for
  *  each item of a list, one after another. */
-const RepeatLoopSchema = Schema.Union([
-  Schema.Struct({
+const RepeatLoopSchema = keyedUnion({
+  while: Schema.Struct({
     while: Schema.NonEmptyString,
     max: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 })),
     stuck: Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(false))),
   }),
-  Schema.Struct({
+  each: Schema.Struct({
     each: Schema.NonEmptyString,
     reassess: Schema.optionalKey(LocalIdSchema),
   }),
-]);
+});
 export type RepeatLoop = typeof RepeatLoopSchema.Type;
+
+/** A `phases` list, which holds at least one element. An empty list is one
+ *  problem at the list's own key path, not a missing first element. */
+function phaseList<S extends Schema.Top>(element: S) {
+  return Schema.Array(element).pipe(Schema.refine(
+    (list): list is readonly [S["Type"], ...S["Type"][]] => list.length > 0,
+    { message: "needs at least one phase" },
+  ));
+}
 
 /** A repeat (docs/terminology.md "repeat"): a block that runs its own phases in rounds.
  *  It is not a phase: it has no agent and no attempt. */
 const WorkflowRepeatSchema = Schema.Struct({
   repeat: RepeatLoopSchema,
-  phases: Schema.NonEmptyArray(WorkflowPhaseSchema),
+  phases: phaseList(WorkflowPhaseSchema),
 });
 export type WorkflowRepeat = typeof WorkflowRepeatSchema.Type;
 
@@ -162,21 +193,7 @@ export interface PhaseOrRepeatByKind {
 }
 export type PhaseOrRepeatKind = keyof PhaseOrRepeatByKind;
 
-/** The schema of each element kind. A list decodes each element through the
- *  union of both, whose failure states what each kind would need; a reader
- *  that knows an element's kind decodes it here to state only its problems. */
-export const PHASE_OR_REPEAT_SCHEMAS = {
-  phase: WorkflowPhaseSchema,
-  repeat: WorkflowRepeatSchema,
-} as const satisfies { readonly [K in PhaseOrRepeatKind]: Schema.Decoder<PhaseOrRepeatByKind[K]> };
-
-const PhaseOrRepeatSchema = Schema.Union([WorkflowPhaseSchema, WorkflowRepeatSchema]);
-
-/** The kind that one undecoded element names by its discriminating key. */
-export function authoredPhaseOrRepeatKind(entry: unknown): PhaseOrRepeatKind | undefined {
-  if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return undefined;
-  return (["repeat", "phase"] as const).find((kind) => kind in entry);
-}
+const PhaseOrRepeatSchema = keyedUnion({ repeat: WorkflowRepeatSchema, phase: WorkflowPhaseSchema });
 
 export function isRepeat(entry: PhaseOrRepeat): entry is WorkflowRepeat {
   return "repeat" in entry;
@@ -213,7 +230,7 @@ const WorkflowGuardrailsSchema = Schema.Struct({
 
 export const WorkflowDefinitionSchema = Schema.Struct({
   id: Schema.String,
-  name: Schema.String,
+  name: Schema.NonEmptyString,
   description: Schema.optionalKey(Schema.String),
   guardrails: Schema.optionalKey(WorkflowGuardrailsSchema),
   /** The structured launch input that the workflow takes beside its text
@@ -225,7 +242,7 @@ export const WorkflowDefinitionSchema = Schema.Struct({
    *  runs a phase over one of its list fields. */
   input: Schema.optionalKey(OutputRefSchema),
   /** The phases and repeats of the workflow, in run order. */
-  phases: Schema.NonEmptyArray(PhaseOrRepeatSchema),
+  phases: phaseList(PhaseOrRepeatSchema),
 });
 
 /** One workflow as its document states it, after the schema decode. */
@@ -343,16 +360,17 @@ export function isStreamOver(over: string): boolean {
 /** One agent record of a workflow file (docs/terminology.md "agent record"): a phase of
  *  one agent, a list phase, or a named agent. Its key is the phase id or the
  *  named agent's id. `keys` are its own record keys, a named agent's on top
- *  of its phase's defaults. `briefName` is the name its brief resolves by. */
+ *  of its phase's defaults. `briefName` is the name its brief resolves by,
+ *  undefined for a named agent that neither it nor its phase gives a brief. */
 export interface AgentRecordRef {
   readonly definitionId: string;
   readonly kind: PhaseKind;
   readonly phase: WorkflowPhase;
   readonly location: PhaseLocation;
   readonly keys: AgentRecordKeys;
-  readonly briefName: string;
+  readonly briefName: string | undefined;
   /** The name the brief would resolve by without any `runs`. */
-  readonly defaultBriefName: string;
+  readonly defaultBriefName: string | undefined;
 }
 
 /** The keys that a phase with `agents` gives each named agent as a default:
@@ -378,18 +396,19 @@ export function namedAgents(phase: WorkflowPhase): readonly NamedAgent[] {
 }
 
 interface NamedBriefName {
-  readonly name: string;
+  readonly name: string | undefined;
   /** The name that the brief would resolve by without the agent's `runs`. */
-  readonly fallback: string;
+  readonly fallback: string | undefined;
 }
 
 /** The brief name of one named agent: its own inline brief, else its own
  *  `runs`, else the phase's inline brief, which the phase id names, else the
- *  phase's `runs`, else its own id. */
+ *  phase's `runs`. No brief takes the agent's own id otherwise, because no
+ *  other phase or agent can take that id. */
 function namedBriefName(phase: WorkflowPhase, agent: NamedAgent): NamedBriefName {
   if (agent.brief !== undefined) return { name: agent.agent, fallback: agent.agent };
-  const fallback = phase.brief !== undefined ? phase.phase : phase.runs ?? agent.agent;
-  return { name: agent.runs ?? fallback, fallback: phase.brief !== undefined || phase.runs !== undefined ? fallback : agent.agent };
+  const fallback = phase.brief !== undefined ? phase.phase : phase.runs;
+  return { name: agent.runs ?? fallback, fallback };
 }
 
 const recordCache = new WeakMap<readonly PhaseOrRepeat[], ReadonlyMap<string, AgentRecordRef>>();

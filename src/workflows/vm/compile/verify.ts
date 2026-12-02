@@ -6,6 +6,7 @@ import { parseCommittedWorkflowControl, type CommittedWorkflowControl } from "..
 import { identityDefinitionIds, type DefinitionIdentityOptions } from "../../control-facts/definition-identity.js";
 import type { WorkflowMachineContext } from "../control/control-types.js";
 import type { DecodedWorkflowEvent } from "../../control-facts/events.js";
+import type { HandoffIssue } from "../../output-contract/facts.js";
 import { inRound, listAgentCount, roundOfNodeId, type FollowUpV10, type LogicalNode, type RepeatNode } from "../../control-facts/graph-types.js";
 import { SAMPLED_LAUNCH, SAMPLED_LAUNCH_ITEMS, sampleItems } from "../graph/list-expansion.js";
 import { requireReducer } from "../../reducers/registry.js";
@@ -101,15 +102,25 @@ interface SyntheticHandoff {
  *  other agent: a join that no phase reads gives exploration nothing to
  *  decide, and its positive reports would only multiply the states. */
 function joinReport(control: CommittedWorkflowControl, node: LogicalNode, definitionId: string, items: 1 | 2): SyntheticHandoff {
+  const join = readJoin(control, node, definitionId);
+  if (join === undefined) return {};
+  const count = runsOver(control, join.node) ? items : 1;
+  return { ...join.reducer.syntheticReport?.(join.params, join.contract, count) };
+}
+
+/** The join that folds the handoff of `node`'s agent, when a later phase
+ *  reads that join's output: the join of the agent's phase, or of the list
+ *  whose last phase the agent runs. */
+function readJoin(control: CommittedWorkflowControl, node: LogicalNode, definitionId: string) {
   const byId = new Map(control.graph.nodes.map((candidate) => [candidate.id, candidate]));
   const owner = ownerOf(byId, node);
   const list = owner?.kind === "item" ? ownerOf(byId, owner) : undefined;
   const join = owner?.kind === "phase" && owner.join !== null ? { node: owner, reducer: owner.join.reducer }
     : list?.kind === "list" && list.phases.at(-1)?.definitionId === definitionId ? { node: list, reducer: list.reducer }
       : undefined;
-  if (join === undefined || !outputRead(control, join.node)) return {};
-  const count = runsOver(control, join.node) ? items : 1;
-  return { ...requireReducer(join.reducer.id, join.reducer.version).syntheticReport?.(join.reducer.params, join.reducer.contract, count) };
+  if (join === undefined || !outputRead(control, join.node)) return undefined;
+  const { id, version, params, contract } = join.reducer;
+  return { node: join.node, reducer: requireReducer(id, version), params, contract };
 }
 
 /** Whether a list or an `each` repeat runs over the items of `node`. */
@@ -247,9 +258,9 @@ function syntheticEvents(result: WorkflowTransitionResult, scope: OutcomeScope =
   const node = context.committed.graph.nodes.find(({ id }) => id === attempt.logicalNodeId);
   if (!node) return [{ type: "ABORT", reason: "synthetic terminal" }];
   const conversationId = attempt.conversationId ?? `verification:${attempt.id}`;
-  const success = (handoff: SyntheticHandoff): DecodedWorkflowEvent => ({
+  const success = (handoff: SyntheticHandoff, issues?: readonly HandoffIssue[]): DecodedWorkflowEvent => ({
     type: "ATTEMPT_SUCCEEDED",
-    outcome: { attemptId: attempt.id, conversationId, handoff, reassessment: null },
+    outcome: { attemptId: attempt.id, conversationId, handoff, reassessment: null, ...(issues === undefined ? {} : { issues }) },
   });
   const empty = syntheticHandoff(context.committed, node, attempt.definitionId, 0);
   const positive = syntheticHandoff(context.committed, node, attempt.definitionId, 1);
@@ -259,6 +270,13 @@ function syntheticEvents(result: WorkflowTransitionResult, scope: OutcomeScope =
     : [success(empty), success(positive), ...(JSON.stringify(pair) === JSON.stringify(positive) ? [] : [success(pair)])];
   const outcomes = scope(context.committed, node);
   if (outcomes === "success") return [...preparation, ...successEvents];
+  // A handoff delivered with issues after its correction ran out is a
+  // success that a join can list apart, so a reader of that list explores
+  // it. Like a failure, only the items whose outcomes the scope samples try
+  // it, so the states grow with the items, not with their combinations.
+  const delivered = readJoin(context.committed, node, attempt.definitionId)?.reducer.listsDeliveredIssues === true
+    ? [success(positive, [{ path: "(root)", message: "synthetic issue" }])]
+    : [];
   const retry: DecodedWorkflowEvent = {
     type: "ATTEMPT_FAILED",
     failure: { attemptId: attempt.id, kind: "handoff", reason: `synthetic retry ${attempt.iteration}`, conversationId },
@@ -266,6 +284,7 @@ function syntheticEvents(result: WorkflowTransitionResult, scope: OutcomeScope =
   return [
     ...preparation,
     ...successEvents,
+    ...delivered,
     ...(outcomes === "every" ? [retry] : []),
     {
       type: "ATTEMPT_FAILED",

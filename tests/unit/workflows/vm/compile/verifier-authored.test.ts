@@ -112,10 +112,12 @@ describe("authored workflow verification", () => {
     }
   });
 
-  it("reaches a phase that reads the output of a selecting join, as a run reaches it", () => {
+  it("reaches a phase that reads the output of a join, as a run reaches it", () => {
     // Each synthetic agent of a join that a later phase reads reports the
     // reducer's entries, one or two, so the fold keeps them and the reader
     // runs; a quorum that needs two valid votes over the kept list passes.
+    // A coverage join lists a target as unverified only when its handoff was
+    // delivered with issues, which the verifier explores too.
     const findings = { type: "list", description: "The findings.", max: 3, unique: "site", of: { type: "object", fields: { site: { type: "string", description: "The site." }, score: { type: "number", description: "The score." } } } };
     const vote = { type: "enum", values: ["valid", "refuted", "abstain"], description: "The vote." };
     // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: an authored join, invalid on purpose
@@ -133,6 +135,10 @@ describe("authored workflow verification", () => {
         phase("votes", { over: "review.kept", label: "site", output: { fields: { vote } }, join: { reducer: "quorum", with: { vote: "vote", min_valid: 2, max_refuted: 0 } } }),
         phase("fix", { if: "votes.passed" }),
       ]),
+      "coverage over a list, read for its unverified targets": workflow([
+        phase("survey", { over: "input.targets", output: { fields: { outcome: { type: "enum", values: ["surveyed", "inaccessible", "excluded"], description: "The outcome." } } }, join: { reducer: "coverage", with: { priority: "priority", outcome: "outcome" } } }),
+        phase("recheck", { if: "survey.unverified" }),
+      ], { input: { fields: { targets: { type: "list", description: "The targets.", max: 3, unique: "id", of: { type: "object", fields: { id: { type: "string", description: "The id." }, priority: { type: "enum", values: ["required", "supporting"], description: "The priority." } } } } } } }),
     };
     for (const [name, definition] of Object.entries(cases)) {
       const report = verifyAuthoredWorkflow(definition, resolved(definition), { skills });

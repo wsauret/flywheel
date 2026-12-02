@@ -11,11 +11,9 @@ import type { AuthoredRepair } from "../../definitions/authored-repairs.js";
 import type { SkillRegistryRevision } from "../../skills/skill-schema.js";
 import {
   agentLabel,
-  authoredPhaseOrRepeatKind,
   isRepeat,
   namedAgentNodeId,
   namedAgents,
-  PHASE_OR_REPEAT_SCHEMAS,
   phaseLabel,
   phaseNodeId,
   repeatLabel,
@@ -102,72 +100,21 @@ function issueDiagnostics(file: string, document: unknown, issue: SchemaIssue.Is
 
 const decodeStrictly = <S extends Schema.Decoder<unknown>>(schema: S) => Schema.decodeUnknownResult(schema, { onExcessProperty: "error", errors: "all" });
 
-/** Remove excess keys through the authored kind of each element of the
- *  top-level `phases` list before the union can choose another kind. Each
- *  element of a repeat's `phases` is a phase, whatever keys it holds. A
- *  malformed element makes recovery fail for the whole file. */
-function recoverAuthoredEntries(node: DocumentNode) {
-  if (!Array.isArray(node.phases)) return node;
-  const ignoring = { onExcessProperty: "ignore", errors: "all" } as const;
-  return {
-    ...node,
-    phases: node.phases.map((child: unknown) => {
-      const kind = authoredPhaseOrRepeatKind(child);
-      if (kind === undefined || !isNode(child)) return child;
-      if (kind === "phase") return Schema.decodeUnknownSync(PHASE_OR_REPEAT_SCHEMAS.phase, ignoring)(child);
-      const body = Array.isArray(child.phases) ? { phases: child.phases.map((phase: unknown) => Schema.decodeUnknownSync(PHASE_OR_REPEAT_SCHEMAS.phase, ignoring)(phase)) } : {};
-      return Schema.decodeUnknownSync(PHASE_OR_REPEAT_SCHEMAS.repeat, ignoring)({ ...child, ...body });
-    }),
-  };
-}
-
-/** The problems of one top-level element with the schema's problems of
- *  each repeat inside its `phases` replaced by one refusal that names the
- *  shape. A repeat's body decodes each element as a phase, so a nested
- *  repeat otherwise reads as a phase with unknown keys and no id. */
-function nestedRepeats(file: string, index: number, entry: unknown, diagnostics: readonly WorkflowFileDiagnostic[]): readonly WorkflowFileDiagnostic[] {
-  const body = isNode(entry) && Array.isArray(entry.phases) ? entry.phases : [];
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: one phase of an authored workflow file
-  const nested = body.flatMap((child: unknown, at: number) => authoredPhaseOrRepeatKind(child) === "repeat" ? [`phases.${index}.phases.${at}`] : []);
+/** The problems of a file with the problems of each repeat inside a
+ *  repeat's `phases` replaced by one refusal that names the shape. A
+ *  repeat's body decodes each element as a phase, so a nested repeat
+ *  otherwise reads as a phase with unknown keys and no id. */
+function nestedRepeats(file: string, document: unknown, diagnostics: readonly WorkflowFileDiagnostic[]): readonly WorkflowFileDiagnostic[] {
+  const top: readonly unknown[] = isNode(document) && Array.isArray(document.phases) ? document.phases : [];
+  const nested = top.flatMap((entry, index) => {
+    const body: readonly unknown[] = isNode(entry) && "repeat" in entry && Array.isArray(entry.phases) ? entry.phases : [];
+    return body.flatMap((child, at) => isNode(child) && "repeat" in child ? [`phases.${index}.phases.${at}`] : []);
+  });
   if (nested.length === 0) return diagnostics;
   return [
     ...diagnostics.filter(({ keyPath }) => !nested.some((at) => keyPath === at || keyPath.startsWith(`${at}.`))),
     ...nested.map((keyPath) => ({ file, keyPath, message: "is a repeat inside a repeat, which a workflow cannot hold; put its phases in the outer repeat's phases, or move it to its own place after the outer repeat" })),
   ];
-}
-
-/** The problems of the top-level `phases` list, with the problems of each
- *  element that names its kind replaced by the problems of that kind alone.
- *  An element decodes through the union of a phase and a repeat, whose
- *  failure lists what each kind would need, so a phase with a bad key would
- *  otherwise read as a repeat too. An element that names no kind keeps the
- *  union's problems. A repeat's own phases decode through the phase schema
- *  alone, so they need no narrowing. */
-function narrowPhaseEntries(file: string, document: unknown, diagnostics: readonly WorkflowFileDiagnostic[]): readonly WorkflowFileDiagnostic[] {
-  const phases = isNode(document) ? document.phases : undefined;
-  if (!Array.isArray(phases)) return diagnostics;
-  const within = (diagnostic: WorkflowFileDiagnostic, index: number): boolean => {
-    const at = `phases.${index}`;
-    return diagnostic.keyPath === at || diagnostic.keyPath.startsWith(`${at}.`);
-  };
-  const narrowed = new Map<number, readonly WorkflowFileDiagnostic[]>();
-  for (const [index, entry] of phases.entries()) {
-    const kind = authoredPhaseOrRepeatKind(entry);
-    if (kind === undefined || !diagnostics.some((diagnostic) => within(diagnostic, index))) continue;
-    const decoded = decodeStrictly(PHASE_OR_REPEAT_SCHEMAS[kind])(entry);
-    const own = nestedRepeats(file, index, entry, Result.isFailure(decoded) ? issueDiagnostics(file, document, decoded.failure.issue, ["phases", index]) : []);
-    // A kind that decodes the element leaves the union's problems as the
-    // only statement of what is wrong.
-    if (own.length > 0) narrowed.set(index, own);
-  }
-  const emitted = new Set<number>();
-  return diagnostics.flatMap((diagnostic) => {
-    const index = [...narrowed.keys()].find((candidate) => within(diagnostic, candidate));
-    if (index === undefined) return [diagnostic];
-    if (emitted.has(index)) return [];
-    emitted.add(index);
-    return narrowed.get(index) ?? [];
-  });
 }
 
 /** Where each phase, named agent, and repeat of one workflow is: its key
@@ -335,10 +282,10 @@ export function decodeWorkflowFile(input: { readonly file: string; readonly cont
   }
   const decoded = decodeStrictly(WorkflowDefinitionSchema)(normalized.document);
   if (Result.isFailure(decoded)) {
-    const diagnostics = narrowPhaseEntries(file, normalized.document, issueDiagnostics(file, normalized.document, decoded.failure.issue));
+    const diagnostics = nestedRepeats(file, normalized.document, issueDiagnostics(file, normalized.document, decoded.failure.issue));
     let recovered: AuthoredWorkflow | undefined;
     try {
-      recovered = Schema.decodeUnknownSync(WorkflowDefinitionSchema, { onExcessProperty: "ignore", errors: "all" })(isNode(normalized.document) ? recoverAuthoredEntries(normalized.document) : normalized.document);
+      recovered = Schema.decodeUnknownSync(WorkflowDefinitionSchema, { onExcessProperty: "ignore", errors: "all" })(normalized.document);
     } catch {
       // A shape defect is not an excess key, so later checks have no definition.
     }

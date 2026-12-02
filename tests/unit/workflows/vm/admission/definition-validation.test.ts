@@ -115,6 +115,12 @@ describe("validateDefinitionSet", () => {
     expect(() => phaseMessages([phase("plan"), { phase: "again", runs: "absent" }])).toThrow(
       'Workflow "wf" agent "again": runs brief "absent", which this file does not hold; write the brief inline, or run a brief that another phase of this file states',
     );
+    // No other phase or agent can take a named agent's id, so no brief is
+    // named after the agent: one that neither it nor its phase gives a brief
+    // has none.
+    expect(() => phaseMessages([{ phase: "pair", agents: ["one", { agent: "two", brief: "Two." }] }])).toThrow(
+      'Workflow "wf" agent "one": states no brief, and neither does its phase; write brief or runs beside the agent or on its phase',
+    );
   });
 
   it("keeps a reused inline brief's output with its declaration", () => {

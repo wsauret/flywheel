@@ -35,7 +35,7 @@ export function retiredFixtureWorkflow(revision: Pick<ProjectDefinitionRegistryR
   const stated = new Set(workflow.phases.flatMap((entry) => isRepeat(entry) ? entry.phases : [entry]).filter(({ brief }) => brief !== undefined).map(({ phase }) => phase));
   const inline = (phase: WorkflowPhase): WorkflowPhase => {
     const record = records.get(phase.phase);
-    if (!record) throw new Error(`Historical fixture has no record ${phase.phase}`);
+    if (record?.briefName === undefined) throw new Error(`Historical fixture has no record ${phase.phase} that runs a brief`);
     // A step that held its instructions is already an inline brief.
     if (stated.has(record.briefName)) return phase;
     const stepId = workflow.retiredStepGrammar?.stepIds.get(record.definitionId);

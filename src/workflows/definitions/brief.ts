@@ -230,6 +230,7 @@ function loadBrief(
   const { workflow } = context;
   const name = record.briefName;
   const retired = workflow.retiredStepGrammar;
+  if (name === undefined) throw new Error("states no brief, and neither does its phase; write brief or runs beside the agent or on its phase");
   if (name.startsWith("skill:")) {
     const skill = name.slice("skill:".length);
     throw new Error(`runs "${name}"; a workflow no longer runs a skill as a brief; write the brief inline and add dependencies: [${skill}]`);

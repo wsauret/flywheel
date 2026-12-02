@@ -349,6 +349,20 @@ describe("loadWorkflowDefinitions", () => {
     }]);
   });
 
+  it.each([
+    ["a bad key of a while loop", "name: N\nphases:\n  - repeat: { while: a.x, max: 2, bogus: 1 }\n    phases:\n      - phase: a\n        brief: A.\n", { entry: "Repeat 1", keyPath: "phases.0.repeat.bogus", message: "Expected no excess property" }],
+    ["a bad key of an each loop", "name: N\nphases:\n  - repeat: { each: a.x, bogus: 1 }\n    phases:\n      - phase: a\n        brief: A.\n", { entry: "Repeat 1", keyPath: "phases.0.repeat.bogus", message: "Expected no excess property" }],
+    ["a loop of no kind", "name: N\nphases:\n  - repeat: { max: 2 }\n    phases:\n      - phase: a\n        brief: A.\n", { entry: "Repeat 1", keyPath: "phases.0.repeat", message: "needs a `while` or `each` key" }],
+    ["an element of no kind", "name: N\nphases:\n  - brief: A.\n", { keyPath: "phases.0", message: "needs a `repeat` or `phase` key" }],
+    ["an empty phases list", "name: N\nphases: []\n", { keyPath: "phases", message: "needs at least one phase" }],
+    ["an empty repeat body", "name: N\nphases:\n  - repeat: { while: a.x, max: 2 }\n    phases: []\n", { entry: "Repeat 1", keyPath: "phases.0.phases", message: "needs at least one phase" }],
+    ["an empty name", "name: \"\"\nphases:\n  - phase: a\n    brief: A.\n", { keyPath: "name", message: "Expected a value with a length of at least 1" }],
+  ])("states %s once, at its own key path", (_case, body, diagnostic) => {
+    const result = decodeWorkflowFile({ file: "shape.yaml", content: `id: shape\n${body}` });
+    if (result.ok) throw new Error("a malformed file decoded");
+    expect(result.diagnostics).toEqual([{ file: "shape.yaml", ...diagnostic }]);
+  });
+
   it("rejects a dotted phase id, which would make an output reference ambiguous", () => {
     write("dotted.yaml", workflowYaml("dotted", ["name: Inline", "brief: Do it."]).replace("phase: work", "phase: fly.work"));
 
