@@ -390,15 +390,15 @@ describe("sole-source availability", () => {
   });
 
   test.each([
-    [new QuotaExhaustedError("insufficient_quota"), "Out of credits", true],
-    [Object.assign(new Error("throttled"), { status: 429 }), "Rate limited", true],
-    [new LlmStreamError("unavailable", "overload", undefined, { cause: Object.assign(new Error("unavailable"), { status: 503 }) }), "Provider server error", true],
-    [new LlmStreamError("busy", "overload", undefined, { cause: Object.assign(new Error("busy"), { status: 529 }) }), "Provider overloaded", true],
-    [new LlmStreamError("slow down", "rate_limit"), "Rate limited", false],
-    [new LlmStreamError("busy", "overload"), "Provider overloaded", false],
-    [new Error("ECONNRESET"), "Connection lost", false],
-    [new StreamIdleTimeoutError("stream idle timeout", "idle"), "Model response stalled", false],
-  ])("renders the current request cause %s after exhaustion", async (failure, title, marked) => {
+    [new QuotaExhaustedError("insufficient_quota"), "Out of credits", true, undefined],
+    [Object.assign(new Error("throttled"), { status: 429 }), "Rate limited", true, undefined],
+    [new LlmStreamError("unavailable", "overload", undefined, { cause: Object.assign(new Error("unavailable"), { status: 503 }) }), "Provider server error", true, undefined],
+    [new LlmStreamError("busy", "overload", undefined, { cause: Object.assign(new Error("busy"), { status: 529 }) }), "Provider overloaded", true, undefined],
+    [new LlmStreamError("slow down", "rate_limit"), "Rate limited", false, undefined],
+    [new LlmStreamError("busy", "overload"), "Provider overloaded", false, undefined],
+    [new Error("ECONNRESET"), "Connection lost", false, "connection"],
+    [new StreamIdleTimeoutError("stream idle timeout", "idle"), "Model response stalled", false, "stall"],
+  ] as const)("renders the current request cause %s after exhaustion", async (failure, title, marked, requestFault) => {
     const availability = fakeAvailability({});
     const before = Date.now();
     const client = chain({ candidates: ["openai_api"], availability: availability.availability, build: async (provider) => fakeClient(provider, throwingStream(failure)) });
@@ -409,6 +409,8 @@ describe("sole-source availability", () => {
     // The last spent route always states when to try again, so an unattended agent waits rather than fails.
     expect(copy.guidance).toContain("Wait until then");
     expect(error.recovery.kind).toBe("at");
+    // Only a stall or a lost connection that no provider stated rests on no missing capacity (PI-AGENT-118).
+    expect(error.requestFault).toBe(requestFault);
     if (marked) return;
     // A failure the provider did not state holds back no other session; the bound is this request's alone.
     expect(availability.serviceEntryCount()).toBe(0);
@@ -565,6 +567,8 @@ describe("sole-source availability", () => {
       expect(copy.message).not.toMatch(/before dispatch|automatic/i);
       // The unheld candidate rechecks after the safe interval, so the held one's shorter bound is the earliest.
       expect(error.recovery).toEqual({ kind: "at", atMs: held.exhaustion.resetsAtMs, hold: { kind: "recheck" } });
+      // A provider-stated outage beside the lost connection is missing capacity, so the run waits for it.
+      expect(error.requestFault).toBeUndefined();
     } finally {
       await owner.dispose();
     }

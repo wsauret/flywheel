@@ -15,9 +15,12 @@ import type { StreamTelemetrySink } from "../types.js";
  *   Frame clock (FAST or PATIENT base): time since the last frame of any
  *              kind, heartbeats included. Silence here means the connection
  *              or server is dead. FAST covers steady token-stream providers
- *              (OpenAI Responses, Gemini); PATIENT covers Anthropic, whose
- *              SDK drops its ping heartbeats before they reach the adapter,
- *              so extended-thinking gaps arrive as total frame silence.
+ *              (OpenAI Responses), which stream tool-call arguments in
+ *              chunks. PATIENT covers Anthropic, whose SDK drops its ping
+ *              heartbeats before they reach the adapter, so extended-thinking
+ *              gaps arrive as total frame silence, and Gemini, which composes
+ *              a functionCall silently and sends it whole, so a large tool
+ *              call arrives after a long silence (ARCH-PROVIDERS-093).
  *
  *   Progress clock (PATIENT cap): time since the last real event. Heartbeats
  *              prove the connection is alive and the response job is open,

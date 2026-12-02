@@ -239,6 +239,12 @@ Not: A local stream semaphore, or a provider-wide pause driven by one request's 
 
 Provider liveness deadlines count only the time during which the provider adapter is being consumed. The caller's processing of a yielded event, including local backpressure, pauses a deadline without losing its remaining network wait, and a paused deadline never suppresses cancellation or terminal usage settlement.
 
+## ARCH-PROVIDERS-093: Silent tool-call composition gets the patient deadline
+
+A provider route that composes a tool call silently and delivers it whole uses the patient idle deadline, because a long silence there is the model writing, not a dead connection.
+
+Not: The fast idle deadline on such a route, which cuts every large tool call at the same point and retries it without end.
+
 ## ARCH-PROVIDERS-031: Candidate order is a fixed function of spend class and rank
 
 Candidate order is a fixed, pure function of spend mode, provider rank, and included-account order, never of catalog, declaration, or list position. Spend classes always order included value before prepaid, automatic, direct API, and aggregator spend, and they order fallback without adding authorization. Exact-account admission filters that order, and a preference among offerings, such as a free standard route or a contributor route, chooses within one candidate and never reorders candidates. Included accounts order by the reset evidence captured for their declared expiring windows, and among equal resets the chat tree's host login goes first, before captured account order.

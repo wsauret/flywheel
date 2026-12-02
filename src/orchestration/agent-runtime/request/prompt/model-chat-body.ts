@@ -171,6 +171,12 @@ const QUIET_CAVEATS = `# Caveats
 - Add no warnings, disclaimers, approval steps, or safety checklists that nobody asked for because of a risk that is only hypothetical. A risk that the evidence shows is real still gets its warning.
 - Keep implementation details out of the text of a product that you build, such as the labels and messages of an app or a web page. Show such a detail only when it helps the product's user make a real decision.`;
 
+/** The size of a tool call, for a model that writes a large call in one silent piece and then stalls on it, which
+ *  ends in a cut-off request (Gemini 4 Carbon). */
+const TOOL_CALL_SIZE = `# Tool call size
+- Write each tool call in one piece, and keep the arguments of each call under about 8 KB.
+- Put long content, such as a long report or a handoff with many findings, in a file in your scratchpad. Then pass the path of that file in the call.`;
+
 /** One paragraph of a Codex passage set. `work` marks a paragraph about the work itself, which a subagent or a
  *  workflow agent also renders; a paragraph about the conversation with the user renders in chat only. */
 interface CodexParagraph {
@@ -305,12 +311,14 @@ const CHAT_BLOCKS = {
   corrections: () => CORRECTIONS,
   "quiet-caveats": () => QUIET_CAVEATS,
   "model-limits": () => MODEL_LIMITS,
+  "tool-call-size": () => TOOL_CALL_SIZE,
 } as const satisfies { readonly [id: string]: (has: CapabilityCheck) => string };
 
 /** The agent blocks, by id: the blocks about the work itself, in their rendering for a subagent or a workflow agent. */
 const AGENT_BLOCKS = {
   corrections: CORRECTIONS,
   "quiet-caveats": QUIET_CAVEATS,
+  "tool-call-size": TOOL_CALL_SIZE,
 } as const satisfies { readonly [id: string]: string };
 
 /** One model's guidance: its chat blocks and its agent blocks, each in render order. A block is the id of a Flywheel
@@ -348,6 +356,7 @@ export const MODEL_GUIDANCE: readonly (readonly [model: string, guidance: ModelG
   ["gpt-6-sol", gpt6Guidance(GPT_6_SOL_CODEX_PASSAGES, { corrections: true, continueWhenAuthorized: true })],
   ["gpt-6-astra", GPT_6_ASTRA_GUIDANCE],
   ["gpt-6-luna", gpt6Guidance(GPT_6_LUNA_CODEX_PASSAGES, { corrections: false, continueWhenAuthorized: false })],
+  ["gemini-4-carbon", { chat: ["tool-call-size"], agent: ["tool-call-size"] }],
 ];
 
 function commitments(has: CapabilityCheck, host: ChatHost): string {

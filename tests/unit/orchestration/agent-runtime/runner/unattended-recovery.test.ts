@@ -324,24 +324,29 @@ describe("unattended recovery", () => {
     })
   }
 
-  it("runs again after pauses of 5, 10, 20, 40, 80, and 160 seconds while no request is served, then lets the seventh failure stand", async () => {
-    captureRecords()
-    const clock = fakeClock()
-    const recovery = policy(clock)
-    let runs = 0
-    const settled = await runWithResilience(async () => {
-      runs += 1
-      return result(disconnect)
-    }, { recover: recovery.recover, originalProviderSessionKey: "conversation" })
+  // A walk that every route refused only because its response stalled states a recheck bound of its own request, not
+  // missing capacity, so it counts as a fault and never waits uncounted (PI-AGENT-118).
+  const stallExhausted: AgentFailureReason = { kind: "api_error", message: "Model response stalled", recovery: { kind: "at", atMs: NOW + 300_000, hold: { kind: "recheck" } }, candidatesExhausted: true, requestFault: "stall" }
+  for (const failure of [disconnect, stallExhausted]) {
+    it(`runs again after pauses of 5, 10, 20, 40, 80, and 160 seconds while no request is served, then lets the seventh ${failure.kind} stand`, async () => {
+      captureRecords()
+      const clock = fakeClock()
+      const recovery = policy(clock)
+      let runs = 0
+      const settled = await runWithResilience(async () => {
+        runs += 1
+        return result(failure)
+      }, { recover: recovery.recover, originalProviderSessionKey: "conversation" })
 
-    expect(settled.terminal.kind).toBe("transient_disconnect")
-    expect(runs).toBe(7)
-    expect(clock.slept).toEqual(PAUSES)
-    expect(recoveryRecords()).toEqual([
-      ...PAUSES.map((delayMs, index) => record({ decision: "restart", failure: "transient_disconnect", streak: index + 1, delayMs, served: 0 })),
-      record({ decision: "fail", failure: "transient_disconnect", streak: 7, served: 0 }),
-    ])
-  })
+      expect(settled.terminal.kind).toBe(failure.kind)
+      expect(runs).toBe(7)
+      expect(clock.slept).toEqual(PAUSES)
+      expect(recoveryRecords()).toEqual([
+        ...PAUSES.map((delayMs, index) => record({ decision: "restart", failure: failure.kind, streak: index + 1, delayMs, served: 0 })),
+        record({ decision: "fail", failure: failure.kind, streak: 7, served: 0 }),
+      ])
+    })
+  }
 
   it("starts the count over after a run that served a request", async () => {
     const clock = fakeClock()
@@ -416,8 +421,14 @@ describe("unattended recovery", () => {
     ] satisfies AgentFailureReason[]) {
       expect(await policy(fakeClock()).recover(failure, 0, signal)).toEqual({})
     }
-    const stalled = await policy(fakeClock()).recover({ kind: "stream_stalled", message: "no progress for 300 s", attribution: { kind: "unattributed" } }, 0, signal)
-    expect(stalled?.requestContext).toStartWith("Your previous response stalled")
+    for (const failure of [
+      { kind: "stream_stalled", message: "no progress for 300 s", attribution: { kind: "unattributed" } },
+      stallExhausted,
+    ] satisfies AgentFailureReason[]) {
+      const stalled = await policy(fakeClock()).recover(failure, 0, signal)
+      expect(stalled?.requestContext).toStartWith("Your previous response stalled")
+    }
+    expect(await policy(fakeClock()).recover({ ...stallExhausted, requestFault: "connection" }, 0, signal)).toEqual({})
     for (const failure of [
       { kind: "api_error", message: "the account does not grant the model", recovery: { kind: "none" } },
       toFailureReason(fromStreamError(classifyResponseFailed({ code: "cyber_policy", message: "This content was flagged for possible cybersecurity risk." }, undefined))),

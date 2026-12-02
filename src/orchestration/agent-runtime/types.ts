@@ -4,7 +4,7 @@ import type { AuthContext } from "../../infra/providers/auth/auth-context.js";
 import type { AsyncEventStateReadSurface, StoredFact } from "../../infra/substrate/store/event-store-types.js";
 import type { AccessProviderId, ModelUnavailableMissing } from "../../infra/providers/llm/access/access-provider.js";
 import type { ModelFamily } from "../../infra/providers/llm/models/model-family.js";
-import type { ProviderErrorCopy, ProviderRecovery } from "../../infra/providers/llm/errors/provider-error-copy.js";
+import type { ProviderErrorCopy, ProviderRecovery, RequestFault } from "../../infra/providers/llm/errors/provider-error-copy.js";
 import type { UnservedModel } from "./llm/errors.js";
 import type { ProviderRequestOptions } from "../../infra/providers/llm/access/provider-options.js";
 import type { UsageEntry } from "../../infra/providers/llm/usage/usage-entry.js";
@@ -497,8 +497,9 @@ export type AgentFailureReason =
   /** `candidatesExhausted` marks a request that no access provider candidate could serve, which an optional side
    *  call, such as a failure summary, answers with its fallback. `contentRefused` marks the provider's refusal of
    *  the conversation content that no repair cleared. Every other api_error is a fault of the request.
-   *  `unserved` names the model that could not serve and why, which a wait for it states (PI-MODEL-063). */
-  | { kind: "api_error"; message: string; copy?: ProviderErrorCopy; recovery: ProviderRecovery; candidatesExhausted?: true; unserved?: UnservedModel; contentRefused?: true }
+   *  `unserved` names the model that could not serve and why, which a wait for it states (PI-MODEL-063).
+   *  `requestFault` marks an exhaustion that rests only on stalls or lost connections (`AllCandidatesExhaustedError`). */
+  | { kind: "api_error"; message: string; copy?: ProviderErrorCopy; recovery: ProviderRecovery; candidatesExhausted?: true; unserved?: UnservedModel; requestFault?: RequestFault; contentRefused?: true }
   | { kind: "model_unavailable"; message: string; missing: ModelUnavailableMissing }
   | { kind: "transient_disconnect"; message: string }
   | { kind: "stream_stalled"; message: string; attribution: StallAttribution }

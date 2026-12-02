@@ -52,7 +52,7 @@ import { accessProviderCandidateKey, candidateProviderId, type AccessProviderCan
 import type { ModelFamily } from "../../../../infra/providers/llm/models/model-family.js";
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
-import { exhaustedProvidersCopy, exhaustedProvidersRecovery, extractProviderErrorDetail, waitingClears, type CapacityHold, type CapacityReset, type ProviderUnavailableCause } from "../../../../infra/providers/llm/errors/provider-error-copy.js";
+import { exhaustedProvidersCopy, exhaustedProvidersRecovery, exhaustedRequestFault, extractProviderErrorDetail, waitingClears, type CapacityHold, type CapacityReset, type ProviderUnavailableCause } from "../../../../infra/providers/llm/errors/provider-error-copy.js";
 import { summarizeProviderError } from "../../../../infra/providers/llm/errors/provider-error-diagnostic.js";
 import { providerOptionsUnservableReason, type ProviderRequestOptions } from "../../../../infra/providers/llm/access/provider-options.js";
 import { AllCandidatesExhaustedError, ModelAccessRefusedError, QuotaExhaustedError, StreamIdleTimeoutError, SUBSCRIPTION_PAID_REVIEW_DETAIL } from "../errors.js";
@@ -797,10 +797,7 @@ function exhaustedChainError(model: string, skipped: readonly SkippedCandidate[]
   // Both shared gates must reopen, including for an earlier free route. When no gate holds the candidate now, such as
   // when its bound passed during the walk, what held it when the walk passed it still names its hold: a spent limit is
   // still a spent limit and a rate limit still a rate limit, and a recheck must not stand in for either.
-  const sharedGateReset = (provider: AccessProviderId, entry: SkippedCandidate, cause: ProviderUnavailableCause): CapacityReset => {
-    const service = availability.serviceStanding(provider);
-    const quota = provider === "chatgpt" ? availability.chatGptStanding(entry.candidate, model) : availability.genericQuotaStanding(entry.candidate, model);
-    const holds = [service, quota].flatMap((standing) => standing.kind === "suppressed" ? [standing.exhaustion] : []);
+  const sharedGateReset = (entry: SkippedCandidate, cause: ProviderUnavailableCause, holds: readonly QuotaExhaustion[]): CapacityReset => {
     if (holds.length === 0) {
       const observed: CapacityHold = entry.state.reset?.hold ?? (cause === "quota" ? { kind: "usage_limit", stated: false } : { kind: "recheck" });
       // The recheck moment is no reset that the provider stated.
@@ -811,21 +808,27 @@ function exhaustedChainError(model: string, skipped: readonly SkippedCandidate[]
   const candidates = skipped.map((entry) => {
     const provider = candidateProviderId(entry.candidate);
     const cause = typeof entry.state.reason === "string" ? entry.state.reason : failureCopyCause(entry.state.reason);
+    const quota = provider === "chatgpt" ? availability.chatGptStanding(entry.candidate, model) : availability.genericQuotaStanding(entry.candidate, model);
+    const holds = [availability.serviceStanding(provider), quota].flatMap((standing) => standing.kind === "suppressed" ? [standing.exhaustion] : []);
     return {
       provider: `${shortName(provider)}${entry.wireModelId === undefined ? "" : ` (free route ${entry.wireModelId})`}`,
       cause,
       detail: typeof entry.state.reason === "string" ? entry.state.detail : errorMessage(entry.state.reason.cause),
       // A cause that only a person clears states no reset.
-      reset: waitingClears(cause) ? sharedGateReset(provider, entry, cause) : undefined,
+      reset: waitingClears(cause) ? sharedGateReset(entry, cause, holds) : undefined,
       bankedReset: bankedResetFor?.(entry.candidate) === true,
+      // A shared gate holds the candidate now, or held it when the walk passed it.
+      held: holds.length > 0 || entry.state.reset !== undefined,
     };
   });
   const recovery = exhaustedProvidersRecovery(candidates);
+  const requestFault = exhaustedRequestFault(candidates);
   return new AllCandidatesExhaustedError({
     message,
     copy: exhaustedProvidersCopy(candidates),
     recovery,
     unserved: { model, reason: recovery.kind !== "at" ? "unavailable" : recovery.hold.kind === "usage_limit" ? "spent" : recovery.hold.kind === "rate_limit" ? "rate_limited" : "unavailable" },
+    ...(requestFault === undefined ? {} : { requestFault }),
     ...(detail === undefined ? {} : { detail }),
   });
 }

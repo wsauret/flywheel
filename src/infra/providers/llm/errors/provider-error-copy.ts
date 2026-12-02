@@ -58,6 +58,10 @@ const MANAGE_AUTH_ACTION: ProviderErrorAction = { label: "Manage credentials", c
 
 export type ProviderUnavailableCause = "quota" | "rate_limit" | "server_error" | "overload" | "connection" | "stall" | "unavailable" | "route_unavailable" | "ineligible" | "model_access" | "extended_context";
 
+/** The causes of a refused request that rest on no missing capacity: the model's response stalled, or the connection
+ *  dropped, and no provider stated a limit, a throttle, or an outage. */
+export type RequestFault = Extract<ProviderUnavailableCause, "stall" | "connection">;
+
 /** Causes that only a person clears: what an account grants, and a route whose program is missing or unusable on
  *  this machine. Waiting does not change them, so they carry no reset bound. */
 const PERSON_CAUSES: ReadonlySet<ProviderUnavailableCause> = new Set(["route_unavailable", "ineligible", "model_access", "extended_context"]);
@@ -136,6 +140,16 @@ export function exhaustedProvidersRecovery(candidates: readonly { readonly cause
   }
   if (retryable.length > 0 || candidates.some((candidate) => candidate.cause === "extended_context")) return { kind: "retry" };
   return { kind: "none" };
+}
+
+/** The fault of a request that every candidate refused, when it rests on no missing capacity: each candidate that
+ *  waiting can clear failed by a stall or a lost connection, and no shared gate (`held`) holds it. Its recheck bound
+ *  is then this request's own, and a run that waited for it without counting would wait again after every stall
+ *  (PI-AGENT-118). It is `stall` when any of those candidates stalled. */
+export function exhaustedRequestFault(candidates: readonly { readonly cause: ProviderUnavailableCause; readonly held: boolean }[]): RequestFault | undefined {
+  const waitable = candidates.filter((candidate) => waitingClears(candidate.cause));
+  if (waitable.length === 0 || !waitable.every((candidate) => !candidate.held && (candidate.cause === "stall" || candidate.cause === "connection"))) return undefined;
+  return waitable.some((candidate) => candidate.cause === "stall") ? "stall" : "connection";
 }
 
 /** Renders request-local evidence after routing ends. Causes and hold bounds

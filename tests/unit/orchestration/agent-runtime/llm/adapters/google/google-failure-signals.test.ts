@@ -12,7 +12,7 @@
  * `functionResponse.parts` on Gemini 3+).
  */
 
-import { describe, expect, it, beforeEach } from "bun:test";
+import { describe, expect, it, beforeEach, jest } from "bun:test";
 import { Redacted } from "effect";
 import { GenerateContentResponse } from "@google/genai";
 import type { ModelInfo } from "../../../../../../../src/infra/providers/llm/models/models.js";
@@ -49,6 +49,8 @@ let streamChunks: Array<UnknownRecord> = [];
 let streamError: Error | undefined;
 let invocationOrder: string[] = [];
 let lastRequest: UnknownRecord | undefined;
+/** Runs before the stream yields chunk `index`; a test that models provider silence advances time here. */
+let beforeChunk: ((index: number) => void) | undefined;
 
 function throwError(error: Error): never {
   throw error;
@@ -59,7 +61,10 @@ const fakeGoogleClient: NonNullable<NonNullable<Parameters<typeof createGoogleAd
     invocationOrder.push("sdk");
     lastRequest = { ...request };
     return (async function* () {
-      for (const chunk of streamChunks) yield Object.assign(new GenerateContentResponse(), chunk);
+      for (const [index, chunk] of streamChunks.entries()) {
+        beforeChunk?.(index);
+        yield Object.assign(new GenerateContentResponse(), chunk);
+      }
       if (streamError) throwError(streamError);
     })();
   },
@@ -195,6 +200,28 @@ describe("Google failure signals", () => {
     streamChunks = [];
     streamError = undefined;
     lastRequest = undefined;
+    beforeChunk = undefined;
+  });
+
+  // Gemini composes a functionCall silently and sends it whole, so a minute of silence before a large call is the
+  // model writing, not a dead connection (ARCH-PROVIDERS-093).
+  it("waits through a long silence while Gemini composes a large functionCall", async () => {
+    streamChunks = [
+      { candidates: [{ content: { parts: [{ text: "Writing the handoff." }] } }] },
+      { candidates: [{ content: { parts: [{ functionCall: { id: "h", name: "handoff", args: { summary: "x".repeat(20_000) } } }] }, finishReason: "STOP" }], usageMetadata: USAGE },
+    ];
+    beforeChunk = (index) => { if (index === 1) jest.advanceTimersByTime(120_000); };
+    jest.useFakeTimers();
+    try {
+      const client = await createTestGoogleAdapter();
+
+      const { events, error } = await collectWithError(client);
+
+      expect(error).toBeUndefined();
+      expect(events.flatMap((event) => (event.kind === "tool_use" ? [event.toolCall.name] : []))).toEqual(["handoff"]);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it("regenerates a duplicated functionCall id so both parallel calls dispatch", async () => {

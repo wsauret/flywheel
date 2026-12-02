@@ -204,7 +204,7 @@ A refused write stops the whole command, and the refusal first says that the com
 
 ## PI-AGENT-018: Stalled operations retry at a smaller scope
 
-When a model response stalls while composing an oversized operation, Flywheel redirects its retry to produce a smaller sequential batch instead of retrying the operation unchanged. Normal batching resumes after that model response completes.
+When a model response stalls while composing an oversized operation, Flywheel redirects its retry instead of retrying the operation unchanged. The retry produces a smaller sequential batch, or, for an operation that cannot be split such as a handoff, writes the long content to a file and passes its path. Normal batching resumes after that model response completes.
 
 ## PI-AGENT-019: Subagent budget caps are reported honestly
 

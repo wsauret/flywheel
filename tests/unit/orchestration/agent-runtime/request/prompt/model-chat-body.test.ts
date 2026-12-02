@@ -62,6 +62,7 @@ const BLOCK_MARKERS = {
   corrections: "# Corrections",
   "quiet-caveats": "# Caveats",
   "model-limits": "speed up AI development",
+  "tool-call-size": "# Tool call size",
   "gpt-6.2-codex": "Bias towards action, as long as it progresses",
   "gpt-6.1-codex": "Lead with the outcome and then develop",
   "gpt-6-codex": "Give each paragraph one main point",
@@ -359,6 +360,9 @@ describe("chat body", () => {
       ["gpt-6-sol", gpt("gpt-6-codex")],
       ["gpt-6-astra", gpt("gpt-6.1-codex", false)],
       ["gpt-6-luna", gpt("gpt-6-codex", false)],
+      ["gemini-4-carbon", ["tool-call-size"]],
+      ["gemini-4.1-carbon", ["tool-call-size"]],
+      ["gemini-4-neon", []],
       // A new major version is a new line: it gets the base alone until it has its own entry.
       ["gpt-7-luna", []],
     ];
@@ -419,6 +423,7 @@ describe("chat body", () => {
       ["gpt-6-luna", ["gpt-6-codex", "quiet-caveats"]],
       ["claude-opus-5.5", []],
       ["claude-haiku-5.5", []],
+      ["gemini-4-carbon", ["tool-call-size"]],
     ];
     for (const [model, blocks] of expected) {
       for (const [purpose, kind] of purposes) {

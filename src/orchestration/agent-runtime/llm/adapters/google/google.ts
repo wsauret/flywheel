@@ -33,6 +33,7 @@ import { GOOGLE_CACHE_RATES } from "../../provider-description.js";
 import { geminiThinkingConfigMode } from "../../../../../infra/providers/llm/models/model-compat.js";
 import { normalizeProviderAttemptFailure } from "../../stream/provider-failure.js";
 import { throwIfLivenessFailure, withStreamAttempt } from "../../stream/stream-attempt.js";
+import { STREAM_IDLE_TIMEOUT_PATIENT_MS } from "../../stream/stream-liveness.js";
 import { invokeProviderAttempt } from "../../stream/provider-attempt-boundary.js";
 import { googleHistoryTarget, toGoogleGenerativeAiRequest } from "../../conversions/google-generative-ai.js";
 import { sanitizeSurrogates } from "../../history/sanitize-unicode.js";
@@ -143,7 +144,10 @@ export async function createGoogleAdapter(
           }
           const request: GenerateContentParameters = { model: modelId, contents, config };
 
-          const streamLiveness = attempt.armLiveness({ label: "llm-google", provider: "Google", telemetry: options.telemetry });
+          // Gemini composes a functionCall silently and sends it whole, so a long
+          // silence is the model writing a large call, not a dead connection
+          // (ARCH-PROVIDERS-093).
+          const streamLiveness = attempt.armLiveness({ label: "llm-google", provider: "Google", telemetry: options.telemetry, idleTimeoutMs: STREAM_IDLE_TIMEOUT_PATIENT_MS });
           // `final` marks usage read from the chunk that ended the response; earlier usage is a lower bound.
           let usage: { input: number; output: number; cacheRead: number; reasoning: number; contextInput: number | undefined; final: boolean } | undefined;
           const usageEvent = () => usage ? ({

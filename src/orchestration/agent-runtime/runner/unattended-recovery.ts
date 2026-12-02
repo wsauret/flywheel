@@ -283,7 +283,8 @@ export function createUnattendedRecovery(deps: UnattendedRecoveryDeps): Unattend
         updatedAt: now(),
       }),
     })
-    return failure.kind === "stream_stalled" ? { requestContext: CONTINUATION_MESSAGES.stream_stalled } : {}
+    const stalled = failure.kind === "stream_stalled" || (failure.kind === "api_error" && failure.requestFault === "stall")
+    return stalled ? { requestContext: CONTINUATION_MESSAGES.stream_stalled } : {}
   }
 
   /** Waits for the capacity the walk stated while its durable authority is
@@ -347,7 +348,9 @@ export function createUnattendedRecovery(deps: UnattendedRecoveryDeps): Unattend
       switch (failure.kind) {
         case "api_error":
           switch (failure.recovery.kind) {
-            case "at": return await capacityWait(failure, failure.recovery, signal)
+            // Only a stall or a lost connection refused the request, so no
+            // capacity is missing and the attempt counts (PI-AGENT-118).
+            case "at": return failure.requestFault === undefined ? await capacityWait(failure, failure.recovery, signal) : await freshAttempt(failure, signal)
             case "retry": return await freshAttempt(failure, signal)
             case "none": break
           }
