@@ -1,0 +1,48 @@
+docs/architecture-intent/substrate.md
+  h_4b47e9e4a8b456 124
+docs/architecture.md
+  h_4b47e9e4a8b456 261,267
+scripts/check-diagnostics-registry.ts
+  h_4b47e9e4a8b456 101-105
+src/cli/events/event-maintain.ts
+  h_4b47e9e4a8b456 21,34,80,161-166,183,218-220,235,327-331,357-358
+src/cli/events/event-search.ts
+  h_4b47e9e4a8b456 5,66,85,105-111
+src/infra/diagnostics/diagnostics-registry.ts
+  h_4b47e9e4a8b456 99-102
+src/infra/diagnostics/event-scan-filter.ts
+  h_4b47e9e4a8b456 10-13
+src/infra/substrate/store/binary-heap.ts
+  h_4b47e9e4a8b456 1-52
+src/infra/substrate/store/event-search.ts
+  h_4b47e9e4a8b456 2,129,131,134-136,138-145,242,245
+src/infra/substrate/store/event-store-search.ts
+  h_4b47e9e4a8b456 6-7,23-33,46-48,58,112-118,153-155,159-162,164-165,169,171-176,178-192,207-209,211-228,236,241-259
+src/infra/substrate/store/sqlite-event-store-core.ts
+  h_4b47e9e4a8b456 13,363-407,439-444
+src/orchestration/workspace-state/store-reclaim.ts
+  h_4b47e9e4a8b456 7,94-95,115
+tests/unit/cli/events/event-maintain-project-root.test.ts
+  h_4b47e9e4a8b456 1-2,8-9,142-170
+tests/unit/cli/events/event-search-command.test.ts
+  h_4b47e9e4a8b456 4,97-122
+tests/unit/infra/substrate/store/event-store-request-index.test.ts
+  h_4b47e9e4a8b456 1-83
+tests/unit/infra/substrate/store/event-store-search.test.ts
+  h_4b47e9e4a8b456 6,10,46,62,72-74,91-92,99,111-156,238-239,242,253,392-480
+tests/unit/orchestration/workspace-state/store-reclaim.test.ts
+  h_4b47e9e4a8b456 3-4,6,32,43,55-57,60-66
+tests/unit/orchestration/workspace-state/workspace-state.test.ts
+  h_4b47e9e4a8b456 18,382,394,409-410
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "6eab3fad670c1897766c7fd8275e56d49e56eab6",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
