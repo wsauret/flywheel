@@ -43,12 +43,18 @@ export function formatEventSearchMatch(row: EventSearchRow, options: EventSearch
     `actor=${event.actor}`,
     event.runId ? `run=${event.runId}` : null,
   ].filter(Boolean).join(" ")
-  return `${time}${gap} ${identifiers} ${summarizeTypedPayload(event.type, event.payload)}`
+  const unavailable = row.contentUnavailable === undefined ? "" : ` [content unavailable: ${row.contentUnavailable}]`
+  return `${time}${gap} ${identifiers} ${summarizeTypedPayload(event.type, event.payload)}${unavailable}`
 }
 
 function formatJsonRow(row: EventSearchRow): string {
   if (row.source === "store") {
-    return JSON.stringify({ source: "store", ...row.fact, summary: summarizeTypedPayload(row.fact.type, row.fact.payload) })
+    return JSON.stringify({
+      source: "store",
+      ...row.fact,
+      summary: summarizeTypedPayload(row.fact.type, row.fact.payload),
+      ...(row.contentUnavailable === undefined ? {} : { contentUnavailable: row.contentUnavailable }),
+    })
   }
   const record = row.record
   return JSON.stringify({

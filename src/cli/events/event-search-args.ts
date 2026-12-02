@@ -55,6 +55,7 @@ function parseArgsOrThrow(args: string[]): CliOptions {
     timeoutSeconds: 30,
   }
   const patternParts: string[] = []
+  const given = new Set<string>()
   let positional = false
 
   for (let index = 0; index < args.length; index++) {
@@ -66,6 +67,7 @@ function parseArgsOrThrow(args: string[]): CliOptions {
       continue
     }
 
+    if (arg.startsWith("-")) given.add(OPTION_ALIASES.get(arg) ?? arg)
     switch (arg) {
       case "--":
         positional = true
@@ -156,12 +158,41 @@ function parseArgsOrThrow(args: string[]): CliOptions {
   }
 
   if (patternParts.length > 0) options.pattern = patternParts.join(" ")
+  for (const mode of NARROW_MODES) {
+    if (!given.has(mode.option)) continue
+    const ignored = [...(options.pattern ? ["a pattern"] : []), ...mode.ignores.filter((option) => given.has(option))]
+    if (ignored.length > 0) {
+      throw new CliArgsError(`${mode.option} does not take ${orList(ignored)}; its only filters are ${mode.filters}.`)
+    }
+  }
   return options
+}
+
+const OPTION_ALIASES = new Map([["-h", "--help"], ["-s", "--session"], ["-t", "--type"], ["-n", "--limit"], ["-C", "--context"]])
+
+/** Modes that read only some filters. Each refuses the ones it would ignore, so
+ *  output that a filter did not shape never looks as if it did. */
+const NARROW_MODES = [
+  {
+    option: "--list-types",
+    ignores: ["--errors", "--request", "--limit"],
+    filters: "--session, --type, --actor, --since, --until, --after, --around, and --context",
+  },
+  {
+    option: "--gaps",
+    ignores: ["--type", "--actor", "--errors", "--after", "--around", "--context", "--limit"],
+    filters: "--session, --request, --since, and --until",
+  },
+] as const
+
+function orList(items: readonly string[]): string {
+  if (items.length <= 2) return items.join(" or ")
+  return `${items.slice(0, -1).join(", ")}, or ${items.at(-1)}`
 }
 
 function parseNonNegativeInt(value: string, flag: string): number {
   const parsed = Number(value)
-  if (!Number.isInteger(parsed) || parsed < 0) throw new CliArgsError(`${flag} requires a non-negative integer`)
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(parsed)) throw new CliArgsError(`${flag} requires a non-negative integer`)
   return parsed
 }
 
@@ -189,22 +220,25 @@ export function eventSearchUsage(): string {
     "      --regex               Treat pattern as a JavaScript regular expression.",
     "      --case-sensitive      Disable default case-insensitive matching.",
     "      --latest              Show newest matches first.",
-    "      --after <position>    Start after a store position; log records after that row's timestamp.",
+    "      --after <position>    Start after a store position; log records after the timestamp of the",
+    "                            last store row at or before it.",
     "      --around <position>   Search near a store position; log records inside the window's time span.",
     "  -C, --context <count>     Store-row radius for --around. Default: 20.",
     "  -n, --limit <count>        Maximum matches. Use 0 for no limit. Default: 80.",
     "      --gaps                Analyze stream silences (warmup + inter-delta gaps).",
+    "                            Takes only --session, --request, --since, --until, and --json.",
     "      --request <id>        Restrict to one model request id.",
     "      --since <time>        Only events at/after epoch ms or ISO 8601 timestamp.",
     "      --until <time>        Only events at/before epoch ms or ISO 8601 timestamp.",
     "      --show-gaps           Append +<ms> since the previous match to each line.",
     "      --count [type|actor]  Count matches, optionally grouped by type or actor.",
     "      --list-types          Print event type counts with the source(s) each type appears in.",
-    "                            Honors --session, --type, --actor, --since, --until, --after, and --around.",
+    "                            Takes only --session, --type, --actor, --since, --until, --after, --around, -C, and --json.",
     "      --include-snapshots   Include derived snapshot facts in broad searches.",
     "      --reconstruct <id>    Rebuild the full prompt for a request id (needs --session).",
     "      --json                Print JSON lines.",
     `      --timeout <seconds>   End the search after this long. Default: 30. Maximum: ${MAX_TIMEOUT_SECONDS}.`,
+    "      --                    End of options: every later argument is the pattern; later options are not read.",
     "",
     "Recover a missed background result before rerunning work:",
     "  flywheel events search --session <sessionId> --type subagent.completed --latest --json",

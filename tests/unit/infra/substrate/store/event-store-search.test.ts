@@ -10,6 +10,7 @@ import { createSqliteEventStore } from "../../../../../src/infra/substrate/store
 import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths"
 import { extractContent } from "../../../../../src/infra/substrate/runtime-facts/tool-content"
 import * as debugLog from "../../../../../src/infra/diagnostics/debug-log"
+import { formatEventSearchMatch } from "../../../../../src/cli/events/event-search-format"
 
 const roots: string[] = []
 afterEach(() => {
@@ -218,7 +219,7 @@ describe("incremental event-store search", () => {
     }
   })
 
-  it("searches hydrated text beyond the reference preview and keeps failed resolution strict", () => {
+  it("searches hydrated text beyond the reference preview, and only the preview once the text is unavailable", () => {
     const { baseDir, dbPath, store } = workspace()
     const text = `${"prefix ".repeat(800)}hidden-needle`
     const extracted = extractContent(text)
@@ -237,7 +238,8 @@ describe("incremental event-store search", () => {
     const db = new Database(dbPath)
     db.run("delete from tool_content")
     db.close()
-    expect(() => searchEvents({ baseDir, pattern: "hidden-needle", limit: 1 })).toThrow("missing")
+    expect(searchEvents({ baseDir, pattern: "hidden-needle", limit: 1 }).matches).toEqual([])
+    expect(searchEvents({ baseDir, pattern: "prefix", limit: 1 }).matches.map(rowType)).toEqual(["tool.execution_output.recorded"])
   })
 
   it("keeps primary-key payload reads in the identity iterator's initial view", () => {
@@ -261,7 +263,7 @@ describe("incremental event-store search", () => {
     }
   })
 
-  it.each(["missing", "corrupt"] as const)("resolves %s references only for selected or matcher-needed facts", (failure) => {
+  it.each(["missing", "corrupt"] as const)("resolves %s references only for selected or matcher-needed facts, and marks that one row instead of ending the search", (failure) => {
     const { baseDir, dbPath, store } = workspace()
     const extracted = extractContent("large tool text ".repeat(500))
     if (extracted.kind !== "reference") throw new Error("expected reference fixture")
@@ -286,9 +288,16 @@ describe("incremental event-store search", () => {
       expect(searchEvents({ baseDir, limit: 1 }).matches.map(rowType)).toEqual(["log.info"])
       expect(querySpy.mock.calls.some(([sql]) => sql.includes("select content from tool_content"))).toBe(false)
       const message = failure === "missing" ? "is missing" : "resolved to sha256"
-      expect(() => searchEvents({ baseDir, typePatterns: ["tool.execution_output"], limit: 1 })).toThrow(message)
-      expect(() => searchEvents({ baseDir, pattern: "not present", limit: 1 })).toThrow(message)
-      expect(() => searchEvents({ baseDir, limit: 0 })).toThrow(message)
+      const [marked] = searchEvents({ baseDir, typePatterns: ["tool.execution_output"], limit: 1 }).matches
+      if (marked?.source !== "store") throw new Error("expected the store row")
+      expect(marked.contentUnavailable).toContain(message)
+      expect(marked.fact.payload.output).toEqual(extracted.reference)
+      const line = formatEventSearchMatch(marked)
+      expect(line).toContain(`preview=${extracted.reference.preview.slice(0, 40)}`)
+      expect(line).toContain(`[content unavailable: ${marked.contentUnavailable}]`)
+      expect(JSON.parse(formatEventSearchMatch(marked, { json: true })).contentUnavailable).toContain(message)
+      expect(searchEvents({ baseDir, pattern: "not present", limit: 1 }).matches).toEqual([])
+      expect(searchEvents({ baseDir, limit: 0 }).matches.map(rowType)).toEqual(["log.info", "tool.execution_output.recorded", "target.note"])
     } finally {
       querySpy.mockRestore()
       logScan.mockRestore()

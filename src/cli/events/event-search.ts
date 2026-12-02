@@ -32,7 +32,7 @@ export async function runEventSearch(args: readonly string[], projectRoot: strin
   // another thread can bound it.
   const clock = startHardExitClock(
     options.timeoutSeconds * 1_000,
-    `events search timed out after ${options.timeoutSeconds}s. Narrow it with --session, --type, --since, or --limit${raise}.\n`,
+    `events search timed out after ${options.timeoutSeconds}s. Narrow it with --session, --type, --since/--until, or --after/--around${raise}.\n`,
   )
   try {
     if (options.listTypes) {
@@ -58,8 +58,6 @@ export async function runEventSearch(args: readonly string[], projectRoot: strin
     printSearchResults(options)
   } catch (err) {
     console.error(errorMessage(err))
-    console.error("")
-    console.error(eventSearchUsage())
     process.exitCode = 1
   } finally {
     await clock.cancel()
@@ -111,9 +109,6 @@ function printCount(options: EventSearchOptions): void {
 }
 
 function printTypeSummary(options: EventSearchOptions): void {
-  if (options.pattern || options.errorsOnly || options.requestId) {
-    throw new Error("--list-types does not take a pattern, --errors, or --request")
-  }
   const result = listEventTypes(toSearchQuery(options))
   if (!result.storeFound && !result.logFilesFound) {
     printMissingSources(result.dbPath, result.logDir)

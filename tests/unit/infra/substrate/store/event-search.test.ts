@@ -172,8 +172,42 @@ describe("event search", () => {
     expect(searchEvents({ ...query, aroundPosition: 99, limit: 0 }).matches).toEqual([])
     expect(searchEvents({ baseDir, afterPosition: 2, typePatterns: ["log.info"], limit: 0 }).matches.map(rowTimestamp))
       .toEqual([4001, 4500, 6000])
+    // A position past the last row anchors at the newest row (5000), so only
+    // later log records remain.
     expect(searchEvents({ baseDir, afterPosition: 99, limit: 0 }).matches.map(rowTimestamp))
-      .toEqual([4000, 4001, 4500, 6000])
+      .toEqual([6000])
+    expect(listEventTypes({ baseDir, afterPosition: 99, typePatterns: ["log.info"] }).types.map((type) => type.count))
+      .toEqual([1])
+  })
+
+  it("anchors --after in a position gap at the row before it", () => {
+    const baseDir = tempWorkspace()
+    const dbPath = resolveEventStoreDbFile(baseDir)
+    const store = createSqliteEventStore(dbPath)
+    appendModelResponses(store, "session")
+    appendOutputSnapshot(store, "session", "snapshot")
+    store.close()
+    const db = new Database(dbPath)
+    db.run("delete from event where position = 2")
+    db.close()
+    writeDebugLog(baseDir, [{ ts: 2500, type: "log.info" }, { ts: 3500, type: "log.info" }])
+
+    expect(searchEvents({ baseDir, afterPosition: 2, typePatterns: ["log.info"], limit: 0 }).matches.map(rowTimestamp))
+      .toEqual([3500])
+  })
+
+  it("matches a pattern against the printed ISO time of store facts and log records", () => {
+    const baseDir = tempWorkspace()
+    const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+    appendModelResponses(store, "session")
+    store.close()
+    writeDebugLog(baseDir, [{ ts: 3500, type: "log.info" }])
+
+    for (const [pattern, timestamp] of [["1970-01-01T00:00:03.000Z", 3000], ["00:00:03.500", 3500]] as const) {
+      const matches = searchEvents({ baseDir, pattern, limit: 0 }).matches
+      expect(matches.map(rowTimestamp)).toEqual([timestamp])
+      expect(formatEventSearchMatch(matches[0]!, {})).toContain(pattern)
+    }
   })
 
   it("filters by event type pattern and failure-shaped payloads", () => {

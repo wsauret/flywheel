@@ -8,6 +8,7 @@ import {
 } from "./event-store-search.js"
 import { type DebugLogRecord, listDebugLogFiles, resolveDebugLogDirectory, scanDebugLogFiles } from "../../diagnostics/debug-log.js"
 import { asRecord, isRecord } from "../../guards/record.js"
+import { InvariantViolation } from "../../guards/invariant.js"
 import { resolveEventStoreDbFile } from "../../platform/files/paths.js"
 
 interface Payload {
@@ -36,10 +37,16 @@ export interface EventSearchQuery {
 
 type EventSearchSource = "store" | "log"
 
+/** A store row. `contentUnavailable` names why the fact's referenced tool
+ *  text could not be read, for example a content row that session deletion
+ *  removed while the fact stayed; the fact then keeps its stored references,
+ *  whose sha256, byte count, and preview remain readable evidence. */
+type EventSearchStoreRow = { source: "store"; fact: StoredFact; contentUnavailable?: string }
+
 /** One row of the merged timeline: a durable store fact or a debug-log
  *  diagnostics record, tagged by source. */
 export type EventSearchRow =
-  | { source: "store"; fact: StoredFact }
+  | EventSearchStoreRow
   | { source: "log"; record: DebugLogRecord }
 
 export function rowTimestamp(row: EventSearchRow): number {
@@ -100,17 +107,12 @@ export function searchEvents(query: EventSearchQuery): EventSearchResult {
       }
     }
     candidates.sort(compare)
-    if (connection) {
-      for (const { row } of candidates) {
-        if (row.source === "store") row.fact = connection.hydrate(row.fact)
-      }
-    }
     return {
       dbPath,
       logDir,
       storeFound: connection !== null,
       logFilesFound: logFiles.length > 0,
-      matches: candidates.map(({ row }) => row),
+      matches: candidates.map(({ row }) => connection && row.source === "store" ? hydrateStoreRow(connection, row.fact) : row),
     }
   } finally {
     connection?.close()
@@ -264,11 +266,23 @@ function* scanStoreSource(
   for (const event of scanned) {
     if (query.requestId && event.payload.requestId !== query.requestId) continue
     if (query.errorsOnly && !isFailureEvent(event.type, event.payload)) continue
-    const fact = matcher ? connection.hydrate(event) : event
-    if (matcher && !matcher(eventSearchText(fact))) continue
-    yield { source: "store", fact }
+    const row = matcher ? hydrateStoreRow(connection, event) : { source: "store" as const, fact: event }
+    if (matcher && !matcher(eventSearchText(row.fact))) continue
+    yield row
     matched += 1
     if (limit > 0 && matched >= limit) break
+  }
+}
+
+/** Hydrate one fact for display. Unreadable tool text never ends the search
+ *  (ARCH-SUBSTRATE-013): the row keeps its stored references and names why
+ *  its text is unavailable. */
+function hydrateStoreRow(connection: EventSearchConnection, fact: StoredFact): EventSearchStoreRow {
+  try {
+    return { source: "store", fact: connection.hydrate(fact) }
+  } catch (error) {
+    if (!(error instanceof InvariantViolation)) throw error
+    return { source: "store", fact, contentUnavailable: error.detail }
   }
 }
 
@@ -279,10 +293,11 @@ function* scanStoreSource(
  *    timestamp envelope [min ts, max ts]. The merged neighborhood then covers
  *    exactly the wall-clock span the store context covers. An empty window
  *    (unresolvable anchor) excludes the log side entirely.
- *  - `--after <position>`: the log side requires ts > the anchored row's
- *    timestamp, mirroring the store's strictly-after semantics. When the
- *    position does not resolve (already pruned), log records pass unwindowed
- *    because they are not position-addressed.
+ *  - `--after <position>`: the log side requires ts > the timestamp of the
+ *    newest row at or below the position, mirroring the store's
+ *    strictly-after semantics. A position in a gap anchors at the row before
+ *    it, and a position past the end at the last row. Only a position below
+ *    every row leaves log records unwindowed, because they all come after it.
  *  - No positional flag: no derived window; only explicit --since/--until
  *    bound the log side. */
 function deriveLogWindow(
@@ -294,8 +309,8 @@ function deriveLogWindow(
   }
   const after = query.afterPosition ?? 0
   if (after > 0) {
-    const anchor = connection.timestampRange({ positionRange: { start: after, end: after } })
-    return anchor ? { sinceTimestamp: anchor.sinceTimestamp + 1 } : {}
+    const [anchor] = connection.scan({ positionRange: { start: 0, end: after }, order: "desc", limit: 1 })
+    return anchor ? { sinceTimestamp: anchor.timestamp + 1 } : {}
   }
   return {}
 }
@@ -399,6 +414,7 @@ function eventSearchText(event: StoredFact): string {
     event.type,
     event.version,
     event.timestamp,
+    new Date(event.timestamp).toISOString(),
     event.actor,
     event.sessionId,
     event.runId,
@@ -409,6 +425,7 @@ function eventSearchText(event: StoredFact): string {
 function recordSearchText(record: DebugLogRecord): string {
   return [
     record.ts,
+    new Date(record.ts).toISOString(),
     record.type,
     record.actor,
     record.sessionId,

@@ -71,6 +71,59 @@ describe("cli args errors-as-values", () => {
     expect(result.error.message).toContain("--limit requires a value")
   })
 
+  test("event-search parseArgs accepts only decimal digits for integer flags", () => {
+    for (const flag of ["--limit", "-n", "--after", "--around", "-C", "--context", "--timeout"]) {
+      expect(parseEventSearchArgs([flag, "12"]).ok).toBe(true)
+      for (const value of ["1e0", "0x1", " 1", "1 ", "1.0", "+1", "-1"]) {
+        const rejected = parseEventSearchArgs([flag, value])
+        expect(!rejected.ok && rejected.error.message).toBe(`${flag} requires a non-negative integer`)
+      }
+    }
+  })
+
+  test("event-search parseArgs refuses the filters --gaps ignores and names the ones it takes", () => {
+    const accepted = parseEventSearchArgs(["--gaps", "--session", "s", "--request", "r", "--since", "1", "--until", "2", "--json"])
+    expect(accepted.ok).toBe(true)
+    const filters = "its only filters are --session, --request, --since, and --until"
+    for (const [argv, ignored] of [
+      [["--gaps", "stall"], "a pattern"],
+      [["--gaps", "-t", "log.info"], "--type"],
+      [["--gaps", "--actor", "provider"], "--actor"],
+      [["--gaps", "--errors"], "--errors"],
+      [["--gaps", "--after", "5"], "--after"],
+      [["--gaps", "--around", "5", "-C", "2"], "--around or --context"],
+      [["--gaps", "-n", "2", "stall"], "a pattern or --limit"],
+    ] as const) {
+      const rejected = parseEventSearchArgs([...argv])
+      expect(!rejected.ok && rejected.error.message).toBe(`--gaps does not take ${ignored}; ${filters}.`)
+    }
+  })
+
+  test("event-search parseArgs refuses the options --list-types ignores", () => {
+    const filters = "its only filters are --session, --type, --actor, --since, --until, --after, --around, and --context"
+    for (const [argv, ignored] of [
+      [["--list-types", "--limit", "5"], "--limit"],
+      [["--list-types", "-n", "5"], "--limit"],
+      [["--list-types", "--errors", "--request", "r", "x"], "a pattern, --errors, or --request"],
+    ] as const) {
+      const rejected = parseEventSearchArgs([...argv])
+      expect(!rejected.ok && rejected.error.message).toBe(`--list-types does not take ${ignored}; ${filters}.`)
+    }
+  })
+
+  test("event-search parseArgs reads every argument after -- as the pattern", () => {
+    const result = parseEventSearchArgs(["--json", "--", "--limit", "5"])
+    expect(result.ok && result.options.pattern).toBe("--limit 5")
+    expect(result.ok && result.options.limit).toBe(80)
+  })
+
+  test("event-search usage states how -- ends options and what --gaps and --list-types take", () => {
+    const usage = eventSearchUsage()
+    expect(usage).toContain("every later argument is the pattern; later options are not read")
+    expect(usage).toContain("Takes only --session, --request, --since, --until, and --json.")
+    expect(usage).toContain("Takes only --session, --type, --actor, --since, --until, --after, --around, -C, and --json.")
+  })
+
   test("event-search usage documents the canonical installed command", () => {
     expect(eventSearchUsage()).toContain("flywheel events search")
     expect(eventSearchUsage()).toContain("Recover a missed background result before rerunning work")
