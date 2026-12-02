@@ -1,0 +1,44 @@
+docs/architecture-intent/providers.md
+  h_4b47e9e4a8b456 242-247
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 207
+src/infra/providers/llm/errors/provider-error-copy.ts
+  h_4b47e9e4a8b456 61-64,145-154
+src/orchestration/agent-runtime/llm/adapters/google/google.ts
+  h_4b47e9e4a8b456 36,147-150
+src/orchestration/agent-runtime/llm/errors.ts
+  h_4b47e9e4a8b456 3,155-162,167
+src/orchestration/agent-runtime/llm/routing/failover-client.ts
+  h_4b47e9e4a8b456 55,800,811-812,818,820-821,825,831
+src/orchestration/agent-runtime/llm/stream/stream-liveness.ts
+  h_4b47e9e4a8b456 18-23
+src/orchestration/agent-runtime/request/prompt/model-chat-body.ts
+  h_4b47e9e4a8b456 174-179,314,321,359
+src/orchestration/agent-runtime/runner/errors.ts
+  h_4b47e9e4a8b456 18
+src/orchestration/agent-runtime/runner/unattended-recovery.ts
+  h_4b47e9e4a8b456 286-287,351-353
+src/orchestration/agent-runtime/types.ts
+  h_4b47e9e4a8b456 7,500-502
+src/orchestration/session/conversation/turn-end-record.ts
+  h_4b47e9e4a8b456 1017
+tests/unit/orchestration/agent-runtime/llm/adapters/google/google-failure-signals.test.ts
+  h_4b47e9e4a8b456 15,52-53,64-67,203-224
+tests/unit/orchestration/agent-runtime/llm/routing/failover-client-outage.test.ts
+  h_4b47e9e4a8b456 393-401,412-413,570-571
+tests/unit/orchestration/agent-runtime/request/prompt/model-chat-body.test.ts
+  h_4b47e9e4a8b456 65,363-365,426
+tests/unit/orchestration/agent-runtime/runner/unattended-recovery.test.ts
+  h_4b47e9e4a8b456 327-339,341-349,424-431
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "16a794f93418acee8da7eeb4ab558875b758af8a",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
