@@ -1,9 +1,12 @@
+import { existsSync, mkdirSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { runEventSearch } from "../../../../src/cli/events/event-search"
 import { MAX_TIMEOUT_SECONDS } from "../../../../src/cli/events/event-search-args"
 import * as hardExitClock from "../../../../src/infra/process/workers/hard-exit-clock"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths"
+import { resolveDebugLogDirectory } from "../../../../src/infra/diagnostics/debug-log"
 import { temporaryDirectories } from "../../../helpers/directories"
 
 const temporaryDirectory = temporaryDirectories()
@@ -47,6 +50,17 @@ describe("events search timeout guidance", () => {
       "events search timed out after 30s. Narrow it with --session, --type, --since/--until, or --after/--around, or raise --timeout.\n",
     )
   })
+
+  test("suggests only the narrowing filters the person did not give and the mode takes", async () => {
+    expect((await runCommand(["--session", "s", "--type", "x", "--since", "1"])).timeoutMessage).toBe(
+      "events search timed out after 30s. Narrow it with --until or --after/--around, or raise --timeout.\n",
+    )
+    expect((await runCommand(["--gaps", "--session", "s"])).timeoutMessage).toBe(
+      "events search timed out after 30s. Narrow it with --since/--until, or raise --timeout.\n",
+    )
+    expect((await runCommand(["--reconstruct", "r", "--session", "s", "--timeout", String(MAX_TIMEOUT_SECONDS)])).timeoutMessage)
+      .toBe(`events search timed out after ${MAX_TIMEOUT_SECONDS}s.\n`)
+  })
 })
 
 describe("events search error output", () => {
@@ -57,7 +71,9 @@ describe("events search error output", () => {
   })
 
   test("a runtime error prints only its message", async () => {
-    const { err } = await runCommand(["--session", "no-session", "--reconstruct", "no-request"])
+    const projectRoot = temporaryDirectory("event-search-error-")
+    createSqliteEventStore(resolveEventStoreDbFile(projectRoot)).close()
+    const { err } = await runCommand(["--session", "no-session", "--reconstruct", "no-request"], projectRoot)
     expect(err).toBe("no provider request no-request in session no-session")
     expect(process.exitCode).toBe(1)
   })
@@ -74,5 +90,76 @@ describe("events search --count", () => {
     expect((await runCommand(["--count", "type", "--json"], projectRoot)).out)
       .toBe('{"type":"a.note","count":2}\n{"type":"b.note","count":1}')
     expect((await runCommand(["--count", "--json", "note"], projectRoot)).out).toBe('{"count":3}')
+  })
+})
+
+/** A project root with debug-log records and no event store. */
+function logOnlyProject(): string {
+  const projectRoot = temporaryDirectory("event-search-log-only-")
+  const logDir = resolveDebugLogDirectory(projectRoot)
+  mkdirSync(logDir, { recursive: true })
+  writeFileSync(join(logDir, "2026-01-01T000000000Z-1-test.jsonl"), `${JSON.stringify({ ts: 1000, sessionId: "s", type: "log.info", payload: { message: "hello" } })}\n`)
+  return projectRoot
+}
+
+describe("events search without an event store", () => {
+  test("every mode leaves the missing store missing", async () => {
+    const projectRoot = logOnlyProject()
+    for (const args of [["--session", "s", "--reconstruct", "r"], ["--gaps"], ["hello"], ["--count"], ["--list-types"], ["--around", "1"]]) {
+      await runCommand(args, projectRoot)
+      expect(existsSync(resolveEventStoreDbFile(projectRoot))).toBe(false)
+    }
+  })
+
+  test("the store-only modes fail and name the missing store", async () => {
+    const projectRoot = logOnlyProject()
+    const missing = `No Flywheel SQLite event store found at ${resolveEventStoreDbFile(projectRoot)}`
+    for (const args of [["--session", "s", "--reconstruct", "r"], ["--gaps"]]) {
+      process.exitCode = 0
+      const { err, out } = await runCommand(args, projectRoot)
+      expect({ err, out, exitCode: process.exitCode }).toEqual({ err: missing, out: "", exitCode: 1 })
+    }
+  })
+
+  test("the log-searching modes print one notice and search the logs", async () => {
+    const projectRoot = logOnlyProject()
+    const notice = `No Flywheel SQLite event store found at ${resolveEventStoreDbFile(projectRoot)}; searching only the debug-log files.`
+    for (const [args, firstLine] of [[["hello"], "1 match(es) in "], [["--count"], "1 match(es) in "], [["--list-types"], "1 event type(s) in "]] as const) {
+      const { err, out } = await runCommand([...args], projectRoot)
+      expect({ err, exitCode: process.exitCode }).toEqual({ err: notice, exitCode: 0 })
+      expect(out).toStartWith(firstLine)
+    }
+  })
+
+  test("--around fails because its position window needs the store", async () => {
+    const projectRoot = logOnlyProject()
+    const { err, out } = await runCommand(["--around", "1"], projectRoot)
+    expect({ err, out, exitCode: process.exitCode }).toEqual({
+      err: `--around needs the Flywheel SQLite event store for its position window; none found at ${resolveEventStoreDbFile(projectRoot)}`,
+      out: "",
+      exitCode: 1,
+    })
+  })
+})
+
+describe("events search --show-gaps", () => {
+  function storeWithTimestamps(timestamps: readonly number[]): string {
+    const projectRoot = temporaryDirectory("event-search-gaps-")
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    for (const [index, timestamp] of timestamps.entries()) {
+      store.append({ aggregateId: "s", type: "a.note", version: index + 1, timestamp, actor: "test", sessionId: "s", payload: {} })
+    }
+    store.close()
+    return projectRoot
+  }
+
+  test("--json carries the gap as gapMs on every row after the first", async () => {
+    const { out } = await runCommand(["--show-gaps", "--json"], storeWithTimestamps([1000, 1040, 1100]))
+    expect(out.split("\n").map((line) => JSON.parse(line).gapMs)).toEqual([undefined, 40, 60])
+  })
+
+  test("--latest prints the time back to the previous printed match, never a negative gap", async () => {
+    const { out } = await runCommand(["--show-gaps", "--latest"], storeWithTimestamps([1000, 1040, 1100]))
+    expect(out.split("\n").slice(1).map((line) => line.split(" ")[1])).toEqual(["store", "+60ms", "+40ms"])
   })
 })

@@ -21,7 +21,6 @@ export interface CliOptions {
   sinceTimestamp?: number
   untilTimestamp?: number
   showGapColumn: boolean
-  includeSnapshots: boolean
   aroundPosition?: number
   aroundRadius: number
   reconstructRequestId?: string
@@ -50,7 +49,6 @@ function parseArgsOrThrow(args: string[]): CliOptions {
     limit: 80,
     order: "asc",
     afterPosition: 0,
-    includeSnapshots: false,
     aroundRadius: 20,
     timeoutSeconds: 30,
   }
@@ -124,9 +122,6 @@ function parseArgsOrThrow(args: string[]): CliOptions {
         options.countField = parseOptionalCountField(args, index + 1)
         if (options.countField) index++
         break
-      case "--include-snapshots":
-        options.includeSnapshots = true
-        break
       case "--latest":
         options.order = "desc"
         break
@@ -176,12 +171,42 @@ const MODE_OPTIONS = {
   "--gaps": ["--session", "--request", "--since", "--until", "--json", "--timeout"],
   "--count": [
     PATTERN, "--session", "--type", "--actor", "--errors", "--regex", "--case-sensitive", "--request", "--since", "--until",
-    "--after", "--around", "-C", "--include-snapshots", "--json", "--timeout",
+    "--after", "--around", "-C", "--json", "--timeout",
   ],
   "--reconstruct": ["--session", "--json", "--timeout"],
 } as const
 
 type Mode = keyof typeof MODE_OPTIONS
+
+function selectedMode(options: CliOptions): Mode | undefined {
+  if (options.listTypes) return "--list-types"
+  if (options.gaps) return "--gaps"
+  if (options.count) return "--count"
+  if (options.reconstructRequestId !== undefined) return "--reconstruct"
+  return undefined
+}
+
+/** What the hard-exit clock prints when a search runs past --timeout. It
+ *  suggests only the narrowing filters that the person did not give and that
+ *  the selected mode takes, and a longer timeout only while one is allowed. */
+export function timeoutMessage(options: CliOptions): string {
+  const mode = selectedMode(options)
+  const accepted: readonly string[] | undefined = mode === undefined ? undefined : MODE_OPTIONS[mode]
+  const takes = (option: string) => accepted === undefined || accepted.includes(option)
+  const since = takes("--since") && options.sinceTimestamp === undefined
+  const until = takes("--until") && options.untilTimestamp === undefined
+  const narrowing = [
+    takes("--session") && options.sessionId === undefined ? "--session" : null,
+    takes("--type") && options.typePatterns.length === 0 ? "--type" : null,
+    since && until ? "--since/--until" : since ? "--since" : until ? "--until" : null,
+    takes("--after") && options.afterPosition === 0 && options.aroundPosition === undefined ? "--after/--around" : null,
+  ].filter((option) => option !== null)
+  const raise = options.timeoutSeconds < MAX_TIMEOUT_SECONDS
+  const advice = narrowing.length > 0
+    ? ` Narrow it with ${orList(narrowing)}${raise ? ", or raise --timeout" : ""}.`
+    : raise ? " Raise --timeout." : ""
+  return `events search timed out after ${options.timeoutSeconds}s.${advice}\n`
+}
 
 function refuseIgnoredOptions(given: ReadonlyMap<string, string>, hasPattern: boolean): void {
   const modes = [...given.keys()].filter((option): option is Mode => option in MODE_OPTIONS)
@@ -267,12 +292,12 @@ export function eventSearchUsage(): string {
     "      --request <id>        Restrict to one model request id.",
     "      --since <time>        Only events at/after epoch ms or ISO 8601 timestamp.",
     "      --until <time>        Only events at/before epoch ms or ISO 8601 timestamp.",
-    "      --show-gaps           Append +<ms> since the previous match to each line.",
+    "      --show-gaps           Append +<ms> since the previous printed match to each line (with --latest,",
+    "                            the time back to it, so a gap is never negative). --json adds it as gapMs.",
     "      --count [type|actor]  Count every match, optionally grouped by type or actor.",
     modeHelp("--count"),
     "      --list-types          Print event type counts with the source(s) each type appears in.",
     modeHelp("--list-types"),
-    "      --include-snapshots   Include derived snapshot facts in broad searches.",
     "      --reconstruct <id>    Rebuild the full prompt for a request id (needs --session).",
     modeHelp("--reconstruct"),
     "      --json                Print JSON lines.",

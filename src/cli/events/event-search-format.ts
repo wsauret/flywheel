@@ -8,7 +8,8 @@ interface Payload {
 
 interface EventSearchFormatOptions {
   json?: boolean
-  previousTimestamp?: number
+  /** Milliseconds between this row and the previous printed row. */
+  gapMs?: number
 }
 
 /** One line per merged-timeline row, the same shape for both sources:
@@ -16,14 +17,10 @@ interface EventSearchFormatOptions {
  *  position and may lack session or actor, so those fields simply do not
  *  print. */
 export function formatEventSearchMatch(row: EventSearchRow, options: EventSearchFormatOptions = {}): string {
-  if (options.json) return formatJsonRow(row)
+  if (options.json) return formatJsonRow(row, options.gapMs)
 
-  const timestamp = rowTimestamp(row)
-  const time = new Date(timestamp).toISOString()
-  const gap =
-    options.previousTimestamp === undefined
-      ? ""
-      : ` +${timestamp - options.previousTimestamp}ms`
+  const time = new Date(rowTimestamp(row)).toISOString()
+  const gap = options.gapMs === undefined ? "" : ` +${options.gapMs}ms`
   if (row.source === "log") {
     const record = row.record
     const identifiers = [
@@ -47,13 +44,15 @@ export function formatEventSearchMatch(row: EventSearchRow, options: EventSearch
   return `${time}${gap} ${identifiers} ${summarizeTypedPayload(event.type, event.payload)}${unavailable}`
 }
 
-function formatJsonRow(row: EventSearchRow): string {
+function formatJsonRow(row: EventSearchRow, gapMs: number | undefined): string {
+  const gap = gapMs === undefined ? {} : { gapMs }
   if (row.source === "store") {
     return JSON.stringify({
       source: "store",
       ...row.fact,
       summary: summarizeTypedPayload(row.fact.type, row.fact.payload),
       ...(row.contentUnavailable === undefined ? {} : { contentUnavailable: row.contentUnavailable }),
+      ...gap,
     })
   }
   const record = row.record
@@ -65,6 +64,7 @@ function formatJsonRow(row: EventSearchRow): string {
     ...(record.actor ? { actor: record.actor } : {}),
     payload: record.payload,
     summary: summarizeTypedPayload(record.type, asRecord(record.payload) ?? {}),
+    ...gap,
   })
 }
 

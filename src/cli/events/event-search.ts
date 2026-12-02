@@ -5,11 +5,13 @@ import { startHardExitClock } from "../../infra/process/workers/hard-exit-clock.
 import { listEventTypes, rowActor, rowTimestamp, rowType, searchEvents, type EventSearchQuery } from "../../infra/substrate/store/event-search.js"
 import { analyzeStreamGaps, formatStreamGapReport } from "../../orchestration/session/diagnostics/provider-stream-gaps.js"
 import { formatEventSearchMatch, formatEventTypeSummary, formatReconstruction } from "./event-search-format.js"
-import { withEventStore } from "../../infra/substrate/store/with-event-store.js"
+import { existsSync } from "node:fs"
+import { openReadonlyEventReader } from "../../infra/substrate/store/sqlite-event-store.js"
+import { resolveEventStoreDbFile } from "../../infra/platform/files/paths.js"
 import { loadProviderRequestAuditFromEvents } from "../../orchestration/session/diagnostics/provider-request-audit-projection.js"
 import type { ProviderRequestPromptReconstruction } from "../../orchestration/agent-runtime/loop/provider-request-audit-reconstruction.js"
 import { importComposing } from "../composition/module-registries.js"
-import { type CliOptions, MAX_TIMEOUT_SECONDS, parseArgs, eventSearchUsage } from "./event-search-args.js"
+import { type CliOptions, parseArgs, eventSearchUsage, timeoutMessage } from "./event-search-args.js"
 
 type EventSearchOptions = CliOptions & { readonly projectRoot: string }
 
@@ -27,13 +29,9 @@ export async function runEventSearch(args: readonly string[], projectRoot: strin
     console.log(eventSearchUsage())
     return
   }
-  const raise = options.timeoutSeconds < MAX_TIMEOUT_SECONDS ? ", or raise --timeout" : ""
   // The work is synchronous native SQLite and file reads, so only a clock on
   // another thread can bound it.
-  const clock = startHardExitClock(
-    options.timeoutSeconds * 1_000,
-    `events search timed out after ${options.timeoutSeconds}s. Narrow it with --session, --type, --since/--until, or --after/--around${raise}.\n`,
-  )
+  const clock = startHardExitClock(options.timeoutSeconds * 1_000, timeoutMessage(options))
   try {
     if (options.listTypes) {
       printTypeSummary(options)
@@ -66,10 +64,7 @@ export async function runEventSearch(args: readonly string[], projectRoot: strin
 
 function printSearchResults(options: EventSearchOptions): void {
   const result = searchEvents(toSearchQuery(options))
-  if (!result.storeFound && !result.logFilesFound) {
-    printMissingSources(result.dbPath, result.logDir)
-    return
-  }
+  if (!canSearch(result, options)) return
 
   if (!options.json) {
     console.log(`${result.matches.length} match(es) in ${describeSources(result)}`)
@@ -77,20 +72,17 @@ function printSearchResults(options: EventSearchOptions): void {
 
   let previousTimestamp: number | undefined
   for (const row of result.matches) {
-    const formatOptions = options.showGapColumn
-      ? { json: options.json, previousTimestamp }
-      : { json: options.json }
-    console.log(formatEventSearchMatch(row, formatOptions))
-    previousTimestamp = rowTimestamp(row)
+    const timestamp = rowTimestamp(row)
+    // Under --latest rows run backwards in time; the gap stays a magnitude.
+    const gapMs = options.showGapColumn && previousTimestamp !== undefined ? Math.abs(timestamp - previousTimestamp) : undefined
+    console.log(formatEventSearchMatch(row, { json: options.json, gapMs }))
+    previousTimestamp = timestamp
   }
 }
 
 function printCount(options: EventSearchOptions): void {
   const result = searchEvents({ ...toSearchQuery(options), limit: 0 })
-  if (!result.storeFound && !result.logFilesFound) {
-    printMissingSources(result.dbPath, result.logDir)
-    return
-  }
+  if (!canSearch(result, options)) return
 
   const field = options.countField
   if (!field) {
@@ -110,10 +102,7 @@ function printCount(options: EventSearchOptions): void {
 
 function printTypeSummary(options: EventSearchOptions): void {
   const result = listEventTypes(toSearchQuery(options))
-  if (!result.storeFound && !result.logFilesFound) {
-    printMissingSources(result.dbPath, result.logDir)
-    return
-  }
+  if (!canSearch(result, options)) return
 
   if (options.json) {
     for (const type of result.types) console.log(JSON.stringify(type))
@@ -124,7 +113,33 @@ function printTypeSummary(options: EventSearchOptions): void {
   for (const type of result.types) console.log(formatEventTypeSummary(type))
 }
 
-function describeSources(result: { dbPath: string; logDir: string; storeFound: boolean; logFilesFound: boolean }): string {
+interface SearchedSources {
+  dbPath: string
+  logDir: string
+  storeFound: boolean
+  logFilesFound: boolean
+}
+
+/** Whether a merged mode can report on the sources it found. Without the
+ *  store it reports on the debug log alone, after one notice that says so,
+ *  unless --around needs the store's positions for its window. */
+function canSearch(result: SearchedSources, options: EventSearchOptions): boolean {
+  if (result.storeFound) return true
+  if (!result.logFilesFound) {
+    console.error(`No Flywheel SQLite event store found at ${result.dbPath} and no debug-log files under ${result.logDir}`)
+    process.exitCode = 1
+    return false
+  }
+  if (options.aroundPosition !== undefined) {
+    console.error(`--around needs the Flywheel SQLite event store for its position window; none found at ${result.dbPath}`)
+    process.exitCode = 1
+    return false
+  }
+  console.error(`No Flywheel SQLite event store found at ${result.dbPath}; searching only the debug-log files.`)
+  return true
+}
+
+function describeSources(result: SearchedSources): string {
   const sources = [
     ...(result.storeFound ? [result.dbPath] : []),
     ...(result.logFilesFound ? [`${result.logDir}/*.jsonl`] : []),
@@ -149,6 +164,11 @@ function printGapAnalysis(options: EventSearchOptions): void {
 
 async function printReconstruction(options: EventSearchOptions, requestId: string): Promise<void> {
   if (!options.sessionId) throw new Error("--reconstruct requires --session <id>")
+  const dbPath = resolveEventStoreDbFile(options.projectRoot)
+  if (!existsSync(dbPath)) {
+    printMissingStore(dbPath)
+    return
+  }
   const result = await reconstructPromptForRequest({
     projectRoot: options.projectRoot,
     sessionId: options.sessionId,
@@ -159,11 +179,6 @@ async function printReconstruction(options: EventSearchOptions, requestId: strin
 
 function printMissingStore(dbPath: string): void {
   console.error(`No Flywheel SQLite event store found at ${dbPath}`)
-  process.exitCode = 1
-}
-
-function printMissingSources(dbPath: string, logDir: string): void {
-  console.error(`No Flywheel SQLite event store found at ${dbPath} and no debug-log files under ${logDir}`)
   process.exitCode = 1
 }
 
@@ -183,7 +198,6 @@ function toSearchQuery(options: EventSearchOptions): EventSearchQuery {
     afterPosition: options.afterPosition,
     sinceTimestamp: options.sinceTimestamp,
     untilTimestamp: options.untilTimestamp,
-    includeSnapshots: options.includeSnapshots,
     aroundPosition: options.aroundPosition,
     aroundRadius: options.aroundRadius,
   }
@@ -198,7 +212,9 @@ async function reconstructPromptForRequest(
 ): Promise<ProviderRequestPromptReconstruction> {
   // Only a reconstruction reads the module catalog, so only it loads the registries (ARCH-STRUCTURE-012).
   const { reconstructProviderRequestPrompt } = await importComposing(() => import("../../orchestration/agent-runtime/loop/provider-request-audit-reconstruction.js"))
-  return withEventStore(request.projectRoot, (store) => {
+  // A read-only connection: a search never creates, migrates, or writes the store.
+  const store = openReadonlyEventReader(resolveEventStoreDbFile(request.projectRoot))
+  try {
     const sessionEvents = [
       ...store.read({ aggregateId: `session:${request.sessionId}` }),
       ...store.read({ aggregateId: `workflow:${request.sessionId}` }),
@@ -208,6 +224,8 @@ async function reconstructPromptForRequest(
     if (!entry) {
       throw new Error(`no provider request ${request.requestId} in session ${request.sessionId}`)
     }
-    return reconstructProviderRequestPrompt({ entry, store, sessionEvents })
-  })
+    return await reconstructProviderRequestPrompt({ entry, store, sessionEvents })
+  } finally {
+    store.close()
+  }
 }

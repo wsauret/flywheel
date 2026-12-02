@@ -30,7 +30,6 @@ export interface EventSearchQuery {
   afterPosition?: number
   sinceTimestamp?: number
   untilTimestamp?: number
-  includeSnapshots?: boolean
   aroundPosition?: number
   aroundRadius?: number
 }
@@ -257,7 +256,6 @@ function* scanStoreSource(
   const scanned = connection.scan({
     ...toScanFilter(query),
     typePatterns,
-    excludeSnapshots: !query.includeSnapshots && typePatterns.length === 0,
     sortBy: "timestamp",
     ...(!matcher && !query.requestId && !query.errorsOnly && limit > 0 ? { limit } : {}),
   })

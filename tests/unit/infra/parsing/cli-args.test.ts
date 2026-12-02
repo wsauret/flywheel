@@ -84,10 +84,10 @@ describe("cli args errors-as-values", () => {
   test("event-search parseArgs keeps every valid invocation of each mode", () => {
     for (const argv of [
       ["--session", "s", "-t", "model.*", "--actor", "a", "--errors", "--regex", "--case-sensitive", "--latest", "--after", "3",
-        "-n", "5", "--request", "r", "--since", "1", "--until", "2", "--show-gaps", "--include-snapshots", "--json", "--timeout", "9", "x"],
+        "-n", "5", "--request", "r", "--since", "1", "--until", "2", "--show-gaps", "--json", "--timeout", "9", "x"],
       ["--session", "s", "--around", "5", "-C", "2", "x"],
       ["--count", "type", "--session", "s", "-t", "log.*", "--actor", "a", "--errors", "--regex", "--case-sensitive", "--request", "r",
-        "--since", "1", "--until", "2", "--after", "3", "--include-snapshots", "--json", "x"],
+        "--since", "1", "--until", "2", "--after", "3", "--json", "x"],
       ["--count", "actor", "--around", "5", "--context", "2"],
       ["--reconstruct", "r", "--session", "s", "--json", "--timeout", "9"],
       ["--gaps", "--session", "s", "--request", "r", "--since", "1", "--until", "2", "--json"],
@@ -104,17 +104,17 @@ describe("cli args errors-as-values", () => {
     const gaps = "--gaps takes only --session, --request, --since, --until, --json, and --timeout."
     const listTypes = "--list-types takes only --session, --type, --actor, --since, --until, --after, --around, -C, --json, and --timeout."
     const count = "--count takes only a pattern, --session, --type, --actor, --errors, --regex, --case-sensitive, --request, --since, --until, "
-      + "--after, --around, -C, --include-snapshots, --json, and --timeout."
+      + "--after, --around, -C, --json, and --timeout."
     const reconstruct = "--reconstruct takes only --session, --json, and --timeout."
     for (const [argv, message] of [
       [["--gaps", "stall"], `--gaps does not take a pattern; ${gaps}`],
       [["--gaps", "-t", "log.info"], `--gaps does not take -t; ${gaps}`],
       [["--gaps", "--around", "5", "--context", "2"], `--gaps does not take --around or --context; ${gaps}`],
-      [["--gaps", "--latest", "--show-gaps", "--include-snapshots"], `--gaps does not take --latest, --show-gaps, or --include-snapshots; ${gaps}`],
+      [["--gaps", "--latest", "--show-gaps"], `--gaps does not take --latest or --show-gaps; ${gaps}`],
       [["--list-types", "-n", "5"], `--list-types does not take -n; ${listTypes}`],
       [["--list-types", "--errors", "--request", "r", "x"], `--list-types does not take a pattern, --errors, or --request; ${listTypes}`],
-      [["--list-types", "--latest", "--show-gaps", "--include-snapshots", "--regex", "--case-sensitive"],
-        `--list-types does not take --latest, --show-gaps, --include-snapshots, --regex, or --case-sensitive; ${listTypes}`],
+      [["--list-types", "--latest", "--show-gaps", "--regex", "--case-sensitive"],
+        `--list-types does not take --latest, --show-gaps, --regex, or --case-sensitive; ${listTypes}`],
       [["--count", "--limit", "5"], `--count does not take --limit; ${count}`],
       [["--count", "type", "--latest", "--show-gaps"], `--count does not take --latest or --show-gaps; ${count}`],
       [["--reconstruct", "r", "-s", "s", "x", "--request", "q"], `--reconstruct does not take a pattern or --request; ${reconstruct}`],
@@ -122,6 +122,11 @@ describe("cli args errors-as-values", () => {
       const rejected = parseEventSearchArgs([...argv])
       expect(rejected.ok ? "ok" : rejected.error.message).toBe(message)
     }
+  })
+
+  test("event-search parseArgs refuses --include-snapshots, because no producer writes snapshot facts", () => {
+    const rejected = parseEventSearchArgs(["--include-snapshots"])
+    expect(rejected.ok ? "ok" : rejected.error.message).toBe("Unknown option: --include-snapshots")
   })
 
   test("event-search parseArgs refuses two modes, and --around with --after", () => {

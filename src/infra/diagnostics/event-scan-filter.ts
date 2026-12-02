@@ -11,7 +11,6 @@ export interface EventScanFilter {
   /** Exact, case-sensitive type list (SQL IN). */
   types?: readonly string[]
   typePatterns?: readonly string[]
-  excludeSnapshots?: boolean
   sinceTimestamp?: number
   untilTimestamp?: number
   order?: "asc" | "desc"

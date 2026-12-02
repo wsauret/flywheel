@@ -253,35 +253,6 @@ describe("event search", () => {
     )
   })
 
-  it("keeps broad searches focused on source facts instead of derived output snapshots", () => {
-    const baseDir = tempWorkspace()
-    const sessionId = "snapshot-noise-session"
-    const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
-    appendModelResponses(store, sessionId)
-    appendOutputSnapshot(store, sessionId, "bad request")
-    store.close()
-
-    const sourceResult = searchEvents({
-      baseDir,
-      sessionId,
-      pattern: "bad request",
-      order: "desc",
-    })
-    const snapshotResult = searchEvents({
-      baseDir,
-      sessionId,
-      pattern: "bad request",
-      order: "desc",
-      includeSnapshots: true,
-    })
-
-    expect(sourceResult.matches.map(rowType)).toEqual(["model.response_received"])
-    expect(snapshotResult.matches.map(rowType)).toEqual([
-      "output.snapshot.recorded",
-      "model.response_received",
-    ])
-  })
-
   it("lists event type counts for discovery with their sources", () => {
     const baseDir = tempWorkspace()
     const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
@@ -386,7 +357,6 @@ describe("event search", () => {
       sessionId,
       aroundPosition: 2,
       aroundRadius: 1,
-      includeSnapshots: true,
     })
 
     expect(result.matches.map((row) => (row.source === "store" ? row.fact.position : "log"))).toEqual([

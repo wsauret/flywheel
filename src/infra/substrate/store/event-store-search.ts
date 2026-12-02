@@ -128,10 +128,6 @@ export function openEventSearch(dbPath: string): EventSearchConnection | null {
       }
       clauses.push(placeholders.length ? `type in (${placeholders.join(", ")})` : "0")
     }
-    if (filter.excludeSnapshots) {
-      clauses.push("type != $snapshot")
-      params.$snapshot = "output.snapshot.recorded"
-    }
     // Without statistics SQLite prefers event_type_idx for a type predicate,
     // which walks that type across every session. One session is a far
     // narrower seek, so a session-scoped read pins its index.
