@@ -178,6 +178,41 @@ describe("provider-request-audit reconstruction (historical-fold)", () => {
     store.close()
   })
 
+  test("reconstructs a later turn whose leaf was appended after the conversation's first request", async () => {
+    const sessionId = "recon-later-turn"
+    const conversationId = "conv-recon-later-turn"
+    const store = createSqliteEventStore(resolveEventStoreDbFile(tmpDir))
+    const tree = await createConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
+    // Requests of one conversation share one identity and one body dedup, as a chat records them.
+    const dedup = {}
+    const recordRequest = async (turn: number) => {
+      const context = buildSessionContext(await tree.getBranch())
+      const requestId = await appendProviderRequestFacts(store, sessionId, {
+        identity: { providerSessionKey: "agent-run", conversationId }, turn, promptKind: "chat",
+        systemPrompt: "sys", messages: context.messages, messageCount: context.messages.length,
+        estimatedContextTokens: 10, contextWindow: 200_000, tools, omittedTools: [],
+        attemptStaticTokens: 1, interactionProfileId: "default",
+        model: "m", accessProvider: "anthropic_api", modelFamily: "anthropic",
+        treeLeafEntryId: await tree.getLeafId(),
+      }, dedup)
+      return { requestId, messages: context.messages }
+    }
+    await tree.appendMessage({ kind: "user", content: "inspect the repo" })
+    await recordRequest(1)
+    await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "toolu_read", name: "read", input: { path: "a.ts" } }] })
+    await tree.appendMessage({ kind: "toolResult", toolUseId: "toolu_read", content: [{ type: "text", text: "result" }] })
+    const second = await recordRequest(2)
+    await tree.dispose()
+
+    const sessionEvents = store.read({ aggregateId: `session:${sessionId}` })
+    const entry = loadProviderRequestAuditFromEvents(sessionEvents).find((candidate) => candidate.requestId === second.requestId)
+    const reconstructed = await reconstructProviderRequestPrompt({ entry: entry!, store, sessionEvents })
+    if (reconstructed.kind !== "reconstructed") throw new Error(`expected a reconstruction, got ${reconstructed.kind}`)
+    expect(reconstructed.verified).toBe(true)
+    expect(reconstructed.messages).toEqual(second.messages)
+    store.close()
+  })
+
   test("replays recorded provider-history lowering after a model switch", async () => {
     const sessionId = "recon-history-lowering"
     const conversationId = "conv-recon-history-lowering"

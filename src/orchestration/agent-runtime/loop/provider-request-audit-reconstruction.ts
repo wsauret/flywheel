@@ -122,7 +122,7 @@ export async function reconstructProviderRequestPrompt(
     if (hashToolSurface(tools, entry.toolSurface?.omittedTools ?? []) !== prompt.toolSurfaceHash) throw new Error(`tool surface body does not match hash ${prompt.toolSurfaceHash}`)
   }
 
-  const branch = await foldBranchToLeaf(deps.store, treePointer.conversationId, treePointer.leafEntryId, requestPosition(deps.sessionEvents, entry.identity))
+  const branch = await foldBranchToLeaf(deps.store, treePointer.conversationId, treePointer.leafEntryId, requestPosition(deps.sessionEvents, entry.requestId))
   let assembled: ConversationMessage[]
   try {
     assembled = buildSessionContext(branch).messages
@@ -184,14 +184,14 @@ async function foldBranchToLeaf(
 }
 
 /** The position of the request's `prompt.assembled` fact, which its
- *  conversation's facts at that moment precede. The head of the store when
- *  the fact is missing, which an earlier build could leave. */
-function requestPosition(sessionEvents: readonly StoredFact[], identity: ProviderRequestIdentity): number {
-  const key = providerRequestIdentityKey(identity)
+ *  conversation's facts at that moment precede. Matched by request id, because
+ *  every request of one conversation shares its identity. The head of the
+ *  store when the fact is missing, which an earlier build could leave. */
+function requestPosition(sessionEvents: readonly StoredFact[], requestId: string): number {
   for (const event of sessionEvents) {
     if (event.type !== "prompt.assembled") continue
     const fact = readProviderRequestAuditFact(event)
-    if (fact.type === "prompt.assembled" && providerRequestIdentityKey(providerRequestIdentityFromPayload(fact.payload)) === key) return event.position
+    if (fact.type === "prompt.assembled" && fact.payload.requestId === requestId) return event.position
   }
   return Number.MAX_SAFE_INTEGER
 }
