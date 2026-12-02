@@ -15,9 +15,9 @@ export interface PendingAttachment {
 export type ReadAttachment = { readonly attachment: PendingAttachment } | { readonly refusal: AttachmentRefusal }
 
 /** Reads one file on this computer into an attachment within the shared
- *  limits, or says why not. An image outside the read tool's limits goes
- *  through the same resize the read tool uses, so an attached image costs
- *  the model what a read one does. */
+ *  limits, or says why not. An image goes through the same fitting and
+ *  encoding the read tool uses, so an attached image costs the model what a
+ *  read one does. */
 export async function readFileAttachment(
   path: string,
   resize: (base64: string) => Promise<ImageResizeResult>,

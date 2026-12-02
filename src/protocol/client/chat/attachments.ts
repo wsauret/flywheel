@@ -4,9 +4,9 @@
 
 export const ATTACHMENT_LIMITS = {
   /** Longest edge an image keeps and the most bytes it keeps before a client
-   *  downscales it: the read tool's own limits, so an attached image costs
-   *  the model what a read one does. */
-  imageMaxEdge: 2000,
+   *  downscales it. The read tool fits images within the same limits, so an
+   *  attached image costs the model what a read one does. */
+  imageMaxEdge: 1568,
   imageMaxBytes: 4.5 * 1024 * 1024,
   textMaxBytes: 1024 * 1024,
   /** Every attachment of one message together, as encoded. The relay closes

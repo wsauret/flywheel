@@ -199,8 +199,63 @@ describe("read tool", () => {
       if (image?.type !== "image") throw new Error("read must return the image first");
       expect(image.mediaType).toBe(mediaType);
       expect(image.data === bytes.toString("base64")).toBe(passthrough);
-      expect(result.content[1]).toMatchObject({ type: "text", text: "(2x2)" });
+      expect(result.content[1]).toMatchObject({ type: "text", text: passthrough ? "(2x2)" : "(2x2, re-encoded as image/png)" });
     }
+  });
+
+  it("fits an image within 1568 px, sends a photo as WebP when that halves it, and keeps line art lossless", async () => {
+    const photo = await sharp({ create: { width: 600, height: 400, channels: 3, background: "#888", noise: { type: "gaussian", mean: 128, sigma: 40 } } }).blur(1.5).png().toBuffer();
+    // Hairlines without fonts, so the image is the same on every platform; lossy WebP blurs them and saves no space.
+    const strokes = Array.from({ length: 80 }, (_, i) => `<rect x="${(i * 37) % 560}" y="${(i * 53) % 380}" width="${10 + (i * 13) % 30}" height="1"/><rect x="${(i * 29) % 560}" y="${(i * 41) % 380}" width="1" height="${8 + (i * 11) % 12}"/>`).join("");
+    const lineArt = await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400"><rect width="600" height="400" fill="#fff"/>${strokes}</svg>`)).png().toBuffer();
+    const wide = await sharp({ create: { width: 3000, height: 1000, channels: 3, background: "#0a0" } }).png().toBuffer();
+    const cases = [
+      { name: "photo.png", bytes: photo, mediaType: "image/webp", note: "(600x400, re-encoded as image/webp)", size: [600, 400] },
+      { name: "line-art.png", bytes: lineArt, mediaType: "image/png", note: "(600x400, re-encoded as image/png)", size: [600, 400] },
+      { name: "wide.png", bytes: wide, mediaType: "image/webp", note: "(Image resized from 3000x1000 to 1568x523, re-encoded as image/webp)", size: [1568, 523] },
+    ];
+    for (const { name, bytes, mediaType, note, size } of cases) {
+      fs.writeFileSync(path.join(tmpDir, name), bytes);
+      const result = await readDefinition.execute({ path: path.join(tmpDir, name) }, makeContext({ executionCwd: tmpDir }));
+      if (!Array.isArray(result.content)) throw new Error("read must return image content parts");
+      const [image, text] = result.content;
+      if (image?.type !== "image") throw new Error("read must return the image first");
+      expect(image.mediaType).toBe(mediaType);
+      expect(text).toMatchObject({ type: "text", text: note });
+      const sent = Buffer.from(image.data, "base64");
+      expect(sent.byteLength).toBeLessThan(bytes.byteLength);
+      const { width, height, format } = await sharp(sent).metadata();
+      expect([width, height]).toEqual(size);
+      expect(`image/${format}`).toBe(mediaType);
+    }
+  });
+
+  it("sends an EXIF-rotated photo upright and keeps an animation whole, or says that only its first frame is left", async () => {
+    const read = async (name: string, bytes: Buffer) => {
+      fs.writeFileSync(path.join(tmpDir, name), bytes);
+      const result = await readDefinition.execute({ path: path.join(tmpDir, name) }, makeContext({ executionCwd: tmpDir }));
+      if (!Array.isArray(result.content)) throw new Error("read must return image content parts");
+      const [image, text] = result.content;
+      if (image?.type !== "image" || text?.type !== "text") throw new Error("read must return the image and its note");
+      const { width, height, pages, orientation } = await sharp(Buffer.from(image.data, "base64")).metadata();
+      return { passthrough: image.data === bytes.toString("base64"), note: text.text, width, height, pages, orientation };
+    };
+
+    // Stored 300x200 with orientation 6, so it shows 200x300.
+    const rotated = await sharp({ create: { width: 300, height: 200, channels: 3, background: "#36c" } }).jpeg().withMetadata({ orientation: 6 }).toBuffer();
+    const upright = await read("rotated.jpg", rotated);
+    expect(upright).toMatchObject({ passthrough: false, width: 200, height: 300 });
+    expect(upright.orientation ?? 1).toBe(1);
+    expect(upright.note).toStartWith("(200x300, re-encoded as ");
+
+    const frame = (background: string, width: number) => sharp({ create: { width, height: 40, channels: 3, background } }).png().toBuffer();
+    const animation = async (width: number) => sharp([await frame("#f00", width), await frame("#00f", width)], { join: { animated: true } }).gif().toBuffer();
+    expect(await read("small.gif", await animation(40))).toMatchObject({ passthrough: true, note: "(40x40)", pages: 2 });
+    expect(await read("large.gif", await animation(2000))).toMatchObject({
+      passthrough: false,
+      note: "(Image resized from 2000x40 to 1550x31, re-encoded as image/png, first frame only)",
+      pages: undefined,
+    });
   });
 
   it("treats non-image extensions as text even if binary", async () => {

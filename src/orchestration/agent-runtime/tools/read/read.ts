@@ -335,9 +335,11 @@ export async function readImage(filePath: string): Promise<ToolResult> {
 
   if (resized.kind === "decoded") {
     log.debug("image read", { path: filePath, size: file.size, mediaType: resized.mimeType, resized: resized.wasResized });
-    const note = resized.wasResized
-      ? `(Image resized from ${resized.originalWidth}x${resized.originalHeight} to ${resized.width}x${resized.height})`
-      : `(${resized.width}x${resized.height})`;
+    const size = resized.wasResized
+      ? `Image resized from ${resized.originalWidth}x${resized.originalHeight} to ${resized.width}x${resized.height}`
+      : `${resized.width}x${resized.height}`;
+    const encoding = resized.data === base64 ? "" : `, re-encoded as ${resized.mimeType}${resized.firstFrameOnly ? ", first frame only" : ""}`;
+    const note = `(${size}${encoding})`;
     return {
       content: [
         { type: "image", mediaType: resized.mimeType, data: resized.data },

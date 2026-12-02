@@ -23,7 +23,7 @@ describe("readFileAttachment", () => {
     await writeFile(path, bytes)
     expect(await readFileAttachment(path, noResize)).toEqual({ refusal: { reason: "kind", mediaType: "image/png" } })
     expect(await readFileAttachment(path, async () => ({ kind: "unreadable", reason: "Input buffer contains unsupported image format" }))).toEqual({ refusal: { reason: "unreadable" } })
-    const resized = await readFileAttachment(path, async () => ({ kind: "decoded", data: "c21hbGw=", mimeType: "image/jpeg", originalWidth: 4000, originalHeight: 3000, width: 2000, height: 1500, wasResized: true }))
+    const resized = await readFileAttachment(path, async () => ({ kind: "decoded", data: "c21hbGw=", mimeType: "image/jpeg", originalWidth: 4000, originalHeight: 3000, width: 2000, height: 1500, wasResized: true, firstFrameOnly: false }))
     expect(resized).toEqual({ attachment: { mediaType: "image/jpeg", data: "c21hbGw=", name: "shot.png" } })
   })
   it("refuses kinds and bytes the message cannot carry", async () => {
