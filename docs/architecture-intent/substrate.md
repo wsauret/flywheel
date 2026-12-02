@@ -121,7 +121,7 @@ A read that the executor answers from its local window of committed facts is nev
 
 ## ARCH-SUBSTRATE-020: Search and summary indexes and the fold cache are separate derived databases
 
-The session-summary index, the conversation full-text index, and the projection fold cache are separate rebuildable databases derived from primary facts, which remain the only authority, and each belongs to its store's state generation. None adds an index to the primary store or work to the primary append path. Index replay is bounded, yields between pages, and never blocks the reads that their Worker serves, and malformed history degrades only its own session's scope.
+The session-summary index, the conversation full-text index, and the projection fold cache are separate rebuildable databases derived from primary facts, which remain the only authority, and each belongs to its store's state generation. None adds an index to the primary store or work to the primary append path. The one exception is the primary store's request-id lookup index, which an existing store builds only while closed and exclusively owned. Index replay is bounded, yields between pages, and never blocks the reads that their Worker serves, and malformed history degrades only its own session's scope.
 
 ## ARCH-SUBSTRATE-021: An oversized durable request is a local persistence refusal
 

@@ -3,10 +3,11 @@ import { Database, Statement } from "bun:sqlite"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
-import { openEventSearch } from "../../../../../src/infra/substrate/store/event-store-search"
+import { openEventSearch, type EventTypeSummary } from "../../../../../src/infra/substrate/store/event-store-search"
 import type { StoredFact } from "../../../../../src/infra/substrate/store/event-store-types"
 import { searchEvents, rowTimestamp, rowType } from "../../../../../src/infra/substrate/store/event-search"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store"
+import { buildRequestIndex, REQUEST_ID_EXPRESSION } from "../../../../../src/infra/substrate/store/sqlite-event-store-core"
 import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths"
 import { extractContent } from "../../../../../src/infra/substrate/runtime-facts/tool-content"
 import * as debugLog from "../../../../../src/infra/diagnostics/debug-log"
@@ -42,7 +43,7 @@ function append(
 }
 
 describe("incremental event-store search", () => {
-  it("binds metadata predicates and timestamp ordering before acquiring only the requested rows", () => {
+  it("binds metadata predicates and reads identities in position order before acquiring only the requested rows", () => {
     const { baseDir, store } = workspace()
     for (let i = 0; i < 200; i++) append(store, 200 - i)
     append(store, 100, { type: "other.type" })
@@ -58,7 +59,7 @@ describe("incremental event-store search", () => {
         sinceTimestamp: 50, untilTimestamp: 150, order: "desc", limit: 2,
       }).matches
       expect(matches.map(rowTimestamp)).toEqual([150, 149])
-      const sql = querySpy.mock.calls.map(([text]) => text).find((text) => text.includes("order by timestamp"))
+      const sql = querySpy.mock.calls.map(([text]) => text).find((text) => text.includes("$afterPosition"))
       expect(sql?.replace(/\s+/g, " ").trim()).toStartWith("select position, timestamp from event ")
       expect(sql).not.toContain("payload")
       expect(sql).not.toContain("*")
@@ -68,8 +69,9 @@ describe("incremental event-store search", () => {
       expect(sql).toContain("timestamp >= $sinceTimestamp")
       expect(sql).toContain("timestamp <= $untilTimestamp")
       expect(sql).toContain("type in ($patternType0)")
-      expect(sql).toContain("order by timestamp desc, position desc")
-      expect(sql).toContain("limit $limit")
+      // No timestamp index exists: a timestamp sort in SQL would sort every match.
+      expect(sql).toContain("order by position desc")
+      expect(sql).not.toContain("order by timestamp")
       expect(sql).not.toContain("TARGET.NOTE")
       expect(allSpy).not.toHaveBeenCalled()
       expect(decodeSpy.mock.calls.filter(([text]) => text.includes("acquired-"))).toHaveLength(2)
@@ -86,13 +88,15 @@ describe("incremental event-store search", () => {
     store.close()
     const db = new Database(dbPath)
     db.run("update event set payload = 'malformed' where position = 6")
+    // A store from before the request-id index filters request ids on decoded payloads.
+    db.run("drop index event_request_idx")
     db.close()
     const querySpy = spyOn(Database.prototype, "query")
     const decodeSpy = spyOn(JSON, "parse")
     try {
       expect(searchEvents({ baseDir, requestId: "wanted", pattern: "acquired", limit: 1 }).matches.map(rowTimestamp))
         .toEqual([5])
-      const sql = querySpy.mock.calls.map(([text]) => text).find((text) => text.includes("order by timestamp"))
+      const sql = querySpy.mock.calls.map(([text]) => text).find((text) => text.includes("$afterPosition"))
       expect(sql).not.toContain("limit")
       expect(decodeSpy.mock.calls.filter(([text]) => text.includes("acquired-"))).toHaveLength(5)
       expect(() => searchEvents({ baseDir, limit: 0 })).toThrow("corrupt event row")
@@ -102,6 +106,52 @@ describe("incremental event-store search", () => {
       querySpy.mockRestore()
       decodeSpy.mockRestore()
     }
+  })
+
+  it("seeks a request id through the request-id index, with the same rows as the decoded-payload filter", () => {
+    const { baseDir, dbPath, store } = workspace()
+    for (let i = 1; i <= 12; i++) {
+      append(store, i, { sessionId: i % 2 ? "session" : "other-session", payload: { marker: `acquired-${i}`, ...(i % 4 ? {} : { requestId: "other" }), ...(i % 3 ? {} : { requestId: "wanted" }) } })
+    }
+    store.close()
+    const queries = [
+      { baseDir, requestId: "wanted", limit: 0 },
+      { baseDir, requestId: "wanted", sessionId: "session", limit: 0 },
+      { baseDir, requestId: "wanted", typePatterns: ["target"], order: "desc" as const, limit: 2 },
+    ]
+    const search = () => queries.map((query) => searchEvents(query).matches.map(rowTimestamp))
+    const querySpy = spyOn(Database.prototype, "query")
+    const decodeSpy = spyOn(JSON, "parse")
+    let indexed: number[][]
+    try {
+      indexed = search()
+      expect(indexed).toEqual([[3, 6, 9, 12], [3, 9], [12, 9]])
+      expect(decodeSpy.mock.calls.filter(([text]) => text.includes("acquired-"))).toHaveLength(8)
+      const statements = querySpy.mock.calls.flatMap(([sql]) => sql.includes("$requestId") ? [sql] : [])
+      expect(statements).toHaveLength(queries.length)
+      const db = new Database(dbPath, { readonly: true })
+      try {
+        for (const sql of statements) {
+          expect(sql).toContain(`${REQUEST_ID_EXPRESSION} = $requestId`)
+          const plan = db.query<{ detail: string }, []>(`explain query plan ${sql}`).all()
+          expect(plan.map(({ detail }) => detail).join("\n")).toContain("event_request_idx")
+        }
+      } finally {
+        db.close()
+      }
+    } finally {
+      querySpy.mockRestore()
+      decodeSpy.mockRestore()
+    }
+    const db = new Database(dbPath)
+    db.run("drop index event_request_idx")
+    db.close()
+    expect(search()).toEqual(indexed)
+    buildRequestIndex(dbPath)
+    const corrupt = new Database(dbPath)
+    corrupt.run("update event set payload = 'malformed' where position = 1")
+    corrupt.close()
+    expect(search()).toEqual(indexed)
   })
 
   it("preserves literal, glob, Unicode, and empty-pattern semantics through bound exact types", () => {
@@ -185,10 +235,11 @@ describe("incremental event-store search", () => {
       }])
       const windowStatements = querySpy.mock.results.flatMap((result, i) =>
         querySpy.mock.calls[i]![0].includes("$sinceTimestamp") && result.type === "return" ? [result.value] : [])
-      expect(windowStatements).toHaveLength(3)
+      // scan, timestampRange, the type counts, and the type's first and last timestamp reads
+      expect(windowStatements).toHaveLength(5)
       for (const statement of windowStatements) {
         const plan = db.query<{ detail: string }, []>(`explain query plan ${statement.toString()}`).all()
-        expect(plan.some(({ detail }) => detail.includes("rowid>? AND rowid<?"))).toBe(true)
+        expect(plan.some(({ detail }) => /(rowid|position)>\? AND \1<\?/.test(detail))).toBe(true)
       }
       // Without statistics SQLite prefers the type index, which walks every
       // session's rows of that type; a session-scoped read must seek the session.
@@ -199,7 +250,7 @@ describe("incremental event-store search", () => {
       expect(connection.typeSummaries(sessionFilter).map(({ count }) => count)).toEqual([200])
       const sessionStatements = querySpy.mock.results.flatMap((result, i) =>
         querySpy.mock.calls[i]![0].includes("$sessionId") && result.type === "return" ? [result.value] : [])
-      expect(sessionStatements).toHaveLength(3)
+      expect(sessionStatements).toHaveLength(5)
       for (const statement of sessionStatements) {
         const plan = db.query<{ detail: string }, []>(`explain query plan ${statement.toString()}`).all()
         expect(plan.some(({ detail }) => detail.includes("event_session_idx"))).toBe(true)
@@ -335,6 +386,95 @@ describe("incremental event-store search", () => {
       }
     } finally {
       querySpy.mockRestore()
+    }
+  })
+
+  it("returns exact timestamp order and type extents across position inversions inside the margin, reading only to the margin", () => {
+    const { baseDir, dbPath, store } = workspace()
+    const base = 10_000_000
+    // Pairs share a timestamp, and every fifth row trails position order by up
+    // to nine minutes, inside the ten-minute margin. Each type's first row is
+    // not its earliest, and the last two rows trail the newest timestamps.
+    for (let i = 0; i < 400; i++) {
+      const lag = i % 5 === 2 ? 540_000 - (i % 7) * 10_000 : 0
+      append(store, base + Math.floor(i / 2) * 60_000 - lag, {
+        type: i % 4 === 0 ? "turn.failed" : "target.note",
+        sessionId: i % 2 ? "a" : "b",
+        actor: i % 3 ? "actor" : "other",
+        payload: { marker: `acquired-${i}`, ...(i % 11 === 0 ? { outcome: "error" } : {}) },
+      })
+    }
+    append(store, base + 199 * 60_000 - 500_000)
+    append(store, base + 199 * 60_000 - 450_000, { type: "turn.failed" })
+    store.close()
+    const db = new Database(dbPath, { readonly: true })
+    const oldOrder = (where: string, order: "asc" | "desc") => db.query<{ position: number }, []>(
+      `select position from event where ${where} order by timestamp ${order}, position ${order}`,
+    ).all().map(({ position }) => position)
+    const positions = (rows: ReturnType<typeof searchEvents>["matches"]) =>
+      rows.map((row) => row.source === "store" ? row.fact.position : -1)
+    const sinceTimestamp = base + 40 * 60_000
+    const untilTimestamp = base + 120 * 60_000
+    const connection = openEventSearch(dbPath)!
+    try {
+      const cases: [Parameters<typeof searchEvents>[0], string][] = [
+        [{ baseDir }, "1"],
+        [{ baseDir, errorsOnly: true }, "type = 'turn.failed' or json_extract(payload, '$.outcome') = 'error'"],
+        [{ baseDir, sessionId: "a", typePatterns: ["target"] }, "session_id = 'a' and type = 'target.note'"],
+        [{ baseDir, sinceTimestamp, untilTimestamp }, `timestamp between ${sinceTimestamp} and ${untilTimestamp}`],
+      ]
+      for (const order of ["asc", "desc"] as const) {
+        for (const [query, where] of cases) {
+          const all = oldOrder(where, order)
+          for (const limit of [1, 7, 120, 0]) {
+            expect(positions(searchEvents({ ...query, order, limit }).matches)).toEqual(limit ? all.slice(0, limit) : all)
+          }
+        }
+      }
+
+      const oldSummaries = (where: string) => db.query<EventTypeSummary, []>(`
+        select type, count(*) as count, min(position) as firstPosition, max(position) as lastPosition,
+          min(timestamp) as firstTimestamp, max(timestamp) as lastTimestamp
+        from event where ${where} group by type order by type asc
+      `).all()
+      const summaryCases: [Parameters<typeof connection.typeSummaries>[0], string][] = [
+        [{}, "1"],
+        [{ sessionId: "a" }, "session_id = 'a'"],
+        [{ actor: "other" }, "actor = 'other'"],
+        [{ typePatterns: ["turn"] }, "type = 'turn.failed'"],
+        [{ sinceTimestamp, untilTimestamp }, `timestamp between ${sinceTimestamp} and ${untilTimestamp}`],
+        [{ afterPosition: 150 }, "position > 150"],
+        [{ positionRange: { start: 3, end: 30 } }, "position between 3 and 30"],
+      ]
+      for (const [filter, where] of summaryCases) expect(connection.typeSummaries(filter)).toEqual(oldSummaries(where))
+      expect(oldSummaries("1")).toContainEqual(expect.objectContaining({ type: "turn.failed", firstPosition: 1, firstTimestamp: base - 130_000 }))
+    } finally {
+      connection.close()
+      db.close()
+    }
+
+    let identitiesRead = 0
+    const iterate = Statement.prototype.iterate
+    const iterateSpy = spyOn(Statement.prototype, "iterate").mockImplementation(function* (this: Statement, ...args: never[]) {
+      for (const row of iterate.apply(this, args)) {
+        identitiesRead += 1
+        yield row
+      }
+    })
+    const decodeSpy = spyOn(JSON, "parse")
+    try {
+      for (const order of ["asc", "desc"] as const) {
+        identitiesRead = 0
+        decodeSpy.mockClear()
+        expect(searchEvents({ baseDir, order, limit: 5 }).matches).toHaveLength(5)
+        // Two rows a minute: the fifth match plus the ten-minute margin is
+        // about 25 rows of the 402, wherever the read starts.
+        expect(identitiesRead).toBeLessThan(40)
+        expect(decodeSpy.mock.calls.filter(([text]) => text.includes("acquired-"))).toHaveLength(5)
+      }
+    } finally {
+      iterateSpy.mockRestore()
+      decodeSpy.mockRestore()
     }
   })
 

@@ -3,6 +3,8 @@ import * as fs from "node:fs"
 import { rowToStoredFact, type EventRow } from "./event-row.js"
 import type { StoredFact } from "./event-store-types.js"
 import { hydrateToolContentFact } from "./tool-content-hydration.js"
+import { heapPop, heapPush } from "./binary-heap.js"
+import { hasRequestIndex, REQUEST_ID_EXPRESSION } from "./sqlite-event-store-core.js"
 import type { EventScanFilter } from "../../diagnostics/event-scan-filter.js"
 
 export interface EventTypeSummary {
@@ -18,10 +20,17 @@ interface EventSearchBindings {
   [placeholder: string]: string | number
 }
 
-// Facts arrive in roughly timestamp order, with inversions between writers;
-// the largest seen in a 5.7M-row store was 52 seconds. Widen only the position
-// lookup by ten minutes; the SQL timestamp predicates still enforce the exact
-// requested window, so the margin costs rows scanned, never rows returned.
+interface EventIdentity {
+  position: number
+  timestamp: number
+}
+
+// Position order and timestamp order disagree between concurrent writers. In a
+// 12.4M-row store, 1.6% of rows trailed the newest earlier timestamp, by at
+// most 276,523 ms. Every timestamp read relies on this ten-minute bound: a
+// timestamp window widens its position lookup by it, and a timestamp-ordered
+// read releases a row once the position scan is past it by more than it. The
+// margin costs rows read, never rows returned.
 const timestampPositionMarginMs = 600_000
 
 export interface EventSearchConnection {
@@ -34,6 +43,9 @@ export interface EventSearchConnection {
   timestampRange(filter: EventScanFilter): { sinceTimestamp: number; untilTimestamp: number } | null
   /** Per-type counts and extents over the rows `filter` selects. */
   typeSummaries(filter: EventScanFilter): EventTypeSummary[]
+  /** Whether the store has the request-id index, so a `requestId` filter
+   *  seeks its rows instead of reading every selected row. */
+  readonly indexesRequests: boolean
   close(): void
 }
 
@@ -43,6 +55,7 @@ export interface EventSearchConnection {
 export function openEventSearch(dbPath: string): EventSearchConnection | null {
   if (!fs.existsSync(dbPath)) return null
   const db = new Database(dbPath, { readonly: true })
+  const indexesRequests = hasRequestIndex(db)
   const toolContent = {
     resolve: (sessionId: string, sha256: string): string | null =>
       db.query<{ content: string }, [string, string]>(
@@ -96,6 +109,13 @@ export function openEventSearch(dbPath: string): EventSearchConnection | null {
       clauses.push("session_id = $sessionId")
       params.$sessionId = filter.sessionId
     }
+    const seekedRequestId = indexesRequests ? filter.requestId : undefined
+    if (seekedRequestId !== undefined) {
+      // The text must equal the index expression byte for byte, or SQLite
+      // cannot use the index.
+      clauses.push(`${REQUEST_ID_EXPRESSION} = $requestId`)
+      params.$requestId = seekedRequestId
+    }
     if (filter.actor) {
       clauses.push("actor = $actor")
       params.$actor = filter.actor
@@ -130,32 +150,46 @@ export function openEventSearch(dbPath: string): EventSearchConnection | null {
     }
     // Without statistics SQLite prefers event_type_idx for a type predicate,
     // which walks that type across every session. One session is a far
-    // narrower seek, so a session-scoped read pins its index.
-    const source = filter.sessionId ? "event indexed by event_session_idx" : "event"
+    // narrower seek, so a session-scoped read pins its index. One request is
+    // narrower still, and SQLite picks event_request_idx for it unpinned.
+    const source = filter.sessionId && seekedRequestId === undefined ? "event indexed by event_session_idx" : "event"
     return { source, where: clauses.join(" and "), params }
   }
 
-  function* scan(filter: EventScanFilter): Generator<StoredFact> {
+  /** Identities of the selected rows. No timestamp index exists, and a SQL
+   *  timestamp sort sorts every match before the first row, so a
+   *  timestamp-ordered read reorders the position-ordered stream instead. */
+  function identities(filter: EventScanFilter): Iterable<EventIdentity> {
     const { source, where, params } = predicates(filter)
-    const order = filter.order === "desc" ? "desc" : "asc"
-    const ordering = filter.sortBy === "timestamp" ? `timestamp ${order}, position ${order}` : `position ${order}`
-    let limit = ""
-    if (filter.limit !== undefined && filter.limit > 0) {
-      limit = "limit $limit"
-      params.$limit = filter.limit
-    }
-    // No timestamp index exists. Keep payloads out of SQLite's temporary sorter.
-    const identities = db.query<{ position: number; timestamp: number }, [EventSearchBindings]>(`
+    const descending = filter.order === "desc"
+    const rows = db.query<EventIdentity, [EventSearchBindings]>(`
       select position, timestamp
       from ${source}
       where ${where}
-      order by ${ordering}
-      ${limit}
+      order by position ${descending ? "desc" : "asc"}
     `).iterate(params)
+    return filter.sortBy === "timestamp" ? timestampOrder(rows, descending) : rows
+  }
+
+  function* scan(filter: EventScanFilter): Generator<StoredFact> {
+    const limit = filter.limit !== undefined && filter.limit > 0 ? filter.limit : Infinity
+    const decodedRequestId = indexesRequests ? undefined : filter.requestId
     const rowByPosition = db.query<EventRow, [number]>("select * from event where position = ?")
-    for (const { position } of identities) {
-      // SAFETY: the active identity iterator holds this connection's read view, so its primary-key row still exists.
-      yield rowToStoredFact(rowByPosition.get(position)!)
+    // A reordered row waits after its identity is read, possibly past the end
+    // of the identity statement. One read transaction keeps every
+    // primary-key read in the snapshot that selected the row.
+    db.run("begin")
+    try {
+      let yielded = 0
+      for (const { position } of identities(filter)) {
+        // SAFETY: the open read transaction holds the view that selected this identity, so its primary-key row still exists.
+        const fact = rowToStoredFact(rowByPosition.get(position)!)
+        if (decodedRequestId !== undefined && fact.payload.requestId !== decodedRequestId) continue
+        yield fact
+        if (++yielded === limit) return
+      }
+    } finally {
+      db.run("commit")
     }
   }
 
@@ -170,21 +204,28 @@ export function openEventSearch(dbPath: string): EventSearchConnection | null {
       : null
   }
 
+  // Counts and positions come from the index alone when every predicate is
+  // indexed. A timestamp needs the table row, so each type's extents read only
+  // its rows within the margin of its earliest and latest.
   function typeSummaries(filter: EventScanFilter): EventTypeSummary[] {
-    const { source, where, params } = predicates(filter)
-    return db.query<EventTypeSummary, [EventSearchBindings]>(`
-      select
-        type,
-        count(*) as count,
-        min(position) as firstPosition,
-        max(position) as lastPosition,
-        min(timestamp) as firstTimestamp,
-        max(timestamp) as lastTimestamp
-      from ${source}
-      where ${where}
-      group by type
-      order by type asc
-    `).all(params)
+    return db.transaction(() => {
+      const { source, where, params } = predicates(filter)
+      const counts = db.query<Omit<EventTypeSummary, "firstTimestamp" | "lastTimestamp">, [EventSearchBindings]>(`
+        select type, count(*) as count, min(position) as firstPosition, max(position) as lastPosition
+        from ${source}
+        where ${where}
+        group by type
+        order by type asc
+      `).all(params)
+      const { typePatterns: _resolved, ...rest } = filter
+      return counts.map((summary) => {
+        const typeFilter = { ...rest, types: [summary.type], sortBy: "timestamp" as const }
+        const [first] = identities({ ...typeFilter, order: "asc" })
+        const [last] = identities({ ...typeFilter, order: "desc" })
+        // SAFETY: the same transaction counted at least one row of this type under these predicates.
+        return { ...summary, firstTimestamp: first!.timestamp, lastTimestamp: last!.timestamp }
+      })
+    })()
   }
 
   return {
@@ -192,8 +233,28 @@ export function openEventSearch(dbPath: string): EventSearchConnection | null {
     hydrate: (fact) => hydrateToolContentFact(fact, toolContent),
     timestampRange,
     typeSummaries,
+    indexesRequests,
     close: () => db.close(),
   }
+}
+
+/** Reorders identities read in position order into timestamp order, ties in
+ *  position order. Every row read later is within the margin of the current
+ *  one, so a buffered identity more than the margin before the current row
+ *  can no longer be overtaken.
+ *  @yields {EventIdentity} every identity of `rows`, in timestamp order. */
+function* timestampOrder(rows: Iterable<EventIdentity>, descending: boolean): Generator<EventIdentity> {
+  const direction = descending ? -1 : 1
+  const compare = (a: EventIdentity, b: EventIdentity) => ((a.timestamp - b.timestamp) || (a.position - b.position)) * direction
+  const pending: EventIdentity[] = []
+  for (const row of rows) {
+    // SAFETY: the loop condition checks that the heap is not empty.
+    while (pending.length > 0 && (row.timestamp - pending[0]!.timestamp) * direction > timestampPositionMarginMs) {
+      yield heapPop(pending, compare)
+    }
+    heapPush(pending, row, compare)
+  }
+  while (pending.length > 0) yield heapPop(pending, compare)
 }
 
 /** Case-insensitive substring patterns, or anchored globs with `*` only. */

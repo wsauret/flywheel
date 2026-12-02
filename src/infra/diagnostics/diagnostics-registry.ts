@@ -96,6 +96,10 @@ const DIAGNOSTICS: ReadonlyMap<string, DiagnosticDeclaration> = new Map([
   ["runtime.persistence_write.refused", { tier: "info" }],
   ["runtime.maintenance.queued", { tier: "debug" }],
   ["runtime.maintenance.withdrawn", { tier: "debug" }],
+  // One record per build of the primary store's request-id index on an
+  // existing store, by Reclaim storage or `flywheel events maintain`: its
+  // duration and the facts it read and indexed.
+  ["event_store.request_index.built", { tier: "info" }],
   ["runtime.account_project.lifecycle", { tier: "debug" }],
   // One record per processor admission decision of the account's governor: a
   // container held, a container released with its reason, and a hold that

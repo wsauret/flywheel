@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
+import { Database } from "bun:sqlite"
 import { runEventSearch } from "../../../../src/cli/events/event-search"
 import { MAX_TIMEOUT_SECONDS } from "../../../../src/cli/events/event-search-args"
 import * as hardExitClock from "../../../../src/infra/process/workers/hard-exit-clock"
@@ -90,6 +91,32 @@ describe("events search --count", () => {
     expect((await runCommand(["--count", "type", "--json"], projectRoot)).out)
       .toBe('{"type":"a.note","count":2}\n{"type":"b.note","count":1}')
     expect((await runCommand(["--count", "--json", "note"], projectRoot)).out).toBe('{"count":3}')
+  })
+})
+
+describe("events search --request", () => {
+  const hint = "The request-id index is not built; run `flywheel events maintain --build-request-index` while the project is closed for fast --request searches."
+
+  test("without the index, a search across sessions prints one hint and the same rows", async () => {
+    const projectRoot = temporaryDirectory("event-search-request-")
+    const dbPath = resolveEventStoreDbFile(projectRoot)
+    const store = createSqliteEventStore(dbPath)
+    for (const [index, requestId] of ["r1", "r2", "r1"].entries()) {
+      store.append({ aggregateId: "s", type: "a.note", version: index + 1, timestamp: index + 1, actor: "test", sessionId: "s", payload: { requestId } })
+    }
+    store.close()
+    const modes = [["--request", "r1", "--json"], ["--count", "--request", "r1"]]
+    const indexed = []
+    for (const args of modes) indexed.push(await runCommand(args, projectRoot))
+    expect(indexed.map(({ err }) => err)).toEqual(["", ""])
+    expect(indexed[0]!.out.split("\n").map((line) => JSON.parse(line).timestamp)).toEqual([1, 3])
+    const db = new Database(dbPath)
+    db.run("drop index event_request_idx")
+    db.close()
+    for (const [index, args] of modes.entries()) {
+      expect(await runCommand(args, projectRoot)).toEqual({ ...indexed[index]!, err: hint })
+    }
+    expect((await runCommand(["--request", "r1", "--session", "s"], projectRoot)).err).toBe("")
   })
 })
 

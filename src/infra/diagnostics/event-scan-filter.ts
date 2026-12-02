@@ -7,6 +7,10 @@ export interface EventScanFilter {
   /** Inclusive position window; takes precedence over afterPosition. */
   positionRange?: { start: number; end: number }
   sessionId?: string
+  /** Exact payload `requestId`. A store with the request-id index seeks it in
+   *  SQL. Without the index, only the store scan applies it, to decoded
+   *  payloads, so it reads every row the other predicates select. */
+  requestId?: string
   actor?: string
   /** Exact, case-sensitive type list (SQL IN). */
   types?: readonly string[]

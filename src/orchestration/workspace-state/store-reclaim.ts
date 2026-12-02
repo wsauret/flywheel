@@ -4,6 +4,7 @@ import * as path from "node:path"
 import { openExistingContainedDirectory } from "../../infra/platform/files/descriptor-directory.js"
 import { FLYWHEEL_DIR_NAME } from "../../infra/platform/files/directory-authorities.js"
 import { resolveEventStoreDbFile } from "../../infra/platform/files/paths.js"
+import { buildRequestIndex } from "../../infra/substrate/store/sqlite-event-store-core.js"
 import { formatStorageBytes, type StorageReclaimOutcome } from "../../protocol/store-reclaim.js"
 import { acquireProjectStateGeneration } from "./project-state-lease.js"
 import { pruneRetiredFactFamilies, pruneSupersededFacts, readStoreUsage, vacuumEventStore, type StoreUsage } from "../session/persistence/storage/event-store-maintenance.js"
@@ -90,7 +91,8 @@ function freeBytes(directory: string): number {
 /** Runs the whole reclaim on a store no runtime has open: takes the project's
  *  state generation exclusively, checks the space again, deletes the retired
  *  and the superseded rows, and rebuilds the file, which also moves it to
- *  incremental auto-vacuum. Another process that holds the generation, such
+ *  incremental auto-vacuum, then builds the request-id index the store lacks,
+ *  after the rebuild so the VACUUM does not copy it. Another process that holds the generation, such
  *  as a headless run, refuses it with nothing changed. Synchronous and
  *  minutes long on a large store, so only a Worker calls it. */
 export async function reclaimStoreExclusively(projectRoot: string): Promise<StorageReclaimOutcome> {
@@ -110,6 +112,7 @@ export async function reclaimStoreExclusively(projectRoot: string): Promise<Stor
     const retired = await pruneRetiredFactFamilies(dbPath)
     const superseded = pruneSupersededFacts(dbPath)
     vacuumEventStore(dbPath, { force: true })
+    buildRequestIndex(dbPath)
     return {
       kind: "reclaimed",
       beforeBytes: usage.storeBytes,

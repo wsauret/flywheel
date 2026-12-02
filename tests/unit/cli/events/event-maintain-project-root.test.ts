@@ -1,9 +1,12 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, spyOn, test } from "bun:test"
+import { Database } from "bun:sqlite"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { selectStartupDirectories } from "../../../../src/infra/platform/files/directory-authorities.js"
 import { Log } from "../../../../src/infra/diagnostics/log.js"
+import { DebugLog } from "../../../../src/infra/diagnostics/debug-log.js"
+import { hasRequestIndex } from "../../../../src/infra/substrate/store/sqlite-event-store-core.js"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
 import { runMaintain } from "../../../../src/cli/events/event-maintain.js"
 import { openExistingContainedDirectory } from "../../../../src/infra/platform/files/descriptor-directory.js"
@@ -133,6 +136,35 @@ describe("flywheel maintain and a live runtime", () => {
       expect(errors).toEqual([])
     } finally {
       release()
+    }
+  })
+
+  test("builds the request-id index of a closed store once, and records the build", async () => {
+    const { root, release } = storeWithRuntimeHold()
+    release()
+    const dbPath = resolveEventStoreDbFile(root)
+    const db = new Database(dbPath)
+    try {
+      db.exec("drop index event_request_idx")
+    } finally {
+      db.close()
+    }
+    const record = spyOn(DebugLog, "record")
+    try {
+      for (const _run of [1, 2]) {
+        const { errors, exitCode } = await runCapturing(["--build-request-index"], root)
+        expect(errors).toEqual([])
+        expect(exitCode).toBe(0)
+      }
+      expect(record.mock.calls.filter(([input]) => input.type === "event_store.request_index.built")).toHaveLength(1)
+    } finally {
+      record.mockRestore()
+    }
+    const reopened = new Database(dbPath, { readonly: true })
+    try {
+      expect(hasRequestIndex(reopened)).toBe(true)
+    } finally {
+      reopened.close()
     }
   })
 

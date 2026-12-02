@@ -1,4 +1,5 @@
 import type { StoredFact } from "./event-store-types.js"
+import { heapPush, heapReplaceTop } from "./binary-heap.js"
 import type { EventScanFilter } from "../../diagnostics/event-scan-filter.js"
 import {
   type EventSearchConnection,
@@ -125,41 +126,24 @@ function retainCandidate(
   limit: number,
   compare: (a: SearchCandidate, b: SearchCandidate) => number,
 ): void {
+  const worstFirst = (a: SearchCandidate, b: SearchCandidate) => compare(b, a)
   if (heap.length < limit) {
-    let index = heap.length
-    heap.push(candidate)
-    while (index > 0) {
-      const parentIndex = Math.floor((index - 1) / 2)
-      // SAFETY: parentIndex is inside the dense heap below index.
-      const parent = heap[parentIndex]!
-      if (compare(candidate, parent) <= 0) break
-      heap[index] = parent
-      index = parentIndex
-    }
-    heap[index] = candidate
+    heapPush(heap, candidate, worstFirst)
     return
   }
+  // SAFETY: here heap.length >= limit > 0.
+  if (compare(candidate, heap[0]!) < 0) heapReplaceTop(heap, candidate, worstFirst)
+}
 
-  // SAFETY: this branch has heap.length >= limit > 0.
-  if (compare(candidate, heap[0]!) >= 0) return
-  let index = 0
-  while (index * 2 + 1 < heap.length) {
-    let childIndex = index * 2 + 1
-    // SAFETY: the loop bounds the left child within the dense heap.
-    let child = heap[childIndex]!
-    if (childIndex + 1 < heap.length) {
-      // SAFETY: the branch bounds the right child within the dense heap.
-      const right = heap[childIndex + 1]!
-      if (compare(right, child) > 0) {
-        childIndex += 1
-        child = right
-      }
-    }
-    if (compare(candidate, child) >= 0) break
-    heap[index] = child
-    index = childIndex
+/** True when the store at `baseDir` exists and lacks the request-id index,
+ *  so a `requestId` search reads every row its other filters select. */
+export function requestIndexMissing(baseDir: string): boolean {
+  const connection = openEventSearch(resolveEventStoreDbFile(baseDir))
+  try {
+    return connection !== null && !connection.indexesRequests
+  } finally {
+    connection?.close()
   }
-  heap[index] = candidate
 }
 
 /** One type of the merged vocabulary with the source(s) it appears in.
@@ -255,14 +239,14 @@ function* scanStoreSource(
   const typePatterns = query.typePatterns ?? []
   const scanned = connection.scan({
     ...toScanFilter(query),
+    ...(query.requestId ? { requestId: query.requestId } : {}),
     typePatterns,
     sortBy: "timestamp",
-    ...(!matcher && !query.requestId && !query.errorsOnly && limit > 0 ? { limit } : {}),
+    ...(!matcher && !query.errorsOnly && limit > 0 ? { limit } : {}),
   })
   let matched = 0
 
   for (const event of scanned) {
-    if (query.requestId && event.payload.requestId !== query.requestId) continue
     if (query.errorsOnly && !isFailureEvent(event.type, event.payload)) continue
     const row = matcher ? hydrateStoreRow(connection, event) : { source: "store" as const, fact: event }
     if (matcher && !matcher(eventSearchText(row.fact))) continue

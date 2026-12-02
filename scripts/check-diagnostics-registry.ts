@@ -99,6 +99,11 @@ const PRODUCERS: readonly Producer[] = [
     pattern: /DebugLog\.record\(\{\s*type:\s*"([^"]+)"/g,
   },
   {
+    file: "src/infra/substrate/store/sqlite-event-store-core.ts",
+    what: "request-id index builds on existing stores",
+    pattern: /DebugLog\.record\(\{\s*type:\s*"([^"]+)"/g,
+  },
+  {
     file: "src/tui/shell/app.tsx",
     what: "render frame summary",
     pattern: /DebugLog\.record\(\{\s*type:\s*"([^"]+)"/g,

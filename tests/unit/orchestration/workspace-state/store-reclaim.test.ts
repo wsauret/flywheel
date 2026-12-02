@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test"
 import { Database } from "bun:sqlite"
+import type { DebugLogRecordInput } from "../../../../src/infra/diagnostics/debug-log.js"
+import { Log } from "../../../../src/infra/diagnostics/log.js"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
+import { hasRequestIndex } from "../../../../src/infra/substrate/store/sqlite-event-store-core.js"
 import { readStoreUsage } from "../../../../src/orchestration/session/persistence/storage/event-store-maintenance.js"
 import { reclaimStoreExclusively, sqliteTemporaryDirectory, vacuumSpaceRefusal, vacuumSpaceShortfall } from "../../../../src/orchestration/workspace-state/store-reclaim.js"
 import { prepareWorkspaceState } from "../../../../src/orchestration/workspace-state/workspace-state.js"
@@ -26,7 +29,7 @@ describe("Reclaim storage", () => {
     expect(sqliteTemporaryDirectory({})).toBe("/var/tmp")
   })
 
-  test("prunes and rebuilds a store no runtime has open, and moves it to incremental mode", async () => {
+  test("prunes and rebuilds a store no runtime has open, moves it to incremental mode, and builds the request-id index", async () => {
     const projectRoot = canonicalTestDirectory(temporary("flywheel-store-reclaim-"))
     const directories = testDirectories(projectRoot)
     const prepared = prepareWorkspaceState(directories)
@@ -37,6 +40,7 @@ describe("Reclaim storage", () => {
       // A store an older release created: no auto-vacuum mode.
       db.exec("PRAGMA auto_vacuum = NONE")
       db.exec("VACUUM")
+      db.exec("drop index event_request_idx")
       db.exec("insert into event_sequence (aggregate_id, seq) values ('session:old', 4)")
       db.query(`
         with recursive n(i) as (select 0 union all select i + 1 from n where i < 3)
@@ -48,9 +52,18 @@ describe("Reclaim storage", () => {
     }
     expect(readStoreUsage(dbPath, 0)?.incremental).toBe(false)
 
-    const outcome = await reclaimStoreExclusively(projectRoot)
+    const records: DebugLogRecordInput[] = []
+    await Log.init({ forward: (record) => { records.push(record) } })
+    const outcome = await reclaimStoreExclusively(projectRoot).finally(() => Log.closeGlobal())
 
     expect(outcome).toMatchObject({ kind: "reclaimed", rowsDeleted: 4 })
+    expect(records.filter((record) => record.type === "event_store.request_index.built")).toHaveLength(1)
+    const reclaimed = new Database(dbPath, { readonly: true })
+    try {
+      expect(hasRequestIndex(reclaimed)).toBe(true)
+    } finally {
+      reclaimed.close()
+    }
     if (outcome.kind !== "reclaimed") throw new Error("not reclaimed")
     expect(outcome.afterBytes).toBeLessThan(outcome.beforeBytes / 2)
     expect(readStoreUsage(dbPath, 0)?.incremental).toBe(true)

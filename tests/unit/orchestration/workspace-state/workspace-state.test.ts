@@ -15,6 +15,7 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { Worker } from "node:worker_threads"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store.js"
+import { hasRequestIndex } from "../../../../src/infra/substrate/store/sqlite-event-store-core.js"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
 import { createSessionManager } from "../../../../src/orchestration/session/manager.js"
 import { prepareWorkspaceState } from "../../../../src/orchestration/workspace-state/workspace-state.js"
@@ -378,7 +379,7 @@ describe("prepareWorkspaceState", () => {
     }
   })
 
-  it("builds the session-type index of a store from an older release once, in its own startup step", () => {
+  it("builds the session-type index of a store from an older release once, in its own startup step, and never the request-id index", () => {
     const directories = makeWorkspace()
     const dbFile = seededWorkspace(directories, (file) => {
       const store = createSqliteEventStore(file)
@@ -390,6 +391,7 @@ describe("prepareWorkspaceState", () => {
       const db = new Database(file)
       try {
         db.exec("drop index event_session_type_position_idx")
+        db.exec("drop index event_request_idx")
       } finally {
         db.close()
       }
@@ -404,6 +406,8 @@ describe("prepareWorkspaceState", () => {
     const db = new Database(dbFile, { readonly: true })
     try {
       expect(db.query("select 1 from sqlite_schema where name = 'event_session_type_position_idx'").get()).not.toBeNull()
+      // Only Reclaim storage and `flywheel events maintain` build it, on a closed store.
+      expect(hasRequestIndex(db)).toBe(false)
     } finally {
       db.close()
     }

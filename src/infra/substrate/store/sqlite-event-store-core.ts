@@ -10,6 +10,7 @@ import { assertSessionContentNodeChildren, assertSessionContentReferenceSync, pa
 import { sessionContentReferencesIn } from "../stored-images.js"
 import { assertMutationEvidence, assertMutationFileEvidence } from "../file-mutations/mutation-evidence.js"
 import { isRecord } from "../../guards/record.js"
+import { DebugLog } from "../../diagnostics/debug-log.js"
 
 export interface SqliteEventInsert extends GuardedEventStoreAppend {
   readonly id: string
@@ -359,6 +360,51 @@ export function buildMissingSessionTypeIndex(dbFile: string, onBuild: () => void
   }
 }
 
+/** The request id of a fact, as the request-id index keys it. A reader's
+ *  query repeats this text byte for byte, because SQLite uses an expression
+ *  index only for the identical expression. A payload that is not JSON reads
+ *  as no request id, so it never fails an insert or the index build. */
+export const REQUEST_ID_EXPRESSION = "json_extract(case when json_valid(payload) then payload else '{}' end,'$.requestId')"
+
+const REQUEST_INDEX = "event_request_idx"
+
+/** The one index on the primary store that ARCH-SUBSTRATE-020 allows beyond
+ *  its own lookups: the facts of one provider request, newest first. */
+const CREATE_REQUEST_INDEX = `create index if not exists ${REQUEST_INDEX} on event(${REQUEST_ID_EXPRESSION}, position) where ${REQUEST_ID_EXPRESSION} is not null`
+
+/** True when the store open on `db` has the request-id index. */
+export function hasRequestIndex(db: Database): boolean {
+  return db.query("select 1 from sqlite_schema where type = 'index' and name = ?").get(REQUEST_INDEX) !== null
+}
+
+export type RequestIndexBuild =
+  | { readonly built: false }
+  | { readonly built: true; readonly rows: number; readonly indexedRows: number; readonly durationMs: number }
+
+/** Builds the request-id index of an existing store and records the build
+ *  once. The build reads every fact and holds the write lock until it ends,
+ *  so only a caller that holds the store closed and exclusively owned calls
+ *  this: Reclaim storage and `flywheel events maintain`. A store that has the
+ *  index, or has no event table or file, builds nothing. */
+export function buildRequestIndex(dbFile: string): RequestIndexBuild {
+  if (!existsSync(dbFile)) return { built: false }
+  admitPrivateDatabaseFiles(dbFile)
+  const db = new Database(dbFile)
+  try {
+    applySqliteBusyTimeout(db, 5000)
+    if (db.query("select 1 from sqlite_schema where type = 'table' and name = 'event'").get() === null || hasRequestIndex(db)) return { built: false }
+    const started = performance.now()
+    db.exec(CREATE_REQUEST_INDEX)
+    const durationMs = Math.round(performance.now() - started)
+    const rows = db.query<{ n: number }, []>("select count(*) as n from event").get()?.n ?? 0
+    const indexedRows = db.query<{ n: number }, []>(`select count(*) as n from event where ${REQUEST_ID_EXPRESSION} is not null`).get()?.n ?? 0
+    DebugLog.record({ type: "event_store.request_index.built", payload: { rows, indexedRows, durationMs } })
+    return { built: true, rows, indexedRows, durationMs }
+  } finally {
+    db.close()
+  }
+}
+
 function initializeSqliteEventStore(db: Database): void {
   db.exec("create table if not exists event_sequence (aggregate_id text primary key, seq integer not null)")
   createInFlightTable(db)
@@ -390,8 +436,12 @@ function initializeSqliteEventStore(db: Database): void {
   db.exec("create index if not exists event_type_idx on event(type, position)")
   db.exec("create index if not exists event_aggregate_position_idx on event(aggregate_id, position)")
   db.exec("create index if not exists event_aggregate_type_position_idx on event(aggregate_id, type, position)")
-  // A store with facts builds this index only in its start's own step.
-  if (db.query("select 1 from event limit 1").get() === null) db.exec(CREATE_SESSION_TYPE_INDEX)
+  // A store with facts builds the session-type index only in its start's own
+  // step, and the request-id index only in `buildRequestIndex`.
+  if (db.query("select 1 from event limit 1").get() === null) {
+    db.exec(CREATE_SESSION_TYPE_INDEX)
+    db.exec(CREATE_REQUEST_INDEX)
+  }
   createEventRewriteGeneration(db)
   createToolContentTable(db)
 }

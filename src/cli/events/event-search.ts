@@ -2,7 +2,7 @@
 
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import { startHardExitClock } from "../../infra/process/workers/hard-exit-clock.js"
-import { listEventTypes, rowActor, rowTimestamp, rowType, searchEvents, type EventSearchQuery } from "../../infra/substrate/store/event-search.js"
+import { listEventTypes, requestIndexMissing, rowActor, rowTimestamp, rowType, searchEvents, type EventSearchQuery } from "../../infra/substrate/store/event-search.js"
 import { analyzeStreamGaps, formatStreamGapReport } from "../../orchestration/session/diagnostics/provider-stream-gaps.js"
 import { formatEventSearchMatch, formatEventTypeSummary, formatReconstruction } from "./event-search-format.js"
 import { existsSync } from "node:fs"
@@ -63,6 +63,7 @@ export async function runEventSearch(args: readonly string[], projectRoot: strin
 }
 
 function printSearchResults(options: EventSearchOptions): void {
+  printRequestIndexHint(options)
   const result = searchEvents(toSearchQuery(options))
   if (!canSearch(result, options)) return
 
@@ -81,6 +82,7 @@ function printSearchResults(options: EventSearchOptions): void {
 }
 
 function printCount(options: EventSearchOptions): void {
+  printRequestIndexHint(options)
   const result = searchEvents({ ...toSearchQuery(options), limit: 0 })
   if (!canSearch(result, options)) return
 
@@ -98,6 +100,13 @@ function printCount(options: EventSearchOptions): void {
   for (const [key, count] of [...counts.entries()].sort((a, b) => b[1] - a[1])) {
     console.log(options.json ? JSON.stringify({ [field]: key, count }) : `${String(count).padStart(7)}  ${key}`)
   }
+}
+
+/** Before the search starts, because an unindexed request search across
+ *  sessions can run into the timeout, which ends the process. */
+function printRequestIndexHint(options: EventSearchOptions): void {
+  if (!options.requestId || options.sessionId || !requestIndexMissing(options.projectRoot)) return
+  console.error("The request-id index is not built; run `flywheel events maintain --build-request-index` while the project is closed for fast --request searches.")
 }
 
 function printTypeSummary(options: EventSearchOptions): void {

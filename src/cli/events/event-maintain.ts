@@ -18,6 +18,7 @@ import {
 } from "../../orchestration/session/persistence/storage/event-store-maintenance.js"
 import { dedupToolContent, type ToolContentDedupResult } from "../../orchestration/workspace-state/migrations/tool-content-dedup.js"
 import { CliArgsError, type CliArgsResult, parseArgsResult } from "../../infra/parsing/cli-args.js"
+import { buildRequestIndex, type RequestIndexBuild } from "../../infra/substrate/store/sqlite-event-store-core.js"
 import { openExistingContainedDirectory } from "../../infra/platform/files/descriptor-directory.js"
 import { FLYWHEEL_DIR_NAME } from "../../infra/platform/files/directory-authorities.js"
 import { acquireProjectStateGeneration, type ProjectStateLease } from "../../orchestration/workspace-state/project-state-lease.js"
@@ -30,6 +31,7 @@ interface MaintainOptions {
   invalidateQueues: boolean
   dedupToolContent: boolean
   vacuum: boolean
+  buildRequestIndex: boolean
   full: boolean
   force: boolean
   json: boolean
@@ -75,7 +77,7 @@ export async function runMaintain(argv: readonly string[], projectRoot: string):
     }
 
     const output: MaintenanceOutput = { dbPath }
-    const writes = options.invalidateQueues || options.prune || options.pruneSuperseded || options.dedupToolContent || options.vacuum || options.full
+    const writes = options.invalidateQueues || options.prune || options.pruneSuperseded || options.dedupToolContent || options.vacuum || options.buildRequestIndex || options.full
     // A write holds the project's state generation exclusively for the whole
     // run, the same window a runtime start takes, so no runtime can have the
     // store open while rows are deleted or rewritten under it. A live runtime
@@ -156,6 +158,12 @@ async function maintain(dbPath: string, stats: EventStoreMaintenanceStats, optio
     output.vacuum = result
     if (!options.json) console.log(formatVacuum(result))
   }
+  // After the vacuum, which would otherwise copy the index it just built.
+  if (options.buildRequestIndex || options.full) {
+    const result = buildRequestIndex(dbPath)
+    output.buildRequestIndex = result
+    if (!options.json) console.log(formatRequestIndex(result))
+  }
   if (options.json) console.log(JSON.stringify(output))
 }
 
@@ -172,6 +180,7 @@ function parseArgsOrThrow(args: string[]): MaintainOptions {
     invalidateQueues: false,
     dedupToolContent: false,
     vacuum: false,
+    buildRequestIndex: false,
     full: false,
     force: false,
     json: false,
@@ -206,6 +215,9 @@ function parseArgsOrThrow(args: string[]): MaintainOptions {
       case "--vacuum":
         options.vacuum = true
         break
+      case "--build-request-index":
+        options.buildRequestIndex = true
+        break
       case "--full":
         options.full = true
         break
@@ -220,7 +232,7 @@ function parseArgsOrThrow(args: string[]): MaintainOptions {
     }
   }
 
-  if (!options.stats && !options.dryRun && !options.prune && !options.pruneSuperseded && !options.invalidateQueues && !options.dedupToolContent && !options.vacuum && !options.full) options.stats = true
+  if (!options.stats && !options.dryRun && !options.prune && !options.pruneSuperseded && !options.invalidateQueues && !options.dedupToolContent && !options.vacuum && !options.buildRequestIndex && !options.full) options.stats = true
   return options
 }
 
@@ -312,6 +324,11 @@ function formatVacuum(result: VacuumResult): string {
   ].join("\n")
 }
 
+function formatRequestIndex(result: RequestIndexBuild): string {
+  if (!result.built) return "Request-id index: already present"
+  return `Request-id index: built over ${result.rows} fact(s), ${result.indexedRows} with a request id, in ${result.durationMs} ms`
+}
+
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   const units = ["KiB", "MiB", "GiB", "TiB"]
@@ -337,7 +354,8 @@ function usage(): string {
     "      --invalidate-superseded-queues  Delete workflow-queue facts whose schema versions are no longer registered.",
     "      --dedup-tool-content          One-time conversion of existing sessions' inline tool text to shared content rows, then a vacuum (forced when facts were rewritten). Safe to re-run (a converted session is a no-op).",
     "      --vacuum                      Run thresholded WAL checkpoint + VACUUM + checkpoint.",
-    "      --full                        Run stats, queue invalidation, both prunes, then thresholded vacuum.",
+    "      --build-request-index         Build the request-id index that stores created before it lack. Safe to re-run.",
+    "      --full                        Run stats, queue invalidation, both prunes, thresholded vacuum, then the request-id index build.",
     "      --force                       Bypass vacuum thresholds when used with --vacuum or --full.",
     "      --json                        Print one JSON object.",
     "  -h, --help                        Show this help.",
