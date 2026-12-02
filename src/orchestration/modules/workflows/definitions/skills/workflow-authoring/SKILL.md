@@ -30,7 +30,7 @@ Discover the work list first: list files, scope the diff, find sources. Pass it 
 
 ## 3. One workflow, one shape
 
-Each shape below is the `phases` list of one workflow, without the `brief` and `output` of each phase. A phase states one `brief` for all of its named agents.
+Each shape below is the `phases` list of one workflow, without the `brief` and `output` of each phase.
 
 | Shape | Phases skeleton |
 |---|---|
@@ -129,9 +129,9 @@ A phase of one agent, a named agent in its long form, and a phase over a list ar
 {{if:subagent&!type:advisor}}
 | `subagents` | Beside `brief`: the personas that the agent may dispatch as subagents, which composing a skill never grants and the skeletons under `references/` omit. |
 {{end}}
-| `writes` | Absent: one transient artifact named after the record id. Durable: `[{ id: <name>, lifetime: durable, supersedes: [] }]`. A transient write takes only absent or empty `supersedes`. Section 7 states who receives each. |
+| `writes` | Absent: one transient artifact named after the record id. Durable: `[{ id: <name>, lifetime: durable, supersedes: [] }]`. A transient write takes only absent or empty `supersedes`. One artifact id has one lifetime. Section 7 states who receives each. |
 | `reads` | Earlier outputs for this agent, by phase or agent id (section 7). |
-| `retry` | `{ max, stuck }`: try a failed handoff again up to `max` times; `stuck: true` stops when the failure repeats word for word. |
+| `retry` | `{ max, stuck }`: `max` attempts in all, so `max: 1` never retries; `stuck: true` stops when the failure repeats word for word. |
 | `max_llm_calls` | LLM calls per run: an integer of at least 1, or `none`. A named agent's value wins. |
 | `model` | A model id, or a tier name `cheap`, `mid`, or `powerful`, that the account can serve. |
 | `effort` | `low`, `medium`, `high`, `xhigh`, `max`, or `ultra`, that the agent's model supports. |
@@ -140,7 +140,7 @@ A brief is inline only. Declare each key marked "Beside `brief`" next to it. Ano
 
 Every agent gets the same tools and system prompt, so siblings share one prompt cache; a brief whose agent must not change project files says so.
 
-Call `models` before setting `model` or `effort`. Read `rows` in `columns` order. Use `id` or `tiers`; `workflowAgentDefault` gives the default. Models list providers, release dates, knowledge cutoffs, input/cached-input/output prices (USD/1M), efforts, and input context tokens. Null means unknown.
+Call `models` before setting `model` or `effort`. Read `rows` in `columns` order. Use `id` or `tiers`; `workflowAgentDefault` gives the default. Rows give provider, release date, knowledge cutoff, input/cached-input/output prices (USD/1M), efforts, and context tokens; null is unknown.
 
 Join `modelTiers` by model id and effort. `qualityTier`, `speedTier`, and `costTier` range from 1 to 10; higher means better quality, faster speed, or lower cost.
 
@@ -153,32 +153,31 @@ Availability can change; launch reports each agent's actual pair.
 
 ### Output fields
 
-A field key matches `[a-z][a-z0-9_]*` and needs `type`. Write a `description` only when the key and type do not say what goes there, such as a unit, a format, or a range. A list item (`of`) takes no `description`. The keys `summary`, `commands_run`, and `files_modified` belong to the handoff envelope, so no field can use them: describe the summary with the top-level `summary` key.
+A field key matches `[a-z][a-z0-9_]*` and needs `type`. Write a `description` only when the key and type do not say what goes there, such as a unit, a format, or a range. Every field takes `optional: true`, `nullable: true`, and `example`, but a list item (`of`) takes no `optional` and no `description`. The keys `summary`, `commands_run`, and `files_modified` belong to the handoff envelope, so no field can use them: describe the summary with the top-level `summary` key.
 
 | Type | Keys |
 |---|---|
-| `string`, `number`, `boolean` | `optional: true`, `nullable: true`, `example` |
+| `string`, `number`, `boolean`, `quote` | none |
 | `enum` | `values` (required) |
 | `path` | `exists: false` |
-| `quote` | `optional: true`, `nullable: true` |
 | `list` | `of` (required), `min`, `max`, `unique` |
 | `object` | `fields` (required) |
 | `variant` | `tag`, `cases` (both required) |
 
-A list that a phase runs `over`, that a repeat runs `each` item of, or that a `dedupe` or `top` join reads as `items`, can leave out `max` and `unique`:
+A list that a phase runs `over`, that a repeat runs `each` item of, or that a `dedupe` or `top` join reads as `items`, can leave out `max`, and `unique` except under `reassess`:
 
-- Without `max`, a list of the launch input has one agent, or one round, for each item that the launch passes. Any other such list holds its agent to at most 100 items, and the launch warns. Declare `max` to set another limit, or when the default worst case is above the ceiling.
+- A list of the launch input has one agent, or one round, for each item that the launch passes; its `max` only caps what the launch accepts. Without `max`, any other such list holds its agent to at most 100 items, and the launch warns. Declare `max` to set another limit, or when the default worst case is above the ceiling.
 - Without `unique`, each item is known by its position, such as `01`, and can be any value. A string item names its agent. Declare `unique: <key>`, a required string field of object items, when a later agent must know which item a join entry came from, such as the `branch` of a `dedupe` entry, or when a `coverage` join names `exclusions`.
 
 ## 6. Phases
 
-`phases` lists phases and repeats. Each element has one discriminating key, and a refusal states only what that kind needs. A phase starts when the phase before it finishes. The only overlap is a stream phase, whose agents follow the agents of the phase before it one by one.
+`phases` lists phases and repeats. Each element has one discriminating key. A phase starts when the phase before it finishes. The only overlap is a stream phase, whose agents follow the agents of the phase before it one by one.
 
 ### Phase and repeat keys
 
 | Element | Status | Keys | Meaning |
 |---|---|---|---|
-| `phase` | shipped | `phase`, `if`, `over`, `label`, `votes`, `join`, `agents`, and the record keys of section 5 | One phase. Without `agents` or `over`, it runs one agent. With `agents`, it runs each named agent at the same time. With `over`, it runs one agent for each item of a list. Never two of these. |
+| `phase` | shipped | `phase`, `if`, `over`, `label`, `votes`, `join`, `agents`, and the record keys of section 5 | One phase: one agent, each named agent of `agents` at the same time, or one agent for each item of `over`, never two of these. |
 | `repeat` | shipped | `repeat`, `phases` | A block that runs its own `phases` in rounds: `{ while, max, stuck }` while a field is not empty, or `{ each, reassess }` once for each item of a list. A repeat has no agent of its own and holds no repeat. |
 | `plan` | gated by Gate A | none yet | A proposed subtree that the run admits and verifies before it commits it. Strict decoding refuses it like any unknown key. |
 
@@ -187,7 +186,7 @@ An agent outside a list that fails after its `retry` fails its phase once its ot
 ### Named agents
 
 - `agents` names at least two agents. Each element is a name, or `{ agent: <name>, ... }` with its own record keys.
-- A named agent runs its own `runs` or `brief`, else the phase's, else the brief named after it. Each record key of the phase applies to each of its agents, and an agent's own value wins.
+- A named agent runs its own `runs` or `brief`, else the phase's. Each record key of the phase applies to each of its agents, and an agent's own value wins.
 - Named phases and phases over a list default to `collect`. The next phase receives the join with every handoff, labeled by agent id. A `reads` can name the phase or one agent.
 - An explicit `join` replaces the default and needs the same contract for each field that its reducer reads. Omit a bare `join: { reducer: collect }`.
 
@@ -214,11 +213,11 @@ An agent outside a list that fails after its `retry` fails its phase once its ot
 
 | Key | Meaning |
 |---|---|
-| `repeat.while` | `<phase>.<field>` of a phase of the repeat: a field of a phase of one agent, or a list field of the join of a phase over a list. Another round starts while the field is not empty. |
+| `repeat.while` | `<phase>.<field>` of a phase of the repeat: a field of a phase of one agent, or a list field of the `dedupe` join of a phase over a list. Another round starts while the field is not empty. |
 | `repeat.max` | Required with `while`: the most rounds. The repeat ends on the check of round `max`: the phases after it do not run, and the run does not fail. |
 | `repeat.stuck` | With `while`: stop when the field equals the previous round's. A list field of a join takes no `stuck`. |
 | `repeat.each` | `input.<field>` or `<earlier phase>.<field>`, a list: one round for each item, one after another. Each agent of a round receives the round's item. |
-| `repeat.reassess` | With `each`: the last phase of the repeat, with one agent, whose brief declares no output. After each round it can drop, replace, or insert the remaining items. |
+| `repeat.reassess` | With `each`: the last phase of the repeat, with one agent, whose brief declares no output. After each round it can drop, replace, or insert the remaining items. The `each` list declares `unique: id` of a required string `id`. |
 
 - Inside a repeat, a name refers to the same round; a `reads` of a later phase of it gets the previous round. Outside it, a phase of the repeat means its output in every round, round 1 first, without a round that skipped it. A phase after a repeat receives the output of the repeat's last phase.
 - A `while` on a list of a `dedupe` join repeats until a round keeps nothing new, or `max` rounds (`examples/loop-until-dry.workflow.yaml`). `dedupe@2` drops keys that earlier rounds saw, so each agent writes one key per item (section 10). A round with a failed agent is not dry.
@@ -256,7 +255,7 @@ A join is not correct for a transform of each item, or because the phases feel s
 
 `guardrails.max_mutations_per_attempt` (1 to 10, default 3) caps the item changes of one reassess attempt, and `guardrails.max_inserts` (0 to 500, default 20) caps what a run adds after launch.
 
-The worst case is the most attempts that the run can hold. Count each agent and named agent once, and each phase over a list as its items times the phases of its stream, times its `votes`. A list counts its items as section 5 states, and `references/reducers.md` states the `max` of each join output. A phase with `if` counts as if it runs, each `retry` adds its extra attempts, a `while` repeat counts `max` rounds, an `each` repeat one round for each item, and a reassess up to `max_inserts`. The review-changes example with 20 files counts 20 reviews, 20 x 20 = 400 checks, and 1 report: 421.
+The worst case is the most attempts that the run can hold. Count each agent and named agent once, and each phase over a list as its items times the phases of its stream, times its `votes`. A list counts its items as section 5 states, and `references/reducers.md` states the `max` of each join output. A phase with `if` counts as if it runs, `retry` counts `max` attempts per agent, a `while` repeat counts `max` rounds, an `each` repeat one round for each item, and a reassess up to `max_inserts`. The review-changes example with 20 files counts 20 reviews, 20 x 20 = 400 checks, and 1 report: 421.
 
 `guardrails.max_attempts` caps the worst case of one run; a file that a chat launches needs none. A worst case over the ceiling is refused: set a lower list `max` to fit.
 
