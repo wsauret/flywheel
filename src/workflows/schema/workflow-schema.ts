@@ -361,7 +361,7 @@ export function isStreamOver(over: string): boolean {
  *  one agent, a list phase, or a named agent. Its key is the phase id or the
  *  named agent's id. `keys` are its own record keys, a named agent's on top
  *  of its phase's defaults. `briefName` is the name its brief resolves by,
- *  undefined for a named agent that neither it nor its phase gives a brief. */
+ *  undefined for a record that neither it nor its phase gives a brief. */
 export interface AgentRecordRef {
   readonly definitionId: string;
   readonly kind: PhaseKind;
@@ -424,14 +424,16 @@ export function agentRecords(workflow: Pick<WorkflowDefinition, "phases">): Read
     const kind = phaseKind(phase);
     if (kind !== "named") {
       if (!records.has(phase.phase)) {
+        // A phase's own inline brief is the only brief named after it.
+        const ownBrief = phase.brief !== undefined ? phase.phase : undefined;
         records.set(phase.phase, {
           definitionId: phase.phase,
           kind,
           phase,
           location,
           keys: ownRecordKeys(phase),
-          briefName: phase.brief !== undefined ? phase.phase : phase.runs ?? phase.phase,
-          defaultBriefName: phase.phase,
+          briefName: ownBrief ?? phase.runs,
+          defaultBriefName: ownBrief,
         });
       }
       return;

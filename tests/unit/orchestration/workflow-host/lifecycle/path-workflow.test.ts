@@ -303,7 +303,7 @@ describe("the content of a workflow file", () => {
 
     expect(refused.reason).toBe("the file is not valid")
     expect(refused.diagnostics).toContainEqual(expect.objectContaining({ file: "scratch/workflows/survey.workflow.yaml", keyPath: "phases.0.retries" }))
-    expect(refused.diagnostics?.some(({ keyPath }) => keyPath === "phases.2.runs")).toBe(!malformed)
+    expect(refused.diagnostics?.some(({ keyPath, message }) => keyPath === "phases.2" && message.includes("states no brief"))).toBe(!malformed)
     if (malformed) expect(refused.diagnostics).toContainEqual(expect.objectContaining({ keyPath: "name", message: "Expected string" }))
 
     // An element with the keys of both kinds is the kind that its

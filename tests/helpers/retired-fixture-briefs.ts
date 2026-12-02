@@ -35,13 +35,16 @@ export function retiredFixtureWorkflow(revision: Pick<ProjectDefinitionRegistryR
   const stated = new Set(workflow.phases.flatMap((entry) => isRepeat(entry) ? entry.phases : [entry]).filter(({ brief }) => brief !== undefined).map(({ phase }) => phase));
   const inline = (phase: WorkflowPhase): WorkflowPhase => {
     const record = records.get(phase.phase);
-    if (record?.briefName === undefined) throw new Error(`Historical fixture has no record ${phase.phase} that runs a brief`);
+    if (record === undefined) throw new Error(`Historical fixture has no record ${phase.phase}`);
+    // A phase of a build that shipped briefs, with neither brief nor runs,
+    // ran the shipped brief named after it.
+    const briefName = record.briefName ?? record.definitionId;
     // A step that held its instructions is already an inline brief.
-    if (stated.has(record.briefName)) return phase;
+    if (stated.has(briefName)) return phase;
     const stepId = workflow.retiredStepGrammar?.stepIds.get(record.definitionId);
     const step = stepId === undefined ? undefined : workflow.retiredStepGrammar?.workflow.steps[stepId];
     const path = step?.file?.replace(/^bundled:steps\//u, "briefs/")
-      ?? `briefs/${record.briefName.includes(".") ? record.briefName : `${id}.${record.briefName}`}.md`;
+      ?? `briefs/${briefName.includes(".") ? briefName : `${id}.${briefName}`}.md`;
     const parsed = parseFrontmatter(readFileSync(join(dir, path), "utf8"));
     if (!parsed) throw new Error(`Historical fixture brief ${path} has no frontmatter`);
     const content = Schema.decodeUnknownSync(historicalBrief)(parsed.frontmatter);

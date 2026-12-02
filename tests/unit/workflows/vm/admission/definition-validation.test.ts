@@ -121,6 +121,13 @@ describe("validateDefinitionSet", () => {
     expect(() => phaseMessages([{ phase: "pair", agents: ["one", { agent: "two", brief: "Two." }] }])).toThrow(
       'Workflow "wf" agent "one": states no brief, and neither does its phase; write brief or runs beside the agent or on its phase',
     );
+    // A phase's inline brief is the only brief named after it, so a phase of
+    // one agent or over a list with neither brief nor runs has none.
+    for (const solo of [{ phase: "solo" }, { phase: "each", over: "plan.milestones" }]) {
+      expect(() => phaseMessages([phase("plan", fields({ milestones })), solo])).toThrow(
+        `Workflow "wf" agent "${solo.phase}": states no brief; write brief or runs on the phase`,
+      );
+    }
   });
 
   it("keeps a reused inline brief's output with its declaration", () => {

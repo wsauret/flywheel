@@ -230,7 +230,14 @@ function loadBrief(
   const { workflow } = context;
   const name = record.briefName;
   const retired = workflow.retiredStepGrammar;
-  if (name === undefined) throw new Error("states no brief, and neither does its phase; write brief or runs beside the agent or on its phase");
+  if (name === undefined) {
+    if (record.kind === "named") throw new Error("states no brief, and neither does its phase; write brief or runs beside the agent or on its phase");
+    // A saved file of a build that shipped briefs ran the shipped brief
+    // named after a phase with neither brief nor runs.
+    const former = `${workflow.id}.${record.definitionId}`;
+    if (FORMER_STEP_SKILLS.has(former)) throw new Error(`states no brief, so it ran the brief "${former}", which Flywheel no longer ships; write the brief inline`);
+    throw new Error("states no brief; write brief or runs on the phase");
+  }
   if (name.startsWith("skill:")) {
     const skill = name.slice("skill:".length);
     throw new Error(`runs "${name}"; a workflow no longer runs a skill as a brief; write the brief inline and add dependencies: [${skill}]`);

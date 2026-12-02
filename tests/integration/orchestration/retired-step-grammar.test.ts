@@ -232,6 +232,6 @@ describe("a saved file of the retired step grammar, by conversion rule", () => {
     const dir = temporary("flywheel-retired-brief-")
     writeFileSync(join(dir, `${workflowId}.yaml`), JSON.stringify({ id: workflowId, name: "Kept", phases: [{ phase }] }))
     const kept = loadWorkflowDefinitions(dir, "project", undefined, undefined, revision.skills)
-    expect(kept.errors.map(({ message }) => message)).toEqual([`Workflow "${workflowId}" agent "${phase}": runs brief "${id}", which Flywheel no longer ships; write the brief inline`])
+    expect(kept.errors.map(({ message }) => message)).toEqual([`Workflow "${workflowId}" agent "${phase}": states no brief, so it ran the brief "${id}", which Flywheel no longer ships; write the brief inline`])
   })
 })

@@ -411,16 +411,12 @@ class Converter {
       if (step.agents !== undefined) phase.subagents = step.agents;
       return phase;
     }
+    // A step without instructions ran the brief its file names, else the
+    // brief named after the step. A phase runs no brief by its own name, so
+    // the phase names that brief.
     const file = step.file ?? "";
-    if (file.startsWith(BUNDLED_STEP_PREFIX) && file.endsWith(".md") && !file.slice(BUNDLED_STEP_PREFIX.length).includes("/")) {
-      const brief = file.slice(BUNDLED_STEP_PREFIX.length, -".md".length);
-      if (brief !== key) phase.runs = brief;
-      return phase;
-    }
-    if (!first) {
-      phase.runs = stepId;
-      return phase;
-    }
+    const bundled = file.startsWith(BUNDLED_STEP_PREFIX) && file.endsWith(".md") && !file.slice(BUNDLED_STEP_PREFIX.length).includes("/");
+    phase.runs = bundled ? file.slice(BUNDLED_STEP_PREFIX.length, -".md".length) : stepId;
     return phase;
   }
 
