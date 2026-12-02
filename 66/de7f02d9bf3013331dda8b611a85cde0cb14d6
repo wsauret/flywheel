@@ -1,0 +1,16 @@
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/SKILL.md
+  h_4b47e9e4a8b456 33,132,134,143,156,160,167,169,174,180,189,216,220,258
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/references/reducers.md
+  h_4b47e9e4a8b456 5,14,33,45
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "66de7f02d9bf3013331dda8b611a85cde0cb14d6",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
