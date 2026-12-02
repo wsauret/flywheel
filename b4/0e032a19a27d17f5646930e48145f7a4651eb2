@@ -1,0 +1,28 @@
+src/workflows/definitions/brief.ts
+  h_4b47e9e4a8b456 233-240
+src/workflows/schema/retired-step-grammar/convert.ts
+  h_4b47e9e4a8b456 414-416,418-419
+src/workflows/schema/workflow-schema.ts
+  h_4b47e9e4a8b456 364,427-428,435-436
+tests/helpers/retired-fixture-briefs.ts
+  h_4b47e9e4a8b456 38-41,43,47
+tests/integration/orchestration/retired-step-grammar.test.ts
+  h_4b47e9e4a8b456 235
+tests/unit/orchestration/workflow-host/lifecycle/path-workflow.test.ts
+  h_4b47e9e4a8b456 306
+tests/unit/workflows/schema/retired-step-grammar.test.ts
+  h_4b47e9e4a8b456 12-20
+tests/unit/workflows/vm/admission/definition-validation.test.ts
+  h_4b47e9e4a8b456 124-130
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b40e032a19a27d17f5646930e48145f7a4651eb2",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
