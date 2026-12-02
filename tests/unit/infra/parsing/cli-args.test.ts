@@ -81,33 +81,65 @@ describe("cli args errors-as-values", () => {
     }
   })
 
-  test("event-search parseArgs refuses the filters --gaps ignores and names the ones it takes", () => {
-    const accepted = parseEventSearchArgs(["--gaps", "--session", "s", "--request", "r", "--since", "1", "--until", "2", "--json"])
-    expect(accepted.ok).toBe(true)
-    const filters = "its only filters are --session, --request, --since, and --until"
-    for (const [argv, ignored] of [
-      [["--gaps", "stall"], "a pattern"],
-      [["--gaps", "-t", "log.info"], "--type"],
-      [["--gaps", "--actor", "provider"], "--actor"],
-      [["--gaps", "--errors"], "--errors"],
-      [["--gaps", "--after", "5"], "--after"],
-      [["--gaps", "--around", "5", "-C", "2"], "--around or --context"],
-      [["--gaps", "-n", "2", "stall"], "a pattern or --limit"],
-    ] as const) {
-      const rejected = parseEventSearchArgs([...argv])
-      expect(!rejected.ok && rejected.error.message).toBe(`--gaps does not take ${ignored}; ${filters}.`)
+  test("event-search parseArgs keeps every valid invocation of each mode", () => {
+    for (const argv of [
+      ["--session", "s", "-t", "model.*", "--actor", "a", "--errors", "--regex", "--case-sensitive", "--latest", "--after", "3",
+        "-n", "5", "--request", "r", "--since", "1", "--until", "2", "--show-gaps", "--include-snapshots", "--json", "--timeout", "9", "x"],
+      ["--session", "s", "--around", "5", "-C", "2", "x"],
+      ["--count", "type", "--session", "s", "-t", "log.*", "--actor", "a", "--errors", "--regex", "--case-sensitive", "--request", "r",
+        "--since", "1", "--until", "2", "--after", "3", "--include-snapshots", "--json", "x"],
+      ["--count", "actor", "--around", "5", "--context", "2"],
+      ["--reconstruct", "r", "--session", "s", "--json", "--timeout", "9"],
+      ["--gaps", "--session", "s", "--request", "r", "--since", "1", "--until", "2", "--json"],
+      ["--list-types", "--session", "s", "-t", "log.*", "--actor", "a", "--since", "1", "--until", "2", "--after", "3", "--json"],
+      ["--list-types", "--around", "5", "-C", "2"],
+      ["--count", "--", "--gaps"],
+    ]) {
+      const result = parseEventSearchArgs(argv)
+      expect(result.ok ? "ok" : result.error.message).toBe("ok")
     }
   })
 
-  test("event-search parseArgs refuses the options --list-types ignores", () => {
-    const filters = "its only filters are --session, --type, --actor, --since, --until, --after, --around, and --context"
-    for (const [argv, ignored] of [
-      [["--list-types", "--limit", "5"], "--limit"],
-      [["--list-types", "-n", "5"], "--limit"],
-      [["--list-types", "--errors", "--request", "r", "x"], "a pattern, --errors, or --request"],
+  test("event-search parseArgs refuses each option the selected mode ignores and names the ones it takes", () => {
+    const gaps = "--gaps takes only --session, --request, --since, --until, --json, and --timeout."
+    const listTypes = "--list-types takes only --session, --type, --actor, --since, --until, --after, --around, -C, --json, and --timeout."
+    const count = "--count takes only a pattern, --session, --type, --actor, --errors, --regex, --case-sensitive, --request, --since, --until, "
+      + "--after, --around, -C, --include-snapshots, --json, and --timeout."
+    const reconstruct = "--reconstruct takes only --session, --json, and --timeout."
+    for (const [argv, message] of [
+      [["--gaps", "stall"], `--gaps does not take a pattern; ${gaps}`],
+      [["--gaps", "-t", "log.info"], `--gaps does not take -t; ${gaps}`],
+      [["--gaps", "--around", "5", "--context", "2"], `--gaps does not take --around or --context; ${gaps}`],
+      [["--gaps", "--latest", "--show-gaps", "--include-snapshots"], `--gaps does not take --latest, --show-gaps, or --include-snapshots; ${gaps}`],
+      [["--list-types", "-n", "5"], `--list-types does not take -n; ${listTypes}`],
+      [["--list-types", "--errors", "--request", "r", "x"], `--list-types does not take a pattern, --errors, or --request; ${listTypes}`],
+      [["--list-types", "--latest", "--show-gaps", "--include-snapshots", "--regex", "--case-sensitive"],
+        `--list-types does not take --latest, --show-gaps, --include-snapshots, --regex, or --case-sensitive; ${listTypes}`],
+      [["--count", "--limit", "5"], `--count does not take --limit; ${count}`],
+      [["--count", "type", "--latest", "--show-gaps"], `--count does not take --latest or --show-gaps; ${count}`],
+      [["--reconstruct", "r", "-s", "s", "x", "--request", "q"], `--reconstruct does not take a pattern or --request; ${reconstruct}`],
     ] as const) {
       const rejected = parseEventSearchArgs([...argv])
-      expect(!rejected.ok && rejected.error.message).toBe(`--list-types does not take ${ignored}; ${filters}.`)
+      expect(rejected.ok ? "ok" : rejected.error.message).toBe(message)
+    }
+  })
+
+  test("event-search parseArgs refuses two modes, and --around with --after", () => {
+    for (const [argv, message] of [
+      [["--gaps", "--list-types"], "--gaps and --list-types cannot be combined; give one mode."],
+      [["--count", "--reconstruct", "r"], "--count and --reconstruct cannot be combined; give one mode."],
+      [["--list-types", "--count", "--gaps"], "--list-types, --count, and --gaps cannot be combined; give one mode."],
+      [["--around", "5", "--after", "3"], "--around and --after cannot be combined."],
+    ] as const) {
+      const rejected = parseEventSearchArgs([...argv])
+      expect(rejected.ok ? "ok" : rejected.error.message).toBe(message)
+    }
+  })
+
+  test("event-search parseArgs lets --help win over a refused combination", () => {
+    for (const argv of [["--gaps", "--list-types", "-h"], ["--count", "--limit", "5", "--help"], ["--around", "1", "--after", "2", "-h"]]) {
+      const result = parseEventSearchArgs(argv)
+      expect(result.ok && result.options.help).toBe(true)
     }
   })
 
@@ -117,11 +149,18 @@ describe("cli args errors-as-values", () => {
     expect(result.ok && result.options.limit).toBe(80)
   })
 
-  test("event-search usage states how -- ends options and what --gaps and --list-types take", () => {
+  test("event-search usage states how -- ends options and what each mode takes", () => {
     const usage = eventSearchUsage()
     expect(usage).toContain("every later argument is the pattern; later options are not read")
-    expect(usage).toContain("Takes only --session, --request, --since, --until, and --json.")
-    expect(usage).toContain("Takes only --session, --type, --actor, --since, --until, --after, --around, -C, and --json.")
+    expect(usage).toContain("Takes only --session, --request, --since, --until, --json, and --timeout.")
+    expect(usage).toContain("Takes only --session, --type, --actor, --since, --until, --after, --around, -C, --json, and --timeout.")
+    expect(usage).toContain("Takes only --session, --json, and --timeout.")
+    expect(usage).toContain("Takes only a pattern, --session, --type, --actor, --errors, --regex, --case-sensitive, --request, --since, --until,")
+  })
+
+  test("event-search usage scopes the --request example to a session, because payload request ids are not indexed", () => {
+    expect(eventSearchUsage()).toContain("flywheel events search --session <sessionId> --request <requestId> --show-gaps")
+    expect(eventSearchUsage()).not.toContain("flywheel events search --request <requestId>")
   })
 
   test("event-search usage documents the canonical installed command", () => {

@@ -55,7 +55,8 @@ function parseArgsOrThrow(args: string[]): CliOptions {
     timeoutSeconds: 30,
   }
   const patternParts: string[] = []
-  const given = new Set<string>()
+  /** Canonical option name to the spelling the person typed first. */
+  const given = new Map<string, string>()
   let positional = false
 
   for (let index = 0; index < args.length; index++) {
@@ -67,7 +68,8 @@ function parseArgsOrThrow(args: string[]): CliOptions {
       continue
     }
 
-    if (arg.startsWith("-")) given.add(OPTION_ALIASES.get(arg) ?? arg)
+    const option = OPTION_ALIASES.get(arg) ?? arg
+    if (arg.startsWith("-") && arg !== "--" && !given.has(option)) given.set(option, arg)
     switch (arg) {
       case "--":
         positional = true
@@ -158,36 +160,68 @@ function parseArgsOrThrow(args: string[]): CliOptions {
   }
 
   if (patternParts.length > 0) options.pattern = patternParts.join(" ")
-  for (const mode of NARROW_MODES) {
-    if (!given.has(mode.option)) continue
-    const ignored = [...(options.pattern ? ["a pattern"] : []), ...mode.ignores.filter((option) => given.has(option))]
-    if (ignored.length > 0) {
-      throw new CliArgsError(`${mode.option} does not take ${orList(ignored)}; its only filters are ${mode.filters}.`)
-    }
-  }
+  if (!options.help) refuseIgnoredOptions(given, options.pattern !== undefined)
   return options
 }
 
 const OPTION_ALIASES = new Map([["-h", "--help"], ["-s", "--session"], ["-t", "--type"], ["-n", "--limit"], ["-C", "--context"]])
 
-/** Modes that read only some filters. Each refuses the ones it would ignore, so
- *  output that a filter did not shape never looks as if it did. */
-const NARROW_MODES = [
-  {
-    option: "--list-types",
-    ignores: ["--errors", "--request", "--limit"],
-    filters: "--session, --type, --actor, --since, --until, --after, --around, and --context",
-  },
-  {
-    option: "--gaps",
-    ignores: ["--type", "--actor", "--errors", "--after", "--around", "--context", "--limit"],
-    filters: "--session, --request, --since, and --until",
-  },
-] as const
+const PATTERN = "a pattern"
+
+/** The options each mode reads, spelled as the help spells them. A mode refuses
+ *  every other option, so output that an option did not shape never looks as if
+ *  it did. A plain search reads every option that selects no mode. */
+const MODE_OPTIONS = {
+  "--list-types": ["--session", "--type", "--actor", "--since", "--until", "--after", "--around", "-C", "--json", "--timeout"],
+  "--gaps": ["--session", "--request", "--since", "--until", "--json", "--timeout"],
+  "--count": [
+    PATTERN, "--session", "--type", "--actor", "--errors", "--regex", "--case-sensitive", "--request", "--since", "--until",
+    "--after", "--around", "-C", "--include-snapshots", "--json", "--timeout",
+  ],
+  "--reconstruct": ["--session", "--json", "--timeout"],
+} as const
+
+type Mode = keyof typeof MODE_OPTIONS
+
+function refuseIgnoredOptions(given: ReadonlyMap<string, string>, hasPattern: boolean): void {
+  const modes = [...given.keys()].filter((option): option is Mode => option in MODE_OPTIONS)
+  if (modes.length > 1) throw new CliArgsError(`${andList(modes.map((mode) => given.get(mode) ?? mode))} cannot be combined; give one mode.`)
+  if (given.has("--around") && given.has("--after")) {
+    throw new CliArgsError(`${given.get("--around")} and ${given.get("--after")} cannot be combined.`)
+  }
+  const mode = modes[0]
+  if (!mode) return
+  const accepted: readonly string[] = MODE_OPTIONS[mode]
+  const ignored = [
+    ...(hasPattern && !accepted.includes(PATTERN) ? [PATTERN] : []),
+    ...[...given].filter(([option]) => option !== mode && option !== "--help" && !accepted.includes(helpSpelling(option)))
+      .map(([, typed]) => typed),
+  ]
+  if (ignored.length > 0) {
+    throw new CliArgsError(`${mode} does not take ${orList(ignored)}; ${mode} takes only ${andList(MODE_OPTIONS[mode])}.`)
+  }
+}
+
+function helpSpelling(option: string): string {
+  return option === "--context" ? "-C" : option
+}
 
 function orList(items: readonly string[]): string {
-  if (items.length <= 2) return items.join(" or ")
-  return `${items.slice(0, -1).join(", ")}, or ${items.at(-1)}`
+  return joinList(items, "or")
+}
+
+function andList(items: readonly string[]): string {
+  return joinList(items, "and")
+}
+
+function joinList(items: readonly string[], conjunction: "and" | "or"): string {
+  if (items.length <= 2) return items.join(` ${conjunction} `)
+  return `${items.slice(0, -1).join(", ")}, ${conjunction} ${items.at(-1)}`
+}
+
+/** The help line under a mode option. */
+function modeHelp(mode: Mode): string {
+  return `                            Takes only ${andList(MODE_OPTIONS[mode])}.`
 }
 
 function parseNonNegativeInt(value: string, flag: string): number {
@@ -211,6 +245,8 @@ export function eventSearchUsage(): string {
     "facts in .flywheel/flywheel.sqlite (tagged store) and diagnostics records in",
     ".flywheel/log/*.jsonl (tagged log, including Log output as log.<level>).",
     "",
+    "--list-types, --gaps, --count, and --reconstruct each select a mode; give at most one.",
+    "",
     "Options:",
     "  -s, --session <id>         Restrict to one session id.",
     "  -t, --type <pattern>       Restrict event types in both sources. Repeatable. Supports * glob or substring.",
@@ -223,19 +259,22 @@ export function eventSearchUsage(): string {
     "      --after <position>    Start after a store position; log records after the timestamp of the",
     "                            last store row at or before it.",
     "      --around <position>   Search near a store position; log records inside the window's time span.",
+    "                            Not with --after.",
     "  -C, --context <count>     Store-row radius for --around. Default: 20.",
     "  -n, --limit <count>        Maximum matches. Use 0 for no limit. Default: 80.",
     "      --gaps                Analyze stream silences (warmup + inter-delta gaps).",
-    "                            Takes only --session, --request, --since, --until, and --json.",
+    modeHelp("--gaps"),
     "      --request <id>        Restrict to one model request id.",
     "      --since <time>        Only events at/after epoch ms or ISO 8601 timestamp.",
     "      --until <time>        Only events at/before epoch ms or ISO 8601 timestamp.",
     "      --show-gaps           Append +<ms> since the previous match to each line.",
-    "      --count [type|actor]  Count matches, optionally grouped by type or actor.",
+    "      --count [type|actor]  Count every match, optionally grouped by type or actor.",
+    modeHelp("--count"),
     "      --list-types          Print event type counts with the source(s) each type appears in.",
-    "                            Takes only --session, --type, --actor, --since, --until, --after, --around, -C, and --json.",
+    modeHelp("--list-types"),
     "      --include-snapshots   Include derived snapshot facts in broad searches.",
     "      --reconstruct <id>    Rebuild the full prompt for a request id (needs --session).",
+    modeHelp("--reconstruct"),
     "      --json                Print JSON lines.",
     `      --timeout <seconds>   End the search after this long. Default: 30. Maximum: ${MAX_TIMEOUT_SECONDS}.`,
     "      --                    End of options: every later argument is the pattern; later options are not read.",
@@ -255,7 +294,7 @@ export function eventSearchUsage(): string {
     "  flywheel events search --type log.error --latest --limit 20",
     "  flywheel events search --session <sessionId> --reconstruct <requestId>",
     "  flywheel events search --session <sessionId> --gaps",
-    "  flywheel events search --request <requestId> --show-gaps",
+    "  flywheel events search --session <sessionId> --request <requestId> --show-gaps",
     "  flywheel events search --since 2026-06-02T18:00:00Z --count type",
     "  flywheel events search --list-types",
   ].join("\n")

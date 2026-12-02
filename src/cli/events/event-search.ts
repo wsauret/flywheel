@@ -94,7 +94,7 @@ function printCount(options: EventSearchOptions): void {
 
   const field = options.countField
   if (!field) {
-    console.log(`${result.matches.length} match(es) in ${describeSources(result)}`)
+    console.log(options.json ? JSON.stringify({ count: result.matches.length }) : `${result.matches.length} match(es) in ${describeSources(result)}`)
     return
   }
 
@@ -104,7 +104,7 @@ function printCount(options: EventSearchOptions): void {
     counts.set(key, (counts.get(key) ?? 0) + 1)
   }
   for (const [key, count] of [...counts.entries()].sort((a, b) => b[1] - a[1])) {
-    console.log(`${String(count).padStart(7)}  ${key}`)
+    console.log(options.json ? JSON.stringify({ [field]: key, count }) : `${String(count).padStart(7)}  ${key}`)
   }
 }
 
