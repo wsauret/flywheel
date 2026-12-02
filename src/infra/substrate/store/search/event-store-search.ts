@@ -1,11 +1,11 @@
 import { Database } from "bun:sqlite"
 import * as fs from "node:fs"
-import { rowToStoredFact, type EventRow } from "./event-row.js"
-import type { StoredFact } from "./event-store-types.js"
-import { hydrateToolContentFact } from "./tool-content-hydration.js"
+import { rowToStoredFact, type EventRow } from "../event-row.js"
+import type { StoredFact } from "../event-store-types.js"
+import { hydrateToolContentFact } from "../tool-content-hydration.js"
 import { heapPop, heapPush } from "./binary-heap.js"
-import { hasRequestIndex, REQUEST_ID_EXPRESSION } from "./sqlite-event-store-core.js"
-import type { EventScanFilter } from "../../diagnostics/event-scan-filter.js"
+import { hasRequestIndex, REQUEST_ID_EXPRESSION } from "../sqlite-event-store-core.js"
+import type { EventScanFilter } from "../../../diagnostics/event-scan-filter.js"
 
 export interface EventTypeSummary {
   type: string

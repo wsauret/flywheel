@@ -2,7 +2,7 @@
 
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import { startHardExitClock } from "../../infra/process/workers/hard-exit-clock.js"
-import { listEventTypes, requestIndexMissing, rowActor, rowTimestamp, rowType, searchEvents, type EventSearchQuery } from "../../infra/substrate/store/event-search.js"
+import { listEventTypes, requestIndexMissing, rowActor, rowTimestamp, rowType, searchEvents, type EventSearchQuery } from "../../infra/substrate/store/search/event-search.js"
 import { analyzeStreamGaps, formatStreamGapReport } from "../../orchestration/session/diagnostics/provider-stream-gaps.js"
 import { formatEventSearchMatch, formatEventTypeSummary, formatReconstruction } from "./event-search-format.js"
 import { existsSync } from "node:fs"

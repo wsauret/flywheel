@@ -1,4 +1,4 @@
-import { searchEvents, type EventSearchQuery } from "../../../infra/substrate/store/event-search.js"
+import { searchEvents, type EventSearchQuery } from "../../../infra/substrate/store/search/event-search.js"
 import type { StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import { formatDuration } from "../../../protocol/client/format.js"
 import { canonicalProviderStreamSummary, readProviderRequestAuditFact, type ProviderRequestAuditFact } from "../runtime-facts/provider-request-audit-facts.js"

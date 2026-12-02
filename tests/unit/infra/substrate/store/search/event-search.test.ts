@@ -3,19 +3,19 @@ import { Database } from "bun:sqlite"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
-import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store"
-import { formatEventSearchMatch } from "../../../../../src/cli/events/event-search-format"
+import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store"
+import { formatEventSearchMatch } from "../../../../../../src/cli/events/event-search-format"
 import {
   listEventTypes,
   rowTimestamp,
   rowType,
   searchEvents,
   type EventSearchRow,
-} from "../../../../../src/infra/substrate/store/event-search"
-import { resolveDebugLogDirectory } from "../../../../../src/infra/diagnostics/debug-log"
-import * as debugLog from "../../../../../src/infra/diagnostics/debug-log"
-import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths"
-import { planStoredImage } from "../../../../../src/infra/substrate/stored-images"
+} from "../../../../../../src/infra/substrate/store/search/event-search"
+import { resolveDebugLogDirectory } from "../../../../../../src/infra/diagnostics/debug-log"
+import * as debugLog from "../../../../../../src/infra/diagnostics/debug-log"
+import { resolveEventStoreDbFile } from "../../../../../../src/infra/platform/files/paths"
+import { planStoredImage } from "../../../../../../src/infra/substrate/stored-images"
 
 describe("event search", () => {
   let tmpDir: string | null = null

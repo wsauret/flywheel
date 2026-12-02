@@ -243,7 +243,7 @@ function buildScopePredicate(query: RecallSearchQuery): ScopePredicate | null {
 }
 
 export function searchConversationRecall(db: Database, query: RecallSearchQuery): RecallSearchHit[] {
-  // Named params throughout, matching the whole codebase (event-store-search.ts).
+  // Named params throughout, matching the whole codebase (search/event-store-search.ts).
   // The lineage allowlist is pushed INTO the SQL so FTS5 ranks only in-scope
   // rows and `limit` cuts the in-scope top-K - a JS post-filter would drop
   // in-scope hits that ranked below the cut.
