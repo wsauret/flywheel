@@ -6,7 +6,12 @@ import { ReplayedSessionSchema } from "../../session/metadata/schemas.js"
 import { WorkflowMembershipSchema } from "../../../infra/definitions/workflow/session-workflow-membership.js"
 import { RoleSettingEntrySchema as RoleAssignmentEntrySchema, RoleSettingsSchema as RoleAssignmentsSchema } from "../../../infra/providers/role-settings.js"
 import { SessionLifecycleStateSchema } from "../../session/metadata/types.js"
-import { PersistedAgentMessageSchema } from "../../session/conversation/conversation-entry-schemas.js"
+import { ImageReferenceAgentMessageSchema } from "../../session/conversation/conversation-entry-schemas.js"
+import { planStoredAttachment, planStoredImages, readStoredAttachment, readStoredImages, StoredAttachmentSchema } from "../../../infra/substrate/stored-images.js"
+import type { SessionContentNodeRow } from "../../../infra/substrate/session-content.js"
+import type { AsyncEventStateReadSurface } from "../../../infra/substrate/store/event-store-types.js"
+import type { ConversationMessage } from "../../../infra/providers/llm/conversation/conversation-message.js"
+import type { ChatInput, ChatInputLike } from "../../../infra/substrate/events/chat-input.js"
 import { persistedToConversationMessage } from "../../session/conversation/tree/conversation-tree-context.js"
 import { WorkflowSessionFactSchema } from "../../../workflows/vm/facts/session-facts.js"
 import { WorkflowCapabilityBoundarySchema } from "../../../workflows/run/run-facts.js"
@@ -142,6 +147,12 @@ export const EventStoreAppendSchema = Schema.Struct({
   }))),
   inFlight: Schema.optionalKey(Schema.Array(InFlightWriteSchema)),
 })
+/** A chat input whose attachments are references in the sender's content tree. */
+const ImageReferenceChatInputSchema = Schema.Struct({
+  ...ChatInputObjectSchema.fields,
+  attachments: Schema.optionalKey(Schema.Array(StoredAttachmentSchema)),
+})
+
 export const PublishSubagentInputSchema = Schema.Struct({
   id: Id,
   conversationId: Id,
@@ -157,8 +168,10 @@ export const PublishSubagentInputSchema = Schema.Struct({
   authProfileId: Schema.optionalKey(Schema.String),
   runBinding: EventStoreAppendSchema,
   promptFact: EventStoreAppendSchema,
-  forkHistory: Schema.optionalKey(Schema.Array(PersistedAgentMessageSchema)),
-  assignment: Schema.Union([Schema.String, ChatInputObjectSchema]),
+  // Images cross as references in the parent's content tree, so the
+  // command frame stays small (ARCH-SUBSTRATE-021).
+  forkHistory: Schema.optionalKey(Schema.Array(ImageReferenceAgentMessageSchema)),
+  assignment: Schema.Union([Schema.String, ImageReferenceChatInputSchema]),
 })
 const CreateChatInputSchema = Schema.Struct({
   id: Schema.optionalKey(Schema.String),
@@ -212,7 +225,7 @@ export function projectStateSessionCommandSchema<W extends Schema.Top, S extends
   Schema.Struct({ kind: Schema.Literal("session.publish-subagent"), input: subagent }),
   Schema.Struct({ kind: Schema.Literal("session.create-chat"), input: CreateChatInputSchema }),
   Schema.Struct({ kind: Schema.Literal("session.fork-chat"), sourceSessionId: Schema.String }),
-  Schema.Struct({ kind: Schema.Literal("session.create-chat-from-context"), sourceSessionId: Schema.String, messages: Schema.Array(PersistedAgentMessageSchema) }),
+  Schema.Struct({ kind: Schema.Literal("session.create-chat-from-context"), sourceSessionId: Schema.String, messages: Schema.Array(ImageReferenceAgentMessageSchema) }),
   Schema.Struct({ kind: Schema.Literal("session.read-batch"), reads: Schema.Array(SessionReadSchema) }),
   Schema.Struct({ kind: Schema.Literal("session.update-lifecycle"), id: Schema.String, lifecycleState: SessionLifecycleStateSchema }),
   Schema.Struct({ kind: Schema.Literal("session.publish-activation"), id: Schema.String, facts: Schema.Array(append) }),
@@ -333,6 +346,9 @@ const decodeChange = Schema.decodeUnknownSync(SessionMetadataChangeSchema, { onE
 export interface ProjectStateSessionsTransport {
   request(command: ProjectStateSessionCommand): Promise<ProjectStateSessionResult>
   subscribe(listener: (change: SessionMetadataChange) => void): () => void
+  /** Stores the content trees of `nodes` in the session before a command
+   *  references them. Without it, a command that carries an image refuses. */
+  stageContent?(sessionId: string, nodes: readonly SessionContentNodeRow[]): Promise<void>
 }
 
 export interface ProjectStateSessionsService {
@@ -351,6 +367,9 @@ interface ProjectStateSessionWork {
    *  successor may owe its continuation (`recordOwedPersonInterrupt`):
    *  whether it recorded the person's turn end over the planned cut. */
   readonly interruptOwed?: (sessionId: string) => Promise<boolean>
+  /** Resolves the images that a command carries as references. Without it,
+   *  a command that carries an image refuses. */
+  readonly content?: Pick<AsyncEventStateReadSurface, "readSessionContentText">
 }
 
 /** A session manager as the state Worker's port serves it, with the one
@@ -366,6 +385,23 @@ export interface ProjectStateSessionManager extends SessionManager {
  *  manager and the session work the state Worker runs beside it. */
 export function createProjectStateSessionsService(manager: SessionManager, work: ProjectStateSessionWork = {}): ProjectStateSessionsService {
   const { recoverOrphanedRuns } = work
+  const content = work.content ?? {}
+  async function inlineMessages(sessionId: string, messages: readonly ImageReferenceMessage[]): Promise<ConversationMessage[]> {
+    return Promise.all(messages.map(async (message) => persistedToConversationMessage(await inlineMessage(sessionId, message))))
+  }
+  async function inlineMessage(sessionId: string, message: ImageReferenceMessage): Promise<PersistedMessage> {
+    if (message.kind === "user") {
+      if (typeof message.content === "string") return { ...message, content: message.content }
+      return { ...message, content: await readStoredImages(content, sessionId, message.content) }
+    }
+    if (message.kind === "toolResult") return { ...message, content: await readStoredImages(content, sessionId, message.content) }
+    return message
+  }
+  async function inlineInput(sessionId: string, input: typeof ImageReferenceChatInputSchema.Type): Promise<ChatInput> {
+    const { attachments, ...rest } = input
+    if (!attachments) return rest
+    return { ...rest, attachments: await Promise.all(attachments.map((attachment) => readStoredAttachment(content, sessionId, attachment))) }
+  }
   async function read(command: SessionRead): Promise<SessionReadResult> {
     switch (command.kind) {
       case "session.list-metadata": return { kind: "session.list-metadata.result", value: await manager.listMetadata() }
@@ -388,17 +424,22 @@ export function createProjectStateSessionsService(manager: SessionManager, work:
           }
         }
         case "session.publish-subagent": {
-          const { forkHistory, ...input } = command.input
+          const { forkHistory, assignment, ...input } = command.input
+          const sender = input.launchedFrom.parentSessionId
           return {
             kind: "session.publish-subagent.result",
-            value: await manager.publishSubagent({ ...input, ...(forkHistory ? { forkHistory: forkHistory.map(persistedToConversationMessage) } : {}) }),
+            value: await manager.publishSubagent({
+              ...input,
+              assignment: typeof assignment === "string" ? assignment : await inlineInput(sender, assignment),
+              ...(forkHistory ? { forkHistory: await inlineMessages(sender, forkHistory) } : {}),
+            }),
           }
         }
         case "session.create-chat": return { kind: "session.create-chat.result", value: await manager.createChat(command.input) }
         case "session.fork-chat": return { kind: "session.fork-chat.result", value: await manager.forkChat(command.sourceSessionId) }
         case "session.create-chat-from-context": return {
           kind: "session.create-chat-from-context.result",
-          value: await manager.createChatFromContext(command.sourceSessionId, command.messages.map(persistedToConversationMessage)),
+          value: await manager.createChatFromContext(command.sourceSessionId, await inlineMessages(command.sourceSessionId, command.messages)),
         }
         case "session.read-batch": {
           // One after another, as separate requests were served: concurrent
@@ -447,6 +488,32 @@ export function createProjectStateSessionsService(manager: SessionManager, work:
       return manager.subscribe((change) => listener(decodeChange(change)))
     },
   }
+}
+
+type ImageReferenceMessage = typeof ImageReferenceAgentMessageSchema.Type
+type PersistedMessage = Parameters<typeof persistedToConversationMessage>[0]
+
+/** The message with each user and toolResult image a reference, whose
+ *  nodes this adds to `nodes`. */
+function referenceMessage(message: ConversationMessage, nodes: SessionContentNodeRow[]): ImageReferenceMessage {
+  const content = message.kind === "user" && typeof message.content !== "string" ? planStoredImages(message.content, nodes)
+    : message.kind === "toolResult" ? planStoredImages(message.content, nodes)
+    : message.content
+  return decodeImageReferenceMessage({ ...message, content })
+}
+
+const decodeImageReferenceMessage = Schema.decodeUnknownSync(ImageReferenceAgentMessageSchema, { onExcessProperty: "error" })
+
+/** The input with each attachment a reference, whose nodes this adds to `nodes`. */
+function referenceInput(input: ChatInputLike, nodes: SessionContentNodeRow[]): string | typeof ImageReferenceChatInputSchema.Type {
+  if (typeof input === "string") return input
+  const { attachments, ...rest } = input
+  if (!attachments?.length) return rest
+  return { ...rest, attachments: attachments.map((attachment) => {
+    const planned = planStoredAttachment(attachment)
+    nodes.push(...planned.nodes)
+    return planned.stored
+  }) }
 }
 
 /** Equal reads ask one question, so a batch asks it once. A `session.list-for-ids`
@@ -509,12 +576,28 @@ export function createProjectStateSessionManager(transport: ProjectStateSessions
     const result = await request(command)
     if (result.kind !== kind) throw new Error(`Unexpected session result: ${result.kind}`)
   }
+  /** The images of a command as references in the sender's content tree,
+   *  which this stores there first. Images that the sender's history holds
+   *  are present already, so they cost a probe and no transfer. */
+  async function stageImages<T>(sessionId: string, plan: (nodes: SessionContentNodeRow[]) => T): Promise<T> {
+    const nodes: SessionContentNodeRow[] = []
+    const planned = plan(nodes)
+    if (nodes.length === 0) return planned
+    if (!transport.stageContent) throw new Error("This session port cannot carry images")
+    await transport.stageContent(sessionId, nodes)
+    return planned
+  }
   async function publishSubagent(input: Parameters<SessionManager["publishSubagent"]>[0]): Promise<string> {
     const conversationId = input.launchedFrom.conversationId
     if (!conversationId) throw new Error("Subagent publication requires the dispatching conversation id")
+    const { forkHistory, assignment, ...rest } = input
+    const references = await stageImages(input.launchedFrom.parentSessionId, (nodes) => ({
+      assignment: referenceInput(assignment, nodes),
+      ...(forkHistory ? { forkHistory: forkHistory.map((message) => referenceMessage(message, nodes)) } : {}),
+    }))
     return stringValue({
       kind: "session.publish-subagent",
-      input: { ...input, launchedFrom: { ...input.launchedFrom, conversationId } },
+      input: { ...rest, ...references, launchedFrom: { ...input.launchedFrom, conversationId } },
     }, "session.publish-subagent.result")
   }
   return {
@@ -529,8 +612,10 @@ export function createProjectStateSessionManager(transport: ProjectStateSessions
     publishSubagent,
     createChat: (input) => stringValue({ kind: "session.create-chat", input }, "session.create-chat.result"),
     forkChat: (sourceSessionId) => stringValue({ kind: "session.fork-chat", sourceSessionId }, "session.fork-chat.result"),
-    createChatFromContext: (sourceSessionId, messages) => stringValue({
-      kind: "session.create-chat-from-context", sourceSessionId, messages: [...messages],
+    createChatFromContext: async (sourceSessionId, messages) => stringValue({
+      kind: "session.create-chat-from-context",
+      sourceSessionId,
+      messages: await stageImages(sourceSessionId, (nodes) => messages.map((message) => referenceMessage(message, nodes))),
     }, "session.create-chat-from-context.result"),
     listMetadata: () => catalogValue({ kind: "session.list-metadata" }, "session.list-metadata.result"),
     listActive: () => catalogValue({ kind: "session.list-active" }, "session.list-active.result"),

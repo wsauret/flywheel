@@ -591,7 +591,7 @@ interface SerializedEventStoreAppend extends GuardedEventStoreAppend {
 }
 
 /** True queued size: the serialized payload plus the append's other string
- *  columns and its content-row sidecar, as UTF-8 bytes. Content rows count
+ *  columns and its content-row and content-node sidecars, as UTF-8 bytes. Sidecars count
  *  because the store writes them with the event, so the byte limits keep
  *  bounding exactly what one commit will write. */
 function eventBytes(event: GuardedEventStoreAppend, payloadJson: string): number {
@@ -602,6 +602,7 @@ function eventBytes(event: GuardedEventStoreAppend, payloadJson: string): number
     + Buffer.byteLength(event.sessionId)
     + Buffer.byteLength(event.runId ?? "")
     + (event.contentRows ?? []).reduce((sum, row) => sum + Buffer.byteLength(row.content) + Buffer.byteLength(row.sha256), 0)
+    + (event.sessionContentNodes ? Buffer.byteLength(JSON.stringify(event.sessionContentNodes)) : 0)
     + (event.inFlight ?? []).reduce((sum, write) => sum + inFlightBytes(write), 0)
 }
 

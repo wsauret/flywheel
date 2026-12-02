@@ -6,7 +6,8 @@ import { assertNever } from "../../guards/assert-never.js"
 import { applySqliteBusyTimeout, applySqliteDurabilityPragmas } from "../../platform/files/sqlite-durability.js"
 import { admitPrivateDatabaseFiles } from "../../platform/files/private-path.js"
 import { assertChatEntriesToolContentReferences } from "../runtime-facts/tool-content.js"
-import { assertSessionContentNodeChildren, parseSessionContentNodeRow, SESSION_CONTENT_STAGE_BYTES, type SessionContentNodeRow } from "../session-content.js"
+import { assertSessionContentNodeChildren, assertSessionContentReferenceSync, parseSessionContentNodeRow, readSessionContentTextSync, SESSION_CONTENT_STAGE_BYTES, type SessionContentNodeRow, type SessionContentReference } from "../session-content.js"
+import { sessionContentReferencesIn } from "../stored-images.js"
 import { assertMutationEvidence, assertMutationFileEvidence } from "../file-mutations/mutation-evidence.js"
 import { isRecord } from "../../guards/record.js"
 
@@ -86,10 +87,16 @@ export function createSqliteEventInserter(db: Database): SqliteEventInserter {
     return row ? JSON.parse(row.content) : null
   }
   function stageSessionContentNodes(sessionId: string, nodes: readonly SessionContentNodeRow[]): void {
+    if (Buffer.byteLength(JSON.stringify(nodes)) > SESSION_CONTENT_STAGE_BYTES) throw new Error("Session content staging set exceeds its encoded limit")
+    admitSessionContentNodes(sessionId, nodes)
+  }
+  /** Admits nodes in order, each index only after its measured children.
+   *  Unbounded in size: the staging request bounds what crosses a channel,
+   *  and an append's own sidecar is bounded by its commit. */
+  function admitSessionContentNodes(sessionId: string, nodes: readonly SessionContentNodeRow[]): void {
     if (nodes.length > 0 && db.query("select 1 from event where session_id = ?1 and type = 'session.deleted' limit 1").get(sessionId)) {
       throw new Error("Cannot stage content for a deleted session")
     }
-    if (Buffer.byteLength(JSON.stringify(nodes)) > SESSION_CONTENT_STAGE_BYTES) throw new Error("Session content staging set exceeds its encoded limit")
     for (const raw of nodes) {
       const row = parseSessionContentNodeRow(raw)
       assertSessionContentNodeChildren(row, sha256 => readNode(sessionId, sha256))
@@ -107,6 +114,16 @@ export function createSqliteEventInserter(db: Database): SqliteEventInserter {
 
   function proveDetails(details: unknown, sessionId: string): void {
     if (isRecord(details)) proveMutation(details.mutationEvidence, sessionId)
+  }
+
+  /** Proves every stored image or attachment reference of a payload against
+   *  the nodes this session holds. Only a payload whose text names a `root`
+   *  can hold one, so any other payload is not parsed. */
+  function proveSessionContent(payloadJson: string, sessionId: string): void {
+    if (!payloadJson.includes('"root"')) return
+    for (const reference of sessionContentReferencesIn(JSON.parse(payloadJson))) {
+      assertSessionContentReferenceSync(reference, sha256 => readNode(sessionId, sha256))
+    }
   }
 
   function proveFact(type: string, payload: unknown, sessionId: string): void {
@@ -160,9 +177,13 @@ export function createSqliteEventInserter(db: Database): SqliteEventInserter {
   }
 
   function applyInFlight(sessionId: string, write: InFlightWrite): void {
-    if ((write.op === "put" || write.op === "swap") && write.kind === "finalized-tool-result" && write.payload !== null) {
-      const payload: unknown = JSON.parse(write.payloadJson ?? JSON.stringify(write.payload))
-      if (isRecord(payload)) proveDetails(payload.details, sessionId)
+    if ((write.op === "put" || write.op === "swap") && write.payload !== null) {
+      const payloadJson = write.payloadJson ?? JSON.stringify(write.payload)
+      if (write.kind === "finalized-tool-result") {
+        const payload: unknown = JSON.parse(payloadJson)
+        if (isRecord(payload)) proveDetails(payload.details, sessionId)
+      }
+      proveSessionContent(payloadJson, write.op === "swap" ? (write.sessionId ?? sessionId) : sessionId)
     }
     switch (write.op) {
       case "put":
@@ -251,6 +272,7 @@ export function createSqliteEventInserter(db: Database): SqliteEventInserter {
     // this commit unit a stored reference always has its bytes; the enclosing
     // transaction or savepoint rolls both back together.
     for (const event of events) {
+      admitSessionContentNodes(event.sessionId, event.sessionContentNodes ?? [])
       for (const row of event.contentRows ?? []) {
         insertContent.run({ $sessionId: event.sessionId, $sha256: row.sha256, $content: row.content, $bytes: row.bytes })
       }
@@ -265,8 +287,11 @@ export function createSqliteEventInserter(db: Database): SqliteEventInserter {
     const toolContent = {
       resolve: (sessionId: string, sha256: string) =>
         selectContent.get({ $sessionId: sessionId, $sha256: sha256 })?.content ?? null,
+      resolveSessionContent: (sessionId: string, reference: SessionContentReference) =>
+        readSessionContentTextSync(reference, sha256 => readNode(sessionId, sha256)),
     }
     for (const { event, payload } of assigned) {
+      proveSessionContent(payload, event.sessionId)
       if (event.type === "tool.result.recorded" || event.type === "tool.execution_output.recorded"
         || event.type === "file.artifact.recorded" || event.type === "chat.entries.appended") {
         proveFact(event.type, JSON.parse(payload), event.sessionId)

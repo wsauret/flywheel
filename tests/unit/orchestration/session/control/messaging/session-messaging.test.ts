@@ -458,7 +458,7 @@ describe("addressed messages", () => {
     const reply = await tool.execute({ target: "session", to: member, text: "Use main.ts." }, context(parent, "reply"))
     expect(reply.outcome).toBe("ok")
     expect(producers(member)).toHaveLength(1)
-    expect(await readAddressedWorkflowMessages(reader, workflow)).toEqual([])
+    expect(await readAddressedWorkflowMessages(reader, asAsyncEventWriter(store), workflow)).toEqual([])
     const invalid = await tool.execute({ target: "session", to: member, text: "Do not broadcast.", targets: ["build"] }, context(parent, "invalid"))
     expect(invalid.outcome).toBe("error")
     expect(producers(member)).toHaveLength(1)
@@ -483,7 +483,7 @@ describe("addressed messages", () => {
       notify: async () => false,
     })
     const tool = createMessageSessionTool(messaging)
-    const held = () => readAddressedWorkflowMessages(reader, workflow)
+    const held = () => readAddressedWorkflowMessages(reader, asAsyncEventWriter(store), workflow)
     try {
       expect(tool.inputSchema.type).toBe("object")
       expect(Object.keys(tool.inputSchema).filter((key) => key === "oneOf" || key === "anyOf" || key === "allOf")).toEqual([])

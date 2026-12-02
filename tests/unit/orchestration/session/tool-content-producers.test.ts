@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import type { StoredImagePart } from "../../../../src/infra/substrate/stored-images.js"
 import { Database } from "bun:sqlite"
 import * as fs from "node:fs"
 import * as os from "node:os"
@@ -153,7 +154,7 @@ function rawFacts(db: Database, type: string): RawFact[] {
   })
 }
 
-type StoredToolResultPart = LlmToolOutputPart | typeof ToolContentReferencePartSchema.Type
+type StoredToolResultPart = LlmToolOutputPart | typeof ToolContentReferencePartSchema.Type | StoredImagePart
 
 /** Decode a raw chat fact through the real schema and return its toolResult
  *  entry's content parts. Throws when the fact holds no toolResult entry. */

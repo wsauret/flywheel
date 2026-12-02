@@ -324,7 +324,7 @@ describe("createEventProjection", () => {
           facts: [fact(page)],
           upperPosition: 3,
           continuationPosition: page < 3 ? page : null,
-          toolContent: { resolve: () => null },
+          toolContent: { resolveSessionContent: () => null, resolve: () => null },
         }
       },
     }, {

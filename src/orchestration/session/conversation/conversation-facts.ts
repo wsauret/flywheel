@@ -1,7 +1,7 @@
 import { Schema } from "effect"
 import { defineFact } from "../../../infra/substrate/facts/event-registry.js"
 import { REASONING_EFFORTS } from "../../../infra/providers/llm/models/models.js"
-import { ConversationEntrySchema, HistoricalConversationEntrySchema, HistoricalStoredConversationEntrySchema, StoredConversationEntryV3Schema, StoredConversationEntryV4Schema, StoredConversationEntryV5Schema, StoredConversationEntryV6Schema, StoredConversationEntryV7Schema, StoredConversationEntryV8Schema, type StoredConversationEntry } from "./conversation-entry-schemas.js"
+import { ConversationEntrySchema, HistoricalConversationEntrySchema, HistoricalStoredConversationEntrySchema, StoredConversationEntryV3Schema, StoredConversationEntryV4Schema, StoredConversationEntryV5Schema, StoredConversationEntryV6Schema, StoredConversationEntryV7Schema, StoredConversationEntryV8Schema, StoredConversationEntryV9Schema, type StoredConversationEntry } from "./conversation-entry-schemas.js"
 
 const DateTimeStringSchema = Schema.String.check(
   Schema.makeFilter((value) => !Number.isNaN(Date.parse(value)) || "Expected ISO datetime string"),
@@ -124,6 +124,20 @@ const ChatEntriesAppendedV8FactSchema = defineFact({
   }),
 })
 
+/** Version 9 stores each image of a user or toolResult message as a
+ *  reference to its bytes in the session content tree, which the append
+ *  commits with it. The writer uses it only for a batch that holds an image,
+ *  so an earlier build reads every other batch. */
+const ChatEntriesAppendedV9FactSchema = defineFact({
+  type: "chat.entries.appended",
+  version: 9,
+  actor: Schema.Literal("flywheel"),
+  payload: Schema.Struct({
+    conversationId: Schema.NonEmptyString,
+    entries: Schema.mutable(Schema.Array(StoredConversationEntryV9Schema)).check(Schema.isNonEmpty()),
+  }),
+})
+
 // The reasoning tokens that providers reported for the responses of assistant
 // messages, written in the batch of the entries fact that stores the messages.
 // It is its own fact, not a field of those messages, because the fold of a
@@ -189,6 +203,20 @@ const ChatEntriesCorrectedFactSchema = defineFact({
   }),
 })
 
+/** A correction whose entries hold an image stores it as a reference, as
+ *  `chat.entries.appended` version 9 does. The writer uses it only for such a
+ *  correction. */
+const ChatEntriesCorrectedV2FactSchema = defineFact({
+  type: "chat.entries.corrected",
+  version: 2,
+  actor: Schema.Literal("flywheel"),
+  payload: Schema.Struct({
+    conversationId: Schema.NonEmptyString,
+    cause: Schema.Literals(CONVERSATION_CORRECTION_CAUSES),
+    entries: Schema.mutable(Schema.Array(StoredConversationEntryV9Schema)).check(Schema.isNonEmpty()),
+  }),
+})
+
 export const ConversationTreeFactSchemas = [
   ConversationTreeCreatedFactSchema,
   ChatEntriesAppendedFactSchema,
@@ -199,10 +227,12 @@ export const ConversationTreeFactSchemas = [
   ChatEntriesAppendedV6FactSchema,
   ChatEntriesAppendedV7FactSchema,
   ChatEntriesAppendedV8FactSchema,
+  ChatEntriesAppendedV9FactSchema,
   ChatFollowUpTurnCompletedFactSchema,
   ChatReasoningReportedFactSchema,
   ChatReasoningEffortRecordedFactSchema,
   ChatEntriesCorrectedFactSchema,
+  ChatEntriesCorrectedV2FactSchema,
 ] as const
 
 const ConversationTreeFactSchema = Schema.Union(ConversationTreeFactSchemas)
@@ -212,7 +242,7 @@ export type ConversationTreeFact = typeof ConversationTreeFactSchema.Type
 /** The fold sees only hydrated entries, regardless of the stored history version. */
 export type InlineConversationTreeFact = Exclude<ConversationTreeFact, { type: "chat.entries.appended" | "chat.entries.corrected" }> | {
   readonly type: "chat.entries.appended"
-  readonly version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8
+  readonly version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9
   readonly actor: "flywheel"
   readonly payload: {
     readonly conversationId: string
@@ -220,7 +250,7 @@ export type InlineConversationTreeFact = Exclude<ConversationTreeFact, { type: "
   }
 } | {
   readonly type: "chat.entries.corrected"
-  readonly version: 1
+  readonly version: 1 | 2
   readonly actor: "flywheel"
   readonly payload: {
     readonly conversationId: string
@@ -254,7 +284,8 @@ export function chatEntriesFacts(conversationId: string, entries: readonly (type
  *  that stores every producer in it, so an earlier build still reads every
  *  other batch. A content-substitution decision requires 8; otherwise reference-backed
  *  review evidence requires 7, a launch producer requires 6, a session producer
- *  requires 5, and other entries use 3. */
+ *  requires 5, and other entries use 3. The storage extraction raises a batch
+ *  that holds an image to 9 (`extractTreeFactStorage`). */
 function chatEntriesAppendedVersion(entries: readonly { readonly kind: string; readonly message?: { readonly kind: string; readonly contentRepair?: unknown; readonly mutationEvidence?: unknown; readonly producer?: { readonly kind: string } } }[]): 3 | 5 | 6 | 7 | 8 {
   if (entries.some(entry => entry.kind === "message" && entry.message?.kind === "system" && entry.message.contentRepair !== undefined)) return 8
   if (entries.some(entry => entry.kind === "message" && entry.message?.kind === "system" && entry.message.mutationEvidence !== undefined)) return 7

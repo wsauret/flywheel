@@ -5,6 +5,9 @@ import { chatInputContent, normalizeChatInput, type ChatAttachment, type ChatInp
 import { Log } from "../../../infra/diagnostics/log.js"
 import type { ConversationMessage } from "../../../infra/providers/llm/conversation/conversation-message.js"
 import { recoverSessionMessageProducer, sessionMessageSources, type SessionMessageSources } from "../metadata/session-message-sources.js"
+import { isStoredAttachment, readStoredAttachment, stageStoredAttachments, type SessionContentTextReader } from "../../../infra/substrate/stored-images.js"
+import { coalesceRepeats } from "../../../infra/diagnostics/repeat-coalescer.js"
+import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 
 /** The in-flight kind a queued-but-not-yet-durable user input is held under.
  *
@@ -88,11 +91,21 @@ function personKey(submissionIds: readonly string[] | undefined): string | undef
   return submissionIds?.length === 1 ? `person:${submissionIds[0]}` : undefined
 }
 
-/** The in-flight write that holds one accepted message under `key`, for a
- *  caller that commits it beside other writes in one append. */
-export function queuedUserInputPut(key: string, destination: QueuedUserInputDestination, input: ChatInputLike): InFlightPut {
+/** The form a held cell stores: `queuedInputPayload`, with each attachment
+ *  a reference to its bytes, which this stages first in the content tree of
+ *  `sessionId`, the session that holds the cell. The cell stays small, so a
+ *  message with large images holds in one bounded write. */
+export async function heldInputPayload(writer: AsyncEventWriter, sessionId: string, input: ChatInputLike) {
+  const payload = queuedInputPayload(input)
+  return payload.attachments ? { ...payload, attachments: await stageStoredAttachments(writer, sessionId, payload.attachments) } : payload
+}
+
+/** The in-flight write that holds one accepted message under `key` in
+ *  `sessionId`, for a caller that commits it beside other writes in one
+ *  append. */
+export async function queuedUserInputPut(writer: AsyncEventWriter, sessionId: string, key: string, destination: QueuedUserInputDestination, input: ChatInputLike): Promise<InFlightPut> {
   const place = destination.target === "workflow" ? { target: "workflow" as const } : { conversationId: destination.conversationId }
-  return { op: "put", kind: QUEUED_USER_INPUT_IN_FLIGHT_KIND, key, payload: { ...place, ...queuedInputPayload(input) } }
+  return { op: "put", kind: QUEUED_USER_INPUT_IN_FLIGHT_KIND, key, payload: { ...place, ...await heldInputPayload(writer, sessionId, input) } }
 }
 
 /** Durably holds one accepted message, from a person or from another
@@ -108,7 +121,7 @@ export async function holdQueuedUserInput(
 ): Promise<string> {
   const normalized = normalizeChatInput(input)
   const key = entryId ?? queuedUserInputKey(normalized.producer, normalized.submissionIds)
-  const put = queuedUserInputPut(key, destination, input)
+  const put = await queuedUserInputPut(writer, sessionId, key, destination, input)
   await writer.putInFlight(sessionId, put.kind, put.key, put.payload)
   return key
 }
@@ -149,7 +162,9 @@ export function decodeQueuedUserInputCell(row: InFlightRecord, sessionId: string
 
 /** Decodes the input that one held cell of any family stores in the form
  *  that `queuedInputPayload` writes, under the cell's key, or names the
- *  field that is unreadable. The caller decides how to report it. */
+ *  field that is unreadable. The caller decides how to report it. A cell
+ *  whose attachments are references decodes them only after
+ *  `hydrateHeldAttachments`. */
 export function decodeHeldInput(row: InFlightRecord): QueuedUserInput | { readonly unreadable: "text" | "producer" } {
   if (typeof row.payload.text !== "string") return { unreadable: "text" }
   // A cell held before attachments had a name for text files spelled the
@@ -216,7 +231,7 @@ function nonEmpty(value: unknown): value is string {
 export async function readWorkflowQueuedUserInputs(store: AsyncEventStateReadSurface, sessionId: string): Promise<Extract<QueuedUserInputCell, { target: "workflow" }>[]> {
   const inputs: Extract<QueuedUserInputCell, { target: "workflow" }>[] = []
   const sources = await sessionMessageSources(store).replay()
-  for (const row of await store.readInFlight(sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND)) {
+  for (const row of await readHeldInputRows(store, sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND)) {
     const input = decodeQueuedUserInputCell(row, sessionId)
     if (input?.target === "workflow") inputs.push(recoveredInput(input, sources))
   }
@@ -229,7 +244,7 @@ export async function readWorkflowQueuedUserInputs(store: AsyncEventStateReadSur
 export async function readUnreadMessages(store: AsyncEventStateReadSurface, sessionId: string): Promise<QueuedUserInputCell[]> {
   const cells: QueuedUserInputCell[] = []
   const sources = await sessionMessageSources(store).replay()
-  for (const row of await store.readInFlight(sessionId, [QUEUED_USER_INPUT_IN_FLIGHT_KIND, RETAINED_INPUT_GAP_IN_FLIGHT_KIND])) {
+  for (const row of await readHeldInputRows(store, sessionId, [QUEUED_USER_INPUT_IN_FLIGHT_KIND, RETAINED_INPUT_GAP_IN_FLIGHT_KIND])) {
     const cell = decodeQueuedUserInputCell(row.kind === RETAINED_INPUT_GAP_IN_FLIGHT_KIND ? { ...row, kind: QUEUED_USER_INPUT_IN_FLIGHT_KIND } : row, sessionId)
     if (cell) cells.push(recoveredInput(row.kind === RETAINED_INPUT_GAP_IN_FLIGHT_KIND ? { ...cell, retainedGap: true } : cell, sources))
   }
@@ -277,11 +292,52 @@ export async function readConversationQueuedUserInputs(
 ): Promise<Extract<QueuedUserInputCell, { target: "conversation" }>[]> {
   const inputs: Extract<QueuedUserInputCell, { target: "conversation" }>[] = []
   const sources = await sessionMessageSources(store).replay()
-  for (const row of await store.readInFlight(sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND)) {
+  for (const row of await readHeldInputRows(store, sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND)) {
     const input = decodeQueuedUserInputCell(row, sessionId)
     if (input?.target === "conversation" && input.conversationId === conversationId) inputs.push(recoveredInput(input, sources))
   }
   return inputs
+}
+
+/** The rows with the stored attachments of each held cell resolved to their
+ *  bytes, so every decoder reads the inline form; `raw` keeps the stored
+ *  bytes, which a guarded swap compares. A cell written before attachments
+ *  were stored holds them inline and passes unchanged; current writers
+ *  store references, and the inline form is read until 2027-06-01, when no
+ *  held cell of an earlier build remains. A cell whose attachment content
+ *  is missing or corrupt is left out with a warning and stays in place, so
+ *  it never blocks the other cells of the session (ARCH-SUBSTRATE-013). */
+export async function hydrateHeldAttachments(
+  reader: SessionContentTextReader,
+  sessionId: string,
+  rows: readonly InFlightRecord[],
+): Promise<InFlightRecord[]> {
+  const hydrated = await Promise.all(rows.map(async (row): Promise<InFlightRecord | undefined> => {
+    const items = row.payload.attachments
+    if (!Array.isArray(items) || !items.some(isStoredAttachment)) return row
+    try {
+      const attachments = await Promise.all(items.map((item: unknown) => isStoredAttachment(item) ? readStoredAttachment(reader, sessionId, item) : item))
+      return { ...row, payload: { ...row.payload, attachments } }
+    } catch (error) {
+      unreadableAttachments.observe(`${sessionId}\0${row.kind}\0${row.key}`, { sessionId, kind: row.kind, key: row.key, error: errorMessage(error) })
+      return undefined
+    }
+  }))
+  return hydrated.filter((row) => row !== undefined)
+}
+
+/** A held cell whose attachments cannot be read stays in place and is read
+ *  again on every read of its session, so its warning records once per
+ *  window with a count. */
+const unreadableAttachments = coalesceRepeats<{ readonly sessionId: string; readonly kind: string; readonly key: string; readonly error: string }>({
+  windowMs: 60_000,
+  first: (_key, cell) => log.warn("held input with unreadable attachments kept in place", cell),
+  repeated: (_key, repeats) => log.warn("held input with unreadable attachments kept in place", { ...repeats.events[0], repeats: repeats.count, windowMs: repeats.windowMs }),
+})
+
+/** The held cells of `kinds` in `sessionId`, with their attachments resolved. */
+async function readHeldInputRows(store: AsyncEventStateReadSurface, sessionId: string, kinds: string | readonly string[]): Promise<InFlightRecord[]> {
+  return hydrateHeldAttachments(store, sessionId, await store.readInFlight(sessionId, kinds))
 }
 
 function recoveredInput<T extends QueuedUserInputCell>(input: T, sources: SessionMessageSources): T {

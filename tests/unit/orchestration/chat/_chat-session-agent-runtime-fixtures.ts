@@ -236,7 +236,7 @@ export function askUserStub(): AskUserController & { hasPendingQuestions(): bool
  *  skill-load telemetry) settle as no-ops. */
 export function emptyEventReader(): EventStoreReadSurface {
   return {
-    toolContent: { resolve: () => null },
+    toolContent: { resolveSessionContent: () => null, resolve: () => null },
     read: () => [],
     readTolerant: () => [],
     readLatestPayloadByAggregateAndType: () => null,

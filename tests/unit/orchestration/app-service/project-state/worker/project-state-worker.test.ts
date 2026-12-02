@@ -247,14 +247,14 @@ describe("project state read and write boundary", () => {
     const { client, path } = await fixture()
     const reference = await buildSessionContent("exact evidence".repeat(100), nodes => client.writer.stageSessionContentNodes("s", nodes))
     const missing = { ...reference, root: "0".repeat(64) }
-    expect(await client.control({ kind: "content.node", sessionId: "s", sha256: missing.root, maxBytes: 1024 })).toMatchObject({ kind: "content.node", value: { kind: "unavailable", reason: "missing" } })
+    expect(await client.control({ kind: "content.node", sessionId: "s", sha256s: [missing.root], maxBytes: 2048 })).toMatchObject({ kind: "content.node", nodes: [{ sha256: missing.root, value: { kind: "unavailable", reason: "missing" } }], continuation: null })
     expect(await client.readSessionContentRange!("s", missing, 0, 100)).toEqual({ kind: "unavailable", reason: "missing" })
-    expect(await client.control({ kind: "content.node", sessionId: "s", sha256: reference.root, maxBytes: 256 })).toEqual({ kind: "refused", reason: "oversize" })
+    expect(await client.control({ kind: "content.node", sessionId: "s", sha256s: [reference.root], maxBytes: 1100 })).toEqual({ kind: "refused", reason: "oversize" })
     const db = new Database(path)
     try {
       db.query("update tool_content set content = ? where session_id = ? and sha256 = ?").run("{broken", "s", reference.root)
     } finally { db.close() }
-    expect(await client.control({ kind: "content.node", sessionId: "s", sha256: reference.root, maxBytes: 1024 })).toMatchObject({ kind: "content.node", value: { kind: "unavailable", reason: "corrupt" } })
+    expect(await client.control({ kind: "content.node", sessionId: "s", sha256s: [reference.root], maxBytes: 2048 })).toMatchObject({ kind: "content.node", nodes: [{ sha256: reference.root, value: { kind: "unavailable", reason: "corrupt" } }], continuation: null })
     expect(await client.readSessionContentRange!("s", reference, 0, 100)).toEqual({ kind: "unavailable", reason: "corrupt" })
   })
   test("startup, chat creation, and deferred recovery never fold the full metadata family", async () => {

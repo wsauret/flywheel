@@ -14,6 +14,7 @@ import { openReadonlyEventReader } from "../../../../infra/substrate/store/sqlit
 import { resolveEventStoreDbFile } from "../../../../infra/platform/files/paths.js"
 import type { WorkflowTree, WorkflowTreeJoin, WorkflowTreePhase } from "../../../../protocol/session/workflow-view-protocol-types.js"
 import { loadAccumulatedContextFromEvents } from "../../../../workflows/context-bundle/context-projection.js"
+import type { ContentResolver } from "../../../../infra/substrate/runtime-facts/tool-content.js"
 import { describeWorkflowRecoveryDegradation, recoverWorkflowControl } from "../../../../workflows/vm/recovery/recovery.js"
 import { parseWorkflowSessionFact } from "../../../../workflows/vm/facts/session-facts.js"
 import { workflowAggregateId } from "../../../../workflows/run/run-facts.js"
@@ -140,7 +141,7 @@ interface WorkflowRunVerification {
 /** Replay one workflow's facts through the same control loading a
  *  resumed run uses. `facts` is the tolerant read of the workflow
  *  aggregate, so an unreadable row is a stated gap and not a crash. */
-function verifyWorkflowRun(workflowId: string, facts: readonly (StoredFact | CorruptEventRowError)[]): WorkflowRunVerification {
+function verifyWorkflowRun(workflowId: string, facts: readonly (StoredFact | CorruptEventRowError)[], toolContent: ContentResolver): WorkflowRunVerification {
   const lines = [`Workflow: ${workflowId}`]
   if (facts.length === 0) return { workflowId, text: [...lines, "No facts are stored for this workflow."].join("\n"), sound: false }
   const plan = recoverWorkflowControl(facts)
@@ -164,7 +165,7 @@ function verifyWorkflowRun(workflowId: string, facts: readonly (StoredFact | Cor
     lines.push("Tree: unavailable, no workflow view is stored")
     return { workflowId, text: lines.join("\n"), sound: false }
   }
-  lines.push("Tree:", ...treeLines(queue.tree, settledJoins(stored, control)), "", ...contextExclusionLines(stored))
+  lines.push("Tree:", ...treeLines(queue.tree, settledJoins(stored, control)), "", ...contextExclusionLines(stored, toolContent))
   return { workflowId, text: lines.join("\n"), sound: report.result !== "invalid" }
 }
 
@@ -278,9 +279,9 @@ function coverageLines({ reducer, output }: SettledJoin): readonly string[] {
   ]
 }
 
-function contextExclusionLines(facts: readonly StoredFact[]): readonly string[] {
+function contextExclusionLines(facts: readonly StoredFact[], toolContent: ContentResolver): readonly string[] {
   try {
-    const { exclusions } = loadAccumulatedContextFromEvents(facts)
+    const { exclusions } = loadAccumulatedContextFromEvents(facts, toolContent)
     return exclusions.length === 0
       ? ["Context exclusions: none"]
       : ["Context exclusions:", ...exclusions.map((exclusion) => `- ${exclusion.kind} ${exclusion.id}: ${exclusion.reason}${exclusion.kind === "join_reference" ? `, item ${JSON.stringify(exclusion.key)} withholds ${exclusion.bytes} bytes; join ${exclusion.join} shows ${exclusion.shownBytes} bytes` : ""}`)]
@@ -292,10 +293,10 @@ function contextExclusionLines(facts: readonly StoredFact[]): readonly string[] 
 /** Read one workflow aggregate from the project's store through a
  *  read-only connection. It opens no workspace state and runs no migration,
  *  because either one can write. */
-function readWorkflowRunFacts(workflowId: string, directories: ProjectDirectories): (StoredFact | CorruptEventRowError)[] {
+function verifyStoredWorkflowRun(workflowId: string, directories: ProjectDirectories): WorkflowRunVerification {
   const reader = openReadonlyEventReader(resolveEventStoreDbFile(directories.projectRoot))
   try {
-    return reader.readTolerant({ aggregateId: workflowAggregateId(workflowId) })
+    return verifyWorkflowRun(workflowId, reader.readTolerant({ aggregateId: workflowAggregateId(workflowId) }), reader.toolContent)
   } finally {
     reader.close()
   }
@@ -310,7 +311,7 @@ export async function runWorkflowVerify(args: readonly string[], directories: Pr
       return 2
     }
     try {
-      const verification = verifyWorkflowRun(workflowId, readWorkflowRunFacts(workflowId, directories))
+      const verification = verifyStoredWorkflowRun(workflowId, directories)
       console.log(verification.text)
       return verification.sound ? 0 : 1
     } catch (error) {

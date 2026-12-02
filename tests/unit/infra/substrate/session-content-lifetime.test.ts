@@ -54,7 +54,9 @@ function storedHashes(sessionId: string): string[] {
 describe("session content lifetime", () => {
   test("deletion between chunk admissions rejects staging without recreating content", async () => {
     let admissions = 0
-    await expect(buildSessionContent("patch".repeat(30_000), async rows => {
+    // Staging batches nodes up to one staging request, so this text of
+    // distinct chunks spans two.
+    await expect(buildSessionContent(Array.from({ length: 300_000 }, (_, index) => index.toString(36)).join(" "), async rows => {
       store.stageSessionContentNodes("deleted", rows)
       if (++admissions === 1) store.append(deletion("deleted"))
     })).rejects.toThrow("deleted session")

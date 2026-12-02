@@ -25,7 +25,7 @@ export const AGGREGATE_READ_ALLOWLIST: readonly AggregateReadAllowance[] = [
   { file: "src/cli/events/event-search.ts", scope: "reconstructPromptForRequest", rule: FULL, reason: "one `flywheel events` CLI invocation reconstructs one request's prompt" },
   { file: "src/orchestration/modules/development/cli/cache-report.ts", scope: "run", rule: FULL, reason: "one development `cache-report` CLI invocation" },
   { file: "src/orchestration/modules/development/cli/efficiency.ts", scope: "run", rule: FULL, reason: "one development `efficiency` CLI invocation" },
-  { file: "src/orchestration/modules/workflows/cli/verify.ts", scope: "readWorkflowRunFacts", rule: FULL, reason: "one `flywheel workflows verify` CLI invocation" },
+  { file: "src/orchestration/modules/workflows/cli/verify.ts", scope: "verifyStoredWorkflowRun", rule: FULL, reason: "one `flywheel workflows verify` CLI invocation" },
   { file: "src/orchestration/session/diagnostics/execution-evidence.ts", scope: "readExecutionEvidence", rule: FULL, reason: "one `flywheel events evidence --session` CLI invocation" },
   { file: "src/orchestration/session/diagnostics/execution-evidence.ts", scope: "readExecutionEvidence", rule: LOOP, reason: "one `flywheel events evidence --session` CLI invocation, once for the root and each descendant it names" },
   { file: "src/orchestration/modules/learning/skills/skill-load-stats.ts", scope: "collectSkillLoadRecords", rule: FULL, reason: "one `flywheel skills why` CLI invocation" },

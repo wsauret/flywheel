@@ -15,11 +15,12 @@ import { MutationEvidenceResultDetailsSchema } from "../../../infra/substrate/ru
 import { parseConversationTreeFact } from "../conversation/conversation-facts.js"
 import { parseFileMutationFact } from "../file-mutations/file-mutation-facts.js"
 import { parseFileMutationOperationCell, parseFileMutationOperationHeader, stageFileMutationOperation, type FileMutationOperationHeader } from "../file-mutations/file-mutation-operation.js"
-import { decodeLegacyFinalizedToolResultCheckpoint, FinalizedToolResultCheckpointSchema, UnversionedFinalizedToolResultCheckpointSchema, type FinalizedToolResultCheckpoint } from "./finalized-tool-result-checkpoint-schema.js"
+import { decodeLegacyFinalizedToolResultCheckpoint, FinalizedToolResultCheckpointSchema, StoredImageFinalizedToolResultCheckpointSchema, UnversionedFinalizedToolResultCheckpointSchema, type FinalizedToolResultCheckpoint } from "./finalized-tool-result-checkpoint-schema.js"
 
 const decodeDiff = Schema.decodeUnknownSync(MutationDiffSchema, { onExcessProperty: "error" })
 const decodeUnversionedCheckpoint = Schema.decodeUnknownSync(UnversionedFinalizedToolResultCheckpointSchema, { onExcessProperty: "error" })
 const decodeCheckpoint = Schema.decodeUnknownSync(FinalizedToolResultCheckpointSchema, { onExcessProperty: "error" })
+const decodeStoredImageCheckpoint = Schema.decodeUnknownSync(StoredImageFinalizedToolResultCheckpointSchema, { onExcessProperty: "error" })
 const decodeReviews = Schema.decodeUnknownSync(Schema.Array(ReviewNoticeMutationSchema), { onExcessProperty: "error" })
 const historicalFamilies = new Set(["tool.result.recorded", "tool.execution_output.recorded", "file.artifact.recorded", "chat.entries.appended", "agent.system_message.recorded"])
 
@@ -198,6 +199,7 @@ export function createMutationEvidenceRecovery(reader: AsyncEventStateReadSurfac
     let legacy: unknown
     try {
       if (row.kind === "finalized-tool-result" && p?.version === 2) { decodeCheckpoint(p); return row }
+      if (row.kind === "finalized-tool-result" && p?.version === 3) { decodeStoredImageCheckpoint(p); return row }
       // Bare-key cells predate conversation metadata. Their family retires
       // them only from durable result evidence. Remove after 2027-04-17.
       if (row.kind === "finalized-tool-result" && p?.conversationId === undefined) {

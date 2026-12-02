@@ -369,7 +369,7 @@ function testSubagentSessionAuthority(getDeps: () => SubagentDispatchDeps): Chil
         currentPosition: () => 0,
         countByAggregate: () => 0,
         aggregateSeq: () => 0,
-        toolContent: { resolve: () => null },
+        toolContent: { resolveSessionContent: () => null, resolve: () => null },
       });
       const bus = new EventBus();
       const emit = createEmit(bus);

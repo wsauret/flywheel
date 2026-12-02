@@ -137,7 +137,7 @@ describe("searchConversationRecall", () => {
           facts: [],
           upperPosition,
           continuationPosition: null,
-          toolContent: { resolve: () => { throw new Error("This fixture has no referenced content") } },
+          toolContent: { resolveSessionContent: () => null, resolve: () => { throw new Error("This fixture has no referenced content") } },
         }
       },
     }

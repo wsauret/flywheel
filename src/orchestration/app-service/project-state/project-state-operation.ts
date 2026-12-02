@@ -44,7 +44,10 @@ export type ProjectStateControlOperation =
   | ProjectStateFactPageRequest
   | { readonly kind: "content.page"; readonly references: readonly ProjectStateContentReference[]; readonly offset?: number; readonly maxRows: number; readonly maxBytes: number }
   | { readonly kind: "content.stage"; readonly sessionId: string; readonly nodes: readonly SessionContentNodeRow[] }
-  | { readonly kind: "content.node"; readonly sessionId: string; readonly sha256: string; readonly maxBytes: number }
+  /** Reads the named nodes of one session in order. The answer holds the
+   *  nodes that fit `maxBytes`, and the index of the first node it does not
+   *  hold, so a reader can fetch a whole tree a level at a time. */
+  | { readonly kind: "content.node"; readonly sessionId: string; readonly sha256s: readonly string[]; readonly maxBytes: number }
   | { readonly kind: "content.range"; readonly sessionId: string; readonly reference: SessionContentReference; readonly offset: number; readonly length: number; readonly maxBytes: number }
   | { readonly kind: "append"; readonly item: EventStoreWriteItem }
   | { readonly kind: "append.batch"; readonly items: readonly EventStoreWriteItem[] }

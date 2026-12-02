@@ -4,6 +4,7 @@ import { rowToStoredFact, rowToStoredFactTolerant, type EventRow } from "./event
 import type { CorruptEventRowError, EventStoreReadSurface, FactQuery, FoldAnchor, FoldScope, InFlightRecord, StoredFact } from "./event-store-types.js"
 import { factRetention } from "./fact-retention-registry.js"
 import { AGGREGATE_DELETED, ALL_AGGREGATES } from "./sqlite-event-store-core.js"
+import { readSessionContentTextSync } from "../session-content.js"
 // The typed read surface is the single definition of how the event substrate is
 // read. Every store connection (writable or read-only) builds its query side
 // from here, so a SQL / ORDER-BY / index change can't silently diverge the
@@ -277,7 +278,10 @@ export function createSqliteEventReadSurface(db: Database): EventStoreReadSurfac
     readSessionContentNode,
     read,
     readTolerant,
-    toolContent: { resolve: resolveToolContent },
+    toolContent: {
+      resolve: resolveToolContent,
+      resolveSessionContent: (sessionId, reference) => readSessionContentTextSync(reference, sha256 => readSessionContentNode(sessionId, sha256)),
+    },
     readLatestPayloadByAggregateAndType: (aggregateId, type) =>
       selectLatestPayloadByAggregateAndType.get({ $aggregateId: aggregateId, $type: type })?.payload ?? null,
     readLatestByAggregateAndTypes: (aggregateId, types) => types

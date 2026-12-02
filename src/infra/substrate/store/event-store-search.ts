@@ -48,6 +48,10 @@ export function openEventSearch(dbPath: string): EventSearchConnection | null {
       db.query<{ content: string }, [string, string]>(
         "select content from tool_content where session_id = ? and sha256 = ?",
       ).get(sessionId, sha256)?.content ?? null,
+    // Search prints a stored image as its reference, which is the evidence a
+    // debugger needs, and never reads its bytes, so a missing image tree
+    // cannot end a search.
+    resolveSessionContent: (): string | null => null,
   }
 
   function timestampPosition(timestamp: number, strictlyAfter: boolean): number {

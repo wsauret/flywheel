@@ -3,6 +3,7 @@ import { heldProjection, releaseHeldProjection } from "../../../infra/substrate/
 import type { DegradedBlock } from "../../../infra/substrate/events/output-blocks.js"
 import { CorruptEventRowError, type AsyncEventReadSurface, type EventStoreReadSurface, type StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import { resolveToolContentReference, type ContentResolver } from "../../../infra/substrate/runtime-facts/tool-content.js"
+import { hydrateStoredImage } from "../../../infra/substrate/stored-images.js"
 import { runToCompletion } from "../../../infra/process/task-scheduling.js"
 import type { StoredConversationEntry } from "./conversation-entry-schemas.js"
 import type { ConversationEntry, MessageEntry } from "./conversation-entry-types.js"
@@ -584,17 +585,20 @@ function hydrateConversationTreeFact(
 function hydrateConversationEntry(entry: StoredConversationEntry, event: StoredFact, toolContent: ContentResolver): ConversationEntry {
   if (entry.kind !== "message") return entry
   const message = entry.message
+  const at = { eventType: event.type, eventPosition: event.position, aggregateId: event.aggregateId }
+  if (message.kind === "user") {
+    if (typeof message.content === "string") return { ...entry, message: { ...message, content: message.content } }
+    const content = message.content.map((part) => part.type === "image_reference" ? hydrateStoredImage(toolContent, event.sessionId, part, at) : part)
+    return { ...entry, message: { ...message, content } }
+  }
   if (message.kind !== "toolResult") return { ...entry, message }
   const hydrated: MessageEntry["message"] = {
     ...message,
-    content: message.content.map((part) => part.type !== "text_reference" ? part : ({
-      type: "text" as const,
-      text: resolveToolContentReference(toolContent, event.sessionId, part, {
-        eventType: event.type,
-        eventPosition: event.position,
-        aggregateId: event.aggregateId,
-      }),
-    })),
+    content: message.content.map((part) => {
+      if (part.type === "image_reference") return hydrateStoredImage(toolContent, event.sessionId, part, at)
+      if (part.type !== "text_reference") return part
+      return { type: "text" as const, text: resolveToolContentReference(toolContent, event.sessionId, part, at) }
+    }),
   }
   return { ...entry, message: hydrated }
 }

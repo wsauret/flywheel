@@ -1,10 +1,53 @@
 import { extractContent, type ToolContentRow } from "../../../../infra/substrate/runtime-facts/tool-content.js"
+import { planStoredImages } from "../../../../infra/substrate/stored-images.js"
+import type { SessionContentNodeRow } from "../../../../infra/substrate/session-content.js"
 import type { StoredConversationEntry } from "../conversation-entry-schemas.js"
 import { parseConversationTreeFact, type ConversationTreeFact } from "../conversation-facts.js"
 
 export interface ExtractedTreeFact {
   readonly fact: ConversationTreeFact
   readonly contentRows: readonly ToolContentRow[]
+}
+
+/** A fact as the append stores it, with what it carries beside it. */
+export interface StoredTreeFact extends ExtractedTreeFact {
+  readonly sessionContentNodes: readonly SessionContentNodeRow[]
+}
+
+/** The write-side storage of an entry-carrying chat fact, the inverse of
+ *  the fold's hydration: each image of a user or toolResult message becomes
+ *  a reference to its bytes in the session content tree, then long
+ *  toolResult text becomes a content reference. Every writer of conversation
+ *  entries stores them through this one seam. */
+export function extractTreeFactStorage(fact: ConversationTreeFact): StoredTreeFact {
+  const images = extractTreeFactImages(fact)
+  return { ...extractTreeFactContent(images.fact), sessionContentNodes: images.nodes }
+}
+
+/** A batch that holds an image advances to the first version that stores
+ *  image references: `chat.entries.appended` 9 and `chat.entries.corrected`
+ *  2. Any other batch keeps its version, so an earlier build still reads it.
+ *  Versions 1 and 2 of an entries fact are historical and keep their shape. */
+function extractTreeFactImages(fact: ConversationTreeFact) {
+  const none: readonly SessionContentNodeRow[] = []
+  if (fact.type !== "chat.entries.corrected" && (fact.type !== "chat.entries.appended" || fact.version < 3)) return { fact, nodes: none }
+  const nodes: SessionContentNodeRow[] = []
+  const entries = fact.payload.entries.map((entry) => storeEntryImages(entry, nodes))
+  if (nodes.length === 0) return { fact, nodes: none }
+  const unique = [...new Map(nodes.map((node) => [node.sha256, node])).values()]
+  if (fact.type === "chat.entries.corrected") {
+    return { fact: parseConversationTreeFact({ ...fact, version: 2, payload: { ...fact.payload, entries } }), nodes: unique }
+  }
+  return { fact: parseConversationTreeFact({ type: fact.type, version: 9, actor: fact.actor, payload: { conversationId: fact.payload.conversationId, entries } }), nodes: unique }
+}
+
+function storeEntryImages(entry: StoredConversationEntry, nodes: SessionContentNodeRow[]) {
+  if (entry.kind !== "message" || (entry.message.kind !== "user" && entry.message.kind !== "toolResult")) return entry
+  const message = entry.message
+  if (typeof message.content === "string" || !message.content.some((part) => part.type === "image")) return entry
+  const content = planStoredImages<(typeof message.content)[number]>(message.content, nodes)
+  // The parse of the next version checks the result.
+  return { ...entry, message: { ...message, content } }
 }
 
 /** Write-side extraction for the entry-carrying chat facts, the inverse of
@@ -32,7 +75,7 @@ export function extractTreeFactContent(fact: ConversationTreeFact): ExtractedTre
   return { fact, contentRows: [] }
 }
 
-function extractEntryContent(entry: StoredConversationEntry, rows: ToolContentRow[]): StoredConversationEntry {
+function extractEntryContent(entry: StoredConversationEntry, rows: ToolContentRow[]) {
   if (entry.kind !== "message" || entry.message.kind !== "toolResult") return entry
   let referenced = false
   const content = entry.message.content.map((part) => {

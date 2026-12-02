@@ -14,7 +14,7 @@ import { agentResults, terminalHandoff, workflowCompletionContent, workflowStopC
 import { renderWorkflowRequestSection } from "../../../../src/workflows/context-bundle/workflow-request.js";
 import { attemptOf, branch, INPUT_GROUP, INPUT_TAIL, inputBranch, inputMapWorkflow, inputStage, items, MAP_GROUP, mapSkills, mapWorkflow, oneAtATime, PLAN, stage, SURVEY_GROUP, SURVEY_SYNTHESIZE, surveyAnswer, surveyStage, surveyWorkflow, TAIL, type SurveyTarget } from "./_map-fixtures.js";
 import { fourLaneControl, listJoin, targets, wideMapWorkflow } from "./_tree-fixtures.js";
-import type { AddressedAddendum } from "../../../../src/workflows/context-bundle/context-facts.js";
+import type { StoredAddressedAddendum } from "../../../../src/workflows/context-bundle/context-facts.js";
 import { mapHost, SqliteVmDriver } from "./_sqlite-vm-driver.js";
 import { EVERY_CAPABILITY } from "../../../helpers/attempt-brief.js";
 import { workflowTree } from "../../../../src/workflows/vm/view/view-tree.js";
@@ -542,7 +542,7 @@ describe("map pipeline through the production host", () => {
     // A message that an older build accepted reaches the run only as the
     // reading of the step that read it.
     const earlier = { key: "msg:parent:call-0", source: { kind: "parent" as const, name: "Planner" }, text: "Keep the old flag names." };
-    let held: AddressedAddendum[] = [];
+    let held: StoredAddressedAddendum[] = [];
     const running = attemptOf(inputStage(2, 1));
     const seen = new Map<string, readonly string[]>();
     const answer: WorkflowVmHostDeps["attemptRunner"]["run"] = async (input, active) => {

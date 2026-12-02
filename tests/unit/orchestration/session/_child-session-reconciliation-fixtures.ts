@@ -402,6 +402,7 @@ export function measuredReader(store: LocalSqliteEventStore, parentSessionId: st
       return events
     },
     toolContent: {
+      resolveSessionContent: (sessionId, reference) => store.toolContent.resolveSessionContent(sessionId, reference),
       resolve(sessionId, reference) {
         rows.contentResolves += 1
         return store.toolContent.resolve(sessionId, reference)

@@ -102,7 +102,7 @@ export async function deliverSessionInput(
     if (personKey !== undefined && place !== undefined) {
       // Two copies that arrive together hold one cell, and a copy whose
       // earlier copy a reader committed meanwhile finds that entry.
-      const put = queuedUserInputPut(personKey, destination, input)
+      const put = await queuedUserInputPut(deps.eventWriter, recipientSessionId, personKey, destination, input)
       const held = await holdPersonMessageOnce(deps.eventWriter, { sessionId: recipientSessionId, kind: put.kind, key: personKey, payload: put.payload }, () => conversationPersonMessage(deps.projectionReader, place, personKey).then((found) => found === "cell" ? undefined : found))
       if (held !== "held") return receipt(recipientSessionId, input, held)
       key = personKey
@@ -201,7 +201,7 @@ async function holdAddressed(deps: SessionInputDeliveryDeps, recipientSessionId:
     await holdAddressedWorkflowMessage(deps.eventWriter, recipientSessionId, key, input, address)
     return { key, address }
   }
-  const held = await holdPersonMessageOnce(deps.eventWriter, { sessionId: recipientSessionId, kind: ADDRESSED_WORKFLOW_MESSAGE_IN_FLIGHT_KIND, key, payload: addressedWorkflowMessagePayload(input, address) },
+  const held = await holdPersonMessageOnce(deps.eventWriter, { sessionId: recipientSessionId, kind: ADDRESSED_WORKFLOW_MESSAGE_IN_FLIGHT_KIND, key, payload: await addressedWorkflowMessagePayload(deps.eventWriter, recipientSessionId, input, address) },
     () => workflowPersonMessage(deps.projectionReader, recipientSessionId, key).then((found) => found === "cell" ? undefined : found))
   return held === "held" ? { key, address } : { recorded: held }
 }

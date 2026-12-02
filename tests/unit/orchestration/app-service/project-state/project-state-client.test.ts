@@ -17,7 +17,10 @@ import type { SessionMetadataChange } from "../../../../../src/orchestration/ses
 import { startProjectStateStandby } from "../../../../../src/orchestration/app-service/project-state/project-state-standby.js"
 import { ServeStartupFailure, startRefusalOf } from "../../../../../src/protocol/runtime/serve-handshake.js"
 import { pack, unpack } from "msgpackr"
-import { buildSessionContent, type SessionContentNodeRow } from "../../../../../src/infra/substrate/session-content.js"
+import { buildSessionContent, SESSION_CONTENT_STAGE_BYTES, type SessionContentNodeRow } from "../../../../../src/infra/substrate/session-content.js"
+import { Database } from "bun:sqlite"
+import { parseConversationTreeFact } from "../../../../../src/orchestration/session/conversation/conversation-facts.js"
+import { extractTreeFactStorage } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree-content-extraction.js"
 
 afterEach(closeFixtures)
 
@@ -42,6 +45,33 @@ function transportHarness() {
 }
 
 describe("project state client", () => {
+  test("an append of 15 images of 0.9 MB stages them in requests of at most 1 MiB and appends one small fact, and the same images again stage nothing", async () => {
+    const { client, sentFrames, path } = await fixture()
+    const images = Array.from({ length: 15 }, (_, index) => ({ type: "image" as const, mediaType: "image/png", data: `${index}`.padStart(8, "0") + Buffer.alloc(674_994, index).toString("base64") }))
+    const append = async (conversationId: string) => {
+      const stored = extractTreeFactStorage(parseConversationTreeFact({ type: "chat.entries.appended", version: 8, actor: "flywheel", payload: { conversationId, entries: [
+        { kind: "message", id: "u", parentId: null, timestamp: "2026-12-01T00:00:00.000Z", message: { kind: "user", content: images } },
+      ] } }))
+      sentFrames.length = 0
+      await client.writer.appendBatch([
+        { aggregateId: `conversation:${conversationId}`, type: "chat.tree.created", version: 1, actor: "flywheel", sessionId: "s", timestamp: 1, payload: { conversationId, sessionId: "s", createdAt: "2026-12-01T00:00:00.000Z" } },
+        { ...stored.fact, aggregateId: `conversation:${conversationId}`, sessionId: "s", timestamp: 2, sessionContentNodes: stored.sessionContentNodes },
+      ])
+      return sentFrames.filter((frame) => frame.kind === "content.stage" || frame.kind === "append.batch")
+    }
+    const first = await append("c-1")
+    const stages = first.filter((frame) => frame.kind === "content.stage")
+    expect(stages.length).toBeGreaterThan(1)
+    expect(Math.max(...stages.map((frame) => frame.bytes))).toBeLessThanOrEqual(SESSION_CONTENT_STAGE_BYTES)
+    expect(first.filter((frame) => frame.kind === "append.batch").map((frame) => frame.bytes < 64 * 1024)).toEqual([true])
+    expect(await append("c-2")).toEqual([expect.objectContaining({ kind: "append.batch" })])
+    const db = new Database(path, { readonly: true })
+    try {
+      const payload = db.query<{ payload: string }, []>("select payload from event where type = 'chat.entries.appended' order by position desc limit 1").get()!.payload
+      expect(Buffer.byteLength(payload)).toBeLessThan(64 * 1024)
+    } finally { db.close() }
+  })
+
   test("refuses an oversized evidence stage before sending it", async () => {
     const harness = transportHarness()
     const client = createProjectStateClient(harness.transport)

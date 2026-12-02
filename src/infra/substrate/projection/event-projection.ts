@@ -12,7 +12,7 @@ import { durationMs, logCompletion } from "../../diagnostics/operation-log.js"
 import { foldCacheSlot, type CachedFold, type FoldCacheSlot } from "./projection-fold-cache.js"
 import { createReadQueue } from "./read-queue.js"
 import { yieldToNextTask } from "../../process/task-scheduling.js"
-import type { ContentResolver } from "../runtime-facts/tool-content.js"
+import { NO_CONTENT, type ContentResolver } from "../runtime-facts/tool-content.js"
 
 interface ProjectionSeed<S> { state: S; position: number }
 
@@ -120,7 +120,6 @@ const SLOW_CATCHUP_MS = 1_000
  *  a worker once, and it stays visible only if each rebuild records, however
  *  fast. */
 const FULL_REPLAY_NOTABLE_EVENTS = 1_000
-const EMPTY_CONTENT: ContentResolver = { resolve: () => null }
 
 type ReadPage = Awaited<ReturnType<AsyncEventReadSurface["readPage"]>>
 type ProjectionPage = Pick<ReadPage, "facts" | "toolContent">
@@ -160,7 +159,7 @@ function suppliedPages(pages: readonly ProjectionPage[], upperPosition: number):
   return async (_upperPosition, afterPosition) => {
     const index = pages.findIndex((page) => lastPosition(page) > afterPosition)
     const page = pages[index]
-    if (!page) return { facts: [], toolContent: EMPTY_CONTENT, upperPosition, continuationPosition: null }
+    if (!page) return { facts: [], toolContent: NO_CONTENT, upperPosition, continuationPosition: null }
     return { ...page, upperPosition, continuationPosition: index < pages.length - 1 ? lastPosition(page) : null }
   }
 }
@@ -393,7 +392,7 @@ export function createEventProjection<S extends object>(
       if (accountedSeq === undefined || event.aggregateId !== definition.aggregateId || event.seq !== accountedSeq + 1) continue
       if (event.position > readPosition) {
         if (!readTypeSet || readTypeSet.has(event.type)) {
-          state = reduceReadable(definition, definition.draft ? definition.draft(state) : state, event, EMPTY_CONTENT)
+          state = reduceReadable(definition, definition.draft ? definition.draft(state) : state, event, NO_CONTENT)
           position = event.position
         }
         readPosition = event.position
@@ -452,7 +451,7 @@ function projectionName<S extends object>(definition: ProjectionDefinition<S>): 
 export function reduceEvents<S extends object>(
   events: readonly StoredFact[],
   definition: Pick<ProjectionDefinition<S>, "initialState" | "reduce" | "reduceUnreadableFact" | "factTypes">,
-  toolContent: ContentResolver = EMPTY_CONTENT,
+  toolContent: ContentResolver = NO_CONTENT,
 ): S {
   let state = definition.initialState()
   for (const event of events) {

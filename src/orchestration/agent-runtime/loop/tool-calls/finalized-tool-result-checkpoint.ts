@@ -21,9 +21,12 @@ import { enforceTurnBudget } from "../../tools/results/truncation.js";
 import { turnBudgetChars } from "../../compaction/compaction-policy.js";
 import { openToolExchangeSuffix } from "../../../session/conversation/tree/conversation-tree-context.js";
 import { recoveredToolResultEntryId } from "../../../session/conversation/tree/interrupted-turn-summary.js";
-import { decodeLegacyFinalizedToolResultCheckpoint, decodeRecoverableCheckpoint, FINALIZED_TOOL_RESULT_IN_FLIGHT_KIND, FinalizedToolResultCheckpointSchema, type FinalizedToolResultCheckpoint, type RecoverableCheckpoint } from "../../../session/history/finalized-tool-result-checkpoint-schema.js";
+import { decodeLegacyFinalizedToolResultCheckpoint, decodeRecoverableCheckpoint, FINALIZED_TOOL_RESULT_IN_FLIGHT_KIND, FinalizedToolResultCheckpointSchema, StoredImageFinalizedToolResultCheckpointSchema, type FinalizedToolResultCheckpoint, type RecoverableCheckpoint } from "../../../session/history/finalized-tool-result-checkpoint-schema.js";
+import { planStoredImages, readStoredImages } from "../../../../infra/substrate/stored-images.js";
+import { stageSessionContentBatches, type SessionContentNodeRow } from "../../../../infra/substrate/session-content.js";
 
 const decodeCheckpoint = Schema.decodeUnknownSync(FinalizedToolResultCheckpointSchema, { onExcessProperty: "error" });
+const decodeStoredImageCheckpoint = Schema.decodeUnknownSync(StoredImageFinalizedToolResultCheckpointSchema, { onExcessProperty: "error" });
 const log = Log.create({ service: "finalized-tool-result-checkpoint" });
 
 export interface FinalizedToolResultCheckpointToken {
@@ -38,11 +41,22 @@ export async function checkpointFinalizedToolResult(
   checkpoint: Omit<FinalizedToolResultCheckpoint, "version" | "details" | "turnBudgetChars" | "contextWindowTokens"> & { readonly turnBudgetChars: number; readonly details?: unknown },
 ): Promise<FinalizedToolResultCheckpointToken | null> {
   if (!writer) return null;
-  const parsed = decodeCheckpoint({ ...checkpoint, version: 2 });
+  const parsed = checkpoint.content.some((part) => part.type === "image")
+    ? decodeStoredImageCheckpoint({ ...checkpoint, version: 3, content: await storeImages(writer, checkpoint.content) })
+    : decodeCheckpoint({ ...checkpoint, version: 2 });
   const key = checkpointKey(parsed.conversationId, parsed.toolUseId);
   const raw = JSON.stringify(parsed);
   await writer.putInFlight(FINALIZED_TOOL_RESULT_IN_FLIGHT_KIND, key, parsed);
   return { key, raw };
+}
+
+/** The content with each image a reference whose tree this stages first in
+ *  the writer's session, so the cell stays small. */
+async function storeImages(writer: SessionFactWriter, content: FinalizedToolResultCheckpoint["content"]) {
+  const nodes: SessionContentNodeRow[] = [];
+  const stored = planStoredImages(content, nodes);
+  await stageSessionContentBatches(nodes, (batch) => writer.stageSessionContentNodes(batch));
+  return stored;
 }
 
 interface RecoverFinalizedToolResultCheckpointsOptions {
@@ -61,7 +75,7 @@ interface StoredCheckpoint {
 
 /** The durable evidence recovery still owes. A recorded session result alone
  * does not close a tool exchange in its canonical conversation. */
-export function finalizedToolResultRecoveryNeeds(checkpoint: RecoverableCheckpoint, evidence: {
+export function finalizedToolResultRecoveryNeeds(checkpoint: Pick<RecoverableCheckpoint, "toolUseId" | "executionOutputTail">, evidence: {
   readonly results: ReadonlySet<string>;
   readonly executionOutput: ReadonlySet<string>;
   readonly derivatives: ReadonlySet<string>;
@@ -121,7 +135,7 @@ async function readCheckpoints(store: AsyncEventStateReadSurface, sessionId: str
   for (const row of await store.readInFlight(sessionId, FINALIZED_TOOL_RESULT_IN_FLIGHT_KIND, `${conversationId}:`)) {
     let checkpoint: RecoverableCheckpoint;
     try {
-      checkpoint = decodeRecoverableCheckpoint(row.payload);
+      checkpoint = await hydrateCheckpoint(store, sessionId, decodeRecoverableCheckpoint(row.payload));
     } catch (error) {
       log.warn("finalized tool result checkpoint is in a shape this release cannot finish; leaving it in place", {
         sessionId, key: row.key, error: errorMessage(error),
@@ -131,6 +145,12 @@ async function readCheckpoints(store: AsyncEventStateReadSurface, sessionId: str
     if (checkpoint.conversationId === conversationId) checkpoints.push({ row, checkpoint });
   }
   return checkpoints.sort((left, right) => left.checkpoint.registrationOrdinal - right.checkpoint.registrationOrdinal);
+}
+
+/** The checkpoint with the images of a version 3 cell resolved to their bytes. */
+async function hydrateCheckpoint(store: AsyncEventStateReadSurface, sessionId: string, checkpoint: ReturnType<typeof decodeRecoverableCheckpoint>): Promise<RecoverableCheckpoint> {
+  if (!("version" in checkpoint) || checkpoint.version !== 3) return checkpoint;
+  return { ...checkpoint, content: await readStoredImages(store, sessionId, checkpoint.content) };
 }
 
 async function readRecoveryEvidence(options: RecoverFinalizedToolResultCheckpointsOptions) {

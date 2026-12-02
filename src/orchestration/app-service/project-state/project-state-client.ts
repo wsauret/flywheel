@@ -31,6 +31,7 @@ import {
   PROJECT_STATE_MAX_BYTES,
   PROJECT_STATE_MAX_QUEUED_ITEMS,
   PROJECT_STATE_MAX_PAGE_ROWS,
+  PROJECT_STATE_MAX_CONTENT_NODES,
   operationUnits,
   encodeProjectStateRequest,
   encodeProjectStateResponse,
@@ -44,6 +45,10 @@ import {
   type ProjectStateSettlement,
 } from "./project-state-protocol.js"
 import type { ProjectStateContentReference, ProjectStateControlOperation, ProjectStateExecutionOperation } from "./project-state-operation.js"
+import { carriesSessionContent, hoistSessionContent, readSessionContentTrees, sessionContentTextIn, stageMissingSessionContent, type SessionContentStagingPort } from "./project-state-content-staging.js"
+import { sessionContentReferencesIn } from "../../../infra/substrate/stored-images.js"
+import type { SessionContentReference } from "../../../infra/substrate/session-content.js"
+import { isRecord } from "../../../infra/guards/record.js"
 
 /** The state Worker is gone or broke its protocol, so no request reaches it.
  *  `cause` is the Worker's own failure when it reported one. */
@@ -101,6 +106,10 @@ export interface ProjectStateClient extends AsyncEventStateReadSurface {
    *  such as a refusal for pressure. The peer reads and validates the body.
    *  Fails as `control` and `execution` do. */
   relay(lane: ProjectStateLane, operation: ProjectStateControlOperation | ProjectStateExecutionOperation, id: number): Promise<Uint8Array>
+  /** The append item without its content-node sidecars, after their trees
+   *  are stored in bounded staging requests (`hoistSessionContent`). Every
+   *  writer that sends an append item calls it first. */
+  hoistSessionContent(item: EventStoreWriteItem): Promise<EventStoreWriteItem>
   close(): Promise<void>
 }
 
@@ -156,6 +165,16 @@ export function createProjectStateClient(
   const stopSessionChanges = transport.onSessionChange((change) => {
     if (available) for (const listener of sessionListeners) listener(change)
   })
+  const contentStaging: SessionContentStagingPort = {
+    async presentNodes(sessionId, sha256s) {
+      const values = await readContentNodes(sessionId, sha256s)
+      return new Set(sha256s.filter((sha256) => {
+        const value = values.get(sha256)
+        return isRecord(value) && value.kind !== "unavailable"
+      }))
+    },
+    stage: (sessionId, nodes) => writer.stageSessionContentNodes(sessionId, nodes),
+  }
   const sessions = createProjectStateSessionManager({
     async request(command) {
       const result = await request("control", { kind: "session.control", command })
@@ -166,6 +185,7 @@ export function createProjectStateClient(
       sessionListeners.add(listener)
       return () => sessionListeners.delete(listener)
     },
+    stageContent: (sessionId, nodes) => stageMissingSessionContent(sessionId, nodes, contentStaging),
   })
   const writer: AsyncEventWriter = {
     async append(event) {
@@ -225,12 +245,34 @@ export function createProjectStateClient(
     return writeSettlement(kind, { sessionId: first.sessionId, events })
   }
 
-  async function writeSettlement(kind: "append" | "append.batch", item: EventStoreWriteItem): Promise<EventStoreItemSettlement> {
+  async function writeSettlement(kind: "append" | "append.batch", sent: EventStoreWriteItem): Promise<EventStoreItemSettlement> {
+    const item = carriesSessionContent(sent) ? await hoistContent(sent) : sent
     const result = await request("control", kind === "append" ? { kind, item } : { kind, items: [item] })
     if (result.kind !== "stored") throw stateWriteError(result, "stored")
     const settlement = result.settlements[0]
     if (!settlement || result.settlements.length !== 1) throw new ProjectStateUnavailableError("append returned an invalid settlement count")
     return storedSettlement(item, settlement)
+  }
+
+  function hoistContent(item: EventStoreWriteItem): Promise<EventStoreWriteItem> {
+    return hoistSessionContent(item, contentStaging)
+  }
+
+  /** The named nodes of one session: each node, null for a missing one, or
+   *  the unavailable value of a corrupt one, which the shared validator refuses. */
+  async function readContentNodes(sessionId: string, sha256s: readonly string[]): Promise<Map<string, unknown>> {
+    const values = new Map<string, unknown>()
+    for (let offset = 0; offset < sha256s.length;) {
+      const names = sha256s.slice(offset, offset + PROJECT_STATE_MAX_CONTENT_NODES)
+      const result = await request("control", { kind: "content.node", sessionId, sha256s: names, maxBytes: PROJECT_STATE_MAX_BYTES })
+      if (result.kind !== "content.node") throw stateReadError(result)
+      if (result.nodes.length === 0) throw new ProjectStateUnavailableError("content node response did not advance")
+      for (const { sha256, value } of result.nodes) {
+        values.set(sha256, value.kind === "available" ? value.node : value.reason === "missing" ? null : value)
+      }
+      offset += result.nodes.length
+    }
+    return values
   }
 
   async function correctHistory(conversationId: string, sessionId: string): Promise<HistoryCorrectionOutcome> {
@@ -414,7 +456,10 @@ export function createProjectStateClient(
       afterPosition = page.continuationPosition
     }
     if (query.order === "desc") facts.reverse()
-    return { facts, toolContent: { resolve: (sessionId: string, sha256: string) => resolvers.reduce<string | null>((found, resolver) => found ?? resolver.resolve(sessionId, sha256), null) } }
+    return { facts, toolContent: {
+      resolve: (sessionId: string, sha256: string) => resolvers.reduce<string | null>((found, resolver) => found ?? resolver.resolve(sessionId, sha256), null),
+      resolveSessionContent: (sessionId: string, reference: SessionContentReference) => resolvers.reduce<string | null>((found, resolver) => found ?? resolver.resolveSessionContent(sessionId, reference), null),
+    } }
   }
 
   async function hydrateFacts(facts: readonly (StoredFact | CorruptEventRowError)[], rows: readonly ProjectStateContentRow[] = []) {
@@ -427,8 +472,10 @@ export function createProjectStateClient(
     }
     for (const row of rows) retain(row)
     const references: ProjectStateContentReference[] = []
+    const trees: { sessionId: string; reference: SessionContentReference }[] = []
     for (const fact of facts) {
       if (fact instanceof CorruptEventRowError || !fact.sessionId) continue
+      for (const reference of sessionContentReferencesIn(fact.payload)) trees.push({ sessionId: fact.sessionId, reference })
       let held: { readonly [sha256: string]: string } | undefined
       for (const reference of storedToolContentReferences(fact)) {
         const key = `${fact.sessionId}\0${reference.sha256}`
@@ -454,11 +501,15 @@ export function createProjectStateClient(
       if (next <= offset) throw new ProjectStateUnavailableError("content response did not advance")
       offset = next
     }
-    return { resolve(sessionId: string, sha256: string) {
-      const value = content.get(`${sessionId}\0${sha256}`)
-      if (value instanceof InvariantViolation) throw value
-      return value ?? null
-    } }
+    const nodes = trees.length === 0 ? new Map<string, unknown>() : await readSessionContentTrees(trees, readContentNodes)
+    return {
+      resolve(sessionId: string, sha256: string) {
+        const value = content.get(`${sessionId}\0${sha256}`)
+        if (value instanceof InvariantViolation) throw value
+        return value ?? null
+      },
+      resolveSessionContent: (sessionId: string, reference: SessionContentReference) => sessionContentTextIn(nodes, sessionId, reference),
+    }
   }
 
   const client: ProjectStateClient = {
@@ -538,11 +589,12 @@ export function createProjectStateClient(
     },
     contentFor: hydrateFacts,
     async readSessionContentNode(sessionId, sha256) {
-      const result = await request("control", { kind: "content.node", sessionId, sha256, maxBytes: PROJECT_STATE_MAX_BYTES })
-      if (result.kind !== "content.node") throw stateReadError(result)
-      if (result.value.kind === "available") return result.value.node
-      return result.value.reason === "missing" ? null : result.value
+      return (await readContentNodes(sessionId, [sha256])).get(sha256) ?? null
     },
+    async readSessionContentText(sessionId, reference) {
+      return sessionContentTextIn(await readSessionContentTrees([{ sessionId, reference }], readContentNodes), sessionId, reference)
+    },
+    hoistSessionContent: (item) => carriesSessionContent(item) ? hoistContent(item) : Promise.resolve(item),
     async readSessionContentRange(sessionId, reference, offset, length) {
       const result = await request("control", { kind: "content.range", sessionId, reference, offset, length, maxBytes: PROJECT_STATE_MAX_BYTES })
       if (result.kind !== "content.range") throw stateReadError(result)

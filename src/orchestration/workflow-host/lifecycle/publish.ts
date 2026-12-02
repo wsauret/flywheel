@@ -28,7 +28,7 @@ import { buildWorkflowDefinitionLineageFacts } from "./definition-lineage.js"
 import type { WorkflowDeps } from "../../agent-runtime/runner/workflow-deps.js"
 import type { CommittedWorkflowControl } from "../../../workflows/control-facts/committed-control.js"
 import type { WorkflowLaunchAgentModels } from "../../../infra/definitions/workflow/workflow-types.js"
-import type { ChatAttachment } from "../../../infra/substrate/events/chat-input.js"
+import type { StoredAttachment } from "../../../infra/substrate/stored-images.js"
 
 /** A launch whose agents require a package the captured registry revision does
  *  not install. Startup validation cannot decide this: packages hot reload, so
@@ -117,8 +117,9 @@ interface PrepareWorkflowLaunchInput {
   input?: unknown
   /** Approved parent checkpoint intent, rendered with source identity at launch. */
   inheritedIntent?: string
-  /** The images of the launch, which the run keeps as its own copy. */
-  attachments?: readonly ChatAttachment[]
+  /** The images of the launch, which the run keeps as its own copy: their
+   *  stored form, whose trees the caller staged in the workflow's session. */
+  attachments?: readonly StoredAttachment[]
   agents?: WorkflowLaunchAgentModels
   /** The verifier result of a workflow file's launch. */
   verification?: WorkflowVerificationResult

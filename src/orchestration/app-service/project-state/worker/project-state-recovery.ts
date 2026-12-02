@@ -129,6 +129,7 @@ function createProjectStateOwners(input: {
     // The account asks this while no executor holds the project, so this
     // Worker's writer is the conversation's one writer.
     interruptOwed: (sessionId) => recordOwedPersonInterrupt({ reader, projectionReader: reader, writer, manager, sessionId }),
+    content: reader,
   })
   return { manager, sessions, ...createProjectRecovery({ directories, reader, writer, manager, predecessorPids: input.predecessorPids }) }
 }

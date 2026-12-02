@@ -97,6 +97,7 @@ describe("reference-backed mutation evidence contracts", () => {
       expect(extracted.contentRows).toHaveLength(1)
       const stored = { ...extracted.fact, id: "id", aggregateId: "session:s", sessionId: "s", timestamp: 1, position: 1, seq: 1 }
       const hydrated = hydrateToolContentFact(stored, {
+        resolveSessionContent: () => null,
         resolve: (_session, sha256) => extracted.contentRows?.find(row => row.sha256 === sha256)?.content ?? null,
       })
       expect(parseSessionRuntimeFact(fact(hydrated.type, hydrated.version, hydrated.payload))).toEqual(input)

@@ -82,7 +82,7 @@ describe("model file launches under Workflows Ask", () => {
     // The launch snapshot is immutable even if the parent changes its checkpoint later.
     await checkpoint.replace("designIntent", { text: "Later parent intent.", approved: true })
     const events = setup.store.read({ aggregateId: `workflow:${result.workflowId}` })
-    const requests = ["first", "reviewer"].map((attemptId) => loadAccumulatedContextFromEvents(events, { attemptId, scope: { _tag: "workflow" } }).request)
+    const requests = ["first", "reviewer"].map((attemptId) => loadAccumulatedContextFromEvents(events, setup.store.toolContent, { attemptId, scope: { _tag: "workflow" } }).request)
     expect(requests[0]).toEqual(requests[1])
     const request = requests[0]
     if (!request) throw new Error("Workflow request is missing")

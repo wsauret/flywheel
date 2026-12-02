@@ -100,7 +100,7 @@ describe("incremental skill load stats", () => {
       readLatestByAggregateAndTypes: async () => [snapshot],
       readPage: async (_query, upperPosition, afterPosition) => {
         readAfter = afterPosition;
-        return { facts: [tail], upperPosition: upperPosition ?? 120, continuationPosition: null, toolContent: { resolve: () => null } };
+        return { facts: [tail], upperPosition: upperPosition ?? 120, continuationPosition: null, toolContent: { resolveSessionContent: () => null, resolve: () => null } };
       },
     };
 
@@ -125,7 +125,7 @@ describe("incremental skill load stats", () => {
           paused.resolve();
           await release.promise;
         }
-        return { facts, upperPosition: ceiling, continuationPosition: null, toolContent: { resolve: () => null } };
+        return { facts, upperPosition: ceiling, continuationPosition: null, toolContent: { resolveSessionContent: () => null, resolve: () => null } };
       },
     };
 

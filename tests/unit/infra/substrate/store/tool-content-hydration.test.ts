@@ -17,7 +17,7 @@ function reference(text: string): ToolContentReference {
 }
 
 function resolverFor(rows: ReadonlyMap<string, string>): ContentResolver {
-  return { resolve: (_sessionId, sha256) => rows.get(sha256) ?? null }
+  return { resolveSessionContent: () => null, resolve: (_sessionId, sha256) => rows.get(sha256) ?? null }
 }
 
 function storedFact(type: string, version: number, payload: StoredFact["payload"]): StoredFact {

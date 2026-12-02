@@ -10,6 +10,7 @@ import type { AccumulatorState } from "../../../../src/workflows/context-bundle/
 import { makeQueueStores } from "./_persistence-fixtures.js"
 import { initializedWorkflowRoot } from "../../../helpers/workflow-root-fixtures.js"
 import { asAsyncEventReadSurface } from "../../../../src/infra/substrate/store/event-store-types.js"
+import { planStoredAttachment } from "../../../../src/infra/substrate/stored-images.js"
 
 let root: string
 
@@ -108,14 +109,18 @@ describe("createWorkflowContextStore", () => {
   })
 
   // The run keeps its own copy of the launch images, which every agent reads (PI-INTERACTION-193).
-  test("gives the request the launch images of a seed that holds them, and none to a seed of the previous shape", async () => {
-    const attachments = [{ marker: "[Image #1]", mediaType: "image/png", data: "iVBORw0KGgo=" }]
+  test("gives the request the launch images of a seed that holds them inline or by reference, and none to a seed of the previous shape", async () => {
+    const attachments = [{ marker: "[Image #1]", mediaType: "image/png", data: "iVBORw0KGgo=".repeat(40_000) }]
+    const stored = attachments.map(planStoredAttachment)
     const seeds: Array<[string, WorkflowContextFact]> = [
-      ["with-images", buildContextInputSeededFact("wf", "exact request", null, "Keep intent.", attachments)],
+      // A launch before images were stored as references recorded version 4.
+      ["inline", { type: "context.input.seeded", version: 4, actor: "flywheel", payload: { workflowDefinitionId: "wf", userRequest: "exact request", inheritedIntent: "Keep intent.", attachments: [attachments[0]!] } }],
+      ["with-images", buildContextInputSeededFact("wf", "exact request", null, "Keep intent.", stored.map(({ stored: reference }) => reference))],
       // A launch before images recorded version 3.
       ["previous", { type: "context.input.seeded", version: 3, actor: "flywheel", payload: { workflowDefinitionId: "wf", userRequest: "exact request", inheritedIntent: "Keep intent." } }],
     ]
     const stores = makeQueueStores(root, "session-images")
+    for (const { nodes } of stored) stores.store.stageSessionContentNodes("with-images", nodes)
     const requests = []
     for (const [sessionId, seed] of seeds) {
       appendWorkflowFacts(stores.store, sessionId, [seed])
@@ -125,7 +130,10 @@ describe("createWorkflowContextStore", () => {
     }
     stores.writer.dispose()
     stores.store.close()
+    expect(seeds[1]?.[1].version).toBe(5)
+    expect(JSON.stringify(seeds[1]?.[1].payload).length).toBeLessThan(1024)
     expect(requests).toEqual([
+      { original: "exact request", inheritedIntent: "Keep intent.", attachments, addenda: [] },
       { original: "exact request", inheritedIntent: "Keep intent.", attachments, addenda: [] },
       { original: "exact request", inheritedIntent: "Keep intent.", addenda: [] },
     ])
@@ -134,12 +142,16 @@ describe("createWorkflowContextStore", () => {
   // A message to the workflow keeps its attachments for every agent that its address reaches (PI-INTERACTION-193).
   test("gives the request the attachments of an addressed message, and a stored message of the previous shape its count", async () => {
     const attachments = [{ marker: "[Image #1]", mediaType: "image/png", data: "iVBORw0KGgo=" }] as const
-    const withImages = buildContextInputAddedFact({ key: "msg-1", source: { kind: "person" }, text: "Use this.", attachments: [...attachments], addressedTo: [{ _tag: "workflow" }] })
+    const stored = planStoredAttachment(attachments[0])
+    const withImages = buildContextInputAddedFact({ key: "msg-1", source: { kind: "person" }, text: "Use this.", attachments: [stored.stored], addressedTo: [{ _tag: "workflow" }] })
     // A build before attachments in records recorded version 4 with a count only.
     const previous: WorkflowContextFact = { type: "step_context.input.added", version: 4, actor: "flywheel", payload: { key: "msg-0", source: { kind: "person" }, text: "Earlier.", attachmentCount: 1, addressedTo: [{ _tag: "workflow" }] } }
-    expect(withImages.version).toBe(5)
+    // A build before attachments were stored as references recorded version 5 with the bytes inline.
+    const inline: WorkflowContextFact = { type: "step_context.input.added", version: 5, actor: "flywheel", payload: { key: "msg-2", source: { kind: "person" }, text: "And this.", attachments: [attachments[0]], addressedTo: [{ _tag: "workflow" }] } }
+    expect(withImages.version).toBe(6)
     const stores = makeQueueStores(root, "session-addressed-images")
-    appendWorkflowFacts(stores.store, "session-addressed-images", [buildContextInputSeededFact("wf", "exact request"), previous, withImages])
+    stores.store.stageSessionContentNodes("session-addressed-images", stored.nodes)
+    appendWorkflowFacts(stores.store, "session-addressed-images", [buildContextInputSeededFact("wf", "exact request"), previous, withImages, inline])
     const context = createWorkflowContextStore({ sessionId: "session-addressed-images", reader: asAsyncEventReadSurface(stores.store) })
     const request = (await context.getContext()).request
     context.dispose()
@@ -148,6 +160,7 @@ describe("createWorkflowContextStore", () => {
     expect(request?.addenda).toEqual([
       { key: "msg-0", source: { kind: "person" }, text: "Earlier.", attachmentCount: 1, addressedTo: [{ _tag: "workflow" }] },
       { key: "msg-1", source: { kind: "person" }, text: "Use this.", attachments, addressedTo: [{ _tag: "workflow" }] },
+      { key: "msg-2", source: { kind: "person" }, text: "And this.", attachments, addressedTo: [{ _tag: "workflow" }] },
     ])
   })
 

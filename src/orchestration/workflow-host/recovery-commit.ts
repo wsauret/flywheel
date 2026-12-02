@@ -116,7 +116,7 @@ export async function commitWorkflowRecovery(input: WorkflowRecoveryCommitInput)
   if (assessment.kind === "unrecoverable") return { kind: "unrecoverable", message: assessment.message }
   const { reasons: degradationReasons, context, request, prefix, pristine } = assessment
   const seed = context.seed?.fact
-  // Versions 2 to 4 of the seed carry the launch's structured input.
+  // Versions 2 to 5 of the seed carry the launch's structured input.
   const prepared = await input.prepare(prefix, seed !== undefined && "input" in seed.payload ? seed.payload.input ?? null : null)
   const basis = prefix ?? prepared.control
   // The tree restates this control; the retained launch companion holds rows.

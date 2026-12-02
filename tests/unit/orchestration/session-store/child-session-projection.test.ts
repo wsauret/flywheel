@@ -19,7 +19,7 @@ const emptyEventStore: EventStoreReadSurface = {
   countByAggregate: () => 0,
   aggregateSeq: () => -1,
   foldEvidence: () => ({ head: 0, generation: 0, anchor: null }),
-  toolContent: { resolve: () => null },
+  toolContent: { resolveSessionContent: () => null, resolve: () => null },
 }
 
 test("a child's own transcript includes unanchored unreadable session facts", async () => {

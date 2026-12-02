@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { accumulatorStateFromProjection, contextFromProjection, createWorkflowContextProjection, loadAccumulatedContextFromEvents } from "../../../../src/workflows/context-bundle/context-projection.js";
 import { buildContextAccumulatedFact, buildContextInputAddedFact, buildContextInputSeededFact, parseWorkflowContextFact, type WorkflowContextFact } from "../../../../src/workflows/context-bundle/context-facts.js";
+import { NO_CONTENT } from "../../../../src/infra/substrate/runtime-facts/tool-content.js";
 import { makeEntry } from "./_context-accumulator-fixtures.js";
 import { inMemoryEventReader } from "../../../helpers/in-memory-event-reader.js";
 import { initializedWorkflowRoot, recoveredWorkflowRoot, storedWorkflowFacts } from "../../../helpers/workflow-root-fixtures.js";
@@ -103,7 +104,7 @@ describe("context accumulator persistence", () => {
       ["plan-1", "Plan", null],
       [lane, "Lane", null],
     ]);
-    const reader = loadAccumulatedContextFromEvents(events, { attemptId: `${item}:phase:2:attempt:1`, scope: { _tag: "item", listNodeId: list, itemNodeId: item, key: "a", sharedEntryIds: ["plan-1"] } });
+    const reader = loadAccumulatedContextFromEvents(events, NO_CONTENT, { attemptId: `${item}:phase:2:attempt:1`, scope: { _tag: "item", listNodeId: list, itemNodeId: item, key: "a", sharedEntryIds: ["plan-1"] } });
     expect(reader.priorHandoff?.entryId).toBe(lane);
     expect<unknown>(reader.request?.addenda).toEqual([
       { key: "read", source: parent, text: "Use SQLite.", readBy: { attemptId: "plan-1", agentName: "Plan", conversationId: "conversation-1" } },

@@ -27,6 +27,10 @@ import { createConversationCheckpointOwner, readRecordedInheritedIntent } from "
 import { createSessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js";
 import { createProjectStateSessionManager, createProjectStateSessionsService } from "../../../../../src/orchestration/app-service/project-state/project-state-sessions.js";
 import { encodeProjectStateRequest } from "../../../../../src/orchestration/app-service/project-state/project-state-protocol.js";
+import { stageSessionContentBatches } from "../../../../../src/infra/substrate/session-content.js";
+
+/** The encoded size of each session command frame of the project-state dispatches. */
+const frames: number[] = [];
 
 // What a dispatched subagent leaves behind must describe what actually
 // happened: the launch fact states the task instructions it was given, and the
@@ -227,14 +231,16 @@ describe("dispatched subagent images", () => {
         yield { kind: "done", stopReason: "tool_use" } as const;
       },
     })), boundary === "direct" ? undefined : (manager) => {
-      const service = createProjectStateSessionsService(manager);
+      // The images cross as references to the parent's content tree, which the port stages first.
+      const service = createProjectStateSessionsService(manager, { content: { readSessionContentText: (sessionId, reference) => harness.reader.readSessionContentText!(sessionId, reference) } });
       return createProjectStateSessionManager({
         // Every command crosses the boundary in one frame that the real encoder measures.
         request: async (command) => {
-          encodeProjectStateRequest({ id: 1, lane: "control", operation: { kind: "session.control", command } });
+          frames.push(encodeProjectStateRequest({ id: 1, lane: "control", operation: { kind: "session.control", command } }).byteLength);
           return structuredClone(await service.request(structuredClone(command)));
         },
         subscribe: (listener) => service.subscribe((change) => listener(structuredClone(change))),
+        stageContent: (sessionId, nodes) => stageSessionContentBatches(nodes, (batch) => harness.writer.stageSessionContentNodes(sessionId, batch)),
       });
     });
     const reconciled = Promise.withResolvers<void>();
@@ -270,19 +276,19 @@ describe("dispatched subagent images", () => {
     expect(opening.content[1]).toEqual(served);
   });
 
-  test("images at the limit of one message reach the child through one project-state frame", async () => {
-    const large = (fill: string) => ({ ...served, data: fill.repeat(3 * 1024 * 1024) });
-    const images = new Map([["img-aaaaaaaaaaaa", large("A")], ["img-bbbbbbbbbbbb", large("B")]]);
+  test("eight served images of 0.9 MB reach the child as eight images through a small project-state frame", async () => {
+    const images = new Map<string, typeof served>(Array.from({ length: 8 }, (_, index) => [`img-${String(index).repeat(12)}`, { ...served, data: String.fromCharCode(65 + index).repeat(900_000) }]));
+    frames.length = 0;
     const { result, opening } = await dispatch([...images.keys()], { servedImages: { resolve: (id) => images.get(id) } }, "project state");
     expect(result.outcome).toBe("ok");
     if (opening?.kind !== "user" || typeof opening.content === "string") throw new Error("expected an opening with images");
-    expect(opening.content.filter((part) => part.type === "image")).toHaveLength(2);
+    expect(opening.content.filter((part) => part.type === "image")).toEqual([...images.values()]);
+    expect(Math.max(...frames)).toBeLessThan(64 * 1024);
   });
 
   test.each([
     { name: "an id that the request did not send", images: ["img-000000000000"], context: { servedImages }, refusal: "No image with id img-000000000000" },
     { name: "a path without the read tool", images: ["shot.png"], context: { availableTools: new Set<string>(), servedImages }, refusal: "You cannot read files" },
-    { name: "images over the limit of one message", images: ["img-709e80c88487"], context: { servedImages: { resolve: () => ({ ...served, data: "A".repeat(6 * 1024 * 1024 + 1) }) } }, refusal: "With img-709e80c88487, the images are over the limit of 6 MB" },
   ])("refuses $name and starts no child", async ({ images, context, refusal }) => {
     const { result, opening } = await dispatch(images, context);
     expect(result.outcome).toBe("error");

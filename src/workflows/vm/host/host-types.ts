@@ -4,7 +4,7 @@ import type { BudgetLimitKind } from "../../control-facts/committed-control.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter, GuardedAppendResult, GuardedEventStoreAppend } from "../../../infra/substrate/store/event-store-types.js"
 import type { WorkflowView } from "../../view/types.js"
 import type { WorkflowContextStore } from "../../context-bundle/context-store.js"
-import type { AddressedAddendum, RequestAddendumMessage } from "../../context-bundle/context-facts.js"
+import type { StoredAddressedAddendum, RequestAddendumMessage } from "../../context-bundle/context-facts.js"
 import type { WorkflowViewStore } from "../recovery/workflow-view.js"
 import type { ProjectDefinitionRegistryRevision } from "../../definitions/definition-registry.js"
 import type { WorkflowDefinition } from "../../schema/workflow-schema.js"
@@ -169,7 +169,7 @@ export interface WorkflowVmHostDeps {
    *  one that the context does not hold yet, and the host retires their
    *  cells once the commit is published. */
   readonly addressedMessages: {
-    read(): Promise<readonly AddressedAddendum[]>
+    read(): Promise<readonly StoredAddressedAddendum[]>
     retire(keys: readonly string[]): Promise<void>
   }
   /** The conversations of `since` that recorded a served model response

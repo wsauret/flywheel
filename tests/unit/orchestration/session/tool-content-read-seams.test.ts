@@ -108,7 +108,7 @@ describe("tool projections resolve tool-content references", () => {
   test("the tool execution projection folds referenced facts without resolving their content", async () => {
     seedReferencedToolFacts()
     const base = asAsyncEventReadSurface(store)
-    const refusing: ContentResolver = { resolve: () => { throw new Error("the tool execution fold resolved tool content") } }
+    const refusing: ContentResolver = { resolveSessionContent: () => null, resolve: () => { throw new Error("the tool execution fold resolved tool content") } }
     const reader: AsyncEventReadSurface = { ...base, readPage: async (...args) => ({ ...await base.readPage(...args), toolContent: refusing }) }
     const timeline = toolExecutionTimelineFromProjection(await createToolExecutionProjection(reader, SESSION_ID).replay())
     expect(timeline).toEqual([expect.objectContaining({ toolUseId: "t1", resultOutcome: "ok", contentPreview: contentEvidence(CONTENT_TEXT).preview })])

@@ -4,7 +4,7 @@ import { heldProjection } from "../../../../infra/substrate/projection/projectio
 import type { ToolEntry } from "../../../../infra/substrate/events/output-blocks.js"
 import { extractDisplayMeta, resultReadContract, resultStatusMessage, resultTargetName, type ToolResultIdentity } from "../../../../infra/substrate/output/projector/structured-event-tool-results.js"
 import { hydrateToolContentFact } from "../../../../infra/substrate/store/tool-content-hydration.js"
-import type { ContentResolver } from "../../../../infra/substrate/runtime-facts/tool-content.js"
+import { NO_CONTENT, type ContentResolver } from "../../../../infra/substrate/runtime-facts/tool-content.js"
 import { sanitizeExternalText } from "../../../../infra/substrate/output/control-characters.js"
 import { asRecord } from "../../../../infra/guards/record.js"
 import { canonicalize } from "../../../../infra/providers/canonical-name.js"
@@ -213,7 +213,7 @@ function createToolSourceIndex(reader: AsyncEventStateReadSurface, sessionId: st
     async readMeta(source: ToolDisplaySource | undefined) {
       if (!source) return undefined
       const events = await readEvents(source)
-      const meta = readToolResultDisplayMetaFromEvents(events.filter(isDisplayMetaEvent), INLINE_CONTENT).get(source.toolUseId)
+      const meta = readToolResultDisplayMetaFromEvents(events.filter(isDisplayMetaEvent), NO_CONTENT).get(source.toolUseId)
       const input = events.find((event) => event.type === "tool.input.completed" || event.type === "tool.runtime_invocation.recorded")
       const inputFact = input ? salvageStoredDisplayFact(input) : undefined
       const workflowInput = inputFact?.type === "tool.runtime_invocation.recorded"
@@ -229,7 +229,7 @@ function createToolSourceIndex(reader: AsyncEventStateReadSurface, sessionId: st
       const events = await readEvents(source)
       const tool = loadToolExecutionTimelineFromEvents(events)[0]
       if (!tool) throw new Error(`Missing tool input for ${source.toolUseId}`)
-      const meta = readToolResultDisplayMetaFromEvents(events.filter(isDisplayMetaEvent), INLINE_CONTENT).get(source.toolUseId)
+      const meta = readToolResultDisplayMetaFromEvents(events.filter(isDisplayMetaEvent), NO_CONTENT).get(source.toolUseId)
       const result = events.find((event) => event.id === tool.resultEventId)
       const fact = result ? salvageToolResultDisplayFact(result) : undefined
       return { tool, meta, ...(fact?.type === "tool.result.recorded" && fact.payload.content !== undefined ? { content: fact.payload.content } : {}) }
@@ -359,7 +359,6 @@ function createToolSourceIndex(reader: AsyncEventStateReadSurface, sessionId: st
   return { current: () => current, fold }
 }
 
-const INLINE_CONTENT: ContentResolver = { resolve: () => null }
 
 /** The state Worker's row bound for one page. */
 const SOURCE_READ_POSITIONS = 256

@@ -50,7 +50,7 @@ export function fixture(initial: StoredFact[]) {
     readLatestPayloadByAggregateAndType: () => null, readLatestByAggregateAndTypes: () => [],
     readInFlight: mock(() => []), sessionsWithInFlight: () => [], inFlightProfileKeys: () => [], countByAggregate: () => rows.length, aggregateSeq: () => rows.length - 1,
     foldEvidence: () => ({ head: rows.at(-1)?.position ?? 0, generation: 0, anchor: null }),
-    toolContent: { resolve: mock(() => null) },
+    toolContent: { resolveSessionContent: () => null, resolve: mock(() => null) },
   }
   const nodes = new Map<string, unknown>()
   const canonical = createMutationEvidenceRecovery({

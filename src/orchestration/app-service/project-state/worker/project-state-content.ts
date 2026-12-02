@@ -4,7 +4,7 @@ import { InvariantViolation } from "../../../../infra/guards/invariant.js"
 import { readToolContentReference } from "../../../../infra/substrate/runtime-facts/tool-content.js"
 import { storedToolContentReferences } from "../../../../infra/substrate/store/tool-content-hydration.js"
 import { parseSessionContentNodeRow, readSessionContentRange, type SessionContentRange } from "../../../../infra/substrate/session-content.js"
-import { boundedProjectStatePage, encodeProjectStateContentRow, encodeProjectStateResponse, PROJECT_STATE_MAX_BYTES, type ProjectStateContentRow, type ProjectStateResult } from "../project-state-protocol.js"
+import { boundedProjectStatePage, encodeProjectStateContentRow, encodeProjectStateResponse, PROJECT_STATE_MAX_BYTES, type ProjectStateContentNode, type ProjectStateContentRow, type ProjectStateResult } from "../project-state-protocol.js"
 import type { ProjectStateContentReference, ProjectStateOperation } from "../project-state-operation.js"
 
 /** References only at supported fact content sites, with their source identity for deferred integrity errors. */
@@ -50,18 +50,25 @@ export async function readProjectStateContent(reader: EventStoreReadSurface, ope
   const readNode = reader.readSessionContentNode?.bind(reader)
   if (!readNode) throw new Error("session content storage is unavailable")
   if (operation.kind === "content.node") {
-    const raw = readNode(operation.sessionId, operation.sha256)
-    let value: Extract<ProjectStateResult, { kind: "content.node" }>["value"]
-    if (raw === null) value = { kind: "unavailable", reason: "missing" }
-    else {
-      try {
-        value = { kind: "available", node: parseSessionContentNodeRow({ sha256: operation.sha256, node: raw }).node }
-      } catch {
-        value = { kind: "unavailable", reason: "corrupt" }
+    // Each node is measured once, and the frame's own fields are charged as
+    // one fixed envelope, so the read stays linear in the nodes it answers.
+    const budget = Math.min(operation.maxBytes, PROJECT_STATE_MAX_BYTES) - CONTENT_NODE_ENVELOPE_BYTES
+    const nodes: ProjectStateContentNode[] = []
+    let encodedBytes = 0
+    let index = 0
+    for (; index < operation.sha256s.length; index += 1) {
+      // SAFETY: index < operation.sha256s.length.
+      const sha256 = operation.sha256s[index]!
+      const node = { sha256, value: contentNodeValue(sha256, readNode(operation.sessionId, sha256)) }
+      const bytes = pack(node).byteLength
+      if (encodedBytes + bytes > budget) {
+        if (nodes.length === 0) return { kind: "refused", reason: "oversize" }
+        break
       }
+      nodes.push(node)
+      encodedBytes += bytes
     }
-    const result = { kind: "content.node", sessionId: operation.sessionId, sha256: operation.sha256, value } as const
-    return contentResponseFits(result, operation.maxBytes) ? result : { kind: "refused", reason: "oversize" }
+    return { kind: "content.node", sessionId: operation.sessionId, nodes, continuation: index < operation.sha256s.length ? index : null }
   }
   const range = await readSessionContentRange(operation.reference, operation.offset, operation.length,
     async sha256 => readNode(operation.sessionId, sha256))
@@ -85,6 +92,18 @@ export async function readProjectStateContent(reader: EventStoreReadSurface, ope
     } else high = length - 1
   }
   return fitted
+}
+
+/** Room for the fields of a `content.node` frame besides its nodes. */
+const CONTENT_NODE_ENVELOPE_BYTES = 1024
+
+function contentNodeValue(sha256: string, raw: unknown): ProjectStateContentNode["value"] {
+  if (raw === null) return { kind: "unavailable", reason: "missing" }
+  try {
+    return { kind: "available", node: parseSessionContentNodeRow({ sha256, node: raw }).node }
+  } catch {
+    return { kind: "unavailable", reason: "corrupt" }
+  }
 }
 
 /** A relayed response has a different request id. Charge its largest supported

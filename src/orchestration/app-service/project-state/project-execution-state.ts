@@ -46,7 +46,8 @@ function openExecutionStore(state: ProjectStateClient): RuntimeEventState {
         // Each remote item is already a transaction. Settle separately so a later
         // transport failure cannot retry or erase an earlier committed item.
         try {
-          const result = await state.control({ kind: "append", item })
+          const sent = await state.hoistSessionContent(item)
+          const result = await state.control({ kind: "append", item: sent })
           if (result.kind === "failed") throw result.error
           if (result.kind === "refused") throw new ProjectStateRefusedError(result.reason, result.message)
           if (result.kind !== "stored" || result.settlements.length !== 1) {
@@ -54,7 +55,7 @@ function openExecutionStore(state: ProjectStateClient): RuntimeEventState {
           }
           const settlement = result.settlements[0]
           if (!settlement) throw new ProjectStateUnavailableError("atomic append returned no settlement")
-          settlements.push(storedSettlement(item, settlement))
+          settlements.push(storedSettlement(sent, settlement))
         } catch (error) {
           settlements.push({ kind: "rejected", error })
         }
@@ -72,6 +73,7 @@ function openExecutionStore(state: ProjectStateClient): RuntimeEventState {
     contentFor: state.contentFor,
     readSessionContentNode: state.readSessionContentNode,
     readSessionContentRange: state.readSessionContentRange,
+    readSessionContentText: state.readSessionContentText,
     readLatestPayloadByAggregateAndType: state.readLatestPayloadByAggregateAndType,
     readLatestByAggregateAndTypes: state.readLatestByAggregateAndTypes,
     readInFlight: state.readInFlight,

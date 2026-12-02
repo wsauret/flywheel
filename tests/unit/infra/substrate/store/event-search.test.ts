@@ -15,6 +15,7 @@ import {
 import { resolveDebugLogDirectory } from "../../../../../src/infra/diagnostics/debug-log"
 import * as debugLog from "../../../../../src/infra/diagnostics/debug-log"
 import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths"
+import { planStoredImage } from "../../../../../src/infra/substrate/stored-images"
 
 describe("event search", () => {
   let tmpDir: string | null = null
@@ -484,6 +485,27 @@ describe("event search", () => {
     const [current, previous] = searchEvents({ baseDir, typePatterns: ["handoff.written"] }).matches.map((row) => formatEventSearchMatch(row))
     expect(current).toContain("handoff written Implement attempt=implement definition=fly.implement preview=done")
     expect(previous).toContain("handoff written Implement attempt=implement definition=fly.implement handoffType=work-handoff preview=done")
+  })
+
+  it("completes over a stored image whose content tree is gone and shows its reference", () => {
+    const baseDir = tempWorkspace()
+    const dbPath = resolveEventStoreDbFile(baseDir)
+    const store = createSqliteEventStore(dbPath)
+    const image = planStoredImage({ type: "image", mediaType: "image/png", data: "iVBORw0KGgo=" })
+    store.append({
+      aggregateId: "conversation:c", type: "chat.entries.appended", version: 9, actor: "flywheel", sessionId: "s", timestamp: 1,
+      sessionContentNodes: image.nodes,
+      payload: { conversationId: "c", entries: [
+        { kind: "message", id: "u", parentId: null, timestamp: "2026-12-01T00:00:00.000Z", message: { kind: "user", content: [{ type: "text", text: "see shot" }, image.stored] } },
+      ] },
+    })
+    store.close()
+    const db = new Database(dbPath)
+    db.run("delete from tool_content")
+    db.close()
+
+    const [match] = searchEvents({ baseDir, pattern: "see shot", typePatterns: ["chat.entries.appended"] }).matches
+    expect(match?.source === "store" ? JSON.stringify(match.fact.payload) : "").toContain('"type":"image_reference"')
   })
 
   function tempWorkspace(): string {

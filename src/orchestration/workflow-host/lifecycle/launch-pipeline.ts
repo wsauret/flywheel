@@ -22,6 +22,7 @@ import type { WorkflowLaunchOperation } from "./launch-operation-contract.js"
 import type { ModelWorkflowLaunchOrigin, ModelWorkflowLaunchRequest, WorkflowApprovalBinding } from "./launch-origin.js"
 import type { WorkflowLaunchRefusal } from "../../agent-runtime/tools/definitions/workflow-launch.js"
 import { prepareWorkflowLaunch, publishWorkflow, WorkflowInputRejectedError } from "./publish.js"
+import { stageStoredAttachments } from "../../../infra/substrate/stored-images.js"
 import type { WorkflowCapabilityBoundary } from "../../../workflows/run/run-facts.js"
 import {
   launchCapabilityBoundary,
@@ -73,6 +74,10 @@ interface PreparedLaunch {
    *  registration records for every later start of the run. */
   readonly capabilityBoundary: WorkflowCapabilityBoundary | undefined
   readonly prepared: Awaited<ReturnType<typeof prepareWorkflowLaunch>>
+  /** The id the child publishes under. Preparation allocates it, so the
+   *  launch images are written to the child's session content tree before the
+   *  seed fact that references them. */
+  readonly workflowId: string
   /** The child's directory when the launch named one; absent, the child
    *  takes its parent's directory at publication. */
   readonly executionCwd: string | undefined
@@ -173,6 +178,8 @@ export function createWorkflowLaunchPipeline(
         moduleSelection: () => moduleSelection,
         definitionRevision,
       }
+      const workflowId = manager.allocateId()
+      const attachments = intent.attachments?.length ? await stageStoredAttachments(deps.eventWriter, workflowId, intent.attachments) : undefined
       const prepared = await prepareWorkflowLaunch({
         workflow,
         description: intent.description,
@@ -182,12 +189,12 @@ export function createWorkflowLaunchPipeline(
         projectRoot,
         definitionRevision,
         ...(intent.input === undefined ? {} : { input: intent.input }),
-        ...(intent.attachments === undefined ? {} : { attachments: intent.attachments }),
+        ...(attachments === undefined ? {} : { attachments }),
         verification: file.verification.result,
         warnings: launchWarningLines(file),
         buildDefinitionLineageFacts: deps.buildDefinitionLineageFacts,
       })
-      return { ok: true, launch: { workflow, workflowDeps, capabilityBoundary, prepared, executionCwd, workflowName: workflow.name } }
+      return { ok: true, launch: { workflow, workflowDeps, capabilityBoundary, prepared, workflowId, executionCwd, workflowName: workflow.name } }
     } catch (error) {
       if (error instanceof WorkflowInputRejectedError) return { ok: false, reasonKind: "input", error: error.message, recovery: WORKFLOW_FILE_RECOVERY }
       if (error instanceof WorkflowStructureRejectedError) {
@@ -316,6 +323,7 @@ export function createWorkflowLaunchPipeline(
     try {
       childSessionId = await publishWorkflow({
         manager,
+        workflowId: launch.workflowId,
         prepared: launch.prepared,
         launchedFrom: { parentSessionId, conversationId: origin.conversationId, workflowDefinitionId: launch.workflow.id, description: request.description, toolUseId: origin.toolUseId },
         ...(launch.capabilityBoundary ? { capabilityBoundary: launch.capabilityBoundary } : {}),

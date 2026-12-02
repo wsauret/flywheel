@@ -1,7 +1,7 @@
 import { buildHandoffValidatedFact, buildHandoffWrittenFact } from "../../output-contract/facts.js";
 import { joinEntryId } from "../../context-bundle/context.js";
 import type { ArtifactContractSchema } from "../../schema/artifact-contracts.js";
-import { buildContextAccumulatedFact, buildContextInputAddedFact, type AddressedAddendum, type HandoffEntry, type RequestAddendumMessage } from "../../context-bundle/context-facts.js";
+import { buildContextAccumulatedFact, buildContextInputAddedFact, type StoredAddressedAddendum, type HandoffEntry, type RequestAddendumMessage } from "../../context-bundle/context-facts.js";
 import { queueFactsForState } from "../../view/view-diff.js";
 import type { WorkflowView } from "../../view/types.js";
 import type { ResolvedAgent } from "../../definitions/agent-resolution.js";
@@ -27,7 +27,7 @@ export interface WorkflowCompanionInput {
    *  earlier commit recorded. Any commit carries them, so an agent that has
    *  not started holds them before the commit that starts it is applied.
    *  Absent means none. */
-  readonly addressed?: readonly AddressedAddendum[];
+  readonly addressed?: readonly StoredAddressedAddendum[];
 }
 
 type CommittedEvent = Extract<WorkflowSessionFact, { type: "workflow.control.committed" }>["payload"]["event"];

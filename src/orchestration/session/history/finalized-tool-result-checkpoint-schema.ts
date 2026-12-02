@@ -2,6 +2,7 @@ import { Schema } from "effect";
 import { LlmToolOutputPartSchema } from "../../../infra/providers/llm/tool-output-part-schema.js";
 import { MutationEvidenceResultDetailsSchema } from "../../../infra/substrate/runtime-facts/runtime-mutation-evidence.js";
 import { TOOL_OUTCOME_VALUES } from "../../../infra/substrate/runtime-facts/tool-outcome.js";
+import { StoredImagePartSchema } from "../../../infra/substrate/stored-images.js";
 
 /** Inline mutation evidence written before 2026-10-16 is normalized at the family recovery boundary. Remove this conversion after 2027-04-16. */
 export const UnversionedFinalizedToolResultCheckpointSchema = Schema.Struct({
@@ -34,22 +35,40 @@ export const UnversionedFinalizedToolResultCheckpointSchema = Schema.Struct({
 const { conversationId: _conversationId, toolName: _toolName, budgetExempt: _budgetExempt, turnBudgetChars: _turnBudgetChars, contextWindowTokens: _contextWindowTokens, registrationOrdinal: _registrationOrdinal, ...bareKeyFields } = UnversionedFinalizedToolResultCheckpointSchema.fields;
 const BareKeyFinalizedToolResultCheckpointSchema = Schema.Struct(bareKeyFields);
 
+/** Version 2 holds image bytes inline. A current writer uses it only for a
+ *  result without images; recovery reads an inline image in it until
+ *  2027-06-01, when no cell of an earlier build remains. */
 export const FinalizedToolResultCheckpointSchema = Schema.Struct({
   ...UnversionedFinalizedToolResultCheckpointSchema.fields,
   version: Schema.Literal(2),
   details: Schema.optionalKey(MutationEvidenceResultDetailsSchema),
 });
 
+/** Version 3 holds each image as a reference to its bytes in the session
+ *  content tree, which the writer stages before the cell, and refuses inline
+ *  image bytes. A writer uses it only for a result that holds an image. */
+export const StoredImageFinalizedToolResultCheckpointSchema = Schema.Struct({
+  ...FinalizedToolResultCheckpointSchema.fields,
+  version: Schema.Literal(3),
+  content: Schema.mutable(Schema.Array(Schema.Union([
+    Schema.Struct({ type: Schema.Literal("text"), text: Schema.String }),
+    StoredImagePartSchema,
+  ]))).check(Schema.isNonEmpty()),
+});
+
 export type FinalizedToolResultCheckpoint = typeof FinalizedToolResultCheckpointSchema.Type;
-/** A current or supported historical checkpoint. */
-export type RecoverableCheckpoint = FinalizedToolResultCheckpoint | typeof UnversionedFinalizedToolResultCheckpointSchema.Type;
+/** A version 3 checkpoint with its images resolved to their bytes. */
+type HydratedStoredImageCheckpoint = Omit<typeof StoredImageFinalizedToolResultCheckpointSchema.Type, "content"> & Pick<FinalizedToolResultCheckpoint, "content">;
+/** A current or supported historical checkpoint, with inline content. */
+export type RecoverableCheckpoint = FinalizedToolResultCheckpoint | HydratedStoredImageCheckpoint | typeof UnversionedFinalizedToolResultCheckpointSchema.Type;
 
 /** Reads the pre-conversation checkpoint shape without inventing missing metadata. */
 export const decodeLegacyFinalizedToolResultCheckpoint = Schema.decodeUnknownSync(BareKeyFinalizedToolResultCheckpointSchema, { onExcessProperty: "error" });
 
 export const FINALIZED_TOOL_RESULT_IN_FLIGHT_KIND = "finalized-tool-result";
 
-/** Decodes current and supported historical cells, rejecting unknown shapes without discarding their bytes. */
+/** Decodes current and supported historical cells, rejecting unknown shapes without discarding their bytes.
+ *  A version 3 cell keeps its image references, which the recovery reader resolves. */
 export const decodeRecoverableCheckpoint = Schema.decodeUnknownSync(Schema.Union([
-  FinalizedToolResultCheckpointSchema, UnversionedFinalizedToolResultCheckpointSchema,
+  StoredImageFinalizedToolResultCheckpointSchema, FinalizedToolResultCheckpointSchema, UnversionedFinalizedToolResultCheckpointSchema,
 ]), { onExcessProperty: "error" });

@@ -124,10 +124,12 @@ export async function fixture(
     },
   })
   let receive: ((frame: ProjectStateResponseFrame) => boolean) | undefined
+  const sentFrames: { readonly kind: ProjectStateOperation["kind"]; readonly bytes: number }[] = []
   const client = createProjectStateClient({
     send(request, encoded) {
       const decoded = decodeProjectStateRequest(structuredClone(encoded), request.lane)
       if (!decoded) throw new Error("invalid request")
+      sentFrames.push({ kind: decoded.operation.kind, bytes: encoded.byteLength })
       void service.enqueue(decoded.lane, decoded.operation, { bytes: encoded.byteLength, units: operationUnits(decoded.operation) }).then((answer) => {
         if (receive?.(encodeProjectStateResponseFrame({ id: request.id, ...answer })) === false) throw new Error("invalid response")
       })
@@ -143,6 +145,8 @@ export async function fixture(
     try { await client.close() } finally { rmSync(directory, { recursive: true, force: true }) }
   })
   return { store, reader, manager, service, client, path, directory, storedNotifications,
+    /** The operation kind and encoded size of each request the client sent. */
+    sentFrames,
     failContentStaging(error: Error) { stagingError = error },
     /** Holds every evidence staging, and so the commit notification that
      *  stages, until `gate` settles. */

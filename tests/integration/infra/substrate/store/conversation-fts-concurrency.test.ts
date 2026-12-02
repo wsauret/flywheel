@@ -21,7 +21,7 @@ test("independent owners replaying the same page commit it once", async () => {
   const dbFile = path.join(directory, "conversation-search.sqlite")
   const emptySource: AsyncEventReadSurface = {
     capturePosition: async () => 0,
-    readPage: async (_query, upperPosition, _afterPosition) => ({ facts: [], upperPosition: upperPosition ?? 0, continuationPosition: null, toolContent: { resolve: () => { throw new Error("This fixture has no referenced content") } } }),
+    readPage: async (_query, upperPosition, _afterPosition) => ({ facts: [], upperPosition: upperPosition ?? 0, continuationPosition: null, toolContent: { resolveSessionContent: () => null, resolve: () => { throw new Error("This fixture has no referenced content") } } }),
   }
   const initializer = acquireConversationSearchIndex(dbFile, emptySource, [])
   await initializer.through(0)

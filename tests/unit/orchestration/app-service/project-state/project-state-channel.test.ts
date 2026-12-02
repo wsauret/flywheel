@@ -144,6 +144,7 @@ function stateHarness() {
     available: true,
     sessions,
     writer,
+    hoistSessionContent: async (item) => item,
     upkeep: {
       pruneRetiredFamilyChunk: async () => 0,
       dropRetiredIndexes: async () => 0,
@@ -172,9 +173,9 @@ function stateHarness() {
     inFlightProfileKeys: async () => [],
     countByAggregate: async () => 0,
     aggregateSeq: async () => -1,
-    readSlice: async () => ({ facts: [], toolContent: { resolve: () => null } }),
-    contentFor: async () => ({ resolve: () => null }),
-    readPage: async () => ({ facts: [], upperPosition: 0, continuationPosition: null, toolContent: { resolve: () => null } }),
+    readSlice: async () => ({ facts: [], toolContent: { resolveSessionContent: () => null, resolve: () => null } }),
+    contentFor: async () => ({ resolveSessionContent: () => null, resolve: () => null }),
+    readPage: async () => ({ facts: [], upperPosition: 0, continuationPosition: null, toolContent: { resolveSessionContent: () => null, resolve: () => null } }),
     async close() { closeCalls += 1 },
   }
   return {

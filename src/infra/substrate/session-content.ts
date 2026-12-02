@@ -119,15 +119,31 @@ export function assertSessionContentNodeChildren(row: SessionContentNodeRow, rea
   }
 }
 
+/** The exact text of `reference`, read through `read` and proven against
+ *  its byte count and sha256. This is the one verifier of a content text:
+ *  the writer's closure proof and every reader that hydrates a reference use
+ *  it. Null when a node of the tree is missing.
+ *  @throws {Error} When a node is malformed or the text differs from the reference. */
+export function readSessionContentTextSync(reference: SessionContentReference, read: ReadSessionContentNodeSync): string | null {
+  const ref = decodeReference(reference)
+  const parts: string[] = []
+  try {
+    for (const node of completeLeaves({ sha256: ref.root, bytes: ref.bytes, entries: 0 }, "text", read)) {
+      if (node.kind !== "text") throw new Unavailable("corrupt")
+      parts.push(node.text)
+    }
+  } catch (error) {
+    if (error instanceof Unavailable && error.reason === "missing") return null
+    throw error
+  }
+  const text = parts.join("")
+  if (Buffer.byteLength(text) !== ref.bytes || hashOf(text) !== ref.sha256) throw new Unavailable("corrupt")
+  return text
+}
+
 /** Synchronous closure proof for the writer's SQLite transaction. */
 export function assertSessionContentReferenceSync(reference: SessionContentReference, read: ReadSessionContentNodeSync): void {
-  const ref = decodeReference(reference)
-  const hasher = new Bun.CryptoHasher("sha256")
-  for (const node of completeLeaves({ sha256: ref.root, bytes: ref.bytes, entries: 0 }, "text", read)) {
-    if (node.kind !== "text") throw new Unavailable("corrupt")
-    hasher.update(node.text)
-  }
-  if (hasher.digest("hex") !== ref.sha256) throw new Unavailable("corrupt")
+  if (readSessionContentTextSync(reference, read) === null) throw new Unavailable("missing")
 }
 
 /** Prove every manifest page and inspect records without materializing the manifest. */
@@ -141,21 +157,21 @@ export function assertSessionContentManifestSync(
   }
 }
 
-async function stageNode(node: SessionContentNode, stage: StageSessionContentNodes): Promise<Link> {
+function planNode(node: SessionContentNode, rows: SessionContentNodeRow[]): Link {
   const canonical = decodeNode(node)
   const encoded = JSON.stringify(canonical)
   const size = measureNode(canonical, encoded)
   const sha256 = hashOf(encoded)
-  await stage([{ sha256, node: canonical }])
+  rows.push({ sha256, node: canonical })
   return { sha256, ...size }
 }
 
-async function indexTree(leaves: Link[], tree: "text" | "records", stage: StageSessionContentNodes): Promise<Link> {
+function planIndexTree(leaves: Link[], tree: "text" | "records", rows: SessionContentNodeRow[]): Link {
   let links = leaves
   while (links.length > 1) {
     const parents: Link[] = []
     for (let offset = 0; offset < links.length; offset += MAX_CHILDREN) {
-      parents.push(await stageNode({ version: 1, kind: "index", tree, children: links.slice(offset, offset + MAX_CHILDREN) }, stage))
+      parents.push(planNode({ version: 1, kind: "index", tree, children: links.slice(offset, offset + MAX_CHILDREN) }, rows))
     }
     links = parents
   }
@@ -164,11 +180,19 @@ async function indexTree(leaves: Link[], tree: "text" | "records", stage: StageS
   return root
 }
 
-/** Stage immutable UTF-8 leaves before their indexes. Reject malformed Unicode.
- * The returned root is not a durable settlement; the writer must prove its closure. */
-export async function buildSessionContent(text: string, stage: StageSessionContentNodes): Promise<SessionContentReference> {
+/** One row of each node, in the order the writer admits them. */
+function uniqueRows(rows: readonly SessionContentNodeRow[]): SessionContentNodeRow[] {
+  return [...new Map(rows.map(row => [row.sha256, row])).values()]
+}
+
+/** Plan the immutable UTF-8 leaves and indexes of `text`, leaves before
+ *  their indexes, without staging them. Pure and synchronous, so a writer
+ *  that commits inside one SQLite transaction can carry the nodes beside
+ *  the fact that references them. Rejects malformed Unicode. */
+export function planSessionContent(text: string) {
   if (!text.isWellFormed()) throw new Error("Session content must be strict UTF-8")
   const bytes = Buffer.from(text, "utf8")
+  const rows: SessionContentNodeRow[] = []
   const leaves: Link[] = []
   let previous: { bytes: Buffer; link: Link } | undefined
   const textBudget = SESSION_CONTENT_NODE_BYTES - encodedBytes({ version: 1, kind: "text", text: "" })
@@ -192,24 +216,58 @@ export async function buildSessionContent(text: string, stage: StageSessionConte
     }
     while (end < bytes.length && (bytes.readUInt8(end) & 0xc0) === 0x80) end -= 1
     const chunk = bytes.subarray(offset, end)
-    const link = await stageNode({ version: 1, kind: "text", text: chunk.toString("utf8") }, stage)
+    const link = planNode({ version: 1, kind: "text", text: chunk.toString("utf8") }, rows)
     previous = { bytes: chunk, link }
     leaves.push(link)
     offset = end
   }
-  if (leaves.length === 0) leaves.push(await stageNode({ version: 1, kind: "text", text: "" }, stage))
-  const root = await indexTree(leaves, "text", stage)
-  return { version: 1, root: root.sha256, bytes: bytes.length, sha256: hashOf(bytes) }
+  if (leaves.length === 0) leaves.push(planNode({ version: 1, kind: "text", text: "" }, rows))
+  const root = planIndexTree(leaves, "text", rows)
+  const reference: SessionContentReference = { version: 1, root: root.sha256, bytes: bytes.length, sha256: hashOf(bytes) }
+  return { reference, nodes: uniqueRows(rows) }
+}
+
+/** Room that a staging request keeps for its envelope, so that the whole
+ *  encoded request of one batch fits SESSION_CONTENT_STAGE_BYTES. */
+const STAGE_ENVELOPE_BYTES = 4 * 1024
+
+/** Stage `nodes` in order, in batches whose encoded size fits one staging
+ *  request. Order is admission order, so every index lands in the batch of
+ *  its last child or a later one. */
+export async function stageSessionContentBatches(nodes: readonly SessionContentNodeRow[], stage: StageSessionContentNodes): Promise<void> {
+  const budget = SESSION_CONTENT_STAGE_BYTES - STAGE_ENVELOPE_BYTES
+  let batch: SessionContentNodeRow[] = []
+  let batchBytes = 2
+  for (const row of nodes) {
+    const rowBytes = encodedBytes(row) + 1
+    if (batch.length > 0 && batchBytes + rowBytes > budget) {
+      await stage(batch)
+      batch = []
+      batchBytes = 2
+    }
+    batch.push(row)
+    batchBytes += rowBytes
+  }
+  if (batch.length > 0) await stage(batch)
+}
+
+/** Stage immutable UTF-8 leaves before their indexes. Reject malformed Unicode.
+ * The returned root is not a durable settlement; the writer must prove its closure. */
+export async function buildSessionContent(text: string, stage: StageSessionContentNodes): Promise<SessionContentReference> {
+  const { reference, nodes } = planSessionContent(text)
+  await stageSessionContentBatches(nodes, stage)
+  return reference
 }
 
 /** Build measured record pages. Records are opaque strings, not text-content patches.
  * A record that cannot fit one bounded leaf is refused, never truncated. */
 export async function buildSessionContentManifest(records: Iterable<string>, stage: StageSessionContentNodes): Promise<SessionContentManifestReference> {
+  const rows: SessionContentNodeRow[] = []
   const leaves: Link[] = []
   let page: string[] = []
   // A JSON array of k encoded records costs its empty encoding plus every record
   // plus k - 1 commas. A running sum keeps admission exact and O(1) per record;
-  // stageNode still measures each closed page in full.
+  // planNode still measures each closed page in full.
   const emptyNodeBytes = encodedBytes({ version: 1, kind: "records", records: [] })
   const emptyResponseBytes = recordsResponseBytes([], Number.MAX_SAFE_INTEGER)
   const emptyPageBytes = Math.max(emptyNodeBytes, emptyResponseBytes)
@@ -217,7 +275,7 @@ export async function buildSessionContentManifest(records: Iterable<string>, sta
   for (const record of records) {
     const recordBytes = encodedBytes(record)
     if (page.length > 0 && (page.length === MAX_CHILDREN || emptyPageBytes + pageRecordBytes + recordBytes + page.length > SESSION_CONTENT_NODE_BYTES)) {
-      leaves.push(await stageNode({ version: 1, kind: "records", records: page }, stage))
+      leaves.push(planNode({ version: 1, kind: "records", records: page }, rows))
       page = []
       pageRecordBytes = 0
     }
@@ -229,8 +287,9 @@ export async function buildSessionContentManifest(records: Iterable<string>, sta
     page.push(record)
     pageRecordBytes += recordBytes
   }
-  if (page.length > 0 || leaves.length === 0) leaves.push(await stageNode({ version: 1, kind: "records", records: page }, stage))
-  const root = await indexTree(leaves, "records", stage)
+  if (page.length > 0 || leaves.length === 0) leaves.push(planNode({ version: 1, kind: "records", records: page }, rows))
+  const root = planIndexTree(leaves, "records", rows)
+  await stageSessionContentBatches(uniqueRows(rows), stage)
   return { version: 1, root: root.sha256, bytes: root.bytes, entries: root.entries }
 }
 

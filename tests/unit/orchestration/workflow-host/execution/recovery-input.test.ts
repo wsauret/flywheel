@@ -20,7 +20,7 @@ import { FINALIZED_TOOL_RESULT_IN_FLIGHT_KIND } from "../../../../../src/orchest
 import { createSessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer"
 import {
   QUEUED_USER_INPUT_IN_FLIGHT_KIND, decodeQueuedUserInput, decodeQueuedUserInputCell,
-  holdQueuedUserInput, queuedInputPayload, queuedUserInputPut, readWorkflowQueuedUserInputs,
+  holdQueuedUserInput, hydrateHeldAttachments, queuedInputPayload, queuedUserInputPut, readWorkflowQueuedUserInputs,
 } from "../../../../../src/orchestration/session/conversation/queued-user-inputs"
 import { composeFirstPartyModules } from "../../../../../src/orchestration/module-contract/module-composition.js"
 import { createWorkerCallback } from "../../../../../src/orchestration/workflow-host/execution/agent-callback"
@@ -37,6 +37,7 @@ import { workflowAggregateId } from "../../../../../src/workflows/run/run-facts"
 import { fourLaneControl, wideBindings } from "../../../workflows/vm/_tree-fixtures"
 import { makeWorkflowDeps, noConversationRecall } from "../_workflow-controller-fixtures"
 import { definition } from "../../../workflows/vm/host-test-support"
+import { planStoredAttachment } from "../../../../../src/infra/substrate/stored-images.js"
 
 const sessionId = "workflow-recovery-input"
 const step: AttemptRow = { id: "worker", definitionId: "work", briefId: "work", workflowDefinitionId: "wf", name: "Work", status: "running", writes: [], resumeRevertCount: 0 }
@@ -242,17 +243,18 @@ test("failed task seed holds input and a new worker invocation still seeds befor
 })
 
 test("prepared workflow hold shares the bootstrap transaction and exposes its original input and exact transfer token", async () => {
-  const put = queuedUserInputPut("supplied-key", { target: "workflow" }, originalInput)
+  const put = await queuedUserInputPut(writer, sessionId, "supplied-key", { target: "workflow" }, originalInput)
+  // The cell holds each attachment as a reference to its staged bytes.
   expect(put).toEqual({
     op: "put", kind: QUEUED_USER_INPUT_IN_FLIGHT_KIND, key: "supplied-key",
-    payload: { target: "workflow", origin: "human", ...originalInput },
+    payload: { target: "workflow", origin: "human", ...originalInput, attachments: (originalInput.attachments ?? []).map((attachment) => planStoredAttachment(attachment).stored) },
   })
   expect(heldKeys()).toEqual([])
   await writer.appendBatch(initializedWorkflowFacts("canonical task").map((fact, index) => ({
     aggregateId: `workflow:${sessionId}`, ...fact, sessionId, timestamp: Date.now(),
     ...(index === 0 ? { inFlight: [put] } : {}),
   })))
-  const rows = store.readInFlight(sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND)
+  const rows = await hydrateHeldAttachments(asAsyncEventReadSurface(store), sessionId, store.readInFlight(sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND))
   expect(rows).toHaveLength(1)
   const row = rows[0]!
   expect(row.payload).not.toHaveProperty("conversationId")
@@ -268,10 +270,11 @@ test("prepared workflow hold shares the bootstrap transaction and exposes its or
 test("conversation holds keep their serialization and provenance while generic recovery excludes workflow and other conversations", async () => {
   const conversationId = "conversation-target"
   const key = await holdQueuedUserInput(writer, sessionId, { target: "conversation", conversationId }, originalInput)
-  const row = store.readInFlight(sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND)[0]!
+  const [row] = await hydrateHeldAttachments(asAsyncEventReadSurface(store), sessionId, store.readInFlight(sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND))
+  if (!row) throw new Error("expected the held cell")
   expect(row.raw).toBe(JSON.stringify({
     conversationId, text: originalInput.text, origin: "human",
-    attachments: originalInput.attachments, invocation: originalInput.invocation,
+    attachments: (originalInput.attachments ?? []).map((attachment) => planStoredAttachment(attachment).stored), invocation: originalInput.invocation,
   }))
   expect(decodeQueuedUserInput(row, sessionId, conversationId)).toMatchObject({ ...originalInput, key, origin: "human" })
   store.putInFlight(sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND, "legacy", { conversationId, text: "unknown provenance" })

@@ -68,6 +68,22 @@ describe("messageDisposition", () => {
 })
 
 describe("deliverSessionInput", () => {
+  test("a returned message whose images exceed one project-state frame holds a small cell and claims its images byte-exact", async () => {
+    const root = makeTmpDir()
+    const { deps, store } = makeDepsWithStore(root)
+    const manager = createSessionManager(deps)
+    const reader = asAsyncEventReadSurface(store)
+    const writer = asAsyncEventWriter(store)
+    const parent = await manager.createChat({ id: "parent", conversationId: "parent-conversation", name: "Parent" })
+    const child = await publishTestSubagent(manager, root, "child", parent, "parent-conversation")
+    const attachments = ["A", "B", "C"].map((fill, index) => ({ marker: `[Image #${index + 1}]`, mediaType: "image/png", data: fill.repeat(3 * 1024 * 1024) }))
+    await holdQueuedUserInput(writer, child, { target: "conversation", conversationId: "child-conversation" }, { text: "look", attachments, producer: { kind: "human" }, submissionIds: ["images"] })
+    await returnUnreadHumanInput({ reader, writer }, { sessionId: child, name: "Child" }, await readUnreadMessages(reader, child))
+    const [cell] = store.readInFlight(parent, COMPOSER_RETURN_KIND)
+    expect(cell!.raw.length).toBeLessThan(64 * 1024)
+    expect(await claimComposerReturns({ reader, writer }, parent, ["images"])).toMatchObject({ ok: true, kind: "claimed", items: [{ input: { text: "look", attachments } }] })
+  })
+
   test("a returned person's input survives one composer claim and remains an accepted submission receipt", async () => {
     const root = makeTmpDir()
     const { deps, store } = makeDepsWithStore(root)

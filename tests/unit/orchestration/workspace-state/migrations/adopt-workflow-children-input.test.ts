@@ -12,7 +12,7 @@ import { createSqliteEventStore } from "../../../../../src/infra/substrate/store
 import { adoptWorkflowChildren, workflowChildrenNeedAdoption } from "../../../../../src/orchestration/modules/workflows/migrations/adopt-workflow-children.js"
 import { chatSessionActions, readChatTurnEnd } from "../../../../../src/orchestration/session/control/chat-session-run-evidence.js"
 import { readConversationSnapshotSync } from "../../../../../src/orchestration/session/conversation/conversation-projection.js"
-import { queuedUserInputPut, QUEUED_USER_INPUT_IN_FLIGHT_KIND } from "../../../../../src/orchestration/session/conversation/queued-user-inputs.js"
+import { queuedInputPayload, QUEUED_USER_INPUT_IN_FLIGHT_KIND } from "../../../../../src/orchestration/session/conversation/queued-user-inputs.js"
 import { chatTurnEndOf, endsAtTurnEnd, historicalCompletionEntryId } from "../../../../../src/orchestration/session/conversation/turn-end-record.js"
 import { recoverSessionMetadata } from "../../../../../src/orchestration/session/metadata/session-metadata-projection.js"
 import { replayWorkflowControl } from "../../../../../src/workflows/vm/recovery/fact-fold.js"
@@ -24,6 +24,11 @@ import { temporaryDirectories } from "../../../../helpers/directories.js"
 import { acceptOlderFollowUp, adoptionFixture, adoptionWarnings, branch, chat, described, launchCard, launchedWorkflow, launchingParent, owner, recordCompletedRun } from "./_workflow-adoption.js"
 
 const temporary = temporaryDirectories()
+
+/** A workflow's held input as the earlier build that the migration converts wrote it. */
+function heldWorkflowInput(key: string, input: { readonly text: string; readonly submissionIds: readonly string[] }) {
+  return { kind: QUEUED_USER_INPUT_IN_FLIGHT_KIND, key, payload: { target: "workflow" as const, ...queuedInputPayload(input) } }
+}
 const fixture = () => adoptionFixture(temporary("workflow-adoption-input-"))
 
 async function pendingFixture() {
@@ -31,7 +36,7 @@ async function pendingFixture() {
   f.workflow("session")
   await recordCompletedRun(f, true)
   for (const [key, text] of [["queued-a", "first"], ["queued-b", "second"]] as const) {
-    const hold = queuedUserInputPut(key, { target: "workflow" }, { text, submissionIds: [key] })
+    const hold = heldWorkflowInput(key, { text, submissionIds: [key] })
     f.store.putInFlight("session", hold.kind, hold.key, hold.payload)
   }
   return f
@@ -143,7 +148,7 @@ test("leaves recovery-held operator input with its unfinished workflow's step", 
   const f = fixture()
   f.workflow("session")
   f.store.appendBatch(initialFacts())
-  const hold = queuedUserInputPut("operator-text", { target: "workflow" }, { text: "continue with the plan", submissionIds: ["operator-text"] })
+  const hold = heldWorkflowInput("operator-text", { text: "continue with the plan", submissionIds: ["operator-text"] })
   f.store.putInFlight("session", hold.kind, hold.key, hold.payload)
   const cells = f.store.readInFlight("session", QUEUED_USER_INPUT_IN_FLIGHT_KIND)
   const control = f.store.read({ aggregateId: "workflow:session" })
@@ -178,7 +183,7 @@ test.each([
     // fails. A backed workflow keeps that text by design: it gets no
     // ownership fact and no transfer, so no fact of the conversion can carry
     // the move to the parent chat. A degraded adoption moves no input at all.
-    const hold = queuedUserInputPut("operator", { target: "workflow" }, { text: "operator text", submissionIds: ["operator"] })
+    const hold = heldWorkflowInput("operator", { text: "operator text", submissionIds: ["operator"] })
     f.store.putInFlight("session", hold.kind, hold.key, hold.payload)
   } else acceptOlderFollowUp(f.store, "and the docs?")
   f.store.close()

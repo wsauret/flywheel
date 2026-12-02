@@ -33,7 +33,7 @@ const source: AsyncEventReadSurface = {
   readPage: async (query, upperPosition, _afterPosition) => {
     // The index first reads only deletions; the race belongs to the read that finds the chat fact.
     if (query.types && !query.types.includes(fact.type)) {
-      return { facts: [], upperPosition: upperPosition ?? 1, continuationPosition: null, toolContent: { resolve: () => { throw new Error("This fixture has no referenced content") } } }
+      return { facts: [], upperPosition: upperPosition ?? 1, continuationPosition: null, toolContent: { resolveSessionContent: () => null, resolve: () => { throw new Error("This fixture has no referenced content") } } }
     }
     fs.writeFileSync(`${coordinationDir}/ready-${ownerId}`, "")
     while (!fs.existsSync(`${coordinationDir}/release`)) await Bun.sleep(5)
@@ -41,7 +41,7 @@ const source: AsyncEventReadSurface = {
       facts: [fact],
       upperPosition: upperPosition ?? 1,
       continuationPosition: null,
-      toolContent: { resolve: () => { throw new Error("This fixture has no referenced content") } },
+      toolContent: { resolveSessionContent: () => null, resolve: () => { throw new Error("This fixture has no referenced content") } },
     }
   },
 }

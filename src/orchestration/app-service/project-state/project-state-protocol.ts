@@ -82,7 +82,7 @@ export type ProjectStateResult =
   | { readonly kind: "fact-slice"; readonly facts: readonly (StoredFact | CorruptEventRowError)[]; readonly contentRows: readonly ProjectStateContentRow[]; readonly encodedBytes: number }
   | { readonly kind: "facts"; readonly facts: readonly (StoredFact | CorruptEventRowError)[]; readonly contentRows: readonly ProjectStateContentRow[]; readonly upperPosition: number; readonly continuationPosition: number | null; readonly encodedBytes: number; readonly foldEvidence?: FoldEvidence }
   | { readonly kind: "content"; readonly rows: readonly ProjectStateContentRow[]; readonly continuationOffset: number | null; readonly encodedBytes: number }
-  | { readonly kind: "content.node"; readonly sessionId: string; readonly sha256: string; readonly value: SessionContentUnavailable | { readonly kind: "available"; readonly node: SessionContentNode } }
+  | { readonly kind: "content.node"; readonly sessionId: string; readonly nodes: readonly ProjectStateContentNode[]; readonly continuation: number | null }
   | { readonly kind: "content.range"; readonly sessionId: string; readonly reference: SessionContentReference; readonly requestedOffset: number; readonly requestedLength: number; readonly range: SessionContentRange }
   | { readonly kind: "stored"; readonly settlements: readonly ProjectStateSettlement[] }
   | { readonly kind: "maintenance"; readonly affected: number }
@@ -102,6 +102,15 @@ type StoredFactReceipt = StoreAssignment | StoredFact
 export type ProjectStateSettlement =
   | { readonly kind: "stored"; readonly receipts: readonly StoredFactReceipt[] }
   | Exclude<EventStoreItemSettlement, { readonly kind: "stored" }>
+
+/** One node a `content.node` read answers: the node, or why it is not there. */
+export interface ProjectStateContentNode {
+  readonly sha256: string
+  readonly value: SessionContentUnavailable | { readonly kind: "available"; readonly node: SessionContentNode }
+}
+
+/** The most nodes one `content.node` read names. */
+export const PROJECT_STATE_MAX_CONTENT_NODES = 4_096
 
 export type ProjectStateContentRow =
   | { readonly reference: ProjectStateContentReference; readonly content: string }
@@ -457,7 +466,7 @@ const WireControlOperationSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("facts.page"), query: QuerySchema, upperPosition: Schema.optional(Natural), content: Schema.optional(Schema.Literals(["eager", "deferred"])), afterPosition: Schema.optional(Natural), tolerant: Schema.optional(Schema.Boolean), evidence: Schema.optional(Schema.Struct({ anchorAt: Natural })), ...PageFields }),
   Schema.Struct({ kind: Schema.Literal("content.page"), references: Schema.Array(ReferenceSchema), offset: Schema.optional(Natural), ...PageFields }),
   Schema.Struct({ kind: Schema.Literal("content.stage"), sessionId: Schema.String, nodes: Schema.Array(SessionContentNodeRowSchema) }),
-  Schema.Struct({ kind: Schema.Literal("content.node"), sessionId: Schema.String, sha256: ContentHash, maxBytes: ContentBudget }),
+  Schema.Struct({ kind: Schema.Literal("content.node"), sessionId: Schema.String, sha256s: Schema.Array(ContentHash).check(Schema.isMaxLength(PROJECT_STATE_MAX_CONTENT_NODES)), maxBytes: ContentBudget }),
   Schema.Struct({ kind: Schema.Literal("content.range"), sessionId: Schema.String, reference: SessionContentReferenceSchema, offset: Natural, length: Natural.check(Schema.isLessThanOrEqualTo(SESSION_CONTENT_WINDOW_BYTES)), maxBytes: ContentBudget }),
   Schema.Struct({ kind: Schema.Literal("append"), item: WireWriteItem }),
   Schema.Struct({ kind: Schema.Literal("append.batch"), items: Schema.Array(WireWriteItem) }),
@@ -504,9 +513,9 @@ const ResponseSchema = Schema.Struct({
     Schema.Struct({ kind: Schema.Literal("facts"), facts: Schema.Array(Schema.Union([StoredFactRow, Schema.Struct({ error: CorruptRowSchema })])), contentRows: Schema.Array(ContentRowSchema), upperPosition: Natural, continuationPosition: Schema.NullOr(Natural), encodedBytes: Natural,
       foldEvidence: Schema.optional(Schema.Struct({ head: Natural, generation: Natural, anchor: Schema.NullOr(Schema.Struct({ position: Positive, id: Schema.String })) })) }),
     Schema.Struct({ kind: Schema.Literal("content"), rows: Schema.Array(ContentRowSchema), continuationOffset: Schema.NullOr(Natural), encodedBytes: Natural }),
-    Schema.Struct({ kind: Schema.Literal("content.node"), sessionId: Schema.String, sha256: ContentHash, value: Schema.Union([
+    Schema.Struct({ kind: Schema.Literal("content.node"), sessionId: Schema.String, nodes: Schema.Array(Schema.Struct({ sha256: ContentHash, value: Schema.Union([
       ContentUnavailableSchema, Schema.Struct({ kind: Schema.Literal("available"), node: SessionContentNodeSchema }),
-    ]) }),
+    ]) })), continuation: Schema.NullOr(Natural) }),
     Schema.Struct({ kind: Schema.Literal("content.range"), sessionId: Schema.String, reference: SessionContentReferenceSchema, requestedOffset: Natural, requestedLength: Natural, range: Schema.Union([
       ContentUnavailableSchema, Schema.Struct({ kind: Schema.Literal("available"), offset: Natural, base64: Schema.String, nextOffset: Schema.NullOr(Natural) }),
     ]) }),

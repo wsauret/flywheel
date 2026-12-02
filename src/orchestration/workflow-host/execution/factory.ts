@@ -267,7 +267,7 @@ export function createWorkflowHost(input: CreateWorkflowHostInput): CreateWorkfl
     requestAddenda: ({ conversationId }) => readParentMessages(input.projectionReader, conversationId),
     servedConversations: (since) => conversationsWithServedResponse(input.projectionReader, since),
     addressedMessages: {
-      read: () => readAddressedWorkflowMessages(input.projectionReader, sessionId),
+      read: () => readAddressedWorkflowMessages(input.projectionReader, input.eventWriter, sessionId),
       retire: (keys) => retireAddressedWorkflowMessages(input.eventWriter, sessionId, keys),
     },
     onPostPreflight: async () => {

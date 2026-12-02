@@ -3,10 +3,11 @@ import type { AsyncEventStateReadSurface, AsyncEventWriter, InFlightRecord } fro
 import { Log } from "../../../infra/diagnostics/log.js"
 import type { ChatInput } from "../../../infra/substrate/events/chat-input.js"
 import { coalesceRepeats } from "../../../infra/diagnostics/repeat-coalescer.js"
-import { currentAddresses, HeldMessageAddressesSchema, type AddressedAddendum, type WorkflowMessageAddress } from "../../../workflows/context-bundle/context-facts.js"
+import { currentAddresses, HeldMessageAddressesSchema, type StoredAddressedAddendum, type WorkflowMessageAddress } from "../../../workflows/context-bundle/context-facts.js"
+import { isStoredAttachment, stageStoredAttachments, type StoredAttachment } from "../../../infra/substrate/stored-images.js"
 import { loadQueueSnapshotFromReader } from "../../../workflows/vm/recovery/workflow-view.js"
 import { startedAgents } from "../../../workflows/vm/host/host-commit-controller.js"
-import { decodeHeldInput, queuedInputPayload, readUnreadMessages, type QueuedUserInput, type QueuedUserInputCell } from "./queued-user-inputs.js"
+import { decodeHeldInput, heldInputPayload, hydrateHeldAttachments, readUnreadMessages, type QueuedUserInput, type QueuedUserInputCell } from "./queued-user-inputs.js"
 import { conversationHoldsEntries } from "./session-message-entries.js"
 
 /** The in-flight kind that holds every message to a workflow, with its
@@ -60,12 +61,13 @@ const decodeAddresses = Schema.decodeUnknownOption(HeldMessageAddressesSchema, {
 
 /** Holds one addressed message durably under `key` before any agent reads it. */
 export async function holdAddressedWorkflowMessage(writer: AsyncEventWriter, sessionId: string, key: string, input: ChatInput, address: WorkflowDeliveryAddress): Promise<void> {
-  await writer.putInFlight(sessionId, ADDRESSED_WORKFLOW_MESSAGE_IN_FLIGHT_KIND, key, addressedWorkflowMessagePayload(input, address))
+  await writer.putInFlight(sessionId, ADDRESSED_WORKFLOW_MESSAGE_IN_FLIGHT_KIND, key, await addressedWorkflowMessagePayload(writer, sessionId, input, address))
 }
 
-/** The stored form of one addressed message: the held input and its address. */
-export function addressedWorkflowMessagePayload(input: ChatInput, address: WorkflowDeliveryAddress) {
-  return { ...queuedInputPayload(input), addressedTo: address.addressedTo }
+/** The stored form of one addressed message in the workflow `sessionId`:
+ *  the held input, with its attachments staged there, and its address. */
+export async function addressedWorkflowMessagePayload(writer: AsyncEventWriter, sessionId: string, input: ChatInput, address: WorkflowDeliveryAddress) {
+  return { ...await heldInputPayload(writer, sessionId, input), addressedTo: address.addressedTo }
 }
 
 function decodeHeld(row: InFlightRecord): HeldAddressedMessage | undefined {
@@ -79,8 +81,12 @@ function decodeHeld(row: InFlightRecord): HeldAddressedMessage | undefined {
  *  held. A cell that does not decode stays in place with a warning: it is
  *  never recorded, never read, and never discarded. */
 export async function readHeldAddressedMessages(reader: AsyncEventStateReadSurface, sessionId: string): Promise<HeldAddressedMessage[]> {
+  return decodeHeldRows(sessionId, await hydrateHeldAttachments(reader, sessionId, await reader.readInFlight(sessionId, ADDRESSED_WORKFLOW_MESSAGE_IN_FLIGHT_KIND)))
+}
+
+function decodeHeldRows(sessionId: string, rows: readonly InFlightRecord[]): HeldAddressedMessage[] {
   const messages: HeldAddressedMessage[] = []
-  for (const row of await reader.readInFlight(sessionId, ADDRESSED_WORKFLOW_MESSAGE_IN_FLIGHT_KIND)) {
+  for (const row of rows) {
     const message = decodeHeld(row)
     if (message) messages.push(message)
     else unreadable.observe(`${sessionId}\0${row.key}`, { sessionId, key: row.key })
@@ -89,12 +95,12 @@ export async function readHeldAddressedMessages(reader: AsyncEventStateReadSurfa
 }
 
 /** The context record of one held message: its sender, its words, the
- *  person's words that a session sender read, its attachments, and its address. Only the
+ *  person's words that a session sender read, its stored attachments, and its address. Only the
  *  workflow's parent and a person send to a workflow. */
-function addressedAddendum({ input, addressedTo }: HeldAddressedMessage): AddressedAddendum {
+function addressedAddendum({ input, addressedTo }: HeldAddressedMessage, attachments: readonly StoredAttachment[]): StoredAddressedAddendum {
   const producer = input.producer?.kind === "session" ? input.producer : undefined
   const personWords = producer?.envelope?.personWords
-  const [first, ...rest] = input.attachments ?? []
+  const [first, ...rest] = attachments
   return {
     key: input.key,
     source: producer ? { kind: "parent", name: producer.envelope?.name || producer.sessionId } : { kind: "person" },
@@ -105,10 +111,32 @@ function addressedAddendum({ input, addressedTo }: HeldAddressedMessage): Addres
   }
 }
 
-/** The context records of the addressed messages that a workflow holds,
- *  for its next commit to record. */
-export async function readAddressedWorkflowMessages(reader: AsyncEventStateReadSurface, sessionId: string): Promise<AddressedAddendum[]> {
-  return (await readHeldAddressedMessages(reader, sessionId)).map(addressedAddendum)
+/** The context records of the addressed messages that the workflow
+ *  `sessionId` holds, for its next commit to record. A record keeps the
+ *  attachment references that its cell holds, so the commit moves no
+ *  bytes. A cell held inline by an earlier build stages its attachments
+ *  once and swaps to its stored form, so the commit's references prove and
+ *  a later commit stages nothing. */
+export async function readAddressedWorkflowMessages(reader: AsyncEventStateReadSurface, writer: AsyncEventWriter, sessionId: string): Promise<StoredAddressedAddendum[]> {
+  const records: StoredAddressedAddendum[] = []
+  for (const row of await reader.readInFlight(sessionId, ADDRESSED_WORKFLOW_MESSAGE_IN_FLIGHT_KIND)) {
+    const [message] = decodeHeldRows(sessionId, [row])
+    if (!message) continue
+    const stored = Array.isArray(row.payload.attachments) ? row.payload.attachments.filter(isStoredAttachment) : []
+    records.push(addressedAddendum(message, stored.length > 0 ? stored : await storeInlineAttachments(writer, sessionId, row, message)))
+  }
+  return records
+}
+
+/** Stages the inline attachments of a cell that an earlier build held, and
+ *  swaps the cell to its stored form. A cell that changed meanwhile keeps
+ *  its bytes; the staged references still prove. */
+async function storeInlineAttachments(writer: AsyncEventWriter, sessionId: string, row: InFlightRecord, message: HeldAddressedMessage): Promise<StoredAttachment[]> {
+  const inline = message.input.attachments ?? []
+  if (inline.length === 0) return []
+  const stored = await stageStoredAttachments(writer, sessionId, inline)
+  await writer.swapInFlight(sessionId, ADDRESSED_WORKFLOW_MESSAGE_IN_FLIGHT_KIND, row.key, row.raw, { ...row.payload, attachments: stored })
+  return stored
 }
 
 /** The held messages to a workflow that no agent read yet. A cell stays held

@@ -11,7 +11,7 @@ import { runningControl } from "../_machine-semantics-fixtures.js"
 import { createWorkflowHostCommitController, startedAgents } from "../../../../../src/workflows/vm/host/host-commit-controller.js"
 import { initializeWorkflow, transitionDecodedWorkflow } from "../../../../../src/workflows/vm/control/transition.js"
 import type { CommittedWorkflowControl } from "../../../../../src/workflows/control-facts/committed-control.js"
-import type { AddressedAddendum } from "../../../../../src/workflows/context-bundle/context-facts.js"
+import type { StoredAddressedAddendum } from "../../../../../src/workflows/context-bundle/context-facts.js"
 import type { ResolvedAgent } from "../../../../../src/workflows/definitions/agent-resolution.js"
 import { compileWorkflowControl } from "../../../../../src/workflows/vm/compile/compile.js"
 import { loadQueueFromEvents } from "../../../../../src/workflows/vm/recovery/workflow-view.js"
@@ -37,7 +37,7 @@ import { replayWorkflowControl } from "../../../../../src/workflows/vm/recovery/
  *  commit is the person's interrupt of `before`, and the view reads around
  *  it return `before`, then `after`. */
 async function retiredAcross(
-  messages: readonly AddressedAddendum[],
+  messages: readonly StoredAddressedAddendum[],
   before: CommittedWorkflowControl,
   after: CommittedWorkflowControl,
   bindings: ReadonlyMap<string, ResolvedAgent>,

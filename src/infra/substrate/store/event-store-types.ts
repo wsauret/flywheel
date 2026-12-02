@@ -1,8 +1,8 @@
 import { isAbortError } from "../../timing/abort.js"
 import { yieldToNextTask } from "../../process/task-scheduling.js"
-import type { ContentResolver, ToolContentRow } from "../runtime-facts/tool-content.js"
+import { NO_CONTENT, type ContentResolver, type ToolContentRow } from "../runtime-facts/tool-content.js"
 import type { SessionContentNodeRow, SessionContentRange, SessionContentReference } from "../session-content.js"
-import { readSessionContentRange } from "../session-content.js"
+import { readSessionContentRange, readSessionContentTextSync } from "../session-content.js"
 
 export interface EventPayload { [key: string]: unknown }
 type EventId = string
@@ -28,6 +28,14 @@ export interface EventStoreAppend {
    *  always has its bytes and a rolled-back append leaves none behind. A
    *  request attribute, never stored: StoredFact omits it. */
   contentRows?: readonly ToolContentRow[]
+  /** Session content nodes, leaves before their indexes, of the trees this
+   *  append's payload references, such as the bytes of a stored image. The
+   *  store admits them in the same commit unit, before this append's event
+   *  rows, so an append that references a tree commits it atomically
+   *  (ARCH-SUBSTRATE-022). A node the session already stores costs nothing.
+   *  A request attribute, never stored: StoredFact omits it. A transport
+   *  that cannot carry it stages the nodes first and drops it. */
+  sessionContentNodes?: readonly SessionContentNodeRow[]
   /** Changes to in-flight recovery state, this session's unless a write names
    *  the session that holds its cell, applied inside the same commit unit as
    *  this append. Carried by the append that makes them
@@ -178,7 +186,7 @@ export function isSessionHistoryFailure(error: unknown): boolean {
   return !(error instanceof StateRequestNotServedError) && !isAbortError(error)
 }
 
-export interface StoredFact extends Omit<EventStoreAppend, "payloadJson" | "contentRows"> {
+export interface StoredFact extends Omit<EventStoreAppend, "payloadJson" | "contentRows" | "sessionContentNodes"> {
   position: number
   id: EventId
   seq: number
@@ -196,7 +204,7 @@ export type StoreAssignment = Pick<StoredFact, "id" | "position" | "seq">
 /** The fact the store holds for one append: the append without its request
  *  attributes, plus what the store assigned. */
 export function storedFact(event: GuardedEventStoreAppend, assigned: StoreAssignment): StoredFact {
-  const { expectedSeq: _guard, aggregateGuards: _readGuards, payloadJson: _serialized, contentRows: _content, inFlight: _inFlight, ...fields } = event
+  const { expectedSeq: _guard, aggregateGuards: _readGuards, payloadJson: _serialized, contentRows: _content, sessionContentNodes: _nodes, inFlight: _inFlight, ...fields } = event
   return { ...fields, ...assigned }
 }
 
@@ -390,6 +398,10 @@ export interface AsyncEventStateReadSurface extends AsyncEventReadSurface {
   readSessionContentNode?(sessionId: string, sha256: string): Promise<unknown | null>
   /** Raw byte windows preserve partial UTF-8 characters. */
   readSessionContentRange?(sessionId: string, reference: SessionContentReference, offset: number, length: number): Promise<SessionContentRange>
+  /** The proven whole text of a session content tree, such as the base64
+   *  bytes of a stored attachment that a held cell references, or null when
+   *  a node is missing. Throws when the tree does not match the reference. */
+  readSessionContentText?(sessionId: string, reference: SessionContentReference): Promise<string | null>
   latestPosition(type: string): Promise<number>
   readLatestPayloadByAggregateAndType(aggregateId: string, type: string): Promise<string | null>
   readLatestByAggregateAndTypes(aggregateId: string, types: readonly string[]): Promise<StoredFact[]>
@@ -486,6 +498,8 @@ export function asAsyncEventReadSurface(store: EventReader | EventStoreReadSurfa
       readSessionContentNode: async (sessionId: string, sha256: string) => readNode(sessionId, sha256),
       readSessionContentRange: async (sessionId: string, reference: SessionContentReference, offset: number, length: number) =>
         readSessionContentRange(reference, offset, length, async sha256 => readNode(sessionId, sha256)),
+      readSessionContentText: async (sessionId: string, reference: SessionContentReference) =>
+        readSessionContentTextSync(reference, sha256 => readNode(sessionId, sha256)),
     } : {}),
     capturePosition: async () => store.currentPosition(),
     latestPosition: async (type) => store.readTolerant({ types: [type], order: "desc", limit: 1 })[0]?.position ?? 0,
@@ -522,12 +536,6 @@ export function asAsyncEventReadSurface(store: EventReader | EventStoreReadSurfa
   return surface
 }
 
-/** The page hands its reader the store's own resolver. Verification is not
- *  the page's job: every durable reader hydrates through
- *  `resolveToolContentReference`, which proves each reference exactly where
- *  the text is used, so walking every payload node here to pre-resolve and
- *  hash content the reducer will hash again would only double the work. */
-const NO_CONTENT: ContentResolver = { resolve: () => null }
 
 interface EventWriter {
   append(event: EventStoreAppend): StoredFact

@@ -2,7 +2,7 @@ import { DebugLog } from "../../../infra/diagnostics/debug-log.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import type { StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../../infra/diagnostics/log.js"
-import { addressReachesAgent, type AddressedAddendum, type AddressedAgent, type RequestAddendumMessage } from "../../context-bundle/context-facts.js"
+import { addressReachesAgent, type StoredAddressedAddendum, type AddressedAgent, type RequestAddendumMessage } from "../../context-bundle/context-facts.js"
 import type { WorkflowView } from "../../view/types.js"
 import type { ResolvedAgent } from "../../definitions/agent-resolution.js"
 import type { WorkflowTransitionResult } from "../control/commands.js"
@@ -64,8 +64,8 @@ export function createWorkflowHostCommitController(deps: CommitControllerDeps): 
    *  records. A message is recorded from its address, never from a reading,
    *  so its key joins `held` first: the running agent that read it live
    *  records it only once, through its address. */
-  async function heldAddressed(held: Set<string>): Promise<{ readonly messages: readonly AddressedAddendum[]; readonly record: readonly AddressedAddendum[] }> {
-    let messages: readonly AddressedAddendum[]
+  async function heldAddressed(held: Set<string>): Promise<{ readonly messages: readonly StoredAddressedAddendum[]; readonly record: readonly StoredAddressedAddendum[] }> {
+    let messages: readonly StoredAddressedAddendum[]
     try {
       messages = await deps.host.addressedMessages.read()
     } catch (error) {
@@ -157,7 +157,7 @@ function recordAddendum(sessionId: string, attempt: SettlingAttempt, addendum: R
 
 /** One record of an addressed message that this host committed: its ids,
  *  its address count, and its byte count, never its text. */
-function recordAddressedMessage(sessionId: string, message: AddressedAddendum): void {
+function recordAddressedMessage(sessionId: string, message: StoredAddressedAddendum): void {
   DebugLog.record({
     type: "workflow.addressed_message.recorded",
     sessionId,
@@ -204,7 +204,7 @@ function continuingAgents(before: WorkflowView, after: WorkflowView): readonly A
  *  live at once, or when it resumes in a later run, which adopts the cell.
  *  The commit that settles or replaces that attempt retires the cell. An
  *  agent that a commit starts reads the record in its prompt. */
-function addressedKeysToRetire(messages: readonly AddressedAddendum[], before: WorkflowView, after: WorkflowView): readonly string[] {
+function addressedKeysToRetire(messages: readonly StoredAddressedAddendum[], before: WorkflowView, after: WorkflowView): readonly string[] {
   const agents = continuingAgents(before, after)
   return messages.flatMap(({ key, addressedTo }) => agents.some((agent) => addressReachesAgent(addressedTo, agent)) ? [] : [key])
 }

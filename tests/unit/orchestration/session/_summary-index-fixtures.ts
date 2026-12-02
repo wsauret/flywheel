@@ -40,7 +40,7 @@ export function sourceFor(initialFacts: readonly HistoricalRow[], pageSize = 2) 
         facts: page,
         upperPosition: ceiling,
         continuationPosition: available.length > page.length ? page.at(-1)?.position ?? after : null,
-        toolContent: { resolve: () => null },
+        toolContent: { resolveSessionContent: () => null, resolve: () => null },
       }
     },
   }

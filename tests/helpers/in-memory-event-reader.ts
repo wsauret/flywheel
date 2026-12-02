@@ -51,6 +51,7 @@ export function inMemoryEventReader(
     read,
     readTolerant: read,
     toolContent: {
+      resolveSessionContent: () => null,
       resolve: (sessionId, sha256) =>
         contentRowsBySession.get(sessionId)?.find((row) => row.sha256 === sha256)?.content ?? null,
     },

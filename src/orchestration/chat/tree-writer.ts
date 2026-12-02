@@ -11,7 +11,7 @@ import type { RecallPort, RecallInput, RecallResult } from "../../protocol/trans
 import { buildSessionContextWork, type SessionContext } from "../session/conversation/tree/conversation-tree-context.js"
 import type { CompactionEntry, ConversationEntry } from "../session/conversation/conversation-entry-types.js"
 import { createConversationTree, tryOpenConversationTree } from "../session/conversation/tree/conversation-tree-handle.js"
-import { decodeQueuedUserInput, dropQueuedUserInput as dropQueuedInput, holdQueuedUserInput as holdQueuedInput, personMessageKey, QUEUED_USER_INPUT_IN_FLIGHT_KIND, type QueuedUserInputCell, type QueuedUserInputCommitResult } from "../session/conversation/queued-user-inputs.js"
+import { decodeQueuedUserInput, dropQueuedUserInput as dropQueuedInput, holdQueuedUserInput as holdQueuedInput, hydrateHeldAttachments, personMessageKey, QUEUED_USER_INPUT_IN_FLIGHT_KIND, type QueuedUserInputCell, type QueuedUserInputCommitResult } from "../session/conversation/queued-user-inputs.js"
 import { conversationPersonMessage, type PersonMessageRecord } from "../session/control/messaging/person-message-ledger.js"
 import { dropQueuedBackgroundNotification, holdQueuedBackgroundNotification, type HeldBackgroundNotification } from "../session/conversation/queued-background-notifications.js"
 import { createConversationTreeWriter, type ConversationTreeWriter, type FinalizedCheckpointSwap } from "../session/conversation/tree/conversation-tree-writer.js"
@@ -331,7 +331,8 @@ export function createConversationTreeWriterController(
 
   async function readHeldMessages(): Promise<HeldMessage[]> {
     const held: HeldMessage[] = []
-    for (const row of await deps.projectionReader.readInFlight(deps.sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND)) {
+    const rows = await deps.projectionReader.readInFlight(deps.sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND)
+    for (const row of await hydrateHeldAttachments(deps.projectionReader, deps.sessionId, rows)) {
       const cell = decodeQueuedUserInput(row, deps.sessionId, deps.conversationId)
       if (!cell) continue
       held.push({ key: cell.key, input: {

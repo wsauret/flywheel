@@ -24,18 +24,13 @@ type ForwardedImages =
   | { readonly ok: true; readonly attachments: readonly ChatAttachment[] }
   | { readonly ok: false; readonly error: string };
 
-/** The base64 bytes of the images of one forwarded message. The message crosses the project-state boundary in one
- *  frame of 8 MiB (`PROJECT_STATE_MAX_BYTES`), together with its text and the facts that publish it, such as a child's
- *  run binding and prompt. This budget leaves 2 MiB of the frame to them, so a call that passes it is not refused
- *  later by the frame. */
-const FORWARDED_IMAGES_MAX_BYTES = 6 * 1024 * 1024;
-
 /**
  * Resolves the `images` input of one call into the attachments of the message that it sends. An id resolves only
  * against the images that the request which made the call sent its model (`ToolContext.servedImages`). A path needs
- * the caller's grant of the read tool and loads as the read tool loads an image. The images of one message together
- * stay within `FORWARDED_IMAGES_MAX_BYTES`, so the message fits one frame. Absent `value` resolves to no attachments.
- * Every refusal names the entry or the limit, so the caller can correct the call; nothing is sent then.
+ * the caller's grant of the read tool and loads as the read tool loads an image, so each image is bounded as a read
+ * result image is. A message holds no total image budget: its images cross the project-state boundary as references to
+ * the session content tree, never inline in one frame. Absent `value` resolves to no attachments. Every refusal names
+ * the entry, so the caller can correct the call; nothing is sent then.
  */
 export async function resolveForwardedImages(value: unknown, context: Pick<ToolContext, "servedImages" | "availableTools" | "executionCwd">): Promise<ForwardedImages> {
   if (value === undefined) return { ok: true, attachments: [] };
@@ -43,14 +38,9 @@ export async function resolveForwardedImages(value: unknown, context: Pick<ToolC
     return { ok: false, error: "`images` must be a list of image ids or image file paths, each a non-empty string." };
   }
   const attachments: ChatAttachment[] = [];
-  let bytes = 0;
   for (const entry of value.map((raw) => raw.trim())) {
     const image = isImageId(entry) ? resolveId(entry, context) : await loadPath(entry, context);
     if ("error" in image) return { ok: false, error: image.error };
-    bytes += image.data.length;
-    if (bytes > FORWARDED_IMAGES_MAX_BYTES) {
-      return { ok: false, error: `With ${entry}, the images are over the limit of ${FORWARDED_IMAGES_MAX_BYTES / (1024 * 1024)} MB for one message. Send fewer images in each message.` };
-    }
     attachments.push({ marker: `[Image #${attachments.length + 1}]`, mediaType: image.mediaType, data: image.data });
   }
   return { ok: true, attachments };

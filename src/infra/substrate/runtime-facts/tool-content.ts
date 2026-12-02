@@ -3,6 +3,7 @@ import { contentEvidence } from "./content-evidence.js"
 import { InvariantViolation } from "../../guards/invariant.js"
 import { isRecord, type UnknownRecord } from "../../guards/record.js"
 import type { ToolContentReferenceFact } from "./runtime-fact-types.js"
+import type { SessionContentReference } from "../session-content.js"
 
 /** Texts at or under this UTF-8 byte count stay inline in their durable
  *  payload. Most tool results are small, so inlining keeps the common read
@@ -123,7 +124,14 @@ export function extractContent(text: string): ExtractedToolContent {
  *  or null when no content row exists for (sessionId, sha256). */
 export interface ContentResolver {
   resolve(sessionId: string, sha256: string): string | null
+  /** The proven text of a session content tree, such as the base64 bytes of
+   *  a stored image, or null when a node of the tree is missing. Throws when
+   *  a node is malformed or the text does not match the reference. */
+  resolveSessionContent(sessionId: string, reference: SessionContentReference): string | null
 }
+
+/** A resolver that holds no content, for a reader whose facts carry none. */
+export const NO_CONTENT: ContentResolver = { resolve: () => null, resolveSessionContent: () => null }
 
 /** Where a reference was read from, for the canonical invariant a failed
  *  resolution throws. Matches the identity fields of a StoredFact. */
@@ -180,6 +188,42 @@ export function resolveToolContentReference(
     })
   }
   return content
+}
+
+/** Resolve one session content reference of a stored fact to its proven
+ *  text. A missing or mismatched tree is Flywheel-owned durable state that
+ *  broke its own promise, so it throws the canonical InvariantViolation with
+ *  the fact's identity, as a missing tool text does, and the reader takes its
+ *  existing degraded path. */
+export function resolveSessionContentReference(
+  toolContent: ContentResolver,
+  sessionId: string,
+  reference: SessionContentReference,
+  at: ToolContentFactIdentity,
+): string {
+  let text: string | null
+  try {
+    text = toolContent.resolveSessionContent(sessionId, reference)
+  } catch (error) {
+    if (error instanceof InvariantViolation) throw error
+    throw new InvariantViolation({
+      kind: "schema-mismatch",
+      eventType: at.eventType,
+      eventPosition: at.eventPosition,
+      aggregateId: at.aggregateId,
+      detail: `session content tree ${reference.root} does not match its reference in session ${sessionId}`,
+    }, { cause: error })
+  }
+  if (text === null) {
+    throw new InvariantViolation({
+      kind: "missing-producer-event",
+      eventType: at.eventType,
+      eventPosition: at.eventPosition,
+      aggregateId: at.aggregateId,
+      detail: `session content tree ${reference.root} is missing for session ${sessionId}`,
+    })
+  }
+  return text
 }
 
 const decodeReferencePart = Schema.decodeUnknownResult(ToolContentReferencePartSchema, { onExcessProperty: "error" })

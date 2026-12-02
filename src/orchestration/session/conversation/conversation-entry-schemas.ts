@@ -2,6 +2,7 @@ import { ReferenceReviewNoticeFields, ReviewNoticeMutationSchema } from "../../.
 import { Effect, Schema, SchemaGetter, SchemaIssue, SchemaTransformation } from "effect";
 import { LlmToolOutputPartSchema } from "../../../infra/providers/llm/tool-output-part-schema.js";
 import { ToolContentReferencePartSchema } from "../../../infra/substrate/runtime-facts/tool-content.js";
+import { StoredImagePartSchema } from "../../../infra/substrate/stored-images.js";
 import { AccessProviderIdSchema } from "../../../infra/providers/llm/access/access-provider.js";
 import { ContentSubstitutionSchema } from "../../../infra/providers/llm/content-substitution.js";
 import { SessionRelationSchema } from "../../../infra/substrate/events/chat-input-schema.js";
@@ -90,6 +91,17 @@ const PersistedContentBlockSchema = Schema.Union([
 ]);
 
 const PersistedContentSchema = Schema.Union([Schema.String, Schema.mutable(Schema.Array(PersistedContentBlockSchema))]);
+
+/** The content of a stored user message whose images live in the session
+ *  content tree: the persisted content with a stored image reference in
+ *  place of each inline image, which it refuses. */
+const StoredImageContentSchema = Schema.Union([Schema.String, Schema.mutable(Schema.Array(Schema.Union([
+  TextContentSchema,
+  StoredImagePartSchema,
+  ToolUseContentSchema,
+  ThinkingContentSchema,
+  ReasoningContentSchema,
+])))]);
 
 const assistantAgentMessageFields = {
   kind: Schema.Literal("assistant"),
@@ -274,14 +286,33 @@ const StoredToolResultMessageSchema = Schema.Struct({
   content: Schema.mutable(Schema.Array(Schema.Union([LlmToolOutputPartSchema, ToolContentReferencePartSchema]))).check(Schema.isNonEmpty()),
 });
 
+const ImageReferenceToolOutputPartSchema = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("text"), text: Schema.String }),
+  StoredImagePartSchema,
+]);
+
+/** A toolResult message whose images are references to their bytes in a
+ *  session content tree. It refuses an inline image part. */
+const ImageReferenceToolResultMessageSchema = Schema.Struct({
+  ...ToolResultMessageSchema.fields,
+  content: Schema.mutable(Schema.Array(ImageReferenceToolOutputPartSchema)).check(Schema.isNonEmpty()),
+});
+
+/** Stored toolResult message whose images live in the session content tree.
+ *  It refuses an inline image part, so a current writer cannot store one. */
+const StoredImageToolResultMessageSchema = Schema.Struct({
+  ...ToolResultMessageSchema.fields,
+  content: Schema.mutable(Schema.Array(Schema.Union([...ImageReferenceToolOutputPartSchema.members, ToolContentReferencePartSchema]))).check(Schema.isNonEmpty()),
+});
+
 /** The entry schemas of one producer vocabulary. The current version stores
  *  the producer it reads; earlier versions decode their producer into it.
  *  `AssistantSchema` is the assistant shape of the unstored entry; a stored
- *  entry always has the stored assistant shape. */
-function entrySchemas<P extends Schema.Codec<typeof CurrentProducerSchema.Type, unknown>, A extends typeof StoredAssistantAgentMessageSchema | typeof AssistantAgentMessageSchema, S extends Schema.Top>(producer: P, AssistantSchema: A, SystemSchema: S) {
-  const UserAgentMessageSchema = Schema.Struct({
+ *  entry always has the stored assistant shape. With `images` "stored", a
+ *  stored user or toolResult message holds image references, not bytes. */
+function entrySchemas<P extends Schema.Codec<typeof CurrentProducerSchema.Type, unknown>, A extends typeof StoredAssistantAgentMessageSchema | typeof AssistantAgentMessageSchema, S extends Schema.Top>(producer: P, AssistantSchema: A, SystemSchema: S, images: "inline" | "stored" = "inline") {
+  const userMessageFields = {
     kind: Schema.Literal("user"),
-    content: PersistedContentSchema,
     /** Absent provenance remains unknown; role alone never proves human input. */
     origin: Schema.optionalKey(Schema.Literals(["human", "system"])),
     checkpoint: Schema.optionalKey(Schema.Literal(true)),
@@ -297,7 +328,9 @@ function entrySchemas<P extends Schema.Codec<typeof CurrentProducerSchema.Type, 
     // `conversation-tier` is the label that builds before 2026-10-27 wrote on a hosted agent's tier entries and tool
     // notice. The reader converts it (`persistedToConversationMessage`); remove it after 2027-04-27.
     framing: Schema.optionalKey(Schema.Literals(["claude", "model", "agent-host", "tool-notice", "reminder", "turn-context", "conversation-tier"])),
-  });
+  };
+  const UserAgentMessageSchema = Schema.Struct({ ...userMessageFields, content: PersistedContentSchema });
+  const StoredUserAgentMessageSchema = images === "stored" ? Schema.Struct({ ...userMessageFields, content: StoredImageContentSchema }) : UserAgentMessageSchema;
 
   const PersistedAgentMessageSchema = Schema.Union([
     AssistantSchema,
@@ -309,10 +342,10 @@ function entrySchemas<P extends Schema.Codec<typeof CurrentProducerSchema.Type, 
 
   const StoredPersistedAgentMessageSchema = Schema.Union([
     StoredAssistantAgentMessageSchema,
-    UserAgentMessageSchema,
+    StoredUserAgentMessageSchema,
     SystemSchema,
     CompactionSummaryAgentMessageSchema,
-    StoredToolResultMessageSchema,
+    images === "stored" ? StoredImageToolResultMessageSchema : StoredToolResultMessageSchema,
   ]);
 
   const messageEntryFields = {
@@ -347,10 +380,20 @@ function entrySchemas<P extends Schema.Codec<typeof CurrentProducerSchema.Type, 
     ...historicalMessageEntryFields,
     message: StoredPersistedAgentMessageSchema,
   });
-  return { PersistedAgentMessageSchema, MessageEntrySchema, RecoveredMessageEntrySchema, StoredMessageEntrySchema };
+  /** The message with each user and toolResult image a reference, as a
+   *  session command carries it across the project-state boundary. */
+  const ImageReferenceAgentMessageSchema = Schema.Union([
+    AssistantSchema,
+    Schema.Struct({ ...userMessageFields, content: StoredImageContentSchema }),
+    SystemSchema,
+    CompactionSummaryAgentMessageSchema,
+    ImageReferenceToolResultMessageSchema,
+  ]);
+  return { PersistedAgentMessageSchema, ImageReferenceAgentMessageSchema, MessageEntrySchema, RecoveredMessageEntrySchema, StoredMessageEntrySchema };
 }
 
 const current = entrySchemas(CurrentProducerSchema, AssistantAgentMessageSchema, Schema.Union([SystemAgentMessageSchema, ReferenceSystemAgentMessageSchema, ContentSubstitutionSystemAgentMessageSchema]));
+const v9 = entrySchemas(CurrentProducerSchema, StoredAssistantAgentMessageSchema, Schema.Union([ReferenceSystemAgentMessageSchema, ContentSubstitutionSystemAgentMessageSchema]), "stored");
 const v8 = entrySchemas(CurrentProducerSchema, StoredAssistantAgentMessageSchema, Schema.Union([ReferenceSystemAgentMessageSchema, ContentSubstitutionSystemAgentMessageSchema]));
 const v7 = entrySchemas(CurrentProducerSchema, StoredAssistantAgentMessageSchema, ReferenceSystemAgentMessageSchema);
 const v6 = entrySchemas(CurrentProducerSchema, StoredAssistantAgentMessageSchema, SystemAgentMessageSchema);
@@ -359,6 +402,9 @@ const v4 = entrySchemas(ProducerV4Schema, StoredAssistantAgentMessageSchema, Sys
 const v3 = entrySchemas(ProducerV3Schema, StoredAssistantAgentMessageSchema, SystemAgentMessageSchema);
 
 export const PersistedAgentMessageSchema = current.PersistedAgentMessageSchema;
+/** A current message whose user and toolResult images are references to
+ *  their bytes in the content tree of the session that sends it. */
+export const ImageReferenceAgentMessageSchema = current.ImageReferenceAgentMessageSchema;
 export const MessageEntrySchema = current.MessageEntrySchema;
 
 const RetainedUserMessageSchema = Schema.Struct({
@@ -441,13 +487,23 @@ const storedOtherEntrySchemas = [...otherEntrySchemas, HistoricalLabelEntrySchem
 /** The entry that a current writer appends and the fold hands on. */
 export const ConversationEntrySchema = Schema.Union([current.MessageEntrySchema, ...otherEntrySchemas]);
 
-/** The current stored entry union: the entries of ConversationEntrySchema,
- *  except that toolResult content parts may be tool-content references, plus
- *  the historical shapes that decode into it. The fold hydrates this one back
- *  to ConversationEntry before anything downstream sees it. */
-const StoredConversationEntrySchema = Schema.Union([current.StoredMessageEntrySchema, ...storedOtherEntrySchemas]);
+/** Every stored entry: the entries of ConversationEntrySchema, except that
+ *  toolResult content parts may be tool-content references and the images of
+ *  a version 9 entry are references, plus the historical shapes that decode
+ *  into it. The fold hydrates this one back to ConversationEntry before
+ *  anything downstream sees it. */
+const StoredConversationEntrySchema = Schema.Union([current.StoredMessageEntrySchema, v9.StoredMessageEntrySchema, ...storedOtherEntrySchemas]);
 
-/** Version 8 also stores content-substitution decisions. */
+/** Version 9 stores each image of a user or toolResult message as a
+ *  reference to its bytes in the session content tree, and refuses inline
+ *  image bytes. */
+export const StoredConversationEntryV9Schema = Schema.Union([v9.StoredMessageEntrySchema, ...storedOtherEntrySchemas]);
+
+/** Version 8 also stores content-substitution decisions. Versions 3 to 8
+ *  store image bytes inline. No current writer stores an image in them;
+ *  the fold reads them for the life of the conversation, because history
+ *  stays viewable (PI-INTERACTION-022), so this replay-only shape has no
+ *  removal date. */
 export const StoredConversationEntryV8Schema = Schema.Union([v8.StoredMessageEntrySchema, ...storedOtherEntrySchemas]);
 
 /** Version 7 retains review evidence as one bounded manifest, never inline patches. */

@@ -10,6 +10,7 @@ import { hydrateToolContentFact } from "../../../../src/infra/substrate/store/to
 import { buildMutationDiff } from "../../../../src/infra/substrate/file-mutations/mutation-diff";
 import { retireRecordedFinalizedToolResultCheckpointPage } from "../../../../src/orchestration/workspace-state/migrations/finalized-tool-result-checkpoints";
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths";
+import { planStoredImage } from "../../../../src/infra/substrate/stored-images";
 import {
   assistantToolUseMessage,
   createSavePointContext,
@@ -65,6 +66,33 @@ describe("finalized tool result checkpoint recovery", () => {
         store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store), tree: resumed,
       });
       expect((await resumed.getBranch()).filter(entry => entry.kind === "message" && entry.message.kind === "toolResult")).toHaveLength(1);
+    } finally {
+      resumed.dispose();
+    }
+  });
+
+  it("recovers a version 3 checkpoint whose images are staged, with the images byte-exact", async () => {
+    const writer = createConversationTreeWriter({ tree });
+    await writer.commitUserTurn(userMessage("read"));
+    writer.beginTurn();
+    await writer.enqueueMessage(assistantToolUseMessage("current"));
+    await writer.flushSavePoint(new Set(["current"]));
+    const image = { type: "image" as const, mediaType: "image/png", data: Buffer.alloc(150_000, 7).toString("base64") };
+    const planned = planStoredImage(image);
+    ctx.store.stageSessionContentNodes(ctx.sessionId, planned.nodes);
+    ctx.store.putInFlight(ctx.sessionId, "finalized-tool-result", `${ctx.conversationId}:current`, {
+      version: 3, conversationId: ctx.conversationId, toolUseId: "current", toolName: "read",
+      budgetExempt: true, registrationOrdinal: 0, content: [{ type: "text", text: "shot" }, planned.stored], outcome: "ok",
+    });
+    const resumed = await attachingProcess();
+    try {
+      await recoverFinalizedToolResultCheckpoints({
+        conversationId: ctx.conversationId, sessionId: ctx.sessionId,
+        store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store), tree: resumed,
+      });
+      const results = (await resumed.getBranch()).flatMap(entry => entry.kind === "message" && entry.message.kind === "toolResult" ? [entry.message] : []);
+      expect(results.map(message => message.content)).toEqual([[{ type: "text", text: "shot" }, image]]);
+      expect(ctx.store.readInFlight(ctx.sessionId, "finalized-tool-result")).toEqual([]);
     } finally {
       resumed.dispose();
     }

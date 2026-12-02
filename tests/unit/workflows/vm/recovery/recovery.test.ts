@@ -4,7 +4,7 @@ import { createSqliteEventInserter } from "../../../../../src/infra/substrate/st
 import { createSqliteEventReadSurface } from "../../../../../src/infra/substrate/store/sqlite-event-read-surface.js"
 import { asAsyncEventReadSurface, type GuardedEventStoreAppend } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { commitWorkflowRecovery } from "../../../../../src/orchestration/workflow-host/recovery-commit.js"
-import { buildContextInputSeededFact } from "../../../../../src/workflows/context-bundle/context-facts.js"
+import { buildContextInputSeededFact, type WorkflowContextFact } from "../../../../../src/workflows/context-bundle/context-facts.js"
 import { compileWorkflowControl } from "../../../../../src/workflows/vm/compile/compile.js"
 import { composeWorkflowProposal } from "../../../../../src/workflows/vm/control/proposal-composition.js"
 import { replayWorkflowControl } from "../../../../../src/workflows/vm/recovery/fact-fold.js"
@@ -18,6 +18,8 @@ import { resolveWorkflowAgents } from "../../../../../src/workflows/definitions/
 import { createMemoryStore } from "../host-test-support.js"
 import { recoveredWorkflowRoot, storedWorkflowFacts } from "../../../../helpers/workflow-root-fixtures.js"
 import { loadedWorkflow } from "../../../../helpers/workflow-files.js"
+import { planStoredAttachment } from "../../../../../src/infra/substrate/stored-images.js"
+import type { SessionContentNodeRow } from "../../../../../src/infra/substrate/session-content.js"
 
 const databases: Database[] = []
 afterEach(() => { for (const db of databases.splice(0)) db.close() })
@@ -41,10 +43,11 @@ function initialized(phases: readonly unknown[]) {
   return root
 }
 
-function history(seed = buildContextInputSeededFact("recovery", "Original task")) {
+function history(seed = buildContextInputSeededFact("recovery", "Original task"), sessionContentNodes: readonly SessionContentNodeRow[] = []) {
   const db = new Database(":memory:")
   databases.push(db)
   const inserter = createSqliteEventInserter(db)
+  if (sessionContentNodes.length > 0) inserter.stageSessionContentNodes("session", sessionContentNodes)
   const reader = createSqliteEventReadSurface(db)
   const append = (facts: readonly WorkflowSessionFact[]) => inserter.insertEventRows(facts.map((fact) => ({
     ...fact, id: crypto.randomUUID(), aggregateId: "workflow:session", sessionId: "session", timestamp: 1,
@@ -122,13 +125,16 @@ describe("semantic workflow recovery basis", () => {
   })
 
   // Every seed version that carries structured input gives it back to the recompiled launch.
+  const storedImage = planStoredAttachment({ marker: "[Image #1]", mediaType: "image/png", data: "iVBORw0KGgo=" })
   it.each([
-    ["2", buildContextInputSeededFact("recovery", "Original task", { ticket: 7 })],
-    ["3", buildContextInputSeededFact("recovery", "Original task", { ticket: 7 }, "Keep the intent.")],
-    ["4", buildContextInputSeededFact("recovery", "Original task", { ticket: 7 }, undefined, [{ marker: "[Image #1]", mediaType: "image/png", data: "iVBORw0KGgo=" }])],
-  ])("prepares a Restart with the structured input of a version %s seed", async (version, seed) => {
+    ["2", buildContextInputSeededFact("recovery", "Original task", { ticket: 7 }), []],
+    ["3", buildContextInputSeededFact("recovery", "Original task", { ticket: 7 }, "Keep the intent."), []],
+    // A launch with images before they were stored as references recorded version 4.
+    ["4", { type: "context.input.seeded", version: 4, actor: "flywheel", payload: { workflowDefinitionId: "recovery", userRequest: "Original task", input: { ticket: 7 }, attachments: [{ marker: "[Image #1]", mediaType: "image/png", data: "iVBORw0KGgo=" }] } } satisfies WorkflowContextFact, []],
+    ["5", buildContextInputSeededFact("recovery", "Original task", { ticket: 7 }, undefined, [storedImage.stored]), storedImage.nodes],
+  ])("prepares a Restart with the structured input of a version %s seed", async (version, seed, nodes: readonly SessionContentNodeRow[]) => {
     expect(String(seed.version)).toBe(version)
-    const { reader, control } = history(seed)
+    const { reader, control } = history(seed, nodes)
     const inputs: unknown[] = []
     await commitWorkflowRecovery({
       sessionId: "session", timestamp: new Date(1).toISOString(), reader: asAsyncEventReadSurface(reader),

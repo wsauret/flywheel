@@ -3,6 +3,7 @@ import { defineFact, factDescriptors } from "../../infra/substrate/facts/event-r
 import { ArtifactContractSchema } from "../schema/artifact-contracts.js"
 import type { WorkflowInputValue } from "../output-contract/compile.js"
 import { ChatAttachmentSchema } from "../../infra/substrate/events/chat-input-schema.js"
+import { StoredAttachmentSchema, type StoredAttachment } from "../../infra/substrate/stored-images.js"
 import type { ChatAttachment } from "../../infra/substrate/events/chat-input.js"
 
 const ContextInputSeededFactSchema = defineFact({
@@ -44,7 +45,10 @@ const InheritedContextInputSeededFactSchema = defineFact({
 
 // v4: the launch also passed images, which the run keeps as its own copy
 // and gives every agent's opening (PI-INTERACTION-193). A launch without
-// images keeps the bytes of version 1, 2, or 3.
+// images keeps the bytes of version 1, 2, or 3. Version 4 holds the bytes
+// inline; no current writer records it, and the context fold reads it for
+// the life of the run's history, so this replay-only shape has no removal
+// date (PI-INTERACTION-022).
 const AttachedContextInputSeededFactSchema = defineFact({
   type: "context.input.seeded",
   version: 4,
@@ -55,6 +59,18 @@ const AttachedContextInputSeededFactSchema = defineFact({
     input: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
     inheritedIntent: Schema.optionalKey(Schema.NonEmptyString),
     attachments: Schema.NonEmptyArray(ChatAttachmentSchema),
+  }),
+})
+
+// v5: the launch images as references to their bytes in the session content
+// tree of the workflow, which the launch writes there first.
+const StoredAttachedContextInputSeededFactSchema = defineFact({
+  type: "context.input.seeded",
+  version: 5,
+  actor: Schema.Literal("flywheel"),
+  payload: Schema.Struct({
+    ...AttachedContextInputSeededFactSchema.fields.payload.fields,
+    attachments: Schema.NonEmptyArray(StoredAttachmentSchema),
   }),
 })
 
@@ -203,6 +219,14 @@ export const AddressedAddendumSchema = Schema.Struct({
 })
 export type AddressedAddendum = typeof AddressedAddendumSchema.Type
 
+/** An addressed message as a commit records it: its attachments are
+ *  references to their bytes in the session content tree of the workflow. */
+const StoredAddressedAddendumSchema = Schema.Struct({
+  ...AddressedAddendumV4Schema.fields,
+  attachments: Schema.optionalKey(Schema.NonEmptyArray(StoredAttachmentSchema)),
+})
+export type StoredAddressedAddendum = typeof StoredAddressedAddendumSchema.Type
+
 // The stored shapes that builds before the agent lexicon recorded: `stepId` held
 // an attempt id, or an agent record key in a retired `step` address, `stepName` the
 // agent's name, and a `branch` scope named the list as `groupNodeId` and
@@ -300,12 +324,23 @@ const ContextInputAddedV4FactSchema = defineFact({
 
 // v5: a message to the workflow with its attachments, which every agent that
 // its address reaches receives. A message without attachments, and a message
-// that an agent read, keep the bytes of version 4.
+// that an agent read, keep the bytes of version 4. Version 5 holds the bytes
+// inline; no current writer records it, and the context fold reads it for
+// the life of the run's history, so it has no removal date.
 const AttachedContextInputAddedFactSchema = defineFact({
   type: "step_context.input.added",
   version: 5,
   actor: Schema.Literal("flywheel"),
   payload: Schema.Struct({ ...AddressedAddendumV4Schema.fields, attachments: Schema.NonEmptyArray(ChatAttachmentSchema) }),
+})
+
+// v6: the attachments of an addressed message as references to their bytes
+// in the session content tree of the workflow, which its held cell staged.
+const StoredAttachedContextInputAddedFactSchema = defineFact({
+  type: "step_context.input.added",
+  version: 6,
+  actor: Schema.Literal("flywheel"),
+  payload: Schema.Struct({ ...AddressedAddendumV4Schema.fields, attachments: Schema.NonEmptyArray(StoredAttachmentSchema) }),
 })
 
 // v3: accumulated entries carry canonical artifact contracts. The artifact
@@ -342,6 +377,7 @@ export const WorkflowContextFactSchemas = [
   StructuredContextInputSeededFactSchema,
   InheritedContextInputSeededFactSchema,
   AttachedContextInputSeededFactSchema,
+  StoredAttachedContextInputSeededFactSchema,
   ContextAccumulatedV4FactSchema,
   ContextAccumulatedV5FactSchema,
   ContextAccumulatedFactSchema,
@@ -350,6 +386,7 @@ export const WorkflowContextFactSchemas = [
   ContextInputAddedV3FactSchema,
   ContextInputAddedV4FactSchema,
   AttachedContextInputAddedFactSchema,
+  StoredAttachedContextInputAddedFactSchema,
 ] as const
 
 /** The type of every workflow context fact. The projection and recovery read
@@ -361,16 +398,17 @@ const WorkflowContextFactSchema = Schema.Union(WorkflowContextFactSchemas)
 export type WorkflowContextFact = typeof WorkflowContextFactSchema.Type
 
 /** Retains the launch request, approved checkpoint snapshot, and launch images once for all agents.
+ * The images are references whose trees the caller staged in the workflow's session.
  * Launches without images retain the version 1, 2, or 3 shape. */
 export function buildContextInputSeededFact(
   workflowDefinitionId: string,
   userRequest: string,
   input: WorkflowInputValue | null = null,
   inheritedIntent?: string,
-  attachments: readonly ChatAttachment[] = [],
+  attachments: readonly StoredAttachment[] = [],
 ): Extract<WorkflowContextFact, { type: "context.input.seeded" }> {
   const fact = parseWorkflowContextFact(attachments.length > 0
-    ? { type: "context.input.seeded", version: 4, actor: "flywheel", payload: { workflowDefinitionId, userRequest, ...(input === null ? {} : { input }), ...(inheritedIntent === undefined ? {} : { inheritedIntent }), attachments } }
+    ? { type: "context.input.seeded", version: 5, actor: "flywheel", payload: { workflowDefinitionId, userRequest, ...(input === null ? {} : { input }), ...(inheritedIntent === undefined ? {} : { inheritedIntent }), attachments } }
     : inheritedIntent !== undefined
     ? { type: "context.input.seeded", version: 3, actor: "flywheel", payload: { workflowDefinitionId, userRequest, ...(input === null ? {} : { input }), inheritedIntent } }
     : input === null
@@ -384,12 +422,13 @@ type ContextInputAddedFact = Extract<WorkflowContextFact, { type: "step_context.
 type ContextAccumulatedFact = Extract<WorkflowContextFact, { type: "context.accumulated" }>
 
 /** The fact of one message that an agent read, or of one addressed
- *  message, at version 5 when the message carries attachments. */
+ *  message, at version 6 when the message carries attachments, whose trees
+ *  its held cell staged in the workflow's session. */
 export function buildContextInputAddedFact(addendum: typeof RequestAddendumSchema.Encoded | typeof AddressedAddendumV4Schema.Encoded): Extract<ContextInputAddedFact, { version: 4 }>
-export function buildContextInputAddedFact(addendum: typeof RequestAddendumSchema.Encoded | typeof AddressedAddendumSchema.Encoded): Extract<ContextInputAddedFact, { version: 4 | 5 }>
-export function buildContextInputAddedFact(addendum: typeof RequestAddendumSchema.Encoded | typeof AddressedAddendumSchema.Encoded): Extract<ContextInputAddedFact, { version: 4 | 5 }> {
-  const fact = parseWorkflowContextFact({ type: "step_context.input.added", version: "attachments" in addendum && addendum.attachments !== undefined ? 5 : 4, actor: "flywheel", payload: addendum })
-  if (fact.type !== "step_context.input.added" || (fact.version !== 4 && fact.version !== 5)) throw new Error("Context input fact parser returned the wrong type")
+export function buildContextInputAddedFact(addendum: typeof RequestAddendumSchema.Encoded | typeof StoredAddressedAddendumSchema.Encoded): Extract<ContextInputAddedFact, { version: 4 | 6 }>
+export function buildContextInputAddedFact(addendum: typeof RequestAddendumSchema.Encoded | typeof StoredAddressedAddendumSchema.Encoded): Extract<ContextInputAddedFact, { version: 4 | 6 }> {
+  const fact = parseWorkflowContextFact({ type: "step_context.input.added", version: "attachments" in addendum && addendum.attachments !== undefined ? 6 : 4, actor: "flywheel", payload: addendum })
+  if (fact.type !== "step_context.input.added" || (fact.version !== 4 && fact.version !== 6)) throw new Error("Context input fact parser returned the wrong type")
   return fact
 }
 
@@ -427,8 +466,13 @@ export type AddendumRecord =
   | { readonly kind: "read"; readonly addendum: RequestAddendum; readonly scope: ItemScope | null }
   | { readonly kind: "addressed"; readonly addendum: AddressedAddendum }
 
-export function addendumRecord(fact: ContextInputAddedFact): AddendumRecord {
+/** The inline attachments of stored ones, which the reader resolves from
+ *  the session content tree. */
+export type HydrateAttachments = (stored: readonly [StoredAttachment, ...StoredAttachment[]]) => readonly [ChatAttachment, ...ChatAttachment[]]
+
+export function addendumRecord(fact: ContextInputAddedFact, hydrate: HydrateAttachments): AddendumRecord {
   switch (fact.version) {
+    case 6: return { kind: "addressed", addendum: { ...fact.payload, attachments: hydrate(fact.payload.attachments) } }
     case 5: return { kind: "addressed", addendum: fact.payload }
     case 4: return "readBy" in fact.payload ? { kind: "read", addendum: fact.payload, scope: null } : { kind: "addressed", addendum: fact.payload }
     case 3: return { kind: "addressed", addendum: { ...fact.payload, addressedTo: currentAddresses(fact.payload.addressedTo) } }
