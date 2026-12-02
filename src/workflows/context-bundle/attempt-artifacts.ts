@@ -1,6 +1,7 @@
 import type { ResolvedAgent } from "../definitions/agent-resolution.js";
 import { BLOCKED_WORK_ARTIFACT_ID, JOIN_EXPANSION_CAP_BYTES, type AccumulatedContext, type HandoffEntry } from "./context.js";
 import { renderBlockedWork } from "../output-contract/blocked-work.js";
+import type { FieldMap } from "../output-contract/grammar.js";
 import { renderAgentOutput } from "../output-contract/render.js";
 import { renderWorkflowRequestSection } from "./workflow-request.js";
 import type { AttemptRow } from "../view/types.js";
@@ -38,8 +39,15 @@ interface AttemptContextBundleDeps {
   resolvedAgents?: ReadonlyMap<string, ResolvedAgent> | undefined;
 }
 
-function writerFieldOrder(writerDefinitionId: string, deps: AttemptContextBundleDeps): readonly string[] {
-  return deps.resolvedAgents?.get(writerDefinitionId)?.output.fields.map(({ key }) => key) ?? [];
+/** The declared fields of a writer's current output contract, in its order.
+ *  None for a writer that is no agent, such as a join. */
+function writerFields(writerDefinitionId: string, deps: AttemptContextBundleDeps): FieldMap {
+  const output = deps.resolvedAgents?.get(writerDefinitionId)?.output;
+  if (output === undefined) return {};
+  return Object.fromEntries(output.fields.flatMap(({ key }) => {
+    const field = output.payloadFields[key];
+    return field === undefined ? [] : [[key, field]];
+  }));
 }
 
 function renderPriorHandoff(entry: HandoffEntry, deps: AttemptContextBundleDeps): string {
@@ -47,7 +55,7 @@ function renderPriorHandoff(entry: HandoffEntry, deps: AttemptContextBundleDeps)
   // names the blocker reason and evidence for the reassessment. Remove this
   // branch with the reader after 2027-04-03.
   if (entry.writes.some(({ id }) => id === BLOCKED_WORK_ARTIFACT_ID)) return renderBlockedWork(entry.handoff);
-  return renderAgentOutput(entry.handoff, writerFieldOrder(entry.definitionId, deps));
+  return renderAgentOutput(entry.handoff, writerFields(entry.definitionId, deps));
 }
 
 /** The one rendering of what the earlier rounds of a repeat reported to an
@@ -117,7 +125,7 @@ export async function buildAttemptContextBundle(
   // Each output that the agent names in `reads`, under the id that it names.
   const reads = context.reads.map(({ id, entry }) => {
     addWriter(entry.entryId, entry.agentName, { ...entry.handoff });
-    return [`### ${id}`, `Produced by: ${entry.agentName}`, "", renderAgentOutput(entry.handoff, writerFieldOrder(entry.definitionId, deps))].join("\n");
+    return [`### ${id}`, `Produced by: ${entry.agentName}`, "", renderAgentOutput(entry.handoff, writerFields(entry.definitionId, deps))].join("\n");
   });
   if (reads.length > 0) sections.push(["## Read Outputs", ...reads].join("\n\n"));
 
@@ -130,7 +138,7 @@ export async function buildAttemptContextBundle(
       `### ${artifact.id}`,
       `Produced by: ${artifact.writerAgentName}`,
       "",
-      renderAgentOutput(artifact.value, writerFieldOrder(artifact.writerDefinitionId, deps)),
+      renderAgentOutput(artifact.value, writerFields(artifact.writerDefinitionId, deps)),
     ].join("\n"));
     addWriter(artifact.writerEntryId, artifact.writerAgentName, { ...artifact.value });
   }

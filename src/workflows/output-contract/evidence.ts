@@ -1,11 +1,15 @@
+import { Schema } from "effect";
 import { isRecord, type UnknownRecord } from "../../infra/guards/record.js";
+import { quotePaths, type Field, type FieldMap } from "./grammar.js";
 import { recordedCommandRunKeys, type RecordedCommandRunKey } from "./envelope.js";
 import type { OutputIssue } from "./paths.js";
 
-/** The one citation path of an agent output.
+/** The evidence of an agent output: its command-run citations and its
+ *  quotes of tool results.
  *
  *  `commands_run` exists only at the top level of the envelope, so every
- *  function here reads and writes that one key and takes no path parameter. */
+ *  citation function here reads and writes that one key and takes no path
+ *  parameter. */
 
 /** One tool call of the worker conversation. `exitCode` is present only for a
  *  shell command call that completed in the foreground, which is the only
@@ -161,4 +165,151 @@ export async function checkCommandCitations(
   }
   if (count >= min) return [];
   return [{ path: "commands_run", message: `expected at least ${min} cited command run${min === 1 ? "" : "s"}`, hint: eligibleCallsHint(await readCommandEvidence()) }];
+}
+
+/** The text of one completed tool result of the submitting agent's own
+ *  conversation: its text parts joined, as the model read them. */
+export interface ToolResultText {
+  readonly toolUseId: string;
+  readonly toolName: string;
+  readonly text: string;
+}
+
+export type ReadToolResults = () => Promise<readonly ToolResultText[]>;
+
+/** A quote that occurred, after normalization, in the text of one completed
+ *  tool result of the agent's own conversation. It proves only that: not
+ *  where the text sits in a file, and not that the file still holds it. */
+const VerifiedQuoteSchema = Schema.Struct({
+  quote: Schema.String,
+  verified: Schema.Literal(true),
+  toolUseId: Schema.String,
+  toolName: Schema.String,
+});
+
+/** A quote that no completed tool result of the agent's conversation holds.
+ *  Only a handoff delivered after its correction ran out stores one. */
+const UnverifiedQuoteSchema = Schema.Struct({
+  quote: Schema.String,
+  verified: Schema.Literal(false),
+  reason: Schema.String,
+});
+
+export const QuoteValueSchema = Schema.Union([VerifiedQuoteSchema, UnverifiedQuoteSchema]);
+export type QuoteValue = typeof QuoteValueSchema.Type;
+
+const MIN_QUOTE_CHARS = 8;
+
+/** The line gutters that the read and search tools print before each line:
+ *  `12|`, a structural summary's `5-16|`, and search's `*12|` or ` 12|`.
+ *  Only these tools print them, so text of any other tool keeps them. */
+const GUTTERS = new Map([
+  ["read", /^\d+(?:-\d+)?\|/u],
+  ["search", /^[* ]\d+\|/u],
+]);
+
+function normalize(text: string, gutter?: RegExp): string {
+  const lines = text.normalize("NFC").split(/\r?\n/u);
+  return (gutter ? lines.map((line) => line.replace(gutter, "")) : lines).join("\n").replace(/\s+/gu, " ").trim();
+}
+
+/** Either tool's gutter, which the length check of a quote drops. */
+const ANY_GUTTER = /^(?:\d+(?:-\d+)?|[* ]\d+)\|/u;
+
+/** One tool result normalized once, with the gutter rule of its tool. */
+interface NormalizedResult {
+  readonly result: ToolResultText;
+  readonly gutter: RegExp | undefined;
+  readonly text: string;
+}
+
+function normalizeResults(results: readonly ToolResultText[]): readonly NormalizedResult[] {
+  return results.map((result) => {
+    const gutter = GUTTERS.get(result.toolName);
+    return { result, gutter, text: normalize(result.text, gutter) };
+  });
+}
+
+/** A quote matches a result when the quote, normalized with the gutter rule
+ *  of that result's tool, occurs in it: a quote copied from a read or search
+ *  result can carry that tool's gutter, and a quote of any other tool
+ *  matches its text as printed. */
+function matchQuote(results: readonly NormalizedResult[], quote: string): QuoteValue {
+  const length = normalize(quote, ANY_GUTTER).length;
+  if (length < MIN_QUOTE_CHARS) return { quote, verified: false, reason: `holds ${length} characters after whitespace is collapsed; quote at least ${MIN_QUOTE_CHARS}` };
+  const needles = new Map<RegExp | undefined, string>();
+  const needle = (gutter: RegExp | undefined): string => {
+    const known = needles.get(gutter);
+    if (known !== undefined) return known;
+    const text = normalize(quote, gutter);
+    needles.set(gutter, text);
+    return text;
+  };
+  const hit = results.find(({ gutter, text }) => text.includes(needle(gutter)))?.result;
+  return hit
+    ? { quote, verified: true, toolUseId: hit.toolUseId, toolName: hit.toolName }
+    : { quote, verified: false, reason: "occurs in no completed tool result of the submitting agent's own conversation" };
+}
+
+/** The quote text that a submitted value carries: the string the model sent,
+ *  or the `quote` of an object that a delivered payload already resolved.
+ *  A `verified` or `toolUseId` the model sent is never trusted. */
+function submittedQuote(value: unknown): string | undefined {
+  if (typeof value === "string") return value;
+  return isRecord(value) && typeof value.quote === "string" ? value.quote : undefined;
+}
+
+/** What replaces one value of a `quote` field at its dotted path. */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters, anti-slop/no-unknown-returns -- boundary: a stored or submitted payload value of a quote field, which the strict decode reads after
+type QuoteReplace = (value: unknown, path: string) => unknown;
+
+/** `record` with `replace` applied to each value of a `quote` field that
+ *  `fields` declares, at any depth, with its dotted path. A value of another
+ *  shape stays as it is, for the strict decode to report. */
+function mapQuoteValues(fields: FieldMap, record: UnknownRecord, replace: QuoteReplace, at = ""): UnknownRecord {
+  const mapped = { ...record };
+  for (const [key, field] of Object.entries(fields)) {
+    if (Object.hasOwn(record, key)) mapped[key] = mapQuoteValue(field, record[key], at === "" ? key : `${at}.${key}`, replace);
+  }
+  return mapped;
+}
+
+/** One value of `field` with `replace` applied to each quote in it (refer to
+ *  {@link mapQuoteValues}). */
+// oxlint-disable-next-line anti-slop/no-unknown-returns, anti-slop/no-unknown-parameters -- boundary: a stored or submitted payload value of the declared field
+export function mapQuoteValue(field: Field, value: unknown, at: string, replace: QuoteReplace): unknown {
+  if (value === null || value === undefined) return value;
+  if (field.type === "quote") return replace(value, at);
+  const item = field.of;
+  if (field.type === "list" && item && Array.isArray(value)) return value.map((entry, index) => mapQuoteValue(item, entry, `${at}.${index}`, replace));
+  if (!isRecord(value)) return value;
+  const tag = field.type === "variant" && field.tag ? value[field.tag] : undefined;
+  const nested = field.type === "object" ? field.fields : typeof tag === "string" ? field.cases?.[tag] : undefined;
+  return nested === undefined ? value : mapQuoteValues(nested, value, replace, at);
+}
+
+/** Resolve every value of a `quote` field against the agent's own completed
+ *  tool results. Each value becomes a {@link QuoteValue}; a value of the
+ *  wrong shape stays for the strict decode to reject. The results are read
+ *  once, and only when the contract declares a quote field. */
+export async function resolveQuotes(fields: FieldMap, payload: UnknownRecord, readToolResults: ReadToolResults | undefined): Promise<UnknownRecord> {
+  if (quotePaths(fields, "fields").length === 0) return payload;
+  const results = normalizeResults(readToolResults ? await readToolResults() : []);
+  return mapQuoteValues(fields, payload, (value) => {
+    const quote = submittedQuote(value);
+    if (quote === undefined) return value;
+    return readToolResults ? matchQuote(results, quote) : { quote, verified: false, reason: "tool results are unavailable in this validation context" };
+  });
+}
+
+/** One issue for each quote value that resolution could not verify. */
+export function unverifiedQuoteIssues(fields: FieldMap, payload: UnknownRecord): OutputIssue[] {
+  const issues: OutputIssue[] = [];
+  mapQuoteValues(fields, payload, (value, path) => {
+    if (isRecord(value) && value.verified === false) {
+      issues.push({ path, message: `quote ${String(value.reason)}`, hint: "Copy the text exactly from a tool result of this conversation, or run the tool that shows it." });
+    }
+    return value;
+  });
+  return issues;
 }

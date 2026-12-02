@@ -287,8 +287,9 @@ function sourceItem(source: string, briefs: ReadonlyMap<string, LoadedBrief>, in
 
 /** The structural lists of each record's output, keyed by definition id.
  *  Counted: each list that a phase runs over or a repeat runs each item of,
- *  and each list of a joined agent that its join counts (refer to
- *  `RegisteredReducer.countedLists`). Admitted: each list of a phase's
+ *  each list of a joined agent that its join counts (refer to
+ *  `RegisteredReducer.countedLists`), and each list that a join's seed
+ *  names. Admitted: each list of a phase's
  *  source output that the join of its stream admits (refer to
  *  `RegisteredReducer.admittedLists`). A reference or a join that does not
  *  resolve counts nothing here, because compilation refuses it where it is
@@ -309,8 +310,23 @@ function structuralLists(workflow: AuthoredWorkflow): ReadonlyMap<string, Struct
       return [];
     }
   };
+  // A join's seed reads a list of an earlier phase, which counts like a
+  // list that a phase runs over when an agent wrote it.
+  const countSeed = (reducerName: string, params: unknown): void => {
+    const reducer = latestReducer(reducerName);
+    let seed: string | undefined;
+    try {
+      seed = reducer?.seedList(reducer.decodeParams(params));
+    } catch {
+      return;
+    }
+    const dot = seed?.indexOf(".") ?? -1;
+    const source = seed === undefined || dot <= 0 ? undefined : sources.get(seed.slice(0, dot));
+    if (seed !== undefined && source?.kind === "agent" && source.definitionId !== undefined) count(source.definitionId, seed.slice(dot + 1));
+  };
   const countJoin = (reducerName: string, params: unknown, agents: readonly string[]): void => {
     for (const field of reducerLists(reducerName, params, "countedLists")) for (const agent of agents) count(agent, field);
+    countSeed(reducerName, params);
   };
   for (const stream of streams(workflow)) {
     const head = stream[0];

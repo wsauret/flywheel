@@ -132,10 +132,10 @@ async function run(
 const request = renderWorkflowRequestSection({ original: REQUEST, addenda: [] });
 
 const prior = (body: { [key: string]: unknown }): string =>
-  `${request}\n\n## Output of the Phase Before\n\n${renderAgentOutput(body, [])}\n\n## File Enrichment\nSTRUCTURED\nBODY`;
+  `${request}\n\n## Output of the Phase Before\n\n${renderAgentOutput(body, {})}\n\n## File Enrichment\nSTRUCTURED\nBODY`;
 
 const inherited = (artifactId: string, writer: string, body: { [key: string]: unknown }): string =>
-  `${request}\n\n## Inherited Artifacts\n\n### ${artifactId}\nProduced by: ${writer}\n\n${renderAgentOutput(body, [])}\n\n## File Enrichment\nSTRUCTURED\nBODY`;
+  `${request}\n\n## Inherited Artifacts\n\n### ${artifactId}\nProduced by: ${writer}\n\n${renderAgentOutput(body, {})}\n\n## File Enrichment\nSTRUCTURED\nBODY`;
 
 describe("production pipeline ordering and prompt goldens", () => {
   it("runs phases in order and settles a phase of named agents after its agents", async () => {
@@ -313,7 +313,7 @@ describe("production pipeline ordering and prompt goldens", () => {
     expect(chain.prompts[1]).toStartWith(`## Item\n\n{\n  "id": "p1"\n}`);
     expect(chain.prompts[5]).toStartWith(`## Item\n\n{\n  "id": "p2"\n}`);
     for (const [index, predecessor] of [[2, "draft 1"], [3, "draft 1"], [4, "build 2"], [6, "draft 2"], [7, "build 3"]] as const) {
-      expect(chain.prompts[index]).toContain(`## Output of the Phase Before\n\n${renderAgentOutput({ summary: predecessor }, [])}`);
+      expect(chain.prompts[index]).toContain(`## Output of the Phase Before\n\n${renderAgentOutput({ summary: predecessor }, {})}`);
     }
   });
 
@@ -604,7 +604,7 @@ describe("map pipeline through the production host", () => {
     // The reducer read every slot, and the join records references only.
     const [settled, ...more] = factsOf(vm, "group.settled");
     expect(more).toEqual([]);
-    expect(settled?.payload).toMatchObject({ groupNodeId: SURVEY_GROUP, reducer: { id: "coverage", version: 1 }, summary: { total: 4, completed: 3, failed: 1 } });
+    expect(settled?.payload).toMatchObject({ groupNodeId: SURVEY_GROUP, reducer: { id: "coverage", version: 2 }, summary: { total: 4, completed: 3, failed: 1 } });
     expect(settled?.payload.input).toEqual(Array.from({ length: 4 }, () => expect.not.objectContaining({ item: expect.anything(), content: expect.anything() })));
     expect(settled?.payload.output).toMatchObject({
       status: "partial",
@@ -636,7 +636,7 @@ describe("map pipeline through the production host", () => {
     expect(replayWorkflowControl(events)).toEqual(vm.freshViews().control);
     expect(vm.queue()?.tree).toEqual(workflowTree(replayWorkflowControl(events), (id) => vm.queue()!.attempts.find(({ definitionId }) => definitionId === id)!.name));
     expect(listJoin(vm.queue()?.tree, SURVEY_GROUP)).toEqual({
-      reducer: "coverage@1", state: "settled", slots: 4, completed: 3, failed: 1, pending: 0, missing: 0,
+      reducer: "coverage@2", state: "settled", slots: 4, completed: 3, failed: 1, pending: 0, missing: 0,
       coverage: { status: "partial", required: { surveyed: 2, total: 3 }, unsurveyed: ["b"] },
     });
   });

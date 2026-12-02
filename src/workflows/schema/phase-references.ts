@@ -67,10 +67,12 @@ interface ReaderPlace {
 
 /** Whether `target` finishes before `reader` starts. A body phase read from
  *  the same round must stand earlier in the body; read from outside, the
- *  whole repeat must stand earlier. */
-function finishesBefore(target: PhaseLocation, reader: ReaderPlace): boolean {
+ *  whole repeat must stand earlier. With `earlierRound`, a body phase that
+ *  `reads` names may also stand later in the body of its own repeat: it
+ *  reads that phase's output of the round before, and nothing in round 1. */
+function finishesBefore(target: PhaseLocation, reader: ReaderPlace, earlierRound: boolean): boolean {
   const readerRepeat = reader.repeatTopIndex ?? reader.location.repeat?.index;
-  if (target.repeat !== undefined && reader.repeatTopIndex === undefined && target.repeat.index === readerRepeat) return target.index < reader.location.index;
+  if (target.repeat !== undefined && reader.repeatTopIndex === undefined && target.repeat.index === readerRepeat) return earlierRound || target.index < reader.location.index;
   return target.topIndex < reader.location.topIndex;
 }
 
@@ -95,7 +97,7 @@ function targetIssue(
   if (kind === "if" && target.location.repeat !== undefined && target.location.repeat.index !== reader.location.repeat?.index) {
     return `names "${name}", a phase inside a repeat, which a phase outside the repeat cannot test; test a phase after the repeat instead`;
   }
-  if (!finishesBefore(target.location, reader)) {
+  if (!finishesBefore(target.location, reader, kind === "reads")) {
     return `names "${name}", which does not finish before this phase starts; phases run in order, so name an earlier phase or agent`;
   }
   return undefined;

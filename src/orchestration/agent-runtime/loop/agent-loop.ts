@@ -77,7 +77,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     executionCwd,
     signal,
     attempt: () => preparation.planned,
-    handoff: handoff ? { onContent: handoff.onContent, ...(handoff.onRejected ? { onRejected: handoff.onRejected } : {}), readCommandEvidence: handoff.readCommandEvidence } : undefined,
+    handoff: handoff ? { onContent: handoff.onContent, ...(handoff.onRejected ? { onRejected: handoff.onRejected } : {}), readCommandEvidence: handoff.readCommandEvidence, readToolResults: handoff.readToolResults } : undefined,
     snapshotConversation,
     contextAdmission,
     turnHasVisibleText: replyNudge.turnHasVisibleText,

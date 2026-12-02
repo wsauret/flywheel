@@ -550,6 +550,10 @@ export interface AgentRead {
   readonly kind: "agent" | "join";
   readonly nodeId: string;
   readonly definitionId?: string;
+  /** Set for the join of a cumulative reducer, such as `latest`, whose last
+   *  round holds every round before it, so a reader outside its repeat
+   *  reads that round alone. */
+  readonly cumulative?: true;
   readonly retired?: RetiredReadSource;
 }
 
@@ -561,6 +565,7 @@ export function agentReads(
   workflow: Pick<WorkflowDefinition, "id" | "phases">,
   reads: readonly string[] | undefined,
   retired: readonly (RetiredReadSource | undefined)[] = [],
+  isCumulative: (reducer: string) => boolean = () => false,
 ): readonly AgentRead[] {
   if (reads === undefined) return [];
   const sources = outputSources(workflow);
@@ -572,6 +577,7 @@ export function agentReads(
       kind: source.kind,
       nodeId: source.nodeId,
       ...(source.definitionId === undefined ? {} : { definitionId: source.definitionId }),
+      ...(source.kind === "join" && source.phase.join !== undefined && isCumulative(source.phase.join.reducer) ? { cumulative: true as const } : {}),
       ...(before === undefined ? {} : { retired: before }),
     }];
   });

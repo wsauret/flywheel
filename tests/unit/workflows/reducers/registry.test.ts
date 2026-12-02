@@ -4,6 +4,9 @@ import type { EarlierRound, JoinContracts, ReducerInputSlot } from "../../../../
 import { compiledFields } from "../../../../src/workflows/output-contract/compile.js"
 import type { Field, FieldMap } from "../../../../src/workflows/output-contract/grammar.js"
 import { runWorkflowReducers } from "../../../../src/orchestration/modules/workflows/cli/reducers.js"
+import { replayWorkflowControl } from "../../../../src/workflows/vm/recovery/fact-fold.js"
+import { nodeById, nodeOutput } from "../../../../src/workflows/vm/graph/node-outputs.js"
+import storedCoverageV1Run from "../vm/golden/coverage-v1-run.json"
 
 const coverage = latestReducer("coverage")!
 const PARAMS = { priority: "priority", outcome: "outcome", exclusions: "exclusions" }
@@ -28,9 +31,9 @@ function slot(ordinal: number, key: string, priority: string, outcome: string | 
 }
 
 const fold = (slots: readonly ReducerInputSlot[], exclusions: readonly unknown[] = []) =>
-  runReducer(coverage, PARAMS, { slots, key: "id", source: { summary: "The inventory.", exclusions }, contract: coverage.output(PARAMS, NO_CONTRACTS, WIDTH), earlierRounds: [] })
+  runReducer(coverage, PARAMS, { slots, key: "id", source: { summary: "The inventory.", exclusions }, contract: coverage.output(PARAMS, NO_CONTRACTS, WIDTH), earlierRounds: [], round: 1 })
 
-describe("coverage@1", () => {
+describe("coverage@2", () => {
   // Manifest order is not key order, so every list proves its own sort.
   const survey = [
     slot(1, "e", "required", "surveyed"),
@@ -94,9 +97,51 @@ describe("coverage@1", () => {
       inaccessible: [],
       excluded: ["y"],
       failed: [],
+      unverified: [],
       items: [],
     })
     expect(coverage.coverage?.(output)).toEqual({ status: "empty", required: { surveyed: 0, total: 0 }, unsurveyed: [] })
+  })
+
+  // PI-AGENT-059: a report delivered after its correction ran out failed its
+  // contract, so its `surveyed` earns no credit and the output names it.
+  it("counts a surveyed report that failed its contract as unsurveyed and names it unverified", () => {
+    const issues = [{ path: "evidence.0.quote", message: "quote occurs in no completed tool result" }]
+    const delivered: ReducerInputSlot = { ...slot(1, "a", "required", "surveyed"), issues }
+    // Any failed check names the report, whatever outcome it states.
+    const inaccessible: ReducerInputSlot = { ...slot(3, "c", "supporting", "inaccessible"), issues }
+    const output = fold([delivered, slot(2, "b", "required", "surveyed"), inaccessible])
+    expect(output).toMatchObject({
+      status: "partial",
+      required: { numerator: 1, denominator: 2, surveyed: ["b"], unsurveyed: ["a"] },
+      failed: [],
+      unverified: ["a", "c"],
+    })
+    expect(coverage.coverage?.(output)).toEqual({ status: "partial", required: { surveyed: 1, total: 2 }, unsurveyed: ["a"] })
+  })
+
+  // A stored coverage@1 join keeps folding to the output its group.settled
+  // recorded, which strict replay compares (ARCH-WORKFLOWS-027).
+  it("keeps coverage@1 folding as it did, and still reads its outputs", () => {
+    const v1 = requireReducer("coverage", 1)
+    const delivered: ReducerInputSlot = { ...slot(1, "a", "required", "surveyed"), issues: [{ path: "outcome", message: "is wrong" }] }
+    const output = runReducer(v1, PARAMS, { slots: [delivered], key: "id", source: { summary: "The inventory.", exclusions: [] }, contract: v1.output(PARAMS, NO_CONTRACTS, WIDTH), earlierRounds: [], round: 1 })
+    expect(output).not.toHaveProperty("unverified")
+    expect(output).toMatchObject({ status: "full", required: { numerator: 1, denominator: 1, surveyed: ["a"], unsurveyed: [] } })
+    expect(coverage.coverage?.(output)).toEqual({ status: "full", required: { surveyed: 1, total: 1 }, unsurveyed: [] })
+  })
+
+  // A survey run that a build before coverage@2 stored: its root pins
+  // coverage@1, and its group.settled records an output without
+  // `unverified`. Strict replay folds it again and compares that output.
+  it("replays a stored coverage@1 run unchanged", () => {
+    const settled = storedCoverageV1Run.find(({ type }) => type === "group.settled")
+    const control = replayWorkflowControl(storedCoverageV1Run)
+    const join = nodeById(control, "survey:node:2")
+    if (join === undefined) throw new Error("The stored run holds no survey join")
+    expect(join).toMatchObject({ kind: "list", reducer: { id: "coverage", version: 1 }, state: { _tag: "completed" } })
+    expect<unknown>(nodeOutput(control, join)).toEqual(settled?.payload.output)
+    expect(settled?.payload.output).not.toHaveProperty("unverified")
   })
 
   it("folds the same output for the same input in any settlement order, every time", () => {
@@ -173,7 +218,7 @@ function foldWithVersion(id: string, params: { readonly [key: string]: unknown }
   const decoded = reducer.decodeParams(params)
   expect(reducer.check(decoded, contracts)).toBeUndefined()
   const contract = reducer.output(decoded, contracts, 4)
-  const output = runReducer(reducer, decoded, { slots, key: "file", source: null, contract, earlierRounds })
+  const output = runReducer(reducer, decoded, { slots, key: "file", source: null, contract, earlierRounds, round: earlierRounds.length + 1 })
   return { output, contract, selection: reducer.selection?.(output, contract) }
 }
 
@@ -410,7 +455,7 @@ describe("quorum@1", () => {
       const decoded = reducer.decodeParams({ vote: "verdict", ...params })
       expect(reducer.check(decoded, contracts)).toBeUndefined()
       const contract = reducer.output(decoded, contracts, 2)
-      const output = runReducer(reducer, decoded, { slots, key: "file", source: null, contract, earlierRounds: [], votes: VOTES })
+      const output = runReducer(reducer, decoded, { slots, key: "file", source: null, contract, earlierRounds: [], round: 1, votes: VOTES })
       return { output, contract, selection: reducer.selection?.(output, contract) }
     }
 
@@ -467,6 +512,10 @@ describe("flywheel workflow reducers", () => {
       "  priority: The item field whose values are required | supporting.",
       "  outcome: The field of each agent's output that reports surveyed | inaccessible | excluded.",
       "  exclusions (optional): A list field of the source output that names the targets the scope excluded.",
+      "coverage@2:",
+      "  priority: The item field whose values are required | supporting.",
+      "  outcome: The field of each agent's output that reports surveyed | inaccessible | excluded.",
+      "  exclusions (optional): A list field of the source output that names the targets the scope excluded.",
       "dedupe@1:",
       "  items: A list field of each agent's output whose items the join deduplicates.",
       "  by: The required string field of each item that is its key. The first item per key in the key order of the agents that reported them, then list order, is kept.",
@@ -483,6 +532,10 @@ describe("flywheel workflow reducers", () => {
       "  min_valid: The fewest valid votes that pass a verdict; at least 1, so an all-abstain vote never passes.",
       "  max_refuted: The most refuted votes that a passing verdict allows.",
       "  group_by (optional): A required string field of each item. Each of its values gets its own verdict. A phase with votes takes none, because each item gets its own verdict.",
+      "latest@1:",
+      "  items: A list field of each agent's output whose entries the record keys.",
+      "  by: The required string field of each entry that is its key. The agent scheduled on a key replaces its entry; another agent can only add a new key.",
+      "  seed (optional): A `<phase>.<field>` list of an earlier phase outside the repeat, whose items the first fold starts from.",
       "",
     ])
   })

@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { ArtifactContractSchema } from "../schema/artifact-contracts.js";
-import { FieldMapSchema } from "../output-contract/grammar.js";
+import { FieldMapSchema, PreQuoteFieldMapSchema, type FieldMap } from "../output-contract/grammar.js";
 import { VotesSchema } from "../schema/workflow-schema.js";
 import { TurnBudgetSchema } from "../../infra/definitions/turn-budget.js";
 
@@ -208,19 +208,47 @@ export const ReducerSummarySchema = Schema.Struct({
  *  contract because a fold cannot read the definition: strict replay
  *  re-derives every fold from the stored facts alone, and a resumed run
  *  folds against the contract that it launched with. */
-const JoinReducerSchema = Schema.Struct({
+const joinReducerFields = (contract: Schema.Codec<FieldMap>) => ({
   id: IdSchema,
   version: PositiveIntSchema,
   params: Schema.Record(Schema.String, Schema.Json),
-  contract: FieldMapSchema,
+  contract,
 });
+
+const JoinReducerSchema = Schema.Struct({
+  ...joinReducerFields(FieldMapSchema),
+  /** The list that seeds the join's first fold: a list field of a node
+   *  outside every repeat, which compilation resolved from the reducer's
+   *  seed parameter. Absent for a join without a seed. */
+  seed: Schema.optionalKey(Schema.Struct({ nodeId: IdSchema, field: Schema.NonEmptyString })),
+});
+
+// Remove after 2027-06-02. The pinned reducer of control version 13 and
+// earlier, before the `quote` field type and seeds.
+const JoinReducerV13Schema = Schema.Struct(joinReducerFields(PreQuoteFieldMapSchema));
+
+/** The schema of the pinned reducer that a version's joins carry. */
+type JoinGrammar = typeof JoinReducerSchema | typeof JoinReducerV13Schema;
+
+/** The settlement of a join of control version 14: its counts, and for a
+ *  cumulative join (`latest`), the `record` that it folded. The next round
+ *  folds from that record, and a reader outside the repeat reads it, so no
+ *  fold of an earlier round runs again (ARCH-SUBSTRATE-017). The record is
+ *  also in the `group.settled` fact, which strict replay compares. */
+const JoinSettlementSchema = Schema.Struct({
+  ...ReducerSummarySchema.fields,
+  record: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
+});
+
+/** The schema of the settlement that a version's joins carry. */
+type SettlementGrammar = typeof JoinSettlementSchema | typeof ReducerSummarySchema;
 
 /** The join of a phase of named agents: it folds one slot for each agent
  *  once every agent is terminal, and writes one artifact. */
-const PhaseJoinSchema = Schema.Struct({
-  reducer: JoinReducerSchema,
+const phaseJoinSchema = <Reducer extends JoinGrammar, Settlement extends SettlementGrammar>(reducer: Reducer, settlement: Settlement) => Schema.Struct({
+  reducer,
   write: ArtifactContractSchema,
-  settlement: Schema.NullOr(ReducerSummarySchema),
+  settlement: Schema.NullOr(settlement),
 });
 
 // A phase of named agents, or a phase container of control from before
@@ -228,13 +256,13 @@ const PhaseJoinSchema = Schema.Struct({
 // which lets its agents run, and it settles when every agent is terminal: a
 // phase with a join completes when its join folds, and any other phase fails
 // when an agent failed.
-const PhaseNodeSchema = Schema.Struct({
+const phaseNodeSchema = <Reducer extends JoinGrammar, Settlement extends SettlementGrammar>(reducer: Reducer, settlement: Settlement) => Schema.Struct({
   kind: Schema.Literal("phase"),
   ...LogicalNodeFields,
   phaseId: IdSchema,
   name: IdSchema,
   condition: Schema.NullOr(ConditionSchema),
-  join: Schema.NullOr(PhaseJoinSchema),
+  join: Schema.NullOr(phaseJoinSchema(reducer, settlement)),
 });
 
 /** One phase of the stream that a list runs for each item: the record it
@@ -253,7 +281,7 @@ const ListPhaseSchema = Schema.Struct({
 // reducer folds the join and the list completes, whatever the item
 // dispositions are. `admittedContext` and `settlement` are null until
 // expansion and settlement.
-const ListNodeSchema = Schema.Struct({
+const listNodeSchema = <Reducer extends JoinGrammar, Settlement extends SettlementGrammar>(reducer: Reducer, settlement: Settlement) => Schema.Struct({
   kind: Schema.Literal("list"),
   ...LogicalNodeFields,
   /** The phase whose output the join is: the last phase of the stream. */
@@ -276,12 +304,12 @@ const ListNodeSchema = Schema.Struct({
   votes: Schema.optionalKey(VotesSchema),
   /** The phases each item runs, in order. */
   phases: Schema.NonEmptyArray(ListPhaseSchema),
-  reducer: JoinReducerSchema,
+  reducer,
   /** The one artifact the join writes. */
   write: ArtifactContractSchema,
   /** The context entry ids that every item shares, in recorded order. */
   admittedContext: Schema.NullOr(Schema.Array(IdSchema)),
-  settlement: Schema.NullOr(ReducerSummarySchema),
+  settlement: Schema.NullOr(settlement),
   condition: Schema.NullOr(ConditionSchema),
 });
 
@@ -349,10 +377,10 @@ const RepeatNodeSchema = Schema.Struct({
   loop: RepeatLoopSchema,
 });
 
-const LogicalNodeSchema = Schema.Union([
+const logicalNodeSchema = <Reducer extends JoinGrammar, Settlement extends SettlementGrammar>(reducer: Reducer, settlement: Settlement) => Schema.Union([
   AgentNodeSchema,
-  PhaseNodeSchema,
-  ListNodeSchema,
+  phaseNodeSchema(reducer, settlement),
+  listNodeSchema(reducer, settlement),
   ItemNodeSchema,
   RepeatNodeSchema,
   WhileNodeV10Schema,
@@ -479,12 +507,19 @@ const ParentBudgetSchema = Schema.Struct({
   }),
 });
 
-export const WorkflowGraphSchema = Schema.Struct({
-  nodes: Schema.Array(LogicalNodeSchema),
+/** The graph whose joins pin the reducer that `reducer` decodes. */
+const workflowGraphSchema = <Reducer extends JoinGrammar, Settlement extends SettlementGrammar>(reducer: Reducer, settlement: Settlement) => Schema.Struct({
+  nodes: Schema.Array(logicalNodeSchema(reducer, settlement)),
   dependencies: Schema.Array(DependencyEdgeSchema),
   joins: Schema.Array(CollectAllJoinSchema),
   budgets: Schema.optionalKey(Schema.Array(ParentBudgetSchema)),
 });
+
+export const WorkflowGraphSchema = workflowGraphSchema(JoinReducerSchema, JoinSettlementSchema);
+
+// Remove after 2027-06-02. The graph of control version 13 and earlier,
+// whose pinned joins predate the `quote` field type, seeds, and records.
+export const WorkflowGraphV13Schema = workflowGraphSchema(JoinReducerV13Schema, ReducerSummarySchema);
 
 /** One graph change of a list expansion, which `group.expanded@3` records
  *  (refer to `GraphChange` in graph-changes.ts). An expansion adds only item
@@ -499,10 +534,10 @@ export type ExpansionChange = typeof ExpansionChangeSchema.Type;
 export type WorkflowOwnership = typeof WorkflowOwnershipSchema.Type;
 export type GraphNodeState = typeof GraphNodeStateSchema.Type;
 export type NodeCondition = typeof ConditionSchema.Type;
-export type LogicalNode = typeof LogicalNodeSchema.Type;
+export type LogicalNode = WorkflowGraph["nodes"][number];
 export type AgentNode = typeof AgentNodeSchema.Type;
-export type PhaseNode = typeof PhaseNodeSchema.Type;
-export type ListNode = typeof ListNodeSchema.Type;
+export type PhaseNode = Extract<LogicalNode, { readonly kind: "phase" }>;
+export type ListNode = Extract<LogicalNode, { readonly kind: "list" }>;
 export type ItemNode = typeof ItemNodeSchema.Type;
 export type RepeatNode = typeof RepeatNodeSchema.Type;
 export type RetryControl = typeof RetryControlSchema.Type;

@@ -1,5 +1,6 @@
 import type { envelope } from "./envelope.js";
 import type { CaseMap, Field, FieldMap, OutputObject } from "./grammar.js";
+import type { QuoteValue } from "./evidence.js";
 
 /** Static payload types for contracts written as TypeScript literals (plan
  *  section 2.4). Declare the contract `as const satisfies OutputObject`; then
@@ -11,6 +12,7 @@ type Simplify<T> = { [Key in keyof T]: T[Key] };
 
 type BaseValueOf<F extends Field> =
   F["type"] extends "string" | "path" ? string
+  : F["type"] extends "quote" ? QuoteValue
   : F["type"] extends "number" ? number
   : F["type"] extends "boolean" ? boolean
   : F["type"] extends "enum" ? F["values"] extends readonly (infer Value)[] ? Value : never

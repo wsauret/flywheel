@@ -182,6 +182,15 @@ describe("command evidence source", () => {
       ]);
       expect(drained).toBe(true);
       await expect(source.forConversation("another-conversation")()).rejects.toThrow("has no member session");
+      // Quote fields resolve against the text the model read in this
+      // conversation's completed tool results (ARCH-WORKFLOWS-037).
+      await expect(source.toolResultsOf(conversationId)()).resolves.toEqual([
+        { toolUseId: "tool-1", toolName: "bash", text: "passed\n[exit code: 0]" },
+        { toolUseId: "call_exec", toolName: "exec", text: "ok\nprocess_id: process-1\nprocess exit code was 1" },
+        { toolUseId: "call_read", toolName: "read", text: "1|import" },
+        { toolUseId: "tool-verify", toolName: "bash", text: "pass\n[exit code: 0]" },
+      ]);
+      await expect(source.toolResultsOf("another-conversation")()).rejects.toThrow("has no member session");
     } finally {
       store.close();
       fs.rmSync(root, { recursive: true, force: true });

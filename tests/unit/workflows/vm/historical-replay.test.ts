@@ -228,6 +228,8 @@ describe("historical while repeat past its last check", () => {
 // upgrade can change the documents: regenerate them then, never to admit a
 // changed contract for a stored version.
 const factContracts = {
+  "workflow.control.initialized@14": "51e4e4da26dec89b798380efa1aeaff521c5143ab3e166731aadfd8ce692309c",
+  "workflow.control.recovered@14": "00825266b88d67c70540235ea87426052d9c16df3e1aa6ea99676ac4c665e821",
   "workflow.control.committed@15": "efa37ec2b6322b07cc3fec865054ef013eb2ac2e2a25adfb804155863a84986d",
   "workflow.control.committed@14": "837c748a774197419f8b8a280a18b98fcd18f8f87be669a541d4f579e81d258b",
   "workflow.control.committed@13": "3aa180a339d63213ae5015151d639994d4b07735802002c697ac204548c4a465",

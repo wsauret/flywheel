@@ -3,7 +3,7 @@ import { exactStruct } from "../../infra/guards/exact-struct.js";
 import { isRecord, type UnknownRecord } from "../../infra/guards/record.js";
 import { hashDefinition } from "../provenance/definition-hash.js";
 import { envelope, modelFacingFields } from "./envelope.js";
-import { checkCommandCitations, type ReadCommandEvidence } from "./evidence.js";
+import { checkCommandCitations, type ReadCommandEvidence, QuoteValueSchema, unverifiedQuoteIssues, type ReadToolResults } from "./evidence.js";
 import { locatedIssues, type Field, type FieldMap, type FieldType, type OutputObject } from "./grammar.js";
 import { renderOutputInstructions } from "./instructions.js";
 import { probePath, type OutputIssue } from "./paths.js";
@@ -37,6 +37,8 @@ export interface OutputCheckContext {
   readonly pathExists: (absolutePath: string) => Promise<boolean>;
   /** Commands executed in this attempt conversation, from durable tool facts. */
   readonly readCommandEvidence?: ReadCommandEvidence;
+  /** Completed tool results of this attempt conversation, which `quote` fields resolve against. */
+  readonly readToolResults?: ReadToolResults;
 }
 
 export interface CompiledOutput<Payload = StepPayload> {
@@ -118,6 +120,7 @@ function baseSchema(field: Field, words: ContractWords): Schema.Codec<unknown> {
     case "number": return Schema.Finite;
     case "boolean": return Schema.Boolean;
     case "path": return NonEmptyTextSchema;
+    case "quote": return QuoteValueSchema;
     case "enum": return Schema.Literals(field.values ?? []);
     case "list": {
       const list = Schema.Array(field.of ? valueSchema(field.of, words) : Schema.Unknown);
@@ -214,7 +217,8 @@ function enumJsonSchema(values: readonly (string | number)[]): JsonSchema {
 function baseJsonSchema(field: Field): JsonSchema {
   switch (field.type) {
     case "string":
-    case "path": return { type: "string" };
+    case "path":
+    case "quote": return { type: "string" };
     case "number": return { type: "number" };
     case "boolean": return { type: "boolean" };
     case "enum": return enumJsonSchema(field.values ?? []);
@@ -368,7 +372,7 @@ export function compileOutput<const Output extends OutputObject>(output: Output)
       collectMapPaths(fields, payload, "", paths);
       const pathIssues = await Promise.all(paths.map((located) => probePath(context.executionCwd, context.pathExists, located)));
       const citationIssues = mode === "inline" ? await checkCommandCitations(payload, min, context.readCommandEvidence) : [];
-      return [...pathIssues.filter((entry) => entry !== undefined), ...citationIssues];
+      return [...pathIssues.filter((entry) => entry !== undefined), ...citationIssues, ...unverifiedQuoteIssues(fields, payload)];
     },
     canonical,
     sha256: hashDefinition(canonical).sha256,

@@ -327,6 +327,16 @@ describe("workflow input contracts", () => {
     expect(Result.isFailure(refused) && refused.failure.join("\n")).toMatch(/^summary: [^\n]+\nsubmit: /);
   });
 
+  // ARCH-WORKFLOWS-037: a quote is checked against the submitting agent's
+  // own tool results, and a launch has none.
+  test("refuses a quote field at any depth", () => {
+    const refused = decodeInputObject({ fields: { proof: { type: "quote" }, notes: { type: "list", of: { type: "object", fields: { text: { type: "quote" } } } } } });
+    expect(Result.isFailure(refused) && refused.failure).toEqual([
+      "fields.proof.type: quote is an output type; a workflow input has no tool results to quote",
+      "fields.notes.of.fields.text.type: quote is an output type; a workflow input has no tool results to quote",
+    ]);
+  });
+
   test("states one object JSON Schema and pins the accepted shape, not its words", () => {
     expect(input.jsonSchema).toMatchObject({ type: "object", required: ["targets", "mode"], properties: { targets: { type: "array", maxItems: 2 } } });
     expect(input.fields.map(({ key }) => key)).toEqual(["targets", "mode"]);

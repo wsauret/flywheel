@@ -35,6 +35,14 @@ export interface ReducerInputSlot {
   readonly handoff: HandoffReference | null;
   /** The recorded content of that handoff, which its sha256 pins. */
   readonly content: { readonly [key: string]: unknown } | null;
+  /** The problems that remain in a handoff that the runtime delivered after
+   *  its agent's correction ran out; absent for an accepted handoff. */
+  readonly issues?: readonly { readonly path: string; readonly message: string }[];
+  /** Set for an item that its repeat skipped after it expanded: the round
+   *  stopped on its evaluator, so no agent ran on it. The disposition of
+   *  such an item is `failed`, as stored joins recorded it, so only a
+   *  reducer that reads this flag can tell the two apart. */
+  readonly skipped?: true;
   /** The slot's item, as the frozen manifest admitted it. */
   readonly item: JsonValue;
   /** The vote of an agent of a phase with `votes`, and absent for any
@@ -83,11 +91,27 @@ export interface ReducerInput {
    *  round 1 first. Empty for a join outside a repeat and for round 1. The
    *  VM folds each one again from committed control, so no side store feeds
    *  it. Only a reducer that remembers earlier rounds, such as `dedupe@2`,
-   *  reads it. */
+   *  reads it. A cumulative reducer receives only the round before its
+   *  own, whose output already holds every round before it. */
   readonly earlierRounds: readonly EarlierRound[];
+  /** The round of the repeat that the join folds, or 1 outside a repeat. */
+  readonly round: number;
+  /** The items of the list that the join's seed names, read once: present
+   *  only for a join with a seed when no earlier round settled, so the first
+   *  fold starts from it and every later fold from the round before (refer
+   *  to `RegisteredReducer.seedList`). */
+  readonly seed?: readonly SeedItem[];
   /** The votes of each item of a phase with `votes`, whose slots each carry
    *  their vote. Absent for any other phase. */
   readonly votes?: number;
+}
+
+/** One item of a join's seed, with its credit: `unverified` when the
+ *  handoff that reported it was delivered after its correction ran out, or
+ *  the item itself is marked unverified (PI-AGENT-059). */
+export interface SeedItem {
+  readonly item: unknown;
+  readonly unverified: boolean;
 }
 
 /** The JSON value a reducer writes. */
@@ -122,6 +146,12 @@ export interface JoinContracts {
   /** The votes of each item of a list with `votes`, which runs that many
    *  agents for each item. Absent for any other list. */
   readonly votes?: number;
+  /** The most rounds of the repeat that holds the join, or 1 outside a
+   *  repeat. A cumulative reducer sizes its record with it. */
+  readonly rounds?: number;
+  /** The list that the join's seed names: the declared fields of its
+   *  items and the most items it holds. Absent for a join without a seed. */
+  readonly seed?: { readonly name: string; readonly fields: FieldMap; readonly max: number };
 }
 
 /** One entry of a join's selection: its key, or null for an item that
@@ -160,6 +190,18 @@ export interface RegisteredReducer {
    *  a reducer can join that phase, because the phase runs several agents
    *  for each item, and only a vote count gives those agents one result. */
   readonly countsVotes: boolean;
+  /** Whether the fold drops what the selections of the earlier rounds of
+   *  its repeat kept or dropped, as `dedupe@2` does. Only then does each
+   *  agent of a later round read those selections as already reported. */
+  readonly remembersRounds: boolean;
+  /** Whether each round's output already holds every earlier round of its
+   *  repeat, as `latest@1` does. A reader outside the repeat then reads the
+   *  last round's output alone, and each fold reads only the round before. */
+  readonly cumulative: boolean;
+  /** The `<phase>.<field>` that seeds the join's first fold, which a
+   *  parameter names, or undefined for a join without a seed. Compilation
+   *  resolves it to a list of a phase outside every repeat and pins it. */
+  readonly seedList: (params: ReducerParams) => string | undefined;
   /** Decodes the `with` record of a join. Excess keys are errors. */
   readonly decodeParams: (params: unknown) => ReducerParams;
   /** Why decoded parameters do not fit the contracts around the join, or
@@ -219,6 +261,9 @@ interface ReducerDefinition<Params extends ReducerParams> {
   readonly version: number;
   readonly parameters: readonly ReducerParameter[];
   readonly countsVotes?: boolean;
+  readonly remembersRounds?: boolean;
+  readonly cumulative?: boolean;
+  readonly seedList?: (params: Params) => string | undefined;
   readonly params: Schema.Decoder<Params>;
   readonly check?: (params: Params, contracts: JoinContracts) => string | undefined;
   readonly admit?: (params: Params, source: SourceOutput | null, keys: readonly string[], key: string) => string | undefined;
@@ -242,6 +287,9 @@ export function defineReducer<Params extends ReducerParams>(definition: ReducerD
     version: definition.version,
     parameters: definition.parameters,
     countsVotes: definition.countsVotes ?? false,
+    remembersRounds: definition.remembersRounds ?? false,
+    cumulative: definition.cumulative ?? false,
+    seedList: (params) => definition.seedList?.(decode(params)),
     decodeParams: (params) => decode(params ?? {}),
     check: (params, contracts) => definition.check?.(decode(params), contracts),
     admit: (params, source, keys, key) => definition.admit?.(decode(params), source, keys, key),

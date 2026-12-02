@@ -160,6 +160,7 @@ A field key matches `[a-z][a-z0-9_]*` and needs `type`. Write a `description` on
 | `string`, `number`, `boolean` | `optional: true`, `nullable: true`, `example` |
 | `enum` | `values` (required) |
 | `path` | `exists: false` |
+| `quote` | `optional: true`, `nullable: true` |
 | `list` | `of` (required), `min`, `max`, `unique` |
 | `object` | `fields` (required) |
 | `variant` | `tag`, `cases` (both required) |
@@ -195,7 +196,7 @@ An agent outside a list that fails after its `retry` fails its phase once its ot
 - `over: <source>.<field>`. The source is `input`, an earlier phase of one agent, an earlier phase with a join, or the last phase of an earlier stream. The field is a list of its output, of its join output (such as `over: reviews.kept`), or of the input contract.
 - `label` names a short string field of each item, such as `path`, naming its agent on the card. Without it, agents show as numbers: always set it.
 - `votes: <n>` (2 to 10) runs n agents on each item, named `<label> #<n>`, each with its vote number, so each vote takes its own angle. Join with `quorum`, no `group_by`, `min_valid` at most n: one verdict per item, with its `key` and `label`.
-- `join: { reducer, with, write }` folds every agent's output once all are done. `reducer` is `collect`, `coverage`, `dedupe`, `top`, or `quorum`, and `with` holds its parameters. Absent, the join is `{ reducer: collect }`. The join writes one transient artifact named after the phase, unless its `write` key, in the form of one item of `writes`, names another.
+- `join: { reducer, with, write }` folds every agent's output once all are done. `reducer` is `collect`, `coverage`, `dedupe`, `top`, `quorum`, or `latest`, and `with` holds its parameters. Absent, the join is `{ reducer: collect }`. The join writes one transient artifact named after the phase, unless its `write` key, in the form of one item of `writes`, names another.
 
 ### Stream phases
 
@@ -219,8 +220,8 @@ An agent outside a list that fails after its `retry` fails its phase once its ot
 | `repeat.each` | `input.<field>` or `<earlier phase>.<field>`, a list: one round for each item, one after another. Each agent of a round receives the round's item. |
 | `repeat.reassess` | With `each`: the last phase of the repeat, with one agent, whose brief declares no output. After each round it can drop, replace, or insert the remaining items. |
 
-- Inside a repeat, a name refers to the same round. Outside it, a phase of the repeat means its output in every round, round 1 first, without a round that skipped it. A phase after a repeat receives the output of the repeat's last phase.
-- A repeat whose `while` names a list field of a `dedupe` join runs that phase in rounds over the same items until a round keeps nothing new, or for `max` rounds (`examples/loop-until-dry.workflow.yaml`). A later round's agents receive the items and keys that earlier rounds saw, so they search for new ones. A round with a failed agent is not dry. `references/reducers.md` states how `dedupe@2` drops a key that an earlier round saw, which works only when each agent writes the same key for the same item (section 10).
+- Inside a repeat, a name refers to the same round; a `reads` of a later phase of it gets the previous round. Outside it, a phase of the repeat means its output in every round, round 1 first, without a round that skipped it. A phase after a repeat receives the output of the repeat's last phase.
+- A `while` on a list of a `dedupe` join repeats until a round keeps nothing new, or `max` rounds (`examples/loop-until-dry.workflow.yaml`). `dedupe@2` drops keys that earlier rounds saw, so each agent writes one key per item (section 10). A round with a failed agent is not dry.
 
 ## 7. What an agent receives
 
@@ -288,6 +289,7 @@ Attempts that wait on no other run at the same time. Declare `guardrails.max_par
 - Curated variants: one workflow runs an agent for each variant (`examples/curated-variants.workflow.yaml`), you ask the person which one to keep, and a second workflow takes it as `input`.
 - Multi-modal sweep: each agent searches a different way. One search angle rarely finds everything.
 - Survey with coverage: a scout lists the targets, a phase audits each, and `coverage` counts what it reached (`examples/scout-and-survey.workflow.yaml`).
+- Map, then go deeper: a sweep, then rounds that refine a `latest` record (`examples/map-loop.workflow.yaml`).
 
 Make each agent's decision bounded and independently verifiable. Resolve a shared design question in a phase before the agents that it binds. Keep builders separate from verifiers. Use one brief for many agents only when a judge or the person selects among the results. End with a synthesis only when a model must judge or merge, and declare its output; never restate a join. An agent asks its parent with `message_session`, never the person.
 

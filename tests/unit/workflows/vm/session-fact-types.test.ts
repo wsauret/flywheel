@@ -104,7 +104,7 @@ describe("workflow session facts", () => {
       ...drafts,
       buildWorkflowControlCommittedFact("proposal", { type: "START" }),
     ].map(parseWorkflowSessionFact);
-    expect(initialized.version).toBe(13);
+    expect(initialized.version).toBe(14);
     expect(drafts.find(({ type }) => type === "workflow.reassessed")?.version).toBe(3);
     expect(facts.at(-1)?.version).toBe(15);
 
@@ -153,7 +153,7 @@ describe("workflow session facts", () => {
     if (root.type !== "workflow.control.recovered") throw new Error("Expected recovery root");
     const attempt = historicalAttemptRecoveredFact("attempt", "conversation");
 
-    expect(root.version).toBe(13);
+    expect(root.version).toBe(14);
     expect(parseWorkflowSessionFact(root)).toEqual(root);
     // Version 1 control is frozen with the inert issue and seal lists.
     const v1 = { ...root, version: 1, payload: { ...root.payload, control: { ...controlBeforePhases(paused), issues: [], seals: [] } } };

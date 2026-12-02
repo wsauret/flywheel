@@ -524,7 +524,7 @@ export function createWorkerCallback(
           handoff: {
             onContent: (content) => { capturedHandoff = content },
             onRejected: refused.record,
-            ...(opts.commandEvidenceSource ? { readCommandEvidence: opts.commandEvidenceSource.forConversation(conversationId) } : {}),
+            ...(opts.commandEvidenceSource ? { readCommandEvidence: opts.commandEvidenceSource.forConversation(conversationId), readToolResults: opts.commandEvidenceSource.toolResultsOf(conversationId) } : {}),
             ...(handoffSchema ? { schema: handoffSchema } : {}),
           },
           background,

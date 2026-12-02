@@ -62,6 +62,27 @@ describe("handoff tool refusals", () => {
     expect(rejections).toEqual([expect.objectContaining({ payload: { summary: "done", title: "", targets: [{ id: "a", count: 2 }] } })]);
   });
 
+  // PI-AGENT-144: a quote that stays unmatched is delivered marked unverified.
+  it("hands its owner a refused quote resolved as unverified, which a delivery keeps", async () => {
+    const tool = createHandoffTool({ schema: toolFor({
+      summary: "What was done.",
+      fields: { evidence: { type: "list", description: "Evidence.", of: { type: "object", fields: { claim: { type: "string" }, quote: { type: "quote" } } } } },
+    }) });
+    const refused = createRefusedHandoff();
+    const readToolResults = async () => [{ toolUseId: "toolu_read", toolName: "read", text: "1|export const limit = 1024;" }];
+    const result = await tool.execute(
+      { summary: "done", evidence: [{ claim: "The limit.", quote: "export const limit = 1024;" }, { claim: "A guess.", quote: "export const limit = 2048;" }] },
+      makeContext({ handoff: { onContent: () => { throw new Error("nothing is accepted"); }, onRejected: refused.record, readToolResults } }),
+    );
+
+    expect(result.outcome).toBe("error");
+    expect(result.content).toContain("evidence.1.quote");
+    expect(refused.delivered()?.payload).toEqual({ summary: "done", evidence: [
+      { claim: "The limit.", quote: { quote: "export const limit = 1024;", verified: true, toolUseId: "toolu_read", toolName: "read" } },
+      { claim: "A guess.", quote: { quote: "export const limit = 2048;", verified: false, reason: "occurs in no completed tool result of the submitting agent's own conversation" } },
+    ] });
+  });
+
   it("delivers the latest refused submission it could read, and an empty payload with the reason when it read none", () => {
     const refused = createRefusedHandoff();
     expect(refused.delivered()).toBeUndefined();

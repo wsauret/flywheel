@@ -156,6 +156,9 @@ export const RecipientScopeSchema = Schema.Union([
     ...ItemScopeSchema.fields,
     sharedEntryIds: Schema.Array(NonEmpty),
     bundleOrder: Schema.optionalKey(Schema.Literal(true)),
+    /** The list's join remembers the earlier rounds of its repeat, so the
+     *  item reads what they reported (refer to `RegisteredReducer.remembersRounds`). */
+    earlierRounds: Schema.optionalKey(Schema.Literal(true)),
   }),
 ])
 export type RecipientScope = typeof RecipientScopeSchema.Type

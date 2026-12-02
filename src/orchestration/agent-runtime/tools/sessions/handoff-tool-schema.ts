@@ -2,7 +2,7 @@ import { readJsonValue } from "../../../../infra/providers/llm/json-parse.js";
 import { isRecord, type UnknownRecord } from "../../../../infra/guards/record.js";
 import { acceptAgentOutput, type OutputAcceptance } from "../../../../workflows/output-contract/accept.js";
 import { objectJsonSchema, type CompiledOutput, type JsonSchema } from "../../../../workflows/output-contract/compile.js";
-import type { ReadCommandEvidence } from "../../../../workflows/output-contract/evidence.js";
+import { resolveQuotes, type ReadCommandEvidence, type ReadToolResults } from "../../../../workflows/output-contract/evidence.js";
 import { withoutEmptyOptionals } from "../../../../workflows/output-contract/leniency.js";
 import type { OutputIssue } from "../../../../workflows/output-contract/paths.js";
 import { coerceToolInput } from "../input/coerce-input.js";
@@ -12,6 +12,7 @@ import { createOutputAcceptContext } from "./output-accept-context.js";
 interface HandoffAcceptContext {
   readonly executionCwd: string;
   readonly readCommandEvidence?: ReadCommandEvidence;
+  readonly readToolResults?: ReadToolResults;
   /** The submitting agent's scratchpad, which holds a `submit: file` output. */
   readonly scratchDir?: string;
 }
@@ -80,11 +81,12 @@ function asList(value: unknown): readonly unknown[] | undefined {
  *  dispatcher converts a tool argument (numeric text, JSON text, a scalar
  *  for a list of scalars), and each empty optional string is absent. A
  *  `submit: file` output, which the dispatcher never converts, gets the
- *  same repairs. */
-function deliverablePayload(output: CompiledOutput, payload: UnknownRecord): UnknownRecord {
+ *  same repairs. Quotes resolve again on the repaired shape, so a quote in
+ *  a list that a repair made is resolved too. */
+async function deliverablePayload(output: CompiledOutput, payload: UnknownRecord, readToolResults: ReadToolResults | undefined): Promise<UnknownRecord> {
   const listed = Object.fromEntries(Object.entries(payload).map(([key, value]) => [key, output.payloadFields[key]?.type === "list" ? asList(value) ?? value : value]));
   const converted = coerceToolInput(listed, objectJsonSchema(output.payloadFields));
-  return withoutEmptyOptionals(output.payloadFields, converted).payload;
+  return await resolveQuotes(output.payloadFields, withoutEmptyOptionals(output.payloadFields, converted).payload, readToolResults);
 }
 
 /** The handoff tool of one agent of a workflow, from the agent's compiled
@@ -94,8 +96,8 @@ export function handoffToolSchemaFromOutput(output: CompiledOutput): HandoffTool
   return {
     input: output.toolInput,
     async accept(submission, context) {
-      const accepted = await acceptAgentOutput(output, submission, createOutputAcceptContext(context.executionCwd, context.scratchDir, context.readCommandEvidence));
-      return accepted.ok || accepted.payload === undefined ? accepted : { ...accepted, payload: deliverablePayload(output, accepted.payload) };
+      const accepted = await acceptAgentOutput(output, submission, createOutputAcceptContext(context.executionCwd, context.scratchDir, context.readCommandEvidence, context.readToolResults));
+      return accepted.ok || accepted.payload === undefined ? accepted : { ...accepted, payload: await deliverablePayload(output, accepted.payload, context.readToolResults) };
     },
   };
 }

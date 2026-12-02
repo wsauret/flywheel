@@ -12,7 +12,7 @@ Flywheel can inventory and investigate broad multi-system environments through b
 
 ## PI-AGENT-059: A survey reports its exact coverage
 
-A survey reports how many of its required targets it surveyed out of all of them, and it reports supporting targets separately. It names every target that it did not survey, and why. A target that the scope excluded before the survey does not count against coverage. A survey never claims full coverage while a required target is unsurveyed.
+A survey reports how many of its required targets it surveyed out of all of them, and it reports supporting targets separately. It names every target that it did not survey, and why. A target that the scope excluded before the survey does not count against coverage. A survey never claims full coverage while a required target is unsurveyed. A target whose agent delivered a handoff that failed its contract counts as unsurveyed, and the report names it as unverified.
 
 ## PI-AGENT-060: A workflow join shows what it dropped
 
@@ -330,6 +330,10 @@ A workflow file lists phases that run in order. Each phase runs one agent, sever
 
 A repeat runs its own phases in rounds, one round after another. It repeats while a field of one of its phases is not empty, for at most a stated number of rounds, or once for each item of a list. When a repeat stops at its round bound, or as stuck because a round found the same work as the round before, the workflow still completes. The completion result and notification name each such stop beside the verdict, so a partial result never reads as full.
 
+## PI-AGENT-143: A repeat keeps one record of its latest results
+
+A workflow can keep one record across the rounds of a repeat. The record starts from an earlier phase and keeps the newest result for each key, with its round and the results it replaced. A key whose last scheduled agent did not finish shows as open. A later round and the phases after the repeat see the whole record once.
+
 ## PI-AGENT-104: A workflow states its size limits
 
 A workflow file can state an attempt limit of at most 4096, and without one its worst-case attempt count is its limit and must not pass 4096. A launch that queues more attempts than its limit is refused, and the refusal names both counts. A file can also cap how many agents run at one time. A list that an agent writes holds at most 100 items unless the file states another limit, and a list that the launch passes is as long as the agent made it.
@@ -381,6 +385,10 @@ An agent fails after the retries that its workflow states, or after three stops 
 ## PI-AGENT-129: A handoff that fails its contract is delivered, not lost
 
 An agent whose handoff fails its contract three times in a row does not fail. Its last handoff is delivered with the remaining problems to later phases, joins, and the completion. Each list that a later phase, repeat, or join counts keeps the items its contract can read, up to its maximum. Each item left out is recorded whole with the problems, so no work is lost. A reassessment with no valid change leaves the plan as it is. The completion and the card mark the agent as finished with a handoff that did not pass its contract.
+
+## PI-AGENT-144: Quoted evidence is checked against what the agent saw
+
+A workflow can require an agent to quote its evidence. Flywheel accepts a quote only when its text occurs in the output of a tool call that the same agent made. A quote that stays unmatched is delivered marked unverified, and later agents see that mark.
 
 ## PI-AGENT-116: A failed run resumes its failed agents
 

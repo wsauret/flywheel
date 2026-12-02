@@ -12,7 +12,7 @@ import type { FileReadLedger } from "./files/file-read-ledger.js";
 import type { ContextAdmission } from "../compaction/compaction-policy.js";
 import type { GitAiAttributionService, GitAiRequestRegistration } from "../git-ai-attribution-service.js";
 import type { NestedToolDispatchBatch } from "./dispatch/nested-tool-dispatch.js";
-import type { ReadCommandEvidence } from "../../../workflows/output-contract/evidence.js";
+import type { ReadCommandEvidence, ReadToolResults } from "../../../workflows/output-contract/evidence.js";
 import type { HandoffRejection } from "./sessions/handoff-tool-schema.js";
 
 import type { PersistentProcessClient } from "../../../infra/supervision/persistent/persistent-process-manager.js";
@@ -371,6 +371,7 @@ export interface ToolContext {
     /** Receives each handoff that the tool refused. */
     onRejected?: (rejection: HandoffRejection) => void;
     readCommandEvidence?: ReadCommandEvidence;
+    readToolResults?: ReadToolResults;
   };
   /** The stream-start handoff decision, shared by top-level and nested calls. */
   refuseAfterHandoff?: (call: ToolCall) => ToolResult | undefined;

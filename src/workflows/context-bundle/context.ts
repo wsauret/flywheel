@@ -344,7 +344,8 @@ interface EarlierRoundsView {
   readonly entryIds: ReadonlySet<string>;
 }
 
-/** What the earlier rounds of an item's list reported, from the post-join
+/** What the earlier rounds of an item's list reported, when the list's join
+ *  remembers them (a join that forgets them reports nothing), from the post-join
  *  entry of the same list in each earlier round in the item's frozen shared
  *  bundle, in round order, and the ids of those entries. The list of a later
  *  round freezes those entries when it expands, and each is the pure fold of
@@ -353,7 +354,7 @@ interface EarlierRoundsView {
  *  dropped entries, each while it still fits {@link JOIN_EXPANSION_CAP_BYTES}
  *  beside the entries before it. */
 function earlierRoundsOf(scope: RecipientScope, shared: readonly HandoffEntry[]): EarlierRoundsView {
-  const current = scope._tag === "item" ? roundOfNodeId(scope.listNodeId) : null;
+  const current = scope._tag === "item" && scope.earlierRounds === true ? roundOfNodeId(scope.listNodeId) : null;
   if (current === null) return { rounds: [], entryIds: new Set() };
   const reports = shared.flatMap((entry) => {
     const listNodeId = joinedListNodeId(entry.entryId);
@@ -655,7 +656,9 @@ export function createContextAccumulator(): ContextAccumulator {
       const joined = joinedListNodeId(candidate.entryId);
       return joined !== null && (sameNode(joined) || candidate.definitionId === read.id);
     });
-    const everyRound = place !== null && place.repeatNodeId !== readerRepeat;
+    // The record of a cumulative join holds every round before its own, so
+    // a reader outside its repeat reads the last round's record alone.
+    const everyRound = place !== null && place.repeatNodeId !== readerRepeat && read.cumulative !== true;
     if (!everyRound) {
       const entry = matches.at(-1);
       return entry === undefined ? [] : [{ id: read.id, entry: withExpandedJoin(entry, exclusions) }];

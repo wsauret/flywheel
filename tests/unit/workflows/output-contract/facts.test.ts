@@ -78,7 +78,7 @@ describe("step output facts", () => {
 
     const [record] = loadHandoffsFromEvents(eventStore.read({ aggregateId: `session:${sessionId}` }))
     expect(Schema.decodeUnknownSync(compileOutput({ commands: { min: 1 } }).schema)(record?.content)).toEqual(content)
-    expect(renderAgentOutput(record?.content ?? {}, [])).toContain("- `bun test` (exit 1): 2 failures")
+    expect(renderAgentOutput(record?.content ?? {}, {})).toContain("- `bun test` (exit 1): 2 failures")
 
     writer.dispose()
     eventStore.close()

@@ -27,7 +27,7 @@ import {
   type WorkflowRepeat,
 } from "../../schema/workflow-schema.js";
 import { parseCommittedWorkflowControl, type CommittedWorkflowControl } from "../../control-facts/committed-control.js";
-import { fieldIssues, resolveSources, type CompileLaunchInput, type EachRead, type JoinSource, type ResolvedSources } from "./compile-sources.js";
+import { DEFAULT_MAX_INSERTS, fieldIssues, resolveSources, type CompileLaunchInput, type EachRead, type JoinSource, type ResolvedSources } from "./compile-sources.js";
 import { buildDefinitionIdentity, type DefinitionIdentityOptions } from "../../control-facts/definition-identity.js";
 import { CURRENT_PROPOSAL_ENCODING } from "../../control-facts/events.js";
 import { calculateFrontier } from "../graph/frontier.js";
@@ -129,7 +129,7 @@ function conditionOf(workflow: WorkflowDefinition, phase: WorkflowPhase): NodeCo
 
 function joinOf(join: JoinSource, write: WorkflowPhase["join"], fallback: string) {
   return {
-    reducer: { id: join.reducer.id, version: join.reducer.version, params: join.params, contract: join.contract },
+    reducer: { id: join.reducer.id, version: join.reducer.version, params: join.params, contract: join.contract, ...(join.seed === undefined ? {} : { seed: join.seed }) },
     write: Schema.decodeUnknownSync(ArtifactContractFrontmatterItemSchema)(write?.write ?? fallback),
   };
 }
@@ -287,14 +287,14 @@ export function launchGuardrailLimits(workflow: WorkflowDefinition, setting: num
   return {
     maxAttempts: declared?.max_attempts ?? (workflow.provenance.layer === "session" ? undefined : setting),
     maxMutationsPerAttempt: declared?.max_mutations_per_attempt ?? 3,
-    maxInserts: declared?.max_inserts ?? 20,
+    maxInserts: declared?.max_inserts ?? DEFAULT_MAX_INSERTS,
   };
 }
 
 /** The limits of a compile whose caller names none: the defaults of the
  *  `workflow.max_attempts` setting and of the declared guardrails, the same
  *  for every layer, so two copies of one definition compile alike. */
-const DEFAULT_GUARDRAIL_LIMITS: WorkflowGuardrailLimits = { maxAttempts: 50, maxMutationsPerAttempt: 3, maxInserts: 20 };
+const DEFAULT_GUARDRAIL_LIMITS: WorkflowGuardrailLimits = { maxAttempts: 50, maxMutationsPerAttempt: 3, maxInserts: DEFAULT_MAX_INSERTS };
 
 /** The guardrails that a reader without a launch applies to one definition:
  *  {@link launchGuardrailLimits} with the ceiling as its setting. An

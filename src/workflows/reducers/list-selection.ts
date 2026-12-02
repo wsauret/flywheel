@@ -159,7 +159,7 @@ export function selectionOutput(list: ItemList, width: number, kept: { readonly 
 export function syntheticSelectionReport(items: string, contract: FieldMap, count: number) {
   const { [BRANCH_FIELD]: _branch, ...fields } = contract["kept"]?.of?.fields ?? {};
   const key = keptKey(contract);
-  return { [items]: Array.from({ length: count }, (_, index) => ({ ...exampleObject(fields), ...(key === undefined ? {} : { [key]: `synthetic-${index + 1}` }) })) };
+  return { [items]: Array.from({ length: count }, (_, index) => ({ ...exampleObject(fields, true), ...(key === undefined ? {} : { [key]: `synthetic-${index + 1}` }) })) };
 }
 
 const SelectionOutputSchema = Schema.Struct({

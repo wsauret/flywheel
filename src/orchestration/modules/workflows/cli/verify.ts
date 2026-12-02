@@ -260,7 +260,7 @@ function selectionLines({ reducer, output, contract }: SettledJoin): readonly st
 /** The coverage of a folded coverage join, from the output that its
  *  `group.settled` fact records: its words as the clients show them, then
  *  each tier's exact numerator and denominator with the keys it did not
- *  reach, and the inaccessible, excluded, and failed keys. A join whose
+ *  reach, and the inaccessible, excluded, failed, and unverified keys. A join whose
  *  reducer reports no coverage has no lines. */
 function coverageLines({ reducer, output }: SettledJoin): readonly string[] {
   const coverage = requireReducer(reducer.id, reducer.version).coverage?.(output)
@@ -276,6 +276,7 @@ function coverageLines({ reducer, output }: SettledJoin): readonly string[] {
     `  Inaccessible: ${keys(survey.inaccessible)}`,
     `  Excluded: ${keys(survey.excluded)}`,
     `  Failed: ${keys(survey.failed)}`,
+    ...(survey.unverified === undefined ? [] : [`  Unverified: ${keys(survey.unverified)}`]),
   ]
 }
 

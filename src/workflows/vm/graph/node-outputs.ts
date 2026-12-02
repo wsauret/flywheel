@@ -1,7 +1,8 @@
 import { contentEvidence } from "../../../infra/substrate/runtime-facts/content-evidence.js";
 import { requireReducer, runReducer } from "../../reducers/registry.js";
 import type { WorkflowTreeJoin } from "../../../protocol/session/workflow-view-protocol-types.js";
-import type { EarlierRound, HandoffReference, ReducerInput, ReducerInputSlot, ReducerOutput, SourceOutput } from "../../reducers/reducer.js";
+import type { EarlierRound, HandoffReference, ReducerInput, ReducerInputSlot, ReducerOutput, SeedItem, SourceOutput } from "../../reducers/reducer.js";
+import { isRecord } from "../../../infra/guards/record.js";
 import { ITEM_POSITION_KEY, WORKFLOW_INPUT_SOURCE_ID } from "../../schema/workflow-schema.js";
 import type { CommittedWorkflowControl } from "../../control-facts/committed-control.js";
 import { listJoin } from "./graph-changes.js";
@@ -13,7 +14,8 @@ import { isNonEmpty } from "./loop-signal.js";
 // the join output of a list or of a phase with a join, and the outputs of
 // the rounds of a repeat. Expansion, conditions, repeats, reads, the tree,
 // and the context entries of joins all read them here, so each reads the
-// same value. Every output folds again from committed control alone.
+// same value. Every output folds again from committed control alone,
+// except the record of a cumulative join, which its settlement keeps.
 
 /** A node whose join folds its agents' outputs: a list, or a phase of named
  *  agents with a join. */
@@ -105,6 +107,8 @@ function listSlots(control: CommittedWorkflowControl, itemIds: readonly string[]
       disposition: completed ? "completed" : "failed",
       handoff: attempt === undefined ? null : handoffReference(attempt),
       content: attempt?.handoff ?? null,
+      ...(attempt?.handoffIssues === undefined ? {} : { issues: attempt.handoffIssues }),
+      ...(item.state._tag === "skipped" ? { skipped: true as const } : {}),
       item: item.item,
       ...(item.vote === undefined ? {} : { vote: item.vote }),
     };
@@ -128,6 +132,7 @@ function phaseSlots(control: CommittedWorkflowControl, phase: PhaseNode): readon
       disposition: completed ? "completed" : "failed",
       handoff: attempt === undefined ? null : handoffReference(attempt),
       content: attempt?.handoff ?? null,
+      ...(attempt?.handoffIssues === undefined ? {} : { issues: attempt.handoffIssues }),
       item: null,
     };
   });
@@ -143,10 +148,17 @@ export function joinedNodeIds(control: CommittedWorkflowControl, node: JoinNode)
 /** What one join's reducer reads from committed control. An expanded list
  *  has frozen its shared context, so its source is the one it expanded from.
  *  A join in a round of a repeat also reads the join outputs of the same
- *  join in the rounds before. */
+ *  join in the rounds before, and a join with a seed reads its seed list
+ *  when no earlier round settled. */
 export function reducerInput(control: CommittedWorkflowControl, node: JoinNode, earlierRounds: readonly EarlierRound[]): ReducerInput {
+  const { reducer } = joinOf(node);
+  const place = {
+    earlierRounds,
+    round: roundOfNodeId(node.id)?.round ?? 1,
+    ...(earlierRounds.length > 0 ? {} : withSeed(seedOf(control, node))),
+  };
   if (node.kind === "phase") {
-    return { slots: phaseSlots(control, node), key: ITEM_POSITION_KEY, source: null, contract: node.join.reducer.contract, earlierRounds };
+    return { slots: phaseSlots(control, node), key: ITEM_POSITION_KEY, source: null, contract: reducer.contract, ...place };
   }
   const join = listJoin(control.graph, node.id);
   if (node.admittedContext === null || join === undefined) throw new Error(`Workflow invariant rejected the fold of unexpanded list "${node.id}"`);
@@ -154,18 +166,48 @@ export function reducerInput(control: CommittedWorkflowControl, node: JoinNode, 
     slots: listSlots(control, join.requiredNodeIds),
     key: node.key,
     source: sourceOutput(control, node, node.admittedContext),
-    contract: node.reducer.contract,
-    earlierRounds,
+    contract: reducer.contract,
+    ...place,
     ...(node.votes === undefined ? {} : { votes: node.votes }),
   };
 }
 
-/** The reducer output of a settled join, folded again from committed control
- *  with the outputs of the rounds before it. */
-function foldSettled(control: CommittedWorkflowControl, node: JoinNode, earlierRounds: readonly EarlierRound[]): ReducerOutput {
+/** The items of a join's seed list, each with its credit: unverified when
+ *  the handoff that reported it, or the slot of a seed join that reported
+ *  it, failed its contract checks, or when the item is itself marked
+ *  unverified (PI-AGENT-059). The seed node sits outside every repeat and
+ *  completed before the join's repeat started, so its output is fixed for
+ *  every round. Empty for a join without a seed. */
+function seedOf(control: CommittedWorkflowControl, node: JoinNode): readonly SeedItem[] | undefined {
+  const { seed } = joinOf(node).reducer;
+  if (seed === undefined) return undefined;
+  const source = nodeById(control, seed.nodeId);
+  const list = outputAsRead(control, node.id, seed.nodeId)?.[seed.field];
+  if (!Array.isArray(list)) return [];
+  if (source?.kind === "agent") {
+    const delivered = control.attempts.findLast((attempt) => attempt.logicalNodeId === source.id && attempt.state._tag === "completed")?.handoffIssues !== undefined;
+    return list.map((item) => ({ item, unverified: delivered || markedUnverified(item) }));
+  }
+  const withIssues = new Set(source !== undefined && isJoinNode(source) ? reducerInput(control, source, earlierRoundOutputs(control, source)).slots.flatMap(({ key, issues }) => issues === undefined ? [] : [key]) : []);
+  return list.map((item) => ({ item, unverified: markedUnverified(item) || (isRecord(item) && typeof item["branch"] === "string" && withIssues.has(item["branch"])) }));
+}
+
+function withSeed(seed: readonly SeedItem[] | undefined): Pick<ReducerInput, "seed"> {
+  return seed === undefined ? {} : { seed };
+}
+
+function markedUnverified(item: unknown): boolean {
+  return isRecord(item) && item["unverified"] === true;
+}
+
+/** The reducer output of a settled join: the record that a cumulative join
+ *  keeps in its settlement, or the fold of any other join, again from
+ *  committed control with the outputs of the rounds before it. */
+function settledJoinOutput(control: CommittedWorkflowControl, node: JoinNode): ReducerOutput {
   const { reducer, settlement } = joinOf(node);
   if (settlement === null) throw new Error(`Workflow invariant rejected the output of unsettled join "${node.id}"`);
-  return runReducer(requireReducer(reducer.id, reducer.version), reducer.params, reducerInput(control, node, earlierRounds));
+  if (settlement.record !== undefined) return settlement.record;
+  return runReducer(requireReducer(reducer.id, reducer.version), reducer.params, reducerInput(control, node, earlierRoundOutputs(control, node)));
 }
 
 /** The id of the copy of `nodeId` in each round of one run of its repeat
@@ -185,33 +227,23 @@ function roundCopies(control: Pick<CommittedWorkflowControl, "graph">, nodeId: s
   return copies;
 }
 
-/** The settled join output of each round of a join in a repeat, up to round
- *  `through`, in round order. Each round folds with the outputs of the
- *  rounds before it, which this fold computed once each, so the seen set of
- *  `dedupe@2` comes from committed control alone. A round whose copy did
- *  not settle has no output. */
-function settledRoundOutputs(control: CommittedWorkflowControl, nodeId: string, through: number): readonly EarlierRound[] {
-  const outputs: EarlierRound[] = [];
-  for (const copy of roundCopies(control, nodeId)) {
-    if (copy.round > through) break;
-    const node = nodeById(control, copy.id);
-    if (node === undefined || !isJoinNode(node) || joinOf(node).settlement === null) continue;
-    outputs.push({ round: copy.round, output: foldSettled(control, node, [...outputs]) });
-  }
-  return outputs;
-}
-
 /** The settled outputs of the same join in the rounds before a join's
- *  round, round 1 first. Empty outside a repeat and in round 1. */
+ *  round, round 1 first. A round whose copy did not settle, such as one
+ *  that skipped the join's phase, has no output. A cumulative join reads
+ *  only the last earlier round that settled, whose output holds every
+ *  round before it. Empty outside a repeat and in round 1. */
 export function earlierRoundOutputs(control: CommittedWorkflowControl, node: JoinNode): readonly EarlierRound[] {
   const place = roundOfNodeId(node.id);
-  return place === null ? [] : settledRoundOutputs(control, node.id, place.round - 1);
-}
-
-/** The reducer output of a settled join. The reducer is pure, so this equals
- *  the output that the join's `group.settled` fact records. */
-function settledJoinOutput(control: CommittedWorkflowControl, node: JoinNode): ReducerOutput {
-  return foldSettled(control, node, earlierRoundOutputs(control, node));
+  if (place === null) return [];
+  const { reducer } = joinOf(node);
+  const settled = roundCopies(control, node.id)
+    .filter(({ round }) => round < place.round)
+    .flatMap(({ round, id }) => {
+      const copy = nodeById(control, id);
+      return copy === undefined || !isJoinNode(copy) || joinOf(copy).settlement === null ? [] : [{ round, copy }];
+    });
+  const read = requireReducer(reducer.id, reducer.version).cumulative ? settled.slice(-1) : settled;
+  return read.map(({ round, copy }) => ({ round, output: settledJoinOutput(control, copy) }));
 }
 
 /** The output of one node: the latest handoff of an agent, the join output
@@ -240,9 +272,21 @@ function lastRoundOneNode(control: CommittedWorkflowControl, repeat: RepeatNode)
  *  reads it: each list field of the node's output in every round of the
  *  repeat's current run that produced one, round 1 first, and every other field from the latest
  *  round. A round that skipped the node adds nothing. `dedupe@2` keeps an
- *  item in at most one round, so the kept items hold each key once. */
+ *  item in at most one round, so the kept items hold each key once. The
+ *  output of a cumulative join already holds every round, so a reader reads
+ *  the last round that produced one, folded once. */
 export function roundsOutput(control: CommittedWorkflowControl, nodeId: string): SourceOutput | null {
-  const outputs = roundCopies(control, nodeId, true).flatMap(({ id }) => {
+  const copies = roundCopies(control, nodeId, true);
+  const template = nodeById(control, nodeId);
+  if (template !== undefined && isJoinNode(template) && requireReducer(joinOf(template).reducer.id, joinOf(template).reducer.version).cumulative) {
+    for (const { id } of copies.toReversed()) {
+      const copy = nodeById(control, id);
+      const output = copy === undefined ? null : nodeOutput(control, copy);
+      if (output !== null) return output;
+    }
+    return seedRecord(control, template);
+  }
+  const outputs = copies.flatMap(({ id }) => {
     const copy = nodeById(control, id);
     const output = copy === undefined ? null : nodeOutput(control, copy);
     return output === null ? [] : [output];
@@ -253,6 +297,15 @@ export function roundsOutput(control: CommittedWorkflowControl, nodeId: string):
     const values = outputs.map((output) => output[field]);
     return [field, values.every(Array.isArray) ? values.flat() : values.at(-1) ?? null];
   }));
+}
+
+/** The record of a cumulative join with a seed before any round settled,
+ *  such as when the repeat's first round found no work: the seed alone,
+ *  folded with no slots in round 0. Null for a join without a seed. */
+function seedRecord(control: CommittedWorkflowControl, node: JoinNode): SourceOutput | null {
+  const { reducer } = joinOf(node);
+  if (reducer.seed === undefined || nodeById(control, reducer.seed.nodeId)?.state._tag !== "completed") return null;
+  return runReducer(requireReducer(reducer.id, reducer.version), reducer.params, { slots: [], key: ITEM_POSITION_KEY, source: null, contract: reducer.contract, earlierRounds: [], round: 0, ...withSeed(seedOf(control, node)) });
 }
 
 /** Whether `readerId` sits in the same repeat as the round 1 node

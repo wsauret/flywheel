@@ -354,7 +354,7 @@ describe("loop round context", () => {
   });
   const lane = (accumulator: ReturnType<typeof createContextAccumulator>, round: number, sharedEntryIds: readonly string[]) => accumulator.getContext({
     attemptId: `${loop}:round:${round}:branch:1:stage:1:attempt:1`,
-    scope: { _tag: "item", listNodeId: `${loop}:round:${round}`, itemNodeId: `${loop}:round:${round}:branch:1`, key: "a", sharedEntryIds: [...sharedEntryIds], bundleOrder: true },
+    scope: { _tag: "item", listNodeId: `${loop}:round:${round}`, itemNodeId: `${loop}:round:${round}:branch:1`, key: "a", sharedEntryIds: [...sharedEntryIds], bundleOrder: true, earlierRounds: true },
   });
 
   test("gives a later round's lane what each earlier round of its own loop reported, round 1 first, once", () => {

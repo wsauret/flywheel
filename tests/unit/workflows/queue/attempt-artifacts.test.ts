@@ -87,7 +87,7 @@ describe("buildAttemptContextBundle", () => {
     });
     const lane = (round: number) => accumulator.getContext({
       attemptId: `wf:node:1:round:${round}:branch:1:stage:1:attempt:1`,
-      scope: { _tag: "item", listNodeId: `wf:node:1:round:${round}`, itemNodeId: `wf:node:1:round:${round}:branch:1`, key: "errors", sharedEntryIds: round === 1 ? [] : ["wf:node:1:round:1:join"], bundleOrder: true },
+      scope: { _tag: "item", listNodeId: `wf:node:1:round:${round}`, itemNodeId: `wf:node:1:round:${round}:branch:1`, key: "errors", sharedEntryIds: round === 1 ? [] : ["wf:node:1:round:1:join"], bundleOrder: true, earlierRounds: true },
     });
     expect(await buildAttemptContextBundle(step, lane(2), withSignal({}))).toBe([
       "## Already Reported",

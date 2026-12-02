@@ -450,7 +450,7 @@ function agentResultBlock(result: AgentResult): string {
         ? ""
         : `, handoff did not pass its contract\n\nProblems that remain:\n${describeOutputIssues(result.issues).map((issue) => `- ${issue}`).join("\n")}`
       return result.content
-        ? `## ${result.label}: completed${contract}\n\n${renderAgentOutput(result.content, [])}`
+        ? `## ${result.label}: completed${contract}\n\n${renderAgentOutput(result.content, {})}`
         : `## ${result.label}: completed, with no recorded handoff`
     }
     case "failed": return `## ${result.label}: failed${reason}`

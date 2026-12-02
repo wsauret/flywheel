@@ -19,7 +19,7 @@ import type { RoleResolver } from "../config/roles.js";
 import type { RoleSettingEntry } from "../session/metadata/schemas.js";
 import type { AskUserController } from "./tools/sessions/ask-user-controller.js";
 import type { HandoffRejection, HandoffToolSchema } from "./tools/sessions/handoff-tool-schema.js";
-import type { ReadCommandEvidence } from "../../workflows/output-contract/evidence.js";
+import type { ReadCommandEvidence, ReadToolResults } from "../../workflows/output-contract/evidence.js";
 import type { ProviderRequestAuditFact } from "../session/runtime-facts/provider-request-audit-facts.js";
 import type { SessionFactWriter } from "../session/persistence/session-fact-writer.js";
 import type { DurableOwner } from "../../infra/substrate/facts/durable-owner.js";
@@ -219,6 +219,7 @@ export interface RunnerToolSurfaces {
     /** Receives each handoff that the tool refused. */
     onRejected?: (rejection: HandoffRejection) => void;
     readCommandEvidence?: ReadCommandEvidence;
+    readToolResults?: ReadToolResults;
     schema?: HandoffToolSchema;
   };
   askUser?: AskUserController;

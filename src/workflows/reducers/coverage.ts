@@ -11,6 +11,9 @@ import { byKey, compareCodeUnits, defineReducer, fieldNoun, HANDOFF_REFERENCE_FI
 // it surveyed its target, and the source phase can list the targets that the
 // scope excluded. The reducer counts which targets the survey reached. It
 // never judges a report: the agent that wrote the report decided its outcome.
+// `coverage@2` adds one rule: a report that the runtime delivered after its
+// correction ran out failed its contract, so its `surveyed` earns no credit
+// and the output names it as unverified (PI-AGENT-059).
 
 const PRIORITIES = ["required", "supporting"] as const;
 const OUTCOMES = ["surveyed", "inaccessible", "excluded"] as const;
@@ -36,7 +39,8 @@ const TierSchema = Schema.Struct({
 });
 type Tier = typeof TierSchema.Type;
 
-/** The output of `coverage@1`, as a reader decodes it from a settled join. */
+/** The output of `coverage@1` and `coverage@2`, as a reader decodes it from
+ *  a settled join. Only `coverage@2` writes `unverified`. */
 export const CoverageOutputSchema = Schema.Struct({
   status: Schema.Literals(["full", "partial", "empty"]),
   required: TierSchema,
@@ -44,6 +48,7 @@ export const CoverageOutputSchema = Schema.Struct({
   inaccessible: Schema.Array(Schema.String),
   excluded: Schema.Array(Schema.String),
   failed: Schema.Array(Schema.String),
+  unverified: Schema.optionalKey(Schema.Array(Schema.String)),
   items: Schema.Array(Schema.Struct({
     key: Schema.String,
     priority: Schema.Literals(PRIORITIES),
@@ -163,7 +168,7 @@ function surveyStatus(items: readonly unknown[], required: Tier): CoverageOutput
  *  names it. An agent that reports `inaccessible` or `excluded` is
  *  unsurveyed too, and its list names it. The source's exclusions receive
  *  no agent and do not count in a denominator. */
-function reduceCoverage(params: CoverageParams, slots: readonly ReducerInputSlot[], excludedBySource: readonly string[]): CoverageOutput {
+function reduceCoverage(params: CoverageParams, slots: readonly ReducerInputSlot[], excludedBySource: readonly string[], creditRule: boolean): CoverageOutput {
   const items = slots.toSorted(byKey).map((slot) => ({
     key: slot.key,
     priority: itemPriority(slot, params),
@@ -171,7 +176,8 @@ function reduceCoverage(params: CoverageParams, slots: readonly ReducerInputSlot
     outcome: slotOutcome(slot, params),
     handoff: handoffValue(slot.handoff),
   }));
-  const ofPriority = (priority: Priority) => tier(items.filter((item) => item.priority === priority).map(({ key, outcome }) => ({ key, surveyed: outcome === "surveyed" })));
+  const unverified = new Set(creditRule ? slots.filter((slot) => slot.disposition === "completed" && slot.issues !== undefined).map(({ key }) => key) : []);
+  const ofPriority = (priority: Priority) => tier(items.filter((item) => item.priority === priority).map(({ key, outcome }) => ({ key, surveyed: outcome === "surveyed" && !unverified.has(key) })));
   const required = ofPriority("required");
   const supporting = ofPriority("supporting");
   const status = surveyStatus(items, required);
@@ -183,6 +189,7 @@ function reduceCoverage(params: CoverageParams, slots: readonly ReducerInputSlot
     inaccessible: keysWith("inaccessible"),
     excluded: [...keysWith("excluded"), ...excludedBySource].toSorted(compareCodeUnits),
     failed: items.filter((item) => item.outcome === null).map(({ key }) => key),
+    ...(creditRule ? { unverified: [...unverified].toSorted(compareCodeUnits) } : {}),
     items,
   };
 }
@@ -196,13 +203,13 @@ function coverageOf(output: ReducerOutput): WorkflowTreeCoverage {
   return { status, required: { surveyed: required.numerator, total: required.denominator }, unsurveyed: required.unsurveyed };
 }
 
-function foldCoverage(params: CoverageParams, { slots, source, key }: ReducerInput): CoverageOutput {
+const foldCoverage = (creditRule: boolean) => (params: CoverageParams, { slots, source, key }: ReducerInput): CoverageOutput => {
   const excluded = exclusionKeys(params, source, key);
   // Expansion admitted the same list, so a list that holds no keys here
   // means control changed under a settled expansion.
   if (typeof excluded === "string") throw new Error(`Workflow invariant rejected coverage exclusions: ${excluded}`);
-  return reduceCoverage(params, slots, excluded);
-}
+  return reduceCoverage(params, slots, excluded, creditRule);
+};
 
 const keyList = (description: string, max?: number) => ({
   type: "list",
@@ -253,19 +260,37 @@ export function coverageOutput(width: number): FieldMap {
   };
 }
 
-export const coverageV1 = defineReducer({
-  id: "coverage",
-  version: 1,
-  parameters: [
+/** The output contract of `coverage@2`: that of `coverage@1` and the keys
+ *  that earned no credit because their report failed its contract. */
+function coverageV2Output(width: number): FieldMap {
+  return {
+    ...coverageOutput(width),
+    unverified: keyList("The keys of the targets whose report did not pass its contract, whatever outcome it states, ordered by key. They count as unsurveyed.", width),
+  };
+}
+
+const coverageParameters = [
     { name: "priority", optional: false, description: "The item field whose values are required | supporting." },
     { name: "outcome", optional: false, description: "The field of each agent's output that reports surveyed | inaccessible | excluded." },
     { name: "exclusions", optional: true, description: "A list field of the source output that names the targets the scope excluded." },
-  ],
-  params: CoverageParamsSchema,
-  check: checkCoverage,
-  admit: admitCoverage,
-  admittedLists: (params) => params.exclusions === undefined ? [] : [params.exclusions],
+] as const;
+
+const coverageVersion = { parameters: coverageParameters, params: CoverageParamsSchema, check: checkCoverage, admit: admitCoverage, coverage: coverageOf,
+  admittedLists: (params: CoverageParams) => params.exclusions === undefined ? [] : [params.exclusions],
+};
+
+export const coverageV1 = defineReducer({
+  id: "coverage",
+  version: 1,
+  ...coverageVersion,
   output: (_params, _contracts, width) => coverageOutput(width),
-  reduce: foldCoverage,
-  coverage: coverageOf,
+  reduce: foldCoverage(false),
+});
+
+export const coverageV2 = defineReducer({
+  id: "coverage",
+  version: 2,
+  ...coverageVersion,
+  output: (_params, _contracts, width) => coverageV2Output(width),
+  reduce: foldCoverage(true),
 });

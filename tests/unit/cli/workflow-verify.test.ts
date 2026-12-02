@@ -344,13 +344,14 @@ describe("workflow verification of a stored session", () => {
       expect(await runWorkflowVerify(["--workflow", vm.sessionId], testDirectories(vm.root))).toBe(0)
       expect(out.join("\n")).toContain([
         `  Verify [phase ${SURVEY_GROUP}:phase:2]: completed`,
-        "    Join coverage@1: settled, 3 items: 2 completed, 1 failed, 0 not finished",
+        "    Join coverage@2: settled, 3 items: 2 completed, 1 failed, 0 not finished",
         "    Coverage: partial, required 1 of 2, 1 unsurveyed",
         "      Required: 1 of 2 surveyed; unsurveyed: b",
         "      Supporting: 0 of 1 surveyed; unsurveyed: c",
         "      Inaccessible: c",
         "      Excluded: x",
         "      Failed: b",
+        "      Unverified: none",
       ].join("\n"))
     } finally {
       vm.close()

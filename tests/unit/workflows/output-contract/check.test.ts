@@ -208,3 +208,74 @@ describe("one citation path", () => {
     expect(await compileOutput({ submit: "file" }).check({ summary: "Done.", commands_run: "ignored" }, context(root))).toEqual([]);
   });
 });
+
+// ARCH-WORKFLOWS-037, PI-AGENT-144: a quote field resolves against the text
+// of the submitting agent's own completed tool results, and the check proves
+// only that the text occurred there.
+describe("quote fields", () => {
+  const compiled = compileOutput({
+    fields: {
+      evidence: { type: "list", description: "The evidence.", of: { type: "object", fields: { claim: { type: "string" }, quote: { type: "quote" } } } },
+    },
+  });
+  const results = [
+    { toolUseId: "toolu_read", toolName: "read", text: "40|export function relayLimit() {\n41|  return 1024 * 1024; // frames above 1 MiB close with 1009\n42|}" },
+    { toolUseId: "toolu_search", toolName: "search", text: "relay.ts\n*41|  return 1024 * 1024; // frames above 1 MiB" },
+    { toolUseId: "toolu_bash", toolName: "bash", text: "12|status|ok\n13|status|degraded\n[exit code: 0]" },
+  ];
+  const quoting = (root: string): OutputAcceptContext => ({ ...context(root), readToolResults: async () => results });
+  const accept = (quotes: readonly unknown[], root: string, ctx = quoting(root)) =>
+    acceptAgentOutput(compiled, { summary: "Done.", evidence: quotes.map((quote) => ({ claim: "A claim.", quote })) }, ctx);
+
+  test("verifies a quote that occurs in a tool result, across read gutters and whitespace, and names that result", async () => {
+    const root = temporaryDirectory("output-contract-quotes-");
+    const accepted = await accept([
+      "export function relayLimit() {\n  return 1024 * 1024;",
+      "41|  return   1024 * 1024; // frames above 1 MiB close with 1009",
+      "status|degraded",
+      // A bash result keeps the digits and pipes that it printed.
+      "12|status|ok\n13|status|degraded",
+    ], root);
+    expect(accepted.ok).toBe(true);
+    expect(accepted.payload?.evidence).toEqual([
+      { claim: "A claim.", quote: { quote: "export function relayLimit() {\n  return 1024 * 1024;", verified: true, toolUseId: "toolu_read", toolName: "read" } },
+      { claim: "A claim.", quote: { quote: "41|  return   1024 * 1024; // frames above 1 MiB close with 1009", verified: true, toolUseId: "toolu_read", toolName: "read" } },
+      { claim: "A claim.", quote: { quote: "status|degraded", verified: true, toolUseId: "toolu_bash", toolName: "bash" } },
+      { claim: "A claim.", quote: { quote: "12|status|ok\n13|status|degraded", verified: true, toolUseId: "toolu_bash", toolName: "bash" } },
+    ]);
+  });
+
+  test("refuses each quote that no tool result holds, a short one, and one that only a stripped gutter of another tool would match, with a located issue", async () => {
+    const root = temporaryDirectory("output-contract-quotes-");
+    const refused = await accept([
+      "return 2048 * 1024; // frames above 2 MiB",
+      "1009",
+      "ok\nstatus|degraded",
+      "Relay limit",
+      // A gutter that the model added matches no bash result.
+      "99|[exit code: 0]",
+    ], root);
+    expect(issuesOf(refused).map(({ path, message }) => [path, message])).toEqual([
+      ["evidence.0.quote", "quote occurs in no completed tool result of the submitting agent's own conversation"],
+      ["evidence.1.quote", "quote holds 4 characters after whitespace is collapsed; quote at least 8"],
+      ["evidence.2.quote", "quote occurs in no completed tool result of the submitting agent's own conversation"],
+      ["evidence.3.quote", "quote occurs in no completed tool result of the submitting agent's own conversation"],
+      ["evidence.4.quote", "quote occurs in no completed tool result of the submitting agent's own conversation"],
+    ]);
+    expect(refused.payload?.evidence).toContainEqual({ claim: "A claim.", quote: { quote: "1009", verified: false, reason: "holds 4 characters after whitespace is collapsed; quote at least 8" } });
+  });
+
+  test("reads an empty optional quote as absent, not as an unverified quote", async () => {
+    const optional = compileOutput({ fields: { proof: { type: "quote", optional: true } } });
+    const accepted = await acceptAgentOutput(optional, { summary: "Done.", proof: "  " }, quoting(temporaryDirectory("output-contract-quotes-")));
+    expect(accepted.ok).toBe(true);
+    expect(accepted.payload).toEqual({ summary: "Done." });
+  });
+
+  test("ignores a verification that the model sent and checks the text again", async () => {
+    const root = temporaryDirectory("output-contract-quotes-");
+    const refused = await accept([{ quote: "text that no tool printed", verified: true, toolUseId: "toolu_read", toolName: "read" }], root);
+    expect(issuesOf(refused).map(({ path }) => path)).toEqual(["evidence.0.quote"]);
+    expect(refused.payload?.evidence).toEqual([{ claim: "A claim.", quote: { quote: "text that no tool printed", verified: false, reason: "occurs in no completed tool result of the submitting agent's own conversation" } }]);
+  });
+});

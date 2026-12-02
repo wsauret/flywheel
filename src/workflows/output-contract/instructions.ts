@@ -26,6 +26,7 @@ function typeLabel(field: Field): string {
     case "list": return `list of ${field.of ? typeLabel(field.of) : "values"}`;
     case "variant": return `variant on \`${field.tag ?? ""}\``;
     case "path": return field.exists === false ? "path, may not exist yet" : "path";
+    case "quote": return "quote: text copied exactly from one of your own tool results";
     default: return field.type;
   }
 }
@@ -72,34 +73,60 @@ function fieldLines(fields: FieldMap, indent: string, shown: ReadonlySet<Field>)
   ]);
 }
 
-function exampleValue(field: Field, shown: Set<Field>): Schema.Json {
+/** An authored example as acceptance would store it: each quote text in it,
+ *  at any depth, resolved. */
+function storedExample(field: Field, value: Schema.Json): Schema.Json {
+  if (field.type === "quote") return typeof value === "string" ? { quote: value, verified: true, toolUseId: "example", toolName: "read" } : value;
+  if (field.type === "list" && field.of !== undefined && Array.isArray(value)) {
+    const item = field.of;
+    return value.map((entry) => storedExample(item, entry));
+  }
+  if (!isJsonObject(value)) return value;
+  const tag = field.tag === undefined ? undefined : value[field.tag];
+  const fields = field.type === "object" ? field.fields : typeof tag === "string" ? field.cases?.[tag] : undefined;
+  if (fields === undefined) return value;
+  return Object.fromEntries(Object.entries(value).map(([key, entry]) => {
+    const inner = Object.hasOwn(fields, key) ? fields[key] : undefined;
+    return [key, inner === undefined ? entry : storedExample(inner, entry)];
+  }));
+}
+
+function isJsonObject(value: Schema.Json): value is { readonly [key: string]: Schema.Json } {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function exampleValue(field: Field, shown: Set<Field>, stored: boolean): Schema.Json {
   if (field.example !== undefined) {
     shown.add(field);
-    return field.example;
+    return stored ? storedExample(field, field.example) : field.example;
   }
+  const quoteExample = "text copied exactly from one of your tool results";
   switch (field.type) {
     case "string": return "...";
     case "number": return 1;
     case "boolean": return true;
     case "path": return "path/to/file";
+    case "quote": return stored ? storedExample(field, quoteExample) : quoteExample;
     case "enum": return field.values?.[0] ?? "...";
-    case "list": return field.of ? [exampleValue(field.of, shown)] : [];
-    case "object": return examplesOf(field.fields ?? {}, shown);
+    case "list": return field.of ? [exampleValue(field.of, shown, stored)] : [];
+    case "object": return examplesOf(field.fields ?? {}, shown, stored);
     case "variant": {
       const [value, fields] = Object.entries(field.cases ?? {})[0] ?? ["...", {}];
-      return { [field.tag ?? "tag"]: value, ...examplesOf(fields, shown) };
+      return { [field.tag ?? "tag"]: value, ...examplesOf(fields, shown, stored) };
     }
   }
 }
 
-function examplesOf(fields: FieldMap, shown: Set<Field>): { readonly [key: string]: Schema.Json } {
-  return Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, exampleValue(field, shown)]));
+function examplesOf(fields: FieldMap, shown: Set<Field>, stored: boolean): { readonly [key: string]: Schema.Json } {
+  return Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, exampleValue(field, shown, stored)]));
 }
 
 /** An example value of each field: the field's own example, else the
- *  first value that its type allows. Equal fields give equal examples. */
-export function exampleObject(fields: FieldMap): { readonly [key: string]: Schema.Json } {
-  return examplesOf(fields, new Set());
+ *  first value that its type allows. Equal fields give equal examples. A
+ *  `stored` example holds each `quote` as acceptance stores it, resolved,
+ *  instead of the text that the model sends. */
+export function exampleObject(fields: FieldMap, stored = false): { readonly [key: string]: Schema.Json } {
+  return examplesOf(fields, new Set(), stored);
 }
 
 function hasPathField(fields: FieldMap): boolean {
@@ -130,7 +157,7 @@ export function renderOutputInstructions(output: OutputObject, modelFields: Fiel
     ? Object.fromEntries(Object.entries(payloadFields).filter(([, field]) => !field.optional || field.example !== undefined))
     : payloadFields;
   const shown = new Set<Field>();
-  const example = `\`\`\`json\n${JSON.stringify(examplesOf(exampleFields, shown), null, 2)}\n\`\`\``;
+  const example = `\`\`\`json\n${JSON.stringify(examplesOf(exampleFields, shown, false), null, 2)}\n\`\`\``;
   const sections = [
     `---
 ## Handoff

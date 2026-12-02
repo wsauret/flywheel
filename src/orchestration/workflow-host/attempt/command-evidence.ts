@@ -1,7 +1,7 @@
 import { parseProjectionFact } from "../../../infra/substrate/projection/event-projection.js";
 import { hydrateToolContentFact } from "../../../infra/substrate/store/tool-content-hydration.js";
 import { CorruptEventRowError, type AsyncEventStateReadSurface, type StoredFact } from "../../../infra/substrate/store/event-store-types.js";
-import type { CommandEvidence, ReadCommandEvidence } from "../../../workflows/output-contract/evidence.js";
+import type { CommandEvidence, ReadCommandEvidence, ReadToolResults, ToolResultText } from "../../../workflows/output-contract/evidence.js";
 import { tryOpenConversationTree } from "../../session/conversation/tree/conversation-tree-handle.js";
 import { parseSessionRuntimeFact } from "../../session/runtime-facts/session-runtime-event-types.js";
 import { parseBashResultDetails } from "../../agent-runtime/tools/bash/bash.js";
@@ -22,29 +22,38 @@ interface CommandEvidenceSourceDeps {
 
 export interface CommandEvidenceSource {
   forConversation(conversationId: string): ReadCommandEvidence;
+  /** The completed tool results that `quote` fields of this conversation's
+   *  handoff resolve against (ARCH-WORKFLOWS-037). */
+  toolResultsOf(conversationId: string): ReadToolResults;
 }
 
-async function completedToolUseIds(
+/** Every completed tool call of one conversation's branch, with the text
+ *  parts of its result joined, as the model read them. A tool result whose
+ *  call the branch does not hold is not completed work of this agent. */
+async function completedToolResults(
   reader: AsyncEventStateReadSurface,
   sessionId: string,
   conversationId: string,
-): Promise<Set<string>> {
+): Promise<readonly ToolResultText[]> {
   const tree = await tryOpenConversationTree({ conversationId, sessionId, store: reader });
-  if (!tree) return new Set();
+  if (!tree) return [];
   try {
-    const calls = new Set<string>();
-    const results = new Set<string>();
+    const calls = new Map<string, string>();
+    const results: ToolResultText[] = [];
     for (const entry of await tree.getBranch()) {
       if (entry.kind !== "message") continue;
       if (entry.message.kind === "assistant" && Array.isArray(entry.message.content)) {
         for (const block of entry.message.content) {
-          if (block.type === "tool_use") calls.add(block.id);
+          if (block.type === "tool_use") calls.set(block.id, block.name);
         }
       } else if (entry.message.kind === "toolResult") {
-        results.add(entry.message.toolUseId);
+        const toolName = calls.get(entry.message.toolUseId);
+        if (toolName === undefined) continue;
+        const parts = Array.isArray(entry.message.content) ? entry.message.content : [];
+        results.push({ toolUseId: entry.message.toolUseId, toolName, text: parts.flatMap((part) => part.type === "text" ? [part.text] : []).join("\n") });
       }
     }
-    return new Set([...calls].filter((id) => results.has(id)));
+    return results;
   } finally {
     tree.dispose();
   }
@@ -89,16 +98,21 @@ async function fileChangesAfter(reader: AsyncEventStateReadSurface, sessionId: s
  * shell facet, judged against the workflow's recorded directory, and the files
  * that changed in the member session after its result was recorded. */
 export function createCommandEvidenceSource(deps: CommandEvidenceSourceDeps): CommandEvidenceSource {
+  const memberSessionOf = async (conversationId: string): Promise<string> => {
+    await deps.awaitDurableFacts();
+    const member = (await workflowMembershipReader(deps.projectionReader).list(deps.workflowId)).find((candidate) => candidate.conversationId === conversationId);
+    if (!member) throw new Error(`Workflow conversation ${conversationId} has no member session`);
+    return member.sessionId;
+  };
   return {
+    toolResultsOf: (conversationId) => async () => await completedToolResults(deps.projectionReader, await memberSessionOf(conversationId), conversationId),
     forConversation: (conversationId) => async (): Promise<readonly CommandEvidence[]> => {
-      await deps.awaitDurableFacts();
-      const member = (await workflowMembershipReader(deps.projectionReader).list(deps.workflowId)).find((candidate) => candidate.conversationId === conversationId);
-      if (!member) throw new Error(`Workflow conversation ${conversationId} has no member session`);
-      const completed = await completedToolUseIds(deps.projectionReader, member.sessionId, conversationId);
+      const sessionId = await memberSessionOf(conversationId);
+      const completed = (await completedToolResults(deps.projectionReader, sessionId, conversationId)).map(({ toolUseId }) => toolUseId);
       const slice = await deps.projectionReader.readSlice({
-        aggregateId: `session:${member.sessionId}`,
+        aggregateId: `session:${sessionId}`,
         types: TOOL_EXECUTION_FACT_TYPES,
-        toolUseIds: [...completed],
+        toolUseIds: completed,
       });
       const events = slice.facts.map((fact) => {
         // oxlint-disable-next-line eslint/no-throw-literal -- boundary: preserve the narrowed durable-row Error and its identity
@@ -116,7 +130,7 @@ export function createCommandEvidenceSource(deps: CommandEvidenceSourceDeps): Co
         return { entry, shell, exitCode, resultPosition: exitCode === undefined ? undefined : result?.position };
       });
       const resultPositions = runs.flatMap(({ resultPosition }) => resultPosition === undefined ? [] : [resultPosition]);
-      const changes = resultPositions.length === 0 ? [] : await fileChangesAfter(deps.projectionReader, member.sessionId, Math.min(...resultPositions));
+      const changes = resultPositions.length === 0 ? [] : await fileChangesAfter(deps.projectionReader, sessionId, Math.min(...resultPositions));
       return runs.map(({ entry, shell, exitCode, resultPosition }) => ({
         toolUseId: entry.toolUseId,
         command: shell?.command,

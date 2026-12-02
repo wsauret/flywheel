@@ -93,6 +93,7 @@ export const dedupeV2 = defineReducer({
   id: "dedupe",
   version: 2,
   parameters: DEDUPE_PARAMETERS,
+  remembersRounds: true,
   params: DedupeParamsSchema,
   check: checkDedupe,
   countedLists: (params) => [params.items],

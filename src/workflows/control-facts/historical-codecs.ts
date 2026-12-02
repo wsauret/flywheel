@@ -3,7 +3,7 @@ import { DurableFollowUpInputSchema } from "../../infra/substrate/events/chat-in
 import { DefinitionIdentityV1Schema, DefinitionIdentityV2Schema } from "./historical-identity-codecs.js";
 import type { DecodedWorkflowProposalEvent, WorkflowProposalEncoding } from "./events.js";
 import { ArtifactContractSchema } from "../schema/artifact-contracts.js";
-import { FieldMapSchema } from "../output-contract/grammar.js";
+import { PreQuoteFieldMapSchema } from "../output-contract/grammar.js";
 
 // Frozen wire contracts. Nothing in this file derives from the current graph,
 // control, event, or definition identity schemas, so a change to those
@@ -292,7 +292,7 @@ const WorkflowGraphV5Schema = Schema.Struct({
 const [StepNodeV5Schema, WhileNodeV5Schema, ForNodeV5Schema, PhaseNodeV5Schema, GroupNodeV5Schema, BranchNodeV5Schema] = LogicalNodeV5Schema.members;
 const LogicalNodeV6Schema = Schema.Union([
   StepNodeV5Schema, WhileNodeV5Schema, ForNodeV5Schema, PhaseNodeV5Schema,
-  Schema.Struct({ ...GroupNodeV5Schema.fields, reducer: Schema.Struct({ ...GroupNodeV5Schema.fields.reducer.fields, contract: FieldMapSchema }) }),
+  Schema.Struct({ ...GroupNodeV5Schema.fields, reducer: Schema.Struct({ ...GroupNodeV5Schema.fields.reducer.fields, contract: PreQuoteFieldMapSchema }) }),
   BranchNodeV5Schema,
 ]);
 

@@ -97,6 +97,8 @@ function syntheticValue(field: Field, marker: string, key?: string): Synthetic {
   switch (field.type) {
     case "string": return marker
     case "path": return marker
+    // A handoff stores a quote as acceptance resolved it.
+    case "quote": return { quote: marker, verified: true, toolUseId: "synthetic", toolName: "read" }
     case "number": return 1
     case "boolean": return true
     case "enum": return field.values?.[0] ?? null
@@ -170,6 +172,7 @@ describe("the workflow-authoring examples", () => {
       "judge-panel.workflow.yaml",
       "lens-review.workflow.yaml",
       "loop-until-dry.workflow.yaml",
+      "map-loop.workflow.yaml",
       "review-changes.workflow.yaml",
       "scout-and-survey.workflow.yaml",
     ])
@@ -225,6 +228,7 @@ describe("the workflow-authoring examples", () => {
     "judge-panel.workflow.yaml": { judges: ["drafts"], synthesize: ["drafts", "judges"] },
     "lens-review.workflow.yaml": { merge: ["security", "perf", "elegance"] },
     "loop-until-dry.workflow.yaml": { report: ["finds", "judge", "seen in round"] },
+    "map-loop.workflow.yaml": { plan: ["sweep"], report: ["sweep", "deepen", "test"] },
     "review-changes.workflow.yaml": { report: ["reviews", "checks"] },
     "scout-and-survey.workflow.yaml": { summarize: ["scout", "modules"] },
   } as const

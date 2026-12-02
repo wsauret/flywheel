@@ -4,6 +4,7 @@ import {
   CommittedWorkflowControlSchema,
   WorkflowControlV11Schema,
   WorkflowControlV12Schema,
+  WorkflowControlV13Schema,
   FollowUpTransferPayloadSchema,
   IdentifiedFollowUpIdentitySchema,
   type CommittedWorkflowControl,
@@ -113,7 +114,10 @@ const WorkflowControlInitializedV11FactSchema = initializedFact(11, () => Workfl
 // Version 12 holds continuation attempts and delivered handoffs. Version 13
 // holds the turn budget of each attempt and the budget-end mark of a failure.
 const WorkflowControlInitializedV12FactSchema = initializedFact(12, () => WorkflowControlV12Schema);
-const WORKFLOW_CONTROL_INITIALIZED_VERSION = 13;
+// Version 14 admits the `quote` field type in the output contracts that its
+// joins pin, and the seed list of a join.
+const WorkflowControlInitializedV13FactSchema = initializedFact(13, () => WorkflowControlV13Schema);
+const WORKFLOW_CONTROL_INITIALIZED_VERSION = 14;
 const WorkflowControlInitializedFactSchema = initializedFact(WORKFLOW_CONTROL_INITIALIZED_VERSION, () => CommittedWorkflowControlSchema);
 const WorkflowControlRecoveredV1FactSchema = defineFact({
   type: "workflow.control.recovered", version: 1, actor: ActorSchema,
@@ -148,7 +152,8 @@ const WorkflowControlRecoveredV9FactSchema = recoveredFact(9, () => WorkflowCont
 const WorkflowControlRecoveredV10FactSchema = recoveredFact(10, () => WorkflowControlV10Schema);
 const WorkflowControlRecoveredV11FactSchema = recoveredFact(11, () => WorkflowControlV11Schema);
 const WorkflowControlRecoveredV12FactSchema = recoveredFact(12, () => WorkflowControlV12Schema);
-const WORKFLOW_CONTROL_RECOVERED_VERSION = 13;
+const WorkflowControlRecoveredV13FactSchema = recoveredFact(13, () => WorkflowControlV13Schema);
+const WORKFLOW_CONTROL_RECOVERED_VERSION = 14;
 const WorkflowControlRecoveredFactSchema = recoveredFact(WORKFLOW_CONTROL_RECOVERED_VERSION, () => CommittedWorkflowControlSchema);
 const ForExpansionRejectedFactSchema = defineFact({
   type: "for.expansion_rejected", version: 1, actor: ActorSchema,
@@ -403,6 +408,7 @@ export const WorkflowControlFactSchemas = [
   WorkflowControlInitializedV10FactSchema,
   WorkflowControlInitializedV11FactSchema,
   WorkflowControlInitializedV12FactSchema,
+  WorkflowControlInitializedV13FactSchema,
   WorkflowControlInitializedFactSchema,
   WorkflowControlRecoveredV1FactSchema,
   WorkflowControlRecoveredV2FactSchema,
@@ -416,6 +422,7 @@ export const WorkflowControlFactSchemas = [
   WorkflowControlRecoveredV10FactSchema,
   WorkflowControlRecoveredV11FactSchema,
   WorkflowControlRecoveredV12FactSchema,
+  WorkflowControlRecoveredV13FactSchema,
   WorkflowControlRecoveredFactSchema,
   ForExpansionRejectedFactSchema,
   ForExpandedFactSchema,
@@ -521,6 +528,7 @@ type WorkflowCommittedFact = Extract<WorkflowControlFact, { type: "workflow.cont
 /** Return canonical control from a root whose historical or current payload was strictly decoded. */
 export function workflowRootControl(fact: WorkflowRootFact): CommittedWorkflowControl {
   switch (fact.version) {
+    case 14:
     case 13:
     case 12:
     case 11: return fact.payload.control;

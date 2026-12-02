@@ -40,6 +40,8 @@ export interface JoinSource {
   readonly reducer: RegisteredReducer;
   readonly params: ReducerParams;
   readonly contract: FieldMap;
+  /** The list that seeds the join's first fold, which control pins. */
+  readonly seed?: { readonly nodeId: string; readonly field: string };
 }
 
 /** The list that a phase over a list reads: the node that produces it, its
@@ -115,6 +117,10 @@ function repeatOf(location: PhaseLocation): WorkflowRepeat | undefined {
  *  them. Throws each independent source's located error together; a source
  *  that depends on a failed one adds no duplicate or consequential error.
  *  `rejected` names phases that semantic validation already refused. */
+/** The rounds that a reassessment can insert when a workflow declares no
+ *  `max_inserts`. */
+export const DEFAULT_MAX_INSERTS = 20;
+
 export function resolveSources(
   workflow: WorkflowDefinition,
   agents: ReadonlyMap<string, ResolvedAgent>,
@@ -140,14 +146,17 @@ export function resolveSources(
    *  them. A body phase read from outside its repeat reads every round. */
   const outputFields = (source: OutputSource, reader: PhaseLocation | undefined): readonly CompiledField[] | undefined => {
     let fields: readonly CompiledField[] | undefined;
+    let cumulative = false;
     if (source.kind === "agent") {
       fields = source.definitionId === undefined ? undefined : agents.get(source.definitionId)?.output.fields;
     } else {
       const join = source.phase.agents === undefined ? resolveStream(streamHead(source.phase)) : resolveJoin(source.phase);
       fields = compiledFields(join.contract);
+      cumulative = join.reducer.cumulative;
     }
     const holder = repeatOf(source.location);
-    if (fields === undefined || holder === undefined || (reader !== undefined && repeatOf(reader) === holder)) return fields;
+    // A cumulative join's last round already holds every round.
+    if (fields === undefined || holder === undefined || cumulative || (reader !== undefined && repeatOf(reader) === holder)) return fields;
     return roundsContract(fields, roundsOf(holder));
   };
 
@@ -156,6 +165,9 @@ export function resolveSources(
    *  declares no `max`. A list that a repeat cannot read reports its own
    *  refusal, so a reader of the repeat adds none. */
   const repeatRounds = new Map<WorkflowRepeat, number | null>();
+  // The most rounds that a repeat can run, as structural admission bounds
+  // them: a `while` repeat's max, or the items of an `each` repeat and, with
+  // `reassess`, each round that a reassessment can insert.
   const roundsOf = (holder: WorkflowRepeat): number | null => {
     if (isWhileRepeat(holder.repeat)) return holder.repeat.max;
     const known = repeatRounds.get(holder);
@@ -167,6 +179,7 @@ export function resolveSources(
     } catch {
       throw refused;
     }
+    if (rounds !== null && holder.repeat.reassess !== undefined) rounds += workflow.guardrails?.max_inserts ?? DEFAULT_MAX_INSERTS;
     repeatRounds.set(holder, rounds);
     return rounds;
   };
@@ -201,6 +214,9 @@ export function resolveSources(
     if (repeat !== undefined && repeatOf(reader) !== repeat && roundsOf(repeat) === null) {
       throw fail(`reads "${ref}" from outside a repeat over a list that declares no max, so the number of rounds and the width are unknown; declare max on the list that the repeat runs over`);
     }
+    if (repeat !== undefined && repeatOf(reader) !== repeat && (roundsOf(repeat) ?? 0) > 1 && list.unique !== undefined && !holdsKeysOnce(ref)) {
+      throw fail(`reads "${ref}" from outside its repeat, which joins the list of every round, so a key that two rounds report repeats; join the phase with latest, which keeps one entry per key across rounds, and read its items`);
+    }
     if (width === undefined) throw fail(`reads list "${ref}", which declares no max, so the width is unknown`);
     if (list.unique === undefined && !file) throw fail(`reads list "${ref}", which declares no unique key, so an item has no identity`);
     const key = list.unique ?? ITEM_POSITION_KEY;
@@ -211,11 +227,44 @@ export function resolveSources(
     return { nodeId, field, key, width, item: list.of };
   };
 
+  /** Whether the list that `ref` names holds each key once across the rounds
+   *  of its repeat: the record of a cumulative join, or the kept list of a
+   *  join that drops what earlier rounds saw (PI-AGENT-143). */
+  const holdsKeysOnce = (ref: string): boolean => {
+    const { source: name, field } = parseFieldRef(ref);
+    const source = sources.get(name);
+    if (source?.kind !== "join") return false;
+    const { reducer } = source.phase.agents === undefined ? resolveStream(streamHead(source.phase)) : resolveJoin(source.phase);
+    return reducer.cumulative || (reducer.remembersRounds && field === "kept");
+  };
+
+  /** The list that seeds a join's first fold: a list of object items of a
+   *  phase outside every repeat, before the join's place, with the contract
+   *  that the reducer checks and the node and field that control pins. */
+  const seedOf = (ref: string, at: PhaseLocation, fail: (reason: string) => Error) => {
+    const { source: name, field } = parseFieldRef(ref);
+    const source = sources.get(name);
+    if (source === undefined) throw fail(`seed "${ref}" names "${name}", which is no phase or agent of this workflow`);
+    if (repeatOf(source.location) !== undefined || source.location.topIndex >= at.topIndex) throw fail(`seed "${ref}" must name a phase outside every repeat that runs before this one`);
+    const list = outputFields(source, undefined)?.find(({ key }) => key === field);
+    const items = list?.of?.type === "object" ? list.of.fields : undefined;
+    if (list?.type !== "list" || items === undefined || list.max === undefined) throw fail(`seed "${ref}" must name a list field of object items that declares max`);
+    return { contract: { name: `items of "${ref}"`, fields: items, max: list.max }, pinned: { nodeId: source.nodeId, field } };
+  };
+
   /** The list that the repeat at `reader` runs one round for each item of.
    *  The repeat opens its rounds over a list that is there, so the list is
    *  neither optional nor nullable. */
   const eachRead = (ref: string, reader: PhaseLocation, fail: (reason: string) => Error): EachRead => {
     const { nodeId, field, list, width } = listField(ref, reader, fail);
+    // A repeat that runs over a list joined across the rounds of another
+    // repeat would give two rounds one key, so reassessment could not name
+    // a round by it (PI-AGENT-143).
+    const holder = sources.get(parseFieldRef(ref).source)?.location;
+    const repeat = holder === undefined ? undefined : repeatOf(holder);
+    if (repeat !== undefined && (roundsOf(repeat) ?? 0) > 1 && list.unique !== undefined && !holdsKeysOnce(ref)) {
+      throw fail(`reads "${ref}" from outside its repeat, which joins the list of every round, so a key that two rounds report repeats; join the phase with latest, which keeps one entry per key across rounds, and read its items`);
+    }
     if (list.optional || list.nullable) throw fail(`reads "${ref}", which must be a required, non-nullable list; remove optional and nullable from the source field`);
     return { nodeId, field, key: list.unique ?? ITEM_POSITION_KEY, width: width ?? null };
   };
@@ -236,9 +285,18 @@ export function resolveSources(
     } catch (error) {
       throw misfit(error instanceof Error ? error.message : String(error), error);
     }
-    const issue = reducer.check(params, contracts);
+    const location = locations.get(phase);
+    const holder = location === undefined ? undefined : repeatOf(location);
+    const seedRef = reducer.seedList(params);
+    const seed = seedRef === undefined || location === undefined ? undefined : seedOf(seedRef, location, misfit);
+    const placed: JoinContracts = {
+      ...contracts,
+      rounds: holder === undefined ? 1 : roundsOf(holder) ?? 1,
+      ...(seed === undefined ? {} : { seed: seed.contract }),
+    };
+    const issue = reducer.check(params, placed);
     if (issue !== undefined) throw misfit(issue);
-    return { reducer, params, contract: reducer.output(params, contracts, width) };
+    return { reducer, params, contract: reducer.output(params, placed, width), ...(seed === undefined ? {} : { seed: seed.pinned }) };
   };
 
   const resolveStreamSource = (head: WorkflowPhase): StreamSource => {

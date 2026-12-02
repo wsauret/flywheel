@@ -177,15 +177,16 @@ describe("workflow VM compiler", () => {
     expect(identityDefinitionIds(control.definitionIdentity)).toEqual(["reassess", "source", "work"]);
   });
 
-  it("sizes a list after an each repeat by every round of the repeat, and refuses one whose rounds have no bound", () => {
+  it("refuses a keyed list after an each repeat, whose rounds can repeat a key, and one whose rounds have no bound", () => {
     // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: authored workflow output fields, invalid on purpose
     const phases = (sourceItems: unknown) => [
       { phase: "source", ...record("source", { output: { summary: "The items.", fields: { items: sourceItems } } }) },
       { repeat: { each: "source.items" }, phases: [{ phase: "work", ...record("work", { output: { summary: "The files.", fields: { files: listField(2) } } }) }] },
       { phase: "review", over: "work.files", ...record("review") },
     ];
-    // Three rounds of at most two files each.
-    expect(compile(phases(listField(3))).graph.nodes.find(({ kind }) => kind === "list")).toMatchObject({ width: 6 });
+    // Each round adds its files, so two rounds can report one file
+    // (PI-AGENT-143).
+    expect(() => compile(phases(listField(3)))).toThrow('Phase "review" over reads "work.files" from outside its repeat, which joins the list of every round, so a key that two rounds report repeats; join the phase with latest');
     const { max: _max, ...unbounded } = listField(3);
     expect(() => compile(phases(unbounded))).toThrow('Workflow "test-workflow": Phase "review" over reads "work.files" from outside a repeat over a list that declares no max, so the number of rounds and the width are unknown; declare max on the list that the repeat runs over');
   });
@@ -334,7 +335,7 @@ describe("coverage join compilation", () => {
 
   it("records the coverage reducer with its decoded parameters", () => {
     expect(compileChanged((definition) => definition).graph.nodes.find(({ id }) => id === SURVEY_GROUP)).toMatchObject({
-      kind: "list", key: "id", width: 8, reducer: { id: "coverage", version: 1, params: PARAMS },
+      kind: "list", key: "id", width: 8, reducer: { id: "coverage", version: 2, params: PARAMS },
     });
     expect(compileChanged(withParams({ priority: "priority", outcome: "outcome" })).graph.nodes.find(({ id }) => id === SURVEY_GROUP)).toMatchObject({
       reducer: { params: { priority: "priority", outcome: "outcome" } },
@@ -342,8 +343,8 @@ describe("coverage join compilation", () => {
   });
 
   it.each([
-    ["no outcome parameter", withParams({ priority: "priority" }), /join.with does not fit reducer "coverage@1": Missing key\s+at \["outcome"\]/],
-    ["a priority that no item declares", withParams({ ...PARAMS, priority: "rank" }), /join.with does not fit reducer "coverage@1": priority "rank" is not a declared field of the items of "inventory.targets"/],
+    ["no outcome parameter", withParams({ priority: "priority" }), /join.with does not fit reducer "coverage@2": Missing key\s+at \["outcome"\]/],
+    ["a priority that no item declares", withParams({ ...PARAMS, priority: "rank" }), /join.with does not fit reducer "coverage@2": priority "rank" is not a declared field of the items of "inventory.targets"/],
     ["a priority that is not an enum", withParams({ ...PARAMS, priority: "title" }), /priority "title" must be an enum of required \| supporting, not a string field of the items/],
     ["a priority with a value outside required and supporting", withTargetFields({ ...targetFields, priority: priorityEnum(["required", "optional"]) }), /priority "priority" declares "optional", which is not one of required \| supporting/],
     ["a priority that cannot name a required target", withTargetFields({ ...targetFields, priority: priorityEnum(["supporting"]) }), /priority "priority" must declare "required"/],

@@ -2,8 +2,9 @@ import { Schema } from "effect";
 import { fieldSchema } from "../output-contract/compile.js";
 import { declaredPayload } from "../output-contract/leniency.js";
 import { collectV1 } from "./collect.js";
-import { coverageV1 } from "./coverage.js";
+import { coverageV1, coverageV2 } from "./coverage.js";
 import { dedupeV1, dedupeV2 } from "./dedupe.js";
+import { latestV1 } from "./latest.js";
 import { quorumV1 } from "./quorum.js";
 import type { ReducerInput, ReducerOutput, ReducerParams, RegisteredReducer } from "./reducer.js";
 import { topV1 } from "./top.js";
@@ -11,7 +12,7 @@ import { topV1 } from "./top.js";
 /** The registered deterministic reducers that a join can name. A
  *  behavior change registers a new version; an old version stays while
  *  stored runs can name it. */
-const REDUCERS: readonly RegisteredReducer[] = [collectV1, coverageV1, dedupeV1, dedupeV2, topV1, quorumV1];
+const REDUCERS: readonly RegisteredReducer[] = [collectV1, coverageV1, coverageV2, dedupeV1, dedupeV2, topV1, quorumV1, latestV1];
 
 /** Every registered reducer as `<id>@<version>` with its parameters, for
  *  inspection. */

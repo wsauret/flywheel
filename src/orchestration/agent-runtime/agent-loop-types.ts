@@ -25,7 +25,7 @@ import type { CurrentTurnInterruption } from "./loop/turn/run-lifecycle.js";
 import type { LauncherScope } from "../../infra/process-supervisor.js";
 import type { PersistentProcessClient } from "../../infra/supervision/persistent/persistent-process-manager.js";
 import type { BridgedPersistentProcessClient } from "../../infra/supervision/persistent/persistent-process-bridge.js";
-import type { ReadCommandEvidence } from "../../workflows/output-contract/evidence.js";
+import type { ReadCommandEvidence, ReadToolResults } from "../../workflows/output-contract/evidence.js";
 import type { StreamingEditValidationService } from "./tools/edit/streaming-edit-validation.js";
 import type { RestoredAgentWait } from "../session/conversation/turn-end-record.js";
 import type { FinalizedCheckpointSwap } from "../session/conversation/tree/conversation-tree-writer.js";
@@ -222,6 +222,7 @@ export interface AgentLoopOptions {
     /** Receives each handoff that the tool refused. */
     onRejected?: (rejection: HandoffRejection) => void;
     readCommandEvidence?: ReadCommandEvidence;
+    readToolResults?: ReadToolResults;
     schema?: HandoffToolSchema;
   };
   signal?: AbortSignal;

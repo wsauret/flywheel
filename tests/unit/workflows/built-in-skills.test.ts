@@ -30,6 +30,7 @@ const revision: SkillRegistryRevision = publishSkillRevision(1, bundled, bundled
 const EXPECTED_IDS = [
   "code-review",
   "code-review-method",
+  "codebase-orientation",
   "data-integrity-review-principles",
   "design",
   "elegance-review-principles",

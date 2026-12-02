@@ -284,25 +284,31 @@ function settleJoin(control: CommittedWorkflowControl, node: JoinNode, encoding:
   const reducer = requireReducer(pinned.id, pinned.version);
   const { slots, ...rest } = reducerInput(control, node, earlierRoundOutputs(control, node));
   const output = runReducer(reducer, pinned.params, { slots, ...rest });
-  const input = slots.map(({ content: _content, item: _item, vote: _vote, ...slot }) => slot);
+  // `skipped` is derived from the item's state, which control records, so
+  // the recorded input keeps the shape that stored settlements hash.
+  const input = slots.map(({ content: _content, item: _item, vote: _vote, issues: _issues, skipped: _skipped, ...slot }) => slot);
   const summary = {
     total: slots.length,
     completed: slots.filter(({ disposition }) => disposition === "completed").length,
     failed: slots.filter(({ disposition }) => disposition === "failed").length,
   };
-  return {
-    control: replaceNode(control, node.id, (candidate) => {
-      if (candidate.kind === "list") return { ...candidate, state: { _tag: "completed" }, settlement: summary };
+  // A cumulative join keeps its record, which the next round and every
+  // reader outside the repeat read without folding it again.
+  const settlement = reducer.cumulative ? { ...summary, record: output } : summary;
+  const settled = replaceNode(control, node.id, (candidate) => {
+      if (candidate.kind === "list") return { ...candidate, state: { _tag: "completed" }, settlement };
       if (candidate.kind === "phase" && candidate.join !== null) {
         const unfinished = encoding < 12 ? [] : ownedNodes(control, candidate.id).filter(({ state }) => UNFINISHED_NODE_STATES.has(state._tag));
         return {
           ...candidate,
           state: unfinished.length === 0 ? { _tag: "completed" } : { _tag: "failed", reason: `Phase work did not complete: ${unfinished.map(({ id }) => id).join(", ")}` },
-          join: { ...candidate.join, settlement: summary },
+          join: { ...candidate.join, settlement },
         };
       }
       return candidate;
-    }),
+    });
+  return {
+    control: settled,
     facts: [buildGroupSettledFact({
       groupNodeId: node.id,
       reducer: { id: reducer.id, version: reducer.version },
@@ -347,7 +353,8 @@ export function attemptScope(control: CommittedWorkflowControl, attempt: Attempt
   // An agent attempt of a list exists only after its list's expansion froze
   // the shared context.
   if (list.admittedContext === null) throw new Error(`Workflow invariant rejected attempt "${attempt.id}" of unexpanded list "${list.id}"`);
-  return encoding < 7 ? { ...scope, sharedEntryIds: list.admittedContext } : { ...scope, sharedEntryIds: list.admittedContext, bundleOrder: true };
+  const earlierRounds = requireReducer(list.reducer.id, list.reducer.version).remembersRounds ? { earlierRounds: true as const } : {};
+  return encoding < 7 ? { ...scope, sharedEntryIds: list.admittedContext, ...earlierRounds } : { ...scope, sharedEntryIds: list.admittedContext, bundleOrder: true, ...earlierRounds };
 }
 
 /** The node states that mean the work did not complete. */

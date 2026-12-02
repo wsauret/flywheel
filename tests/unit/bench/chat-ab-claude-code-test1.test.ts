@@ -135,7 +135,7 @@ describe("chat A/B comparison with Claude Code, test 1", () => {
       const dedupe = latestReducer("dedupe");
       if (!dedupe) throw new Error("No dedupe reducer is registered");
       const slots = test1Input().files.map((file, ordinal) => ({ ordinal, key: file.path, branchNodeId: `review:${ordinal}`, disposition: "completed" as const, handoff: null, content: { findings: findings.get(file.path) ?? [] }, item: { path: file.path } }));
-      const joined = dedupe.reduce({ items: "findings", by: "site" }, { slots, key: "path", source: null, contract: {}, earlierRounds: [] });
+      const joined = dedupe.reduce({ items: "findings", by: "site" }, { slots, key: "path", source: null, contract: {}, earlierRounds: [], round: 1 });
       const kept = joined["kept"];
       if (!Array.isArray(kept)) throw new Error("The dedupe join kept no list");
       expect(verifies!.map((call) => JSON.parse(call.prompt.slice(call.prompt.indexOf("\n{"))))).toEqual(kept);

@@ -1,7 +1,7 @@
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
 import { collapsedMarkup, splitCollapsedValue, type CollapsedValue } from "./handoff-normalize.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
-import { describeCommandRunRepair, type CommandRunRepair, type ReadCommandEvidence } from "../../../../workflows/output-contract/evidence.js";
+import { describeCommandRunRepair, type CommandRunRepair, type ReadCommandEvidence, type ReadToolResults } from "../../../../workflows/output-contract/evidence.js";
 import type { HandoffRejection, HandoffToolSchema } from "./handoff-tool-schema.js";
 import type { OutputIssue } from "../../../../workflows/output-contract/paths.js";
 import type { ToolOutcome } from "../../../../infra/substrate/runtime-facts/tool-outcome.js";
@@ -23,6 +23,7 @@ interface EngineHandoffContext {
     /** Receives each refused handoff (refer to {@link HandoffRejection}). */
     onRejected?: (rejection: HandoffRejection) => void;
     readCommandEvidence?: ReadCommandEvidence;
+    readToolResults?: ReadToolResults;
   };
 }
 
@@ -247,6 +248,7 @@ export function createHandoffToolCore<Context extends EngineHandoffContext>(
           executionCwd: context.executionCwd,
           ...(context.scratchDir ? { scratchDir: context.scratchDir } : {}),
           ...(readCommandEvidence ? { readCommandEvidence } : {}),
+          ...(handoff.readToolResults ? { readToolResults: handoff.readToolResults } : {}),
         });
         logCitationRepairs(log, accepted.repairs, accepted.ok);
         // The notes lead the result as the dispatcher's input-repair notes do,

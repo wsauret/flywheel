@@ -3,6 +3,7 @@ import type { BriefOutputRole, LoadedBrief } from "./brief.js";
 import { retiredStepReads, type RetiredReadSource } from "../schema/retired-step-grammar/reads.js";
 import { agentReads, agentRecords, type AgentRead, type AgentRecordRef, type WorkflowDefinition } from "../schema/workflow-schema.js";
 import type { TurnBudget } from "../../infra/definitions/turn-budget.js";
+import { latestReducer } from "../reducers/registry.js";
 
 export type ArtifactContracts = typeof ArtifactContractsFrontmatterSchema.Type;
 
@@ -94,7 +95,7 @@ function resolveAgent(
     ...(keys.persona === undefined ? {} : { persona: keys.persona }),
     ...(keys.max_llm_calls === undefined ? {} : { maxLLMCalls: keys.max_llm_calls }),
     writes: keys.writes ?? defaultWrites(record.definitionId),
-    reads: agentReads(workflow, keys.reads, retiredReads(workflow, record.definitionId)),
+    reads: agentReads(workflow, keys.reads, retiredReads(workflow, record.definitionId), (reducer) => latestReducer(reducer)?.cumulative === true),
     countedLists: brief.countedLists,
     admittedLists: brief.admittedLists,
   };

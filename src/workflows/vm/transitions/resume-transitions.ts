@@ -200,18 +200,25 @@ function rerunReaders(control: CommittedWorkflowControl, encoding: WorkflowPropo
   };
   const declares = (reader: LogicalNode, definitionId: string): boolean => {
     const place = roundOfNodeId(reader.id);
+    // A read of a later phase of the same repeat reads the round before.
     return (readers[definitionId]?.reads ?? []).some((id) => place !== null && roundOfNodeId(id)?.repeatNodeId === place.repeatNodeId
-      ? changed.has(inRound(id, place.repeatNodeId, place.round, place.run))
+      ? changed.has(inRound(id, place.repeatNodeId, place.round, place.run)) || (place.round > 1 && changed.has(inRound(id, place.repeatNodeId, place.round - 1, place.run)))
       : changedCompiled.has(id));
   };
   const readsPrior = (entryId: string | undefined): boolean => {
     const source = entryId === undefined ? null : priorSource(entryId);
     return source !== null && changed.has(source);
   };
-  // A list reads its source list and the context that it froze for its
-  // items, and its agents read what their records declare. An agent reads
-  // what its record declares and its prior handoff.
+  // A join with a seed reads the seed's node. A list reads its source list
+  // and the context that it froze for its items, and its agents read what
+  // their records declare. An agent reads what its record declares and its
+  // prior handoff.
+  const readsSeed = (candidate: LogicalNode): boolean => {
+    const seed = candidate.kind === "list" ? candidate.reducer.seed : candidate.kind === "phase" ? candidate.join?.reducer.seed : undefined;
+    return seed !== undefined && changed.has(seed.nodeId);
+  };
   const reads = (candidate: LogicalNode): boolean => {
+    if (readsSeed(candidate)) return true;
     if (candidate.kind === "list") return changed.has(candidate.source.nodeId) || candidate.phases.some(({ definitionId }) => declares(candidate, definitionId)) || readsPrior(candidate.admittedContext?.at(-1));
     if (candidate.kind !== "agent") return false;
     if (declares(candidate, candidate.definitionId)) return true;

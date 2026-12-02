@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import { DurableFollowUpInputSchema } from "../../infra/substrate/events/chat-input-schema.js";
 import { DefinitionIdentitySchema } from "./definition-identity.js";
-import { AttemptSchema, AttemptV12Schema, WorkflowGraphSchema } from "./graph-types.js";
+import { AttemptSchema, AttemptV12Schema, WorkflowGraphSchema, WorkflowGraphV13Schema } from "./graph-types.js";
 
 const IdSchema = Schema.NonEmptyString;
 const NonNegativeIntSchema = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
@@ -79,7 +79,7 @@ export type BudgetLimitKind = typeof BudgetLimitKindSchema.Type;
 export const WorkflowControlV12Schema = Schema.Struct({
   definitionIdentity: DefinitionIdentitySchema,
   workflowName: IdSchema,
-  graph: WorkflowGraphSchema,
+  graph: WorkflowGraphV13Schema,
   attempts: Schema.Array(AttemptV12Schema),
   frontier: Schema.Array(IdSchema),
   guardrails: WorkflowGuardrailAccountingSchema,
@@ -88,7 +88,9 @@ export const WorkflowControlV12Schema = Schema.Struct({
   aggregateSeq: NonNegativeIntSchema,
 });
 
-export const CommittedWorkflowControlSchema = Schema.Struct({
+// Remove after 2027-06-02. Version 13 predates the `quote` field type in
+// the output contracts that its joins pin, and join seeds.
+export const WorkflowControlV13Schema = Schema.Struct({
   ...WorkflowControlV12Schema.fields,
   attempts: Schema.Array(AttemptSchema),
   /** The run is paused because it spent its workflow budget. Only the
@@ -97,6 +99,11 @@ export const CommittedWorkflowControlSchema = Schema.Struct({
   /** The limits that no longer pause this run, because an explicit Resume
    *  continued it from a budget pause after they were spent (PI-AGENT-041). */
   liftedBudgetLimits: Schema.optionalKey(Schema.Array(BudgetLimitKindSchema)),
+});
+
+export const CommittedWorkflowControlSchema = Schema.Struct({
+  ...WorkflowControlV13Schema.fields,
+  graph: WorkflowGraphSchema,
 });
 
 export type CommittedWorkflowControl = typeof CommittedWorkflowControlSchema.Type;

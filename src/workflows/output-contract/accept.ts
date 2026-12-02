@@ -5,7 +5,7 @@ import { errorMessage } from "../../infra/diagnostics/error-message.js";
 import { JsonSyntaxError, parseJsonSource, type JsonSource } from "./json-source.js";
 import { isRecord, type UnknownRecord } from "../../infra/guards/record.js";
 import type { CompiledOutput, OutputCheckContext } from "./compile.js";
-import { canonicalizeCommandRuns, isRecordedCommandRunPath, resolveCommandRuns, type CommandRunRepair } from "./evidence.js";
+import { canonicalizeCommandRuns, isRecordedCommandRunPath, resolveCommandRuns, type CommandRunRepair, resolveQuotes } from "./evidence.js";
 import { declaredPayload, withoutEmptyOptionals } from "./leniency.js";
 import type { OutputIssue } from "./paths.js";
 
@@ -162,7 +162,10 @@ async function validateAgentOutput(
   const resolved = output.mode === "inline" && context.readCommandEvidence
     ? await resolveCommandRuns(canonical, context.readCommandEvidence)
     : { payload: canonical, repairs: [] };
-  const { payload, dropped } = withoutEmptyOptionals(output.payloadFields, resolved.payload);
+  // Quotes resolve after the lenient read, so an empty optional quote is
+  // absent rather than an unverified quote.
+  const { payload: lenient, dropped } = withoutEmptyOptionals(output.payloadFields, resolved.payload);
+  const payload = await resolveQuotes(output.payloadFields, lenient, context.readToolResults);
   const declared = declaredPayload(output.payloadFields, payload);
   const decoded = Schema.decodeUnknownResult(output.schema, { errors: "all" })(declared.payload);
   const issues = [
