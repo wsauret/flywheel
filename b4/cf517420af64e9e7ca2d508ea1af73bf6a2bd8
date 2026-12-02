@@ -1,0 +1,32 @@
+src/workflows/definitions/brief.ts
+  h_4b47e9e4a8b456 233
+src/workflows/reducers/coverage.ts
+  h_4b47e9e4a8b456 294
+src/workflows/reducers/reducer.ts
+  h_4b47e9e4a8b456 201-205,271,298
+src/workflows/schema/workflow-schema.ts
+  h_4b47e9e4a8b456 1,53-74,157-158,163,167,170-178,183,196,233,245,363-364,371,373,399,401,406-407,410-411
+src/workflows/vm/admission/workflow-file.ts
+  h_4b47e9e4a8b456 103-112,285,288
+src/workflows/vm/compile/verify.ts
+  h_4b47e9e4a8b456 9,105-114,121-123,261,263,273-279,287
+tests/helpers/retired-fixture-briefs.ts
+  h_4b47e9e4a8b456 38
+tests/unit/workflows/definitions/definition-loader.test.ts
+  h_4b47e9e4a8b456 352-365
+tests/unit/workflows/vm/admission/definition-validation.test.ts
+  h_4b47e9e4a8b456 118-123
+tests/unit/workflows/vm/compile/verifier-authored.test.ts
+  h_4b47e9e4a8b456 115,119-120,138-141
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b4cf517420af64e9e7ca2d508ea1af73bf6a2bd8",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
