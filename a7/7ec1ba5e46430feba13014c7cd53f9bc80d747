@@ -1,0 +1,28 @@
+src/cli/events/event-search-args.ts
+  h_4b47e9e4a8b456 58,70,161-167,171-192,195,223-224,229,236,241
+src/cli/events/event-search-format.ts
+  h_4b47e9e4a8b456 46-47,52-57
+src/cli/events/event-search.ts
+  h_4b47e9e4a8b456 35
+src/infra/substrate/store/event-search.ts
+  h_4b47e9e4a8b456 11,40-45,49,115,269-271,277-288,296-300,312-313,417,428
+tests/unit/cli/events/event-search-command.test.ts
+  h_4b47e9e4a8b456 13-16,18-19,21-22,25-26,32-33,37-57
+tests/unit/infra/parsing/cli-args.test.ts
+  h_4b47e9e4a8b456 74-126
+tests/unit/infra/substrate/store/event-search.test.ts
+  h_4b47e9e4a8b456 175-176,178-210
+tests/unit/infra/substrate/store/event-store-search.test.ts
+  h_4b47e9e4a8b456 13,222,241-242,266,291-300
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a77ec1ba5e46430feba13014c7cd53f9bc80d747",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
