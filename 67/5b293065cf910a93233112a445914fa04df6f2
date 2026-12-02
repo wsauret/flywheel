@@ -1,0 +1,30 @@
+src/cli/events/event-search-format.ts
+  h_4b47e9e4a8b456 2
+src/cli/events/event-search.ts
+  h_4b47e9e4a8b456 5
+src/infra/substrate/store/conversation-recall-search.ts
+  h_4b47e9e4a8b456 246
+src/infra/substrate/store/search/event-search.ts
+  h_4b47e9e4a8b456 1,3,10-13
+src/infra/substrate/store/search/event-store-search.ts
+  h_4b47e9e4a8b456 3-5,7-8
+src/orchestration/session/diagnostics/provider-stream-gaps.ts
+  h_4b47e9e4a8b456 1
+tests/e2e/lib/workflow-helpers.sh
+  h_4b47e9e4a8b456 231,250,262
+tests/unit/infra/substrate/store/search/event-search.test.ts
+  h_4b47e9e4a8b456 6-7,14-18
+tests/unit/infra/substrate/store/search/event-store-search.test.ts
+  h_4b47e9e4a8b456 6-14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "675b293065cf910a93233112a445914fa04df6f2",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
