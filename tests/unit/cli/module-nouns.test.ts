@@ -99,15 +99,44 @@ describe("a synthetic module noun", () => {
     expect(invocations[0]?.context).toEqual({ directories, launcher, resources, accountRequest: expect.any(Function), enabledModuleIds: expect.any(Array) })
   })
 
-  it("answers a missing or unknown verb with the noun's usage and exit code 2", async () => {
+  it("answers a missing or unknown verb with the reason and the noun's usage on stderr and exit code 2", async () => {
     const dispatch = await probeDispatch()
 
     await dispatch([], projectDisabling(), launcher, resources)
     await dispatch(["pong"], projectDisabling(), launcher, resources)
+    await dispatch(["--json", "ping"], projectDisabling(), launcher, resources)
 
-    expect(errors).toEqual(["Usage: flywheel probe ping [args]", "Usage: flywheel probe ping [args]"])
+    expect(errors).toEqual([
+      "Usage: flywheel probe ping [args]",
+      "Unknown flywheel probe command: pong\n", "Usage: flywheel probe ping [args]",
+      "Unknown flywheel probe option: --json\n", "Usage: flywheel probe ping [args]",
+    ])
     expect(process.exitCode).toBe(2)
     expect(invocations).toEqual([])
+  })
+
+  it("prints the noun's usage to stdout with exit code 0 for help, also when the project turns the module off", async () => {
+    const dispatch = await probeDispatch()
+    const printed: string[] = []
+    const originalLog = console.log
+    console.log = (...args: unknown[]) => { printed.push(args.map(String).join(" ")) }
+    try {
+      for (const help of ["help", "--help", "-h"]) await dispatch([help], projectDisabling(PROBE_ID), launcher, resources)
+    } finally {
+      console.log = originalLog
+    }
+
+    expect(printed).toEqual(["Usage: flywheel probe ping [args]", "Usage: flywheel probe ping [args]", "Usage: flywheel probe ping [args]"])
+    expect(errors).toEqual([])
+    expect(process.exitCode).toBe(originalExitCode)
+    expect(invocations).toEqual([])
+  })
+
+  it("hands a leading option the noun declares to the verb that follows it", async () => {
+    await (await subcommandDispatch("probe", [{ ...probeModule, contributions: [{ domain: "cli", id: "probe", value: { ...probeModule.contributions[0].value, leadingOptions: ["--local"] } }] }]))?.(["--local", "ping", "x"], projectDisabling(), launcher, resources)
+
+    expect(errors).toEqual([])
+    expect(invocations.map(({ args }) => args)).toEqual([["--local", "x"]])
   })
 
   it("refuses with one line and exit code 2 when the project turns the module off", async () => {

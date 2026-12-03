@@ -112,17 +112,25 @@ export function removeMcpServer(owner: Pick<RuntimeConfigOwner, "mutateSection">
     });
 }
 
-/** Add definitions atomically, refusing same-scope duplicates. Project definitions can shadow global names. */
-export function addMcpServers(owner: RuntimeConfigOwner, projectRoot: string, scope: McpScope, servers: McpConfiguredServers): Promise<ConfigMutationResult> {
-  const names = Object.keys(servers).sort();
-  const expected = names.map(() => false);
-  const normalized = Object.fromEntries(Object.entries(servers).map(([name, value]) => [name, Schema.decodeUnknownSync(McpServerConfigSchema, { onExcessProperty: "error" })(value)]));
-  return owner.mutateSection(mcpConfigSection, expected,
-    (config) => {
-      const entries = scope === "global" ? config.servers : ownEntry(config.projects, projectRoot)?.servers;
-      return names.map((name) => entries !== undefined && Object.hasOwn(entries, name));
-    },
-    (source) => Object.entries(normalized).reduce((next, [name, value]) => upsertSemanticAssignment(next, pathFor(projectRoot, scope, name), literal(value)), source));
+/** The definitions to add to one scope: the global configuration, or the private choices of `projectRoot`. */
+export interface McpServerAddition {
+  readonly projectRoot: string;
+  readonly scope: McpScope;
+  readonly servers: McpConfiguredServers;
+}
+
+/** Add every definition of `additions` in one publication, refusing all of them when a name exists in its scope.
+ *  Project definitions can shadow global names. */
+export function addMcpServers(owner: RuntimeConfigOwner, additions: readonly McpServerAddition[]): Promise<ConfigMutationResult> {
+  const entries = additions.flatMap(({ projectRoot, scope, servers }) => Object.entries(servers).map(([name, value]) => ({
+    projectRoot, scope, name, value: Schema.decodeUnknownSync(McpServerConfigSchema, { onExcessProperty: "error" })(value),
+  })));
+  return owner.mutateSection(mcpConfigSection, entries.map(() => false),
+    (config) => entries.map(({ projectRoot, scope, name }) => {
+      const existing = scope === "global" ? config.servers : ownEntry(config.projects, projectRoot)?.servers;
+      return existing !== undefined && Object.hasOwn(existing, name);
+    }),
+    (source) => entries.reduce((next, { projectRoot, scope, name, value }) => upsertSemanticAssignment(next, pathFor(projectRoot, scope, name), literal(value)), source));
 }
 
 /** Safe user guidance for saved, refused, and unknown publication outcomes. Raw errors remain inside the config authority. */

@@ -30,16 +30,32 @@ interface Subcommands {
 }
 
 
-function nounDispatch(usage: string, verbs: Readonly<Subcommands>): SubcommandDispatch {
+const HELP_VERBS = new Set(["help", "--help", "-h"])
+
+/** The verb of `flywheel <noun> <args>` and the arguments it receives, or what the dispatcher answers instead: help
+ *  prints `usage` to stdout with exit code 0, and a missing or unknown verb prints a reason and `usage` to stderr with
+ *  exit code 2. The flags of `leadingOptions` can come before the verb; the verb receives them first. */
+function selectVerb<V>(noun: string, args: readonly string[], verbs: { readonly [verb: string]: V }, usage: string, leadingOptions: readonly string[] = []): { readonly verb: V; readonly args: readonly string[] } | undefined {
+  const leading = args.findIndex((arg) => !leadingOptions.includes(arg))
+  const verb = leading < 0 ? undefined : args[leading]
+  if (verb !== undefined && HELP_VERBS.has(verb)) {
+    console.log(usage)
+    return undefined
+  }
+  const selected = verb !== undefined && Object.hasOwn(verbs, verb) ? verbs[verb] : undefined
+  if (selected === undefined) {
+    if (verb !== undefined) console.error(`Unknown flywheel ${noun} ${verb.startsWith("-") ? "option" : "command"}: ${verb}\n`)
+    console.error(usage)
+    process.exitCode = 2
+    return undefined
+  }
+  return { verb: selected, args: [...args.slice(0, leading), ...args.slice(leading + 1)] }
+}
+
+function nounDispatch(noun: string, usage: string, verbs: Readonly<Subcommands>): SubcommandDispatch {
   return async (args, directories, launcher, resources) => {
-    const [verb, ...rest] = args
-    const dispatch = verb === undefined ? undefined : verbs[verb]
-    if (!dispatch) {
-      console.error(usage)
-      process.exitCode = 2
-      return
-    }
-    await dispatch(rest, directories, launcher, resources)
+    const selected = selectVerb(noun, args, verbs, usage)
+    if (selected) await selected.verb(selected.args, directories, launcher, resources)
   }
 }
 
@@ -203,7 +219,7 @@ export const SUBCOMMANDS: KernelNouns = {
       { syntax: "evidence --session <id>", description: "Read durable execution evidence as JSON." },
       { syntax: "maintain", description: "Compact and maintain the workspace event store." },
     ],
-    dispatch: nounDispatch("Usage: flywheel events <search|evidence|maintain> [args]", EVENT_VERBS),
+    dispatch: nounDispatch("events", "Usage: flywheel events <search|evidence|maintain> [args]", EVENT_VERBS),
   },
   update: {
     verbs: [{ syntax: "", description: "Check for a newer Flywheel and install it." }],
@@ -214,7 +230,7 @@ export const SUBCOMMANDS: KernelNouns = {
   },
   headless: {
     verbs: [{ syntax: "snapshot-auth --auth-profile <profile> --output <absolute-path>", description: "Export one auth profile as a one-use snapshot that a trusted headless run reads through --auth-snapshot." }],
-    dispatch: nounDispatch("Usage: flywheel headless snapshot-auth --auth-profile <profile> --output <absolute-path>", HEADLESS_VERBS),
+    dispatch: nounDispatch("headless", "Usage: flywheel headless snapshot-auth --auth-profile <profile> --output <absolute-path>", HEADLESS_VERBS),
   },
 }
 
@@ -237,21 +253,17 @@ async function projectModuleSelection(directories: StartupDirectories, modules: 
   }
 }
 
-/** `flywheel <noun>` for a module noun of the catalog `catalog`: the
- *  project's selection decides once per invocation whether the owner is on,
- *  then the verb runs with the command context. */
-function moduleNounDispatch(noun: InstalledCliNoun, catalog: readonly FirstPartyModule[] | undefined): SubcommandDispatch {
+/** `flywheel <noun>` for a module noun of the catalog `catalog`: help and
+ *  usage errors answer first, then the project's selection decides once per
+ *  invocation whether the owner is on, then the verb runs with the command
+ *  context. */
+function moduleNounDispatch(name: string, noun: InstalledCliNoun, catalog: readonly FirstPartyModule[] | undefined): SubcommandDispatch {
   return async (args, directories, launcher, resources) => {
     const modules = await projectModuleSelection(directories, catalog)
-    const [verb, ...rest] = args
-    const dispatch = verb !== undefined && Object.hasOwn(noun.verbs, verb) ? noun.verbs[verb] : undefined
-    if (!modules.enabledModuleIds.includes(noun.module) && dispatch?.runsWhileOff !== true) {
+    const selected = selectVerb(name, args, noun.verbs, noun.usage, noun.leadingOptions)
+    if (!selected) return
+    if (!modules.enabledModuleIds.includes(noun.module) && selected.verb.runsWhileOff !== true) {
       console.error(`The ${noun.module} module is off for this project.`)
-      process.exitCode = 2
-      return
-    }
-    if (!dispatch) {
-      console.error(noun.usage)
       process.exitCode = 2
       return
     }
@@ -265,7 +277,7 @@ function moduleNounDispatch(noun: InstalledCliNoun, catalog: readonly FirstParty
         attach.close()
       }
     }
-    await dispatch.run(rest, { directories, launcher, resources, accountRequest, enabledModuleIds: modules.enabledModuleIds })
+    await selected.verb.run(selected.args, { directories, launcher, resources, accountRequest, enabledModuleIds: modules.enabledModuleIds })
   }
 }
 
@@ -278,7 +290,7 @@ export async function subcommandDispatch(name: string, modules?: readonly FirstP
   if (name.startsWith("-")) return undefined
   const { installedCliNouns } = await importComposing(() => import("../orchestration/module-contract/module-catalog.js"))
   const noun = installedCliNouns(modules).get(name)
-  return noun && moduleNounDispatch(noun, modules)
+  return noun && moduleNounDispatch(name, noun, modules)
 }
 
 export async function isSubcommand(name: string, modules?: readonly FirstPartyModule[]): Promise<boolean> {

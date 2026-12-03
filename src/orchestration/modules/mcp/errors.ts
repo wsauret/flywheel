@@ -61,3 +61,12 @@ export class McpSignInPortBusyError extends Error {
     this.name = "McpSignInPortBusyError";
   }
 }
+
+/** A configured value names an environment variable that is not set and has no default. The message names the
+ *  variable, never a value, so every client can show it as the reason a server failed. */
+export class McpVariableUnsetError extends Error {
+  constructor(readonly variable: string) {
+    super(`MCP environment variable is not set: ${variable}`);
+    this.name = "McpVariableUnsetError";
+  }
+}

@@ -85,11 +85,11 @@ describe("scoped MCP mutations", () => {
       const owner = await createRuntimeConfigOwner({ configPath: file, watch: false });
       try {
         const server = { command: "local", args: [], env: {}, enabled: true };
-        expect((await addMcpServers(owner, "/a", "project", { work: server })).ok).toBe(true);
+        expect((await addMcpServers(owner, [{ projectRoot: "/a", scope: "project", servers: { work: server } }])).ok).toBe(true);
         expect(resolveMcpConfig(currentMcpConfig(owner), "/a").servers.work?.command).toBe("local");
         expect(resolveMcpConfig(currentMcpConfig(owner), "/b").servers.work?.command).toBe("global");
         const before = readFileSync(file);
-        expect(await addMcpServers(owner, "/a", "project", { work: server, new: server })).toMatchObject({ ok: false, kind: "stale" });
+        expect(await addMcpServers(owner, [{ projectRoot: "/a", scope: "project", servers: { new: server } }, { projectRoot: "/a", scope: "project", servers: { work: server } }])).toMatchObject({ ok: false, kind: "stale" });
         expect(readFileSync(file)).toEqual(before);
         expect((await setMcpEnabled(owner, { projectRoot: "/b", server: "work", scope: "project", enabled: false, expected: mcpExpectedToken(currentMcpConfig(owner), "/b", "work") })).ok).toBe(true);
         expect(resolveMcpConfig(currentMcpConfig(owner), "/b").servers.work?.enabled).toBe(false);
@@ -140,11 +140,11 @@ describe("scoped MCP mutations", () => {
           expect((await removeMcpServer(owner, request(scope))).ok).toBe(false);
         }
         expect(readFileSync(file)).toEqual(before);
-        expect((await addMcpServers(owner, name, "global", Object.fromEntries([[name, server]]))).ok).toBe(true);
+        expect((await addMcpServers(owner, [{ projectRoot: name, scope: "global", servers: Object.fromEntries([[name, server]]) }])).ok).toBe(true);
         expect((await setMcpEnabled(owner, { ...request("project"), enabled: false })).ok).toBe(true);
         expect(resolveMcpConfig(currentMcpConfig(owner), name).servers[name]).toMatchObject({ command: "local", enabled: false });
-        expect((await addMcpServers(owner, "/full", "project", Object.fromEntries([[name, server]]))).ok).toBe(true);
-        expect((await addMcpServers(owner, "/full", "project", Object.fromEntries([[name, server]]))).ok).toBe(false);
+        expect((await addMcpServers(owner, [{ projectRoot: "/full", scope: "project", servers: Object.fromEntries([[name, server]]) }])).ok).toBe(true);
+        expect((await addMcpServers(owner, [{ projectRoot: "/full", scope: "project", servers: Object.fromEntries([[name, server]]) }])).ok).toBe(false);
         expect((await removeMcpServer(owner, request("global"))).ok).toBe(true);
         expect(Object.hasOwn(currentMcpConfig(owner).projects[name]?.servers ?? {}, name)).toBe(false);
         expect(resolveMcpConfig(currentMcpConfig(owner), "/full").servers[name]).toMatchObject({ command: "local" });

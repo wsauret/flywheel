@@ -64,7 +64,7 @@ describe("MCP import", () => {
     expect(process.exitCode).toBe(1)
   })
 
-  test("local import is atomic and global removal keeps credentials and full project definitions", async () => {
+  test("local import skips an existing name and global removal keeps credentials and full project definitions", async () => {
     const dir = temporaryDirectory("flywheel-mcp-local-import-")
     const directories = testDirectories(dir)
     const config = join(dir, "flywheel.toml")
@@ -73,8 +73,9 @@ describe("MCP import", () => {
     await writeConfig(config, original)
     await writeFile(source, JSON.stringify({ mcpServers: { extra: { command: "extra" }, work: { url: "https://other.example" } } }))
     await runMcp(["import", source, "--local"], directories, { configPath: config })
-    expect(await readFile(config, "utf8")).toBe(original)
-    process.exitCode = 0
+    expect(parsedMcp(await readFile(config, "utf8")).projects[directories.projectRoot]?.servers).toEqual({ work: { enabled: false }, extra: { command: "extra", args: [], env: {}, enabled: true } })
+    expect(process.exitCode).not.toBe(1)
+    await writeConfig(config, original)
     let overrideCopy = ""
     await runMcp(["remove", "work", "--local"], directories, { configPath: config, prompt: async (question) => { overrideCopy = question; return "yes" } })
     expect(overrideCopy).toContain("restores the inherited global enabled state")
@@ -152,7 +153,7 @@ describe("MCP import", () => {
       { name: "malformed-json", source: "{not json", destination: validOriginal },
       { name: "malformed-source", source: JSON.stringify({ mcpServers: [] }), destination: validOriginal },
       { name: "invalid-merged-schema", source: JSON.stringify({ mcpServers: { other: { url: "https://new.example" } } }), destination: 'show_thinking = "yes"\n' },
-      { name: "duplicate", source: JSON.stringify({ mcpServers: { work: { url: "https://new.example" } } }), destination: validOriginal },
+      { name: "empty-name", source: JSON.stringify({ mcpServers: { "": { url: "https://new.example" } } }), destination: validOriginal },
     ] as const
 
     for (const item of cases) {
@@ -167,6 +168,82 @@ describe("MCP import", () => {
       expect(process.exitCode, item.name).toBe(1)
     }
     expect(errorLines.join("\n")).not.toContain("raw-credential")
+  })
+
+  test("imports ~/.claude.json projects into their private choices, skips existing names, and states where each went", async () => {
+    const dir = temporaryDirectory("flywheel-mcp-import-claude-")
+    const directories = testDirectories(dir)
+    const config = join(dir, "flywheel.toml")
+    const source = join(dir, "claude.json")
+    await writeConfig(config, '[mcp.servers.taken]\ncommand = "kept"\n')
+    await writeFile(source, JSON.stringify({
+      mcpServers: { top: { command: "top" }, taken: { command: "new" } },
+      projects: {
+        [directories.projectRoot]: { mcpServers: { here: { command: "here" } }, allowedTools: [] },
+        "/scratch/other": { mcpServers: { there: { url: "https://there.example/mcp" } } },
+        "/scratch/none": { allowedTools: [] },
+      },
+    }))
+    const logs: string[] = []
+    const originalLog = console.log
+    console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "))
+    try {
+      await runMcp(["import", source], directories, { configPath: config })
+      expect(process.exitCode).not.toBe(1)
+      expect(parsedMcp(await readFile(config, "utf8"))).toMatchObject({
+        servers: { top: { command: "top" }, taken: { command: "kept" } },
+        projects: { [directories.projectRoot]: { servers: { here: { command: "here" } } }, "/scratch/other": { servers: { there: { url: "https://there.example/mcp" } } } },
+      })
+      expect(logs).toEqual([
+        "Imported 1 MCP server(s) into global configuration: top",
+        "Skipped 1 MCP server(s) that exist in global configuration: taken. To replace one, remove it first.",
+        "Imported 1 MCP server(s) into project configuration: here",
+        "Imported 1 MCP server(s) into project configuration of /scratch/other: there",
+      ])
+
+      logs.length = 0
+      await runMcp(["import", source, "--local"], directories, { configPath: config })
+      expect(parsedMcp(await readFile(config, "utf8")).projects[directories.projectRoot]?.servers).toMatchObject({ here: { command: "here" }, top: { command: "top" }, taken: { command: "new" } })
+      expect(logs).toEqual([
+        "Imported 2 MCP server(s) into project configuration: top, taken",
+        "Skipped 1 MCP server(s) that exist in project configuration: here. To replace one, remove it first.",
+        "Did not import the servers of 1 other project(s). Run the import without --local to import them into their projects.",
+      ])
+    } finally {
+      console.log = originalLog
+    }
+
+    await runMcp(["import", join(dir, "missing.json")], directories, { configPath: config })
+    expect(errorLines.at(-1)).toBe(`MCP command failed: MCP import file not found: ${join(dir, "missing.json")}`)
+  })
+
+  test("enable, disable, and client make the changes of /mcp in the selected scope", async () => {
+    const dir = temporaryDirectory("flywheel-mcp-enable-client-")
+    const directories = testDirectories(dir)
+    const config = join(dir, "flywheel.toml")
+    await writeConfig(config, '[mcp.servers.work]\nurl = "https://work.example/mcp"\n\n[mcp.servers.local]\ncommand = "local"\n')
+    const read = async () => parsedMcp(await readFile(config, "utf8"))
+
+    await runMcp(["disable", "work"], directories, { configPath: config })
+    expect((await read()).servers.work?.enabled).toBe(false)
+    await runMcp(["--local", "enable", "work"], directories, { configPath: config })
+    expect((await read()).projects[directories.projectRoot]?.servers.work).toEqual({ enabled: true })
+    await runMcp(["client", "work", "claude"], directories, { configPath: config })
+    expect((await read()).servers.work?.client).toBe("claude")
+    await runMcp(["client", "work", "flywheel"], directories, { configPath: config })
+    expect((await read()).servers.work?.client).toBeUndefined()
+    expect(process.exitCode).not.toBe(1)
+
+    for (const [args, reason] of [
+      [["client", "local", "claude"], "MCP server 'local' is a stdio server. Only an HTTP server has a client."],
+      [["client", "work", "claude", "--local"], "In this project, 'work' only turns the global server on or off. Remove --local to set the client of the global server."],
+      [["disable", "missing"], "MCP server not found in global configuration: missing"],
+    ] as const) {
+      process.exitCode = 0
+      await runMcp(args, directories, { configPath: config })
+      expect(errorLines.at(-1)).toBe(`MCP command failed: ${reason}`)
+      expect(process.exitCode).toBe(1)
+    }
   })
 
   test("add writes a remote server and suggests login", async () => {
@@ -233,6 +310,7 @@ describe("MCP import", () => {
     await runMcp(["add", "work", "--url", "https://other.example"], testDirectories(dir), { configPath: config, credentialStore })
     expect(await readFile(config, "utf8")).toBe(before)
     expect(process.exitCode).toBe(1)
+    expect(errorLines.at(-1)).toBe("MCP command failed: MCP server 'work' already exists in global configuration. To replace it, remove it first: flywheel mcp remove work")
   })
 
   test("import diverts literal sensitive headers to the credential store", async () => {

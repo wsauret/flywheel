@@ -55,12 +55,16 @@ export const mcpModule = {
     { domain: "settings", id: "mcp", value: { control: "binary", group: "Tools", label: "MCP servers", description: "Connect external tool servers and offer their tools through code" } },
     { domain: "cli", id: "mcp", value: {
       usage: MCP_USAGE,
+      leadingOptions: ["--local"],
       verbs: {
         add: { syntax: "add <name> [--local] ...", description: "Add an MCP server: --url <url> for remote servers, or -- <executable> [args...] for local stdio servers.", run: runMcpVerb("add") },
         login: { syntax: "login <name> [--local]", description: "Authenticate a global or project-effective remote MCP server via OAuth.", run: runMcpVerb("login") },
         status: { syntax: "status [--local]", description: "Show global or project-effective MCP servers and their state.", run: runMcpVerb("status") },
         list: { syntax: "list [--local]", description: "List global or project-effective MCP servers.", run: runMcpVerb("list") },
         remove: { syntax: "remove <name> [--local]", description: "Confirm scoped removal and keep saved credentials.", run: runMcpVerb("remove") },
+        enable: { syntax: "enable <name> [--local]", description: "Turn on an MCP server in all projects, or with --local in this project.", run: runMcpVerb("enable") },
+        disable: { syntax: "disable <name> [--local]", description: "Turn off an MCP server in all projects, or with --local in this project.", run: runMcpVerb("disable") },
+        client: { syntax: "client <name> claude|flywheel [--local]", description: "Set the MCP client of an HTTP server.", run: runMcpVerb("client") },
         import: { syntax: "import <path> [--local]", description: "Import servers into global or private project configuration.", run: runMcpVerb("import") },
       },
     } },

@@ -7,7 +7,7 @@ import type { McpRegistryServer, McpServerConfig } from "../config.js";
 import { isMcpConnector, MCP_STARTUP_TIMEOUT_MS, redactMcpError, resolveMcpTemplate } from "../config.js";
 import type { McpConnection, McpConnectionOptions } from "../connection.js";
 import { createMcpCredentialStore, credentialKey, type McpCredential } from "../oauth/credentials.js";
-import { McpConnectorError, McpNeedsAuthError, McpOAuthNeedsAuthError } from "../errors.js";
+import { McpConnectorError, McpNeedsAuthError, McpOAuthNeedsAuthError, McpVariableUnsetError } from "../errors.js";
 import type { McpAttempt, McpManager, McpManagerOptions, McpManagerResource, McpServerEntry } from "../manager-types.js";
 import type { McpPreregisteredClient } from "../oauth/oauth.js";
 import { createMcpRegistryOwner } from "./registry-owner.js";
@@ -46,6 +46,7 @@ function createMcpManagerResource(options: McpManagerOptions): McpManagerResourc
       toolCount: state.tag === "ready" ? state.connection.tools().length : 0,
       ...(state.tag !== "failed" ? {}
         : state.error instanceof McpConnectorError ? { error: state.error.message, errorCode: state.error.code }
+        : state.error instanceof McpVariableUnsetError ? { error: state.error.message, errorCode: "connection_failed" as const }
         : { error: MCP_CONNECTION_FAILED_MESSAGE, errorCode: "connection_failed" as const }),
     };
   }

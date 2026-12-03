@@ -57,7 +57,9 @@ export interface McpSilentOAuth {
 }
 
 export interface McpOAuthAuthorization {
-  /** The page the person opens to sign in, or nothing when the server is already signed in. */
+  /** The page the person opens to sign in. Flywheel's own sign-in always starts again without the stored tokens, so
+   *  it has no page only when the authorization server grants tokens without one. A server that uses Claude as its
+   *  client has no page when the Claude engine has signed it in already. */
   readonly url: string | undefined;
   readonly redirectUrl: string;
   complete(): Promise<void>;

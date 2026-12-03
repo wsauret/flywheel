@@ -47,7 +47,10 @@ export interface CliVerb extends CliVerbSummary {
 /** One `flywheel <noun>` a module contributes; the contribution id is the
  *  noun. Composition rejects two modules that claim one noun. */
 export interface CliNounContribution {
-  /** The line a missing or unknown verb answers. */
+  /** The noun's usage: help prints it to stdout, and a missing or unknown verb prints it to stderr. */
   readonly usage: string
+  /** Flags without a value that every verb accepts, which a person can also give before the verb. Dispatch hands
+   *  them to the verb with its other arguments. */
+  readonly leadingOptions?: readonly string[]
   readonly verbs: { readonly [verb: string]: CliVerb }
 }

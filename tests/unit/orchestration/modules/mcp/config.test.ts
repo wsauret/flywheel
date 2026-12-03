@@ -115,7 +115,17 @@ describe("MCP config", () => {
     const value = resolveMcpTemplate(["Bearer $", "{TOKEN}"].join(""), { TOKEN: "secret" });
     expect(Redacted.value(value)).toBe("Bearer secret");
     expect(String(value)).not.toContain("secret");
-    expect(() => resolveMcpTemplate(["$", "{MISSING}"].join(""), {})).toThrow("MISSING");
+    expect(() => resolveMcpTemplate(["$", "{MISSING}"].join(""), {})).toThrow("MCP environment variable is not set: MISSING");
+  });
+
+  it("uses the default of a :- template when the variable is not set or is empty, and redacts only real values", () => {
+    const template = `https://mcp.example/\${MCPPATH:-mcp}/\${TOKEN}`;
+    const substitutions: Redacted.Redacted<string>[] = [];
+    expect(Redacted.value(resolveMcpTemplate(template, { TOKEN: "t" }, substitutions))).toBe("https://mcp.example/mcp/t");
+    expect(substitutions.map(Redacted.value)).toEqual(["t"]);
+    expect(Redacted.value(resolveMcpTemplate(template, { MCPPATH: "", TOKEN: "t" }))).toBe("https://mcp.example/mcp/t");
+    expect(Redacted.value(resolveMcpTemplate(template, { MCPPATH: "v2", TOKEN: "t" }))).toBe("https://mcp.example/v2/t");
+    expect(Redacted.value(resolveMcpTemplate(`\${EMPTY:-}`, {}))).toBe("");
   });
 });
 

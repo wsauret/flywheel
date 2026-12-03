@@ -1,4 +1,5 @@
 import { Effect, Redacted, Schema } from "effect";
+import { McpVariableUnsetError } from "./errors.js";
 import type { ConfigOwnerIssue, ModuleConfigSection } from "../../config/schema/config-section.js";
 
 const defaultTrue = Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(true)));
@@ -179,16 +180,21 @@ export function resolveMcpConfig(config: McpConfig, projectRoot: string): McpRes
 type Environment = { readonly [K in string]: string | undefined };
 type RedactedMcpValue = string | number | boolean | bigint | symbol | null | undefined | object;
 
-const TEMPLATE = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
+/** `${VAR}`, or `${VAR:-default}`, which uses `default` when VAR is not set or is empty. */
+const TEMPLATE = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
 
+/** Expands the templates of one configured value, the only expander of MCP values. Each value read from `env` is
+ *  added to `substitutions`, so output can redact it; a default is configured text and is not added. Throws
+ *  `McpVariableUnsetError` for a variable without a default that `env` does not set. */
 export function resolveMcpTemplate(
   template: string,
   env: Environment,
   substitutions?: Redacted.Redacted<string>[],
 ): Redacted.Redacted<string> {
-  return Redacted.make(template.replace(TEMPLATE, (_match, name: string) => {
+  return Redacted.make(template.replace(TEMPLATE, (_match, name: string, fallback: string | undefined) => {
     const value = env[name];
-    if (value === undefined) throw new Error(`MCP environment variable is not set: ${name}`);
+    if (fallback !== undefined && (value === undefined || value === "")) return fallback;
+    if (value === undefined) throw new McpVariableUnsetError(name);
     substitutions?.push(Redacted.make(value));
     return value;
   }));

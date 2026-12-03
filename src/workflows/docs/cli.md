@@ -135,6 +135,9 @@ Run `flywheel <subcommand> --help` for the details of one subcommand.
 | `flywheel mcp status [--local]` | Show global or project-effective MCP servers and their state. |
 | `flywheel mcp list [--local]` | List global or project-effective MCP servers. |
 | `flywheel mcp remove <name> [--local]` | Confirm scoped removal and keep saved credentials. |
+| `flywheel mcp enable <name> [--local]` | Turn on an MCP server in all projects, or with --local in this project. |
+| `flywheel mcp disable <name> [--local]` | Turn off an MCP server in all projects, or with --local in this project. |
+| `flywheel mcp client <name> claude\|flywheel [--local]` | Set the MCP client of an HTTP server. |
 | `flywheel mcp import <path> [--local]` | Import servers into global or private project configuration. |
 
 ### `flywheel remote`
