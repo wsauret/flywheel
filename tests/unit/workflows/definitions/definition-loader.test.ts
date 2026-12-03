@@ -181,13 +181,15 @@ describe("loadWorkflowDefinitions", () => {
 
   it("reuses an inline brief's body and dependencies with a record-specific name", () => {
     write("test.yaml", workflowYaml("test-wf", ["brief: Do it.", "dependencies: [research]"])
-      + "\n  - phase: again\n    runs: work\n    name: Renamed\n");
+      + "\n  - phase: again\n    runs: work\n    name: Renamed\n  - phase: third\n    runs: work\n");
 
     const { results, errors } = load();
     expect(errors).toEqual([]);
     const workflow = results.get("test-wf");
     expect(authored(workflow, "again").procedure).toMatchObject({ name: "Renamed", dependencies: ["research"], body: "Do it." });
     expect(workflow && resolveWorkflowAgents(workflow).get("again")).toMatchObject({ name: "Renamed", dependencies: ["research"], body: "Do it." });
+    // A record that names no name and whose brief names none shows its own id.
+    expect(authored(workflow, "third").procedure).toMatchObject({ name: "third", body: "Do it." });
   });
 
   it("resolves an inline brief's output path relative to the workflow file", () => {

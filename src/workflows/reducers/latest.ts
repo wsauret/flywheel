@@ -61,7 +61,9 @@ function fitIssue(seed: Field, record: Field, at: string): string | undefined {
   return undefined;
 }
 
-/** Why the fields `seed` of one value can fail the closed fields `record`. */
+/** Why the fields `seed` of one value can fail the closed fields `record`.
+ *  At the top level, a seed may also hold a field that the record adds to
+ *  each entry, such as the `branch` of a dedupe entry. */
 function mapIssue(seed: FieldMap, record: FieldMap, prefix: string): string | undefined {
   for (const [key, field] of Object.entries(record)) {
     const declared = Object.hasOwn(seed, key) ? seed[key] : undefined;
@@ -69,8 +71,8 @@ function mapIssue(seed: FieldMap, record: FieldMap, prefix: string): string | un
     const issue = declared === undefined ? undefined : fitIssue(declared, field, `${prefix}${key}`);
     if (issue !== undefined) return issue;
   }
-  const extra = Object.keys(seed).find((key) => !Object.hasOwn(record, key));
-  return prefix !== "" && extra !== undefined ? `declares "${prefix}${extra}", which the record does not` : undefined;
+  const extra = Object.keys(seed).find((key) => !Object.hasOwn(record, key) && (prefix !== "" || !RECORD_FIELDS.some((field) => field === key)));
+  return extra === undefined ? undefined : `declares "${prefix}${extra}", which the record does not`;
 }
 
 function checkLatest(params: LatestParams, contracts: JoinContracts): string | undefined {
@@ -84,8 +86,8 @@ function checkLatest(params: LatestParams, contracts: JoinContracts): string | u
   if (seed === undefined) return undefined;
   // The record copies each declared item field from a seed item, and the
   // pinned record contract decodes it, so a seed field never allows a value
-  // that the record's field refuses. A seed field that the record does not
-  // declare is left out.
+  // that the record's field refuses, and a seed field that the record does
+  // not declare, which the record would drop without a word, is refused.
   const fit = mapIssue(seed.fields, list.fields, "");
   if (fit !== undefined) return `seed "${params.seed}" ${fit}`;
   const key = seed.fields[params.by];

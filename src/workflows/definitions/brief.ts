@@ -257,7 +257,7 @@ function loadBrief(
     return {
       briefId: briefId(retiredId ?? `${workflow.id}.${name}`, `${at(origin, workflow)} brief "${name}"`),
       procedure: {
-        name: record.keys.name ?? content.name,
+        name: record.keys.name ?? definer.name ?? record.definitionId,
         dependencies: content.dependencies,
         subagents: content.subagents,
         body: retiredId === undefined ? expandReferences(content.body, at(origin, workflow)) : retiredBody(content.body),

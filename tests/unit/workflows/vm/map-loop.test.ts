@@ -346,15 +346,15 @@ describe("a reader outside a repeat", () => {
   });
 
   it.each([
-    ["a seed whose item field allows a value that the record refuses", "sweep.kept", 'does not fit reducer "latest@1": seed "sweep.kept" allows "unknown" for "status", which the record does not', true],
-    ["a seed inside the repeat", "plan.targets", 'seed "plan.targets" must name a phase outside every repeat that runs before this one', false],
-    ["a seed that is not a list of objects", "sweep.failed", 'seed "sweep.failed" must name a list field of object items that declares max', false],
-  ])("refuses %s", (_name, seed, message, wider) => {
-    const document = mapLoopWith(seed, "deepen.items");
     // The sweep allows a status that the deepen entries do not.
-    const status = { type: "enum", values: ["explained", "unclear", "unknown"] };
-    const sweep = { ...sweepPhase, output: { summary: "The map.", fields: { entries: { ...entryList, of: { ...entryList.of, fields: { ...entryList.of.fields, status } } } } } };
-    expect(() => compile(wider ? { ...document, phases: [sweep, ...document.phases.slice(1)] } : document)).toThrow(message);
+    ["a seed whose item field allows a value that the record refuses", "sweep.kept", 'does not fit reducer "latest@1": seed "sweep.kept" allows "unknown" for "status", which the record does not', { status: { type: "enum", values: ["explained", "unclear", "unknown"] } }],
+    ["a seed whose item field the record does not declare", "sweep.kept", 'does not fit reducer "latest@1": seed "sweep.kept" declares "note", which the record does not', { note: { type: "string" } }],
+    ["a seed inside the repeat", "plan.targets", 'seed "plan.targets" must name a phase outside every repeat that runs before this one', undefined],
+    ["a seed that is not a list of objects", "sweep.failed", /seed "sweep\.failed" must name a list field of object items$/, undefined],
+  ])("refuses %s", (_name, seed, message, sweepFields) => {
+    const document = mapLoopWith(seed, "deepen.items");
+    const sweep = { ...sweepPhase, output: { summary: "The map.", fields: { entries: { ...entryList, of: { ...entryList.of, fields: { ...entryList.of.fields, ...sweepFields } } } } } };
+    expect(() => compile(sweepFields === undefined ? document : { ...document, phases: [sweep, ...document.phases.slice(1)] })).toThrow(message);
   });
 });
 

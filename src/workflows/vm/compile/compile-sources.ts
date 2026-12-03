@@ -248,7 +248,8 @@ export function resolveSources(
     if (repeatOf(source.location) !== undefined || source.location.topIndex >= at.topIndex) throw fail(`seed "${ref}" must name a phase outside every repeat that runs before this one`);
     const list = outputFields(source, undefined)?.find(({ key }) => key === field);
     const items = list?.of?.type === "object" ? list.of.fields : undefined;
-    if (list?.type !== "list" || items === undefined || list.max === undefined) throw fail(`seed "${ref}" must name a list field of object items that declares max`);
+    if (list?.type !== "list" || items === undefined) throw fail(`seed "${ref}" must name a list field of object items`);
+    if (list.max === undefined) throw fail(`seed "${ref}" names a list that declares no max; declare max on "${field}"`);
     return { contract: { name: `items of "${ref}"`, fields: items, max: list.max }, pinned: { nodeId: source.nodeId, field } };
   };
 

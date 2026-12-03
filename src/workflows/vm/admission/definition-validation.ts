@@ -187,8 +187,11 @@ function validatePhaseKeys(workflow: WorkflowDefinition, report: (message: strin
         if (phase[key] !== undefined) report(`${where} ${key} ${cause}; move ${key} beside each agent's brief`);
       }
     }
-    if (phase.label !== undefined && !headOfStream.has(phase)) report(`${where} label stands on a phase that is not over a list; label names the agent of each item of a phase over a list`);
-    if (phase.votes !== undefined && kind !== "list") report(`${where} votes stands on a phase that is not over a list; votes multiplies the agents of each item`);
+    // A phase with `over` beside `agents` is refused for that alone, so its
+    // label and votes are not reported as standing on a phase of agents.
+    const overBesideAgents = phase.over !== undefined && phase.agents !== undefined;
+    if (phase.label !== undefined && !headOfStream.has(phase) && !overBesideAgents) report(`${where} label stands on a phase that is not over a list; label names the agent of each item of a phase over a list`);
+    if (phase.votes !== undefined && kind !== "list" && !overBesideAgents) report(`${where} votes stands on a phase that is not over a list; votes multiplies the agents of each item`);
     if (phase.over !== undefined && !isStreamOver(phase.over) && kind === "list" && !headOfStream.has(phase)) {
       report(`${where} over "${phase.over}" names no list field of an earlier output; write "<phase>.<field>" or "${WORKFLOW_INPUT_SOURCE_ID}.<field>"`);
     }

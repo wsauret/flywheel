@@ -253,6 +253,10 @@ describe("validateDefinitionSet - phase keys", () => {
     expect(phaseMessages([phase("plan", { votes: 3 })])).toEqual([
       'Workflow "wf": Phase "plan" votes stands on a phase that is not over a list; votes multiplies the agents of each item',
     ]);
+    // The over beside agents is the one problem: label and votes stand on a phase over a list.
+    expect(phaseMessages([phase("plan", fields({ items })), phase("both", { over: "plan.items", label: "id", votes: 3, agents: ["one", "two"] })])).toEqual([
+      'Workflow "wf": Phase "both" over cannot stand beside agents; a phase holds named agents or one agent for each item, not both',
+    ]);
   });
 
   it("gates if only on a declared field whose value can be empty", () => {

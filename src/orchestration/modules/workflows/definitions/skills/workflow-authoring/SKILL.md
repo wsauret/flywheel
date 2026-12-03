@@ -46,7 +46,7 @@ For larger work, run several workflows. Run a workflow after another only when i
 
 ## 4. The file
 
-The file is one YAML document that the launch decodes strictly: an unknown key, a missing key, or a value of the wrong type refuses it and names the key path. The file is self-contained data: write each brief, output contract, and `input` contract inline.
+The file is one YAML document that the launch decodes strictly: an unknown key, a missing key, or a value of the wrong type refuses it and names the key path, and the launch runs no other check until the file decodes. The file is self-contained data: write each brief, output contract, and `input` contract inline.
 
 - `id`: the workflow id.
 - `name`: the display name. `description` is optional text.
@@ -133,23 +133,21 @@ A phase of one agent, a named agent in its long form, and a phase over a list ar
 | `reads` | Earlier outputs for this agent, by phase or agent id (section 7). |
 | `retry` | `{ max, stuck }`: `max` attempts in all, so `max: 1` never retries; `stuck: true` stops when the failure repeats word for word. |
 | `max_llm_calls` | LLM calls per run: an integer of at least 1, or `none`. A named agent's value wins. |
-| `model` | A model id, or a tier name `cheap`, `mid`, or `powerful`, that the account can serve. |
+| `model` | A model id, or a tier name `cheap`, `mid`, or `powerful`. Unchecked at launch: an agent whose model no account offers fails. |
 | `effort` | `low`, `medium`, `high`, `xhigh`, `max`, or `ultra`, that the agent's model supports. |
 
 A brief is inline only. Declare each key marked "Beside `brief`" next to it. Another record reuses that declaration with `runs: <name>`. The brief id is `<workflowId>.<name>` and names its model seat, `brief.<briefId>`. Flywheel refuses a brief name that the file does not hold. To compose a skill, write the brief inline and add `dependencies: [<id>]`; `runs: skill:<id>` is refused.
 
 Every agent gets the same tools and system prompt, so siblings share one prompt cache; a brief whose agent must not change project files says so.
 
-Call `models` before setting `model` or `effort`. Read `rows` in `columns` order. Use `id` or `tiers`; `workflowAgentDefault` gives the default. Rows give provider, release date, knowledge cutoff, input/cached-input/output prices (USD/1M), efforts, and context tokens; null is unknown.
-
-Join `modelTiers` by model id and effort. `qualityTier`, `speedTier`, and `costTier` range from 1 to 10; higher means better quality, faster speed, or lower cost.
+Call `models` before setting `model` or `effort`, and read its rows as its notes state. Use `id` or `tiers`; `workflowAgentDefault` gives the default.
 
 Trade quality against cost and speed. Authored fields are defaults a person can change. Unset fields never use the chat's model; they follow
 {{if:subagent}}
 persona settings, then
 {{end}}
 Workflow Agent.
-Availability can change; launch reports each agent's actual pair.
+The launch reports each agent's actual pair.
 
 ### Output fields
 
@@ -205,7 +203,7 @@ An agent outside a list that fails after its `retry` fails its phase once its ot
 
 ### Conditions
 
-- `if: <name>` runs the phase only when that phase or agent completed. `if: <name>.<field>` runs it only when that field of its output is not empty.
+- `if: <name>` runs the phase only when that phase or agent completed. `if: <name>.<field>` runs it only when that field of its output is not empty, so it must be a `string`, `list`, `path`, `object`, `variant`, or `nullable` field, as for `repeat.while`.
 - A phase that does not run is skipped, not failed, and a phase whose `if` names a skipped phase is skipped too.
 - `if` names an earlier phase or agent, and a phase outside a repeat cannot test a phase inside it.
 
@@ -257,7 +255,7 @@ A join is not correct for a transform of each item, or because the phases feel s
 
 The worst case is the most attempts that the run can hold. Count each agent and named agent once, and each phase over a list as its items times the phases of its stream, times its `votes`. A list counts its items as section 5 states, and `references/reducers.md` states the `max` of each join output. A phase with `if` counts as if it runs, `retry` counts `max` attempts per agent, a `while` repeat counts `max` rounds, an `each` repeat one round for each item, and a reassess up to `max_inserts`. The review-changes example with 20 files counts 20 reviews, 20 x 20 = 400 checks, and 1 report: 421.
 
-`guardrails.max_attempts` caps the worst case of one run; a file that a chat launches needs none. A worst case over the ceiling is refused: set a lower list `max` to fit.
+Without `guardrails.max_attempts`, the worst case is the run's limit and must fit the ceiling: set a lower list `max`. A declared `max_attempts` can be below the worst case: the launch refuses only queued attempts above it, a retry that does not fit fails its agent, and a list or round that does not fit fails the run.
 
 Attempts that wait on no other run at the same time. Declare `guardrails.max_parallel` only when the agents must not overlap, such as `max_parallel: 1`.
 
@@ -298,6 +296,6 @@ Make each agent's decision bounded and independently verifiable. Resolve a share
 
 ## 13. Launch, edit, and diagnose
 
-The launch decodes, admits, and verifies the file before any agent starts. It refuses only a file that cannot run, such as an unknown key or reference, a reference to an output that does not finish first, a contract or join that does not fit, a record that asks for more than your chat has, or a worst case over the ceiling. A refused launch starts nothing and lists each problem with its key path. Fix every problem, then launch again.
+The launch decodes, admits, and verifies the file before any agent starts. It refuses only a file that cannot run, such as an unknown key or reference, a reference to an output that does not finish first, a contract or join that does not fit, a record that asks for more than your chat has, or a limit of section 9. A refused launch starts nothing and lists each problem with its key path. Fix every problem, then launch again.
 
 Anything else that the launch finds, such as a retired key or a default `max`, is a warning that the run lists as it starts: fix it before the next launch. A run resumes from its recorded facts, so a later edit of the file never changes it. Before you explain an empty or unexpected result, read what the run recorded, by the run id that the launch names: `flywheel workflow verify --workflow <run>` prints each join with what it kept and dropped, and `flywheel events search --session <run> --type handoff.written --limit 0 --json` prints each handoff in full.
