@@ -567,8 +567,10 @@ describe("sole-source availability", () => {
       expect(copy.message).not.toMatch(/before dispatch|automatic/i);
       // The unheld candidate rechecks after the safe interval, so the held one's shorter bound is the earliest.
       expect(error.recovery).toEqual({ kind: "at", atMs: held.exhaustion.resetsAtMs, hold: { kind: "recheck" } });
-      // A provider-stated outage beside the lost connection is missing capacity, so the run waits for it.
-      expect(error.requestFault).toBeUndefined();
+      // The route that can serve now lost its connection, so the run counts a fresh attempt, and once those are
+      // spent it waits for capacity beside the held candidate (PI-AGENT-118).
+      expect(error.requestFault).toBe("connection");
+      expect(error.heldRoutes).toBe(true);
     } finally {
       await owner.dispose();
     }

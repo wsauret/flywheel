@@ -828,7 +828,9 @@ function exhaustedChainError(model: string, skipped: readonly SkippedCandidate[]
     copy: exhaustedProvidersCopy(candidates),
     recovery,
     unserved: { model, reason: recovery.kind !== "at" ? "unavailable" : recovery.hold.kind === "usage_limit" ? "spent" : recovery.hold.kind === "rate_limit" ? "rate_limited" : "unavailable" },
-    ...(requestFault === undefined ? {} : { requestFault }),
+    // A network fault beside held candidates leaves a run whose fresh attempts are spent waiting for capacity
+    // (PI-AGENT-118).
+    ...(requestFault === undefined ? {} : { requestFault, ...(candidates.some((candidate) => candidate.held) ? { heldRoutes: true as const } : {}) }),
     ...(detail === undefined ? {} : { detail }),
   });
 }

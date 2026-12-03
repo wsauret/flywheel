@@ -45,7 +45,11 @@
  * - Any other fault can clear. The run continues after a pause of 5 s, 10 s,
  *   20 s, 40 s, 80 s, and 160 s, and the seventh fault in a row ends it. A run
  *   that served a model request starts the count over, so only six fresh
- *   attempts in a row with no served request end the run.
+ *   attempts in a row with no served request end the run. A walk whose routes
+ *   that can serve now lost their connection or stalled is such a fault, also
+ *   when the model's other routes are spent. When a spent route of the model
+ *   then exists, the seventh fault does not end the run: the run waits for
+ *   capacity and checks again as PI-MODEL-039 states (PI-AGENT-118).
  *
  * A wait shows as one status notice that names the agent and when it
  * continues, and a capacity wait also names the model and why it cannot
@@ -260,9 +264,13 @@ export function createUnattendedRecovery(deps: UnattendedRecoveryDeps): Unattend
     return true
   }
 
-  async function freshAttempt(failure: AgentFailureReason, signal: AbortSignal): Promise<NextRun | null> {
+  /** Pauses and runs again, until the streak passes its limit: the run then
+   *  waits for capacity until `capacityAt` when a spent route exists, or
+   *  fails without one. */
+  async function freshAttempt(failure: AgentFailureReason, signal: AbortSignal, capacityAt?: Extract<ProviderRecovery, { kind: "at" }>): Promise<NextRun | null> {
     streak += 1
     if (streak > UNATTENDED_ATTEMPT_LIMIT) {
+      if (capacityAt !== undefined) return await capacityWait(failure, capacityAt, signal)
       record("fail", failure)
       return null
     }
@@ -348,9 +356,9 @@ export function createUnattendedRecovery(deps: UnattendedRecoveryDeps): Unattend
       switch (failure.kind) {
         case "api_error":
           switch (failure.recovery.kind) {
-            // Only a stall or a lost connection refused the request, so no
-            // capacity is missing and the attempt counts (PI-AGENT-118).
-            case "at": return failure.requestFault === undefined ? await capacityWait(failure, failure.recovery, signal) : await freshAttempt(failure, signal)
+            // The routes that can serve now only stalled or lost their
+            // connection, so the attempt counts (PI-AGENT-118).
+            case "at": return failure.requestFault === undefined ? await capacityWait(failure, failure.recovery, signal) : await freshAttempt(failure, signal, failure.heldRoutes ? failure.recovery : undefined)
             case "retry": return await freshAttempt(failure, signal)
             case "none": break
           }

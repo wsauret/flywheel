@@ -16,6 +16,7 @@ export function toFailureReason(error: AgentRuntimeError): AgentFailureReason {
       candidatesExhausted: true,
       ...(error.unserved === undefined ? {} : { unserved: error.unserved }),
       ...(error.requestFault === undefined ? {} : { requestFault: error.requestFault }),
+      ...(error.heldRoutes === true ? { heldRoutes: true as const } : {}),
     }
     case "TransientDisconnect": return { kind: "transient_disconnect", message: error.message }
     case "StreamStalled": return { kind: "stream_stalled", message: error.message, attribution: error.attribution }

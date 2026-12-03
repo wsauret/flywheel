@@ -7,7 +7,8 @@ import { classifyAnthropicError } from "../../../../../../src/orchestration/agen
 import { AllCandidatesExhaustedError } from "../../../../../../src/orchestration/agent-runtime/llm/errors.js";
 import { createProviderAvailability } from "../../../../../../src/orchestration/agent-runtime/llm/routing/provider-availability.js";
 import { toFailureReason } from "../../../../../../src/orchestration/agent-runtime/runner/errors.js";
-import { chain, fakeClient, requestEvents, sleepRecorder, subscriptionCandidate, textDelta, textStream, throwingStream } from "../_provider-chain-harness.js";
+import { createUnattendedRecovery } from "../../../../../../src/orchestration/agent-runtime/runner/unattended-recovery.js";
+import { chain, expectSafeRecheck, fakeClient, requestEvents, singletonCandidate, sleepRecorder, subscriptionCandidate, textDelta, textStream, throwingStream } from "../_provider-chain-harness.js";
 
 describe("a spent model window on one account", () => {
   // The answer observed when one account spent the weekly window of one model: a 429 whose retry-after is the reset.
@@ -87,5 +88,31 @@ describe("a spent model window on one account", () => {
     // The agent's recovery waits for that reset (`unattended-recovery.ts` waits on a stated usage limit).
     expect(toFailureReason(error)).toMatchObject({ kind: "api_error", recovery: { kind: "at", atMs: error.recovery.atMs, hold: { kind: "usage_limit", stated: true } }, unserved: { model: "fable", reason: "spent" } });
     expect(owner.forCandidates("profile", [loginA]).serviceStanding("claude_agent_sdk").kind).toBe("live");
+  });
+
+  test("when the only account that is not spent loses its connection, the failure is a network fault, so an unattended agent tries again after a short pause instead of waiting for the reset (PI-AGENT-118)", async () => {
+    const owner = createProviderAvailability();
+    const apiKey = singletonCandidate("anthropic_api");
+    const client = chain({
+      model: "fable",
+      family: "anthropic",
+      candidates: [loginA, apiKey],
+      availability: owner.forCandidates("profile", [loginA, apiKey], () => ["fable"]),
+      sleep: sleepRecorder().sleep,
+      build: async (provider) => fakeClient(provider, throwingStream(provider === "anthropic_api" ? new Error("ECONNRESET") : spentWindow())),
+    });
+    const before = Date.now();
+    const error = await requestEvents(client).then(() => { throw new Error("expected the request to reject") }, (thrown: unknown) => thrown);
+    if (!(error instanceof AllCandidatesExhaustedError)) throw new Error("expected aggregate exhaustion");
+    expectSafeRecheck(error, before);
+    expect(error.requestFault).toBe("connection");
+    expect(error.heldRoutes).toBe(true);
+    const slept: number[] = [];
+    const recovery = createUnattendedRecovery({
+      sessionId: "workflow", runId: "attempt", caller: "workflow-agent", agentName: "Work", onNotice: () => {},
+      sleep: async (ms) => { slept.push(ms) },
+    });
+    expect(await recovery.recover(toFailureReason(error), 0, new AbortController().signal)).toEqual({});
+    expect(slept).toEqual([5_000]);
   });
 });

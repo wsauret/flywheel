@@ -152,19 +152,25 @@ export class AllCandidatesExhaustedError extends Schema.TaggedError<AllCandidate
   readonly recovery: ProviderRecovery;
   /** The model that could not serve and why, which a wait for it states (PI-MODEL-063). */
   readonly unserved?: UnservedModel;
-  /** Set when every candidate that waiting can clear failed only because its
-   *  response stalled or its connection dropped, and no shared gate holds it:
-   *  no capacity is missing, so an unattended caller counts the failure as a
-   *  fresh attempt instead of waiting for `recovery` (PI-AGENT-118). It is
-   *  `stall` when any of those candidates stalled. */
+  /** Set when every candidate that waiting can clear and that no shared gate
+   *  holds failed only because its response stalled or its connection
+   *  dropped: the routes that can serve now failed on the network, so an
+   *  unattended caller counts the failure as a fresh attempt instead of
+   *  waiting for `recovery` (PI-AGENT-118). It is `stall` when any of those
+   *  candidates stalled. */
   readonly requestFault?: RequestFault;
+  /** Set with `requestFault` when a shared gate, such as a spent limit,
+   *  holds another candidate. An unattended caller whose fresh attempts are
+   *  spent then waits for `recovery` instead of failing (PI-AGENT-118). */
+  readonly heldRoutes?: true;
 
-  constructor(input: { message: string; detail?: string; copy?: ProviderErrorCopy; recovery: ProviderRecovery; unserved?: UnservedModel; requestFault?: RequestFault }) {
+  constructor(input: { message: string; detail?: string; copy?: ProviderErrorCopy; recovery: ProviderRecovery; unserved?: UnservedModel; requestFault?: RequestFault; heldRoutes?: true }) {
     super({ message: input.message, ...(input.detail === undefined ? {} : { detail: input.detail }) });
     this.copy = input.copy;
     this.recovery = input.recovery;
     if (input.unserved !== undefined) this.unserved = input.unserved;
     if (input.requestFault !== undefined) this.requestFault = input.requestFault;
+    if (input.heldRoutes === true) this.heldRoutes = true;
   }
 }
 

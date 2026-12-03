@@ -142,14 +142,16 @@ export function exhaustedProvidersRecovery(candidates: readonly { readonly cause
   return { kind: "none" };
 }
 
-/** The fault of a request that every candidate refused, when it rests on no missing capacity: each candidate that
- *  waiting can clear failed by a stall or a lost connection, and no shared gate (`held`) holds it. Its recheck bound
- *  is then this request's own, and a run that waited for it without counting would wait again after every stall
- *  (PI-AGENT-118). It is `stall` when any of those candidates stalled. */
+/** The fault of a request that every candidate refused, when the candidates that could serve now failed on the
+ *  network: at least one candidate that waiting can clear has no shared gate (`held`) that holds it, and each such
+ *  candidate failed by a stall or a lost connection. A held candidate, such as a spent limit, does not count, so the
+ *  fault stands also when the model's other routes are spent. The recheck bound of the unheld candidates is then this
+ *  request's own, and a run that waited for it without counting would wait again after every stall (PI-AGENT-118).
+ *  It is `stall` when any of those candidates stalled. */
 export function exhaustedRequestFault(candidates: readonly { readonly cause: ProviderUnavailableCause; readonly held: boolean }[]): RequestFault | undefined {
-  const waitable = candidates.filter((candidate) => waitingClears(candidate.cause));
-  if (waitable.length === 0 || !waitable.every((candidate) => !candidate.held && (candidate.cause === "stall" || candidate.cause === "connection"))) return undefined;
-  return waitable.some((candidate) => candidate.cause === "stall") ? "stall" : "connection";
+  const servable = candidates.filter((candidate) => !candidate.held && waitingClears(candidate.cause));
+  if (servable.length === 0 || !servable.every((candidate) => candidate.cause === "stall" || candidate.cause === "connection")) return undefined;
+  return servable.some((candidate) => candidate.cause === "stall") ? "stall" : "connection";
 }
 
 /** Renders request-local evidence after routing ends. Causes and hold bounds

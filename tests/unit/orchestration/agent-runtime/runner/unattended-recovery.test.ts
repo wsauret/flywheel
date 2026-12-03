@@ -348,6 +348,31 @@ describe("unattended recovery", () => {
     })
   }
 
+  it("runs again after the growing pauses when the routes that can serve lost their connection beside a spent route, then waits for the request's own recheck instead of failing (PI-AGENT-118)", async () => {
+    captureRecords()
+    const clock = fakeClock()
+    const arms: number[] = []
+    const capacity: CapacityWaitAuthority = { arm: async (atMs) => { arms.push(atMs) }, withdraw: async () => {}, settle: async () => {}, whileWaiting: () => () => {} }
+    const recovery = policy(clock, { capacity })
+    const paused = PAUSES.reduce((sum, ms) => sum + ms, 0)
+    // The seventh walk states its own safe recheck, not the spent route's reset a day later.
+    const recheckAtMs = NOW + paused + 300_000
+    const failure: AgentFailureReason = { ...stallExhausted, requestFault: "connection", heldRoutes: true }
+    const seventh: AgentFailureReason = { ...failure, recovery: { kind: "at", atMs: recheckAtMs, hold: { kind: "recheck" } } }
+    const results = [...Array.from({ length: 6 }, () => result(failure)), result(seventh), completed]
+    let runs = 0
+    const settled = await runWithResilience(async () => results[runs++]!, { recover: recovery.recover })
+
+    expect(settled.terminal.kind).toBe("completed")
+    expect(runs).toBe(8)
+    expect(clock.slept).toEqual([...PAUSES, ...chunks(300_000)])
+    expect(arms).toEqual([recheckAtMs])
+    expect(recoveryRecords()).toEqual([
+      ...PAUSES.map((delayMs, index) => record({ decision: "restart", failure: "api_error", streak: index + 1, delayMs, served: 0 })),
+      record({ decision: "wait", failure: "api_error", streak: 7, delayMs: 300_000, hold: "recheck", served: 0 }),
+    ])
+  })
+
   it("starts the count over after a run that served a request", async () => {
     const clock = fakeClock()
     const recovery = policy(clock)

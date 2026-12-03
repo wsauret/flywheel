@@ -400,7 +400,7 @@ The completion gives the parent each agent's result in workflow order, labeled b
 
 ## PI-AGENT-118: An unattended agent recovers from provider faults on its own
 
-A workflow agent, subagent, or headless task recovers from provider faults alone, waits while its model's access is checked, and never asks the person to act. A fault that only a person can fix, such as a rejected request, an unconfigured model, or an unrepairable content refusal, ends the agent at once. When a fault can clear, such as a stall, dropped connection, overload, unexplained failure, or stopped engine, the agent continues its recorded conversation on a fresh attempt after a growing pause. The agent fails only after six fresh attempts in a row fail without a served request.
+A workflow agent, subagent, or headless task recovers from provider faults alone, waits while its model's access is checked, and never asks the person. A fault that only a person can fix, such as a rejected request or an unrepairable content refusal, ends the agent at once. A fault that can clear, such as a dropped connection, gets a fresh attempt after a growing pause, also when other routes are spent. After six failed attempts in a row with no served request, the agent fails, unless a spent route states when it serves again; then it waits for capacity (PI-MODEL-039).
 
 ## PI-AGENT-030: Headless chat speaks the Agent Client Protocol
 
