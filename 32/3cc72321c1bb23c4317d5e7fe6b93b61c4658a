@@ -1,0 +1,44 @@
+src/cli/subcommands.ts
+  h_4b47e9e4a8b456 33-55,57-58,222,233,256-260,263-265,280,293
+src/orchestration/module-contract/cli-contribution.ts
+  h_4b47e9e4a8b456 50,52-54
+src/orchestration/modules/mcp/cli/args.ts
+  h_4b47e9e4a8b456 27-28,33,38,41-45,48-51,54-58,60-61,70-82,91-92,103-104,106-109,113-117,119-139,144-167,170,210-213,234,243
+src/orchestration/modules/mcp/cli/mcp.ts
+  h_4b47e9e4a8b456 8,12,14,26-27,29,79,84-85,87-88,90,95-97,105-108,110,118,123,126-136,147,162-165,225-226,231-370,401,460-461,463-465
+src/orchestration/modules/mcp/config-mutation.ts
+  h_4b47e9e4a8b456 115-133
+src/orchestration/modules/mcp/config.ts
+  h_4b47e9e4a8b456 2,183-184,186-188,194,196-197
+src/orchestration/modules/mcp/errors.ts
+  h_4b47e9e4a8b456 64-72
+src/orchestration/modules/mcp/manager/manager.ts
+  h_4b47e9e4a8b456 10,49
+src/orchestration/modules/mcp/module.ts
+  h_4b47e9e4a8b456 58,65-67
+src/orchestration/modules/mcp/oauth/oauth.ts
+  h_4b47e9e4a8b456 60-62
+src/workflows/docs/cli.md
+  h_4b47e9e4a8b456 138-140
+tests/unit/cli/module-nouns.test.ts
+  h_4b47e9e4a8b456 102,107,109-113,118-141
+tests/unit/orchestration/modules/mcp/cli/args.test.ts
+  h_4b47e9e4a8b456 35-38,110-138,163-189,284,291,294,296-302
+tests/unit/orchestration/modules/mcp/cli/import.test.ts
+  h_4b47e9e4a8b456 67,76-78,156,173-248,313
+tests/unit/orchestration/modules/mcp/config-mutation.test.ts
+  h_4b47e9e4a8b456 88,92,143,146-147
+tests/unit/orchestration/modules/mcp/config.test.ts
+  h_4b47e9e4a8b456 118-128
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "323cc72321c1bb23c4317d5e7fe6b93b61c4658a",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
