@@ -1,0 +1,102 @@
+docs/architecture.md
+  h_4b47e9e4a8b456 483
+src/infra/substrate/store/fact-retention-registry.ts
+  h_4b47e9e4a8b456 303
+src/orchestration/app-service/definitions/commands/command-host.ts
+  h_4b47e9e4a8b456 40-42,47
+src/orchestration/app-service/definitions/commands/command-invoke-service.ts
+  h_4b47e9e4a8b456 9,27,69,78,83-84,89
+src/orchestration/app-service/supervisor/actor/session-chat-durability.ts
+  h_4b47e9e4a8b456 149-150
+src/orchestration/modules/experiments.ts
+  h_4b47e9e4a8b456 9-10,84,91-96,98
+src/orchestration/modules/experiments/charter.ts
+  h_4b47e9e4a8b456 1,15-20,31-32,37-44,57-67,84,103-124
+src/orchestration/modules/experiments/definitions/skills/experiment-charter/SKILL.md
+  h_4b47e9e4a8b456 2,4,9,11,13,15,17-40,44,59-61,63,65,81,89,97,101,105,107,109,111,113
+src/orchestration/modules/experiments/definitions/skills/experiment-finalize/SKILL.md
+  h_4b47e9e4a8b456 6,22,24,36,38-42
+src/orchestration/modules/experiments/definitions/skills/experiment-finalize/references/gaming-audit.md
+  h_4b47e9e4a8b456 7
+src/orchestration/modules/experiments/experiment-command.ts
+  h_4b47e9e4a8b456 4,7-8,13,33-35,40-46,62-72,93-110,113-114,117-119,122-123,136
+src/orchestration/modules/experiments/finalize-child-run.ts
+  h_4b47e9e4a8b456 12,22-24,63-67,70,110-120,126-128,130,137,167,171-172,190-192,200-202,229-236,238-240,245-247,249-250,253,257-280,351-376
+src/orchestration/modules/experiments/git/git-worktree.ts
+  h_4b47e9e4a8b456 1,3-5,9,16-18,23-33,39-123
+src/orchestration/modules/experiments/runtime.ts
+  h_4b47e9e4a8b456 15,17,64-66,89,96,108,113,115,117-121,139,148-149,154
+src/orchestration/modules/experiments/state/facts.ts
+  h_4b47e9e4a8b456 103-115,133,142
+src/orchestration/modules/experiments/state/projection.ts
+  h_4b47e9e4a8b456 9,19,23,32-38,63-64,100-101,128,159-162,178-179
+src/orchestration/modules/experiments/tools/init-experiment.ts
+  h_4b47e9e4a8b456 2,28-30,33,35,41-42,44-45,48-52,66,70-72,80-89,95,130-131,137,160,177-178
+src/orchestration/modules/experiments/tools/log-experiment.ts
+  h_4b47e9e4a8b456 8,15-16,32,45-46,51,122
+src/orchestration/modules/experiments/tools/run-experiment.ts
+  h_4b47e9e4a8b456 36-41,57,71
+src/orchestration/modules/experiments/upstream-ledger.json
+  h_4b47e9e4a8b456 307,320,380-395,423,438,448,461-504
+src/orchestration/session-store/store.ts
+  h_4b47e9e4a8b456 6-7,218-229,387
+src/orchestration/session-store/types.ts
+  h_4b47e9e4a8b456 2,236-240
+src/protocol/client/chat/questions/question-settlement.ts
+  h_4b47e9e4a8b456 20-22
+src/tui/components/composer/question-dock-form.ts
+  h_4b47e9e4a8b456 86-91,94
+tests/helpers/module-kernel.ts
+  h_4b47e9e4a8b456 63
+tests/unit/orchestration/app-service/_frontend-projection-fixtures.ts
+  h_4b47e9e4a8b456 195
+tests/unit/orchestration/app-service/app-service-doubles.ts
+  h_4b47e9e4a8b456 284
+tests/unit/orchestration/app-service/definitions/commands/command-invoke-service.test.ts
+  h_4b47e9e4a8b456 3-4,63-75,228-240,314-315,317-318,331-333,335,339-340,384-385,392
+tests/unit/orchestration/modules/experiments/charter.test.ts
+  h_4b47e9e4a8b456 47,51-64
+tests/unit/orchestration/modules/experiments/chat-observer.test.ts
+  h_4b47e9e4a8b456 18-19
+tests/unit/orchestration/modules/experiments/experiment-command.test.ts
+  h_4b47e9e4a8b456 45-46,53-54,56-57,61-66,79,83,88-89,92-116,121-134,140,173,175
+tests/unit/orchestration/modules/experiments/experiment-skills.test.ts
+  h_4b47e9e4a8b456 7,55,62-79,122-127,162,166-167,172,212,266-267,282,288,340-341,413-431,446,456-515
+tests/unit/orchestration/modules/experiments/finalize-grant-exposure.test.ts
+  h_4b47e9e4a8b456 42,47
+tests/unit/orchestration/modules/experiments/git/git-worktree.test.ts
+  h_4b47e9e4a8b456 1-3,5-6,8-9,12-15,17-26,28-32,34-46,50-130
+tests/unit/orchestration/modules/experiments/state/projection.test.ts
+  h_4b47e9e4a8b456 142-152
+tests/unit/orchestration/modules/experiments/tools/init-experiment.test.ts
+  h_4b47e9e4a8b456 1,47-49,51,54,62,105,109-152
+tests/unit/orchestration/modules/experiments/tools/log-experiment.test.ts
+  h_4b47e9e4a8b456 30-31,75-93
+tests/unit/orchestration/modules/experiments/tools/run-experiment.test.ts
+  h_4b47e9e4a8b456 16-17,43,96-111,252,269,275,285,291,303,326,344,363,371
+tests/unit/orchestration/session-store/session-store.test.ts
+  h_4b47e9e4a8b456 349-375
+tests/unit/orchestration/workflow-host/_workflow-controller-fixtures.ts
+  h_4b47e9e4a8b456 85
+tests/unit/tui/components/composer/question-dock-form-keys.test.ts
+  h_4b47e9e4a8b456 41-66
+tests/unit/tui/components/composer/question-dock-form.test.ts
+  h_4b47e9e4a8b456 45-64
+tests/unit/workflows/built-in-skills.test.ts
+  h_4b47e9e4a8b456 267-268
+webview/src/app/composer/questions/question-panel.test.ts
+  h_4b47e9e4a8b456 58-70
+webview/src/app/composer/questions/question-panel.tsx
+  h_4b47e9e4a8b456 19-25,36-37,40,55,111
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "bae42cfbc89f524fb0257734cccd9dc3f4908ad2",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
