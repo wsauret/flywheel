@@ -1,0 +1,30 @@
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 165-176,419
+src/orchestration/app-service/definitions/commands/kernel-commands.ts
+  h_4b47e9e4a8b456 4,84
+src/orchestration/app-service/headless/acp-chat.ts
+  h_4b47e9e4a8b456 13,26-30,54-56,178,194,266-268,301-302,318-319,322,418-424,557,590-595,597-605,650
+src/orchestration/app-service/mutations/chat-mutations.ts
+  h_4b47e9e4a8b456 7,96
+src/protocol/rpc/acp.ts
+  h_4b47e9e4a8b456 125-126,240-243,255
+src/protocol/runtime/app-service-types.ts
+  h_4b47e9e4a8b456 383-386
+src/tui/hooks/use-chat-mode.ts
+  h_4b47e9e4a8b456 1,68
+tests/unit/orchestration/app-service/headless/_acp-fixture.ts
+  h_4b47e9e4a8b456 4,63-65,81-82,204-207,213
+tests/unit/orchestration/app-service/headless/acp-chat.test.ts
+  h_4b47e9e4a8b456 8-10,36,286,298-300,307,311-363
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "004595cd50c59c1014f49559ff82eb6308248427",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
