@@ -380,6 +380,10 @@ interface FrontendAgentInputAnswers {
 }
 export const SHORT_TITLE_MAX_CHARS = 14
 
+/** The error of a `chat.compact` that found no context to compact. Clients
+ *  show it as a notice, not as a failure. */
+export const NO_COMPACTION_CONTEXT = "No active context to compact yet"
+
 /** Preserve an explicit compact title; absent and legacy empty titles use the original title's first 14 characters. */
 export function effectiveSessionShortTitle(title: string, shortTitle?: string): string {
   return shortTitle || title.slice(0, SHORT_TITLE_MAX_CHARS)

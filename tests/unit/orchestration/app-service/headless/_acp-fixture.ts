@@ -1,7 +1,7 @@
 import { realpathSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { PassThrough } from "node:stream"
-import type { FrontendEvent, FrontendMutation, FrontendOutputBlock, RuntimeClient } from "../../../../../src/protocol/runtime/app-service-types.js"
+import { NO_COMPACTION_CONTEXT, type FrontendEvent, type FrontendMutation, type FrontendOutputBlock, type RuntimeClient } from "../../../../../src/protocol/runtime/app-service-types.js"
 import type { BudgetView } from "../../../../../src/protocol/session/budget-protocol-types.js"
 import { blockIdentity } from "../../../../../src/protocol/transcript/block-identity.js"
 import type { AcpElicitationReply, AcpResult, AcpSessionUpdate } from "../../../../../src/protocol/rpc/acp.js"
@@ -60,6 +60,9 @@ const MODELS = [
 ] as const
 export const CHAT = { kind: "role", roleId: "chat" } as const
 
+/** The description the runtime's command catalog gives the compact command. */
+export const COMPACT_DESCRIPTION = "Compact the conversation context"
+
 /** The model and effort of the session's chat seat. */
 interface Seat {
   readonly model: string
@@ -75,6 +78,8 @@ interface FixtureOptions {
   readonly asks?: PendingQuestionView
   /** The saved chat already waits on its question. */
   readonly waiting?: boolean
+  /** The chat has no context to compact, so a compaction is refused. */
+  readonly noContext?: boolean
 }
 
 /** A root chat whose turns a test scripts: `onTurn` runs for every message
@@ -196,11 +201,16 @@ export function acpFixture(onTurn: (turn: { readonly command: FrontendMutation; 
       }),
       roleSnapshot: async ({ sessionIds }) => ({ snapshotPosition: 0, views: sessionIds.map((sessionId) => ({ sessionId, view: { assignments: { chat: seat }, serving: { slot: CHAT, selection: seat } } })) }),
       moduleSnapshot: async () => ({ snapshotPosition: 0, capabilities: modulesView() }),
+      commandCatalog: async () => ({ snapshotPosition: 0, revision: 1, offCommands: [], builtInCommands: [
+        { id: "new", title: "New chat", description: "Start a new chat session", aliases: [], opens: "new-chat" },
+        { id: "compact", title: "Compact conversation", description: COMPACT_DESCRIPTION, aliases: [] },
+      ] }),
     }),
     dispatch: recordedDispatch((command) => { calls.push(command) }, runtimeDispatch({
       "chat.open": async () => ({ ok: true, sessionId: "root" }),
       "session.activate": async () => ({ ok: true, sessionId: "root" }),
       "session.send": turn,
+      "chat.compact": async (command) => options.noContext ? { ok: false, error: NO_COMPACTION_CONTEXT } : await turn(command),
       "question.answer": turn,
       "question.cancel": turn,
       "chat.interrupt": async () => { interrupt(); return { ok: true, sessionId: "root" } },

@@ -10,7 +10,7 @@ import {
   type AcpConfigOption, type AcpElicitationReply, type AcpStopReason, type AcpStreamed, type JsonRpcId,
 } from "../../../protocol/rpc/acp.js"
 import type { ChatSettlementOutcome, ChatTurnEnding } from "../../../protocol/session/chat-settlement-protocol-types.js"
-import type { FrontendEvent, FrontendMutation, FrontendOutputBlock, RuntimeEventFrame } from "../../../protocol/runtime/app-service-types.js"
+import { NO_COMPACTION_CONTEXT, type FrontendEvent, type FrontendMutation, type FrontendOutputBlock, type RuntimeEventFrame } from "../../../protocol/runtime/app-service-types.js"
 import { blockIdentity } from "../../../protocol/transcript/block-identity.js"
 import { isBudgetPayload } from "../../../protocol/session/budget-protocol-types.js"
 import { createTranscriptStore, type TranscriptStore } from "../../../protocol/client/chat/transcript/transcript-store.js"
@@ -23,7 +23,11 @@ import type { HeadlessChatChannel, HeadlessChatFraming } from "./headless-chat-c
 const GAP_PAGE = { maxBlocks: 200, maxBytes: 4 * 1024 * 1024, includeThinkingContent: true } as const
 
 /** A command that starts a turn of the session. */
-type TurnCommand = Extract<FrontendMutation, { readonly type: "session.send" | "question.answer" | "question.cancel" }>
+type TurnCommand = Extract<FrontendMutation, { readonly type: "session.send" | "question.answer" | "question.cancel" | "chat.compact" }>
+
+/** The one slash command a prompt runs, by its id in the runtime's command
+ *  catalog, which also gives the description the client shows. */
+const COMPACT_COMMAND = "compact"
 
 /** The seat whose model and effort the session's configuration options set. */
 const CHAT_SLOT: ModelSelectionSlot = { kind: "role", roleId: "chat" }
@@ -47,6 +51,9 @@ interface AcpAnswer {
  *  process hosts, or the project root in the account service. A prompt sends
  *  a message, or answers the open question with the prompt's text, and is
  *  answered when the channel settles, or after a cancel once its turn stopped.
+ *  A prompt whose first word is `/compact` compacts the chat's context, as the
+ *  terminal's command does, and ignores any text after it; the session
+ *  advertises that command once it is attached.
  *  A turn that ends on an open question asks it as a form while the prompt
  *  stays open, for a client that can show one; otherwise the question streams
  *  as the agent's message and ends the prompt, and the next prompt answers it. */
@@ -168,7 +175,7 @@ function openAcpConnection(channel: HeadlessChatChannel, version: string, execut
           if (sessionId === undefined) throw new Error("Chat open returned no session id")
           session = openAcpSession(channel, sessionId, outbound)
           await session.start("new")
-          return { lines: [acpResult(id, { sessionId, ...await session.settings() })], submitted: false }
+          return { lines: [acpResult(id, { sessionId, ...await session.settings() }), await session.commands()], submitted: false }
         }
         case "session/load":
         case "session/resume": {
@@ -184,6 +191,7 @@ function openAcpConnection(channel: HeadlessChatChannel, version: string, execut
           // open is asked again after the answer, which names the session.
           await attached.start(method === "session/load" ? "load" : "resume")
           await channel.write(acpResult(id, await attached.settings()))
+          await channel.write(await attached.commands())
           channel.hold(attached.askAgain())
           return { lines: [], submitted: false }
         }
@@ -255,6 +263,9 @@ function openAcpSession(channel: HeadlessChatChannel, sessionId: string, outboun
   let streaming: Promise<void> = Promise.resolve()
   // A prompt is running, or the work an answered form started.
   let working = false
+  // A `/compact` prompt is running. The chat states the compaction's result,
+  // or why it waits, only as an informational notice, which then streams.
+  let compacting = false
   let cancelled = false
   let question: PendingQuestionView | undefined
   // The last error notice the running prompt streamed: why its turn failed.
@@ -287,6 +298,8 @@ function openAcpSession(channel: HeadlessChatChannel, sessionId: string, outboun
     const lines: string[] = []
     for (const block of blocks) {
       const identity = blockIdentity(block)
+      // Only a notice that first appears while the compaction runs is its own.
+      const notices = compacting && !seen.has(identity) ? "all" : "errors"
       seen.add(identity)
       // A client that shows forms gets the open question as one.
       if (block.kind === "question" && outbound.forms()) continue
@@ -302,11 +315,11 @@ function openAcpSession(channel: HeadlessChatChannel, sessionId: string, outboun
       const sent = streamed.get(identity) ?? (block.kind === "thinking" && thought !== undefined && block.content.startsWith(thought) ? thought.length : undefined)
       // A result is read only for the update that carries it, never for a
       // repeat of a row the client already holds.
-      const shown = acpBlockUpdates(block, sent)
-      const next = shown.updates.length > 0 ? acpBlockUpdates(await withResult(block), sent) : shown
+      const shown = acpBlockUpdates(block, sent, notices)
+      const next = shown.updates.length > 0 ? acpBlockUpdates(await withResult(block), sent, notices) : shown
       if (next.streamed !== undefined) streamed.set(identity, next.streamed)
       if (block.kind === "thinking" && next.updates.length > 0) thought = block.content
-      if (block.kind === "system" && next.updates.length > 0) notice = block.message
+      if (block.kind === "system" && block.level === "error" && next.updates.length > 0) notice = block.message
       lines.push(...next.updates.map((update) => acpUpdate(sessionId, update)))
     }
     return lines
@@ -400,6 +413,13 @@ function openAcpSession(channel: HeadlessChatChannel, sessionId: string, outboun
     await streaming
     adoption = undefined
     question = (await channel.client.query({ type: "questionSnapshot", sessionIds: [sessionId] })).views[0]?.view ?? undefined
+  }
+
+  /** The update that advertises the slash commands a prompt runs. */
+  const commands = async (): Promise<string> => {
+    const catalog = await channel.client.query({ type: "commandCatalog" })
+    const availableCommands = catalog.builtInCommands.flatMap(({ id, description }) => id === COMPACT_COMMAND ? [{ name: id, description }] : [])
+    return acpUpdate(sessionId, { sessionUpdate: "available_commands_update", availableCommands })
   }
 
   const readConfig = async (): Promise<AcpConfigOption[]> => {
@@ -534,6 +554,7 @@ function openAcpSession(channel: HeadlessChatChannel, sessionId: string, outboun
       }
     }
     working = false
+    compacting = false
     const lines: string[] = []
     if ("outcome" in settlement) {
       // The settled budget, which states every request of the turn, reaches
@@ -566,11 +587,22 @@ function openAcpSession(channel: HeadlessChatChannel, sessionId: string, outboun
   const prompt = async (id: JsonRpcId, text: string): Promise<AcpAnswer> => {
     const store = transcript
     if (store === undefined) throw new Error("The session has no transcript")
-    const command: TurnCommand = question
-      ? { type: "question.answer", sessionId, toolUseId: question.toolUseId, answers: Object.fromEntries(question.questions.map((entry) => [entry.question, { kind: "freeform" as const, text }])) }
-      : { type: "session.send", sessionId, input: text }
+    compacting = text.trim().split(/\s/, 1)[0] === `/${COMPACT_COMMAND}`
+    const command: TurnCommand = compacting
+      ? { type: "chat.compact", sessionId }
+      : question
+        ? { type: "question.answer", sessionId, toolUseId: question.toolUseId, answers: Object.fromEntries(question.questions.map((entry) => [entry.question, { kind: "freeform" as const, text }])) }
+        : { type: "session.send", sessionId, input: text }
     const result = await submit(command)
-    if (!result.ok) return { lines: [acpError(id, JSON_RPC_ERROR.internal, result.error)], submitted: false }
+    if (!result.ok) {
+      // A chat with no context to compact refuses, which the terminal shows
+      // as a notice and the prompt states as the agent's message.
+      const refused = compacting && result.error === NO_COMPACTION_CONTEXT
+      compacting = false
+      return refused
+        ? { lines: [acpUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: result.error } }), acpResult(id, { stopReason: "end_turn" })], submitted: false }
+        : { lines: [acpError(id, JSON_RPC_ERROR.internal, result.error)], submitted: false }
+    }
     working = true
     cancelled = false
     channel.hold(follow(id, store))
@@ -615,7 +647,7 @@ function openAcpSession(channel: HeadlessChatChannel, sessionId: string, outboun
   }
 
   return {
-    sessionId, start, settings, setConfig, frame, prompt, askAgain, cancel, close,
+    sessionId, start, settings, commands, setConfig, frame, prompt, askAgain, cancel, close,
     working: () => working,
     cancelled: () => cancelled,
     dispose: () => { transcript?.dispose() },

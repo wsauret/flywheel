@@ -1,4 +1,4 @@
-import type { MutationResult, RuntimeClient } from "../../protocol/runtime/app-service-types.js"
+import { NO_COMPACTION_CONTEXT, type MutationResult, type RuntimeClient } from "../../protocol/runtime/app-service-types.js"
 import { dispatchInterrupt } from "../../protocol/client/work/session-controls.js"
 import type { AgentInputAnswer } from "../../protocol/session/question-protocol-types.js"
 import type { ShellServices, ShellSignals } from "./state/shell-state.js"
@@ -65,7 +65,7 @@ export function useChatMode(deps: ChatModeDeps): ChatModeHook {
     const sessionId = signals.foregroundId()
     if (!sessionId) return false
     const result = await appService.dispatch({ type: "chat.compact", sessionId })
-    if (!result.ok && result.error !== "No active context to compact yet") showToast({ message: result.error, variant: "error" })
+    if (!result.ok && result.error !== NO_COMPACTION_CONTEXT) showToast({ message: result.error, variant: "error" })
     return result.ok
   }
 

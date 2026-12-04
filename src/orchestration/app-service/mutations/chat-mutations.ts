@@ -4,7 +4,7 @@ import { assertNever } from "../../../infra/guards/assert-never.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import type { AgentInputAnswer } from "../../../protocol/session/question-protocol-types.js"
-import type { MutationResult, FrontendMutation, SessionTitlePatch } from "../../../protocol/runtime/app-service-types.js"
+import { NO_COMPACTION_CONTEXT, type MutationResult, type FrontendMutation, type SessionTitlePatch } from "../../../protocol/runtime/app-service-types.js"
 import type { DiscardTransientOutcome, QuestionRefusal, QuestionSettlementOutcome, ResumeChatOutcome, SendChatOutcome } from "../supervisor/runtime-supervisor-types.js"
 import { SessionForkRefusal } from "../../session/manager.js"
 
@@ -93,7 +93,7 @@ export async function handleChatMutation(mutation: ChatMutation | SessionChanges
       case "session.rename":
         return commandResult(mutation.sessionId, await deps.supervisor.renameSession(mutation.sessionId, mutation), "rename session")
       case "chat.compact":
-        return commandResult(mutation.sessionId, await deps.supervisor.compactChat(mutation.sessionId), "compact active context", "No active context to compact yet")
+        return commandResult(mutation.sessionId, await deps.supervisor.compactChat(mutation.sessionId), "compact active context", NO_COMPACTION_CONTEXT)
       case "question.answer":
         return questionResult(mutation.sessionId, await deps.supervisor.answerQuestion(mutation.sessionId, mutation.toolUseId, mutation.answers))
       case "background.terminate":

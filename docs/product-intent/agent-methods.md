@@ -162,6 +162,18 @@ An experiment loop runs without further prompts. The agent proposes one change a
 
 When the person runs the experiment finalize command, Flywheel groups kept experiments into independent changesets that share no files. It proposes the grouping, and after approval creates one clean branch per group from the merge base, so each can be reviewed and merged alone.
 
+## PI-AGENT-146: A fast proxy screens experiment attempts
+
+An experiment agent may build and change its own fast proxy measure outside the measured code. The proxy only screens changes, and only a full measurement can keep one. On each full attempt, Flywheel also runs the proxy on the same code. Flywheel marks the proxy as suspect when it ranks an attempt above the best kept result while the full measurement ranks that attempt below it by more than the noise floor. The agent then rebuilds the proxy or stops using it. Every client shows the proxy score of each full attempt and the count of these inversions.
+
+## PI-AGENT-147: Experiment keeps must clear the noise floor
+
+At start, Flywheel measures the unchanged code several times, three by default, and records the spread of those results as the noise floor. It labels each full result as a gain, within noise, or a regression against the best kept result. It refuses to keep a result within noise unless the agent marks the change as a simplification. The confidence score compares the best kept gain with this noise floor.
+
+## PI-AGENT-148: An independent audit precedes experiment branches
+
+When the person runs the experiment finalize command, an independent read-only auditor checks the kept changes before any branch exists. It checks them against known benchmark-gaming tricks and the charter's rules. It also runs the measure and checks commands again from a clean state. Flywheel shows each finding, and creates no branch while a finding stands, unless the person overrides it.
+
 ## PI-AGENT-122: A stopped or interrupted experiment never stays blocked
 
 A stop ends the experiment loop and leaves it free to start again. When an earlier operation was interrupted, Flywheel says so and does not rerun, revert, commit, or discard it by itself. After the person confirms, the experiment clear command discards the interrupted operation and leaves the experiment worktree as it is.
@@ -404,7 +416,7 @@ A workflow agent, subagent, or headless task recovers from provider faults alone
 
 ## PI-AGENT-030: Headless chat speaks the Agent Client Protocol
 
-Headless chat behaves like interactive chat, with an Agent Client Protocol version 1 client on standard input and output in place of a Flywheel client. It uses the same instructions, tools, conversation history, child agents, workflow supervision, authentication profile, and provider admission and failover. An unattended run's shell offers no mutating declaration, and its session keeps the quick title. It adds no provider filter, billing ceiling, or usage pause. Unattended runs skip usage-limit waits (PI-AGENT-128). The client can start or continue a chat, send and cancel prompts, answer questions, and choose the model and effort.
+Headless chat behaves like interactive chat, with an Agent Client Protocol version 1 client on standard input and output in place of a Flywheel client. It uses the same instructions, tools, conversation history, child agents, workflow supervision, authentication profile, and provider admission and failover. An unattended run's shell offers no mutating declaration, and its session keeps the quick title. It adds no provider filter, billing ceiling, or usage pause. Unattended runs skip usage-limit waits (PI-AGENT-128). The client can start or continue a chat, send and cancel prompts, answer questions, choose the model and effort, and compact the conversation.
 
 ## PI-AGENT-134: A headless chat continues after its client restarts
 

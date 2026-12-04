@@ -122,6 +122,8 @@ const AcpSessionUpdateSchema = Schema.Union([
   }),
   Schema.Struct({ sessionUpdate: Schema.Literal("user_message_chunk"), content: TextContentSchema }),
   Schema.Struct({ sessionUpdate: Schema.Literal("config_option_update"), configOptions: Schema.Array(AcpConfigOptionSchema) }),
+  /** The slash commands a prompt can run (https://agentclientprotocol.com/protocol/slash-commands). */
+  Schema.Struct({ sessionUpdate: Schema.Literal("available_commands_update"), availableCommands: Schema.Array(Schema.Struct({ name: Schema.String, description: Schema.String })) }),
 ])
 export type AcpSessionUpdate = typeof AcpSessionUpdateSchema.Type
 
@@ -235,9 +237,10 @@ interface AcpBlockStream {
  *  block itself, and what it then holds. A text or thinking block streams the
  *  characters it gained; a tool call streams once when it appears and again
  *  when its status or title changes; an open question and an error notice
- *  stream their text once, as the agent's message. Other blocks, such as the
- *  person's own messages and informational notices, stream nothing. */
-export function acpBlockUpdates(block: FrontendOutputBlock, streamed: AcpStreamed | undefined): AcpBlockStream {
+ *  stream their text once, as the agent's message, and with `notices` set to
+ *  `all`, so does an informational notice. Other blocks, such as the person's
+ *  own messages, stream nothing. */
+export function acpBlockUpdates(block: FrontendOutputBlock, streamed: AcpStreamed | undefined, notices: "errors" | "all" = "errors"): AcpBlockStream {
   if (block.kind === "text" || block.kind === "thinking") {
     const from = typeof streamed === "number" ? streamed : 0
     if (block.content.length <= from) return { updates: [], streamed }
@@ -249,7 +252,7 @@ export function acpBlockUpdates(block: FrontendOutputBlock, streamed: AcpStreame
     return { updates: [{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: questionText(block) } }], streamed: "sent" }
   }
   if (block.kind === "system") {
-    if (streamed !== undefined || block.level !== "error") return { updates: [], streamed }
+    if (streamed !== undefined || (block.level !== "error" && notices === "errors")) return { updates: [], streamed }
     return { updates: [{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: block.message } }], streamed: "sent" }
   }
   if (block.kind !== "tool") return { updates: [], streamed }

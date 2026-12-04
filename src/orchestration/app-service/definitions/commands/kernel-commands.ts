@@ -1,6 +1,7 @@
 import type { BuiltInCommandDescriptor, CommandOutcome, CommandSurfaceTarget, KernelSurface, OffCommandDescriptor } from "../../../../protocol/commands/command-catalog-protocol-types.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { KERNEL_COMMAND_NAMES } from "../../../../protocol/commands/command-names.js"
+import { NO_COMPACTION_CONTEXT } from "../../../../protocol/runtime/app-service-types.js"
 import type { ModuleHealthCheck } from "./module-health.js"
 import type { ModuleCommandMetadata, ModuleCommandIdentity, FirstPartyModuleComposition } from "../../../module-contract/module-catalog.js"
 import type { CommandHost } from "./command-host.js"
@@ -80,7 +81,7 @@ const KERNEL_COMMANDS: readonly KernelCommand[] = [
     reading: "context-window",
     execute: async (host) => {
       if (!host.session) return { kind: "warning", message: "No active chat session" }
-      return await host.session.compact() ? { kind: "none" } : { kind: "warning", message: "No active context to compact yet" }
+      return await host.session.compact() ? { kind: "none" } : { kind: "warning", message: NO_COMPACTION_CONTEXT }
     },
   },
   { id: "resume", title: KERNEL_COMMAND_NAMES.resume, description: "Continue an interrupted session from where it stopped", aliases: [], menu: chat(50), opens: "resume" },

@@ -5,7 +5,9 @@ import type { ChatSettlementOutcome } from "../../../../../src/protocol/session/
 import type { PendingQuestionView } from "../../../../../src/protocol/session/question-protocol-types.js"
 import type { AgentToolInput } from "../../../../../src/orchestration/agent-runtime/types.js"
 import { createChatInvocationCompletion } from "../../../../../src/orchestration/chat/runner-completion.js"
-import { CHAT, CWD, acpFixture, prompt, question } from "./_acp-fixture.js"
+import { CHAT, COMPACT_DESCRIPTION, CWD, acpFixture, prompt, question } from "./_acp-fixture.js"
+/** The update that advertises the one slash command a prompt runs. */
+const ADVERTISED = { sessionUpdate: "available_commands_update", availableCommands: [{ name: "compact", description: COMPACT_DESCRIPTION }] } as const
 /** A tool result larger than a live row carries inline. */
 const LARGE_RESULT = Array.from({ length: 400 }, (_, index) => `line ${index}`).join("\n")
 
@@ -31,6 +33,7 @@ describe("headless chat over ACP", () => {
     const [initialized, opened] = await fixture.open()
     expect(initialized?.result).toMatchObject({ protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {}, close: {} } }, agentInfo: { name: "flywheel" }, authMethods: [] })
     expect(opened?.result).toMatchObject({ sessionId: "root", configOptions: [{ id: "model", currentValue: "gpt-a" }, { id: "effort", currentValue: "medium" }] })
+    expect(fixture.messages[fixture.messages.indexOf(opened!) + 1]?.params?.update).toEqual(ADVERTISED)
 
     fixture.send(prompt(2, "list files"))
     expect((await fixture.response(2)).result).toEqual({
@@ -280,6 +283,7 @@ describe("headless chat over ACP", () => {
     ])
     fixture.end()
     expect(await fixture.channel).toBe("complete")
+    expect(fixture.messages[fixture.messages.indexOf(loaded) + 1]?.params?.update).toEqual(ADVERTISED)
     expect(fixture.calls).toEqual([{ type: "session.activate", sessionId: "root" }])
   })
 
@@ -291,15 +295,70 @@ describe("headless chat over ACP", () => {
     fixture.send({ id: 2, method: "session/resume", params: { sessionId: "root", cwd: "/" } })
     expect((await fixture.response(2)).error?.code).toBe(-32602)
     fixture.send({ id: 3, method: "session/resume", params: { sessionId: "root", cwd: CWD } })
-    expect((await fixture.response(3)).result).toMatchObject({ configOptions: [{ id: "model" }, { id: "effort" }] })
-    expect(fixture.updates()).toEqual([])
+    const resumed = await fixture.response(3)
+    expect(resumed.result).toMatchObject({ configOptions: [{ id: "model" }, { id: "effort" }] })
+    expect(fixture.updates().filter((update) => update.sessionUpdate !== "available_commands_update")).toEqual([])
     // The resumed client already holds the history: a prompt streams only its own turn.
     fixture.send(prompt(4, "go on"))
     expect((await fixture.response(4)).result).toMatchObject({ stopReason: "end_turn" })
     expect(fixture.updates().filter((update) => update.sessionUpdate === "agent_message_chunk")).toEqual([])
     fixture.end()
     expect(await fixture.channel).toBe("complete")
+    expect(fixture.messages[fixture.messages.indexOf(resumed) + 1]?.params?.update).toEqual(ADVERTISED)
     expect(fixture.calls).toEqual([{ type: "session.activate", sessionId: "root" }, { type: "session.send", sessionId: "root", input: "go on" }])
+  })
+
+  it("compacts on /compact, streaming the compaction's notice, and sends any other text, a slash included, as a message", async () => {
+    const fixture = acpFixture(async ({ command, output, settle }) => {
+      if (command.type === "chat.compact") {
+        output({ kind: "tool", id: "save", name: "checkpoint_replace", presentation: { name: "Checkpoint", detail: "" }, status: "completed", content: "saved", timestamp: 0 })
+        output({ kind: "system", id: "report", message: "Context compacted: 1,000 → 200 tokens", timestamp: 0 })
+      } else {
+        // An informational notice of an ordinary turn streams nothing.
+        output({ kind: "system", id: `note-${String(command.type === "session.send" && command.input)}`, message: "Retrying", timestamp: 0 })
+        output({ kind: "text", id: `reply-${String(command.type === "session.send" && command.input)}`, content: "Ok.", timestamp: 0 })
+      }
+      await settle("complete")
+    }, {}, { history: [{ kind: "system", id: "earlier", message: "Context compacted", timestamp: 0 }] })
+    await fixture.initialize()
+    fixture.send({ id: 1, method: "session/load", params: { sessionId: "root", cwd: CWD, mcpServers: [] } })
+    await fixture.response(1)
+    fixture.send(prompt(2, "  /compact keep the plan  "))
+    expect((await fixture.response(2)).result).toMatchObject({ stopReason: "end_turn" })
+    fixture.send(prompt(3, "/compactly"))
+    expect((await fixture.response(3)).result).toMatchObject({ stopReason: "end_turn" })
+    fixture.send(prompt(4, "/help"))
+    expect((await fixture.response(4)).result).toMatchObject({ stopReason: "end_turn" })
+    fixture.end()
+    expect(await fixture.channel).toBe("complete")
+
+    expect(fixture.calls).toEqual([
+      { type: "session.activate", sessionId: "root" },
+      { type: "chat.compact", sessionId: "root" },
+      { type: "session.send", sessionId: "root", input: "/compactly" },
+      { type: "session.send", sessionId: "root", input: "/help" },
+    ])
+    const answered = fixture.messages.findIndex((message) => message.id === 2)
+    const compaction = fixture.messages.slice(fixture.messages.findIndex((message) => message.id === 1) + 1, answered).flatMap((message) => message.params?.update ? [message.params.update] : [])
+    expect(compaction.filter((update) => update.sessionUpdate !== "available_commands_update" && update.sessionUpdate !== "usage_update")).toEqual([
+      { sessionUpdate: "tool_call", toolCallId: "save", title: "Checkpoint", kind: "other", status: "completed", rawInput: { tool: "checkpoint_replace" }, content: [{ type: "content", content: { type: "text", text: "saved" } }] },
+      { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Context compacted: 1,000 → 200 tokens" } },
+    ])
+    expect(fixture.updates().flatMap((update) => update.sessionUpdate === "agent_message_chunk" ? [update.content.text] : [])).toEqual([
+      "Context compacted: 1,000 → 200 tokens", "Ok.", "Ok.",
+    ])
+  })
+
+  it("states a refused /compact as the agent's message and ends the prompt as a finished turn", async () => {
+    const fixture = acpFixture(({ settle }) => settle("complete"), {}, { noContext: true })
+    await fixture.open()
+    fixture.send(prompt(2, "/compact"))
+    const answer = await fixture.response(2)
+    expect(answer.result).toEqual({ stopReason: "end_turn" })
+    expect(fixture.messages[fixture.messages.indexOf(answer) - 1]?.params?.update).toEqual({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "No active context to compact yet" } })
+    fixture.end()
+    expect(await fixture.channel).toBe("complete")
+    expect(fixture.calls).toEqual([{ type: "chat.open" }, { type: "session.activate", sessionId: "root" }, { type: "chat.compact", sessionId: "root" }])
   })
 
   it("closes the session idempotently, letting go of the chat without deleting it", async () => {
