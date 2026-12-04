@@ -1,0 +1,14 @@
+tests/unit/orchestration/workflow-host/factory-handoff-durability.test.ts
+  h_4b47e9e4a8b456 37-38
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "9bb193ae0d6c339a2fca2eea499d322558d767c0",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
