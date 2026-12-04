@@ -268,13 +268,22 @@ const CompactionSummaryAgentMessageSchema = Schema.Struct({
   content: Schema.String,
 });
 
-const ToolResultMessageSchema = Schema.Struct({
+const storedToolResultFields = {
   kind: Schema.Literal("toolResult"),
   toolUseId: Schema.String,
   content: Schema.mutable(Schema.Array(LlmToolOutputPartSchema)).check(Schema.isNonEmpty()),
   isError: Schema.optionalKey(Schema.Boolean),
   interrupted: Schema.optionalKey(Schema.Boolean),
   blocked: Schema.optionalKey(Schema.Boolean),
+};
+
+/** The toolResult message as the fold hands it on. It also holds the
+ *  directory that the call moved its chat to, folded in from
+ *  `chat.execution_directory.moved`: no stored entry holds it, so every build
+ *  reads every entries fact in full. */
+const ToolResultMessageSchema = Schema.Struct({
+  ...storedToolResultFields,
+  executionDirectory: Schema.optionalKey(Schema.NonEmptyString),
 });
 
 /** Stored toolResult message: content parts may be
@@ -282,7 +291,7 @@ const ToolResultMessageSchema = Schema.Struct({
  *  The conversation fold resolves reference parts back to inline text parts at
  *  its entry parse point, so this shape never leaves the parse seam. */
 const StoredToolResultMessageSchema = Schema.Struct({
-  ...ToolResultMessageSchema.fields,
+  ...storedToolResultFields,
   content: Schema.mutable(Schema.Array(Schema.Union([LlmToolOutputPartSchema, ToolContentReferencePartSchema]))).check(Schema.isNonEmpty()),
 });
 
@@ -301,7 +310,7 @@ const ImageReferenceToolResultMessageSchema = Schema.Struct({
 /** Stored toolResult message whose images live in the session content tree.
  *  It refuses an inline image part, so a current writer cannot store one. */
 const StoredImageToolResultMessageSchema = Schema.Struct({
-  ...ToolResultMessageSchema.fields,
+  ...storedToolResultFields,
   content: Schema.mutable(Schema.Array(Schema.Union([...ImageReferenceToolOutputPartSchema.members, ToolContentReferencePartSchema]))).check(Schema.isNonEmpty()),
 });
 

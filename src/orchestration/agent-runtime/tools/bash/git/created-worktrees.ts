@@ -1,4 +1,5 @@
 import { existsSync, realpathSync } from "node:fs";
+import { isAbsolute, relative, sep } from "node:path";
 import { registeredWorktreeRoots } from "../policy/bash-write-roots.js";
 
 /** A command that can create a worktree, as plain text, so that variables,
@@ -21,10 +22,12 @@ export interface CreatedWorktrees {
    *  when the command exits, records each worktree that the registry gained.
    *  A command that cannot add a worktree is not watched. */
   track(command: string, cwd: string): (() => void) | undefined;
-  /** The recorded worktrees that Git still registers and that no earlier call
-   *  named. Each one returned is not returned again; a removed one is
-   *  forgotten. Reads nothing while every recorded worktree was named. */
-  unreminded(): readonly string[];
+  /** The recorded worktrees that Git still registers, that no earlier call
+   *  named, and that do not contain `executionCwd`, the directory the chat
+   *  works in now: that worktree is in use, and a later call names it once
+   *  the chat moved out. Each one returned is not returned again; a removed
+   *  one is forgotten. Reads nothing while every recorded worktree was named. */
+  unreminded(executionCwd: string): readonly string[];
   /** The record, for a planned replacement to hand over. */
   entries(): readonly CreatedWorktree[];
   /** Takes over the record that a previous build handed over. */
@@ -46,10 +49,10 @@ export function createCreatedWorktrees(): CreatedWorktrees {
         for (const root of registeredRoots(cwd)) if (!before.has(root)) recorded.set(root, false);
       };
     },
-    unreminded() {
+    unreminded(executionCwd) {
       const named: string[] = [];
       for (const [path, reminded] of recorded) {
-        if (reminded) continue;
+        if (reminded || contains(path, executionCwd)) continue;
         if (!isRegisteredWorktree(path)) recorded.delete(path);
         else {
           named.push(path);
@@ -76,6 +79,13 @@ function registeredRoots(directory: string): readonly string[] {
   } catch {
     return [];
   }
+}
+
+/** Both paths are canonical: a recorded root is resolved, and so is every
+ *  execution directory that the runtime selects. */
+function contains(root: string, directory: string): boolean {
+  const inner = relative(root, directory);
+  return inner === "" || (inner !== ".." && !inner.startsWith(`..${sep}`) && !isAbsolute(inner));
 }
 
 function isRegisteredWorktree(path: string): boolean {

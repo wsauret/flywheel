@@ -15,6 +15,7 @@ import { buildSessionChildUnlinkedFact } from "./metadata/session-metadata-facts
 import { buildSessionMetadataAppend, createSessionMetadataStore, type SessionLabelSource } from "./metadata/catalog/session-metadata-store.js"
 import type { DurableSessionCatalog } from "./metadata/catalog/session-catalog-types.js"
 import { buildDurableSessionMetadataCatalog } from "./metadata/catalog/session-catalog-read.js"
+import { readCurrentExecutionCwd, readExecutionDirectoryMoves, recordedExecutionCwd } from "./metadata/session-execution-directory.js"
 import type { SessionMetadataReader, RoleSettingEntry as RoleAssignmentEntry, RoleSettings as RoleAssignments, RoleAssignmentSnapshot, Session } from "./metadata/schemas.js"
 import { isSessionOwnerGone, writeOwnerPid } from "./pid-lock.js"
 import { createConversationTree } from "./conversation/tree/conversation-tree-handle.js"
@@ -398,7 +399,8 @@ export function createSessionManager(deps: SessionManagerDeps): SessionManager {
       publishedAt: now,
     })
     const destinationEvents: GuardedEventStoreAppend[] = [
-      ...prepareChatBranchPublication({ sourceSessionId, source, checkpoint, promptBaseline, targetSessionId, targetConversationId, projectRoot, now }),
+      // The fork copies the source's whole branch, moves included.
+      ...prepareChatBranchPublication({ sourceSessionId, source, checkpoint, promptBaseline, targetSessionId, targetConversationId, executionCwd: recordedExecutionCwd(source, projectRoot), now }),
       {
         aggregateId: `session:${targetSessionId}`,
         type: forkFact.type,
@@ -457,7 +459,8 @@ export function createSessionManager(deps: SessionManagerDeps): SessionManager {
     await appendChildPublication(
       targetSessionId,
       [sourceSessionId],
-      prepareChatBranchPublication({ sourceSessionId, source, checkpoint, promptBaseline, targetSessionId, targetConversationId, projectRoot, now }),
+      // The captured context can start after the moves that put the source where it is now.
+      prepareChatBranchPublication({ sourceSessionId, source, checkpoint, promptBaseline, targetSessionId, targetConversationId, executionCwd: await readCurrentExecutionCwd(source, projectRoot, projectionReader), now }),
       "context publication",
     )
     notifyChanged([targetSessionId, sourceSessionId])
@@ -466,12 +469,12 @@ export function createSessionManager(deps: SessionManagerDeps): SessionManager {
 
   async function listForIds(ids: readonly string[]): Promise<DurableSessionCatalog> {
     const metadataCatalog = await metadata.listForIds(ids)
-    const catalog = buildDurableSessionMetadataCatalog(metadataCatalog, projectRoot)
+    const catalog = buildDurableSessionMetadataCatalog(metadataCatalog, projectRoot, await readExecutionDirectoryMoves(projectionReader))
     return catalog
   }
 
   async function listMetadata(): Promise<DurableSessionCatalog> {
-    return buildDurableSessionMetadataCatalog(await metadata.list(), projectRoot)
+    return buildDurableSessionMetadataCatalog(await metadata.list(), projectRoot, await readExecutionDirectoryMoves(projectionReader))
   }
 
   async function listActive(): Promise<DurableSessionCatalog> {

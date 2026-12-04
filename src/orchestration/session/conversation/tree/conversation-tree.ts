@@ -161,6 +161,17 @@ export class ConversationTree {
     return undefined;
   }
 
+  /** The newest value that `select` returns for an entry of the selected branch, as of open or the last read. It
+   *  walks the whole branch, so only a one-shot read, such as opening a chat, calls it. */
+  newestOnBranch<T>(select: (entry: ConversationEntry) => T | undefined): T | undefined {
+    const state = this.storage.openedState();
+    for (let entry = state.leafId === null ? undefined : state.entriesById[state.leafId]; entry; entry = entry.parentId === null ? undefined : state.entriesById[entry.parentId]) {
+      const selected = select(entry);
+      if (selected !== undefined) return selected;
+    }
+    return undefined;
+  }
+
   /** Whether the selected branch, as of open or the last read, ends at an
    *  exchange whose `ask_user` call has no result: a question waits for the
    *  person, and the conversation takes only that exchange's results until

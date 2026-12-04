@@ -1,3 +1,4 @@
+import { durableCatalogRowFromSession } from "../../../../src/orchestration/session/control/session-catalog-row.js"
 import { tmpdir } from "node:os"
 import { describe, expect, test } from "bun:test"
 import type { FrontendEvent, FrontendOutputBlock } from "../../../../src/protocol/runtime/app-service-types.js"
@@ -300,6 +301,7 @@ describe("FlywheelAppService session hydration", () => {
     let lifecycleState: Session["lifecycleState"] = "active"
     const manager = fakeManager({
       read: async (sessionId) => sessionId === "chat-1" ? durableChatSession(lifecycleState) : null,
+      listForIds: async (ids) => ({ sessions: ids.flatMap((id) => id === "chat-1" ? [durableCatalogRowFromSession(id, durableChatSession(lifecycleState), tmpdir())] : []), errors: [] }),
     })
     const service = createFlywheelAppService({
       projectRoot: tmpdir(),

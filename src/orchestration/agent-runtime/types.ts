@@ -309,8 +309,11 @@ interface AgentBaseOptions {
   treeRootSessionId?: string;
   /** Overrides ordinary tool selection, including ambient and nested authority. */
   toolProfile?: ToolProfile;
-  /** Directory this runner's tools execute in. */
+  /** Directory this runner's tools execute in when it starts. */
   executionCwd: string;
+  /** The directory that the next call runs in, for a runner whose chat can move (ARCH-DIRECTORIES-027). Every
+   *  request reads it, so a move reaches the calls of the next message. Absent: `executionCwd` never changes. */
+  currentExecutionCwd?: () => string;
   /** Canonical directory that owns the project's durable state: its memory,
    *  its skill store, its instructions, and the learning audits attributed to
    *  it. Distinct from `executionCwd` on purpose: a runner whose tools execute
@@ -521,4 +524,10 @@ export function failureTerminal(terminal: AgentRunTerminal): AgentFailureReason 
     default:
       return terminal;
   }
+}
+
+/** The directory that a runner's next call runs in: its chat's current directory when the chat can move
+ *  (ARCH-DIRECTORIES-027), else the directory that it started in. */
+export function liveExecutionCwd(options: { readonly executionCwd: string; readonly currentExecutionCwd?: (() => string) | undefined }): string {
+  return options.currentExecutionCwd?.() ?? options.executionCwd;
 }

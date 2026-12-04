@@ -19,6 +19,7 @@ import { buildDisplay, defaultDetailFromInput } from "./build-display.js";
 import { strField, type ToolInput } from "./detail-helpers.js";
 import { askUserDisplay } from "./displays/ask-user.js";
 import { bashDisplay } from "./displays/bash.js";
+import { changeDirectoryDisplay } from "./displays/change-directory.js";
 import { codeDisplay } from "./displays/code.js";
 import { papercutDisplay, papercutDisposeDisplay } from "./displays/papercut.js";
 import { experimentDisplays } from "./displays/experiment.js";
@@ -53,6 +54,7 @@ const BUILT_IN: readonly ToolDisplay[] = [
   writeDisplay,
   editDisplay,
   bashDisplay,
+  changeDirectoryDisplay,
   codeDisplay,
   papercutDisplay,
   papercutDisposeDisplay,

@@ -97,14 +97,14 @@ describe("a synthetic module under the runtime contract", () => {
     const kernel = testKernelToolDeps({ moduleSnapshot: composition });
     const plan = await planToolExposure({ kernel, modules, registry: toolRegistryFromComposition(composition) });
 
-    expect(plan.tools.get("probe")?.description).toBe("hello from /scratch/probe beside edit, list, read, search");
+    expect(plan.tools.get("probe")?.description).toBe("hello from /scratch/probe beside change_directory, edit, list, read, search");
     expect(plan.tools.has("write")).toBe(false);
     expect(plan.omitted).toContainEqual({ name: "write", reason: "forbidden by the probe charter" });
 
     const fragment = composition.contributions.find((contribution) => contribution.domain === "promptFragments" && contribution.id === "probe-fragment");
     if (fragment?.domain !== "promptFragments") throw new Error("missing probe fragment");
     expect(fragment.module).toBe("probe");
-    expect(fragment.value.render({ kernel, modules, tools: plan.tools, memorySnapshot: null, capabilities: promptCapabilities([...plan.tools.values()]) })).toBe("# Probe\n\nhello from /scratch/probe; tools: 5");
+    expect(fragment.value.render({ kernel, modules, tools: plan.tools, memorySnapshot: null, capabilities: promptCapabilities([...plan.tools.values()]) })).toBe("# Probe\n\nhello from /scratch/probe; tools: 6");
   });
 
   it("never constructs the runtime for a disabled module and omits its tool with its own reason", async () => {

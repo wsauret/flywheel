@@ -22,6 +22,8 @@ const log = Log.create({ service: "conversation-tree-writer" });
 interface ConversationTreeWriterDeps {
   tree: ConversationTree;
   recoverFinalizedToolResults?: () => Promise<void>;
+  /** Hears each save-point batch once its commit is durable. */
+  onCommitted?: (messages: readonly ConversationMessage[]) => void;
   /** A live mailbox owns these cells until its copy commits or is discarded. */
   ownsBackgroundNotification?: (key: string) => boolean;
   ownsQueuedUserInput?: (key: string) => boolean;
@@ -367,6 +369,7 @@ export function createConversationTreeWriter(deps: ConversationTreeWriterDeps): 
       switch (outcome.kind) {
         case "committed":
           releaseNotifications(batch);
+          deps.onCommitted?.(batch);
           pending.splice(0, owned);
           held.splice(0, released);
           break;

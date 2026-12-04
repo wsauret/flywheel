@@ -52,7 +52,7 @@ function titleText(input: ChatInputLike): string {
  *  public method runs with the session id ambient for logging. The runner
  *  never exits after a turn; it parks and waits for input until dispose. */
 export function createChatSession(callbacks: ChatCallbacks, deps: ChatSessionDeps): ChatRunner {
-  const { projectRoot, executionCwd, eventBus, sessionId, infra, updateEntry } = deps
+  const { projectRoot, eventBus, sessionId, infra, updateEntry } = deps
   const emit = createEmit(eventBus)
   const inSession = <T,>(fn: () => T): T => Log.runWithSession(sessionId, fn)
 
@@ -61,7 +61,7 @@ export function createChatSession(callbacks: ChatCallbacks, deps: ChatSessionDep
   const wiredSubscribers = wireSessionSubscribers(eventBus, infra, sessionId, deps.metricsWriter)
   const eventUnsubs: Unsubscribe[] = [...wiredSubscribers.unsubscribes]
 
-  const session = createOutputSession({ updateEntry, sessionId, executionCwd })
+  const session = createOutputSession({ updateEntry, sessionId, executionCwd: () => deps.executionCwd })
   const applyNestedStoredFact = async (stored: Parameters<typeof infra.toolExecutionStore.applyStoredFact>[0]): Promise<void> => {
     // Hydrate before the fact crosses the infra boundary: nested-fact
     // projection reads payload text directly and must never see a

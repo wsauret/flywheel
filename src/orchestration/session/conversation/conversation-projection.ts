@@ -149,7 +149,7 @@ export function* branchVisibleTranscriptWork(
 // the whole compatibility story: the fold selects by type, so an unlisted type
 // is never read and an old conversation opens as the committed turns it
 // always was.
-export const CHAT_TREE_FACT_TYPES = ["chat.tree.created", "chat.entries.appended", "chat.reasoning.reported", "chat.reasoning_effort.recorded", "chat.entries.corrected"] as const
+export const CHAT_TREE_FACT_TYPES = ["chat.tree.created", "chat.entries.appended", "chat.reasoning.reported", "chat.reasoning_effort.recorded", "chat.execution_directory.moved", "chat.entries.corrected"] as const
 
 function conversationTreeKey(conversationId: string): string {
   return `conversation-tree:${conversationId}`
@@ -306,6 +306,17 @@ function reduceConversationTreeEvent(
       Object.assign(state.entriesById, recorded)
       return { ...state }
     }
+    case "chat.execution_directory.moved": {
+      const moved: StringMap<ConversationEntry> = {}
+      for (const { entryId, directory } of fact.payload.moves) {
+        const entry = state.entriesById[entryId]
+        // As for a reasoning count: a result that did not decode has nothing to annotate.
+        if (entry?.kind !== "message" || entry.message.kind !== "toolResult") continue
+        moved[entryId] = { ...entry, message: { ...entry.message, executionDirectory: directory } }
+      }
+      Object.assign(state.entriesById, moved)
+      return { ...state }
+    }
     case "chat.entries.corrected":
       return applyCorrection(state, event, fact.payload.entries)
   }
@@ -344,10 +355,16 @@ function applyCorrection(
   return { ...state, entriesById, corrections: state.corrections + 1 }
 }
 
-/** The reasoning count and effort that their own facts folded into the
- *  assistant entry a correction restates, which the correction does not carry. */
+/** The annotations that their own facts folded into the entry a correction
+ *  restates, which the correction does not carry: an assistant entry's
+ *  reasoning count and effort, and a tool result's move. */
 function withFoldedAnnotations(corrected: ConversationEntry, folded: ConversationEntry | undefined): ConversationEntry {
-  if (corrected.kind !== "message" || corrected.message.kind !== "assistant" || folded?.kind !== "message" || folded.message.kind !== "assistant") return corrected
+  if (corrected.kind !== "message" || folded?.kind !== "message") return corrected
+  if (corrected.message.kind === "toolResult" && folded.message.kind === "toolResult") {
+    const { executionDirectory } = folded.message
+    return executionDirectory === undefined ? corrected : { ...corrected, message: { ...corrected.message, executionDirectory } }
+  }
+  if (corrected.message.kind !== "assistant" || folded.message.kind !== "assistant") return corrected
   const { reasoningTokens, reasoningEffort } = folded.message
   return { ...corrected, message: { ...corrected.message, ...(reasoningTokens === undefined ? {} : { reasoningTokens }), ...(reasoningEffort === undefined ? {} : { reasoningEffort }) } }
 }

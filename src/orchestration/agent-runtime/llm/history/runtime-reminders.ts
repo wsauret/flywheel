@@ -193,7 +193,8 @@ export function createModelReminders(modelId: string, contextWindow: number, cat
  * model, by model ID and context window, only with the latest model reminder of its own `framing`, so the reminders
  * of the other framing never change what it states. The worktree and download guidance renders for the capabilities
  * of the agent that the request serves (ARCH-CONTEXT-033). A request after a tool round, or one that continues
- * another route's partial answer, gets only a model notice and a date notice, each when the model or the local date
+ * another route's partial answer, gets an environment notice only when its chat moved to another working directory
+ * (ARCH-DIRECTORIES-027), and a model notice and a date notice, each when the model or the local date
  * differs from the latest one in history: a person can change the model of a running turn, a turn can move to another
  * route, and the engine of the Agent SDK announces a new model and a new date at the next request. Input is never
  * changed.
@@ -226,7 +227,9 @@ function createReminders(serving: { readonly modelId: string; readonly contextWi
     if (lastInput.kind !== "user" && previousDate === undefined) return [];
     const appends: SystemReminder[] = [];
     const append = (body: string, update: boolean, as: ModelFraming | "reminder" = "reminder") => appends.push(systemReminder(body, update, as));
-    if (lastInput.kind === "user") {
+    // A move of the chat (ARCH-DIRECTORIES-027) is stated before the request that follows it, also after a tool round.
+    const moved = previousCwd !== undefined && redactSecrets(escapeEnvironment(executionCwd)) !== escapeEnvironment(previousCwd);
+    if (lastInput.kind === "user" || moved) {
       const environment = environmentFacts(executionCwd);
       if (previousCwd === undefined) append(environmentBody(environment, capabilities), false);
       else {

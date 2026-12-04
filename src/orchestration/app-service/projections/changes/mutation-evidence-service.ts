@@ -9,7 +9,7 @@ import { readSessionContentRecords } from "../../../../infra/substrate/session-c
 import { MUTATION_FILE_PREVIEW_BYTES, MutationFilesQuerySchema, MutationPatchWindowQuerySchema, type MutationFilesEntry, type MutationFilesQuery, type MutationFilesResult, type MutationPatchWindowQuery, type MutationPatchWindowResult } from "../../../../protocol/session/mutation-evidence-protocol-types.js"
 import { fitMutationEvidenceWindow } from "../../../../protocol/session/mutation-evidence-window.js"
 import type { SessionManager } from "../../../session/manager.js"
-import { readRecordedExecutionCwd } from "../../../session/metadata/session-execution-directory.js"
+import { readCurrentExecutionCwd } from "../../../session/metadata/session-execution-directory.js"
 
 const decodeEntry = Schema.decodeUnknownSync(MutationEvidenceEntrySchema, { onExcessProperty: "error" })
 const encodedBytes = (result: unknown): number => Buffer.byteLength(JSON.stringify(result))
@@ -56,7 +56,9 @@ export function createMutationEvidenceService(deps: {
       } catch {
         return fitMutationEvidenceWindow({ ...identity, kind: "unavailable", reason: "corrupt" }, query.maxBytes, encodedBytes)
       }
-      const executionCwd = await readRecordedExecutionCwd(session, deps.projectRoot, deps.reader)
+      // Display paths name each file as the producing call named it, so a
+      // client passes that call's directory; the current one serves the rest.
+      const executionCwd = query.executionCwd ?? await readCurrentExecutionCwd(session, deps.projectRoot, deps.reader)
       const files: MutationFilesEntry[] = []
       let bytes = 0
       for (const entry of entries) {

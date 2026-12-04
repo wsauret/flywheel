@@ -21,6 +21,10 @@ export const MutationFilesQuerySchema = exactStruct(Schema.Struct({
   maxFiles: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(128)),
   maxBytes: WindowBytes,
   previews: Schema.optionalKey(Schema.Boolean),
+  /** The directory that the producing call ran in, which each file's
+   *  `displayPath` is relative to. Without it, the session's current
+   *  directory. */
+  executionCwd: Schema.optionalKey(Schema.String),
 }))
 export type MutationFilesQuery = typeof MutationFilesQuerySchema.Type
 

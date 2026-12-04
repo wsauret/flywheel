@@ -2,7 +2,7 @@ import { canonicalize } from "../../../../infra/providers/canonical-name.js";
 import { assistantContentRuns, reasoningSummaryText } from "../../../../infra/substrate/output/assistant-content-runs.js";
 import { isDeliveryConfirmationText } from "../../../../infra/substrate/output/notify/delivery-confirmation.js";
 import { isProgressUpdate } from "../../../../infra/providers/llm/anthropic-narration.js";
-import { isAgentInFlight, messageSenderOf, type AgentGroupBlock, type AnyBlock, type DegradedBlock, type QuestionBlock, type ToolEntry } from "../../../../infra/substrate/events/output-blocks.js";
+import { isAgentInFlight, type AgentGroupBlock, type AnyBlock, type DegradedBlock, type QuestionBlock, type ToolEntry } from "../../../../infra/substrate/events/output-blocks.js";
 import { deferredAgentMeta } from "../../../../infra/substrate/output/projector/deferred-agent-meta.js";
 import { blockedStatusLine, formatAgentFailureDisplay, launderToolError, resolveAgentFailureDisplay } from "../../../../infra/substrate/output/output-formatter.js";
 import { extractFilePath } from "../../../../infra/substrate/output/projector/structured-event-tool-materializer.js";
@@ -18,6 +18,7 @@ import { createProvisionalDiffInput } from "../../../../infra/substrate/output/s
 import { mutationEvidenceSummaryDisplayPaths, provisionalDiffDisplayPaths } from "../../../../infra/substrate/output/display-paths.js";
 import { resetFailedFileChange } from "../../../../infra/substrate/output/projector/file-change-settlement.js";
 import { invocationBoundaryId } from "./invocation-boundary.js";
+import { contentText, malformedContentPart, userMessageRow } from "./user-message-row.js";
 import { redactSecrets } from "../../../../infra/redact-secrets.js";
 import type { AgentInputEntry } from "../../agent-input/agent-input-projection.js";
 import { formatAgentInputAnswers } from "../../../../protocol/session/question-protocol-types.js";
@@ -25,7 +26,6 @@ import { CANCELED_LABEL, interruptedLabel, PARENT_CANCELED_LABEL, RESUMED_LABEL,
 import { isContextResetRecord, isHistoricalCompletionEntry, isVisibleTurnEnd, turnEndOfEntry, CONTINUATION_MESSAGES } from "../turn-end-record.js";
 import { isBriefEntry } from "../tree/brief-entry.js";
 import { rawToolUseId } from "../../../../protocol/transcript/block-identity.js";
-import { sessionMessageRecoveryNotice } from "../../../../infra/substrate/events/chat-input.js";
 import { watchNoticeRow } from "../../../../infra/substrate/events/watch-notices.js";
 import { assignSubagentCards, childCall, ownsSubagentCard, ownSubagentCard, type SubagentCardAssignment } from "./subagent-card-ownership.js";
 import type { ToolExecutionEntry } from "../../runtime-facts/tool-execution-types.js";
@@ -65,6 +65,9 @@ interface ToolProjectionSource {
   readonly part: ToolUsePart;
   readonly blockId: string;
   readonly timestamp: number;
+  /** The directory that the call ran in: the one in effect when the fold reached it (ARCH-DIRECTORIES-027). Its
+   *  result resolves against it, also when the result is recorded late. */
+  readonly executionCwd: string;
   result?: ToolResultMessage;
   resultTimestamp?: number;
 }
@@ -86,7 +89,9 @@ export class TreeBlockProjection {
   /** Subagent calls in conversation order: the input to card ownership. */
   private readonly subagentCalls: ToolProjectionSource[] = [];
   private subagentAssignments: ReadonlyMap<string, SubagentCardAssignment> | undefined;
-  private readonly executionCwd: string;
+  /** The directory in effect at the fold's position: the creation directory, advanced by each recorded move. */
+  private executionCwd: string;
+  private readonly startExecutionCwd: string;
   private readonly agentInput: ReadonlyMap<string, AgentInputEntry>;
   // A paused or exited turn's record was folded and no human message has
   // followed it yet: the next assistant entry continues that turn, which the
@@ -94,6 +99,7 @@ export class TreeBlockProjection {
   private awaitingResume = false;
 
   constructor(opts: TreeBlockProjectionOptions) {
+    this.startExecutionCwd = opts.executionCwd;
     this.executionCwd = opts.executionCwd;
     this.toolResultMeta = new Map(opts.toolResultMeta);
     this.toolSummaries = new Map(opts.toolSummaries);
@@ -168,6 +174,11 @@ export class TreeBlockProjection {
     );
   }
 
+  /** The directory that a projected call ran in, for a reader that resolves what the call names. */
+  toolExecutionCwd(block: ToolEntry | AgentGroupBlock): string {
+    return this.toolSourcesByUseId.get(rawToolUseId(block.id))?.find((candidate) => candidate.blockId === block.id)?.executionCwd ?? this.executionCwd;
+  }
+
   snapshot(): AnyBlock[] {
     return this.blocks.filter((_, index) => !this.hiddenBlockIndices.has(index));
   }
@@ -193,8 +204,8 @@ export class TreeBlockProjection {
         // name that only the result states is applied here.
         const named = meta?.targetName === undefined
           ? counted
-          : { ...counted, ...resolveToolRowPresentation(counted.name, source.part.input, this.executionCwd, { targetDescription: meta.targetName }) };
-        return settleToolEntry(named, result, meta, this.executionCwd, measured);
+          : { ...counted, ...resolveToolRowPresentation(counted.name, source.part.input, source.executionCwd, { targetDescription: meta.targetName }) };
+        return settleToolEntry(named, result, meta, source.executionCwd, measured);
       },
     };
   }
@@ -243,6 +254,8 @@ export class TreeBlockProjection {
     }
     switch (message.kind) {
       case "user":
+        // A subagent's own calls run where its launch put it, whatever the copied history before its assignment moved.
+        if (message.producer?.kind === "launch") this.executionCwd = this.startExecutionCwd;
         this.projectUserMessage(entry.id, message, timestamp);
         return;
       case "assistant":
@@ -290,6 +303,8 @@ export class TreeBlockProjection {
         } else {
           this.resettle(source);
         }
+        // The calls after a move run in its directory.
+        if (message.executionDirectory !== undefined) this.executionCwd = message.executionDirectory;
         const settled = this.blocks[source.index];
         if (settled?.kind === "tool" && message.blocked === true) {
           const display = getToolDisplay(settled.name);
@@ -360,6 +375,7 @@ export class TreeBlockProjection {
       part,
       blockId,
       timestamp,
+      executionCwd: this.executionCwd,
       ...(result ? { result } : {}),
       ...(resultTimestamp !== undefined ? { resultTimestamp } : {}),
     };
@@ -378,7 +394,7 @@ export class TreeBlockProjection {
       else this.controlsByTarget.set(call.target, [source]);
     }
     const assignment = this.subagentCardAssignment(source);
-    const base = projectToolUse(part, blockId, timestamp, this.executionCwd, this.toolSummary(source, assignment), this.agentInput.get(part.id), this.targetDescription(part));
+    const base = projectToolUse(part, blockId, timestamp, source.executionCwd, this.toolSummary(source, assignment), this.agentInput.get(part.id), this.targetDescription(part));
     const projected = base.kind === "agentGroup" ? ownSubagentCard(base, assignment) : base;
     this.append(projected);
     const interaction = this.agentInput.get(part.id);
@@ -392,11 +408,11 @@ export class TreeBlockProjection {
   private resettle(source: ToolProjectionSource): void {
     const assignment = this.subagentCardAssignment(source);
     const run = this.toolSummary(source, assignment);
-    const projected = projectToolUse(source.part, source.blockId, source.timestamp, this.executionCwd, run, this.agentInput.get(source.part.id), this.targetDescription(source.part));
+    const projected = projectToolUse(source.part, source.blockId, source.timestamp, source.executionCwd, run, this.agentInput.get(source.part.id), this.targetDescription(source.part));
     const settled = projected.kind === "question" || projected.kind === "degraded" || !source.result
       ? projected
       : projected.kind === "tool"
-        ? settleToolEntry(projected, source.result, this.toolResultMeta.get(source.part.id), this.executionCwd, run)
+        ? settleToolEntry(projected, source.result, this.toolResultMeta.get(source.part.id), source.executionCwd, run)
         : settleContainerGroup(projected, source.result, source.resultTimestamp ?? source.timestamp, run, this.toolResultMeta.get(source.part.id), source.part.name);
     const owned = settled.kind === "agentGroup" ? ownSubagentCard(settled, assignment) : settled;
     this.blocks[source.index] = owned;
@@ -560,6 +576,7 @@ export function projectToolUse(
     // kind, apart from the live row it had been.
     action: contract.action,
     timestamp,
+    executionCwd,
     ...(run?.linkUri ? { linkUri: run.linkUri } : {}),
     ...(contract.invocationBody?.(part.input) ? { invocationBody: contract.invocationBody(part.input) } : {}),
     status: "interrupted",
@@ -684,37 +701,6 @@ function settleToolEntry(call: ToolEntry, result: ToolResultMessage, meta: ToolR
     : projected;
 }
 
-/** The row of a user message the person sees: its words, its images, and
- *  the sender of a message from another session. */
-function userMessageRow(id: string, message: Extract<MessageEntry["message"], { kind: "user" }>, timestamp: number): AnyBlock {
-  const gap = sessionMessageRecoveryNotice(message.producer);
-  if (gap) return { kind: "system", id, message: `${gap}\n${contentText(message.content)}`, timestamp };
-  const images = typeof message.content === "string" ? [] : message.content.flatMap((part) => part.type === "image" ? [{ mediaType: part.mediaType, data: part.data }] : []);
-  const from = messageSenderOf(message.producer);
-  return { kind: "userMessage", id, content: contentText(message.content), timestamp, pending: false, injected: false, ...(message.submissionIds?.length ? { submissionIds: message.submissionIds } : {}), ...(images.length ? { images } : {}), ...(from ? { from } : {}) };
-}
-
-/** A user message's transcript text: its words. The attachment blocks after
- *  them, an image or a text file, are already named in the words by the
- *  markers the composer wrote, so the transcript shows each attachment once.
- *  Any other shape is flattened with one placeholder per part. */
-function contentText(content: PersistedContent): string {
-  if (typeof content === "string") return content;
-  const [words, ...rest] = content;
-  if (words?.type === "text" && rest.every((part) => part.type === "image" || part.type === "text")) return words.text;
-  return content
-    .flatMap((part) => {
-      if (part.type === "text") return [part.text];
-      if (part.type === "image") return [`[image: ${part.mediaType}]`];
-      if (part.type === "tool_use") return [`[tool_use: ${part.name}]`];
-      // thinking/reasoning persist for provider replay only; they carry no
-      // user-facing transcript text.
-      if (part.type === "thinking" || part.type === "reasoning") return [];
-      throw malformedContentPart(part);
-    })
-    .join("\n");
-}
-
 function resultText(result: ToolResultMessage): string {
   return result.content
     // The delivery receipt is turn metadata for the model, not tool output.
@@ -733,8 +719,4 @@ function malformedEntry(entry: { readonly kind: never }): Error {
 
 function malformedMessage(message: { readonly kind: never }): Error {
   return new Error(`Malformed session tree message kind: ${String(message.kind)}`);
-}
-
-function malformedContentPart(part: { readonly type: never }): Error {
-  return new Error(`Malformed persisted content part type: ${String(part.type)}`);
 }

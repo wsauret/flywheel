@@ -15,6 +15,7 @@ function persistedMessage(message: ConversationMessage): MessageEntry["message"]
         ...(message.isError ? { isError: true } : {}),
         ...(message.interrupted ? { interrupted: true } : {}),
         ...(message.blocked ? { blocked: true } : {}),
+        ...(message.executionDirectory !== undefined ? { executionDirectory: message.executionDirectory } : {}),
       };
     case "system":
       return {

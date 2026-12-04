@@ -33,7 +33,8 @@ interface OutputProjectorOptions {
   /** Directory relative tool paths, file links, and diffs resolve against
    *  (ARCH-DIRECTORIES-007). The owning session's recorded execution directory; never the
    *  reader's own process directory. */
-  executionCwd: string;
+  /** The directory of new calls; a function for a chat that can move (ARCH-DIRECTORIES-027). */
+  executionCwd: string | (() => string);
 }
 
 export class OutputProjector {

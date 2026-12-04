@@ -202,8 +202,10 @@ export interface AgentLoopOptions {
   /** Standing context of the first logical turn. The first request records it once, as a system-origin entry after
    *  the turn reminders, and a reset records it again after its opening (ARCH-CONTEXT-042). A person turn ends it. */
   initialRequestContext?: string;
-  /** Directory this loop's tools execute in. */
+  /** Directory this loop's tools execute in when it starts. */
   executionCwd: string;
+  /** `AgentOptions.currentExecutionCwd`: read at each use through `liveExecutionCwd`. */
+  currentExecutionCwd?: () => string;
   /** Runtime-owned advisory validator shared by every runner in this generation. */
   streamingEditValidation?: StreamingEditValidationService;
   /** Canonical directory that owns the project's durable state: memory, skill

@@ -49,7 +49,16 @@ export type StreamingInputUpdate =
 export class StreamingToolInputs {
   private readonly inputs = new Map<string, StreamingInput>();
 
-  constructor(private readonly executionCwd: string) {}
+  private readonly cwd: () => string;
+
+  /** `executionCwd` is read at each use, so a chat that moved projects its new calls in its new directory. */
+  constructor(executionCwd: string | (() => string)) {
+    this.cwd = typeof executionCwd === "string" ? () => executionCwd : executionCwd;
+  }
+
+  private get executionCwd(): string {
+    return this.cwd();
+  }
 
   /** Begins decoding a call whose arguments stream: its declared body and
    *  presentation fields. */

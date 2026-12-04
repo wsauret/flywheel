@@ -60,7 +60,7 @@ Write calls use language syntax highlighting, and edit and patch calls use diff 
 
 ## PI-INTERACTION-147: Tool paths read against the session's directory
 
-Tool calls display typed filesystem paths relative to the execution directory and keep canonical paths for navigation and file identity. Paths in a session's tool rows, links, and diffs resolve against that session's recorded working directory, never the client's launch directory. Its history therefore reads and opens the same after a restart or from another directory.
+Tool calls display typed filesystem paths relative to the execution directory and keep canonical paths for navigation and file identity. Paths in a session's tool rows, links, and diffs resolve against the session's working directory in effect when the call ran, never the client's launch directory. Its history therefore reads and opens the same after a restart or from another directory.
 
 ## PI-INTERACTION-148: Failures read as plain explanations
 
@@ -781,3 +781,7 @@ Reclaim storage is a command in every client. It first shows the store's size, t
 ## PI-INTERACTION-183: The welcome card suggests Reclaim storage when much space is reclaimable
 
 When Reclaim storage can give back more than 1 GiB, the welcome card suggests it, and choosing the suggestion opens the command. The status view always shows the store's size and the space that Reclaim storage can give back.
+
+## PI-INTERACTION-194: A chat can move its work into another directory
+
+An agent can move its chat's work into another existing directory, such as a worktree that it created. Later tool calls, commands, and child agents start there, and children that already run keep their directory. Earlier history keeps the meaning of its paths, also after a restart or a fork. Every client shows the current directory, and the model gets a reminder of each move.

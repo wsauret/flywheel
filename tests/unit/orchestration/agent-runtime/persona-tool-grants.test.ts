@@ -331,7 +331,7 @@ describe("persona tool grants", () => {
     });
 
     const planned = [...personaPlan.tools.keys()];
-    expect(planned.filter((tool) => !OPTIONAL_MODULE_TOOLS.has(tool))).toEqual(["list", "read", "search", "handoff", "process", "skill", "papercut_log", "papercut_dispose"]);
+    expect(planned.filter((tool) => !OPTIONAL_MODULE_TOOLS.has(tool))).toEqual(["list", "read", "search", "handoff", "process", "skill", "change_directory", "papercut_log", "papercut_dispose"]);
     for (const optional of OPTIONAL_MODULE_TOOLS) {
       expect(planned.filter((tool) => tool === optional).length).toBeLessThanOrEqual(1);
     }

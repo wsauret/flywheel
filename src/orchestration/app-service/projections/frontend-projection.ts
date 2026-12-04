@@ -2,8 +2,7 @@ import { errorDetail, errorMessage } from "../../../infra/diagnostics/error-mess
 import { Log } from "../../../infra/diagnostics/log.js"
 import type { SessionManager } from "../../session/manager.js"
 import type { DurableSessionCatalogRow } from "../../session/metadata/catalog/session-catalog-types.js"
-import { recordedExecutionCwd } from "../../session/metadata/session-execution-directory.js"
-import { durableCatalogRowFromSession, mergeListMetadata, projectSessionCatalogRow, replaceCatalogTotals, type SessionActionEvidence } from "../../session/control/session-catalog-row.js"
+import { mergeListMetadata, projectSessionCatalogRow, replaceCatalogTotals, type SessionActionEvidence } from "../../session/control/session-catalog-row.js"
 import { subagentRunOutcome, subagentSessionActions, subagentStoppedBy } from "../../session/control/child-session-run-evidence.js"
 import { chatSessionActions } from "../../session/control/chat-session-run-evidence.js"
 import type { SessionEntry, SessionStoreReader } from "../../session-store/types.js"
@@ -317,8 +316,7 @@ async function liveSessionMetadata(deps: FrontendProjectionDeps, sessionId: stri
  *  lists one (`listedRow`), so a workflow agent's directory needs no read of
  *  its workflow: its detail resolves that through membership. */
 async function readSessionMetadata(deps: FrontendProjectionDeps, sessionId: string): Promise<DurableSessionCatalogRow | undefined> {
-  const session = await deps.manager.read(sessionId)
-  return session && session.kind !== "workflow" ? durableCatalogRowFromSession(sessionId, session, recordedExecutionCwd(session, deps.projectRoot)) : undefined
+  return (await deps.manager.listForIds([sessionId])).sessions.find((row) => row.id === sessionId)
 }
 
 /** `pendingLive` names the listed sessions whose store entry moved; undefined
@@ -484,13 +482,14 @@ export function projectSessionView(view: SessionView, executionCwd: string, evid
 
 
 function projectEntrySummary(id: string, entry: SessionEntry, metadata: DurableSessionCatalogRow): SessionRow {
-  return mergeListMetadata(entrySummary(id, entry, metadata), metadata)
+  // A live chat states the directory that it moved to before its metadata catches up (ARCH-DIRECTORIES-009).
+  return mergeListMetadata(entrySummary(id, entry, metadata), entry.executionCwd === undefined ? metadata : { ...metadata, executionCwd: entry.executionCwd })
 }
 
 /** The entry values `entrySummary` reads. Notices are replaced, never
  *  mutated, so identity tells a change. */
 function catalogRowInputs(entry: SessionEntry): readonly unknown[] {
-  return [entry.description, entry.shortDescription, entry.notices, entryActivity(entry), entry.startedAt]
+  return [entry.description, entry.shortDescription, entry.notices, entryActivity(entry), entry.startedAt, entry.executionCwd]
 }
 
 function sameInputs(a: readonly unknown[] | undefined, b: readonly unknown[] | undefined): boolean {

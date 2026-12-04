@@ -30,7 +30,7 @@ export function AgentGroup(props: {
   roleAssignments: SessionReadingSource<RoleAssignmentView>
   statuses: SessionReadingSource<StatusView>
   sessionId: string
-  onOpenFile?: ((path: string) => void) | undefined
+  onOpenFile?: ((path: string, executionCwd: string | undefined) => void) | undefined
 }) {
   const [open, setOpen] = createSignal(false)
   const count = () => props.block.totalToolCount

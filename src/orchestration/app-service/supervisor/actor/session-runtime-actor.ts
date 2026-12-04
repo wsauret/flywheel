@@ -20,7 +20,7 @@ import type { ActorLifecycle, DispatchOutcome, DispatchResult, RunnerStartup, Se
 import { loadAgentInputProjection } from "../../../session/agent-input/agent-input-projection.js"
 import { holdChildReconciliationIndex } from "../../../session/control/children/child-reconciliation-index.js"
 import { createBackgroundNotificationDelivery } from "../session-background-notifications.js"
-import { executionCwdFromSession } from "../../../session/metadata/session-execution-directory.js"
+import { chatRunnerExecutionCwd, MissingExecutionDirectoryError, missingCurrentExecutionCwd } from "../../../session/metadata/session-execution-directory.js"
 import { reconcileAgentInput } from "../../../session/history/agent-input-reconciliation.js"
 import { moduleRequirementsForContribution } from "../../../module-contract/module-requirements.js"
 import { chatInputParts, observeSessionDispatch, questionSettlementDisplay, recordQuestionSettlement, runnerSendOutcome, settleWithin, validAgentInputAnswers } from "./session-runtime-actor-helpers.js"
@@ -157,7 +157,7 @@ export function createSessionRuntimeActor(sessionId: string, ctx: SessionRuntime
       if (!admitsWork()) throw new StaleStartupError(sessionId)
       await ensureDurableChatSession(durability, conversationId)
       const durableSession = await ctx.manager.read(sessionId)
-      const executionCwd = executionCwdFromSession(durableSession, sessionId, ctx.directories.projectRoot)
+      const executionCwd = await chatRunnerExecutionCwd(durableSession, ctx.directories.projectRoot, ctx.projectionReader, { sessionId, conversationId })
       runner = await capabilities.runnerLoader.createRunner(chatRunnerDeps({
         ctx, sessionId, conversationId, executionCwd, shell, durableSession, capabilities,
         generateTitleForNextMessage: titlePending, onFinish: enqueueChatFinish,
@@ -165,7 +165,8 @@ export function createSessionRuntimeActor(sessionId: string, ctx: SessionRuntime
       await attachReadyRunner(runner, conversationId, capabilities.childSessions)
     } catch (err) {
       if (err instanceof StaleStartupError || !admitsWork()) log.info("chat runner stale", { sessionId, conversationId, durationMs: durationMs(start), error: errorMessage(err) })
-      else log.error("chat runner failed", { sessionId, conversationId, durationMs: durationMs(start), error: errorMessage(err), errorDetail: errorDetail(err) })
+      // A missing directory is a refusal, which its owner records once, and its message names the directory.
+      else if (!(err instanceof MissingExecutionDirectoryError)) log.error("chat runner failed", { sessionId, conversationId, durationMs: durationMs(start), error: errorMessage(err), errorDetail: errorDetail(err) })
       throw err
     }
     drainPending(runner)
@@ -432,6 +433,10 @@ export function createSessionRuntimeActor(sessionId: string, ctx: SessionRuntime
       void ensureChatRunner().catch(() => {})
       return () => Promise.resolve({ ok: true, confirmedSubmissionIds })
     }
+    // New work never starts in a current directory that is gone, on an
+    // attached runner or a cold one (ARCH-DIRECTORIES-007).
+    const missing = await missingCurrentExecutionCwd(await ctx.manager.read(sessionId), ctx.directories.projectRoot, ctx.projectionReader, { sessionId, conversationId: shell.conversationId })
+    if (missing) return () => Promise.resolve({ ok: false, reason: missing.message })
     // Read again after the ledger's read: a runner can attach meanwhile.
     const entry = ctx.sessionStore.get(sessionId)
     if (entry?.kind !== "chat") return unavailable

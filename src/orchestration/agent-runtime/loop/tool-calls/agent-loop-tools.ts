@@ -113,6 +113,8 @@ export interface SettledToolCall {
   readonly nextUserContent?: readonly LlmToolOutputPart[];
   readonly recovery?: ToolOutputRecovery;
   readonly executionOutputTail?: string;
+  /** `ToolResult.executionDirectory` of a call that succeeded. */
+  readonly executionDirectory?: string;
   readonly checkpoint?: { readonly key: string; readonly raw: string };
 }
 
@@ -227,6 +229,8 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
   /** Calls a stop withdrew; their turn committed a not-run result for each. */
   const withdrawn = new Set<ToolEntry>();
   const concurrencyGate = createToolConcurrencyGate(MAX_CONCURRENT_TOOLS);
+  /** The calls of the turn's assistant message, known once `releaseCalls` names them. */
+  let messageCallCount = 0;
 
   function openStreamGate(): void {
     Effect.runSync(Deferred.succeed(streamGate, undefined));
@@ -244,6 +248,7 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
       signal,
       ...(deps.toolResultWireBytes === undefined ? {} : { toolResultWireBytes: deps.toolResultWireBytes }),
       servedImages,
+      messageCallCount: () => messageCallCount,
       ...(attributionIdentity ? {
         attributionIdentity,
         gitAiAttribution: attributionIdentity.service,
@@ -436,6 +441,7 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
 
     releaseCalls(allToolCalls: readonly ToolCall[]): Effect.Effect<void> {
       return Effect.gen(function* () {
+        messageCallCount = allToolCalls.length;
         for (const tc of allToolCalls) {
           if (!submittedIds.has(tc.id)) onToolUse(tc);
         }
@@ -548,6 +554,7 @@ async function finalizeAndCheckpoint(entry: ToolEntry, ctx: FinalizeContext): Pr
   const executionOutputTail = entry.result?.executionOutputTail === undefined
     ? undefined
     : redactSecrets(entry.result.executionOutputTail);
+  const executionDirectory = outcome === "ok" ? entry.result?.executionDirectory : undefined;
   let finalized: SettledToolCall = {
     tc: entry.tc,
     registrationOrdinal: entry.registrationOrdinal,
@@ -558,6 +565,7 @@ async function finalizeAndCheckpoint(entry: ToolEntry, ctx: FinalizeContext): Pr
     ...(entry.result?.nextUserContent ? { nextUserContent: entry.result.nextUserContent } : {}),
     ...(entry.outputRecovery ? { recovery: entry.outputRecovery } : {}),
     ...(executionOutputTail !== undefined ? { executionOutputTail } : {}),
+    ...(executionDirectory !== undefined ? { executionDirectory } : {}),
   };
   if (finalized.deferCompletion) {
     entry.finalized = finalized;
@@ -582,6 +590,7 @@ async function finalizeAndCheckpoint(entry: ToolEntry, ctx: FinalizeContext): Pr
     ...(ctx.toolContext.parentToolUseId ? { parentToolUseId: ctx.toolContext.parentToolUseId } : {}),
     ...finalized.recovery,
     ...(finalized.executionOutputTail !== undefined ? { executionOutputTail: finalized.executionOutputTail } : {}),
+    ...(finalized.executionDirectory !== undefined ? { executionDirectory: finalized.executionDirectory } : {}),
   };
   const checkpointed = await checkpointFinalizedToolResult(ctx.toolContext.sessionEventWriter, checkpoint).catch((error: unknown) => {
     if (error instanceof PersistenceWriteRefused && asRecord(finalized.details)?.mutationEvidence) error.stage = "final-result";
@@ -708,7 +717,7 @@ async function collectSettledBatch(
     const finalization = await finalizeEntryOnce(entry, ctx);
     if (Exit.isFailure(finalization)) throw Cause.squash(finalization.cause);
     const finalized = finalizedCall(entry);
-    results.push({ toolUseId: tc.id, content: finalized.content, outcome: finalized.outcome });
+    results.push({ toolUseId: tc.id, content: finalized.content, outcome: finalized.outcome, ...(finalized.executionDirectory !== undefined ? { executionDirectory: finalized.executionDirectory } : {}) });
     published.push(finalized);
   }
 

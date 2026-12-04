@@ -27,13 +27,11 @@ export function createSessionEntryPatcher(deps: SessionEntryPatcherDeps): Sessio
     const folded = noticeOperation
       ? { ...foldStreamingEpisode(entry, rest), notices: applySessionNoticeOperation(entry.notices, noticeOperation.operation, noticeOperation.timestamp) }
       : foldStreamingEpisode(entry, rest)
-    // Only a key the entry already carries can change it. A patch lands on every
-    // output sync, so each folded key is read once instead of rebuilding the
-    // entry's entries per key.
-    const hasChange = Object.entries(folded).some(([key, value]) => {
-      const current = Object.getOwnPropertyDescriptor(entry, key)
-      return current !== undefined && current.value !== value
-    })
+    // A patch lands on every output sync, so each folded key is read once
+    // instead of rebuilding the entry's entries per key. An optional key that
+    // the entry does not carry yet, such as the directory of a chat's first
+    // move, changes it too.
+    const hasChange = Object.entries(folded).some(([key, value]) => Object.getOwnPropertyDescriptor(entry, key)?.value !== value)
     if (outputBlocks === undefined && outputChanges === undefined && !hasChange) return
 
     const durationToRecord = folded.accumulatedActiveMs !== undefined && folded.accumulatedActiveMs !== entry.accumulatedActiveMs

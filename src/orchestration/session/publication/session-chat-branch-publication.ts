@@ -1,5 +1,4 @@
 import type { GuardedEventStoreAppend } from "../../../infra/substrate/store/event-store-types.js"
-import { recordedExecutionCwd } from "../metadata/session-execution-directory.js"
 import {
   buildSessionAuthProfileSelectedFact,
   buildSessionChildLinkedFact,
@@ -25,10 +24,12 @@ export function prepareChatBranchPublication(input: {
   promptBaseline: ConversationPromptBaseline | undefined
   targetSessionId: string
   targetConversationId: string
-  projectRoot: string
+  /** The directory that the copied history leaves the new chat in: the source's recorded directory when the copy
+   *  holds the source's moves, else the source's current directory. */
+  executionCwd: string
   now: string
 }): GuardedEventStoreAppend[] {
-  const { sourceSessionId, source, checkpoint, promptBaseline, targetSessionId, targetConversationId, projectRoot, now } = input
+  const { sourceSessionId, source, checkpoint, promptBaseline, targetSessionId, targetConversationId, executionCwd, now } = input
   const titles = forkSessionTitles(source)
   const timestamp = Date.parse(now)
   const target: Session = {
@@ -39,7 +40,7 @@ export function prepareChatBranchPublication(input: {
     shortLabel: titles.short,
     name: titles.full,
     lifecycleState: "inactive",
-    executionCwd: recordedExecutionCwd(source, projectRoot),
+    executionCwd,
     lastUpdated: now,
     createdAt: now,
     launchedFrom: { parentSessionId: sourceSessionId },

@@ -58,14 +58,28 @@ export class OutputToolProjector {
   private executionOutputs = new Map<string, SettledExecution>();
   // Identity survives viewport eviction and foreground turn resets.
   private readonly childGoalsByLink = new Map<string, string>();
-  private readonly executionCwd: string;
+  private readonly cwd: () => string;
   /** The session id that log metadata names; its owner can change it. */
   private readonly sessionId: () => string | undefined;
 
-  constructor(private readonly builder: StructuredOutputBuilder, options: { executionCwd: string; sessionId?: () => string | undefined }) {
-    this.executionCwd = options.executionCwd;
+  constructor(private readonly builder: StructuredOutputBuilder, options: { executionCwd: string | (() => string); sessionId?: () => string | undefined }) {
+    const { executionCwd } = options;
+    this.cwd = typeof executionCwd === "string" ? () => executionCwd : executionCwd;
     this.sessionId = options.sessionId ?? (() => undefined);
-    this.streamingInputs = new StreamingToolInputs(options.executionCwd);
+    this.streamingInputs = new StreamingToolInputs(this.cwd);
+  }
+
+  /** The directory that a new call runs in, read at each use. */
+  private get executionCwd(): string {
+    return this.cwd();
+  }
+
+  /** The directory that a placed call ran in, which a result that settles
+   *  after a move still resolves against. */
+  private callExecutionCwd(toolUseId: string): string {
+    const index = this.builder.toolBlockIndex(toolUseId);
+    const block = index === undefined ? undefined : this.builder.getBlocks()[index];
+    return (block?.kind === "tool" ? block.executionCwd : undefined) ?? this.executionCwd;
   }
 
   private get opts(): ToolMaterializerOptions {
@@ -273,7 +287,7 @@ export class OutputToolProjector {
       this.builder.clearToolTextSilently(toolUseId);
       this.builder.completeTool(index, {
         content: settled.output,
-        ...(settled.mutationEvidence ? { mutationEvidence: mutationEvidenceSummaryDisplayPaths(settled.mutationEvidence, this.executionCwd) } : {}),
+        ...(settled.mutationEvidence ? { mutationEvidence: mutationEvidenceSummaryDisplayPaths(settled.mutationEvidence, block.executionCwd ?? this.executionCwd) } : {}),
       });
       return;
     }
@@ -383,7 +397,7 @@ export class OutputToolProjector {
       tracked,
       toolUseId,
       outcome,
-      this.executionCwd,
+      this.callExecutionCwd(toolUseId),
       rawContent,
       details,
       executionOutputTail ?? recorded?.output,
@@ -493,6 +507,7 @@ export class OutputToolProjector {
         ...rowPresentation,
         action: contract.action,
         timestamp,
+        executionCwd: this.executionCwd,
         status: "pending",
         ...(linkUri ? { linkUri } : {}),
         ...(!contract.fileChangeKind && diffInfo?.diff ? { diff: diffInfo.diff } : {}),
@@ -527,6 +542,7 @@ export class OutputToolProjector {
       ...resolveToolRowPresentation(name, input, this.executionCwd),
       action: contract.action,
       timestamp,
+      executionCwd: this.executionCwd,
       status: contract.isOptimistic ? "completed" : "pending",
       ...(rawPath ? { linkUri: toFileUri(rawPath, this.executionCwd) } : {}),
       ...fileProposalFields(contract, input, this.executionCwd),

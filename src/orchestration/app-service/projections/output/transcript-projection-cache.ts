@@ -15,7 +15,7 @@ import { createAgentInputCursorReader, type AgentInputCursorReader } from "../..
 import { isAgentInFlight, type AgentGroupBlock, type AnyBlock, type ToolEntry } from "../../../../infra/substrate/events/output-blocks.js"
 import { singleLine } from "../../../../infra/substrate/output/tools/detail-helpers.js"
 import { sessionDisplayName } from "../../../session/metadata/schemas.js"
-import { readSessionMetadata } from "../../../session/metadata/catalog/session-metadata-store.js"
+import { createChildExecutionCwdReader, readSessionMetadata } from "../../../session/metadata/catalog/session-metadata-store.js"
 import { projectToolUse, runFigures } from "../../../session/conversation/transcript/conversation-block-projection.js"
 import { rawToolUseId } from "../../../../protocol/transcript/block-identity.js"
 import { newestCall } from "../../../../infra/substrate/output/newest-call.js"
@@ -198,6 +198,9 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
     if (existing && existing.executionCwd !== executionCwd) await removeResident(existing)
     return ensureResident(sessionId, executionCwd)
   }
+
+  /** The directory of each running child. */
+  const childDirectory = createChildExecutionCwdReader(projectionReader)
 
   function ensureResident(sessionId: string, executionCwd: string): ResidentSession {
     let resident = residents.get(sessionId)
@@ -431,8 +434,9 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
     // A workflow card draws its plan from its outline, never the tool calls
     // inside the workflow, so it reads no tool rows of the child.
     if (card.containerKind === "workflow") return { ...card, children: [], ...live }
-    const indexed = (await ensureResident(childSessionId, resident.executionCwd).auxiliaryReaders.toolMeta.replay()).sessionChildren({
-      executionCwd: resident.executionCwd, idSuffix: `#${group.id}`, presentation: "container",
+    const childCwd = await childDirectory(childSessionId, resident.executionCwd)
+    const indexed = (await ensureResident(childSessionId, childCwd).auxiliaryReaders.toolMeta.replay()).sessionChildren({
+      executionCwd: childCwd, idSuffix: `#${group.id}`, presentation: "container",
     })
     const newest = indexed.blockCount > 0 ? await nameTarget(await indexed.readBlock(indexed.blockCount - 1)) : undefined
     const activity = newest === undefined ? undefined : newestCall([newest])

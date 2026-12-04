@@ -25,7 +25,7 @@ interface ChatRequestOptionsInput {
  */
 export function createChatRequestOptions(input: ChatRequestOptionsInput) {
   const { deps, surfaces, applyNestedStoredFact } = input
-  const { sessionId, projectRoot, executionCwd, userDataRoot, accountHome } = deps
+  const { sessionId, projectRoot, userDataRoot, accountHome } = deps
   // The chat role's pair that the chat resolved first, which every later send and pre-start keeps (ARCH-RUNTIME-082).
   const roleHold: RoleHold = {}
 
@@ -49,7 +49,8 @@ export function createChatRequestOptions(input: ChatRequestOptionsInput) {
       availableModels: deps.availableModels,
       activeProfileId: deps.activeProfileId,
       resolveRoles: deps.resolveRoles,
-      executionCwd,
+      executionCwd: deps.executionCwd,
+      currentExecutionCwd: () => deps.executionCwd,
       projectRoot,
       userDataRoot,
       accountHome,
@@ -130,7 +131,7 @@ export function createChatRequestOptions(input: ChatRequestOptionsInput) {
         requestSelection: (currentRoles) => ({ roleId: role.roleId, ...currentRoles.get(role.roleId) }),
         purpose: SESSION_TITLE_PURPOSE,
         auth: deps.auth,
-        executionCwd,
+        executionCwd: deps.executionCwd,
         projectRoot,
         userDataRoot,
         accountHome,

@@ -9,7 +9,7 @@ import { readForks } from "./session-fork-summary.js"
 import { recoverSessionMetadata, sessionMetadataErrors, sessionsFromProjection, type PerSessionMetadataState } from "../session-metadata-projection.js"
 import type { SessionSummaryRead } from "./session-summary-index.js"
 import type { ReplayedSession } from "../schemas.js"
-import { recordedExecutionCwd } from "../session-execution-directory.js"
+import { currentExecutionCwd, type ExecutionDirectoryMoves } from "../session-execution-directory.js"
 
 type CurrentCatalogEntry = Omit<SessionMetadataCatalog["entries"][number], "data"> & { readonly data: Exclude<ReplayedSession, { readonly kind: "workflow" }> }
 
@@ -60,10 +60,12 @@ export function buildDurableSessionCatalog(
   metadataResult: SessionMetadataCatalog,
   stats: SessionCatalogStats,
   projectRoot: string,
+  moves: ExecutionDirectoryMoves,
 ) {
   const sessions = currentEntries(metadataResult).map((entry) => toDurableSessionCatalogRow(
     entry,
     projectRoot,
+    moves,
     stats.budget.get(entry.id),
     stats.durations.get(entry.id),
     stats.diffStats.get(entry.id),
@@ -78,9 +80,9 @@ export function buildDurableSessionCatalog(
   }
 }
 
-export function buildDurableSessionMetadataCatalog(metadataResult: SessionMetadataCatalog, projectRoot: string) {
+export function buildDurableSessionMetadataCatalog(metadataResult: SessionMetadataCatalog, projectRoot: string, moves: ExecutionDirectoryMoves) {
   return {
-    sessions: currentEntries(metadataResult).map((entry) => toDurableSessionCatalogRow(entry, projectRoot)),
+    sessions: currentEntries(metadataResult).map((entry) => toDurableSessionCatalogRow(entry, projectRoot, moves)),
     errors: metadataResult.errors.map((err) => ({ ...err, scope: "metadata" as const })),
   }
 }
@@ -103,6 +105,7 @@ export async function sessionMetadataCatalogFromState(state: PerSessionMetadataS
 function toDurableSessionCatalogRow(
   entry: CurrentCatalogEntry,
   projectRoot: string,
+  moves: ExecutionDirectoryMoves,
   budget?: { totalCost: number; totalBilledCost: number; priceUnavailable: boolean; totalTokens: number; contextPercent: number; contextPromptTokens: number; compactionTriggerTokens?: number },
   duration?: { accumulatedActiveMs: number },
   diffStats?: SessionDiffStats,
@@ -130,7 +133,7 @@ function toDurableSessionCatalogRow(
     createdAt: session.createdAt,
     // A child is never a catalog row (ARCH-PROTOCOL-048), so a workflow
     // agent's directory is not read through membership here; its detail does.
-    executionCwd: recordedExecutionCwd(session, projectRoot),
+    executionCwd: currentExecutionCwd(session, projectRoot, moves),
     activatedAt: session.activatedAt,
     repo: session.repo,
     branch: session.branch,

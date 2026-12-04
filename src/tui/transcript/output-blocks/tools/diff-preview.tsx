@@ -361,6 +361,8 @@ export function DiffPreview(props: DiffPreviewProps) {
  * expanded files within the viewport margin, and the tail sentinel advances metadata in that band. */
 export function MutationEvidencePreview(props: {
   ownerId: string
+  /** The directory that the owning call ran in; see `OpenMutationEvidence`. */
+  executionCwd?: string | undefined
   evidence: MutationEvidence
   expanded: boolean | ((index: number) => boolean)
   writes?: FileWritePolicy
@@ -374,7 +376,7 @@ export function MutationEvidencePreview(props: {
   const openEvidence = useMutationEvidence()
   const renderer = useRenderer()
   const { theme } = useTheme()
-  const handle = () => openEvidence(props.ownerId, props.evidence.manifest)
+  const handle = () => openEvidence(props.ownerId, props.evidence.manifest, props.executionCwd)
   const files = () => handle()?.files
   // File headings and collapsed rows come from the metadata page and its previews, so the row's
   // height is final once that page has settled. Expanded patch bytes never hold it.

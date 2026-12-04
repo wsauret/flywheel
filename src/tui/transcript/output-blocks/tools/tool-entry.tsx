@@ -82,7 +82,7 @@ export function ToolEntry(props: ToolEntryProps) {
   // Byte publications keep the metadata view, so they leave the file list and its dependents alone.
   const evidenceMetadata = createMemo(() => {
     const manifest = evidence()?.manifest
-    return manifest === undefined ? undefined : openEvidence(identity(), manifest)?.files
+    return manifest === undefined ? undefined : openEvidence(identity(), manifest, props.block.executionCwd)?.files
   })
   const evidenceFiles = createMemo(() => evidenceMetadata()?.files.filter(entry => entry.kind === "applied" || entry.kind === "display") ?? [])
   const bodyKey = () => `${identity()}#body`
@@ -491,6 +491,7 @@ export function ToolEntry(props: ToolEntryProps) {
           <Show when={evidence()}>
             {(manifest) => <MutationEvidencePreview
               ownerId={identity()}
+              executionCwd={props.block.executionCwd}
               evidence={manifest()}
               expanded={hasFileDiffDisclosure() ? fileDiffExpanded : diffExpanded()}
               writes={rowWritePolicy(props.block)}

@@ -4,7 +4,7 @@ import type { ReplayedSession } from "../../session/metadata/schemas.js"
 import type { SessionStore } from "../../session-store/types.js"
 import { type SessionView, toSessionView } from "./session-view.js"
 import { projectSessionView } from "./frontend-projection.js"
-import { readRecordedExecutionCwd } from "../../session/metadata/session-execution-directory.js"
+import { readCurrentExecutionCwd } from "../../session/metadata/session-execution-directory.js"
 import type { RuntimeSessionDetailView, RuntimeSessionDetailResult } from "../../../protocol/session/session-detail-protocol-types.js"
 import type { StatusView } from "../../../protocol/session/status-protocol-types.js"
 import type { ProcessorClaims } from "../../agent-runtime/tools/bash/execution/processor-claims.js"
@@ -110,7 +110,7 @@ export function createSessionDetailReader(deps: SessionDetailReaderDeps): (sessi
     const { source } = deps
     const metadata = await deps.manager.read(sessionId)
     if (!metadata || metadata.kind === "workflow") return null
-    const executionCwd = await readRecordedExecutionCwd(metadata, deps.projectRoot, deps.reader)
+    const executionCwd = await readCurrentExecutionCwd(metadata, deps.projectRoot, deps.reader)
     if (source.kind === "live") await source.summaries.admit([sessionId])
     // The status reads the waits the session stores, as the executor's status
     // stream does, so no owner that serves a status can show a wait missing.

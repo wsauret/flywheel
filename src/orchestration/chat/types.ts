@@ -34,8 +34,9 @@ export interface ChatSessionDeps {
   /** Invocation-owned completion, published only after accepted handoff and durable turn settlement. */
   rootChatCompletion?: ReturnType<typeof createChatInvocationCompletion>
   projectRoot: string
-  /** Session's recorded execution directory. Agent tools resolve relative paths here. */
-  executionCwd: string
+  /** The chat's current execution directory, read at each use: a move changes it (ARCH-DIRECTORIES-027). Agent tools
+   *  resolve relative paths here. */
+  readonly executionCwd: string
   /** Startup-selected account data root every runner this session builds reads
    *  account-global state from. */
   userDataRoot: string

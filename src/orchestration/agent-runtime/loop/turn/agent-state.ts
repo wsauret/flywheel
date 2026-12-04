@@ -13,6 +13,8 @@ export interface ToolResultEntry {
   toolUseId: string;
   content: LlmToolOutputPart[];
   outcome: ToolOutcome;
+  /** `ToolResult.executionDirectory`. */
+  executionDirectory?: string;
 }
 
 export function toolResultMessages(results: ReadonlyArray<ToolResultEntry>): Extract<ConversationMessage, { kind: "toolResult" }>[] {
@@ -26,6 +28,7 @@ export function toolResultMessages(results: ReadonlyArray<ToolResultEntry>): Ext
     // derived-history fold can render blocked, not error (is_error stays true
     // on the provider wire).
     ...(r.outcome === "blocked" ? { blocked: true } : {}),
+    ...(r.executionDirectory ? { executionDirectory: r.executionDirectory } : {}),
   }));
 }
 

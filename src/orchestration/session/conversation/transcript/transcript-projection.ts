@@ -15,6 +15,7 @@ import { walkBranchFromLeaf } from "../tree/conversation-tree-context.js"
 import { BranchHistoryBuilder, type IndexedTranscript, indexEntries } from "./branch-history-builder.js"
 import type { ToolBlockReader } from "./conversation-block-projection.js"
 import { turnEndOfEntry } from "../turn-end-record.js"
+import { createChildExecutionCwdReader } from "../../metadata/catalog/session-metadata-store.js"
 import {
   createAgentInputCursorReader,
   type AgentInputCursorReader,
@@ -87,6 +88,8 @@ export class SessionTranscriptProjection {
   /** One settled card's child, read with the other cards' children that a
    *  reader asks for together. */
   private readonly readSettledChild: (childSessionId: string) => Promise<ToolResultDisplayMetaCatchUp>
+  /** The directory of each linked child. */
+  private readonly childDirectory: ReturnType<typeof createChildExecutionCwdReader>
   private runningChildIds: readonly string[] = []
   private childPosition = ""
   /** Materialized tool rows. A slot outlives a refresh while its base block
@@ -103,6 +106,7 @@ export class SessionTranscriptProjection {
       options.conversationId,
     )
     this.linkedChildren = createToolResultDisplayMetaSetReader(this.projectionReader)
+    this.childDirectory = createChildExecutionCwdReader(this.projectionReader)
     this.readSettledChild = createMicrotaskBatch((childSessionIds: readonly string[]) => this.linkedChildren.replay(childSessionIds))
     this.toolResultMetaReader = options.auxiliarySource === "external"
       ? null
@@ -235,8 +239,11 @@ export class SessionTranscriptProjection {
       const parent = base.kind === "agentGroup" ? base.toolUseId : rawToolUseId(base.id)
       const childSessionId = linkedChildSessionId(base)
       const settled = base.kind === "agentGroup" && !isAgentInFlight(base.status)
+      // A card's operations ran in its child's own directory, read only for a
+      // card whose operations are read; a code call's ran where the call ran.
+      const callCwd = builder.toolExecutionCwd(base)
       const context = {
-        executionCwd: this.options.executionCwd,
+        executionCwd: callCwd,
         // A continuation row lists operations that another row lists too, so
         // its child ids carry the row's own id to stay unique in the transcript.
         idSuffix: base.id.slice(rawToolUseId(base.id).length) || (childSessionId ? `#${base.id}` : ""),
@@ -252,8 +259,8 @@ export class SessionTranscriptProjection {
         const run = slot.readBase?.run
         token.update(JSON.stringify([childSessionId, run ?? null]))
         groups.set(id, async () => {
-          const [childMeta, measured] = await Promise.all([this.readSettledChild(childSessionId), run ? toolSummaries.measure(run) : undefined])
-          return childMeta.sessionChildren({ ...context, settledCount: measured?.totalToolCount ?? base.totalToolCount })
+          const [childMeta, measured, executionCwd] = await Promise.all([this.readSettledChild(childSessionId), run ? toolSummaries.measure(run) : undefined, this.childDirectory(childSessionId, callCwd)])
+          return childMeta.sessionChildren({ ...context, executionCwd, settledCount: measured?.totalToolCount ?? base.totalToolCount })
         })
         continue
       }
@@ -261,7 +268,9 @@ export class SessionTranscriptProjection {
       const parentPosition = childMeta?.position ?? meta.parentPositions.get(parent) ?? 0
       token.update(JSON.stringify([childSessionId ?? parent, parentPosition]))
       const parentContext = settled ? { ...context, settledCount: base.totalToolCount } : context
-      const children = childMeta ? childMeta.sessionChildren(parentContext) : meta.children(parent, parentContext)
+      const children = childMeta && childSessionId
+        ? childMeta.sessionChildren({ ...parentContext, executionCwd: await this.childDirectory(childSessionId, callCwd) })
+        : meta.children(parent, parentContext)
       if (base.kind === "tool") {
         for (let index = 0; index < children.blockCount; index += 1) slots.push({
           id: children.blockId(index), position: parentPosition, readChild: () => children.readBlock(index),

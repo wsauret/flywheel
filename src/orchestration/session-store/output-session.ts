@@ -25,7 +25,7 @@ export type OutputSessionOptions = {
   sessionId?: string
   /** The owning session's execution directory (ARCH-DIRECTORIES-007), so
    *  rendered paths resolve the way the live run did. */
-  executionCwd: string
+  executionCwd: string | (() => string)
 }
 
 export interface OutputSession {

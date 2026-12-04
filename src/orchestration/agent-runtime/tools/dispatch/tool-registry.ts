@@ -4,6 +4,7 @@ import type { RegisteredTool, ToolDeclaration, ToolDeps, ToolExposureCategory, T
 import type { FirstPartyModuleComposition } from "../../../module-contract/module-catalog.js";
 import type { RuntimeToolSurfaces, RunnerToolSurfaces } from "../../types.js";
 import { createHandoffTool, handoffDefinition } from "../sessions/handoff.js";
+import { changeDirectoryTool } from "../sessions/change-directory.js";
 import { createListSessionsTool, LIST_SESSIONS_TOOL_DEFINITION } from "../sessions/list-sessions.js";
 import { createMessageSessionTool, messageSessionToolDefinition } from "../sessions/message-session.js";
 import { createProcessTool, processToolDefinition } from "../sessions/process.js";
@@ -99,6 +100,16 @@ const KERNEL_TOOLS = {
         : kernel.sessions
           ? { tool: createListSessionsTool(kernel.sessions) }
           : { unusable: { tool: LIST_SESSIONS_TOOL_DEFINITION, reason: "no session messaging available" } } },
+    },
+  },
+  // Only a chat records a move: an agent of a workflow runs in its workflow's directory, and a subagent in the one
+  // that it started in (ARCH-DIRECTORIES-008).
+  change_directory: {
+    ...kernelPolicy("ambient", "ui_meta", "reconstruct", false, 24),
+    registrations: {
+      change_directory: { capabilities: [], create: ({ kernel }) => kernel.purpose.kind === "interactive-chat" || kernel.purpose.kind === "unattended-chat"
+        ? { tool: changeDirectoryTool }
+        : { reason: "only a chat moves its directory" } },
     },
   },
 } as const satisfies { readonly [name: string]: ToolDeclaration<ModuleId> };

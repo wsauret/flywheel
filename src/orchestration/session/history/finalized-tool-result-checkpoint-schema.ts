@@ -42,6 +42,9 @@ export const FinalizedToolResultCheckpointSchema = Schema.Struct({
   ...UnversionedFinalizedToolResultCheckpointSchema.fields,
   version: Schema.Literal(2),
   details: Schema.optionalKey(MutationEvidenceResultDetailsSchema),
+  /** The directory that the call moved its chat to (ARCH-DIRECTORIES-027), so that recovery records the move with
+   *  the result. Absent for every other call and in cells written before 2026-12-04. */
+  executionDirectory: Schema.optionalKey(Schema.NonEmptyString),
 });
 
 /** Version 3 holds each image as a reference to its bytes in the session

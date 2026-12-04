@@ -451,3 +451,18 @@ describe("action owner", () => {
     await flush()
   })
 })
+
+test("a row's file opens in the directory that its call ran in, after the chat moved", async () => {
+  const opened: [string, string][] = []
+  const actions = createClientActions({
+    session: liveSession({ executionCwd: "/project/.worktrees/w" }),
+    connection: fakeRuntimeConnection(),
+    capabilities: { openFile: async (path, executionCwd) => { opened.push([path, executionCwd]) } },
+    report: () => {},
+    captureSurfaceOpener: () => () => {},
+  })
+  actions.openFile("src/a.ts", "/project")
+  actions.openFile("src/b.ts", undefined)
+  await flush()
+  assert.deepEqual(opened, [["src/a.ts", "/project"], ["src/b.ts", "/project/.worktrees/w"]])
+})

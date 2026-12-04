@@ -321,8 +321,11 @@
  *  Version 96: the experiment view carries the segment's `noiseFloor` and
  *  `proxy` standing, and each run its `label` and `proxyValue`. An older
  *  client rejects the view.
+ *  Version 97: a tool row carries `executionCwd`, the directory that its
+ *  call ran in, and a `mutationFiles` query may name that directory, which
+ *  its display paths are then relative to. An older peer rejects the field.
  */
-export const RUNTIME_PROTOCOL_VERSION = 96
+export const RUNTIME_PROTOCOL_VERSION = 97
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

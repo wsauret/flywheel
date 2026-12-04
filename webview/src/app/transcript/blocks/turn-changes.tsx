@@ -32,7 +32,7 @@ export function createTurnMutationMetadata(
     const next = new Map<string, { reader: MutationEvidenceReader; handle: MutationEvidenceHandle }>()
     for (const { call, body } of inputs()) {
       const evidence = body?.mutationEvidence ?? call.mutationEvidence
-      if (source && evidence) next.set(call.id, { reader: source, handle: source.open(`tool:${call.id}`, evidence.manifest) })
+      if (source && evidence) next.set(call.id, { reader: source, handle: source.open(`tool:${call.id}`, evidence.manifest, { executionCwd: call.executionCwd }) })
     }
     for (const [id, previous] of owned) if (next.get(id)?.reader !== previous.reader) previous.reader.release(`tool:${id}`)
     owned = next
@@ -76,7 +76,7 @@ export function TurnChanges(props: {
   const incomplete = () => references().some(({ view }) => view?.status !== "ready" || view.nextOffset !== null)
   const load = (callId: string) => {
     const source = references().find(({ call }) => call.id === callId)
-    if (source) void props.evidenceReader?.open(`tool:${callId}`, source.evidence.manifest).loadFiles()
+    if (source) void props.evidenceReader?.open(`tool:${callId}`, source.evidence.manifest, { executionCwd: source.call.executionCwd }).loadFiles()
   }
   const [visible, setVisible] = createSignal(false)
   let root!: HTMLElement
@@ -116,7 +116,7 @@ export function TurnChanges(props: {
             <Index each={file().edits}>{edit => {
               const owner = () => `tool:${edit().callId}`
               return <FileDiff body={{ kind: "actual", mutationEvidence: edit().evidence }} evidenceReader={props.evidenceReader}
-                  evidenceFile={{ entry: edit().entry, owner: owner(), handle: props.evidenceReader?.open(owner(), edit().evidence.manifest) }}
+                  evidenceFile={{ entry: edit().entry, owner: owner(), handle: props.evidenceReader?.open(owner(), edit().evidence.manifest, { executionCwd: edit().executionCwd }) }}
                   hideHeading fileExpanded={() => true} />
             }}</Index>
             <For each={file().omissions}>{reason => <div class="mutation-omitted">Diff not shown ({reason})</div>}</For>

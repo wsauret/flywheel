@@ -18,6 +18,8 @@ import { SessionRelationSchema } from "./chat-input-schema.js"
 //   - ToolEntry.{invocationBody,linkUri,diff,content,filetype,exitCode}: set only when the tool surfaces them.
 //     Generated mutation input uses content/filetype as provisional evidence
 //     through pending and failure; mutationEvidence names settled evidence.
+//   - ToolEntry.executionCwd: set on every row that a model's tool call produced, as the directory in effect
+//     when that call ran. A row that no call produced, such as a provider-less tool, has none.
 //   - ToolEntry.targetSessionId: set only for a call whose display declares the session it addresses.
 //     The transcript projection reads it and the wire edges (frontend-output-blocks.ts) drop it.
 //   - ToolEntry.mutationEvidence: set only from the recorded result of a tool that publishes a durable mutation
@@ -135,6 +137,9 @@ const ToolEntryBaseSchema = Schema.Struct({
   /** Display-only run category assigned once from the invocation's parent relationship. */
   runCategoryOverride: Schema.optionalKey(Schema.Literal("execute")),
   invocationBody: Schema.optionalKey(ToolCallBodySchema),
+  /** The directory that the call ran in, which its relative paths name
+   *  (ARCH-DIRECTORIES-007). A chat that moves later never changes it. */
+  executionCwd: Schema.optionalKey(Schema.String),
   linkUri: Schema.optionalKey(Schema.String),
   diff: Schema.optionalKey(Schema.String),
   content: Schema.optionalKey(Schema.String),

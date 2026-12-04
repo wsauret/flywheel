@@ -22,7 +22,7 @@ import { AllCandidatesExhaustedError } from "../../../../../src/orchestration/ag
 import { renderSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js"
 import { ChatTurnMailbox } from "../../../../../src/orchestration/chat/turn-mailbox.js"
 import { wakeInput } from "../../../../../src/infra/substrate/events/agent-loop-events.js"
-import { writeFileSync } from "node:fs"
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 function makeFakeClientFactory() {
@@ -540,6 +540,42 @@ describe("prompt sources take effect at the person's message", () => {
       readsBeforeSecondMessage: 1,
       memoryReads: 2,
     })
+  })
+
+  test("a move of the chat states the instructions of its new directory once, at the next request of the turn, and keeps the system prompt", async () => {
+    const project = realpathSync(directory("runner-move-instructions-"))
+    writeFileSync(join(project, "AGENTS.md"), "ROOT INSTRUCTIONS")
+    mkdirSync(join(project, "worktree"))
+    writeFileSync(join(project, "worktree", "AGENTS.md"), "WORKTREE INSTRUCTIONS")
+    let current = project
+    const prompts: string[] = []
+    const histories: string[] = []
+    const runner = newTestRunner(
+      makeOptions({ ...testDirectories(project), currentExecutionCwd: () => current }),
+      streamingClientFactory(async function* (options: StreamOptions) {
+        prompts.push(renderSystemPrompt(options.systemPrompt))
+        histories.push(JSON.stringify(options.messages))
+        if (prompts.length < 3) {
+          // The call that moves the chat commits its result before the next request.
+          if (prompts.length === 1) current = join(project, "worktree")
+          yield { kind: "tool_use", toolCall: { id: `tc_${prompts.length}`, name: "missing_tool", input: {} } }
+          yield { kind: "done", stopReason: "tool_use" }
+          return
+        }
+        yield { kind: "text_delta", text: "Done.", blockKey: `reply-${prompts.length}` }
+        yield { kind: "done", stopReason: "end_turn" }
+      }),
+    )
+    runner.send("person message")
+    await runner.done
+    const updates = (history: string) => history.split('prompt-part=\\"').slice(1).map((entry) => entry.slice(0, entry.indexOf("</system-reminder>")))
+    expect(new Set(prompts).size).toBe(1)
+    expect(prompts[0]).toContain("ROOT INSTRUCTIONS")
+    expect(updates(histories[0] ?? "")).toEqual([])
+    const [moved, ...rest] = updates(histories[1] ?? "")
+    expect(rest).toEqual([])
+    expect(moved).toStartWith("AGENTS.md instructions")
+    expect(moved).toContain("WORKTREE INSTRUCTIONS")
   })
 
   test("an override of either source is never reloaded", async () => {

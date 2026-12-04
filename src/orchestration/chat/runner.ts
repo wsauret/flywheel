@@ -8,6 +8,7 @@ import type { ChatRunner } from "./runner-types.js"
 import type { StartModelWorkflow } from "../agent-runtime/tools/definitions/workflow-tool.js"
 import { createChatSession } from "./session.js"
 import { createConversationTreeWriterController } from "./tree-writer.js"
+import { recordExecutionDirectoryMove } from "../agent-runtime/tools/sessions/change-directory.js"
 import type { ChatCallbacks, ChatSessionDeps } from "./types.js"
 import { TITLE_GENERATION_ROLE_ID } from "../config/roles.js"
 import type { FlywheelConfig } from "../config/schema/schema.js"
@@ -183,6 +184,10 @@ async function createChatRunnerInner(deps: ChatRunnerDeps): Promise<ChatRunner> 
     const treeWriter = createConversationTreeWriterController({
       conversationId: deps.conversationId, sessionId, projectRoot, store: resources.eventStore, projectionReader: resources.projectionReader, writer: resources.eventWriter,
       recall: (input) => deps.recall(deps.conversationId, input),
+      onExecutionDirectoryMoved: (directory, previous) => {
+        recordExecutionDirectoryMove(sessionId, previous ?? executionCwd, directory)
+        updateEntry({ executionCwd: directory })
+      },
     })
     const createChildConversation = (childRunId: string) => createConversationTreeWriterController({
       conversationId: childRunId,
@@ -217,7 +222,8 @@ async function createChatRunnerInner(deps: ChatRunnerDeps): Promise<ChatRunner> 
     const chatSessionDeps: ChatSessionDeps = {
       rootChatCompletion: deps.rootChatCompletion,
       projectRoot,
-      executionCwd,
+      // The chat's current directory: its newest recorded move, else the directory that it resumed in.
+      get executionCwd() { return treeWriter.movedExecutionCwd() ?? executionCwd },
       userDataRoot,
       accountHome,
       definitions: deps.definitions,
