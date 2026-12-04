@@ -609,9 +609,9 @@ describe("slim ToolDefinition with execute", () => {
 
   it("testBaseTools returns only the self-contained static registry", () => {
     const tools = testBaseTools();
-    expect(tools.size).toBe(10);
+    expect(tools.size).toBe(11);
     const names = [...tools.keys()];
-    expect(names).toEqual(expect.arrayContaining(["bash", "handoff", "papercut_dispose", "papercut_log", "read", "edit", "apply_patch", "write", "search", "list"]));
+    expect(names).toEqual(expect.arrayContaining(["bash", "change_directory", "handoff", "papercut_dispose", "papercut_log", "read", "edit", "apply_patch", "write", "search", "list"]));
     // Dependency-bearing tools have no definition until the planner wires them.
     for (const granted of ["ask_user", "subagent", "workflow", "step"]) {
       expect(names).not.toContain(granted);

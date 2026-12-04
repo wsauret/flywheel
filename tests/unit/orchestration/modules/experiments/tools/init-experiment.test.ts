@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { createInitExperimentTool } from "../../../../../../src/orchestration/modules/experiments/tools/init-experiment.js"
-import type { ExperimentInitializedFact } from "../../../../../../src/orchestration/modules/experiments/state/facts.js"
-import { testExperimentOperation } from "../../../agent-runtime/tools/_fixtures.js"
+import type { ExperimentFact } from "../../../../../../src/orchestration/modules/experiments/state/facts.js"
+import { stoppableExperimentOperation, testExperimentOperation } from "../../../agent-runtime/tools/_fixtures.js"
 import { dispatchedToolContext } from "../../../../../helpers/dispatched-tool-context.js"
 
 const charter = `# Experiment
@@ -37,21 +37,68 @@ METRIC latency=10
 ## Search strategy
 x`
 
-test("validates then records segment one with mandatory protections", async () => {
-  const facts: ExperimentInitializedFact[] = []
-  const tool = createInitExperimentTool({
+const args = {
+  name: "speed", metric_name: "latency", metric_unit: "ms", direction: "lower",
+  measure_command: "./.experiment/measure.sh", checks_command: "./.experiment/checks.sh",
+  work_dir: ".", protected_paths: ["tests/**", "tests/**"], sealed_paths: [],
+}
+const context = dispatchedToolContext({ executionCwd: "/repo", userDataRoot: "/repo/.test-account", projectRoot: "/repo", artifactScopeId: "a", retrievalSessionId: "r" })
+
+function initTool(facts: ExperimentFact[], sampleCounts: number[], samples: number[] = [10, 12, 11], operation = testExperimentOperation(), measured: () => Promise<void> = async () => {}) {
+  return createInitExperimentTool({
     snapshot: async () => ({ mode: { active: true, workDir: "/repo" }, configuration: null, segments: [], runs: [] }),
     readCharter: async () => charter,
     validateWorktree: async () => "/repo",
-    record: async (fact) => { facts.push(fact) },
-    operation: testExperimentOperation(),
+    measureBaseline: async (input) => {
+      sampleCounts.push(input.samples)
+      await measured()
+      return { commit: "base000", samples: samples.slice(0, input.samples) }
+    },
+    record: async (recorded) => { facts.push(...recorded) },
+    operation,
   })
-  const result = await tool.execute({
-    name: "speed", metric_name: "latency", metric_unit: "ms", direction: "lower",
-    measure_command: "./.experiment/measure.sh", checks_command: "./.experiment/checks.sh",
-    work_dir: ".", protected_paths: ["tests/**", "tests/**"], sealed_paths: [],
-  }, dispatchedToolContext({ executionCwd: "/repo", userDataRoot: "/repo/.test-account", projectRoot: "/repo", artifactScopeId: "a", retrievalSessionId: "r" }))
+}
+
+test("validates, measures the unchanged code three times, and records segment one with its baseline and mandatory protections", async () => {
+  const facts: ExperimentFact[] = []
+  const sampleCounts: number[] = []
+
+  const result = await initTool(facts, sampleCounts).execute(args, context)
+
   expect(result.outcome).toBe("ok")
-  expect(facts).toHaveLength(1)
-  expect(facts[0]?.payload.protectedPaths).toEqual(["tests/**", ".experiment/charter.md", ".experiment/measure.sh", ".experiment/checks.sh"])
+  expect(result.content).toContain("Noise floor: 2ms")
+  expect(sampleCounts).toEqual([3])
+  expect(facts.map((fact) => fact.type)).toEqual(["experiment.initialized", "experiment.baseline.measured"])
+  expect(facts[0]?.type === "experiment.initialized" && facts[0].payload.protectedPaths).toEqual(["tests/**", ".experiment/charter.md", ".experiment/measure.sh", ".experiment/checks.sh"])
+  expect(facts[1]?.payload).toEqual({ segment: 1, commit: "base000", samples: [10, 12, 11] })
+})
+
+test("measures as many baseline samples as the agent chooses, and one sample leaves the noise floor unmeasured", async () => {
+  const facts: ExperimentFact[] = []
+  const sampleCounts: number[] = []
+
+  const result = await initTool(facts, sampleCounts).execute({ ...args, baseline_runs: 1 }, context)
+
+  expect(result.content).toContain("The noise floor was not measured")
+  expect(sampleCounts).toEqual([1])
+  expect(facts[1]?.payload).toEqual({ segment: 1, commit: "base000", samples: [10] })
+  expect((await initTool([], []).execute({ ...args, baseline_runs: 0 }, context)).outcome).toBe("error")
+  expect((await initTool([], []).execute({ ...args, baseline_runs: 4 }, context)).outcome).toBe("error")
+})
+
+test("holds the operation while it measures, and a stop during the baseline records nothing and leaves the owner idle", async () => {
+  const facts: ExperimentFact[] = []
+  const operation = stoppableExperimentOperation()
+  const statuses: string[] = []
+  const tool = initTool(facts, [], [10, 12, 11], operation, async () => {
+    statuses.push(operation.snapshot().status)
+    await operation.stop("/repo", false)
+  })
+
+  const result = await tool.execute(args, context)
+
+  expect(statuses).toEqual(["running"])
+  expect(result).toEqual({ outcome: "error", content: "Experiment mode stopped during the baseline measurement. Nothing was recorded." })
+  expect(facts).toEqual([])
+  expect(operation.snapshot().status).toBe("idle")
 })

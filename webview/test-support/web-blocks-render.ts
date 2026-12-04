@@ -124,7 +124,7 @@ export function tool(overrides: Partial<RegularToolEntry> = {}): FrontendToolEnt
   }
 }
 
-export function renderCompactRow(row: RunRow, onOpenFile?: (path: string) => void): string {
+export function renderCompactRow(row: RunRow, onOpenFile?: (path: string, executionCwd: string | undefined) => void): string {
   return renderToString(() => createComponent(CompactToolRow, { row, onOpenFile }))
 }
 

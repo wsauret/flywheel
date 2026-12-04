@@ -273,6 +273,11 @@ interface FrontendToolEntryBase {
   /** Display-only run category assigned once from the invocation's parent relationship. */
   readonly runCategoryOverride?: "execute"
   readonly invocationBody?: { readonly content: string; readonly filetype: string; readonly presentation?: "disclosure" }
+  /** The directory that the call ran in, which the row's relative paths name
+   *  (ARCH-DIRECTORIES-007). A later move of the chat never changes it. Absent
+   *  from a row that no call produced, which resolves against the session's
+   *  current directory. */
+  readonly executionCwd?: string
   readonly linkUri?: string
   readonly diff?: string
   readonly content?: string

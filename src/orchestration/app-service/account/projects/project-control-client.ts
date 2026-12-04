@@ -441,6 +441,9 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
         const merged = prior ? withAdmission(mergeExecutionRow(prior, payload.row)) : payload.row
         rows.set(merged.id, merged)
         bus.publish({ cursor, payload: { ...payload, row: merged } })
+        // A move changes no metadata, so the held detail, and with it the Git
+        // directory that it holds, is read again here.
+        if (prior !== undefined && prior.executionCwd !== merged.executionCwd) details.refresh([merged.id])
       } else {
         const removedListedRow = payload.kind === "session.removed" && cursor.scope === "session" ? rows.delete(cursor.sessionId) : false
         if (cursor.scope === "session" && (payload.kind === "session.removed" || payload.kind === "status.removed")) {

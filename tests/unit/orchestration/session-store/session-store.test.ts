@@ -313,6 +313,15 @@ describe("Reactive SessionStore — store-backed", () => {
         sessionStore.updateChatEntry("mutate-001", { contextPercent: 42 })
         expect(sessionStore.get("mutate-001")!.contextPercent).toBe(42)
 
+        // A chat's first move sets a key that its entry did not carry yet.
+        const changed: (ReadonlySet<string> | undefined)[] = []
+        const unsubscribe = sessionStore.onChange((ids) => { changed.push(ids) })
+        sessionStore.updateChatEntry("mutate-001", { executionCwd: "/workspace/.worktrees/moved" })
+        expect(sessionStore.get("mutate-001")!.executionCwd).toBe("/workspace/.worktrees/moved")
+        await Bun.sleep(0)
+        unsubscribe()
+        expect(changed.some((ids) => ids === undefined || ids.has("mutate-001"))).toBe(true)
+
         dispose()
         resolve()
       })

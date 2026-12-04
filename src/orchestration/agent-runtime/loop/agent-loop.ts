@@ -1,4 +1,5 @@
 // Agent turn state machine: stream collection, compaction, tool execution. Input arrives through `options.inputSource`; observers are notified at lifecycle moments and may enqueue back into the source.
+import { liveExecutionCwd } from "../types.js";
 import { Effect, Exit, Scope } from "effect";
 import { mergeAbortSignals } from "../../../infra/timing/abort.js";
 import type { AgentLoopInput } from "../../../infra/substrate/events/agent-loop-events.js";
@@ -44,7 +45,7 @@ const log = Log.create({ service: "agent-loop" });
 // oxlint-disable-next-line eslint/complexity -- boundary: one loop owns ordered provider-request, compaction, tool, and lifecycle state.
 export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoopTerminal> {
   await prepareLocalTokenizer();
-  const { instruction, executionCwd, handoff, signal } = options;
+  const { instruction, handoff, signal } = options;
   // The run's one publisher, which every event of the run passes, a streamed
   // chunk included, and which alone decides a context measurement: it
   // states the trigger of the next automatic reset, so a client shows the
@@ -74,7 +75,6 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   const contextAdmission = createContextAdmission(() => ({ promptTokens: contextAnchor.estimate(), contextLimit: preparation.planned.contextLimit }));
   const { surface, toolContext, prepareCurrentPrompt } = createAgentLoopToolContext({
     options,
-    executionCwd,
     signal,
     attempt: () => preparation.planned,
     handoff: handoff ? { onContent: handoff.onContent, ...(handoff.onRejected ? { onRejected: handoff.onRejected } : {}), readCommandEvidence: handoff.readCommandEvidence, readToolResults: handoff.readToolResults } : undefined,
@@ -102,7 +102,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   let startPrefixHold = options.promptPrefixHold;
   const handoffRequired = handoff !== undefined;
   const turnBudget = createLoopTurnBudget(options.maxLLMCalls, handoffRequired, options.turnBudgetOverride);
-  const handoffTracker = createHandoffTracker({ background: options.background?.tasks, reminder: () => worktreeReminder(options.background?.shell.worktrees, options.providerSessionKey), onStarted: lifecycle?.onHandoffStarted });
+  const handoffTracker = createHandoffTracker({ background: options.background?.tasks, reminder: () => worktreeReminder(options.background?.shell.worktrees, liveExecutionCwd(options), options.providerSessionKey), onStarted: lifecycle?.onHandoffStarted });
   const contentFilter = createContentFilterRecovery({ providerSessionKey: options.providerSessionKey, pushUser, onSystemMessage: options.onSystemMessage });
   const pendingWorkNudge = createPendingWorkNudge({ providerSessionKey: options.providerSessionKey, pushUser });
   const runEndProcessNotice = createRunEndProcessNotice();
@@ -309,7 +309,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     closeSpentWait();
     // Like the reply nudge, the reminded request settles the same input, so it runs inside the logical turn.
     // A turn that waits on its own work has not ended.
-    const worktrees = turnSignal.aborted || state.wait ? undefined : worktreeReminder(options.background?.shell.worktrees, options.providerSessionKey);
+    const worktrees = turnSignal.aborted || state.wait ? undefined : worktreeReminder(options.background?.shell.worktrees, liveExecutionCwd(options), options.providerSessionKey);
     if (worktrees) { await pushUser(worktrees); return "continue"; }
     if (!state.wait || closureMode !== "handoff") await endCompletedTurn(contentRefused);
     return resolveTurnEnd(turnSignal);
@@ -508,7 +508,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       settled: SettledTurn<AssistantTurnResult>;
       policy: "continue" | AgentLoopTerminal | typeof finishTurn | undefined;
     }> = {
-      client: requestClient, request: providerRequest, executionCwd, signal: requestSignal,
+      client: requestClient, request: providerRequest, executionCwd: liveExecutionCwd(options), signal: requestSignal,
       onLoginWait: lifecycle?.onLoginWait,
       providerOptions: requestRoute.providerOptions,
       estimatedInputTokenClasses: () => contextAnchor.estimateInputTokenClasses(),
@@ -526,7 +526,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       const turnSignal = requestSignal;
       const executionScope = Scope.forkUnsafe(ownedTurn.scope, "sequential");
       const streamedEditTurn = createStreamedEditTurn({
-        service: options.streamingEditValidation, executionCwd, turnOrdinal, onEvent,
+        service: options.streamingEditValidation, executionCwd: liveExecutionCwd(options), turnOrdinal, onEvent,
       });
       let observedCalls: readonly ToolCall[] = [];
       const handoffAdmission = handoffTracker.request();

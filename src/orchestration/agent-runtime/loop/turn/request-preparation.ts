@@ -5,6 +5,7 @@
  * byte for byte when the send's last message is the one the pre-start used.
  */
 
+import { liveExecutionCwd } from "../../types.js";
 import { randomUUID } from "node:crypto";
 import type { CapabilityCheck } from "../../../../infra/definitions/capability-text.js";
 import { REASONING_EFFORTS, type ReasoningEffort } from "../../../../infra/providers/llm/models/models.js";
@@ -77,7 +78,7 @@ type AttemptValues = Omit<AssistantAttemptInput,
  * (`prepareAssistantTurn`).
  */
 export async function openRequestPreparation(inputs: RequestInputs, sinks: RequestPreparationSinks) {
-  const { client, executionCwd } = inputs;
+  const { client } = inputs;
   const admits = sinks.admitsProviderMessages ?? (() => true);
   const messages: ConversationMessage[] = inputs.seed.kind === "fresh" ? [] : [...inputs.seed.priorMessages];
   const preparation = {
@@ -108,7 +109,7 @@ export async function openRequestPreparation(inputs: RequestInputs, sinks: Reque
    *  prepared: the walk's first candidate needs no second append, and a later failover candidate gets its own. */
   let appendedAttempt: ServingAttempt | undefined;
   const appendProviderMessages = async (attempt: ServingAttempt): Promise<void> => {
-    if (admits()) await appendProviderHistory({ ...entryWriter, attempt, messages: preparation.messages, executionCwd, capabilities: inputs.tools.current().capabilities, turnReminders: inputs.turnReminders });
+    if (admits()) await appendProviderHistory({ ...entryWriter, attempt, messages: preparation.messages, executionCwd: liveExecutionCwd(inputs), capabilities: inputs.tools.current().capabilities, turnReminders: inputs.turnReminders });
   };
   /** Plans the provider variant of a request on `surface`; its planned attempt becomes `planned`. */
   const prepareVariant = (surface: ResolvedSurface, signal: AbortSignal | undefined) => prepareActiveRequestVariant({
@@ -200,7 +201,7 @@ interface RequestPreparation {
  */
 async function prepareRequest(inputs: RequestInputs, preparation: RequestPreparation): Promise<AnticipatedRequest> {
   await prepareLocalTokenizer();
-  const { executionCwd } = inputs;
+  const executionCwd = liveExecutionCwd(inputs);
   const { signal } = preparation;
   // The person's message ends the history, as the send's history holds it once the chat commits it.
   const nextMessage: ConversationMessage = { kind: "user", content: preparation.nextMessage ?? NEXT_MESSAGE, origin: "human" };

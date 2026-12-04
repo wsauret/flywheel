@@ -2,7 +2,7 @@ import { ExperimentFactSchemas } from "./experiments/state/facts.js"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { InFlightWrite } from "../../infra/substrate/store/event-store-types.js"
-import type { ToolDeclaration } from "../module-contract/module-seams.js"
+import type { ToolDeclaration, ToolRegistration } from "../module-contract/module-seams.js"
 import type { FirstPartyModule } from "../module-contract/module-catalog.js"
 import { createExperimentChatObserver } from "./experiments/chat-observer.js"
 import { executeExperimentCommand } from "./experiments/experiment-command.js"
@@ -15,8 +15,9 @@ import { experimentsProtocol } from "../../protocol/modules/experiments.js"
 import { moduleProtocol } from "../app-service/module-protocol-host.js"
 import { createExperimentsProtocol, experimentsBackgroundReaders } from "./experiments/protocol.js"
 import { createExperimentsRuntime, experimentsRuntime, type ExperimentsRuntime } from "./experiments/runtime.js"
+import { runExperimentShellCommand } from "./experiments/tools/run-experiment.js"
 
-function declaration(name: string, action: "shell_exec" | "ui_meta", tool: keyof ExperimentsRuntime["tools"], registryOrder: number): ToolDeclaration {
+function declaration(name: string, action: "shell_exec" | "ui_meta", tool: keyof ExperimentsRuntime["tools"], registryOrder: number, shellCommand?: ToolRegistration["shellCommand"]): ToolDeclaration {
   return {
     category: "ambient",
     action,
@@ -28,6 +29,7 @@ function declaration(name: string, action: "shell_exec" | "ui_meta", tool: keyof
     registrations: {
       [name]: {
         capabilities: [],
+        ...(shellCommand ? { shellCommand } : {}),
         create: ({ modules }) => {
           const runtime = modules.get(experimentsRuntime)
           return runtime ? { tool: runtime.tools[tool] } : { reason: "no experiment session available" }
@@ -45,8 +47,8 @@ export const experimentsModule = {
   facts: { prefixes: ["experiment."], sessionSchemas: () => ExperimentFactSchemas },
   contributions: [
     { domain: "skillChildGrants", id: "experiments-finalize", value: { order: 0, create: ({ modules, revision }) => modules.get(experimentsRuntime)?.finalizeGrant(revision) } },
-    { domain: "tools", id: "init_experiment", value: { kind: "tool", name: "init_experiment", declaration: declaration("init_experiment", "ui_meta", "initExperiment", 92) } },
-    { domain: "tools", id: "run_experiment", value: { kind: "tool", name: "run_experiment", declaration: declaration("run_experiment", "shell_exec", "runExperiment", 93) } },
+    { domain: "tools", id: "init_experiment", value: { kind: "tool", name: "init_experiment", declaration: declaration("init_experiment", "shell_exec", "initExperiment", 92) } },
+    { domain: "tools", id: "run_experiment", value: { kind: "tool", name: "run_experiment", declaration: declaration("run_experiment", "shell_exec", "runExperiment", 93, runExperimentShellCommand) } },
     { domain: "tools", id: "log_experiment", value: { kind: "tool", name: "log_experiment", declaration: declaration("log_experiment", "ui_meta", "logExperiment", 94) } },
     { domain: "promptFragments", id: "experiments-active", value: {
       order: 1,
@@ -60,7 +62,7 @@ export const experimentsModule = {
     { domain: "commands", id: "experiment", value: {
       id: "experiment",
       title: "Experiment",
-      description: "Run an experiment loop: design <goal>, start, off, clear, finalize, or dashboard",
+      description: "Run an experiment loop: design <goal>, start, off, clear, finalize, override, or dashboard",
       aliases: [],
       execute: async (host, argument) => {
         const session = host.session
@@ -104,6 +106,7 @@ export const experimentsModule = {
           startMethod: (input) => session.startMethod(input),
           interrupt: () => { session.interrupt() },
           interruption: () => findExperimentInterruption(readInFlight),
+          overrideAudit: () => session.runtime(experimentsRuntime)?.overrideAudit(),
         })
       },
     } },

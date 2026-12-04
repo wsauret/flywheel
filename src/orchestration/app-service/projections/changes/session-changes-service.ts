@@ -15,7 +15,7 @@ import { RetainedFileEditAuthority } from "../../../agent-runtime/tools/file-edi
 import { reconstructOriginal } from "./session-file-restoration.js"
 import { undoSessionChanges } from "./session-undo.js"
 import type { SessionManager } from "../../../session/manager.js"
-import { readRecordedExecutionCwd } from "../../../session/metadata/session-execution-directory.js"
+import { readCurrentExecutionCwd } from "../../../session/metadata/session-execution-directory.js"
 import { getSessionChangeReview } from "../../../session/metadata/catalog/session-change-review.js"
 import { filesAsWritten, isFileAsWritten } from "../../../session/metadata/catalog/session-file-changes.js"
 import { createSessionFactWriter } from "../../../session/persistence/session-fact-writer.js"
@@ -80,7 +80,7 @@ export function createSessionChangesService(deps: { readonly reader: AsyncEventS
         status: stale ? "stale" : "ready", cursor: fingerprint, offset,
         nextOffset: !stale && offset + files.length < admitted.length ? offset + files.length : null,
         totalFiles: admitted.length, revision, unknownFileMutationGaps: review.unknownFileMutationGaps(),
-        executionCwd: await readRecordedExecutionCwd(session, deps.projectRoot, projectionReader),
+        executionCwd: await readCurrentExecutionCwd(session, deps.projectRoot, projectionReader),
         files, excludedFileCount: netFiles.length - admitted.length,
       }, query.maxBytes ?? SESSION_CONTENT_WINDOW_BYTES, value => Buffer.byteLength(JSON.stringify(value)))
     },
@@ -122,7 +122,7 @@ export function createSessionChangesService(deps: { readonly reader: AsyncEventS
       } finally { authority.close() }
     },
     async undo(request: SessionChangesUndo, signal: AbortSignal): Promise<SessionChangesUndoResult> {
-      const executionCwd = await readRecordedExecutionCwd(await requireSession(request.sessionId), deps.projectRoot, projectionReader)
+      const executionCwd = await readCurrentExecutionCwd(await requireSession(request.sessionId), deps.projectRoot, projectionReader)
       return undoSessionChanges({ reader: deps.reader, projectionReader, writer: deps.writer, sessionId: request.sessionId, projectRoot: deps.projectRoot, executionCwd }, request, signal)
     },
     async setViewed(input: SessionChangesSetViewed): Promise<SessionChangesSetViewedResult> {

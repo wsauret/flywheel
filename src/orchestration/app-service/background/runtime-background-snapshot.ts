@@ -5,6 +5,7 @@ import { buildDurableSessionCatalog, sessionCatalogStatsFromSummary, sessionMeta
 import { projectSessionCatalogRow } from "../../session/control/session-catalog-row.js"
 import { createSessionMetadataProjection, sessionMetadataStateOf } from "../../session/metadata/session-metadata-projection.js"
 import type { SessionSummaryIndex } from "../../session/metadata/catalog/session-summary-index.js"
+import { readExecutionDirectoryMoves } from "../../session/metadata/session-execution-directory.js"
 
 export interface RuntimeBackgroundSnapshotProjector {
   /** Returns metadata immediately and omits every scalar total until the index is current. */
@@ -40,6 +41,7 @@ export function createRuntimeBackgroundSnapshotProjector(
       selectedMetadata,
       await sessionCatalogStatsFromSummary(summary, ids, reader),
       projectRoot,
+      await readExecutionDirectoryMoves(reader),
     )
     const generationSpeeds: { [sessionId: string]: number } = {}
     for (const [sessionId, entry] of summary.summaries) {

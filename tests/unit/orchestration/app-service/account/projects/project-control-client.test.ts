@@ -529,6 +529,45 @@ describe("account project control client", () => {
     await executor.bus.clear()
   })
 
+  test("a live chat's move reaches its catalog row, and its held detail and Git directory follow it", async () => {
+    const executor = privateExecutor()
+    const moved = "/workspace/.worktrees/moved"
+    const metadata = durableRow("one")
+    let directory = metadata.executionCwd
+    const detailReads: string[] = []
+    const f = fixture({
+      ...executor.client,
+      query: runtimeQuery({
+        sessionDetail: async () => {
+          detailReads.push(directory)
+          const row = projectSessionCatalogRow({ ...metadata, executionCwd: directory })
+          if (row.kind !== "chat") throw new Error("Expected a chat row")
+          return { view: { id: "one", kind: "chat", source: "durable", conversationId: "conv-1", budget: null, row, status: idleStatus } }
+        },
+      }, never),
+    })
+    f.metadata.set("one", metadata)
+    const client = createProjectControlClient(f.options)
+    await client.query({ type: "snapshot" })
+    // The executor runs the chat, so the executor answers its detail.
+    executor.bus.publish({ cursor: statusCursor("one"), payload: { kind: "status.updated", status: idleStatus } })
+    await executor.bus.drain()
+    await client.query({ type: "sessionDetailSnapshot", sessionIds: ["one"] })
+    expect(Object.keys((await client.query({ type: "gitSnapshot" })).git.directories)).toEqual(["/workspace"])
+
+    // The executor states the directory that the chat moved to; durable metadata has no change to report.
+    directory = moved
+    executor.bus.publish({ cursor: sessionCursor("one"), payload: { kind: "session.updated", row: { ...listedRow(metadata), activity: "idle", executionCwd: moved } } })
+    await executor.bus.drain()
+    await Bun.sleep(5)
+
+    expect((await client.query({ type: "snapshot" })).rows.find((row) => row.id === "one")?.executionCwd).toBe(moved)
+    expect(detailReads).toEqual(["/workspace", moved])
+    expect(Object.keys((await client.query({ type: "gitSnapshot" })).git.directories).sort()).toEqual(["/workspace", moved])
+    await client.close()
+    await executor.bus.clear()
+  })
+
   test("an initial message retains the executor's exact admission path", async () => {
     const executor = privateExecutor()
     const f = fixture(executor.client)

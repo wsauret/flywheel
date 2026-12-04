@@ -83,15 +83,25 @@ function runtimeGuard(store: LocalSqliteEventStore, sessionId: string) {
   return runtime.guard
 }
 
-/** The whole-history analysis that the fold must equal: every run of the current segment, analysed at once. */
+/** The whole-history analysis that the fold must equal for a segment
+ *  without a measured baseline: the first run is the baseline, the best kept
+ *  run is the best, and confidence is the best gain over the MAD of every
+ *  positive metric of the segment, with at least three of them. */
 function wholeHistoryAnalysis(snapshot: ExperimentSnapshot) {
-  const runs = [...snapshot.runs]
-  const direction = snapshot.configuration?.direction ?? "lower"
-  return {
-    baselineMetric: resultAnalysis.findBaselineMetric(runs, snapshot.currentSegment),
-    bestMetric: resultAnalysis.findBestMetric(runs, snapshot.currentSegment, direction),
-    confidence: resultAnalysis.computeConfidence(runs, snapshot.currentSegment, direction),
+  const runs = snapshot.runs.filter((entry) => entry.segment === snapshot.currentSegment)
+  const lower = (snapshot.configuration?.direction ?? "lower") === "lower"
+  const median = (values: readonly number[]) => {
+    const sorted = [...values].sort((x, y) => x - y)
+    const mid = Math.floor(sorted.length / 2)
+    return sorted.length % 2 === 0 ? (sorted[mid - 1]! + sorted[mid]!) / 2 : sorted[mid]!
   }
+  const baseline = runs[0]?.metric ?? null
+  const kept = runs.filter((entry) => entry.status === "keep").map((entry) => entry.metric)
+  const best = kept.length === 0 ? null : lower ? Math.min(...kept) : Math.max(...kept)
+  const values = runs.map((entry) => entry.metric).filter((metric) => metric > 0)
+  const mad = values.length < 3 ? 0 : median(values.map((value) => Math.abs(value - median(values))))
+  const confidence = mad === 0 || baseline === null || best === null || best === baseline ? null : Math.abs(best - baseline) / mad
+  return { analysis: { baseline, best, confidence } }
 }
 
 function run(runNumber: number, segment: number, metric: number, status: "keep" | "discard" = "keep"): ExperimentFact {
@@ -123,8 +133,7 @@ describe("createExperimentProjection", () => {
     const projection = createExperimentProjection(asAsyncEventReadSurface(reader), "s1")
     await projection.replay()
     expect(projection.snapshot()?.runs.map((entry) => entry.metric)).toEqual([10])
-    expect(projection.snapshot()?.baselineMetric).toBe(10)
-    expect(projection.snapshot()?.bestMetric).toBe(10)
+    expect(projection.snapshot()?.analysis).toMatchObject({ baseline: 10, best: 10 })
     expect(projection.snapshot()?.protectedPaths).toEqual([".experiment/**"])
 
     await projection.apply(append(writer, "s1", { type: "experiment.resumed", version: 1, actor: "flywheel", payload: { turn: 1, reason: "turn_end" } }))
@@ -164,7 +173,7 @@ describe("createExperimentProjection", () => {
       if (!applied) throw new Error("expected a snapshot")
       expect(applied).toMatchObject(wholeHistoryAnalysis(applied))
     }
-    expect(projection.snapshot()?.confidence).not.toBeNull()
+    expect(projection.snapshot()?.analysis.confidence).not.toBeNull()
     expect(projection.snapshot()?.secondaryMetrics).toEqual([{ name: "memory_mb", unit: "mb" }])
   })
 
@@ -189,7 +198,7 @@ describe("createExperimentProjection", () => {
   })
 
   for (const runCount of [10, 1_000]) {
-    test(`guard() after ${runCount} recorded runs analyses no run, and recording one run analyses only its segment, once`, async () => {
+    test(`guard() after ${runCount} recorded runs analyses no run, and recording one run advances the analysis by that run only`, async () => {
       const [store] = storePair()
       append(store, "s1", mode())
       append(store, "s1", initialized(1))
@@ -200,20 +209,16 @@ describe("createExperimentProjection", () => {
       const guard = runtimeGuard(store, "s1")
       const before = await guard()
 
-      const best = spyOn(resultAnalysis, "findBestMetric")
-      const confidence = spyOn(resultAnalysis, "computeConfidence")
+      const advance = spyOn(resultAnalysis, "advanceSegment")
       try {
         for (let call = 0; call < 5; call += 1) expect(await guard()).toEqual(before)
-        expect(best).toHaveBeenCalledTimes(0)
-        expect(confidence).toHaveBeenCalledTimes(0)
+        expect(advance).toHaveBeenCalledTimes(0)
 
         append(store, "s1", run(runCount + 3, 2, 50))
         expect((await guard())?.revision).toBe(before?.revision)
-        expect(best.mock.calls.map(([runs]) => runs.length)).toEqual([3])
-        expect(confidence.mock.calls.map(([runs]) => runs.length)).toEqual([3])
+        expect(advance.mock.calls.map(([, recorded]) => recorded.run)).toEqual([runCount + 3])
       } finally {
-        best.mockRestore()
-        confidence.mockRestore()
+        advance.mockRestore()
       }
     })
   }

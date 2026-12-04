@@ -35,6 +35,9 @@ export interface MutationFilesView {
 interface MutationEvidenceOpenOptions {
   /** Pages carry each retained file's collapsed preview, for a surface that renders collapsed rows. */
   readonly previews?: boolean
+  /** The directory that the producing call ran in, which the pages' display
+   *  paths are relative to. Without it, the session's current directory. */
+  readonly executionCwd?: string | undefined
 }
 export interface MutationPatchView {
   readonly status: EvidenceReadStatus
@@ -106,7 +109,7 @@ function pendingRead<T>(reads: Map<string, Promise<T>>, key: string, read: () =>
  * Each owner holds acquired metadata pages and independently releasable file prefixes.
  * Only in-flight transport reads are shared across owners. Release invalidates pending reads. */
 export function createMutationEvidenceReader(options: { readonly connection: Pick<RuntimeConnection, "query">; readonly sessionId: string }): MutationEvidenceReader {
-  const owners = new Map<string, { manifest: SessionContentManifestReference; previews: boolean; handle: MutationEvidenceHandle; bytes: () => number; clear: () => void }>()
+  const owners = new Map<string, { manifest: SessionContentManifestReference; previews: boolean; executionCwd: string | undefined; handle: MutationEvidenceHandle; bytes: () => number; clear: () => void }>()
   const patchOwners = new Map<string, PatchOwner>()
   const listeners = new Set<(owners: ReadonlySet<string> | undefined) => void>()
   const fileReads = new Map<string, Promise<RuntimeQueryResult<Extract<RuntimeQuery, { type: "mutationFiles" }>>>>()
@@ -189,8 +192,9 @@ export function createMutationEvidenceReader(options: { readonly connection: Pic
   function open(ownerId: string, storeManifest: SessionContentManifestReference, openOptions: MutationEvidenceOpenOptions = {}): MutationEvidenceHandle {
     const manifest = plainManifest(storeManifest)
     const previews = openOptions.previews === true
+    const { executionCwd } = openOptions
     const held = owners.get(ownerId)
-    if (held && sameManifest(held.manifest, manifest) && (held.previews || !previews)) return held.handle
+    if (held && sameManifest(held.manifest, manifest) && held.executionCwd === executionCwd && (held.previews || !previews)) return held.handle
     held?.clear()
     let files: MutationFilesView = { status: "idle", offset: 0, files: [], nextOffset: null }
     const patches = new Map<string, { handle: MutationPatchHandle; clear: () => void }>()
@@ -206,8 +210,8 @@ export function createMutationEvidenceReader(options: { readonly connection: Pic
         files = { ...files, status: "loading" }
         const request = (async () => {
           try {
-            const result = await pendingRead(fileReads, JSON.stringify([manifest.version, manifest.root, manifest.bytes, manifest.entries, offset, previews]), () =>
-              options.connection.query({ type: "mutationFiles", sessionId: options.sessionId, manifest, offset, maxFiles: 128, maxBytes: WINDOW_BYTES, ...(previews ? { previews } : {}) }))
+            const result = await pendingRead(fileReads, JSON.stringify([manifest.version, manifest.root, manifest.bytes, manifest.entries, offset, previews, executionCwd]), () =>
+              options.connection.query({ type: "mutationFiles", sessionId: options.sessionId, manifest, offset, maxFiles: 128, maxBytes: WINDOW_BYTES, ...(previews ? { previews } : {}), ...(executionCwd !== undefined ? { executionCwd } : {}) }))
             if (!alive()) return
             if (result.sessionId !== options.sessionId || !sameManifest(result.manifest, manifest) || result.requestedOffset !== offset) throw new CorruptEvidence()
             if (encoder.encode(JSON.stringify(result)).length > WINDOW_BYTES) throw new CorruptEvidence()
@@ -245,7 +249,7 @@ export function createMutationEvidenceReader(options: { readonly connection: Pic
     }
     if (!disposed) {
       owners.set(ownerId, {
-        manifest, previews, handle,
+        manifest, previews, executionCwd, handle,
         bytes: () => JSON.stringify(files).length * 2 + Array.from(patches.values()).reduce((sum, patch) => sum + JSON.stringify(patch.handle.view).length * 2, 0),
         clear: () => {
           files = { status: "idle", offset: 0, files: [], nextOffset: null }

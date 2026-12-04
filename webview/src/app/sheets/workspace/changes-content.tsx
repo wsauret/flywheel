@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, type Accessor } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 import { sessionChangeNamesPath, type SessionChangesController } from "../../../../../src/protocol/client/session/changes/session-changes.js"
-import { pathInside, sessionChangeFileView, sessionChangeFolderLabel, sessionChangesRows, type SessionChangesRow } from "../../../../../src/protocol/client/session/changes/session-changes-copy.js"
+import { pathInside, sessionChangeFileView, sessionChangeFolderLabel, sessionChangePathParts, sessionChangesRows, type SessionChangesRow } from "../../../../../src/protocol/client/session/changes/session-changes-copy.js"
 import type { SessionChangeFile, SessionChangesResult } from "../../../../../src/protocol/session/session-changes-protocol-types.js"
 import type { ChangesReviewTarget } from "../../../../../src/protocol/client/host/host-contract.js"
 import { changesLabel } from "../../../client/format/changes-label.js"
@@ -181,7 +181,7 @@ export function ChangesContent(props: {
     const mutation = () => review().diff?.diff
     const moreBytes = () => review().diff?.complete === false
     const lineCounts = () => review().diff?.lineCounts
-    const pathParts = createMemo(() => { const path = label(); const split = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1; return { directory: path.slice(0, split), name: path.slice(split) } })
+    const pathParts = createMemo(() => sessionChangePathParts(label()))
     const canUndo = () => review().canUndo
     const canConfirmUndo = () => review().canConfirmUndo
     const viewed = () => currentFile().review.status === "viewed"

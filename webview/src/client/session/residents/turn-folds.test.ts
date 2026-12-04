@@ -52,6 +52,28 @@ test("reference turn counts use metadata display paths but review groups canonic
   assert.deepEqual(files[0]?.edits.map(edit => "entry" in edit ? edit.entry.file.mutationId : undefined), ["first", "second"])
 })
 
+test("a turn's relative changed paths group by the directory that each call ran in, not the chat's current one", () => {
+  const file: Extract<MutationFilesView["files"][number], { kind: "applied" }>["file"] = {
+    version: 1, mutationId: "before", path: "src/a.ts", displayPath: "src/a.ts", change: "modified",
+    before: null, after: null, retainedLines: 1, renderedLines: 1, omittedLines: 0, addedLines: 1, removedLines: 0, conflictMarkers: false,
+    patch: { kind: "retained", reference: { version: 1, root: "1".repeat(64), bytes: 8, sha256: "2".repeat(64) } },
+  }
+  const summary: NonNullable<FrontendToolEntry["mutationEvidence"]> = {
+    version: 2, manifest: { version: 1, root: "3".repeat(64), bytes: 512, entries: 1 },
+    applied: 1, retainedFiles: 1, omissions: 0, notApplied: 0, added: 0, modified: 1, removed: 0, addedLines: 1, removedLines: 0, conflictMarkers: 0, samples: [],
+  }
+  const before: FrontendToolEntry = { ...command, id: "before", fileChangeKind: "patch", mutationEvidence: summary, executionCwd: "/project" }
+  const after: FrontendToolEntry = { ...before, id: "after", executionCwd: "/project/.worktrees/w" }
+  const metadata = new Map<string, MutationFilesView>([
+    [before.id, { status: "ready", offset: 0, files: [{ kind: "applied", file }], nextOffset: null }],
+    [after.id, { status: "ready", offset: 0, files: [{ kind: "applied", file: { ...file, mutationId: "after" } }], nextOffset: null }],
+  ])
+  const fold = foldWebTurns(viewOf([person, before, after, answer]), true).rows[1]
+  assert.ok(fold?.kind === "turnFold")
+  const files = turnChangedFiles(fold, {}, { projectRoot: "/project", executionCwd: "/project/.worktrees/w" }, metadata)
+  assert.deepEqual(files.map(changed => changed.edits.map(edit => [edit.callId, edit.executionCwd])), [[["before", "/project"]], [["after", "/project/.worktrees/w"]]])
+})
+
 test("a settled turn folds its work, leaves its answer and restores every divider when opened", () => {
   const view = viewOf([person, narration, command, answer])
   const folded = foldWebTurns(view, true)

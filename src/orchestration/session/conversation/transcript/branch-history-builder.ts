@@ -102,6 +102,10 @@ export class BranchHistoryBuilder {
     this.projection.updateToolSummary(run)
   }
 
+  toolExecutionCwd(block: Extract<AnyBlock, { kind: "tool" | "agentGroup" }>): string {
+    return this.projection.toolExecutionCwd(block)
+  }
+
   toolBlockReader(block: Extract<AnyBlock, { kind: "tool" | "agentGroup" }>): ToolBlockReader {
     return this.projection.toolBlockReader(block)
   }

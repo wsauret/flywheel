@@ -266,7 +266,7 @@ export function createModalModals(deps: ModalsDeps) {
   const changes = kernelModal("changes", () => kernelModalControllers.changes(), ({ useSessionChangesModal }) => {
     const sessionChangesModal = useSessionChangesModal({
       modal, view: signals.sessionChanges,
-      renderModal: () => <LazySessionChangesModal view={signals.sessionChanges()} controls={sessionChangesModal} projectRoot={signals.projectRoot()} diffColors={() => signals.display.diffColors} />,
+      renderModal: () => <LazySessionChangesModal view={signals.sessionChanges()} controls={sessionChangesModal} diffColors={() => signals.display.diffColors} />,
     })
     return sessionChangesModal
   })

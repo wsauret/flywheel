@@ -25,6 +25,8 @@ const PendingExperimentResultSchema = Schema.Struct({
   durationMs: Schema.Number,
   measuredTree: Schema.String,
   resultTree: Schema.String,
+  // Holds written before 2026-12-04 omit proxy; they decode unchanged. Remove this note after 2027-06-04.
+  proxy: Schema.optionalKey(Schema.Struct({ identity: Schema.String, value: Schema.Finite })),
 })
 type PendingExperimentResult = typeof PendingExperimentResultSchema.Type
 
@@ -103,6 +105,7 @@ type ExperimentOperationEvent =
   | { readonly type: "measured"; readonly value: PendingExperimentResult }
   | { readonly type: "failed" }
   | { readonly type: "settled" }
+  | { readonly type: "completed" }
   | { readonly type: "stopped" }
 
 /** The one transition of the operation. An event that does not apply to the
@@ -120,6 +123,7 @@ function transition(state: ExperimentOperationState, event: ExperimentOperationE
       if (state.status === "running" || state.status === "pending") return { status: "interrupted" }
       return state.status === "abandoned" ? { status: "idle" } : state
     case "settled": return state.status === "pending" ? { status: "idle" } : state
+    case "completed": return state.status === "running" || state.status === "abandoned" ? { status: "idle" } : state
     case "stopped":
       if (state.status === "running") return { status: "abandoned", command: state.command }
       return state.status === "pending" || state.status === "interrupted" ? { status: "idle" } : state
@@ -135,6 +139,7 @@ type ListInFlight = (kinds: readonly string[]) => Promise<readonly InFlightRecor
 interface ExperimentOperationDependencies {
   readonly listInFlight: ListInFlight
   readonly putInFlight: (kind: string, key: string, payload: InFlightPayload) => Promise<void>
+  readonly dropInFlight: (kind: string, key: string) => Promise<void>
   /** The runner's `SessionFactWriter.record`: `null` means nothing was written. */
   readonly record: (fact: ExperimentFact, inFlight?: readonly InFlightWrite[]) => Promise<StoredFact | null>
 }
@@ -154,6 +159,14 @@ export interface ExperimentOperation {
    *  moves `abandoned` to `idle`. Rejects when the hold write rejects. */
   measured(value: PendingExperimentResult): Promise<void>
   failed(): void
+  /** Ends running work that leaves no result to settle, such as the segment
+   *  baseline: `publish` records its outcome with the retirement of the hold
+   *  in the same commit. After a stop it publishes nothing, because the stop
+   *  ended the work it would record, and answers `false`. */
+  completed(publish: (retirement: readonly InFlightWrite[]) => Promise<void>): Promise<boolean>
+  /** Ends running work that left the worktree as it found it and has
+   *  nothing to record: retires the hold. */
+  released(): Promise<void>
   /** Marks the hold `settling`, then runs `work` on the pending result and
    *  answers its result. Rejects with the refusal when no result is pending;
    *  a rejection of `work` moves the operation to `interrupted`, as an
@@ -232,6 +245,16 @@ export function createExperimentOperation(deps: ExperimentOperationDependencies)
       apply({ type: "measured", value })
     }),
     failed: () => apply({ type: "failed" }),
+    completed: (publish) => lane.run(async () => {
+      const running = state.status === "running"
+      if (running) await publish(EXPERIMENT_OPERATION_RETIREMENT)
+      apply({ type: "completed" })
+      return running
+    }),
+    released: () => lane.run(async () => {
+      if (state.status === "running") await deps.dropInFlight(EXPERIMENT_OPERATION_KIND, EXPERIMENT_OPERATION_KEY)
+      apply({ type: "completed" })
+    }),
     settle: (work) => lane.run(async () => {
       await opened()
       refuseInterrupted()

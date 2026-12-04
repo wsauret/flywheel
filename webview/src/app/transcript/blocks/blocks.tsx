@@ -70,7 +70,7 @@ export interface BlockProps {
   /** Whether the host can open a path. Without it a diff is evidence to read,
    *  not a door into an editor, and it must not offer one. */
   canOpenFiles: boolean
-  onOpenFile: (path: string, asDiff?: boolean) => void
+  onOpenFile: (path: string, executionCwd: string | undefined, asDiff?: boolean) => void
   onHydrate: (blockId: string) => void
   /** Image decoding changes layout without a transcript mutation. */
   onImageLoad?: () => void
@@ -199,7 +199,7 @@ function OrdinaryBlock(props: BlockProps) {
             roleAssignments={props.roleAssignments}
             statuses={props.statuses}
             sessionId={props.sessionId}
-            onOpenFile={props.canOpenFiles ? (path) => props.onOpenFile(path) : undefined}
+            onOpenFile={props.canOpenFiles ? (path, executionCwd) => props.onOpenFile(path, executionCwd) : undefined}
           />
         )}
       </Match>
@@ -318,7 +318,7 @@ export interface ToolProps {
   body?: HydratedOutputBlockBody | undefined
   mutationEvidence?: MutationEvidenceReader | undefined
   canOpenFiles: boolean
-  onOpenFile: (path: string, asDiff?: boolean) => void
+  onOpenFile: (path: string, executionCwd: string | undefined, asDiff?: boolean) => void
   onSelectSession: (sessionId: string, label: string) => void
   onHydrate: (blockId: string) => void
   onTerminateBackground: (toolUseId: string) => void
@@ -543,11 +543,12 @@ export function createToolPresentation(props: ToolProps) {
               body={fileChangeBody()}
               evidenceReader={props.mutationEvidence}
               evidenceOwner={props.entry.id}
+              evidenceExecutionCwd={props.entry.executionCwd}
               writes={rowWritePolicy(props.entry)}
               writeSyntaxTheme={props.writeSyntaxTheme}
               fileExpanded={(file) => props.disclosure.fileExpanded(props.sessionId, disclosureKey(), file, singleFileChange())}
               onToggleFile={(file) => props.disclosure.setFileExpanded(props.sessionId, disclosureKey(), file, !file.expanded, singleFileChange())}
-              onOpenFile={props.canOpenFiles ? (path) => props.onOpenFile(path, true) : undefined}
+              onOpenFile={props.canOpenFiles ? (path) => props.onOpenFile(path, props.entry.executionCwd, true) : undefined}
             />
           </Show>
           {/* A diff is evidence of a write that already happened, so the diff
@@ -566,7 +567,7 @@ export function createToolPresentation(props: ToolProps) {
           {/* A read's file opens from the path above what it read, as a
               diff's file opens from its own header. */}
           <Show when={props.canOpenFiles ? readRowPath(props.entry) : undefined}>
-            {(path) => <button class="tool-file-path" title="Open this file in the editor" onClick={() => props.onOpenFile(path())}>{props.entry.presentation.detail}</button>}
+            {(path) => <button class="tool-file-path" title="Open this file in the editor" onClick={() => props.onOpenFile(path(), props.entry.executionCwd)}>{props.entry.presentation.detail}</button>}
           </Show>
           <Show when={suppressesShellOutput() || hasEvidenceReference() ? undefined : contentBody()}>
             {(content) => {

@@ -25,7 +25,7 @@ export function toolRowDetail(tool: FrontendToolEntry, active: boolean): string 
  *  With `onOpenFile`, each file a read names is a link that opens it. A
  *  preview row (`inPreview`) takes no focus of its own and keeps its time in
  *  view while it runs, as a running heading does. */
-export function CompactToolRow(props: { row: RunRow; onOpenFile?: ((path: string) => void) | undefined; inPreview?: boolean; hideTime?: boolean; endOf?: (id: string) => number | undefined }) {
+export function CompactToolRow(props: { row: RunRow; onOpenFile?: ((path: string, executionCwd: string | undefined) => void) | undefined; inPreview?: boolean; hideTime?: boolean; endOf?: (id: string) => number | undefined }) {
   const clock = useContext(TranscriptClock)
   const timestamp = createMemo(() => props.row.kind === "readRun" ? props.row.members[0]!.timestamp : props.row.timestamp)
   const identity = createMemo(() => blockIdentity(props.row.kind === "readRun" ? props.row.members.at(-1)! : props.row))
@@ -39,7 +39,7 @@ export function CompactToolRow(props: { row: RunRow; onOpenFile?: ((path: string
   // is not a read of a file keeps its plain detail.
   const readFiles = () => {
     const reads = props.row.kind === "readRun" ? props.row.members : [props.row]
-    const files = reads.map((read) => ({ id: blockIdentity(read), label: readRowLabel(read), path: readRowPath(read) }))
+    const files = reads.map((read) => ({ id: blockIdentity(read), label: readRowLabel(read), path: readRowPath(read), executionCwd: read.executionCwd }))
     return files.some((file) => file.path !== undefined) ? files : undefined
   }
   const name = () => props.row.kind === "tool" ? rowPresentation(props.row, running()).name : props.row.presentation.name
@@ -57,7 +57,7 @@ export function CompactToolRow(props: { row: RunRow; onOpenFile?: ((path: string
               {(files) => <Key each={files()} by="id">{(file, index) => <>
                 {index() > 0 ? ", " : ""}
                 <Show when={file().path} fallback={file().label}>
-                  {(path) => <button class="tool-file-link" title="Open this file in the editor" onClick={() => props.onOpenFile?.(path())}>{file().label}</button>}
+                  {(path) => <button class="tool-file-link" title="Open this file in the editor" onClick={() => props.onOpenFile?.(path(), file().executionCwd)}>{file().label}</button>}
                 </Show>
               </>}</Key>}
             </Show>

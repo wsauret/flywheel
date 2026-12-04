@@ -304,8 +304,8 @@ describe("bash tool: worktrees that a command creates", () => {
       const { project, register } = repository();
       let created = "";
       const worktrees = await recordAfter(command, project, () => { created = register("wt"); });
-      expect({ command, named: worktrees.unreminded() }).toEqual({ command, named: [created] });
-      expect(worktrees.unreminded()).toEqual([]);
+      expect({ command, named: worktrees.unreminded(project) }).toEqual({ command, named: [created] });
+      expect(worktrees.unreminded(project)).toEqual([]);
     }
   });
 
@@ -313,7 +313,7 @@ describe("bash tool: worktrees that a command creates", () => {
     const { project, register } = repository();
     register("existing");
     const worktrees = await recordAfter("git worktree add ../existing", project, () => {});
-    expect(worktrees.unreminded()).toEqual([]);
+    expect(worktrees.unreminded(project)).toEqual([]);
   });
 });
 

@@ -79,6 +79,8 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     "chat.follow_up_turn.completed": HISTORY,
     "chat.reasoning.reported": HISTORY,
     "chat.reasoning_effort.recorded": HISTORY,
+    // Each move of a chat gives the paths of the calls after it their meaning (ARCH-DIRECTORIES-027).
+    "chat.execution_directory.moved": HISTORY,
     // A correction of stored damage restates entries; the originals stay (ARCH-SUBSTRATE-048).
     "chat.entries.corrected": HISTORY,
     // Earlier intent and decisions remain inspectable after every revision.
@@ -291,9 +293,11 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
   } },
 
   { owner: "experiments", families: {
-    // Experiment mode, configuration, run, and continuation history.
+    // Experiment worktree, mode, configuration, baseline, proxy, run, and continuation history.
     "experiment.mode.changed": HISTORY,
     "experiment.initialized": HISTORY,
+    "experiment.baseline.measured": HISTORY,
+    "experiment.proxy.measured": HISTORY,
     "experiment.run.recorded": HISTORY,
     "experiment.resumed": HISTORY,
   } },

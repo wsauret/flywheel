@@ -52,6 +52,9 @@ export interface SessionEntryBase {
   readonly entryEpoch: number
   description: string
   shortDescription?: string
+  /** The directory that a live chat moved to (ARCH-DIRECTORIES-027), set when the move is recorded. Absent until the
+   *  chat moves in this life; the catalog then reads the directory from durable metadata. */
+  executionCwd?: string
   /** Accessor over the projector's live block array, backed by a per-entry
    *  mutable box owned by the store. The array reference is stable across
    *  syncs (the builder mutates in place, replacing element refs); readers

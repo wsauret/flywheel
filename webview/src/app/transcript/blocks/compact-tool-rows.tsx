@@ -10,7 +10,7 @@ import { CompactToolRow } from "./compact-tool-row.js"
  *  every tool stretch in order, with consecutive reads folded into one row. */
 export function CompactToolRows(props: {
   blocks: readonly FrontendOutputBlock[]
-  onOpenFile?: (path: string) => void
+  onOpenFile?: (path: string, executionCwd: string | undefined) => void
   endOf?: (id: string) => number | undefined
 }) {
   const rows = createMemo(() => foldReadRuns(foldTranscript(props.blocks, false).rows.flatMap(row => row.kind === "toolStretch" ? stretchCalls(row) : [])))

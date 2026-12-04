@@ -55,6 +55,8 @@ type FileDiffProps = {
   body: FileChangeBody
   evidenceReader?: MutationEvidenceReader | undefined
   evidenceOwner?: string
+  /** The directory that the owning call ran in, which the evidence's display paths are relative to. */
+  evidenceExecutionCwd?: string | undefined
   /** A turn already holds the call's metadata, under `owner`, and discloses only this file. */
   evidenceFile?: { entry: Extract<MutationFilesView["files"][number], { kind: "applied" | "display" }>; owner: string; handle: MutationEvidenceHandle | undefined }
   onOpenFile?: (path: string) => void
@@ -112,15 +114,15 @@ function EvidenceDiff(props: FileDiffProps & { body: Extract<FileChangeBody, { m
   const [actualStarted, setActualStarted] = createSignal(false)
   const reader = () => props.evidenceReader
   const identity = createMemo(() => ({
-    reader: reader(), owner: props.evidenceOwner, manifest: props.body.mutationEvidence.manifest,
-  }), undefined, { equals: (a, b) => a.reader === b.reader && a.owner === b.owner
+    reader: reader(), owner: props.evidenceOwner, executionCwd: props.evidenceExecutionCwd, manifest: props.body.mutationEvidence.manifest,
+  }), undefined, { equals: (a, b) => a.reader === b.reader && a.owner === b.owner && a.executionCwd === b.executionCwd
     && a.manifest.root === b.manifest.root && a.manifest.version === b.manifest.version
     && a.manifest.bytes === b.manifest.bytes && a.manifest.entries === b.manifest.entries })
   const handle = createMemo(() => {
-    const { reader: source, owner, manifest } = identity()
+    const { reader: source, owner, executionCwd, manifest } = identity()
     if (source === undefined || owner === undefined) return undefined
     onCleanup(() => source.release(owner))
-    return source.open(owner, manifest, { previews: true })
+    return source.open(owner, manifest, { previews: true, executionCwd })
   })
   const revision = ownerRevision(reader, () => props.evidenceOwner)
   createEffect(on(identity, () => setActualStarted(false)))

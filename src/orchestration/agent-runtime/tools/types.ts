@@ -289,6 +289,9 @@ export interface ToolResult {
    *  this to carry `{ diff, filetype }`; other tools use it for their own
    *  display data (e.g. read's `{ displayContent }`). */
   details?: unknown;
+  /** The canonical directory that this call moves its chat to (ARCH-DIRECTORIES-027). The conversation records it
+   *  with the result, and the calls of the next message run there. */
+  executionDirectory?: string;
   /** Content inserted as one user message after this tool batch settles and before the next model request. */
   nextUserContent?: LlmToolOutputPart[];
   /** When true, the agent loop emits `tool_result_ack` instead of
@@ -474,6 +477,9 @@ export type ToolDispatchContext = ToolContext & {
   createNestedToolDispatchBatch: CreateNestedToolDispatchBatch;
   /** The `ServingAttempt.toolResultWireBytes` of the route that served the request whose call this is. */
   toolResultWireBytes?: number;
+  /** The number of tool calls of the assistant message that holds this call. Known only to a call that
+   *  `deferUntilAssistantCommitted` holds until that message is committed. */
+  messageCallCount?: () => number;
 };
 
 /** The context a tool executes with: the dispatch seam (`executePreparedTool`) names the call. */

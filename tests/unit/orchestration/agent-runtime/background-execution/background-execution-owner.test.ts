@@ -674,8 +674,8 @@ describe("BackgroundExecutionOwner command handover", () => {
     await successor.adoptHandedOver()
 
     expect(fixture.store.readInFlight(SESSION, CREATED_WORKTREES_IN_FLIGHT_KIND)).toEqual([])
-    expect(successor.shell.worktrees.unreminded()).toEqual([worktree])
-    expect(successor.shell.worktrees.unreminded()).toEqual([])
+    expect(successor.shell.worktrees.unreminded(project)).toEqual([worktree])
+    expect(successor.shell.worktrees.unreminded(project)).toEqual([])
     await successor.close()
     fixture.store.close()
   })

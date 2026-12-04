@@ -613,7 +613,7 @@ describe("native registry planning", () => {
       persistentProcesses: true,
     }, [], { selected: new Set(["bash", "process", "edit", "list", "read", "search", "write"]) });
 
-    expect([...planned.tools.keys()]).toEqual(["bash", "edit", "list", "read", "search", "write", "process", "papercut_log", "papercut_dispose"]);
+    expect([...planned.tools.keys()]).toEqual(["bash", "edit", "list", "read", "search", "write", "process", "change_directory", "papercut_log", "papercut_dispose"]);
     expect(planned.omitted).toContainEqual({ name: "ask_user", reason: "not in selected allowlist" });
     expect(planned.tools.get("read")?.description).toContain("Images (PNG, JPG, GIF, WebP)");
     expect(planned.registrationIdentities.get("process")).toBe("process");
@@ -636,7 +636,7 @@ describe("native registry planning", () => {
     const registry = createToolRegistry();
     const planned = await plan({}, [], { selected: new Set(["read"]), registry });
 
-    expect([...planned.tools.keys()]).toEqual(["read", "papercut_log", "papercut_dispose"]);
+    expect([...planned.tools.keys()]).toEqual(["read", "change_directory", "papercut_log", "papercut_dispose"]);
     expect(registry.get("papercut_log")).toMatchObject({ category: "ambient", capabilities: [], cloneInheritance: "inherit" });
     expect(registry.get("papercut_dispose")).toMatchObject({ category: "ambient", capabilities: [], cloneInheritance: "inherit" });
     expect(learningReviewToolNames(registry).has("papercut_log")).toBe(false);

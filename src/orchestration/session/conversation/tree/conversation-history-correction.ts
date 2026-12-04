@@ -4,7 +4,7 @@ import { runToCompletion } from "../../../../infra/process/task-scheduling.js"
 import type { ContentBlock, ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js"
 import type { ConversationEntry, MessageEntry } from "../conversation-entry-types.js"
 import { PersistedAgentMessageSchema } from "../conversation-entry-schemas.js"
-import { CONVERSATION_CORRECTION_CAUSES, parseConversationTreeFact, type ConversationTreeFact } from "../conversation-facts.js"
+import { CONVERSATION_CORRECTION_CAUSES, parseConversationTreeFact, storedConversationEntry, type ConversationTreeFact } from "../conversation-facts.js"
 import type { ConversationTreeProjectionState } from "../conversation-projection.js"
 import { lastExchangeOf, newestFirst } from "../turn-end-record.js"
 import { createConversationMessageEntry } from "./conversation-message-entry.js"
@@ -158,10 +158,9 @@ export function planConversationCorrection(state: Pick<ConversationTreeProjectio
   return { kind: "correct", correction: { cause: "unmatched-tool-results", entries: corrected, exchanges } }
 }
 
-/** The `chat.entries.corrected` fact that records `correction`. Assistant
- *  entries leave out their reasoning count and effort, which their own facts
- *  hold, as an entries fact does (`chatEntriesFacts`); the fold keeps the
- *  ones it read for that id. */
+/** The `chat.entries.corrected` fact that records `correction`. Entries leave
+ *  out the annotations that their own facts hold, as an entries fact does
+ *  (`chatEntriesFacts`); the fold keeps the ones it read for that id. */
 export function conversationCorrectionFact(conversationId: string, correction: ConversationCorrection): ConversationTreeFact {
   return parseConversationTreeFact({
     type: "chat.entries.corrected",
@@ -170,11 +169,7 @@ export function conversationCorrectionFact(conversationId: string, correction: C
     payload: {
       conversationId,
       cause: correction.cause,
-      entries: correction.entries.map((entry) => {
-        if (entry.kind !== "message" || entry.message.kind !== "assistant") return entry
-        const { reasoningTokens: _tokens, reasoningEffort: _effort, ...message } = entry.message
-        return { ...entry, message }
-      }),
+      entries: correction.entries.map(storedConversationEntry),
     },
   })
 }

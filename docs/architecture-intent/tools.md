@@ -274,4 +274,4 @@ Not: a first call that always returns the contract.
 
 ## ARCH-TOOLS-060: The runtime reminds an agent of each worktree it left
 
-The command analyzer records each Git worktree that a session's commands create. When that session ends its turn or hands off while such a worktree still exists, the runtime gives the agent one reminder that names each one. The owner then removes it or states why it stays.
+The command analyzer records each Git worktree that a session's commands create. When that session ends its turn or hands off while such a worktree still exists, the runtime gives the agent one reminder that names each one. A worktree that contains the session's current execution directory is in use, so the reminder names it only after the session moves out of it. The owner then removes it or states why it stays.

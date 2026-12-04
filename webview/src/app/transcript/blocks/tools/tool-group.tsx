@@ -30,7 +30,7 @@ export function ToolGroupBlock(props: {
   row: (child: Accessor<PresentedWebBlock>, inlineTime?: boolean) => JSX.Element
   presentation: (entry: Accessor<FrontendToolEntry>, key: Accessor<string>) => ReturnType<typeof createToolPresentation>
   /** Opens a file a compact read row names; absent where the host opens no files. */
-  onOpenFile?: ((path: string) => void) | undefined
+  onOpenFile?: ((path: string, executionCwd: string | undefined) => void) | undefined
 }) {
   // The key a group renders under changes when a window keys its stretch
   // afresh, so the person's choice is found under any key the group answers to.

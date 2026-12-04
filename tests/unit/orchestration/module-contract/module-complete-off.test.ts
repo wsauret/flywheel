@@ -289,10 +289,10 @@ describe("catalog-exhaustive complete-off behavior", () => {
       registry,
     });
 
-    expect([...registry.keys()]).toEqual(["handoff", "process.native", "checkpoint_read", "checkpoint_replace", "checkpoint_decide", "message_session", "list_sessions"]);
-    expect([...(await plan({ handoff: {} })).tools.keys()]).toEqual(["handoff"]);
+    expect([...registry.keys()]).toEqual(["handoff", "process.native", "checkpoint_read", "checkpoint_replace", "checkpoint_decide", "message_session", "list_sessions", "change_directory"]);
+    expect([...(await plan({ handoff: {} })).tools.keys()]).toEqual(["handoff", "change_directory"]);
     const sessions = unusedSessionMessaging();
-    expect([...(await plan({ sessions })).tools.keys()]).toEqual(["message_session", "list_sessions"]);
+    expect([...(await plan({ sessions })).tools.keys()]).toEqual(["message_session", "list_sessions", "change_directory"]);
     expect((await plan()).tools.has("handoff")).toBe(false);
     expect((await plan()).tools.has("process")).toBe(false);
 

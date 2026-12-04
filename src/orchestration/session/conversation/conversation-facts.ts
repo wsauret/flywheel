@@ -1,6 +1,7 @@
 import { Schema } from "effect"
 import { defineFact } from "../../../infra/substrate/facts/event-registry.js"
 import { REASONING_EFFORTS } from "../../../infra/providers/llm/models/models.js"
+import { ChatExecutionDirectoryMovedFactSchema } from "../metadata/session-metadata-facts.js"
 import { ConversationEntrySchema, HistoricalConversationEntrySchema, HistoricalStoredConversationEntrySchema, StoredConversationEntryV3Schema, StoredConversationEntryV4Schema, StoredConversationEntryV5Schema, StoredConversationEntryV6Schema, StoredConversationEntryV7Schema, StoredConversationEntryV8Schema, StoredConversationEntryV9Schema, type StoredConversationEntry } from "./conversation-entry-schemas.js"
 
 const DateTimeStringSchema = Schema.String.check(
@@ -231,6 +232,7 @@ export const ConversationTreeFactSchemas = [
   ChatFollowUpTurnCompletedFactSchema,
   ChatReasoningReportedFactSchema,
   ChatReasoningEffortRecordedFactSchema,
+  ChatExecutionDirectoryMovedFactSchema,
   ChatEntriesCorrectedFactSchema,
   ChatEntriesCorrectedV2FactSchema,
 ] as const
@@ -259,24 +261,45 @@ export type InlineConversationTreeFact = Exclude<ConversationTreeFact, { type: "
   }
 }
 
+type ConversationEntry = typeof ConversationEntrySchema.Type
+
+/** The entry as a stored fact holds it: without the annotations that their own
+ *  facts hold, which the fold puts back (`chatEntriesFacts`). */
+export function storedConversationEntry(entry: ConversationEntry): StoredConversationEntry {
+  if (entry.kind !== "message") return entry
+  if (entry.message.kind === "assistant") {
+    const { reasoningTokens: _tokens, reasoningEffort: _effort, ...message } = entry.message
+    return { ...entry, message }
+  }
+  if (entry.message.kind === "toolResult") {
+    const { executionDirectory: _directory, ...message } = entry.message
+    return { ...entry, message }
+  }
+  return entry
+}
+
 /** The facts a current writer records `entries` with, in this order: the
  *  entries, then the reasoning counts and the reasoning efforts that their
- *  assistant messages carry, which no entries fact stores. */
-export function chatEntriesFacts(conversationId: string, entries: readonly (typeof ConversationEntrySchema.Type)[]): readonly [ConversationTreeFact, ...ConversationTreeFact[]] {
+ *  assistant messages carry, and the moves that their tool results made,
+ *  which no entries fact stores. */
+export function chatEntriesFacts(conversationId: string, entries: readonly ConversationEntry[]): readonly [ConversationTreeFact, ...ConversationTreeFact[]] {
   const counts: { entryId: string; reasoningTokens: number }[] = []
   const efforts: { entryId: string; reasoningEffort: (typeof REASONING_EFFORTS)[number] }[] = []
-  const stored = entries.map((entry): StoredConversationEntry => {
-    if (entry.kind !== "message" || entry.message.kind !== "assistant") return entry
-    const { reasoningTokens, reasoningEffort, ...message } = entry.message
-    if (reasoningTokens !== undefined) counts.push({ entryId: entry.id, reasoningTokens })
-    if (reasoningEffort !== undefined) efforts.push({ entryId: entry.id, reasoningEffort })
-    return { ...entry, message }
-  })
+  const moves: { entryId: string; directory: string }[] = []
+  for (const entry of entries) {
+    if (entry.kind !== "message") continue
+    const { message } = entry
+    if (message.kind === "assistant" && message.reasoningTokens !== undefined) counts.push({ entryId: entry.id, reasoningTokens: message.reasoningTokens })
+    if (message.kind === "assistant" && message.reasoningEffort !== undefined) efforts.push({ entryId: entry.id, reasoningEffort: message.reasoningEffort })
+    if (message.kind === "toolResult" && message.executionDirectory !== undefined) moves.push({ entryId: entry.id, directory: message.executionDirectory })
+  }
+  const stored = entries.map(storedConversationEntry)
   const appended = parseConversationTreeFact({ type: "chat.entries.appended", version: chatEntriesAppendedVersion(stored), actor: "flywheel", payload: { conversationId, entries: stored } })
   return [
     appended,
     ...(counts.length === 0 ? [] : [{ type: "chat.reasoning.reported", version: 1, actor: "flywheel", payload: { conversationId, counts } } as const]),
     ...(efforts.length === 0 ? [] : [{ type: "chat.reasoning_effort.recorded", version: 1, actor: "flywheel", payload: { conversationId, efforts } } as const]),
+    ...(moves.length === 0 ? [] : [{ type: "chat.execution_directory.moved", version: 1, actor: "flywheel", payload: { conversationId, moves } } as const]),
   ]
 }
 

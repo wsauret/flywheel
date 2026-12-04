@@ -279,7 +279,7 @@ interface ToolEntryDerivation {
   presentation: ToolPresentation;
   linkUri: string | undefined;
   diffInfo: ToolDiffInfo | undefined;
-  entryProps: Pick<ToolEntry, "presentation" | "sentence" | "action"> & Partial<Pick<ToolEntry, "linkUri" | "diff" | "content" | "filetype" | "invocationBody" | "runCategoryOverride" | "fileChangeKind" | "declaresMutation" | "targetSessionId" | "proposedDiff">>;
+  entryProps: Pick<ToolEntry, "presentation" | "sentence" | "action"> & Partial<Pick<ToolEntry, "executionCwd" | "linkUri" | "diff" | "content" | "filetype" | "invocationBody" | "runCategoryOverride" | "fileChangeKind" | "declaresMutation" | "targetSessionId" | "proposedDiff">>;
 }
 
 function toolEntryFields(
@@ -306,6 +306,7 @@ function toolEntryFields(
       presentation,
       sentence,
       action: contract.action,
+      executionCwd,
       ...(linkUri ? { linkUri } : {}),
       ...(!fileChangeKind && diffInfo?.diff ? { diff: diffInfo.diff } : {}),
       ...(!fileChangeKind && diffInfo?.content ? { content: diffInfo.content } : {}),

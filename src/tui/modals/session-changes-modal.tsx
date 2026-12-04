@@ -12,7 +12,7 @@ import { ModalFrame } from "../components/modal/modal-frame.js"
 import { ModalFooter } from "../components/modal/modal-footer.js"
 import { DiffPreview, parseDiffs } from "../transcript/output-blocks/tools/diff-preview.js"
 import { BOLD } from "../terminal/text-attributes.js"
-import { sessionChangeFileView, sessionChangeFolderLabel, sessionChangesLabel, type SessionChangesRow } from "../../protocol/client/session/changes/session-changes-copy.js"
+import { sessionChangeFileView, sessionChangeFolderLabel, sessionChangePathParts, sessionChangesLabel, type SessionChangesRow } from "../../protocol/client/session/changes/session-changes-copy.js"
 import { KERNEL_COMMAND_NAMES } from "../../protocol/commands/command-names.js"
 
 const CHANGES_CONTROLS = ["Up/Down file · Enter expand · v Viewed · u Undo · PgUp/PgDn scroll · Esc close"]
@@ -32,7 +32,6 @@ function NetDiff(props: { diff: MutationDiff; complete: boolean; expanded: boole
 export function SessionChangesModal(props: {
   view: SessionChangesView | undefined
   controls: SessionChangesModalControls
-  projectRoot: string
   diffColors: Accessor<DiffColorMode>
 }) {
   const { theme } = useTheme()
@@ -47,23 +46,25 @@ export function SessionChangesModal(props: {
   const gaps = () => listData()?.unknownFileMutationGaps ?? 0
   const badgeColor = (change: SessionChangeFile["change"]) => change === "added" ? theme.diffAdded : change === "removed" ? theme.diffRemoved : theme.warning
 
-  const FolderSection = (row: Accessor<Extract<SessionChangesRow, { kind: "folder" }>>, index: Accessor<number>) => {
+  // Paths read relative to the directory that the list states, the chat's current one (ARCH-DIRECTORIES-009).
+  const FolderSection = (row: Accessor<Extract<SessionChangesRow, { kind: "folder" }>>, index: Accessor<number>, executionCwd: Accessor<string>) => {
     const selected = () => controls().cursor() === index()
     return <box ref={element => onCleanup(controls().registerSection(row().key, element))} flexDirection="column" marginTop={index() > 0 ? 1 : 0}>
       <box ref={element => onCleanup(controls().registerHeader(row().key, element))} flexDirection="row" alignItems="center" gap={1} width="100%" paddingLeft={1} paddingRight={1}
         backgroundColor={theme.backgroundRaised} onMouseDown={() => { controls().setCursor(index()); controls().toggleExpanded(row().key) }}>
-        <text fg={selected() ? theme.primary : theme.text} attributes={BOLD}>{`${selected() ? "> " : "  "}${sessionChangeFolderLabel(row(), props.projectRoot)}`}</text>
-        <text fg={theme.diffRemoved}>removed</text>
-        <text fg={theme.textMuted}>{controls().isExpanded(row().key) ? "▾" : "▸"}</text>
+        <text fg={selected() ? theme.primary : theme.text} attributes={BOLD} flexShrink={1} wrapMode="none" truncate>{`${selected() ? "> " : "  "}${sessionChangeFolderLabel(row(), executionCwd())}`}</text>
+        <text fg={theme.diffRemoved} flexShrink={0}>removed</text>
+        <text fg={theme.textMuted} flexShrink={0}>{controls().isExpanded(row().key) ? "▾" : "▸"}</text>
       </box>
     </box>
   }
 
-  const FileSection = (view: Accessor<SessionChangesView>, file: Accessor<SessionChangeFile>, index: Accessor<number>) => {
+  const FileSection = (view: Accessor<SessionChangesView>, file: Accessor<SessionChangeFile>, index: Accessor<number>, executionCwd: Accessor<string>) => {
     const fileId = () => file().fileId
-    const review = createMemo(() => sessionChangeFileView(view().controller, view().snapshot(), file(), props.projectRoot))
+    const review = createMemo(() => sessionChangeFileView(view().controller, view().snapshot(), file(), executionCwd()))
     const currentFile = () => review().file
     const label = () => review().label
+    const pathParts = createMemo(() => sessionChangePathParts(label()))
     const selected = () => controls().cursor() === index()
     const undo = () => review().undo
     const undoTone = () => {
@@ -74,13 +75,20 @@ export function SessionChangesModal(props: {
     return <box ref={element => onCleanup(controls().registerSection(fileId(), element))} flexDirection="column" marginTop={index() > 0 ? 1 : 0} paddingLeft={currentFile().folder ? 2 : 0}>
       <box ref={element => onCleanup(controls().registerHeader(fileId(), element))} flexDirection="row" alignItems="center" gap={1} width="100%" paddingLeft={1} paddingRight={1}
         backgroundColor={theme.backgroundRaised} onMouseDown={() => controls().setCursor(index())}>
-        <text fg={selected() ? theme.primary : theme.text} attributes={BOLD}>{`${selected() ? "> " : "  "}${label()}`}</text>
-        <text fg={badgeColor(currentFile().change)}>{currentFile().change}</text>
+        {/* Only the path and the writers give up width, so a long path never breaks the status or the buttons.
+            The directory gives it up first, so the file name stays whole, as on the web. */}
+        <box flexDirection="row" flexShrink={1} minWidth={0} overflow="hidden">
+          <text fg={selected() ? theme.primary : theme.text} attributes={BOLD} flexShrink={1} wrapMode="none" truncate>{`${selected() ? "> " : "  "}${pathParts().directory}`}</text>
+          <text fg={selected() ? theme.primary : theme.text} attributes={BOLD} flexShrink={0} wrapMode="none">{pathParts().name}</text>
+        </box>
+        <text fg={badgeColor(currentFile().change)} flexShrink={0}>{currentFile().change}</text>
         <Show when={review().writers}>{writers => <text fg={theme.agentName} flexShrink={1} wrapMode="none" overflow="hidden">{writers()}</text>}</Show>
         <box flexGrow={1} />
-        <Button label={currentFile().review.status === "unknown" ? "[-] Review unknown" : `${viewed() ? "[x]" : "[ ]"} Viewed`} hotkey="v" disabled={!review().canSetViewed} onPress={() => controls().toggleViewed(currentFile())} />
-        <Button label="Undo" hotkey="u" disabled={!review().canUndo} onPress={() => controls().requestUndo(fileId())} />
-        <Show when={!review().canUndo && review().undoUnavailableReason}>{reason => <text fg={theme.textMuted}>{reason()}</text>}</Show>
+        <box flexDirection="row" gap={1} flexShrink={0}>
+          <Button label={currentFile().review.status === "unknown" ? "[-] Review unknown" : `${viewed() ? "[x]" : "[ ]"} Viewed`} hotkey="v" disabled={!review().canSetViewed} onPress={() => controls().toggleViewed(currentFile())} />
+          <Button label="Undo" hotkey="u" disabled={!review().canUndo} onPress={() => controls().requestUndo(fileId())} />
+          <Show when={!review().canUndo && review().undoUnavailableReason}>{reason => <text fg={theme.textMuted}>{reason()}</text>}</Show>
+        </box>
       </box>
       <Show when={review().viewedMessage}>{message => <text fg={theme.warning}>{`  ${message()}`}</text>}</Show>
       <Show when={undo()}>{current => <box flexDirection="column" paddingLeft={2}>
@@ -109,11 +117,12 @@ export function SessionChangesModal(props: {
     <scrollbox ref={target => controls().attachScroll(target)} height={listMaxHeight()} width="100%">
       <Show when={list()?.status === "loading" && !listData() && summaryError() === undefined}><text fg={theme.textMuted}>Loading...</text></Show>
       <Show when={listData()?.files.length === 0}><text fg={theme.textMuted}>No files changed in this session.</text></Show>
-      <Show when={props.view}>{view => <Key each={controls().rows()} by={row => row.key}>{(row, index) => {
+      <Show when={props.view}>{view => <Show when={listData()}>{data => <Key each={controls().rows()} by={row => row.key}>{(row, index) => {
         const current = row()
+        const executionCwd = () => data().executionCwd
         // A row's key fixes its kind, so each accessor keeps the latest row of the kind it mounted.
-        return current.kind === "folder" ? FolderSection(() => { const latest = row(); return latest.kind === "folder" ? latest : current }, index) : FileSection(view, () => { const latest = row(); return latest.kind === "file" ? latest.file : current.file }, index)
-      }}</Key>}</Show>
+        return current.kind === "folder" ? FolderSection(() => { const latest = row(); return latest.kind === "folder" ? latest : current }, index, executionCwd) : FileSection(view, () => { const latest = row(); return latest.kind === "file" ? latest.file : current.file }, index, executionCwd)
+      }}</Key>}</Show>}</Show>
     </scrollbox>
     <ModalFooter rows={CHANGES_CONTROLS} align="left" />
   </ModalFrame>

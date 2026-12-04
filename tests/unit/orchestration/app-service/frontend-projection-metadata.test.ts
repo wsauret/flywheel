@@ -173,6 +173,25 @@ describe("frontend projection metadata invalidation", () => {
     ]))
   })
 
+  test("a live chat's move publishes its row with the new directory before its metadata changes", async () => {
+    const rows = new Map([["live", durableRow("live")]])
+    const entries = new Map([["live", chatEntry()]])
+    const store = fakeSessionStore(entries)
+    const manager = fakeManager({
+      read: async (id) => durableSessionFromCatalogRow(rows.get(id)),
+      listForIds: async (ids) => ({ sessions: ids.flatMap((id) => rows.has(id) ? [rows.get(id)!] : []), errors: [] }),
+    })
+    const projection = createFrontendProjection({ sessionStore: store, manager, projectRoot: tmpdir(), maxSnapshotHz: 1000 })
+    const batches: SessionChange[][] = []
+    const unsubscribe = projection.subscribe((changes) => { batches.push([...changes]) })
+    await Bun.sleep(5)
+    store.updateChatEntry("live", { executionCwd: "/workspace/.worktrees/moved" })
+    store.emitChange("live")
+    await Bun.sleep(5)
+    unsubscribe()
+    expect(batches).toEqual([[{ kind: "updated", row: expect.objectContaining({ id: "live", executionCwd: "/workspace/.worktrees/moved" }) }]])
+  })
+
   test("a deleted live row stays until its store entry departs, then is removed once", async () => {
     const rows = new Map([["live", durableRow("live")]])
     const entries = new Map([["live", chatEntry()]])

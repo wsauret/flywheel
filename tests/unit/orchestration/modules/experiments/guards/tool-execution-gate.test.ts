@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test"
+import { runExperimentSchema } from "../../../../../../src/orchestration/agent-runtime/tools/experiment-schemas.js"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
@@ -127,6 +128,15 @@ describe("experiment gate through tool dispatch", () => {
       expect(await dispatch("bash", bashInput, () => guard)).toEqual(expected)
     }
     expect(fs.existsSync(path.join(workDir, ".experiment", "measure.sh"))).toBe(false)
+  })
+
+  it("judges a run_experiment proxy command as the shell command it is", async () => {
+    let ran = 0
+    tools.set("run_experiment", { name: "run_experiment", action: "shell_exec", description: "", inputSchema: runExperimentSchema, isConcurrencySafe: false, execute: async () => { ran++; return { outcome: "ok", content: "" } } })
+    expect(await dispatch("run_experiment", { proxy_command: "echo x > .experiment/measure.sh" }, () => guard))
+      .toEqual({ content: "experiment guard: .experiment/measure.sh is protected by the charter", outcome: "error" })
+    expect((await dispatch("run_experiment", {}, () => guard)).outcome).toBe("ok")
+    expect(ran).toBe(1)
   })
 
   it("vetoes writes to a protected directory reached through a symbolic link", async () => {

@@ -81,9 +81,9 @@ function createWorkflowsRuntime(services: ModuleRuntimeServices): WorkflowsRunti
       // A host that owns no capability policy still asks: approval is the
       // conservative default for a model-originated launch.
       mode: services.workflowMode?.() ?? "ask",
-      resolveLaunchTarget: workflowLaunchTargets({ revision: () => services.definitions.captureRevision(), sessionDir: services.sessionDir, executionCwd: services.executionCwd }),
+      resolveLaunchTarget: workflowLaunchTargets({ revision: () => services.definitions.captureRevision(), sessionDir: services.sessionDir, get executionCwd() { return services.executionCwd } }),
       ...(services.sessionDir === undefined ? {} : { sessionDir: services.sessionDir }),
-      executionCwd: services.executionCwd,
+      get executionCwd() { return services.executionCwd },
     }),
     authority: (planned, availability) => launchingSessionAuthority(planned, services, availability),
   }

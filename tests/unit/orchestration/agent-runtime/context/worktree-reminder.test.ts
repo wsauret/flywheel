@@ -3,6 +3,7 @@ import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { runAgentLoop } from "../../../../../src/orchestration/agent-runtime/loop/agent-loop.js";
+import { worktreeReminder } from "../../../../../src/orchestration/agent-runtime/loop/nudges/worktree-reminder.js";
 import { createBackgroundExecutionOwner } from "../../../../../src/orchestration/agent-runtime/background-execution/background-execution-owner.js";
 import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work.js";
 import type { RuntimeTool } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
@@ -33,7 +34,7 @@ function repositoryWithWorktree() {
 
 const end = { events: [{ kind: "text_delta" as const, text: "Done.", blockKey: "text" }, { kind: "done" as const, stopReason: "end_turn" as const }] };
 
-async function run(options: { readonly record: boolean; readonly removeBeforeEnd: boolean }) {
+async function run(options: { readonly record: boolean; readonly removeBeforeEnd: boolean; readonly moveInto?: boolean }) {
   const { project, worktree, add: addWorktree, remove } = repositoryWithWorktree();
   const { client, capturedMessages } = makeCaptureClient([
     { events: [{ kind: "tool_use", toolCall: { id: "tc_1", name: "add", input: {} } }, { kind: "done", stopReason: "tool_use" }] },
@@ -42,22 +43,25 @@ async function run(options: { readonly record: boolean; readonly removeBeforeEnd
   let turnEnds = 0;
   const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} });
   const background = createBackgroundExecutionOwner(registry);
+  let executionCwd = "/scratch";
   // Stands in for a bash call of `git worktree add`, which the shell watches the same way; without the record, another session adds it.
   const add: RuntimeTool = { name: "add", action: "shell_exec", description: "adds a worktree", inputSchema: { type: "object" }, isConcurrencySafe: true, execute: async () => {
     const exited = options.record ? background.shell.worktrees.track("git worktree add ../wt", project) : undefined;
     addWorktree();
     exited?.();
     if (options.removeBeforeEnd) remove();
+    // Stands in for a later change_directory into the new worktree.
+    if (options.moveInto) executionCwd = join(worktree, "src");
     return { content: "Preparing worktree", outcome: "ok" };
   } };
   const result = await runAgentLoop({
     client, tools: new RequestToolMap([[add.name, add]]), systemPrompt: stableSystemPrompt("test"), instruction: "check in a worktree",
-    executionCwd: "/scratch", ...loopIdentity, completeOnIdle: {}, persistence: { history: { append: () => {} } }, seed: { kind: "fresh" },
+    executionCwd: "/scratch", currentExecutionCwd: () => executionCwd, ...loopIdentity, completeOnIdle: {}, persistence: { history: { append: () => {} } }, seed: { kind: "fresh" },
     background, inputSource: { drainPending: () => null }, onEvent: () => {}, lifecycle: { onTurnEnded: () => { turnEnds++; } },
   });
   await background.close();
   const reminders = capturedMessages.flat().filter((message) => message.kind === "user" && typeof message.content === "string" && message.content.startsWith("[worktree reminder]"));
-  return { result, requests: capturedMessages.length, turnEnds, worktree, reminders: [...new Set(reminders.map((message) => message.content))] };
+  return { result, requests: capturedMessages.length, turnEnds, worktree, project, worktrees: background.shell.worktrees, reminders: [...new Set(reminders.map((message) => message.content))] };
 }
 
 test("a turn that ends over a worktree its commands created gets one reminder naming it, inside that turn", async () => {
@@ -77,4 +81,12 @@ test("no reminder names a created worktree that was removed, or a worktree that 
     expect(requests).toBe(2);
     expect(reminders).toEqual([]);
   }
+});
+
+test("no reminder names the worktree that the chat runs in, and one names it once the chat moves out", async () => {
+  const inside = await run({ record: true, removeBeforeEnd: false, moveInto: true });
+  expect(inside.result.kind).toBe("completed");
+  expect(inside.requests).toBe(2);
+  expect(inside.reminders).toEqual([]);
+  expect(worktreeReminder(inside.worktrees, inside.project, "worktree-reminder")).toContain(`- ${inside.worktree}`);
 });

@@ -19,7 +19,7 @@ export function ChangesSheet(props: { readonly docked?: boolean; readonly onClos
     </Show>
   }>
     <Show when={client.changes()} keyed fallback={<SheetEmpty>Select a session to review changes.</SheetEmpty>}>
-      {controller => <ChangesContent controller={controller} onOpenFile={client.actions.canOpenFiles ? path => client.actions.openFile(path) : undefined} />}
+      {controller => <ChangesContent controller={controller} onOpenFile={client.actions.canOpenFiles ? (path, executionCwd) => client.actions.openFile(path, executionCwd) : undefined} />}
     </Show>
   </WorkspaceSurface>
 }

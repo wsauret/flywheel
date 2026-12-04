@@ -99,3 +99,47 @@ it("reads every child session its cards link in a fixed number of reads, not in 
   }
   expect(await readsFor(6)).toBe(await readsFor(1))
 })
+
+it("advances a resident transcript through each move of its chat with reads that grow with neither history nor moves", async () => {
+  async function movesOver(historyLength: number, earlierMoves: number) {
+    const { sessionId, conversationId } = await createChat()
+    const tree = await tryOpenConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
+    if (!tree) throw new Error("Missing conversation")
+    let calls = 0
+    const read = async () => {
+      const id = `read-${calls++}`
+      await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id, name: "read", input: { path: "a.ts" } }] })
+      await tree.appendMessage({ kind: "toolResult", toolUseId: id, content: [{ type: "text", text: "a" }] })
+    }
+    let moves = 0
+    const move = async () => {
+      const id = `move-${moves}`
+      const directory = `${baseDir}/worktree-${moves++}`
+      await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id, name: "change_directory", input: { path: directory } }] })
+      await tree.appendMessage({ kind: "toolResult", toolUseId: id, content: [{ type: "text", text: "moved" }], executionDirectory: directory })
+      await read()
+      return { directory, readId: `read-${calls - 1}` }
+    }
+    for (let index = 0; index < historyLength; index += 1) await read()
+    for (let index = 0; index < earlierMoves; index += 1) await move()
+    const { reader, take } = countStateRequests(asAsyncEventReadSurface(store))
+    const cache = createTranscriptProjectionCache({ reader, projectionReader: reader, sessionStore: { get: () => undefined }, projectRoot: baseDir })
+    try {
+      await cache.read(sessionId, conversationId, baseDir)
+      take()
+      const counts: number[] = []
+      for (let change = 0; change < 3; change += 1) {
+        const { directory, readId } = await move()
+        const history = await cache.read(sessionId, conversationId, baseDir)
+        // A call after the move resolves its path in the directory that the move named.
+        expect(await history?.readBlock(history.indexOf(`tool:${readId}`))).toMatchObject({ linkUri: `file://${directory}/a.ts` })
+        counts.push(take().length)
+      }
+      return counts
+    } finally {
+      await cache.dispose()
+      tree.dispose()
+    }
+  }
+  expect(await movesOver(30, 5)).toEqual(await movesOver(3, 1))
+})

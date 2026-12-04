@@ -116,7 +116,13 @@ export type ConversationMessage =
        *  stored entry. Absent for a request that names no effort and on messages stored before 2026-11-20. */
       reasoningEffort?: ReasoningEffort;
     }
-  | { kind: "toolResult"; toolUseId: string; content: LlmToolOutputPart[]; isError?: boolean; interrupted?: boolean; blocked?: boolean };
+  | {
+      kind: "toolResult"; toolUseId: string; content: LlmToolOutputPart[]; isError?: boolean; interrupted?: boolean; blocked?: boolean;
+      /** The canonical directory that this call moved its chat to (ARCH-DIRECTORIES-027): the calls of every later
+       *  message run there. The fold reads it from `chat.execution_directory.moved`, never from the stored entry, and
+       *  no provider request carries it. */
+      executionDirectory?: string;
+    };
 
 /** Provider role alternation: tool results travel as user-role payloads. */
 export function conversationRole(message: ConversationMessage): "user" | "assistant" | "system" {

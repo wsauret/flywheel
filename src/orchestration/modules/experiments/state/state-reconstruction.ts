@@ -1,5 +1,6 @@
-import { computeConfidence, findBestMetric } from "./result-analysis.js";
+import { advanceSegment, emptySegmentAnalysis, withMeasuredBaseline, withProxyReference } from "./result-analysis.js";
 import type {
+  ExperimentMeasuredBaseline,
   ExperimentMetric,
   ExperimentMetricValues,
   ExperimentRun,
@@ -25,39 +26,39 @@ function withSecondaryMetrics(
 }
 
 export function emptyExperimentState(): ExperimentState {
-  return {
-    bestDirection: "lower",
-    currentSegment: 0,
-    results: [],
-    segmentRuns: new Map(),
-    secondaryMetrics: [],
-    baselineMetric: null,
-    bestMetric: null,
-    confidence: null,
-  };
+  return { results: [], secondaryMetrics: [], segment: emptySegmentAnalysis(0, "lower") };
 }
 
 /** Starts the analysis of an initialized segment: its secondary metrics,
- *  baseline, best, and confidence stay empty until its next run. */
+ *  baseline, best, confidence, and proxy standing start empty. */
 export function startExperimentSegment(state: ExperimentState, segment: number, direction: MetricDirection): void {
-  state.currentSegment = segment;
-  state.bestDirection = direction;
   state.secondaryMetrics = [];
-  state.baselineMetric = null;
-  state.bestMetric = null;
-  state.confidence = null;
+  state.segment = emptySegmentAnalysis(segment, direction);
 }
 
-/** Adds one strictly decoded run and analyses the current segment again,
- *  once, from the runs of that segment only. */
+/** Records the current segment's measured baseline, which sets its baseline,
+ *  its first reference, and its noise floor. */
+export function recordExperimentBaseline(state: ExperimentState, segment: number, baseline: ExperimentMeasuredBaseline): void {
+  if (segment === state.segment.segment) state.segment = withMeasuredBaseline(state.segment, baseline);
+}
+
+/** Records the proxy value of a reference tree on one proxy identity. */
+export function recordProxyReference(state: ExperimentState, segment: number, commit: string, identity: string, value: number): void {
+  if (segment === state.segment.segment) state.segment = withProxyReference(state.segment, commit, identity, value);
+}
+
+/** Adds one strictly decoded run and advances the current segment's analysis
+ *  by it. A run of the current segment carries its assessment; its label
+ *  stays null in a legacy segment, so history recorded before Flywheel
+ *  measured baselines reads as it did. */
 export function recordExperimentRun(state: ExperimentState, run: ExperimentRun): void {
-  state.results = [...state.results, run];
-  const segmentRuns = state.segmentRuns.get(run.segment);
-  if (segmentRuns) segmentRuns.push(run);
-  else state.segmentRuns.set(run.segment, [run]);
+  let assessed = run;
+  if (run.segment === state.segment.segment) {
+    const advanced = advanceSegment(state.segment, run);
+    const label = state.segment.measuredBaseline === null ? null : advanced.label;
+    assessed = { ...run, assessment: { label, inversion: advanced.inversion } };
+    state.segment = advanced.analysis;
+  }
+  state.results = [...state.results, assessed];
   state.secondaryMetrics = withSecondaryMetrics(state.secondaryMetrics, run.metrics);
-  const current = state.segmentRuns.get(state.currentSegment) ?? [];
-  state.baselineMetric = current[0]?.metric ?? null;
-  state.bestMetric = findBestMetric(current, state.currentSegment, state.bestDirection);
-  state.confidence = computeConfidence(current, state.currentSegment, state.bestDirection);
 }

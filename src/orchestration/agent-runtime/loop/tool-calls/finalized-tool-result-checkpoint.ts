@@ -14,6 +14,7 @@ import {
   type InFlightWrite,
 } from "../../../../infra/substrate/store/event-store-types.js";
 import { toolResultMessages } from "../turn/agent-state.js";
+import type { ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
 import type { ConversationTree } from "../../../session/conversation/tree/conversation-tree.js";
 import { parseSessionRuntimeFact, type SessionRuntimeFact } from "../../../session/runtime-facts/session-runtime-event-types.js";
 import { prepareSessionFactAppend, type SessionFactWriter } from "../../../session/persistence/session-fact-writer.js";
@@ -90,18 +91,19 @@ export function finalizedToolResultRecoveryNeeds(checkpoint: Pick<RecoverableChe
 /** Converts strict finalized-result cells into the ordinary result facts and
  * conversation messages used by replay. Missing evidence and its exact-raw
  * cell retirements share one transaction. Existing result facts are reused,
- * and this path never has access to tool handlers. */
+ * and this path never has access to tool handlers. Returns the conversation
+ * messages that the recovery committed, in branch order. */
 export async function recoverFinalizedToolResultCheckpoints(
   input: RecoverFinalizedToolResultCheckpointsOptions,
-): Promise<void> {
+): Promise<readonly ConversationMessage[]> {
   const { createMutationEvidenceRecovery } = await import("../../../session/history/mutation-evidence-recovery.js");
   const options = { ...input, store: createMutationEvidenceRecovery(input.store, input.writer).reader };
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const checkpoints = await readCheckpoints(options.store, options.sessionId, options.conversationId);
-    if (checkpoints.length === 0) return;
-    const appends = await buildRecoveryAppends(options, checkpoints);
+    if (checkpoints.length === 0) return [];
+    const { appends, messages } = await buildRecoveryAppends(options, checkpoints);
     if (appends.length === 0) {
-      if (await retireAlreadyRecorded(options, checkpoints)) return;
+      if (await retireAlreadyRecorded(options, checkpoints)) return [];
       if (attempt === 1) {
         const first = checkpoints[0];
         if (!first) throw new Error("Finalized result recovery lost its checkpoint set");
@@ -115,7 +117,7 @@ export async function recoverFinalizedToolResultCheckpoints(
     }
     try {
       const result = await options.writer.appendBatchGuarded(withRetirements(appends, checkpoints));
-      if (result.kind === "stored") return;
+      if (result.kind === "stored") return messages;
       if (attempt === 0) continue;
       throw new Error("Finalized tool result recovery stayed sequence-contended", { cause: result.conflict });
     } catch (cause) {
@@ -123,6 +125,7 @@ export async function recoverFinalizedToolResultCheckpoints(
       throw cause;
     }
   }
+  throw new Error("Finalized tool result recovery ended without an outcome");
 }
 
 /** A cell is a checkpoint another process must be able to finish, so one this
@@ -227,7 +230,7 @@ export async function retireLegacyFinalizedToolResultCheckpoints(options: {
 async function buildRecoveryAppends(
   options: RecoverFinalizedToolResultCheckpointsOptions,
   checkpoints: readonly StoredCheckpoint[],
-): Promise<GuardedEventStoreAppend[]> {
+): Promise<{ readonly appends: GuardedEventStoreAppend[]; readonly messages: readonly ConversationMessage[] }> {
   const evidence = await readRecoveryEvidence(options);
   let sessionSeq = await options.store.aggregateSeq(`session:${options.sessionId}`) + 1;
   const appends: GuardedEventStoreAppend[] = [];
@@ -281,7 +284,7 @@ async function buildRecoveryAppends(
     message,
   })));
   appends.push(...conversation);
-  return appends;
+  return { appends, messages };
 }
 
 /** The bound the batch ran under, so recovery replays it (ARCH-CONTEXT-029). */

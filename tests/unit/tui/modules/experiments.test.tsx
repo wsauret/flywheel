@@ -29,7 +29,7 @@ import { runtimeQuery } from "../../../helpers/runtime-dispatch.js"
 const theme = resolveTheme(flywheelTheme, "dark")
 
 function run(overrides: Partial<FrontendExperimentRun> & { run: number }): FrontendExperimentRun {
-  return { segment: 1, commit: "abc1234", metric: 100, metrics: {}, status: "keep", description: `run ${overrides.run}`, confidence: null, durationMs: 1000, ...overrides }
+  return { segment: 1, commit: "abc1234", metric: 100, metrics: {}, status: "keep", description: `run ${overrides.run}`, confidence: null, durationMs: 1000, label: null, proxyValue: null, ...overrides }
 }
 
 function view(overrides: Partial<FrontendExperimentView> = {}): FrontendExperimentView {
@@ -40,8 +40,11 @@ function view(overrides: Partial<FrontendExperimentView> = {}): FrontendExperime
     direction: "lower",
     segment: 1,
     baseline: null,
+    baselineMeasured: false,
     best: null,
     confidence: null,
+    noiseFloor: null,
+    proxy: null,
     runCounts: { total: 0, kept: 0, discarded: 0, crashed: 0, checksFailed: 0 },
     runs: [],
     active: true,
@@ -205,6 +208,7 @@ describe("ExperimentStrip", () => {
       const frame = pending.captureCharFrame()
       expect(frame).toContain("baseline pending")
       expect(frame).toContain("confidence pending")
+      expect(frame).toContain("Noise floor: not measured")
     } finally {
       pending.renderer.destroy()
     }
@@ -270,6 +274,15 @@ describe("ExperimentDashboardModal", () => {
       expect(lines().every((line, index) => line === held[index])).toBe(true)
       expect(rendered.captureCharFrame()).toContain("3.5×")
       expect(rendered.captureSpans().lines.flatMap(line => line.spans).find(span => span.text.includes("conf:"))?.fg.equals(theme.success)).toBe(true)
+
+      const proxied = { ...historyView, noiseFloor: 4, proxy: { inversions: 1, suspect: true }, runs: historyView.runs.map((r) => r.segment === 1 ? { ...r, label: "gain" as const, proxyValue: 12 } : r) }
+      setCurrent(proxied)
+      await rendered.renderOnce()
+      const proxiedFrame = rendered.captureCharFrame()
+      expect(proxiedFrame).toContain("Noise floor: 4ms  Proxy: 1 inversion  ⚠ suspect")
+      expect(proxiedFrame).toMatch(/proxy +status +label/)
+      expect(proxiedFrame).toMatch(/180ms +12 +keep +gain +faster loop/)
+      expect(rendered.captureSpans().lines.flatMap(line => line.spans).find(span => span.text.includes("suspect"))?.fg.equals(theme.warning)).toBe(true)
     } finally {
       rendered.renderer.destroy()
     }

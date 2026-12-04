@@ -4,8 +4,10 @@ import type { SessionContentManifestReference } from "../../infra/substrate/sess
 import type { MutationEvidenceHandle, MutationEvidenceReader } from "../../protocol/client/chat/transcript/mutation-evidence.js"
 
 /** Open one owner's evidence handle and observe only that owner's publications.
- * Every terminal surface renders collapsed diffs, so its pages carry file previews. */
-export type OpenMutationEvidence = (ownerId: string, manifest: SessionContentManifestReference) => MutationEvidenceHandle | undefined
+ * Every terminal surface renders collapsed diffs, so its pages carry file previews.
+ * `executionCwd` is the directory that the owning call ran in, which display paths
+ * are relative to; without it, the session's current directory. */
+export type OpenMutationEvidence = (ownerId: string, manifest: SessionContentManifestReference, executionCwd?: string) => MutationEvidenceHandle | undefined
 
 const MutationEvidenceContext = createContext<OpenMutationEvidence>(() => undefined)
 
@@ -26,10 +28,10 @@ export function MutationEvidenceProvider(props: { reader: Accessor<MutationEvide
     }))
   }))
   return MutationEvidenceContext.Provider({
-    value: (ownerId, manifest) => {
+    value: (ownerId, manifest, executionCwd) => {
       everyOwner()
       void revisions[ownerId]
-      return reader()?.open(ownerId, manifest, { previews: true })
+      return reader()?.open(ownerId, manifest, { previews: true, executionCwd })
     },
     get children() { return props.children },
   })

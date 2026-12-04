@@ -7,7 +7,7 @@ import type { MutationFilesView } from "../../../../../src/protocol/client/chat/
 import type { FrontendToolEntry } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { isReturnedInputNotice } from "../../../../../src/protocol/transcript/composer-returns.js"
 
-export type TurnFileEdit = { readonly callId: string; readonly evidence: NonNullable<FrontendToolEntry["mutationEvidence"]>; readonly entry: Extract<MutationFilesView["files"][number], { kind: "applied" | "display" }> }
+export type TurnFileEdit = { readonly callId: string; readonly executionCwd: string | undefined; readonly evidence: NonNullable<FrontendToolEntry["mutationEvidence"]>; readonly entry: Extract<MutationFilesView["files"][number], { kind: "applied" | "display" }> }
 
 const personMessage = (row: TranscriptViewRow) => row.kind === "userMessage" && !row.pending && !row.injected && row.from === undefined
 const isWork = (row: TranscriptViewRow) => row.kind === "toolGroup" || row.kind === "tool" || row.kind === "agentGroup" || row.kind === "thinking" || row.kind === "text" || row.kind === "question"
@@ -112,8 +112,10 @@ export function turnCalls(fold: Pick<TurnFold, "rows">) {
 /** The turn's own retained mutations, grouped by path in call order. */
 export function turnChangedFiles(fold: Pick<TurnFold, "rows">, bodies: { readonly [id: string]: HydratedOutputBlockBody } = {}, location = { projectRoot: "", executionCwd: "" }, metadata: ReadonlyMap<string, MutationFilesView> = new Map()) {
   const files = new Map<string, { path: string; added: number; removed: number; edits: TurnFileEdit[]; partial: boolean; omissions: string[] }>()
-  const fileAt = (path: string, displayPath = path) => {
-    const absolute = /^(?:[\\/]|[A-Za-z]:)/.test(path) ? path : `${location.executionCwd}/${path}`
+  // A relative path names a file in the directory that its call ran in; a
+  // row from a server that predates the field resolves in the current one.
+  const fileAt = (path: string, displayPath: string, executionCwd: string) => {
+    const absolute = /^(?:[\\/]|[A-Za-z]:)/.test(path) ? path : `${executionCwd}/${path}`
     const segments: string[] = []
     for (const segment of absolute.split(/[\\/]+/)) {
       if (segment === "..") segments.pop()
@@ -132,21 +134,22 @@ export function turnChangedFiles(fold: Pick<TurnFold, "rows">, bodies: { readonl
   for (const call of calls) {
     const body = selectFileChangeBody(call, undefined, bodies[call.id])
     if (body.kind !== "actual") continue
+    const executionCwd = call.executionCwd ?? location.executionCwd
     for (const entry of metadata.get(call.id)?.files ?? []) {
       if (entry.kind === "omitted") {
-        const file = fileAt(entry.path, entry.displayPath)
+        const file = fileAt(entry.path, entry.displayPath, executionCwd)
         if (file !== undefined) { file.partial = true; file.omissions.push(entry.reason.replace(/_/g, " ")) }
         continue
       }
       if (entry.kind !== "applied" && entry.kind !== "display") continue
       const evidence = entry.file
-      const file = fileAt(evidence.path, evidence.displayPath)
+      const file = fileAt(evidence.path, evidence.displayPath, executionCwd)
       if (file === undefined) continue
       file.added += evidence.addedLines
       file.removed += evidence.removedLines
       file.partial ||= evidence.omittedLines > 0 || evidence.patch.kind !== "retained"
       if (evidence.patch.kind === "omitted") file.omissions.push(evidence.patch.reason.replace(/_/g, " "))
-      else file.edits.push({ callId: call.id, evidence: body.mutationEvidence, entry })
+      else file.edits.push({ callId: call.id, executionCwd: call.executionCwd, evidence: body.mutationEvidence, entry })
     }
   }
   return [...files.values()]

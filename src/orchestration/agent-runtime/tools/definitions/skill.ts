@@ -85,7 +85,10 @@ export interface ExternalSkillChildRunResult {
 
 export interface ExternalSkillChildGrant {
   readonly skillIds: readonly string[];
-  run(input: ExternalSkillChildRunInput): Promise<ExternalSkillChildRunResult>;
+  /** `progress` reports live output of a long child run; each report resets
+   *  the tool's inactivity watchdog, so a run whose commands keep their own
+   *  deadlines reports at least once a minute while it works. */
+  run(input: ExternalSkillChildRunInput, progress?: (text: string) => void): Promise<ExternalSkillChildRunResult>;
 }
 
 export interface SkillToolDeps {
@@ -166,7 +169,7 @@ async function executeSkill(deps: SkillToolDeps, catalog: readonly SkillDefiniti
     return { content: `Child skill ${JSON.stringify(input.skill_id)} is not granted. Granted child skills: ${deps.childGrant.skillIds.join(", ") || "(none)"}.`, outcome: "error" };
   }
   try {
-    const result = await deps.childGrant.run({ skillId: String(input.skill_id), script: String(input.script), input: input.input });
+    const result = await deps.childGrant.run({ skillId: String(input.skill_id), script: String(input.script), input: input.input }, context.onExecutionOutput);
     return { content: JSON.stringify(result), outcome: "ok" };
   } catch (err) {
     return { content: errorMessage(err), outcome: "error" };

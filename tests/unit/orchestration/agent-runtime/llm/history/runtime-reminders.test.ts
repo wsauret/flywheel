@@ -122,7 +122,7 @@ test("reminders are ordinary history and a model change reaches the next request
   expect(exited[0]?.content).not.toContain("git stash");
 });
 
-test("a new local date and a new model reach the next request, a tool round included, while an environment change waits for user input", () => {
+test("a new local date, a new model, and a move of the chat reach the next request, a tool round included", () => {
   // A day apart, so the two instants name different local dates in every zone.
   const tomorrow = new Date("2026-10-10T12:00:00Z");
   setSystemTime(new Date("2026-10-09T12:00:00Z"));
@@ -133,14 +133,18 @@ test("a new local date and a new model reach the next request, a tool round incl
 
   setSystemTime(tomorrow);
   const sonnet = shellReminders("claude-sonnet-4-6", 200_000);
-  const toolRound = sonnet(history, "/other");
+  const toolRound = sonnet(history, "/scratch");
   expect(toolRound[0]).toEqual({ kind: "user", origin: "system", content: "<system-reminder>\nThe model that answers is Sonnet 4.6, with the model ID claude-sonnet-4-6. Its training data ends in August 2025. Its context window holds 200,000 tokens.\n</system-reminder>\n", framing: "claude" });
   expect(toolRound.map((message) => parsed(message))).toEqual([expect.objectContaining({ kind: "model" }), { kind: "date", date: localDate(tomorrow), changed: true }]);
   history.push(...toolRound);
-  expect(sonnet(history, "/other")).toEqual([]);
+  expect(sonnet(history, "/scratch")).toEqual([]);
 
-  history.push({ kind: "assistant", content: "Done." }, { kind: "user", origin: "human", content: "Next." });
-  expect(sonnet(history, "/other").map((message) => parsed(message, "/scratch")?.kind)).toEqual(["environment-update"]);
+  // The chat moved: the request after the moving call states the new directory once.
+  history.push({ kind: "assistant", content: [{ type: "tool_use", id: "move", name: "change_directory", input: { path: "/other" } }] }, { kind: "toolResult", toolUseId: "move", content: [{ type: "text", text: "Moved." }] });
+  const afterMove = sonnet(history, "/other");
+  expect(afterMove.map((message) => parsed(message, "/scratch")?.kind)).toEqual(["environment-update"]);
+  history.push(...afterMove, { kind: "assistant", content: "Done." }, { kind: "user", origin: "human", content: "Next." });
+  expect(sonnet(history, "/other")).toEqual([]);
 });
 
 test("parsing reads back the facts of every reminder the producer writes", () => {

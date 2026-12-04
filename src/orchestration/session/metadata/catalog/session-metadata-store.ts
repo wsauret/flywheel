@@ -1,3 +1,4 @@
+import { readRecordedExecutionCwd } from "../session-execution-directory.js"
 import { HashMap } from "effect"
 import type { AsyncEventReadSurface, AsyncEventStateReadSurface, AsyncEventWriter, EventStoreAppend, GuardedAppendResult, GuardedEventStoreAppend, StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
 import type { EventProjection } from "../../../../infra/substrate/projection/event-projection.js"
@@ -116,6 +117,24 @@ export function createSessionPlacements(reader: AsyncEventReadSurface): SessionP
  * null. The read sees cross-process writes and never folds the workspace. */
 export async function readSessionMetadata(reader: AsyncEventStateReadSurface, id: string): Promise<ReplayedSession | null> {
   return sessionFromMetadataState(reader, id, await createSingleSessionMetadataProjection(reader, id).replay())
+}
+
+/** Reads the directory that each child session ran in, which its paths
+ *  mean: the one that its launch recorded (`readRecordedExecutionCwd`). A
+ *  child never moves (`currentExecutionCwd`), so each child is read once for
+ *  the reader's life, and a failed read is read again by the next call.
+ *  `fallback` serves a child whose metadata records none. */
+export function createChildExecutionCwdReader(reader: AsyncEventStateReadSurface): (childSessionId: string, fallback: string) => Promise<string> {
+  const directories = new Map<string, Promise<string>>()
+  return (childSessionId, fallback) => {
+    let directory = directories.get(childSessionId)
+    if (!directory) {
+      directory = readSessionMetadata(reader, childSessionId).then((session) => readRecordedExecutionCwd(session, fallback, reader))
+      directories.set(childSessionId, directory)
+      directory.catch(() => directories.delete(childSessionId))
+    }
+    return directory
+  }
 }
 
 async function sessionFromMetadataState(reader: AsyncEventReadSurface, id: string, state: SessionMetadataProjectionState): Promise<ReplayedSession | null> {

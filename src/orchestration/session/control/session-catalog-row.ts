@@ -162,11 +162,13 @@ export function replaceCatalogTotals<Row extends SessionRow>(
 
 /** The account's row of a session after the executor answers with its own:
  *  the executor's row carries the live presentation (notices, activity, the
- *  actions its runner admits, and the totals), and `prior` keeps the durable
- *  metadata. */
+ *  actions its runner admits, and the totals) and the directory a live chat
+ *  moved to, which no metadata change reports (ARCH-DIRECTORIES-027), and
+ *  `prior` keeps the rest of the durable metadata. */
 export function mergeExecutionRow(prior: SessionCatalogRow, execution: SessionCatalogRow): SessionCatalogRow {
   const presentation = {
     ...prior,
+    executionCwd: execution.executionCwd,
     notices: execution.notices,
     ...(execution.activity === undefined ? {} : { activity: execution.activity }),
     ...(execution.admittedActions === undefined ? {} : { admittedActions: execution.admittedActions }),

@@ -61,6 +61,7 @@ export function persistedToConversationMessage(message: PersistedMessage): Conve
         ...(message.isError === true ? { isError: true } : {}),
         ...(message.interrupted === true ? { interrupted: true } : {}),
         ...(message.blocked === true ? { blocked: true } : {}),
+        ...(message.executionDirectory !== undefined ? { executionDirectory: message.executionDirectory } : {}),
       };
     case "system":
       return { kind: "system", content: message.content, ...("contentRepair" in message ? { contentRepair: message.contentRepair } : {}) };

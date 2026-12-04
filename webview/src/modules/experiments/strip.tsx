@@ -1,7 +1,7 @@
 import { createSignal, Show, type Accessor } from "solid-js"
 import { keyedRows } from "../../app/controls/keyed-rows.js"
 
-import type { FrontendExperimentRun, FrontendExperimentView } from "../../../../src/protocol/modules/experiments.js"
+import type { FrontendExperimentRun, FrontendExperimentRunLabel, FrontendExperimentView } from "../../../../src/protocol/modules/experiments.js"
 import { formatDuration } from "../../../../src/protocol/client/format.js"
 import { scrollEdges } from "../../app/controls/scroll-edges.js"
 import "./strip.css"
@@ -38,6 +38,12 @@ const STATUS_LABEL = {
   checks_failed: "checks failed",
 } satisfies { readonly [status in FrontendExperimentRun["status"]]: string }
 
+const RUN_LABEL = {
+  gain: "gain",
+  within_noise: "within noise",
+  regression: "regression",
+} satisfies { readonly [label in FrontendExperimentRunLabel]: string }
+
 /** The experiment loop's ledger for the open session.
  *
  *  The harness measures every attempt and keeps or reverts it, so the strip
@@ -67,6 +73,10 @@ export function ExperimentStrip(props: { readonly view: FrontendExperimentView; 
     const { total, kept } = counts()
     return `${total} ${total === 1 ? "run" : "runs"}${total > 0 ? ` · ${kept} kept` : ""}`
   }
+  const inversionsLabel = () => {
+    const inversions = props.view.proxy?.inversions ?? 0
+    return `${inversions} ${inversions === 1 ? "inversion" : "inversions"}`
+  }
   const isCurrentSegment = (run: FrontendExperimentRun) => run.segment === props.view.segment
   const newestFirst = () => props.view.runs.toReversed()
   const secondary = (run: FrontendExperimentRun) =>
@@ -80,7 +90,9 @@ export function ExperimentStrip(props: { readonly view: FrontendExperimentView; 
       <span class="experiment-run-number">#{run().run}</span>
       <span class={`dot dot-run-${run().status}`} />
       <span class="experiment-run-status">{STATUS_LABEL[run().status]}</span>
+      <Show when={run().label}>{(label) => <span class={`experiment-run-label label-${label()}`}>{RUN_LABEL[label()]}</span>}</Show>
       <span class="experiment-run-metric">{formatMetric(run().metric, unit())}</span>
+      <Show when={run().proxyValue !== null}><span class="experiment-run-proxy">proxy {formatMetric(run().proxyValue ?? 0, "")}</span></Show>
       <Show when={secondary(run())}><span class="experiment-run-secondary">{secondary(run())}</span></Show>
       <span class="experiment-run-detail">
         <Show when={run().description}><span class="experiment-run-description" title={run().description}>{run().description}</span></Show>
@@ -97,9 +109,14 @@ export function ExperimentStrip(props: { readonly view: FrontendExperimentView; 
         <button ref={(el) => (disclosure = el)} class="disclosure" aria-expanded={open()} aria-controls="experiment-runs" onClick={() => setOpen((current) => !current)}>
           <span class="chevron">{open() ? "▾" : "▸"}</span>
           <span class="experiment-title">{title()}</span>
+          {/* Beside the title, not in the summary row that clips at the
+              right: the agent must rebuild or drop a suspect proxy, and the
+              reader must see that at every width. */}
+          <Show when={props.view.proxy?.suspect}><span class="experiment-proxy-suspect" title="The proxy ranked an attempt the wrong way. The agent must rebuild it or stop using it.">proxy suspect</span></Show>
           {/* One line, the dashboard's summary row: best against baseline in
               the primary metric, then the tally, then how sure the harness is
-              that the gain is real. */}
+              that the gain is real. The proxy's inversion count follows the
+              best. */}
           <span class="experiment-inline">
             <span class="experiment-figure">
               <span class="experiment-figure-label">best</span>
@@ -107,10 +124,22 @@ export function ExperimentStrip(props: { readonly view: FrontendExperimentView; 
                 {formatMetric(props.view.best ?? 0, unit())}
               </Show>
             </span>
+            <Show when={props.view.proxy !== null}>
+              <span class="experiment-figure" title="Times the proxy ranked an attempt above the best kept result while the full measurement ranked it below by more than the noise floor.">
+                <span class="experiment-figure-label">proxy</span>
+                {inversionsLabel()}
+              </span>
+            </Show>
             <span class="experiment-figure">
               <span class="experiment-figure-label">baseline</span>
               <Show when={props.view.baseline !== null} fallback={<span class="experiment-pending">pending</span>}>
                 {formatMetric(props.view.baseline ?? 0, unit())}
+              </Show>
+            </span>
+            <span class="experiment-figure">
+              <span class="experiment-figure-label">noise floor</span>
+              <Show when={props.view.noiseFloor !== null} fallback={<span class="experiment-pending">not measured</span>}>
+                {formatMetric(props.view.noiseFloor ?? 0, unit())}
               </Show>
             </span>
             <span class="experiment-figure">{countsLabel()}</span>

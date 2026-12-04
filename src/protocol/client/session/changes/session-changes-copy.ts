@@ -112,6 +112,13 @@ export function sessionChangePathLabel(filePath: string, root: string): string {
   return pathInside(filePath, root) ?? filePath
 }
 
+/** A path label split before its file name, so a client that must shorten it
+ *  shortens the directory and keeps the name whole. */
+export function sessionChangePathParts(label: string) {
+  const split = Math.max(label.lastIndexOf("/"), label.lastIndexOf("\\")) + 1
+  return { directory: label.slice(0, split), name: label.slice(split) }
+}
+
 /** One row of the review: a file, or the header of a removed folder. */
 export type SessionChangesRow =
   | { readonly kind: "folder"; readonly key: string; readonly path: string; readonly files: number }

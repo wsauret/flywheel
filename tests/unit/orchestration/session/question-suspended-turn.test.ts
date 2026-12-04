@@ -75,13 +75,15 @@ describe.each<ResultLanding>(["loop", "checkpoint"])("a turn suspended on a ques
   async function stopWhileAsking(): Promise<void> {
     const writer = createConversationTreeWriter({
       tree,
-      recoverFinalizedToolResults: () => recoverFinalizedToolResultCheckpoints({
-        conversationId: ctx.conversationId,
-        sessionId: ctx.sessionId,
-        store: asAsyncEventReadSurface(ctx.store),
-        writer: asAsyncEventWriter(ctx.store),
-        tree,
-      }),
+      recoverFinalizedToolResults: async () => {
+        await recoverFinalizedToolResultCheckpoints({
+          conversationId: ctx.conversationId,
+          sessionId: ctx.sessionId,
+          store: asAsyncEventReadSurface(ctx.store),
+          writer: asAsyncEventWriter(ctx.store),
+          tree,
+        })
+      },
     });
     await writer.commitUserTurn(userMessage("look, then ask"));
     recordAgentToolInput("ask-1", "ask_user");

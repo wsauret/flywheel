@@ -1,7 +1,14 @@
 import { canonicalDirectory, directoryExists } from "../../../infra/platform/files/directory-authorities.js"
 import type { ReplayedSession, SessionMetadataReader } from "./schemas.js"
-import type { AsyncEventStateReadSurface } from "../../../infra/substrate/store/event-store-types.js"
+import { HashMap, Option, Schema } from "effect"
+import type { AsyncEventReadSurface, AsyncEventStateReadSurface } from "../../../infra/substrate/store/event-store-types.js"
+import { createEventProjection, parseProjectionFact, type EventProjection } from "../../../infra/substrate/projection/event-projection.js"
+import { heldProjection } from "../../../infra/substrate/projection/projection-registry.js"
 import { workflowRunReader } from "../../module-contract/module-catalog.js"
+import { ChatExecutionDirectoryMovedFactSchema } from "./session-metadata-facts.js"
+import { Log } from "../../../infra/diagnostics/log.js"
+
+const log = Log.create({ service: "session-execution-directory" })
 
 /** The directory an owner's paths mean (ARCH-DIRECTORIES-007): the execution
  *  directory its metadata records, else the project root (a legacy row, or a
@@ -13,18 +20,76 @@ export function recordedExecutionCwd(owner: Pick<ReplayedSession, "executionCwd"
 }
 
 /** The directory that agent work of an owner starts or resumes in: its
- *  recorded directory, canonicalized. Throws when the owner has no metadata,
- *  and when the recorded directory no longer exists, because work never moves
- *  to a directory its owner did not record. */
+ *  current directory (`readCurrentExecutionCwd`), canonicalized. Throws when
+ *  the owner has no metadata, and when that directory no longer exists,
+ *  because work never moves to a directory its owner did not record. */
 export function executionCwdFromSession(
   owner: Pick<ReplayedSession, "executionCwd"> | null,
   ownerId: string,
   projectRoot: string,
+  current = recordedExecutionCwd(owner, projectRoot),
 ): string {
   if (!owner) throw new Error(`session execution directory is unknown: session ${ownerId} has no durable metadata`)
-  const recorded = recordedExecutionCwd(owner, projectRoot)
-  if (!directoryExists(recorded)) throw new Error(`session execution directory does not exist: ${recorded}. Restore the directory to continue.`)
-  return canonicalDirectory(recorded, "session execution directory")
+  requireExistingExecutionCwd(current)
+  return canonicalDirectory(current, "session execution directory")
+}
+
+/** The refusal of work in a current directory that no longer exists. Its
+ *  message names the directory for the person; a diagnostic names only its
+ *  kind. */
+export class MissingExecutionDirectoryError extends Error {
+  constructor(directory: string) {
+    super(`session execution directory does not exist: ${directory}. Restore the directory to continue.`)
+    this.name = "MissingExecutionDirectoryError"
+  }
+}
+
+/** Refuses work in a current directory that no longer exists, with its name
+ *  (ARCH-DIRECTORIES-007). */
+function requireExistingExecutionCwd(directory: string): void {
+  if (!directoryExists(directory)) throw new MissingExecutionDirectoryError(directory)
+}
+
+/** The newest directory that each conversation moved to, by conversation id. */
+export type ExecutionDirectoryMoves = HashMap.HashMap<string, string>
+
+const decodeMove = Schema.decodeUnknownSync(ChatExecutionDirectoryMovedFactSchema)
+
+/** The newest directory that each conversation moved to, from its
+ *  `chat.execution_directory.moved` facts (ARCH-DIRECTORIES-027). A
+ *  conversation's leaf only ever extends its branch, so its newest move is the
+ *  move in effect. Moves are rare, so one held fold serves every reader, and
+ *  each move costs one persistent-map update. A move this build cannot read
+ *  leaves the conversation where its readable history puts it. */
+function executionDirectoryMoves(reader: AsyncEventReadSurface): EventProjection<ExecutionDirectoryMoves> {
+  return heldProjection(reader, "execution-directory-moves", () => createEventProjection<ExecutionDirectoryMoves>(reader, {
+    name: "execution-directory-moves",
+    factTypes: ["chat.execution_directory.moved"],
+    initialState: () => HashMap.empty(),
+    draft: (state) => state,
+    reduce: (state, event) => {
+      const fact = parseProjectionFact(event, decodeMove)
+      const newest = fact.payload.moves.at(-1)
+      return newest ? HashMap.set(state, fact.payload.conversationId, newest.directory) : state
+    },
+    reduceCorruptRow: (state) => state,
+    reduceUnreadableFact: (state) => state,
+  }))
+}
+
+/** The directory that a session's next work runs in (ARCH-DIRECTORIES-009):
+ *  the newest move of its conversation, else its recorded directory. It is a
+ *  view derived from the conversation, which alone records a move. */
+export function currentExecutionCwd(owner: Pick<ReplayedSession, "executionCwd" | "kind"> & { readonly conversationId?: string } | null, projectRoot: string, moves: ExecutionDirectoryMoves): string {
+  // Only a chat moves. A subagent that a fork seeded holds copies of its
+  // parent's moves, and it runs where its launch put it.
+  const moved = owner?.kind !== "chat" || owner.conversationId === undefined ? undefined : Option.getOrUndefined(HashMap.get(moves, owner.conversationId))
+  return moved ?? recordedExecutionCwd(owner, projectRoot)
+}
+
+/** The moves that `currentExecutionCwd` reads, caught up. */
+export async function readExecutionDirectoryMoves(reader: AsyncEventReadSurface): Promise<ExecutionDirectoryMoves> {
+  return executionDirectoryMoves(reader).replay()
 }
 
 /** The durable metadata that owns a session's directory. An agent of a
@@ -42,9 +107,47 @@ export async function readRecordedExecutionCwd(session: ReplayedSession | null, 
   return recordedExecutionCwd(await readDirectoryOwner(session, reader), projectRoot)
 }
 
+/** The current directory (`currentExecutionCwd`) of a session whose metadata
+ *  the caller already read. An agent of a workflow never moves. */
+export async function readCurrentExecutionCwd(session: ReplayedSession | null, projectRoot: string, reader: AsyncEventStateReadSurface): Promise<string> {
+  if (session?.kind !== "chat") return readRecordedExecutionCwd(session, projectRoot, reader)
+  return currentExecutionCwd(session, projectRoot, await readExecutionDirectoryMoves(reader))
+}
+
+/** The refusal of new work in a session whose current directory is gone, or
+ *  undefined when it exists. A refusal writes its one record, which names the
+ *  session and the kind, never the directory. */
+export async function missingCurrentExecutionCwd(session: ReplayedSession | null, projectRoot: string, reader: AsyncEventStateReadSurface, ids: { readonly sessionId: string; readonly conversationId: string }): Promise<MissingExecutionDirectoryError | undefined> {
+  const directory = await readCurrentExecutionCwd(session, projectRoot, reader)
+  if (directoryExists(directory)) return undefined
+  recordMissingExecutionDirectoryRefusal(ids)
+  return new MissingExecutionDirectoryError(directory)
+}
+
+/** The directory that a chat's runner starts in: `executionCwdFromSession`
+ *  over its current directory. A current directory that is gone refuses the
+ *  chat's work, as a send to a chat with no runner meets it, and the refusal
+ *  writes its one record. */
+export async function chatRunnerExecutionCwd(session: ReplayedSession | null, projectRoot: string, reader: AsyncEventReadSurface, ids: { readonly sessionId: string; readonly conversationId: string }): Promise<string> {
+  try {
+    return executionCwdFromSession(session, ids.sessionId, projectRoot, currentExecutionCwd(session, projectRoot, await readExecutionDirectoryMoves(reader)))
+  } catch (error) {
+    if (error instanceof MissingExecutionDirectoryError) recordMissingExecutionDirectoryRefusal(ids)
+    throw error
+  }
+}
+
+/** The one record of a refusal of work in a session whose current directory
+ *  is gone. It names the session and the kind, never the directory. */
+function recordMissingExecutionDirectoryRefusal(ids: { readonly sessionId: string; readonly conversationId: string }): void {
+  log.info("chat work refused", { ...ids, kind: "missing-execution-directory" })
+}
+
 /** Reads the directory that a session's agent work starts in (`executionCwdFromSession`) without writing facts. */
 export async function requireSessionExecutionCwd(manager: SessionMetadataReader, sessionId: string, projectRoot: string, reader?: AsyncEventStateReadSurface): Promise<string> {
   const session = await manager.read(sessionId)
   const ownerId = session?.kind === "workflow-agent" ? session.workflowMembership.workflowId : sessionId
-  return executionCwdFromSession(await readDirectoryOwner(session, reader), ownerId, projectRoot)
+  const owner = await readDirectoryOwner(session, reader)
+  const current = reader && session?.kind !== "workflow-agent" ? currentExecutionCwd(session, projectRoot, await readExecutionDirectoryMoves(reader)) : undefined
+  return executionCwdFromSession(owner, ownerId, projectRoot, current)
 }

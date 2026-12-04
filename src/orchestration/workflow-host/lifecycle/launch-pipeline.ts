@@ -78,9 +78,9 @@ interface PreparedLaunch {
    *  launch images are written to the child's session content tree before the
    *  seed fact that references them. */
   readonly workflowId: string
-  /** The child's directory when the launch named one; absent, the child
-   *  takes its parent's directory at publication. */
-  readonly executionCwd: string | undefined
+  /** The child's directory: the one the launch named, else the launching
+   *  chat's current directory. */
+  readonly executionCwd: string
   readonly workflowName: string
 }
 
@@ -155,14 +155,17 @@ export function createWorkflowLaunchPipeline(
     // new per-agent launch value starts another process, so it belongs in
     // HOST_SPLIT_EXCEPTIONS (provider-claude-agent-sdk/agent-host/host-registry.ts)
     // with its reason.
-    let executionCwd: string | undefined
-    if (intent.launchCwd !== undefined) {
-      try {
-        const parentExecutionCwd = await requireSessionExecutionCwd(manager, parentSessionId, projectRoot)
-        executionCwd = canonicalDirectory(resolveExecutionDirectoryInput(parentExecutionCwd, intent.launchCwd), "workflow execution directory")
-      } catch (error) {
-        return { ok: false, reasonKind: "directory", error: `Workflow directory error: ${errorMessage(error)}` }
-      }
+    // A workflow starts in the launching chat's current directory, which a
+    // move changes (ARCH-DIRECTORIES-008), and a relative `cwd` resolves
+    // from it.
+    let executionCwd: string
+    try {
+      const parentExecutionCwd = await requireSessionExecutionCwd(manager, parentSessionId, projectRoot, projectionReader)
+      executionCwd = intent.launchCwd === undefined
+        ? parentExecutionCwd
+        : canonicalDirectory(resolveExecutionDirectoryInput(parentExecutionCwd, intent.launchCwd), "workflow execution directory")
+    } catch (error) {
+      return { ok: false, reasonKind: "directory", error: `Workflow directory error: ${errorMessage(error)}` }
     }
     try {
       const auth = await deps.authAdmission.admit(parentSessionId)
@@ -328,7 +331,7 @@ export function createWorkflowLaunchPipeline(
         launchedFrom: { parentSessionId, conversationId: origin.conversationId, workflowDefinitionId: launch.workflow.id, description: request.description, toolUseId: origin.toolUseId },
         ...(launch.capabilityBoundary ? { capabilityBoundary: launch.capabilityBoundary } : {}),
         ...(request.summary !== undefined ? { summary: request.summary } : {}),
-        ...(launch.executionCwd ? { executionCwd: launch.executionCwd } : {}),
+        executionCwd: launch.executionCwd,
       })
     } catch (error) {
       if (error instanceof WorkflowParentRefusal) return refuse({ reasonKind: "parent", error: error.message }, fields)

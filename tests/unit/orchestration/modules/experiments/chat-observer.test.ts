@@ -1,3 +1,4 @@
+import { emptySegmentAnalysis } from "../../../../../src/orchestration/modules/experiments/state/result-analysis.js"
 import { describe, expect, it } from "bun:test"
 
 import { createEmit, EventBus } from "../../../../../src/infra/substrate/events/event-bus.ts"
@@ -32,9 +33,7 @@ function snapshot(overrides: Partial<ExperimentSnapshot> = {}): ExperimentSnapsh
     currentSegment: 0,
     secondaryMetrics: [],
     resumedTurns: 0,
-    baselineMetric: null,
-    bestMetric: null,
-    confidence: null,
+    analysis: emptySegmentAnalysis(0, "lower"),
     protectedPaths: [],
     sealedPaths: [],
     guardRevision: 2,
@@ -78,6 +77,7 @@ describe("experiment chat observer", () => {
     expect(h.silent).toHaveLength(1)
     expect(h.silent[0]).toContain("<experiment_resume>")
     expect(h.silent[0]).toContain("Run the next iteration now.")
+    expect(h.silent[0]).toContain("screen it with your proxy if you use one")
 
     await h.observer.onTurnComplete("turn_end")
     expect(h.facts).toHaveLength(1)

@@ -1,4 +1,5 @@
 import type { AgentLoopOptions } from "../../agent-loop-types.js"
+import { liveExecutionCwd } from "../../types.js"
 import type { RequestToolSurfaceOwner } from "../../request/request-tool-surface.js"
 import { FileReadLedger } from "../../tools/files/file-read-ledger.js"
 import type { ToolContext, ToolNameMap } from "../../tools/types.js"
@@ -9,7 +10,6 @@ import type { ModelInteractionProfile } from "../../request/prompt/model-interac
 
 interface AgentLoopToolContextInput {
   options: AgentLoopOptions
-  executionCwd: string
   signal: AbortSignal | undefined
   attempt: () => ServingAttempt
   handoff: ToolContext["handoff"]
@@ -38,14 +38,15 @@ function toolNameMap(registrationIdentities: ReadonlyMap<string, string>): ToolN
 }
 
 export function createAgentLoopToolContext(input: AgentLoopToolContextInput): AgentLoopToolContext {
-  const { options, executionCwd, signal, handoff, snapshotConversation, contextAdmission, turnHasVisibleText, turnHop, conversationHistory } = input
+  const { options, signal, handoff, snapshotConversation, contextAdmission, turnHasVisibleText, turnHop, conversationHistory } = input
   const surface = options.tools
   const toolContext: ToolContext = {
     persistentProcesses: options.persistentProcesses,
     admitPersistentProcess: options.persistentProcesses && options.allowPersistentProcesses
       ? options.allowPersistentProcesses
       : undefined,
-    executionCwd,
+    // Read at each call, so a move of the chat reaches the calls of its next message (ARCH-DIRECTORIES-027).
+    get executionCwd() { return liveExecutionCwd(options) },
     readLedger: new FileReadLedger(),
     projectRoot: options.projectRoot,
     userDataRoot: options.userDataRoot,

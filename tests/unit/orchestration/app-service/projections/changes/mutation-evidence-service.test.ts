@@ -5,7 +5,7 @@ import { layerMsgPack } from "../../../../../../src/protocol/rpc/rpc-msgpack.js"
 import { runtimeMsgPack } from "../../../../../helpers/runtime-msgpack.js"
 import { NetAddress } from "effect/net"
 import { Socket, SocketServer } from "effect/socket"
-import { dirname, join, sep } from "node:path"
+import { dirname, join, relative, sep } from "node:path"
 import { buildSessionContent, buildSessionContentManifest, readSessionContentRange, type SessionContentNode, type StageSessionContentNodes } from "../../../../../../src/infra/substrate/session-content.js"
 import type { MutationEvidenceEntry } from "../../../../../../src/infra/substrate/file-mutations/mutation-evidence.js"
 import { MutationFilesQuerySchema, MutationPatchWindowQuerySchema, MutationFilesResultSchema, MutationPatchWindowResultSchema, type MutationPatchWindowResult, type MutationFilesResult } from "../../../../../../src/protocol/session/mutation-evidence-protocol-types.js"
@@ -173,6 +173,10 @@ test("display paths follow the execution directory policy without changing store
   expect(page.files.map(entry => entry.kind === "applied" && [entry.file.path, entry.file.displayPath])).toEqual([
     ["./relative.ts", "relative.ts"], [process.cwd(), "."], [join(dirname(process.cwd()), "outside.ts"), "../outside.ts"],
   ])
+  // A call that ran before the chat moved names its files from its own directory.
+  const earlier = await f.service.files({ type: "mutationFiles", sessionId: "session", manifest, offset: 0, maxFiles: 3, maxBytes: 4096, executionCwd: dirname(process.cwd()) })
+  if (earlier.kind !== "available") throw new Error("Expected available file paths")
+  expect(earlier.files.map(entry => entry.kind === "applied" && entry.file.displayPath)).toEqual(["relative.ts", relative(dirname(process.cwd()), process.cwd()), "outside.ts"])
 })
 
 test("session admission and every selected child stay in the requested session scope", async () => {

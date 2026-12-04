@@ -29,7 +29,7 @@ function plan(kernel: Partial<KernelToolDeps> = {}, runtimes: RuntimeEntries = [
 
 const expected = {
   core: ["apply_patch", "bash", "edit", "list", "read", "search", "write"],
-  ambient: ["handoff", "list_sessions", "message_session", "models", "init_experiment", "log_experiment", "checkpoint_read", "checkpoint_replace", "checkpoint_decide", "papercut_dispose", "papercut_log", "process.native", "run_experiment", "skill"],
+  ambient: ["change_directory", "handoff", "list_sessions", "message_session", "models", "init_experiment", "log_experiment", "checkpoint_read", "checkpoint_replace", "checkpoint_decide", "papercut_dispose", "papercut_log", "process.native", "run_experiment", "skill"],
   "opt-in": ["definition_overrides", "memory", "recall", "skill_manage", "ask_user", "code", "subagent", "web", "workflow"],
 } as const;
 const categories = ["core", "ambient", "opt-in"] as const;
@@ -95,7 +95,7 @@ const normalRunnerContracts: readonly RunnerContract[] = [
   {
     name: "persona child",
     selected: ["read", "search", "web", "code", "handoff"],
-    exposed: ["read", "search", "handoff", "list_sessions", "message_session", "papercut_dispose", "papercut_log", "process", "code", "web"],
+    exposed: ["read", "search", "change_directory", "handoff", "list_sessions", "message_session", "papercut_dispose", "papercut_log", "process", "code", "web"],
     omitted: {
       bash: "not in selected allowlist",
       edit: "not in selected allowlist",
@@ -114,7 +114,7 @@ const normalRunnerContracts: readonly RunnerContract[] = [
   {
     name: "general clone",
     selected: [...defaultCore, "definition_overrides", "memory", "skill", "skill_manage", "code", "web", "handoff"],
-    exposed: [...defaultCore, "handoff", "list_sessions", "message_session", "papercut_dispose", "papercut_log", "process", "code", "web"],
+    exposed: [...defaultCore, "change_directory", "handoff", "list_sessions", "message_session", "papercut_dispose", "papercut_log", "process", "code", "web"],
     omitted: {
       ...missingSurfaceReasons,
       recall: "not in selected allowlist",
@@ -171,7 +171,7 @@ describe("runtime tool exposure contract", () => {
     const composition = composeFirstPartyModules();
     const ownership = composition.contributions.filter((entry) => entry.domain === "tools").map((entry) => entry.id);
     const toolNames = new Set(Object.values(toolRegistrations).map((registration) => registration.tool));
-    expect(ownership.toSorted()).toEqual([...toolNames].filter((name) => !["handoff", "list_sessions", "message_session", "checkpoint_read", "checkpoint_replace", "checkpoint_decide", "process"].includes(name)).toSorted());
+    expect(ownership.toSorted()).toEqual([...toolNames].filter((name) => !["change_directory", "handoff", "list_sessions", "message_session", "checkpoint_read", "checkpoint_replace", "checkpoint_decide", "process"].includes(name)).toSorted());
     expect(new Set(ownership).size).toBe(ownership.length);
 
     const withoutFiles = toolRegistryFromComposition(composeFirstPartyModules(undefined, ["file-tools"]));
@@ -211,7 +211,7 @@ describe("runtime tool exposure contract", () => {
       expect(result.tool.name).toBe(entry.exposedName ?? name);
       expect(result.tool.action).toBe(entry.action);
     }
-    expect(built.toSorted()).toEqual(["apply_patch", "edit", "handoff", "list", "papercut_dispose", "papercut_log", "read", "search", "write"]);
+    expect(built.toSorted()).toEqual(["apply_patch", "change_directory", "edit", "handoff", "list", "papercut_dispose", "papercut_log", "read", "search", "write"]);
   });
 
   it("grants self-improvement review execution to exactly the learning surfaces", () => {

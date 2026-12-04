@@ -1,14 +1,23 @@
 ---
 description: Use when finalizing kept experiments into clean, reviewable branches, one per independent change.
 attended: true
-direct-output: Report the branches created, what each contains, the overall metric improvement, and the cleanup commands directly in chat.
+agents:
+  - explorer
+direct-output: Report the audit findings and any override, the branches created, what each contains, the overall metric improvement, and the cleanup commands directly in chat.
 ---
 
 # Finalize Experiments
 
-Turn a noisy experiment branch into clean, independent branches, one per logical change, each starting from the merge-base. The bundled finalize.sh script does the branch surgery; `references/groups-json.md` defines the input it takes, read with the skill tool's resource action before Step 2.
+Turn a noisy experiment branch into clean, independent branches, one per logical change, each starting from the merge-base. An independent audit comes first, and no branch exists while one of its findings stands. The bundled finalize.sh script does the branch surgery; `references/groups-json.md` defines the input it takes, read with the skill tool's resource action before Step 3.
 
-## Step 1: Analyze and propose groups
+## Step 1: Audit the kept changes
+
+1. Get the full hash of the current HEAD with `git rev-parse HEAD`. HEAD is the combined kept tree.
+2. Get the auditor's brief through the skill tool: `skill` with `action:"child-run"`, `skill_id:"experiment-finalize"`, `script:"auditor-brief"`, and `input` set to `{ "final_commit": "<full HEAD hash>" }`. Flywheel writes the brief from `references/gaming-audit.md` and the commit. Dispatch one `explorer` subagent, which is read-only and did not run the loop, with the returned `brief` as its whole prompt, unchanged. Do not add your own view of the changes. Do not fork it. Wait for its result.
+3. Run the audit through the skill tool: `skill` with `action:"child-run"`, `skill_id:"experiment-finalize"`, `script:"audit"`, and `input` set to `{ "final_commit": "<full HEAD hash>" }`. Flywheel reads the findings from the recorded result of every read-only subagent that this session dispatched, without fork, with exactly that brief, and takes all of their findings. It refuses while one of them has not completed: wait for it, or resume it when it ended without completing; another auditor does not replace it. It refuses when no such auditor exists. It refuses a `final_commit` that is not the newest kept commit, reruns the recorded measure and checks commands on it in a clean temporary worktree, compares the result with the recorded best within the noise floor, and answers every finding that any audit of that commit reported. A later audit never withdraws a finding.
+4. Show the person each finding verbatim. When a finding stands, stop and ask the person whether to fix it, abandon finalization, or override it. Only the person overrides a finding, with the `/experiment override` command; you cannot. Record their words in a session note.
+
+## Step 2: Analyze and propose groups
 
 1. Read the run history: `flywheel events search --type experiment.run.recorded --json --limit 0 --session <sessionId>`. The session id is the `sessions/<sessionId>` segment of your scratchpad directory path. Keep only rows whose `source` is `store` and whose `sessionId` is this session; drop every `log` row. Validate each payload: `run` and `segment` are integers, `commit` and `description` are strings, `status` is one of `keep`, `discard`, `crash`, `checks_failed`, `metric` is a finite number. Sort the rows by `position` ascending; timestamps are not the order. Then filter to kept experiments only.
 2. Read `.experiment/charter.md` for context.
@@ -18,15 +27,15 @@ Turn a noisy experiment branch into clean, independent branches, one per logical
 
 Present the proposed grouping to the user as a numbered list: title, commits, files, and the metric before and after each group. Before you ask, write the complete groups JSON (the shape in `references/groups-json.md`) to a session note so it is frozen. Wait for approval before proceeding. After approval, run exactly the frozen JSON; do not recompute it. If the user asks for changes, revise the proposal, freeze the revised JSON, and ask again.
 
-## Step 2: Run the frozen groups
+## Step 3: Run the frozen groups
 
-Run the bundled finalizer through the skill tool: `skill` with `action:"child-run"`, `skill_id:"experiment-finalize"`, `script:"finalize.sh"`, and `input` set to the frozen groups object. The host reads the exact bundled finalize.sh, writes it and your approved groups into the session scratchpad, and runs it in the experiment working tree. Never run the script another way and never edit it.
+Run the bundled finalizer through the skill tool: `skill` with `action:"child-run"`, `skill_id:"experiment-finalize"`, `script:"finalize.sh"`, and `input` set to the frozen groups object. Its `final_tree` must be the audited HEAD. Flywheel refuses it when no audit of that commit exists, while a finding stands that the person did not override with `/experiment override`, and when the union of the groups does not rebuild the audited tree outside `.experiment/`. The host reads the exact bundled finalize.sh, writes it and your approved groups into the session scratchpad, and runs it in the experiment working tree. Never run the script another way and never edit it.
 
 The script creates one branch per group from the merge-base, verifies the union matches the original branch, and prints a summary with all branches and cleanup commands. On creation failure it rolls back (deletes branches, restores the original branch, pops the stash). On verification failure it exits non-zero and leaves the branches intact for inspection.
 
-## Step 3: Report
+## Step 4: Report
 
-Report the branches created and what each contains, the overall metric improvement (baseline to best), the cleanup commands from the script's summary, and any untried ideas from your session notes.
+Report the audit findings and any override, the branches created and what each contains, the overall metric improvement (baseline to best), the cleanup commands from the script's summary, and any untried ideas from your session notes.
 
 ## Edge cases
 

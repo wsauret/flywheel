@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { Database } from "bun:sqlite";
 import * as fs from "node:fs";
@@ -416,6 +417,29 @@ describe("model deliberation persistence", () => {
     expect(assistants[0]).toEqual(counted);
     expect(assistants.at(-1)).toEqual({ kind: "assistant", ...anthropicAttribution, content: [{ type: "thinking", thinking: "", signature: "sig-2" }, { type: "text", text: "earlier" }] });
     await reopened.dispose();
+  });
+
+  it("records a move of the chat once, in its own fact, and reads it back after a reopen and in the catalog", async () => {
+    const mgr = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store });
+    const id = await mgr.createChat({ name: "Moving Chat" });
+    const conversationId = await conversationIdOf(mgr, id);
+    const tree = await openExistingTree({ conversationId, sessionId: id, store, writer: immediateWriter(store) });
+    await tree.appendMessage({ kind: "user", content: "move" });
+    await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "move", name: "change_directory", input: { path: "/scratch/worktree" } }] });
+    const moved: ConversationMessage = { kind: "toolResult", toolUseId: "move", content: [{ type: "text", text: "moved" }], executionDirectory: "/scratch/worktree" };
+    await tree.appendMessage(moved);
+    await tree.dispose();
+    const [entriesFact, moveFact] = store.read({ aggregateId: `conversation:${conversationId}` }).slice(-2);
+    expect(JSON.stringify(entriesFact?.payload)).not.toContain("executionDirectory");
+    expect(moveFact).toMatchObject({ type: "chat.execution_directory.moved", version: 1, payload: { conversationId, moves: [{ directory: "/scratch/worktree" }] } });
+    const reopened = await openExistingTree({ conversationId, sessionId: id, store, writer: immediateWriter(store) });
+    const history = (await reopened.buildContext({ allowAssistantTail: true })).messages;
+    expect(history.at(-1)).toEqual(moved);
+    await reopened.dispose();
+    // The catalog derives the current directory from the move; the recorded start stays.
+    const [row] = (await mgr.listForIds([id])).sessions;
+    expect(row?.executionCwd).toBe("/scratch/worktree");
+    expect((await mgr.read(id))?.executionCwd).toBe(realpathSync(baseDir));
   });
 
   it("keeps deliberation and canonical tool_use on an incomplete assistant message", async () => {

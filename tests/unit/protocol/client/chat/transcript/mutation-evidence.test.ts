@@ -179,6 +179,14 @@ describe("mutation evidence reader", () => {
     f.reader.dispose()
   })
 
+  test("a page query names the directory that the owning call ran in", async () => {
+    const f = fixture("+hello\n")
+    await f.reader.open("tool", manifest, { executionCwd: "/project" }).loadFiles()
+    expect(f.calls.at(-1)).toMatchObject({ type: "mutationFiles", executionCwd: "/project" })
+    expect(() => Schema.encodeUnknownSync(RuntimeQuerySchema)(f.calls.at(-1))).not.toThrow()
+    f.reader.dispose()
+  })
+
   test("stays passive until disclosure and shares pending reads without acquiring unrequested patches", async () => {
     const f = fixture("+hello\n")
     const handle = f.reader.open("tool", manifest)

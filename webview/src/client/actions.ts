@@ -134,7 +134,10 @@ export interface ClientActions {
   /** Host reach. Each is a no-op that reports nothing when the host lacks the
    *  capability, because the components already hide the control. */
   readonly canOpenFiles: boolean
-  openFile(path: string, asDiff?: boolean): void
+  /** Opens a file that a row names. `executionCwd` is the directory that the
+   *  row's call ran in, which a relative path names; a row without one
+   *  resolves in the session's current directory. */
+  openFile(path: string, executionCwd: string | undefined, asDiff?: boolean): void
   readonly canOpenExternal: boolean
   openExternal(url: string): void
   hasHostCommand(id: string): boolean
@@ -393,11 +396,12 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
     }, settingKeys(action).row),
     reconnect: () => perform(actionKey("reconnect"), reconnected),
     canOpenFiles: capabilities.openFile !== undefined,
-    openFile(path, asDiff) {
-      // Paths in a transcript are relative to where the session executes, and
-      // the runtime is the authority on that directory (ARCH-DIRECTORIES-007). The host
-      // contains the path under it before touching the filesystem.
-      const base = session.executionCwd
+    openFile(path, executionCwd, asDiff) {
+      // Paths in a transcript are relative to the directory that their call
+      // ran in, and the runtime is the authority on that directory
+      // (ARCH-DIRECTORIES-007). The host contains the path under it before
+      // touching the filesystem.
+      const base = executionCwd ?? session.executionCwd
       if (base === undefined) return
       if (asDiff === true) {
         // What changed is the question a reader of a mutation row has, and the

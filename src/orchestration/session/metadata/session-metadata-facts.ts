@@ -77,6 +77,27 @@ const SessionExecutionCwdUpdatedSchema = defineFact({
   }),
 })
 
+// The directory that each move of a chat named (ARCH-DIRECTORIES-027), keyed by
+// the toolResult entry of the call that moved it, written in the batch of the
+// entries fact that stores that entry. It is its own fact, for the reason that
+// `chat.reasoning.reported` is: an earlier build's fold selects only the fact
+// types it knows, so it still reads every entries fact, and its chat keeps the
+// directory that its metadata records. The conversation fold and the
+// metadata's current-directory view both read it; it lives here, below the
+// conversation module, so that the view needs no conversation import.
+export const ChatExecutionDirectoryMovedFactSchema = defineFact({
+  type: "chat.execution_directory.moved",
+  version: 1,
+  actor: Schema.Literal("flywheel"),
+  payload: Schema.Struct({
+    conversationId: Schema.NonEmptyString,
+    moves: Schema.mutable(Schema.Array(Schema.Struct({
+      entryId: Schema.NonEmptyString,
+      directory: Schema.NonEmptyString,
+    }))).check(Schema.isNonEmpty()),
+  }),
+})
+
 // Version 1 role facts always carried a materialized provider; version 2 made
 // it optional. Access-provider routing is now automatic, so no version writes
 // a provider anymore; both stay registered so existing facts keep decoding.
