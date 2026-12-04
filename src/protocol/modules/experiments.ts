@@ -11,6 +11,9 @@ import type { RuntimePosition } from "../runtime/runtime-ui-protocol-types.js"
 
 export type FrontendExperimentMetricDirection = "lower" | "higher"
 type FrontendExperimentRunStatus = "keep" | "discard" | "crash" | "checks_failed"
+/** A full result against the best kept result, or the measured baseline
+ *  before any keep, given the segment's noise floor. */
+export type FrontendExperimentRunLabel = "gain" | "within_noise" | "regression"
 
 export interface FrontendExperimentMetric {
   readonly name: string
@@ -19,7 +22,10 @@ export interface FrontendExperimentMetric {
 
 /** One recorded run. `metrics` holds the secondary metric values the measure
  *  command reported; `confidence` is the advisory noise-floor multiple at the
- *  time the run was logged, null before enough runs exist. */
+ *  time the run was logged, null before enough runs exist. `label` is null for
+ *  a crash and for every run of a segment that started without a measured
+ *  baseline; `proxyValue` is the agent's proxy on the same tree, null when the
+ *  run used no proxy. */
 export interface FrontendExperimentRun {
   readonly run: number
   readonly segment: number
@@ -30,6 +36,16 @@ export interface FrontendExperimentRun {
   readonly description: string
   readonly confidence: number | null
   readonly durationMs: number | null
+  readonly label: FrontendExperimentRunLabel | null
+  readonly proxyValue: number | null
+}
+
+/** The current segment's proxy standing: how often the proxy ranked a
+ *  candidate above the reference while the full measurement ranked it below by
+ *  more than the noise floor, and whether the newest proxy is the one that did. */
+interface FrontendExperimentProxy {
+  readonly inversions: number
+  readonly suspect: boolean
 }
 
 /** Counts over the current segment's runs, published so both clients render
@@ -44,6 +60,11 @@ interface FrontendExperimentRunCounts {
 
 /** `segment` is the current charter segment; `baseline`, `best`, and
  *  `confidence` are the current segment's derived primary-metric values.
+ *  `baselineMeasured` is true when Flywheel measured the unchanged code at
+ *  segment start, and false for a segment recorded before that, whose first
+ *  run is its baseline.
+ *  `noiseFloor` is null when the segment's noise was not measured, and
+ *  `proxy` is null when the segment used no proxy.
  *  `runs` carries every recorded run across segments in recorded order. The
  *  autonomous loop is bounded by its resume guard and logs one run per logical
  *  turn, so the whole list travels; there is no paging. */
@@ -54,8 +75,11 @@ export interface FrontendExperimentView {
   readonly direction: FrontendExperimentMetricDirection
   readonly segment: number
   readonly baseline: number | null
+  readonly baselineMeasured: boolean
   readonly best: number | null
   readonly confidence: number | null
+  readonly noiseFloor: number | null
+  readonly proxy: FrontendExperimentProxy | null
   readonly runCounts: FrontendExperimentRunCounts
   readonly runs: readonly FrontendExperimentRun[]
   readonly active: boolean
@@ -83,6 +107,8 @@ const FrontendExperimentRunSchema: Schema.Codec<FrontendExperimentRun> = Schema.
   description: Schema.String,
   confidence: Schema.NullOr(Schema.Finite),
   durationMs: Schema.NullOr(Schema.Finite),
+  label: Schema.NullOr(Schema.Literals(["gain", "within_noise", "regression"])),
+  proxyValue: Schema.NullOr(Schema.Finite),
 })
 const FrontendExperimentViewSchema: Schema.Codec<FrontendExperimentView> = Schema.Struct({
   name: Schema.NullOr(Schema.String),
@@ -91,8 +117,11 @@ const FrontendExperimentViewSchema: Schema.Codec<FrontendExperimentView> = Schem
   direction: Schema.Literals(["lower", "higher"]),
   segment: NonNegativeInt,
   baseline: Schema.NullOr(Schema.Finite),
+  baselineMeasured: Schema.Boolean,
   best: Schema.NullOr(Schema.Finite),
   confidence: Schema.NullOr(Schema.Finite),
+  noiseFloor: Schema.NullOr(Schema.Finite),
+  proxy: Schema.NullOr(Schema.Struct({ inversions: NonNegativeInt, suspect: Schema.Boolean })),
   runCounts: Schema.Struct({ total: NonNegativeInt, kept: NonNegativeInt, discarded: NonNegativeInt, crashed: NonNegativeInt, checksFailed: NonNegativeInt }),
   runs: Schema.Array(FrontendExperimentRunSchema),
   active: Schema.Boolean,

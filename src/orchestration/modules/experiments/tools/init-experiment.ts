@@ -1,6 +1,10 @@
 import { Schema } from "effect"
-import type { ExperimentInitializedFact } from "../state/facts.js"
+import type { ExperimentBaselineMeasuredFact, ExperimentInitializedFact } from "../state/facts.js"
+import type { ExperimentMeasuredBaseline } from "../state/types.js"
+import { DEFAULT_BASELINE_SAMPLES } from "../measurement/baseline.js"
 import type { ExperimentOperation } from "../operation-owner.js"
+import type { InFlightWrite } from "../../../../infra/substrate/store/event-store-types.js"
+import { measuredNoiseFloor } from "../state/result-analysis.js"
 import { MANDATORY_PROTECTED_PATHS, parseExperimentCharter, type ExperimentCharter } from "../charter.js"
 import { initExperimentSchema } from "../../../agent-runtime/tools/experiment-schemas.js"
 import type { RuntimeTool, RuntimeToolInput } from "../../../agent-runtime/tools/types.js"
@@ -18,6 +22,7 @@ const InitExperimentInputSchema = Schema.Struct({
   max_iterations: Schema.optionalKey(Schema.NullOr(Schema.Int)),
   protected_paths: Schema.optionalKey(Schema.Array(Schema.String)),
   sealed_paths: Schema.optionalKey(Schema.Array(Schema.String)),
+  baseline_runs: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(DEFAULT_BASELINE_SAMPLES))),
 })
 
 interface InitSnapshot {
@@ -31,7 +36,11 @@ interface InitExperimentDependencies {
   readonly snapshot: () => Promise<InitSnapshot> | InitSnapshot
   readonly readCharter: () => Promise<string>
   readonly validateWorktree: (input: { workDir: string; executionCwd: string; projectRoot: string }) => Promise<string>
-  readonly record: (fact: ExperimentInitializedFact) => Promise<void>
+  /** Measures the unchanged worktree the given number of times. */
+  readonly measureBaseline: (input: { workDir: string; measureCommand: string; metricName: string; samples: number; signal?: AbortSignal }) => Promise<ExperimentMeasuredBaseline>
+  /** Records the segment's configuration and its measured baseline together,
+   *  with the in-flight writes that retire the operation's hold. */
+  readonly record: (facts: readonly [ExperimentInitializedFact, ExperimentBaselineMeasuredFact], inFlight: readonly InFlightWrite[]) => Promise<void>
   readonly operation: ExperimentOperation
   readonly parseCharter?: (markdown: string) => ExperimentCharter
 }
@@ -39,57 +48,100 @@ interface InitExperimentDependencies {
 export function createInitExperimentTool(deps: InitExperimentDependencies): RuntimeTool {
   return {
     name: "init_experiment",
-    action: "ui_meta",
-    description: "Initialize the active experiment from its approved charter.",
+    action: "shell_exec",
+    description: "Initialize the active experiment from its approved charter and measure the unchanged code to set the baseline and noise floor.",
     inputSchema: initExperimentSchema,
     isConcurrencySafe: false,
+    unboundedDuration: true,
     execute: async (input, context) => {
+      let admitted: { readonly charter: ExperimentCharter; readonly workDir: string; readonly segment: number; readonly baselineRuns: number }
       try {
-        const blocker = await deps.operation.blocker()
-        if (blocker) return failure(blocker)
-        const snapshot = await deps.snapshot()
-        if (!snapshot.mode.active) return failure("Experiment mode is not active.")
-        if (deps.operation.snapshot().status !== "idle") return failure("Experiment execution is not idle.")
-        const charter = (deps.parseCharter ?? parseExperimentCharter)(await deps.readCharter())
-        const supplied = decodeInput(input)
-        if (!sameConfig(charter, supplied)) return failure("init_experiment arguments do not match the active charter.")
-        const workDir = await deps.validateWorktree({
-          workDir: charter.workDir,
-          executionCwd: context.executionCwd,
-          projectRoot: context.projectRoot,
+        admitted = await deps.operation.begin(async () => {
+          const snapshot = await deps.snapshot()
+          if (!snapshot.mode.active) throw new Error("Experiment mode is not active.")
+          const charter = (deps.parseCharter ?? parseExperimentCharter)(await deps.readCharter())
+          const { baselineRuns, ...supplied } = decodeInput(input)
+          if (!sameConfig(charter, supplied)) throw new Error("init_experiment arguments do not match the active charter.")
+          const workDir = await deps.validateWorktree({
+            workDir: charter.workDir,
+            executionCwd: context.executionCwd,
+            projectRoot: context.projectRoot,
+          })
+          if (snapshot.mode.workDir !== null && snapshot.mode.workDir !== workDir) throw new Error("The active experiment worktree does not match the charter.")
+          return { charter, workDir, segment: snapshot.segments.length + 1, baselineRuns, command: charter.measureCommand }
         })
-        if (snapshot.mode.workDir !== null && snapshot.mode.workDir !== workDir) return failure("The active experiment worktree does not match the charter.")
-        const protectedPaths = unique([...charter.protectedPaths, ...MANDATORY_PROTECTED_PATHS])
-        const fact: ExperimentInitializedFact = {
-          type: "experiment.initialized",
+      } catch (error) {
+        return failure(errorText(error))
+      }
+
+      const { charter, workDir, segment, baselineRuns } = admitted
+      let baseline: ExperimentMeasuredBaseline
+      try {
+        baseline = await deps.measureBaseline({
+          workDir,
+          measureCommand: charter.measureCommand,
+          metricName: charter.metricName,
+          samples: baselineRuns,
+          ...(context.signal ? { signal: context.signal } : {}),
+        })
+      } catch (error) {
+        // The baseline checks that the worktree is as it found it, so its
+        // failure leaves nothing to inspect; only an unknown hold write does.
+        await deps.operation.released().catch(() => deps.operation.failed())
+        return failure(errorText(error))
+      }
+      const fact: ExperimentInitializedFact = {
+        type: "experiment.initialized",
+        version: 1,
+        actor: "flywheel",
+        payload: {
+          segment,
+          name: charter.name,
+          metricName: charter.metricName,
+          metricUnit: charter.metricUnit,
+          direction: charter.direction,
+          measureCommand: charter.measureCommand,
+          checksCommand: charter.checksCommand,
+          workDir,
+          maxIterations: charter.maxIterations,
+          protectedPaths: unique([...charter.protectedPaths, ...MANDATORY_PROTECTED_PATHS]),
+          sealedPaths: unique(charter.sealedPaths),
+        },
+      }
+      try {
+        const published = await deps.operation.completed((retirement) => deps.record([fact, {
+          type: "experiment.baseline.measured",
           version: 1,
           actor: "flywheel",
-          payload: {
-            segment: snapshot.segments.length + 1,
-            name: charter.name,
-            metricName: charter.metricName,
-            metricUnit: charter.metricUnit,
-            direction: charter.direction,
-            measureCommand: charter.measureCommand,
-            checksCommand: charter.checksCommand,
-            workDir,
-            maxIterations: charter.maxIterations,
-            protectedPaths,
-            sealedPaths: unique(charter.sealedPaths),
-          },
-        }
-        await deps.record(fact)
-        return { outcome: "ok", content: `Experiment initialized as segment ${fact.payload.segment}.` }
+          payload: { segment, commit: baseline.commit, samples: baseline.samples },
+        }], retirement))
+        if (!published) return failure("Experiment mode stopped during the baseline measurement. Nothing was recorded.")
       } catch (error) {
-        return failure(error instanceof Error ? error.message : String(error))
+        deps.operation.failed()
+        return failure(errorText(error))
       }
+      return { outcome: "ok", content: initializedMessage(segment, baseline, charter.metricUnit) }
     },
   }
 }
 
-function decodeInput(input: RuntimeToolInput): Omit<ExperimentCharter, "baselineMetric"> {
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function initializedMessage(segment: number, baseline: ExperimentMeasuredBaseline, unit: string): string {
+  const floor = measuredNoiseFloor(baseline.samples)
+  const samples = baseline.samples.join(", ")
+  const noise = floor === null
+    ? "The noise floor was not measured (one sample), so results compare raw values."
+    : `Noise floor: ${floor}${unit} (the spread of the samples). A result must beat the best kept result by more than this to count as a gain.`
+  return `Experiment initialized as segment ${segment}. Baseline samples of the unchanged code: ${samples}. ${noise} Make your first change, then call run_experiment.`
+}
+
+function decodeInput(input: RuntimeToolInput): Omit<ExperimentCharter, "baselineMetric"> & { readonly baselineRuns: number } {
   const decoded = Schema.decodeUnknownSync(InitExperimentInputSchema)(input)
   return {
+    baselineRuns: decoded.baseline_runs ?? DEFAULT_BASELINE_SAMPLES,
     name: decoded.name,
     metricName: decoded.metric_name,
     metricUnit: decoded.metric_unit ?? "",

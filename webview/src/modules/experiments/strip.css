@@ -44,6 +44,8 @@
 .experiment-confidence.band-success { color: var(--fw-success); background: color-mix(in srgb, var(--fw-success) 16%, transparent); }
 .experiment-confidence.band-warning { color: var(--fw-warning); background: color-mix(in srgb, var(--fw-warning) 16%, transparent); }
 .experiment-confidence.band-error { color: var(--fw-error); background: color-mix(in srgb, var(--fw-error) 16%, transparent); }
+/* A proxy that ranked an attempt the wrong way: the agent must rebuild it or stop using it. */
+.experiment-proxy-suspect { flex: 0 0 auto; color: var(--fw-warning); font-weight: 600; font-size: var(--fw-text-xs); white-space: nowrap; }
 
 /* Busy: a breathing dot beside "measuring" while the harness runs a command.
    Motion here means the machine is working; reduced motion stills it. */
@@ -84,6 +86,13 @@
 .experiment-run-number { flex: 0 0 3ch; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); }
 .experiment-run-status { flex: 0 0 auto; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); white-space: nowrap; }
 .experiment-run-metric { flex: 0 0 auto; white-space: nowrap; }
+/* The run's judgement against the best kept result shrinks with an ellipsis
+   on the narrowest panes, so the confidence pill keeps its place. The proxy's
+   score on the same tree is detail, shown from the first width rung. */
+.experiment-run-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); white-space: nowrap; }
+.experiment-run-label.label-gain { color: var(--fw-success); }
+.experiment-run-label.label-regression { color: var(--fw-error); }
+.experiment-run-proxy { display: none; flex: 0 0 auto; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); white-space: nowrap; }
 .experiment-run.status-keep .experiment-run-metric { color: var(--fw-fg); font-weight: 600; }
 .experiment-run.status-discard .experiment-run-metric,
 .experiment-run.status-crash .experiment-run-metric,
@@ -100,6 +109,7 @@
 
 @container client (min-width: 40rem) {
   .experiment-run-detail { display: flex; }
+  .experiment-run-proxy { display: inline; }
 }
 @container client (min-width: 60rem) {
   .experiment-run-secondary { display: block; }

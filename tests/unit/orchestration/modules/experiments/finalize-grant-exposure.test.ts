@@ -40,6 +40,11 @@ function chatExperimentsRuntime(seen: SkillRegistryRevision[]): Pick<Experiments
         scratchDir: "/scratch/unused-scratch",
         workDir: "/scratch/unused-work",
         runOwnedCommand: async () => { throw new Error("not launched in this test") },
+        platform: "linux",
+        snapshot: async () => undefined,
+        audits: new Map(),
+        sessionId: "chat",
+        readChildRuns: async () => [],
       })
     },
     guard: async () => undefined,

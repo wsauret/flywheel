@@ -38,6 +38,7 @@ test("a rebuilt owner rejects interrupted experiment work without deleting or re
   const writes: string[] = []
   const existing = [row(EXPERIMENT_OPERATION_KIND)]
   const owner = createExperimentOperation({
+    dropInFlight: async () => {},
     listInFlight: async () => existing,
     putInFlight: async () => { writes.push("put") },
     record: unexpectedRecord,
@@ -51,6 +52,7 @@ test("a rebuilt owner rejects interrupted experiment work without deleting or re
 
 test("legacy Git settlement evidence also blocks a rebuilt owner", async () => {
   const owner = createExperimentOperation({
+    dropInFlight: async () => {},
     listInFlight: async () => [row(EXPERIMENT_GIT_SETTLEMENT_KIND, "0:1")],
     putInFlight: async () => {},
     record: unexpectedRecord,
@@ -62,6 +64,7 @@ test("legacy Git settlement evidence also blocks a rebuilt owner", async () => {
 test("one owner writes its hold before running, holds one result, and refuses work that is not idle", async () => {
   const writes: Array<{ kind: string; key: string; payload: unknown }> = []
   const owner = createExperimentOperation({
+    dropInFlight: async () => {},
     listInFlight: async () => [],
     putInFlight: async (kind, key, payload) => { writes.push({ kind, key, payload }) },
     record: unexpectedRecord,
@@ -88,6 +91,7 @@ test("one owner writes its hold before running, holds one result, and refuses wo
 
 test("an uncertain outcome blocks the same owner", async () => {
   const owner = createExperimentOperation({
+    dropInFlight: async () => {},
     listInFlight: async () => [],
     putInFlight: async () => {},
     record: unexpectedRecord,
@@ -103,6 +107,7 @@ test("an uncertain outcome blocks the same owner", async () => {
 test("the owner reads interrupted work on first use, retries a failed read, and reads once after it succeeds", async () => {
   let reads = 0
   const owner = createExperimentOperation({
+    dropInFlight: async () => {},
     listInFlight: async () => {
       reads += 1
       if (reads === 1) throw new Error("state read refused")
@@ -139,6 +144,7 @@ function storedOwner() {
   const listInFlight = async (kinds: readonly string[]) => store.readInFlight("test", kinds)
   /** An owner over the store, as a runner builds it; a second one is a reopened runner. */
   const reopened = () => createExperimentOperation({
+    dropInFlight: async () => {},
     listInFlight,
     putInFlight: (kind, key, payload) => putInFlight(kind, key, payload),
     record: (fact, inFlight) => writer.record(fact, undefined, inFlight),

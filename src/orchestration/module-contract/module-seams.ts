@@ -400,6 +400,8 @@ export interface ChildSessionRun {
   readonly parentToolUseId?: string
   readonly agentType: string
   readonly personaKind?: "general" | "persona"
+  /** The child started from a copy of its parent's conversation. */
+  readonly fork?: true
   readonly capabilityGrant?: NonNullable<CapabilityAccess["grant"]>
   readonly admittedModuleIds?: readonly ModuleId[]
   readonly skillsRevision?: number

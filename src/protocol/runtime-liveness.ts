@@ -318,8 +318,11 @@
  *  refused as `turned_off`, and a capacity notice's `wait.reason` is never
  *  `turned_off`. An older peer rejects the warning field or sends or expects
  *  a removed one.
+ *  Version 96: the experiment view carries the segment's `noiseFloor` and
+ *  `proxy` standing, and each run its `label` and `proxyValue`. An older
+ *  client rejects the view.
  */
-export const RUNTIME_PROTOCOL_VERSION = 95
+export const RUNTIME_PROTOCOL_VERSION = 96
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

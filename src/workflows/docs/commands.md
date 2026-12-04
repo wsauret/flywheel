@@ -15,7 +15,7 @@ Type a command at the start of the prompt, or choose it in the command palette (
 | `/compact` |  |  | Compact the conversation context |
 | `/doctor` |  |  | Check what Flywheel needs from this machine and report what to repair |
 | `/exit` | `/quit` |  | Exit Flywheel |
-| `/experiment` |  |  | Run an experiment loop: design `<goal>`, start, off, clear, finalize, or dashboard |
+| `/experiment` |  |  | Run an experiment loop: design `<goal>`, start, off, clear, finalize, override, or dashboard |
 | `/find` | `/search` | `ctrl+f` | Find words in chat transcripts, starting with any words that follow the command |
 | `/font` |  |  | Check or install the recommended terminal font: status, install, dismiss, or reset |
 | `/fork` |  |  | Fork the active conversation into a new chat |

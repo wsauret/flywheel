@@ -1,8 +1,8 @@
 import type { AsyncEventReadSurface, CorruptEventRowError, StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
 import { createEventProjection } from "../../../../infra/substrate/projection/event-projection.js"
 import { heldProjection } from "../../../../infra/substrate/projection/projection-registry.js"
-import { emptyExperimentState, recordExperimentRun, startExperimentSegment } from "./state-reconstruction.js"
-import type { ExperimentMetric, ExperimentRun, ExperimentState } from "./types.js"
+import { emptyExperimentState, recordExperimentBaseline, recordExperimentRun, recordProxyReference, startExperimentSegment } from "./state-reconstruction.js"
+import type { ExperimentMetric, ExperimentRun, ExperimentSegmentAnalysis, ExperimentState } from "./types.js"
 import {
   parseExperimentFact,
   type ExperimentInitializedFact,
@@ -11,6 +11,8 @@ import {
 export const EXPERIMENT_FACT_TYPES = [
   "experiment.mode.changed",
   "experiment.initialized",
+  "experiment.baseline.measured",
+  "experiment.proxy.measured",
   "experiment.run.recorded",
   "experiment.resumed",
 ] as const
@@ -31,9 +33,9 @@ export interface ExperimentSnapshot {
   readonly currentSegment: number
   readonly secondaryMetrics: readonly ExperimentMetric[]
   readonly resumedTurns: number
-  readonly baselineMetric: number | null
-  readonly bestMetric: number | null
-  readonly confidence: number | null
+  /** The current segment's baseline, reference, noise floor, best,
+   *  confidence, and proxy standing. */
+  readonly analysis: ExperimentSegmentAnalysis
   readonly protectedPaths: readonly string[]
   readonly sealedPaths: readonly string[]
   /** Advances with each change of the mode or the configuration, the only
@@ -122,10 +124,17 @@ function reduce(state: ExperimentProjectionState, event: StoredFact): Experiment
       state.guardRevision += 1
       break
     }
+    case "experiment.baseline.measured":
+      recordExperimentBaseline(state.analysis, fact.payload.segment, { commit: fact.payload.commit, samples: [...fact.payload.samples] })
+      break
+    case "experiment.proxy.measured":
+      recordProxyReference(state.analysis, fact.payload.segment, fact.payload.commit, fact.payload.identity, fact.payload.value)
+      break
     case "experiment.run.recorded":
       recordExperimentRun(state.analysis, {
         ...fact.payload,
         metrics: { ...fact.payload.metrics },
+        ...(fact.payload.proxy === undefined ? {} : { proxy: { ...fact.payload.proxy } }),
         timestamp: event.timestamp,
       })
       break
@@ -150,12 +159,10 @@ function snapshot(state: ExperimentProjectionState): ExperimentSnapshot | undefi
     configuration,
     segments: state.configurations,
     runs: analysis.results,
-    currentSegment: analysis.currentSegment,
+    currentSegment: analysis.segment.segment,
     secondaryMetrics: analysis.secondaryMetrics,
     resumedTurns: state.resumedTurns,
-    baselineMetric: analysis.baselineMetric,
-    bestMetric: analysis.bestMetric,
-    confidence: analysis.confidence,
+    analysis: analysis.segment,
     protectedPaths: configuration?.protectedPaths ?? [],
     sealedPaths: configuration?.sealedPaths ?? [],
     guardRevision: state.guardRevision,

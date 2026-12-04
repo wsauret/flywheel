@@ -9,13 +9,13 @@ const BENCHMARK_GUARDRAIL =
 
 const TURN_RESUME_TEXT = [
   "Run the next iteration now.",
-  "Use the persisted experiment state as needed, pick the most promising hypothesis, then call run_experiment + log_experiment.",
+  "Use the persisted experiment state as needed, pick the most promising hypothesis, screen it with your proxy if you use one, then call run_experiment + log_experiment.",
   BENCHMARK_GUARDRAIL,
 ].join(" ")
 
 const COMPACTION_RESUME_TEXT = [
   "Run the next iteration now.",
-  "Pick the most promising hypothesis from the ideas backlog or the latest `next:` hints in recent runs, then call run_experiment + log_experiment.",
+  "Pick the most promising hypothesis from the ideas backlog or the latest `next:` hints in recent runs, screen it with your proxy if you use one, then call run_experiment + log_experiment.",
   "Re-read .experiment/charter.md after compaction and recover the theme ledger, ideas backlog, and prior attempts from the session checkpoint.",
   BENCHMARK_GUARDRAIL,
 ].join(" ")

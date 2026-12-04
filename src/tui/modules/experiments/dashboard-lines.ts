@@ -1,5 +1,5 @@
 import { bold as stBold, fg as stFg, type TextChunk } from "@opentui/core"
-import type { FrontendExperimentMetric, FrontendExperimentMetricDirection, FrontendExperimentRun, FrontendExperimentView } from "../../../protocol/modules/experiments.js"
+import type { FrontendExperimentMetric, FrontendExperimentMetricDirection, FrontendExperimentRun, FrontendExperimentRunLabel, FrontendExperimentView } from "../../../protocol/modules/experiments.js"
 import type { TuiTheme } from "../../context/theme/tui-theme.js"
 import { chunkDisplayWidth, truncateChunks } from "../../transcript/output-blocks/tools/tool-row-wrap.js"
 import { displayWidth, truncateToWidth } from "../../terminal/text.js"
@@ -38,6 +38,16 @@ function lineStyle(theme: TuiTheme, width: number): LineStyle {
 const NO_RUNS_COPY = "No experiments yet."
 const BASELINE_PENDING_COPY = "baseline pending"
 const CONFIDENCE_PENDING_COPY = "confidence pending"
+const NOISE_UNMEASURED_COPY = "not measured"
+
+/** Each full run's judgement against the best kept result, given the noise floor. */
+const RUN_LABEL = {
+  gain: { text: "gain", color: "success" },
+  within_noise: { text: "within noise", color: "muted" },
+  regression: { text: "regression", color: "error" },
+} as const satisfies { readonly [Label in FrontendExperimentRunLabel]: { readonly text: string; readonly color: DashboardColor } }
+const LABEL_COLUMN_WIDTH = displayWidth(RUN_LABEL.within_noise.text) + 1
+const PROXY_HEADER = "proxy"
 
 /** Format a number with comma-separated thousands: 15586 -> "15,586" */
 function commas(n: number): string {
@@ -74,12 +84,11 @@ function currentResults(results: readonly FrontendExperimentRun[], segment: numb
   return results.filter((r) => r.segment === segment)
 }
 
-function findBaselineMetric(results: readonly FrontendExperimentRun[], segment: number): number | null {
-  return currentResults(results, segment)[0]?.metric ?? null
-}
-
-function findBaselineRunNumber(results: readonly FrontendExperimentRun[], segment: number): number | null {
-  const first = results.find((result) => result.segment === segment)
+/** The run that set the baseline of a segment recorded before Flywheel
+ *  measured baselines: its first run. A measured baseline is no run. */
+function findBaselineRunNumber(view: FrontendExperimentView): number | null {
+  if (view.baselineMeasured) return null
+  const first = view.runs.find((result) => result.segment === view.segment)
   return first ? first.run : null
 }
 
@@ -110,19 +119,25 @@ function findBaselineSecondary(results: readonly FrontendExperimentRun[], segmen
 /** Copy of the upstream dashboard table renderer. Styled chunks replace ANSI
  *  strings and the host theme replaces the upstream theme lookup; column
  *  order, summaries, confidence bands, old-segment dimming, and right-first
- *  secondary column dropping are preserved. `maxRows <= 0` renders every run. */
+ *  secondary column dropping are preserved. The noise-floor summary line, the
+ *  proxy score and run label columns, and the summary before any run are
+ *  Flywheel additions: a measured baseline exists before the first run.
+ *  Row deltas compare with `view.baseline`. `maxRows <= 0` renders every run. */
 export function renderDashboardLines(view: FrontendExperimentView, width: number, theme: TuiTheme, maxRows: number = 6): DashboardLine[] {
   const style = lineStyle(theme, width)
-  if (view.runs.length === 0) return [[style.fg("dim", `  ${NO_RUNS_COPY}`)]]
-  return [...summaryLines(view, width, style), [], ...tableLines(view, width, style, maxRows)]
+  const noRuns = view.runs.length === 0
+  if (noRuns && view.baseline === null) return [[style.fg("dim", `  ${NO_RUNS_COPY}`)]]
+  const summary = [...summaryLines(view, width, style), []]
+  return noRuns ? [...summary, [style.fg("dim", `  ${NO_RUNS_COPY}`)]] : [...summary, ...tableLines(view, width, style, maxRows)]
 }
 
-/** Runs, Baseline, and Progress lines with the wrapped secondary deltas. */
+/** Runs, Baseline, Noise, and Progress lines with the wrapped secondary deltas. */
 function summaryLines(view: FrontendExperimentView, width: number, style: LineStyle): DashboardLine[] {
   const best = bestKeptRun(view)
   return [
     runsSummaryLine(view, style),
     baselineLine(view, style),
+    noiseLine(view, style),
     ...(best === undefined ? [] : [progressLine(view, best, style), ...secondaryMetricLines(view, best, width, style)]),
   ]
 }
@@ -152,9 +167,9 @@ function runsSummaryLine(view: FrontendExperimentView, { fg, fit }: LineStyle): 
   ])
 }
 
-/** The first run's primary metric. */
+/** The baseline primary metric, with the run that set it in a legacy segment. */
 function baselineLine(view: FrontendExperimentView, { fg, fit }: LineStyle): DashboardLine {
-  const baselineRunNumber = findBaselineRunNumber(view.runs, view.segment)
+  const baselineRunNumber = findBaselineRunNumber(view)
   const baselineSuffix = baselineRunNumber === null ? "" : ` #${baselineRunNumber}`
   return fit([
     fg("muted", "  Baseline: "),
@@ -162,6 +177,21 @@ function baselineLine(view: FrontendExperimentView, { fg, fit }: LineStyle): Das
       ? fg("muted", BASELINE_PENDING_COPY)
       : fg("muted", `★ ${view.metric.name}: ${formatMetricValue(view.baseline, view.metric.unit)}${baselineSuffix}`),
   ])
+}
+
+/** The segment's noise floor, then the proxy's inversion count and suspect
+ *  state when the segment screens attempts with a proxy. */
+function noiseLine(view: FrontendExperimentView, { fg, fit }: LineStyle): DashboardLine {
+  const line: TextChunk[] = [
+    fg("muted", "  Noise floor: "),
+    view.noiseFloor === null ? fg("muted", NOISE_UNMEASURED_COPY) : fg("text", formatMetricValue(view.noiseFloor, view.metric.unit)),
+  ]
+  if (view.proxy !== null) {
+    const { inversions, suspect } = view.proxy
+    line.push(fg("muted", "  Proxy: "), fg(inversions > 0 ? "warning" : "text", `${inversions} inversion${inversions === 1 ? "" : "s"}`))
+    if (suspect) line.push(fg("warning", "  ⚠ suspect"))
+  }
+  return fit(line)
 }
 
 /** The best primary metric with its run number and its delta from the baseline. */
@@ -226,15 +256,19 @@ interface TableColumns {
   readonly idx: number
   readonly commit: number
   readonly primary: number
+  /** The proxy score column, null when the view has no proxy and no run carries a proxy score. */
+  readonly proxy: number | null
   readonly status: number
+  /** The run label column, null when no rendered run carries a label. */
+  readonly label: number | null
   /** Secondary metric columns that have a value in a rendered row and fit the width. */
   readonly secondary: readonly { readonly sm: FrontendExperimentMetric; readonly colW: number }[]
   readonly description: number
 }
 
-/** The current segment's baseline run and metric values, for the delta colors. */
+/** The current segment's baseline run, if a run set it, and baseline values, for the delta colors. */
 interface TableBaseline {
-  readonly index: number
+  readonly run: number | null
   readonly primary: number | null
   readonly secondary: MetricValues
 }
@@ -248,15 +282,15 @@ function tableLines(view: FrontendExperimentView, width: number, style: LineStyl
   const rowsToRender = results.slice(startIdx)
   const columns = visibleColumns(view, width, rowsToRender)
   const baseline: TableBaseline = {
-    index: results.findIndex((x) => x.segment === view.segment),
-    primary: findBaselineMetric(results, view.segment),
+    run: findBaselineRunNumber(view),
+    primary: view.baseline,
     secondary: findBaselineSecondary(results, view.segment, view.secondaryMetrics),
   }
   return [
     headerLine(columns, style),
     fit([fg("borderMuted", `  ${"─".repeat(Math.max(0, width - 4))}`)]),
     ...(startIdx > 0 ? [fit([fg("dim", `  … ${startIdx} earlier run${startIdx === 1 ? "" : "s"}`)])] : []),
-    ...rowsToRender.map((r, offset) => runRow(view, r, startIdx + offset, columns, baseline, style)),
+    ...rowsToRender.map((r) => runRow(view, r, columns, baseline, style)),
   ]
 }
 
@@ -266,9 +300,13 @@ function visibleColumns(view: FrontendExperimentView, width: number, rowsToRende
   // "★ " prefix (2 visible) + metric name + 1 padding, clamped to 25% of width
   const primaryLabel = "★ " + (view.metric.name || "metric")
   const primaryW = Math.max(11, Math.min(Math.floor(width * 0.25), displayWidth(primaryLabel) + 1))
-  const col = { idx: 3, commit: 8, primary: primaryW, status: 15 }
+  const proxyW = view.proxy !== null || view.runs.some((r) => r.proxyValue !== null)
+    ? Math.max(PROXY_HEADER.length, ...rowsToRender.flatMap((r) => (r.proxyValue === null ? [] : [displayWidth(formatMetricValue(r.proxyValue, ""))]))) + 1
+    : null
+  const labelW = rowsToRender.some((r) => r.label !== null) ? LABEL_COLUMN_WIDTH : null
+  const col = { idx: 3, commit: 8, primary: primaryW, proxy: proxyW, status: 15, label: labelW }
   const minDescW = Math.max(10, Math.floor(width * 0.25))
-  const fixedW = col.idx + col.commit + col.primary + col.status + 6
+  const fixedW = col.idx + col.commit + col.primary + (col.proxy ?? 0) + col.status + (col.label ?? 0) + 6
 
   // max(name, widest value) + 1 padding
   const secColumns = secMetrics.map((sm) => {
@@ -296,16 +334,19 @@ function headerLine(columns: TableColumns, { fg, bold, fit }: LineStyle): Dashbo
     fg("muted", "commit".padEnd(columns.commit)),
     bold(fg("warning", truncateToWidth(columns.primaryLabel, columns.primary - 1, "…").padEnd(columns.primary))),
   ]
+  if (columns.proxy !== null) line.push(fg("muted", PROXY_HEADER.padEnd(columns.proxy)))
   for (const { sm, colW } of columns.secondary) {
     line.push(fg("muted", sm.name.padEnd(colW)))
   }
-  line.push(fg("muted", "status".padEnd(columns.status)), fg("muted", "description"))
+  line.push(fg("muted", "status".padEnd(columns.status)))
+  if (columns.label !== null) line.push(fg("muted", "label".padEnd(columns.label)))
+  line.push(fg("muted", "description"))
   return fit(line)
 }
 
-function runRow(view: FrontendExperimentView, r: FrontendExperimentRun, i: number, columns: TableColumns, baseline: TableBaseline, { fg, bold, fit }: LineStyle): DashboardLine {
+function runRow(view: FrontendExperimentView, r: FrontendExperimentRun, columns: TableColumns, baseline: TableBaseline, { fg, bold, fit }: LineStyle): DashboardLine {
   const isOld = r.segment !== view.segment
-  const isBaseline = !isOld && i === baseline.index
+  const isBaseline = !isOld && r.run === baseline.run
 
   const color: DashboardColor = isOld
     ? "dim"
@@ -337,6 +378,9 @@ function runRow(view: FrontendExperimentView, r: FrontendExperimentRun, i: numbe
     fg(isOld ? "dim" : "accent", commitStr),
     isOld ? primaryChunk : bold(primaryChunk),
   ]
+  if (columns.proxy !== null) {
+    rowLine.push(fg(isOld || r.proxyValue === null ? "dim" : "text", (r.proxyValue === null ? "—" : formatMetricValue(r.proxyValue, "")).padEnd(columns.proxy)))
+  }
 
   for (const { sm, colW } of columns.secondary) {
     const val = r.metrics[sm.name]
@@ -357,6 +401,11 @@ function runRow(view: FrontendExperimentView, r: FrontendExperimentRun, i: numbe
     }
   }
 
-  rowLine.push(fg(color, r.status.padEnd(columns.status)), fg("muted", r.description.slice(0, columns.description)))
+  rowLine.push(fg(color, r.status.padEnd(columns.status)))
+  if (columns.label !== null) {
+    const label = r.label === null ? null : RUN_LABEL[r.label]
+    rowLine.push(fg(isOld || label === null ? "dim" : label.color, (label?.text ?? "—").padEnd(columns.label)))
+  }
+  rowLine.push(fg("muted", r.description.slice(0, columns.description)))
   return fit(rowLine)
 }

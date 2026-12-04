@@ -5,6 +5,8 @@ import { moduleRuntimeHandle } from "../../../infra/definitions/modules/module-r
 import { resolveSessionDir, sessionScratchDir } from "../../../infra/platform/files/paths.js"
 import type { SkillRegistryRevision } from "../../../workflows/skills/skill-schema.js"
 import type { ModuleRuntimeServices } from "../../agent-runtime/request/module-services/module-runtime-services.js"
+import { installedChildSessionHistory } from "../../session/control/module-session-operations.js"
+import { createSingleSessionMetadataProjection } from "../../session/metadata/session-metadata-projection.js"
 import { createInitExperimentTool } from "./tools/init-experiment.js"
 import { createLogExperimentTool } from "./tools/log-experiment.js"
 import { createRunExperimentTool } from "./tools/run-experiment.js"
@@ -12,9 +14,10 @@ import type { ExternalSkillChildGrant } from "../../agent-runtime/tools/definiti
 import type { ExperimentGuardSnapshot, RuntimeTool } from "../../agent-runtime/tools/types.js"
 import { EXPERIMENT_CHARTER_PATH } from "./charter.js"
 import type { ExperimentFact } from "./state/facts.js"
-import { createFinalizeChildGrant } from "./finalize-child-run.js"
+import { createFinalizeChildGrant, overrideAudit, type ExperimentAudits } from "./finalize-child-run.js"
 import { captureExperimentTree, keepExperimentChanges, readExperimentHead, revertExperimentChanges } from "./git/git-operations.js"
 import { createExperimentGitSettlement } from "./git/git-settlement.js"
+import { measureExperimentBaseline } from "./measurement/baseline.js"
 import { createExperimentOperation, type ExperimentOperation } from "./operation-owner.js"
 import { validateExperimentWorktree } from "./git/git-worktree.js"
 import { createExperimentProjection, type ExperimentSnapshot } from "./state/projection.js"
@@ -41,6 +44,9 @@ export interface ExperimentsRuntime {
    *  from. It is the fallback child grant: an attempt-bounded workflow grant
    *  takes precedence when the request carries one. */
   readonly finalizeGrant: (revision: SkillRegistryRevision) => ExternalSkillChildGrant
+  /** The person's override of the findings that stand on the newest finalize
+   *  audit; only the `/experiment override` command calls it. */
+  readonly overrideAudit: () => ReturnType<typeof overrideAudit>
   /** Live charter policy. The exposure gate omits tools it forbids and the
    *  execution gate vetoes calls against it. */
   readonly guard: () => Promise<ExperimentGuard | undefined>
@@ -65,6 +71,7 @@ export function createExperimentsRuntime(services: ModuleRuntimeServices): Exper
   const operation = createExperimentOperation({
     listInFlight: (kinds) => projectionReader.readInFlight(sessionId, kinds),
     putInFlight: (kind, key, payload) => putInFlight(kind, key, payload),
+    dropInFlight: (kind, key) => writer.dropInFlight(kind, key),
     record,
   })
   const scratchDir = sessionScratchDir(resolveSessionDir(sessionId, projectRoot))
@@ -76,6 +83,7 @@ export function createExperimentsRuntime(services: ModuleRuntimeServices): Exper
     head: (cwd) => readExperimentHead(cwd, runOwnedCommand),
   })
   const snapshot = (): Promise<ExperimentSnapshot | undefined> => projection.replay()
+  const audits: ExperimentAudits = new Map()
   const guard = async (): Promise<ExperimentGuard | undefined> => {
     const current = await snapshot()
     if (!current) return undefined
@@ -102,7 +110,13 @@ export function createExperimentsRuntime(services: ModuleRuntimeServices): Exper
         // requires to be the session's execution directory.
         readCharter: () => Bun.file(join(executionCwd, EXPERIMENT_CHARTER_PATH)).text(),
         validateWorktree: (input) => validateExperimentWorktree({ ...input, run: runOwnedCommand }),
-        record: async (fact) => { await writer.record(fact) },
+        measureBaseline: (input) => measureExperimentBaseline({ ...input, platform: process.platform, run: runOwnedCommand }),
+        // One commit, so a segment never exists without its measured baseline
+        // and the operation's hold retires with them.
+        record: ([initialized, measured], inFlight) => writer.transaction(() => {
+          void writer.record(initialized)
+          void writer.record(measured, undefined, inFlight)
+        }),
         operation,
       }),
       runExperiment: createRunExperimentTool({
@@ -112,6 +126,9 @@ export function createExperimentsRuntime(services: ModuleRuntimeServices): Exper
         platform: process.platform,
         scratchDir,
         prepareScratch: async () => { await mkdir(scratchDir, { recursive: true }) },
+        record: async (fact) => {
+          if (!(await writer.record(fact))) throw new Error("Experiment proxy value could not be recorded.")
+        },
       }),
       logExperiment: createLogExperimentTool({
         replay: snapshot,
@@ -127,7 +144,20 @@ export function createExperimentsRuntime(services: ModuleRuntimeServices): Exper
       scratchDir,
       workDir: executionCwd,
       runOwnedCommand,
+      platform: process.platform,
+      snapshot,
+      audits,
+      sessionId,
+      // One-shot: an explicit finalize audit reads this session's children
+      // once, through one fold of their runs.
+      readChildRuns: async () => {
+        const metadata = await createSingleSessionMetadataProjection(projectionReader, sessionId).replay()
+        const children = metadata.sessions[sessionId]?.childSessionIds ?? []
+        const runs = await installedChildSessionHistory().readParentReconciliationRuns(projectionReader, sessionId, new Map(children.map((child) => [child, undefined])))
+        return [...runs.values()].flatMap((child) => child.runs.at(-1) ?? [])
+      },
     }),
+    overrideAudit: () => overrideAudit(audits),
     guard,
     snapshot,
   }

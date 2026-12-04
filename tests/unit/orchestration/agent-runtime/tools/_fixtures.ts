@@ -81,9 +81,20 @@ export function storedExperimentFact(fact: ExperimentFact): StoredFact {
  *  no fact, so a case that stops it must build its own. */
 export function testExperimentOperation() {
   return createExperimentOperation({
+    dropInFlight: async () => {},
     listInFlight: async () => [],
     putInFlight: async () => {},
     record: async () => { throw new Error("unexpected experiment fact"); },
+  });
+}
+
+/** An operation whose store acknowledges every fact, so a stop succeeds. */
+export function stoppableExperimentOperation() {
+  return createExperimentOperation({
+    dropInFlight: async () => {},
+    listInFlight: async () => [],
+    putInFlight: async () => {},
+    record: async (fact) => ({ ...fact, position: 1, id: "fact-1", aggregateId: "session:s1", seq: 1, timestamp: 1, sessionId: "s1" }),
   });
 }
 

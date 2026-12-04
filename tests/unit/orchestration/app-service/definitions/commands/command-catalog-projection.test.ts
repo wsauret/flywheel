@@ -49,7 +49,7 @@ describe("built-in command availability", () => {
     expect(await experiment(["experiments"])).toEqual({
       id: "experiment",
       title: "Experiment",
-      description: "Run an experiment loop: design <goal>, start, off, clear, finalize, or dashboard",
+      description: "Run an experiment loop: design <goal>, start, off, clear, finalize, override, or dashboard",
       aliases: [],
     })
     expect(await experiment(["skills", "learning"])).toBeUndefined()

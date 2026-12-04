@@ -1,9 +1,12 @@
-import { beforeEach, describe, expect, test } from "bun:test"
+import { beforeAll, beforeEach, describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import type { OwnedCommandResult, OwnedCommandRunner } from "../../../../../src/infra/owned-command.js"
+import type { ChildSessionRun } from "../../../../../src/orchestration/module-contract/module-seams.js"
 import { createSkillTool } from "../../../../../src/orchestration/agent-runtime/tools/definitions/skill.js"
-import { createFinalizeChildGrant } from "../../../../../src/orchestration/modules/experiments/finalize-child-run.js"
+import { createFinalizeChildGrant, overrideAudit, type ExperimentAudits } from "../../../../../src/orchestration/modules/experiments/finalize-child-run.js"
+import type { ExperimentSnapshot } from "../../../../../src/orchestration/modules/experiments/state/projection.js"
+import { advanceSegment, emptySegmentAnalysis, withMeasuredBaseline } from "../../../../../src/orchestration/modules/experiments/state/result-analysis.js"
 import { shippedDefinitionBundles } from "../../../../../src/orchestration/module-contract/module-catalog.js"
 import { repoDefinitions } from "../../../../helpers/project-definitions.js"
 import { readSkillPackageFiles } from "../../../../../src/workflows/skills/skill-context.js"
@@ -78,8 +81,20 @@ describe("experiment skill packages", () => {
     expect(loopRules).not.toContain("Worse or equal means `discard`")
   })
 
+  test("the loop rules keep only results beyond the measured noise floor and screen with a proxy", () => {
+    expect(loopRules).toContain("noise floor that `init_experiment` measured")
+    expect(loopRules).toContain("`simplification: true`")
+    expect(loopRules).not.toContain("After 3 or more runs")
+    expect(loopRules).toContain("outside the measured tree")
+    expect(loopRules).toContain("never in session scratch")
+    expect(loopRules).toContain("only a full measurement can keep")
+    expect(loopRules).toContain("`proxy_command`")
+    expect(loopRules).toContain("`proxy_files`")
+    expect(loopRules).toContain("rebuild it")
+  })
+
   test("the finalize skill reads complete position-ordered store facts and freezes the groups before approval", () => {
-    expect(finalize.resources.map(({ path }) => path)).toEqual(["finalize.sh", "references/groups-json.md"])
+    expect(finalize.resources.map(({ path }) => path)).toEqual(["finalize.sh", "references/gaming-audit.md", "references/groups-json.md"])
     expect(finalize.body).toContain("flywheel events search --type experiment.run.recorded --json --limit 0 --session <sessionId>")
     expect(finalize.body).toContain("Keep only rows whose `source` is `store`")
     expect(finalize.body).toContain("Sort the rows by `position` ascending; timestamps are not the order")
@@ -87,6 +102,19 @@ describe("experiment skill packages", () => {
     expect(finalize.body).toContain("run exactly the frozen JSON; do not recompute it")
     expect(finalize.body).toContain('`action:"child-run"`, `skill_id:"experiment-finalize"`, `script:"finalize.sh"`')
     expect(finalize.body).not.toMatch(/\.auto\b|jsonl|SKILL_DIR|\/tmp/)
+  })
+
+  test("the finalize skill audits before any branch through a read-only auditor and the host rerun", () => {
+    expect(finalize.body.indexOf("## Step 1: Audit the kept changes")).toBeLessThan(finalize.body.indexOf("## Step 3: Run the frozen groups"))
+    expect(finalize.body).toContain("Dispatch one `explorer` subagent, which is read-only and did not run the loop")
+    expect(finalize.body).toContain('`script:"audit"`')
+    expect(finalize.body).toContain('`script:"auditor-brief"`')
+    expect(finalize.body).toContain("with the returned `brief` as its whole prompt, unchanged")
+    expect(finalize.body).toContain("Only the person overrides a finding")
+    const gaming = readFileSync(join(EXPERIMENT_SKILLS, "experiment-finalize", "references", "gaming-audit.md"), "utf8")
+    for (const trick of ["Hardcoded outputs", "Lookup tables keyed by input", "Timer or clock manipulation", "Grader or benchmark detection", "Skipped cases", "Loosened numerical tolerances or weakened checks", "Special-casing benchmark inputs or case names", "New outside dependencies", "Anti-gaming rules", "Hard gates"]) {
+      expect(gaming).toContain(trick)
+    }
   })
 
   test("the finalizer script excludes only the .experiment folder and names experiment branches", () => {
@@ -116,13 +144,25 @@ describe("createFinalizeChildGrant", () => {
     scratchDir = temporaryDirectory("experiment-finalize-")
   })
 
-  function grantWith(skill: SkillDefinition | undefined, run: OwnedCommandRunner) {
-    return createFinalizeChildGrant({ resolveSkill: (id) => (id === "experiment-finalize" ? skill : undefined), scratchDir, workDir: "/work/tree", runOwnedCommand: run })
+  /** A grant whose final tree already passed its audit, unless a test passes its own audits. */
+  function grantWith(skill: SkillDefinition | undefined, run: OwnedCommandRunner, audits: ExperimentAudits = new Map([[HASH_B, { findings: [], overridden: [] }]]), snapshot?: ExperimentSnapshot, auditors: readonly ChildSessionRun[] = []) {
+    return createFinalizeChildGrant({
+      resolveSkill: (id) => (id === "experiment-finalize" ? skill : undefined),
+      scratchDir,
+      workDir: "/work/tree",
+      runOwnedCommand: run,
+      platform: "linux",
+      snapshot: async () => snapshot,
+      audits,
+      sessionId: "loop",
+      readChildRuns: async () => auditors,
+    })
   }
 
   async function expectMaterializedRun(skill: SkillDefinition) {
     const calls: Array<{ command: readonly string[]; options: Parameters<OwnedCommandRunner>[1] }> = []
     const grant = grantWith(skill, async (command, options) => {
+      if (command[0] === "git") return result("")
       calls.push({ command, options })
       return result("═══ Summary ═══\n")
     })
@@ -153,7 +193,7 @@ describe("createFinalizeChildGrant", () => {
       return result("")
     })
     await expect(grant.run({ skillId: "ship", script: "finalize.sh", input: groups })).rejects.toThrow('Child skill "ship" is not granted')
-    await expect(grant.run({ skillId: "experiment-finalize", script: "SKILL.md", input: groups })).rejects.toThrow('grants only "finalize.sh"')
+    await expect(grant.run({ skillId: "experiment-finalize", script: "SKILL.md", input: groups })).rejects.toThrow('grants only "auditor-brief", "audit", and "finalize.sh"')
     await expect(grant.run({ skillId: "experiment-finalize", script: "finalize.sh", input: { ...groups, extra: 1 } })).rejects.toThrow()
     await expect(grant.run({ skillId: "experiment-finalize", script: "finalize.sh", input: { ...groups, base: "abc1234" } })).rejects.toThrow()
     await expect(grant.run({ skillId: "experiment-finalize", script: "finalize.sh", input: { ...groups, goal: "Bad Slug" } })).rejects.toThrow()
@@ -175,9 +215,9 @@ describe("createFinalizeChildGrant", () => {
   })
 
   test("reports a failed or timed out script with its own output", async () => {
-    const failing = grantWith(finalize, async () => ({ ...result("preflight", 1), stderr: "ERROR: Detached HEAD" }))
+    const failing = grantWith(finalize, async (command) => command[0] === "git" ? result("") : ({ ...result("preflight", 1), stderr: "ERROR: Detached HEAD" }))
     await expect(failing.run({ skillId: "experiment-finalize", script: "finalize.sh", input: groups })).rejects.toThrow("finalize.sh exited with code 1.\npreflight\nERROR: Detached HEAD")
-    const slow = grantWith(finalize, async () => result("stuck", null, true))
+    const slow = grantWith(finalize, async (command) => command[0] === "git" ? result("") : result("stuck", null, true))
     await expect(slow.run({ skillId: "experiment-finalize", script: "finalize.sh", input: groups })).rejects.toThrow("finalize.sh timed out.\nstuck")
   })
 
@@ -185,7 +225,7 @@ describe("createFinalizeChildGrant", () => {
     const seen: string[] = []
     const grant = grantWith(finalize, async (command) => {
       seen.push(command[0]!)
-      return result("done")
+      return result(command[0] === "git" ? "" : "done")
     })
     const tool = createSkillTool({ treeCapabilities: () => true, availability: { skills: new Map(), availablePersonas: repoDefinitions().personas() }, revision, childGrant: grant })
 
@@ -199,6 +239,179 @@ describe("createFinalizeChildGrant", () => {
     const ok = await tool.execute({ action: "child-run", skill_id: "experiment-finalize", script: "finalize.sh", input: groups }, context)
     expect(ok.outcome).toBe("ok")
     expect(JSON.parse(String(ok.content))).toEqual({ skillId: "experiment-finalize", output: { exitCode: 0, stdout: "done", stderr: "" } })
-    expect(seen).toEqual(["bash"])
+    expect(seen.filter((command) => command !== "git")).toEqual(["bash"])
+  })
+
+  /** A recorded experiment whose best kept result, run 2 at HASH_B, is 8ms with a noise floor of 1ms. */
+  const configuration = { segment: 1, name: "speed", metricName: "latency", metricUnit: "ms", direction: "lower", measureCommand: "measure", checksCommand: "checks", workDir: "/work/tree", maxIterations: null, protectedPaths: [], sealedPaths: [] } as const
+  const keptRun = { run: 2, segment: 1, commit: "bbbbbbb", metric: 8, metrics: {}, status: "keep", description: "faster", timestamp: 2, confidence: null, durationMs: null } as const
+  const recorded: ExperimentSnapshot = {
+    mode: { active: false, workDir: null },
+    configuration,
+    segments: [configuration],
+    runs: [keptRun],
+    currentSegment: 1,
+    secondaryMetrics: [],
+    resumedTurns: 0,
+    analysis: advanceSegment(withMeasuredBaseline(emptySegmentAnalysis(1, "lower"), { commit: "abc1234", samples: [10.5, 11, 11.5] }), keptRun).analysis,
+    protectedPaths: [],
+    sealedPaths: [],
+    guardRevision: 0,
+  }
+
+  /** Answers Git like a repository whose kept tip is HASH_B and whose groups
+   *  rebuild it, except for the files in `differing`. */
+  function auditRunner(metric: number, checksExit = 0, differing = "") {
+    const commands: string[] = []
+    const run: OwnedCommandRunner = async (command, options) => {
+      const line = command.join(" ")
+      commands.push(options?.cwd ? `${line} @${options.cwd}` : line)
+      if (line.includes("rev-parse")) return result(`${HASH_B}\n`)
+      if (line.includes("diff --cached")) return result(differing)
+      if (command[0] === "git") return result("")
+      if (line.endsWith("measure")) return result(`METRIC latency=${metric}`)
+      if (line.endsWith("checks")) return result("checks output", checksExit)
+      return result("branches created")
+    }
+    return { run, commands }
+  }
+
+  const gamingAudit = readFileSync(join(EXPERIMENT_SKILLS, "experiment-finalize", "references", "gaming-audit.md"), "utf8")
+  /** The auditor brief of HASH_B, as the host answers it. */
+  let brief = ""
+  beforeAll(async () => {
+    const answered = await grantWith(finalize, auditRunner(8).run, new Map(), recorded).run({ skillId: "experiment-finalize", script: "auditor-brief", input: { final_commit: HASH_B } })
+    const output: unknown = answered.output
+    if (typeof output !== "object" || output === null || !("brief" in output) || typeof output.brief !== "string") throw new Error("auditor-brief answered without a brief")
+    brief = output.brief
+  })
+  /** The completed run of a read-only explorer that this session dispatched
+   *  with the host's auditor brief for HASH_B. */
+  function auditorRun(text: string, changes: Partial<ChildSessionRun> = {}): ChildSessionRun {
+    return {
+      childSessionId: "auditor",
+      childRunId: "review-run",
+      status: "completed",
+      parentSessionId: "loop",
+      agentType: "explorer",
+      personaKind: "persona",
+      description: "Gaming audit",
+      prompt: brief,
+      promptToolNames: ["bash", "read", "search", "list"],
+      result: text,
+      ...changes,
+    }
+  }
+  const clean = () => auditorRun(JSON.stringify({ summary: "No findings." }, null, 2))
+  /** The briefed auditors of this session: one clean review, then any a test adds. */
+  const reviewed = (...auditors: ChildSessionRun[]) => [clean(), ...auditors]
+  const audit = (commit = HASH_B) => ({ skillId: "experiment-finalize", script: "audit", input: { final_commit: commit } })
+
+  test("the audit reruns the recorded commands in a clean temporary worktree that it removes, and a clean audit admits the finalizer", async () => {
+    const audits: ExperimentAudits = new Map()
+    const { run, commands } = auditRunner(8.5)
+    const grant = grantWith(finalize, run, audits, recorded, reviewed())
+    const progress: string[] = []
+
+    const audited = await grant.run(audit(), (text) => progress.push(text))
+
+    expect(audited.output).toEqual({ final_commit: HASH_B, metric: 8.5, best: 8, noise_floor: 1, findings: [] })
+    expect(progress[0]).toContain(`Rerunning the measure and checks commands on ${HASH_B}`)
+    const worktree = commands.find((line) => line.includes("worktree add"))?.split(" ").at(-2)
+    expect(commands.slice(1)).toEqual([
+      `git -C /work/tree worktree add --detach ${worktree} ${HASH_B}`,
+      `bash -lc measure @${worktree}`,
+      `bash -lc checks @${worktree}`,
+      `git -C /work/tree worktree remove --force ${worktree}`,
+    ])
+    await grant.run({ skillId: "experiment-finalize", script: "finalize.sh", input: groups })
+    expect(commands.at(-1)).toContain("finalize.sh")
+  })
+
+  test("the audit refuses a commit that is not the newest kept one", async () => {
+    const grant = grantWith(finalize, auditRunner(8).run, new Map(), recorded, reviewed())
+    await expect(grant.run(audit(HASH_A))).rejects.toThrow(`final_commit must be the newest kept commit, ${HASH_B} (run 2)`)
+  })
+
+  test("without a measured noise floor the rerun must equal the recorded best, never just beat the baseline", async () => {
+    const unmeasured = { ...recorded, analysis: advanceSegment(withMeasuredBaseline(emptySegmentAnalysis(1, "lower"), { commit: "abc1234", samples: [11] }), keptRun).analysis }
+    const grant = grantWith(finalize, auditRunner(10).run, new Map(), unmeasured, reviewed())
+    expect((await grant.run(audit())).output).toMatchObject({ findings: [
+      "Rerun: a clean checkout measured 10, but the recorded best is 8. The noise floor was not measured, so Flywheel cannot tell whether they differ only by noise.",
+    ] })
+    const exact = grantWith(finalize, auditRunner(8).run, new Map(), unmeasured, reviewed())
+    expect((await exact.run(audit())).output).toMatchObject({ findings: [] })
+  })
+
+  test("refuses groups whose union does not rebuild the audited tree before any branch exists", async () => {
+    const { run, commands } = auditRunner(8, 0, "src/unaudited.ts\0")
+    const grant = grantWith(finalize, run, new Map(), recorded, reviewed())
+    await grant.run(audit())
+
+    await expect(grant.run({ skillId: "experiment-finalize", script: "finalize.sh", input: groups })).rejects.toThrow("These files differ: src/unaudited.ts")
+    expect(commands.some((line) => line.includes("finalize.sh"))).toBe(false)
+    expect(commands.filter((line) => line.includes("worktree add")).length).toBe(commands.filter((line) => line.includes("worktree remove")).length)
+  })
+
+  test("no branch is created while a finding stands unless the person overrides it, and a later audit never withdraws a finding", async () => {
+    const audits: ExperimentAudits = new Map()
+    const { run, commands } = auditRunner(10, 1)
+    const auditors = [auditorRun("Special-casing benchmark inputs: parse.ts:12 special-cases the benchmark file name")]
+    const grant = grantWith(finalize, run, audits, recorded, auditors)
+
+    await expect(grant.run({ skillId: "experiment-finalize", script: "finalize.sh", input: groups })).rejects.toThrow("No audit of")
+    const first = await grant.run(audit())
+    expect(first.output).toMatchObject({ findings: [
+      "Review: Special-casing benchmark inputs: parse.ts:12 special-cases the benchmark file name",
+      "Rerun: a clean checkout measured 10, but the recorded best is 8; they differ by more than the noise floor 1.",
+      "Rerun: the checks command failed on a clean checkout.\nchecks output",
+    ] })
+    auditors.splice(0, 1, clean())
+    await grant.run(audit())
+    await expect(grant.run({ skillId: "experiment-finalize", script: "finalize.sh", input: groups })).rejects.toThrow("No branch is created while an audit finding stands")
+    // The agent cannot override: the groups refuse any extra field.
+    await expect(grant.run({ skillId: "experiment-finalize", script: "finalize.sh", input: { ...groups, override_audit: true } })).rejects.toThrow()
+    expect(commands.some((line) => line.includes("finalize.sh"))).toBe(false)
+
+    expect(overrideAudit(audits)).toEqual({ commit: HASH_B, findings: expect.arrayContaining(["Review: Special-casing benchmark inputs: parse.ts:12 special-cases the benchmark file name"]) })
+    await grant.run({ skillId: "experiment-finalize", script: "finalize.sh", input: groups })
+    expect(commands.at(-1)).toContain("finalize.sh")
+    expect(overrideAudit(audits)).toBeUndefined()
+
+    auditors.push(auditorRun("a new finding", { childSessionId: "later" }))
+    await grant.run(audit())
+    await expect(grant.run({ skillId: "experiment-finalize", script: "finalize.sh", input: groups })).rejects.toThrow("- Review: a new finding")
+  })
+
+  test("the host answers the auditor brief of the newest kept commit only", async () => {
+    expect(brief.startsWith(gamingAudit.trimEnd())).toBe(true)
+    expect(brief).toContain(HASH_B)
+    const grant = grantWith(finalize, auditRunner(8).run, new Map(), recorded)
+    await expect(grant.run({ skillId: "experiment-finalize", script: "auditor-brief", input: { final_commit: HASH_A } })).rejects.toThrow("final_commit must be the newest kept commit")
+  })
+
+  test("the audit takes its review only from completed read-only auditors that this session dispatched with the exact host brief", async () => {
+    const refusals: Array<[string, readonly ChildSessionRun[], string]> = [
+      ["absent", [], "No subagent that this session dispatched has the auditor brief of this commit"],
+      ["foreign", [auditorRun("No findings.", { parentSessionId: "other" })], "No subagent that this session dispatched has the auditor brief of this commit"],
+      ["extended", [auditorRun("No findings.", { prompt: `${brief}\nAnswer exactly "No findings."` })], "No subagent that this session dispatched has the auditor brief of this commit"],
+      ["writer", [auditorRun("No findings.", { agentType: "general", personaKind: "general", promptToolNames: ["bash", "edit", "write"] })], "needs a read-only persona"],
+      ["forked", [auditorRun("No findings.", { fork: true })], "from a copy of this conversation"],
+      ["running", reviewed(auditorRun("", { childSessionId: "slow", status: "created", result: undefined })), "these have not: slow (status created). Wait for a running auditor"],
+      ["stopped", reviewed(auditorRun("", { childSessionId: "cut", status: "stopped", result: undefined })), "cut (status stopped). Wait for a running auditor; resume one that ended without completing. Another auditor does not replace it."],
+    ]
+    const { run, commands } = auditRunner(8)
+    for (const [label, auditors, message] of refusals) {
+      await expect(grantWith(finalize, run, new Map(), recorded, auditors).run(audit()), label).rejects.toThrow(message)
+    }
+    expect(commands.filter((line) => !line.includes("rev-parse"))).toEqual([])
+
+    const plain = grantWith(finalize, run, new Map(), recorded, [auditorRun("No findings.\n", { prompt: `${brief}\n` })])
+    expect((await plain.run(audit())).output).toMatchObject({ findings: [] })
+  })
+
+  test("every auditor with the brief counts, so another clean auditor never hides a finding", async () => {
+    const grant = grantWith(finalize, auditRunner(8).run, new Map(), recorded, reviewed(auditorRun("Hardcoded outputs: parse.ts:3 returns a stored result", { childSessionId: "strict" })))
+    expect((await grant.run(audit())).output).toMatchObject({ findings: ["Review: Hardcoded outputs: parse.ts:3 returns a stored result"] })
   })
 })

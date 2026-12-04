@@ -13,6 +13,7 @@ export const initExperimentSchema = {
     max_iterations: { type: ["integer", "null"], minimum: 1, description: "Maximum experiment iterations, or null for the runtime limit." },
     protected_paths: { type: "array", items: { type: "string" }, description: "Path globs the experiment cannot write." },
     sealed_paths: { type: "array", items: { type: "string" }, description: "Path globs the experiment cannot read." },
+    baseline_runs: { type: "integer", minimum: 1, maximum: 3, description: "How many times Flywheel measures the unchanged code to set the baseline and the noise floor. Default and maximum: 3. Use fewer only for a slow measurement; with 1 the noise floor is not measured." },
   },
   required: ["name", "metric_name", "measure_command", "work_dir"],
   additionalProperties: false,
@@ -23,6 +24,8 @@ export const runExperimentSchema = {
   properties: {
     timeout_seconds: { type: "number", description: "Kill after this many seconds (default: 600)" },
     checks_timeout_seconds: { type: "number", description: "Kill the approved checks command after this many seconds (default: 300)." },
+    proxy_command: string("Your fast proxy measure, if you use one. Flywheel runs it on this candidate and on the best kept tree, with the screened tree as its working directory, and compares its primary METRIC line. Pass it on every call while you use the proxy; omit it to stop."),
+    proxy_files: { type: "array", items: { type: "string" }, description: "Files of the proxy, outside the measured tree. Their content is part of the proxy identity, so any change to them counts as a new proxy." },
   },
   additionalProperties: false,
 } as const
@@ -37,6 +40,7 @@ export const logExperimentSchema = {
     metrics: { type: "object", additionalProperties: { type: "number" }, description: 'Additional metrics to track as { name: value } pairs, e.g. { "compile_µs": 4200, "render_µs": 9800 }. These are shown alongside the primary metric for tradeoff monitoring.' },
     force: { type: "boolean", description: "Set to true to allow adding a new secondary metric that wasn't tracked before. Only use for metrics that have proven very valuable to watch." },
     asi: { type: "object", additionalProperties: true, description: "Actionable Side Information - structured diagnostics for this run. Free-form key/value pairs. Parsed ASI from run_experiment output is merged automatically; use this to add or override fields." },
+    simplification: { type: "boolean", description: "Set to true when the change is a genuine simplification. Only a simplification may keep a result within the noise floor." },
   },
   required: ["commit", "metric", "status", "description"],
   additionalProperties: false,

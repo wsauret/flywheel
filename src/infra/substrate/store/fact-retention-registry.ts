@@ -291,9 +291,11 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
   } },
 
   { owner: "experiments", families: {
-    // Experiment mode, configuration, run, and continuation history.
+    // Experiment mode, configuration, baseline, proxy, run, and continuation history.
     "experiment.mode.changed": HISTORY,
     "experiment.initialized": HISTORY,
+    "experiment.baseline.measured": HISTORY,
+    "experiment.proxy.measured": HISTORY,
     "experiment.run.recorded": HISTORY,
     "experiment.resumed": HISTORY,
   } },

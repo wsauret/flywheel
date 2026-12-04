@@ -965,7 +965,7 @@
         "name": "init_experiment",
         "tool": "init_experiment",
         "policy": {
-          "action": "ui_meta",
+          "action": "shell_exec",
           "personaBaseline": false
         },
         "category": "ambient",

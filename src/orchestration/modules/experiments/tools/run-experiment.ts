@@ -1,12 +1,17 @@
 import type { OwnedCommandRunner } from "../../../../infra/owned-command.js"
 import { captureExperimentTree } from "../git/git-operations.js"
+import { withCleanCheckout } from "../measurement/clean-checkout.js"
 import {
   runExperimentCommands,
 } from "../measurement/experiment-command-runner.js"
+import { experimentProxyIdentity, measureExperimentProxy, type ExperimentProxy } from "../measurement/proxy.js"
 import type { ExperimentOperation } from "../operation-owner.js"
+import type { ExperimentProxyMeasuredFact } from "../state/facts.js"
 import type { ExperimentSnapshot } from "../state/projection.js"
+import { judgeResult, referenceProxyValue, withProxyReference } from "../state/result-analysis.js"
+import type { ExperimentProxyValue, ExperimentSegmentAnalysis } from "../state/types.js"
 import { runExperimentSchema } from "../../../agent-runtime/tools/experiment-schemas.js"
-import type { RuntimeTool, RuntimeToolInput } from "../../../agent-runtime/tools/types.js"
+import type { RuntimeTool, RuntimeToolInput, ShellCommand } from "../../../agent-runtime/tools/types.js"
 
 interface RunExperimentDependencies {
   readonly replay: () => Promise<ExperimentSnapshot | undefined>
@@ -15,47 +20,74 @@ interface RunExperimentDependencies {
   readonly platform: NodeJS.Platform
   readonly scratchDir: string
   readonly prepareScratch: () => Promise<void>
+  /** Records the proxy value of a reference tree on a new proxy identity. */
+  readonly record: (fact: ExperimentProxyMeasuredFact) => Promise<void>
   readonly captureTree?: typeof captureExperimentTree
 }
 
+type Configuration = NonNullable<ExperimentSnapshot["configuration"]>
+
+interface ScreeningProxy extends ExperimentProxy {
+  readonly identity: string
+}
+
+const STOPPED = "Experiment mode stopped before the measurement ran. Nothing was measured or recorded."
+
+/** The proxy command of a `run_experiment` call, judged as the shell command
+ *  it is, so the charter policy sees it as it sees a bash call. */
+export function runExperimentShellCommand(input: Readonly<RuntimeToolInput>, executionCwd: string): ShellCommand | undefined {
+  return typeof input.proxy_command === "string" ? { command: input.proxy_command, cwd: executionCwd } : undefined
+}
+
 export function createRunExperimentTool(deps: RunExperimentDependencies): RuntimeTool {
+  const captureTree = (cwd: string) => (deps.captureTree ?? captureExperimentTree)({ cwd, scratchDir: deps.scratchDir, run: deps.run })
   return {
     name: "run_experiment",
     action: "shell_exec",
-    description: "Run the active experiment's approved measurement and checks commands.",
+    description: "Run the active experiment's approved measurement and checks commands, and the agent's proxy when one is given.",
     inputSchema: runExperimentSchema,
     isConcurrencySafe: false,
     unboundedDuration: true,
     execute: async (input) => {
-      let configuration: NonNullable<ExperimentSnapshot["configuration"]>
+      let configuration: Configuration
+      let snapshot: ExperimentSnapshot
+      let proxy: ScreeningProxy | null
       try {
-        ({ configuration } = await deps.operation.begin(async () => {
-          const snapshot = await deps.replay()
-          if (snapshot === undefined) throw new Error("Experiment state is unavailable.")
-          if (!snapshot.mode.active) throw new Error("Experiment mode is not active.")
-          const current = snapshot.configuration
+        ({ configuration, snapshot, proxy } = await deps.operation.begin(async () => {
+          const replayed = await deps.replay()
+          if (replayed === undefined) throw new Error("Experiment state is unavailable.")
+          if (!replayed.mode.active) throw new Error("Experiment mode is not active.")
+          const current = replayed.configuration
           if (current === null) throw new Error("Experiment is not initialized.")
-          if (snapshot.mode.workDir !== current.workDir) {
+          if (replayed.mode.workDir !== current.workDir) {
             throw new Error("The active experiment worktree does not match the initialized experiment.")
           }
-          const currentSegmentRuns = snapshot.runs.filter((run) => run.segment === current.segment)
+          const currentSegmentRuns = replayed.runs.filter((run) => run.segment === current.segment)
           if (current.maxIterations !== null && currentSegmentRuns.length >= current.maxIterations) {
             throw new Error(`Experiment iteration limit reached (${current.maxIterations}).`)
           }
+          const declared = proxyInput(input)
+          // As bash is omitted then: a shell command can read any sealed path.
+          if (declared !== null && current.sealedPaths.length > 0) throw new Error("A proxy cannot run while the charter seals paths, because a shell command could read them. Run run_experiment without proxy_command.")
+          const screening = declared === null ? null : { ...declared, identity: await experimentProxyIdentity(declared, current.workDir, deps.run) }
           await deps.prepareScratch()
-          return { configuration: current, command: current.measureCommand }
+          return { configuration: current, snapshot: replayed, proxy: screening, command: current.measureCommand }
         }))
       } catch (error) {
         return failure(error instanceof Error ? error.message : String(error))
       }
 
       try {
-        const captureTree = deps.captureTree ?? captureExperimentTree
-        const measuredTree = await captureTree({
-          cwd: configuration.workDir,
-          scratchDir: deps.scratchDir,
-          run: deps.run,
-        })
+        const notes: string[] = []
+        let analysis = snapshot.analysis
+        if (proxy) analysis = await screenReference(deps, configuration, analysis, proxy, notes)
+        // A stop during the reference screening abandoned this run: no
+        // command may start in the worktree and nothing more is recorded.
+        if (deps.operation.snapshot().status !== "running") {
+          deps.operation.failed()
+          return failure(STOPPED)
+        }
+        const measuredTree = await captureTree(configuration.workDir)
         const result = await runExperimentCommands({
           platform: deps.platform,
           cwd: configuration.workDir,
@@ -65,23 +97,113 @@ export function createRunExperimentTool(deps: RunExperimentDependencies): Runtim
           checksTimeoutSeconds: optionalNumber(input, "checks_timeout_seconds"),
           run: deps.run,
         })
-        if (result.status !== "measurement_failed" && result.metrics[configuration.metricName] === undefined) {
+        const primary = result.metrics[configuration.metricName]
+        if (result.status !== "measurement_failed" && primary === undefined) {
           deps.operation.failed()
           return failure(`Measurement succeeded but did not emit primary METRIC "${configuration.metricName}".`)
         }
-        const resultTree = await captureTree({
-          cwd: configuration.workDir,
-          scratchDir: deps.scratchDir,
-          run: deps.run,
+        let resultTree = await captureTree(configuration.workDir)
+        let candidateProxy: ExperimentProxyValue | undefined
+        if (proxy && result.status !== "measurement_failed") {
+          // The proxy screens the tree that was measured, or nothing.
+          if (resultTree !== measuredTree) {
+            notes.push("The measurement or checks changed the candidate, so the proxy did not run on it.")
+          } else {
+            const measured = await measureExperimentProxy({ platform: deps.platform, cwd: configuration.workDir, command: proxy.command, metricName: configuration.metricName, run: deps.run })
+            const afterProxy = await captureTree(configuration.workDir)
+            if (afterProxy !== resultTree) {
+              notes.push("The proxy changed the candidate, so its value is not recorded and the result cannot be kept.")
+              resultTree = afterProxy
+            } else if ("value" in measured) {
+              candidateProxy = { identity: proxy.identity, value: measured.value }
+            } else {
+              notes.push(`The proxy failed on this candidate: ${measured.failure}`)
+            }
+          }
+        }
+        await deps.operation.measured({
+          status: result.status,
+          metrics: result.metrics,
+          durationMs: result.durationMs,
+          measuredTree,
+          resultTree,
+          ...(candidateProxy === undefined ? {} : { proxy: candidateProxy }),
         })
-        await deps.operation.measured({ status: result.status, metrics: result.metrics, durationMs: result.durationMs, measuredTree, resultTree })
-        return { outcome: "ok", content: result.modelOutput }
+        const assessment = primary === undefined ? [] : assess(configuration, analysis, primary, candidateProxy)
+        return { outcome: "ok", content: [result.modelOutput, ...assessment, ...notes].join("\n") }
       } catch (error) {
         deps.operation.failed()
         return failure(error instanceof Error ? error.message : String(error))
       }
     },
   }
+}
+
+/** The segment with the reference tree's proxy value on this identity. A new
+ *  identity measures the reference tree once, in a clean temporary worktree,
+ *  and records the value before the candidate is compared with it. */
+async function screenReference(
+  deps: RunExperimentDependencies,
+  configuration: Configuration,
+  analysis: ExperimentSegmentAnalysis,
+  proxy: ScreeningProxy,
+  notes: string[],
+): Promise<ExperimentSegmentAnalysis> {
+  const commit = analysis.reference?.commit
+  if (commit == null) {
+    notes.push("The segment has no kept tree to screen yet, so this run has no proxy comparison.")
+    return analysis
+  }
+  if (referenceProxyValue(analysis, proxy.identity) !== undefined) return analysis
+  const measured = await withCleanCheckout(
+    { cwd: configuration.workDir, commit, scratchDir: deps.scratchDir, run: deps.run },
+    (dir) => measureExperimentProxy({ platform: deps.platform, cwd: dir, command: proxy.command, metricName: configuration.metricName, run: deps.run }),
+  )
+  if (!("value" in measured)) {
+    notes.push(`The proxy failed on the reference tree ${commit}, so this run has no proxy comparison: ${measured.failure}`)
+    return analysis
+  }
+  if (deps.operation.snapshot().status !== "running") return analysis
+  await deps.record({
+    type: "experiment.proxy.measured",
+    version: 1,
+    actor: "flywheel",
+    payload: { segment: configuration.segment, commit, identity: proxy.identity, value: measured.value },
+  })
+  notes.push(`New proxy identity ${proxy.identity}: measured the reference tree ${commit} at ${measured.value}.`)
+  return withProxyReference(analysis, commit, proxy.identity, measured.value)
+}
+
+/** What the agent reads about one full result: its label against the
+ *  reference, and the proxy's agreement with it. */
+function assess(configuration: Configuration, analysis: ExperimentSegmentAnalysis, primary: number, candidateProxy: ExperimentProxyValue | undefined): string[] {
+  const { reference, noiseFloor } = analysis
+  const { label, inversion } = judgeResult(analysis, primary, candidateProxy)
+  if (reference === null || label === null) return []
+  const unit = configuration.metricUnit
+  const floor = noiseFloor === null ? "noise floor not measured" : `noise floor ${noiseFloor}${unit}`
+  const lines = [`Result: ${label.replace("_", " ")} (${primary}${unit} against ${reference.metric}${unit}${reference.commit === null ? "" : ` at ${reference.commit}`}, ${floor}).`]
+  if (label === "within_noise") lines.push("A keep of a result within noise needs simplification: true, and only for a genuine simplification.")
+  if (candidateProxy === undefined) return lines
+  const referenceProxy = referenceProxyValue(analysis, candidateProxy.identity)
+  lines.push(`Proxy ${candidateProxy.identity}: ${candidateProxy.value} on this candidate${referenceProxy === undefined ? "" : `, ${referenceProxy} on the reference`}.`)
+  if (inversion) {
+    lines.push("Proxy inversion: the proxy ranked this candidate above the reference, but the full measurement is a regression beyond the noise floor. The proxy is now suspect: rebuild it or stop using it before you screen more changes with it.")
+  } else if (analysis.proxy.inverted.has(candidateProxy.identity)) {
+    lines.push("This proxy is suspect after an earlier inversion: rebuild it or stop using it.")
+  }
+  return lines
+}
+
+/** The dispatcher has validated declared types; a proxy needs its command. */
+function proxyInput(input: RuntimeToolInput): ExperimentProxy | null {
+  const command = input.proxy_command
+  const files = Array.isArray(input.proxy_files) ? input.proxy_files.filter((file): file is string => typeof file === "string") : []
+  if (typeof command !== "string" || command.trim().length === 0) {
+    if (files.length > 0) throw new Error("proxy_files needs proxy_command.")
+    return null
+  }
+  return { command, files }
 }
 
 /** The dispatcher has already validated declared types, so a present value is a number. */

@@ -41,6 +41,11 @@ function run(runNumber: number, segment: number, metric: number, status: "keep" 
   }
 }
 
+function proxied(fact: ExperimentFact, proxy: { identity: string; value: number }): ExperimentFact {
+  if (fact.type !== "experiment.run.recorded") throw new Error("only runs carry a proxy value")
+  return { ...fact, payload: { ...fact.payload, proxy } }
+}
+
 class FactLog {
   readonly events: StoredFact[] = []
   private readonly listeners = new Set<(events: readonly StoredFact[]) => void>()
@@ -99,7 +104,7 @@ type PendingExperimentResult = Parameters<ExperimentOperation["measured"]>[0]
 const result = (latency: number): PendingExperimentResult => ({ status: "passed", metrics: { latency }, durationMs: 0, measuredTree: "tree", resultTree: "tree" })
 
 function experimentOperation(): ExperimentOperation {
-  return createExperimentOperation({ listInFlight: async () => [], putInFlight: async () => {}, record: async (fact) => storedExperimentFact(fact) })
+  return createExperimentOperation({ dropInFlight: async () => {}, listInFlight: async () => [], putInFlight: async () => {}, record: async (fact) => storedExperimentFact(fact) })
 }
 
 async function begin(operation: ExperimentOperation, command: string): Promise<void> {
@@ -188,7 +193,7 @@ describe("experiment view protocol projection", () => {
     expect(store.subscribers()).toBe(0)
   })
 
-  it("returns null for a session without experiment history and a history view with running false", async () => {
+  it("returns null for a session without experiment history, and replays facts recorded before measured baselines to an unlabeled history view", async () => {
     const log = new FactLog()
     log.commit("chat-2", mode(true))
     log.commit("chat-2", initialized(0))
@@ -204,16 +209,40 @@ describe("experiment view protocol projection", () => {
       direction: "lower",
       segment: 0,
       baseline: 10,
+      baselineMeasured: false,
       best: 10,
       confidence: null,
+      noiseFloor: null,
+      proxy: null,
       runCounts: { total: 2, kept: 1, discarded: 1, crashed: 0, checksFailed: 0 },
       runs: [
-        { run: 1, segment: 0, commit: "commit1", metric: 10, metrics: { memory_mb: 21 }, status: "keep", description: "run 1", confidence: null, durationMs: 100 },
-        { run: 2, segment: 0, commit: "commit2", metric: 12, metrics: { memory_mb: 22 }, status: "discard", description: "run 2", confidence: null, durationMs: 200 },
+        { run: 1, segment: 0, commit: "commit1", metric: 10, metrics: { memory_mb: 21 }, status: "keep", description: "run 1", confidence: null, durationMs: 100, label: null, proxyValue: null },
+        { run: 2, segment: 0, commit: "commit2", metric: 12, metrics: { memory_mb: 22 }, status: "discard", description: "run 2", confidence: null, durationMs: 200, label: null, proxyValue: null },
       ],
       active: true,
       running: false,
     })
+    projection.dispose()
+  })
+
+  it("publishes the noise floor, each run's label and proxy value, and the proxy's inversion count and suspect state", async () => {
+    const log = new FactLog()
+    log.commit("chat-1", mode(true))
+    log.commit("chat-1", initialized(0))
+    log.commit("chat-1", { type: "experiment.baseline.measured", version: 1, actor: "flywheel", payload: { segment: 0, commit: "base000", samples: [10, 11, 12] } })
+    log.commit("chat-1", { type: "experiment.proxy.measured", version: 1, actor: "flywheel", payload: { segment: 0, commit: "base000", identity: "p1", value: 5 } })
+    log.commit("chat-1", proxied(run(1, 0, 8), { identity: "p1", value: 4 }))
+    log.commit("chat-1", proxied(run(2, 0, 11, "discard"), { identity: "p1", value: 3 }))
+    const { projection } = harness(new Map([["chat-1", chatEntry()]]), log)
+
+    const view = await projection.snapshot("chat-1")
+
+    expect(view).toMatchObject({ baseline: 11, baselineMeasured: true, best: 8, noiseFloor: 2, proxy: { inversions: 1, suspect: true } })
+    expect(view?.runs.map((entry) => [entry.label, entry.proxyValue])).toEqual([["gain", 4], ["regression", 3]])
+
+    log.commit("chat-1", { type: "experiment.proxy.measured", version: 1, actor: "flywheel", payload: { segment: 0, commit: "commit1", identity: "p2", value: 6 } })
+
+    expect((await projection.snapshot("chat-1"))?.proxy).toEqual({ inversions: 1, suspect: false })
     projection.dispose()
   })
 

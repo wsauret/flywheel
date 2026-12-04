@@ -29,7 +29,7 @@ const { mountExperimentStrip }: typeof import("./strip-fixture.js") =
 const microtask = () => new Promise<void>((resolve) => { queueMicrotask(resolve) })
 
 function run(overrides: Partial<FrontendExperimentRun> & { readonly run: number }): FrontendExperimentRun {
-  return { segment: 1, commit: `c${overrides.run}`, metric: 10, metrics: {}, status: "keep", description: `attempt ${overrides.run}`, confidence: null, durationMs: 1500, ...overrides }
+  return { segment: 1, commit: `c${overrides.run}`, metric: 10, metrics: {}, status: "keep", description: `attempt ${overrides.run}`, confidence: null, durationMs: 1500, label: null, proxyValue: null, ...overrides }
 }
 
 function view(overrides: Partial<FrontendExperimentView> = {}): FrontendExperimentView {
@@ -41,8 +41,11 @@ function view(overrides: Partial<FrontendExperimentView> = {}): FrontendExperime
     direction: "lower",
     segment: 1,
     baseline: 12,
+    baselineMeasured: true,
     best: 12,
     confidence: 2.4,
+    noiseFloor: 0.5,
+    proxy: null,
     runCounts: { total: runs.length, kept: 1, discarded: 1, crashed: 0, checksFailed: 0 },
     runs,
     active: true,
@@ -60,6 +63,8 @@ describe("experiment strip", () => {
     assert.match(text, /baseline12 ms/)
     assert.match(text, /2 runs · 1 kept/)
     assert.match(text, /2\.4x/)
+    assert.match(text, /noise floor0\.5 ms/)
+    assert.doesNotMatch(text, /proxy/, "a segment without a proxy shows no proxy standing")
     assert.match(text, /active/)
     assert.equal(mounted.find("experiment-confidence")[0]?.properties.class, "experiment-confidence band-success")
     assert.equal(mounted.find("experiment-runs").length, 0, "the table stays closed until asked")
@@ -67,10 +72,11 @@ describe("experiment strip", () => {
   })
 
   test("pending figures are said, not left blank, before the first measurement", () => {
-    const mounted = mountExperimentStrip(view({ baseline: null, best: null, confidence: null, runs: [], runCounts: { total: 0, kept: 0, discarded: 0, crashed: 0, checksFailed: 0 } }))
+    const mounted = mountExperimentStrip(view({ baseline: null, best: null, confidence: null, noiseFloor: null, runs: [], runCounts: { total: 0, kept: 0, discarded: 0, crashed: 0, checksFailed: 0 } }))
     assert.match(mounted.text(), /bestpending/)
     assert.match(mounted.text(), /baselinepending/)
     assert.match(mounted.text(), /0 runs/)
+    assert.match(mounted.text(), /noise floornot measured/)
     assert.equal(mounted.find("experiment-confidence").length, 0)
     mounted.showDashboard()
     assert.match(mounted.text(), /No runs recorded yet/)
@@ -122,6 +128,32 @@ describe("experiment strip", () => {
     assert.deepEqual(rows[1]?.properties.classList, { "segment-old": true }, "the first-segment row is history")
     assert.deepEqual(rows[0]?.properties.classList, { "segment-old": false })
     assert.match(mounted.text(), /memory 512 MB/)
+    mounted.dispose()
+  })
+
+  test("each run shows its label and proxy score, and the summary shows the proxy standing in place", () => {
+    const runs = [
+      run({ run: 1, metric: 12, proxyValue: 40 }),
+      run({ run: 2, metric: 11, label: "gain", proxyValue: 38 }),
+      run({ run: 3, metric: 12.1, status: "discard", label: "within_noise", proxyValue: 37 }),
+      run({ run: 4, metric: 0, status: "crash" }),
+    ]
+    const mounted = mountExperimentStrip(view({ runs, proxy: { inversions: 0, suspect: false } }))
+    const summary = mounted.find("experiment-inline")[0]
+    assert.ok(summary)
+    assert.match(mounted.text(), /proxy0 inversions/)
+    assert.equal(mounted.find("experiment-proxy-suspect").length, 0)
+    mounted.setView(view({ runs, proxy: { inversions: 2, suspect: true } }))
+    assert.equal(mounted.find("experiment-inline")[0], summary, "a proxy update patches the summary in place")
+    assert.match(mounted.text(), /proxy2 inversions/)
+    assert.equal(mounted.find("experiment-proxy-suspect")[0]?.properties.class, "experiment-proxy-suspect")
+    assert.match(mounted.text(), /Tokenizer speed.*proxy suspect.*best/s, "the suspect marker sits beside the title, ahead of the row that clips")
+
+    mounted.showDashboard()
+    assert.deepEqual(mounted.find("experiment-run-label").map((node) => node.properties.class), ["experiment-run-label label-within_noise", "experiment-run-label label-gain"])
+    assert.match(mounted.text(), /within noise/)
+    assert.match(mounted.text(), /#2.*gain.*proxy 38/s)
+    assert.equal(mounted.find("experiment-run-proxy").length, 3, "the crash run has no proxy score")
     mounted.dispose()
   })
 

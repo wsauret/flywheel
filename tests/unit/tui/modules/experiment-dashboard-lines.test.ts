@@ -9,7 +9,7 @@ import { chunkDisplayWidth } from "../../../../src/tui/transcript/output-blocks/
 const theme = resolveTheme(flywheelTheme, "dark")
 
 function run(overrides: Partial<FrontendExperimentRun> & { run: number }): FrontendExperimentRun {
-  return { segment: 1, commit: "abc1234", metric: 100, metrics: {}, status: "keep", description: `run ${overrides.run}`, confidence: null, durationMs: 1000, ...overrides }
+  return { segment: 1, commit: "abc1234", metric: 100, metrics: {}, status: "keep", description: `run ${overrides.run}`, confidence: null, durationMs: 1000, label: null, proxyValue: null, ...overrides }
 }
 
 function view(overrides: Partial<FrontendExperimentView> = {}): FrontendExperimentView {
@@ -22,8 +22,11 @@ function view(overrides: Partial<FrontendExperimentView> = {}): FrontendExperime
     direction: "lower",
     segment: 1,
     baseline: current[0]?.metric ?? null,
+    baselineMeasured: false,
     best: null,
     confidence: null,
+    noiseFloor: null,
+    proxy: null,
     runCounts: {
       total: current.length,
       kept: current.filter((r) => r.status === "keep").length,
@@ -71,10 +74,12 @@ describe("renderDashboardLines", () => {
     // Runs counts every segment; kept/discarded/crashed count the current one.
     expect(rendered[0]).toBe("  Runs: 5  2 kept  (conf: 2.4×)  1 discarded  1 crashed")
     expect(rendered[1]).toBe("  Baseline: ★ time: 200ms #2")
-    expect(rendered[2]).toBe("  Progress: ★ time: 180ms #3 (-10.0%)")
-    expect(rendered[3]).toBe("")
-    expect(rendered[4]).toMatch(/^ {2}# {2}commit {2}★ time {5}status {9}description$/)
-    expect(rendered[5]).toBe(`  ${"─".repeat(96)}`)
+    expect(rendered[2]).toBe("  Noise floor: not measured")
+    expect(rendered[3]).toBe("  Progress: ★ time: 180ms #3 (-10.0%)")
+    expect(rendered[4]).toBe("")
+    // A legacy history carries no labels, so the label column stays away.
+    expect(rendered[5]).toMatch(/^ {2}# {2}commit {2}★ time {5}status {9}description$/)
+    expect(rendered[6]).toBe(`  ${"─".repeat(96)}`)
 
     const oldRow = lineWith(lines, "(old)")
     expect(text(oldRow)).toMatch(/^ {2}1 {2}\(old\) {3}250ms {6}keep {11}old baseline$/)
@@ -105,6 +110,56 @@ describe("renderDashboardLines", () => {
 
     const pendingBaseline = renderDashboardLines(view({ runs: [run({ run: 1, segment: 0 })], baseline: null }), 100, theme)
     expect(text(lineWith(pendingBaseline, "Baseline:"))).toBe("  Baseline: baseline pending")
+  })
+
+  it("summarizes a measured baseline and its noise floor before the first run, and colors rows against it", () => {
+    const empty = renderDashboardLines(view({ baseline: 200, baselineMeasured: true, noiseFloor: 4, runCounts: { total: 0, kept: 0, discarded: 0, crashed: 0, checksFailed: 0 } }), 80, theme).map(text)
+    expect(empty).toEqual([
+      "  Runs: 0  0 kept  (confidence pending)",
+      "  Baseline: ★ time: 200ms",
+      "  Noise floor: 4ms",
+      "",
+      "  No experiments yet.",
+    ])
+
+    const runs = [
+      run({ run: 1, metric: 210, commit: "aaaaaaa", description: "worse kept", label: "regression" }),
+      run({ run: 2, metric: 190, commit: "bbbbbbb", description: "better", label: "gain" }),
+    ]
+    const lines = renderDashboardLines(view({ runs, baseline: 200, baselineMeasured: true, noiseFloor: 4 }), 120, theme)
+    expect(text(lineWith(lines, "Baseline:"))).toBe("  Baseline: ★ time: 200ms")
+    expect(colorOf(lineWith(lines, "worse kept"), "210ms").equals(theme.error)).toBe(true)
+    expect(colorOf(lineWith(lines, "better"), "190ms").equals(theme.success)).toBe(true)
+  })
+
+  it("labels each full run, shows the noise floor, and adds the proxy column and standing only when a proxy is in use", () => {
+    const runs = [
+      run({ run: 1, metric: 200, commit: "aaaaaaa", description: "baseline", proxyValue: 41 }),
+      run({ run: 2, metric: 180, commit: "bbbbbbb", description: "faster loop", label: "gain", proxyValue: 37.5 }),
+      run({ run: 3, metric: 199, status: "discard", commit: "", description: "tiny tweak", label: "within_noise", proxyValue: 36 }),
+      run({ run: 4, metric: 240, status: "discard", commit: "", description: "slower", label: "regression", proxyValue: 30 }),
+      run({ run: 5, metric: 0, status: "crash", commit: "", description: "exploded" }),
+    ]
+    const lines = renderDashboardLines(view({ runs, noiseFloor: 2.5, proxy: { inversions: 2, suspect: true } }), 120, theme)
+    const noise = lineWith(lines, "Noise floor:")
+    expect(text(noise)).toBe("  Noise floor: 2.50ms  Proxy: 2 inversions  ⚠ suspect")
+    expect(colorOf(noise, "suspect").equals(theme.warning)).toBe(true)
+    expect(colorOf(noise, "2 inversions").equals(theme.warning)).toBe(true)
+
+    expect(text(lineWith(lines, "commit"))).toMatch(/★ time {5}proxy status {9}label {8}description$/)
+    const gain = lineWith(lines, "faster loop")
+    expect(text(gain)).toMatch(/180ms {6}37\.50 keep {11}gain {9}faster loop$/)
+    expect(colorOf(gain, "gain").equals(theme.success)).toBe(true)
+    expect(colorOf(lineWith(lines, "tiny tweak"), "within noise").equals(theme.textMuted)).toBe(true)
+    expect(colorOf(lineWith(lines, "slower"), "regression").equals(theme.error)).toBe(true)
+    expect(text(lineWith(lines, "exploded"))).toMatch(/— {5}crash {10}— {12}exploded$/)
+
+    const trusted = renderDashboardLines(view({ runs, noiseFloor: 2.5, proxy: { inversions: 1, suspect: false } }), 120, theme)
+    expect(text(lineWith(trusted, "Noise floor:"))).toBe("  Noise floor: 2.50ms  Proxy: 1 inversion")
+
+    const noProxy = renderDashboardLines(view({ runs: runs.map((r) => ({ ...r, proxyValue: null })), noiseFloor: 3 }), 120, theme)
+    expect(text(lineWith(noProxy, "Noise floor:"))).toBe("  Noise floor: 3ms")
+    expect(text(lineWith(noProxy, "commit"))).not.toContain("proxy")
   })
 
   it("drops secondary columns from the right when the width is narrow", () => {

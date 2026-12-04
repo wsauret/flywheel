@@ -30,6 +30,8 @@ interface RunExperimentCommandsInput {
   readonly timeoutSeconds?: number
   readonly checksTimeoutSeconds?: number
   readonly run: OwnedCommandRunner
+  /** Ends the running command when it aborts. */
+  readonly signal?: AbortSignal
 }
 
 /** Runs only the commands recorded in an admitted experiment configuration. */
@@ -41,6 +43,7 @@ export async function runExperimentCommands(input: RunExperimentCommandsInput): 
     input.measureCommand,
     input.cwd,
     input.timeoutSeconds ?? DEFAULT_MEASUREMENT_TIMEOUT_SECONDS,
+    input.signal,
   )
   const durationMs = Math.round(performance.now() - started)
   const metrics = Object.fromEntries(parseMetricLines(measurement.stdout))
@@ -72,6 +75,7 @@ export async function runExperimentCommands(input: RunExperimentCommandsInput): 
     input.checksCommand,
     input.cwd,
     input.checksTimeoutSeconds ?? DEFAULT_CHECKS_TIMEOUT_SECONDS,
+    input.signal,
   )
   if (!passed(checks)) {
     return {
@@ -100,9 +104,11 @@ function runRecordedCommand(
   command: string,
   cwd: string,
   timeoutSeconds: number,
+  signal: AbortSignal | undefined,
 ): Promise<OwnedCommandResult> {
   return run(shellCommandInvocation(platform, command), {
     cwd,
+    ...(signal ? { signal } : {}),
     timeoutMs: timeoutSeconds * 1_000,
     maxOutputBytes: MAX_OUTPUT_BYTES,
     outputRetention: "tail",

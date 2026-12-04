@@ -22,6 +22,14 @@ describe("renderExperimentSystemPromptFragment", () => {
       "ideas backlog",
       "what has been tried",
       "Be careful not to overfit to the benchmarks and do not cheat on the benchmarks.",
+      "init_experiment measures the unchanged code",
+      "Do not run or log a baseline yourself",
+      "gain, within noise, or a regression",
+      "simplification: true",
+      "outside the measured tree",
+      "proxy_command",
+      "proxy_files",
+      "suspect",
     ]) {
       expect(fragment).toContain(marker)
     }
