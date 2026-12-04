@@ -27,7 +27,8 @@
           "from": "current segment inferred from initialization position",
           "to": "currentSegment uses the initialized fact's canonical segment",
           "reason": "Durable initialization and run facts already record the segment identity."
-        }
+        },
+        {"from": "ExperimentResult fields", "to": "ExperimentRun adds optional proxy and simplification; ExperimentState adds measuredBaseline, noiseFloor, per-run assessments, proxy references, and proxy inversion state", "reason": "Flywheel measures the noise floor at start and checks the agent's proxy against full measurements (PI-AGENT-146, PI-AGENT-147)."}
       ]
     },
     {
@@ -62,7 +63,9 @@
       "endMarker": "  return direction === \"lower\" ? Math.min(...kept) : Math.max(...kept);",
       "sha256": "b67e1e79bdcd559c2efc791564dcf0d5f5458e97f2b159b79b24e09d1d96cd8b",
       "substitutions": [
-        { "from": "ExperimentResult", "to": "ExperimentRun" }
+        { "from": "ExperimentResult", "to": "ExperimentRun" },
+        {"from": "baseline = first experiment in current segment", "to": "the segment analysis takes the median of the measured baseline samples as its baseline, or the first experiment for a segment recorded before measured baselines", "reason": "The noise floor needs repeated measurements of the unchanged code; older history keeps its first-run baseline (PI-AGENT-147)."},
+        {"from": "findBaselineMetric, findBestMetric, and computeConfidence rescan the segment on every call", "to": "advanceSegment advances one immutable segment analysis per run: baseline, best kept reference, noise floor, proxy standing, and confidence (gain over the noise floor, or the MAD estimate when the floor is unknown)", "reason": "Derived state advances per fact instead of rescanning the segment (ARCH-SUBSTRATE-017), and the log tool reads the same advance the fold replays."}
       ]
     },
     {
@@ -137,7 +140,8 @@
           "to": "ExperimentOperation pending result",
           "reason": "The unlogged result is the operation's pending value, held in its durable hold until log_experiment settles it."
         },
-        { "from": "measurement result without content identity", "to": "pending result bound to isolated Git tree identity before and after commands" }
+        { "from": "measurement result without content identity", "to": "pending result bound to isolated Git tree identity before and after commands" },
+        {"from": "execute runs the benchmark command only", "to": "execute also runs the agent's proxy on the candidate and, for a new proxy identity, on the reference tree in a temporary worktree, and reports the result label and any proxy inversion", "reason": "PI-AGENT-146 and PI-AGENT-147."}
       ]
     },
     {
@@ -154,7 +158,8 @@
           "to": "params must equal the parsed .experiment/charter.md",
           "reason": "The approved charter is the only configuration authority."
         },
-        { "from": "fireHook before", "to": "removed: hooks are not ported" }
+        { "from": "fireHook before", "to": "removed: hooks are not ported" },
+        {"from": "init records configuration only", "to": "init measures the unchanged code baseline_runs times (default 3) and records the configuration and the measured baseline in one commit", "reason": "PI-AGENT-147: the noise floor comes from Flywheel's own repeated measurement, never from an agent-reported number."}
       ]
     },
     {
@@ -172,7 +177,8 @@
         },
         { "from": "state.results.push and .auto/log.jsonl append", "to": "experiment.run.recorded fact settled through record-before-act Git settlement" },
         { "from": "params.commit.slice(0, 7)", "to": "commit \"pending\" until settlement records the kept revision" },
-        { "from": "fireHook after and overlay refresh", "to": "removed: hooks and overlay are not ported" }
+        { "from": "fireHook after and overlay refresh", "to": "removed: hooks and overlay are not ported" },
+        {"from": "keep accepted for any passing result", "to": "keep of a result within the noise floor is refused unless simplification: true; confidence uses the measured noise floor when the segment has one; the result reports the label and the proxy standing", "reason": "PI-AGENT-146 and PI-AGENT-147."}
       ]
     },
     {
@@ -228,7 +234,8 @@
           "from": "segment inferred from initialization position and assigned to each run",
           "to": "initialized and run facts preserve their recorded segment",
           "reason": "The initialized fact is the segment owner, and recorded run facts already carry that identity."
-        }
+        },
+        {"from": "runs appended without assessment", "to": "recordExperimentRun labels each run against the best kept result or the measured baseline and counts proxy inversions before the run can become the reference; recordExperimentBaseline and recordProxyReference fold the new facts", "reason": "Labels, inversions, and suspect state are derived from recorded facts, never stored (PI-AGENT-146, PI-AGENT-147)."}
       ]
     },
     {
@@ -242,7 +249,12 @@
         { "from": "Experiment rules: ${mdPath}", "to": "Experiment rules: .experiment/charter.md is read-only during the loop." },
         { "from": ".auto/ideas.md bullet points", "to": "session checkpoint as working memory" },
         { "from": "${checksPath} exists and runs automatically", "to": "The recorded checks command (${options.checksCommand}) runs automatically" },
-        { "from": "Ideas backlog exists hint", "to": "removed: notes replace the ideas file" }
+        { "from": "Ideas backlog exists hint", "to": "removed: notes replace the ideas file" },
+        {
+          "from": "no baseline, noise-floor, or proxy guidance",
+          "to": "init_experiment measures the baseline and noise floor; results are labeled gain, within noise, or regression; keep within noise needs simplification: true; an optional proxy screens changes and passes proxy_command and proxy_files; a turn never ends on proxy screening alone",
+          "reason": "Flywheel measures the baseline itself, refuses keeps within the noise floor, and checks the agent's proxy against full measurements (PI-AGENT-146, PI-AGENT-147)."
+        }
       ]
     },
     {
@@ -258,7 +270,12 @@
           "to": "Re-read .experiment/charter.md after compaction and recover the theme ledger, ideas backlog, and prior attempts from the session checkpoint",
           "reason": "There is no deterministic compaction summary, so the resume text names the durable sources instead."
         },
-        { "from": "pendingResumeTimer and pi.sendUserMessage", "to": "experiment.resumed fact plus enqueueSilentSystem runtime notification" }
+        { "from": "pendingResumeTimer and pi.sendUserMessage", "to": "experiment.resumed fact plus enqueueSilentSystem runtime notification" },
+        {
+          "from": "pick the most promising hypothesis, then call run_experiment + log_experiment",
+          "to": "pick the most promising hypothesis, screen it with your proxy if you use one, then call run_experiment + log_experiment",
+          "reason": "The agent may screen changes with its own proxy and send only promising milestones to a full measurement (PI-AGENT-146)."
+        }
       ]
     },
     {
@@ -275,7 +292,8 @@
           "to": "plus measure_command, checks_command, work_dir, max_iterations, protected_paths, sealed_paths",
           "reason": "init_experiment must restate the whole charter so the fact records the admitted configuration."
         },
-        { "from": "Actionable Side Information — structured", "to": "Actionable Side Information - structured" }
+        { "from": "Actionable Side Information — structured", "to": "Actionable Side Information - structured" },
+        {"from": "InitParams, RunParams, and LogParams without baseline, proxy, or simplification fields", "to": "init baseline_runs, run proxy_command and proxy_files, log simplification", "reason": "PI-AGENT-146 and PI-AGENT-147."}
       ]
     },
     {
@@ -301,7 +319,12 @@
         { "from": "Autoresearch mode active. ${trimmedArgs} ${BENCHMARK_GUARDRAIL}", "to": "EXPERIMENT_START_CONTEXT: Experiment mode active. Read .experiment/charter.md, then call init_experiment ..." },
         { "from": "/skill:autoresearch-create fallback when no prompt.md exists", "to": "start refuses without a committed charter; design dispatches /experiment-charter <goal>" },
         { "from": "recordAutoresearchActivation and setAutoresearchMode", "to": "activate(workDir) experiment.mode.changed fact" },
-        { "from": "fireHook before activation steer", "to": "removed: hooks are not ported" }
+        { "from": "fireHook before activation steer", "to": "removed: hooks are not ported" },
+        {
+          "from": "the agent runs and logs a baseline run",
+          "to": "init_experiment measures the baseline and noise floor; the agent then makes its first change and calls run_experiment",
+          "reason": "Flywheel measures the unchanged code baseline_runs times at initialization (PI-AGENT-147)."
+        }
       ]
     },
     {
@@ -327,6 +350,8 @@
       "endMarker": "    lines.push(truncateToWidth(rowLine, width));\n  }",
       "sha256": "2fb4a31d950a7fc2d7d2be06708af2715f0b325f42beb73aad8f6a956eecc702",
       "substitutions": [
+        { "from": "Runs, Baseline, and Progress summary lines", "to": "Runs, Baseline, Noise floor (or not measured) with proxy inversions and suspect marker, and Progress summary lines", "reason": "PI-AGENT-146 and PI-AGENT-147 require every client to show the noise floor, the proxy inversion count, and the suspect state." },
+        { "from": "columns # commit primary secondaries status description", "to": "columns # commit primary [proxy] secondaries status label description; the proxy column is shown only when the view has a proxy or a run has a proxy score", "reason": "PI-AGENT-146 and PI-AGENT-147 require each full run's label and proxy score; both columns are fixed-width so the secondary columns still drop from the right first." },
         { "from": "ExperimentState from the in-memory runtime", "to": "FrontendExperimentView from the protocol experiment view" },
         { "from": "pi TUI theme helpers", "to": "@opentui/core TextChunk styling with TuiTheme colors" },
         { "from": "Autoresearch dashboard title", "to": "Experiment dashboard title" }
@@ -351,7 +376,8 @@
           "to": "skill tool action child-run with skill_id experiment-finalize and script finalize.sh",
           "reason": "The bundled script runs only through the granted child-run authority, never a path the model composes."
         },
-        { "from": "approval then rerun of the grouping", "to": "freeze rule: the approved groups JSON is run exactly, never recomputed" }
+        { "from": "approval then rerun of the grouping", "to": "freeze rule: the approved groups JSON is run exactly, never recomputed" },
+        { "from": "analyze, group, and run the finalizer", "to": "Step 1 audits first: the auditor-brief child-run renders the exact auditor brief from references/gaming-audit.md and the final commit, a read-only explorer dispatched with that brief unchanged reviews the combined kept diff against the gaming list and the charter, the audit child-run takes the union of the findings of every completed read-only auditor of this session whose prompt equals that brief, refuses while one has not completed, and reruns measure and checks in a clean temporary worktree; finalize.sh runs only after a clean audit or the person's /experiment override, and only when the union of the groups rebuilds the audited tree; later steps are renumbered", "reason": "PI-AGENT-148: an independent audit precedes any experiment branch, and only the person overrides a finding." }
       ]
     },
     {
@@ -419,13 +445,28 @@
     },
     {
       "source": "inspiration/pi-autoresearch/skills/autoresearch-create/SKILL.md",
-      "target": "src/orchestration/modules/experiments/definitions/skills/experiment-charter/SKILL.md",
+      "target": "src/orchestration/modules/experiments/definitions/skills/experiment-charter/references/loop-rules.md",
       "startMarker": "## Loop Rules",
       "endMarker": "Keep going until interrupted.",
       "sha256": "8562a76c6b7dde34705962952163c7128e5462651fcd36e3281cb9c4b4af8df3",
       "substitutions": [
         { "from": ".auto paths", "to": ".experiment paths" },
-        { "from": ".auto/log.jsonl", "to": "recorded run facts" }
+        { "from": ".auto/log.jsonl", "to": "recorded run facts" },
+        {
+          "from": "After 3 or more runs, log_experiment reports a confidence score; below 1.0x consider re-running; the score is advisory",
+          "to": "the confidence score is the best kept gain as a multiple of the noise floor that init_experiment measured",
+          "reason": "Flywheel measures the noise floor on the unchanged code at initialization and enforces it at keep (PI-AGENT-147)."
+        },
+        {
+          "from": "keep a genuine simplification at equal performance",
+          "to": "a result within noise keeps only as a genuine simplification with simplification: true",
+          "reason": "log_experiment refuses a keep within the noise floor unless the agent marks a simplification (PI-AGENT-147)."
+        },
+        {
+          "from": "no proxy rules",
+          "to": "added proxy screening and milestone rules: build the proxy outside the measured tree, send only promising milestones to run_experiment, pass proxy_command and proxy_files, rebuild or stop a suspect proxy",
+          "reason": "The agent may screen changes with its own fast proxy, and Flywheel checks it against full measurements (PI-AGENT-146)."
+        }
       ]
     },
     {

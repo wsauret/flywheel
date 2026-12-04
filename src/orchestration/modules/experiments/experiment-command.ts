@@ -3,7 +3,7 @@ import type { CommandMethod, CommandPrompt } from "../../app-service/definitions
 import type { ExperimentSnapshot } from "./state/projection.js"
 import { parseExperimentCharter } from "./charter.js"
 
-const USAGE = "Usage: /experiment [design <goal>|start|off|clear [discard]|finalize|dashboard]"
+const USAGE = "Usage: /experiment [design <goal>|start|off|clear [discard]|finalize|override|dashboard]"
 const HELP = [
   USAGE,
   "",
@@ -12,13 +12,16 @@ const HELP = [
   "off leaves experiment mode.",
   "clear leaves experiment mode and clears its selected working directory.",
   "clear discard also discards an interrupted experiment operation and leaves the worktree as it is.",
-  "finalize turns the kept experiments into clean, reviewable branches.",
+  "finalize leaves experiment mode, audits the kept experiments, and turns them into clean, reviewable branches.",
+  "override overrides the findings that stand on the newest finalize audit, so finalize can create its branches.",
   "dashboard opens the experiment dashboard.",
 ].join("\n")
 
 const EXPERIMENT_START_CONTEXT = [
   "Experiment mode active.",
-  "Read .experiment/charter.md, then call init_experiment with the charter's values, run the baseline with run_experiment, log it, and loop.",
+  "Read .experiment/charter.md, then call init_experiment with the charter's values.",
+  "init_experiment measures the unchanged code to set the baseline and the noise floor; set a lower baseline_runs only for a slow measurement.",
+  "Then make your first change, call run_experiment, log it, and loop.",
   "You must call run_experiment exactly once before each log_experiment. Do not run the measure or checks commands yourself.",
 ].join(" ")
 
@@ -37,6 +40,8 @@ export interface ExperimentCommandDeps {
   readonly startMethod: (input: CommandMethod) => Promise<CommandOutcome>
   readonly interrupt: () => void
   readonly interruption: () => Promise<string | undefined>
+  /** The person's override of the standing findings of the newest finalize audit. */
+  readonly overrideAudit: () => { readonly commit: string; readonly findings: readonly string[] } | undefined
 }
 
 const HANDLED: CommandOutcome = { kind: "none" }
@@ -65,7 +70,21 @@ export async function executeExperimentCommand(argument: string | undefined, dep
     if (!goal) return refused("Usage: /experiment design <goal>")
     return deps.startMethod({ skill: "experiment-charter", label: "/experiment design", args: goal })
   }
-  if (raw === "finalize") return deps.startMethod({ skill: "experiment-finalize", label: "/experiment finalize" })
+  if (raw === "finalize") {
+    // The loop ends first, as `off` ends it: its policy refuses the read-only
+    // auditor the finalize method dispatches.
+    const mode = (await deps.snapshot())?.mode
+    if (mode?.active) {
+      await deps.stop(mode.workDir, false)
+      deps.interrupt()
+    }
+    return deps.startMethod({ skill: "experiment-finalize", label: "/experiment finalize" })
+  }
+  if (raw === "override") {
+    const overridden = deps.overrideAudit()
+    if (!overridden) return refused("No finalize audit finding stands.")
+    return { kind: "message", message: [`Overrode the audit findings on ${overridden.commit}:`, ...overridden.findings.map((finding) => `- ${finding}`)].join("\n") }
+  }
   if (raw !== "start") return refused(USAGE)
   const interruption = await deps.interruption()
   if (interruption) return refused(interruption)

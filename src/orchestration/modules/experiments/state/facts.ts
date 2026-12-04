@@ -21,6 +21,7 @@ const ExperimentResumeReasonSchema = Schema.Union([
 const StringListSchema = Schema.Array(Schema.String)
 const FiniteNumberRecordSchema = Schema.Record(Schema.String, Schema.Finite)
 const UnknownRecordSchema = Schema.Record(Schema.String, Schema.Unknown)
+const ProxyValueSchema = Schema.Struct({ identity: Schema.String, value: Schema.Finite })
 
 const ExperimentModeChangedFactSchema = defineFact({
   type: "experiment.mode.changed",
@@ -66,6 +67,36 @@ const ExperimentRunRecordedFactSchema = defineFact({
     asi: Schema.optionalKey(UnknownRecordSchema),
     confidence: Schema.NullOr(Schema.Finite),
     durationMs: Schema.NullOr(Schema.Finite),
+    // Runs recorded before 2026-12-04 omit proxy and simplification; they decode unchanged. Remove this note after 2027-06-04.
+    proxy: Schema.optionalKey(ProxyValueSchema),
+    simplification: Schema.optionalKey(Schema.Literal(true)),
+  }),
+})
+
+/** The unchanged code measured several times when a segment starts. A segment
+ *  without this fact started before Flywheel measured baselines. */
+const ExperimentBaselineMeasuredFactSchema = defineFact({
+  type: "experiment.baseline.measured",
+  version: 1,
+  actor: Schema.Literal("flywheel"),
+  payload: Schema.Struct({
+    segment: Schema.Int,
+    commit: Schema.String,
+    samples: Schema.Array(Schema.Finite).check(Schema.isMinLength(1)),
+  }),
+})
+
+/** The proxy value of a reference tree (the best kept commit, or the baseline
+ *  commit) on one proxy identity, measured when that identity first meets it. */
+const ExperimentProxyMeasuredFactSchema = defineFact({
+  type: "experiment.proxy.measured",
+  version: 1,
+  actor: Schema.Literal("flywheel"),
+  payload: Schema.Struct({
+    segment: Schema.Int,
+    commit: Schema.String,
+    identity: Schema.String,
+    value: Schema.Finite,
   }),
 })
 
@@ -84,6 +115,8 @@ export const ExperimentFactSchemas = [
   ExperimentInitializedFactSchema,
   ExperimentRunRecordedFactSchema,
   ExperimentResumedFactSchema,
+  ExperimentBaselineMeasuredFactSchema,
+  ExperimentProxyMeasuredFactSchema,
 ] as const
 
 const ExperimentFactSchema = Schema.Union(ExperimentFactSchemas)
@@ -91,6 +124,8 @@ const ExperimentFactSchema = Schema.Union(ExperimentFactSchemas)
 export type ExperimentFact = typeof ExperimentFactSchema.Type
 export type ExperimentInitializedFact = Extract<ExperimentFact, { type: "experiment.initialized" }>
 export type ExperimentRunRecordedFact = Extract<ExperimentFact, { type: "experiment.run.recorded" }>
+export type ExperimentBaselineMeasuredFact = Extract<ExperimentFact, { type: "experiment.baseline.measured" }>
+export type ExperimentProxyMeasuredFact = Extract<ExperimentFact, { type: "experiment.proxy.measured" }>
 
 export function parseExperimentFact(value: unknown): ExperimentFact {
   return Schema.decodeUnknownSync(ExperimentFactSchema, { onExcessProperty: "error" })(value)

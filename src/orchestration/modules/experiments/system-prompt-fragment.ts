@@ -16,6 +16,9 @@ export function renderExperimentSystemPromptFragment(
     "\nExperiment rules: .experiment/charter.md is read-only during the loop. Read this file at the start of every session and after compaction." +
     "\nUse the session checkpoint as working memory for the theme ledger, ideas backlog, and what has been tried. Do not create parallel .auto files or JSONL state." +
     `\n${BENCHMARK_GUARDRAIL}` +
+    "\ninit_experiment measures the unchanged code to set the baseline and the noise floor. Do not run or log a baseline yourself: after init_experiment, make your first change and call run_experiment." +
+    "\nrun_experiment labels each full result as a gain, within noise, or a regression against the best kept result. log_experiment refuses to keep a result within noise unless you set simplification: true, and you set it only for a genuine simplification." +
+    "\nYou may screen changes yourself with your own fast proxy measure, built outside the measured tree. Send only promising milestones to run_experiment; only a full measurement can keep. While you use a proxy, pass proxy_command and proxy_files on every run_experiment call. When Flywheel reports the proxy as suspect, rebuild it or stop using it. End every turn with a run_experiment + log_experiment cycle, never with proxy screening alone: the loop resumes only after a turn that ran an experiment." +
     "\nIf the user sends a follow-on message while an experiment is running, finish the current run_experiment + log_experiment cycle first, then address their message in the next iteration."
 
   if (options.checksCommand !== null) {

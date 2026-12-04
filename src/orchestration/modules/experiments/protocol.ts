@@ -9,6 +9,7 @@ import { experimentsRuntime } from "./runtime.js"
 import type { ChatRunner } from "../../chat/runner-types.js"
 import type { ExperimentOperationState, ExperimentOperationView } from "./operation-owner.js"
 import { createExperimentProjection, EXPERIMENT_FACT_TYPES, type ExperimentProjection, type ExperimentSnapshot } from "./state/projection.js"
+import { isProxySuspect } from "./state/result-analysis.js"
 import type { SessionEntry, SessionStoreReader } from "../../session-store/types.js"
 
 const experimentViewCursor = (sessionId: string) => sessionDomainCursor("experiment_view", sessionId)
@@ -253,6 +254,7 @@ function experimentViewFromSnapshot(snapshot: ExperimentSnapshot, running: boole
   const configuration = snapshot.configuration
   if (!configuration && !snapshot.mode.active) return null
   const runs = snapshot.runs.map(toFrontendRun)
+  const { analysis } = snapshot
   const current = runs.filter((run) => run.segment === snapshot.currentSegment)
   return {
     name: configuration?.name ?? null,
@@ -260,9 +262,12 @@ function experimentViewFromSnapshot(snapshot: ExperimentSnapshot, running: boole
     secondaryMetrics: snapshot.secondaryMetrics.map((metric) => ({ name: metric.name, unit: metric.unit })),
     direction: configuration?.direction ?? "lower",
     segment: snapshot.currentSegment,
-    baseline: snapshot.baselineMetric,
-    best: snapshot.bestMetric,
-    confidence: snapshot.confidence,
+    baseline: analysis.baseline,
+    baselineMeasured: analysis.measuredBaseline !== null,
+    best: analysis.best,
+    confidence: analysis.confidence,
+    noiseFloor: analysis.noiseFloor,
+    proxy: analysis.proxy.used ? { inversions: analysis.proxy.inversions, suspect: isProxySuspect(analysis.proxy) } : null,
     runCounts: {
       total: current.length,
       kept: current.filter((run) => run.status === "keep").length,
@@ -287,6 +292,8 @@ function toFrontendRun(run: ExperimentSnapshot["runs"][number]): FrontendExperim
     description: run.description,
     confidence: run.confidence,
     durationMs: run.durationMs,
+    label: run.assessment?.label ?? null,
+    proxyValue: run.proxy?.value ?? null,
   }
 }
 
@@ -309,6 +316,7 @@ function sameView(a: FrontendExperimentView, b: FrontendExperimentView): boolean
   if (a === b) return true
   if (a.name !== b.name || a.active !== b.active || a.running !== b.running || a.segment !== b.segment) return false
   if (a.baseline !== b.baseline || a.best !== b.best || a.confidence !== b.confidence || a.direction !== b.direction) return false
+  if (a.noiseFloor !== b.noiseFloor || a.proxy?.inversions !== b.proxy?.inversions || a.proxy?.suspect !== b.proxy?.suspect) return false
   if (a.metric.name !== b.metric.name || a.metric.unit !== b.metric.unit) return false
   if (a.secondaryMetrics.length !== b.secondaryMetrics.length || a.runs.length !== b.runs.length) return false
   if (!a.secondaryMetrics.every((metric, index) => metric.name === b.secondaryMetrics[index]?.name && metric.unit === b.secondaryMetrics[index]?.unit)) return false
@@ -317,5 +325,6 @@ function sameView(a: FrontendExperimentView, b: FrontendExperimentView): boolean
     return other !== undefined && run.run === other.run && run.segment === other.segment && run.commit === other.commit
       && run.metric === other.metric && run.status === other.status && run.description === other.description
       && run.confidence === other.confidence && run.durationMs === other.durationMs
+      && run.label === other.label && run.proxyValue === other.proxyValue
   })
 }

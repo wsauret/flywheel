@@ -30,7 +30,7 @@ const capabilities = {
 } as const
 const experimentView = {
   name: null, metric: { name: "duration", unit: "ms" }, secondaryMetrics: [], direction: "lower", segment: 0,
-  baseline: null, best: null, confidence: null,
+  baseline: null, baselineMeasured: false, best: null, confidence: null, noiseFloor: null, proxy: null,
   runCounts: { total: 0, kept: 0, discarded: 0, crashed: 0, checksFailed: 0 }, runs: [], active: false, running: false,
 } as const
 const notification = {

@@ -1,3 +1,4 @@
+import { emptySegmentAnalysis, withMeasuredBaseline, withProxyReference } from "../../../../../../src/orchestration/modules/experiments/state/result-analysis.js"
 import { expect, test } from "bun:test"
 import { createLogExperimentTool } from "../../../../../../src/orchestration/modules/experiments/tools/log-experiment.js"
 import { keepExperimentChanges } from "../../../../../../src/orchestration/modules/experiments/git/git-operations.js"
@@ -32,9 +33,7 @@ const snapshot: ExperimentSnapshot = {
   currentSegment: 0,
   secondaryMetrics: [],
   resumedTurns: 0,
-  baselineMetric: null,
-  bestMetric: null,
-  confidence: null,
+  analysis: emptySegmentAnalysis(0, "lower"),
   protectedPaths: [],
   sealedPaths: [],
   guardRevision: 2,
@@ -142,12 +141,63 @@ test("preserves measured metrics and ASI, derives analysis, and deactivates at t
   expect(state.snapshot()).toEqual({ status: "idle" })
 })
 
+const measuredSnapshot: ExperimentSnapshot = {
+  ...snapshot,
+  configuration: { ...configuration, maxIterations: null },
+  analysis: withProxyReference(withMeasuredBaseline(emptySegmentAnalysis(0, "lower"), { commit: "abc1234", samples: [7, 9, 8] }), "abc1234", "p1", 5),
+}
+
+test("refuses to keep a result within the noise floor unless the change is a simplification, which the run fact records", async () => {
+  const state = await pending()
+  const settled: ExperimentRunRecordedFact[] = []
+  const tool = createLogExperimentTool({
+    replay: async () => measuredSnapshot,
+    operation: state,
+    captureTree: async () => "measured-tree",
+    settle: async (_cwd, fact) => { settled.push(fact) },
+  })
+
+  const refused = await tool.execute({ metric: 8, status: "keep", description: "same speed" }, context)
+
+  expect(refused.outcome).toBe("error")
+  expect(refused.content).toContain("Cannot keep a result within the noise floor")
+  expect(state.snapshot().status).toBe("pending")
+
+  const kept = await tool.execute({ metric: 8, status: "keep", description: "simpler", simplification: true }, context)
+
+  expect(kept.outcome).toBe("ok")
+  expect(JSON.parse(String(kept.content))).toMatchObject({ baseline: 8, best: 8, label: "within_noise", noise_floor: 2 })
+  expect(settled.map((fact) => fact.payload.simplification)).toEqual([true])
+})
+
+test("records the pending proxy value and tells the agent when the proxy inverted and is suspect", async () => {
+  const state = testExperimentOperation()
+  await state.begin(async () => ({ command: "measure" }))
+  await state.measured({ status: "passed", metrics: { latency: 11 }, durationMs: 5, measuredTree: "measured-tree", resultTree: "measured-tree", proxy: { identity: "p1", value: 4 } })
+  const settled: ExperimentRunRecordedFact[] = []
+  const tool = createLogExperimentTool({
+    replay: async () => measuredSnapshot,
+    operation: state,
+    captureTree: async () => "measured-tree",
+    settle: async (_cwd, fact) => { settled.push(fact) },
+  })
+
+  const response = await tool.execute({ metric: 11, status: "discard", description: "slower" }, context)
+
+  expect(settled[0]?.payload.proxy).toEqual({ identity: "p1", value: 4 })
+  expect(JSON.parse(String(response.content))).toMatchObject({
+    label: "regression",
+    proxy: { identity: "p1", value: 4, inversion: true, inversions: 1, suspect: true },
+  })
+})
+
 test("a restart after measurement refuses log without deleting or replaying the checkpoint", async () => {
   const checkpoint: InFlightRecord = { kind: EXPERIMENT_OPERATION_KIND, key: "run", payload: { state: "running" }, raw: "{}" }
   let settled = false
   const tool = createLogExperimentTool({
     replay: async () => snapshot,
     operation: createExperimentOperation({
+      dropInFlight: async () => {},
       listInFlight: async () => [checkpoint],
       putInFlight: async () => { throw new Error("must not redispatch") },
       record: async () => { throw new Error("must not record") },

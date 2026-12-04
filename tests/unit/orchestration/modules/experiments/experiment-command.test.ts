@@ -64,6 +64,7 @@ function harness(overrides: Partial<ExperimentCommandDeps> = {}) {
     startMethod: async (input: CommandMethod): Promise<CommandOutcome> => { methods.push(input); return { kind: "none" } },
     interrupt: () => { interrupted = true },
     interruption: async () => undefined,
+    overrideAudit: (): ReturnType<ExperimentCommandDeps["overrideAudit"]> => undefined,
     ...overrides,
   }
   return { deps, facts, prompts, methods, stops, interrupted: () => interrupted }
@@ -82,6 +83,27 @@ describe("experiment command", () => {
     const h = harness()
     expect(await executeExperimentCommand("finalize", h.deps)).toEqual({ kind: "none" })
     expect(h.methods).toEqual([{ skill: "experiment-finalize", label: "/experiment finalize" }])
+
+    expect(h.stops).toEqual([])
+  })
+
+  test("finalize ends an active loop through its owner before it starts the finalize method", async () => {
+    const order: string[] = []
+    const active = harness({
+      snapshot: async () => ({ mode: { active: true, workDir: "/repo" } }),
+      stop: async (workDir, discard) => { order.push(`stop:${workDir}:${discard}`) },
+      interrupt: () => { order.push("interrupt") },
+      startMethod: async (input) => { order.push(`start:${input.skill}`); return { kind: "none" } },
+    })
+    expect(await executeExperimentCommand("finalize", active.deps)).toEqual({ kind: "none" })
+    expect(order).toEqual(["stop:/repo:false", "interrupt", "start:experiment-finalize"])
+  })
+
+  test("override answers the findings it overrode, and refuses when none stands", async () => {
+    const none = harness()
+    expect(await executeExperimentCommand("override", none.deps)).toEqual({ kind: "warning", message: "No finalize audit finding stands." })
+    const standing = harness({ overrideAudit: () => ({ commit: "abc", findings: ["Review: special case"] }) })
+    expect(await executeExperimentCommand("override", standing.deps)).toEqual({ kind: "message", message: "Overrode the audit findings on abc:\n- Review: special case" })
   })
 
   test("start validates the approved charter and records mode before the prompt", async () => {
@@ -94,6 +116,9 @@ describe("experiment command", () => {
     expect(await executeExperimentCommand("start", h.deps)).toEqual({ kind: "none" })
     expect(order).toEqual(["mode", "prompt"])
     expect(prompts).toEqual([{ text: expect.any(String), label: "/experiment start", context: expect.any(String) }])
+    expect(prompts[0]?.context).toContain("init_experiment measures the unchanged code")
+    expect(prompts[0]?.context).toContain("make your first change, call run_experiment")
+    expect(prompts[0]?.context).not.toContain("run the baseline")
   })
 
   test("start refuses invalid state and off and clear preserve distinct workDir semantics", async () => {
@@ -124,8 +149,8 @@ describe("experiment command", () => {
     const help = await executeExperimentCommand(undefined, h.deps)
     expect(help.kind).toBe("message")
     expect(help.kind === "message" ? help.message : "").toContain("Usage: /experiment")
-    expect(help.kind === "message" ? help.message : "").toContain("finalize turns the kept experiments into clean, reviewable branches.")
-    expect(await executeExperimentCommand("wat", h.deps)).toEqual({ kind: "warning", message: "Usage: /experiment [design <goal>|start|off|clear [discard]|finalize|dashboard]" })
+    expect(help.kind === "message" ? help.message : "").toContain("override overrides the findings that stand on the newest finalize audit")
+    expect(await executeExperimentCommand("wat", h.deps)).toEqual({ kind: "warning", message: "Usage: /experiment [design <goal>|start|off|clear [discard]|finalize|override|dashboard]" })
     expect(await executeExperimentCommand("dashboard", h.deps)).toEqual({ kind: "open", surface: "experiment-dashboard" })
   })
 })

@@ -259,7 +259,7 @@ describe("bundled skill packages", () => {
     const finalize = bundled.get("experiment-finalize");
 
     expect(charter?.resources.map((resource) => resource.path)).toEqual(["references/loop-rules.md", "references/scripts.md"]);
-    expect(finalize?.resources.map((resource) => resource.path)).toEqual(["finalize.sh", "references/groups-json.md"]);
+    expect(finalize?.resources.map((resource) => resource.path)).toEqual(["finalize.sh", "references/gaming-audit.md", "references/groups-json.md"]);
     // Each package ships in the bundle of the module whose tools it runs, so it leaves with that module.
     for (const [skill, bundle] of [[charter, "experiments"], [finalize, "experiments"], [bundled.get("workflow-authoring"), "workflows-bundle"]] as const) {
       expect(skill?.source.kind === "filesystem" ? skill.source.bundle : undefined).toBe(bundle);

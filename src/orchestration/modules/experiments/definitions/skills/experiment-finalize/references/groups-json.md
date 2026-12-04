@@ -25,3 +25,4 @@ Rules the script enforces:
 - `last_commit` is the last kept commit of the group in application order; groups are applied to the merge-base in list order.
 - No two groups may share a file. The script validates this and fails naming the file.
 - Each group becomes one branch named `experiment/<goal>/<n>-<slug>` from `base`, and the union of all branches must reproduce `final_tree` outside `.experiment/`.
+- `final_tree` is the HEAD that Step 1 audited. Flywheel refuses the run when no audit of it exists, while one of its findings stands that the person did not override with `/experiment override`, and when the union of the groups does not rebuild `final_tree`; it checks the union before any branch exists.

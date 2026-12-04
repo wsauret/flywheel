@@ -22,8 +22,8 @@ const noopOutputProjection = { flush: async (_sessionId: string) => {}, watch: (
 function view(running: boolean): FrontendExperimentView {
   return {
     name: "speed", metric: { name: "latency_ms", unit: "ms" }, secondaryMetrics: [], direction: "lower", segment: 0,
-    baseline: 10, best: 9, confidence: null, runCounts: { total: 1, kept: 1, discarded: 0, crashed: 0, checksFailed: 0 },
-    runs: [{ run: 1, segment: 0, commit: "abc", metric: 9, metrics: {}, status: "keep", description: "kept", confidence: null, durationMs: 120 }],
+    baseline: 10, baselineMeasured: false, best: 9, confidence: null, noiseFloor: null, proxy: null, runCounts: { total: 1, kept: 1, discarded: 0, crashed: 0, checksFailed: 0 },
+    runs: [{ run: 1, segment: 0, commit: "abc", metric: 9, metrics: {}, status: "keep", description: "kept", confidence: null, durationMs: 120, label: null, proxyValue: null }],
     active: true, running,
   }
 }
