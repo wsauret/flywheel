@@ -1,15 +1,12 @@
 import type { Database } from "bun:sqlite"
 import type { ConversationSearchIndex } from "../../../infra/substrate/store/conversation-fts.js"
-import { parseProjectionFact } from "../../../infra/substrate/projection/event-projection.js"
-import { CorruptEventRowError, type AsyncEventStateReadSurface, type StoredFact } from "../../../infra/substrate/store/event-store-types.js"
+import type { AsyncEventStateReadSurface } from "../../../infra/substrate/store/event-store-types.js"
 
-import { countTranscriptIndex, indexedToolUseId, rankConversationsByBestMessage, searchTranscriptIndex, type TranscriptIndexHit } from "../../../infra/substrate/store/conversation-recall-search.js"
+import { buildFtsMatch, countTranscriptIndex, indexedToolUseId, rankConversationsByBestMessage, searchTranscriptIndex, typedWordIsPrefix, type TranscriptIndexHit } from "../../../infra/substrate/store/conversation-recall-search.js"
 import type { ChatSearchRequest, ChatSearchResult, FoundChat, TranscriptSearchHit, TranscriptSearchRequest, TranscriptSearchResult } from "../../../protocol/transcript/transcript-protocol-types.js"
 import type { ReplayedSession } from "../metadata/schemas.js"
 import { contentSearchable } from "../../../protocol/client/chat/search/chat-content-search.js"
-import { buildFtsMatch, typedWordIsPrefix } from "./conversation-recall.js"
-import { parseConversationCheckpointFact } from "../persistence/conversation-checkpoint-facts.js"
-import { parseConversationTreeFact } from "../conversation/conversation-facts.js"
+import { describeChats } from "./chat-descriptions.js"
 
 /** Transcript search for people, over the same index the agent's recall tool
  *  reads: every committed chat entry of every session in the project, kept
@@ -19,9 +16,6 @@ import { parseConversationTreeFact } from "../conversation/conversation-facts.js
 const TRANSCRIPT_SEARCH_PAGE_SIZE = 20
 /** The most chats that one chat search answers: one screen of a session list. */
 const CHAT_SEARCH_LIMIT = 20
-/** The entry batches of a found chat that one read takes, newest first, while its final message is looked for. */
-const CHAT_SEARCH_TAIL_BATCHES = 8
-const EXCERPT_CHARS = 300
 
 export interface TranscriptSearchService {
   search(request: TranscriptSearchRequest): Promise<TranscriptSearchResult>
@@ -35,11 +29,15 @@ export interface TranscriptSearchService {
   findChats(request: ChatSearchRequest, signal?: AbortSignal): Promise<ChatSearchResult>
 }
 
-interface TranscriptSearchSession {
+/** A session of the metadata catalog as a search reads it. */
+export interface TranscriptSearchSession {
   readonly id: string
   readonly conversationId: string
   readonly name?: string
   readonly kind: ReplayedSession["kind"]
+  readonly createdAt?: string
+  /** ISO time of its newest metadata change, such as a turn's lifecycle change. */
+  readonly lastUpdated: string
 }
 
 interface TranscriptSearchDeps {
@@ -53,7 +51,11 @@ interface TranscriptSearchDeps {
 /** The sessions of a metadata catalog that a search reads: every session with a conversation. */
 export function searchableSessions(sessions: readonly { readonly id: string; readonly data: ReplayedSession }[]): TranscriptSearchSession[] {
   return sessions.flatMap(({ id, data }) => data.kind !== "workflow"
-    ? [{ id, conversationId: data.conversationId, kind: data.kind, ...(data.name === undefined ? {} : { name: data.name }) }]
+    ? [{
+      id, conversationId: data.conversationId, kind: data.kind, lastUpdated: data.lastUpdated,
+      ...(data.name === undefined ? {} : { name: data.name }),
+      ...(data.createdAt === undefined ? {} : { createdAt: data.createdAt }),
+    }]
     : [])
 }
 
@@ -121,89 +123,17 @@ export function createTranscriptSearch(deps: TranscriptSearchDeps): TranscriptSe
       .flatMap((hit) => { const chat = chats.get(hit.conversationId); return chat ? [{ chat, entryId: hit.entryId, snippet: hit.snippet }] : [] })
     signal?.throwIfAborted()
     if (found.length === 0) return { chats: [] }
-    const [checkpoints, tails] = await Promise.all([
-      deps.source.readSlice({ aggregateIds: found.map(({ chat }) => `session:${chat.id}`), types: ["conversation.checkpoint.updated"], order: "desc", limitPerAggregate: 1, limit: found.length }, true),
-      deps.source.readSlice({ aggregateIds: found.map(({ chat }) => `conversation:${chat.conversationId}`), types: ["chat.entries.appended"], order: "desc", limitPerAggregate: CHAT_SEARCH_TAIL_BATCHES, limit: found.length * CHAT_SEARCH_TAIL_BATCHES }, true),
-    ])
-    const states = checkpointStates(checkpoints.facts)
-    const batches = Map.groupBy(tails.facts, (fact) => fact instanceof CorruptEventRowError ? fact.row.aggregateId : fact.aggregateId)
+    const descriptions = await describeChats(deps.source, found.map(({ chat }) => chat), { checkpoints: true }, signal)
     return {
-      chats: await Promise.all(found.map(async ({ chat, entryId, snippet }): Promise<FoundChat> => {
-        const aggregateId = `conversation:${chat.conversationId}`
-        const newest = batches.get(aggregateId) ?? []
-        const lastActivityAt = newest.find((fact): fact is StoredFact => !(fact instanceof CorruptEventRowError))?.timestamp
-        const state = states.get(chat.conversationId)
-        const final = state === undefined ? newestFinalText(newest) ?? await olderFinalText(aggregateId, newest, signal) : undefined
-        const excerpt = state !== undefined ? { source: "checkpoint" as const, text: excerptOf(state) } : final !== undefined ? { source: "final" as const, text: excerptOf(final) } : undefined
+      chats: found.map(({ chat, entryId, snippet }, index): FoundChat => {
+        // SAFETY: describeChats answers one description for each chat, in order.
+        const { lastActivityAt, excerpt } = descriptions[index]!
         return { sessionId: chat.id, ...(lastActivityAt === undefined ? {} : { lastActivityAt }), entryId, snippet, ...(excerpt ? { excerpt } : {}) }
-      })),
+      }),
     }
-  }
-
-  /** The newest final message before `newest`, the chat's newest batches, read one bounded page at a time until one
-   *  is found or the history ends. */
-  async function olderFinalText(aggregateId: string, newest: readonly (StoredFact | CorruptEventRowError)[], signal: AbortSignal | undefined): Promise<string | undefined> {
-    let page = newest
-    while (page.length === CHAT_SEARCH_TAIL_BATCHES) {
-      signal?.throwIfAborted()
-      // SAFETY: the loop guard holds the page length at CHAT_SEARCH_TAIL_BATCHES, which is positive, so the last fact exists.
-      const beforePosition = page[page.length - 1]!.position
-      page = (await deps.source.readSlice({ aggregateId, types: ["chat.entries.appended"], order: "desc", beforePosition, limit: CHAT_SEARCH_TAIL_BATCHES }, true)).facts
-      const final = newestFinalText(page)
-      if (final !== undefined) return final
-    }
-    return undefined
   }
 
   return { search, findChats }
-}
-
-/** The current state of each conversation's newest checkpoint that states one. A fact that this release cannot read
- *  gives no excerpt. */
-function checkpointStates(facts: readonly (StoredFact | CorruptEventRowError)[]): ReadonlyMap<string, string> {
-  const states = new Map<string, string>()
-  for (const fact of facts) {
-    if (fact instanceof CorruptEventRowError) continue
-    try {
-      const { payload } = parseProjectionFact(fact, parseConversationCheckpointFact)
-      if (payload.checkpoint.currentState.trim()) states.set(payload.conversationId, payload.checkpoint.currentState)
-    } catch {
-      continue
-    }
-  }
-  return states
-}
-
-/** The text of the newest model message that calls no tool in these batches, newest batch first. A batch that this
- *  release cannot read is skipped. */
-function newestFinalText(newestFirst: readonly (StoredFact | CorruptEventRowError)[]): string | undefined {
-  for (const batch of newestFirst) {
-    if (batch instanceof CorruptEventRowError) continue
-    let fact
-    try {
-      fact = parseProjectionFact(batch, parseConversationTreeFact)
-    } catch {
-      continue
-    }
-    if (fact.type !== "chat.entries.appended") continue
-    for (const entry of fact.payload.entries.toReversed()) {
-      if (entry.kind !== "message" || entry.message.kind !== "assistant" || entry.displayOnly === true) continue
-      const { content } = entry.message
-      if (typeof content === "string") {
-        if (content.trim()) return content
-        continue
-      }
-      if (content.some((block) => block.type === "tool_use")) continue
-      const text = content.flatMap((block) => block.type === "text" ? [block.text] : []).join("\n")
-      if (text.trim()) return text
-    }
-  }
-  return undefined
-}
-
-function excerptOf(text: string): string {
-  const flat = text.replace(/\s+/g, " ").trim()
-  return flat.length <= EXCERPT_CHARS ? flat : `${flat.slice(0, EXCERPT_CHARS).trimEnd()}...`
 }
 
 /** The id the transcript resolves to a block: the entry's own, except a tool

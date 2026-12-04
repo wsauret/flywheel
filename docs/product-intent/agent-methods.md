@@ -577,3 +577,7 @@ A skill that only adds one lens to a review, or that only a reviewer agent runs,
 ## PI-AGENT-142: Delegated work gets the images it is about
 
 When an agent delegates work that concerns an image it can see, such as one the person attached, it passes the image itself to the subagent, workflow, or session, never only a description of it. The agent adds its own words about the image beside it.
+
+## PI-AGENT-145: A root chat agent can recall the earlier chats of its project
+
+A root chat agent can search, list, and read the earlier chats of its project, filtered by words, dates, and role. A subagent or workflow agent searches only its own conversation. A search across chats never shows another chat's checkpoint or its reset openings.

@@ -7,9 +7,8 @@ import * as path from "node:path"
 import { asAsyncEventReadSurface, type AsyncEventReadSurface, type LocalSqliteEventStore } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { acquireConversationSearchIndex, CONVERSATION_FTS_TABLE } from "../../../../../src/infra/substrate/store/conversation-fts.js"
-import { countConversationRecall as count, searchConversationRecall as search, type RecallSearchQuery } from "../../../../../src/infra/substrate/store/conversation-recall-search.js"
+import { buildFtsMatch, countConversationRecall as count, indexRowAtOrAfter, indexRowidEnd, searchConversationRecall as search, type RecallSearchQuery } from "../../../../../src/infra/substrate/store/conversation-recall-search.js"
 import { DebugLog, type DebugLogRecordInput } from "../../../../../src/infra/diagnostics/debug-log.js"
-import { buildFtsMatch } from "../../../../../src/orchestration/session/conversation-records/conversation-recall.js"
 
 const CONVERSATION_ID = "conv-1"
 const AGGREGATE = `conversation:${CONVERSATION_ID}`
@@ -394,6 +393,50 @@ describe("searchConversationRecall", () => {
         conversationId: CONVERSATION_ID, match: "kafka", limit: 5, entryIds: new Set<string>(),
       })
       expect(empty).toBe(0)
+    })
+  })
+
+  test("roles, a rowid window, and excluded rows narrow both the page and the count", async () => {
+    appendEntries("chat.entries.appended", [userEntry("a", null, "kafka one")])
+    appendEntries("chat.entries.appended", [{ kind: "message", id: "b", parentId: "a", timestamp: new Date().toISOString(), message: { kind: "assistant", content: "kafka two" } }])
+    appendEntries("chat.entries.appended", [userEntry("c", "b", "kafka three")])
+    await withIndexedDb((db) => {
+      const rows = db.query<{ rowid: number; entry_id: string }, []>(`select rowid, entry_id from ${CONVERSATION_FTS_TABLE} order by rowid`).all()
+      const rowidOf = (entryId: string) => rows.find((row) => row.entry_id === entryId)?.rowid ?? -1
+      const users = { conversationId: CONVERSATION_ID, match: "kafka", limit: 5, roles: ["user"] }
+      expect(searchConversationRecall(db, users).map((hit) => hit.entryId).toSorted()).toEqual(["a", "c"])
+      expect(countConversationRecall(db, users)).toBe(2)
+      const window = { conversationId: CONVERSATION_ID, match: "kafka", limit: 5, rowidFloor: rowidOf("b"), rowidCeiling: rowidOf("c") + 1, excludedRowids: [rowidOf("c")] }
+      expect(searchConversationRecall(db, window).map((hit) => hit.entryId)).toEqual(["b"])
+      expect(countConversationRecall(db, window)).toBe(1)
+    })
+  })
+
+  test("indexRowAtOrAfter steps over the rows that a deleted session left out", async () => {
+    appendChat("chat-a", [userEntry("a", null, "kafka one")])
+    appendChat("chat-b", [userEntry("b", null, "kafka two")])
+    appendChat("chat-c", [userEntry("c", null, "kafka three")])
+    let gap = -1
+    await withIndexedDb((db) => {
+      gap = db.query<{ rowid: number }, []>(`select rowid from ${CONVERSATION_FTS_TABLE} where entry_id = 'b'`).get()?.rowid ?? -1
+    })
+    appendDeletion("chat-b")
+    await withIndexedDb((db) => {
+      const after = db.query<{ rowid: number; source_position: number }, []>(`select rowid, source_position from ${CONVERSATION_FTS_TABLE} where entry_id = 'c'`).get()
+      expect(after?.rowid).toBeGreaterThan(gap)
+      expect(indexRowAtOrAfter(db, gap)).toEqual({ rowid: after?.rowid ?? -1, sourcePosition: after?.source_position ?? -1 })
+      expect(indexRowAtOrAfter(db, indexRowidEnd(db))).toBeNull()
+    })
+  })
+
+  test("a match of every word AND-joins the words and drops a word without letters or digits", async () => {
+    expect(buildFtsMatch('kafka "rollout" --', { all: true })).toBe('"kafka" AND """rollout"""')
+    expect(buildFtsMatch("kafka --")).toBe('"kafka" OR "--"')
+    appendEntries("chat.entries.appended", [userEntry("a", null, "kafka consumer rollout")])
+    appendEntries("chat.entries.appended", [userEntry("b", "a", "kafka only")])
+    await withIndexedDb((db) => {
+      const match = buildFtsMatch("kafka rollout -", { all: true })
+      expect(searchConversationRecall(db, { conversationId: CONVERSATION_ID, match, limit: 5 }).map((hit) => hit.entryId)).toEqual(["a"])
     })
   })
 

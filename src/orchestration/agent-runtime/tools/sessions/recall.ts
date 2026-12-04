@@ -1,17 +1,42 @@
 import type { AdvertisedTool, RuntimeTool, RuntimeToolInput, ToolContext, ToolResult } from "../types.js";
-import { RECALL_EXPAND_MAX, RECALL_PAGE_SIZE, RECALL_READ_DEFAULT_LIMIT, RECALL_READ_MAX_LIMIT, type RecallEntryReference, type RecallPort } from "../../../../protocol/transcript/conversation-recall.js";
-import { formatRecallOutput } from "./recall/format-recall.js";
+import {
+  parseRecallTime,
+  RECALL_EXPAND_MAX,
+  RECALL_LIST_PAGE_SIZE,
+  RECALL_PAGE_SIZE,
+  RECALL_RANGE_DEFAULT_COUNT,
+  RECALL_RANGE_MAX_COUNT,
+  RECALL_READ_DEFAULT_LIMIT,
+  RECALL_READ_MAX_LIMIT,
+  RECALL_ROLES,
+  type RecallAction,
+  type RecallEntryReference,
+  type RecallInput,
+  type RecallPort,
+  type RecallResult,
+  type RecallRole,
+  type RecallScope,
+} from "../../../../protocol/transcript/conversation-recall.js";
+import { formatRecallChats, formatRecallOutput } from "./recall/format-recall.js";
 import { normalizeRecallScope } from "./recall/recall-scope.js";
 
 const RECALL_INPUT_SCHEMA = {
   type: "object",
   properties: {
-    query: { type: "string", description: "Search terms. Results match any term, best first." },
+    action: { type: "string", enum: ["search", "list", "read"], description: "search (with query), list (the project's root chats, newest first), or read (expand or from). Inferred when absent." },
+    query: { type: "string", description: "2 to 4 key words, not a question. In lineage and all scope any word matches; in project scope every word must." },
     expand: { type: "array", maxItems: RECALL_EXPAND_MAX, items: { anyOf: [{ type: "number" }, { type: "string" }] }, description: "Entry ids, or the integers shown after # by a search in the same scope." },
+    from: { anyOf: [{ type: "number" }, { type: "string" }], description: "Entry id or # coordinate to read on from, in order." },
+    count: { type: "number", description: `Entries to read from 'from'. Default ${RECALL_RANGE_DEFAULT_COUNT}, max ${RECALL_RANGE_MAX_COUNT}.` },
     offset: { type: "number", description: "UTF-16 offset for expanded reads. Default: 0." },
-    limit: { type: "number", description: `UTF-16 units per expanded entry, for expand only. Default ${RECALL_READ_DEFAULT_LIMIT}, max ${RECALL_READ_MAX_LIMIT}.` },
-    page: { type: "number", description: "Search result page, from 1." },
-    scope: { type: "string", enum: ["lineage", "all"], description: "lineage (default): the active branch. all: every branch." },
+    limit: { type: "number", description: `UTF-16 units per expanded entry, for expand and from. Default ${RECALL_READ_DEFAULT_LIMIT}, max ${RECALL_READ_MAX_LIMIT}.` },
+    page: { type: "number", description: "Result page, from 1." },
+    scope: { type: "string", enum: ["lineage", "all", "project"], description: "lineage (default): the active branch. all: every branch. project: the project's root chats (root chats only)." },
+    conversation: { type: "string", description: "Session id of another root chat of this project, to search or read its active branch." },
+    since: { type: "string", description: "YYYY-MM-DD, or a date-time with a zone: search or list only from then." },
+    until: { type: "string", description: "YYYY-MM-DD (through that day), or a date-time with a zone: search or list only until then." },
+    roles: { type: "array", items: { type: "string", enum: RECALL_ROLES }, description: "Search only these roles. Default: every role, or user and assistant in project scope." },
+    match: { type: "string", enum: ["all", "any"], description: "all: every word must match. any: one word is enough." },
   },
 } as const;
 
@@ -20,7 +45,7 @@ export const RECALL_TOOL_DEFINITION: AdvertisedTool = {
   name: "recall",
   action: "search",
   isConcurrencySafe: true,
-  description: "Search this conversation's history, including turns that compaction removed. Use it before you redo work. Results show each entry's id and #coordinate; expand reads entries by either one.",
+  description: "Search and read conversation history, including turns that compaction removed. Use it before you redo work. Search with 2 to 4 key words. Results show each entry's id and #coordinate; expand reads entries by either one, and from with count reads on from one. In a root chat, scope project searches the project's earlier chats, action list lists them, and conversation reads one of them.",
   inputSchema: RECALL_INPUT_SCHEMA,
 };
 
@@ -36,27 +61,18 @@ export function createRecallTool(recall: RecallPort): RuntimeTool {
 async function executeRecallTool(recall: RecallPort, input: RuntimeToolInput): Promise<ToolResult> {
   const parsed = parseRecallInput(input);
   if ("error" in parsed) return { content: parsed.error, outcome: "error" };
-  const result = await recall({
-    scope: parsed.scope,
-    ...(parsed.query ? { query: parsed.query } : {}),
-    expand: parsed.expand,
-    page: parsed.page,
-    offset: parsed.offset,
-    limit: parsed.limit,
-  });
-
-  if (parsed.expand.length > 0 && !parsed.query?.trim()) {
-    return expandedRecallResult(parsed.scope, result);
-  }
-  if (parsed.query?.trim()) {
-    return searchRecallResult(parsed.scope, parsed.query, parsed.page, result);
-  }
-  return recentRecallResult(parsed.scope, result);
+  const { expand, page, offset, limit, ...rest } = parsed;
+  const result = await recall({ ...rest, expand, page, offset, limit });
+  if (result.refusal !== undefined) return { content: result.refusal, outcome: "error" };
+  if (result.chats !== undefined) return { content: listRecallResult(parsed, result), outcome: "ok" };
+  const conversation = result.conversation ? `Chat session:${result.conversation.sessionId}${result.conversation.title ? ` "${result.conversation.title}"` : ""}\n\n` : "";
+  const query = parsed.query?.trim();
+  if (query) return searchRecallResult(parsed.scope, query, page, result, conversation);
+  if (parsed.from !== undefined || expand.length > 0) return readRecallResult(parsed, result, conversation);
+  return recentRecallResult(parsed.scope, result, conversation);
 }
 
-type ParsedRecallInput = {
-  scope: ReturnType<typeof normalizeRecallScope>
-  query?: string
+type ParsedRecallInput = RecallInput & {
   expand: RecallEntryReference[]
   page: number
   offset: number
@@ -65,24 +81,50 @@ type ParsedRecallInput = {
 
 function parseRecallInput(input: RuntimeToolInput): ParsedRecallInput | { error: string } {
   if (input.query !== undefined && typeof input.query !== "string") return { error: "recall query must be a string." };
-  if (input.scope !== undefined && input.scope !== "lineage" && input.scope !== "all") return { error: "recall scope must be 'lineage' or 'all'." };
+  if (input.scope !== undefined && input.scope !== "lineage" && input.scope !== "all" && input.scope !== "project") return { error: "recall scope must be 'lineage', 'all', or 'project'." };
+  if (input.action !== undefined && !isRecallAction(input.action)) return { error: "recall action must be 'search', 'list', or 'read'." };
   if (input.expand !== undefined && !Array.isArray(input.expand)) return { error: "recall expand must be an array." };
   const rawExpand = input.expand ?? [];
   if (rawExpand.length > RECALL_EXPAND_MAX) return { error: `recall expand accepts at most ${RECALL_EXPAND_MAX} references.` };
   if (!rawExpand.every(isRecallReference)) return { error: "recall expand must contain only non-negative integer coordinates or non-empty durable entry IDs." };
+  if (input.from !== undefined && !isRecallReference(input.from)) return { error: "recall from must be a non-negative integer coordinate or a non-empty durable entry ID." };
+  if (input.count !== undefined && !isIntegerInRange(input.count, 1, RECALL_RANGE_MAX_COUNT)) return { error: `recall count must be an integer from 1 through ${RECALL_RANGE_MAX_COUNT}.` };
   if (input.page !== undefined && !isIntegerInRange(input.page, 1)) return { error: "recall page must be a positive integer." };
   if (input.offset !== undefined && !isIntegerInRange(input.offset, 0)) return { error: "recall offset must be a non-negative integer." };
   if (input.limit !== undefined && !isIntegerInRange(input.limit, 1, RECALL_READ_MAX_LIMIT)) {
     return { error: `recall limit must be an integer from 1 through ${RECALL_READ_MAX_LIMIT}.` };
   }
+  if (input.conversation !== undefined && (typeof input.conversation !== "string" || sessionIdOf(input.conversation) === "")) return { error: "recall conversation must be a session id." };
+  for (const bound of ["since", "until"] as const) {
+    const value = input[bound];
+    if (value !== undefined && (typeof value !== "string" || parseRecallTime(value) === undefined)) return { error: `recall ${bound} must be an ISO date (YYYY-MM-DD) or a date-time with a zone, such as 2026-12-04T10:00:00Z.` };
+  }
+  const roles = input.roles;
+  if (roles !== undefined && (!Array.isArray(roles) || roles.length === 0 || !roles.every(isRecallRole))) {
+    return { error: `recall roles must list some of ${RECALL_ROLES.join(", ")}.` };
+  }
+  if (input.match !== undefined && input.match !== "all" && input.match !== "any") return { error: "recall match must be 'all' or 'any'." };
   return {
     scope: normalizeRecallScope(input.scope),
-    query: typeof input.query === "string" ? input.query : undefined,
+    ...(isRecallAction(input.action) ? { action: input.action } : {}),
+    ...(typeof input.query === "string" ? { query: input.query } : {}),
+    ...(typeof input.conversation === "string" ? { conversation: sessionIdOf(input.conversation) } : {}),
+    ...(isRecallReference(input.from) ? { from: input.from } : {}),
+    ...(typeof input.count === "number" ? { count: input.count } : {}),
+    ...(typeof input.since === "string" ? { since: input.since } : {}),
+    ...(typeof input.until === "string" ? { until: input.until } : {}),
+    ...(Array.isArray(roles) && roles.every(isRecallRole) ? { roles } : {}),
+    ...(input.match === "all" || input.match === "any" ? { match: input.match } : {}),
     expand: rawExpand,
     page: typeof input.page === "number" ? input.page : 1,
     offset: typeof input.offset === "number" ? input.offset : 0,
     limit: typeof input.limit === "number" ? input.limit : RECALL_READ_DEFAULT_LIMIT,
   };
+}
+
+/** A hit names its chat as `session:<id>`, so an id copied from one is accepted. */
+function sessionIdOf(conversation: string): string {
+  return conversation.trim().replace(/^session:/, "");
 }
 
 function isIntegerInRange(value: unknown, minimum: number, maximum = Number.POSITIVE_INFINITY): value is number {
@@ -94,24 +136,49 @@ function isRecallReference(value: unknown): value is RecallEntryReference {
     || (typeof value === "string" && value.length > 0);
 }
 
-function expandedRecallResult(scope: ReturnType<typeof normalizeRecallScope>, result: Awaited<ReturnType<RecallPort>>): ToolResult {
-  if (result.invalidExpand && result.invalidExpand.length > 0) {
-    return { content: `Cannot expand references outside ${scope === "all" ? "this conversation" : "active lineage"}: ${result.invalidExpand.join(", ")}`, outcome: "ok" };
-  }
-  return recentRecallResult(scope, result);
+function isRecallAction(value: unknown): value is RecallAction {
+  return value === "search" || value === "list" || value === "read";
 }
 
-function searchRecallResult(scope: ReturnType<typeof normalizeRecallScope>, query: string, page: number, result: Awaited<ReturnType<RecallPort>>): ToolResult {
+function isRecallRole(value: unknown): value is RecallRole {
+  return RECALL_ROLES.some((role) => role === value);
+}
+
+function readRecallResult(parsed: ParsedRecallInput, result: RecallResult, conversation: string): ToolResult {
+  if (result.invalidExpand && result.invalidExpand.length > 0) {
+    const where = conversation ? "that chat's active branch" : parsed.scope === "all" ? "this conversation" : "active lineage";
+    return { content: `Cannot ${parsed.from === undefined ? "expand" : "read from"} references outside ${where}: ${result.invalidExpand.join(", ")}`, outcome: "ok" };
+  }
+  const next = result.nextIndex === undefined ? "" : `\n--- More follows: use from:${result.nextIndex}${conversation ? " with the same conversation" : ""} ---`;
+  return { content: recentRecallResult(parsed.scope, result, conversation).content + next, outcome: "ok" };
+}
+
+function searchRecallResult(scope: RecallScope, query: string, page: number, result: RecallResult, conversation: string): ToolResult {
+  const p = Math.max(1, page);
+  const scopeSuffix = scope === "lineage" ? "" : ` (scope: ${scope})`;
+  if (result.hasMore !== undefined) {
+    const header = `Page ${p}${scopeSuffix}`;
+    const footer = result.hasMore ? `\n--- Use page:${p + 1} for more results ---` : "";
+    return { content: conversation + formatRecallOutput(result.hits, query, header) + footer, outcome: "ok" };
+  }
   const total = result.totalMatches ?? result.hits.length;
   const totalPages = Math.ceil(total / RECALL_PAGE_SIZE);
-  const p = Math.max(1, page);
-  const scopeSuffix = scope === "all" ? " (scope: all)" : "";
   const header = totalPages > 1 ? `Page ${p}/${totalPages} (${total} total matches${scopeSuffix})` : `${total} matches${scopeSuffix}`;
   const footer = p < totalPages ? `\n--- Use page:${p + 1}${scope === "all" ? " with scope:'all'" : ""} for more results ---` : "";
-  return { content: formatRecallOutput(result.hits, query, header) + footer, outcome: "ok" };
+  return { content: conversation + formatRecallOutput(result.hits, query, header) + footer, outcome: "ok" };
 }
 
-function recentRecallResult(scope: ReturnType<typeof normalizeRecallScope>, result: Awaited<ReturnType<RecallPort>>): ToolResult {
-  const output = (scope === "all" ? "Scope: all\n\n" : "") + formatRecallOutput(result.hits);
+function recentRecallResult(scope: RecallScope, result: RecallResult, conversation: string): ToolResult {
+  const output = conversation + (scope === "all" ? "Scope: all\n\n" : "") + formatRecallOutput(result.hits);
   return { content: output, outcome: "ok" };
+}
+
+function listRecallResult(parsed: ParsedRecallInput, result: RecallResult): string {
+  const chats = result.chats ?? [];
+  const first = (parsed.page - 1) * RECALL_LIST_PAGE_SIZE;
+  const header = result.totalChats !== undefined
+    ? `Root chats ${chats.length === 0 ? 0 : first + 1}-${first + chats.length} of ${result.totalChats}, newest first:`
+    : `Root chats matching "${parsed.query?.trim() ?? ""}", best first (page ${parsed.page}):`;
+  const more = result.hasMore === true || (result.totalChats !== undefined && first + chats.length < result.totalChats);
+  return formatRecallChats(chats, header) + (more ? `\n--- Use page:${parsed.page + 1} for more chats ---` : "");
 }

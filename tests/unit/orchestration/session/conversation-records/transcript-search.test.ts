@@ -14,7 +14,7 @@ let search: TranscriptSearchService
 let index: ConversationSearchIndex
 
 const row = (id: string, conversationId: string, name?: string, kind: "chat" | "subagent" | "workflow-agent" = "chat") => ({
-  id, conversationId, kind,
+  id, conversationId, kind, lastUpdated: "2026-12-01T00:00:00.000Z",
   ...(name === undefined ? {} : { name }),
 })
 let sessions = [row("s-alpha", "conv-alpha", "Alpha work"), row("s-beta", "conv-beta")]

@@ -90,10 +90,11 @@ function openRuntimeBackgroundProject(projectRoot: string): RuntimeBackgroundPro
     conversationIndex ??= acquireConversationSearchIndex(resolveConversationSearchDbFile(projectRoot), projectionReader, installedConversationDeletionFacts())
     return conversationIndex
   }
+  const sessions = async () => searchableSessions(sessionsFromProjection(await sessionMetadata.replay()))
   const transcriptSearch = createTranscriptSearch({
     index: { through: (upperPosition) => index().through(upperPosition) },
     source: projectionReader,
-    sessions: async () => searchableSessions(sessionsFromProjection(await sessionMetadata.replay())),
+    sessions,
   })
   // Each module's durable reader, by registry lookup; a reader holds nothing
   // until the first request names a session.
@@ -110,7 +111,7 @@ function openRuntimeBackgroundProject(projectRoot: string): RuntimeBackgroundPro
     sessionChangeSummary: (sessionId) => operations.run(() => readSessionChangeSummary(projectionReader, sessionId, projectRoot)),
     moduleSnapshot: (domain, sessionId) => operations.run(async () => Schema.encodeUnknownSync(protocolBackgroundSchema(domain))(await moduleSnapshotFor(domain, sessionId))),
     recall: (conversationId, contract) => operations.run(() =>
-      createConversationRecall({ store: projectionReader, index: index(), conversationId })(contract)),
+      createConversationRecall({ store: projectionReader, index: index(), conversationId, sessions })(contract)),
     transcriptSearch: (request) => operations.run(() => transcriptSearch.search(request)),
     findChats: (request, signal) => operations.run(() => transcriptSearch.findChats(request, signal)),
     close: () => operations.close(

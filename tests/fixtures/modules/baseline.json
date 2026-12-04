@@ -427,7 +427,7 @@
           "tool": {
             "name": "recall",
             "action": "search",
-            "description": "Search this conversation's history, including turns that compaction removed. Use it before you redo work. Results show each entry's id and #coordinate; expand reads entries by either one.",
+            "description": "Search and read conversation history, including turns that compaction removed. Use it before you redo work. Search with 2 to 4 key words. Results show each entry's id and #coordinate; expand reads entries by either one, and from with count reads on from one. In a root chat, scope project searches the project's earlier chats, action list lists them, and conversation reads one of them.",
             "promptGuidelines": [],
             "promptExamples": null,
             "codeMode": null,

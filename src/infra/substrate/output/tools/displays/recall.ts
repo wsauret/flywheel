@@ -3,6 +3,7 @@ import type { ToolDisplay } from "../types.js";
 
 function recallDetail(input: ToolInput): string | null {
   const parts: string[] = [];
+  if (strField(input, "action") === "list") parts.push("list chats");
   const query = singleLine(strField(input, "query"));
   if (query) parts.push(`"${query}"`);
   const expand = input.expand;
@@ -13,7 +14,12 @@ function recallDetail(input: ToolInput): string | null {
   const limit = numField(input, "limit");
   if (offset !== undefined) parts.push(`offset ${offset}`);
   if (limit !== undefined) parts.push(`limit ${limit}`);
-  if (strField(input, "scope") === "all") parts.push("(scope: all)");
+  const from = input.from;
+  if (typeof from === "number" || typeof from === "string") parts.push(`from ${from}`);
+  const conversation = singleLine(strField(input, "conversation"));
+  if (conversation) parts.push(`in ${conversation}`);
+  const scope = strField(input, "scope");
+  if (scope === "all" || scope === "project") parts.push(`(scope: ${scope})`);
   return parts.length > 0 ? parts.join(" ") : "recent history";
 }
 

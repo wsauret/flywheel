@@ -25,7 +25,20 @@ export interface RecallSearchHit {
   rank: number
 }
 
-export interface RecallSearchQuery {
+/** Row filters that every recall search may add: the index roles to keep, and the rows that a date bound keeps, as a
+ *  rowid window and the rows inside it that the bound still leaves out. An absent field filters nothing. */
+export interface RecallRowFilter {
+  /** Index roles: user, assistant, tool_result, compaction, branch_summary. */
+  roles?: readonly string[]
+  /** Inclusive lowest rowid. */
+  rowidFloor?: number
+  /** Exclusive highest rowid. */
+  rowidCeiling?: number
+  /** Rows of the window to leave out. */
+  excludedRowids?: readonly number[]
+}
+
+export interface RecallSearchQuery extends RecallRowFilter {
   /** Inclusive primary snapshot ceiling, shared by page and count. */
   upperPosition: number
   conversationId: string
@@ -136,30 +149,32 @@ export interface RankedConversation {
  *  answered hit's snippet comes from its content (`conversationSnippet`): FTS5 builds a snippet only under a MATCH,
  *  and that MATCH ran again per answered hit, which took 50 ms to 3 s each. */
 export function rankConversationsByBestMessage(db: Database, query: ConversationRankQuery): RankedConversation[] {
-  const floor = db.query<{ rowid: number }, [SqlParameters]>(
-    `select rowid from ${CONVERSATION_FTS_TABLE} where ${CONVERSATION_FTS_TABLE} match $match order by rowid desc limit 1 offset $offset`,
-  ).get({ $match: query.match, $offset: CONVERSATION_RANK_MATCH_CAP - 1 })?.rowid ?? 0
-  const ranked = db.query<{ rowid: number }, [SqlParameters]>(
-    `select rowid from ${CONVERSATION_FTS_TABLE} where ${CONVERSATION_FTS_TABLE} match $match and rowid >= $floor order by rank`,
-  )
-  const columns = db.query<{ conversation_id: string; role: string; source_position: number }, [SqlParameters]>(
-    `select conversation_id, role, source_position from ${CONVERSATION_FTS_TABLE} where rowid = $rowid`,
-  )
   const best = new Map<string, number>()
-  for (const { rowid } of ranked.iterate({ $match: query.match, $floor: floor })) {
-    const row = columns.get({ $rowid: rowid })
-    if (row === null || (row.role !== "user" && row.role !== "assistant") || row.source_position > query.upperPosition) continue
-    if (!query.conversationIds.has(row.conversation_id) || best.has(row.conversation_id)) continue
-    best.set(row.conversation_id, rowid)
+  for (const row of rankedRecallRows(db, { ...query, roles: ["user", "assistant"], rowidFloor: newestMatchesFloor(db, query.match) })) {
+    if (best.has(row.conversationId)) continue
+    best.set(row.conversationId, row.rowid)
     if (best.size === query.limit) break
   }
-  const answered = db.query<{ entry_id: string; content: string }, [SqlParameters]>(
-    `select entry_id, content from ${CONVERSATION_FTS_TABLE} where rowid = $rowid`,
-  )
   return [...best].flatMap(([conversationId, rowid]) => {
-    const row = answered.get({ $rowid: rowid })
-    return row ? [{ conversationId, entryId: row.entry_id, snippet: conversationSnippet(row.content, query.terms, query.lastTermIsPrefix) }] : []
+    const snippet = bestMessageSnippet(db, rowid, query.terms, query.lastTermIsPrefix)
+    return snippet ? [{ conversationId, ...snippet }] : []
   })
+}
+
+/** The lowest rowid of the newest `CONVERSATION_RANK_MATCH_CAP` matches, which a conversation ranking orders. */
+export function newestMatchesFloor(db: Database, match: string): number {
+  return db.query<{ rowid: number }, [SqlParameters]>(
+    `select rowid from ${CONVERSATION_FTS_TABLE} where ${CONVERSATION_FTS_TABLE} match $match order by rowid desc limit 1 offset $offset`,
+  ).get({ $match: match, $offset: CONVERSATION_RANK_MATCH_CAP - 1 })?.rowid ?? 0
+}
+
+/** The entry of a ranked conversation's best message and its short snippet (`conversationSnippet`), or undefined when
+ *  a session deletion removed the row since it ranked. */
+export function bestMessageSnippet(db: Database, rowid: number, terms: readonly string[], lastTermIsPrefix: boolean): { entryId: string; snippet: string } | undefined {
+  const row = db.query<{ entry_id: string; content: string }, [SqlParameters]>(
+    `select entry_id, content from ${CONVERSATION_FTS_TABLE} where rowid = $rowid`,
+  ).get({ $rowid: rowid })
+  return row ? { entryId: row.entry_id, snippet: conversationSnippet(row.content, terms, lastTermIsPrefix) } : undefined
 }
 
 /** About `CONVERSATION_SNIPPET_TOKENS` words of `content` from a little before its first match of `terms`, with each
@@ -230,16 +245,39 @@ export function indexedToolUseId(db: Database, conversationId: string, entryId: 
   return row?.content.match(/^\[([^\]]+)\]/)?.[1]
 }
 
+function rowFilterPredicate(filter: RecallRowFilter): ScopePredicate {
+  const params: SqlParameters = {}
+  let clause = ""
+  if (filter.roles) {
+    for (const [i, role] of filter.roles.entries()) params[`$r${i}`] = role
+    clause += ` and role in (${filter.roles.map((_, i) => `$r${i}`).join(", ")})`
+  }
+  if (filter.rowidFloor !== undefined) {
+    params.$rowidFloor = filter.rowidFloor
+    clause += " and rowid >= $rowidFloor"
+  }
+  if (filter.rowidCeiling !== undefined) {
+    params.$rowidCeiling = filter.rowidCeiling
+    clause += " and rowid < $rowidCeiling"
+  }
+  if (filter.excludedRowids && filter.excludedRowids.length > 0) {
+    for (const [i, rowid] of filter.excludedRowids.entries()) params[`$x${i}`] = rowid
+    clause += ` and rowid not in (${filter.excludedRowids.map((_, i) => `$x${i}`).join(", ")})`
+  }
+  return { clause, params }
+}
+
 function buildScopePredicate(query: RecallSearchQuery): ScopePredicate | null {
-  const params: SqlParameters = { $conversationId: query.conversationId }
+  const filter = rowFilterPredicate(query)
+  const params: SqlParameters = { ...filter.params, $conversationId: query.conversationId }
   if (!query.entryIds) {
-    return { clause: " and conversation_id = $conversationId", params }
+    return { clause: ` and conversation_id = $conversationId${filter.clause}`, params }
   }
   const ids = [...query.entryIds]
   if (ids.length === 0) return null
   const placeholders = ids.map((_, i) => `$e${i}`).join(", ")
   for (const [i, id] of ids.entries()) params[`$e${i}`] = id
-  return { clause: ` and conversation_id = $conversationId and entry_id in (${placeholders})`, params }
+  return { clause: ` and conversation_id = $conversationId and entry_id in (${placeholders})${filter.clause}`, params }
 }
 
 export function searchConversationRecall(db: Database, query: RecallSearchQuery): RecallSearchHit[] {
@@ -278,4 +316,140 @@ export function countConversationRecall(db: Database, query: RecallSearchQuery):
   `
   const row = db.query<{ total: number }, [SqlParameters]>(sql).get({ ...scope.params, $match: query.match, $upperPosition: query.upperPosition })
   return row?.total ?? 0
+}
+
+/** Which rows `rankedRecallRows` streams. */
+export interface RankedRecallQuery extends RecallRowFilter {
+  upperPosition: number
+  /** FTS5 MATCH expression, built by the caller with buildFtsMatch. */
+  match: string
+  /** The conversations whose rows may stream. */
+  conversationIds: ReadonlySet<string>
+}
+
+/** One index row of a ranked stream. */
+export interface RankedRecallRow {
+  rowid: number
+  conversationId: string
+  entryId: string
+  role: string
+  sourcePosition: number
+}
+
+/** The rows that match `query`, best first, one at a time, so a caller can admit each one and stop. The ranked query
+ *  selects the rowid alone under FTS5's own `order by rank`: a column that a filter, the sort, or snippet() reads is
+ *  read for every match before the first row returns (1.2 to 12.9 s for a project search on a large index, against
+ *  0.25 to 2 s this way). Each streamed row reads its columns by rowid, and the caller builds a snippet only for the
+ *  rows it answers (`recallSnippet`). The ranked statement is prepared for this stream alone, so a caller may await
+ *  between rows while other searches use the same connection.
+ *  @yields {RankedRecallRow} Each row that passes the conversation, role, position, and excluded-row filters, best
+ *  first. */
+export function* rankedRecallRows(db: Database, query: RankedRecallQuery): Generator<RankedRecallRow, void, undefined> {
+  if (query.conversationIds.size === 0) return
+  const window = rowFilterPredicate({ ...(query.rowidFloor === undefined ? {} : { rowidFloor: query.rowidFloor }), ...(query.rowidCeiling === undefined ? {} : { rowidCeiling: query.rowidCeiling }) })
+  const ranked = db.prepare<{ rowid: number }, [SqlParameters]>(
+    `select rowid from ${CONVERSATION_FTS_TABLE} where ${CONVERSATION_FTS_TABLE} match $match${window.clause} order by rank`,
+  )
+  const columns = db.query<{ conversation_id: string; entry_id: string; role: string; source_position: number }, [SqlParameters]>(
+    `select conversation_id, entry_id, role, source_position from ${CONVERSATION_FTS_TABLE} where rowid = $rowid`,
+  )
+  const roles = query.roles ? new Set(query.roles) : undefined
+  const excluded = new Set(query.excludedRowids)
+  try {
+    for (const { rowid } of ranked.iterate({ ...window.params, $match: query.match })) {
+      if (excluded.has(rowid)) continue
+      const row = columns.get({ $rowid: rowid })
+      if (row === null || row.source_position > query.upperPosition || !query.conversationIds.has(row.conversation_id)) continue
+      if (roles && !roles.has(row.role)) continue
+      yield { rowid, conversationId: row.conversation_id, entryId: row.entry_id, role: row.role, sourcePosition: row.source_position }
+    }
+  } finally {
+    ranked.finalize()
+  }
+}
+
+/** The snippet of one matched row, as recall's own searches build it. */
+export function recallSnippet(db: Database, match: string, rowid: number): string {
+  return db.query<{ snippet: string }, [SqlParameters]>(
+    `select snippet(${CONVERSATION_FTS_TABLE}, 0, '[', ']', '...', 32) as snippet from ${CONVERSATION_FTS_TABLE} where ${CONVERSATION_FTS_TABLE} match $match and rowid = $rowid`,
+  ).get({ $match: match, $rowid: rowid })?.snippet ?? ""
+}
+
+/** True when the fact that wrote `rowid` also wrote a compaction before it. The rows of one fact take consecutive
+ *  rowids in entry order, so this walks back from `rowid` while the position stays `sourcePosition`. */
+export function followsCompactionInFact(db: Database, rowid: number, sourcePosition: number): boolean {
+  const earlier = db.query<{ entry_kind: string; source_position: number }, [SqlParameters]>(
+    `select entry_kind, source_position from ${CONVERSATION_FTS_TABLE} where rowid < $rowid order by rowid desc`,
+  )
+  for (const row of earlier.iterate({ $rowid: rowid })) {
+    if (row.source_position !== sourcePosition) return false
+    if (row.entry_kind === "compaction") return true
+  }
+  return false
+}
+
+/** The rows of `conversationIds` that match inside the rowid ranges `[from, to)`, with the position of the fact that
+ *  wrote each: the rows near a date bound whose fact time decides them. */
+export function matchingRowsBetween(
+  db: Database,
+  query: { readonly match: string; readonly conversationIds: ReadonlySet<string>; readonly upperPosition: number; readonly ranges: readonly { readonly from: number; readonly to: number }[] },
+): { rowid: number; sourcePosition: number }[] {
+  const scope = buildConversationsPredicate(query.conversationIds)
+  if (!scope) return []
+  const rows = db.query<{ rowid: number; source_position: number }, [SqlParameters]>(`
+    select rowid, source_position from ${CONVERSATION_FTS_TABLE}
+    where ${CONVERSATION_FTS_TABLE} match $match and rowid >= $from and rowid < $to${scope.clause} and source_position <= $upperPosition
+  `)
+  return query.ranges.flatMap(({ from, to }) => from >= to ? [] : rows.all({ ...scope.params, $match: query.match, $from: from, $to: to, $upperPosition: query.upperPosition })
+    .map((row) => ({ rowid: row.rowid, sourcePosition: row.source_position })))
+}
+
+/** The first index row at or after `rowid`, with the primary position of the fact that wrote it, or null past the
+ *  last row. A date bound binary-searches rowids with it, because rowids follow primary positions. */
+export function indexRowAtOrAfter(db: Database, rowid: number): { rowid: number; sourcePosition: number } | null {
+  const row = db.query<{ rowid: number; source_position: number }, [SqlParameters]>(
+    `select rowid, source_position from ${CONVERSATION_FTS_TABLE} where rowid >= $rowid order by rowid limit 1`,
+  ).get({ $rowid: rowid })
+  return row ? { rowid: row.rowid, sourcePosition: row.source_position } : null
+}
+
+/** One past the highest index rowid, or 1 for an empty index. */
+export function indexRowidEnd(db: Database): number {
+  return (db.query<{ last: number | null }, []>(`select max(rowid) as last from ${CONVERSATION_FTS_TABLE}`).get()?.last ?? 0) + 1
+}
+
+/** The fewest letters or digits of the word being typed for it to match as a prefix while the person types. FTS5
+ *  merges the index terms that a prefix names, and a 3-letter prefix names so many that a search takes about a
+ *  second ("pro"* 1.2 s, "the"* 0.8 s, against 0.1 s for the word "the" alone), so a shorter word matches as itself. */
+const TYPING_PREFIX_MIN = 4
+
+/** True when the word being typed in `query`, its last run of letters and digits, matches as a prefix in a search
+ *  that runs while the person types (`buildFtsMatch` with `typing`). */
+export function typedWordIsPrefix(query: string): boolean {
+  const last = query.split(/[^\p{L}\p{N}]+/u).findLast((run) => run.length > 0)
+  return last !== undefined && last.length >= TYPING_PREFIX_MIN
+}
+
+/** FTS5 MATCH contract: split the query on whitespace and OR-join each word as
+ *  an FTS5 string literal, with every `"` doubled. FTS5 runs a string literal
+ *  through the table tokenizer (`porter unicode61`) as a phrase, so a word that
+ *  holds punctuation matches the content it names: "3.11" matches the terms
+ *  3 + 11, "feature-flag" matches feature + flag, and an operator word such as
+ *  OR is a plain term. Punctuation and operator words thus cannot make the
+ *  result an FTS5 syntax error. A blank
+ *  query yields an empty string, which FTS5 rejects, so a caller must not
+ *  search with it. With `all`, the words are AND-joined, so a hit holds every
+ *  word, and a word without a letter or digit is dropped, because its empty
+ *  phrase would match nothing. With `typing`, for a search that runs while the
+ *  person types, the words are AND-joined as with `all`, and the last word is
+ *  an FTS5 prefix query (`"zanzi"*`) when `typedWordIsPrefix`, so it matches
+ *  the word being typed; a complete word still matches itself. */
+export function buildFtsMatch(query: string, options: { readonly typing?: boolean; readonly all?: boolean } = {}): string {
+  const typing = options.typing === true
+  const all = typing || options.all === true
+  const words = query.split(/\s+/).filter((word) => all ? /[\p{L}\p{N}]/u.test(word) : word.length > 0)
+  const prefix = typing && typedWordIsPrefix(query)
+  return words
+    .map((word, index) => `"${word.replace(/"/g, '""')}"${prefix && index === words.length - 1 ? "*" : ""}`)
+    .join(all ? " AND " : " OR ")
 }

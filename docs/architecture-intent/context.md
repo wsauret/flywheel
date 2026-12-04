@@ -211,3 +211,9 @@ Not: Rendering the prompt again for each turn and relying on cache breakpoints.
 Per-model guidance states the intent of each vendor's model guidance in Flywheel's own words. The one exception is a passage of an OpenAI model prompt that OpenAI asks integrators to copy, such as the GPT-6 passages that its prompting guides cite. Such a passage is copied word for word. A narrow edit removes a capability that Flywheel does not offer or a rule that conflicts with Flywheel's rules, and a replacement ledger records each edit. A drift test compares the copy with the vendored source. A passage that no narrow edit can fit to Flywheel's rules is not copied.
 Because: OpenAI tunes those models against its exact wording and reports that a rephrased system prompt steers them less well.
 Not: Rephrasing those passages, or copying a vendor prompt whole, which brings in rules that conflict with Flywheel's design.
+
+## ARCH-CONTEXT-046: Project-scope recall reads root chats through the full-text index
+
+Project-scope recall reads the root chats of the session catalog through the conversation full-text index. A date bound becomes an index row bound, because index rows follow store order.
+Because: The derived index already holds every chat, and a row bound needs no schema change or rebuild.
+Not: Raw SQL over the fact store, which makes internal storage a model contract.

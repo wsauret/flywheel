@@ -9,6 +9,7 @@ import { createSqliteEventStore, openReadonlyEventReader } from "../../../../../
 import { createConversationRecall } from "../../../../../src/orchestration/session/conversation-records/conversation-recall.js"
 import { acquireConversationSearchIndex, CONVERSATION_FTS_TABLE, type ConversationSearchIndex } from "../../../../../src/infra/substrate/store/conversation-fts.js"
 import { tolerantReprojectionFixtures } from "../../../../fixtures/tolerant-reprojection-fixtures.js"
+import type { TranscriptSearchSession } from "../../../../../src/orchestration/session/conversation-records/transcript-search.js"
 
 const CONVERSATION_ID = "conv-recall"
 const AGGREGATE = `conversation:${CONVERSATION_ID}`
@@ -18,12 +19,18 @@ let dbPath: string
 let store: LocalSqliteEventStore
 let db: Database
 let index: ConversationSearchIndex
+let sessions: TranscriptSearchSession[]
 interface EntryPayload {
   [key: string]: unknown
 }
 
 function ts(): string {
   return new Date().toISOString()
+}
+
+/** Noon UTC of `date`, as a fact time. */
+function day(date: string): number {
+  return Date.parse(`${date}T12:00:00.000Z`)
 }
 
 function createTree(): void {
@@ -46,8 +53,45 @@ function userEntry(id: string, parentId: string | null, text: string, displayOnl
   return { kind: "message", id, parentId, timestamp: ts(), message: { kind: "user", content: text }, ...(displayOnly ? { displayOnly: true } : {}) }
 }
 
-function recallFor() {
-  return createConversationRecall({ store: asAsyncEventReadSurface(store), index, conversationId: CONVERSATION_ID })
+function session(id: string, conversationId: string, name?: string, kind: TranscriptSearchSession["kind"] = "chat", lastUpdated = "2026-12-01T00:00:00.000Z", createdAt?: string): TranscriptSearchSession {
+  return { id, conversationId, kind, lastUpdated, ...(name === undefined ? {} : { name }), ...(createdAt === undefined ? {} : { createdAt }) }
+}
+
+function appendTo(conversationId: string, entries: ReadonlyArray<EntryPayload>, timestamp = Date.now()): void {
+  if (store.read({ aggregateId: `conversation:${conversationId}`, types: ["chat.tree.created"] }).length === 0) {
+    store.append({
+      aggregateId: `conversation:${conversationId}`, type: "chat.tree.created", version: 1, timestamp,
+      actor: "flywheel", sessionId: conversationId, payload: { conversationId, createdAt: ts() },
+    })
+  }
+  // Version 3 is the first that stores a reset compaction.
+  store.append({
+    aggregateId: `conversation:${conversationId}`, type: "chat.entries.appended", version: 3, timestamp,
+    actor: "flywheel", sessionId: conversationId,
+    payload: { conversationId, entries },
+  })
+}
+
+function assistantEntry(id: string, parentId: string | null, text: string, toolUseId?: string, toolName = "read") {
+  const content = toolUseId === undefined ? text : [{ type: "text", text }, { type: "tool_use", id: toolUseId, name: toolName, input: {} }]
+  return { kind: "message", id, parentId, timestamp: ts(), message: { kind: "assistant", content } }
+}
+
+function toolResultEntry(id: string, parentId: string, text: string) {
+  return { kind: "message", id, parentId, timestamp: ts(), message: { kind: "toolResult", toolUseId: `call-${id}`, content: [{ type: "text", text }] } }
+}
+
+/** A context reset as `ConversationTree.appendCompaction` writes it: the compaction and its opening, in one append,
+ *  with one timestamp that no later entry shares. */
+function resetEntries(id: string, parentId: string, opening: string, timestamp = "2026-01-01T00:00:00.000Z") {
+  return [
+    { kind: "compaction", id, parentId, timestamp, mode: "reset", sourceLeafId: parentId, tokensBefore: 100, tokensAfter: 10 },
+    { kind: "message", id: `${id}-opening`, parentId: id, timestamp, message: { kind: "user", content: opening, origin: "system" } },
+  ]
+}
+
+function recallFor(conversationId = CONVERSATION_ID) {
+  return createConversationRecall({ store: asAsyncEventReadSurface(store), index, conversationId, sessions: async () => sessions })
 }
 
 beforeEach(() => {
@@ -56,6 +100,7 @@ beforeEach(() => {
   store = createSqliteEventStore(dbPath)
   db = new Database(dbPath, { readonly: true })
   index = acquireConversationSearchIndex(path.join(tmpDir, "search.sqlite"), asAsyncEventReadSurface(store), [])
+  sessions = [session("s-own", CONVERSATION_ID, "Own chat")]
 })
 
 afterEach(async () => {
@@ -73,8 +118,9 @@ describe("createConversationRecall", () => {
     let appended = false
     const recall = createConversationRecall({
       conversationId: CONVERSATION_ID,
+      sessions: async () => sessions,
       store: {
-        readPage: source.readPage,
+        ...source,
         async capturePosition() {
           const upper = await source.capturePosition()
           if (!appended) {
@@ -109,6 +155,7 @@ describe("createConversationRecall", () => {
         conversationId: CONVERSATION_ID,
         store: asAsyncEventReadSurface(readonly),
         index,
+        sessions: async () => sessions,
       })
       const canonicalRecall = recallFor()
       for (const contract of [
@@ -368,6 +415,7 @@ describe("createConversationRecall", () => {
     const recall = createConversationRecall({
       conversationId: CONVERSATION_ID,
       store: asAsyncEventReadSurface(store),
+      sessions: async () => sessions,
       index: {
         through: async () => { throw new Error("FTS catch-up must not run") },
         dispose: async () => {},
@@ -376,5 +424,237 @@ describe("createConversationRecall", () => {
 
     expect((await recall({ scope: "all" })).hits[0]?.entryId).toBe("a")
     expect((await recall({ scope: "all", expand: ["a"] })).hits[0]?.text).toBe("first body")
+  })
+})
+
+describe("recall across the project's root chats", () => {
+  /** The caller's own chat, a second root chat with a reset, a subagent, a workflow agent, and a conversation that no
+   *  catalog session lists (a deleted chat). */
+  function seedProject(): void {
+    sessions = [
+      session("s-own", CONVERSATION_ID, "Own chat", "chat", "2026-12-03T00:00:00.000Z", "2026-11-01T00:00:00.000Z"),
+      // A rename moved its metadata time past its newest entry; a list orders and filters by the entry.
+      session("s-other", "conv-other", "Kafka rollout", "chat", "2026-12-05T00:00:00.000Z", "2026-11-20T00:00:00.000Z"),
+      session("s-child", "conv-child", "Child", "subagent"),
+      session("s-agent", "conv-agent", "Agent", "workflow-agent"),
+    ]
+    appendTo(CONVERSATION_ID, [userEntry("own-1", null, "own words")], day("2026-11-19"))
+    appendTo("conv-other", [userEntry("o1", null, "plan the kafka consumer rollout")], day("2026-11-20"))
+    appendTo("conv-other", [assistantEntry("o2", "o1", "the consumer rollout needs a kafka partition plan", "call-o3")], day("2026-11-21"))
+    appendTo("conv-other", [toolResultEntry("o3", "o2", "kafka consumer rollout tool output")], day("2026-11-22"))
+    appendTo("conv-other", resetEntries("reset", "o3", "checkpoint secret kafka consumer rollout"), day("2026-11-23"))
+    appendTo("conv-other", [userEntry("o4", "reset-opening", "kafka only")], day("2026-11-24"))
+    appendTo("conv-other", [assistantEntry("o5", "o4", "rollout finished")], day("2026-12-01"))
+    appendTo("conv-other", [assistantEntry("o6", "o5", "reading my notes", "call-o7", "checkpoint_read")], day("2026-12-02"))
+    appendTo("conv-other", [toolResultEntry("o7", "o6", "checkpoint secret kafka state")], day("2026-12-02"))
+    appendTo(CONVERSATION_ID, [userEntry("own-2", "own-1", "more own words")], day("2026-12-03"))
+    appendTo("conv-child", [userEntry("c1", null, "kafka consumer rollout in a child")], day("2026-12-03"))
+    appendTo("conv-agent", [userEntry("a1", null, "kafka consumer rollout in a workflow agent")], day("2026-12-03"))
+    appendTo("conv-deleted", [userEntry("d1", null, "kafka consumer rollout in a deleted chat")], day("2026-12-03"))
+  }
+
+  test("project search finds every word in the user and model rows of root chats only, and never a reset", async () => {
+    seedProject()
+    const result = await recallFor()({ scope: "project", query: "kafka consumer rollout" })
+    expect(result.hits.map((hit) => hit.entryId).toSorted()).toEqual(["o1", "o2"])
+    expect(result.hasMore).toBe(false)
+    expect(result.totalMatches).toBeUndefined()
+    const o2 = result.hits.find((hit) => hit.entryId === "o2")
+    expect(o2).toMatchObject({ sessionId: "s-other", sessionTitle: "Kafka rollout", index: 1, role: "assistant" })
+    expect(o2?.snippet).toContain("[kafka]")
+    expect(Number.isNaN(Date.parse(o2?.timestamp ?? ""))).toBe(false)
+    // Every word must match: "kafka only" alone holds "kafka" but not "rollout".
+    expect((await recallFor()({ scope: "project", query: "kafka rollout" })).hits.map((hit) => hit.entryId)).not.toContain("o4")
+  })
+
+  test("project search widens with match any and with roles, and still never shows a reset", async () => {
+    seedProject()
+    const any = await recallFor()({ scope: "project", query: "kafka rollout", match: "any" })
+    expect(any.hits.map((hit) => hit.entryId)).toContain("o4")
+    const tools = await recallFor()({ scope: "project", query: "kafka", roles: ["tool"] })
+    expect(tools.hits.map((hit) => hit.entryId)).toEqual(["o3"])
+    const summaries = await recallFor()({ scope: "project", query: "secret", roles: ["user", "summary"] })
+    expect(summaries.hits).toEqual([])
+  })
+
+  test("project search pages and says whether more follow", async () => {
+    sessions = [session("s-own", CONVERSATION_ID), session("s-other", "conv-other")]
+    createTree()
+    let parent: string | null = null
+    for (let i = 0; i < 7; i++) {
+      appendTo("conv-other", [userEntry(`m${i}`, parent, "zebra stripes")])
+      parent = `m${i}`
+    }
+    const first = await recallFor()({ scope: "project", query: "zebra" })
+    const second = await recallFor()({ scope: "project", query: "zebra", page: 2 })
+    expect(first.hits.length).toBe(5)
+    expect(first.hasMore).toBe(true)
+    expect(second.hits.length).toBe(2)
+    expect(second.hasMore).toBe(false)
+    expect(new Set([...first.hits, ...second.hits].map((hit) => hit.entryId)).size).toBe(7)
+  })
+
+  test("a subagent or workflow agent is refused the other chats and still reads its own conversation", async () => {
+    seedProject()
+    for (const conversationId of ["conv-child", "conv-agent", "conv-unlisted"]) {
+      const recall = recallFor(conversationId)
+      for (const input of [{ scope: "project", query: "kafka" }, { scope: "lineage", action: "list" }, { scope: "lineage", conversation: "s-other", from: 0 }] as const) {
+        const result = await recall(input)
+        expect(result.refusal).toContain("Only a root chat")
+        expect(result.hits).toEqual([])
+      }
+    }
+    expect((await recallFor("conv-child")({ scope: "lineage", query: "kafka" })).hits.map((hit) => hit.entryId)).toEqual(["c1"])
+  })
+
+  test("list answers root chats newest first with their times and final message, never their checkpoint, and pages", async () => {
+    seedProject()
+    store.append({
+      aggregateId: "session:s-other", type: "conversation.checkpoint.updated", version: 1, timestamp: Date.now(), actor: "flywheel", sessionId: "s-other",
+      payload: { conversationId: "conv-other", checkpoint: { designIntent: { text: "", approved: false }, decisions: [], currentState: "private checkpoint state", openQuestions: "", nextStep: "", relevantSkills: [], references: [], workingNotes: "" } },
+    })
+    const listed = await recallFor()({ scope: "lineage", action: "list" })
+    expect(listed.chats?.map((chat) => chat.sessionId)).toEqual(["s-own", "s-other"])
+    expect(listed.totalChats).toBe(2)
+    const other = listed.chats?.[1]
+    expect(other).toMatchObject({ title: "Kafka rollout", createdAt: "2026-11-20T00:00:00.000Z", lastActivityAt: "2026-12-02T12:00:00.000Z", excerpt: "rollout finished" })
+    expect(JSON.stringify(listed)).not.toContain("private checkpoint state")
+
+    // s-0 holds the entries of the caller's chat; the others have none and are as active as their metadata.
+    sessions = Array.from({ length: 12 }, (_, i) => session(`s-${i}`, i === 0 ? CONVERSATION_ID : `conv-${i}`, undefined, "chat", `2026-11-${String(10 + i).padStart(2, "0")}T00:00:00.000Z`))
+    const page2 = await recallFor()({ scope: "project", action: "list", page: 2 })
+    expect(page2.chats?.map((chat) => chat.sessionId)).toEqual(["s-2", "s-1"])
+    expect(page2.totalChats).toBe(12)
+  })
+
+  test("list narrows by query and by dates", async () => {
+    seedProject()
+    const found = await recallFor()({ scope: "project", action: "list", query: "partition" })
+    expect(found.chats?.map((chat) => [chat.sessionId, chat.entryId])).toEqual([["s-other", "o2"]])
+    expect(found.hasMore).toBe(false)
+    expect((await recallFor()({ scope: "project", action: "list", since: "2026-12-03" })).chats?.map((chat) => chat.sessionId)).toEqual(["s-own"])
+    expect((await recallFor()({ scope: "project", action: "list", until: "2026-11-10" })).chats?.map((chat) => chat.sessionId)).toEqual(["s-own"])
+    // The chat was active after the bound, but its only match was written before it.
+    expect((await recallFor()({ scope: "project", action: "list", query: "partition", since: "2026-11-25" })).chats).toEqual([])
+    expect((await recallFor()({ scope: "project", action: "list", query: "partition", until: "2026-11-21" })).chats?.map((chat) => chat.entryId)).toEqual(["o2"])
+  })
+
+  test("a fork's copied reset hides only its opening: the turns after it read, search, and list as any other", async () => {
+    sessions = [session("s-own", CONVERSATION_ID), session("s-fork", "conv-fork", "Fork")]
+    appendTo(CONVERSATION_ID, [userEntry("own-1", null, "own words")])
+    // A fork copies its whole branch in one fact, the reset and the turns after it included.
+    appendTo("conv-fork", [
+      userEntry("f1", null, "walrus before the reset"),
+      ...resetEntries("f-reset", "f1", "zebra checkpoint walrus restated"),
+      userEntry("f2", "f-reset-opening", "walrus after the reset"),
+      assistantEntry("f3", "f2", "walrus answer"),
+    ])
+    const read = await recallFor()({ scope: "lineage", conversation: "s-fork", from: 0 })
+    expect(read.hits.map((hit) => hit.entryId)).toEqual(["f1", "f2", "f3"])
+    const found = await recallFor()({ scope: "project", query: "walrus" })
+    expect(found.hits.map((hit) => [hit.entryId, hit.index]).toSorted()).toEqual([["f1", 0], ["f2", 1], ["f3", 2]])
+    expect((await recallFor()({ scope: "project", query: "zebra" })).hits).toEqual([])
+    expect((await recallFor()({ scope: "project", action: "list", query: "zebra" })).chats).toEqual([])
+    expect((await recallFor()({ scope: "project", action: "list", query: "after reset" })).chats?.map((chat) => chat.entryId)).toEqual(["f2"])
+  })
+
+  test("project search answers only rows on a chat's active branch, each with its coordinate, and pages over them alone", async () => {
+    sessions = [session("s-own", CONVERSATION_ID), session("s-other", "conv-other")]
+    appendTo(CONVERSATION_ID, [userEntry("own-1", null, "own words")])
+    appendTo("conv-other", [userEntry("b1", null, "narwhal root")])
+    for (let i = 0; i < 6; i++) appendTo("conv-other", [userEntry(`gone-${i}`, i === 0 ? "b1" : `gone-${i - 1}`, "narwhal narwhal narwhal abandoned")])
+    appendTo("conv-other", [userEntry("b2", "b1", "narwhal kept")])
+    const found = await recallFor()({ scope: "project", query: "narwhal" })
+    expect(found.hits.map((hit) => [hit.entryId, hit.index]).toSorted()).toEqual([["b1", 0], ["b2", 1]])
+    expect(found.hasMore).toBe(false)
+  })
+
+  test("a date bound decides the rows near it by their own fact time, also when facts committed out of time order", async () => {
+    createTree()
+    const at = (seconds: number) => Date.parse("2026-12-01T12:00:00.000Z") + seconds * 1_000
+    appendTo(CONVERSATION_ID, [userEntry("first", null, "heron")], at(10))
+    // Committed later, written earlier: a concurrent writer.
+    appendTo(CONVERSATION_ID, [userEntry("second", "first", "heron")], at(5))
+    appendTo(CONVERSATION_ID, [userEntry("third", "second", "heron")], at(20))
+    const recall = recallFor()
+    const bound = new Date(at(8)).toISOString()
+    const since = await recall({ scope: "lineage", query: "heron", since: bound })
+    expect(since.hits.map((hit) => hit.entryId).toSorted()).toEqual(["first", "third"])
+    expect(since.totalMatches).toBe(2)
+    expect((await recall({ scope: "all", query: "heron", until: bound })).hits.map((hit) => hit.entryId)).toEqual(["second"])
+  })
+
+  test("an explicit action decides the operation and refuses what it lacks or what another action takes", async () => {
+    seedProject()
+    const recall = recallFor()
+    for (const [input, refusal] of [
+      [{ scope: "lineage", action: "search" }, "Action search needs a query"],
+      [{ scope: "lineage", action: "search", query: "kafka", from: 0 }, "Action search takes no from or expand"],
+      [{ scope: "lineage", action: "read", query: "kafka", from: 0 }, "Action read takes no query"],
+      [{ scope: "lineage", action: "read" }, "Action read needs from or expand"],
+      [{ scope: "project", action: "list", conversation: "s-other" }, "Action list takes no from, expand, or conversation"],
+      [{ scope: "project", action: "read", from: 0 }, "needs conversation"],
+    ] as const) {
+      const result = await recall(input)
+      expect(result.refusal).toContain(refusal)
+      expect(result.hits).toEqual([])
+    }
+    expect((await recall({ scope: "project", action: "search", query: "partition" })).hits.map((hit) => hit.entryId)).toEqual(["o2"])
+    expect((await recall({ scope: "project", action: "read", conversation: "s-other", from: 1, count: 1 })).hits.map((hit) => hit.entryId)).toEqual(["o2"])
+  })
+
+  test("conversation reads another root chat's active branch without its reset, numbered as its search hits", async () => {
+    seedProject()
+    const read = await recallFor()({ scope: "lineage", conversation: "s-other", from: 0, count: 20 })
+    expect(read.conversation).toEqual({ sessionId: "s-other", title: "Kafka rollout" })
+    expect(read.hits.map((hit) => [hit.index, hit.entryId])).toEqual([[0, "o1"], [1, "o2"], [2, "o3"], [3, "o4"], [4, "o5"], [5, "o6"]])
+    expect(JSON.stringify(read)).not.toContain("checkpoint secret")
+    expect(read.nextIndex).toBeUndefined()
+    expect((await recallFor()({ scope: "lineage", conversation: "s-other", expand: ["o2", "reset-opening", "reset", "o7"] })).invalidExpand).toEqual(["reset-opening", "reset", "o7"])
+    expect((await recallFor()({ scope: "project", conversation: "s-other", query: "partition" })).hits.map((hit) => [hit.sessionId, hit.index])).toEqual([["s-other", 1]])
+    for (const conversation of ["s-child", "s-agent", "s-deleted"]) {
+      expect((await recallFor()({ scope: "lineage", conversation, from: 0 })).refusal).toContain("is not a root chat")
+    }
+  })
+
+  test("a range read returns count entries from a coordinate or id within one call's budget, and the next coordinate", async () => {
+    createTree()
+    let parent: string | null = null
+    for (let i = 0; i < 25; i++) {
+      appendEntries([userEntry(`m${i}`, parent, `turn ${i} ${"x".repeat(5_000)}`)])
+      parent = `m${i}`
+    }
+    appendEntries([userEntry("fork", "m0", "fork turn")])
+    appendEntries([{ kind: "leaf", id: "selected", parentId: "fork", timestamp: ts(), targetId: "m24" }])
+    const recall = recallFor()
+    const byCoordinate = await recall({ scope: "lineage", from: 3, count: 4 })
+    expect(byCoordinate.hits.map((hit) => hit.entryId)).toEqual(["m3", "m4", "m5", "m6"])
+    expect(byCoordinate.nextIndex).toBe(7)
+    const wide = await recall({ scope: "lineage", from: "m2", count: 20 })
+    expect(wide.hits.length).toBe(20)
+    expect(wide.hits.reduce((sum, hit) => sum + (hit.text?.length ?? 0), 0)).toBeLessThanOrEqual(40_000)
+    expect(wide.hits[0]?.nextOffset).toBe(2_000)
+    expect(wide.nextIndex).toBe(22)
+    expect((await recall({ scope: "lineage", from: 23, count: 5 })).nextIndex).toBeUndefined()
+    const all = await recall({ scope: "all", from: 0, count: 2 })
+    expect(all.hits.map((hit) => hit.entryId)).toEqual(["m0", "m1"])
+    expect((await recall({ scope: "all", from: "fork", count: 1 })).hits[0]?.text).toBe("fork turn")
+    expect((await recall({ scope: "lineage", from: "fork" })).invalidExpand).toEqual(["fork"])
+  })
+
+  test("since and until bound a search by when its facts were written, and roles narrow it", async () => {
+    createTree()
+    appendTo(CONVERSATION_ID, [userEntry("old", null, "gamma early")], day("2026-11-01"))
+    appendTo(CONVERSATION_ID, [assistantEntry("mid", "old", "gamma middle")], day("2026-11-15"))
+    appendTo(CONVERSATION_ID, [userEntry("new", "mid", "gamma late")], day("2026-12-01"))
+    const recall = recallFor()
+    const ids = async (input: Parameters<typeof recall>[0]) => (await recall(input)).hits.map((hit) => hit.entryId).toSorted()
+    expect(await ids({ scope: "lineage", query: "gamma", since: "2026-11-10" })).toEqual(["mid", "new"])
+    expect(await ids({ scope: "lineage", query: "gamma", until: "2026-11-15" })).toEqual(["mid", "old"])
+    expect(await ids({ scope: "all", query: "gamma", since: "2026-11-10", until: "2026-11-20T00:00:00Z" })).toEqual(["mid"])
+    expect(await ids({ scope: "lineage", query: "gamma", roles: ["user"] })).toEqual(["new", "old"])
+    expect((await recall({ scope: "lineage", query: "gamma", since: "2026-11-10" })).totalMatches).toBe(2)
+    expect(await ids({ scope: "lineage", query: "gamma middle" })).toEqual(["mid", "new", "old"])
+    expect(await ids({ scope: "lineage", query: "gamma middle", match: "all" })).toEqual(["mid"])
   })
 })

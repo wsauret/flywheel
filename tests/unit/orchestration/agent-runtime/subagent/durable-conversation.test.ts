@@ -43,7 +43,7 @@ function createDurableHarness() {
       store: asAsyncEventReadSurface(store),
       projectionReader: asAsyncEventReadSurface(store),
       writer,
-      recall: createConversationRecall({ conversationId: childRunId, store: asAsyncEventReadSurface(store), index }),
+      recall: createConversationRecall({ conversationId: childRunId, store: asAsyncEventReadSurface(store), index, sessions: async () => [] }),
     })
   return {
     projectRoot,

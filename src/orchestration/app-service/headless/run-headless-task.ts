@@ -18,6 +18,8 @@ import { createSessionFactWriter, type SessionFactWriter } from "../../session/p
 import { reconcileWorkspacePendingFileMutations } from "../../session/file-mutations/file-mutation-recovery.js"
 import { createConversationTreeWriterController } from "../../chat/tree-writer.js"
 import { createConversationRecall } from "../../session/conversation-records/conversation-recall.js"
+import { searchableSessions } from "../../session/conversation-records/transcript-search.js"
+import { createSessionMetadataProjection, sessionsFromProjection } from "../../session/metadata/session-metadata-projection.js"
 import { ChatTurnMailbox } from "../../chat/turn-mailbox.js"
 import { createRunnerBusBridge } from "../../agent-runtime/runner/bus-bridge.js"
 import { getSharedModelsClient } from "../../config/models/llm-clients.js"
@@ -258,10 +260,12 @@ export async function runHeadlessTask(task: string, options: RunHeadlessTaskOpti
           lane: writerLane.lease({ kind: "session", sessionId: activeSessionId }),
         })
         const recallIndex = acquireConversationSearchIndex(resolveConversationSearchDbFile(projectRoot), eventState, installedConversationDeletionFacts())
+        const sessionCatalog = createSessionMetadataProjection(eventState)
         const localRecall = (id: string) => createConversationRecall({
           store: eventState,
           index: recallIndex,
           conversationId: id,
+          sessions: async () => searchableSessions(sessionsFromProjection(await sessionCatalog.replay())),
         })
         const treeWriter = createConversationTreeWriterController({
           conversationId, sessionId: activeSessionId, projectRoot, store: eventState, projectionReader: eventState, writer: eventWriter,
