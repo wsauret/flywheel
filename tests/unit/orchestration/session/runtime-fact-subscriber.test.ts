@@ -159,7 +159,7 @@ describe("session runtime fact subscription", () => {
     await bus.dispose()
   })
 
-  it.each([new Error("disk unavailable"), new PersistenceWriteRefused(129, 128)])("surfaces durable subscriber persistence failure through the evidence barrier: %s", async (failure) => {
+  it.each([new Error("disk unavailable"), new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 129, limitBytes: 128 })])("surfaces durable subscriber persistence failure through the evidence barrier: %s", async (failure) => {
     const bus = new EventBus()
     const wiring = wireSessionSubscribers(bus, {
       budgetStore: budgetStore([]),
@@ -275,7 +275,7 @@ describe("session runtime fact subscription", () => {
     // Production writers hold a writer-lane lease, which keeps a rejected item
     // until a barrier flushes it; the barrier that reports the loss consumes it.
     const store = createSqliteEventStore(path.join(temporaryDirectory("runtime-fact-lane-"), "events.sqlite"))
-    const refusal = new PersistenceWriteRefused(129, 128)
+    const refusal = new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 129, limitBytes: 128 })
     const lane = createEventStoreWriterLane({
       ...store,
       commitItems: async (items) => items.map((item) => JSON.stringify(item.events[0]?.payload).includes("oversized")

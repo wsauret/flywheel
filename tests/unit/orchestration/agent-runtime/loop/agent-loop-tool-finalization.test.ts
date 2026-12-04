@@ -107,7 +107,7 @@ function harness(tools: RuntimeTool | readonly RuntimeTool[], toolContext = make
 
 describe("tool result finalization", () => {
   it("does not publish an available result when its settled-file checkpoint is refused", async () => {
-    const error = new PersistenceWriteRefused(129, 128)
+    const error = new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 129, limitBytes: 128 })
     const mutationEvidence = await mutationSummary()
     const writer: SessionFactWriter = discardingSessionFactWriter({
       record: async () => null, recordBatch: async () => [],
@@ -124,7 +124,7 @@ describe("tool result finalization", () => {
   })
 
   it("fails the turn with a typed refusal when a result save is refused while an earlier call still runs", async () => {
-    const error = new PersistenceWriteRefused(13_268_930, 8_388_608)
+    const error = new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 13_268_930, limitBytes: 8_388_608 })
     let releaseEarlier = () => {}
     const earlierRunning = new Promise<void>((resolve) => { releaseEarlier = resolve })
     const writer: SessionFactWriter = discardingSessionFactWriter({
@@ -152,7 +152,7 @@ describe("tool result finalization", () => {
   })
 
   it("preserves a preparation refusal from the tool handler through its owned fiber", async () => {
-    const error = new PersistenceWriteRefused(129, 128, "preparation")
+    const error = new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 129, limitBytes: 128 }, "preparation")
     const turn = harness(makeTool(async () => { throw error }))
     const call = { id: "failed-prepare", name: "waiter", input: {} }
     turn.onToolUse(call)
@@ -280,7 +280,7 @@ describe("tool result finalization", () => {
 
   it("classifies a canonical-message refusal after checkpointing as a local final-result failure", async () => {
     const mutationEvidence = await mutationSummary()
-    const error = new PersistenceWriteRefused(129, 128)
+    const error = new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 129, limitBytes: 128 })
     const checkpoints: unknown[] = []
     const writer: SessionFactWriter = discardingSessionFactWriter({
       record: async () => null, recordBatch: async () => [],

@@ -416,6 +416,13 @@ export function createChildExecution(options: {
   const startRunner = (): Promise<AgentRunResult> => createAgentGeneration<RunnableAgentOptions>({ createRunner: deps.createRunner }).runTurn({
     createContextOptions: async (attempt: RetryState) => {
       if (dispatchAbort.signal.aborted) throw new AgentTurnAborted();
+      // The run before a recovery attempt or a continuation has ended, so a
+      // call it left without a result, such as one whose result save failed,
+      // never gets one from it. Close it before anything lands behind it.
+      if (attempt.isRetry || continuation) {
+        const closed = await childConversation.closeAbandonedExchange();
+        if (closed > 0) log.info("subagent closed calls its ended run left open", { childSessionId, childRunId, calls: closed, retry: attempt.isRetry });
+      }
       await childBackground.adoptHandedOver();
       if (continuation) {
         await commitHeldMessages([], await readConversationBackgroundNotifications(published.projectionReader, childSessionId, childConversationId));

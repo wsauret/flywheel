@@ -10,7 +10,7 @@ import { runInTaskSlices } from "../../infra/process/task-scheduling.js"
 import type { RecallPort, RecallInput, RecallResult } from "../../protocol/transcript/conversation-recall.js"
 import { buildSessionContextWork, type SessionContext } from "../session/conversation/tree/conversation-tree-context.js"
 import type { CompactionEntry, ConversationEntry } from "../session/conversation/conversation-entry-types.js"
-import { createConversationTree, tryOpenConversationTree } from "../session/conversation/tree/conversation-tree-handle.js"
+import { createConversationTree, persistDanglingToolResults, tryOpenConversationTree } from "../session/conversation/tree/conversation-tree-handle.js"
 import { decodeQueuedUserInput, dropQueuedUserInput as dropQueuedInput, holdQueuedUserInput as holdQueuedInput, hydrateHeldAttachments, personMessageKey, QUEUED_USER_INPUT_IN_FLIGHT_KIND, type QueuedUserInputCell, type QueuedUserInputCommitResult } from "../session/conversation/queued-user-inputs.js"
 import { conversationPersonMessage, type PersonMessageRecord } from "../session/control/messaging/person-message-ledger.js"
 import { dropQueuedBackgroundNotification, holdQueuedBackgroundNotification, type HeldBackgroundNotification } from "../session/conversation/queued-background-notifications.js"
@@ -35,6 +35,9 @@ interface ConversationTreeWriterDeps {
   projectionReader: AsyncEventStateReadSurface
   writer: AsyncEventWriter
   recall?: RecallPort
+  /** Called once the commit of a result that moves the chat is durable (`movedExecutionCwd`), with the directory
+   *  of the move before it, if any. */
+  onExecutionDirectoryMoved?: (directory: string, previous: string | undefined) => void
   /** A member's input owner commits its cells after seeding the canonical task. */
   ownsQueuedUserInput?: (key: string) => boolean
 }
@@ -148,6 +151,9 @@ export interface ConversationTreeWriterController {
    *  commits append directly and may run interruption recovery. */
   endTurn(): Promise<void>
   recordCanonicalMessage(message: ConversationMessage, entryId?: string): Promise<void>
+  /** The directory of the newest move that the conversation records (ARCH-DIRECTORIES-027), or undefined before the
+   *  tree opens and when the chat never moved. It advances when a moving result is recorded. */
+  movedExecutionCwd(): string | undefined
   reserveMessageId(): Promise<string>
   releaseMessageId(id: string): void
   suspendPending(): void
@@ -193,6 +199,13 @@ export interface ConversationTreeWriterController {
    *  its first commit. */
   ownQueuedUserInputs(owns: (key: string) => boolean): void
   flushSavePoint(protectedToolUseIds?: ReadonlySet<string>, finalizedCheckpointSwaps?: readonly FinalizedCheckpointSwap[]): Promise<void>
+  /** Closes the tool calls that an ended run of this conversation left at
+   *  the end of its branch without a result, each with an interrupted
+   *  result, and returns how many it closed. A call that ran keeps its
+   *  effects and is never run again (ARCH-SUBSTRATE-038). The caller proves
+   *  that run ended: a live turn's results must not be raced
+   *  (ARCH-SESSIONS-054). */
+  closeAbandonedExchange(): Promise<number>
   /** Build the model-visible context from the active branch. Lazily opens
    *  the tree if no turn has run yet so a freshly-resumed chat sees the
    *  prior history before its first provider request. */
@@ -236,6 +249,18 @@ export function createConversationTreeWriterController(
   const liveNotificationKeys = new Set<string>()
   const notificationCommits = new Map<string, PromiseWithResolvers<void>>()
   let liveQueuedInputOwner: ((key: string) => boolean) | undefined
+  let movedExecutionCwd: string | undefined
+
+  /** A move takes effect when the result that records it is durable, never at enqueue, so a refused commit leaves
+   *  the chat where its history says it is. */
+  function noteCommitted(messages: readonly ConversationMessage[]): void {
+    for (const message of messages) {
+      if (message.kind !== "toolResult" || message.executionDirectory === undefined) continue
+      const previous = movedExecutionCwd
+      movedExecutionCwd = message.executionDirectory
+      deps.onExecutionDirectoryMoved?.(message.executionDirectory, previous)
+    }
+  }
 
   function releaseNotification(key: string): void {
     liveNotificationKeys.delete(key)
@@ -272,16 +297,18 @@ export function createConversationTreeWriterController(
         notificationCommits.get(key)?.reject(new Error("Background notification turn was discarded before commit"))
         notificationCommits.delete(key)
       },
-      recoverFinalizedToolResults: () => recoverFinalizedToolResultCheckpoints({
+      recoverFinalizedToolResults: async () => noteCommitted(await recoverFinalizedToolResultCheckpoints({
         conversationId: deps.conversationId,
         sessionId: deps.sessionId,
         store: deps.projectionReader,
         writer: deps.writer,
         tree,
         projectRoot: deps.projectRoot,
-      }),
+      })),
+      onCommitted: noteCommitted,
     })
     resolved = { writer, tree }
+    movedExecutionCwd = tree.newestOnBranch((entry) => entry.kind === "message" && entry.message.kind === "toolResult" ? entry.message.executionDirectory : undefined)
     return resolved
   }
 
@@ -499,6 +526,10 @@ export function createConversationTreeWriterController(
     }
   }
 
+  async function closeAbandonedExchange(): Promise<number> {
+    return persistDanglingToolResults((await ensureResolved()).tree)
+  }
+
   async function buildContext(options?: { allowAssistantTail?: boolean }): Promise<SessionContext> {
     const { tree } = await ensureResolved()
     return tree.buildContext(options)
@@ -578,7 +609,7 @@ export function createConversationTreeWriterController(
     }
   }
 
-  return { commitUserTurn, commitQueuedUserInput, acceptRetainedOperation, holdsForQuestion, awaitsAnswer, newestSincePersonMessage, readHeldMessages, releaseHeldInput, commitSystemTurn, commitBackgroundNotification, commitSystemMessage, commitTurnEnd, beginTurn, endTurn, recordCanonicalMessage, reserveMessageId, releaseMessageId, suspendPending, settleSuspendedTurn, holdQueuedUserInput, recordedPersonMessage, commitHeldMessage, holdBackgroundNotification, waitForBackgroundNotification, holdsBackgroundNotification: (key) => liveNotificationKeys.has(key), dropQueuedUserInputs, ownQueuedUserInputs: (owns) => { liveQueuedInputOwner = owns }, flushSavePoint, buildContext, captureCommittedForkMessages, captureRawLiveMessages, recordCompaction, getLeafId, getState, recall, dispose }
+  return { commitUserTurn, commitQueuedUserInput, acceptRetainedOperation, holdsForQuestion, awaitsAnswer, newestSincePersonMessage, readHeldMessages, releaseHeldInput, commitSystemTurn, commitBackgroundNotification, commitSystemMessage, commitTurnEnd, beginTurn, endTurn, recordCanonicalMessage, movedExecutionCwd: () => movedExecutionCwd, reserveMessageId, releaseMessageId, suspendPending, settleSuspendedTurn, holdQueuedUserInput, recordedPersonMessage, commitHeldMessage, holdBackgroundNotification, waitForBackgroundNotification, holdsBackgroundNotification: (key) => liveNotificationKeys.has(key), dropQueuedUserInputs, ownQueuedUserInputs: (owns) => { liveQueuedInputOwner = owns }, flushSavePoint, closeAbandonedExchange, buildContext, captureCommittedForkMessages, captureRawLiveMessages, recordCompaction, getLeafId, getState, recall, dispose }
 }
 
 /** Post-compaction working history, computed from a hypothetical rebuild BEFORE

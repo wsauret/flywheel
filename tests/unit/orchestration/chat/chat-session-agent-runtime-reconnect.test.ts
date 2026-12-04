@@ -42,7 +42,7 @@ describe("chat session with agent runtime request-owned recovery", () => {
   })
 
   it.each(["terminal", "teardown"] as const)("keeps one local persistence transcript record when %s meets a failed durability end", async (source) => {
-    const error = new PersistenceWriteRefused(129, 128, "final-result")
+    const error = new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 129, limitBytes: 128 }, "final-result")
     const detached = Promise.withResolvers<void>()
     let launched = false
     const view = captureBlocks((patch) => {

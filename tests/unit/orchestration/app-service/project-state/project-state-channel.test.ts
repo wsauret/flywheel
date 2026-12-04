@@ -296,7 +296,8 @@ describe("project state channel", () => {
     })))
     expect(conflict?.result).toMatchObject({ kind: "stored", settlements: [{ kind: "conflict", conflict: { aggregateId: "a", expectedSeq: 2, actualSeq: 3 } }] })
     for (const error of [
-      new PersistenceWriteRefused(129, 128, "publication"),
+      new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 129, limitBytes: 128 }, "publication"),
+      new PersistenceWriteRefused({ kind: "store-fault", code: "SQLITE_FULL", detail: "database or disk is full" }, "final-result"),
       new InFlightSwapConflictError("s", "tool", "k"),
       new ParentPublicationContendedError("Parent session changed during workflow publication after 3 attempts"),
       new WorkflowParentRefusal("Workflow parent chat-1 is not the host-attested chat conversation"),
@@ -335,7 +336,7 @@ describe("project state channel", () => {
       expect(bytes).toBe(PROJECT_STATE_MAX_BYTES + offset)
       const writing = client.control({ kind: "append", item: { sessionId: "s", events: [], inFlight: [{ op: "put", kind: "tool", key: "k", payload: { text } }] } })
       if (offset > 0) {
-        await expect(writing).rejects.toMatchObject({ name: "PersistenceWriteRefused", encodedBytes: bytes, limitBytes: PROJECT_STATE_MAX_BYTES })
+        await expect(writing).rejects.toMatchObject({ name: "PersistenceWriteRefused", refusal: { encodedBytes: bytes, limitBytes: PROJECT_STATE_MAX_BYTES } })
         expect(sends).toBe(0)
         expect(account.calls).toEqual([])
       } else {

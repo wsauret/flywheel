@@ -78,7 +78,7 @@ describe("project state client", () => {
     const nodes: SessionContentNodeRow[] = []
     const text = Array.from({ length: 400 }, (_, index) => `${index}${"\0".repeat(1_000)}`).join("")
     await buildSessionContent(text, async (rows) => { nodes.push(...rows) })
-    await expect(client.writer.stageSessionContentNodes("s", nodes)).rejects.toMatchObject({ name: "PersistenceWriteRefused", limitBytes: 1_048_576 })
+    await expect(client.writer.stageSessionContentNodes("s", nodes)).rejects.toMatchObject({ name: "PersistenceWriteRefused", refusal: { limitBytes: 1_048_576 } })
     expect(harness.sent).toHaveLength(0)
     await client.close()
   })
@@ -91,7 +91,7 @@ describe("project state client", () => {
       const result = client.execution(operation)
       if (offset < 0) {
         expect(harness.sent).toHaveLength(0)
-        await expect(result).rejects.toMatchObject({ name: "PersistenceWriteRefused", encodedBytes: bytes, limitBytes: bytes - 1 })
+        await expect(result).rejects.toMatchObject({ name: "PersistenceWriteRefused", refusal: { encodedBytes: bytes, limitBytes: bytes - 1 } })
       } else {
         expect(harness.sent).toHaveLength(1)
         harness.respond({ id: 1, result: { kind: "ok" } })
@@ -433,7 +433,7 @@ describe("project state client", () => {
       command: { kind: "session.update-label", id: "s1", labels: { label: "x".repeat(128), shortLabel: "x" }, source: "user" },
     })
 
-    await expect(pending).rejects.toMatchObject({ name: "PersistenceWriteRefused", limitBytes: 32 })
+    await expect(pending).rejects.toMatchObject({ name: "PersistenceWriteRefused", refusal: { limitBytes: 32 } })
     expect(harness.sent).toEqual([])
   })
 

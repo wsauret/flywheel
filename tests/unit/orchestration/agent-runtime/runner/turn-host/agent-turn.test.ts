@@ -33,7 +33,7 @@ function settledContexts() {
 describe("runAgentTurn", () => {
   it("records a local persistence refusal once in the transcript without provider recovery or a refusal toast", async () => {
     const diagnostic = spyOn(DebugLog, "record")
-    const error = new PersistenceWriteRefused(129, 128, "preparation")
+    const error = new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 129, limitBytes: 128 }, "preparation")
     const ctx = createMockContext(Promise.reject(error))
     const notices: SessionNoticeOperation[] = []
     const recover = mock(async () => ({ requestContext: "retry" }))
@@ -52,7 +52,7 @@ describe("runAgentTurn", () => {
   })
   it("keeps one transcript explanation after the subscriber observes the refusal before the terminal", async () => {
     const bus = new EventBus()
-    const error = new PersistenceWriteRefused(129, 128, "publication")
+    const error = new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 129, limitBytes: 128 }, "publication")
     const messages: string[] = []
     let notices: readonly SessionNotice[] = []
     const operations: SessionNoticeOperation[] = []

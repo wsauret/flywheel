@@ -61,3 +61,18 @@ export function isSqliteBusyError(error: unknown): boolean {
   if (typeof code === "string") return code === "SQLITE_BUSY" || code === "SQLITE_LOCKED"
   return error.message.includes("database is locked") || error.message.includes("database table is locked")
 }
+
+/** Primary result codes that say the storage cannot take a write at all: the
+ *  disk is full, the file cannot be written, opened, or read as a database.
+ *  Trying the same write again meets the same fault until a person frees
+ *  space or repairs the file. */
+const STORAGE_FAULT_CODES = ["SQLITE_FULL", "SQLITE_IOERR", "SQLITE_READONLY", "SQLITE_CANTOPEN", "SQLITE_CORRUPT", "SQLITE_NOTADB"]
+
+/** The SQLite result code of `error` when it is a storage fault, else
+ *  undefined. An extended code, such as `SQLITE_IOERR_WRITE`, counts as its
+ *  primary code. */
+export function sqliteStorageFaultCode(error: unknown): string | undefined {
+  if (!(error instanceof Error) || !("code" in error) || typeof error.code !== "string") return undefined
+  const code = error.code
+  return STORAGE_FAULT_CODES.some((fault) => code === fault || code.startsWith(`${fault}_`)) ? code : undefined
+}

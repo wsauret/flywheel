@@ -134,7 +134,7 @@ describe("shared file edit publication", () => {
   it.each(["preparation", "publication"] as const)("preserves the typed persistence refusal at %s", async (stage) => {
     const events: string[] = []
     const store = createRecordingFileMutationStore()
-    const refusal = new PersistenceWriteRefused(129, 128)
+    const refusal = new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 129, limitBytes: 128 })
     const publishing = publishSharedFileEdits({
       executionCwd: ROOT,
       origin: { kind: "tool_call", toolUseId: "save" },
@@ -156,7 +156,7 @@ describe("shared file edit publication", () => {
   })
   it("classifies a failed final manifest as a final-result refusal and preserves its settled artifacts", async () => {
     const store = createRecordingFileMutationStore()
-    const refusal = new PersistenceWriteRefused(129, 128)
+    const refusal = new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 129, limitBytes: 128 })
     const events: string[] = []
     const publishing = publishFileEdits(makeContext({
       executionCwd: ROOT, toolUseId: "manifest-failure",

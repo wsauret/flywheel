@@ -1,7 +1,7 @@
 import { errorDetail, errorMessage } from "../../diagnostics/error-message.js"
 import { InFlightSwapConflictError, PersistenceWriteRefused, type EventStoreAppend, type EventStoreWriteItem, type GuardedAppendResult, type GuardedEventStoreAppend, type InFlightSwap, type InFlightWrite, type StoredFact, type InFlightPayload } from "./event-store-types.js"
 import { Log } from "../../diagnostics/log.js"
-import { isSqliteBusyError } from "../../platform/files/sqlite-durability.js"
+import { isSqliteBusyError, sqliteStorageFaultCode } from "../../platform/files/sqlite-durability.js"
 import { durationMs, logCompletion } from "../../diagnostics/operation-log.js"
 import { parseSessionContentNodeRow, SESSION_CONTENT_STAGE_BYTES, type SessionContentNodeRow } from "../session-content.js"
 import type {
@@ -480,8 +480,13 @@ export function createEventStoreWriterLane(
   function failItem(item: PendingItem, error: unknown): void {
     if (item.state === "acked" || item.state === "failed") return
     item.state = "failed"
-    if (!(error instanceof PersistenceWriteRefused)) log.warn("lane item rejected", { sessionId: item.sessionId, events: item.events.length, factTypes: [...new Set(item.events.map((event) => event.type))].slice(0, 12), error: errorMessage(error) })
-    item.commit.reject(error)
+    // A write that the storage cannot take, such as one the full disk
+    // refused, is a persistence refusal: no later attempt of the same run
+    // clears it. The store's own failure record holds its details.
+    const storageFault = sqliteStorageFaultCode(error)
+    const failure = storageFault === undefined ? error : new PersistenceWriteRefused({ kind: "store-fault", code: storageFault, detail: errorMessage(error) })
+    if (!(failure instanceof PersistenceWriteRefused)) log.warn("lane item rejected", { sessionId: item.sessionId, events: item.events.length, factTypes: [...new Set(item.events.map((event) => event.type))].slice(0, 12), error: errorMessage(error) })
+    item.commit.reject(failure)
   }
 
   function clearOwner(item: PendingItem): void {

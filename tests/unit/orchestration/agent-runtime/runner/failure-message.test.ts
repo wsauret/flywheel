@@ -15,11 +15,17 @@ describe("describeAgentFailure", () => {
       ["final-result", " The file changes already settled. Their final tool result could not be saved."],
     ]
     for (const [stage, suffix] of cases) {
-      const reason = { kind: "local_persistence_error", error: new PersistenceWriteRefused(129, 128, stage) } as const
+      const reason = { kind: "local_persistence_error", error: new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 129, limitBytes: 128 }, stage) } as const
       expect(blockedFailureRecord(describeAgentFailure(reason))).toBe(
         `Local persistence limit exceeded. Flywheel could not save this operation: its encoded request is 129 bytes; the limit is 128 bytes.${suffix}`,
       )
     }
+  })
+  it("names the store fault that refused a write, such as a full disk", () => {
+    const error = new PersistenceWriteRefused({ kind: "store-fault", code: "SQLITE_FULL", detail: "database or disk is full" }, "final-result")
+    expect(formatAgentFailure({ kind: "local_persistence_error", error })).toBe(
+      "Local storage write failed. Flywheel could not save this operation: the local store refused the write (SQLITE_FULL: database or disk is full). The file changes already settled. Their final tool result could not be saved.",
+    )
   })
   it("names provider setup when no model provider is set up", () => {
     const copy = describeAgentFailure({ kind: "model_unavailable", missing: "provider", message: "No captured provider catalog maps \"powerful\" to a wire model id." })

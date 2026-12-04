@@ -189,10 +189,10 @@ export function encodeProjectStateRequest(request: ProjectStateRequest, limitByt
     const frameLimit = operation.kind === "content.stage" ? Math.min(limitBytes, SESSION_CONTENT_STAGE_BYTES) : limitBytes
     if (operation.kind === "content.stage") {
       const nodeBytes = Buffer.byteLength(JSON.stringify(operation.nodes))
-      if (nodeBytes > SESSION_CONTENT_STAGE_BYTES) throw new PersistenceWriteRefused(nodeBytes, SESSION_CONTENT_STAGE_BYTES)
+      if (nodeBytes > SESSION_CONTENT_STAGE_BYTES) throw new PersistenceWriteRefused({ kind: "too-large", encodedBytes: nodeBytes, limitBytes: SESSION_CONTENT_STAGE_BYTES })
     }
     const encoded = pack({ ...request, operation: encodeProjectStatePayloads(request.operation) })
-    if (encoded.byteLength > frameLimit) throw new PersistenceWriteRefused(encoded.byteLength, frameLimit)
+    if (encoded.byteLength > frameLimit) throw new PersistenceWriteRefused({ kind: "too-large", encodedBytes: encoded.byteLength, limitBytes: frameLimit })
     return new Uint8Array(encoded)
   } catch (error) {
     if (error instanceof PersistenceWriteRefused) error.requestId = request.id

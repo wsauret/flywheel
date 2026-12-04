@@ -133,7 +133,7 @@ function expectCompletedAs(run: ReturnType<typeof heldDispatch>, status: string)
   expect(run.events.some((event) => event.type === "agent.subagent.paused")).toBe(false);
 }
 
-const refusedWrite: AgentRunTerminal = { kind: "local_persistence_error", error: new PersistenceWriteRefused(10, 1) };
+const refusedWrite: AgentRunTerminal = { kind: "local_persistence_error", error: new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 10, limitBytes: 1 }) };
 
 describe("subagent pause", () => {
   it("pauses when the supplied parent lifecycle signal aborts", async () => {

@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from "bun:test"
+import { afterEach, describe, expect, it, spyOn } from "bun:test"
+import * as abort from "../../../../../src/infra/timing/abort.js"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -84,6 +85,52 @@ function childId(acknowledgement: { content: string }): string {
 }
 
 describe("subagent durable conversation", () => {
+  // A local fault can end a run after a call ran but before its result was
+  // saved. The recovery attempt closes that call with an interrupted result
+  // instead of failing on the open exchange, and never runs the call again
+  // (ARCH-SESSIONS-053, ARCH-SUBSTRATE-038).
+  it("closes the call that a failed run left without a result before the recovery attempt builds its context", async () => {
+    const harness = createDurableHarness()
+    const notifications = notificationRegistry()
+    const attempts: AgentOptions[] = []
+    const tool = createSubagentDispatch(makeDeps({
+      sessionDir: join(harness.projectRoot, ".flywheel", "sessions", harness.sessionId),
+      sessionId: harness.sessionId,
+      createChildConversation: harness.createChildConversation,
+      backgroundTasks: notifications.backgroundTasks,
+      createRunner: (options) => {
+        attempts.push(options)
+        const first = attempts.length === 1
+        const done = Promise.withResolvers<AgentRunResult>()
+        return {
+          send() {
+            void (async () => {
+              if (!first) return done.resolve(completed())
+              if (options.conversation.kind !== "durable-tree") throw new Error("expected durable context")
+              await options.conversation.append({ kind: "assistant", content: [{ type: "tool_use", id: "ran-once", name: "bash", input: { command: "make" } }] })
+              await options.conversation.flush?.()
+              done.resolve({ servedRequests: 1, durationMs: 1, terminal: { kind: "api_error", message: "local fault", recovery: { kind: "retry" } } })
+            })()
+          },
+          abort() { done.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "aborted" } }) },
+          done: done.promise,
+        }
+      },
+    }))
+    const realSleep = abort.abortableSleep
+    const sleep = spyOn(abort, "abortableSleep").mockImplementation((ms, signal) => ms < 5_000 ? realSleep(ms, signal) : Promise.resolve())
+    try {
+      await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "build it" }, makeContext({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot }))
+      await notifications.next
+      expect(attempts).toHaveLength(2)
+      const recovered = attempts[1]!.conversation
+      if (recovered.kind !== "durable-tree") throw new Error("expected durable context")
+      expect(recovered.priorMessages.filter((message) => message.kind === "toolResult")).toEqual([expect.objectContaining({ toolUseId: "ran-once", isError: true, interrupted: true })])
+    } finally {
+      sleep.mockRestore()
+      await harness.close()
+    }
+  })
   it.each([false, true])("retains a held completion across pause and commits it once after Resume (held-read failure: %s)", async (injectFailure) => {
     const harness = createDurableHarness()
     const reader = asAsyncEventReadSurface(harness.store)

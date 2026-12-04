@@ -6,8 +6,8 @@ import { PersistenceWriteRefused } from "../../../../src/infra/substrate/store/e
 
 describe("classifyError", () => {
   const cases: Array<[string, unknown, ErrorType]> = [
-    ["local persistence refusal", new PersistenceWriteRefused(129, 128), "fatal"],
-    ["local persistence refusal with workflow summary copy", new Error("local persistence failure", { cause: new PersistenceWriteRefused(129, 128, "publication") }), "fatal"],
+    ["local persistence refusal", new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 129, limitBytes: 128 }), "fatal"],
+    ["local persistence refusal with workflow summary copy", new Error("local persistence failure", { cause: new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 129, limitBytes: 128 }, "publication") }), "fatal"],
     // Fatal — message patterns
     ["unauthorized message", new Error("Request unauthorized"), "fatal"],
     ["forbidden message", new Error("Access forbidden"), "fatal"],

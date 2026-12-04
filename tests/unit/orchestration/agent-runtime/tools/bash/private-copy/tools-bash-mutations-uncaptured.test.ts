@@ -43,7 +43,7 @@ describe("bash tool: mutation capture failures", () => {
   it.each(["preparation", "publication"] as const)("ends a turn on a %s refusal without losing the changed copy or continuing", async (stage) => {
     const root = project([["a.txt", "old\n"]]);
     const store = createRecordingFileMutationStore();
-    const error = new PersistenceWriteRefused(129, 128);
+    const error = new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 129, limitBytes: 128 });
     const messages: string[] = [];
     const continuations: string[] = [];
     const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => { continuations.push("notification"); } });

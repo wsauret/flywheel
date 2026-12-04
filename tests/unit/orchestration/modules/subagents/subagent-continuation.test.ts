@@ -26,6 +26,7 @@ import { newTestRunner } from "../../../../helpers/agent-runner.js"
 import { processSettled } from "../../../../helpers/process-settled.js"
 import { resumeWithinDeadline } from "../../../../../src/orchestration/session/control/resume-deadline.js"
 import { maxLLMCallsOf } from "../../../../../src/infra/definitions/turn-budget.js"
+import { PersistenceWriteRefused } from "../../../../../src/infra/substrate/store/event-store-types.js"
 const createHarness = subagentChildHarnesses()
 
 function localClient(model: string) {
@@ -418,6 +419,52 @@ describe("explicit child Resume", () => {
       expect(runs(harness.store, child)).toHaveLength(attemptCount)
       const summaries = await createSubagentToolSummaryReader(harness.reader, root.sessionId).replay()
       expect(summaries.summaries.get("original-tool")?.duration).toBe(status === "stopped" ? 25 : 18)
+    } finally {
+      await harness.close()
+    }
+  })
+
+  // A call ran, and the full disk refused the save of its result. The run
+  // ends and says why; its Resume closes the call with an interrupted
+  // result before it builds its context, and never runs the call again
+  // (ARCH-SESSIONS-053, ARCH-SUBSTRATE-038).
+  test("a run that could not save a tool result fails with the disk-full cause, and its Resume closes that call", async () => {
+    const calls: AgentOptions[] = []
+    const harness = createHarness((options) => {
+      calls.push(options)
+      const first = calls.length === 1
+      const done = Promise.withResolvers<AgentRunResult>()
+      return {
+        send() {
+          if (!first) return
+          void (async () => {
+            if (options.conversation.kind !== "durable-tree") throw new Error("expected durable child history")
+            await options.conversation.append({ kind: "assistant", content: [{ type: "tool_use", id: "ran-once", name: "bash", input: { command: "make" } }] })
+            await options.conversation.flush?.()
+            done.reject(new PersistenceWriteRefused({ kind: "store-fault", code: "SQLITE_FULL", detail: "database or disk is full" }, "final-result"))
+          })()
+        },
+        abort() { done.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "aborted" } }) },
+        done: done.promise,
+      }
+    })
+    try {
+      const root = await createRoot(harness.manager)
+      const context = makeContext({ projectRoot: harness.projectRoot, executionCwd: harness.projectRoot, conversationId: root.conversationId, toolUseId: "original-tool" })
+      const tool = harness.tool(root.sessionId)
+      await tool.execute({ persona: "delegator", description: "build", rationale: TEST_RATIONALE, prompt: "build it" }, context)
+      const child = (await childIds(harness.manager, root.sessionId))[0]!
+      await waitForSettled(harness, root.sessionId)
+      expect(calls).toHaveLength(1)
+      expect(runs(harness.store, child)[0]).toMatchObject({ status: "failed", result: expect.stringContaining("Local storage write failed. Flywheel could not save this operation: the local store refused the write (SQLITE_FULL: database or disk is full).") })
+
+      expect((await tool.processResume(child, { ...context, toolUseId: "resume-tool" })).outcome).toBe("ok")
+      expect(calls).toHaveLength(2)
+      const continued = calls[1]!.conversation
+      if (continued.kind !== "durable-tree") throw new Error("expected continued durable history")
+      expect(continued.priorMessages.filter((message) => message.kind === "toolResult")).toEqual([expect.objectContaining({ toolUseId: "ran-once", isError: true, interrupted: true })])
+      liveChildRuns(harness.reader)[0]!.child.stop("person")
+      await waitForSettled(harness, root.sessionId)
     } finally {
       await harness.close()
     }

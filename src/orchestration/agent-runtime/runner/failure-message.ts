@@ -38,7 +38,7 @@ export function describeAgentFailure(reason: AgentFailureReason): AgentFailureCo
           : stage === "final-result" ? "The file changes already settled. Their final tool result could not be saved." : undefined
       return {
         presentation: "runtime.persistence_write_refused",
-        title: "Local persistence limit exceeded",
+        title: reason.error.refusal.kind === "too-large" ? "Local persistence limit exceeded" : "Local storage write failed",
         message: reason.error.message,
         ...(sentence ? { guidance: sentence } : {}),
       }

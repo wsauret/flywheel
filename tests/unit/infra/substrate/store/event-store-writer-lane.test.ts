@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { Database } from "bun:sqlite"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -22,6 +23,20 @@ function fact(sessionId: string, inFlight?: EventStoreAppend["inFlight"]): Event
 
 function textFact(sessionId: string, text: string): EventStoreAppend {
   return { ...fact(sessionId), type: "fact.recorded", payload: { text } }
+}
+
+/** The error SQLite raises when the disk is full, made by a database that runs out of pages. */
+function diskFullError(): Error {
+  const db = new Database(":memory:")
+  try {
+    db.exec("create table t (v text); PRAGMA max_page_count = 3")
+    for (;;) db.query("insert into t values (?)").run("x".repeat(4000))
+  } catch (error) {
+    if (!(error instanceof Error)) throw error
+    return error
+  } finally {
+    db.close()
+  }
 }
 
 function withLaneStore<T>(run: (dbPath: string) => Promise<T>): Promise<T> {
@@ -57,10 +72,35 @@ describe("event store writer lane operation cells", () => {
     }
   })
 
+  test.each(["flush", "item"] as const)("rejects a write that the full disk refused as a persistence refusal (%s)", async (scope) => {
+    const directory = mkdtempSync(join(tmpdir(), "writer-lane-disk-full-"))
+    const store = createSqliteEventStore(join(directory, "events.sqlite"))
+    const full = diskFullError()
+    const lane = createEventStoreWriterLane({
+      ...store,
+      commitItems: async (items) => {
+        if (scope === "flush") throw full
+        return items.map(() => ({ kind: "rejected", error: full }))
+      },
+    })
+    try {
+      const refused = lane.putInFlight("s1", "finalized-tool-result", "k", { content: "done" })
+      await expect(refused).rejects.toBeInstanceOf(PersistenceWriteRefused)
+      await expect(refused).rejects.toMatchObject({
+        refusal: { kind: "store-fault", code: "SQLITE_FULL" },
+        message: expect.stringContaining("database or disk is full"),
+      })
+    } finally {
+      await lane.dispose()
+      store.close()
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
   test("retains an early storage failure until the owning lease barrier observes it", async () => {
     const directory = mkdtempSync(join(tmpdir(), "writer-lane-lease-failure-"))
     const store = createSqliteEventStore(join(directory, "events.sqlite"))
-    const failure = new PersistenceWriteRefused(129, 128)
+    const failure = new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 129, limitBytes: 128 })
     const lane = createEventStoreWriterLane({
       ...store,
       commitItems: async (items) => items.map((item) => item.sessionId === "s1" ? { kind: "rejected", error: failure } : store.commitItems([item])[0]!),

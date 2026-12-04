@@ -113,7 +113,7 @@ describe("headless output contract", () => {
     const output = memorySink()
     await createHeadlessOutputObserver(output.sink).publishTaskTerminal({
       completed: false, projectRoot: "/project",
-      termination: { version: 2, terminal: { kind: "local_persistence_error", error: new PersistenceWriteRefused(129, 128) }, deadlineFired: false },
+      termination: { version: 2, terminal: { kind: "local_persistence_error", error: new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 129, limitBytes: 128 }) }, deadlineFired: false },
     })
     expect(decodeRecord(JSON.parse(output.chunks[0] ?? "{}"))).toEqual({
       kind: "chat.terminal", version: 4, completed: false, projectRoot: "/project",
@@ -121,7 +121,7 @@ describe("headless output contract", () => {
     })
   })
   it("reports the exact local persistence cause through the headless stderr entrypoint", async () => {
-    const error = new PersistenceWriteRefused(129, 128, "final-result")
+    const error = new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 129, limitBytes: 128 }, "final-result")
     const stderr = spyOn(process.stderr, "write").mockReturnValue(true)
     try {
       const result = await runHeadlessTask("work", {

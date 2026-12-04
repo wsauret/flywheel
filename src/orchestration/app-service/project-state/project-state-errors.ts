@@ -23,7 +23,15 @@ export const CorruptRowSchema = Schema.Struct({
 /** An error as the state channel carries it: the classes a caller tells
  *  apart cross as data and are rebuilt on the other side. */
 export const StateErrorSchema = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("persistence-write-refused"), encodedBytes: Natural, limitBytes: Natural, stage: Schema.optionalKey(Schema.Literals(["preparation", "publication", "final-result"])), requestId: Schema.optionalKey(Positive) }),
+  Schema.Struct({
+    kind: Schema.Literal("persistence-write-refused"),
+    refusal: Schema.Union([
+      Schema.Struct({ kind: Schema.Literal("too-large"), encodedBytes: Natural, limitBytes: Natural }),
+      Schema.Struct({ kind: Schema.Literal("store-fault"), code: Schema.String, detail: Schema.String }),
+    ]),
+    stage: Schema.optionalKey(Schema.Literals(["preparation", "publication", "final-result"])),
+    requestId: Schema.optionalKey(Positive),
+  }),
   Schema.Struct({ kind: Schema.Literal("inflight-conflict"), sessionId: Schema.String, cellKind: Schema.String, key: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("corrupt-row"), ...CorruptRowSchema.fields }),
   Schema.Struct({ kind: Schema.Literal("invariant"), invariant: InvariantSchema }),
@@ -39,7 +47,7 @@ export function invariantFields(error: InvariantViolation): typeof InvariantSche
 }
 
 export function toStateError(error: unknown): typeof StateErrorSchema.Type {
-  if (error instanceof PersistenceWriteRefused) return { kind: "persistence-write-refused", encodedBytes: error.encodedBytes, limitBytes: error.limitBytes, ...(error.stage ? { stage: error.stage } : {}), ...(error.requestId ? { requestId: error.requestId } : {}) }
+  if (error instanceof PersistenceWriteRefused) return { kind: "persistence-write-refused", refusal: error.refusal, ...(error.stage ? { stage: error.stage } : {}), ...(error.requestId ? { requestId: error.requestId } : {}) }
   if (error instanceof InFlightSwapConflictError) return { kind: "inflight-conflict", sessionId: error.sessionId, cellKind: error.kind, key: error.key }
   if (error instanceof CorruptEventRowError) return { kind: "corrupt-row", row: error.row, message: error.message }
   if (error instanceof InvariantViolation) return { kind: "invariant", invariant: invariantFields(error) }
@@ -60,7 +68,7 @@ export function fromCorruptRow(error: typeof CorruptRowSchema.Type): CorruptEven
 export function fromStateError(error: typeof StateErrorSchema.Type): Error {
   switch (error.kind) {
     case "persistence-write-refused": {
-      const refusal = new PersistenceWriteRefused(error.encodedBytes, error.limitBytes, error.stage)
+      const refusal = new PersistenceWriteRefused(error.refusal, error.stage)
       refusal.requestId = error.requestId
       return refusal
     }

@@ -31,13 +31,13 @@ function makeOptions(overrides?: AgentOptionsOverride): AgentOptions {
 
 describe("typed Effect runtime boundary", () => {
   test("local persistence errors leave provider classification unchanged", () => {
-    const error = new PersistenceWriteRefused(129, 128, "publication")
+    const error = new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 129, limitBytes: 128 }, "publication")
     expect(() => fromStreamError(error)).toThrow(error)
     expect(isAgentRuntimeError(error)).toBe(false)
   })
   test.each(["provider", "persistence"] as const)("%s stream errors retain their owning error channel", async (kind) => {
     const copy: ProviderErrorCopy = { presentation: "provider.rate_limited", title: "Rate limited", message: "The provider throttled this request." }
-    const refusal = new PersistenceWriteRefused(129, 128, "publication")
+    const refusal = new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 129, limitBytes: 128 }, "publication")
     const runner = newTestRunner(
       makeOptions(),
       async () => asModelClient({

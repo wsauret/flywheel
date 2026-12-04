@@ -66,7 +66,7 @@ function handleTerminalFailure(reason: AgentFailureReason, deps: ResilienceDeps)
 export function reportPersistenceWriteRefusal(error: PersistenceWriteRefused, deps: ResilienceDeps): void {
   DebugLog.record({
     type: "runtime.persistence_write.refused",
-    payload: { requestId: error.requestId ?? null, encodedBytes: error.encodedBytes, limitBytes: error.limitBytes, stage: error.stage ?? null },
+    payload: { requestId: error.requestId ?? null, refusal: error.refusal, stage: error.stage ?? null },
   })
   deps.setConnectionState?.("connected")
   publishBlockedFailure(describeAgentFailure({ kind: "local_persistence_error", error }), deps)

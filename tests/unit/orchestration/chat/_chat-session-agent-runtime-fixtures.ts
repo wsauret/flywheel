@@ -43,6 +43,7 @@ export function makeMemoryTreeWriter(): ConversationTreeWriterController {
     recordedPersonMessage: async () => undefined,
     reserveMessageId: async () => crypto.randomUUID(),
     releaseMessageId() {},
+    movedExecutionCwd: () => undefined,
     holdsForQuestion: () => false,
     newestSincePersonMessage: () => undefined,
     awaitsAnswer: async () => false,
@@ -107,6 +108,7 @@ export function makeMemoryTreeWriter(): ConversationTreeWriterController {
     async dropQueuedUserInputs() {},
     ownQueuedUserInputs() {},
     async flushSavePoint() {},
+    async closeAbandonedExchange() { return 0 },
     async buildContext() {
       // Production hoists displayOnly onto the entry and filters it before the
       // rebuild; mirror that here so a marker leaking into context is caught.

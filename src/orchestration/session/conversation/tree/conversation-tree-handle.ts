@@ -90,17 +90,20 @@ async function reconcileConversationTree(
 }
 
 
-/** Closes the open exchange that a dead owner left at the end of the branch,
- *  once, with the results that the history owner decides
- *  (`abandonedExchangeResults`). Runs only when the owning process is proven
- *  gone: a live owner's in-flight results must not be raced (ARCH-SESSIONS-054). */
-async function persistDanglingToolResults(tree: ConversationTree, protectedToolUseIds?: ReadonlySet<string>): Promise<void> {
+/** Closes the open exchange that an ended owner left at the end of the
+ *  branch, once, with the results that the history owner decides
+ *  (`abandonedExchangeResults`), and returns how many calls it closed. Runs
+ *  only when the owning process is proven gone, or the owner's run is proven
+ *  ended: a live owner's in-flight results must not be raced
+ *  (ARCH-SESSIONS-054). */
+export async function persistDanglingToolResults(tree: ConversationTree, protectedToolUseIds?: ReadonlySet<string>): Promise<number> {
   const results = abandonedExchangeResults(await tree.getBranch(), protectedToolUseIds);
-  if (results.length === 0) return;
+  if (results.length === 0) return 0;
   const outcome = await tree.appendMessages(results);
   // A concurrent ownerless reader may have closed it first; re-read and
   // require the exchange to be closed before treating the race as benign.
   if (outcome.kind === "notCommitted" && abandonedExchangeResults(await tree.getBranch(), protectedToolUseIds).length > 0) throw outcome.cause;
+  return results.length;
 }
 
 export async function durableBranchHasUserMessage(options: OpenConversationTreeOptions): Promise<boolean> {

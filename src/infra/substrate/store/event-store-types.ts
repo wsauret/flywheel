@@ -104,12 +104,24 @@ export class InFlightSwapConflictError extends Error {
 
 export type PersistenceWriteStage = "preparation" | "publication" | "final-result"
 
-/** A local encoded request cannot cross the persistence boundary. It is not retryable. */
+/** Why a write could not be saved: its encoded request is over the limit of
+ *  the channel it must cross, or the store cannot take it, as when the disk
+ *  is full. `code` is the store's error code, such as `SQLITE_FULL`, and
+ *  `detail` the store's own message for it. */
+export type PersistenceRefusal =
+  | { readonly kind: "too-large"; readonly encodedBytes: number; readonly limitBytes: number }
+  | { readonly kind: "store-fault"; readonly code: string; readonly detail: string }
+
+/** A local write cannot cross the persistence boundary. It is not retryable:
+ *  a run that meets it ends and says why, and a person decides when to try
+ *  again. */
 export class PersistenceWriteRefused extends Error {
   override readonly name = "PersistenceWriteRefused"
   requestId?: number
-  constructor(readonly encodedBytes: number, readonly limitBytes: number, public stage?: PersistenceWriteStage) {
-    super(`Flywheel could not save this operation: its encoded request is ${encodedBytes} bytes; the limit is ${limitBytes} bytes.`)
+  constructor(readonly refusal: PersistenceRefusal, public stage?: PersistenceWriteStage) {
+    super(refusal.kind === "too-large"
+      ? `Flywheel could not save this operation: its encoded request is ${refusal.encodedBytes} bytes; the limit is ${refusal.limitBytes} bytes.`
+      : `Flywheel could not save this operation: the local store refused the write (${refusal.code}: ${refusal.detail}).`)
   }
 }
 
