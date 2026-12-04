@@ -1,0 +1,70 @@
+src/infra/platform/files/sqlite-durability.ts
+  h_4b47e9e4a8b456 64-78
+src/infra/substrate/store/event-store-types.ts
+  h_4b47e9e4a8b456 107-117,121-124
+src/infra/substrate/store/event-store-writer-lane.ts
+  h_4b47e9e4a8b456 4,483-489
+src/orchestration/agent-runtime/runner/agent-resilience.ts
+  h_4b47e9e4a8b456 69
+src/orchestration/agent-runtime/runner/failure-message.ts
+  h_4b47e9e4a8b456 41
+src/orchestration/app-service/project-state/project-state-errors.ts
+  h_4b47e9e4a8b456 26-34,50,71
+src/orchestration/app-service/project-state/project-state-protocol.ts
+  h_4b47e9e4a8b456 192,195
+src/orchestration/chat/tree-writer.ts
+  h_4b47e9e4a8b456 13,38-40,154-156,202-208,252-263,300,307-308,311,529-532,612
+src/orchestration/modules/subagents/execution/child-execution.ts
+  h_4b47e9e4a8b456 419-425
+src/orchestration/session/conversation/tree/conversation-tree-handle.ts
+  h_4b47e9e4a8b456 93-99,101,106
+tests/unit/infra/substrate/store/event-store-writer-lane.test.ts
+  h_4b47e9e4a8b456 2,28-41,75-99,103
+tests/unit/orchestration/agent-runtime/loop/agent-loop-tool-finalization.test.ts
+  h_4b47e9e4a8b456 110,127,155,283
+tests/unit/orchestration/agent-runtime/runner/failure-message.test.ts
+  h_4b47e9e4a8b456 18,24-29
+tests/unit/orchestration/agent-runtime/runner/turn-host/agent-turn.test.ts
+  h_4b47e9e4a8b456 36,55
+tests/unit/orchestration/agent-runtime/runner/typed-error-boundary.test.ts
+  h_4b47e9e4a8b456 34,40
+tests/unit/orchestration/agent-runtime/subagent/_fixtures.ts
+  h_4b47e9e4a8b456 423,453
+tests/unit/orchestration/agent-runtime/subagent/durable-conversation.test.ts
+  h_4b47e9e4a8b456 1-2,88-133
+tests/unit/orchestration/agent-runtime/subagent/pause.test.ts
+  h_4b47e9e4a8b456 136
+tests/unit/orchestration/agent-runtime/tools/bash/private-copy/tools-bash-mutations-uncaptured.test.ts
+  h_4b47e9e4a8b456 46
+tests/unit/orchestration/agent-runtime/tools/edit/file-edit-operation.test.ts
+  h_4b47e9e4a8b456 137,159
+tests/unit/orchestration/app-service/headless/headless-output.test.ts
+  h_4b47e9e4a8b456 116,124
+tests/unit/orchestration/app-service/project-state/project-state-channel.test.ts
+  h_4b47e9e4a8b456 299-300,339
+tests/unit/orchestration/app-service/project-state/project-state-client.test.ts
+  h_4b47e9e4a8b456 81,94,436
+tests/unit/orchestration/chat/_chat-session-agent-runtime-fixtures.ts
+  h_4b47e9e4a8b456 46,111
+tests/unit/orchestration/chat/chat-controls.test.ts
+  h_4b47e9e4a8b456 92,120
+tests/unit/orchestration/chat/chat-session-agent-runtime-reconnect.test.ts
+  h_4b47e9e4a8b456 45
+tests/unit/orchestration/modules/subagents/subagent-continuation.test.ts
+  h_4b47e9e4a8b456 29,427-472
+tests/unit/orchestration/session/runtime-fact-subscriber.test.ts
+  h_4b47e9e4a8b456 162,278
+tests/unit/workflows/queue/error-classifier.test.ts
+  h_4b47e9e4a8b456 9-10
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "abbe0ce748c77d9aa14ba72f3124cfcc5a105281",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
