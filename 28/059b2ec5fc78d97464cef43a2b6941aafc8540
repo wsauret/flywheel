@@ -1,0 +1,44 @@
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 123,133-136,159-167,187
+src/infra/definitions/agent-assets/session-notes.ts
+  h_4b47e9e4a8b456 4-8,12,22-24,26,29-32,35-37,39,44-45,48
+src/orchestration/agent-runtime/loop/agent-loop-compaction-state.ts
+  h_4b47e9e4a8b456 271-272
+src/orchestration/agent-runtime/request/prompt/agent-purpose.ts
+  h_4b47e9e4a8b456 4,30-53
+src/orchestration/agent-runtime/request/prompt/system-prompt.ts
+  h_4b47e9e4a8b456 25,276
+src/orchestration/agent-runtime/request/request-inputs.ts
+  h_4b47e9e4a8b456 9,110,561,575-577,579-591,737,760
+src/orchestration/agent-runtime/request/runtime-session-notes.ts
+  h_4b47e9e4a8b456 9,39,46
+src/orchestration/agent-runtime/tools/sessions/session-checkpoint.ts
+  h_4b47e9e4a8b456 21
+src/orchestration/modules/subagents/execution/prompts.ts
+  h_4b47e9e4a8b456 64
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 543,695,892-927,1004
+tests/unit/orchestration/agent-runtime/context/loop-planned-compaction.test.ts
+  h_4b47e9e4a8b456 255-256,320-322
+tests/unit/orchestration/agent-runtime/context/notes-only-compaction.test.ts
+  h_4b47e9e4a8b456 39
+tests/unit/orchestration/agent-runtime/request/prompt/system-prompt-tiers.test.ts
+  h_4b47e9e4a8b456 111,118-119,121,127-139
+tests/unit/orchestration/agent-runtime/runner/runtime-assembly-development-tools.test.ts
+  h_4b47e9e4a8b456 293
+tests/unit/orchestration/agent-runtime/session-notes-prompts.test.ts
+  h_4b47e9e4a8b456 29,34,36,43,62-63,65,72-73,75,87,92,107,112,119-141,147,160,170,173
+tests/unit/orchestration/agent-runtime/subagent/prompts.test.ts
+  h_4b47e9e4a8b456 60
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "28059b2ec5fc78d97464cef43a2b6941aafc8540",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
