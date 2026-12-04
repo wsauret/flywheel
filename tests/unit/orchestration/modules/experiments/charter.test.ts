@@ -44,8 +44,22 @@ describe("parseExperimentCharter", () => {
       name: "speed", metricName: "latency", metricUnit: "ms", direction: "lower",
       measureCommand: "./.experiment/measure.sh", checksCommand: "./.experiment/checks.sh",
       workDir: ".", maxIterations: 20, protectedPaths: ["tests/**"], sealedPaths: ["secret/**"],
-      baselineMetric: 12.5,
+      baselineMetric: 12.5, approval: null,
     })
+  })
+
+  test("reads the person's goal word for word and the sections they reviewed", () => {
+    const approved = `${charter.replace("## Objective", "## Goal\nMake parsing 2x faster on every corpus, without losing accuracy.\n\n## Objective")}\n## Reviewed sections\n- Metrics\n- Objective\n`
+    expect(parseExperimentCharter(approved).approval).toEqual({ goal: "Make parsing 2x faster on every corpus, without losing accuracy.", reviewedSections: ["Metrics", "Objective"] })
+    expect(parseExperimentCharter(approved.replace("- Metrics\n- Objective", "None.")).approval).toEqual({ goal: "Make parsing 2x faster on every corpus, without losing accuracy.", reviewedSections: [] })
+    expect(parseExperimentCharter(approved).baselineMetric).toBe(12.5)
+  })
+
+  test("rejects a goal without its reviewed sections and a reviewed line that names no section", () => {
+    const withGoal = charter.replace("## Objective", "## Goal\nFaster.\n\n## Objective")
+    expect(() => parseExperimentCharter(withGoal)).toThrow("Reviewed sections section beside")
+    expect(() => parseExperimentCharter(`${charter}\n## Reviewed sections\nNone.\n`)).toThrow("non-empty Goal section")
+    expect(() => parseExperimentCharter(`${withGoal}\n## Reviewed sections\n- Ideas\n`)).toThrow('"- <section>" lines')
   })
 
   test("rejects missing prose, metric proof, and unknown TOML keys", () => {

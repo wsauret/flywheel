@@ -27,6 +27,8 @@ const configuration = {
 }
 const snapshot: ExperimentSnapshot = {
   mode: { active: true, workDir: "/worktree" },
+  worktrees: [],
+  pendingDesign: null,
   configuration,
   segments: [configuration],
   runs: [],
@@ -68,6 +70,25 @@ test("rejects keep when candidate content changed after measurement and preserve
     content: "Cannot keep experiment: candidate tree changed after measurement (measured-tree != edited-tree). Restore the captured tree before settling the pending result.",
   })
   expect(state.snapshot().status).toBe("pending")
+})
+
+test("refuses to settle while the chat's current directory is not the experiment worktree, and captures the tree in that worktree", async () => {
+  const state = await pending()
+  const captured: string[] = []
+  const tool = createLogExperimentTool({
+    replay: async () => snapshot,
+    operation: state,
+    captureTree: async (workDir) => { captured.push(workDir); return "measured-tree" },
+    settle: async () => {},
+  })
+
+  expect(await tool.execute({ metric: 8, status: "discard", description: "elsewhere" }, makeContext({ executionCwd: "/repo", projectRoot: "/repo" }))).toEqual({
+    outcome: "error",
+    content: "The chat's current directory is not the experiment worktree /worktree. Call change_directory with that path first.",
+  })
+  expect(state.snapshot().status).toBe("pending")
+  expect((await tool.execute({ metric: 8, status: "discard", description: "here" }, context)).outcome).toBe("ok")
+  expect(captured).toEqual(["/worktree"])
 })
 
 test("rejects keep when measurement or checks changed candidate content", async () => {

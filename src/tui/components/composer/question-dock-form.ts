@@ -83,9 +83,15 @@ export function createQuestionForm(opts: QuestionFormOptions): QuestionForm {
   const currentChoices = (): QuestionChoice[] => currentQuestion()?.choices ?? []
   const multi = () => currentQuestion()?.multiSelect === true
   const blankAnswer = (): Answer => ({ picked: new Set(), freeformPicked: false })
+  // A multi-select question opens with its recommended choices picked, so
+  // submitting it unchanged accepts them.
+  const defaultAnswer = (question: QuestionEntry): Answer => ({
+    picked: new Set(question.multiSelect ? question.choices.flatMap((choice, index) => choice.kind === "option" && choice.recommended === true ? [index] : []) : []),
+    freeformPicked: false,
+  })
   const answersFromDraft = (draft: QuestionFormDraft | undefined): Answer[] => draft
     ? draft.answers.map((answer) => ({ picked: new Set(answer.picked), freeformPicked: answer.freeformPicked }))
-    : Array.from({ length: total() }, blankAnswer)
+    : questions().map(defaultAnswer)
   // eslint-disable-next-line solid/reactivity -- total() initializes state; question identity is the sole reset trigger below
   const [answers, setAnswers] = createSignal<Answer[]>(answersFromDraft(initialDraft))
   const [cursor, setCursor] = createSignal(initialDraft?.cursor ?? 0)

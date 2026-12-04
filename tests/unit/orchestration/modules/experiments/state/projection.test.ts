@@ -139,6 +139,17 @@ describe("createExperimentProjection", () => {
     await projection.apply(append(writer, "s1", { type: "experiment.resumed", version: 1, actor: "flywheel", payload: { turn: 1, reason: "turn_end" } }))
     expect(projection.snapshot()?.resumedTurns).toBe(1)
 
+    expect(projection.snapshot()?.pendingDesign).toBeNull()
+    const designed = ["/repo-experiment-speed", "/repo-experiment-speed-2"].map((path) => ({ path, branch: "experiment-loop/speed", baseCommit: "c0ffee" }))
+    for (const payload of designed) {
+      await projection.apply(append(writer, "s1", { type: "experiment.worktree.created", version: 1, actor: "flywheel", payload }))
+    }
+    expect(projection.snapshot()?.pendingDesign).toEqual(designed[1])
+    // Any mode change, /experiment off before the first segment included, consumes the design.
+    await projection.apply(append(writer, "s1", { type: "experiment.mode.changed", version: 1, actor: "flywheel", payload: { active: false, workDir: null } }))
+    expect(projection.snapshot()?.pendingDesign).toBeNull()
+    expect(projection.snapshot()?.worktrees).toEqual(designed)
+
     append(writer, "s1", run(2, 0, 8))
     expect((await projection.replay())?.runs.map((entry) => entry.metric)).toEqual([10, 8])
     expect(createExperimentProjection(asAsyncEventReadSurface(reader), "s1").snapshot()?.runs.map((entry) => entry.metric)).toEqual([10, 8])

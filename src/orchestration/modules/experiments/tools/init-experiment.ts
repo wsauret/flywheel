@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import type { ExperimentBaselineMeasuredFact, ExperimentInitializedFact } from "../state/facts.js"
+import type { ExperimentFact, ExperimentInitializedFact } from "../state/facts.js"
 import type { ExperimentMeasuredBaseline } from "../state/types.js"
 import { DEFAULT_BASELINE_SAMPLES } from "../measurement/baseline.js"
 import type { ExperimentOperation } from "../operation-owner.js"
@@ -25,22 +25,31 @@ const InitExperimentInputSchema = Schema.Struct({
   baseline_runs: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(DEFAULT_BASELINE_SAMPLES))),
 })
 
+/** The charter fields that `init_experiment` restates. */
+type CharterConfiguration = Omit<ExperimentCharter, "baselineMetric" | "approval">
+
 interface InitSnapshot {
   readonly mode: { readonly active: boolean; readonly workDir: string | null }
+  readonly pendingDesign: { readonly path: string } | null
   readonly configuration: unknown
-  readonly segments: readonly unknown[]
+  readonly segments: readonly { readonly workDir: string }[]
   readonly runs: readonly unknown[]
 }
 
 interface InitExperimentDependencies {
   readonly snapshot: () => Promise<InitSnapshot> | InitSnapshot
-  readonly readCharter: () => Promise<string>
+  /** Reads the charter in the given directory, the chat's current one. */
+  readonly readCharter: (directory: string) => Promise<string>
   readonly validateWorktree: (input: { workDir: string; executionCwd: string; projectRoot: string }) => Promise<string>
+  /** True when Git tracks the charter and its scripts in the worktree. */
+  readonly filesAreTracked: (workDir: string) => Promise<boolean>
   /** Measures the unchanged worktree the given number of times. */
   readonly measureBaseline: (input: { workDir: string; measureCommand: string; metricName: string; samples: number; signal?: AbortSignal }) => Promise<ExperimentMeasuredBaseline>
-  /** Records the segment's configuration and its measured baseline together,
-   *  with the in-flight writes that retire the operation's hold. */
-  readonly record: (facts: readonly [ExperimentInitializedFact, ExperimentBaselineMeasuredFact], inFlight: readonly InFlightWrite[]) => Promise<void>
+  /** Records the facts in one commit, the last with the in-flight writes
+   *  that retire the operation's hold: the activation of a designed
+   *  experiment when there is one, the segment's configuration, and its
+   *  measured baseline. */
+  readonly record: (facts: readonly ExperimentFact[], inFlight: readonly InFlightWrite[]) => Promise<void>
   readonly operation: ExperimentOperation
   readonly parseCharter?: (markdown: string) => ExperimentCharter
 }
@@ -54,12 +63,13 @@ export function createInitExperimentTool(deps: InitExperimentDependencies): Runt
     isConcurrencySafe: false,
     unboundedDuration: true,
     execute: async (input, context) => {
-      let admitted: { readonly charter: ExperimentCharter; readonly workDir: string; readonly segment: number; readonly baselineRuns: number }
+      let admitted: { readonly charter: ExperimentCharter; readonly workDir: string; readonly segment: number; readonly baselineRuns: number; readonly activate: boolean }
       try {
         admitted = await deps.operation.begin(async () => {
           const snapshot = await deps.snapshot()
-          if (!snapshot.mode.active) throw new Error("Experiment mode is not active.")
-          const charter = (deps.parseCharter ?? parseExperimentCharter)(await deps.readCharter())
+          const designed = !snapshot.mode.active && snapshot.pendingDesign !== null
+          if (!snapshot.mode.active && !designed) throw new Error("Experiment mode is not active.")
+          const charter = (deps.parseCharter ?? parseExperimentCharter)(await deps.readCharter(context.executionCwd))
           const { baselineRuns, ...supplied } = decodeInput(input)
           if (!sameConfig(charter, supplied)) throw new Error("init_experiment arguments do not match the active charter.")
           const workDir = await deps.validateWorktree({
@@ -67,14 +77,22 @@ export function createInitExperimentTool(deps: InitExperimentDependencies): Runt
             executionCwd: context.executionCwd,
             projectRoot: context.projectRoot,
           })
-          if (snapshot.mode.workDir !== null && snapshot.mode.workDir !== workDir) throw new Error("The active experiment worktree does not match the charter.")
-          return { charter, workDir, segment: snapshot.segments.length + 1, baselineRuns, command: charter.measureCommand }
+          if (designed) {
+            // The charter method starts the loop it designed without a second
+            // confirmation (PI-AGENT-149). It turns experiment mode on only
+            // with the measured baseline, so a failed or stopped baseline
+            // leaves mode off and the scripts open to repair. Only
+            // `/experiment start` starts a loop again after a stop.
+            if (workDir !== snapshot.pendingDesign?.path) throw new Error("Experiment mode is not active, and this is not the worktree that /experiment design created. Run /experiment start.")
+            if (!(await deps.filesAreTracked(workDir))) throw new Error("Commit the experiment charter, measure script, and checks script before the loop starts.")
+          } else if (snapshot.mode.workDir !== null && snapshot.mode.workDir !== workDir) throw new Error("The active experiment worktree does not match the charter.")
+          return { charter, workDir, segment: snapshot.segments.length + 1, baselineRuns, activate: designed, command: charter.measureCommand }
         })
       } catch (error) {
         return failure(errorText(error))
       }
 
-      const { charter, workDir, segment, baselineRuns } = admitted
+      const { charter, workDir, segment, baselineRuns, activate } = admitted
       let baseline: ExperimentMeasuredBaseline
       try {
         baseline = await deps.measureBaseline({
@@ -109,13 +127,14 @@ export function createInitExperimentTool(deps: InitExperimentDependencies): Runt
         },
       }
       try {
-        const published = await deps.operation.completed((retirement) => deps.record([fact, {
+        const activation: ExperimentFact[] = activate ? [{ type: "experiment.mode.changed", version: 1, actor: "flywheel", payload: { active: true, workDir } }] : []
+        const published = await deps.operation.completed((retirement) => deps.record([...activation, fact, {
           type: "experiment.baseline.measured",
           version: 1,
           actor: "flywheel",
           payload: { segment, commit: baseline.commit, samples: baseline.samples },
         }], retirement))
-        if (!published) return failure("Experiment mode stopped during the baseline measurement. Nothing was recorded.")
+        if (!published) return failure("The experiment stopped during the baseline measurement. Nothing was recorded.")
       } catch (error) {
         deps.operation.failed()
         return failure(errorText(error))
@@ -138,7 +157,7 @@ function initializedMessage(segment: number, baseline: ExperimentMeasuredBaselin
   return `Experiment initialized as segment ${segment}. Baseline samples of the unchanged code: ${samples}. ${noise} Make your first change, then call run_experiment.`
 }
 
-function decodeInput(input: RuntimeToolInput): Omit<ExperimentCharter, "baselineMetric"> & { readonly baselineRuns: number } {
+function decodeInput(input: RuntimeToolInput): CharterConfiguration & { readonly baselineRuns: number } {
   const decoded = Schema.decodeUnknownSync(InitExperimentInputSchema)(input)
   return {
     baselineRuns: decoded.baseline_runs ?? DEFAULT_BASELINE_SAMPLES,
@@ -155,8 +174,8 @@ function decodeInput(input: RuntimeToolInput): Omit<ExperimentCharter, "baseline
   }
 }
 
-function sameConfig(charter: ExperimentCharter, supplied: Omit<ExperimentCharter, "baselineMetric">): boolean {
-  const { baselineMetric: _, ...expected } = charter
+function sameConfig(charter: ExperimentCharter, supplied: CharterConfiguration): boolean {
+  const { baselineMetric: _, approval: __, ...expected } = charter
   return JSON.stringify(expected) === JSON.stringify(supplied)
 }
 

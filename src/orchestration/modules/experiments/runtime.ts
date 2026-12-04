@@ -12,9 +12,9 @@ import { createLogExperimentTool } from "./tools/log-experiment.js"
 import { createRunExperimentTool } from "./tools/run-experiment.js"
 import type { ExternalSkillChildGrant } from "../../agent-runtime/tools/definitions/skill.js"
 import type { ExperimentGuardSnapshot, RuntimeTool } from "../../agent-runtime/tools/types.js"
-import { EXPERIMENT_CHARTER_PATH } from "./charter.js"
+import { EXPERIMENT_CHARTER_PATH, experimentFilesAreTracked } from "./charter.js"
 import type { ExperimentFact } from "./state/facts.js"
-import { createFinalizeChildGrant, overrideAudit, type ExperimentAudits } from "./finalize-child-run.js"
+import { createFinalizeChildGrant, overrideAudit, type ExperimentAudits, type ExperimentFinalizations } from "./finalize-child-run.js"
 import { captureExperimentTree, keepExperimentChanges, readExperimentHead, revertExperimentChanges } from "./git/git-operations.js"
 import { createExperimentGitSettlement } from "./git/git-settlement.js"
 import { measureExperimentBaseline } from "./measurement/baseline.js"
@@ -61,7 +61,9 @@ export const experimentsRuntime = moduleRuntimeHandle<ExperimentsRuntime>("exper
  *  loop; a worker or subagent never has one, because the loop belongs to the
  *  session the user drives. */
 export function createExperimentsRuntime(services: ModuleRuntimeServices): ExperimentsRuntime | undefined {
-  const { runOwnedCommand, sessionId, projectRoot, executionCwd, projectionReader, sessionEventWriter } = services
+  const { runOwnedCommand, sessionId, projectRoot, projectionReader, sessionEventWriter } = services
+  // The chat can move (ARCH-DIRECTORIES-027), so every use reads its current directory.
+  const currentDirectory = () => services.executionCwd
   if (services.purpose.kind !== "interactive-chat" || !runOwnedCommand || !sessionId || !projectionReader || !sessionEventWriter) return undefined
   const putInFlight = sessionEventWriter.putInFlight
   if (!putInFlight) return undefined
@@ -84,13 +86,14 @@ export function createExperimentsRuntime(services: ModuleRuntimeServices): Exper
   })
   const snapshot = (): Promise<ExperimentSnapshot | undefined> => projection.replay()
   const audits: ExperimentAudits = new Map()
+  const finalizations: ExperimentFinalizations = new Map()
   const guard = async (): Promise<ExperimentGuard | undefined> => {
     const current = await snapshot()
     if (!current) return undefined
     return {
       active: current.mode.active,
       initialized: current.configuration !== null,
-      workDir: current.mode.workDir ?? executionCwd,
+      workDir: current.mode.workDir ?? currentDirectory(),
       protectedPaths: current.protectedPaths,
       sealedPaths: current.sealedPaths,
       revision: current.guardRevision,
@@ -102,20 +105,20 @@ export function createExperimentsRuntime(services: ModuleRuntimeServices): Exper
       initExperiment: createInitExperimentTool({
         snapshot: async () => (await snapshot()) ?? {
           mode: { active: false, workDir: null },
+          pendingDesign: null,
           configuration: null,
           segments: [],
           runs: [],
         },
-        // The charter lives in the experiment work directory, which init
-        // requires to be the session's execution directory.
-        readCharter: () => Bun.file(join(executionCwd, EXPERIMENT_CHARTER_PATH)).text(),
+        readCharter: (directory) => Bun.file(join(directory, EXPERIMENT_CHARTER_PATH)).text(),
         validateWorktree: (input) => validateExperimentWorktree({ ...input, run: runOwnedCommand }),
+        filesAreTracked: (workDir) => experimentFilesAreTracked(workDir, runOwnedCommand),
         measureBaseline: (input) => measureExperimentBaseline({ ...input, platform: process.platform, run: runOwnedCommand }),
-        // One commit, so a segment never exists without its measured baseline
-        // and the operation's hold retires with them.
-        record: ([initialized, measured], inFlight) => writer.transaction(() => {
-          void writer.record(initialized)
-          void writer.record(measured, undefined, inFlight)
+        // One commit, so a segment never exists without its measured baseline,
+        // a designed loop never starts without its segment, and the
+        // operation's hold retires with them.
+        record: (facts, inFlight) => writer.transaction(() => {
+          for (const [index, fact] of facts.entries()) void writer.record(fact, undefined, index === facts.length - 1 ? inFlight : undefined)
         }),
         operation,
       }),
@@ -133,7 +136,7 @@ export function createExperimentsRuntime(services: ModuleRuntimeServices): Exper
       logExperiment: createLogExperimentTool({
         replay: snapshot,
         operation,
-        captureTree: () => captureExperimentTree({ cwd: executionCwd, scratchDir, run: runOwnedCommand }),
+        captureTree: (cwd) => captureExperimentTree({ cwd, scratchDir, run: runOwnedCommand }),
         settle: (cwd, fact, deactivate, measuredTree) => settlement.settle(cwd, fact, deactivate, measuredTree),
       }),
     },
@@ -142,11 +145,13 @@ export function createExperimentsRuntime(services: ModuleRuntimeServices): Exper
     finalizeGrant: (revision) => createFinalizeChildGrant({
       resolveSkill: (id) => revision.skills.get(id),
       scratchDir,
-      workDir: executionCwd,
+      workDir: currentDirectory(),
+      projectRoot,
       runOwnedCommand,
       platform: process.platform,
       snapshot,
       audits,
+      finalizations,
       sessionId,
       // One-shot: an explicit finalize audit reads this session's children
       // once, through one fold of their runs.

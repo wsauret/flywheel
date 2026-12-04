@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto"
 import type { ProjectDirectories } from "../../../../infra/platform/files/directory-authorities.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../../infra/substrate/store/event-store-types.js"
@@ -7,7 +6,7 @@ import type { OwnedCommandRunner } from "../../../../infra/owned-command.js"
 import type { CommandOutcome, RuntimeCommandInvocation } from "../../../../protocol/commands/command-catalog-protocol-types.js"
 import type { ModuleCommandMetadata, FirstPartyModuleSnapshot } from "../../../module-contract/module-catalog.js"
 import type { SessionManager } from "../../../session/manager.js"
-import { recordedExecutionCwd } from "../../../session/metadata/session-execution-directory.js"
+import { readCurrentExecutionCwd } from "../../../session/metadata/session-execution-directory.js"
 import { createSessionFactWriter, type SessionFactWriter } from "../../../session/persistence/session-fact-writer.js"
 import type { SessionStore } from "../../../session-store/types.js"
 import type { CommandCatalogProjection } from "./command-catalog-projection.js"
@@ -25,7 +24,7 @@ export interface CommandInvokeDeps {
   readonly catalog: Pick<CommandCatalogProjection, "snapshot">
   readonly moduleSelection: FirstPartyModuleSnapshot
   readonly manager: Pick<SessionManager, "read">
-  readonly sessionStore: Pick<SessionStore, "get" | "appendPreRunnerOutput">
+  readonly sessionStore: Pick<SessionStore, "get" | "appendSystemLine">
   readonly supervisor: Pick<RuntimeSupervisor, "activateSession" | "compactChat" | "ensureChatRunner" | "forkSession" | "interruptSession" | "requestChatContext" | "reviewChat" | "sendChat">
   /** The published skill availability a command's method resolves against. */
   readonly availability: Pick<DefinitionAvailabilityOwner, "snapshot">
@@ -67,7 +66,7 @@ export function createCommandInvokeService(deps: CommandInvokeDeps): CommandInvo
   async function resolveSession(sessionId: string): Promise<ResolvedSession | undefined> {
     const durable = await deps.manager.read(sessionId)
     if (durable?.kind !== "chat") return undefined
-    const executionCwd = recordedExecutionCwd(durable, deps.directories.projectRoot)
+    const executionCwd = await readCurrentExecutionCwd(durable, deps.directories.projectRoot, deps.projectionReader)
     let facts: SessionFactWriter | undefined
     const resident = async (): Promise<boolean> => deps.sessionStore.get(sessionId)?.kind === "chat" || await deps.supervisor.activateSession(sessionId)
     const capabilities = async () => (await deps.supervisor.ensureChatRunner(sessionId)).capabilities()
@@ -76,17 +75,18 @@ export function createCommandInvokeService(deps: CommandInvokeDeps): CommandInvo
         id: sessionId,
         executionCwd,
         prompt: ({ text, label, args, context }) => deps.supervisor.requestChatContext(sessionId, { text, invocation: { label, ...(args === undefined ? {} : { args }) } }, context),
-        async startMethod({ skill, label, args }) {
+        async startMethod({ skill, label, args, context }) {
           const method = await skillMethod(skill, args, deps.availability.snapshot(), capabilities)
           if (method.kind === "unavailable") return { kind: "warning", message: `${label} cannot start the ${skill} skill: ${method.reason}.` }
           // Committed like a person's message, not as request-only context: the
           // method governs every later turn of the conversation it starts.
-          const sent = await deps.supervisor.sendChat(sessionId, { text: method.text, invocation: { label, ...(args === undefined ? {} : { args }) } })
+          const text = context === undefined ? method.text : `${method.text}\n\n${context}`
+          const sent = await deps.supervisor.sendChat(sessionId, { text, invocation: { label, ...(args === undefined ? {} : { args }) } })
           return sent.ok ? { kind: "none" } : { kind: "warning", message: sent.reason }
         },
         capabilities,
         async systemLine(message, level = "info") {
-          if (await resident()) deps.sessionStore.appendPreRunnerOutput(sessionId, { kind: "system", id: randomUUID(), message, level, timestamp: Date.now() })
+          if (await resident()) deps.sessionStore.appendSystemLine(sessionId, message, level)
         },
         review: () => deps.supervisor.reviewChat(sessionId),
         interrupt: () => {

@@ -15,6 +15,8 @@ import type { ExperimentFact } from "../../../../../src/orchestration/modules/ex
 function snapshot(overrides: Partial<ExperimentSnapshot> = {}): ExperimentSnapshot {
   return {
     mode: { active: true, workDir: "/repo" },
+    worktrees: [],
+    pendingDesign: null,
     configuration: {
       segment: 0,
       name: "speed",

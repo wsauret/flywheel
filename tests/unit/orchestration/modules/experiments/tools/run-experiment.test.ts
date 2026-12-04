@@ -13,6 +13,8 @@ import { experimentInterruptionMessage, makeContext, stoppableExperimentOperatio
 
 const snapshot: ExperimentSnapshot = {
   mode: { active: true, workDir: "/experiment" },
+  worktrees: [],
+  pendingDesign: null,
   configuration: {
     segment: 1,
     name: "speed",
@@ -38,6 +40,7 @@ const snapshot: ExperimentSnapshot = {
 }
 
 const context = makeContext({ executionCwd: "/experiment", projectRoot: "/experiment" })
+const inDirectory = (workDir: string) => makeContext({ executionCwd: workDir, projectRoot: workDir })
 
 function cappedRun(runNumber: number): ExperimentRun {
   return { run: runNumber, segment: 1, commit: "abc", metric: 10, metrics: {}, status: "keep", description: "kept", timestamp: runNumber, confidence: null, durationMs: null }
@@ -88,6 +91,22 @@ test("refuses an exhausted cap without running a command", async () => {
   const response = await tool.execute({}, context)
   expect(response).toEqual({ outcome: "error", content: "Experiment iteration limit reached (2)." })
   expect(ran).toBe(false)
+})
+
+test("refuses without a hold or a command while the chat's current directory is not the experiment worktree", async () => {
+  const operation = testExperimentOperation()
+  const tool = createRunExperimentTool({
+    replay: async () => snapshot,
+    operation,
+    run: async () => { throw new Error("unexpected") },
+    platform: "linux",
+    scratchDir: "/scratch",
+    prepareScratch: async () => {}, record: async () => {},
+    captureTree: async () => { throw new Error("unexpected") },
+  })
+
+  expect(await tool.execute({}, inDirectory("/repo"))).toEqual({ outcome: "error", content: "The chat's current directory is not the experiment worktree /experiment. Call change_directory with that path first." })
+  expect(operation.snapshot().status).toBe("idle")
 })
 
 test("a successful command without the primary metric fails and interrupts the operation", async () => {
@@ -230,7 +249,7 @@ test("a new proxy identity screens the reference tree in a temporary worktree, r
   const operation = testExperimentOperation()
   const tool = createRunExperimentTool({ replay: async () => measured, operation, run, platform: "linux", scratchDir, prepareScratch: async () => {}, record: async (fact) => { recorded.push(fact) }, captureTree: async () => "tree" })
 
-  const response = await tool.execute({ proxy_command: `bash ${proxyFile}`, proxy_files: [proxyFile] }, context)
+  const response = await tool.execute({ proxy_command: `bash ${proxyFile}`, proxy_files: [proxyFile] }, inDirectory(workDir))
 
   expect(response.outcome).toBe("ok")
   expect(commands.filter((line) => line.includes("worktree"))).toEqual([
@@ -247,13 +266,13 @@ test("a new proxy identity screens the reference tree in a temporary worktree, r
   const known = { ...measured, analysis: withProxyReference(measured.analysis, "abc1234", identity, 50) }
   const second = proxyRunner(workDir, 10, { reference: 50, candidate: 40 })
   await createRunExperimentTool({ replay: async () => known, operation: testExperimentOperation(), run: second.run, platform: "linux", scratchDir, prepareScratch: async () => {}, record: async (fact) => { recorded.push(fact) }, captureTree: async () => "tree" })
-    .execute({ proxy_command: `bash ${proxyFile}`, proxy_files: [proxyFile] }, context)
+    .execute({ proxy_command: `bash ${proxyFile}`, proxy_files: [proxyFile] }, inDirectory(workDir))
   expect(second.commands.some((line) => line.includes("worktree add"))).toBe(false)
 
   await Bun.write(proxyFile, "echo METRIC latency=2")
   const third = proxyRunner(workDir, 10, { reference: 50, candidate: 40 })
   await createRunExperimentTool({ replay: async () => known, operation: testExperimentOperation(), run: third.run, platform: "linux", scratchDir, prepareScratch: async () => {}, record: async (fact) => { recorded.push(fact) }, captureTree: async () => "tree" })
-    .execute({ proxy_command: `bash ${proxyFile}`, proxy_files: [proxyFile] }, context)
+    .execute({ proxy_command: `bash ${proxyFile}`, proxy_files: [proxyFile] }, inDirectory(workDir))
   expect(third.commands.some((line) => line.includes("worktree add"))).toBe(true)
   expect(recorded.map((fact) => fact.payload.identity)).toEqual([identity, expect.not.stringMatching(identity)])
 })
@@ -263,13 +282,13 @@ test("warns about an earlier inversion by the identity of this call, not the ide
   const identityRun = proxyRunner(workDir, 11, { reference: 50, candidate: 55 })
   const recorded: ExperimentProxyMeasuredFact[] = []
   const tool = (replayed: ExperimentSnapshot) => createRunExperimentTool({ replay: async () => replayed, operation: testExperimentOperation(), run: identityRun.run, platform: "linux", scratchDir, prepareScratch: async () => {}, record: async (fact) => { recorded.push(fact) }, captureTree: async () => "tree" })
-  await tool(measuredAt(workDir)).execute({ proxy_command: `bash ${proxyFile}`, proxy_files: [proxyFile] }, context)
+  await tool(measuredAt(workDir)).execute({ proxy_command: `bash ${proxyFile}`, proxy_files: [proxyFile] }, inDirectory(workDir))
   const identity = recorded[0]!.payload.identity
   const base = withProxyReference(measuredAt(workDir).analysis, "abc1234", identity, 50)
   // The proxy inverted earlier, and a different proxy is in use now.
   const inverted = { ...measuredAt(workDir), analysis: { ...base, proxy: { ...base.proxy, current: "other", inverted: new Set([identity]), inversions: 1 } } }
 
-  const response = await tool(inverted).execute({ proxy_command: `bash ${proxyFile}`, proxy_files: [proxyFile] }, context)
+  const response = await tool(inverted).execute({ proxy_command: `bash ${proxyFile}`, proxy_files: [proxyFile] }, inDirectory(workDir))
 
   expect(response.content).toContain("This proxy is suspect after an earlier inversion")
 })
@@ -281,7 +300,7 @@ test("the proxy screens only the measured tree: a check that changes the candida
   const operation = testExperimentOperation()
   const tool = createRunExperimentTool({ replay: async () => measuredAt(workDir), operation, run, platform: "linux", scratchDir, prepareScratch: async () => {}, record: async () => {}, captureTree: async () => trees.shift() ?? "changed-by-checks" })
 
-  const response = await tool.execute({ proxy_command: `bash ${proxyFile}`, proxy_files: [proxyFile] }, context)
+  const response = await tool.execute({ proxy_command: `bash ${proxyFile}`, proxy_files: [proxyFile] }, inDirectory(workDir))
 
   expect(response.content).toContain("did not run on it")
   expect(commands.filter((line) => line === `bash -lc bash ${proxyFile}`)).toHaveLength(1)
@@ -304,7 +323,7 @@ test("a stop during the reference screening runs no command in the worktree and 
   }
   const tool = createRunExperimentTool({ replay: async () => measuredAt(workDir), operation, run, platform: "linux", scratchDir, prepareScratch: async () => {}, record: async (fact) => { recorded.push(fact) }, captureTree: async () => "tree" })
 
-  const response = await tool.execute({ proxy_command: `bash ${proxyFile}`, proxy_files: [proxyFile] }, context)
+  const response = await tool.execute({ proxy_command: `bash ${proxyFile}`, proxy_files: [proxyFile] }, inDirectory(workDir))
 
   expect(response).toEqual({ outcome: "error", content: "Experiment mode stopped before the measurement ran. Nothing was measured or recorded." })
   expect(recorded).toEqual([])
@@ -322,7 +341,7 @@ test("refuses a proxy file inside the measured tree, through any spelling of its
     const operation = testExperimentOperation()
     const tool = createRunExperimentTool({ replay: async () => measuredAt(workDir), operation, run, platform: "linux", scratchDir, prepareScratch: async () => {}, record: async () => {}, captureTree: async () => "tree" })
 
-    const response = await tool.execute({ proxy_command: "./proxy.sh", proxy_files: [file] }, context)
+    const response = await tool.execute({ proxy_command: "./proxy.sh", proxy_files: [file] }, inDirectory(workDir))
 
     expect(response.outcome).toBe("error")
     expect(response.content).toContain("is inside the measured tree")
@@ -341,7 +360,7 @@ test("a proxy file that only an uncommitted ignore rule excludes is inside the m
   }
   const tool = createRunExperimentTool({ replay: async () => measuredAt(workDir), operation: testExperimentOperation(), run, platform: "linux", scratchDir, prepareScratch: async () => {}, record: async () => {}, captureTree: async () => "tree" })
 
-  expect((await tool.execute({ proxy_command: "./proxy.sh", proxy_files: ["ignored/proxy.sh"] }, context)).content).toContain("is inside the measured tree")
+  expect((await tool.execute({ proxy_command: "./proxy.sh", proxy_files: ["ignored/proxy.sh"] }, inDirectory(workDir))).content).toContain("is inside the measured tree")
 })
 
 test("refuses a proxy while the charter seals paths, as bash is omitted then", async () => {
@@ -349,7 +368,7 @@ test("refuses a proxy while the charter seals paths, as bash is omitted then", a
   const { run, commands } = proxyRunner(workDir, 10, { reference: 1, candidate: 1 })
   const tool = createRunExperimentTool({ replay: async () => measuredAt(workDir, ["secret/**"]), operation: testExperimentOperation(), run, platform: "linux", scratchDir, prepareScratch: async () => {}, record: async () => {}, captureTree: async () => "tree" })
 
-  const response = await tool.execute({ proxy_command: `bash ${proxyFile}`, proxy_files: [proxyFile] }, context)
+  const response = await tool.execute({ proxy_command: `bash ${proxyFile}`, proxy_files: [proxyFile] }, inDirectory(workDir))
 
   expect(response.content).toContain("A proxy cannot run while the charter seals paths")
   expect(commands.some((line) => line.includes("measure"))).toBe(false)

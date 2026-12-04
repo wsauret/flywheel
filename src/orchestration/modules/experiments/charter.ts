@@ -1,3 +1,4 @@
+import type { OwnedCommandRunner } from "../../../infra/owned-command.js"
 import { parseMetricLines } from "./measurement/metric-lines.js"
 import type { MetricDirection } from "./state/types.js"
 
@@ -11,6 +12,12 @@ export const MANDATORY_PROTECTED_PATHS = [
   ".experiment/checks.sh",
 ] as const
 
+/** True when Git tracks the charter and both of its scripts in `workDir`. */
+export async function experimentFilesAreTracked(workDir: string, run: OwnedCommandRunner): Promise<boolean> {
+  const result = await run(["git", "-C", workDir, "ls-files", "--error-unmatch", "--", ...MANDATORY_PROTECTED_PATHS])
+  return result.exitCode === 0
+}
+
 const CONFIG_KEYS: ReadonlySet<string> = new Set([
   "name", "metric_name", "metric_unit", "direction", "measure_command",
   "checks_command", "work_dir", "max_iterations", "protected_paths", "sealed_paths",
@@ -21,10 +28,19 @@ interface TomlTable {
   readonly [key: string]: unknown
 }
 
-const REQUIRED_SECTIONS = [
+/** The drafted sections, in charter order. */
+export const CHARTER_SECTIONS = [
   "Objective", "Metrics", "Hard gates", "Anti-gaming rules", "Files in scope",
   "Protected paths", "Sealed paths", "Commands", "Baseline", "Search strategy",
 ] as const
+
+type CharterSection = typeof CHARTER_SECTIONS[number]
+
+/** The section that records the person's goal word for word. */
+const GOAL_SECTION = "Goal"
+/** The section that lists which drafted sections the person reviewed. */
+const REVIEWED_SECTION = "Reviewed sections"
+const NONE_REVIEWED = "None."
 
 export interface ExperimentCharter {
   readonly name: string
@@ -38,6 +54,17 @@ export interface ExperimentCharter {
   readonly protectedPaths: readonly string[]
   readonly sealedPaths: readonly string[]
   readonly baselineMetric: number
+  /** The person's goal and the sections they reviewed. Null for a charter
+   *  written before the one-question setup, whose sections the person
+   *  approved one by one. */
+  readonly approval: CharterApproval | null
+}
+
+/** What the person stated and checked when the charter was approved
+ *  (PI-AGENT-149). The agent's draft stands for every other section. */
+export interface CharterApproval {
+  readonly goal: string
+  readonly reviewedSections: readonly CharterSection[]
 }
 
 /** Parses the approved charter boundary. It rejects unknown configuration,
@@ -54,7 +81,7 @@ export function parseExperimentCharter(markdown: string): ExperimentCharter {
   if (!isTomlTable(raw)) throw new Error("The charter TOML must be a table.")
   const unknown = Object.keys(raw).filter((key) => !CONFIG_KEYS.has(key))
   if (unknown.length > 0) throw new Error(`The charter TOML contains unknown field: ${unknown.join(", ")}.`)
-  for (const section of REQUIRED_SECTIONS) {
+  for (const section of CHARTER_SECTIONS) {
     const match = markdown.match(sectionPattern(section))
     if (!match?.[1]?.trim()) throw new Error(`The charter requires a non-empty ${section} section.`)
   }
@@ -73,7 +100,28 @@ export function parseExperimentCharter(markdown: string): ExperimentCharter {
   const metrics = parseMetricLines(sectionBody(markdown, "Baseline"))
   const baselineMetric = metrics.get(metricName)
   if (baselineMetric === undefined) throw new Error(`The Baseline section must contain an observed METRIC ${metricName}=... line.`)
-  return { name, metricName, metricUnit, direction, measureCommand, checksCommand, workDir, maxIterations, protectedPaths, sealedPaths, baselineMetric }
+  return { name, metricName, metricUnit, direction, measureCommand, checksCommand, workDir, maxIterations, protectedPaths, sealedPaths, baselineMetric, approval: parseCharterApproval(markdown) }
+}
+
+/** `## Goal` holds the goal word for word, and `## Reviewed sections` holds
+ *  one `- <section>` line per reviewed section, or exactly `None.`. A charter
+ *  has both sections or neither; null when it has neither. */
+export function parseCharterApproval(markdown: string): CharterApproval | null {
+  const goal = markdown.match(sectionPattern(GOAL_SECTION))?.[1]?.trim()
+  const reviewed = markdown.match(sectionPattern(REVIEWED_SECTION))?.[1]?.trim()
+  if (goal === undefined && reviewed === undefined) return null
+  if (!goal) throw new Error(`The charter requires a non-empty ${GOAL_SECTION} section beside its ${REVIEWED_SECTION} section.`)
+  if (reviewed === undefined) throw new Error(`The charter requires a ${REVIEWED_SECTION} section beside its ${GOAL_SECTION} section.`)
+  if (reviewed === NONE_REVIEWED) return { goal, reviewedSections: [] }
+  const reviewedSections = reviewed.split("\n").map((line) => {
+    const named = line.trim().replace(/^- /, "")
+    const section = CHARTER_SECTIONS.find((candidate) => candidate === named)
+    if (!line.trim().startsWith("- ") || section === undefined) {
+      throw new Error(`${REVIEWED_SECTION} lists "- <section>" lines that each name one of ${CHARTER_SECTIONS.join(", ")}, or is exactly "${NONE_REVIEWED}".`)
+    }
+    return section
+  })
+  return { goal, reviewedSections }
 }
 
 function sectionBody(markdown: string, heading: string): string {

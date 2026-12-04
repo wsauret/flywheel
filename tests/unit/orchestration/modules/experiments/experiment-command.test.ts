@@ -42,19 +42,28 @@ METRIC latency=10
 Measure one change.
 `
 
+const WORKTREE = { path: "/repo-experiment-make-it-fast", branch: "experiment-loop/make-it-fast", baseCommit: "c0ffee" }
+
 function harness(overrides: Partial<ExperimentCommandDeps> = {}) {
   const facts: ExperimentFact[] = []
   const prompts: CommandPrompt[] = []
   const methods: CommandMethod[] = []
   const stops: boolean[] = []
   let interrupted = false
-  const deps = {
-    executionCwd: "/repo",
+  const worktrees: string[] = []
+  const deps: ExperimentCommandDeps = {
     projectRoot: "/repo",
-    snapshot: async () => ({ mode: { active: false, workDir: null } }),
+    currentDirectory: "/repo",
+    snapshot: async () => ({ mode: { active: false, workDir: null }, worktrees: [] }),
     readCharter: async () => charter,
     validateWorktree: async () => "/repo",
     trackedFilesAreClean: async () => true,
+    createWorktree: async (goal: string) => {
+      worktrees.push(`create:${goal}`)
+      return { worktree: WORKTREE, discard: async () => { worktrees.push(`remove:${WORKTREE.path}`) } }
+    },
+    recordWorktree: async (worktree) => { worktrees.push(`record:${worktree.path}`) },
+    progress: async (message) => { worktrees.push(`progress:${message}`) },
     activate: async (workDir: string) => { facts.push({ type: "experiment.mode.changed", version: 1, actor: "flywheel", payload: { active: true, workDir } }) },
     stop: async (workDir: string | null, discard: boolean) => {
       stops.push(discard)
@@ -67,30 +76,68 @@ function harness(overrides: Partial<ExperimentCommandDeps> = {}) {
     overrideAudit: (): ReturnType<ExperimentCommandDeps["overrideAudit"]> => undefined,
     ...overrides,
   }
-  return { deps, facts, prompts, methods, stops, interrupted: () => interrupted }
+  return { deps, facts, prompts, methods, stops, worktrees, interrupted: () => interrupted }
 }
 
 describe("experiment command", () => {
-  test("design starts the charter method with the goal as its argument, without activation", async () => {
+  test("design creates the experiment's worktree, starts the charter method there with the goal as its argument, and records the worktree, without activation", async () => {
     const h = harness()
     expect(await executeExperimentCommand("design make it fast", h.deps)).toEqual({ kind: "none" })
     expect(h.facts).toEqual([])
     expect(h.prompts).toEqual([])
-    expect(h.methods).toEqual([{ skill: "experiment-charter", label: "/experiment design", args: "make it fast" }])
+    expect(h.methods).toEqual([{ skill: "experiment-charter", label: "/experiment design", args: "make it fast", context: expect.stringContaining(`call change_directory with path ${WORKTREE.path}, alone in its message`) }])
+    expect(h.worktrees).toEqual(["progress:Creating the experiment worktree...", "create:make it fast", `record:${WORKTREE.path}`])
   })
 
-  test("finalize starts the finalize method with no argument", async () => {
+  test("design removes the worktree it created when the method cannot start or throws, names a worktree that Git keeps, and refuses while a loop runs or work is interrupted", async () => {
+    const unavailable = harness({ startMethod: async () => ({ kind: "warning", message: "cannot start" }) })
+    expect(await executeExperimentCommand("design make it fast", unavailable.deps)).toEqual({ kind: "warning", message: "cannot start" })
+    expect(unavailable.worktrees.slice(1)).toEqual(["create:make it fast", `record:${WORKTREE.path}`, `remove:${WORKTREE.path}`])
+
+    const thrown = harness({ startMethod: async () => { throw new Error("runner gone") } })
+    expect(await executeExperimentCommand("design make it fast", thrown.deps)).toEqual({ kind: "warning", message: "runner gone" })
+    expect(thrown.worktrees.at(-1)).toBe(`remove:${WORKTREE.path}`)
+
+    const kept = harness({
+      startMethod: async () => ({ kind: "warning", message: "cannot start" }),
+      createWorktree: async () => ({ worktree: WORKTREE, discard: async () => { throw new Error("git worktree remove failed: dirty") } }),
+    })
+    expect(await executeExperimentCommand("design make it fast", kept.deps)).toEqual({ kind: "warning", message: `cannot start The worktree ${WORKTREE.path} on branch ${WORKTREE.branch} remains, because Git could not remove it: git worktree remove failed: dirty` })
+
+    const interrupted = harness({ interruption: async () => "Inspect the unresolved experiment operation." })
+    expect(await executeExperimentCommand("design make it fast", interrupted.deps)).toEqual({ kind: "warning", message: "Inspect the unresolved experiment operation." })
+    expect(interrupted.worktrees).toEqual([])
+
+    const active = harness({ snapshot: async () => ({ mode: { active: true, workDir: "/repo" }, worktrees: [] }) })
+    expect(await executeExperimentCommand("design make it fast", active.deps)).toEqual({ kind: "warning", message: "Experiment mode is active. Run /experiment off before you design another experiment." })
+    expect(active.worktrees).toEqual([])
+  })
+
+  test("finalize starts the finalize method with no argument, and names the experiment's worktree and the project root when it owns one", async () => {
     const h = harness()
     expect(await executeExperimentCommand("finalize", h.deps)).toEqual({ kind: "none" })
     expect(h.methods).toEqual([{ skill: "experiment-finalize", label: "/experiment finalize" }])
-
     expect(h.stops).toEqual([])
+
+    const other = { ...WORKTREE, path: "/repo-experiment-other" }
+    const owned = harness({ currentDirectory: WORKTREE.path, snapshot: async () => ({ mode: { active: false, workDir: null }, worktrees: [WORKTREE, other] }) })
+    await executeExperimentCommand("finalize", owned.deps)
+    expect(owned.methods).toEqual([{ skill: "experiment-finalize", label: "/experiment finalize", context: `This experiment owns the worktree ${WORKTREE.path} on the local branch ${WORKTREE.branch}, created from commit ${WORKTREE.baseCommit}. The project root is /repo.` }])
+
+    // A worktree the chat is not in is not the experiment it finalizes.
+    const elsewhere = harness({ snapshot: async () => ({ mode: { active: false, workDir: null }, worktrees: [WORKTREE] }) })
+    await executeExperimentCommand("finalize", elsewhere.deps)
+    expect(elsewhere.methods).toEqual([{ skill: "experiment-finalize", label: "/experiment finalize" }])
+
+    const interrupted = harness({ interruption: async () => "Inspect the unresolved experiment operation." })
+    expect(await executeExperimentCommand("finalize", interrupted.deps)).toEqual({ kind: "warning", message: "Inspect the unresolved experiment operation." })
+    expect(interrupted.methods).toEqual([])
   })
 
   test("finalize ends an active loop through its owner before it starts the finalize method", async () => {
     const order: string[] = []
     const active = harness({
-      snapshot: async () => ({ mode: { active: true, workDir: "/repo" } }),
+      snapshot: async () => ({ mode: { active: true, workDir: "/repo" }, worktrees: [] }),
       stop: async (workDir, discard) => { order.push(`stop:${workDir}:${discard}`) },
       interrupt: () => { order.push("interrupt") },
       startMethod: async (input) => { order.push(`start:${input.skill}`); return { kind: "none" } },
@@ -123,9 +170,9 @@ describe("experiment command", () => {
 
   test("start refuses invalid state and off and clear preserve distinct workDir semantics", async () => {
     const missing = harness({ readCharter: async () => null })
-    expect(await executeExperimentCommand("start", missing.deps)).toEqual({ kind: "warning", message: "No committed .experiment/charter.md exists in this session's execution directory." })
+    expect(await executeExperimentCommand("start", missing.deps)).toEqual({ kind: "warning", message: "No committed .experiment/charter.md exists in this chat's current directory." })
 
-    const active = harness({ snapshot: async () => ({ mode: { active: true, workDir: "/repo" } }) })
+    const active = harness({ snapshot: async () => ({ mode: { active: true, workDir: "/repo" }, worktrees: [] }) })
     expect(await executeExperimentCommand("start", active.deps)).toEqual({ kind: "warning", message: "Experiment mode is already active." })
     expect(await executeExperimentCommand("off", active.deps)).toEqual({ kind: "none" })
     expect(await executeExperimentCommand("clear", active.deps)).toEqual({ kind: "none" })

@@ -3,7 +3,7 @@ description: Use when finalizing kept experiments into clean, reviewable branche
 attended: true
 agents:
   - explorer
-direct-output: Report the audit findings and any override, the branches created, what each contains, the overall metric improvement, and the cleanup commands directly in chat.
+direct-output: Report the audit findings and any override, the branches created, what each contains, the overall metric improvement, whether the experiment worktree was removed or why it stays, and the cleanup commands directly in chat.
 ---
 
 # Finalize Experiments
@@ -19,9 +19,9 @@ Turn a noisy experiment branch into clean, independent branches, one per logical
 
 ## Step 2: Analyze and propose groups
 
-1. Read the run history: `flywheel events search --type experiment.run.recorded --json --limit 0 --session <sessionId>`. The session id is the `sessions/<sessionId>` segment of your scratchpad directory path. Keep only rows whose `source` is `store` and whose `sessionId` is this session; drop every `log` row. Validate each payload: `run` and `segment` are integers, `commit` and `description` are strings, `status` is one of `keep`, `discard`, `crash`, `checks_failed`, `metric` is a finite number. Sort the rows by `position` ascending; timestamps are not the order. Then filter to kept experiments only.
+1. Read the run history: `flywheel events search --type experiment.run.recorded --json --limit 0 --session <sessionId>`. The session id is the `sessions/<sessionId>` segment of your scratchpad directory path. Keep only rows whose `source` is `store` and whose `sessionId` is this session; drop every `log` row. Keep only the runs of the segments that ran in this worktree: the `segment` of each `experiment.initialized` fact whose `workDir` is the chat's current directory, which `flywheel events search --type experiment.initialized --json --limit 0 --session <sessionId>` lists. Validate each payload: `run` and `segment` are integers, `commit` and `description` are strings, `status` is one of `keep`, `discard`, `crash`, `checks_failed`, `metric` is a finite number. Sort the rows by `position` ascending; timestamps are not the order. Then filter to kept experiments only.
 2. Read `.experiment/charter.md` for context.
-3. Expand every short commit hash to a full hash with `git rev-parse <short_hash>`, and get the merge-base with `git merge-base HEAD main`.
+3. Expand every short commit hash to a full hash with `git rev-parse <short_hash>`. The merge-base is the commit that the text after this method says the experiment's worktree was created from; only when the text names no worktree, get it with `git merge-base HEAD main`.
 4. For each kept commit, get the diff stat (`$BASE..<commit>` for the first, `<prev_kept>..<commit>` for the rest).
 5. Group kept commits into logical changesets. Preserve application order. No two groups may touch the same file, because each branch is applied to the merge-base independently; merge groups that overlap. Flag cross-file dependencies ("group 2 depends on group 1, review together") and merge tightly coupled groups. Keep each group to one idea; the count follows the work.
 
@@ -33,9 +33,13 @@ Run the bundled finalizer through the skill tool: `skill` with `action:"child-ru
 
 The script creates one branch per group from the merge-base, verifies the union matches the original branch, and prints a summary with all branches and cleanup commands. On creation failure it rolls back (deletes branches, restores the original branch, pops the stash). On verification failure it exits non-zero and leaves the branches intact for inspection.
 
-## Step 4: Report
+## Step 4: Leave the experiment worktree
 
-Report the audit findings and any override, the branches created and what each contains, the overall metric improvement (baseline to best), the cleanup commands from the script's summary, and any untried ideas from your session notes.
+Do this step only when the text after this method names a worktree that this experiment owns. When finalize.sh did not create every branch, keep the worktree and say in your report why it stays. Otherwise call `change_directory` with the project root that the text names, alone in its message. Then remove the worktree through the skill tool: `skill` with `action:"child-run"`, `skill_id:"experiment-finalize"`, `script:"remove-worktree"`, and `input` set to `{ "worktree": "<worktree path>" }`. Flywheel removes it without force only when finalize.sh created every branch of it in this chat, stashed nothing, and the worktree holds nothing that a finalize branch does not hold; otherwise it keeps the worktree and answers why. Report its answer. Never push the experiment branch; it stays local.
+
+## Step 5: Report
+
+Report the audit findings and any override, the branches created and what each contains, the overall metric improvement (baseline to best), whether the experiment worktree was removed or why it stays, the cleanup commands from the script's summary, and any untried ideas from your session notes.
 
 ## Edge cases
 

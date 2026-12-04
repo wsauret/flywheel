@@ -3,7 +3,8 @@ import { EventReaderService, EventStoreWriterService, type EventStoreRuntime } f
 import type { AsyncEventStateReadSurface } from "../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../infra/diagnostics/log.js"
 import { recordBackgroundFailure } from "../../infra/diagnostics/operation-log.js"
-import type { AnyBlock } from "../../infra/substrate/events/output-blocks.js"
+import { randomUUID } from "node:crypto"
+import type { AnyBlock, SystemBlock } from "../../infra/substrate/events/output-blocks.js"
 import { isVisibleMessageBlock } from "../../infra/substrate/events/output-blocks.js"
 import { probeLoopUnit } from "../../infra/diagnostics/event-loop-lag.js"
 import { EMPTY_OUTPUT_CHANGE_BATCH, NO_CHANGED_TOOLS, mergeOutputChangeBatches, type OutputChangeBatch } from "../../infra/substrate/output/output-block-delta.js"
@@ -214,6 +215,18 @@ export function createSessionStore(runtime: EventStoreRuntime, projectionReader:
     return true
   }
 
+  function appendSystemLine(sessionId: string, message: string, level: NonNullable<SystemBlock["level"]>): boolean {
+    const entry = entries.get(sessionId)
+    if (!entry || terminating.has(sessionId)) return false
+    const line = { id: randomUUID(), message, level, timestamp: Date.now() }
+    if (!entry.runner) return appendPreRunnerOutput(sessionId, { kind: "system", ...line })
+    // An attached runner owns the display: its next sync replaces the store's
+    // array and mints its own indexes, so a block written beside it would
+    // vanish here and sink below every later block in each client.
+    entry.runner.applyProjectionEvent({ type: "push-system-message", ...line })
+    return true
+  }
+
   function showStartupFailure(sessionId: string, message: string): boolean {
     const entry = entries.get(sessionId)
     if (!entry || terminating.has(sessionId)) return false
@@ -371,5 +384,5 @@ export function createSessionStore(runtime: EventStoreRuntime, projectionReader:
     return () => { listeners.delete(probed) }
   }
 
-  return { openSessionRuntime, replaceChatDisplaySeed, attachChatRunner, appendPreRunnerOutput, showStartupFailure, get, has, isRunning, allIds, abort, activeRunner, remove, reorder, updateEntry, updateChatEntry, runningCount, revision, drainOutputChanges, disposeAll, onChange, refreshDeps }
+  return { openSessionRuntime, replaceChatDisplaySeed, attachChatRunner, appendPreRunnerOutput, appendSystemLine, showStartupFailure, get, has, isRunning, allIds, abort, activeRunner, remove, reorder, updateEntry, updateChatEntry, runningCount, revision, drainOutputChanges, disposeAll, onChange, refreshDeps }
 }

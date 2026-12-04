@@ -82,6 +82,7 @@ export function createMockSessionStore(): SessionStore & {
     replaceChatDisplaySeed: () => false,
     attachChatRunner: () => false,
     appendPreRunnerOutput: () => false,
+    appendSystemLine: () => false,
     showStartupFailure: () => false,
     get: (id: string) => entries.get(id),
     has: (id: string) => entries.has(id),

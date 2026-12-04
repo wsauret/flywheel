@@ -6,6 +6,7 @@ import type { ExperimentMetric, ExperimentRun, ExperimentSegmentAnalysis, Experi
 import {
   parseExperimentFact,
   type ExperimentInitializedFact,
+  type ExperimentWorktreeCreatedFact,
 } from "./facts.js"
 
 export const EXPERIMENT_FACT_TYPES = [
@@ -15,9 +16,11 @@ export const EXPERIMENT_FACT_TYPES = [
   "experiment.proxy.measured",
   "experiment.run.recorded",
   "experiment.resumed",
+  "experiment.worktree.created",
 ] as const
 
 type ExperimentConfiguration = ExperimentInitializedFact["payload"]
+type ExperimentWorktree = ExperimentWorktreeCreatedFact["payload"]
 
 interface ExperimentMode {
   readonly active: boolean
@@ -26,6 +29,13 @@ interface ExperimentMode {
 
 export interface ExperimentSnapshot {
   readonly mode: ExperimentMode
+  /** Every worktree that `/experiment design` created in this session, oldest first. */
+  readonly worktrees: readonly ExperimentWorktree[]
+  /** The newest designed worktree while experiment mode has not changed since
+   *  `/experiment design` created it: the charter method may start its loop
+   *  once, without `/experiment start`. Any mode change, `/experiment off`
+   *  included, consumes it. */
+  readonly pendingDesign: ExperimentWorktree | null
   readonly configuration: ExperimentConfiguration | null
   readonly segments: readonly ExperimentConfiguration[]
   readonly runs: readonly ExperimentRun[]
@@ -50,6 +60,8 @@ export interface ExperimentSnapshot {
 interface ExperimentProjectionState {
   available: boolean
   mode: ExperimentMode
+  worktrees: readonly ExperimentWorktree[]
+  pendingDesign: ExperimentWorktree | null
   configurations: readonly ExperimentConfiguration[]
   analysis: ExperimentState
   resumedTurns: number
@@ -85,6 +97,8 @@ function initialState(): ExperimentProjectionState {
   return {
     available: true,
     mode: { active: false, workDir: null },
+    worktrees: [],
+    pendingDesign: null,
     configurations: [],
     analysis: emptyExperimentState(),
     resumedTurns: 0,
@@ -111,6 +125,7 @@ function reduce(state: ExperimentProjectionState, event: StoredFact): Experiment
   switch (fact.type) {
     case "experiment.mode.changed":
       state.mode = { ...fact.payload }
+      state.pendingDesign = null
       state.guardRevision += 1
       break
     case "experiment.initialized": {
@@ -141,6 +156,10 @@ function reduce(state: ExperimentProjectionState, event: StoredFact): Experiment
     case "experiment.resumed":
       state.resumedTurns += 1
       break
+    case "experiment.worktree.created":
+      state.pendingDesign = { ...fact.payload }
+      state.worktrees = [...state.worktrees, state.pendingDesign]
+      break
   }
   return state
 }
@@ -156,6 +175,8 @@ function snapshot(state: ExperimentProjectionState): ExperimentSnapshot | undefi
   const configuration = state.configurations.at(-1) ?? null
   return {
     mode: state.mode,
+    worktrees: state.worktrees,
+    pendingDesign: state.pendingDesign,
     configuration,
     segments: state.configurations,
     runs: analysis.results,

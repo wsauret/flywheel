@@ -37,10 +37,14 @@ export interface CommandMethod {
   readonly label: string
   /** The command's argument text, which the method reads as its ARGUMENTS. */
   readonly args?: string
+  /** Turn text after the method that the transcript does not show, such as a
+   *  path that the command prepared for the method. */
+  readonly context?: string
 }
 
 export interface CommandSession {
   readonly id: string
+  /** The chat's current directory when the command runs (ARCH-DIRECTORIES-007). */
   readonly executionCwd: string
   /** Delivers a prompt into the session as its next turn. False when the session cannot take a turn. */
   prompt(input: CommandPrompt): Promise<boolean>

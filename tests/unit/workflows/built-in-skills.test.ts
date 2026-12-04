@@ -264,9 +264,8 @@ describe("bundled skill packages", () => {
     for (const [skill, bundle] of [[charter, "experiments"], [finalize, "experiments"], [bundled.get("workflow-authoring"), "workflows-bundle"]] as const) {
       expect(skill?.source.kind === "filesystem" ? skill.source.bundle : undefined).toBe(bundle);
     }
-    // The person approves each section through whatever channel the agent holds.
-    expect(charter?.body).toContain("approved by the person before the next section starts");
-    expect(charter?.body).toContain("ask the person for final approval");
+    // The person chooses the sections to review through whatever channel the agent holds.
+    expect(charter?.body).toContain("ask the person exactly one multiple-choice question");
     expect(charter?.body).not.toContain("ask_user");
     expect(bundled.get("workflow-authoring")?.body).toContain("you ask the person which one to keep");
   });

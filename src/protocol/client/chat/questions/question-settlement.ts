@@ -17,7 +17,9 @@ export type QuestionSkip =
  *  question the skip leaves. The skip keeps the given answers: the call
  *  settles as answered, and the record marks each question without an answer
  *  as cancelled. A skip that leaves no question, or that has no answer to
- *  keep, cancels the whole call. */
+ *  keep, cancels the whole call. A client passes the picks it shows: the
+ *  recommended choices that a multi-select question opens with count as
+ *  given, because they are its default answer. */
 export function questionSkip(questions: readonly (readonly [question: string, answer: AgentInputAnswer | undefined])[]): QuestionSkip {
   const given = questions.flatMap(([question, answer]) => answer ? [[question, answer] as const] : [])
   if (given.length === 0 || given.length === questions.length) return { kind: "cancel" }

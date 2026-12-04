@@ -33,6 +33,12 @@ interface ScreeningProxy extends ExperimentProxy {
 
 const STOPPED = "Experiment mode stopped before the measurement ran. Nothing was measured or recorded."
 
+/** The loop measures, captures, and settles in one tree: the experiment's
+ *  worktree, which must be the chat's current directory (PI-AGENT-150). */
+export function outsideWorktree(workDir: string): string {
+  return `The chat's current directory is not the experiment worktree ${workDir}. Call change_directory with that path first.`
+}
+
 /** The proxy command of a `run_experiment` call, judged as the shell command
  *  it is, so the charter policy sees it as it sees a bash call. */
 export function runExperimentShellCommand(input: Readonly<RuntimeToolInput>, executionCwd: string): ShellCommand | undefined {
@@ -48,7 +54,7 @@ export function createRunExperimentTool(deps: RunExperimentDependencies): Runtim
     inputSchema: runExperimentSchema,
     isConcurrencySafe: false,
     unboundedDuration: true,
-    execute: async (input) => {
+    execute: async (input, context) => {
       let configuration: Configuration
       let snapshot: ExperimentSnapshot
       let proxy: ScreeningProxy | null
@@ -62,6 +68,7 @@ export function createRunExperimentTool(deps: RunExperimentDependencies): Runtim
           if (replayed.mode.workDir !== current.workDir) {
             throw new Error("The active experiment worktree does not match the initialized experiment.")
           }
+          if (context.executionCwd !== current.workDir) throw new Error(outsideWorktree(current.workDir))
           const currentSegmentRuns = replayed.runs.filter((run) => run.segment === current.segment)
           if (current.maxIterations !== null && currentSegmentRuns.length >= current.maxIterations) {
             throw new Error(`Experiment iteration limit reached (${current.maxIterations}).`)

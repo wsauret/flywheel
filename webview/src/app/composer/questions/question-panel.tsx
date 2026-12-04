@@ -16,8 +16,13 @@ interface QuestionInteraction {
   readonly collapsed: boolean
 }
 
-const emptyInteraction = (): QuestionInteraction => ({
-  chosen: {},
+/** A multi-select question opens with its recommended choices picked, so
+ *  submitting it unchanged accepts them. */
+const initialInteraction = (block: FrontendQuestionBlock): QuestionInteraction => ({
+  chosen: Object.fromEntries(block.questions.flatMap((entry) => {
+    const ids = entry.multiSelect ? entry.choices.flatMap((choice) => choice.kind === "option" && choice.recommended === true && choice.choiceId ? [choice.choiceId] : []) : []
+    return ids.length > 0 ? [[entry.question, { ids, text: {} }]] : []
+  })),
   freeform: {},
   otherOpen: {},
   collapsed: false,
@@ -28,11 +33,11 @@ export function createQuestionInteractions() {
   const states = new Map<string, ReturnType<typeof createSignal<QuestionInteraction>>>()
   const restored = new Set<string>()
   const keyOf = (sessionId: string, toolUseId: string) => `${sessionId}\u0000${toolUseId}`
-  const stateOf = (sessionId: string, toolUseId: string) => {
-    const key = keyOf(sessionId, toolUseId)
+  const stateOf = (sessionId: string, block: FrontendQuestionBlock) => {
+    const key = keyOf(sessionId, block.toolUseId)
     let state = states.get(key)
     if (state === undefined) {
-      state = createSignal(emptyInteraction())
+      state = createSignal(initialInteraction(block))
       states.set(key, state)
     }
     return state
@@ -47,7 +52,7 @@ export function createQuestionInteractions() {
      *  record marks only the skipped questions cancelled (PI-INTERACTION-009).
      *  With nothing to keep, it cancels the question. */
     skip(actions: Pick<ClientActions, "answer" | "cancelQuestion">, sessionId: string, block: FrontendQuestionBlock): void {
-      const { chosen, freeform } = stateOf(sessionId, block.toolUseId)[0]()
+      const { chosen, freeform } = stateOf(sessionId, block)[0]()
       const settlement = questionSkip(block.questions.map((entry) => [entry.question, resolveQuestionAnswer(entry, chosen[entry.question], freeform[entry.question])]))
       if (settlement.kind === "answer") actions.answer(block.toolUseId, settlement.answers)
       else actions.cancelQuestion(block.toolUseId)
@@ -103,7 +108,7 @@ export function QuestionPanel(props: {
   readonly expand?: Accessor<number | undefined>
 }) {
   const client = useClient()
-  const state = () => props.interactions.state(props.sessionId(), props.block().toolUseId)
+  const state = () => props.interactions.state(props.sessionId(), props.block())
   const interaction = () => state()[0]()
   const update = (change: (current: QuestionInteraction) => QuestionInteraction) => {
     state()[1](change)

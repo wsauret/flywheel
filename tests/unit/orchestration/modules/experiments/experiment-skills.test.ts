@@ -4,7 +4,7 @@ import { join } from "node:path"
 import type { OwnedCommandResult, OwnedCommandRunner } from "../../../../../src/infra/owned-command.js"
 import type { ChildSessionRun } from "../../../../../src/orchestration/module-contract/module-seams.js"
 import { createSkillTool } from "../../../../../src/orchestration/agent-runtime/tools/definitions/skill.js"
-import { createFinalizeChildGrant, overrideAudit, type ExperimentAudits } from "../../../../../src/orchestration/modules/experiments/finalize-child-run.js"
+import { createFinalizeChildGrant, overrideAudit, type ExperimentAudits, type ExperimentFinalizations } from "../../../../../src/orchestration/modules/experiments/finalize-child-run.js"
 import type { ExperimentSnapshot } from "../../../../../src/orchestration/modules/experiments/state/projection.js"
 import { advanceSegment, emptySegmentAnalysis, withMeasuredBaseline } from "../../../../../src/orchestration/modules/experiments/state/result-analysis.js"
 import { shippedDefinitionBundles } from "../../../../../src/orchestration/module-contract/module-catalog.js"
@@ -52,23 +52,31 @@ function manifestSourced(skill: SkillDefinition): SkillDefinition {
 }
 
 describe("experiment skill packages", () => {
-  test("the charter skill is a section-by-section approval conversation that ends in one three-file commit", () => {
+  test("the charter skill drafts everything from the goal in the experiment's worktree, asks one question, and starts the loop", () => {
     for (const section of ["Objective", "Metrics", "Hard gates", "Anti-gaming rules", "Files in scope", "Protected paths", "Sealed paths", "Commands", "Baseline", "Search strategy"]) {
       expect(charter.body).toContain(`### ${section}`)
     }
     for (const key of ["name", "metric_name", "metric_unit", "direction", "measure_command", "checks_command", "work_dir", "max_iterations", "protected_paths", "sealed_paths"]) {
       expect(charter.body).toMatch(new RegExp(`^${key} = `, "m"))
     }
-    expect(charter.body).toContain("approved by the person before the next section starts")
-    expect(charter.body).toContain("Never write a file before the complete draft is approved")
-    expect(charter.body).toContain("Run `./.experiment/measure.sh` once on the unchanged tree")
-    expect(charter.body).toContain("`METRIC <metric_name>=<finite number>`")
-    expect(charter.body).toContain("git add .experiment/charter.md .experiment/measure.sh .experiment/checks.sh")
-    expect(charter.body).toContain("one commit holds exactly the three `.experiment` files on a clean tree")
-    expect(charter.body).toContain("`checkpoint_replace`")
-    expect(charter.body).toContain("/experiment dashboard")
-    expect(charter.body).not.toMatch(/\.auto\b|log\.jsonl|ideas\.md|prompt\.md|config\.json/)
-    expect(charter.body).not.toContain("init_experiment` →")
+    const body = charter.body
+    expect(body.indexOf("call `change_directory` with that path, alone in its message")).toBeLessThan(body.indexOf("Read the source files."))
+    expect(body).toContain("Before you read or write anything")
+    expect(body).toContain("never push the experiment branch")
+    expect(body).toContain("`## Goal` holds `ARGUMENTS` word for word")
+    expect(body).toContain("ask the person exactly one multiple-choice question that accepts several answers: \"Which sections do you want to review? I will decide the rest.\"")
+    expect(body).toContain("Mark Objective and Metrics as recommended")
+    expect(body).toContain("Do not show the sections that the person did not select")
+    expect(body).toContain("When the person selects no section, continue with step 7 at once")
+    expect(body).toContain("`## Reviewed sections` holds one `- <section>` line")
+    expect(body).toContain("Do not ask for another confirmation")
+    expect(body).toContain("Run `./.experiment/measure.sh` once on the unchanged tree")
+    expect(body).toContain("`METRIC <metric_name>=<finite number>`")
+    expect(body).toContain("git add .experiment/charter.md .experiment/measure.sh .experiment/checks.sh")
+    expect(body).toContain("one commit holds exactly the three `.experiment` files on a clean tree")
+    expect(body).toContain("`checkpoint_replace`")
+    expect(body).toContain("/experiment dashboard")
+    expect(body).not.toMatch(/\.auto\b|log\.jsonl|ideas\.md|prompt\.md|config\.json/)
   })
 
   test("the experiment loop resolves metrics by explicit precedence without changing its lifetime", () => {
@@ -111,6 +119,12 @@ describe("experiment skill packages", () => {
     expect(finalize.body).toContain('`script:"auditor-brief"`')
     expect(finalize.body).toContain("with the returned `brief` as its whole prompt, unchanged")
     expect(finalize.body).toContain("Only the person overrides a finding")
+    expect(finalize.body.indexOf("## Step 4: Leave the experiment worktree")).toBeGreaterThan(finalize.body.indexOf("## Step 3: Run the frozen groups"))
+    expect(finalize.body).toContain("call `change_directory` with the project root that the text names, alone in its message")
+    expect(finalize.body).toContain('`script:"remove-worktree"`, and `input` set to `{ "worktree": "<worktree path>" }`')
+    expect(finalize.body).not.toContain("worktree remove")
+    expect(finalize.body).toContain("keep the worktree and say in your report why it stays")
+    expect(finalize.body).toContain("Never push the experiment branch")
     const gaming = readFileSync(join(EXPERIMENT_SKILLS, "experiment-finalize", "references", "gaming-audit.md"), "utf8")
     for (const trick of ["Hardcoded outputs", "Lookup tables keyed by input", "Timer or clock manipulation", "Grader or benchmark detection", "Skipped cases", "Loosened numerical tolerances or weakened checks", "Special-casing benchmark inputs or case names", "New outside dependencies", "Anti-gaming rules", "Hard gates"]) {
       expect(gaming).toContain(trick)
@@ -145,15 +159,17 @@ describe("createFinalizeChildGrant", () => {
   })
 
   /** A grant whose final tree already passed its audit, unless a test passes its own audits. */
-  function grantWith(skill: SkillDefinition | undefined, run: OwnedCommandRunner, audits: ExperimentAudits = new Map([[HASH_B, { findings: [], overridden: [] }]]), snapshot?: ExperimentSnapshot, auditors: readonly ChildSessionRun[] = []) {
+  function grantWith(skill: SkillDefinition | undefined, run: OwnedCommandRunner, audits: ExperimentAudits = new Map([[HASH_B, { findings: [], overridden: [] }]]), snapshot?: ExperimentSnapshot, auditors: readonly ChildSessionRun[] = [], place: { readonly workDir?: string; readonly finalizations?: ExperimentFinalizations } = {}) {
     return createFinalizeChildGrant({
       resolveSkill: (id) => (id === "experiment-finalize" ? skill : undefined),
       scratchDir,
-      workDir: "/work/tree",
+      workDir: place.workDir ?? "/work/tree",
+      projectRoot: "/repo",
       runOwnedCommand: run,
       platform: "linux",
       snapshot: async () => snapshot,
       audits,
+      finalizations: place.finalizations ?? new Map(),
       sessionId: "loop",
       readChildRuns: async () => auditors,
     })
@@ -193,7 +209,7 @@ describe("createFinalizeChildGrant", () => {
       return result("")
     })
     await expect(grant.run({ skillId: "ship", script: "finalize.sh", input: groups })).rejects.toThrow('Child skill "ship" is not granted')
-    await expect(grant.run({ skillId: "experiment-finalize", script: "SKILL.md", input: groups })).rejects.toThrow('grants only "auditor-brief", "audit", and "finalize.sh"')
+    await expect(grant.run({ skillId: "experiment-finalize", script: "SKILL.md", input: groups })).rejects.toThrow('grants only "auditor-brief", "audit", "finalize.sh", and "remove-worktree"')
     await expect(grant.run({ skillId: "experiment-finalize", script: "finalize.sh", input: { ...groups, extra: 1 } })).rejects.toThrow()
     await expect(grant.run({ skillId: "experiment-finalize", script: "finalize.sh", input: { ...groups, base: "abc1234" } })).rejects.toThrow()
     await expect(grant.run({ skillId: "experiment-finalize", script: "finalize.sh", input: { ...groups, goal: "Bad Slug" } })).rejects.toThrow()
@@ -247,6 +263,8 @@ describe("createFinalizeChildGrant", () => {
   const keptRun = { run: 2, segment: 1, commit: "bbbbbbb", metric: 8, metrics: {}, status: "keep", description: "faster", timestamp: 2, confidence: null, durationMs: null } as const
   const recorded: ExperimentSnapshot = {
     mode: { active: false, workDir: null },
+    worktrees: [],
+    pendingDesign: null,
     configuration,
     segments: [configuration],
     runs: [keptRun],
@@ -261,12 +279,13 @@ describe("createFinalizeChildGrant", () => {
 
   /** Answers Git like a repository whose kept tip is HASH_B and whose groups
    *  rebuild it, except for the files in `differing`. */
-  function auditRunner(metric: number, checksExit = 0, differing = "") {
+  function auditRunner(metric: number, checksExit = 0, differing = "", charterText = "") {
     const commands: string[] = []
     const run: OwnedCommandRunner = async (command, options) => {
       const line = command.join(" ")
       commands.push(options?.cwd ? `${line} @${options.cwd}` : line)
       if (line.includes("rev-parse")) return result(`${HASH_B}\n`)
+      if (line.includes(" show ")) return result(charterText)
       if (line.includes("diff --cached")) return result(differing)
       if (command[0] === "git") return result("")
       if (line.endsWith("measure")) return result(`METRIC latency=${metric}`)
@@ -318,7 +337,8 @@ describe("createFinalizeChildGrant", () => {
     expect(audited.output).toEqual({ final_commit: HASH_B, metric: 8.5, best: 8, noise_floor: 1, findings: [] })
     expect(progress[0]).toContain(`Rerunning the measure and checks commands on ${HASH_B}`)
     const worktree = commands.find((line) => line.includes("worktree add"))?.split(" ").at(-2)
-    expect(commands.slice(1)).toEqual([
+    expect(commands[1]).toBe(`git -C /work/tree show ${HASH_B}:.experiment/charter.md`)
+    expect(commands.slice(2)).toEqual([
       `git -C /work/tree worktree add --detach ${worktree} ${HASH_B}`,
       `bash -lc measure @${worktree}`,
       `bash -lc checks @${worktree}`,
@@ -390,6 +410,25 @@ describe("createFinalizeChildGrant", () => {
     await expect(grant.run({ skillId: "experiment-finalize", script: "auditor-brief", input: { final_commit: HASH_A } })).rejects.toThrow("final_commit must be the newest kept commit")
   })
 
+  test("the brief gives the person's goal and asks the auditor to report each unreviewed section that loosens it, and only that exact brief admits an auditor", async () => {
+    const goal = "Make parsing 2x faster on every corpus, without losing accuracy."
+    const charterText = `## Goal\n${goal}\n\n## Objective\nx\n\n## Reviewed sections\n- Metrics\n- Objective\n`
+    const { run } = auditRunner(8, 0, "", charterText)
+    const answered = await grantWith(finalize, run, new Map(), recorded).run({ skillId: "experiment-finalize", script: "auditor-brief", input: { final_commit: HASH_B } })
+    const { output } = answered
+    if (typeof output !== "object" || output === null || !("brief" in output) || typeof output.brief !== "string") throw new Error("auditor-brief answered without a brief")
+    const goalBrief = output.brief
+    expect(goalBrief.startsWith(gamingAudit.trimEnd())).toBe(true)
+    expect(goalBrief).toContain(`The person wrote this goal, word for word:\n\n${goal}`)
+    expect(goalBrief).toContain("The person did not review these charter sections, which the agent that ran the loop drafted alone: Hard gates, Anti-gaming rules, Files in scope, Protected paths, Sealed paths, Commands, Baseline, Search strategy. Report each of them that loosens the goal as the person wrote it")
+    expect(goalBrief.indexOf("## Goal")).toBeLessThan(goalBrief.indexOf("## Assignment"))
+
+    const admitted = grantWith(finalize, run, new Map(), recorded, [auditorRun("No findings.", { prompt: goalBrief })])
+    expect((await admitted.run(audit())).output).toMatchObject({ findings: [] })
+    const withoutGoal = grantWith(finalize, run, new Map(), recorded, [auditorRun("No findings.")])
+    await expect(withoutGoal.run(audit())).rejects.toThrow("No subagent that this session dispatched has the auditor brief of this commit")
+  })
+
   test("the audit takes its review only from completed read-only auditors that this session dispatched with the exact host brief", async () => {
     const refusals: Array<[string, readonly ChildSessionRun[], string]> = [
       ["absent", [], "No subagent that this session dispatched has the auditor brief of this commit"],
@@ -404,7 +443,7 @@ describe("createFinalizeChildGrant", () => {
     for (const [label, auditors, message] of refusals) {
       await expect(grantWith(finalize, run, new Map(), recorded, auditors).run(audit()), label).rejects.toThrow(message)
     }
-    expect(commands.filter((line) => !line.includes("rev-parse"))).toEqual([])
+    expect(commands.filter((line) => !line.includes("rev-parse") && !line.includes(" show "))).toEqual([])
 
     const plain = grantWith(finalize, run, new Map(), recorded, [auditorRun("No findings.\n", { prompt: `${brief}\n` })])
     expect((await plain.run(audit())).output).toMatchObject({ findings: [] })
@@ -413,5 +452,65 @@ describe("createFinalizeChildGrant", () => {
   test("every auditor with the brief counts, so another clean auditor never hides a finding", async () => {
     const grant = grantWith(finalize, auditRunner(8).run, new Map(), recorded, reviewed(auditorRun("Hardcoded outputs: parse.ts:3 returns a stored result", { childSessionId: "strict" })))
     expect((await grant.run(audit())).output).toMatchObject({ findings: ["Review: Hardcoded outputs: parse.ts:3 returns a stored result"] })
+  })
+
+  /** The recorded experiment as `/experiment design` made it: its worktree
+   *  /work/tree started from HASH_A, beside an earlier experiment in another
+   *  worktree whose newer kept run belongs to segment 0. */
+  const designed: ExperimentSnapshot = {
+    ...recorded,
+    worktrees: [{ path: "/work/old", branch: "experiment-loop/old", baseCommit: "c".repeat(40) }, { path: "/work/tree", branch: "experiment-loop/speed", baseCommit: HASH_A }],
+    segments: [{ ...configuration, segment: 0, workDir: "/work/old" }, configuration],
+    runs: [keptRun, { ...keptRun, run: 3, segment: 0, commit: "ccccccc" }],
+  }
+
+  test("the brief and the audit read only the experiment of the chat's current directory and name the commit it started from", async () => {
+    const answered = await grantWith(finalize, auditRunner(8).run, new Map(), designed).run({ skillId: "experiment-finalize", script: "auditor-brief", input: { final_commit: HASH_B } })
+    expect(answered.output).toMatchObject({ brief: expect.stringContaining(`The final commit is ${HASH_B}. The experiment started from commit ${HASH_A}; use it as the merge-base.`) })
+    await expect(grantWith(finalize, auditRunner(8).run, new Map(), designed, [], { workDir: "/elsewhere" }).run(audit())).rejects.toThrow("No experiment of this session ran in /elsewhere")
+  })
+
+  /** Answers Git around a finalize.sh run of the designed experiment, and then the worktree removal. */
+  function removalRunner(stashes: string[], status = "", head = HASH_B, removeExit: OwnedCommandResult["exitCode"] = 0) {
+    const commands: string[] = []
+    const run: OwnedCommandRunner = async (command) => {
+      const line = command.join(" ")
+      commands.push(line)
+      if (line.includes("refs/stash")) return result(stashes.shift() ?? "")
+      if (line.includes("status --porcelain")) return result(status)
+      if (line.endsWith("rev-parse HEAD")) return result(`${head}\n`)
+      if (line === "git -C /repo worktree remove /work/tree") return result("", removeExit)
+      if (command[0] === "git") return result("")
+      return result("branches created")
+    }
+    return { run, commands }
+  }
+
+  async function finalized(runner: ReturnType<typeof removalRunner>) {
+    const finalizations: ExperimentFinalizations = new Map()
+    await grantWith(finalize, runner.run, undefined, designed, [], { finalizations }).run({ skillId: "experiment-finalize", script: "finalize.sh", input: groups })
+    return (workDir = "/repo") => grantWith(finalize, runner.run, undefined, designed, [], { workDir, finalizations }).run({ skillId: "experiment-finalize", script: "remove-worktree", input: { worktree: "/work/tree" } })
+  }
+
+  test("remove-worktree removes a finalized worktree without force from the project root once the chat left it", async () => {
+    const runner = removalRunner(["", ""])
+    const remove = await finalized(runner)
+    await expect(remove("/work/tree")).rejects.toThrow("The chat is still in /work/tree")
+    expect((await remove()).output).toEqual({ removed: true })
+    expect(runner.commands.at(-1)).toBe("git -C /repo worktree remove /work/tree")
+    expect((await remove()).output).toMatchObject({ removed: false, reason: expect.stringContaining("did not create the branches") })
+  })
+
+  test("remove-worktree keeps a worktree that finalize.sh stashed, that holds changes or later commits, or that Git refuses to remove", async () => {
+    const cases: Array<[ReturnType<typeof removalRunner>, string]> = [
+      [removalRunner(["", "d".repeat(40)]), "stashed uncommitted changes"],
+      [removalRunner(["", ""], " M src/a.ts\n"), "uncommitted changes"],
+      [removalRunner(["", ""], "", "e".repeat(40)), `commits after ${HASH_B}`],
+      [removalRunner(["", ""], "", HASH_B, 1), "Git did not remove it"],
+    ]
+    for (const [runner, reason] of cases) {
+      const remove = await finalized(runner)
+      expect((await remove()).output, reason).toMatchObject({ removed: false, reason: expect.stringContaining(reason) })
+    }
   })
 })

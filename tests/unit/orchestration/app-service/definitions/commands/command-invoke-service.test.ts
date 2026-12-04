@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { mkdirSync, realpathSync, rmSync } from "node:fs"
-import { join } from "node:path"
+import { basename, dirname, join } from "node:path"
+import type { OwnedCommandRunner } from "../../../../../../src/infra/owned-command.js"
 import { composeModules } from "../../../../../../src/infra/definitions/module-descriptor.js"
 import { composeModuleRuntimes, moduleRuntimeHandle } from "../../../../../../src/infra/definitions/modules/module-runtime.js"
 import { createRuntimeSupervisor } from "../../../../../../src/orchestration/app-service/supervisor/runtime-supervisor.js"
@@ -59,6 +60,19 @@ const syntheticModule = {
 } as const satisfies FirstPartyModule
 
 const REVISION = 7
+
+/** Git as it answers the experiment worktree that `/experiment design` creates,
+ *  in a repository whose common directory is `commonDir`. */
+function gitDouble(commonDir: string) {
+  const git: string[] = []
+  const runOwnedCommand: OwnedCommandRunner = async (command) => {
+    git.push(command.slice(3).join(" "))
+    const stdout = command.includes("HEAD") ? "c0ffee\n" : command.includes("--git-common-dir") ? `${commonDir}\n` : ""
+    return { exitCode: command.includes("--verify") ? 1 : 0, stdout, stderr: "", stdoutBytes: new TextEncoder().encode(stdout), timedOut: false }
+  }
+  return { git, runOwnedCommand }
+}
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 const catalog = (modules: readonly FirstPartyModule[], disabledModuleIds: readonly string[] = []): FirstPartyModuleComposition =>
   composeModules(modules, { disabledModuleIds })
 
@@ -211,6 +225,19 @@ describe("command invocation", () => {
     expect(invocations[0]?.host.session?.executionCwd).toBe(worktree)
   })
 
+  test("a command on a chat that moved receives the directory it moved to", async () => {
+    const sessionId = await ctx.manager.createChat({ name: "Moved" })
+    const durable = await ctx.manager.read(sessionId)
+    const conversationId = durable?.kind === "chat" ? durable.conversationId : undefined
+    if (!conversationId) throw new Error("a chat has a conversation")
+    const moved = join(realpathSync(ctx.baseDir), "experiment-worktree")
+    await ctx.runtime.runSync(EventStoreWriterService).append({ aggregateId: `conversation:${conversationId}`, type: "chat.execution_directory.moved", version: 1, timestamp: Date.now(), actor: "flywheel", sessionId, payload: { conversationId, moves: [{ entryId: "move", directory: moved }] } })
+    const { invoke } = service()
+
+    await invoke(invocation({ id: "echo", sessionId }))
+    expect(invocations[0]?.host.session?.executionCwd).toBe(moved)
+  })
+
   test("a command session awaits its asynchronous in-flight state read", async () => {
     const sessionId = await ctx.manager.createChat({ name: "Async read" })
     await ctx.store.putInFlight(sessionId, "test.in-flight", "one", { value: 1 })
@@ -284,8 +311,11 @@ describe("command invocation", () => {
 
   test("a command starts its skill's method as a committed turn labelled with the typed command", async () => {
     const all = await repoAvailability(MODULE_IDS)
-    const { invoke, sent, calls } = service({ availability: all, moduleSelection: () => catalog(repoModules), runOwnedCommand: async () => { throw new Error("a method runs no process") } })
+    const { git, runOwnedCommand } = gitDouble(ctx.baseDir)
+    const { invoke, sent, calls } = service({ availability: all, moduleSelection: () => catalog(repoModules), runOwnedCommand })
     const sessionId = await ctx.manager.createChat({ name: "Methods" })
+    const projectRoot = testDirectories(ctx.baseDir).projectRoot
+    const worktree = join(realpathSync(dirname(projectRoot)), `${basename(projectRoot)}-experiment-make-tests-faster`)
 
     expect(await invoke(invocation({ id: "experiment", sessionId, argument: "design make tests faster" }))).toEqual({ kind: "none" })
     expect(await invoke(invocation({ id: "experiment", sessionId, argument: "finalize" }))).toEqual({ kind: "none" })
@@ -298,12 +328,16 @@ describe("command invocation", () => {
       if (!skill) throw new Error(`the repository installs ${id}`)
       return assembleSkillInvocation(skill, args, { skills, agents: repoDefinitions().personas(), capabilities: () => true })
     }
+    expect(git).toEqual(["rev-parse --path-format=absolute --git-common-dir", "rev-parse --path-format=absolute --git-common-dir", "rev-parse HEAD", "rev-parse --verify --quiet refs/heads/experiment-loop/make-tests-faster", `worktree add -b experiment-loop/make-tests-faster ${worktree} c0ffee`])
+    // The transcript shows the goal; the worktree path follows the method as turn text only.
+    // The chat did not move into the worktree, so finalize names none.
     expect(sent).toEqual([
-      { text: rendered("experiment-charter", "make tests faster"), invocation: { label: "/experiment design", args: "make tests faster" } },
+      { text: expect.stringMatching(new RegExp(`^${escapeRegExp(rendered("experiment-charter", "make tests faster"))}\\n\\nFlywheel created this experiment's worktree at ${escapeRegExp(worktree)} `)), invocation: { label: "/experiment design", args: "make tests faster" } },
       { text: rendered("experiment-finalize"), invocation: { label: "/experiment finalize" } },
       { text: rendered("bug-report-triage"), invocation: { label: "/bug-report-triage" } },
     ])
-    expect(calls).toEqual([`send:${sessionId}`, `send:${sessionId}`, `send:${sessionId}`])
+    // The design's progress line makes the chat resident before its method turn.
+    expect(calls).toEqual([`activate:${sessionId}`, `send:${sessionId}`, `send:${sessionId}`, `send:${sessionId}`])
   })
 
   test("a method renders for the receiving chat's agent check, which an active experiment narrows", async () => {
@@ -347,13 +381,15 @@ describe("command invocation", () => {
 
   test("a command whose skill is unavailable names the skill and starts no turn", async () => {
     const withoutSkills = await repoAvailability(MODULE_IDS.filter((id) => id !== "skills"))
-    const { invoke, sent } = service({ availability: withoutSkills, moduleSelection: () => catalog(repoModules, ["skills"]), runOwnedCommand: async () => { throw new Error("a method runs no process") } })
+    const { git, runOwnedCommand } = gitDouble(ctx.baseDir)
+    const { invoke, sent } = service({ availability: withoutSkills, moduleSelection: () => catalog(repoModules, ["skills"]), runOwnedCommand })
     const sessionId = await ctx.manager.createChat({ name: "No skills" })
 
     expect(await invoke(invocation({ id: "experiment", sessionId, argument: "design make tests faster" }))).toEqual({
       kind: "warning",
       message: `/experiment design cannot start the experiment-charter skill: ${moduleDisabledReason(["skills"])}.`,
     })
+    expect(git.filter((line) => line.startsWith("worktree"))).toEqual([expect.stringMatching(/^worktree add /), expect.stringMatching(/^worktree remove /)])
     expect(await invoke(invocation({ id: "bug-report-triage", sessionId }))).toMatchObject({ kind: "warning", message: expect.stringContaining("/bug-report-triage cannot start the bug-report-triage skill") })
     expect(sent).toEqual([])
   })

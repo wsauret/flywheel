@@ -60,6 +60,7 @@ const refusingSessionStore: SessionStore = {
   replaceChatDisplaySeed: refuse("sessionStore.replaceChatDisplaySeed"),
   attachChatRunner: refuse("sessionStore.attachChatRunner"),
   appendPreRunnerOutput: refuse("sessionStore.appendPreRunnerOutput"),
+  appendSystemLine: refuse("sessionStore.appendSystemLine"),
   showStartupFailure: refuse("sessionStore.showStartupFailure"),
   get: refuse("sessionStore.get"),
   has: refuse("sessionStore.has"),

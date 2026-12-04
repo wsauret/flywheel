@@ -346,6 +346,33 @@ describe("Reactive SessionStore — store-backed", () => {
     })
   })
 
+  it("a system line shown while a runner holds the display stays before the turn that follows it", () => {
+    createRoot((dispose) => {
+      const sessionStore = createSessionStore(runtime, runtime.runSync(EventReaderService))
+      sessionStore.openSessionRuntime({ sessionId: "line-001", conversationId: "conv-1", priorBlocks: [] })
+      const output = createOutputSession({ executionCwd: "/workspace", updateEntry: (patch) => sessionStore.updateChatEntry("line-001", patch) })
+      const runner: ChatRunner = {
+        ...createMockChatRunner("line-001"),
+        seedDisplayBlocks: (blocks, sequenceStart) => output.seedBlocks(blocks, sequenceStart),
+        applyProjectionEvent: (event) => { output.applyProjectionEvent(event); output.flush() },
+      }
+      expect(sessionStore.attachChatRunner("line-001", runner)).toBe(true)
+      output.flush()
+      sessionStore.drainOutputChanges("line-001")
+
+      expect(sessionStore.appendSystemLine("line-001", "Creating the experiment worktree...", "info")).toBe(true)
+      output.pushUserMessage("design the experiment", 2)
+      output.applyProjectionEvent({ type: "push-text", text: "answer", timestamp: 3, blockKey: "answer" })
+      output.flush()
+
+      expect(sessionStore.get("line-001")!.outputBlocks().map((block) => block.kind)).toEqual(["system", "userMessage", "text"])
+      const changes = sessionStore.drainOutputChanges("line-001").changes
+      expect(changes.map((change) => [change.index, "block" in change ? change.block.kind : change.kind])).toEqual([[0, "system"], [1, "userMessage"], [2, "text"]])
+      output.dispose()
+      dispose()
+    })
+  })
+
   it("forwards unchanged the absolute indexes that a runner seeded with its window start mints", () => {
     createRoot((dispose) => {
       const sessionStore = createSessionStore(runtime, runtime.runSync(EventReaderService))

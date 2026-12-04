@@ -281,6 +281,7 @@ export function fakeSessionStore(entries: Map<string, SessionEntry>): FakeSessio
     replaceChatDisplaySeed: () => false,
     attachChatRunner: () => false,
     appendPreRunnerOutput: () => false,
+    appendSystemLine: () => false,
     showStartupFailure: () => false,
     get: (sessionId) => entries.get(sessionId),
     has: (sessionId) => entries.has(sessionId),

@@ -304,7 +304,7 @@
       "sha256": "8e2e4de098c504ee167a9427b0270f99cb47b795f83fc06fb81e67a10347c7f0",
       "substitutions": [
         { "from": "/autoresearch [off|clear|export|dashboard|<text>]", "to": "/experiment [design <goal>|start|off|clear|dashboard]" },
-        { "from": "<text> enters autoresearch mode", "to": "design <goal> creates an approved experiment charter and start validates the committed charter" },
+        { "from": "<text> enters autoresearch mode", "to": "design <goal> creates the experiment's worktree, moves the chat into it, drafts the charter, and starts the loop; start validates the committed charter", "reason": "An experiment runs in its own worktree and starts after one question (PI-AGENT-149, PI-AGENT-150)." },
         { "from": "export opens a local live dashboard in your browser", "to": "removed: browser export is not ported" },
         { "from": "Examples block", "to": "removed" }
       ]
@@ -317,7 +317,7 @@
       "sha256": "147b2c00cd7ed2055a0773a2337c78549c7b5070d660ef7e02e4d9f7b6452768",
       "substitutions": [
         { "from": "Autoresearch mode active. ${trimmedArgs} ${BENCHMARK_GUARDRAIL}", "to": "EXPERIMENT_START_CONTEXT: Experiment mode active. Read .experiment/charter.md, then call init_experiment ..." },
-        { "from": "/skill:autoresearch-create fallback when no prompt.md exists", "to": "start refuses without a committed charter; design dispatches /experiment-charter <goal>" },
+        { "from": "/skill:autoresearch-create fallback when no prompt.md exists", "to": "start refuses without a committed charter; design creates and records the experiment worktree, then starts the experiment-charter method with the goal as its arguments and the worktree path as hidden turn text" },
         { "from": "recordAutoresearchActivation and setAutoresearchMode", "to": "activate(workDir) experiment.mode.changed fact" },
         { "from": "fireHook before activation steer", "to": "removed: hooks are not ported" },
         {
@@ -377,7 +377,22 @@
           "reason": "The bundled script runs only through the granted child-run authority, never a path the model composes."
         },
         { "from": "approval then rerun of the grouping", "to": "freeze rule: the approved groups JSON is run exactly, never recomputed" },
-        { "from": "analyze, group, and run the finalizer", "to": "Step 1 audits first: the auditor-brief child-run renders the exact auditor brief from references/gaming-audit.md and the final commit, a read-only explorer dispatched with that brief unchanged reviews the combined kept diff against the gaming list and the charter, the audit child-run takes the union of the findings of every completed read-only auditor of this session whose prompt equals that brief, refuses while one has not completed, and reruns measure and checks in a clean temporary worktree; finalize.sh runs only after a clean audit or the person's /experiment override, and only when the union of the groups rebuilds the audited tree; later steps are renumbered", "reason": "PI-AGENT-148: an independent audit precedes any experiment branch, and only the person overrides a finding." }
+        { "from": "analyze, group, and run the finalizer", "to": "Step 1 audits first: the auditor-brief child-run renders the exact auditor brief from references/gaming-audit.md and the final commit, a read-only explorer dispatched with that brief unchanged reviews the combined kept diff against the gaming list and the charter, the audit child-run takes the union of the findings of every completed read-only auditor of this session whose prompt equals that brief, refuses while one has not completed, and reruns measure and checks in a clean temporary worktree; finalize.sh runs only after a clean audit or the person's /experiment override, and only when the union of the groups rebuilds the audited tree; later steps are renumbered", "reason": "PI-AGENT-148: an independent audit precedes any experiment branch, and only the person overrides a finding." },
+        {
+          "from": "git merge-base HEAD main",
+          "to": "the commit the experiment's worktree was created from, as the text after the method names it; git merge-base HEAD main only when it names no worktree",
+          "reason": "A designed experiment starts from the person's HEAD, which need not be main, and the repository need not have a main branch (PI-AGENT-150)."
+        },
+        {
+          "from": "all kept runs of the session",
+          "to": "only the runs of the segments whose experiment.initialized workDir is the chat's current directory",
+          "reason": "A session can hold several experiments in different worktrees; finalize groups only the one it finalizes."
+        },
+        {
+          "from": "Step 4 report only",
+          "to": "Step 4 leaves the experiment worktree: when finalize.sh created every branch, the agent moves the chat to the project root and calls the host-run remove-worktree child-run, which removes the worktree without force only when it holds nothing beyond the finalize branches and finalize.sh stashed nothing, else answers why it stays; the experiment branch is never pushed; the report becomes Step 5",
+          "reason": "PI-AGENT-150: after finalize, the chat moves back and the worktree is removed when its branches hold every kept change (ARCH-DIRECTORIES-016); the host removes it, so no state-changing Git command runs through bash."
+        }
       ]
     },
     {
@@ -405,7 +420,7 @@
     },
     {
       "source": "inspiration/pi-autoresearch/skills/autoresearch-create/SKILL.md",
-      "target": "src/orchestration/modules/experiments/definitions/skills/experiment-charter/SKILL.md",
+      "target": "src/orchestration/modules/experiments/definitions/skills/experiment-charter/references/scripts.md",
       "startMarker": "Bash script (`set -euo pipefail`) that: pre-checks fast",
       "endMarker": "Add instrumentation as you learn what matters.",
       "sha256": "294bdc9e7d56bec886a8c42782fd9b526e9dd6abacd98bc20820115b27677fa0",
@@ -420,7 +435,7 @@
     },
     {
       "source": "inspiration/pi-autoresearch/skills/autoresearch-create/SKILL.md",
-      "target": "src/orchestration/modules/experiments/definitions/skills/experiment-charter/SKILL.md",
+      "target": "src/orchestration/modules/experiments/definitions/skills/experiment-charter/references/scripts.md",
       "startMarker": "#### Agent-supplied ASI via `log_experiment`",
       "endMarker": "re-discovering the same dead ends.",
       "sha256": "7545ec2c379da06a3744d621738808e6af796b053c0c3631c99aeb2cc791ae10",
@@ -430,7 +445,7 @@
     },
     {
       "source": "inspiration/pi-autoresearch/skills/autoresearch-create/SKILL.md",
-      "target": "src/orchestration/modules/experiments/definitions/skills/experiment-charter/SKILL.md",
+      "target": "src/orchestration/modules/experiments/definitions/skills/experiment-charter/references/scripts.md",
       "startMarker": "Bash script (`set -euo pipefail`) for backpressure/correctness checks",
       "endMarker": "helps the agent pinpoint what broke.",
       "sha256": "e875bbe574892dbc82c29df213d1269159605a3a806950911df90ec60d91736e",
@@ -440,6 +455,50 @@
           "from": "Only create this file when the user's constraints require correctness validation",
           "to": "checks.sh always exists; a charter without correctness gates ships an exit-0 script",
           "reason": "The charter commit holds exactly three files, so the checks script is never optional."
+        }
+      ]
+    },
+    {
+      "source": "inspiration/pi-autoresearch/skills/autoresearch-create/SKILL.md",
+      "target": "src/orchestration/modules/experiments/definitions/skills/experiment-charter/SKILL.md",
+      "startMarker": "Autonomous experiment loop:",
+      "endMarker": "never stop.",
+      "sha256": "d1d61d7d41b5d9990ab050a778f5def0fe3edf7d6b30db6792135ef02a6f85d8",
+      "substitutions": [
+        { "from": "frontmatter name autoresearch-create and title Autoresearch", "to": "Flywheel skill frontmatter for experiment-charter and title Experiment Charter" }
+      ]
+    },
+    {
+      "source": "inspiration/pi-autoresearch/skills/autoresearch-create/SKILL.md",
+      "target": "src/orchestration/modules/experiments/definitions/skills/experiment-charter/SKILL.md",
+      "startMarker": "## Setup",
+      "endMarker": "start looping immediately.",
+      "sha256": "566ff5f641dd8a2b234b980c3c1deb150f1bb475e4fd7448658ecbe722fa8aed",
+      "substitutions": [
+        {
+          "from": "1. Ask (or infer): Goal, Command, Metric, Files in scope, Constraints",
+          "to": "2. Infer Command, Metric, Files in scope, and Constraints from the goal and the code; the Goal is ARGUMENTS; ask none of them",
+          "reason": "The one Review question is the only question (PI-AGENT-149)."
+        },
+        {
+          "from": "2. git checkout -b autoresearch/<goal>-<date>",
+          "to": "1. change_directory into the worktree on its own branch that /experiment design created, before reading or writing anything; never push the branch",
+          "reason": "An experiment runs in its own worktree, which the host creates and records, so the person's checkout never blocks or receives its changes (PI-AGENT-150, ARCH-DIRECTORIES-027)."
+        },
+        {
+          "from": "4. mkdir -p .auto, write .auto/prompt.md and .auto/measure.sh, commit both",
+          "to": "4-7. write .experiment/measure.sh and .experiment/checks.sh, prove the metrics, draft every charter section with the goal word for word and the defaults, ask the one Review question, revise the selected sections and bring the scripts, Commands, and Baseline in line with an approved edit to the workload, metrics, or checks, record them in Reviewed sections, and commit exactly the three .experiment files",
+          "reason": "The charter replaces prompt.md and records the goal and the reviewed sections for the finalize audit (PI-AGENT-012, PI-AGENT-148)."
+        },
+        {
+          "from": "5. init_experiment, run baseline, log_experiment, start looping immediately",
+          "to": "8. init_experiment starts experiment mode in the designed worktree and measures the baseline and noise floor; the agent makes its first change, calls run_experiment and log_experiment, and starts looping immediately without another confirmation; the method completes only after that first pair, and it reports only when setup is blocked or the loop stops",
+          "reason": "Flywheel measures the baseline at initialization (PI-AGENT-147), selecting no section starts the loop at once (PI-AGENT-149), and the chat resumes a loop only after a turn that ran run_experiment."
+        },
+        {
+          "from": "prompt.md template, config.json, Loop Rules, Ideas Backlog, and User Messages sections in this file",
+          "to": "Defaults, Charter layout, Content model, and Review sections; the loop rules live in references/loop-rules.md and the script guides in references/scripts.md",
+          "reason": "Noise repeats, proxy permission, iteration cap, and paths take defaults instead of questions; the charter TOML replaces config.json."
         }
       ]
     },

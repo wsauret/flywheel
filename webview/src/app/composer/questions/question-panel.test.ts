@@ -55,6 +55,19 @@ test("opening Other keeps the pick until the person types there", async () => {
   }
 })
 
+test("a multi-select question opens with its recommended choices picked", () => {
+  const mounted = fixture.mountQuestionPanel([{
+    question: "Which sections do you want to review?", header: "Review", multiSelect: true,
+    choices: [{ kind: "option", choiceId: "none", label: "None" }, { kind: "option", choiceId: "objective", label: "Objective", recommended: true }, { kind: "freeform", label: "Other" }],
+  }])
+  try {
+    assert.equal(mounted.checked("None"), false)
+    assert.equal(mounted.checked("Objective"), true)
+  } finally {
+    mounted.dispose()
+  }
+})
+
 test("a text entry is a field that wraps and grows with what is typed", async () => {
   const mounted = fixture.mountQuestionPanel([{
     question: "How should it deploy?", header: "Deploy", multiSelect: false,

@@ -42,6 +42,26 @@ describe("createQuestionForm", () => {
     })
   })
 
+  it("multi-select opens with its recommended choices picked, so Enter submits them unchanged", () => {
+    createRoot((dispose) => {
+      const onAnswer = mock(() => {})
+      const question = singleQuestion("Review which?", ["None", "Objective", "Metrics"], true)
+      const block: QuestionBlock = {
+        kind: "question",
+        toolUseId: "tool-question",
+        questions: [{ ...question, choices: question.choices.map((choice) => choice.kind === "option" && choice.label !== "None" ? { ...choice, recommended: true } : choice) }],
+        timestamp: 1,
+      }
+      const form = createQuestionForm({ question: () => block, onAnswer, onCancel: () => {} })
+
+      expect([0, 1, 2].map((index) => form.isPicked(index))).toEqual([false, true, true])
+      form.handleKey({ name: "return" })
+
+      expect(onAnswer).toHaveBeenCalledWith({ "Review which?": { kind: "choice", selections: [{ choiceId: "choice-2" }, { choiceId: "choice-3" }], text: "Objective, Metrics" } })
+      dispose()
+    })
+  })
+
   it("submits an answer only once while the answered question remains mounted", () => {
     createRoot((dispose) => {
       const onAnswer = mock(() => {})

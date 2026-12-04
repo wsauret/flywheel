@@ -100,6 +100,19 @@ const ExperimentProxyMeasuredFactSchema = defineFact({
   }),
 })
 
+/** The worktree that `/experiment design` created for one experiment, and
+ *  that the experiment owns until finalize removes it (PI-AGENT-150). */
+const ExperimentWorktreeCreatedFactSchema = defineFact({
+  type: "experiment.worktree.created",
+  version: 1,
+  actor: Schema.Literal("flywheel"),
+  payload: Schema.Struct({
+    path: Schema.String,
+    branch: Schema.String,
+    baseCommit: Schema.String,
+  }),
+})
+
 const ExperimentResumedFactSchema = defineFact({
   type: "experiment.resumed",
   version: 1,
@@ -117,6 +130,7 @@ export const ExperimentFactSchemas = [
   ExperimentResumedFactSchema,
   ExperimentBaselineMeasuredFactSchema,
   ExperimentProxyMeasuredFactSchema,
+  ExperimentWorktreeCreatedFactSchema,
 ] as const
 
 const ExperimentFactSchema = Schema.Union(ExperimentFactSchemas)
@@ -124,8 +138,8 @@ const ExperimentFactSchema = Schema.Union(ExperimentFactSchemas)
 export type ExperimentFact = typeof ExperimentFactSchema.Type
 export type ExperimentInitializedFact = Extract<ExperimentFact, { type: "experiment.initialized" }>
 export type ExperimentRunRecordedFact = Extract<ExperimentFact, { type: "experiment.run.recorded" }>
-export type ExperimentBaselineMeasuredFact = Extract<ExperimentFact, { type: "experiment.baseline.measured" }>
 export type ExperimentProxyMeasuredFact = Extract<ExperimentFact, { type: "experiment.proxy.measured" }>
+export type ExperimentWorktreeCreatedFact = Extract<ExperimentFact, { type: "experiment.worktree.created" }>
 
 export function parseExperimentFact(value: unknown): ExperimentFact {
   return Schema.decodeUnknownSync(ExperimentFactSchema, { onExcessProperty: "error" })(value)

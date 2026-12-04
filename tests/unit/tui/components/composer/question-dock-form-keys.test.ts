@@ -38,6 +38,32 @@ describe("question dock Escape and number keys", () => {
     })
   })
 
+  it("keeps the recommended picks of another question as its answer when Escape skips a later question", () => {
+    createRoot((dispose) => {
+      const onAnswer = mock(() => {})
+      const onCancel = mock(() => {})
+      const review = singleQuestion("Review which?", ["None", "Objective"], true)
+      const block: QuestionBlock = {
+        kind: "question",
+        toolUseId: "tool-question",
+        questions: [
+          { ...review, choices: review.choices.map((choice) => choice.kind === "option" && choice.label === "Objective" ? { ...choice, recommended: true } : choice) },
+          singleQuestion("Filename?", ["one.txt", "two.txt"]),
+        ],
+        timestamp: 1,
+      }
+      const form = createQuestionForm({ question: () => block, onAnswer, onCancel })
+
+      form.handleKey({ name: "right" })
+      expect(form.tab()).toBe(1)
+      form.handleKey({ name: "escape" })
+
+      expect(onAnswer).toHaveBeenCalledWith({ "Review which?": { kind: "choice", selections: [{ choiceId: "choice-2" }], text: "Objective" } })
+      expect(onCancel).not.toHaveBeenCalled()
+      dispose()
+    })
+  })
+
   it("cancels the call when Escape skips the only question, even with a pick", () => {
     createRoot((dispose) => {
       const onAnswer = mock(() => {})

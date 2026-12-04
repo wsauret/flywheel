@@ -6,7 +6,8 @@ import type { ToolDeclaration, ToolRegistration } from "../module-contract/modul
 import type { FirstPartyModule } from "../module-contract/module-catalog.js"
 import { createExperimentChatObserver } from "./experiments/chat-observer.js"
 import { executeExperimentCommand } from "./experiments/experiment-command.js"
-import { validateExperimentWorktree } from "./experiments/git/git-worktree.js"
+import { createExperimentWorktree, validateExperimentWorktree } from "./experiments/git/git-worktree.js"
+import { experimentFilesAreTracked } from "./experiments/charter.js"
 import { experimentStopRetirement, findExperimentInterruption } from "./experiments/operation-owner.js"
 import { createExperimentProjection } from "./experiments/state/projection.js"
 import { renderExperimentSystemPromptFragment } from "./experiments/system-prompt-fragment.js"
@@ -79,18 +80,22 @@ export const experimentsModule = {
           return stored
         }
         return executeExperimentCommand(argument, {
-          executionCwd,
           projectRoot,
+          currentDirectory: executionCwd,
           snapshot: () => projection.replay(),
           readCharter: async () => {
             const file = Bun.file(join(executionCwd, ".experiment", "charter.md"))
             return await file.exists() ? file.text() : null
           },
           validateWorktree: (workDir) => validateExperimentWorktree({ workDir, executionCwd, projectRoot, run }),
-          trackedFilesAreClean: async (workDir) => {
-            const result = await run(["git", "-C", workDir, "ls-files", "--error-unmatch", "--", ".experiment/charter.md", ".experiment/measure.sh", ".experiment/checks.sh"])
-            return result.exitCode === 0
+          trackedFilesAreClean: (workDir) => experimentFilesAreTracked(workDir, run),
+          createWorktree: (goal) => createExperimentWorktree({ goal, from: executionCwd, projectRoot, run }),
+          recordWorktree: async (worktree) => {
+            const stored = await session.facts().record({ type: "experiment.worktree.created", version: 1, actor: "flywheel", payload: worktree })
+            if (!stored) throw new Error("The experiment worktree could not be recorded.")
+            await projection.apply(stored)
           },
+          progress: (message) => session.systemLine(message),
           activate: async (workDir) => { await projection.apply(await recordMode(true, workDir)) },
           // The live runner's operation owns its hold. Without a live runner no
           // operation runs, so a stop retires what a runner would open with by

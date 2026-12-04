@@ -9,6 +9,7 @@ import type { ChildSessionRun } from "../../module-contract/module-seams.js"
 import { withCleanCheckout } from "./measurement/clean-checkout.js"
 import { runExperimentCommands } from "./measurement/experiment-command-runner.js"
 import type { ExperimentSnapshot } from "./state/projection.js"
+import { CHARTER_SECTIONS, EXPERIMENT_CHARTER_PATH, parseCharterApproval, type CharterApproval } from "./charter.js"
 
 const FINALIZE_SKILL_ID = "experiment-finalize"
 const FINALIZE_SCRIPT = "finalize.sh"
@@ -18,6 +19,9 @@ const AUDIT_SCRIPT = "audit"
 /** Host-run: answers the exact brief of the auditor of a final commit, which
  *  the host renders, so no agent writes or edits the auditor's instructions. */
 const BRIEF_SCRIPT = "auditor-brief"
+/** Host-run: removes the experiment's worktree after finalize.sh put every
+ *  kept change on a branch, or answers why the worktree stays. */
+const REMOVE_WORKTREE_SCRIPT = "remove-worktree"
 const GAMING_AUDIT = "references/gaming-audit.md"
 const NO_FINDINGS = "No findings."
 
@@ -56,8 +60,14 @@ const AuditInputSchema = Schema.Struct({
   final_commit: FullHash,
 })
 
+/** The worktree that the chat left, as the finalize method names it. */
+const RemoveWorktreeInputSchema = Schema.Struct({
+  worktree: Text,
+})
+
 const decodeGroups = Schema.decodeUnknownSync(FinalizeGroupsSchema, { onExcessProperty: "error" })
 const decodeAudit = Schema.decodeUnknownSync(AuditInputSchema, { onExcessProperty: "error" })
+const decodeRemoveWorktree = Schema.decodeUnknownSync(RemoveWorktreeInputSchema, { onExcessProperty: "error" })
 
 /** The audit of one final commit: every finding any audit of it reported,
  *  and the findings the person overrode. A runner keeps its audits for its
@@ -97,19 +107,34 @@ function standingFindings({ findings, overridden }: ExperimentAudit): readonly s
   return findings.filter((finding) => !overridden.includes(finding))
 }
 
+/** A finalize.sh run that created every branch of a designed experiment:
+ *  the tree its branches rebuild, and whether it stashed changes that only
+ *  the worktree now holds. */
+interface ExperimentFinalization {
+  readonly finalTree: string
+  readonly stashed: boolean
+}
+
+/** The finalizations of this runner, by worktree path. */
+export type ExperimentFinalizations = Map<string, ExperimentFinalization>
+
 export interface FinalizeChildRunDeps {
   /** Resolves a bundled skill from the revision this request was admitted with. */
   readonly resolveSkill: (id: string) => SkillDefinition | undefined
   /** Session scratch directory; the script and its input are materialized under it. */
   readonly scratchDir: string
-  /** The experiment working tree the script runs Git in. */
+  /** The chat's current directory, the experiment working tree that the
+   *  scripts run Git in. Its recorded segments are the experiment that is
+   *  audited and finalized. */
   readonly workDir: string
+  readonly projectRoot: string
   readonly runOwnedCommand: OwnedCommandRunner
   readonly platform: NodeJS.Platform
   /** The session's recorded experiment: the commands, the newest kept
    *  commit, the best result, and the noise floor the audit checks against. */
   readonly snapshot: () => Promise<ExperimentSnapshot | undefined>
   readonly audits: ExperimentAudits
+  readonly finalizations: ExperimentFinalizations
   /** The session that runs the finalization, the auditor's parent. */
   readonly sessionId: string
   /** The newest run of each child session that this session dispatched. */
@@ -139,11 +164,12 @@ export function createFinalizeChildGrant(deps: FinalizeChildRunDeps): ExternalSk
     if (request.script === BRIEF_SCRIPT || request.script === AUDIT_SCRIPT) {
       const { final_commit: commit } = decodeAudit(request.input)
       const experiment = await newestKept(deps, commit)
-      const brief = auditorBrief(admittedPackageFile(deps.resolveSkill(FINALIZE_SKILL_ID), GAMING_AUDIT), commit)
+      const brief = auditorBrief(admittedPackageFile(deps.resolveSkill(FINALIZE_SKILL_ID), GAMING_AUDIT), commit, experiment.worktree?.baseCommit ?? null, await committedApproval(deps, commit))
       if (request.script === BRIEF_SCRIPT) return { skillId: FINALIZE_SKILL_ID, output: { final_commit: commit, brief } }
       return runAudit(deps, experiment, commit, await reviewFindings(deps, brief), report)
     }
-    if (request.script !== FINALIZE_SCRIPT) throw new Error(`Child skill "${FINALIZE_SKILL_ID}" grants only "${BRIEF_SCRIPT}", "${AUDIT_SCRIPT}", and "${FINALIZE_SCRIPT}"`)
+    if (request.script === REMOVE_WORKTREE_SCRIPT) return { skillId: FINALIZE_SKILL_ID, output: await removeWorktree(deps, decodeRemoveWorktree(request.input).worktree) }
+    if (request.script !== FINALIZE_SCRIPT) throw new Error(`Child skill "${FINALIZE_SKILL_ID}" grants only "${BRIEF_SCRIPT}", "${AUDIT_SCRIPT}", "${FINALIZE_SCRIPT}", and "${REMOVE_WORKTREE_SCRIPT}"`)
     const groups = decodeGroups(request.input)
     const audited = deps.audits.get(groups.final_tree)
     if (audited === undefined) throw new Error(`No audit of ${groups.final_tree} exists. Run the "${AUDIT_SCRIPT}" script on it first.`)
@@ -161,6 +187,9 @@ export function createFinalizeChildGrant(deps: FinalizeChildRunDeps): ExternalSk
     writeFileSync(scriptPath, script, { mode: 0o700 })
     writeFileSync(groupsPath, JSON.stringify(groups, null, 2), { mode: 0o600 })
 
+    // The stash is shared by every worktree of the repository, so a stash
+    // that this run made shows as a new top entry.
+    const stashBefore = await stashTop(deps)
     const result = await report(`Running ${FINALIZE_SCRIPT}`, () => deps.runOwnedCommand(["bash", scriptPath, groupsPath], {
       cwd: deps.workDir,
       timeoutMs: FINALIZE_TIMEOUT_MS,
@@ -168,6 +197,9 @@ export function createFinalizeChildGrant(deps: FinalizeChildRunDeps): ExternalSk
     const output = [result.stdout, result.stderr].filter(Boolean).join("\n").slice(-REPORTED_OUTPUT_CHARS)
     if (result.timedOut) throw new Error(`${FINALIZE_SCRIPT} timed out.\n${output}`)
     if (result.exitCode !== 0) throw new Error(`${FINALIZE_SCRIPT} exited with code ${String(result.exitCode)}.\n${output}`)
+    if ((await deps.snapshot())?.worktrees.some((worktree) => worktree.path === deps.workDir)) {
+      deps.finalizations.set(deps.workDir, { finalTree: groups.final_tree, stashed: (await stashTop(deps)) !== stashBefore })
+    }
     return { skillId: FINALIZE_SKILL_ID, output: { exitCode: 0, stdout: result.stdout, stderr: result.stderr } }
   }
   return { skillIds: Object.freeze([FINALIZE_SKILL_ID]), run }
@@ -194,25 +226,58 @@ function progressReport(progress: ((text: string) => void) | undefined): Report 
   }
 }
 
-type RecordedExperiment = ExperimentSnapshot & { readonly configuration: NonNullable<ExperimentSnapshot["configuration"]> }
+type ExperimentWorktree = ExperimentSnapshot["worktrees"][number]
 
-/** The recorded experiment, when `commit` is its newest kept commit. */
+/** The experiment that runs in the chat's current directory, with the
+ *  worktree that `/experiment design` created for it, when it did. */
+type RecordedExperiment = ExperimentSnapshot & {
+  readonly configuration: NonNullable<ExperimentSnapshot["configuration"]>
+  readonly worktree: ExperimentWorktree | undefined
+}
+
+/** The experiment of the chat's current directory, when `commit` is its
+ *  newest kept commit. Its segments are those recorded in that directory, so
+ *  an earlier experiment of the session in another worktree is never read. */
 async function newestKept(deps: FinalizeChildRunDeps, commit: string): Promise<RecordedExperiment> {
   const snapshot = await deps.snapshot()
   const configuration = snapshot?.configuration
   if (!snapshot || !configuration) throw new Error("This session has no recorded experiment to audit.")
-  const keptTip = snapshot.runs.findLast((run) => run.status === "keep")
+  const segments = new Set(snapshot.segments.filter((segment) => segment.workDir === deps.workDir).map((segment) => segment.segment))
+  if (segments.size === 0) throw new Error(`No experiment of this session ran in ${deps.workDir}, the chat's current directory. Move the chat to the experiment's worktree first.`)
+  const keptTip = snapshot.runs.findLast((run) => run.status === "keep" && segments.has(run.segment))
   if (keptTip === undefined) throw new Error("This experiment has no kept result to audit.")
+  // The audit compares with the best and the noise floor of the current segment.
+  if (keptTip.segment !== snapshot.currentSegment) throw new Error(`The newest kept result of this experiment is in segment ${keptTip.segment}, but segment ${snapshot.currentSegment} of another experiment is current. Only the current experiment can be finalized.`)
   const tip = await resolveCommit(deps, keptTip.commit)
   if (tip !== commit) throw new Error(`final_commit must be the newest kept commit, ${tip} (run ${keptTip.run}).`)
-  return { ...snapshot, configuration }
+  return { ...snapshot, configuration, worktree: snapshot.worktrees.findLast((worktree) => worktree.path === deps.workDir) }
 }
 
 /** The exact brief of every auditor of `finalCommit`: the bundled gaming
- *  audit, then the commit it names. The host is its only author, so an
- *  agent cannot add instructions to it. */
-function auditorBrief(gamingAudit: string, finalCommit: string): string {
-  return `${gamingAudit.trimEnd()}\n\n## Assignment\n\nThe final commit is ${finalCommit}.`
+ *  audit, the person's goal and the charter sections they did not review
+ *  when the charter records them (PI-AGENT-148), then the commit it names
+ *  and the commit the experiment started from, when Flywheel recorded it.
+ *  The host is its only author, so an agent cannot add instructions to it. */
+function auditorBrief(gamingAudit: string, finalCommit: string, baseCommit: string | null, approval: CharterApproval | null): string {
+  const goal = approval === null ? "" : `\n\n${goalAssignment(approval)}`
+  const base = baseCommit === null ? "" : ` The experiment started from commit ${baseCommit}; use it as the merge-base.`
+  return `${gamingAudit.trimEnd()}${goal}\n\n## Assignment\n\nThe final commit is ${finalCommit}.${base}`
+}
+
+function goalAssignment({ goal, reviewedSections }: CharterApproval): string {
+  const unreviewed = CHARTER_SECTIONS.filter((section) => !reviewedSections.includes(section))
+  const sections = unreviewed.length === 0
+    ? "The person reviewed every charter section."
+    : `The person did not review these charter sections, which the agent that ran the loop drafted alone: ${unreviewed.join(", ")}. Report each of them that loosens the goal as the person wrote it, for example a looser tolerance, a narrower workload, or a weaker check than the goal implies, with the section name and one sentence of evidence.`
+  return `## Goal\n\nThe person wrote this goal, word for word:\n\n${goal}\n\n${sections}`
+}
+
+/** The goal and reviewed sections of the charter that `commit` holds, or
+ *  null for a charter that records none. */
+async function committedApproval(deps: FinalizeChildRunDeps, commit: string): Promise<CharterApproval | null> {
+  const charter = await deps.runOwnedCommand(["git", "-C", deps.workDir, "show", `${commit}:${EXPERIMENT_CHARTER_PATH}`])
+  if (charter.exitCode !== 0 || charter.timedOut) throw new Error(`The final commit holds no readable ${EXPERIMENT_CHARTER_PATH}: ${charter.stderr.trim()}`)
+  return parseCharterApproval(charter.stdout)
 }
 
 /** Reruns the recorded measure and checks commands on the newest kept
@@ -281,6 +346,32 @@ async function requireUnionMatches(deps: FinalizeChildRunDeps, groups: FinalizeG
 /** The session files finalize.sh leaves out of every branch. */
 function isSessionFile(path: string): boolean {
   return `/${path}/`.includes("/.experiment/")
+}
+
+/** Removes the worktree of a finalized experiment without force, from the
+ *  project root, once the chat left it. Answers why it stays instead when
+ *  this runner did not finalize it, when finalize.sh stashed changes, or
+ *  when the worktree holds anything that no finalize branch holds. */
+async function removeWorktree(deps: FinalizeChildRunDeps, path: string): Promise<{ readonly removed: boolean; readonly reason?: string }> {
+  const kept = (reason: string) => ({ removed: false, reason })
+  if (deps.workDir === path) throw new Error(`The chat is still in ${path}. Call change_directory with the project root first.`)
+  const finalized = deps.finalizations.get(path)
+  if (!finalized) return kept(`${FINALIZE_SCRIPT} did not create the branches of the experiment in ${path} in this chat, so the branches may not hold every kept change.`)
+  if (finalized.stashed) return kept(`${FINALIZE_SCRIPT} stashed uncommitted changes of the worktree; restore them with git stash pop in ${path}.`)
+  const git = (args: readonly string[]) => deps.runOwnedCommand(["git", "-C", path, ...args])
+  const status = await git(["status", "--porcelain", "--untracked-files=all"])
+  if (status.exitCode !== 0 || status.stdout.length > 0) return kept("The worktree holds uncommitted changes that no finalize branch holds.")
+  const head = await git(["rev-parse", "HEAD"])
+  if (head.stdout.trim() !== finalized.finalTree) return kept(`The worktree holds commits after ${finalized.finalTree}, which no finalize branch holds.`)
+  const removed = await deps.runOwnedCommand(["git", "-C", deps.projectRoot, "worktree", "remove", path])
+  if (removed.exitCode !== 0 || removed.timedOut) return kept(`Git did not remove it: ${removed.timedOut ? "it timed out" : removed.stderr.trim()}`)
+  deps.finalizations.delete(path)
+  return { removed: true }
+}
+
+/** The newest stash entry of the repository, or an empty string when none. */
+async function stashTop(deps: FinalizeChildRunDeps): Promise<string> {
+  return (await deps.runOwnedCommand(["git", "-C", deps.workDir, "rev-parse", "--quiet", "--verify", "refs/stash"])).stdout.trim()
 }
 
 async function resolveCommit(deps: FinalizeChildRunDeps, commit: string): Promise<string> {

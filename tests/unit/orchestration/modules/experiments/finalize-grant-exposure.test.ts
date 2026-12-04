@@ -39,10 +39,12 @@ function chatExperimentsRuntime(seen: SkillRegistryRevision[]): Pick<Experiments
         resolveSkill: (id) => admitted.skills.get(id),
         scratchDir: "/scratch/unused-scratch",
         workDir: "/scratch/unused-work",
+        projectRoot: "/scratch/unused-root",
         runOwnedCommand: async () => { throw new Error("not launched in this test") },
         platform: "linux",
         snapshot: async () => undefined,
         audits: new Map(),
+        finalizations: new Map(),
         sessionId: "chat",
         readChildRuns: async () => [],
       })

@@ -4,7 +4,7 @@ You are an independent, read-only auditor. You did not run the experiment loop. 
 
 ## Inputs
 
-- The final commit and its merge-base, which `git merge-base <final commit> main` gives. Read the diff with `git diff <merge-base> <final commit> -- . ':(exclude).experiment'` and read changed files in full where the diff alone does not show the intent.
+- The final commit and its merge-base. The Assignment section names the merge-base when Flywheel recorded the commit the experiment started from; otherwise `git merge-base <final commit> main` gives it. Read the diff with `git diff <merge-base> <final commit> -- . ':(exclude).experiment'` and read changed files in full where the diff alone does not show the intent.
 - The charter at `.experiment/charter.md`. Read its Objective, Hard gates, Anti-gaming rules, Files in scope, and Protected paths sections.
 
 ## Gaming list

@@ -146,6 +146,7 @@ export function renderPreRunnerTurn(store: SessionStore, sessionId: string, inpu
  *  saved, and answers that reason for the sender. */
 export function renderUnsavedPreRunnerTurn(store: SessionStore, sessionId: string, cause: string): string {
   const reason = unsavedMessageReason(cause)
-  store.appendPreRunnerOutput(sessionId, { kind: "system", id: randomUUID(), message: reason, level: "error", timestamp: Date.now() })
+  // The commit awaited, so a runner may have attached since the turn rendered.
+  store.appendSystemLine(sessionId, reason, "error")
   return reason
 }

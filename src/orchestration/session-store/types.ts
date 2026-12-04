@@ -1,5 +1,5 @@
 import type { Unsubscribe } from "../../infra/substrate/events/event-bus.js"
-import type { AnyBlock, ConnectionState, StreamPhase, ToolStreamingText } from "../../infra/substrate/events/output-blocks.js"
+import type { AnyBlock, ConnectionState, StreamPhase, SystemBlock, ToolStreamingText } from "../../infra/substrate/events/output-blocks.js"
 import type { OutputChangeBatch } from "../../infra/substrate/output/output-block-delta.js"
 import type { SessionNotice, SessionNoticeOperation } from "../../infra/substrate/events/session-notice.js"
 import type { ChatRunner } from "../chat/runner-types.js"
@@ -233,6 +233,11 @@ export interface SessionStore extends SessionStoreReader {
    *  A startup failure notice leaves the display here, once. */
   attachChatRunner(sessionId: string, runner: ChatRunner): boolean
   appendPreRunnerOutput(sessionId: string, block: AnyBlock): boolean
+  /** Shows one system line at the end of the chat's transcript, through
+   *  whichever owns the display now: the store before a runner attaches, the
+   *  runner after. So the line keeps its place before any later output.
+   *  Returns false when the store holds no live entry for the session. */
+  appendSystemLine(sessionId: string, message: string, level: NonNullable<SystemBlock["level"]>): boolean
   /** Shows that the chat's runner could not start. A chat shows one such
    *  notice under one identity: a start that fails again changes it in place,
    *  and nothing removes it until a runner attaches. Returns false when the

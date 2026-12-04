@@ -5,13 +5,15 @@ import { advanceSegment, isProxySuspect, type AdvancedSegment } from "../state/r
 import type { ExperimentMetricValues, ExperimentProxyValue, ExperimentRun, ExperimentSideInformation } from "../state/types.js"
 import type { ExperimentRunRecordedFact } from "../state/facts.js"
 import type { ExperimentSnapshot } from "../state/projection.js"
+import { outsideWorktree } from "./run-experiment.js"
 import { logExperimentSchema } from "../../../agent-runtime/tools/experiment-schemas.js"
 import type { RuntimeTool, RuntimeToolInput, ToolResult } from "../../../agent-runtime/tools/types.js"
 
 interface LogExperimentDependencies {
   readonly replay: () => Promise<ExperimentSnapshot | undefined>
   readonly operation: ExperimentOperation
-  readonly captureTree: () => Promise<string>
+  /** Captures the candidate tree of the experiment's worktree. */
+  readonly captureTree: (workDir: string) => Promise<string>
   readonly settle: (
     cwd: string,
     fact: ExperimentRunRecordedFact,
@@ -27,7 +29,7 @@ export function createLogExperimentTool(deps: LogExperimentDependencies): Runtim
     description: "Settle and record the pending experiment result.",
     inputSchema: logExperimentSchema,
     isConcurrencySafe: false,
-    execute: async (input) => {
+    execute: async (input, context) => {
       try {
         const status = requiredStatus(input)
         const metric = requiredFiniteNumber(input, "metric")
@@ -40,11 +42,13 @@ export function createLogExperimentTool(deps: LogExperimentDependencies): Runtim
           const snapshot = await deps.replay()
           if (snapshot === undefined) return refuse("Experiment state is unavailable.")
           if (!snapshot.mode.active || snapshot.configuration === null) return refuse("Experiment mode is not active.")
+          const { workDir } = snapshot.configuration
+          if (context.executionCwd !== workDir) return refuse(outsideWorktree(workDir))
           if (status === "keep" && pending.status === "checks_failed") return refuse("Cannot keep an experiment whose checks failed.")
           if (status === "keep" && pending.status === "measurement_failed") return refuse("Cannot keep an experiment whose measurement failed.")
           let currentTree: string
           try {
-            currentTree = await deps.captureTree()
+            currentTree = await deps.captureTree(workDir)
           } catch (error) {
             return { outcome: "unresolved" as const, result: failure(errorText(error)) }
           }
@@ -115,7 +119,7 @@ export function createLogExperimentTool(deps: LogExperimentDependencies): Runtim
             && segmentRuns >= configuration.maxIterations
 
           try {
-            await deps.settle(configuration.workDir, fact, deactivate, pending.measuredTree)
+            await deps.settle(workDir, fact, deactivate, pending.measuredTree)
           } catch (error) {
             const outcome = error instanceof ExperimentPreCommitCandidateMismatchError ? "kept-pending" as const : "unresolved" as const
             return { outcome, result: failure(errorText(error)) }

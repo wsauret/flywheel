@@ -300,6 +300,7 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     "experiment.proxy.measured": HISTORY,
     "experiment.run.recorded": HISTORY,
     "experiment.resumed": HISTORY,
+    "experiment.worktree.created": HISTORY,
   } },
 
   { owner: "subagents", families: {
