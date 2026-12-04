@@ -15,6 +15,7 @@ import { createConversationCheckpointOwner } from "../../../../src/orchestration
 import { createSessionFactWriter } from "../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { loadAccumulatedContextFromEvents } from "../../../../src/workflows/context-bundle/context-projection.js"
 import { renderWorkflowRequestSection } from "../../../../src/workflows/context-bundle/workflow-request.js"
+import { INLINE_SECTIONS } from "../../../../src/workflows/context-bundle/context-files.js"
 import type { ChatAttachment } from "../../../../src/infra/substrate/events/chat-input.js"
 
 const CHAT = "chat-1"
@@ -88,7 +89,7 @@ describe("model file launches under Workflows Ask", () => {
     if (!request) throw new Error("Workflow request is missing")
     expect(request.original).toBe(APPROVED_INTENT.description)
     expect(request.attachments).toEqual(attachments)
-    const rendered = renderWorkflowRequestSection(request)
+    const rendered = renderWorkflowRequestSection(request, INLINE_SECTIONS)
     if (approved) {
       expect(request.inheritedIntent).toContain(`Source session: ${CHAT}\nSource conversation: ${CONVERSATION}`)
       expect(request.inheritedIntent).toMatch(/Checkpoint SHA-256: [0-9a-f]{64}/)

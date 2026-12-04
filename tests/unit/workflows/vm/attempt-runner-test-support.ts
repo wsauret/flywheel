@@ -11,7 +11,7 @@ import {
 } from "../../../../src/workflows/vm/host/attempt-runner.js";
 import type { AttemptExecutionInput } from "../../../../src/workflows/vm/control/commands.js";
 import { testResolvedAgent, testSkill, testSkillRevision } from "../../../helpers/skill-fixtures.js";
-import { EVERY_CAPABILITY } from "../../../helpers/attempt-brief.js";
+import { EVERY_CAPABILITY, UNWRITTEN_SCRATCH } from "../../../helpers/attempt-brief.js";
 import type { CommittedWorkflowControl } from "../../../../src/workflows/control-facts/committed-control.js";
 
 interface HandoffContent {
@@ -52,7 +52,7 @@ export function completed(content: HandoffContent | null = {
 /** A worker that composes its brief for an agent that can call every tool, then returns `output`. */
 export function workerReturning(output: AgentOutput): AttemptExecutorDeps["worker"] {
   return async (_attempt, brief) => {
-    await brief(EVERY_CAPABILITY);
+    await brief(EVERY_CAPABILITY, UNWRITTEN_SCRATCH);
     return output;
   };
 }

@@ -22,6 +22,9 @@ import { handoverAuthority } from "../agent-runtime/_command-handover-fixtures"
 import { asModelClient } from "../agent-runtime/_model-client"
 import { CONVERSATION, handoverWorker, publishStep, STEP, WORKFLOW } from "./_worker-step-fixtures"
 import { loadedWorkflow } from "../../../helpers/workflow-files.js"
+import { join } from "node:path"
+import { sessionScratchDir } from "../../../../src/infra/platform/files/paths"
+import type { ContextFilesLocation } from "../../../../src/workflows/context-bundle/context-files"
 
 const temporary = temporaryDirectories()
 
@@ -54,12 +57,13 @@ describe("a step's opening turn", () => {
       }))
       let agentOptions: AgentOptions | undefined
       let opening: CapabilityCheck | undefined
+      let scratch: ContextFilesLocation | undefined
       const worker = handoverWorker(dir, (options) => {
         agentOptions = options
         return { send() {}, abort() {}, done: Promise.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "completed" } }) }
       }, authority, undefined, workflowAgentInputs(authority.projectionReader, WORKFLOW), resolved, definitions.personas(), undefined, WORKFLOW, { planCapabilities })
-      await worker(STEP, async (has) => { opening = has; return { userPrompt: "Do the work.", task: "" } }, undefined, CONVERSATION)
-      if (!agentOptions || !opening) throw new Error("the step built no agent")
+      await worker(STEP, async (has, agentScratch) => { opening = has; scratch = agentScratch; return { userPrompt: "Do the work.", task: "" } }, undefined, CONVERSATION)
+      if (!agentOptions || !opening || !scratch) throw new Error("the step built no agent")
       const run = runSource(agentOptions)
       const opened = await openRequestInputs({
         ...run, personas: run.options.agentRegistry ?? new Map(), providerSessionLifetime: { providerSessionKey: "step", scope },
@@ -70,7 +74,8 @@ describe("a step's opening turn", () => {
       if (!tree) throw new Error("Missing worker conversation")
       const committed = JSON.stringify(await tree.getState())
       tree.dispose()
-      return { check: opening, usable, committed }
+      // The files of the brief sit in the agent's own scratch.
+      return { check: opening, usable, committed, scratch: join(scratch.baseDir, ...scratch.relativeDir.split("/")), agentScratch: agentOptions.sessionDir === undefined ? undefined : sessionScratchDir(agentOptions.sessionDir) }
     } finally {
       Effect.runSync(Scope.close(scope, Exit.void))
       store.close()
@@ -80,7 +85,8 @@ describe("a step's opening turn", () => {
   const terms = [...new Set([...toolRegistryFromComposition(composeFirstPartyModules()).values()].map((registration) => registration.tool))]
 
   it.each(["implementer", "explorer"])("renders a %s step's persona instructions for the tools its first request may call, with no workflow starter and no web backend", async (persona) => {
-    const { check, usable, committed } = await openStep(persona, realPlanner)
+    const { check, usable, committed, scratch, agentScratch } = await openStep(persona, realPlanner)
+    expect(scratch).toStartWith(join(agentScratch!, "context", `${STEP.id}-`))
     for (const term of terms) expect(check(term), term).toBe(usable.has(term))
     expect([check("workflow"), check("web"), check("bash")]).toEqual([false, false, true])
     // The explorer's web line and the implementer's Git rule follow that check, not the persona's declared tools.

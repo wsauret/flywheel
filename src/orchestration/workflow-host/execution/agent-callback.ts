@@ -9,7 +9,7 @@ import type { ModelFamily } from "../../../infra/providers/llm/models/model-fami
 import type { ControlInterruption, PlannedCutInterrupt, TurnInterruption } from "../../session/conversation/turn-end-record.js"
 import type { ModuleRuntimes } from "../../../infra/definitions/modules/module-runtime.js"
 import type { RecallInput, RecallResult } from "../../../protocol/transcript/conversation-recall.js"
-import { resolveSessionDir } from "../../../infra/platform/files/paths.js"
+import { resolveSessionDir, sessionScratchRelativeDir } from "../../../infra/platform/files/paths.js"
 import type { AttemptRow } from "../../../workflows/view/types.js"
 import type { SkillRegistryRevision } from "../../../workflows/skills/skill-schema.js"
 import type { DefinitionAvailabilitySnapshot } from "../../config/policy/definition-availability.js"
@@ -17,6 +17,8 @@ import type { ResolvedAgent } from "../../../workflows/definitions/agent-resolut
 import { agentPersonaRun, personaTask } from "../attempt/agent-persona.js"
 import type { AgentOutput } from "../../../workflows/vm/host/agent-outcome.js"
 import type { ComposeAttemptBrief } from "../../../workflows/vm/host/attempt-runner.js"
+import { contextFilesLocation, recordedContextFiles, writeContextFiles } from "../../../workflows/context-bundle/context-files.js"
+import { Log } from "../../../infra/diagnostics/log.js"
 import type { CapabilityPlanner } from "../../agent-runtime/loop/turn/request-preparation.js"
 import { createAgentGeneration } from "../../agent-runtime/runner/turn-host/host.js"
 import { createBackgroundNotificationDelivery } from "./background-notification-delivery.js"
@@ -67,6 +69,8 @@ import { registerLiveSessionControl } from "../../session/control/live-session-c
 import { createWorkflowMemberInputs } from "./member-inputs.js"
 import { workflowMemberDelivery } from "./member-delivery.js"
 import { maxLLMCallsOf, type TurnBudget } from "../../../infra/definitions/turn-budget.js"
+
+const log = Log.create({ service: "workflow-agent" })
 
 export interface WorkerCallbackDeps {
   /** The session manager's lifecycle authority (ARCH-SESSIONS-003): an
@@ -252,6 +256,8 @@ export function createWorkerCallback(
     // reopened agent continues in its failed attempt's conversation, which
     // holds the brief under that attempt's id.
     const briefEntry = briefEntryId(member.membership.attemptId)
+    // The files that the brief names sit beside it, keyed by the same attempt.
+    const contextFiles = contextFilesLocation(projectRoot, sessionScratchRelativeDir(sessionId), member.membership.attemptId)
     // The session of a reopened or restarted attempt went inactive when its
     // earlier run settled; a new session starts active.
     await opts.updateLifecycleState(sessionId, "active")
@@ -381,6 +387,9 @@ export function createWorkerCallback(
     let userPrompt: string
     let task: string
     let reopenedFailure: string | undefined
+    // Writes again each file that the committed brief names, so a reset that
+    // restates the brief finds them (ARCH-CONTEXT-047).
+    let restoreContextFiles = (): void => {}
 
     // The save point coalesces a turn's assistant + tool_result entries into
     // one fact/fsync. Returning the serialized flush keeps the loop from
@@ -499,7 +508,7 @@ export function createWorkerCallback(
         }),
         memorySnapshot,
         moduleSelection: () => opts.moduleSelection,
-        standingBrief: async () => recordedEntryBrief(await treeWriter.getState(), briefEntry),
+        standingBrief: async () => { restoreContextFiles(); return recordedEntryBrief(await treeWriter.getState(), briefEntry) },
         conversation: {
           kind: "durable-tree",
           sessionId, conversationId,
@@ -604,10 +613,18 @@ export function createWorkerCallback(
     // attaches, because the view's seed is the only way a committed turn
     // reaches it, and the agent view opens with the brief.
     const capabilities = await opts.planCapabilities(runOptions({ priorMessages: [] }))
-    const brief = await composeBrief(capabilities)
+    const brief = await composeBrief(capabilities, contextFiles)
     userPrompt = brief.userPrompt
     task = personaTask(persona, brief.task, capabilities)
     reopenedFailure = brief.reopenedFailure
+    // A committed brief names its files with their hashes. A later run
+    // rebuilds them from the recorded context and writes only the ones whose
+    // bytes still match, so it never puts other bytes where the brief points.
+    const rebuilt = brief.contextFiles ?? []
+    const files = fresh ? { restore: rebuilt, unmatched: 0 } : recordedContextFiles(rebuilt, recordedEntryBrief(await treeWriter.getState(), briefEntry)?.text ?? "")
+    if (files.unmatched > 0) log.warn("workflow agent context files differ from the recorded brief", { attemptId: attempt.id, sessionId, unmatched: files.unmatched, restored: files.restore.length })
+    restoreContextFiles = () => { writeContextFiles(contextFiles, files.restore) }
+    restoreContextFiles()
     if (fresh) await treeWriter.commitSystemTurn({ text: [userPrompt, task].filter(Boolean).join("\n\n"), ...(brief.attachments === undefined ? {} : { attachments: brief.attachments }) }, briefEntry)
     await resources.attach(opts.attachChildProjection)
     reportToolUses()

@@ -11,7 +11,7 @@ import { buildWorkflowControlCommittedFact, buildWorkflowControlInitializedFact 
 import { createMemoryStore, fixtureSkills, initialFacts, sequentialWorkflow, testHost } from "../host-test-support.js"
 import { createAttemptExecutor } from "../../../../../src/workflows/vm/host/attempt-runner.js"
 import { createWorkflowContextStore } from "../../../../../src/workflows/context-bundle/context-store.js"
-import { EVERY_CAPABILITY } from "../../../../helpers/attempt-brief.js"
+import { EVERY_CAPABILITY, UNWRITTEN_SCRATCH } from "../../../../helpers/attempt-brief.js"
 import type { WorkflowTree } from "../../../../../src/protocol/session/workflow-view-protocol-types.js"
 import type { WorkflowTreeV1Schema } from "../../../../../src/workflows/view/schemas.js"
 import { loadedWorkflow } from "../../../../helpers/workflow-files.js"
@@ -388,7 +388,7 @@ describe("the workflow completion result", () => {
       context: contextStore,
       recordInvocation: async () => {},
       worker: async (attempt, brief) => {
-        await brief(EVERY_CAPABILITY)
+        await brief(EVERY_CAPABILITY, UNWRITTEN_SCRATCH)
         if (attempt.definitionId === "find") {
           return {
             output: "completed", durationMs: 1, handoffIssues: refused,

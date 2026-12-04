@@ -28,6 +28,8 @@ import { definition } from "../../workflows/vm/host-test-support"
 import { childSessionProjectionAttachment } from "../../../../src/orchestration/session-store/child-session-projection"
 import type { AttachChildSessionProjection } from "../../../../src/orchestration/module-contract/module-seams"
 import type { AnyBlock } from "../../../../src/infra/substrate/events/output-blocks"
+import { CONTEXT_FILE_THRESHOLD_BYTES, contextSections, type ContextFilesLocation } from "../../../../src/workflows/context-bundle/context-files"
+import type { ComposeAttemptBrief } from "../../../../src/workflows/vm/host/attempt-runner"
 let baseDir: string
 let store: LocalSqliteEventStore
 const sessionId = "s_worker_tree"
@@ -94,12 +96,14 @@ function makeCapturingFactory(captured: CapturedRun[], assistantText: string): A
   }
 }
 
-function makeWorker(createAgent: AgentFactory, workerSessionId = sessionId, eventWriter: AsyncEventWriter = asAsyncEventWriter(store), inputs?: WorkflowAgentInputs, attachChildProjection?: AttachChildSessionProjection) {
+/** `openerAttemptId` is the attempt that opened the conversation, which a
+ *  reopened attempt continues; by default the attempt that runs. */
+function makeWorker(createAgent: AgentFactory, workerSessionId = sessionId, eventWriter: AsyncEventWriter = asAsyncEventWriter(store), inputs?: WorkflowAgentInputs, attachChildProjection?: AttachChildSessionProjection, openerAttemptId?: string) {
   const bus = new EventBus()
   return async (...args: Parameters<ReturnType<typeof createWorkerCallback>["worker"]>) => {
     const conversationId = args[3]
     const workflowId = `${workerSessionId}-${conversationId ?? "missing"}`
-    const { manager } = await publishWorkerAttempt({ projectRoot: baseDir, reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), workflowId, attemptId: args[0].id, conversationId: conversationId ?? "missing" })
+    const { manager } = await publishWorkerAttempt({ projectRoot: baseDir, reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), workflowId, attemptId: openerAttemptId ?? args[0].id, conversationId: conversationId ?? "missing" })
     const base = makeWorkflowDeps()
     return createWorkerCallback({
     ...base,
@@ -374,6 +378,42 @@ describe("worker conversation tree", () => {
     await worker(makeStep(), brief, undefined, "conv-worker-standing-brief")
     const expected = { text: expect.stringContaining("do the work\n\nstep task"), images: [{ type: "image" as const, mediaType: "image/png", data: "iVBORw0KGgo=" }] }
     expect(briefs).toEqual([expected, expected])
+  })
+
+  // The files that a committed brief names hold its bytes on every run and reset of the attempt (PI-AGENT-152, ARCH-CONTEXT-047).
+  it("writes the files of its brief by the attempt that opened its conversation, again on a reopen and a reset, and never other bytes", async () => {
+    const conversationId = "conv-worker-context-files"
+    const body = "p".repeat(CONTEXT_FILE_THRESHOLD_BYTES)
+    const locations: ContextFilesLocation[] = []
+    let file = ""
+    const compose = (text: string): ComposeAttemptBrief => async (capabilities, location) => {
+      locations.push(location)
+      const sections = contextSections(location, capabilities)
+      const userPrompt = sections.show("phase-before", { heading: "## Output of the Phase Before", body: text })
+      file = sections.files()[0]!.path
+      return { userPrompt, task: "step task", contextFiles: sections.files() }
+    }
+    // A reset restates the brief after the agent deleted its scratch.
+    const afterReset: (string | null)[] = []
+    const factory: AgentFactory = (options) => {
+      const agent = makeCapturingFactory([], "answer")(options)
+      return { ...agent, done: agent.done.then(async (result) => {
+        fs.rmSync(file, { force: true })
+        await options.standingBrief?.()
+        afterReset.push(fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null)
+        return result
+      }) }
+    }
+    await makeWorker(factory)(makeStep(), compose(body), undefined, conversationId)
+    expect(file).toContain(path.join("scratch", "context", `${makeStep().id}-`))
+    // A reopened attempt continues the conversation and the brief of the attempt that opened it.
+    await makeWorker(factory, sessionId, asAsyncEventWriter(store), undefined, undefined, makeStep().id)({ ...makeStep(), id: "step-2" }, compose(body), undefined, conversationId)
+    expect(locations[1]).toEqual(locations[0]!)
+    expect(fs.readFileSync(file, "utf8")).toBe(body)
+    // A rebuild with other bytes never replaces what the brief names.
+    await makeWorker(factory)(makeStep(), compose(`${body}changed`), undefined, conversationId)
+    expect(fs.existsSync(file)).toBe(false)
+    expect(afterReset).toEqual([body, body, null])
   })
 
   it("restates the task once to a step whose tree an earlier build seeded without it", async () => {

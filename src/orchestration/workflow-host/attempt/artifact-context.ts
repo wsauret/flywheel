@@ -5,14 +5,13 @@ import { Result, Schema } from "effect";
 import type { AsyncEventStateReadSurface } from "../../../infra/substrate/store/event-store-types.js";
 import { canonicalMutationPath } from "../../../infra/process/locks/file-mutation-queue.js";
 import { Log } from "../../../infra/diagnostics/log.js";
-import type { ArtifactWriter } from "../../../workflows/context-bundle/attempt-artifacts.js";
+import type { ArtifactContext, ArtifactWriter } from "../../../workflows/context-bundle/attempt-artifacts.js";
 import { fieldSchema } from "../../../workflows/output-contract/compile.js";
 import { envelope } from "../../../workflows/output-contract/envelope.js";
 import { resolveToolPath } from "../../agent-runtime/tools/files/tool-paths.js";
 import { readConversationToolUseIds } from "../../session/conversation/session-message-entries.js";
 import type { SessionManager } from "../../session/manager.js";
 import { readLaunchedChildren, type LaunchedChild } from "../../session/control/module-session-operations.js";
-import { sessionDisplayName } from "../../session/metadata/schemas.js";
 import type { RetainedPatch } from "../../session/metadata/catalog/session-change-sources.js";
 import { getSessionChangeReview, type SessionChangeReview } from "../../session/metadata/catalog/session-change-review.js";
 import type { Change } from "../../session/metadata/catalog/session-file-changes.js";
@@ -175,7 +174,9 @@ async function launchedSources(
   // never reaches a session twice.
   const pending = [...launched];
   for (let child = pending.shift(); child !== undefined; child = pending.shift()) {
-    const via = `${child.session.kind} ${sessionDisplayName({ id: child.sessionId, session: child.session })}`;
+    // The session id, not its name: a person can rename a session, and the
+    // edits must read the same on every run of the attempt (ARCH-CONTEXT-047).
+    const via = `${child.session.kind} ${child.sessionId}`;
     const review = await getSessionChangeReview(reader, child.sessionId);
     const descendants = await readLaunchedChildren(read, child.sessionId);
     signal.throwIfAborted();
@@ -354,7 +355,7 @@ function writerPart(agentName: string, files: readonly FileEdits[], partial: rea
   const bounded = diff ? boundedText(diff, budget) : "";
   const notices = boundedNotices(files.flatMap(fileNotices), budget - Buffer.byteLength(bounded));
   const text = [
-    `## File Edits by Agent "${agentName}"`,
+    `### File Edits by Agent "${agentName}"`,
     "These diffs are the edits that this agent's own tool calls recorded. A diff after a `# via` line is an edit of the subagent or workflow that it names, which the agent launched. Each diff is one recorded edit against the file as that edit found it, in recorded order.",
     ...partial,
     ...(bounded ? [`\`\`\`diff\n${bounded}\n\`\`\``] : []),
@@ -375,7 +376,8 @@ function writerPart(agentName: string, files: readonly FileEdits[], partial: rea
  *  and file bytes stay within fixed budgets, and every truncation, every edit
  *  whose diff text is not retained or held a credential, every unreadable
  *  conversation batch, and every launched session whose edits do not read is
- *  disclosed.
+ *  disclosed. The writers' parts are the file edits, and the current files
+ *  are their own part.
  *  Cancellation stops admission between reads; an admitted read settles
  *  first. Missing or unreadable UTF-8 files are omitted, and admitted reads
  *  still consume budget. Store read failures propagate. */
@@ -383,7 +385,7 @@ export async function buildArtifactContext(
   writers: readonly ArtifactWriter[],
   deps: ArtifactContextDeps,
   signal: AbortSignal,
-): Promise<string | null> {
+): Promise<ArtifactContext> {
   signal.throwIfAborted();
   const base = canonicalMutationPath(deps.executionCwd);
   const members = await workflowMembershipReader(deps.reader).list(deps.workflowId);
@@ -427,8 +429,9 @@ export async function buildArtifactContext(
     }
   }
 
+  const fileEdits = parts.length === 0 ? null : parts.join("\n\n");
   const currentIntro = "Each file below is its current state. Other work can also have changed it since the agents above edited it.";
-  let budget = MAX_CONTEXT_BYTES - Buffer.byteLength(parts.join("\n\n"))
+  let budget = MAX_CONTEXT_BYTES - Buffer.byteLength(fileEdits ?? "")
     - Buffer.byteLength(`## Current Files (${files.size}/${files.size} shown)\n\n${currentIntro}\n\n`) - 2;
   const fileSections: string[] = [];
   for (const { display: path, absolute } of files.values()) {
@@ -452,15 +455,11 @@ export async function buildArtifactContext(
       // and an agent can have deleted a file it edited.
     }
   }
-  if (fileSections.length > 0) {
-    const header = fileSections.length < files.size
-      ? `## Current Files (${fileSections.length}/${files.size} shown)`
-      : "## Current Files";
-    parts.push([header, currentIntro, fileSections.join("\n\n")].join("\n\n"));
-  }
-  if (parts.length === 0) return null;
-
-  const result = parts.join("\n\n");
+  const header = fileSections.length < files.size
+    ? `## Current Files (${fileSections.length}/${files.size} shown)`
+    : "## Current Files";
+  const currentFiles = fileSections.length === 0 ? null : [header, currentIntro, fileSections.join("\n\n")].join("\n\n");
+  if (fileEdits === null && currentFiles === null) return { fileEdits, currentFiles };
   log.info("artifact context built", {
     writerCount: writers.length,
     launchedSessionCount: launchedSessions,
@@ -468,7 +467,7 @@ export async function buildArtifactContext(
     fileCount: files.size,
     filesIncluded: fileSections.length,
     diffBytes: MAX_DIFF_BYTES - diffBudget,
-    bytes: Buffer.byteLength(result),
+    bytes: Buffer.byteLength(fileEdits ?? "") + Buffer.byteLength(currentFiles ?? ""),
   });
-  return result;
+  return { fileEdits, currentFiles };
 }

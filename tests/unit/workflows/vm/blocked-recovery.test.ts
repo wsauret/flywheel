@@ -10,7 +10,7 @@ import { createWorkflowVmHost } from "../../../../src/workflows/vm/host/host.js"
 import type { WorkflowVmHostDeps, WorkflowVmStartMode } from "../../../../src/workflows/vm/host/host-types.js"
 import { testSkill, testSkillRevision } from "../../../helpers/skill-fixtures.js"
 import { SqliteVmDriver } from "./_sqlite-vm-driver.js"
-import { EVERY_CAPABILITY } from "../../../helpers/attempt-brief.js"
+import { EVERY_CAPABILITY, UNWRITTEN_SCRATCH } from "../../../helpers/attempt-brief.js"
 import type { CommittedWorkflowControl } from "../../../../src/workflows/control-facts/committed-control.js"
 import { parseWorkflowSessionFact } from "../../../../src/workflows/vm/facts/session-facts.js"
 import arms from "./golden/committed-v10-history-arms.json"
@@ -148,7 +148,7 @@ describe("blocked work survives a restart", () => {
     if (repaired.kind !== "committed") throw new Error("Recovery must commit")
     let acquired = 0
     const resumed = restarted(vm, "operator_resume", async (step, brief, _signal, conversationId) => {
-      const { userPrompt: prompt } = await brief(EVERY_CAPABILITY)
+      const { userPrompt: prompt } = await brief(EVERY_CAPABILITY, UNWRITTEN_SCRATCH)
       acquired += 1
       expect(step.id).toBe(corrective.id)
       expect(conversationId).toBe(`conversation-${corrective.id}`)
@@ -180,7 +180,7 @@ describe("blocked work survives a restart", () => {
     const prompts = new Map<string, string[]>()
     const resumedEvents: Parameters<EmitFake>[0][] = []
     const afterRestart = restarted(vm, "operator_resume", async (step, brief) => {
-      const { userPrompt } = await brief(EVERY_CAPABILITY)
+      const { userPrompt } = await brief(EVERY_CAPABILITY, UNWRITTEN_SCRATCH)
       const seen = prompts.get(step.definitionId) ?? []
       prompts.set(step.definitionId, [...seen, userPrompt])
       if (step.definitionId === "reassess") {

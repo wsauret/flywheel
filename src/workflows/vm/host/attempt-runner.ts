@@ -16,7 +16,8 @@ import { declaredPayload } from "../../output-contract/leniency.js";
 import type { OutputIssue } from "../../output-contract/paths.js";
 import { salvageDelivered } from "../../output-contract/salvage.js";
 import { commandEvidenceRefusal } from "../../output-contract/envelope.js";
-import { buildAttemptContextBundle, type ArtifactContextBuilder } from "../../context-bundle/attempt-artifacts.js";
+import { buildAttemptContextBundle, fileEditsSection, type ArtifactContextBuilder } from "../../context-bundle/attempt-artifacts.js";
+import { contextSections, type ContextFile, type ContextFilesLocation, type ShowSection } from "../../context-bundle/context-files.js";
 import type { WorkflowContextStore } from "../../context-bundle/context-store.js";
 import type { ContextRecipient } from "../../context-bundle/context.js";
 import type { AttemptRow } from "../../view/types.js";
@@ -50,19 +51,22 @@ interface AttemptRunHost {
 /** What an attempt's agent reads first: its user prompt, its task, and the
  *  images of the launch, which follow them as images. An attempt that
  *  reopens a failed one also gives the failure reason that the failed
- *  attempt recorded, which its continued conversation states. */
+ *  attempt recorded, which its continued conversation states. `contextFiles`
+ *  holds each large section that the user prompt names by file, which the
+ *  worker writes before the brief commits; none when the prompt names none. */
 interface AttemptBrief {
   readonly userPrompt: string;
   readonly task: string;
+  readonly contextFiles?: readonly ContextFile[];
   readonly attachments?: readonly ChatAttachment[];
   readonly reopenedFailure?: string;
 }
 
 /** Composes the brief of an attempt for the check of the agent that runs it (ARCH-CONTEXT-033): the tools that its
- *  first request can call and the definitions available to it. The worker plans the agent's run and calls it once,
- *  before the brief commits. It records the attempt's invocation, and it rejects when the agent cannot do the
+ *  first request can call and the definitions available to it. The worker plans the agent's run and calls it once
+ *  in each run, before the brief commits, with the directory of the files that the brief names (PI-AGENT-152). It records the attempt's invocation, and it rejects when the agent cannot do the
  *  attempt's work, as an output that requires command evidence without a usable `bash`. */
-export type ComposeAttemptBrief = (capabilities: CapabilityCheck) => Promise<AttemptBrief>;
+export type ComposeAttemptBrief = (capabilities: CapabilityCheck, contextFiles: ContextFilesLocation) => Promise<AttemptBrief>;
 
 export interface AttemptExecutorDeps {
   /** Resolved agent records of this workflow, keyed by definition id. The
@@ -264,14 +268,16 @@ function readReassessment(
 /** Execute one already-committed worker attempt without persistence or routing authority. */
 export function createAttemptExecutor(deps: AttemptExecutorDeps): AttemptExecutor {
   /** What the conversations before this one recorded: the latest one's
-   *  checkpoint, and the file edits of all of them, which stay on disk. */
-  async function readEarlierAttempt(attemptId: string, agentName: string, capabilities: CapabilityCheck, host: AttemptRunHost) {
+   *  checkpoint, and the file edits of all of them, which stay on disk and
+   *  reach the agent as `show` decides. */
+  async function readEarlierAttempt(attemptId: string, agentName: string, capabilities: CapabilityCheck, show: ShowSection, host: AttemptRunHost) {
     const earlier = (await host.conversationsOf(attemptId)).filter((conversationId) => conversationId !== host.conversationId);
     const latest = earlier.at(-1);
-    return {
-      checkpoint: latest === undefined ? null : await deps.earlierCheckpoint(latest, capabilities),
-      fileEvidence: await deps.buildArtifactContext?.([{ agentName, conversationIds: earlier, handoffs: [] }], host.signal) ?? null,
-    };
+    const checkpoint = latest === undefined ? null : await deps.earlierCheckpoint(latest, capabilities);
+    const evidence = await deps.buildArtifactContext?.([{ agentName, conversationIds: earlier, handoffs: [] }], host.signal);
+    const fileEdits = evidence?.fileEdits;
+    const fileEvidence = [fileEdits ? show("earlier-file-edits", fileEditsSection(fileEdits)) : null, evidence?.currentFiles].filter((part) => part !== null && part !== undefined);
+    return { checkpoint, fileEvidence: fileEvidence.length === 0 ? null : fileEvidence.join("\n\n") };
   }
 
   return {
@@ -300,18 +306,19 @@ export function createAttemptExecutor(deps: AttemptExecutorDeps): AttemptExecuto
           : undefined;
         // The refusal that the brief raised, which the attempt reports as its failure.
         let refusal: string | undefined;
-        const brief: ComposeAttemptBrief = async (capabilities) => {
+        const brief: ComposeAttemptBrief = async (capabilities, contextFiles) => {
           if (resolvedAgent.output.requiresCommandEvidence && !capabilities("bash")) {
             refusal = commandEvidenceRefusal(`Workflow "${input.workflowDefinitionId}" agent "${resolvedAgent.definitionId}"`, deps.unavailableToolReason("bash"));
             throw new Error(refusal);
           }
+          const sections = contextSections(contextFiles, capabilities);
           const earlierAttempt = input.provenance._tag === "continuation" && input.provenance.reason === "overflow"
-            ? await readEarlierAttempt(input.attemptId, resolvedAgent.name, capabilities, host)
+            ? await readEarlierAttempt(input.attemptId, resolvedAgent.name, capabilities, sections.show, host)
             : undefined;
           const { task, userPrompt } = assembleAgentPrompt({
             attempt,
             agent: resolvedAgent,
-            contextBundle,
+            contextBundle: contextBundle(sections.show),
             skills: deps.skills,
             capabilities,
             ...(input.vote === undefined ? {} : { vote: input.vote }),
@@ -321,7 +328,7 @@ export function createAttemptExecutor(deps: AttemptExecutorDeps): AttemptExecuto
           await deps.recordInvocation();
           host.signal.throwIfAborted();
           const attachments = context.request === null ? [] : workflowRequestAttachments(context.request);
-          return { task, userPrompt, ...(attachments.length === 0 ? {} : { attachments }), ...(reopenedFailure === undefined ? {} : { reopenedFailure }) };
+          return { task, userPrompt, contextFiles: sections.files(), ...(attachments.length === 0 ? {} : { attachments }), ...(reopenedFailure === undefined ? {} : { reopenedFailure }) };
         };
 
         host.signal.throwIfAborted();

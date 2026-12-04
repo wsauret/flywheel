@@ -300,6 +300,8 @@ export const PRIVATE_COPY_RECORD = "copy.json";
 /** The scratch child that holds one Git shim folder per runtime that ran a bash `mutates` command. */
 export const SCRATCH_MUTATION_GIT_DIR = "mutation-git";
 
+const SCRATCH_DIR_NAME = "scratch";
+
 /** The scratch directory of one session directory: disposable staging that
  *  the session's agents and workers write, deleted with the session; large
  *  idle entries go sooner (`sweepIdleScratch`). The
@@ -307,7 +309,13 @@ export const SCRATCH_MUTATION_GIT_DIR = "mutation-git";
  *  files that a chat agent writes and launches by path. Every reader joins
  *  the scratch directory here, so they all name the same directory. */
 export function sessionScratchDir(sessionDir: string): string {
-  return path.join(sessionDir, "scratch");
+  return path.join(sessionDir, SCRATCH_DIR_NAME);
+}
+
+/** The scratch directory of one session, as a POSIX path relative to the
+ *  project root, for a contained write below that root. */
+export function sessionScratchRelativeDir(sessionId: string): string {
+  return `${sessionRelativeDir(sessionId)}/${SCRATCH_DIR_NAME}`;
 }
 
 /** Create one session directory as a contained tree: every component below the

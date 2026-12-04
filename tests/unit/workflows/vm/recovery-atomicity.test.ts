@@ -29,7 +29,7 @@ import { readWorkflowQueuedUserInputs } from "../../../../src/orchestration/sess
 import type { WorkflowDefinition } from "../../../../src/workflows/schema/workflow-schema.js"
 import { INPUT_GROUP, inputBranch, inputMapWorkflow, items } from "./_map-fixtures.js"
 import { controlBeforePhases } from "../../../helpers/control-before-phases.js"
-import { EVERY_CAPABILITY } from "../../../helpers/attempt-brief.js"
+import { EVERY_CAPABILITY, UNWRITTEN_SCRATCH } from "../../../helpers/attempt-brief.js"
 import { loadedWorkflow } from "../../../helpers/workflow-files.js"
 import { quietHostDeps } from "./host-test-support.js"
 
@@ -209,7 +209,7 @@ describe("workflow recovery atomicity", () => {
           resolvedAgents: fixture.bindings, skills: fixture.revision.skills, context: contextStore,
           recordInvocation: async () => {},
           worker: async (step, brief, _signal, conversationId) => {
-            const { userPrompt: prompt } = await brief(EVERY_CAPABILITY)
+            const { userPrompt: prompt } = await brief(EVERY_CAPABILITY, UNWRITTEN_SCRATCH)
             expect(reopened.read({ aggregateId }).some((fact) => fact.type === "attempt.started" && fact.payload.attemptId === step.id)).toBe(true)
             calls.push({ attemptId: step.id, prompt, conversationId })
             return { output: "context_overflow", handoffContent: null, durationMs: 1 }

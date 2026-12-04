@@ -7,7 +7,15 @@ import type { StoredFact } from "../../../../../src/infra/substrate/store/event-
 import { buildMutationDiff } from "../../../../../src/infra/substrate/file-mutations/mutation-diff.js";
 import { buildSessionChildLinkedFact, buildSessionCreatedFact } from "../../../../../src/orchestration/session/metadata/session-metadata-facts.js";
 import { buildSessionMetadataAppend } from "../../../../../src/orchestration/session/metadata/catalog/session-metadata-store.js";
-import { buildArtifactContext, type ArtifactContextDeps } from "../../../../../src/orchestration/workflow-host/attempt/artifact-context.js";
+import { buildArtifactContext as buildArtifactParts, type ArtifactContextDeps } from "../../../../../src/orchestration/workflow-host/attempt/artifact-context.js";
+
+/** The file edits, then the current files, as a brief shows them inline,
+ *  or null when the context has neither. */
+async function buildArtifactContext(...args: Parameters<typeof buildArtifactParts>): Promise<string | null> {
+  const { fileEdits, currentFiles } = await buildArtifactParts(...args);
+  const parts = [fileEdits, currentFiles].filter((part) => part !== null);
+  return parts.length === 0 ? null : parts.join("\n\n");
+}
 import type { ArtifactWriter } from "../../../../../src/workflows/context-bundle/attempt-artifacts.js";
 import { createAttemptExecutor } from "../../../../../src/workflows/vm/host/attempt-runner.js";
 import { createContextAccumulator } from "../../../../../src/workflows/context-bundle/context.js";
@@ -125,9 +133,9 @@ describe("buildArtifactContext", () => {
   }
 
   function edits(context: string | null, agentName: string): string {
-    const section = context?.split(`## File Edits by Agent "${agentName}"\n\n`)[1];
+    const section = context?.split(`### File Edits by Agent "${agentName}"\n\n`)[1];
     if (section === undefined) throw new Error(`No edits part for ${agentName}`);
-    return section.split("\n\n## ")[0]!;
+    return section.split(/\n\n#{2,3} /)[0]!;
   }
 
   function current(context: string | null): string {
@@ -209,7 +217,7 @@ describe("buildArtifactContext", () => {
 
     const context = await buildArtifactContext([{ agentName: "Implement", conversationIds: ["c-step"], handoffs: [] }], contextDeps(), new AbortController().signal);
     const part = edits(context, "Implement");
-    expect(part).toContain("# via subagent Explorer\ndiff --git a/src/delegated.ts b/src/delegated.ts\n--- /dev/null\n+++ b/src/delegated.ts\n@@ -0,0 +1,1 @@\n+SUBAGENT_EDIT");
+    expect(part).toContain("# via subagent child-1\ndiff --git a/src/delegated.ts b/src/delegated.ts\n--- /dev/null\n+++ b/src/delegated.ts\n@@ -0,0 +1,1 @@\n+SUBAGENT_EDIT");
     expect(part).toContain("```diff\ndiff --git a/src/own.ts b/src/own.ts\n");
     expect(part.indexOf("+OWN_EDIT")).toBeLessThan(part.indexOf("+SUBAGENT_EDIT"));
     expect(current(context)).toContain("#### src/delegated.ts\n```ts\nSUBAGENT_EDIT");
@@ -227,10 +235,10 @@ describe("buildArtifactContext", () => {
     edit("child-b-tool", "src/shared.ts", afterA, afterB, { sessionId: "child-b" });
 
     const laneB = edits(await buildArtifactContext([{ agentName: "Lane b", conversationIds: ["c-b"], handoffs: [] }], contextDeps(), new AbortController().signal), "Lane b");
-    expect(laneB).toContain("# via subagent Helper b\n");
+    expect(laneB).toContain("# via subagent child-b\n");
     expect(laneB).toContain("+lane b line");
     expect(laneB).not.toContain("lane a line");
-    expect(laneB).not.toContain("Helper a");
+    expect(laneB).not.toContain("child-a");
 
     const laneA = edits(await buildArtifactContext([{ agentName: "Lane a", conversationIds: ["c-a"], handoffs: [] }], contextDeps(), new AbortController().signal), "Lane a");
     expect(laneA).toContain("+lane a line");
@@ -244,8 +252,21 @@ describe("buildArtifactContext", () => {
     edit("grandchild-tool", "src/nested.ts", null, "GRANDCHILD_EDIT\n", { sessionId: "grandchild-1" });
 
     const part = edits(await buildArtifactContext([{ agentName: "Plan", conversationIds: ["c-step"], handoffs: [] }], contextDeps(), new AbortController().signal), "Plan");
-    expect(part).toContain("# via subagent Searcher\ndiff --git a/src/nested.ts b/src/nested.ts");
+    expect(part).toContain("# via subagent grandchild-1\ndiff --git a/src/nested.ts b/src/nested.ts");
     expect(part).toContain("+GRANDCHILD_EDIT");
+  });
+
+  // The edits reach a later run of the attempt, and its spilled file, with the same bytes (ARCH-CONTEXT-047).
+  test("names a launched session by its id, so a rename does not change the edits", async () => {
+    conversation("c-step", ["launch-1"]);
+    subagent("child-1", "s", "launch-1", "Explorer");
+    edit("child-tool-1", "src/delegated.ts", null, "SUBAGENT_EDIT\n", { sessionId: "child-1" });
+    const build = () => buildArtifactParts([{ agentName: "Implement", conversationIds: ["c-step"], handoffs: [] }], contextDeps(), new AbortController().signal);
+    const before = await build();
+    at("session.label.updated", { label: "Renamed", shortLabel: "Renamed", name: "Renamed", lastUpdated: timestamp, userNamed: true }, 1, "session:child-1");
+    const after = await build();
+    expect(after.fileEdits).toBe(before.fileEdits);
+    expect(after.fileEdits).toContain("# via subagent child-1\n");
   });
 
   test("says in one line that a launched session's edits or a linked session could not be read", async () => {
@@ -259,7 +280,7 @@ describe("buildArtifactContext", () => {
     const context = await buildArtifactContext([{ agentName: "Implement", conversationIds: ["c-step"], handoffs: [] }], contextDeps(), new AbortController().signal);
     const part = edits(context, "Implement");
     expect(part).toContain("+KEPT");
-    expect(part).toContain("Partial evidence: 1 recorded file edit of subagent Explorer could not be read.");
+    expect(part).toContain("Partial evidence: 1 recorded file edit of subagent child-1 could not be read.");
     expect(context).toContain("Partial evidence: 1 child sessions of this agent could not be read.");
   });
 
@@ -277,7 +298,7 @@ describe("buildArtifactContext", () => {
     expect(edits(context, "Review")).not.toContain("IMPLEMENTED");
     expect(edits(context, "Implement")).toContain("+IMPLEMENTED");
     expect(edits(context, "Implement")).not.toContain("REVIEWED");
-    expect(context!.indexOf("## File Edits by Agent \"Review\"")).toBeLessThan(context!.indexOf("## File Edits by Agent \"Implement\""));
+    expect(context!.indexOf("### File Edits by Agent \"Review\"")).toBeLessThan(context!.indexOf("### File Edits by Agent \"Implement\""));
   });
 
   test("shows each edit of one file as its own diff, and the diffs apply in recorded order", async () => {
@@ -469,7 +490,7 @@ describe("buildArtifactContext", () => {
     const host = testHost(memory, {
       attemptRunner: createAttemptExecutor(deps({
         context: { getContext: async () => context.getContext() },
-        buildArtifactContext: (writers, signal) => buildArtifactContext(writers.map((writer) => ({ ...writer, conversationIds: ["c-previous"] })), contextDeps(), signal),
+        buildArtifactContext: (writers, signal) => buildArtifactParts(writers.map((writer) => ({ ...writer, conversationIds: ["c-previous"] })), contextDeps(), signal),
         recordInvocation: async () => { order.push("invocation"); },
         worker: async () => { throw new Error("worker must not start"); },
       })),

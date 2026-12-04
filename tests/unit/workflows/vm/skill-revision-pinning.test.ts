@@ -8,7 +8,7 @@ import { resolveWorkflowAgents, type ResolvedAgent } from "../../../../src/workf
 import { createAttemptExecutor } from "../../../../src/workflows/vm/host/attempt-runner.js"
 import { createMemoryStore, initialFacts, testHost } from "./host-test-support.js"
 import { testDirectories, fileTemporaryDirectory } from "../../../helpers/directories.js"
-import { EVERY_CAPABILITY } from "../../../helpers/attempt-brief.js"
+import { EVERY_CAPABILITY, UNWRITTEN_SCRATCH } from "../../../helpers/attempt-brief.js"
 import { loadedWorkflow } from "../../../helpers/workflow-files.js"
 
 // Fixture packages live under a temp root this suite's own definition owner
@@ -63,7 +63,7 @@ function capturingAttemptExecutor(skills: SkillRegistryRevision) {
     context: { getContext: async () => context },
     skills,
     worker: async (_step, brief) => {
-      const { task } = await brief(EVERY_CAPABILITY)
+      const { task } = await brief(EVERY_CAPABILITY, UNWRITTEN_SCRATCH)
       instructions.push(task)
       return { output: "completed", handoffContent: { summary: "done" }, durationMs: 1 }
     },

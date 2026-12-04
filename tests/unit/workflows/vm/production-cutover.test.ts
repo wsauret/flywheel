@@ -7,7 +7,7 @@ import { createAttemptExecutor } from "../../../../src/workflows/vm/host/attempt
 import { createWorkflowVmHost } from "../../../../src/workflows/vm/host/host.js"
 import { replayWorkflowControl } from "../../../../src/workflows/vm/recovery/fact-fold.js"
 import { SqliteVmDriver } from "./_sqlite-vm-driver.js"
-import { EVERY_CAPABILITY } from "../../../helpers/attempt-brief.js"
+import { EVERY_CAPABILITY, UNWRITTEN_SCRATCH } from "../../../helpers/attempt-brief.js"
 import { quietHostDeps } from "./host-test-support.js"
 import { loadedWorkflow } from "../../../helpers/workflow-files.js"
 
@@ -59,7 +59,7 @@ describe("workflow VM production cutover", () => {
       skills: vm.skills,
       context: stores.contextStore,
       worker: async (step, brief) => {
-        await brief(EVERY_CAPABILITY)
+        await brief(EVERY_CAPABILITY, UNWRITTEN_SCRATCH)
         const itemId = step.item && typeof step.item === "object" && !Array.isArray(step.item) && "id" in step.item
           ? step.item.id
           : null

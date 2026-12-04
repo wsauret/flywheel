@@ -12,11 +12,12 @@ import type { AttemptExecutionInput } from "../../../../src/workflows/vm/control
 import type { AccumulatedContext } from "../../../../src/workflows/context-bundle/context.js";
 import { agentResults, terminalHandoff, workflowCompletionContent, workflowStopContent } from "../../../../src/workflows/vm/recovery/workflow-completion.js";
 import { renderWorkflowRequestSection } from "../../../../src/workflows/context-bundle/workflow-request.js";
+import { INLINE_SECTIONS } from "../../../../src/workflows/context-bundle/context-files.js";
 import { attemptOf, branch, INPUT_GROUP, INPUT_TAIL, inputBranch, inputMapWorkflow, inputStage, items, MAP_GROUP, mapSkills, mapWorkflow, oneAtATime, PLAN, stage, SURVEY_GROUP, SURVEY_SYNTHESIZE, surveyAnswer, surveyStage, surveyWorkflow, TAIL, type SurveyTarget } from "./_map-fixtures.js";
 import { fourLaneControl, listJoin, targets, wideMapWorkflow } from "./_tree-fixtures.js";
 import type { StoredAddressedAddendum } from "../../../../src/workflows/context-bundle/context-facts.js";
 import { mapHost, SqliteVmDriver } from "./_sqlite-vm-driver.js";
-import { EVERY_CAPABILITY } from "../../../helpers/attempt-brief.js";
+import { EVERY_CAPABILITY, UNWRITTEN_SCRATCH } from "../../../helpers/attempt-brief.js";
 import { workflowTree } from "../../../../src/workflows/vm/view/view-tree.js";
 import { renderAgentOutput } from "../../../../src/workflows/output-contract/render.js";
 import { replayWorkflowControl } from "../../../../src/workflows/vm/recovery/fact-fold.js";
@@ -79,7 +80,7 @@ async function run(
     skills: vm.skills,
     context: contextStore,
     worker: async (step, brief, signal) => {
-      const { userPrompt } = await brief(EVERY_CAPABILITY);
+      const { userPrompt } = await brief(EVERY_CAPABILITY, UNWRITTEN_SCRATCH);
       order.push(step.definitionId);
       attempts.push(step.id);
       prompts.push(userPrompt);
@@ -96,7 +97,7 @@ async function run(
     recordInvocation: async () => {},
     buildArtifactContext: async () => {
       enrichmentCalls += 1;
-      return "## File Enrichment\nSTRUCTURED\nBODY";
+      return { fileEdits: "## File Enrichment\nSTRUCTURED\nBODY", currentFiles: null };
     },
   });
   const host = (startMode: WorkflowVmStartMode) => createWorkflowVmHost({
@@ -129,13 +130,13 @@ async function run(
 
 /** The request section every prompt opens with. An inline step has no
  *  description, so no step instructions section comes before it. */
-const request = renderWorkflowRequestSection({ original: REQUEST, addenda: [] });
+const request = renderWorkflowRequestSection({ original: REQUEST, addenda: [] }, INLINE_SECTIONS);
 
 const prior = (body: { [key: string]: unknown }): string =>
-  `${request}\n\n## Output of the Phase Before\n\n${renderAgentOutput(body, {})}\n\n## File Enrichment\nSTRUCTURED\nBODY`;
+  `${request}\n\n## Output of the Phase Before\n\n${renderAgentOutput(body, {})}\n\n## File Edits\n\n## File Enrichment\nSTRUCTURED\nBODY`;
 
 const inherited = (artifactId: string, writer: string, body: { [key: string]: unknown }): string =>
-  `${request}\n\n## Inherited Artifacts\n\n### ${artifactId}\nProduced by: ${writer}\n\n${renderAgentOutput(body, {})}\n\n## File Enrichment\nSTRUCTURED\nBODY`;
+  `${request}\n\n## Inherited Artifacts\n\n### ${artifactId}\nProduced by: ${writer}\n\n${renderAgentOutput(body, {})}\n\n## File Edits\n\n## File Enrichment\nSTRUCTURED\nBODY`;
 
 describe("production pipeline ordering and prompt goldens", () => {
   it("runs phases in order and settles a phase of named agents after its agents", async () => {
@@ -683,7 +684,7 @@ describe("map pipeline through the production host", () => {
     // Every stage, in every branch, reads the input as workflow-scope
     // request context beside its own item.
     for (const attemptId of ran) expect(seen.get(attemptId)?.request).toEqual({ original: "SQLite VM acceptance", input, addenda: [] });
-    const rendered = renderWorkflowRequestSection({ original: "SQLite VM acceptance", input, addenda: [] });
+    const rendered = renderWorkflowRequestSection({ original: "SQLite VM acceptance", input, addenda: [] }, INLINE_SECTIONS);
     expect(rendered).toContain("## User Request\n\nSQLite VM acceptance\n\n### Workflow input\n\n```json\n");
     expect(rendered).toContain('"goal": "Ship both."');
 

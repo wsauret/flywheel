@@ -14,7 +14,7 @@ import { createAttemptExecutor, type AttemptRunOutcome } from "../../../../src/w
 import { createWorkflowVmHost } from "../../../../src/workflows/vm/host/host.js"
 import type { WorkflowVmHostDeps, WorkflowVmStartMode } from "../../../../src/workflows/vm/host/host-types.js"
 import { SqliteVmDriver } from "./_sqlite-vm-driver.js"
-import { EVERY_CAPABILITY } from "../../../helpers/attempt-brief.js"
+import { EVERY_CAPABILITY, UNWRITTEN_SCRATCH } from "../../../helpers/attempt-brief.js"
 import { quietHostDeps } from "./host-test-support.js"
 
 const drivers: SqliteVmDriver[] = []
@@ -286,7 +286,7 @@ describe("workflow VM host SQLite interruption", () => {
       skills: vm.skills,
       recordInvocation: async () => {},
       worker: async (_step, brief, signal) => {
-        await brief(EVERY_CAPABILITY)
+        await brief(EVERY_CAPABILITY, UNWRITTEN_SCRATCH)
         workerStarted = true
         await new Promise<void>((resolve) => { signal.addEventListener("abort", () => resolve(), { once: true }) })
         await unwinding
@@ -381,7 +381,7 @@ describe("workflow VM host SQLite interruption", () => {
       skills: vm.skills,
       recordInvocation: async () => {},
       worker: async (_step, brief, signal) => {
-        await brief(EVERY_CAPABILITY)
+        await brief(EVERY_CAPABILITY, UNWRITTEN_SCRATCH)
         emit("agent.run.started", { sessionId: vm.sessionId, data: { stepIndex: 0 } })
         workerStarted = true
         await new Promise<void>((resolve) => { signal.addEventListener("abort", () => resolve(), { once: true }) })

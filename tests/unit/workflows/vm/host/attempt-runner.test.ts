@@ -20,7 +20,7 @@ import {
   workerReturning,
   workSkill,
 } from "../attempt-runner-test-support.js";
-import { EVERY_CAPABILITY } from "../../../../helpers/attempt-brief.js";
+import { EVERY_CAPABILITY, UNWRITTEN_SCRATCH } from "../../../../helpers/attempt-brief.js";
 interface PhaseUnit {
   readonly id: string;
   readonly goal: string;
@@ -139,7 +139,7 @@ describe("attempt runner outcomes", () => {
     "maps %s to %s",
     async (_name, worker, expectedKind) => {
       const failure = expectFailure(await run({ worker: async (...args) => {
-        await args[1](EVERY_CAPABILITY);
+        await args[1](EVERY_CAPABILITY, UNWRITTEN_SCRATCH);
         args[4]?.(3);
         const execute: AttemptExecutorDeps["worker"] = worker;
         return execute(...args);
@@ -506,7 +506,7 @@ describe("attempt runner boundaries", () => {
     const writers: Parameters<NonNullable<AttemptExecutorDeps["buildArtifactContext"]>>[0][] = [];
     const runner = createAttemptExecutor(deps({
       context: { getContext: async (recipient) => context.getContext(recipient) },
-      buildArtifactContext: async (received) => { writers.push(received); return null; },
+      buildArtifactContext: async (received) => { writers.push(received); return { fileEdits: null, currentFiles: null }; },
     }));
     const outcome = await runner.run(attempt, {
       workflowSessionId: "workflow-session",
@@ -533,7 +533,7 @@ describe("attempt runner boundaries", () => {
         order.push("accounting-done");
       },
       worker: async (_step, brief) => {
-        await brief(EVERY_CAPABILITY);
+        await brief(EVERY_CAPABILITY, UNWRITTEN_SCRATCH);
         order.push("worker");
         return completed();
       },
@@ -553,7 +553,7 @@ describe("attempt runner boundaries", () => {
     const started = new Promise<void>((resolve) => { workerStarted = resolve; });
     const runner = createAttemptExecutor(deps({
       worker: async (_step, brief, signal) => {
-        await brief(EVERY_CAPABILITY);
+        await brief(EVERY_CAPABILITY, UNWRITTEN_SCRATCH);
         observedSignal = signal;
         workerStarted?.();
         await new Promise<void>((_resolve, reject) => {
@@ -584,7 +584,7 @@ describe("attempt runner boundaries", () => {
     const unwinding = new Promise<void>((resolve) => { releaseWorker = resolve; });
     const runner = createAttemptExecutor(deps({
       worker: async (_step, brief, signal) => {
-        await brief(EVERY_CAPABILITY);
+        await brief(EVERY_CAPABILITY, UNWRITTEN_SCRATCH);
         workerStarted?.();
         await new Promise<void>((resolve) => {
           signal.addEventListener("abort", () => resolve(), { once: true });

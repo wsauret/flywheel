@@ -15,6 +15,7 @@ import { attemptOf, FINDINGS_CHECKS, FINDINGS_FILES, FINDINGS_REPORT, FINDINGS_R
 import { mapHost, SqliteVmDriver } from "./_sqlite-vm-driver.js";
 import { listJoin } from "./_tree-fixtures.js";
 import { buildAttemptContextBundle } from "../../../../src/workflows/context-bundle/attempt-artifacts.js";
+import { INLINE_SECTIONS } from "../../../../src/workflows/context-bundle/context-files.js";
 import { loadedWorkflow } from "../../../helpers/workflow-files.js";
 
 const drivers: SqliteVmDriver[] = [];
@@ -244,7 +245,7 @@ describe("joins of named agents through the production host", () => {
       { key: "perf", handoff: { content: { summary: "perf reviewed", findings: [] } } },
       { key: "security", handoff: { content: { summary: "security reviewed", findings: [{ site: "security.ts" }] } } },
     ]);
-    const bundle = await buildAttemptContextBundle(after, context, { signal: new AbortController().signal, workflowSessionId: "workflow-session" });
+    const bundle = (await buildAttemptContextBundle(after, context, { signal: new AbortController().signal, workflowSessionId: "workflow-session" }))(INLINE_SECTIONS);
     expect(bundle).toContain("## Output of the Phase Before");
     expect(bundle).toContain('"key": "perf"');
     expect(bundle).toContain('"key": "security"');
@@ -320,7 +321,7 @@ describe("the Resume of a run whose item agent failed", () => {
     const direct = [...seen].filter(([id]) => id.startsWith("resumed:node:2:"));
     expect(direct.map(([, context]) => context.priorHandoff?.handoff)).toMatchObject([{ completed: 2, failed: 1 }, { completed: 3, failed: 0 }]);
     const [rerunId, rerunContext] = direct[1]!;
-    const bundle = await buildAttemptContextBundle(vm.queue()!.attempts.find(({ id }) => id === rerunId)!, rerunContext, { signal: new AbortController().signal, workflowSessionId: "workflow-session" });
+    const bundle = (await buildAttemptContextBundle(vm.queue()!.attempts.find(({ id }) => id === rerunId)!, rerunContext, { signal: new AbortController().signal, workflowSessionId: "workflow-session" }))(INLINE_SECTIONS);
     expect(bundle).toContain("review:b run 2");
     expect(bundle).not.toContain('"disposition": "failed"');
     // The tree shows each item and each rerun phase once, by its latest

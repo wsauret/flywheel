@@ -1,13 +1,15 @@
 import { describe, expect, it } from "bun:test";
+import { join } from "node:path";
 import { createContextAccumulator } from "../../../../../src/workflows/context-bundle/context.js";
 import { assembleAgentPrompt } from "../../../../../src/workflows/context-bundle/prompt-assembly.js";
 import { renderWorkflowRequestSection } from "../../../../../src/workflows/context-bundle/workflow-request.js";
+import { CONTEXT_FILE_THRESHOLD_BYTES, contextFilesLocation, INLINE_SECTIONS, type ContextFile } from "../../../../../src/workflows/context-bundle/context-files.js";
 import type { AttemptRow } from "../../../../../src/workflows/view/types.js";
 import type { CapabilityCheck } from "../../../../../src/infra/definitions/capability-text.js";
 import { createAttemptExecutor, type AttemptExecutorDeps } from "../../../../../src/workflows/vm/host/attempt-runner.js";
 import { testResolvedAgent } from "../../../../helpers/skill-fixtures.js";
 import { attempt, binding, committedControl, completed, deps, run, skills, workSkill } from "../attempt-runner-test-support.js";
-import { EVERY_CAPABILITY } from "../../../../helpers/attempt-brief.js";
+import { EVERY_CAPABILITY, UNWRITTEN_SCRATCH } from "../../../../helpers/attempt-brief.js";
 
 /** The check of an agent that may call every tool except bash. */
 const withoutBash: CapabilityCheck = (term) => term !== "bash";
@@ -15,11 +17,11 @@ const withoutBash: CapabilityCheck = (term) => term !== "bash";
 describe("attempt runner prompt parity", () => {
   it("assembles an inline brief through the canonical prompt builder", async () => {
     let seenAttempt: AttemptRow | undefined;
-    let seenPrompt: { userPrompt: string; task: string } | undefined;
+    let seenPrompt: { userPrompt: string; task: string; contextFiles?: readonly ContextFile[] } | undefined;
     const outcome = await run({
       worker: async (row, brief) => {
         seenAttempt = row;
-        seenPrompt = await brief(EVERY_CAPABILITY);
+        seenPrompt = await brief(EVERY_CAPABILITY, UNWRITTEN_SCRATCH);
         return completed();
       },
     });
@@ -40,12 +42,12 @@ describe("attempt runner prompt parity", () => {
       capabilities: () => true,
       attempt: expectedAttempt,
       agent: binding,
-      contextBundle: renderWorkflowRequestSection({ original: "Implement secure login.", addenda: [] }),
+      contextBundle: renderWorkflowRequestSection({ original: "Implement secure login.", addenda: [] }, INLINE_SECTIONS),
       skills,
     });
 
     expect(seenAttempt).toEqual(expectedAttempt);
-    expect(seenPrompt).toEqual({ userPrompt: expected.userPrompt, task: expected.task });
+    expect(seenPrompt).toEqual({ userPrompt: expected.userPrompt, task: expected.task, contextFiles: [] });
     expect(outcome).toMatchObject({ kind: "success" });
   });
 
@@ -59,7 +61,7 @@ describe("attempt runner prompt parity", () => {
     await run({
       worker: async (_row, brief, _signal, _conversationId, _onToolUses, intent) => {
         inheritedIntent = intent;
-        ({ userPrompt } = await brief(EVERY_CAPABILITY));
+        ({ userPrompt } = await brief(EVERY_CAPABILITY, UNWRITTEN_SCRATCH));
         return completed();
       },
       context: {
@@ -90,7 +92,7 @@ describe("attempt runner prompt parity", () => {
     accumulator.address({ key: "msg-2", source: { kind: "person" }, text: "Only for review.", attachments: [{ marker: "[Image #1]", mediaType: "image/gif", data: "R0lGOD" }], addressedTo: [{ _tag: "agent", nodeId: "other-node", definitionId: "review" }] }, { position: 4, aggregateId: "workflow" });
     let brief: Awaited<ReturnType<Parameters<AttemptExecutorDeps["worker"]>[1]>> | undefined;
     await run({
-      worker: async (_row, compose) => { brief = await compose(EVERY_CAPABILITY); return completed(); },
+      worker: async (_row, compose) => { brief = await compose(EVERY_CAPABILITY, UNWRITTEN_SCRATCH); return completed(); },
       context: { getContext: async (recipient) => accumulator.getContext(recipient) },
     });
     expect(brief?.attachments).toEqual([...attachments, forwarded]);
@@ -104,9 +106,9 @@ describe("attempt runner prompt parity", () => {
     const evidenceReads: (readonly string[])[] = [];
     const continuation = { ...attempt, provenance: { _tag: "continuation", reason: "overflow", sourceConversationId: null, chargeAttemptId: "attempt-0" } } as const;
     const runner = createAttemptExecutor(deps({
-      worker: async (_row, brief) => { ({ userPrompt } = await brief(withoutBash)); return completed(); },
+      worker: async (_row, brief) => { ({ userPrompt } = await brief(withoutBash, UNWRITTEN_SCRATCH)); return completed(); },
       earlierCheckpoint: async (conversationId, capabilities) => { checkpointReads.push(conversationId); checkpointChecks.push(capabilities); return "# Next step\n\nFinish the migration."; },
-      buildArtifactContext: async (writers) => { evidenceReads.push(...writers.map(({ conversationIds }) => conversationIds)); return "## File Edits by Agent \"Work\"\n\nedits"; },
+      buildArtifactContext: async (writers) => { evidenceReads.push(...writers.map(({ conversationIds }) => conversationIds)); return { fileEdits: "### File Edits by Agent \"Work\"\n\nedits", currentFiles: null }; },
     }));
     await runner.run(continuation, {
       workflowSessionId: "workflow-session", conversationId: "conversation-1", signal: new AbortController().signal, committedControl,
@@ -121,18 +123,63 @@ describe("attempt runner prompt parity", () => {
       "## Your Earlier Attempt",
       "An earlier attempt of this agent outgrew its context window. You continue its work in a new conversation. Its latest checkpoint and the file edits that it recorded follow. Do not repeat the work that it finished.",
       "# Next step\n\nFinish the migration.",
-      "## File Edits by Agent \"Work\"\n\nedits",
+      "## File Edits\n\n### File Edits by Agent \"Work\"\n\nedits",
     ].join("\n\n"));
 
-    await run({ worker: async (_row, brief) => { ({ userPrompt } = await brief(EVERY_CAPABILITY)); return completed(); }, earlierCheckpoint: async () => { throw new Error("only a continuation reads a checkpoint"); } });
+    await run({ worker: async (_row, brief) => { ({ userPrompt } = await brief(EVERY_CAPABILITY, UNWRITTEN_SCRATCH)); return completed(); }, earlierCheckpoint: async () => { throw new Error("only a continuation reads a checkpoint"); } });
     expect(userPrompt).not.toContain("## Your Earlier Attempt");
+  });
+
+  // The large earlier file edits of an overflow continuation reach the agent as a file too (PI-AGENT-152).
+  it("gives an overflow continuation large earlier file edits as a file, and keeps its checkpoint and current files in the brief", async () => {
+    const edits = `### File Edits by Agent "Work"\n\n\`\`\`diff\n${"e".repeat(CONTEXT_FILE_THRESHOLD_BYTES)}\n\`\`\``;
+    let brief: { userPrompt: string; contextFiles?: readonly ContextFile[] } | undefined;
+    const continuation = { ...attempt, provenance: { _tag: "continuation", reason: "overflow", sourceConversationId: null, chargeAttemptId: "attempt-0" } } as const;
+    const runner = createAttemptExecutor(deps({
+      worker: async (_row, compose) => { brief = await compose(EVERY_CAPABILITY, UNWRITTEN_SCRATCH); return completed(); },
+      earlierCheckpoint: async () => "# Next step\n\nFinish the migration.",
+      buildArtifactContext: async () => ({ fileEdits: edits, currentFiles: "## Current Files\n\nsmall" }),
+    }));
+    await runner.run(continuation, {
+      workflowSessionId: "workflow-session", conversationId: "conversation-1", signal: new AbortController().signal, committedControl,
+      conversationsOf: async () => ["first", "conversation-1"],
+    });
+    expect(brief?.contextFiles?.map(({ name, text }) => ({ name, text }))).toEqual([{ name: "earlier-file-edits", text: edits }]);
+    expect(brief?.userPrompt).toContain("# Next step\n\nFinish the migration.\n\n## File Edits\n\nThe text of this section is");
+    expect(brief?.userPrompt).toEndWith("## Current Files\n\nsmall");
+    expect(brief?.userPrompt).not.toContain("e".repeat(CONTEXT_FILE_THRESHOLD_BYTES));
+  });
+
+  // Each run of the attempt rebuilds the same file, where its committed brief names it (PI-AGENT-152).
+  it("names a large section of the brief by its file in the brief's directory, with the same bytes on every run", async () => {
+    const accumulator = createContextAccumulator();
+    accumulator.seedInput({ workflowDefinitionId: "workflow", userRequest: "Implement secure login.", timestamp: 1 });
+    accumulator.accumulate({
+      entryId: "plan-1", agentName: "Plan", definitionId: "plan", workflowDefinitionId: "workflow", recipientAttemptId: null,
+      writes: [{ id: "plan", lifetime: "transient" }], timestamp: 2, handoff: { summary: "p".repeat(CONTEXT_FILE_THRESHOLD_BYTES) },
+    });
+    const location = contextFilesLocation("/scratch-base", "scratch", "attempt-1");
+    const briefs: { userPrompt: string; contextFiles?: readonly ContextFile[] }[] = [];
+    const brief = (capabilities: CapabilityCheck) => run({
+      worker: async (_row, compose) => { briefs.push(await compose(capabilities, location)); return completed(); },
+      context: { getContext: async (recipient) => accumulator.getContext(recipient) },
+    });
+    await brief(EVERY_CAPABILITY);
+    await brief(EVERY_CAPABILITY);
+    const [file] = briefs[0]?.contextFiles ?? [];
+    expect(file?.path).toBe(join("/scratch-base", ...location.relativeDir.split("/"), "phase-before.md"));
+    expect(briefs[0]?.userPrompt).toContain(`File: ${file?.path}\nSHA-256: ${file?.sha256}`);
+    expect(briefs[1]).toEqual(briefs[0]!);
+    await brief((term) => !["read", "search", "bash"].includes(term));
+    expect(briefs[2]).toMatchObject({ contextFiles: [] });
+    expect(briefs[2]?.userPrompt).toContain(`### Summary\n${"p".repeat(CONTEXT_FILE_THRESHOLD_BYTES)}`);
   });
 
   it("renders the postamble for the agent's own check", async () => {
     let task = "";
-    await run({ worker: async (_row, brief) => { ({ task } = await brief(withoutBash)); return completed(); } });
+    await run({ worker: async (_row, brief) => { ({ task } = await brief(withoutBash, UNWRITTEN_SCRATCH)); return completed(); } });
     expect(task.endsWith(binding.output.instructions(false))).toBe(true);
-    await run({ worker: async (_row, brief) => { ({ task } = await brief(EVERY_CAPABILITY)); return completed(); } });
+    await run({ worker: async (_row, brief) => { ({ task } = await brief(EVERY_CAPABILITY, UNWRITTEN_SCRATCH)); return completed(); } });
     expect(task.endsWith(binding.output.instructions(true))).toBe(true);
   });
 
@@ -141,7 +188,7 @@ describe("attempt runner prompt parity", () => {
     let acquired = false;
     const outcome = await run({
       resolvedAgents: new Map([[citing.definitionId, citing]]),
-      worker: async (_row, brief) => { await brief(withoutBash); acquired = true; return completed(); },
+      worker: async (_row, brief) => { await brief(withoutBash, UNWRITTEN_SCRATCH); acquired = true; return completed(); },
     });
 
     expect(acquired).toBe(false);

@@ -605,3 +605,7 @@ When an agent delegates work that concerns an image it can see, such as one the 
 ## PI-AGENT-145: A root chat agent can recall the earlier chats of its project
 
 A root chat agent can search, list, and read the earlier chats of its project, filtered by words, dates, and role. A subagent or workflow agent searches only its own conversation. A search across chats never shows another chat's checkpoint or its reset openings.
+
+## PI-AGENT-152: A large context section reaches a workflow agent as a file
+
+When a section of a workflow agent's context is larger than 16 KB, the brief keeps its heading and Flywheel's directions. A file holds the exact text of its recorded items, with credentials masked, and the brief names the file with its size and outline. Such sections include the output of the phase before, read outputs, withheld join items, and recorded file edits. The agent receives the same context as before. An agent that cannot read the whole file gets the section in its brief. Every run, retry, reopen, or reset of the attempt finds the same file content.

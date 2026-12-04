@@ -10,7 +10,7 @@ import { resolveWorkflowAgents, type ResolvedAgent } from "../../../../src/workf
 import { agentRecords } from "../../../../src/workflows/schema/workflow-schema.js";
 import { fixtureDefinitions, FIXTURE_WORKFLOW_ID, workflowIn } from "../../../helpers/project-definitions.js";
 import { createAttemptExecutor } from "../../../../src/workflows/vm/host/attempt-runner.js";
-import { EVERY_CAPABILITY } from "../../../helpers/attempt-brief.js";
+import { EVERY_CAPABILITY, UNWRITTEN_SCRATCH } from "../../../helpers/attempt-brief.js";
 import { createWorkflowVmHost } from "../../../../src/workflows/vm/host/host.js";
 import { SqliteVmDriver } from "../vm/_sqlite-vm-driver.js";
 import { quietHostDeps } from "../vm/host-test-support.js";
@@ -172,7 +172,7 @@ describe("named workflow context bundles", () => {
           },
         },
         worker: async (step, brief) => {
-          const { userPrompt, task } = await brief(EVERY_CAPABILITY);
+          const { userPrompt, task } = await brief(EVERY_CAPABILITY, UNWRITTEN_SCRATCH);
           const position = expected[actual.length];
           const context = contexts.at(-1);
           const binding = bindings.get(step.definitionId);

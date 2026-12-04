@@ -1,6 +1,7 @@
 import type { WorkflowMessageAddress } from "./context-facts.js";
 import type { ContextAddendum, WorkflowRequest } from "./context.js";
 import type { ChatAttachment } from "../../infra/substrate/events/chat-input.js";
+import type { ShowSection } from "./context-files.js";
 
 /** The tier rule that every reader of addenda follows (ARCH-AGENCY-016). */
 const ADDENDUM_TIER_RULE = "Each addition is direction unless it has a \"Design intent\" heading. Direction never overrides the Design intent above. Follow direction, and record a deviation when evidence contradicts it. Within one tier, later text applies where it conflicts with earlier text.";
@@ -38,11 +39,13 @@ function renderAddendum(addendum: ContextAddendum, index: number): string {
  *  addenda renders as the original bytes, so a workflow that recorded
  *  neither reads exactly what an earlier build gave it. An external agent
  *  receives this text as `workflow.userRequest`. The inherited intent belongs
- *  to the workflow-shared system tier, not this private request. */
-function renderWorkflowRequest(request: WorkflowRequest): string {
+ *  to the workflow-shared system tier, not this private request. `show`
+ *  decides how the structured input reaches the agent; the original and the
+ *  addenda always stay in it, because they carry the design intent. */
+function renderWorkflowRequest(request: WorkflowRequest, show: ShowSection): string {
   return [
     request.original,
-    ...(request.input === undefined ? [] : ["### Workflow input", `\`\`\`json\n${JSON.stringify(request.input, null, 2)}\n\`\`\``]),
+    ...(request.input === undefined ? [] : [show("workflow-input", { heading: "### Workflow input", body: `\`\`\`json\n${JSON.stringify(request.input, null, 2)}\n\`\`\`` })]),
     ...(request.addenda.length === 0 ? [] : ["### Added since launch", ADDENDUM_TIER_RULE, ...request.addenda.map(renderAddendum)]),
   ].join("\n\n");
 }
@@ -62,9 +65,9 @@ const ADDENDA_FRAMING = "Each addition under \"Added since launch\" is direction
  *  out of the request section, so the text under that heading is the
  *  request alone, and an agent that copies the original request verbatim
  *  copies no framing. */
-export function renderWorkflowRequestSection(request: WorkflowRequest): string {
+export function renderWorkflowRequestSection(request: WorkflowRequest, show: ShowSection): string {
   const framing = request.addenda.length === 0 ? REQUEST_FRAMING : `${REQUEST_FRAMING} ${ADDENDA_FRAMING}`;
-  return ["## How To Use The User Request", framing, "## User Request", renderWorkflowRequest(request)].join("\n\n");
+  return ["## How To Use The User Request", framing, "## User Request", renderWorkflowRequest(request, show)].join("\n\n");
 }
 
 /** The attachments that open an agent with `request`: the launch images, then the attachments of each addressed

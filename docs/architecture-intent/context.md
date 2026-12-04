@@ -217,3 +217,7 @@ Not: Rephrasing those passages, or copying a vendor prompt whole, which brings i
 Project-scope recall reads the root chats of the session catalog through the conversation full-text index. A date bound becomes an index row bound, because index rows follow store order.
 Because: The derived index already holds every chat, and a row bound needs no schema change or rebuild.
 Not: Raw SQL over the fact store, which makes internal storage a model contract.
+
+## ARCH-CONTEXT-047: A spilled context file is a derived view
+
+A spilled context file is a derived view of the attempt's recorded context. The worker writes it from recorded facts only, in its agent session's scratch, before the brief commits. It is keyed by section and by the attempt that opened the conversation, and the recorded brief names its path, size, and hash. Every later run, reopen, and reset writes it again only when the rebuilt bytes match that hash; a mismatch keeps the existing file and records a diagnostic. It is never a source of truth, and a missing file is rewritten, not repaired.
