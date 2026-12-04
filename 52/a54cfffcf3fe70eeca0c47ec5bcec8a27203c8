@@ -1,0 +1,68 @@
+docs/architecture-intent/context.md
+  h_4b47e9e4a8b456 220-223
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 608-611
+src/infra/platform/files/paths.ts
+  h_4b47e9e4a8b456 303-304,312-318
+src/orchestration/workflow-host/attempt/artifact-context.ts
+  h_4b47e9e4a8b456 8,177-179,358,379-380,388,432,434,458-462,470,472
+src/orchestration/workflow-host/execution/agent-callback.ts
+  h_4b47e9e4a8b456 12,20-21,73-74,259-260,390-392,511,616,620-627
+src/workflows/context-bundle/attempt-artifacts.ts
+  h_4b47e9e4a8b456 7,27-35,51-55,79-80,87-91,100,102-106,110-118,125,127,137-138,142,151,154,167,175,177-185
+src/workflows/context-bundle/context-files.ts
+  h_4b47e9e4a8b456 1-213
+src/workflows/context-bundle/workflow-request.ts
+  h_4b47e9e4a8b456 4,42-45,48,68,70
+src/workflows/vm/host/attempt-runner.ts
+  h_4b47e9e4a8b456 19-20,54-56,60,66-67,69,271-273,276-280,309,314,316,321,331
+tests/helpers/attempt-brief.ts
+  h_4b47e9e4a8b456 3,15-18
+tests/unit/orchestration/workflow-host/attempt/artifact-context.test.ts
+  h_4b47e9e4a8b456 10-18,136,138,220,238,241,255,259-271,283,301,493
+tests/unit/orchestration/workflow-host/worker-conversation-tree.test.ts
+  h_4b47e9e4a8b456 31-32,99-101,106,383-418
+tests/unit/orchestration/workflow-host/worker-opening-turn.test.ts
+  h_4b47e9e4a8b456 25-27,60,65-66,77-78,88-89
+tests/unit/orchestration/workflow-host/workflow-controller-launch-origins.test.ts
+  h_4b47e9e4a8b456 18,92
+tests/unit/workflows/queue/attempt-artifacts.test.ts
+  h_4b47e9e4a8b456 2-10,20-22,69,83,102,107,119,144,150,164,183,210,229,232,257-258,269-270,299,305-550
+tests/unit/workflows/queue/context-accumulator-boundaries.test.ts
+  h_4b47e9e4a8b456 5,171,200
+tests/unit/workflows/queue/pipeline-audit.test.ts
+  h_4b47e9e4a8b456 13,175
+tests/unit/workflows/vm/attempt-runner-test-support.ts
+  h_4b47e9e4a8b456 14,55
+tests/unit/workflows/vm/blocked-recovery.test.ts
+  h_4b47e9e4a8b456 13,151,183
+tests/unit/workflows/vm/host-interruption.test.ts
+  h_4b47e9e4a8b456 17,289,384
+tests/unit/workflows/vm/host/attempt-runner-prompt-parity.test.ts
+  h_4b47e9e4a8b456 2,6,12,20,24,45,50,64,95,109,111,126,129,133-177,180,182,191
+tests/unit/workflows/vm/host/attempt-runner.test.ts
+  h_4b47e9e4a8b456 23,142,509,536,556,587
+tests/unit/workflows/vm/pipeline-ordering.test.ts
+  h_4b47e9e4a8b456 15,20,83,100,133,136,139,687
+tests/unit/workflows/vm/production-cutover.test.ts
+  h_4b47e9e4a8b456 10,62
+tests/unit/workflows/vm/recovery-atomicity.test.ts
+  h_4b47e9e4a8b456 32,212
+tests/unit/workflows/vm/recovery/workflow-completion.test.ts
+  h_4b47e9e4a8b456 14,391
+tests/unit/workflows/vm/selecting-joins.test.ts
+  h_4b47e9e4a8b456 18,248,324
+tests/unit/workflows/vm/skill-revision-pinning.test.ts
+  h_4b47e9e4a8b456 11,66
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "52a54cfffcf3fe70eeca0c47ec5bcec8a27203c8",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
