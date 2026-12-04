@@ -290,7 +290,7 @@ describe("universal scoped notes assembly", () => {
     const prompt = renderSystemPrompt(await assembled.systemPrompt(providerRuntime(surface).plannedAttempt, providerRuntime(surface).interactionProfile, []))
     expect(prompt).toContain("with the checkpoint tools")
     // The skill guidance follows the skill tool: chat and follow-up select no tools here, so they have none.
-    expect(prompt.includes('Keep a short "Relevant skills" section')).toBe(surface.tools.has("skill"))
+    expect(prompt.includes('a short "Relevant skills" section')).toBe(surface.tools.has("skill"))
   })
 
   it("isolates chat learning review notes by review ID", async () => {

@@ -6,6 +6,7 @@
  * in runtime-assembly.ts.
  */
 
+import { liveExecutionCwd } from "../types.js";
 import { Effect, Scope } from "effect";
 import { resolveConversationResources } from "../../session/conversation-records/conversation-resources.js";
 import { ownedCommandRunner } from "../../../infra/owned-command.js";
@@ -106,7 +107,7 @@ export type RequestInputsUse =
  *  A send's loop reads them (`AgentLoopOptions`), and so does a pre-start (`prepareRequest`). */
 export type RequestInputs = Pick<AgentLoopOptions,
   | "client" | "initialPlannedAttempt" | "initialInteractionProfile" | "tools" | "systemPrompt" | "turnReminders" | "onContextReset"
-  | "initialRequestContext" | "executionCwd" | "seed" | "persistence" | "reasoningEffort"
+  | "initialRequestContext" | "executionCwd" | "currentExecutionCwd" | "seed" | "persistence" | "reasoningEffort"
   | "providerOptions" | "cacheRetention" | "providerSessionKey" | "promptCacheKey" | "sessionId" | "conversationId"
   | "sessionEventStore" | "sessionEventReader" | "artifactScopeId">;
 
@@ -557,7 +558,7 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
   // Resolve independent prompt inputs before capturing the first request's
   // immutable auth, quota, and consent evidence. A pre-start reads the
   // environment only once it builds the rest of its request.
-  const readEnvSnapshot = () => options.resolveEnvSnapshot?.({ projectRoot: options.projectRoot, executionCwd: options.executionCwd });
+  const readEnvSnapshot = () => options.resolveEnvSnapshot?.({ projectRoot: options.projectRoot, executionCwd: liveExecutionCwd(options) });
   const [sendEnvSnapshot, runtimeIdentity] = await Promise.all([
     use.kind === "send" ? readEnvSnapshot() : undefined,
     runtimeIdentityOf(options, sessionId),
@@ -571,17 +572,23 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
   // never reloads, such as a workflow's frozen memory. A subagent takes no
   // override: it loads the chain for its own directory at its start, so an
   // edit reaches a child that starts later in the dispatcher's turn.
-  let turnAgentsMd: { readonly value: string | undefined } | undefined;
+  // A move of the chat selects the instructions of its new directory at once (ARCH-CONTEXT-024): the prompt
+  // baseline then states the changed part once, where the move applies (ARCH-CONTEXT-044).
+  let turnAgentsMd: { readonly value: string | undefined; readonly executionCwd: string } | undefined;
   let turnMemory: { readonly value: string | null } | undefined;
-  const agentsMd = (): string | undefined => options.agentsMd ?? (turnAgentsMd ??= {
-    value: loadAgentInstructions({
-      executionCwd: options.executionCwd,
-      projectRoot: options.projectRoot,
-      accountHome: options.accountHome,
-      userDataRoot: options.userDataRoot,
-      ...(runtimeSurfaces.launcher ? { runCommand: ownedCommandRunner(runtimeSurfaces.launcher) } : {}),
-    }),
-  }).value;
+  const agentsMd = (): string | undefined => {
+    if (options.agentsMd !== undefined) return options.agentsMd;
+    const executionCwd = liveExecutionCwd(options);
+    if (turnAgentsMd?.executionCwd !== executionCwd) turnAgentsMd = { executionCwd, value: loadInstructions(executionCwd) };
+    return turnAgentsMd.value;
+  };
+  const loadInstructions = (executionCwd: string): string | undefined => loadAgentInstructions({
+    executionCwd,
+    projectRoot: options.projectRoot,
+    accountHome: options.accountHome,
+    userDataRoot: options.userDataRoot,
+    ...(runtimeSurfaces.launcher ? { runCommand: ownedCommandRunner(runtimeSurfaces.launcher) } : {}),
+  });
   // Participation is decided per request (`requestSystemPromptOptions`): a
   // request that does not hold Learning carries no memory, whatever the turn
   // captured.
@@ -727,7 +734,7 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
       const opening = await conversation.seed();
       const seed = notice === undefined ? opening : await commitToolNotice(conversation, opening, notice, narrowingOf(opening.kind === "resume" ? opening.priorMessages : []));
 
-      const sessionRequestContext = assembleInitialRequestContextWithSessionNotes(headlessPrompt, options.requestContext, checkpoint, toolSurface);
+      const sessionRequestContext = assembleInitialRequestContextWithSessionNotes(headlessPrompt, options.requestContext, checkpoint, toolSurface, options.purpose);
       const initialRequestContext = notice !== undefined && !persistence.committedTree
         ? [sessionRequestContext, notice].filter((text) => text !== undefined).join("\n\n")
         : sessionRequestContext;
@@ -750,6 +757,7 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
           },
           ...(initialRequestContext !== undefined ? { initialRequestContext } : {}),
           executionCwd: options.executionCwd,
+          ...(options.currentExecutionCwd ? { currentExecutionCwd: options.currentExecutionCwd } : {}),
           seed,
           persistence,
           reasoningEffort: async () => mapEffort(typeof options.effort === "function" ? await options.effort() : options.effort),

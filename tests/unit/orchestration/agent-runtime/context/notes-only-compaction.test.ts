@@ -36,7 +36,7 @@ test("reset records reject summary payloads and historical summaries remain read
 });
 
 test("notes-only system guidance does not promise a retained summary", () => {
-  const prompt = renderSessionNotesGuidance({ has: promptCapabilities([{ name: "recall" }]) });
+  const prompt = renderSessionNotesGuidance({ has: promptCapabilities([{ name: "recall" }]), role: "root" });
   expect(prompt).toContain("without a generated summary");
   expect(prompt).not.toContain("Retained generated summaries");
   expect(prompt).toContain("recall");

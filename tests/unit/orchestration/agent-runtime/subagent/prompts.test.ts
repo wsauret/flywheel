@@ -57,7 +57,7 @@ describe("subagent prompt", () => {
     expect(prompt).not.toContain("- Implementation tasks:");
     expect(prompt).not.toContain("- Full-capability isolated work:");
     expect(prompt).toContain("approved checkpoint Design intent and Decisions");
-    expect(prompt).toContain("do not copy its intent into the brief");
+    expect(prompt).toContain("Keep them current before dispatch; do not copy them into the brief");
     expect(prompt).toContain("suite-level or project-wide gates are yours");
     // The worktree rule that the dispatch and workflow tools share lives in the system prompt (ARCH-CONTEXT-035).
     expect(prompt).not.toContain("the parent keeps ownership of integrating and cleaning up that worktree");

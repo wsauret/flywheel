@@ -540,7 +540,7 @@
           "tool": {
             "name": "checkpoint_replace",
             "action": "ui_meta",
-            "description": "Replace one section of your checkpoint. Read the section first.",
+            "description": "Replace one section of your checkpoint. Read the section first only when it may hold content you have not seen.",
             "promptGuidelines": [],
             "promptExamples": null,
             "codeMode": null,
@@ -692,7 +692,7 @@
           "tool": {
             "name": "subagent",
             "action": "task_subagent",
-            "description": "Launch a subagent for a focused subtask in an isolated context.\n\nEach dispatch returns at once; the result comes to you, not to the user, in a later runtime notification.\n\nSteer a running child with message_session; it replies only to a question. Check, interrupt, or resume it with process by its session_id. A child that you or the runtime interrupted never blocks your handoff: do its work yourself, leave it, or continue it.\n\nWriting the prompt: unless you fork, the child has not seen your conversation. Give it the goal, file paths, constraints, and the output you want; a scoped task needs only a few sentences. Set a report length only when your context budget needs one.\n\nThe runtime records your approved checkpoint Design intent and Decisions in the child's conversation, read-only. Keep your checkpoint current before dispatch; do not copy its intent into the brief. Everything else in an implementation brief is implementation design the subagent may revise and must report.\n\nGive one dispatch one phase, fix, or question; run multi-phase work as sequential dispatches. To have the child prove its work, name the narrowest check; suite-level or project-wide gates are yours to run after you collect the result.\n\nNever delegate understanding: name the files, lines, and change, never \"based on your findings, fix the bug.\"\n\nThe user sees the subagent's output as it streams.",
+            "description": "Launch a subagent for a focused subtask in an isolated context.\n\nEach dispatch returns at once; the result comes to you, not to the user, in a later runtime notification.\n\nSteer a running child with message_session; it replies only to a question. Check, interrupt, or resume it with process by its session_id. A child that you or the runtime interrupted never blocks your handoff: do its work yourself, leave it, or continue it.\n\nWriting the prompt: unless you fork, the child has not seen your conversation. Give it the goal, file paths, constraints, and the output you want; a scoped task needs only a few sentences. Set a report length only when your context budget needs one.\n\nThe runtime records your approved checkpoint Design intent and Decisions in the child's conversation, read-only. Keep them current before dispatch; do not copy them into the brief. Everything else in an implementation brief is implementation design the subagent may revise and must report.\n\nGive one dispatch one phase, fix, or question; run multi-phase work as sequential dispatches. To have the child prove its work, name the narrowest check; suite-level or project-wide gates are yours to run after you collect the result.\n\nNever delegate understanding: name the files, lines, and change, never \"based on your findings, fix the bug.\"\n\nThe user sees the subagent's output as it streams.",
             "promptGuidelines": [
               "Delegate when a task would need 3+ lookups, spans 2+ subsystems you have not read yet, or its intermediate output is not worth keeping in your context. Do not delegate work a single lookup would cover.",
               "A question about what an external service returns, which endpoints exist, or how a dependency or the runtime behaves is not a lookup: it needs an experiment against the real thing, which a read-only agent cannot run. Run it inline or dispatch general.",
@@ -890,6 +890,42 @@
         }
       },
       {
+        "name": "change_directory",
+        "tool": "change_directory",
+        "policy": {
+          "action": "ui_meta",
+          "personaBaseline": false
+        },
+        "category": "ambient",
+        "capabilities": [],
+        "cloneInheritance": "reconstruct",
+        "learningReviewExecutable": false,
+        "semanticBundle": null,
+        "creation": {
+          "kind": "tool",
+          "tool": {
+            "name": "change_directory",
+            "action": "ui_meta",
+            "description": "Move this chat to an existing directory, for example a worktree that you created. Relative paths resolve from the current directory. The calls of your next message run there, and new children start there; running children keep theirs. Make it the only tool call of its message. Before you remove a worktree that you work in, move back out of it.",
+            "promptGuidelines": [],
+            "promptExamples": null,
+            "codeMode": null,
+            "codeModeOutput": null,
+            "gateAdmission": null,
+            "execution": {
+              "mode": "foreground",
+              "traceKind": "tool"
+            },
+            "deferUntilAssistantCommitted": true,
+            "isConcurrencySafe": false,
+            "hasReservedPaths": false,
+            "uncappedOutput": false,
+            "validatesOwnInput": false,
+            "unboundedDuration": false
+          }
+        }
+      },
+      {
         "name": "papercut_log",
         "tool": "papercut_log",
         "policy": {
@@ -965,7 +1001,7 @@
         "name": "init_experiment",
         "tool": "init_experiment",
         "policy": {
-          "action": "ui_meta",
+          "action": "shell_exec",
           "personaBaseline": false
         },
         "category": "ambient",

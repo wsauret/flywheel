@@ -22,6 +22,7 @@ import { FLYWHEEL_CHAT_HOST, orchestrationRule, renderAgentGuidance, renderChatB
 import { MESSAGE_SESSION_TOOL_NAME } from "../../../session/conversation/reply-wait-cells.js";
 import { LIST_SESSIONS_TOOL_NAME } from "../../tools/sessions/list-sessions.js";
 import type { AgentPurpose } from "../../types.js";
+import { checkpointRoleForPurpose } from "./agent-purpose.js";
 
 type ToolPromptFields = Pick<RuntimeTool, "name" | "action" | "description" | "promptGuidelines" | "livePromptGuidelines" | "promptCatalog" | "promptExamples">;
 
@@ -272,7 +273,7 @@ export function buildSystemPromptParts(opts: BuildSystemPromptOptions): SystemPr
   if (envBlock) session("env", envBlock, "hold");
   if (workflowAgent) privateContext();
   if (hasCheckpoint) {
-    conversation("session checkpoint", renderSessionNotesGuidance({ has }));
+    conversation("session checkpoint", renderSessionNotesGuidance({ has, role: opts.purpose === undefined ? "root" : checkpointRoleForPurpose(opts.purpose) }));
   }
 
   // Trim each part so file-sourced blocks (trailing newlines) and template

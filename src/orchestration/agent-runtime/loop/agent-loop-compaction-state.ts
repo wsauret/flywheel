@@ -268,7 +268,8 @@ export function createAgentLoopCompactionState(input: CompactionStateInput) {
       if (planned.announced) return;
       planned.announced = true;
       await input.pushUser(input.checkpoint
-        ? renderSessionNotesAutoCompactFallback({ has: input.surface.current().capabilities })
+        // Only a subagent and a workflow agent work from a standing brief, and both inherit their design intent.
+        ? renderSessionNotesAutoCompactFallback({ has: input.surface.current().capabilities, role: input.options.standingBrief ? "child" : "root" })
         : "Save one concise checkpoint of the current task state now. Do not continue the task or give a final answer in this response.");
     },
     hasPlanned(): boolean {

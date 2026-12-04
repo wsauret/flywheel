@@ -108,18 +108,33 @@ describe("system prompt cache tiers", () => {
     { kind: "subagent", renderAs: "subagent", parentToolUseId: "dispatch" },
     { kind: "subagent", renderAs: "workflow-agent", parentToolUseId: "dispatch" },
     { kind: "workflow-follow-up" },
-  ] satisfies AgentPurpose[])("purpose $kind preserves non-workflow-agent prompt bytes", (purpose) => {
+  ] satisfies AgentPurpose[])("purpose $kind preserves non-workflow-agent prompt bytes outside the checkpoint guidance", (purpose) => {
     const options = {
       ...chatOptions,
       promptKind: purpose.kind === "interactive-chat" ? "chat" as const : "workflow-agent" as const,
       tools: [...tools, spec("message_session"), spec("list_sessions")],
       sessionIdentity: { sessionId: "child", rootSessionId: "chat", conversationId: "child-conversation", kind: "subagent" as const, parent: { sessionId: "chat", name: "Parent" } },
     };
+    // The checkpoint guidance follows the checkpoint role, which the next test covers.
+    const placedParts = (opts: typeof options & { purpose?: AgentPurpose }) => buildSystemPromptParts(promptOptions(opts)).filter((part) => part.label !== "session checkpoint");
     const before = buildSystemPrompt(promptOptions(options));
-    expect(buildSystemPrompt(promptOptions({ ...options, purpose }))).toEqual(before);
+    expect(placedParts({ ...options, purpose })).toEqual(placedParts(options));
     expect(before.session).toContain(SESSION_DIR);
     expect(before.session).toContain("child");
     expect(before.conversation).not.toContain("# Session identity");
+  });
+
+  test.each([
+    { purpose: { kind: "interactive-chat" }, role: "root" },
+    { purpose: { kind: "unattended-chat" }, role: "root" },
+    { purpose: { kind: "subagent", renderAs: "chat", parentToolUseId: "dispatch" }, role: "child" },
+    { purpose: { kind: "workflow-agent", workflowAttemptId: "attempt-a", briefScope: { briefId: "review" } }, role: "child" },
+  ] satisfies { purpose: AgentPurpose; role: "root" | "child" }[])("purpose $purpose.kind renders the $role checkpoint guidance", ({ purpose, role }) => {
+    const guidance = buildSystemPromptParts(promptOptions({ ...chatOptions, purpose })).find((part) => part.label === "session checkpoint")?.text ?? "";
+    expect(guidance).toContain("only in the save round that the runtime asks for before a compaction, not while you work");
+    expect(guidance).not.toContain("incrementally");
+    expect(guidance.includes('Keep a clearly labeled "Design intent" section')).toBe(role === "root");
+    expect(guidance.includes("Your own checkpoint starts empty")).toBe(role === "child");
   });
 
   test("checkpoint tool definitions carry no conversation-specific path", () => {

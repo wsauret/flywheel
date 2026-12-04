@@ -120,7 +120,7 @@ Each conversation has one checkpoint with named sections for the design intent, 
 
 ## PI-AGENT-088: Agents keep intent, decisions, and skills current
 
-Agents record the user's design intent in the checkpoint from the moment a request arrives, update it as discussion and experiments change it, and mark it when the user approves it. Each user decision records its date, the user's words, and the decision it replaces. Agents record which loaded skills stay relevant to ongoing work and reload them when they recover context.
+A root chat agent records the user's design intent in the checkpoint from the moment a request arrives, updates it as discussion and experiments change it, and marks it when the user approves it. Each user decision records its date, the user's words, and the decision it replaces. Agents record which loaded skills stay relevant to ongoing work and reload them when they recover context.
 
 ## PI-AGENT-089: Executions meet the context limit by how they can recover
 
@@ -129,6 +129,10 @@ Every execution that can compact has the checkpoint tools and instructions to ma
 ## PI-AGENT-090: Compaction saves work and reopens from the checkpoint
 
 Before a planned automatic or manual compaction, including one started from idle, the agent gets a bounded opportunity to save its work, and only the checkpoint tools run. Compaction then starts a fresh context that opens with the current checkpoint instead of a generated summary and points to the recorded history that the agent, including a session-backed subagent, can retrieve. When the context overflows before the agent can save, the opening says that the checkpoint may miss the latest work. The transcript shows the compaction report instead of this opening.
+
+## PI-AGENT-151: Agents save working state when compaction comes
+
+Agents write working state, such as current state, next step, and notes, to the checkpoint in the save round before a compaction, not during ordinary work. A root chat still records the user's design intent and decisions as they happen. A subagent or workflow agent starts with an empty checkpoint, is told so, and writes it only when a save round asks.
 
 ## PI-AGENT-091: Compaction of a waiting chat starts no work
 
@@ -152,7 +156,15 @@ Flywheel uses limited memory selectively for durable cross-session understanding
 
 ## PI-AGENT-012: Experiment loops start from an approved charter
 
-On the experiment design command, Flywheel leads a charter design conversation. The transcript shows it after the command's divider, with the goal as the first user message. The charter states the objective, primary and secondary metrics, hard gates, anti-gaming rules, files in scope, protected and sealed paths, measure and checks commands, baseline procedure, and search strategy. Before the charter is complete, Flywheel proves that the measure command emits the declared metrics. The charter and its scripts are user-owned repository files. An experiment loop cannot start without a complete charter whose primary metric has been produced at least once.
+The experiment design command takes a goal in one sentence, and the transcript shows the goal as the first user message after the command's divider. The agent drafts the whole charter, with the goal word for word: objective, metrics, hard gates, anti-gaming rules, scope, protected and sealed paths, commands, baseline, and search strategy. It writes the measure and checks scripts and proves that the measure command emits the declared metrics. The charter and its scripts are user-owned repository files. An experiment loop cannot start without a complete charter whose primary metric has been produced at least once.
+
+## PI-AGENT-149: One question approves an experiment charter
+
+After the draft, the agent asks one multiple-choice question that lists each charter section with a one-line summary, with the metric and workload selected by default. The person reviews and edits only the sections that they select, and the agent's draft stands for the rest. When the person selects no section, the loop starts at once.
+
+## PI-AGENT-150: An experiment runs in its own worktree
+
+The experiment design command moves the chat into a new worktree on its own branch, created from the person's current commit. The charter, the loop, and every kept change live there, so the person's checkout and other work in it never block or receive experiment changes. After finalize, the agent moves the chat back and removes the worktree when its branches hold every kept change.
 
 ## PI-AGENT-013: Experiment loops measure, keep, and revert autonomously
 
@@ -172,7 +184,7 @@ At start, Flywheel measures the unchanged code several times, three by default, 
 
 ## PI-AGENT-148: An independent audit precedes experiment branches
 
-When the person runs the experiment finalize command, an independent read-only auditor checks the kept changes before any branch exists. It checks them against known benchmark-gaming tricks and the charter's rules. It also runs the measure and checks commands again from a clean state. Flywheel shows each finding, and creates no branch while a finding stands, unless the person overrides it.
+When the person runs the experiment finalize command, an independent read-only auditor checks the kept changes before any branch exists. It checks them against known benchmark-gaming tricks and the charter's rules, and checks that no section the person did not review loosens the goal as they wrote it. It also runs the measure and checks commands again from a clean state. Flywheel shows each finding, and creates no branch while a finding stands, unless the person overrides it.
 
 ## PI-AGENT-122: A stopped or interrupted experiment never stays blocked
 

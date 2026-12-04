@@ -26,21 +26,21 @@ const ModelSchema = Schema.Struct({
 
 const REPLACEMENTS = {
   guidance_message: [
-    ["use `notes` to maintain a concise checkpoint of the goal, decisions, progress, learnings and next steps.", "keep your conversation's checkpoint current with the checkpoint tools. The complete checkpoint is limited to 24,576 UTF-8 bytes; when a write is refused, curate it, and never discard intent to save tokens. {skill_checkpoint_guidance} {design_intent_guidance}"],
+    ["use `notes` to maintain a concise checkpoint of the goal, decisions, progress, learnings and next steps.", "keep your working context across compaction with the checkpoint tools. {checkpoint_origin_guidance} The complete checkpoint is limited to 24,576 UTF-8 bytes; when a write is refused, curate it, and never discard intent to save tokens. {design_intent_guidance} Write working state, such as the current state, the next step, references, and working notes, only in the save round that the runtime asks for before a compaction, not while you work. {skill_checkpoint_guidance}"],
     ["Include the window ID and item ID for every relevant user request you are currently solving as well as important actions/tool calls.", "{request_reference_guidance}"],
     [" You can use `history` tool to look up details with the references later.", ""],
     [" Note that every non-assistant item, such as user, developer, tool response, has an item id `[id: ...]` that is immediately after its item content.", ""],
     ["Relative note paths belong to the current thread; absolute paths may read other threads' notes, but writes are limited to the current thread.", "Use only the scoped checkpoint tools, not Markdown files or ordinary project file tools."],
+    ["It is a good idea to take incremental notes while you work so that you do not miss any important info. ", ""],
     ["You can also use `get_context_remaining` tool to find the remaining token budget for better planning.", "Compaction starts a fresh context without a generated summary; prior conversation messages are not carried into it."],
-    ["Once the token budget is exhausted, you will lose access to the current window and continue in a fresh context window and you can only recover through `notes` and `history` tools.", "Once the token budget is exhausted, recover details from the checkpoint{recall_recovery_source}."],
+    ["Once the token budget is exhausted, you will lose access to the current window and continue in a fresh context window and you can only recover through `notes` and `history` tools.", "After a reset, recover details from the checkpoint{recall_recovery_source}."],
     [" So be careful not to over-run the context window without any documentation.", ""],
     ["\n\nIf Previous context window id is present in `<context_window>`, it means a context reset occurred and this is a new window. After a reset, read the checkpoint and use the read-only `history` tool to recover any missing details. When a window ID and item ID are known, prefer `read_item` directly; when they are missing or uncertain, use `list_items`, or `search_contents` to locate the item first.", ""],
     ["Treat notes and history as internal bookkeeping. Do not mention them in user-facing messages.", "Do not mention the checkpoint{recall_bookkeeping} in user-facing messages."],
-    ["It is a good idea to take incremental notes while you work", "It is a good idea to update the checkpoint incrementally while you work"],
   ],
   auto_compact_fallback_prompt: [
     ["The next window will not automatically include this conversation.", "Compaction starts a fresh context without a generated summary; prior conversation messages are not carried into it."],
-    ["Make exactly one write or append call to `notes` now", "Save the checkpoint now: optionally use only `checkpoint_read` in the first response to recover saved context, then use `checkpoint_replace` or `checkpoint_decide` to save the sections that changed"],
+    ["Make exactly one write or append call to `notes` now", "Save the checkpoint now: optionally use only `checkpoint_read` in the first response to recover saved context, then use `checkpoint_replace` or `checkpoint_decide` to save the current state, the next step, and the other sections that changed"],
     [" with the goal, decisions, progress, learnings, next steps, and the window ID and item ID of every relevant user request still being solved, as well as important actions/tool calls for future reference.", "{request_reference_clause}, as well as important actions/tool calls for future reference. Read existing content before replacing it. Preserve saved user intent; if you cannot recover it, leave the existing checkpoint intact rather than replace it with empty recovery prose. {skill_checkpoint_guidance} {design_intent_guidance}"],
     ["Note that every non-assistant item, such as user, developer, tool response, has an item id `[id: ...]` that is immediately after its item content.", "{recall_guidance}"],
     ["After the notes result returns, call `functions.new_context`; do not use any tools other than `notes` and `functions.new_context`.", "After saving, continue in the next context; do not use other tools in this exhausted context."],
@@ -59,18 +59,20 @@ function applyLedger(source: string, ledger: readonly (readonly [string, string]
  *  fragment, the first and last words for a long one. Both ends are fixed, so text added to a template next to
  *  a placeholder cannot hide inside the placeholder's match. */
 const PLACEHOLDER_TEXT = new Map([
-  ["skill_checkpoint_guidance", 'Keep a short "Relevant skills" section .+? Do not copy skill bodies into the checkpoint\\.'],
+  ["skill_checkpoint_guidance", 'The working state includes a short "Relevant skills" section .+? Do not copy skill bodies into the checkpoint\\.'],
+  ["checkpoint_origin_guidance", ""],
   ["design_intent_guidance", 'Keep a clearly labeled "Design intent" section .+? do not reconstruct it from memory\\.'],
-  ["request_reference_guidance", "Keep in References the durable recall entry IDs .+? important actions and tool calls\\."],
+  ["request_reference_guidance", "References hold the durable recall entry IDs .+? important actions and tool calls\\."],
   ["request_reference_clause", ", and the durable recall entry ID of every relevant user request still being solved"],
   ["recall_guidance", "Use the `recall` tool to recover details by durable entry ID\\."],
   ["recall_recovery_source", ", and durable conversation recall"],
   ["recall_bookkeeping", " or recall"],
 ]);
 
-/** Matches a rendered prompt against its adapted template: literal text byte for byte, and each `{placeholder}` as its `PLACEHOLDER_TEXT`. */
+/** Matches a rendered prompt against its adapted template: literal text byte for byte, and each `{placeholder}` as its
+ *  `PLACEHOLDER_TEXT`. A placeholder that renders nothing drops with the space before it, as the renderer collapses it. */
 function templatePattern(template: string): RegExp {
-  const parts = template.split(/\{([a-z_]+)\}/).map((part, index) => {
+  const parts = template.replace(/ \{([a-z_]+)\}/g, (match, name: string) => PLACEHOLDER_TEXT.get(name) === "" ? "" : match).split(/\{([a-z_]+)\}/).map((part, index) => {
     if (index % 2 === 0) return part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const text = PLACEHOLDER_TEXT.get(part);
     if (text === undefined) throw new Error(`no expected text for placeholder {${part}}`);
@@ -82,12 +84,12 @@ function templatePattern(template: string): RegExp {
 describe("session notes prompt adaptations", () => {
   it("preserves relevant skill references and restores their context in every recovery mode", () => {
     for (const recall of [[{ name: "recall" }], []]) {
-      const input = { has: promptCapabilities([{ name: "skill" }, ...recall]) };
+      const input = { has: promptCapabilities([{ name: "skill" }, ...recall]), role: "root" as const };
       for (const rendered of [
         renderSessionNotesGuidance(input),
         renderSessionNotesAutoCompactFallback(input),
       ]) {
-        expect(rendered).toContain('Keep a short "Relevant skills" section');
+        expect(rendered).toContain('a short "Relevant skills" section');
         expect(rendered).toContain("exact IDs of loaded skills that still apply");
         expect(rendered).toContain("one short reason each remains relevant");
         expect(rendered).toContain("Remove skills for completed phases");
@@ -102,16 +104,39 @@ describe("session notes prompt adaptations", () => {
   });
 
   it("names no skill bookkeeping for an agent that cannot load skills, and keeps the design intent", () => {
-    const input = { has: promptCapabilities([{ name: "recall" }]) };
+    const input = { has: promptCapabilities([{ name: "recall" }]), role: "root" as const };
     for (const rendered of [
       renderSessionNotesGuidance(input),
       renderSessionNotesAutoCompactFallback(input),
     ]) {
-      expect(rendered).not.toContain('Keep a short "Relevant skills" section');
+      expect(rendered).not.toContain('"Relevant skills" section');
       expect(rendered).not.toContain("with the `skill` tool");
       expect(rendered).toContain('Keep a clearly labeled "Design intent" section and keep it first');
       expect(rendered).not.toMatch(/ {2}| \n/);
     }
+  });
+
+  it("asks every agent for working state only in the save round, and gives the design intent only to a root conversation", () => {
+    const has = promptCapabilities([{ name: "recall" }, { name: "skill" }]);
+    const root = renderSessionNotesGuidance({ has, role: "root" });
+    const child = renderSessionNotesGuidance({ has, role: "child" });
+    for (const guidance of [root, child]) {
+      expect(guidance).toContain("only in the save round that the runtime asks for before a compaction, not while you work");
+      expect(guidance).toContain("After a reset, recover details from the checkpoint, and durable conversation recall.");
+      expect(guidance).not.toMatch(/incremental|keep your conversation's checkpoint current/i);
+      expect(guidance).toContain("The complete checkpoint is limited to 24,576 UTF-8 bytes");
+      expect(guidance).toContain('a short "Relevant skills" section');
+      expect(guidance).toContain("References hold the durable recall entry IDs");
+      expect(guidance).not.toMatch(/ {2}| \n/);
+    }
+    expect(root).toContain('Keep a clearly labeled "Design intent" section and keep it first');
+    expect(root).not.toContain("Your own checkpoint starts empty");
+    expect(child).not.toContain("Design intent");
+    expect(child).toContain("Your own checkpoint starts empty and holds only what you write in a save round; a fresh context opens with it when it holds content.");
+
+    const childSave = renderSessionNotesAutoCompactFallback({ has, role: "child" });
+    expect(childSave).not.toContain("Design intent");
+    expect(childSave).toContain("save the current state, the next step, and the other sections that changed");
   });
 
   it.skipIf(!existsSync(CODEX_MODELS))("matches the Codex token-budget strings with only the approved substitutions", () => {
@@ -119,7 +144,7 @@ describe("session notes prompt adaptations", () => {
     const source = Schema.decodeUnknownSync(ModelsSchema)(parsed);
     const firstModel = Schema.decodeUnknownSync(ModelSchema)(source.models[0]);
     const tokenBudget = firstModel.model_messages.token_budget;
-    const input = { has: promptCapabilities([{ name: "recall" }, { name: "skill" }]) };
+    const input = { has: promptCapabilities([{ name: "recall" }, { name: "skill" }]), role: "root" as const };
     const rendered = {
       guidance_message: renderSessionNotesGuidance(input),
       auto_compact_fallback_prompt: renderSessionNotesAutoCompactFallback(input),
@@ -132,7 +157,7 @@ describe("session notes prompt adaptations", () => {
   });
 
   it("renders only available recovery capabilities", () => {
-    const input = { has: promptCapabilities([{ name: "recall" }, { name: "skill" }]) };
+    const input = { has: promptCapabilities([{ name: "recall" }, { name: "skill" }]), role: "root" as const };
     const guidance = renderSessionNotesGuidance(input);
     const fallback = renderSessionNotesAutoCompactFallback(input);
 
@@ -142,10 +167,10 @@ describe("session notes prompt adaptations", () => {
       expect(rendered).toContain("recall");
       expect(rendered).not.toMatch(/`notes`|history tool|get_context_remaining|new_context/);
     }
-    expect(guidance).toContain("Keep in References the durable recall entry IDs of every relevant user request");
+    expect(guidance).toContain("References hold the durable recall entry IDs of every relevant user request");
     expect(guidance).not.toContain("Recent session notes");
 
-    const withoutRecall = renderSessionNotesGuidance({ has: promptCapabilities([{ name: "skill" }]) });
+    const withoutRecall = renderSessionNotesGuidance({ has: promptCapabilities([{ name: "skill" }]), role: "root" });
     expect(withoutRecall).not.toContain("recall");
     expect(withoutRecall).toContain("Include important actions and tool calls.");
   });

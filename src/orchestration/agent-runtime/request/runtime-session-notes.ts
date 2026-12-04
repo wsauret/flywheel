@@ -6,6 +6,7 @@ import type { ConversationResources } from "../../session/conversation-records/c
 import type { AgentOptions, HeadlessPrompt } from "../types.js";
 import type { AgentLoopOptions } from "../agent-loop-types.js";
 import type { RequestToolSurfaceOwner } from "./request-tool-surface.js";
+import { checkpointRoleForPurpose } from "./prompt/agent-purpose.js";
 
 /** The conversation's checkpoint owner, or undefined when the run has no durable conversation to keep one for. It
  *  reads and writes nothing until a tool calls it. */
@@ -35,11 +36,12 @@ export function assembleInitialRequestContextWithSessionNotes(
   requestContext: string | undefined,
   checkpoint: AgentLoopOptions["checkpoint"],
   toolSurface: RequestToolSurfaceOwner,
+  purpose: AgentOptions["purpose"],
 ): AgentLoopOptions["initialRequestContext"] {
   if (headlessPrompt?.kind !== "literal" || !checkpoint) return requestContext;
 
   const request = toolSurface.current();
   if (!canUseCheckpoint(true, request.tools)) return requestContext;
 
-  return [requestContext, renderSessionNotesGuidance({ has: request.capabilities })].filter((text) => text !== undefined).join("\n\n");
+  return [requestContext, renderSessionNotesGuidance({ has: request.capabilities, role: checkpointRoleForPurpose(purpose) })].filter((text) => text !== undefined).join("\n\n");
 }

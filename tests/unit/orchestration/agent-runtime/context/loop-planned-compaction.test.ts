@@ -252,6 +252,8 @@ describe("planned agent-loop compaction", () => {
     expect(calls).toEqual(["checkpoint_read", "checkpoint_replace"]);
     expect(capturedMessages).toHaveLength(3);
     expect(JSON.stringify(capturedMessages[2])).toContain("Approved intent: preserve the original request");
+    // A root conversation, which works from no standing brief, keeps its design intent in the save round.
+    expect(JSON.stringify(capturedMessages[1])).toContain("Keep a clearly labeled");
   });
 
   // A reset after an unsaved round opens with no record of the latest work, so a response that saves nothing, or
@@ -315,6 +317,9 @@ describe("planned agent-loop compaction", () => {
     expect(probes).toBe(0);
     if (typeof rounds[0] !== "string" && rounds[0].some((call) => call.name === "probe")) expect(JSON.stringify(history)).toContain("Tool 'probe' denied: this context window is exhausted");
     expect(JSON.stringify(history).split("The checkpoint was not saved").length - 1).toBe(notices);
+    // An agent with a standing brief inherits its design intent, so its save round asks for none (PI-AGENT-151).
+    expect(JSON.stringify(history)).toContain("The current context window is exhausted");
+    expect(JSON.stringify(history)).not.toContain("Keep a clearly labeled");
     // A cut-off save response is asked again with the save notice, not the generic output-limit resume.
     expect(JSON.stringify(history)).not.toContain("output-length limit");
     const opening = history.at(-1);

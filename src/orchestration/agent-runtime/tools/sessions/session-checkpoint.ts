@@ -18,7 +18,7 @@ export function checkpointToolDefinition(kind: CheckpointToolKind): AdvertisedTo
     description: kind === "read"
       ? "Read one section of your checkpoint, or omit section for an overview."
       : kind === "replace"
-        ? "Replace one section of your checkpoint. Read the section first."
+        ? "Replace one section of your checkpoint. Read the section first only when it may hold content you have not seen."
         : "Add one user decision to your checkpoint.",
     inputSchema: {
       type: "object",
