@@ -34,8 +34,8 @@ describe("workflow host handoff authority", () => {
         summary: "done",
         files_modified: ["src/marker.ts"],
       }] }], { executionCwd, projectRoot, reader: fixture([]).projectionReader, workflowId: "s" }, new AbortController().signal)
-      expect(artifactContext).toContain("WORKER")
-      expect(artifactContext).not.toContain("PARENT")
+      expect(artifactContext.currentFiles).toContain("WORKER")
+      expect(artifactContext.currentFiles).not.toContain("PARENT")
     } finally {
       rmSync(projectRoot, { recursive: true, force: true })
     }
