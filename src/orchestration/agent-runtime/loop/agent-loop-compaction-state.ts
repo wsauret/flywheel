@@ -6,7 +6,7 @@ import type { AgentLoopOptions, CompactionInstallation } from "../agent-loop-typ
 import { createTokenEstimationCache, estimateConversationTokens } from "../compaction/token-counter.js";
 import type { PlannedCompactionOperation } from "../compaction/triggers.js";
 import type { CacheRetention, StreamEvent, ServingAttempt } from "../llm/types.js";
-import type { ContentBlock, ConversationMessage } from "../../../infra/providers/llm/conversation/conversation-message.js";
+import type { ContentBlock, ConversationMessage, UnknownFields } from "../../../infra/providers/llm/conversation/conversation-message.js";
 import { redactMessage } from "../../session/conversation/redact-message.js";
 import { turnContextEntry } from "../request/prompt/agent-loop-turn-context.js";
 import { modelRequestRoute, type createActiveRequestContext } from "../request/active-request-context.js";
@@ -20,16 +20,29 @@ import { Log } from "../../../infra/diagnostics/log.js";
 import { DebugLog } from "../../../infra/diagnostics/debug-log.js";
 import { effectiveProactiveTrigger, proactiveCompactionTriggers } from "../compaction/compaction-policy.js";
 import { renderConversationCheckpoint } from "../../session/conversation-records/conversation-checkpoint.js";
+import { CHECKPOINT_SECTIONS, type CheckpointSection } from "../../../infra/definitions/checkpoint-sections.js";
 
 const log = Log.create({ service: "agent-loop" });
 
 const CHECKPOINT_WRITE_TOOLS: ReadonlySet<string> = new Set(["checkpoint_replace", "checkpoint_decide"]);
 // A save round spans at most four requests: one that may only read the checkpoint, and up to three that try to
-// write it. A reset that follows an unsaved round opens a fresh context with no record of the latest work, so a
-// response that saves nothing, or has any checkpoint write refused, is asked again until the bound. The context
-// limit can end the round sooner, through overflow recovery.
+// write it. A reset that follows an unsaved round opens a fresh context with no record of the latest work, so the
+// round is asked again until the bound while no checkpoint write in it succeeded, or while a section whose write
+// was refused in any of its responses has not been written successfully since. The context limit can end the round
+// sooner, through overflow recovery.
 const SAVE_ROUND_REQUESTS = 4;
-const SAVE_RETRY_NOTICE = "<context_window_reminder>\nThe checkpoint was not saved: no `checkpoint_replace` or `checkpoint_decide` call succeeded, or one of them was refused. For each refused write, read its error, shrink the section it names if the checkpoint is over its limit, and send that write again. Save the sections that changed now. Do not continue the task or use other tools in this exhausted context.\n</context_window_reminder>";
+
+function saveRetryNotice(unsaved: readonly CheckpointSection[]): string {
+  const sections = unsaved.length === 0 ? "" : ` Still not saved: ${unsaved.join(", ")}.`;
+  return `<context_window_reminder>\nThe checkpoint save is not complete: no \`checkpoint_replace\` or \`checkpoint_decide\` call succeeded, or a refused write was not sent again successfully.${sections} For each refused write, read its error, shrink the section it names if the checkpoint is over its limit, and send that write again. Save the sections that changed now. Do not continue the task or use other tools in this exhausted context.\n</context_window_reminder>`;
+}
+
+/** The checkpoint section that a write call targets. A replacement of an unknown section targets none. */
+function writtenSection(call: { readonly name: string; readonly input: UnknownFields }): CheckpointSection | undefined {
+  if (call.name === "checkpoint_decide") return "decisions";
+  return CHECKPOINT_SECTIONS.find((section) => section === call.input.section);
+}
+
 const SAVE_ROUND_WHITELIST: ExecutionWhitelist = {
   tools: CHECKPOINT_TOOL_NAMES,
   deniedReason: (toolName) => `Tool '${toolName}' denied: this context window is exhausted and waits for its checkpoint save. Only checkpoint_read, checkpoint_replace, and checkpoint_decide run now. Save the checkpoint; the task continues in the next context.`,
@@ -105,7 +118,8 @@ function openingContent(text: string, images: readonly Extract<ContentBlock, { t
 
 /** Owns the loop's compaction plan and all history replacement side effects. */
 export function createAgentLoopCompactionState(input: CompactionStateInput) {
-  let planned: { operation: PlannedCompactionOperation; requests: number; announced: boolean; unsavedNotice: boolean } | null = null;
+  // `refused` holds the sections whose latest write in the round was refused; `wrote` says whether any write succeeded.
+  let planned: { operation: PlannedCompactionOperation; requests: number; announced: boolean; unsavedNotice: boolean; wrote: boolean; refused: Set<CheckpointSection> } | null = null;
   let idleCache: { key: string; observedAt: number; ttlMs: number } | undefined;
   // The tokens that a reset reopens at: prefix, checkpoint, brief, and recovery
   // text. Each installed reset records it; a run that opens above the trigger
@@ -252,10 +266,11 @@ export function createAgentLoopCompactionState(input: CompactionStateInput) {
         idleCache = undefined;
         input.options.onSystemMessage?.("Idle compaction: saving session notes before the observed prompt cache expires.");
       }
-      planned = { operation, requests: 0, announced: false, unsavedNotice: false };
+      planned = { operation, requests: 0, announced: false, unsavedNotice: false, wrote: false, refused: new Set() };
     },
-    /** Writes the planned checkpoint instruction once, and the notice that a
-     *  response saved nothing before the request that asks again. The loop calls
+    /** Writes the planned checkpoint instruction once, and before the request
+     *  that asks again, the notice that the round has not saved, with the
+     *  sections still unsaved. The loop calls
      *  it at the request boundary after it pins the checkpoint request's surface,
      *  so the `recall` hint names a tool only when that request offers it. A plan
      *  made while parked otherwise reads the surface pinned before the park. */
@@ -263,7 +278,8 @@ export function createAgentLoopCompactionState(input: CompactionStateInput) {
       if (!planned) return;
       if (planned.unsavedNotice) {
         planned.unsavedNotice = false;
-        await input.pushUser(SAVE_RETRY_NOTICE);
+        const { refused } = planned;
+        await input.pushUser(saveRetryNotice(CHECKPOINT_SECTIONS.filter((section) => refused.has(section))));
       }
       if (planned.announced) return;
       planned.announced = true;
@@ -287,19 +303,27 @@ export function createAgentLoopCompactionState(input: CompactionStateInput) {
       return operation;
     },
     /** Settles the plan against the response that answered its instruction.
-     *  The checkpoint is saved when the response served, it made at least one
-     *  checkpoint write, and no checkpoint write was refused: a refused write
-     *  beside a successful one still loses its section. A first response that
+     *  The round, not one response, decides the save: the checkpoint is saved
+     *  when the response served, a checkpoint write in the round succeeded, and
+     *  every section whose write was refused in the round was written
+     *  successfully after its refusal. A `checkpoint_decide` writes the
+     *  decisions section. A first response that
      *  only read the checkpoint keeps the plan for one more response. For a
      *  plan that resets, every later response that did not save, whether it
      *  read again, had a write refused, answered in text only, or failed, is
      *  asked again until the round reaches `SAVE_ROUND_REQUESTS`. An idle plan
      *  keeps its context when it does not save, so it does not ask again. */
-    settle(responseOk: boolean, calls: readonly { name: string; ok: boolean }[]): SettledCompaction | null {
+    settle(responseOk: boolean, calls: readonly { name: string; input: UnknownFields; ok: boolean }[]): SettledCompaction | null {
       if (!planned) return null;
       planned.requests += 1;
-      const writes = calls.filter((call) => CHECKPOINT_WRITE_TOOLS.has(call.name));
-      const saved = responseOk && writes.length > 0 && writes.every((call) => call.ok);
+      for (const call of calls) {
+        if (!CHECKPOINT_WRITE_TOOLS.has(call.name)) continue;
+        const section = writtenSection(call);
+        if (call.ok) planned.wrote = true;
+        if (section && call.ok) planned.refused.delete(section);
+        else if (section) planned.refused.add(section);
+      }
+      const saved = responseOk && planned.wrote && planned.refused.size === 0;
       const firstRead = planned.requests === 1 && responseOk && calls.length > 0 && calls.every((call) => call.name === "checkpoint_read" && call.ok);
       if (!saved && planned.requests < SAVE_ROUND_REQUESTS && (firstRead || planned.operation.kind !== "idle")) {
         planned.unsavedNotice = !firstRead;

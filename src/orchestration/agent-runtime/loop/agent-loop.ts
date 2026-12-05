@@ -709,7 +709,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     }
 
     const okResults = new Set(settled.batch.toolResults.flatMap((result) => result.outcome === "ok" ? [result.toolUseId] : []));
-    const checkpoint = compactionState.settle(outcome.kind === "ok", toolCalls.map((call) => ({ name: call.name, ok: okResults.has(call.id) })));
+    const checkpoint = compactionState.settle(outcome.kind === "ok", toolCalls.map((call) => ({ name: call.name, input: call.input, ok: okResults.has(call.id) })));
     if (checkpoint) {
       await compactionState.applyCheckpoint(checkpoint, requestSignal, interruptSignal);
       const end = await afterPlannedCompaction(checkpoint.operation, interruptSignal, requestSignal);

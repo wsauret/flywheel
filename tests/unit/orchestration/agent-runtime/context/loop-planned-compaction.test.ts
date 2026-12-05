@@ -257,24 +257,40 @@ describe("planned agent-loop compaction", () => {
   });
 
   // A reset after an unsaved round opens with no record of the latest work, so a response that saves nothing, or
-  // has any checkpoint write refused, is asked again, and the round resets unsaved only at its bound of four
-  // responses. An empty round answers in text only; a "fail" round is a failed provider response.
+  // leaves a section whose write was refused unsaved, is asked again, and the round resets unsaved only at its bound
+  // of four responses. An empty round answers in text only; a "fail" round is a failed provider response. The owner
+  // refuses every value that holds REFUSED, as it refuses a checkpoint over its limit.
+  const REFUSED = "over the limit";
   const probe = { id: "probe", name: "probe", input: {} };
   const read = { id: "read", name: "checkpoint_read", input: {} };
   const save = { id: "save", name: "checkpoint_replace", input: { section: "currentState", value: "saved state" } };
-  const refusedSave = { id: "refused", name: "checkpoint_replace", input: { section: "noSuchSection", value: "saved state" } };
+  const refusedSave = { id: "refused", name: "checkpoint_replace", input: { section: "currentState", value: REFUSED } };
+  const refusedTail = [
+    refusedSave,
+    { id: "refused-next", name: "checkpoint_replace", input: { section: "nextStep", value: REFUSED } },
+    { id: "refused-skills", name: "checkpoint_replace", input: { section: "relevantSkills", value: [{ id: "implementation", reason: REFUSED }] } },
+  ];
+  const savedTail = [
+    save,
+    { id: "save-next", name: "checkpoint_replace", input: { section: "nextStep", value: "next" } },
+    { id: "save-skills", name: "checkpoint_replace", input: { section: "relevantSkills", value: [{ id: "implementation", reason: "Code remains." }] } },
+  ];
+  const decide = { id: "decide", name: "checkpoint_decide", input: { date: "2026-12-04", words: "Keep it.", replaces: null } };
   const SAVED = "Continue the task from the checkpoint above.";
   const UNSAVED = "This reset came before a checkpoint save, so the checkpoint above may not include the latest work. Then continue the task.";
+  const TAIL_UNSAVED = "Still not saved: currentState, nextStep, relevantSkills.";
   test.each([
-    ["saves", [[probe, save]], 0, SAVED],
-    ["reads twice, then saves", [[read], [read], [save]], 1, SAVED],
-    ["has its write refused, then saves", [[refusedSave], [save]], 1, SAVED],
-    ["saves one write beside a refused one, then saves", [[save, refusedSave], [save]], 1, SAVED],
-    ["answers in text only, then saves", [[], [save]], 1, SAVED],
-    ["reads, answers in text only, then saves", [[read], [], [save]], 1, SAVED],
-    ["fails, then saves", ["fail", [save]], 1, SAVED],
-    ["writes nothing", [[probe], [], [read], [probe]], 3, UNSAVED],
-    ["is cut off three times, then answers in text only", ["cut", "cut", "cut", []], 3, UNSAVED],
+    ["saves", [[probe, save]], [], SAVED],
+    ["reads twice, then saves", [[read], [read], [save]], [""], SAVED],
+    ["has its write refused, then saves", [[refusedSave], [save]], ["Still not saved: currentState."], SAVED],
+    ["saves one write beside a refused one of the same section, then saves", [[save, refusedSave], [save]], ["Still not saved: currentState."], SAVED],
+    ["has three writes refused, saves another section, then resends them", [refusedTail, [decide], savedTail], [TAIL_UNSAVED, TAIL_UNSAVED], SAVED],
+    ["has three writes refused and only saves another section", [refusedTail, [decide], [decide], [decide]], [TAIL_UNSAVED, TAIL_UNSAVED, TAIL_UNSAVED], UNSAVED],
+    ["answers in text only, then saves", [[], [save]], [""], SAVED],
+    ["reads, answers in text only, then saves", [[read], [], [save]], [""], SAVED],
+    ["fails, then saves", ["fail", [save]], [""], SAVED],
+    ["writes nothing", [[probe], [], [read], [probe]], ["", "", ""], UNSAVED],
+    ["is cut off three times, then answers in text only", ["cut", "cut", "cut", []], ["", "", ""], UNSAVED],
   ] as const)("a save round that %s runs only the checkpoint tools and opens the reset with its save state", async (_case, rounds, notices, recovery) => {
     let stored: ConversationCheckpoint | undefined = { ...emptyConversationCheckpoint(), currentState: "earlier state" };
     const notes = withSessionNotes(new RequestToolMap([["probe", {
@@ -282,7 +298,11 @@ describe("planned agent-loop compaction", () => {
       execute: async () => { probes++; return { content: "probed", outcome: "ok", terminate: false }; },
     }]]), {
       read: async () => stored,
-      replace: async (section, value) => { stored = { ...stored ?? emptyConversationCheckpoint(), [section]: value }; return stored; },
+      replace: async (section, value) => {
+        if (JSON.stringify(value).includes(REFUSED)) throw new Error("The checkpoint is over its limit.");
+        stored = { ...stored ?? emptyConversationCheckpoint(), [section]: value };
+        return stored;
+      },
       decide: async () => stored ?? emptyConversationCheckpoint(),
     });
     let probes = 0;
@@ -316,7 +336,10 @@ describe("planned agent-loop compaction", () => {
     expect(unsavedResets).toEqual(recovery === UNSAVED ? [["context reset without a checkpoint save", { sessionId: "save-round", kind: "manual", requests: 4 }]] : []);
     expect(probes).toBe(0);
     if (typeof rounds[0] !== "string" && rounds[0].some((call) => call.name === "probe")) expect(JSON.stringify(history)).toContain("Tool 'probe' denied: this context window is exhausted");
-    expect(JSON.stringify(history).split("The checkpoint was not saved").length - 1).toBe(notices);
+    // Each retry notice names the sections whose writes were refused and are still unsaved.
+    const retryNotices = history.flatMap((message) => message.kind === "user" && typeof message.content === "string" && message.content.includes("The checkpoint save is not complete")
+      ? [/Still not saved: [^.]*\./.exec(message.content)?.[0] ?? ""] : []);
+    expect(retryNotices).toEqual([...notices]);
     // An agent with a standing brief inherits its design intent, so its save round asks for none (PI-AGENT-151).
     expect(JSON.stringify(history)).toContain("The current context window is exhausted");
     expect(JSON.stringify(history)).not.toContain("Keep a clearly labeled");
