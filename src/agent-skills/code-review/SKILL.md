@@ -30,7 +30,7 @@ Reviewer dispatch is mandatory for every target above the no-reviewer tier, and 
 
 ## Determine the review target
 
-1. Read the request or settled design. Record required behavior, non-goals, constraints, acceptance criteria, and applicable project context paths. Find the authorities that bind the change: read the root instructions file and the instructions file or README nearest to each changed path, and follow each authority they name for the changed area. Skip a document marked superseded or draft. Record the binding authorities as project context paths. When the repository names none, the request or settled design is the only intent source; search no further. If no intent source exists, report that blocker instead of inventing intent. The target is a first draft: the implementation recorded where it deviated from the plan or assignment, and the dispatching agent revises it into the design after this review. Reviewers therefore check the draft against the design as well as for defects and classify each recorded deviation and each discrepancy as consistent with the design or as drift, with evidence. Reviewers report; the dispatching agent decides acceptance.
+1. Read the request or settled design. Record required behavior, non-goals, constraints, acceptance criteria, and applicable project context paths. Find the authorities that bind the change: read the root instructions file and the instructions file or README nearest to each changed path, and follow each authority they name for the changed area. Skip a document marked superseded or draft. Record the binding authorities as project context paths. When the repository names none, the request or settled design is the only intent source; search no further. If no intent source exists, report that blocker instead of inventing intent. The target is a first draft: the implementation recorded where it deviated from the plan or assignment, and the dispatching agent revises it into the design after this review. Reviewers report; the dispatching agent decides acceptance.
 2. Get the actual diff. A directory listing, file list, or implementation report is not a diff. When branch diff data is unavailable or includes unrelated concurrent work, use the current task's tracked changed files and tool write evidence, and state that limitation. For a plan target, read the complete plan instead.
 3. Read changed files where hunks hide context. Trace changed public surfaces through callers, imports, registrations, and tests. Inspect deletions for live paths whose logic disappeared rather than moved.
 4. Apply `elegance-review-principles` first and throughout. Additional specialist reviewers add constraints; they do not replace this method, severity model, or result contract.
@@ -98,21 +98,21 @@ Investigate ambiguous runtime evidence within the review budget. If an acceptanc
 
 ## Synthesize
 
-Extract and validate every finding, then deduplicate by failure meaning rather than wording. Corroboration does not raise severity. Preserve the strongest concrete evidence and one complete failure statement.
+Extract and validate every finding, then deduplicate by failure meaning rather than wording. Preserve the strongest concrete evidence and one complete failure statement.
 
-Use these severities:
+A reviewer hunts; it does not judge. Treat each finding as a lead, and give no weight to the severity, priority, or urgency that the reviewer assigned or to the size of its proposed fix. Rank each finding yourself: how a person or an external producer reaches the case, how often, what breaks, and what the fix costs against the intent. A real finding about a rare or unreachable case ranks low or is dropped, whatever the reviewer called it. Check a finding against the code only as far as your decision needs; one that would drive a large or risky change gets a focused look first.
+
+Your ranking uses these severities:
 
 - **P1:** blocks acceptance because required behavior is broken, reachable regression or data loss exists, a security boundary fails, or a required criterion is unmet.
 - **P2:** a concrete defect or structural debt that must be corrected now, including missing tests for changed behavior or an unsafe assumption with a real trigger.
-- **P3:** a bounded correctness or elegance improvement with concrete evidence. Drop style preferences, hypothetical hardening, optional robustness, and changes with no behavioral or structural consequence.
+- **P3:** a bounded correctness or elegance improvement with concrete evidence.
 
 ## Remedy arbitration
 
 Explicit requirements and verified correctness, security, data-integrity, performance, and runtime constraints are hard gates. Among remedies that satisfy those gates, choose the simplest feature-complete correction with the fewest owners, states, layers, abstractions, and failure branches.
 
-Do not union reviewer fixes or count votes. When several findings share one structural cause, emit one root finding and one correction. Keep independent failures separate.
-
-A reviewer's proposal that adds scope or a larger design is a hypothesis under the approved design's evidence bar: a causal link to an approved outcome in the smallest sufficient form. A recommendation alone earns no scope.
+Do not union reviewer fixes or count votes. A reviewer's proposal that adds scope or a larger design earns no scope by itself: it needs a causal link to an approved outcome, in the smallest sufficient form.
 
 ## Drift arbitration
 
@@ -129,9 +129,9 @@ Conclude with one of:
 - `Clean:` the reviewed target and evidence when no actionable finding remains.
 - `Blocked:` the missing intent, diff, repository access, or decisive evidence and the narrowest action that unblocks review.
 
-After the result, list under `Set aside:` each P1 or P2 finding that you rejected or deferred, with a one-line reason; omit dropped P3 findings.
+After the result, list under `Set aside:` each finding that a reviewer rated P1 or P2 and that you dropped, deferred, or downgraded, with a one-line reason.
 
-P1 findings block acceptance. For a review-only request, report and stop without editing. When the original request authorizes implementation, resume that task after the review result is complete: fix valid findings and verify each correction with the smallest complete check. A change gets one review. Verify the fixes instead of reviewing the change again: fixing findings, however many and however structural, never starts another review. A correction that replaces the reviewed design, such as a reshape in the `design` skill, is a new change with its own review under the same size rule. A fix for a review finding is never such a correction.
+P1 findings block acceptance. For a review-only request, report and stop without editing. When the original request authorizes implementation, resume that task after the review result is complete: fix the findings that your ranking keeps and verify each correction with the smallest complete check. A change gets one review. Verify the fixes instead of reviewing the change again. A correction that replaces the reviewed design, such as a reshape in the `design` skill, is a new change with its own review under the same size rule. A fix for a review finding is never such a correction.
 
 Group actionable findings by shared structural cause, not by file. Fix the structure once, then re-evaluate the remaining findings, which often dissolve. Do not apply reviewer fixes as isolated patches.
 

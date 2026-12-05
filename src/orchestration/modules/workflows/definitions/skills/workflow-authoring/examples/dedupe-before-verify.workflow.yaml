@@ -65,4 +65,4 @@ phases:
         reason: { type: string, description: The evidence that decided it. }
   - phase: report
     reads: [finders]
-    brief: List the real bugs with their evidence, and merge two that are one defect on different lines. Then list the bugs judged not real, each with its reason. Then list the duplicates that the finders output dropped, each with its reason.
+    brief: List the real bugs with their evidence, ranked by how a person reaches each scenario and what breaks, and merge two that are one defect on different lines. Then list the bugs judged not real, each with its reason. Then list the duplicates that the finders output dropped, each with its reason.

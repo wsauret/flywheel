@@ -167,7 +167,7 @@ describe("system prompt of an unattended chat", () => {
   // PI-AGENT-126: an unattended run reviews under the chat's rule, whose size the code-review skill alone states
   // (ARCH-AGENCY-031); a tree that cannot load that skill or dispatch a reviewer gets no review step.
   test("reviews a change that the code-review skill sizes for review only while a reviewer can run, where other prompts state no such step", async () => {
-    const REVIEW = "- After a change that the `code-review` skill's description says needs review, load it and run one review against the request, then fix each valid finding and verify each fix. Do not review the change again.";
+    const REVIEW = "- After a change that the `code-review` skill's description says needs review, load it and run one review against the request. Give no weight to the severity or priority that a reviewer assigned: rank each finding yourself by how a person reaches it, what breaks, and what the fix costs against the request, then fix each finding that your ranking keeps and verify each fix. Do not review the change again.";
     const prompt = async (purpose: AgentPurpose, options: RequestOptions = {}) => (await request(purpose, options)).parts.map((part) => part.text).join("\n");
 
     expect(await prompt(UNATTENDED)).toContain(REVIEW);

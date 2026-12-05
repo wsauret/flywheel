@@ -80,7 +80,7 @@ Flywheel publishes a change without first stopping to ask for review, and the us
 
 ## PI-AGENT-070: A publication report states its deviations, proof, and gaps
 
-The chat reply that reports a publication ends with the changes from the approved design and their reasons, the proof that the change works, and what that proof does not cover. That last part names what the checks and the review did not exercise, the material choices the agent made where the design was silent, and each P1 or P2 finding set aside with its reason. When the agent cannot say what its checks would miss, it says so and recommends that the user review the change. A pull request that Flywheel opens gives the same content in its description.
+The chat's publication reply ends with each design change and its reason, the proof that the change works, and what that proof does not cover. That last part names what the checks and the review did not exercise and the choices the agent made where the design was silent. It also names each finding a reviewer rated P1 or P2 that the agent set aside or downgraded, and why. An agent that cannot say what its checks miss says so and asks the user to review the change. A pull request from Flywheel repeats this in its description.
 
 ## PI-AGENT-055: Agents explain their work in conversation
 
@@ -528,7 +528,7 @@ Flywheel reviews a chat in the background for learning worth saving. It does not
 
 ## PI-AGENT-126: Review effort follows recorded yield
 
-Review effort follows recorded yield. An agent's own code change of at most 1,500 changed lines gets no reviewer, also when a risk trigger matches: its author checks it against the intent with fresh verification. A larger change gets one review, never skipped, in a chat and an unattended run alike, and risk triggers add specialists only to it. A review that a person asks for always runs. The author fixes and verifies each valid finding, with no second review. A correction that replaces the reviewed design is a new change; a fix for a finding never is.
+An agent's own code change of at most 1,500 changed lines gets no reviewer, also when a risk trigger matches: its author checks it against the intent with fresh verification. A larger change gets one review, never skipped, in a chat and an unattended run alike; risk triggers add specialists only to it. A review that a person asks for always runs. The author ranks each finding itself, ignoring reviewer severity, and fixes and verifies those it keeps, with no second review. A correction that replaces the reviewed design is a new change; a fix for a finding never is.
 
 ## PI-AGENT-040: Learned skills never duplicate or change built-in skills
 

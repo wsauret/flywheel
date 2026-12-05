@@ -70,7 +70,7 @@ For each reviewer response:
 Walk the combined findings and group those describing the same issue; reviewers may phrase a shared concern differently. Group by meaning, not by string match.
 
 For each group:
-- Take max severity (P1 > P2 > P3) from concrete impact. Corroboration does not promote severity or authority; a P3 that three reviewers flagged is still a P3.
+- Assign the group's severity yourself from its reachable impact: how a person or an external producer reaches the case, how often, and what breaks. The severity that a reviewer assigned carries no weight. Corroboration does not promote severity or authority; a finding that you rank P3 stays a P3 when three reviewers flagged it.
 - Merge the Failure evidence into one complete statement of intent, observation, and consequence. Preserve the leading principle name from the four-slot format.
 - Separate the claimed constraint from each proposed Fix. A specialist owns evidence in its domain, not the architecture of the remedy; every Fix remains a candidate hypothesis until mechanism verdicts and constraint triage settle the evidence.
 

@@ -222,7 +222,7 @@ describe("the workflow-authoring examples", () => {
   // that must see what a later round of a repeat dropped as seen.
   const SEES = {
     "adversarial-quorum.workflow.yaml": {},
-    "build-review-loop.workflow.yaml": { triage: ["quality", "elegance", "checks"], verify: ["build", "triage"], refix: ["verify"] },
+    "build-review-loop.workflow.yaml": { triage: ["quality", "elegance"], fix: ["checks", "triage"], verify: ["build", "triage"], refix: ["verify"] },
     "curated-variants.workflow.yaml": { compare: ["variants"] },
     "dedupe-before-verify.workflow.yaml": { report: ["finders", "judge", "dropped"] },
     "judge-panel.workflow.yaml": { judges: ["drafts"], synthesize: ["drafts", "judges"] },

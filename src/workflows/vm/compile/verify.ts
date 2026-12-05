@@ -174,8 +174,10 @@ function syntheticHandoff(
     if (candidate.kind === "list" && candidate.source.nodeId === node.id) {
       handoff[candidate.source.field] = sampleItems(candidate, items);
     }
+    // A later list can run over the field that an `if` tests, and its sampled
+    // items are already empty or not empty as the condition needs.
     if ((candidate.kind === "agent" || candidate.kind === "phase" || candidate.kind === "list") && candidate.condition?._tag === "field" && candidate.condition.nodeId === node.id) {
-      handoff[candidate.condition.field] = positive ? "present" : "";
+      handoff[candidate.condition.field] ??= positive ? "present" : "";
     }
   }
   if (node.kind === "agent") {

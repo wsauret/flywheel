@@ -159,7 +159,8 @@ describe("buildSystemPrompt -- chat", () => {
     expect(result).toContain("otherwise review it yourself against the intent");
     expect(result).not.toMatch(/\d+ changed lines/);
     expect(result).not.toContain("trivial edits");
-    expect(result).toContain("fix valid findings, and verify each fix with the narrowest check that proves it");
+    expect(result).toContain("give no weight to the severity or priority that the review assigned, rank each finding yourself by how a person reaches it, what breaks, and what the fix costs against the intent, fix the findings that your ranking keeps, and verify each fix with the narrowest check that proves it");
+    expect(result).toContain("each finding that the review rated P1 or P2 and that you set aside or downgraded, with its reason.");
     // The first-draft revision rule has one home: the first-draft commitment.
     expect(result.match(/realign what missed it/g)).toHaveLength(1);
     // Each route's own result contract carries the deviations, so the rule names no carrier (ARCH-AGENCY-021).

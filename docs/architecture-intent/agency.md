@@ -100,7 +100,7 @@ Because: Self-approval and evaluators tuned to agree turn evaluation into an und
 
 ## ARCH-AGENCY-023: Reviewers classify drift and the intent holder decides
 
-Review runs on the first draft with the design, its constraints, and the recorded deviations. It reports each deviation and discrepancy as consistent with the design or as drift, with evidence, beside defects, and never decides acceptance. The intent holder disposes of every finding against the design and the original request, keeps what serves the intent, realigns what misses it, and fixes defects alongside.
+Review runs on the first draft with the design, its constraints, and the recorded deviations. It reports each deviation and discrepancy as consistent with the design or as drift, with evidence, beside defects, and never decides acceptance. The intent holder disposes of every finding against the design and the original request, keeps what serves the intent, realigns what misses it, and fixes defects alongside. A reviewer's severity and priority carry no weight: the intent holder ranks each finding itself from its reachable impact and the intent, and a real finding can stand unfixed.
 Because: Only the intent holder can judge whether a deviation serves the intent better than the plan did.
 Not: Reviewers that accept or reject deviations on their own authority.
 

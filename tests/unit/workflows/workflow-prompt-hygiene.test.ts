@@ -86,6 +86,12 @@ describe("workflow prompt hygiene", () => {
       body = await readSkill("code-review");
     });
 
+    // PI-AGENT-126, ARCH-AGENCY-023: the synthesizer ranks each finding itself; a reviewer's severity carries no weight.
+    it("ranks each finding itself instead of taking the reviewer's severity", () => {
+      expect(body).toContain("A reviewer hunts; it does not judge. Treat each finding as a lead, and give no weight to the severity, priority, or urgency that the reviewer assigned or to the size of its proposed fix.");
+      expect(body).toContain("each finding that a reviewer rated P1 or P2 and that you dropped, deferred, or downgraded");
+    });
+
     it("investigates ambiguous or unverified evidence before handoff", () => {
       expect(body).toMatch(/investigate ambiguous, incomplete, or unverified evidence/i);
       expect(body).toMatch(/targeted commands or mechanism verification/i);

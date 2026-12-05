@@ -278,7 +278,7 @@ Attempts that wait on no other run at the same time. Declare `guardrails.max_par
 {{else}}
 - Lens-diverse verify: named agents that each review through a distinct lens, which catch what identical agents miss.
 {{end}}
-- Build until verified: a build, the review that the review method sizes, a check of each finding, a triage by cause, and at most two rounds of fix and verify.
+- Build until verified: a build, the review that the review method sizes, a ranked triage by cause, a check of each kept cause, and at most two rounds of fix and verify.
 {{if:subagent&type:reviewer-quality&type:reviewer-elegance&type:implementer}}
   Copy `examples/build-review-loop.workflow.yaml`. A unit that the review method calls small needs no workflow: give it to one implementer subagent, which its gates validate.
 {{end}}
