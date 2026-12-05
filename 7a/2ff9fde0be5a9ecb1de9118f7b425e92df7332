@@ -1,0 +1,18 @@
+src/orchestration/agent-runtime/loop/agent-loop-compaction-state.ts
+  h_4b47e9e4a8b456 9,23,29-32,34-45,121-122,269,271-273,281-282,306-310,316,319-326
+src/orchestration/agent-runtime/loop/agent-loop.ts
+  h_4b47e9e4a8b456 712
+tests/unit/orchestration/agent-runtime/context/loop-planned-compaction.test.ts
+  h_4b47e9e4a8b456 260-263,267-278,281,283-293,301-305,339-342
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7a2ff9fde0be5a9ecb1de9118f7b425e92df7332",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
