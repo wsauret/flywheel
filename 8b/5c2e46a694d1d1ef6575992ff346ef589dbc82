@@ -1,0 +1,50 @@
+docs/architecture-intent/agency.md
+  h_4b47e9e4a8b456 103
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 83,531
+src/agent-skills/code-review/SKILL.md
+  h_4b47e9e4a8b456 33,101,103-105,109,115,132,134
+src/agent-skills/design/SKILL.md
+  h_4b47e9e4a8b456 82,84
+src/agent-skills/references/reviewer-protocol.md
+  h_4b47e9e4a8b456 73
+src/infra/definitions/agent-assets/system-prompt.md
+  h_4b47e9e4a8b456 27
+src/orchestration/agent-runtime/request/prompt/model-chat-body.ts
+  h_4b47e9e4a8b456 383
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/SKILL.md
+  h_4b47e9e4a8b456 281
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/examples/build-review-loop.workflow.yaml
+  h_4b47e9e4a8b456 14-21,94-95,97,105,108,110-118,122-123,138
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/examples/dedupe-before-verify.workflow.yaml
+  h_4b47e9e4a8b456 68
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/examples/lens-review.workflow.yaml
+  h_4b47e9e4a8b456 45
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/references/implement-briefs.md
+  h_4b47e9e4a8b456 56
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/references/review-briefs.md
+  h_4b47e9e4a8b456 19
+src/workflows/vm/compile/verify.ts
+  h_4b47e9e4a8b456 177-178,180
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 1258
+tests/integration/orchestration/workflow-authoring-examples.test.ts
+  h_4b47e9e4a8b456 225
+tests/unit/orchestration/agent-runtime/request/prompt/system-prompt-assembler.test.ts
+  h_4b47e9e4a8b456 162-163
+tests/unit/orchestration/agent-runtime/request/unattended-chat-prompt.test.ts
+  h_4b47e9e4a8b456 170
+tests/unit/workflows/workflow-prompt-hygiene.test.ts
+  h_4b47e9e4a8b456 89-94
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "8b5c2e46a694d1d1ef6575992ff346ef589dbc82",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
