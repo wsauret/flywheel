@@ -9,6 +9,9 @@ import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sq
 import type { ConversationEntry, MessageEntry } from "../../../../src/orchestration/session/conversation/conversation-entry-types"
 import { forkConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-fork"
 import { ConversationTreeStorage } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-storage"
+import { chatEntriesFacts } from "../../../../src/orchestration/session/conversation/conversation-facts"
+import { PROJECT_STATE_MAX_BYTES } from "../../../../src/orchestration/app-service/project-state/project-state-protocol"
+import { closeFixtures, fixture } from "../app-service/_project-state-worker-fixture"
 
 const SOURCE_ID = "source-conversation"
 const DESTINATION_ID = "destination-conversation"
@@ -43,9 +46,10 @@ beforeEach(() => {
   timestamp = 0
 })
 
-afterEach(() => {
+afterEach(async () => {
   store.close()
   fs.rmSync(baseDir, { recursive: true, force: true })
+  await closeFixtures()
 })
 
 describe("forkConversationTree", () => {
@@ -142,6 +146,53 @@ describe("forkConversationTree", () => {
     expect((await copied.getPathToRoot(await copied.getLeafId())).map((entry) => entry.id)).toEqual(["root", "answer", "next"])
     copied.dispose()
     source.dispose()
+  })
+
+  test("a fork of a branch larger than a state response stores bounded facts that read back through the state client", async () => {
+    const fx = await fixture()
+    const sourceSessionId = await fx.manager.createChat({ name: "long", initialState: "inactive" })
+    const source = await fx.manager.read(sourceSessionId)
+    if (source?.kind !== "chat") throw new Error("expected chat")
+    const tree = await ConversationTreeStorage.open({ conversationId: source.conversationId, sessionId: sourceSessionId, store: asAsyncEventReadSurface(fx.store), writer: asAsyncEventWriter(fx.store) })
+    const filler = "x".repeat(160 * 1024)
+    const entries: ConversationEntry[] = []
+    for (let index = 0; entries.length * filler.length <= PROJECT_STATE_MAX_BYTES; index += 1) {
+      const parentId = entries.at(-1)?.id ?? null
+      entries.push(index % 2 === 0
+        ? message(`e${index}`, parentId, { kind: "user", content: filler })
+        : message(`e${index}`, parentId, { kind: "assistant", content: [{ type: "text", text: filler }], reasoningTokens: index }))
+    }
+    for (let start = 0; start < entries.length; start += 8) expect((await tree.appendEntries(entries.slice(start, start + 8))).kind).toBe("committed")
+    tree.dispose()
+
+    const forkId = await fx.manager.forkChat(sourceSessionId)
+    const fork = await fx.manager.read(forkId)
+    if (fork?.kind !== "chat") throw new Error("expected fork")
+    const stored = fx.store.read({ aggregateId: `conversation:${fork.conversationId}`, types: ["chat.entries.appended"] })
+    expect(stored.length).toBeGreaterThan(1)
+    expect(stored.every((fact) => Buffer.byteLength(JSON.stringify(fact.payload)) < 512 * 1024)).toBe(true)
+    const copied = await ConversationTreeStorage.open({ conversationId: fork.conversationId, sessionId: forkId, store: fx.client })
+    try {
+      const capture = await copied.captureCommittedActiveBranch()
+      expect(capture.degraded).toBe(false)
+      expect(capture.entries).toEqual(entries)
+    } finally {
+      copied.dispose()
+    }
+  })
+
+  test("a split never separates a compaction from the context-reset opening that follows it", () => {
+    const filler = "x".repeat(200 * 1024)
+    const compactedAt = now()
+    const entries: ConversationEntry[] = [
+      message("root", null, { kind: "user", content: filler }),
+      { kind: "compaction", id: "compact", parentId: "root", timestamp: compactedAt, sourceLeafId: "root", summary: "summary", retainedMessages: [], tokensBefore: 100, tokensAfter: 10 },
+      { kind: "message", id: "opening", parentId: "compact", timestamp: compactedAt, message: { kind: "user", content: filler } },
+      { kind: "message", id: "brief", parentId: "opening", timestamp: compactedAt, message: { kind: "user", content: filler } },
+      message("later", "brief", { kind: "user", content: filler }),
+    ]
+    const batches = chatEntriesFacts(DESTINATION_ID, entries).flatMap((fact) => fact.type === "chat.entries.appended" ? [fact.payload.entries.map((entry) => entry.id)] : [])
+    expect(batches).toEqual([["root", "compact", "opening", "brief"], ["later"]])
   })
 
   test("rejects a branch-visible degraded record before creating the destination", async () => {

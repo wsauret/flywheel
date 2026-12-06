@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { pack } from "msgpackr"
-import { decodeProjectStateRequest, decodeProjectStateResponse, decodeProjectStateMessage, decodeProjectStateStartupStep, encodeProjectStateResponse, encodeProjectStateStartupStep } from "../../../../../src/orchestration/app-service/project-state/project-state-protocol.js"
+import { decodeProjectStateRequest, decodeProjectStateResponse, decodeProjectStateMessage, decodeProjectStateStartupStep, encodeProjectStateResponse, encodeProjectStateStartupStep, encodeProjectStateStoredChunks, PROJECT_STATE_MAX_BYTES } from "../../../../../src/orchestration/app-service/project-state/project-state-protocol.js"
 
 /** A response frame built by hand, for bodies that typed code cannot encode. */
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: a msgpack body that typed code cannot encode
@@ -9,6 +9,14 @@ function responseFrame(id: number, body: unknown): Uint8Array {
 }
 
 describe("project state protocol", () => {
+  test("splits a stored-fact broadcast into ordered chunks within the budget, and sends a larger fact alone", () => {
+    const fact = (position: number, bytes: number) => ({ id: `f${position}`, aggregateId: "a", type: "t", version: 1, timestamp: 1, actor: "x", sessionId: "s", position, seq: position, payload: { text: "x".repeat(bytes) } })
+    const third = PROJECT_STATE_MAX_BYTES / 3
+    const chunks = encodeProjectStateStoredChunks([fact(1, third), fact(2, third), fact(3, third), fact(4, PROJECT_STATE_MAX_BYTES), fact(5, 10)])
+    expect(chunks.map((chunk) => chunk.events.map((event) => event.position))).toEqual([[1, 2], [3], [4], [5]])
+    expect(chunks.filter((chunk) => chunk.events[0]?.position !== 4).every((chunk) => pack(chunk).byteLength <= PROJECT_STATE_MAX_BYTES)).toBe(true)
+    expect(encodeProjectStateStoredChunks([])).toEqual([{ flywheel: "state.stored", events: [] }])
+  })
   test("carries a startup step id across structured clone and refuses a step the catalog does not hold", () => {
     const reached = { step: "stored-facts", pass: { label: "memory facts", step: 1, total: 2 } } as const
     for (const step of [reached, { step: "sessions" } as const]) expect(decodeProjectStateStartupStep(structuredClone(encodeProjectStateStartupStep(step)))).toEqual(step)

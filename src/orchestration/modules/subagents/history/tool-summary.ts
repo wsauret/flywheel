@@ -143,16 +143,22 @@ export function createSubagentToolSummaryReader(reader: AsyncEventStateReadSurfa
 
   /** The paused calls whose conversations appended entries after
    *  `afterPosition`, through `upperPosition`: one read of the entries
-   *  committed in that range, routed to their calls by conversation. */
+   *  committed in that range, routed to their calls by conversation. Only
+   *  each fact's aggregate routes a call, so the pages defer their content:
+   *  a large write in another conversation, such as a fork's copy, loads no
+   *  tool content here. */
   async function movedPausedCalls(afterPosition: number, upperPosition: number): Promise<Set<string>> {
-    const slice = await reader.readSlice({
-      aggregatePrefix: "conversation:", types: ["chat.entries.appended"], afterPosition, beforePosition: upperPosition + 1,
-    }, true)
+    const query = { aggregatePrefix: "conversation:", types: ["chat.entries.appended"] }
     const moved = new Set<string>()
-    for (const fact of slice.facts) {
-      for (const toolUseId of pausedToolUseIdsByConversation.get(fact instanceof CorruptEventRowError ? fact.row.aggregateId : fact.aggregateId) ?? []) moved.add(toolUseId)
+    let cursor = afterPosition
+    for (;;) {
+      const page = await reader.readPage(query, upperPosition, cursor, true, "deferred")
+      for (const fact of page.facts) {
+        for (const toolUseId of pausedToolUseIdsByConversation.get(fact instanceof CorruptEventRowError ? fact.row.aggregateId : fact.aggregateId) ?? []) moved.add(toolUseId)
+      }
+      if (page.continuationPosition === null) return moved
+      cursor = page.continuationPosition
     }
-    return moved
   }
 }
 

@@ -7,6 +7,8 @@ import { asAsyncEventReadSurface, type LocalSqliteEventStore } from "../../../..
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { createTranscriptSearch, type TranscriptSearchService } from "../../../../../src/orchestration/session/conversation-records/transcript-search.js"
 import { acquireConversationSearchIndex, type ConversationSearchIndex } from "../../../../../src/infra/substrate/store/conversation-fts.js"
+import { PROJECT_STATE_MAX_BYTES } from "../../../../../src/orchestration/app-service/project-state/project-state-protocol.js"
+import { closeFixtures, fixture } from "../../app-service/_project-state-worker-fixture.js"
 
 let tmpDir: string
 let store: LocalSqliteEventStore
@@ -60,6 +62,7 @@ afterEach(async () => {
   await index.dispose()
   store.close()
   fs.rmSync(tmpDir, { recursive: true, force: true })
+  await closeFixtures()
 })
 
 describe("transcript search for people", () => {
@@ -248,5 +251,26 @@ describe("chat search", () => {
     expect(alpha?.excerpt?.text.startsWith("PR 5132 is green and waits on review.")).toBe(true)
     expect(alpha?.excerpt?.text.length).toBeLessThanOrEqual(303)
     expect(beta).toMatchObject({ lastActivityAt: 3_019, excerpt: { source: "final", text: "The graph review found two issues." } })
+  })
+
+  test("chats whose newest batches together pass a state response are described one chat, then one batch, at a time", async () => {
+    const own = store
+    const fx = await fixture()
+    store = fx.store
+    try {
+      await index.dispose()
+      index = acquireConversationSearchIndex(path.join(tmpDir, "state-search.sqlite"), asAsyncEventReadSurface(fx.store), [])
+      search = createTranscriptSearch({ index, source: fx.client, sessions: async () => sessions })
+      const large = "x".repeat(PROJECT_STATE_MAX_BYTES / 2)
+      append("conv-alpha", [user("a1", null, "graph alpha"), assistant("a2", "a1", `Alpha is done. ${large}`)], 1_000)
+      append("conv-beta", [user("b1", null, "graph review"), assistant("b2", "b1", "The graph review found two issues.")], 2_000)
+      append("conv-beta", [toolCall("b3", "b2", large)], 3_000)
+      append("conv-beta", [toolResult("b4", "b3", "call-b3", large)], 4_000)
+      const { chats } = await search.findChats({ query: "graph", exclude: [] })
+      expect(chats.find((chat) => chat.sessionId === "s-alpha")?.excerpt?.text.startsWith("Alpha is done.")).toBe(true)
+      expect(chats.find((chat) => chat.sessionId === "s-beta")).toMatchObject({ lastActivityAt: 4_000, excerpt: { source: "final", text: "The graph review found two issues." } })
+    } finally {
+      store = own
+    }
   })
 })

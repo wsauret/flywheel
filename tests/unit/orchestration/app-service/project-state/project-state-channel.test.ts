@@ -183,6 +183,7 @@ function stateHarness() {
     emitSession(change: SessionMetadataChange) {
       for (const listener of sessionListeners) listener(change)
     },
+    emitStored: (events: readonly StoredFact[]) => { for (const listener of storedListeners) listener(events) },
     get closeCalls() { return closeCalls },
     get subscriptions() { return storedListeners.size + sessionListeners.size },
   }
@@ -387,6 +388,22 @@ describe("project state channel", () => {
     await dispose()
     expect(account.closeCalls).toBe(0)
     expect(account.subscriptions).toBe(0)
+  })
+
+  test("a commit larger than one message reaches the executor as ordered broadcasts", async () => {
+    const [ownerEndpoint, executorEndpoint] = endpointPair()
+    const account = stateHarness()
+    const peer = { kind: "executor", projectId: "p", generation: 1 } as const
+    const dispose = serveProjectStateChannel(account.state, ownerEndpoint, peer)
+    const client = connectProjectStateChannel(executorEndpoint, peer)
+    const heard: number[][] = []
+    client.onStored((events) => heard.push(events.map((event) => event.position)))
+    account.emitStored([1, 2, 3].map((position) => ({ ...account.storedFact, position, payload: { text: "x".repeat(3 * 1024 * 1024) } })))
+    // A capture's acknowledgement follows every broadcast before it, and the harness broadcasts its own fact first.
+    await client.capturePosition()
+    expect(heard).toEqual([[1, 2], [3], [1]])
+    await client.close()
+    await dispose()
   })
 
   test("a maintenance peer writes on the account's control lane, hears no broadcast, and admits no generation", async () => {

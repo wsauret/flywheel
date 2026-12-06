@@ -460,7 +460,7 @@ describe("project state read and write boundary", () => {
     expect(last).toMatchObject({ kind: "facts", facts: [second], continuationPosition: null })
   })
 
-  test("zero budgets are invalid and indivisible oversize facts and blobs refuse without unchanged continuations", async () => {
+  test("zero budgets are invalid, a lone fact over the budget is served alone, and an indivisible blob or a multi-fact exact slice refuses", async () => {
     const { store, service, client } = await fixture()
     const extracted = extractContent("x".repeat(4096))
     if (extracted.kind !== "reference") throw new Error("missing reference")
@@ -468,11 +468,31 @@ describe("project state read and write boundary", () => {
     for (const [maxRows, maxBytes] of [[0, 32], [1, 0]] as const) {
       await expect(enqueue(service, "control", { kind: "facts.page", query: {}, upperPosition: stored.position, maxRows, maxBytes })).resolves.toEqual({ kind: "refused", reason: "invalid" })
     }
-    await expect(client.control({ kind: "facts.page", query: {}, upperPosition: stored.position, maxRows: 1, maxBytes: 32 })).resolves.toEqual({ kind: "refused", reason: "oversize" })
+    const second = store.append(fact({ text: "y".repeat(512) }))
+    // The fact passes the budget alone, so its content is left for content.page.
+    await expect(client.control({ kind: "facts.page", query: {}, upperPosition: second.position, maxRows: 2, maxBytes: 32 })).resolves.toMatchObject({
+      kind: "facts", facts: [stored], contentRows: [], continuationPosition: stored.position,
+    })
+    for (const query of [{ limit: 1 }, { positions: [stored.position] }]) {
+      await expect(client.control({ kind: "facts.slice", query, maxRows: 2, maxBytes: 32 })).resolves.toMatchObject({ kind: "fact-slice", facts: [stored], contentRows: [] })
+    }
+    await expect(client.control({ kind: "facts.slice", query: { limit: 2 }, maxRows: 2, maxBytes: 32 })).resolves.toMatchObject({ kind: "refused", reason: "oversize" })
+    await expect(client.control({ kind: "facts.slice", query: { positions: [stored.position, second.position] }, maxRows: 2, maxBytes: 32 })).resolves.toMatchObject({ kind: "refused", reason: "oversize" })
     await expect(client.control({
       kind: "content.page", references: [{ sessionId: "s", reference: extracted.reference, fact: { aggregateId: stored.aggregateId, eventType: stored.type, eventPosition: stored.position } }],
       maxRows: 1, maxBytes: 1024,
     })).resolves.toEqual({ kind: "refused", reason: "oversize" })
+  })
+
+  test("a stored fact larger than the response budget reaches a client's page, aggregate, and one-fact reads", async () => {
+    // An earlier build wrote a fork's whole branch as one fact past 8 MiB.
+    const { store, client } = await fixture()
+    const large = store.append({ ...fact({ text: "x".repeat(PROJECT_STATE_MAX_BYTES + 1024) }), aggregateId: "conversation:c" })
+    const later = store.append({ ...fact({ text: "later" }), aggregateId: "conversation:c" })
+    expect((await client.readSlice({ aggregateId: "conversation:c" })).facts).toEqual([large, later])
+    expect((await client.readSlice({ aggregateId: "conversation:c", order: "desc", beforePosition: later.position, limit: 1 })).facts).toEqual([large])
+    expect((await client.readSlice({ positions: [large.position] })).facts).toEqual([large])
+    await expect(client.readSlice({ aggregateId: "conversation:c", limit: 2 })).rejects.toMatchObject({ reason: "oversize" })
   })
 
   test("content pages charge reference metadata and either advance or refuse an oversized next blob", async () => {

@@ -278,22 +278,68 @@ export function storedConversationEntry(entry: ConversationEntry): StoredConvers
   return entry
 }
 
-/** The facts a current writer records `entries` with, in this order: the
- *  entries, then the reasoning counts and the reasoning efforts that their
- *  assistant messages carry, and the moves that their tool results made,
- *  which no entries fact stores. */
+/** The stored entry bytes past which `chatEntriesFacts` starts another
+ *  entries fact. Far below the state Worker's 8 MiB response budget, so a
+ *  page of facts and their content stays small (ARCH-SUBSTRATE-049). */
+const CHAT_ENTRIES_FACT_BYTES = 256 * 1024
+
+/** The facts a current writer records `entries` with, all in one write.
+ *  The entries go into consecutive batches of at most
+ *  `CHAT_ENTRIES_FACT_BYTES` of stored entries, or of one larger entry, so a
+ *  long history, such as a fork's copy of a whole branch, never becomes one
+ *  fact that no read can take (ARCH-SUBSTRATE-049). Each batch's facts are, in
+ *  this order: its entries, then the reasoning counts and the reasoning
+ *  efforts that their assistant messages carry, and the moves that their
+ *  tool results made, which no entries fact stores. */
 export function chatEntriesFacts(conversationId: string, entries: readonly ConversationEntry[]): readonly [ConversationTreeFact, ...ConversationTreeFact[]] {
+  const [first, ...rest] = entryBatches(entries).flatMap((batch) => batchFacts(conversationId, batch))
+  // SAFETY: entryBatches returns at least one batch, and each batch starts with its entries fact.
+  return [first!, ...rest]
+}
+
+interface StoredBatchEntry {
+  readonly entry: ConversationEntry
+  readonly stored: StoredConversationEntry
+}
+
+/** `entries` in order, cut where a batch would pass `CHAT_ENTRIES_FACT_BYTES`.
+ *  A cut never separates a compaction from the context-reset opening that
+ *  follows it, because a recall list finds an opening only inside the fact
+ *  that holds its compaction (`contextOpeningIds`). */
+function entryBatches(entries: readonly ConversationEntry[]): readonly (readonly StoredBatchEntry[])[] {
+  const batches: StoredBatchEntry[][] = [[]]
+  let bytes = 0
+  let opening: { readonly parentId: string; readonly timestamp: string } | undefined
+  for (const entry of entries) {
+    const stored = storedConversationEntry(entry)
+    const size = Buffer.byteLength(JSON.stringify(stored))
+    const opens = opening !== undefined && entry.kind === "message" && entry.parentId === opening.parentId && entry.timestamp === opening.timestamp
+    // SAFETY: batches starts with one batch and only grows.
+    const batch = batches.at(-1)!
+    if (batch.length > 0 && !opens && bytes + size > CHAT_ENTRIES_FACT_BYTES) {
+      batches.push([{ entry, stored }])
+      bytes = size
+    } else {
+      batch.push({ entry, stored })
+      bytes += size
+    }
+    opening = entry.kind === "compaction" || opens ? { parentId: entry.id, timestamp: entry.timestamp } : undefined
+  }
+  return batches
+}
+
+function batchFacts(conversationId: string, batch: readonly StoredBatchEntry[]): ConversationTreeFact[] {
   const counts: { entryId: string; reasoningTokens: number }[] = []
   const efforts: { entryId: string; reasoningEffort: (typeof REASONING_EFFORTS)[number] }[] = []
   const moves: { entryId: string; directory: string }[] = []
-  for (const entry of entries) {
+  for (const { entry } of batch) {
     if (entry.kind !== "message") continue
     const { message } = entry
     if (message.kind === "assistant" && message.reasoningTokens !== undefined) counts.push({ entryId: entry.id, reasoningTokens: message.reasoningTokens })
     if (message.kind === "assistant" && message.reasoningEffort !== undefined) efforts.push({ entryId: entry.id, reasoningEffort: message.reasoningEffort })
     if (message.kind === "toolResult" && message.executionDirectory !== undefined) moves.push({ entryId: entry.id, directory: message.executionDirectory })
   }
-  const stored = entries.map(storedConversationEntry)
+  const stored = batch.map((item) => item.stored)
   const appended = parseConversationTreeFact({ type: "chat.entries.appended", version: chatEntriesAppendedVersion(stored), actor: "flywheel", payload: { conversationId, entries: stored } })
   return [
     appended,

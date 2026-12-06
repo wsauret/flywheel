@@ -318,12 +318,11 @@ export function createProjectStateService(ports: ProjectStateServicePorts) {
           for (const fact of facts) {
             if (page.length >= bounds.rows) break
             const bytes = pack(encodeProjectStateFact(fact)).byteLength
-            if (encodedBytes + bytes > operation.maxBytes) {
-              if (page.length === 0) return { kind: "refused", reason: "oversize" }
-              break
-            }
+            // A page always takes its first fact, also one larger than the
+            // budget, so no stored fact stops a read (ARCH-SUBSTRATE-049).
+            if (page.length > 0 && encodedBytes + bytes > operation.maxBytes) break
             const content = operation.content === "deferred" ? { rows: [], encodedBytes: 0, complete: true } :
-              await inlineFactContent(reader, [fact], operation.maxRows - contentRows.length, operation.maxBytes - encodedBytes - bytes)
+              await inlineFactContent(reader, [fact], operation.maxRows - contentRows.length, Math.max(0, operation.maxBytes - encodedBytes - bytes))
             if (!content.complete && page.length > 0) break
             page.push(fact)
             contentRows.push(...content.rows)
@@ -581,18 +580,22 @@ async function readExactFactSlice(
 ): Promise<ProjectStateResult> {
   if (!boundedProjectStateSlice(operation.query, operation.maxRows, operation.maxBytes)) return { kind: "refused", reason: "invalid" }
   const facts = (await reader.readSlice(operation.query, operation.tolerant)).facts
+  // A query for one fact always receives it, also when the fact is larger
+  // than the budget (ARCH-SUBSTRATE-049). A slice of several facts is exact,
+  // so one past its budget refuses rather than lose a fact.
+  const singleton = operation.query.limit === 1 || operation.query.positions?.length === 1
   const slice: (StoredFact | CorruptEventRowError)[] = []
   let encodedBytes = 0
   for (const fact of facts) {
     const bytes = pack(encodeProjectStateFact(fact)).byteLength
-    if (encodedBytes + bytes > operation.maxBytes) {
+    if (!singleton && encodedBytes + bytes > operation.maxBytes) {
       if (slice.length === 0) return { kind: "refused", reason: "oversize" }
       return { kind: "refused", reason: "oversize", message: "Exact fact slice exceeds its response budget" }
     }
     slice.push(fact)
     encodedBytes += bytes
   }
-  const content = await inlineFactContent(storage, slice, operation.maxRows, operation.maxBytes - encodedBytes)
+  const content = await inlineFactContent(storage, slice, operation.maxRows, Math.max(0, operation.maxBytes - encodedBytes))
   return { kind: "fact-slice", facts: slice, contentRows: content.rows, encodedBytes: encodedBytes + content.encodedBytes }
 }
 

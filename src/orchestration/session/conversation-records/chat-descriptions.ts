@@ -1,5 +1,5 @@
 import { parseProjectionFact } from "../../../infra/substrate/projection/event-projection.js"
-import { CorruptEventRowError, type AsyncEventStateReadSurface, type StoredFact } from "../../../infra/substrate/store/event-store-types.js"
+import { CorruptEventRowError, StateRequestNotServedError, type AsyncEventStateReadSurface, type StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import { parseConversationCheckpointFact } from "../persistence/conversation-checkpoint-facts.js"
 import { parseConversationTreeFact } from "../conversation/conversation-facts.js"
 
@@ -30,14 +30,13 @@ export async function describeChats(
   signal?: AbortSignal,
 ): Promise<ChatDescription[]> {
   if (chats.length === 0) return []
-  const [checkpoints, tails] = await Promise.all([
+  const [checkpoints, batches] = await Promise.all([
     options.checkpoints
       ? source.readSlice({ aggregateIds: chats.map((chat) => `session:${chat.id}`), types: ["conversation.checkpoint.updated"], order: "desc", limitPerAggregate: 1, limit: chats.length }, true)
       : undefined,
-    source.readSlice({ aggregateIds: chats.map((chat) => `conversation:${chat.conversationId}`), types: ["chat.entries.appended"], order: "desc", limitPerAggregate: TAIL_BATCHES, limit: chats.length * TAIL_BATCHES }, true),
+    newestBatchesOfEach(source, chats.map((chat) => `conversation:${chat.conversationId}`)),
   ])
   const states = checkpointStates(checkpoints?.facts ?? [])
-  const batches = Map.groupBy(tails.facts, (fact) => fact instanceof CorruptEventRowError ? fact.row.aggregateId : fact.aggregateId)
   return Promise.all(chats.map(async (chat): Promise<ChatDescription> => {
     const aggregateId = `conversation:${chat.conversationId}`
     const newest = batches.get(aggregateId) ?? []
@@ -57,11 +56,47 @@ async function olderFinalText(source: AsyncEventStateReadSurface, aggregateId: s
     signal?.throwIfAborted()
     // SAFETY: the loop guard holds the page length at TAIL_BATCHES, which is positive, so the last fact exists.
     const beforePosition = page[page.length - 1]!.position
-    page = (await source.readSlice({ aggregateId, types: ["chat.entries.appended"], order: "desc", beforePosition, limit: TAIL_BATCHES }, true)).facts
+    page = await newestBatches(source, aggregateId, beforePosition)
     const final = newestFinalText(page)
     if (final !== undefined) return final
   }
   return undefined
+}
+
+type Batch = StoredFact | CorruptEventRowError
+
+/** The newest `TAIL_BATCHES` entry batches of each conversation aggregate, newest first, in one read. When the state
+ *  Worker does not serve that read, such as when the batches of several chats together pass its response budget, each
+ *  chat is read alone (`newestBatches`). */
+async function newestBatchesOfEach(source: AsyncEventStateReadSurface, aggregateIds: readonly string[]): Promise<ReadonlyMap<string, readonly Batch[]>> {
+  try {
+    const { facts } = await source.readSlice({ aggregateIds, types: ["chat.entries.appended"], order: "desc", limitPerAggregate: TAIL_BATCHES, limit: aggregateIds.length * TAIL_BATCHES }, true)
+    return Map.groupBy(facts, (fact) => fact instanceof CorruptEventRowError ? fact.row.aggregateId : fact.aggregateId)
+  } catch (error) {
+    if (!(error instanceof StateRequestNotServedError)) throw error
+    return new Map(await Promise.all(aggregateIds.map(async (aggregateId) => [aggregateId, await newestBatches(source, aggregateId)] as const)))
+  }
+}
+
+/** The newest `TAIL_BATCHES` entry batches of one conversation aggregate before `beforePosition`, newest first. When
+ *  the state Worker does not serve that read, the batches are read one at a time, because a read of one fact is always
+ *  served (ARCH-SUBSTRATE-049). */
+async function newestBatches(source: AsyncEventStateReadSurface, aggregateId: string, beforePosition?: number): Promise<readonly Batch[]> {
+  const query = { aggregateId, types: ["chat.entries.appended"], order: "desc" } as const
+  try {
+    return (await source.readSlice({ ...query, ...(beforePosition === undefined ? {} : { beforePosition }), limit: TAIL_BATCHES }, true)).facts
+  } catch (error) {
+    if (!(error instanceof StateRequestNotServedError)) throw error
+  }
+  const batches: Batch[] = []
+  let before = beforePosition
+  while (batches.length < TAIL_BATCHES) {
+    const [batch] = (await source.readSlice({ ...query, ...(before === undefined ? {} : { beforePosition: before }), limit: 1 }, true)).facts
+    if (batch === undefined) break
+    batches.push(batch)
+    before = batch.position
+  }
+  return batches
 }
 
 /** The current state of each conversation's newest checkpoint that states one. A fact that this release cannot read

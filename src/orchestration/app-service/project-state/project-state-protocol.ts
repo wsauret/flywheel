@@ -155,6 +155,33 @@ export function encodeProjectStateStored(events: readonly StoredFact[]): Project
   return { flywheel: "state.stored", events }
 }
 
+/** The bytes a `state.stored` broadcast adds around its facts, with room for
+ *  the largest array header. */
+const STORED_ENVELOPE_BYTES = pack(encodeProjectStateStored([])).byteLength + 4
+
+/** `events` as consecutive `state.stored` broadcasts in their order, each
+ *  at most `PROJECT_STATE_MAX_BYTES` encoded, or one fact alone when that
+ *  fact is larger. One commit can hold more facts than one channel message
+ *  carries, and a broadcast that fails to send loses those facts for its
+ *  peer (ARCH-SUBSTRATE-049). */
+export function encodeProjectStateStoredChunks(events: readonly StoredFact[]): ProjectStateStored[] {
+  const chunks: StoredFact[][] = [[]]
+  let bytes = STORED_ENVELOPE_BYTES
+  for (const fact of events) {
+    const size = pack(fact).byteLength
+    // SAFETY: chunks starts with one chunk and only grows.
+    const chunk = chunks.at(-1)!
+    if (chunk.length > 0 && bytes + size > PROJECT_STATE_MAX_BYTES) {
+      chunks.push([fact])
+      bytes = STORED_ENVELOPE_BYTES + size
+    } else {
+      chunk.push(fact)
+      bytes += size
+    }
+  }
+  return chunks.map(encodeProjectStateStored)
+}
+
 /** The fact a `state.stored` broadcast carries in place of a committed fact
  *  whose historical conversion failed. Its payload is not the stored one, so
  *  a reader that needs the stored fact must read it from the store. */

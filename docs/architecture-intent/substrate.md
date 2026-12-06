@@ -135,7 +135,7 @@ Not: A second byte owner, a separate lifecycle store, or a periodic collector.
 
 ## ARCH-SUBSTRATE-023: Large display evidence is chunked and settled by closure
 
-Large display evidence such as patches is stored as immutable bounded chunks in the session content store, and a settlement names a root only after its complete hash-and-length closure is proven. Per-file settlement owns applied evidence independently of the tool result, and every other record carries references, never another copy. Derived display content never authorizes Undo.
+Large display evidence such as patches is stored as immutable bounded chunks in the session content store, and a settlement names a root only after its complete hash-and-length closure is proven. Per-file settlement owns applied evidence independently of the tool result, and every other record carries references, never another copy.
 
 Because: Whole-patch rows are indivisible and unbounded, and a copy in a result becomes a second authority.
 
@@ -236,3 +236,8 @@ The kernel owns the order in which historical migrations run and the exclusion o
 In the same transaction as any update or deletion of a fact, the primary store itself advances the rewrite generation of that fact's aggregate and family. So no maintenance, migration, or recovery path can skip it. Deleting an aggregate always advances its generation. A derived database that reuses folded state proves that its scope's generation is unchanged since its first folded fact. It ignores a deletion of rows of a replace-only family inside a living aggregate. Such a deletion removes only rows that no fold keeps, which are superseded rows and versions that the current code cannot fold.
 Because: A rewrite path that must remember to announce itself is one forgotten line from a silently stale cache.
 Not: An appended statement fact per rewrite, which representation-only passes and history discards do not write.
+
+## ARCH-SUBSTRATE-049: Every stored fact reaches every reader
+
+A writer that records many conversation entries splits them into bounded facts in one atomic write. A read that asks for one fact always receives it, also when the fact is larger than the request budget. A stored-fact broadcast is sent in bounded ordered chunks.
+Because: One fact larger than a read or message budget stops every fold of its aggregate and every scan that crosses it.

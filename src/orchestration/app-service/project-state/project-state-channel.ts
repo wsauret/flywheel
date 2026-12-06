@@ -11,7 +11,7 @@ import {
   encodeProjectStateResponse,
   encodeProjectStateResponseFrame,
   encodeProjectStateSessionChange,
-  encodeProjectStateStored,
+  encodeProjectStateStoredChunks,
   type ProjectStateRequest,
   type ProjectStateResponse,
   type ProjectStateResponseFrame,
@@ -63,7 +63,7 @@ export function serveProjectStateChannel(
   }
   const stopBroadcasts = peer.kind === "executor"
     ? [
-      state.onStored((events) => send(encodeProjectStateStored(events))),
+      state.onStored((events) => { for (const chunk of encodeProjectStateStoredChunks(events)) send(chunk) }),
       state.sessions.subscribe((change) => send(encodeProjectStateSessionChange(change))),
     ]
     : []
