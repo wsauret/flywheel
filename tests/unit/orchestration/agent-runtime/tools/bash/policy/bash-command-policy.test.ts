@@ -200,40 +200,8 @@ describe("interceptBashCommand (direct)", () => {
     expect(await interceptBashCommand("git status")).toBeNull();
   });
 
-  it("requires the worktree lifecycle skill only for parsed git worktree commands", async () => {
-    const unloaded = { effectiveBundledSkillIds: new Set<string>() };
-    const loaded = { effectiveBundledSkillIds: new Set(["worktree-lifecycle"]) };
-
-    for (const command of [
-      "git worktree add ../feature feature",
-      "git worktree remove ../feature",
-      "git -C /repo worktree prune",
-      "env git worktree add ../feature feature",
-      "command git worktree remove ../feature",
-      "exec git worktree move ../a ../b",
-      "sudo -u root git worktree lock ../feature",
-      "git worktree",
-      "bash -c 'git worktree add ../feature feature'",
-      // A nested shell string is matched by text, which cannot tell a listing from a change.
-      "bash -c 'git worktree list'",
-    ]) {
-      const blocked = await interceptBashCommand(command, unloaded);
-      expect(blocked).not.toBeNull();
-      expect(blocked?.message).toContain('action:"load"');
-      expect(blocked?.message).toContain('skill_id:"worktree-lifecycle"');
-      expect(await interceptBashCommand(command, loaded)).toBeNull();
-    }
-
-    for (const command of ["git worktree list", "git -C /repo worktree list --porcelain", "exec git worktree list", "sudo -u root git worktree list"]) {
-      expect(await interceptBashCommand(command, unloaded)).toBeNull();
-    }
-    expect(await interceptBashCommand('git commit -m "document worktree lifecycle"', unloaded)).toBeNull();
-    expect(await interceptBashCommand("printf worktree", unloaded)).toBeNull();
-  });
-
   describe("sees through every supported wrapper", () => {
-    const unloaded = { effectiveBundledSkillIds: new Set<string>() };
-    const refusal = async (command: string) => (await interceptBashCommand(command, unloaded))?.message;
+    const refusal = async (command: string) => (await interceptBashCommand(command))?.message;
 
     it("refuses a wrapped command with the same message as its unwrapped form", async () => {
       for (const [wrapped, unwrapped] of [
@@ -250,11 +218,6 @@ describe("interceptBashCommand (direct)", () => {
         ["env python3", "python3"],
         ["command telnet host", "telnet host"],
         ["nohup nc -l 8080", "nc -l 8080"],
-        ["timeout 30 git worktree add ../x", "git worktree add ../x"],
-        ["nice git worktree remove x", "git worktree remove x"],
-        ["xargs git worktree add", "git worktree add"],
-        ["env -u FOO git worktree add x", "git worktree add x"],
-        ["env -C /scratch git worktree add x", "git worktree add x"],
       ] as const) {
         const message = await refusal(unwrapped);
         expect(message).toBeString();
@@ -270,26 +233,16 @@ describe("interceptBashCommand (direct)", () => {
     });
 
     it("still runs a wrapped command that no rule refuses", async () => {
-      for (const command of ["timeout 60 git status", "nice ls", "sudo -u root git worktree list"]) {
+      for (const command of ["timeout 60 git status", "nice ls", "sudo -u root git worktree add ../x"]) {
         expect(await refusal(command)).toBeUndefined();
       }
     });
 
     it("keeps today's rules for a wrapper that cannot be resolved", async () => {
-      // An unknown wrapper option or an `env -S` split string: the worktree rule matches the text, and the other
-      // rules the written name.
-      expect(await refusal("sudo -X git worktree add x")).toContain('skill_id:"worktree-lifecycle"');
+      // An unknown wrapper option or an `env -S` split string: the rules judge the written name.
       expect(await refusal("sudo -X git stash")).toBeUndefined();
       expect(await refusal("env -S 'git stash' x")).toBeUndefined();
-      expect(await refusal("bash -c 'git worktree add x'")).toContain('skill_id:"worktree-lifecycle"');
     });
-  });
-
-  it("gates worktree changes only while the worktree-lifecycle skill is available to the agent (D3)", async () => {
-    const availableNotLoaded = { effectiveBundledSkillIds: new Set<string>(), capabilities: () => true };
-    const unavailable = { effectiveBundledSkillIds: new Set<string>(), capabilities: (term: string) => term !== "skill:worktree-lifecycle" };
-    expect((await interceptBashCommand("git worktree add ../feature feature", availableNotLoaded))?.message).toContain('skill_id:"worktree-lifecycle"');
-    expect(await interceptBashCommand("git worktree add ../feature feature", unavailable)).toBeNull();
   });
 
   it("names in an interactive refusal only the file tools that the agent holds", async () => {
@@ -436,7 +389,6 @@ describe("interceptBashCommand when parser analysis is unavailable", () => {
     expect(await interceptBashCommand("git stash list")).not.toBeNull();
     expect(await interceptBashCommand("sleep 240")).not.toBeNull();
     expect(await interceptBashCommand("vim notes.txt")).not.toBeNull();
-    expect(await interceptBashCommand("git worktree list", { effectiveBundledSkillIds: new Set<string>() })).not.toBeNull();
   });
 
   it("runs every vim command that the parsed rule runs", async () => {

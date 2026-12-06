@@ -417,7 +417,7 @@ function typescriptGuards(root: Node, vocabulary: CapabilityVocabulary) {
     descendants(expression, (node) => {
       if (node.type === "string_fragment") {
         // A quoted skill id is the term of that skill. A `skill:` or `persona:` term whose id is spelled elsewhere,
-        // as in has(`skill:${WORKTREE_LIFECYCLE_SKILL_ID}`), still holds only with the skill or subagent tool.
+        // as in has(`skill:${skillId}`), still holds only with the skill or subagent tool.
         // A quoted type id, as in roles.has("advisor"), is the term of that type.
         const prefixTool = node.text.startsWith("skill:") ? "skill" : node.text.startsWith("persona:") || node.text.startsWith("type:") ? "subagent" : undefined;
         for (const module of [...vocabulary.termModules(node.text) ?? vocabulary.termModules(`skill:${node.text}`) ?? vocabulary.termModules(`type:${node.text}`) ?? [], ...prefixTool ? vocabulary.termModules(prefixTool) ?? [] : []]) modules.add(module);

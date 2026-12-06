@@ -294,7 +294,7 @@ describe("bash tool: worktrees that a command creates", () => {
   async function recordAfter(command: string, project: string, onLaunch: () => void) {
     const execution = bashExecution();
     const spawn = ownedSpawnProbe(() => { onLaunch(); return makeMockOwnedProcess(); });
-    const result = await dispatch(createBashDefinition({ ...execution, operations: makeMockOps(), postExitDrainGraceMs: 0, executionOutputThrottleMs: 0 }), { command }, makeContext({ executionCwd: project, projectRoot: project, spawnOwned: spawn.spawnOwned, effectiveBundledSkillIds: new Set(["worktree-lifecycle"]) }));
+    const result = await dispatch(createBashDefinition({ ...execution, operations: makeMockOps(), postExitDrainGraceMs: 0, executionOutputThrottleMs: 0 }), { command }, makeContext({ executionCwd: project, projectRoot: project, spawnOwned: spawn.spawnOwned }));
     expect(result.outcome).toBe("ok");
     return execution.shell.worktrees;
   }

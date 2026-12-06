@@ -5,7 +5,6 @@ import { scopeAdmission, shellWriteViolation, type WriteScope } from "./bash-wri
 import { resolveShellWrappers } from "./bash-write-wrappers.js";
 import type { CapabilityCheck } from "../../../../../infra/definitions/capability-text.js";
 import { DebugLog } from "../../../../../infra/diagnostics/debug-log.js";
-import { WORKTREE_LIFECYCLE_SKILL_ID } from "../../../../../infra/platform/files/directory-authorities.js";
 import { Log } from "../../../../../infra/diagnostics/log.js";
 import { coalesceRepeats } from "../../../../../infra/diagnostics/repeat-coalescer.js";
 
@@ -146,34 +145,16 @@ function gitSubcommand(args: readonly string[]): string | null {
   return args[gitSubcommandIndex(args)] ?? null;
 }
 
-// The subcommands of `git stash` and `git worktree` that only report state.
-// Every other one changes the stash list or the worktree set, and a bare
-// `git stash` pushes. The text fallback cannot tell them apart and blocks all.
-const READ_ONLY_GIT_ACTIONS = {
-  stash: new Set(["list", "show"]),
-  worktree: new Set(["list"]),
-} as const;
+// The `git stash` subcommands that only report state. Every other one changes
+// the stash list, and a bare `git stash` pushes. The text fallback cannot tell
+// them apart and blocks all.
+const READ_ONLY_STASH_ACTIONS = new Set(["list", "show"]);
 
-/** `git <subcommand> <action>` where the action changes state: `git stash`, `git stash pop`, `git worktree add`. */
-function isStateChangingGit(args: readonly string[], subcommand: keyof typeof READ_ONLY_GIT_ACTIONS): boolean {
+/** `git stash` with an action that changes the stash list: `git stash`, `git stash pop`. */
+function changesStash(args: readonly string[]): boolean {
   const index = gitSubcommandIndex(args);
-  return args[index] === subcommand && !READ_ONLY_GIT_ACTIONS[subcommand].has(args[index + 1] ?? "");
+  return args[index] === "stash" && !READ_ONLY_STASH_ACTIONS.has(args[index + 1] ?? "");
 }
-
-/** The worktree rule reads the program that runs. A command whose wrappers cannot be resolved, or a nested
- *  shell string, is matched by text, which cannot tell a listing from a change. */
-function isGitWorktreeCommand({ written, effective }: ResolvedShellCommand): boolean {
-  if (!effective) return GIT_WORKTREE_FALLBACK_PATTERN.test([written.name, ...written.rawArgs].join(" "));
-  if (effective.name === "git") return isStateChangingGit(effective.args, "worktree");
-  if (["sh", "bash", "zsh"].includes(effective.name)) {
-    const c = effective.args.indexOf("-c");
-    return c >= 0 && GIT_WORKTREE_FALLBACK_PATTERN.test(effective.args[c + 1] ?? "");
-  }
-  return false;
-}
-
-const WORKTREE_LIFECYCLE_BLOCK_MESSAGE = 'Command blocked: Git worktree operations other than `git worktree list` require the bundled lifecycle doctrine. Call `skill` with `action:"load"` and `skill_id:"worktree-lifecycle"`, then retry.';
-const GIT_WORKTREE_FALLBACK_PATTERN = /\bgit\b[^;|&\n]*\bworktree\b/;
 
 // A short-flag cluster containing the force flag: -f, -fd, -dfx, ...
 /** `git push <remote> <object-id>:<ref>`: a push whose source is a raw commit
@@ -214,7 +195,7 @@ function sleepSeconds(args: readonly string[]): number {
 // them, whatever its contract.
 const TREE_SAFETY_RULES: readonly ForbiddenRule[] = [
   {
-    matches: (c) => c.name === "git" && isStateChangingGit(c.args, "stash"),
+    matches: (c) => c.name === "git" && changesStash(c.args),
     fallbackPattern: /\bgit\b[^;|&\n]*\bstash\b/,
     message:
       "Command blocked: `git stash` is disallowed; only `git stash list` and `git stash show` run. Other agents work in this tree concurrently and stashing hides their in-flight changes. Leave unrelated changes in place; if you need a clean checkpoint of your own work, commit it to a branch instead.",
@@ -334,11 +315,8 @@ export interface BashInterception {
 }
 
 export interface BashPolicyOptions {
-  /** Runner-local skill identities whose bodies loaded successfully. */
-  effectiveBundledSkillIds?: ReadonlySet<string>;
-  /** The agent check of the calling agent (ARCH-CONTEXT-033). Refusals name only the tools it holds, and while
-   *  the worktree-lifecycle skill is unavailable to it, for example with Skills off, no method exists for it to
-   *  load, so its worktree commands run without the lifecycle gate (PI-CAP-021). Absent: every term holds. */
+  /** The agent check of the calling agent (ARCH-CONTEXT-033). Refusals name only the tools it holds. Absent:
+   *  every term holds. */
   capabilities?: CapabilityCheck;
   /** Present at execution, after the tool resolves its per-call cwd, unless
    *  the person turned the write guard off for a writing agent. */
@@ -349,20 +327,17 @@ export interface BashPolicyOptions {
   onResolved?: (resolved: ResolvedShellCommands) => void;
 }
 
-/** The command that each rule other than the worktree rule judges: the program that runs, or the command as
- *  written when its wrappers cannot be resolved. */
+/** The command that each rule judges: the program that runs, or the command as written when its wrappers cannot
+ *  be resolved. */
 function judged({ written, effective }: ResolvedShellCommand): ParsedCommand {
   return effective ?? written;
 }
 
 // Without parsed commands (analysis unavailable), the text patterns decide.
-function treeSafetyBlock(command: string, commands: readonly ResolvedShellCommand[] | undefined, options: Pick<BashPolicyOptions, "effectiveBundledSkillIds" | "capabilities"> | undefined): BashInterception | null {
+function treeSafetyBlock(command: string, commands: readonly ResolvedShellCommand[] | undefined): BashInterception | null {
   for (const rule of TREE_SAFETY_RULES) {
     if (commands ? commands.some((cmd) => rule.matches(judged(cmd))) : rule.fallbackPattern.test(command)) return { message: rule.message };
   }
-  if (options?.capabilities?.(`skill:${WORKTREE_LIFECYCLE_SKILL_ID}`) === false || options?.effectiveBundledSkillIds?.has(WORKTREE_LIFECYCLE_SKILL_ID)) return null;
-  const worktree = commands ? commands.some((cmd) => isGitWorktreeCommand(cmd)) : GIT_WORKTREE_FALLBACK_PATTERN.test(command);
-  if (worktree) return { message: WORKTREE_LIFECYCLE_BLOCK_MESSAGE };
   return null;
 }
 
@@ -389,11 +364,11 @@ async function outsideWriteBlock(inspection: BashCommandInspection, options: Bas
 }
 
 /** Applies the bash command policy. Analysis fails open: when the command cannot be parsed, only the
- *  text-pattern forbidden, worktree, sleep, and interactive checks apply, for every agent role. */
+ *  text-pattern forbidden, sleep, and interactive checks apply, for every agent role. */
 export async function interceptBashCommand(command: string, options?: BashPolicyOptions): Promise<BashInterception | null> {
   const inspection = await inspectBashCommand(command);
   if (!inspection) {
-    const unsafe = treeSafetyBlock(command, undefined, options);
+    const unsafe = treeSafetyBlock(command, undefined);
     if (unsafe) return unsafe;
     if (SLEEP_RULE.fallbackPattern.test(command)) return { message: SLEEP_RULE.message };
     if (isPlainBunRunPackageScript(command)) return null;
@@ -407,7 +382,7 @@ export async function interceptBashCommand(command: string, options?: BashPolicy
   try {
     options?.onResolved?.(inspection.resolved);
     const commands = inspection.resolved.commands;
-    const unsafe = treeSafetyBlock(command, commands, options);
+    const unsafe = treeSafetyBlock(command, commands);
     if (unsafe) return unsafe;
     if (commands.some((cmd) => SLEEP_RULE.matches(judged(cmd)))) return { message: SLEEP_RULE.message };
     for (const cmd of commands.map(judged)) {

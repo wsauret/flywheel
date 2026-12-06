@@ -41,7 +41,7 @@ describe("shell write target policy", () => {
   };
   writeFileSync(posix.join(P, ".git", "worktrees", "w", "gitdir"), posix.join(W, ".git"));
   const scope = { projectRoot: realpathSync(P), userDataRoot: realpathSync(U), scratchDir: S, cwd: P, env: { HOME: H, TMPDIR: O, VAR: posix.join(P, "x") } };
-  const policy = (command: string) => interceptBashCommand(command, { scope, effectiveBundledSkillIds: new Set(["worktree-lifecycle"]) });
+  const policy = (command: string) => interceptBashCommand(command, { scope });
   const allowed = [
     "rm -rf build dist", "rm -rf build/*", "rm -rf ./node_modules/.cache",
     "echo hi > out.txt 2>/dev/null", `make 2>&1 | tee -a ${S}/build.log`,

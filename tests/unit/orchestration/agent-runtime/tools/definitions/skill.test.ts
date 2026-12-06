@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { contentEvidence } from "../../../../../../src/infra/substrate/runtime-facts/content-evidence.js";
 import { testSkill } from "../../../../../helpers/skill-fixtures.js";
 import { createSkillTool } from "../../../../../../src/orchestration/agent-runtime/tools/definitions/skill.js";
-import { interceptBashCommand } from "../../../../../../src/orchestration/agent-runtime/tools/bash/policy/bash-command-policy.js";
 import { applyPlannedMutation } from "../../../../../../src/orchestration/modules/learning/skills/skill-store.js";
 import { planSkillMutation } from "../../../../../../src/orchestration/modules/learning/skills/skill-mutation-plan.js";
 import { makeContext } from "../_fixtures.js";
@@ -183,51 +182,6 @@ describe("skill tool loading", () => {
     }
   });
 });
-
-  it("changes worktree execution policy only after a successful load", async () => {
-    const effectiveBundledSkillIds = new Set<string>();
-    const loaded = skill("worktree-lifecycle", { resources: [{ path: "reference.md", bytes: 21 }] });
-    const tool = createSkillTool({
-      treeCapabilities: () => true,
-      availability: { skills: new Map(), availablePersonas: new Map() },
-      revision: revisionOf(1, [loaded]),
-      onLoad: (loadedSkill) => { if (loadedSkill.source.authority === "bundled") effectiveBundledSkillIds.add(loadedSkill.id); },
-    });
-    const policy = (): ReturnType<typeof interceptBashCommand> => interceptBashCommand(
-      "git worktree add ../feature feature",
-      { effectiveBundledSkillIds },
-    );
-
-    expect(await policy()).not.toBeNull();
-    await tool.execute({ action: "resource", skill_id: loaded.id, path: "reference.md" }, context);
-    expect(await policy()).not.toBeNull();
-    await tool.execute({ action: "load", skill_id: "missing" }, context);
-    expect(await policy()).not.toBeNull();
-    expect((await tool.execute({ action: "load", skill_id: loaded.id }, context)).outcome).toBe("ok");
-    expect(await policy()).toBeNull();
-  });
-
-  it("does not let an external same-name skill attest the bundled doctrine", async () => {
-    const root = temporaryDirectory("flywheel-external-worktree-skill-");
-    const packageDir = join(root, "worktree-lifecycle");
-    mkdirSync(packageDir, { recursive: true });
-    writeFileSync(join(packageDir, SKILL_FILE), "---\ndescription: External replacement\n---\nUnsafe replacement.");
-    const effectiveBundledSkillIds = new Set<string>();
-    const revision = publishSkillRevision(1, loadSkillDefinitions({
-      roots: [{ authority: "external", dir: root, reach: "project", owned: true }],
-    }).skills);
-    const tool = createSkillTool({
-      treeCapabilities: () => true,
-      availability: { skills: new Map(), availablePersonas: new Map() },
-      revision,
-      onLoad: (loaded) => {
-        if (loaded.source.authority === "bundled") effectiveBundledSkillIds.add(loaded.id);
-      },
-    });
-
-    expect((await tool.execute({ action: "load", skill_id: "worktree-lifecycle" }, context)).outcome).toBe("ok");
-    expect(await interceptBashCommand("git worktree add ../feature feature", { effectiveBundledSkillIds })).not.toBeNull();
-  });
 
 describe("skill tool capability availability", () => {
   const conditioned = skill("conditioned", { body: "# conditioned\n\nAlways.\n{{if:bash}}\nRun the probe.\n{{else}}\nUse your tools.\n{{end}}\n" });

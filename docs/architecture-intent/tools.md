@@ -46,7 +46,7 @@ Code Mode's outer invocation holds no concurrency permit, and each nested call e
 
 ## ARCH-TOOLS-010: The shell write-target guard catches mistakes and contains nothing
 
-In every execution mode, every tool that runs arbitrary commands applies the tree-safety, forbidden-Git, worktree-lifecycle, write-target, and read-only rules through one analyzer that enforces the allowance of PI-AGENT-068. The analyzer places write and delete targets statically before any process starts, loads lazily, and never decides tool availability. When analysis cannot load or complete, the command runs, the failure records once, and independent command restrictions still apply. A module rule that protects paths adds no command patterns and applies its own admission to the analyzer's placed targets. The shell's own rule refuses a target that the analyzer cannot place.
+In every execution mode, every tool that runs arbitrary commands applies the tree-safety, forbidden-Git, write-target, and read-only rules through one analyzer that enforces the allowance of PI-AGENT-068. The analyzer places write and delete targets statically before any process starts, loads lazily, and never decides tool availability. When analysis cannot load or complete, the command runs, the failure records once, and independent command restrictions still apply. A module rule that protects paths adds no command patterns and applies its own admission to the analyzer's placed targets. The shell's own rule refuses a target that the analyzer cannot place.
 Because: Shell syntax routes around command patterns, so only resolved targets of recognized effects support a decision.
 Not: A hardcoded command deny-list.
 

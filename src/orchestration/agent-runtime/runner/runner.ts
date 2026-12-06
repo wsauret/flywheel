@@ -48,7 +48,6 @@ export class LiveAgent implements Agent {
   /** The scope that ends with a run whose provider session outlives it (`AssembleInput.runScope`). */
   private readonly runScope: Scope.Closeable | undefined;
   private readonly loadedSkillIds = new Set<string>();
-  private readonly loadedBundledSkillIds = new Set<string>();
 
   constructor(
     private readonly options: RunnableAgentOptions,
@@ -154,7 +153,6 @@ export class LiveAgent implements Agent {
         currentTurn: this.lifecycle,
         personas: this.personas,
         loadedSkillIds: this.loadedSkillIds,
-        loadedBundledSkillIds: this.loadedBundledSkillIds,
         captureModelRuntime: this.captureModelRuntime,
         createRunner: (opts) => new LiveAgent(opts, this.createLLMClient, this.definitions, this.breadcrumbMaintenance, undefined, this.captureModelRuntime),
         providerRuntimeCache: this.provider.cache,

@@ -5,7 +5,6 @@ import path, { dirname, join, resolve } from "node:path"
 /** Name of the directory Flywheel keeps its state in, under both an account
  *  home and a project root. */
 export const FLYWHEEL_DIR_NAME = ".flywheel"
-export const WORKTREE_LIFECYCLE_SKILL_ID = "worktree-lifecycle"
 
 /** The startup directory metadata of one Flywheel process (ARCH-DIRECTORIES-001,
  * ARCH-DIRECTORIES-003). Root

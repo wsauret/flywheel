@@ -78,7 +78,6 @@ export interface RequestInputsSource {
    *  same registry the run started with. */
   personas: ReadonlyMap<string, AgentDefinition>;
   loadedSkillIds?: Set<string>;
-  loadedBundledSkillIds?: Set<string>;
   captureModelRuntime: CaptureModelRuntime;
   createRunner: (options: RunnableAgentOptions) => Agent;
   providerRuntimeCache?: Pick<ProviderClientCache<ModelClient>, "resolve">;
@@ -320,9 +319,8 @@ function runToolPlanner(source: RunToolsSource) {
   const checkpointConversationId = review?.reviewRunId ?? conversation.aggregateId;
   const checkpoint = createRuntimeSessionNotes(options, checkpointConversationId, checkpointOwner);
 
-  // Loads survive every wake of this retained runner. Learning review needs all
-  // loaded IDs, while execution policy trusts bundled package authority only.
-  const { loadedSkillIds = new Set<string>(), loadedBundledSkillIds = new Set<string>() } = input;
+  // Loads survive every wake of this retained runner, and learning review reads them.
+  const { loadedSkillIds = new Set<string>() } = input;
 
   // A child plans from this run's conversation: the tree it shares and the
   // checkpoint it gets are this run's tree and a checkpoint of its own.
@@ -369,7 +367,6 @@ function runToolPlanner(source: RunToolsSource) {
       if (!stored) throw new Error("skill load fact writer was disposed before the load landed");
     }
     loadedSkillIds.add(skill.id);
-    if (skill.source.authority === "bundled") loadedBundledSkillIds.add(skill.id);
   };
   // What every request of the run gives its kernel (`requestKernel`).
   const kernelRun: KernelRunFacts = {

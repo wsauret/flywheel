@@ -16,8 +16,6 @@ import { installedPersonaToolEntries } from "../../../../../src/orchestration/ag
 import { createProjectDefinitionRegistry, type ProjectDefinitionRegistryRevision } from "../../../../../src/workflows/definitions/definition-registry.js";
 import { publishSkillRevision, type SkillDefinition } from "../../../../../src/workflows/skills/skill-schema.js";
 import { unusedSessionMessaging } from "../../../../helpers/child-session-control.js";
-import type { CapabilityCheck } from "../../../../../src/infra/definitions/capability-text.js";
-import { interceptBashCommand } from "../../../../../src/orchestration/agent-runtime/tools/bash/policy/bash-command-policy.js";
 import { makeContext } from "../tools/_fixtures.js";
 
 // The system prompt of an unattended chat (PI-AGENT-121) beside the interactive chat's, both built the way a live
@@ -314,21 +312,18 @@ describe("system prompt of an unattended chat", () => {
     expect(await under(UNATTENDED)).toEqual({ listed: false, tree: false, agent: false });
   });
 
-  // A skill that an unattended chat leaves out of its catalog is no capability there, so every `skill:` term and every
-  // rule that reads one, such as the shell's worktree rule, agrees with the catalog.
-  test("reports a left-out skill as unavailable, and gates worktree commands only while their method is available", async () => {
+  // A skill that an unattended chat leaves out of its catalog is no capability there, so every `skill:` term agrees
+  // with the catalog.
+  test("reports a left-out skill as unavailable", async () => {
     const agentCheck = async (purpose: AgentPurpose, revision = definitions) => plannedCapabilities((await request(purpose, { revision })).planned);
-    const worktreeRule = async (capabilities: CapabilityCheck) => interceptBashCommand("git worktree add ../other", { capabilities, effectiveBundledSkillIds: new Set() });
 
     const chat = await agentCheck(INTERACTIVE);
     const unattended = await agentCheck(UNATTENDED);
     expect(chat("skill:design")).toBe(true);
     expect(unattended("skill:design")).toBe(false);
     expect(unattended("skill:worktree-lifecycle")).toBe(true);
-    expect(await worktreeRule(unattended)).not.toBeNull();
 
     const withoutWorktreeMethod = await agentCheck(UNATTENDED, revisionWith({ ...installedSkill("worktree-lifecycle"), attended: true }));
     expect(withoutWorktreeMethod("skill:worktree-lifecycle")).toBe(false);
-    expect(await worktreeRule(withoutWorktreeMethod)).toBeNull();
   });
 });

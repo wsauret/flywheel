@@ -70,7 +70,6 @@ export function createAgentLoopToolContext(input: AgentLoopToolContextInput): Ag
     get availableTools() { return new Set(surface.current().usableToolNames) },
     get capabilities() { return surface.current().capabilities },
     get toolNames() { return toolNameMap(surface.current().registrationIdentities) },
-    get effectiveBundledSkillIds() { return options.effectiveBundledSkillIds },
     artifactScopeId: options.artifactScopeId,
     retrievalSessionId: options.retrievalSessionId,
     sessionId: options.sessionId,

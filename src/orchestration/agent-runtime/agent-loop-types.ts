@@ -216,8 +216,6 @@ export interface AgentLoopOptions {
   userDataRoot: string;
   /** Canonical credential roots that linked descendants of a requested filesystem root cannot enter. */
   protectedTraversalRoots?: readonly string[];
-  /** Successful manual skill loads effective for this runner. */
-  effectiveBundledSkillIds?: ReadonlySet<string>;
   /** Validated handoff capture and its co-varying runtime behavior. */
   handoff?: {
     onContent: (content: HandoffContent) => void;

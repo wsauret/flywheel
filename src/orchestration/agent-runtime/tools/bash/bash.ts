@@ -131,7 +131,6 @@ const defaultBashOperations: BashOperations = {
  *  agent keeps its scratchpad scope whatever the guard says (PI-AGENT-068). */
 function shellPolicyOptions(context: ToolContext, cwd: string, platform: RuntimePlatform, readOnly: boolean, writeGuard: boolean): BashPolicyOptions {
   return {
-    effectiveBundledSkillIds: context.effectiveBundledSkillIds,
     ...(context.capabilities ? { capabilities: context.capabilities } : {}),
     ...(readOnly || writeGuard ? { scope: { projectRoot: context.projectRoot, userDataRoot: context.userDataRoot, cwd, scratchDir: context.scratchDir, env: process.env, dialect: platform === "win32" ? "powershell" : "bash", readOnly } } : {}),
     ids: { sessionId: context.sessionId, toolUseId: context.toolUseId, modelRequestId: context.modelRequestId },

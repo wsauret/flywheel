@@ -404,8 +404,6 @@ export interface ToolContext {
   toolNames?: ToolNameMap;
   /** What this loop has read of each file, so an edit can warn about stale or partial evidence. In memory only. */
   readLedger?: FileReadLedger;
-  /** Successful skill loads effective for this runner. Read-only to tool policy. */
-  effectiveBundledSkillIds?: ReadonlySet<string>;
   /** The tool_use block's ID from the LLM response. Present on every dispatched call (`DispatchedToolContext`). */
   toolUseId?: string;
   /** Set per-call by executePreparedTool: the UTF-8 bytes of text this call's result can hold before the

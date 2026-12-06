@@ -94,7 +94,6 @@ export async function assembleRuntimeForTurn(input: AssembleInput): Promise<Agen
   const requestAttribution = createRequestAttribution(options, conversationAggregateId, toolSurface);
   const requestAudit = composeAttributionAudit(createRuntimeRequestAudit(options, conversation), requestAttribution);
   const background = runtimeSurfaces.background;
-  const loadedBundledSkillIds = input.loadedBundledSkillIds;
   const runtimeEventParentToolUseId = parentId;
   // A child with its own conversation writes durable facts under that
   // conversation's identity. The parent dispatch id remains render routing.
@@ -129,7 +128,6 @@ export async function assembleRuntimeForTurn(input: AssembleInput): Promise<Agen
     projectRoot: options.projectRoot,
     userDataRoot: options.userDataRoot,
     protectedTraversalRoots,
-    effectiveBundledSkillIds: loadedBundledSkillIds,
     handoff: runtimeSurfaces.handoff,
     moduleRuntimes,
     signal,
