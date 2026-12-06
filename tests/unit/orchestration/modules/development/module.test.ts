@@ -50,7 +50,7 @@ describe("the development module", () => {
     expect(composition.contributions.some((contribution) => contribution.domain === "tools" && contribution.id === "ios_simulator")).toBe(true);
     const noun = installedCliNouns(SOURCE_CATALOG).get("dev");
     expect(noun?.module).toBe("development");
-    expect(Object.keys(noun?.verbs ?? {}).sort()).toEqual(["cache-report", "efficiency"]);
+    expect(Object.keys(noun?.verbs ?? {}).sort()).toEqual(["cache-report", "efficiency", "minimal-agent"]);
     const claudeSdk = installedCliNouns(SOURCE_CATALOG).get("claude-sdk");
     expect(claudeSdk?.module).toBe("development");
     expect(Object.keys(claudeSdk?.verbs ?? {}).sort()).toEqual(["scenario", "setup"]);

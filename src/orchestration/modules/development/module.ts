@@ -9,6 +9,7 @@ import { createBenchmarkTool } from "./benchmark-tool.js"
 import { cacheReportVerb } from "./cli/cache-report.js"
 import { claudeSdkNoun } from "./cli/claude-sdk.js"
 import { efficiencyVerb } from "./cli/efficiency.js"
+import { minimalAgentVerb } from "./cli/minimal-agent.js"
 import { createIosSimulatorTool } from "./ios-simulator-tool.js"
 import type { RuntimeTool } from "../../agent-runtime/tools/types.js"
 import { createDevelopmentIosSimulatorService, iosSimulatorService } from "./ios-simulator-service.js"
@@ -147,8 +148,8 @@ export const developmentModule = {
       domain: "cli",
       id: "dev",
       value: {
-        usage: "Usage: flywheel dev <efficiency|cache-report> [args]",
-        verbs: { efficiency: efficiencyVerb, "cache-report": cacheReportVerb },
+        usage: "Usage: flywheel dev <efficiency|cache-report|minimal-agent> [args]",
+        verbs: { efficiency: efficiencyVerb, "cache-report": cacheReportVerb, "minimal-agent": minimalAgentVerb },
       },
     },
     { domain: "cli", id: "claude-sdk", value: claudeSdkNoun },
