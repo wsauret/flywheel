@@ -40,6 +40,8 @@ Reusable skills and workflow guidance apply to any target repository. Keep Flywh
 
 When adopting prompts from other sources, copy the source verbatim and then make Flywheel-specific edits. Inspect the implementation before any runtime probe.
 
+Shipped agent prompts stay repository-generic and tell agents to search for prior work before they start. Rules against cheating belong only in benchmark prompts. Add no guidance about original games, DRM, copyright, trademarks, or copying existing works.
+
 | Work in front of you | Skill |
 |---|---|
 | Figuring out how to build, change, or fix something in Flywheel (a design taking shape) | `flywheel-design` |
