@@ -3,8 +3,9 @@
  *  fact (ARCH-LEARNING-028, ARCH-SUBSTRATE-017).
  *
  *  Two readers share it. The curation triggers of a chat read the latest
- *  proposal and the per-store write counts since it, which the fold keeps
- *  current at the cost of one fact. The memory history reads the records
+ *  proposal, the store state each store was last reviewed in, and the
+ *  per-store write counts since it, which the fold keeps current at the cost
+ *  of one fact. The memory history reads the records
  *  themselves, newest first, with a gap wherever a write starts from a store
  *  state that the write before it did not leave. */
 
@@ -38,12 +39,21 @@ export class MemoryJournal {
   /** The model of each learning review run, for the writes it made. */
   private readonly reviewModels = new Map<string, string>()
   private readonly sinceProposal = { project: 0, global: 0 } satisfies { [K in LearningScope]: number }
+  private readonly reviewed: { [K in LearningScope]?: string } = {}
 
   get latestProposal(): CurationRecord | undefined {
     return this.proposals.at(-1)
   }
 
-  /** Recorded writes to `target` since the latest proposal. */
+  /** The content identity of `target` that the latest curation reviewed:
+   *  the state the proposal read, or the state that its own maintenance
+   *  writes left, so maintenance never makes its own store due again. */
+  reviewedIdentity(target: LearningScope): string | undefined {
+    return this.reviewed[target]
+  }
+
+  /** Recorded writes to `target` since the latest proposal, other than its
+   *  own maintenance writes. */
   writesSinceProposal(target: LearningScope): number {
     return this.sinceProposal[target]
   }
@@ -58,13 +68,16 @@ export class MemoryJournal {
 
   recordWrite(record: MemoryWriteRecord): void {
     this.writes.push(record)
-    this.sinceProposal[record.write.target] += 1
+    if (record.write.origin.kind === "curation") this.reviewed[record.write.target] = record.write.contentHash
+    else this.sinceProposal[record.write.target] += 1
   }
 
   recordProposal(record: CurationRecord): void {
     this.proposals.push(record)
     this.sinceProposal.project = 0
     this.sinceProposal.global = 0
+    this.reviewed.project = record.proposal.inputs.project
+    this.reviewed.global = record.proposal.inputs.global
   }
 }
 
@@ -93,8 +106,9 @@ export function memoryJournal(reader: AsyncEventReadSurface) {
  *  when it is at least 90% full, after five writes to it since the latest
  *  proposal, or when its instruction text changed since that proposal, and
  *  only when its input identity (its content and its instruction text)
- *  differs from the latest proposal's. Every proposal reviews both stores, so
- *  the latest proposal is the marker of each. */
+ *  differs from the one the latest curation reviewed. Every proposal reviews
+ *  both stores, so the latest proposal, advanced by the maintenance writes
+ *  that apply it, is the marker of each. */
 export function memoryCurationReasons(journal: MemoryJournal, state: MemoryCurationState): readonly MemoryCurationReason[] {
   const last = journal.latestProposal?.proposal.inputs
   const reasons: MemoryCurationReason[] = []
@@ -102,7 +116,7 @@ export function memoryCurationReasons(journal: MemoryJournal, state: MemoryCurat
     if (state.stores[target].entries.length === 0) continue
     const instructions = target === "project" ? state.identities.instructions : state.identities.globalInstructions
     const lastInstructions = last && (target === "project" ? last.instructions : last.globalInstructions)
-    if (last && last[target] === state.identities[target] && lastInstructions === instructions) continue
+    if (last && journal.reviewedIdentity(target) === state.identities[target] && lastInstructions === instructions) continue
     if (state.stores[target].fill >= 0.9) reasons.push({ target, reason: "fill" })
     else if (journal.writesSinceProposal(target) >= 5) reasons.push({ target, reason: "writes" })
     else if (lastInstructions !== undefined && lastInstructions !== instructions) reasons.push({ target, reason: "instructions" })
@@ -157,6 +171,7 @@ function author(row: MemoryWriteRecord & { readonly reviewModel?: string }): str
   const origin = row.write.origin
   if (origin.kind === "agent") return `session ${origin.sessionId}`
   if (origin.kind === "user") return "user"
+  if (origin.kind === "curation") return `memory maintenance of proposal ${origin.proposalId.slice(0, 12)}`
   return `learning review ${origin.reviewRunId}${row.reviewModel === undefined ? "" : ` (${row.reviewModel})`}`
 }
 
@@ -175,7 +190,7 @@ export function renderMemoryHistory(rows: readonly MemoryHistoryRow[]): string {
       const { proposal } = row
       const trigger = proposal.trigger.kind === "requested" ? "requested" : `automatic: ${proposal.trigger.reasons.map(({ target, reason }) => `${target} ${reason}`).join(", ")}`
       const result = proposal.result.kind === "refused" ? `refused: ${proposal.result.reason}` : `${proposal.result.operations.length} operation(s)`
-      lines.push(`${time(row.timestamp)}  curation proposal (${trigger}) by ${proposal.model}: ${result}`)
+      lines.push(`${time(row.timestamp)}  curation proposal ${proposal.proposalId.slice(0, 12)} (${trigger}) by ${proposal.model}: ${result}`)
       continue
     }
     const { write } = row

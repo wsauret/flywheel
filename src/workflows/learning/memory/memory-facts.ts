@@ -8,9 +8,12 @@ import { LearningScopeSchema } from "../../../infra/definitions/learning/learnin
 // trail: who wrote (origin), what kind of mutation, the content identity of the
 // whole store before and after the write, and the entries the write added and
 // removed (ARCH-LEARNING-007), so any store state can be traced to the session
-// that produced it and every write can be read back as a change.
+// that produced it and every write can be read back as a change. A
+// `curation` write is unattended memory maintenance that applies part of the
+// automatic curation proposal it names.
 const MemoryWriteOriginSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("review"), reviewRunId: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("curation"), proposalId: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("agent"), sessionId: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("user") }),
 ])

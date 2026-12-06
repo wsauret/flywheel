@@ -610,14 +610,17 @@ A root chat agent can search, list, and read the earlier chats of its project, f
 
 When a section of a workflow agent's context is larger than 16 KB, the brief keeps its heading and Flywheel's directions. A file holds the exact text of its recorded items, with credentials masked, and the brief names the file with its size and outline. Such sections include the output of the phase before, read outputs, withheld join items, and recorded file edits. The agent receives the same context as before. An agent that cannot read the whole file gets the section in its brief. Every run, retry, reopen, or reset of the attempt finds the same file content.
 
-## PI-AGENT-153: Memory curation proposes and the person decides
+## PI-AGENT-153: Memory curation proposes and an interactive review applies the person's choice
 
-Flywheel can review both memory stores with a model other than the one that runs the learning review. It compares each entry with the loaded instruction files and the skill list, and proposes to rewrite, merge, move, or delete entries. It points out a protected entry but proposes no change to it. Nothing changes until the person approves each change in the chat. A move adds the entry to its destination before it removes the entry from memory.
+On request, a separate model compares memory with instructions and skills and proposes rewrites, merges, moves, or deletions. Protected entries stay unchanged. The person can select options or answer in their own words. The chat applies accepted changes and corrections without asking again. Changes to unrelated entries or instructions do not invalidate the answer. A move keeps its source until the destination holds it. The chat reports what changed and what did not.
 
-## PI-AGENT-154: Memory curation is proposed when memory needs it
+## PI-AGENT-154: Memory is maintained automatically
 
-A person can ask for memory curation in any chat, and the command line prints a proposal without changing memory. A chat also proposes curation on its own when a store is at least 90% full, after five writes to it, or after the loaded instruction files change. Flywheel does not propose again for memory and instructions that it already reviewed. An automatic proposal waits for the next message of the person and never starts a turn.
+Memory maintenance runs in the background like the learning review. A chat reviews memory on its own when a store is at least 90% full, after five writes to it, or after the loaded instruction files change. Maintenance never starts a turn, never asks the person, and adds nothing to a chat. Flywheel does not review memory and instructions again that it already reviewed, and its own maintenance changes do not count as new writes. A person can still edit memory at any time, by hand or through an agent.
 
 ## PI-AGENT-155: Memory history shows each write
 
-The memory history lists every recorded memory write of the project, newest first, with its time, store, author, and the entries that it added and removed. A write from the learning review shows like any other write. A change that Flywheel did not record, such as a hand edit or a write from another project to global memory, shows as a gap. Writes from earlier releases show without entry text.
+The memory history lists every recorded memory write of the project, newest first, with its time, store, author, and the entries that it added and removed. A write from the learning review or from memory maintenance shows like any other write. A change that Flywheel did not record, such as a hand edit or a write from another project to global memory, shows as a gap. Writes from earlier releases show without entry text.
+## PI-AGENT-156: Unattended maintenance keeps the meaning of memory
+
+Unattended, Flywheel only rewrites an entry or merges entries inside one store. It applies such a change only when an independent check finds that the new text keeps every fact, preference, and condition of the entries it replaces. It never deletes an entry, moves one out of its store, or changes a protected entry or an entry that changed since the review. It leaves every other change alone and keeps no queue of changes for the person to approve.

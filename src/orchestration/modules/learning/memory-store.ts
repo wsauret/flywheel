@@ -496,9 +496,6 @@ export async function applyMemoryBatch(
   reach: LearningScope,
   operations: readonly MemoryOperation[],
   beforePublish?: BeforeMemoryPublish,
-  /** The store identity the batch must start from, as `readMemoryStore`
-   *  states it. A store that moved on refuses the whole batch. */
-  expectedContentHash?: string,
 ): Promise<MemoryMutationResult> {
   if (operations.length > MAX_MEMORY_BATCH_OPERATIONS) {
     return {
@@ -521,9 +518,6 @@ export async function applyMemoryBatch(
   return withMemoryStoreLock(location, async (directory) => {
     const read = readHeldStore(directory, location);
     if (!read.ok) return readFailedResult(read.reason);
-    if (expectedContentHash !== undefined && contentEvidence(read.raw).sha256 !== expectedContentHash) {
-      return { kind: "refused", error: "The store changed since the operations were prepared, so nothing was applied." };
-    }
 
     const entries = read.entries;
     const working = [...entries];

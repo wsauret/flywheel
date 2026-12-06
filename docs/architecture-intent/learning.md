@@ -130,12 +130,18 @@ Not: A per-agent trigger, interval, or signal gate for workflow agents.
 
 ## ARCH-LEARNING-027: Memory curation is an isolated proposal
 
-Memory curation is one fresh, tool-less, one-turn request on the Memory Curation role. It receives both stores, the loaded instruction text, and the skill catalog triggers, and inherits no conversation. It returns a closed set of operations, rewrite, merge, move, delete, and flag, each with its reason, and a decoder refuses any other output. The proposal is a fact bound to the content identity of each store and of the instruction text, and it writes nothing. Only an interactive chat applies approved operations, through the memory tool and the authority of each destination.
+Memory curation is one fresh, tool-less, one-turn request on the Memory Curation role. It receives both stores, the loaded instruction text, and the skill catalog triggers, and inherits no conversation. It returns a closed set of operations, rewrite, merge, move, delete, and flag, each with its reason, and a decoder refuses any other output. The proposal is a fact bound to the content identity of each store and of the instruction text, and the request writes nothing. Only an interactive chat applies a requested proposal, through the memory tool and the authority of each destination.
 Because: The proposer is not the approver (ARCH-LEARNING-004), and a turn-end review is the wrong place to decide merges.
-Not: Curation inside the learning review fork, or curation applied without the person.
+Not: Curation inside the learning review fork.
 
 ## ARCH-LEARNING-028: Memory curation triggers are state checks on the review host
 
-The learning review host of a chat evaluates memory curation triggers when a review settles, with no scheduler of its own. The checks read one held projection of memory writes and curation proposals, the two store files, and the loaded instruction text. A curation starts only when the identity of its inputs differs from the last proposal for that store, and that proposal fact is the only curation marker.
+The learning review host of a chat evaluates memory curation triggers when a review settles, with no scheduler of its own. The checks read one held projection of memory writes and curation proposals, the two store files, and the loaded instruction text. A curation starts only when the identity of its inputs differs from the last proposal for that store, and that proposal fact is the only curation marker. A maintenance write that applies the proposal advances the reviewed identity of its store and counts as no write, so maintenance never makes its own store due again.
 Because: Memory changes only through writes and authority changes, and entries carry no timestamps.
 Not: A calendar timer, or a marker store beside memory.
+
+## ARCH-LEARNING-029: Unattended memory maintenance applies only verified equivalent edits
+
+The review host applies an automatic proposal without the person. It admits only a rewrite or a merge in one store with no authority claim, on editable entries that still hold the proposed text. One fresh, tool-less equivalence check then judges each admitted operation, and only an operation judged equivalent is written, through the audited memory writer under the curation origin of its proposal. A failed or unclear check writes nothing, and maintenance delivers nothing to a conversation.
+Because: Memory is low-authority, audited, and reversible context, so an independent check can approve an edit that keeps its meaning (ARCH-LEARNING-004).
+Not: An unattended delete or move, or a question, notice, or approval queue in the chat for an automatic proposal.

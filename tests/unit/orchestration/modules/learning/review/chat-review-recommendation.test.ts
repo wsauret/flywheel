@@ -203,7 +203,7 @@ describe("chat runner lifecycle recommendation delivery", () => {
     expect(drained.text).toContain(RECOMMENDATION.recommendationId)
   })
 
-  it("hands an automatic curation proposal to a parked chat as held input that starts no turn", async () => {
+  it("never hands an automatic curation proposal to the chat when a review settles", async () => {
     const proposalId = "be".repeat(32)
     const fact = memoryCurationProposedFact({
       proposalId, sessionId: "session-recommendation", trigger: { kind: "automatic", reasons: [{ target: "project", reason: "writes" }] }, model: "curator",
@@ -213,18 +213,18 @@ describe("chat runner lifecycle recommendation delivery", () => {
     const stored: StoredFact = { ...fact, position: 1, id: "f-1", aggregateId: "session:session-recommendation", seq: 1, timestamp: 1, sessionId: "session-recommendation" }
     const { lifecycle, runners, chatStarted, reviewStarted } = makeLifecycle(undefined, makeMemoryTreeWriter(), [stored])
     const { chat, parked, abort } = await startAndParkChatTurn(lifecycle, runners, chatStarted)
+    let woken: AgentLoopInput | null | undefined
+    void parked.then((input) => { woken = input })
     const review = await fireReview(lifecycle, runners, reviewStarted)
     review.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "completed" } })
+    await flushMicrotasks()
 
-    // The loop folds a held message into history and parks again
-    // (agent-loop-input-consumer), so the next person's turn reads it.
-    const held = await parked
-    if (held?.kind !== "message") throw new Error("expected the held proposal")
-    expect(held.held).toBe(true)
-    expect(held.origin).toBe("silent-system")
-    expect(held.text).toContain(proposalId)
+    // Memory maintenance asks nothing and adds nothing to the chat, parked
+    // or running (PI-AGENT-154).
+    expect(woken).toBeUndefined()
     expect(inputSourceOf(chat).drainPending()).toBeNull()
     abort.abort()
+    expect(await parked).toBeNull()
   })
 
   // The writer answers null for a notice it did not append: one it holds in

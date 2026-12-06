@@ -1,9 +1,14 @@
 import { Schema } from "effect";
-import { beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { inMemoryEventReader } from "../../../../../helpers/in-memory-event-reader.js";
-import { asAsyncEventReadSurface, type StoredFact } from "../../../../../../src/infra/substrate/store/event-store-types.js";
+import { asAsyncEventReadSurface, asAsyncEventWriter, type LocalSqliteEventStore, type StoredFact } from "../../../../../../src/infra/substrate/store/event-store-types.js";
+import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js";
+import { createSessionFactWriter } from "../../../../../../src/orchestration/session/persistence/session-fact-writer.js";
+import { applyMemoryBatch, createMemoryStoreConfig } from "../../../../../../src/orchestration/modules/learning/memory-store.js";
+import { buildMemoryCurationInput, readMemoryCurationState } from "../../../../../../src/orchestration/modules/learning/curation/memory-curation-contract.js";
+import { curateMemory } from "../../../../../../src/orchestration/modules/learning/curation/memory-curation.js";
 import type { SessionNoticeOperation } from "../../../../../../src/infra/substrate/events/session-notice.js";
 import { readMutationEvidenceFiles } from "../../../../../../src/infra/substrate/file-mutations/mutation-evidence.js";
 import { MutationEvidenceSchema } from "../../../../../../src/infra/substrate/file-mutations/mutation-evidence-schema.js";
@@ -511,6 +516,82 @@ describe("memory tool", () => {
     expect(readFileSync(memoryFile(), "utf8")).toBe(before);
     expect(recorded).toHaveLength(0);
     expect(auditJournalEntries()).toHaveLength(0);
+  });
+});
+
+describe("memory tool apply_curation", () => {
+  let proposals: LocalSqliteEventStore;
+
+  beforeEach(() => {
+    proposals = createSqliteEventStore(join(TMP, "flywheel.sqlite"));
+    mkdirSync(join(TMP, "project", ".flywheel", "memory"), { recursive: true });
+    writeFileSync(memoryFile(), JSON.stringify({ version: 1, entries: [
+      { content: "Prefers short replies.", protected: false },
+      { content: "Release notes come from commits.", protected: false },
+    ] }));
+  });
+
+  afterEach(() => proposals.close());
+
+  /** A recorded proposal that moves p2 to AGENTS.md and deletes p1. */
+  async function proposal(): Promise<string> {
+    const config = createMemoryStoreConfig(join(TMP, "project"), join(TMP, "home"));
+    const read = readMemoryCurationState(config, { text: "# AGENTS.md\n\nKeep commits small.", labels: ["AGENTS.md"], userGlobalText: "" });
+    if (read.kind !== "ready") throw new Error(read.reason);
+    const writer = createSessionFactWriter({ sessionId: "sess-test", writer: asAsyncEventWriter(proposals) });
+    const outcome = await curateMemory({
+      input: buildMemoryCurationInput({ state: read.state, skills: undefined, today: "2026-12-05" }),
+      request: async () => ({ output: JSON.stringify({ operations: [
+        { op: "move", entry: "p2", destination: { kind: "instructions", file: "AGENTS.md" }, reason: "A repository rule." },
+        { op: "delete", entry: "p1", reason: "Stale." },
+      ] }), model: "m" }),
+      record: async (fact) => { await writer.record(fact); },
+      sessionId: "sess-test",
+      trigger: { kind: "requested" },
+    });
+    writer.dispose();
+    if (outcome.kind !== "recorded" || outcome.proposal.result.kind !== "proposed") throw new Error("expected a proposal");
+    return outcome.proposal.proposalId;
+  }
+
+  const tool = () => createMemoryTool({ accountHome: join(TMP, "home"), sessionId: "sess-test", store: asAsyncEventReadSurface(proposals) }, ALL_CAPABILITIES);
+  const entries = (): string[] => JSON.parse(readFileSync(memoryFile(), "utf8")).entries.map((entry: { content: string }) => entry.content);
+
+  // The previous release applied a proposal in two calls: chosen alone, which
+  // left each move to an instruction file or a skill pending, then moved
+  // alone once the destination held the entry. A turn that read those
+  // instructions before an update completes the same way.
+  it("completes a proposal through the previous release's two calls", async () => {
+    const id = await proposal();
+
+    const first = await call(tool(), { action: "apply_curation", proposal_id: id, chosen: [1, 2] });
+    expect(first.outcome).toBe("ok");
+    expect(first.body.pending_moves).toEqual([{ operation: 1, destination: "instruction file AGENTS.md", entry: "Release notes come from commits." }]);
+    expect(entries()).toEqual(["Release notes come from commits."]);
+
+    const second = await call(tool(), { action: "apply_curation", proposal_id: id, moved: [1] });
+    expect(second.outcome).toBe("ok");
+    expect(second.body.pending_moves).toBeUndefined();
+    expect(entries()).toEqual([]);
+  });
+
+  it("refuses the previous release's moved call when the moved entry changed since the proposal", async () => {
+    const id = await proposal();
+    await applyMemoryBatch(createMemoryStoreConfig(join(TMP, "project"), join(TMP, "home")), "project", [{ action: "replace", oldText: "Release notes", content: "Release notes come from tags." }]);
+
+    const result = await call(tool(), { action: "apply_curation", proposal_id: id, moved: [1] });
+    expect(result.outcome).toBe("error");
+    expect(String(result.body.error)).toContain("changed since the proposal");
+    expect(entries()).toEqual(["Prefers short replies.", "Release notes come from tags."]);
+  });
+
+  it("leaves out pending_moves when the call names moved", async () => {
+    const id = await proposal();
+
+    const result = await call(tool(), { action: "apply_curation", proposal_id: id, chosen: [1, 2], moved: [] });
+    expect(result.outcome).toBe("ok");
+    expect(result.body.left_in_memory).toEqual([1]);
+    expect(result.body.pending_moves).toBeUndefined();
   });
 });
 

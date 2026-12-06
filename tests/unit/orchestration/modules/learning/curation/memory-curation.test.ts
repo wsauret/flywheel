@@ -156,6 +156,7 @@ describe("memory curation apply instructions", () => {
     expect(memoryCurationApplyInstructions(deleting, { ask: false, skills: true })).toContain("Apply none of it")
     const asking = memoryCurationApplyInstructions(deleting, { ask: true, skills: false })
     expect(asking).toContain(`proposal_id "${deleting.proposalId}"`)
+    expect(asking.match(/"apply_curation"/g)).toHaveLength(1)
     expect(asking).not.toContain("skill_manage")
   })
 })

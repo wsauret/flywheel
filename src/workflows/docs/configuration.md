@@ -1337,7 +1337,7 @@ example = "example"
 - Default: `true`
 - Application: `next-request`. Applies when the next provider request captures configuration.
 
-Propose memory curation on its own when a store is nearly full, after several writes, or after the instruction files change.
+Maintain memory on its own when a store is nearly full, after several writes, or after the instruction files change: review it and apply only rewrites and merges that keep its meaning.
 
 ```toml
 [memory]

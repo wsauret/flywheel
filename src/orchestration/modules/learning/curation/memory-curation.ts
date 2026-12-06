@@ -1,17 +1,17 @@
 /** One memory curation run and the texts that carry its proposal to a person
- *  (ARCH-LEARNING-027, PI-AGENT-153).
+ *  in an interactive review (ARCH-LEARNING-027, PI-AGENT-153).
  *
  *  A run sends the prepared input to the Memory Curation role, decodes the
  *  answer, and records the proposal as the one `memory.curation.proposed`
- *  fact. It writes nothing else: only an interactive chat applies a chosen
- *  operation, through the memory tool and the authority of each destination. */
+ *  fact; the run itself writes nothing else. In an interactive review, the
+ *  chat applies the operations the person chooses through the memory tool and
+ *  the authority of each destination. */
 
 import { randomBytes } from "node:crypto"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { memoryCurationProposedFact } from "../../../../workflows/learning/memory/memory-fact-writers.js"
 import type { MemoryCurationOperation, MemoryCurationProposedFact } from "../../../../workflows/learning/memory/memory-facts.js"
-import { escapeXml, formatRuntimeNotification } from "../../../session/control/background-work/runtime-notifications.js"
 import { decodeMemoryCuration, type MemoryCurationInput } from "./memory-curation-contract.js"
 
 const log = Log.create({ service: "memory-curation" })
@@ -139,33 +139,28 @@ export function memoryCurationAsks(proposal: MemoryCurationProposal, handling: M
   return handling.ask && memoryCurationChoices(proposal).length > 0
 }
 
-/** What the chat must do with a proposal: ask the person once, apply the
- *  chosen operations through the memory tool, which checks in code that
- *  memory and instructions are unchanged, and complete each chosen move to an
- *  instruction file or a skill by writing the destination before its entry is
- *  removed. A proposal the person cannot choose from is only reported. */
+/** What the chat must do with a proposal in an interactive review: ask the
+ *  person once, read the answer as the selection, write the destination of
+ *  each chosen move to an instruction file or a skill, apply the chosen
+ *  operations in one memory tool call, which applies an operation only while
+ *  the entries it names are unchanged, make the person's corrections, and
+ *  report the result in a visible reply. A proposal the person cannot choose
+ *  from is only reported. */
 export function memoryCurationApplyInstructions(proposal: MemoryCurationProposal, handling: MemoryCurationHandling): string {
   const header = [`Memory curation proposal ${proposal.proposalId}.`, "", renderMemoryCurationProposal(proposal), ""]
   if (!memoryCurationAsks(proposal, handling)) {
     return [...header, "Report this proposal to the person, flagged protected entries included. Apply none of it: nothing here is for you to choose."].join("\n")
   }
-  const skill = handling.skills ? ", write the skill with skill_manage" : ""
+  const skill = handling.skills ? ", or write the skill with skill_manage" : ""
   return [
     ...header,
     "How to handle it:",
     `1. Ask the person once, as one multi-select question with your question tool, with exactly these options, one per operation: ${JSON.stringify(memoryCurationChoices(proposal))}. Report each protected entry that the proposal flags as a note in the question context; a flag changes nothing.`,
-    `2. Call the memory tool once with title "Apply selected memory changes", action "apply_curation", proposal_id "${proposal.proposalId}", and chosen set to the numbers of the chosen operations. If memory or the instructions changed since the proposal, report the refusal and offer to run /memory maintain again.`,
-    `3. The result lists the chosen moves to an instruction file or a skill as pending_moves; their entries are still in memory. For each, add the entry to its destination with your own tools (edit the instruction file${skill}). Then call the memory tool once with title "Finish approved memory moves", action "apply_curation", the same proposal_id, and moved set to the numbers of the moves whose destination now holds the entry. If a destination edit fails, leave its number out: the entry stays in memory.`,
+    "2. The answer is the selection. Checked options choose their operations. A free-text answer chooses what it accepts: \"yes\" or \"all\" chooses every operation, and \"the rest seem fine\" chooses every operation that the answer does not change or decline. When the answer corrects an operation or the entry it touches, leave that operation out of the chosen numbers and make the correction yourself in step 5. Do not ask for approval again; ask a follow-up question only when the answer does not tell which operations to apply. If the person declines every operation, apply nothing and say so.",
+    `3. For each chosen move to an instruction file or a skill, add the entry to its destination with your own tools first (edit the instruction file${skill}). If a destination edit fails, the entry stays in memory.`,
+    `4. Call the memory tool once with title "Apply selected memory changes", action "apply_curation", proposal_id "${proposal.proposalId}", chosen set to the numbers of the chosen operations, and moved set to the numbers of the chosen moves whose destination now holds the entry. The call applies an operation while the entries it names are unchanged, also when other entries or the instructions changed. If it refuses, report the refusal; memory keeps the entries it names.`,
+    "5. Make each correction from the answer with the memory tool, as an ordinary edit of the entry it names.",
+    "6. End with a reply to the person, as ordinary text and not only in your thinking: what changed in memory and in each destination, each correction you made, and each chosen change that was not applied, with its reason.",
   ].join("\n")
 }
 
-/** An automatic proposal as the next interactive turn reads it. The proposal
- *  identity keys the delivery, so a conversation that holds it is not given it
- *  again. */
-export function renderMemoryCurationNotification(proposal: MemoryCurationProposal, handling: MemoryCurationHandling): string {
-  return formatRuntimeNotification({
-    tag: "memory_curation",
-    handling: "The body is a memory curation proposal that Flywheel made in the background. Handle it at the next natural point in your work; do not interrupt an unfinished task for it. Nothing changes until the person chooses.",
-    body: escapeXml(memoryCurationApplyInstructions(proposal, handling)),
-  })
-}

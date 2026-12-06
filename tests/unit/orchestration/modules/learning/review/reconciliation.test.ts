@@ -130,7 +130,7 @@ describe("reconcileLearning capability gate", () => {
     expect(appended[0]).toContain(REC);
   });
 
-  it("delivers an automatic curation proposal once, after the recommendations before it, and never a requested one", async () => {
+  it("delivers no curation proposal to the chat, automatic or requested, and still delivers the recommendations around it", async () => {
     const appended: string[] = [];
     const curation = (proposalId: string, trigger: MemoryCurationProposedFact["payload"]["trigger"], position: number): StoredFact => ({
       ...recommendation(REC), position, id: `c-${position}`, seq: position, type: "memory.curation.proposed", version: 1,
@@ -140,37 +140,24 @@ describe("reconcileLearning capability gate", () => {
         result: { kind: "proposed", operations: [{ kind: "delete", target: "project", entry: { content: "Use bun.", sha256: "c".repeat(64) }, reason: "Stated in AGENTS.md." }] },
       },
     });
-    const AUTO = "2".padStart(64, "0");
     const probe = deps(capabilities(granted), appended, [], [
       recommendation(REC),
-      curation(AUTO, { kind: "automatic", reasons: [{ target: "project", reason: "writes" }] }, 2),
+      curation("2".padStart(64, "0"), { kind: "automatic", reasons: [{ target: "project", reason: "writes" }] }, 2),
       curation("3".padStart(64, "0"), { kind: "requested" }, 3),
     ]);
 
-    expect((await reconcileLearning(probe.input)).delivered).toEqual([REC, AUTO]);
-    expect(appended[1]).toContain("<memory_curation>");
-    expect(appended[1]).toContain("multi-select question");
+    expect((await reconcileLearning(probe.input)).delivered).toEqual([REC]);
+    expect(appended).toHaveLength(1);
+    expect(appended[0]).not.toContain("<memory_curation>");
     expect((await reconcileLearning(probe.input)).delivered).toEqual([]);
   });
 
-  it("holds a recommendation while Skills is off and delivers a proposal without a question while Ask User is off", async () => {
+  it("holds a recommendation while Skills is off", async () => {
     const appended: string[] = [];
-    const AUTO = "2".padStart(64, "0");
-    const probe = deps(capabilities(granted, ["learning"]), appended, [], [
-      recommendation(REC),
-      {
-        ...recommendation(REC), position: 2, id: "c-2", seq: 2, type: "memory.curation.proposed", version: 1,
-        payload: {
-          proposalId: AUTO, sessionId: SESSION, trigger: { kind: "automatic", reasons: [{ target: "project", reason: "writes" }] }, model: "curator",
-          inputs: { project: "a".repeat(64), global: "b".repeat(64), instructions: "i", globalInstructions: "g" },
-          result: { kind: "proposed", operations: [{ kind: "delete", target: "project", entry: { content: "Use bun.", sha256: "c".repeat(64) }, reason: "Stale." }] },
-        },
-      },
-    ]);
+    const probe = deps(capabilities(granted, ["learning"]), appended);
 
-    expect((await reconcileLearning(probe.input)).delivered).toEqual([AUTO]);
-    expect(appended[0]).toContain("Apply none of it");
-    expect(appended[0]).not.toContain("multi-select question");
+    expect((await reconcileLearning(probe.input)).delivered).toEqual([]);
+    expect(appended).toEqual([]);
   });
 
   it("delivers as a silent runtime notification carrying the identity and the decision path", async () => {

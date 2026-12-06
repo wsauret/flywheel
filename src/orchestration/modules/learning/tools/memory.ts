@@ -6,31 +6,23 @@
  *  so tool responses always reflect live state. */
 
 import { randomUUID } from "node:crypto";
-import { dirname } from "node:path";
-import { memoryWrittenFact } from "../../../../workflows/learning/memory/memory-fact-writers.js";
 import type { MemoryWrittenFact } from "../../../../workflows/learning/memory/memory-facts.js";
 import type { AsyncEventStateReadSurface } from "../../../../infra/substrate/store/event-store-types.js";
 import type { CapabilityCheck } from "../../../../infra/definitions/capability-text.js";
-import { Log } from "../../../../infra/diagnostics/log.js";
 import { normalizeMemoryTitle } from "../../../../infra/substrate/output/tools/memory-title.js";
 import type { LearningScope } from "../../../../infra/definitions/learning/learning-scope.js";
 import type { MutationEvidence } from "../../../../infra/substrate/file-mutations/mutation-evidence.js";
 import { buildMutationDiffEvidence } from "../../../../infra/substrate/file-mutations/mutation-diff-evidence.js";
-import { openPendingAudit, reconcilePendingAudits, settlePendingAudit, type PendingAudit } from "../skills/learning-journal.js";
-import { requireContainedDirectory } from "../../../../infra/platform/files/write-file-under.js";
-import { loadAgentInstructionSet } from "../../../agent-runtime/request/prompt/instructions/project-instructions.js";
+import { auditedMemoryWrite, curationBatchWrite, recordMemoryWriteEvidence, type AuditedMemoryWrite, type MemoryWriteAudit } from "../memory-write.js";
 import { applyMemoryCuration } from "../curation/memory-curation-apply.js";
-import type { SessionFactWriter } from "../../../session/persistence/session-fact-writer.js";
 import {
   applyMemoryBatch,
   applyMemoryOperation,
   createMemoryStoreConfig,
   MAX_MEMORY_BATCH_OPERATIONS,
-  memoryStorePath,
   readMemoryInventory,
   type MemoryMutationResult,
   type MemoryOperation,
-  type MemoryPublication,
   type MemoryStoreConfig,
 } from "../memory-store.js";
 import type { RuntimeTool, RuntimeToolInput, ToolContext, ToolResult } from "../../../agent-runtime/tools/types.js";
@@ -40,8 +32,6 @@ import type { RuntimeTool, RuntimeToolInput, ToolContext, ToolResult } from "../
  *  terminal result: a fragile memory write must never loop the turn to budget
  *  exhaustion and suppress the user's reply. */
 const MAX_CONSOLIDATION_FAILURES_PER_TURN = 3;
-
-const log = Log.create({ service: "memory-tool" });
 
 /** The memory description for a tree whose check is `has`: a repeatable procedure is sent to a skill only while the
  *  tree can write one. */
@@ -108,7 +98,7 @@ const INPUT_SCHEMA = {
     },
     moved: {
       type: "array",
-      description: "For 'apply_curation': the numbers of chosen moves whose destination now holds the entry, to remove those entries from memory.",
+      description: "For 'apply_curation': the numbers of chosen moves to an instruction file or a skill whose destination now holds the entry, so their entries leave memory. A chosen move of that kind left out of moved stays in memory.",
       items: { type: "integer" },
     },
     operations: {
@@ -182,7 +172,7 @@ export function createMemoryTool(deps: MemoryToolDeps, has: CapabilityCheck): Ru
         return errorResult("This runtime names no session, so a memory write could not be attributed to one. Nothing was written.");
       }
 
-      const write = auditedWrite({ config, origin, context, reader: context.projectionReader ?? deps.store });
+      const write = auditedMemoryWrite({ config, origin, projectRoot: context.projectRoot, writer: context.sessionEventWriter, reader: context.projectionReader ?? deps.store });
       if (input.action === "apply_curation") return applyCurationCall(input, deps, context, config, write);
 
       const call = parseCall(config, target, input);
@@ -197,64 +187,6 @@ export function createMemoryTool(deps: MemoryToolDeps, has: CapabilityCheck): Ru
   };
 }
 
-type AuditedWrite = (
-  target: LearningScope,
-  action: MemoryWrittenFact["payload"]["action"],
-  apply: (beforePublish: (publication: MemoryPublication) => void) => Promise<MemoryMutationResult>,
-) => Promise<{ readonly result: MemoryMutationResult; readonly audit: MemoryAudit }>;
-
-/** One store write with its audit evidence. The audit fact is journalled
- *  beside the store before the bytes land, so a crash after publication loses
- *  no evidence, and anything an earlier crash left is replayed here by the
- *  next writer of the same workspace. */
-function auditedWrite(input: {
-  readonly config: MemoryStoreConfig;
-  readonly origin: MemoryWrittenFact["payload"]["origin"];
-  readonly context: ToolContext;
-  readonly reader: AsyncEventStateReadSurface | undefined;
-}): AuditedWrite {
-  const { config, origin, context, reader } = input;
-  return async (target, action, apply) => {
-    const writer = context.sessionEventWriter;
-    const memoryPath = memoryStorePath(config, target);
-    const storeDir = dirname(memoryPath);
-    const location = config.locations[target];
-    requireContainedDirectory(location.baseDir, dirname(location.relativePath));
-    if (writer && reader) {
-      await reconcilePendingAudits({ storeDir, workspace: context.projectRoot, writer, reader });
-    }
-    let pending: PendingAudit | undefined;
-    const result = await apply((publication) => {
-      pending = openPendingAudit({
-        storeDir,
-        workspace: context.projectRoot,
-        fact: memoryWrittenFact({
-          target,
-          action,
-          origin,
-          // Identity of this one write, journalled with the fact: a replay
-          // after a crash matches it against the store instead of appending
-          // the same evidence twice.
-          mutationId: randomUUID(),
-          contentHash: publication.contentHash,
-          changes: { previousContentHash: publication.previousContentHash, added: publication.added, removed: publication.removed },
-        }),
-        // The entry is true once the store file holds exactly this content.
-        // The pre-state is carried with it, so a replay can tell a write that
-        // never landed from one a later write has already moved past: the
-        // first is dropped, the second keeps its evidence.
-        intended: {
-          kind: "file",
-          path: memoryPath,
-          sha256: publication.contentHash,
-          previous: publication.previousSha256,
-        },
-      });
-    });
-    return { result, audit: { writer, pending: () => pending } };
-  };
-}
-
 function integers(value: unknown): number[] | undefined {
   return Array.isArray(value) && value.every((item) => typeof item === "number") ? value : undefined;
 }
@@ -262,7 +194,7 @@ function integers(value: unknown): number[] | undefined {
 /** Apply the operations a person chose from one curation proposal. Only an
  *  interactive chat applies a proposal (ARCH-LEARNING-027), so the review
  *  fork is refused. */
-async function applyCurationCall(input: RuntimeToolInput, deps: MemoryToolDeps, context: ToolContext, config: MemoryStoreConfig, write: AuditedWrite): Promise<ToolResult> {
+async function applyCurationCall(input: RuntimeToolInput, deps: MemoryToolDeps, context: ToolContext, config: MemoryStoreConfig, write: AuditedMemoryWrite): Promise<ToolResult> {
   if (deps.origin?.kind === "review") return errorResult("Only an interactive chat applies a memory curation proposal.");
   const reader = context.projectionReader ?? deps.store;
   if (!reader) return errorResult("This runtime reads no event store, so it cannot find the curation proposal.");
@@ -270,33 +202,40 @@ async function applyCurationCall(input: RuntimeToolInput, deps: MemoryToolDeps, 
   const chosen = integers(input.chosen);
   const moved = integers(input.moved);
   if (!proposalId) return errorResult("apply_curation needs proposal_id.");
-  if ((chosen === undefined) === (moved === undefined)) return errorResult("apply_curation needs exactly one of chosen or moved, as a list of operation numbers.");
+  if (input.moved !== undefined && moved === undefined) return errorResult("apply_curation needs moved as a list of operation numbers.");
+  // The previous release applied a proposal in two calls: chosen alone, whose
+  // result listed each chosen move to an instruction file or a skill as
+  // pending_moves, then moved alone once each destination held its entry. A
+  // turn that read those instructions before an update still completes: moved
+  // alone chooses exactly those moves, and chosen alone answers with
+  // pending_moves. Remove both after 2027-03-06.
+  const selection = chosen ?? moved;
+  if (selection === undefined) return errorResult("apply_curation needs chosen, as a list of operation numbers.");
   let auditPending = false;
   const outcome = await applyMemoryCuration({
     reader,
     config,
-    instructions: () => loadAgentInstructionSet({ executionCwd: context.executionCwd, projectRoot: context.projectRoot, accountHome: deps.accountHome, userDataRoot: context.userDataRoot }),
-    write: async (target, operations, expectedContentHash) => {
-      const { result, audit } = await write(target, "batch", (beforePublish) => applyMemoryBatch(config, target, operations, beforePublish, expectedContentHash));
-      if (result.kind === "written") {
-        if (await settleWriteEvidence(audit, target)) auditPending = true;
-        deps.onWritten?.({ target, action: "batch" });
-      }
-      return result;
-    },
-  }, chosen ? { proposalId, step: "chosen", numbers: chosen } : { proposalId, step: "moved", numbers: moved ?? [] });
+    write: curationBatchWrite(write, config, (target, evidenceRecorded) => {
+      if (!evidenceRecorded) auditPending = true;
+      deps.onWritten?.({ target, action: "batch" });
+    }),
+  }, { proposalId, chosen: selection, ...(moved ? { moved } : {}) });
   const audit = auditPending ? { audit: "A memory.written record is journalled for recovery; tell the person the audit record is pending." } : {};
   if (outcome.kind === "refused") {
     return { content: JSON.stringify({ success: false, done: true, error: outcome.error, written: outcome.written, ...audit }), outcome: "error" };
   }
+  const pendingMoves = input.moved === undefined ? outcome.leftInMemory : [];
   return {
     content: JSON.stringify({
       success: true,
       done: true,
       written: outcome.written,
-      ...(outcome.pendingMoves.length > 0 ? { pending_moves: outcome.pendingMoves } : {}),
+      ...(outcome.leftInMemory.length > 0 ? { left_in_memory: outcome.leftInMemory.map((left) => left.operation) } : {}),
+      ...(pendingMoves.length > 0 ? { pending_moves: pendingMoves } : {}),
       ...audit,
-      note: outcome.pendingMoves.length > 0 ? "Write each pending move's destination, then call apply_curation with moved." : "The chosen operations are applied. Do not repeat this call.",
+      note: pendingMoves.length > 0
+        ? "The chosen operations are applied except pending_moves, whose entries are still in memory. Write the destination of each pending move that does not hold its entry yet, then call apply_curation once more with the same proposal_id and moved set to the numbers of the pending moves whose destination now holds the entry. A pending move left out stays in memory."
+        : "The chosen operations are applied. Do not repeat this call. Tell the person in a reply what changed and what stays in memory.",
     }),
     outcome: auditPending ? "error" : "ok",
   };
@@ -376,11 +315,6 @@ function missingOldTextBody(config: MemoryStoreConfig, target: LearningScope, ac
 }
 
 
-interface MemoryAudit {
-  readonly writer: SessionFactWriter | undefined;
-  readonly pending: () => PendingAudit | undefined;
-}
-
 /** Record the mutation's journalled audit evidence and wait for it. The store
  *  file is the artifact, but a mutation the event store never accepted is
  *  unattributable (ARCH-LEARNING-007), so a write whose evidence this runtime
@@ -388,12 +322,8 @@ interface MemoryAudit {
  *  at all - is reported as non-success. Terminal for this call: the bytes are
  *  already published, so a retry would duplicate the entry, and the journalled
  *  fact is replayed by the next writer of this workspace instead. */
-async function settleWriteEvidence(audit: MemoryAudit, target: LearningScope): Promise<ToolResult | undefined> {
-  const pending = audit.pending();
-  const writer = audit.writer;
-  if (!pending) return undefined;
-  if (writer && await settlePendingAudit(pending, writer)) return undefined;
-  log.warn("memory.written fact deferred to the audit journal", { target });
+async function settleWriteEvidence(audit: MemoryWriteAudit, target: LearningScope): Promise<ToolResult | undefined> {
+  if (await recordMemoryWriteEvidence(audit, target)) return undefined;
   return {
     content: JSON.stringify({
       success: false,
@@ -409,7 +339,7 @@ async function render(
   result: MemoryMutationResult,
   target: LearningScope,
   action: string,
-  audit: MemoryAudit,
+  audit: MemoryWriteAudit,
   deps: MemoryToolDeps,
   failures: () => number,
   setFailures: (value: number) => void,

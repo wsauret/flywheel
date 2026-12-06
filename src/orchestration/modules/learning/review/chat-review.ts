@@ -1,7 +1,7 @@
 import type { CapturedModuleConfig, ChatModuleHost, ChatModuleHostInput } from "../../../chat/chat-module-host.js"
 import { moduleRuntimeHandle } from "../../../../infra/definitions/modules/module-runtime.js"
 import { createLearningReview } from "./learning-review.js"
-import { deliverLearningNotices, learningAuditStores, noticeHandling, reconcileLearning } from "./reconciliation.js"
+import { learningAuditStores, noticeHandling, reconcileLearning } from "./reconciliation.js"
 import { learningReviewPolicy, memoryCurationProposalsEnabled } from "../config.js"
 import type { MemoryCurationHandling, MemoryCurationOutcome } from "../curation/memory-curation.js"
 import type { ChatMemoryCuration } from "./chat-curation.js"
@@ -48,25 +48,9 @@ export function createChatLearningReview(input: ChatModuleHostInput): LearningCh
     },
     onSettled: async () => {
       if (!memoryCurationProposalsEnabled(capturedConfig)) return
-      await (await memoryCuration()).proposeIfDue()
-      await deliverAtNextTurn()
+      await (await memoryCuration()).maintainIfDue()
     },
   })
-  // A notice recorded while the chat runs reaches it at its next drain, and
-  // one recorded while it is parked folds into its history without starting
-  // a turn, so the next message of the person reads it (PI-AGENT-154). A
-  // chat with no live runner gets it from the sweep when its next turn
-  // builds one.
-  const deliverAtNextTurn = async (): Promise<void> => {
-    if (!input.hasActiveTurn()) return
-    const capabilities = deps.capabilityAccess
-    if (capabilities && !capabilities.available("learning")) return
-    await deliverLearningNotices({ store: deps.infra.projectionReader, sessionId, conversationId: deps.conversationId }, (text) => {
-      if (!input.hasActiveTurn()) return
-      if (input.mailbox.parked) input.mailbox.enqueueHeldSilentSystem(text)
-      else input.mailbox.enqueueSilentSystem(text)
-    }, noticeHandling(capabilities))
-  }
   let replayed = false
   return {
     async beforeTurn() {

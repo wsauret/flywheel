@@ -93,6 +93,22 @@ describe("memory curation triggers", () => {
     expect(memoryCurationReasons(await memoryJournal(reader).replay(), input(5, 0.1, "changed"))).toEqual([{ target: "project", reason: "instructions" }])
   })
 
+  it("does not make a store due again through the maintenance writes of its own proposal", async () => {
+    const reader = asAsyncEventReadSurface(store)
+    await propose(input(5).identities)
+    for (let n = 6; n <= 10; n++) {
+      await writer.record(memoryWrittenFact({
+        target: "project", action: "batch", origin: { kind: "curation", proposalId: hash(999) }, mutationId: `m${n}`, contentHash: hash(n),
+        changes: { previousContentHash: hash(n - 1), added: [{ content: `Merged ${n}.`, protected: false }], removed: [] },
+      }))
+    }
+    expect(memoryCurationReasons(await memoryJournal(reader).replay(), input(10, 0.95))).toEqual([])
+    expect(renderMemoryHistory(memoryHistoryRows(await memoryJournal(reader).replay()))).toContain(`project batch by memory maintenance of proposal ${hash(999).slice(0, 12)}`)
+
+    await write("project", 10, 11)
+    expect(memoryCurationReasons(await memoryJournal(reader).replay(), input(11, 0.95))).toEqual([{ target: "project", reason: "fill" }])
+  })
+
   it("never curates a store without entries", async () => {
     for (let n = 1; n <= 5; n++) await write("project", n - 1, n)
     expect(memoryCurationReasons(await memoryJournal(asAsyncEventReadSurface(store)).replay(), input(5, 0, "i", 0))).toEqual([])

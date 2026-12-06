@@ -68,9 +68,9 @@ export type MemoryCurationStateResult =
 
 const sha256 = (value: string): string => contentEvidence(value).sha256
 
-/** The identities a proposal binds to, computed the same way when a proposal
- *  is made and when a chosen operation is applied. */
-export function memoryCurationInstructionIdentities(instructions: AgentInstructionSet): Pick<MemoryCurationState["identities"], "instructions" | "globalInstructions"> {
+/** The instruction identities a proposal records, which the triggers compare
+ *  to tell whether the instructions changed since the last proposal. */
+function memoryCurationInstructionIdentities(instructions: AgentInstructionSet): Pick<MemoryCurationState["identities"], "instructions" | "globalInstructions"> {
   return { instructions: sha256(instructions.text), globalInstructions: sha256(instructions.userGlobalText) }
 }
 

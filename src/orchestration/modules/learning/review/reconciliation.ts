@@ -4,9 +4,8 @@
  *  Two obligations outlive the run that created them. A published memory entry
  *  or skill package whose audit fact the event store never accepted leaves a
  *  journal entry beside the store; a recommendation the background review
- *  recorded, or a curation proposal it triggered, is worthless until the
- *  interactive conversation holds it. Both are
- *  keyed by durable identity, so settling them is idempotent and belongs to the
+ *  recorded is worthless until the interactive conversation holds it. Both
+ *  are keyed by durable identity, so settling them is idempotent and belongs to the
  *  session, not to the review that happened to produce them: a review that
  *  never fires again, or a process that died before its next one, must not
  *  strand either. */
@@ -19,8 +18,7 @@ import { heldProjection } from "../../../../infra/substrate/projection/projectio
 import { requireContainedDirectory } from "../../../../infra/platform/files/write-file-under.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
 import type { SkillRecommendationRecordedFact } from "../../../../workflows/skills/skill-facts.js";
-import type { MemoryCurationProposedFact } from "../../../../workflows/learning/memory/memory-facts.js";
-import { renderMemoryCurationNotification, type MemoryCurationHandling } from "../curation/memory-curation.js";
+import type { MemoryCurationHandling } from "../curation/memory-curation.js";
 import { ownedSkillStoreDirs } from "../../../../workflows/skills/skills.js";
 import { escapeXml, formatRuntimeNotification } from "../../../session/control/background-work/runtime-notifications.js";
 import { createConversationTreeProjection, currentContextIdentities } from "../../../session/conversation/conversation-projection.js";
@@ -62,9 +60,8 @@ export interface LearningReconciliationDeps {
   readonly appendSystemTurn: (content: string) => Promise<void>;
   /** Capability boundary this settlement admits against (ARCH-RUNTIME-068).
    *  Every obligation is learning work, so the settlement admits Learning; a
-   *  skill store's audit and a managed-skill recommendation also need Skills,
-   *  and a curation proposal is offered for a choice only while a question can
-   *  ask the person. Absent in a realm that owns no policy, where the
+   *  skill store's audit and a managed-skill recommendation also need Skills.
+   *  Absent in a realm that owns no policy, where the
    *  obligations settle as before. */
   readonly capabilities?: Pick<CapabilityAccess, "admit" | "available" | "unattended">;
 }
@@ -129,8 +126,7 @@ export function noticeHandling(capabilities: LearningReconciliationDeps["capabil
   return { ask: capabilities.available("ask-user") && capabilities.unattended !== true, skills: capabilities.available("skills") };
 }
 
-/** Deliver every recorded recommendation and automatic curation proposal the
- *  conversation does not hold yet, oldest first, through `deliver`, and return
+/** Deliver every recorded recommendation the conversation does not hold yet, oldest first, through `deliver`, and return
  *  the identities delivered now. A recommendation waits while Skills is off.
  *
  *  The identity is the delivery key: it is written into the message, so the
@@ -139,7 +135,7 @@ export function noticeHandling(capabilities: LearningReconciliationDeps["capabil
  *  the fact and the delivery leaves an item a later pass delivers, and a
  *  delivery the conversation holds is skipped. A compaction or rewind that
  *  removes the notice makes it eligible again. */
-export async function deliverLearningNotices(
+async function deliverLearningNotices(
   deps: Pick<LearningReconciliationDeps, "store" | "sessionId" | "conversationId">,
   deliver: (content: string) => void | Promise<void>,
   handling: MemoryCurationHandling,
@@ -160,25 +156,19 @@ export async function deliverLearningNotices(
   return delivered;
 }
 
-/** Recommendations, and automatic curation proposals that propose something,
- *  of this chat, in one fold. A requested proposal reaches the chat as the
- *  turn the person asked for. */
+/** The recommendations of this chat, in one fold. A curation proposal is
+ *  never a notice: an automatic one is unattended maintenance
+ *  (PI-AGENT-154), and a requested one reaches the chat as the turn the
+ *  person asked for. */
 function noticeIndex(reader: AsyncEventReadSurface, sessionId: string, conversationId: string) {
   return heldProjection(reader, `learning-notices:${sessionId}:${conversationId}`, () => createEventProjection(reader, {
     aggregateId: `session:${sessionId}`,
-    factTypes: ["skill.recommendation.recorded", "memory.curation.proposed"],
+    factTypes: ["skill.recommendation.recorded"],
     initialState: () => new DeliveryIndex(),
     reduce(state, event) {
-      if (event.type === "skill.recommendation.recorded") {
-        const recommendation = parseProjectionFact(event, parseSessionFact<SkillRecommendationRecordedFact>).payload;
-        const text = renderSkillRecommendationNotification(recommendation);
-        state.record({ id: recommendation.recommendationId, position: event.position, render: (handling) => handling.skills ? text : undefined });
-        return state;
-      }
-      const proposal = parseProjectionFact(event, parseSessionFact<MemoryCurationProposedFact>).payload;
-      if (proposal.trigger.kind === "automatic" && proposal.result.kind === "proposed" && proposal.result.operations.length > 0) {
-        state.record({ id: proposal.proposalId, position: event.position, render: (handling) => renderMemoryCurationNotification(proposal, handling) });
-      }
+      const recommendation = parseProjectionFact(event, parseSessionFact<SkillRecommendationRecordedFact>).payload;
+      const text = renderSkillRecommendationNotification(recommendation);
+      state.record({ id: recommendation.recommendationId, position: event.position, render: (handling) => handling.skills ? text : undefined });
       return state;
     },
   }));
