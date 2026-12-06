@@ -200,7 +200,6 @@ test("remote kernel uses the existing supervisor and chat runner delivery path",
   const delivered: string[] = []
   const authAdmission = testSessionAuthAdmission()
   const supervisor = createRuntimeSupervisor({
-    undoChanges: async () => { throw new Error("Undo is not used") },
     sessionStore: kernel.sessionStore, workflowHosts: kernel.workflowHosts, manager: kernel.manager, directories: f.paths,
     runtime: kernel.runtime, projectionReader: kernel.projectionReader, writer: kernel.eventWriter,
     transcriptCache: kernel.transcriptCache,

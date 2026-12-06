@@ -20,11 +20,7 @@ import { temporaryDirectories } from "../../../../../../helpers/directories.js";
 import { makeMockOwnedProcess, type MergeFileFake, type OwnedExit } from "../_bash-fixtures.js";
 import { bashMutationHarness, settled } from "./_bash-mutations-harness.js";
 import { conflictMarkersNotice, notAppliedNotice } from "../../../../../../../src/protocol/client/chat/transcript/file-change-body.js";
-import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../../../src/infra/substrate/store/event-store-types.js";
-import { undoSessionChanges } from "../../../../../../../src/orchestration/app-service/projections/changes/session-undo.js";
 import { RetainedFileEditAuthority } from "../../../../../../../src/orchestration/agent-runtime/tools/file-edits/retained-file-edit-host.js";
-import { getSessionChangeReview } from "../../../../../../../src/orchestration/session/metadata/catalog/session-change-review.js";
-import { withStore } from "../../../../session/file-mutation-recovery-fixture.js";
 import { Log } from "../../../../../../../src/infra/diagnostics/log.js";
 import { DebugLog } from "../../../../../../../src/infra/diagnostics/debug-log.js";
 import { emitToolExecutionOutputRecorded } from "../../../../../../../src/orchestration/agent-runtime/runner/emit.js";
@@ -163,32 +159,6 @@ describe("bash tool: mutation commands", () => {
     expect(store.facts.filter(fact => fact.type === "file.artifact.recorded").map(fact => fact.payload)).toContainEqual(expect.objectContaining({ evidence: expect.objectContaining({ path: path.join(root, "c.txt"), conflictMarkers: true }) }));
     expect(result.content).toContain("These files also keep the changes the project made while the command ran: b.txt, n.txt");
     expect(result.content).toContain(`${conflictMarkersNotice(mutationOf(result.details))}. Edit each file to resolve the marked sections.`);
-  });
-
-  it("undoes a file landed with conflict markers to the project's file as it was just before publication", async () => {
-    await withStore(async (fixture) => {
-      const file = path.join(fixture.root, "c.txt");
-      fs.writeFileSync(file, "x\n");
-      const mergeFile: MergeFileFake = ({ current }) => {
-        fs.writeFileSync(current, "<<<<<<< project\ntheirs\n=======\nmine\n>>>>>>> command\n");
-        return 1;
-      };
-      const { result } = await runMutation(fixture.root, (cwd) => {
-        fs.writeFileSync(path.join(cwd, "c.txt"), "mine\n");
-        fs.writeFileSync(file, "theirs\n");
-      }, {}, { sessionEventWriter: fixture.writer }, { mergeFile });
-      await closeShells();
-      expect(mutationOf(result.details).conflictMarkers).toBe(1);
-      // The per-file settlement owns Undo evidence even when no final tool result was saved.
-
-      const review = await getSessionChangeReview(asAsyncEventReadSurface(fixture.store), fixture.sessionId);
-      const changed = fixture.store.read({ sessionId: fixture.sessionId, types: ["file.changed"] }).find((fact) => fact.payload.path === file)!;
-      const undo = { type: "session.changes.undo" as const, sessionId: fixture.sessionId, fileId: `file:${changed.id}`, revision: review.revision() };
-      const undone = await undoSessionChanges({ reader: asAsyncEventReadSurface(fixture.store), projectionReader: asAsyncEventReadSurface(fixture.store), writer: asAsyncEventWriter(fixture.store), projectRoot: fixture.root, executionCwd: fixture.root, sessionId: fixture.sessionId }, undo, new AbortController().signal);
-
-      expect(undone).toEqual({ status: "completed" });
-      expect(fs.readFileSync(file, "utf8")).toBe("theirs\n");
-    });
   });
 
   it("keeps the project's file and reports the command's change when it cannot merge the two", async () => {

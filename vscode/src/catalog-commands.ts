@@ -4,8 +4,7 @@ import { moduleHostCommand } from "../../src/protocol/modules.js"
  *  runtime's command catalog, by the catalog id of that command. Its palette
  *  title is "Flywheel: " and the catalog name (ARCH-PROTOCOL-037). The
  *  extension runs each through the client as that command, so it opens the
- *  same surface as the command menu entry; Changes keeps the editor's own
- *  diff views. */
+ *  same surface as the command menu entry. */
 export const CATALOG_PALETTE_COMMANDS = {
   "flywheel.showUsage": "usage",
   "flywheel.pickModel": "model-and-effort",
@@ -18,7 +17,6 @@ export const CATALOG_PALETTE_COMMANDS = {
   "flywheel.compact": "compact",
   "flywheel.learn": "learn",
   "flywheel.drainPapercuts": moduleHostCommand("drainPapercuts"),
-  "flywheel.openAllChanges": "changes",
 } as const
 
 export type CatalogPaletteCommand = keyof typeof CATALOG_PALETTE_COMMANDS

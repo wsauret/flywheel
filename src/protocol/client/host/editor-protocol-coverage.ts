@@ -22,8 +22,6 @@ export type ProtocolExposure = "exposed" | "omitted"
 type MutationExposureTable = { readonly [T in FrontendMutation["type"]]: ProtocolExposure }
 
 const MUTATION_EXPOSURE = {
-  "session.changes.undo": "exposed",
-  "session.changes.set_viewed": "exposed",
   "chat.open": "exposed",
   "chat.compact": "exposed",
   "chat.interrupt": "exposed",

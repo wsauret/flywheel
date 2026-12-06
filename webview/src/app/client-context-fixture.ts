@@ -93,7 +93,6 @@ export function fakeClient(members: Partial<ClientContextValue> = {}): ClientCon
   const view = fakeViewState()
   const client: ClientContextValue = {
     signal: new AbortController().signal,
-    changes: () => undefined,
     host: fakeClientHost(),
     connection,
     actions: fakeClientActions({}, session, connection),

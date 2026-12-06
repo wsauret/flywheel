@@ -65,7 +65,6 @@ const capabilities: HostCapabilities = {
   releaseOnPageHide: true,
   canMutate: (type) => mutationTypeExposure(type) !== "omitted",
   writeClipboardText: (text) => request({ name: "writeClipboardText", text }),
-  openChanges: (target) => request({ name: "openChanges", target }),
   openFile: (path, executionCwd) => request({ name: "openFile", path, executionCwd }),
   openExternal: (url) => request({ name: "openExternal", url }),
   replacement: editorClientReplacement(request, Number(root.dataset.hostContract), generation),
@@ -98,7 +97,6 @@ window.addEventListener("message", (event: MessageEvent<HostMessage>) => {
         // older than the attention bridge, which never reports attention,
         // leaves the person present at no chat.
         capabilities: { ...capabilities, attention: hostAttention },
-        ...(message.review === undefined ? {} : { review: message.review }),
         onSummary: (summary) => vscode.postMessage({ type: "summary", summary }),
         // oxlint-disable-next-line no-console -- boundary: the webview developer tools console is the only diagnostics sink this page has
         onDiagnostic: (detail, cause) => console.warn(detail, cause),

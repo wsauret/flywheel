@@ -5,8 +5,6 @@ import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { openReadonlyEventReader } from "../../../infra/substrate/store/sqlite-event-store.js"
 import { readSessionMetadata } from "../../session/metadata/catalog/session-metadata-store.js"
-import { getSessionFileChanges, sessionChangeCounts } from "../../session/metadata/catalog/session-file-changes.js"
-import type { SessionFileChangeCounts } from "../../../protocol/session/session-changes-protocol-types.js"
 import { openWorkspaceState } from "../../workspace-state/workspace-state.js"
 import { bunWorkerRunnerLayer, type WorkerSelf } from "../../../infra/process/workers/bun-worker-rpc.js"
 import { createSessionDetailReader } from "../projections/session-detail-projection.js"
@@ -18,7 +16,7 @@ import { createRuntimeBackgroundSnapshotProjector } from "./runtime-background-s
 import type { RuntimeSessionDetailResult } from "../../../protocol/session/session-detail-protocol-types.js"
 import type { ProtocolBackgroundDomain, ProtocolBackgroundSnapshot } from "../../../protocol/modules.js"
 import { acquireConversationSearchIndex, type ConversationSearchIndex } from "../../../infra/substrate/store/conversation-fts.js"
-import { asAsyncEventReadSurface, type AsyncEventStateReadSurface } from "../../../infra/substrate/store/event-store-types.js"
+import { asAsyncEventReadSurface } from "../../../infra/substrate/store/event-store-types.js"
 import { resolveConversationSearchDbFile, resolveSessionSummaryDbFile } from "../../../infra/platform/files/paths.js"
 import { createConversationRecall } from "../../session/conversation-records/conversation-recall.js"
 import type { RecallInput, RecallResult } from "../../../protocol/transcript/conversation-recall.js"
@@ -51,7 +49,6 @@ interface RuntimeBackgroundProject {
   readonly sessionSummaryImmediate: (sessionIds: readonly string[]) => Promise<RuntimeBackgroundSummaryResult>
   readonly waitForTotals: (sessionIds: readonly string[]) => Promise<RuntimeBackgroundSummaryResult>
   readonly sessionDetail: (sessionId: string) => Promise<RuntimeSessionDetailResult>
-  readonly sessionChangeSummary: (sessionId: string) => Promise<SessionFileChangeCounts>
   readonly moduleSnapshot: (domain: ProtocolBackgroundDomain, sessionId: string) => Promise<ProtocolBackgroundSnapshot<ProtocolBackgroundDomain>>
   readonly recall: (conversationId: string, contract: RecallInput) => Promise<RecallResult>
   readonly transcriptSearch: (request: TranscriptSearchRequest) => Promise<TranscriptSearchResult>
@@ -108,7 +105,6 @@ function openRuntimeBackgroundProject(projectRoot: string): RuntimeBackgroundPro
     sessionSummaryImmediate: (sessionIds) => operations.run(() => snapshotProjector.readImmediate(sessionIds)),
     waitForTotals: (sessionIds) => operations.run(() => snapshotProjector.waitForTotals(sessionIds)),
     sessionDetail: (sessionId) => operations.run(() => sessionDetail(sessionId)),
-    sessionChangeSummary: (sessionId) => operations.run(() => readSessionChangeSummary(projectionReader, sessionId, projectRoot)),
     moduleSnapshot: (domain, sessionId) => operations.run(async () => Schema.encodeUnknownSync(protocolBackgroundSchema(domain))(await moduleSnapshotFor(domain, sessionId))),
     recall: (conversationId, contract) => operations.run(() =>
       createConversationRecall({ store: projectionReader, index: index(), conversationId, sessions })(contract)),
@@ -152,7 +148,6 @@ export async function runRuntimeBackgroundWorker(worker: WorkerSelf, init: Runti
         RuntimeBackgroundSessionSummaryImmediate: ({ projectRoot, sessionIds }) => fromPromise(() => projects.get(projectRoot).sessionSummaryImmediate(sessionIds)),
         RuntimeBackgroundWaitForTotals: ({ projectRoot, sessionIds }) => fromPromise(() => projects.get(projectRoot).waitForTotals(sessionIds)),
         RuntimeBackgroundSessionDetail: ({ projectRoot, sessionId }) => fromPromise(() => projects.get(projectRoot).sessionDetail(sessionId)),
-        RuntimeBackgroundSessionChangeSummary: ({ projectRoot, sessionId }) => fromPromise(() => projects.get(projectRoot).sessionChangeSummary(sessionId)),
         // Encoded with the domain's own background codec, so the wire carries
         // exactly the declared shape.
         RuntimeBackgroundModuleSnapshot: ({ projectRoot, domain, sessionId }) => fromPromise(async () => projects.get(projectRoot).moduleSnapshot(domain, sessionId)),
@@ -171,13 +166,6 @@ export async function runRuntimeBackgroundWorker(worker: WorkerSelf, init: Runti
   // this thread never re-derives it.
   // A startup step the startup summary covers.
   log.debug("runtime background Worker ready")
-}
-
-/** The read-only Worker requires durable session identity before acquiring the
- * file lane. Missing metadata is unavailable, not an empty New Chat. */
-async function readSessionChangeSummary(reader: AsyncEventStateReadSurface, sessionId: string, projectRoot: string): Promise<SessionFileChangeCounts> {
-  if (!await readSessionMetadata(reader, sessionId)) throw new Error("Session is unavailable")
-  return sessionChangeCounts(await getSessionFileChanges(reader, sessionId), projectRoot)
 }
 
 /** `signal` aborts when the caller interrupts the call. */

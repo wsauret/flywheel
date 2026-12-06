@@ -22,7 +22,7 @@ import type { AuthModalHook } from "./modals/auth/auth-modal-types.js"
 import { paidModeAwaitsAnswer, subscriptionSpendConsentNeedsReview } from "../../../protocol/auth/subscription-spend-consent-protocol-types.js"
 import { PAID_USE_SETTINGS_LOAD_FAILURE } from "../../../protocol/client/auth/provider-account-copy.js"
 import type { BackgroundModalTarget, useBackgroundModal } from "./modals/use-background-modal.js"
-import type { ModelModalHook } from "./modals/model/use-model-modal.js"
+import type { ModelModalHook, WorkflowModelsTarget } from "./modals/model/use-model-modal.js"
 import type { TabInfo } from "../create-tabs.js"
 import { createSettingsTree } from "./modals/settings/settings-tree.js"
 import { createAuthProfileSelection } from "./modals/profile/auth-profile-selection.js"
@@ -31,7 +31,7 @@ import { createLazyController } from "./lazy-controller.js"
 import type { SessionActivationResult } from "../foreground/session-activation.js"
 import type { SessionCreationSettlement } from "../sessions/create-session-creator.js"
 import { settingsPlace, type SettingsDestination } from "../../modals/settings/settings-destination.js"
-import { kernelModalControllers, LazyAuthModal, LazyBackgroundModal, LazyCommandPalette, LazyModalHelp, LazyModelModal, LazyProfileModal, LazySessionChangesModal, LazySessionModal, LazySettingsModal, LazyStatusModal, LazyThemeModal } from "../../modals/lazy-modal-registry.js"
+import { kernelModalControllers, LazyAuthModal, LazyBackgroundModal, LazyCommandPalette, LazyModalHelp, LazyModelModal, LazyProfileModal, LazySessionModal, LazySettingsModal, LazyStatusModal, LazyThemeModal } from "../../modals/lazy-modal-registry.js"
 import { effectiveSessionShortTitle } from "../../../protocol/runtime/app-service-types.js"
 
 const log = Log.create({ service: "modals" })
@@ -155,7 +155,7 @@ export function createActiveSessionDelete(deps: {
 
 /** The kernel surfaces that open a modal, which a command reaches through the
  *  surface router. */
-type KernelModalSurfaces = Pick<KernelSurfaceTable, "background" | "settings" | "auth-profiles" | "status" | "keyboard-shortcuts" | "commands" | "sessions" | "changes">
+type KernelModalSurfaces = Pick<KernelSurfaceTable, "background" | "settings" | "auth-profiles" | "status" | "keyboard-shortcuts" | "commands" | "sessions">
 
 /** Builds the kernel modals. Each controller loads and is created on its
  *  modal's first open, through the shared lazy controller loader, so startup
@@ -263,13 +263,6 @@ export function createModalModals(deps: ModalsDeps) {
   }
   const authProfileSelection = createAuthProfileSelection({ appService: deps.appService, foregroundSessionId: signals.foregroundId, showToast: services.showToast, reviewActiveProfile })
 
-  const changes = kernelModal("changes", () => kernelModalControllers.changes(), ({ useSessionChangesModal }) => {
-    const sessionChangesModal = useSessionChangesModal({
-      modal, view: signals.sessionChanges,
-      renderModal: () => <LazySessionChangesModal view={signals.sessionChanges()} controls={sessionChangesModal} diffColors={() => signals.display.diffColors} />,
-    })
-    return sessionChangesModal
-  })
   const model = kernelModal("model", () => Promise.all([kernelModalControllers.model(), settings.load()]), ([{ useModelModal }]) => {
     const modelModal = useModelModal({
       modal: treeModal,
@@ -534,12 +527,11 @@ export function createModalModals(deps: ModalsDeps) {
     "keyboard-shortcuts": ({ isCurrent }) => help.open((controller) => controller.openHelpModal(), isCurrent),
     "commands": ({ isCurrent }) => commands.open((controller) => controller.openCommandPalette(), isCurrent),
     "sessions": ({ isCurrent }) => sessions.open((controller) => controller.openSessionsModal(), isCurrent),
-    "changes": ({ isCurrent }) => changes.open((controller) => controller.openSessionChangesModal(), isCurrent),
   }
   return {
     surfaces,
-    openSessionChangesModal: () => changes.open((controller) => controller.openSessionChangesModal()),
     openActiveModelPicker: (target?: Parameters<ModelModalHook["openActiveModelPicker"]>[0]) => model.open((controller) => controller.openActiveModelPicker(target)),
+    openWorkflowModels: (target: WorkflowModelsTarget) => model.open((controller) => controller.openWorkflowModels(target)),
     openCommandPalette: () => commands.open((controller) => controller.openCommandPalette()),
     openThemeModal: () => theme.open((controller) => controller.openThemeModal()),
     openSessionsModal: () => sessions.open((controller) => controller.openSessionsModal()),

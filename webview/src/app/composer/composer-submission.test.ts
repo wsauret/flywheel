@@ -31,20 +31,6 @@ test("Enter in the attachment menu opens the chooser without sending the focused
   } finally { mounted.dispose() }
 })
 
-test("the compact changes pill keeps the count and complete accessible review name", () => {
-  const mounted = mountComposerSubmission()
-  try {
-    assert.equal(mounted.changesLabel(), undefined)
-    mounted.publishChanges({ status: "ready", data: { fileCount: 0, unknownFileMutationGaps: 0, snapshotPosition: 1 } })
-    assert.equal(mounted.changesLabel(), undefined)
-    mounted.publishChanges({ status: "incomplete", data: { fileCount: 12, unknownFileMutationGaps: 1, snapshotPosition: 2 } })
-    assert.equal(mounted.changesCount(), "12")
-    assert.equal(mounted.changesLabel(), "Show all changes: 12 known changed (incomplete)")
-    mounted.publishChanges({ status: "loading", data: { fileCount: 12, unknownFileMutationGaps: 1, snapshotPosition: 2 } })
-    assert.equal(mounted.changesCount(), "12")
-  } finally { mounted.dispose() }
-})
-
 test("a send into an open session clears the composer at once, and Up takes a failed one back with its files", async () => {
   const mounted = mountComposerSubmission()
   try {

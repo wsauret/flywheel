@@ -157,7 +157,6 @@ export function supervisorBaseDeps(
     ...(overrides.startWorkflow ? { startWorkflow: overrides.startWorkflow } : {}),
   }
   return {
-    undoChanges: composition.undoChanges,
     sessionStore, workflowHosts: ctx.workflowHosts,
     manager: ctx.manager,
     directories: testDirectories(ctx.baseDir),
@@ -186,15 +185,13 @@ export function supervisorBaseDeps(
 export function supervisorTestComposition() {
   const authAdmission = testSessionAuthAdmission()
   return {
-    undoChanges: async () => { throw new Error("Supervisor test must inject Undo") },
     kernel: {
-      undoChanges: async () => { throw new Error("Supervisor test must inject Undo") },
       authProfileId: () => "default",
       lifecycle: {
         settleSessionStore: async () => {},
         settleAuthAdmission: () => authAdmission.dispose(),
       },
-    } satisfies Pick<RuntimeSupervisorDeps, "undoChanges" | "authProfileId" | "lifecycle">,
+    } satisfies Pick<RuntimeSupervisorDeps, "authProfileId" | "lifecycle">,
     runner: {
       definitions: fixtureDefinitions(),
       moduleSelection: testCapabilityModules,

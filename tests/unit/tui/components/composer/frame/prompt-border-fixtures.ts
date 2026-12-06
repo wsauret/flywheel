@@ -42,7 +42,6 @@ export function sameColor(a: RGBA, b: RGBA): boolean {
 const noAction = () => {}
 const noActions = {
   update: noAction,
-  changes: noAction,
   model: noAction,
   sessions: noAction,
   new: noAction,
@@ -107,9 +106,7 @@ export async function renderPromptLabelsFrame(input: {
   update?: ComposerBorderUpdate
   composerStatus?: readonly ModuleComposerStatus[]
   needsYouLabel?: string
-  changesLabel?: string
   width?: number
-  onOpenChanges?: () => void
   onDismissUpdate?: () => void
   onModuleAction?: (action: ModuleRowAction) => void
   onOpenModel?: () => void
@@ -136,7 +133,6 @@ export async function renderPromptLabelsFrame(input: {
         update: input.update,
         composerStatus: input.composerStatus,
         ...(input.needsYouLabel ? { needsYouLabel: input.needsYouLabel } : {}),
-        changesLabel: input.changesLabel,
         hints: input.hints,
         sessionsClickHint: input.hints.find((hint) => hint.label.includes("session")) ?? null,
       }),
@@ -154,7 +150,6 @@ export async function renderPromptLabelsFrame(input: {
       controls: chunks.controls,
       actions: {
         ...noActions,
-        changes: () => input.onOpenChanges?.(),
         update: () => input.onDismissUpdate?.(),
         model: () => input.onOpenModel?.(),
         sessions: () => input.onOpenSessions?.(),

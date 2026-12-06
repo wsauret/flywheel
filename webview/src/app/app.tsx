@@ -35,7 +35,6 @@ import { SessionNotices } from "./sessions/session-notices.js"
 import { SessionsScreen } from "./sessions/sessions-screen.js"
 import { BackgroundSheet } from "./sheets/workspace/background-sheet.js"
 import { CapabilitiesSheet } from "./sheets/settings/capabilities-sheet.js"
-import { ChangesSheet } from "./sheets/workspace/changes-sheet.js"
 import { CommandsSheet } from "./sheets/commands/commands-sheet.js"
 import { ModelSheet } from "./sheets/models/model-sheet.js"
 import { ModelsSheet } from "./sheets/models/models-sheet.js"
@@ -190,7 +189,6 @@ export function App(props: AppProps) {
       budget: frame.budget,
       hasUsableProvider: frame.stage !== "needs_provider",
       providers: frame.providers,
-      changes: frame.changes?.summary,
       ...(frame.settings?.moduleIds === undefined ? {} : { moduleIds: frame.settings.moduleIds }),
       needsYou: frame.needsYou.count,
     })
@@ -375,7 +373,6 @@ export function App(props: AppProps) {
     actions: props.actions,
     state,
     submissionHeld: () => takesOver(),
-    changes: () => { state(); return props.session.changes },
     report,
     openSheet,
     closeSheet,
@@ -580,7 +577,7 @@ export function App(props: AppProps) {
         {/* Session-scoped reads and subscriptions restart only when selection changes. */}
         <Show when={hasProject() && navigation.panel()} keyed>
           {id => <For each={[state().sessionId]}>
-            {() => id === "changes" ? <ChangesSheet docked onClose={navigation.closePanel} /> : id === "background" ? <BackgroundSheet docked onClose={navigation.closePanel} /> : <StatusSheet docked onClose={navigation.closePanel} />}
+            {() => id === "background" ? <BackgroundSheet docked onClose={navigation.closePanel} /> : <StatusSheet docked onClose={navigation.closePanel} />}
           </For>}
         </Show>
 
@@ -601,7 +598,6 @@ export function App(props: AppProps) {
               case "provider-models": return <ProviderModelsSheet />
               case "settings": return <SettingsSheet />
               case "background": return <BackgroundSheet />
-              case "changes": return <ChangesSheet />
               case "commands": return <CommandsSheet />
               case "shortcuts": return <ShortcutsSheet />
             }

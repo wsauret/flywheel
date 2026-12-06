@@ -114,13 +114,13 @@ test("a stationary control tap calls its normal click action once and cancels co
   }
 })
 
-test("semantic controls, options, disclosures, links, labels and review headers share activation", () => {
+test("semantic controls, options, disclosures, links, and labels share activation", () => {
   for (const [tag, attributes] of [
     ["button", []], ["a", ["[href]"]], ["summary", []], ["label", []],
     ["input", ['[type="checkbox"]']], ["input", ['[type="radio"]']],
     ["input", ['[type="file"]']], ["div", ['[role="button"]']],
     ["div", ['[role="option"]']], ["div", ['[role="menuitem"]']],
-    ["header", [".changes-file-header"]], ["div", [".scrim"]],
+    ["div", [".scrim"]],
   ] as const) {
     const f = fixture(tag, [...attributes])
     if (attributes.some(value => value === ".scrim")) f.document.hit = f.control

@@ -34,41 +34,22 @@ describe("computeComposerBorderLayout", () => {
     } finally { result.renderer.destroy() }
   })
 
-  it("opens Changes from one prompt-border target beside remote without dismissing updates", async () => {
-    let opens = 0
+  it("dismisses the update from its own prompt-border target beside remote and the model", async () => {
     let dismissals = 0
     const result = await renderPromptLabelsFrame({
       theme: resolvedTheme, width: 100, modelLabel: "model-x", hints: [],
       update: { label: "✓ Update installed · Restart to update ×", tone: "success" }, composerStatus: [{ id: "synthetic", text: "remote control", suffix: { text: "✓", tone: "success" }, action: { kind: "surface", id: "synthetic-details" } }],
-      changesLabel: "Changes (2+)",
-      onOpenChanges: () => { opens++ },
       onDismissUpdate: () => { dismissals++ },
     })
     try {
       await result.renderOnce()
       const line = result.captureCharFrame().split("\n")[0]!
-      expect(line).toContain("✓ Update installed · Restart to update × · remote control ✓ · Changes (2+) · model-x")
-      expect(result.captureCharFrame().match(/Changes/g)).toHaveLength(1)
-      expect(sameColor(spanColor(result.captureSpans(), "Changes (2+)")!, resolvedTheme.textMuted)).toBe(true)
-      await result.mockMouse.click(line.indexOf("Changes"), 0)
-      expect(opens).toBe(1)
+      expect(line).toContain("✓ Update installed · Restart to update × · remote control ✓ · model-x")
+      await result.mockMouse.click(line.indexOf("model-x"), 0)
       expect(dismissals).toBe(0)
       await result.mockMouse.click(line.indexOf("Update installed"), 0)
       expect(dismissals).toBe(1)
-      expect(opens).toBe(1)
     } finally { result.renderer.destroy() }
-  })
-
-  it("drops Changes before the existing remote, model and update labels under width pressure", () => {
-    const input: Parameters<typeof computeComposerBorderLayout>[0] = { ...baseInput, terminalWidth: 100, composerStatus: [{ id: "synthetic", text: "remote control", suffix: { text: "✓", tone: "success" }, action: { kind: "surface", id: "synthetic-details" } }], changesLabel: "Changes (2)" }
-    expect(computeComposerBorderLayout({ ...input, terminalWidth: 51 }).changesLabel).toBe("Changes (2)")
-    const narrow = computeComposerBorderLayout({ ...input, terminalWidth: 50 })
-    expect(narrow.changesLabel).toBeUndefined()
-    expect(narrow.composerStatus).toEqual(input.composerStatus)
-    expect(narrow.modelLabel).toBe(input.modelLabel)
-    const alert = computeComposerBorderLayout({ ...input, terminalWidth: 45, update: { label: "✓ Update installed · Restart to update ×", tone: "success" } })
-    expect(alert.update?.label).toBe("✓ Update installed · Restart to update ×")
-    expect(alert.changesLabel).toBeUndefined()
   })
 
   it("keeps model and shortcut labels readable when decorative borders have low contrast", async () => {

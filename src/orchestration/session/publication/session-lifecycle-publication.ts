@@ -3,7 +3,6 @@ import { Log } from "../../../infra/diagnostics/log.js"
 import { ensureSessionDir } from "../../../infra/platform/files/paths.js"
 import { pruneSupersededWorkflowViewFacts } from "../../../workflows/view/view-store.js"
 import { removeOwnerPid, writeOwnerPid } from "../pid-lock.js"
-import { pruneSupersededFileReviewFacts } from "../metadata/catalog/session-change-review.js"
 import { buildSessionMetadataAppend, type LifecycleTransitionResult } from "../metadata/catalog/session-metadata-store.js"
 import type { ReplayedSession } from "../metadata/schemas.js"
 import type { SessionLifecycleState } from "../metadata/types.js"
@@ -44,11 +43,6 @@ export function createSessionLifecyclePublication(deps: SessionLifecyclePublicat
       await pruneSupersededWorkflowViewFacts(deps.reader, deps.writer, id)
     } catch (err) {
       log.warn("workflow view prune on close failed", { sessionId: id, error: err instanceof Error ? err.message : String(err) })
-    }
-    try {
-      await pruneSupersededFileReviewFacts(deps.writer, id)
-    } catch (err) {
-      log.warn("file review prune on close failed", { sessionId: id, error: err instanceof Error ? err.message : String(err) })
     }
   }
 

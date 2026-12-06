@@ -91,25 +91,12 @@
         "title": "Flywheel: Interrupt"
       },
       {
-        "command": "flywheel.revertTurn",
-        "title": "Flywheel: Review changes to undo"
-      },
-      {
         "command": "flywheel.reconnect",
         "title": "Flywheel: Reconnect"
       },
       {
         "command": "flywheel.showRuntimeLog",
         "title": "Flywheel: Runtime log"
-      },
-      {
-        "command": "flywheel.openChangeDiff",
-        "title": "Flywheel: Review file changes"
-      },
-      {
-        "command": "flywheel.revertFile",
-        "title": "Flywheel: Review file to undo",
-        "icon": "$(discard)"
       },
       {
         "command": "flywheel.explainSelection",
@@ -221,11 +208,6 @@
       {
         "command": "flywheel.interruptWorkflow",
         "title": "Flywheel: Interrupt workflow"
-      },
-      {
-        "command": "flywheel.openAllChanges",
-        "title": "Flywheel: Changes",
-        "icon": "$(diff-multiple)"
       }
     ],
     "menus": {
@@ -244,10 +226,6 @@
       "view/title": [],
       "view/item/context": [],
       "commandPalette": [
-        {
-          "command": "flywheel.openChangeDiff",
-          "when": "false"
-        },
         {
           "command": "flywheel.fixProblem",
           "when": "false"
@@ -341,17 +319,6 @@
             },
             "completionEvents": [
               "onCommand:flywheel.focusChat"
-            ]
-          },
-          {
-            "id": "flywheel.review",
-            "title": "Review and undo anything",
-            "description": "Review every file this session changed as one net diff against how it looked before the session, and undo a file with one click. The runtime restores only changes it can prove safe.\n[Show all session changes](command:flywheel.openAllChanges)",
-            "media": {
-              "markdown": "walkthroughs/review.md"
-            },
-            "completionEvents": [
-              "onContext:flywheel.reviewedChanges"
             ]
           }
         ]

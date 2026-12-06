@@ -1,12 +1,10 @@
 import type { MutationFilesResult, MutationPatchWindowResult } from "./mutation-evidence-protocol-types.js"
-import type { SessionChangesResult } from "./session-changes-protocol-types.js"
 
-type EvidenceResult = MutationFilesResult | MutationPatchWindowResult | SessionChangesResult
+type EvidenceResult = MutationFilesResult | MutationPatchWindowResult
 type AvailableResult = Exclude<EvidenceResult, { readonly kind: "unavailable" }>
 
 export function fitMutationEvidenceWindow(result: MutationFilesResult, maxBytes: number, measure: (result: EvidenceResult) => number): MutationFilesResult
 export function fitMutationEvidenceWindow(result: MutationPatchWindowResult, maxBytes: number, measure: (result: EvidenceResult) => number): MutationPatchWindowResult
-export function fitMutationEvidenceWindow(result: SessionChangesResult, maxBytes: number, measure: (result: EvidenceResult) => number): SessionChangesResult
 export function fitMutationEvidenceWindow(result: EvidenceResult, maxBytes: number, measure: (result: EvidenceResult) => number): EvidenceResult
 /** Keep the longest prefix of a selected page that fits its caller's complete encoded response.
  * Reject a budget that cannot carry metadata and one remaining item or byte.
@@ -33,13 +31,11 @@ function itemCount(window: AvailableResult): number {
 }
 
 function tooSmall(window: AvailableResult): string {
-  if ("status" in window) return "Session changes maxBytes cannot fit response metadata and a file"
   if ("files" in window) return "Mutation evidence maxBytes cannot fit a file descriptor"
   return "Mutation evidence maxBytes cannot fit response metadata and one byte"
 }
 
 function prefix(window: AvailableResult, count: number): AvailableResult {
-  if ("status" in window) return { ...window, files: window.files.slice(0, count), nextOffset: window.offset + count }
   if ("files" in window) return { ...window, files: window.files.slice(0, count), nextOffset: window.offset + count }
   const bytes = atob(window.base64).slice(0, count)
   return { ...window, servedBytes: bytes.length, base64: btoa(bytes), nextOffset: window.offset + bytes.length }

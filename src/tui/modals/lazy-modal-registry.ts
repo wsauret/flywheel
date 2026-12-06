@@ -9,7 +9,6 @@ export const LazyModalHelp = createLazyTuiView(KERNEL_COMMAND_NAMES.shortcuts, a
 export const LazyModelModal = createLazyTuiView(KERNEL_COMMAND_NAMES.model, async () => (await import("./model/model-modal.js")).ModelModal)
 export const LazyProfileModal = createLazyTuiView(KERNEL_COMMAND_NAMES.profile, async () => (await import("./profile-modal.js")).ProfileModal)
 export const LazySessionModal = createLazyTuiView(KERNEL_COMMAND_NAMES.sessions, async () => (await import("./session-picker/session-modal.js")).SessionModal)
-export const LazySessionChangesModal = createLazyTuiView(KERNEL_COMMAND_NAMES.changes, async () => (await import("./session-changes-modal.js")).SessionChangesModal)
 export const LazySettingsModal = createLazyTuiView(KERNEL_COMMAND_NAMES.settings, async () => (await import("./settings/settings-modal.js")).SettingsModal)
 export const LazyStatusModal = createLazyTuiView(KERNEL_COMMAND_NAMES.status, async () => (await import("./status-modal.js")).StatusModal)
 export const LazyThemeModal = createLazyTuiView(settingCatalogRow("theme").label, async () => (await import("./theme-modal.js")).ThemeModal)
@@ -19,7 +18,6 @@ export const LazyThemeModal = createLazyTuiView(settingCatalogRow("theme").label
 export const kernelModalControllers = {
   auth: () => import("../hooks/overlays/modals/auth/use-auth-modal.js"),
   background: () => import("../hooks/overlays/modals/use-background-modal.js"),
-  changes: () => import("../hooks/overlays/modals/use-session-changes-modal.js"),
   commands: () => import("../hooks/overlays/modals/use-command-palette.js"),
   help: () => import("../hooks/overlays/modals/use-help-modal.js"),
   model: () => import("../hooks/overlays/modals/model/use-model-modal.js"),

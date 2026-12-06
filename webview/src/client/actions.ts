@@ -137,7 +137,7 @@ export interface ClientActions {
   /** Opens a file that a row names. `executionCwd` is the directory that the
    *  row's call ran in, which a relative path names; a row without one
    *  resolves in the session's current directory. */
-  openFile(path: string, executionCwd: string | undefined, asDiff?: boolean): void
+  openFile(path: string, executionCwd: string | undefined): void
   readonly canOpenExternal: boolean
   openExternal(url: string): void
   hasHostCommand(id: string): boolean
@@ -158,11 +158,6 @@ export interface ClientActionDeps {
   /** Captures the placement and opening intent before a runtime invocation. */
   readonly captureSurfaceOpener: CaptureSurfaceOpener
 }
-
-/** The editor command that opens one changed file as a diff. Named here because
- *  it is the one place the client asks a host for a diff by command id rather
- *  than through a typed capability. */
-const OPEN_CHANGE_DIFF = "flywheel.openChangeDiff"
 
 /** The actions on a session itself, which every surface that names the
  *  session shows as working. */
@@ -396,19 +391,13 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
     }, settingKeys(action).row),
     reconnect: () => perform(actionKey("reconnect"), reconnected),
     canOpenFiles: capabilities.openFile !== undefined,
-    openFile(path, executionCwd, asDiff) {
+    openFile(path, executionCwd) {
       // Paths in a transcript are relative to the directory that their call
       // ran in, and the runtime is the authority on that directory
       // (ARCH-DIRECTORIES-007). The host contains the path under it before
       // touching the filesystem.
       const base = executionCwd ?? session.executionCwd
       if (base === undefined) return
-      if (asDiff === true) {
-        // What changed is the question a reader of a mutation row has, and the
-        // file on its own does not answer it.
-        if (commands?.has(OPEN_CHANGE_DIFF)) attempt(() => commands.run(OPEN_CHANGE_DIFF, path))
-        return
-      }
       if (capabilities.openFile) attempt(() => capabilities.openFile!(path, base))
     },
     canOpenExternal: capabilities.openExternal !== undefined,

@@ -7,11 +7,8 @@ import { Block, TurnFoldBlock } from "./blocks/blocks.js"
 import { ClientExtensionsProvider } from "../client-extensions.js"
 import type { WebModuleClient } from "../../web-module-client.js"
 import { Markdown } from "./blocks/text/markdown-view.js"
-import type { SessionChangesController } from "../../../../src/protocol/client/session/changes/session-changes.js"
 import type { FileChangeBody } from "../../../../src/protocol/client/chat/transcript/file-change-body.js"
-import type { ChangesReviewTarget } from "../../../../src/protocol/client/host/host-contract.js"
 import { FileDiff } from "./blocks/text/file-diff.js"
-import { ChangesContent } from "../sheets/workspace/changes-content.js"
 import { createElement, insert, textContent, nodes } from "../../test-support/render-ownership-host-fixture.js"
 import { ActivityStatus } from "./activity-status.js"
 import { Transcript } from "./transcript.js"
@@ -30,8 +27,6 @@ import { fakeClient, fakeClientActions, fakePanelSettings, fakeRuntimeSession, f
 import type { ReadingState } from "../../client/input/reading-state.js"
 import type { SessionMemory } from "../../client/session/residents/session-residents.js"
 import { agentGroupClient } from "./blocks/agents/agent-group-fixture.js"
-
-export const reviewWindow = createElement("root").ownerDocument.defaultView
 
 /** Publishes resident frames through the production transcript and its row
  *  ownership. `restored` is the place a reload handed this mount. */
@@ -507,121 +502,6 @@ export function mountFileDiff(initial: FileChangeBody) {
       dispose, publish,
       body: () => nodes(root).find(node => node.properties.class === "diff"),
       text: () => textContent(root),
-    }
-  })
-}
-
-/** Mounts the retained diff renderer used by the review. */
-export function mountChanges(initial: Extract<FileChangeBody, { kind: "net" }>["diff"]) {
-  return createRoot((dispose) => {
-    const [changes, setChanges] = createSignal(initial)
-    createComponent(FileDiff, {
-      get body(): FileChangeBody { return { kind: "net", diff: changes() } },
-      fileExpanded: () => true,
-    })
-    return { setChanges, dispose }
-  })
-}
-
-/** Drives real review controls under browser Solid scheduling. Controls inside
- *  one file's card are addressed by that file's path. */
-export function mountReview(controller: SessionChangesController, target?: ChangesReviewTarget, onOpenFile?: (path: string, executionCwd: string) => void) {
-  return createRoot(dispose => {
-    const root = createElement("root")
-    const owner = createElement("div")
-    owner.properties.class = "changes-editor"
-    owner.properties.rectHeight = 40
-    insert(root, owner)
-    insert(owner, () => createComponent(ChangesContent, { controller, target, ...(onOpenFile ? { onOpenFile } : {}) }))
-    const withClass = (node: ReturnType<typeof createElement>, name: string) => typeof node.properties.class === "string" && node.properties.class.split(" ").includes(name)
-    const file = (path: string) => {
-      // A header shows the path relative to the session's directory and keeps the full path in its title.
-      const found = nodes(root).find(node => withClass(node, "changes-file") && nodes(node).some(child => withClass(child, "changes-file-path") && child.properties.title === path))
-      if (!found) throw new Error(`Missing file card: ${path}`)
-      return found
-    }
-    const button = (label: string, path?: string) => {
-      const found = nodes(path === undefined ? root : file(path)).find(node => node.tag === "button" && (textContent(node) === label || node.properties["aria-label"] === label))
-      if (!found) throw new Error(`Missing button: ${label}`)
-      return found
-    }
-    const fileDescendant = (path: string, className: string) => {
-      const found = nodes(file(path)).find(node => withClass(node, className))
-      if (!found) throw new Error(`Missing ${className}: ${path}`)
-      return found
-    }
-    const invoke = (node: ReturnType<typeof createElement>, name: string) => {
-      const handler = node.properties.onClick
-      if (typeof handler !== "function") throw new Error(`No click handler: ${name}`)
-      handler({ stopPropagation() {} })
-    }
-    return {
-      dispose,
-      text: () => textContent(root),
-      fileText: (path: string) => textContent(file(path)),
-      headerText: (path: string, className: string) => textContent(fileDescendant(path, className)),
-      changeLabel: (path: string) => fileDescendant(path, "changes-file-change").properties["aria-label"],
-      copyPath(path: string) {
-        const handler = fileDescendant(path, "changes-file-path").properties.onCopy
-        if (typeof handler !== "function") throw new Error(`Missing path copy handler: ${path}`)
-        let copied = ""
-        handler({ clipboardData: { setData: (_type: string, text: string) => { copied = text } }, preventDefault() {} })
-        return copied
-      },
-      fileNode: (path: string) => file(path),
-      buttonNode: (label: string, path?: string) => button(label, path),
-      fileBodyNode: (path: string) => fileDescendant(path, "changes-file-body"),
-      diffNode: (path: string) => fileDescendant(path, "diff"),
-      count: (className: string) => nodes(root).filter(node => withClass(node, className)).length,
-      scrolled: (path: string) => file(path).properties.scrolledIntoView !== undefined,
-      disabled: (label: string, path?: string) => button(label, path).properties.disabled === true,
-      click(label: string, path?: string) {
-        const node = button(label, path)
-        if (node.properties.disabled) throw new Error(`Disabled button: ${label}`)
-        invoke(node, label)
-      },
-      toggle(path: string) {
-        const header = file(path).children.find(child => child.tag === "header")
-        if (!header) throw new Error(`Missing header: ${path}`)
-        invoke(header, `header ${path}`)
-      },
-      checked(path: string) {
-        const input = nodes(file(path)).find(node => node.tag === "input" && node.properties.type === "checkbox")
-        if (!input) throw new Error(`Missing Viewed checkbox: ${path}`)
-        return input.properties.checked === true
-      },
-      viewedWorking: (path: string) => fileDescendant(path, "changes-file-viewed").properties["aria-busy"] === true,
-      viewedDisabled(path: string) {
-        const input = nodes(file(path)).find(node => node.tag === "input" && node.properties.type === "checkbox")
-        if (!input) throw new Error(`Missing Viewed checkbox: ${path}`)
-        return input.properties.disabled === true
-      },
-      setGeometry(entries: readonly { path: string; top: number; height: number }[]) {
-        for (const entry of entries) {
-          const section = file(entry.path)
-          section.properties.rectTop = entry.top
-          section.properties.rectHeight = entry.height
-        }
-      },
-      scrollTop: () => owner.scrollTop,
-      userScroll(value: number) {
-        owner.scrollTop = value
-        owner.dispatch("scroll")
-      },
-      /** Sends the scroll owner one event, such as the person's `wheel`. */
-      ownerDispatch(type: string) { owner.dispatch(type) },
-      key(path: string, key: string) {
-        const header = file(path).children.find(child => child.tag === "header")
-        const handler = header?.properties.onKeyDown
-        if (typeof handler !== "function") throw new Error(`Missing header key handler: ${path}`)
-        handler({ key })
-      },
-      setViewed(path: string, checked: boolean) {
-        const input = nodes(file(path)).find(node => node.tag === "input" && node.properties.type === "checkbox")
-        const handler = input?.properties.onChange
-        if (typeof handler !== "function") throw new Error(`Missing Viewed checkbox handler: ${path}`)
-        handler({ currentTarget: { checked }, stopPropagation() {} })
-      },
     }
   })
 }

@@ -95,7 +95,6 @@ export async function mountPrompt(options: MountOptions) {
                   promptBorderLayout: () => ({ modelLabel: undefined, update: undefined, composerStatus: [], hints: [], sessionsClickHint: null }),
                   needsYouCount: () => 0,
                   onDismissUpdate: () => {},
-                  onOpenChanges: () => {},
                   history: options.history ?? createHistory(),
                   commandFrequency: () => new Map<string, number>(),
                   onAttachmentWarning: () => {},

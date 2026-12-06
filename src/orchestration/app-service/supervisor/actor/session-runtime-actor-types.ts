@@ -1,5 +1,4 @@
 import type { ChildSessionReconciliation, ChildSessionReconciliationOptions } from "../../../session/control/children/child-session-reconciliation.js"
-import type { SessionChangesUndo, SessionChangesUndoResult } from "../../../../protocol/session/session-changes-protocol-types.js"
 import type { ChatInputLike } from "../../../../infra/substrate/events/chat-input.js"
 import type { ProjectDirectories } from "../../../../infra/platform/files/directory-authorities.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../../infra/substrate/store/event-store-types.js"
@@ -37,7 +36,6 @@ export interface AgentInputAnswers {
  *  disposition the supervisor reaches only after its synchronous
  *  `shouldTombstone` guard passes. */
 export type SessionMutation =
-  | { readonly kind: "session.changes.undo"; readonly request: SessionChangesUndo }
   /** `shown` when a client shows the session; absent when the runtime opens it for work of its own. */
   | { readonly kind: "session.activate"; readonly shown?: true }
   | { readonly kind: "session.release" }
@@ -65,7 +63,6 @@ export type SessionMutation =
 export type DispatchResult<C extends SessionMutation> =
   C extends { kind: "session.send" } ? SendChatOutcome
   : C extends { kind: "chat.resume" } ? ResumeChatOutcome
-  : C extends { kind: "session.changes.undo" } ? SessionChangesUndoResult
   : C extends { kind: "recall-input" } ? ChatInputLike | null
   : C extends { kind: "question.answer" | "question.cancel" } ? QuestionSettlementOutcome
   : boolean
@@ -74,7 +71,7 @@ export type DispatchResult<C extends SessionMutation> =
  *  this because TypeScript cannot reduce the open-generic `DispatchResult<C>`
  *  through a value-discriminated switch; `dispatch` re-correlates it to `C` once
  *  at the boundary, with the switch as the proof. */
-export type DispatchOutcome = SessionChangesUndoResult | SendChatOutcome | ResumeChatOutcome | QuestionSettlementOutcome | boolean | (ChatInputLike | null)
+export type DispatchOutcome = SendChatOutcome | ResumeChatOutcome | QuestionSettlementOutcome | boolean | (ChatInputLike | null)
 
 /** Process-wide collaborators every actor shares, plus the supervisor-owned
  *  `disposed` flag read through `isDisposed`. The actor owns per-session live
@@ -82,7 +79,6 @@ export type DispatchOutcome = SessionChangesUndoResult | SendChatOutcome | Resum
  *  through. The actor only receives the runner-creation capability it needs;
  *  startup warming and process-wide disposal stay on the supervisor surface. */
 export interface SessionRuntimeActorContext {
-  readonly undoChanges: (request: SessionChangesUndo, signal: AbortSignal) => Promise<SessionChangesUndoResult>
   readonly transcriptCache: TranscriptProjectionCache
   readonly sessionStore: SessionStore
   readonly manager: SessionManager
@@ -140,7 +136,7 @@ export type ClosingDisposition = "delete" | "close" | "restart"
  *  once its entry left the store and the supervisor forgot it. It never goes
  *  back, so a startup that began while open is stale exactly when the actor
  *  no longer is. `failure` is the message of a runner that finished with an
- *  error, reported at once even when Undo delays the end. */
+ *  error, reported at once even when an earlier command delays the end. */
 export type ActorLifecycle =
   | { readonly kind: "open" }
   | { readonly kind: "closing"; readonly failure?: string }

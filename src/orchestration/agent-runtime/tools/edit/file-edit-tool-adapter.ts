@@ -73,7 +73,7 @@ export async function settledMutationEvidence(entries: Iterable<MutationEvidence
 export function boundedMutationReport(text: string): string {
   const maxBytes = 16 * 1024
   if (Buffer.byteLength(JSON.stringify({ content: text })) <= maxBytes) return text
-  const suffix = "\n(Change details not shown. Open Session Changes.)"
+  const suffix = "\n(Change details not shown.)"
   let low = 0
   let high = Buffer.byteLength(text)
   while (low < high) {
@@ -117,7 +117,7 @@ export async function publishToolFileEdits(context: ToolContext, options: Pick<F
     }
     if (result.status === "completed") {
       return {
-        content: boundedMutationReport([...(await Promise.all(result.committedPrefix.slice(0, 3).map(publication => describePublication(context, publication)))).flat(), ...(changedFiles.length > 3 ? [`and ${changedFiles.length - 3} more files (open Session Changes)`] : []), ...warnings].join("\n")),
+        content: boundedMutationReport([...(await Promise.all(result.committedPrefix.slice(0, 3).map(publication => describePublication(context, publication)))).flat(), ...(changedFiles.length > 3 ? [`and ${changedFiles.length - 3} more files`] : []), ...warnings].join("\n")),
         outcome: "ok",
         details: { ...details, indeterminateFiles: summarizeFileSamples([]) },
       }
@@ -228,7 +228,7 @@ async function describePublication(context: ToolContext, publication: FileEditPu
   const range = await readSessionContentRange(evidence.patch.reference, 0, 16 * 1024, sha256 => readNode(sessionId, sha256))
   if (range.kind !== "available") return [`Updated ${path}`, "Change evidence is unavailable"]
   const patch = new TextDecoder("utf-8", { fatal: false }).decode(Buffer.from(range.base64, "base64"), { stream: range.nextOffset !== null })
-  return [...describeUpdated(path, patch, evidence.omittedLines, evidence.renderedLines), ...(range.nextOffset === null ? [] : ["(Change details not shown. Open Session Changes.)"])]
+  return [...describeUpdated(path, patch, evidence.omittedLines, evidence.renderedLines), ...(range.nextOffset === null ? [] : ["(Change details not shown.)"])]
 }
 
 function describeUpdated(path: string, patch: string, omittedLines: number, totalRenderedLines?: number): string[] {

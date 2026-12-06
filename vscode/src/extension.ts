@@ -356,7 +356,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       providedCodeActionKinds: FlywheelCodeActions.kinds,
     }),
     vscode.commands.registerCommand("flywheel.focusChat", () => panel.focusComposer()),
-    ...panel.registerChangesCommands((title, run) => withRuntime((runtime) => pickSession(runtime, title, run))()),
     catalogCommand("flywheel.newSession"),
     catalogCommand("flywheel.compact"),
     vscode.commands.registerCommand("flywheel.reconnect", async () => {

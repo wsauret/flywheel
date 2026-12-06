@@ -35,8 +35,6 @@ const RUNTIME_DELIVERY_POLICY = {
   // Each row carries its sparse totals, and added and updated differ by kind.
   session: durableWholeValue,
   session_detail: durableWholeValue,
-  // A signal with no value: a client reads the summary again on each one.
-  changes: durableChange,
   // Each patch states one row of the index or its removal, not the whole
   // index, so a client that missed one reads the index again.
   background: durableChange,

@@ -404,7 +404,7 @@ describe("agent-update child of an agent group across settlement", () => {
     appendChildMemoryResult(store, "ok")
     const { createMutationEvidenceRecovery } = await import("../../../../src/orchestration/session/history/mutation-evidence-recovery.js")
     const { readMutationEvidenceFiles } = await import("../../../../src/infra/substrate/file-mutations/mutation-evidence.js")
-    const { completePatch, resolveRetainedPatch } = await import("../../../../src/orchestration/session/metadata/catalog/session-change-sources.js")
+    const { resolveRetainedPatch } = await import("../../../../src/orchestration/session/metadata/catalog/session-change-sources.js")
     const reader = createMutationEvidenceRecovery(asAsyncEventReadSurface(store), asAsyncEventWriter(store)).reader
     const children = (await createToolResultDisplayMetaCursorReader(reader, SESSION_ID).replay()).children(PARENT_TOOL_USE_ID, {
       executionCwd: CWD, idSuffix: "", presentation: "container", settledCount: 1,
@@ -418,7 +418,7 @@ describe("agent-update child of an agent group across settlement", () => {
     if (page.kind !== "available") throw new Error("Missing recovered files")
     const entry = page.files[0]
     if (entry?.kind !== "display" || entry.file.patch.kind !== "retained") throw new Error("Missing retained patch")
-    expect(completePatch(await resolveRetainedPatch(reader, SESSION_ID, { kind: "evidence", evidence: entry.file }))).toBe(CHILD_MUTATION.files[0]!.unifiedDiff)
+    expect(await resolveRetainedPatch(reader, SESSION_ID, { kind: "evidence", evidence: entry.file })).toEqual({ kind: "patch", unifiedDiff: CHILD_MUTATION.files[0]!.unifiedDiff })
     expect((await result.readBlock(0)).resultAction).toBe("created")
   })
 })

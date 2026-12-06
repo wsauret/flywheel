@@ -9,7 +9,7 @@ import { snapshotToFileObjectProof, type FilePreconditionProof } from "../../../
 import { observeFileState, sameObservedState, type ExpectedFileState } from "./file-state.js"
 import type { AdmittedFileSummary } from "./retained-file-edit-host.js"
 
-/** One retained target. Publication performs its own per-item compare-and-swap even after preflight. */
+/** One retained target. Publication performs its own per-item compare-and-swap. */
 export interface FileEditAuthority {
   readonly canonicalPath: string
   /** What admission found at the target, or undefined when no file was there. */
@@ -23,7 +23,6 @@ export interface FileEditAuthority {
   /** The SHA-256 hex digest of the admitted bytes, or undefined when no file was there. */
   admittedSha256(): string | undefined
   encode(content: string): Buffer
-  verifyPrecondition(): void
   publish(bytes: Uint8Array, metadata?: ContainedFileMetadata): FileMutationAttemptResult
   delete(): FileMutationAttemptResult
   readBackAndVerify(bytes: Uint8Array, metadata?: ContainedFileMetadata): ContainedFileSnapshot
@@ -38,13 +37,12 @@ export interface AdmittedFileEdit {
   readonly authority: FileEditAuthority
 }
 
-/** An undefined after deletes the target. Text is encoded by the authority; bytes publish exactly. Origin overrides are per item, not per operation. */
+/** An undefined after deletes the target. Text is encoded by the authority; bytes publish exactly. */
 export interface PlannedFileEdit {
   readonly conflictMarkers?: boolean
   readonly admitted: AdmittedFileEdit
   readonly after: string | Uint8Array | undefined
   readonly metadata?: ContainedFileMetadata
-  readonly origin?: FileMutationOrigin
 }
 
 /** Runs after admission read the target, so an unchanged fingerprint proves the admitted bytes are the expected ones. */
@@ -85,8 +83,6 @@ export interface FileEditOperationOptions<Plan extends PlannedFileEdit = Planned
    * applied. Either way the other paths continue. */
   readonly expected?: ReadonlyMap<string, ExpectedFileState>
   readonly withQueues?: <T>(keys: readonly string[], run: () => Promise<T>) => Promise<T>
-  /** Runs after asynchronous durable preparation, under every queue, before any publication. Throw to refuse the entire prepared operation. */
-  readonly preflight?: (publications: readonly FileEditPublication<Plan>[]) => void | Promise<void>
   readonly onPrepared?: (publications: readonly FileEditPublication<Plan>[]) => void | Promise<void>
   /** Observes each durable settlement before the next item starts. Owns no filesystem or durable mutation state. */
   readonly onSettled?: (publication: FileEditPublication<Plan>) => void | Promise<void>
@@ -98,10 +94,10 @@ type PublicationPrefix<Plan extends PlannedFileEdit> = {
 }
 
 /** Why an operation wrote nothing: cancellation carries no error, and every
- *  preflight or publication refusal carries the error that refused it. */
-export type NotAppliedRefusal =
+ *  publication refusal carries the error that refused it. */
+type NotAppliedRefusal =
   | { readonly reason: "cancelled" }
-  | { readonly reason: "preflight" | "publication"; readonly error: unknown }
+  | { readonly reason: "publication"; readonly error: unknown }
 
 /** A failed settlement never makes applied bytes a proven refusal. Retirement errors preserve proof that no publication occurred. */
 type PublicationAttempt<Plan extends PlannedFileEdit> = PublicationPrefix<Plan> & (
@@ -173,11 +169,6 @@ async function publishAdmitted<Plan extends PlannedFileEdit>(context: FileEditCo
     // SAFETY: plans is nonempty above, and preparePublications preserves its length.
     const first = publications[0]!
     if (context.signal?.aborted) return refuse(context, first, [], publications.slice(1), { reason: "cancelled" })
-    try {
-      if (options.preflight) await options.preflight(publications)
-    } catch (error) {
-      return refuse(context, first, [], publications.slice(1), { reason: "preflight", error })
-    }
     return publishPrepared(context, options, publications, conflicted)
   })
 }
@@ -202,7 +193,6 @@ async function preparePublications<Plan extends PlannedFileEdit>(context: FileEd
         ...(authority.mayCreateMissingParents ? { mayCreateMissingParents: true } : {}),
       },
       ...(plan.conflictMarkers === undefined ? {} : { conflictMarkers: plan.conflictMarkers }),
-      ...(plan.origin ? { origin: plan.origin } : {}),
     }
   })
   if (context.sessionEventWriter && !context.origin) throw new Error("File mutation publication requires an origin")

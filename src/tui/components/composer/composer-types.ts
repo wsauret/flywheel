@@ -61,7 +61,6 @@ export interface ComposerProps {
    *  A docked question hides the border that shows it, so the dock shows it too. */
   needsYouCount: Accessor<number>
   onDismissUpdate: () => void
-  onOpenChanges: () => void
   history: PromptHistoryHook
   /** Account-global slash-command usage counts; ranks suggestions and ghost completion. */
   commandFrequency: Accessor<ReadonlyMap<string, number>>

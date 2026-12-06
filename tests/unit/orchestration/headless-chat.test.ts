@@ -44,7 +44,7 @@ function channelFixture(runningChildren: (sessionIds: readonly string[]) => Prom
     const children = new Map<string, readonly string[]>()
     for (const [id, view] of views) children.set(id, [...view.row.childSessionIds ?? []])
     for (const [id, ids] of launched) children.set(id, [...children.get(id) ?? [], ...ids])
-    return { children, kinds: new Map([...[...children.values()].flat().map((id): [string, string] => [id, "subagent"]), ...kinds]), titles: new Map() }
+    return { children, kinds: new Map([...[...children.values()].flat().map((id): [string, string] => [id, "subagent"]), ...kinds]) }
   }
   let admission = { owner: "root", work: Promise.resolve() }
   let onRead: (query: RuntimeQuery) => void = () => {}

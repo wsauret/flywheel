@@ -25,7 +25,6 @@ export function completeProjectExecutionOwnership(scope: RuntimeOwnership, input
   scope.shutdown("notification-delivery-failures", "release-state")
   scope.sequence("background-runtime", "close-client-streams", ["background-lane", "background-process-client"])
   scope.shutdown("streaming-edit-validation", "close-client-streams")
-  scope.shutdown("session-changes-publisher", "close-client-streams")
   scope.shutdown("background-index", "close-client-streams")
   scope.sequence("frontend-projection", "close-client-streams", [
     // Publishes to the bus, so it stops before the bus does.

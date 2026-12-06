@@ -39,7 +39,6 @@ function fakeAuthority(path: string, events: string[], options: FakeAuthorityOpt
     text: "before",
     mayCreateMissingParents: false,
     encode: (content) => Buffer.from(content),
-    verifyPrecondition: () => {},
     publish: () => {
       events.push(`publish:${path}`)
       return options.publish?.(path) ?? { status: "published" }
@@ -105,7 +104,7 @@ describe("shared file edit publication", () => {
       })
       expect(result.outcome).toBe("ok")
       expect(Buffer.byteLength(JSON.stringify({ content: result.content }))).toBeLessThanOrEqual(16 * 1024)
-      expect(result.content).toContain("Open Session Changes")
+      expect(result.content).toContain("(Change details not shown.)")
       const details = asRecord(result.details)
       expect(details?.mutation).toBeUndefined()
       const evidence = Schema.decodeUnknownSync(MutationEvidenceSchema)(details?.mutationEvidence)
@@ -240,63 +239,13 @@ describe("shared file edit publication", () => {
     expect(encodes).toBe(2)
   })
 
-  it("rechecks operator preflight after async preparation and queue wait, retiring every prepared item on refusal", async () => {
-    const events: string[] = []
-    const store = createRecordingFileMutationStore()
-    const prepared = Promise.withResolvers<void>()
-    const queue = Promise.withResolvers<void>()
-    const enteredQueue = Promise.withResolvers<void>()
-    let revision = 1
-    let plans = 0
-    const running = publishSharedFileEdits({
-      executionCwd: ROOT,
-      origin: { kind: "user_undo", reviewRevision: 1, scope: "session", fileId: "a", sourceMutationIds: ["source-a"] },
-      sessionEventWriter: {
-        ...store.writer,
-        swapInFlight: async (...args) => {
-          const stored = await store.writer.swapInFlight(...args)
-          await prepared.promise
-          events.push("prepared")
-          return stored
-        },
-      },
-    }, {
-      paths: ["a", "b"],
-      admit: path => fakeAuthority(path, events),
-      plan: admitted => { plans += 1; return admitted.map(entry => ({ admitted: entry, after: "after" })) },
-      withQueues: async (keys, run) => {
-        expect(keys).toEqual([rooted("a"), rooted("b")])
-        events.push("queued")
-        enteredQueue.resolve()
-        await queue.promise
-        return run()
-      },
-      preflight: publications => {
-        events.push("preflight")
-        expect(publications).toHaveLength(2)
-        if (revision !== 1) throw new Error("review changed")
-      },
-    })
-    expect(events).toEqual([])
-    prepared.resolve()
-    await enteredQueue.promise
-    revision = 2
-    queue.resolve()
-    const result = await running
-    expect(plans).toBe(1)
-    expect(result).toMatchObject({ status: "not_applied", reason: "preflight", committedPrefix: [], current: { plan: { admitted: { path: "a" } } }, untouchedSuffix: [{ plan: { admitted: { path: "b" } } }] })
-    expect(events).toEqual(["prepared", "queued", "preflight", `close:${rooted("b")}`, `close:${rooted("a")}`])
-    expect(store.changes).toEqual([])
-    expect(store.prepared.at(-1)?.payload).toBeNull()
-  })
-
   it("keeps applied bytes separate from a failed settlement and the untouched suffix", async () => {
     const events: string[] = []
     const store = createRecordingFileMutationStore()
     let settlements = 0
     const result = await publishSharedFileEdits({
       executionCwd: ROOT,
-      origin: { kind: "user_undo", reviewRevision: 1, scope: "lastTurn", fileId: "a", sourceMutationIds: ["source-a"] },
+      origin: { kind: "tool_call", toolUseId: "settle" },
       sessionEventWriter: {
         ...store.writer,
         transaction: async run => {
@@ -326,14 +275,13 @@ describe("shared file edit publication", () => {
     const store = createRecordingFileMutationStore()
     const result = await publishSharedFileEdits({
       executionCwd: ROOT, signal: controller.signal,
-      origin: { kind: "user_undo", reviewRevision: 1, scope: "session", fileId: "a", sourceMutationIds: ["source-a"] },
+      origin: { kind: "tool_call", toolUseId: "cancel" },
       sessionEventWriter: { ...store.writer, transaction: async () => { throw new Error("retirement failed") } },
     }, {
       paths: ["a", "b"],
       admit: path => fakeAuthority(path, events),
       plan: admitted => admitted.map(entry => ({ admitted: entry, after: "after" })),
       withQueues: async (_keys, run) => { controller.abort(); return run() },
-      preflight: () => { throw new Error("must not preflight cancelled publication") },
     })
     expect(result).toMatchObject({ status: "not_applied", reason: "cancelled", committedPrefix: [], retirementError: expect.objectContaining({ message: "retirement failed" }) })
     expect(events.filter(event => event.startsWith("publish:"))).toEqual([])

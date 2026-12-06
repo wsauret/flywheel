@@ -2,9 +2,6 @@ import { render } from "solid-js/web"
 
 import { createRuntimeConnection } from "../../src/protocol/client/runtime/connection.js"
 import { MINIMUM_HOST_CONTRACT_VERSION } from "../../src/protocol/client/host/host-contract.js"
-import { createSessionChangesController } from "../../src/protocol/client/session/changes/session-changes.js"
-import { createComponent } from "solid-js"
-import { ChangesContent } from "./app/sheets/workspace/changes-content.js"
 import { App } from "./app/app.js"
 import { WEB_MODULES } from "./modules.js"
 import { createClientActions } from "./client/actions.js"
@@ -124,27 +121,6 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
     onClientMismatch: () => { void reload.replace() },
   })
   const stopTouchActivation = installTouchActivation(root)
-  if (host.review) {
-    const target = host.review
-    const controller = createSessionChangesController({ client: connection, sessionId: target.sessionId })
-    root.classList.add("changes-editor")
-    const openFile = host.capabilities.openFile
-    const unmount = render(() => createComponent(ChangesContent, {
-      controller, target,
-      ...(openFile ? { onOpenFile: (path: string, executionCwd: string) => { void openFile(path, executionCwd) } } : {}),
-    }), root)
-    const stopInputDiagnostics = observeInputDiagnostics(root, {
-      sessionId: () => target.sessionId,
-      connection: () => connection.state,
-      report: connection.reportDiagnostic,
-    })
-    void controller.start()
-    return {
-      command(command) { if (command.type === "reconnect") connection.reconnect() },
-      savePlace() {},
-      dispose() { replacementLifetime.abort(); admission.dispose(); focus.dispose(); stopTouchActivation(); stopInputDiagnostics(); unmount(); controller.dispose(); void connection.close(); root.classList.remove("changes-editor") },
-    }
-  }
   const session = createRuntimeSession({
     initialNewChat: host.initialSessionId === undefined && checkpoint?.composer !== undefined && checkpoint.composer.sessionId === undefined,
     connection,

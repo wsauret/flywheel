@@ -10,7 +10,6 @@ Ask Flywheel to make a change, not only to explain one. It can inspect the repos
 2. Open the Flywheel panel.
 3. Select a provider in the setup screen, or run **Flywheel: Authentication**.
 4. Ask for a change.
-5. Use **Changes** beside the composer to review retained file changes when the session has them.
 
 If Flywheel is not installed yet, the extension installs the current release the first time it starts, so there is no separate CLI installation for normal use.
 
@@ -20,7 +19,7 @@ The toolbar always offers **+** for a new chat. After a session exists, it can a
 
 Type `/` on an otherwise empty composer line to open the action panel. It groups the actions available from the current runtime and configuration:
 
-- Session creation, switching, renaming, compaction, reverts, closing, and deletion.
+- Session creation, switching, renaming, compaction, closing, and deletion.
 - Chat model, effort, provider accounts, profiles, available models, and usage.
 - Skills, capabilities, web search, persistent processes, and update settings.
 - Runtime status, logs, reconnect, setup help, and problem reporting.
@@ -50,12 +49,6 @@ Pause or resume the queue when those actions are available. **Flywheel: Interrup
 Sign in with ChatGPT, GitHub Copilot, SuperGrok, or OpenCode Go, or use an API key for Anthropic, OpenAI, Google, OpenRouter, or an OpenAI-compatible endpoint. Provider setup uses an API-key prompt, device code, or browser flow as required.
 
 You can connect several accounts, switch account profiles, select the chat model and effort, assign models to other roles, and inspect provider-reported usage. The available providers and models come from the installed runtime and connected accounts.
-
-## Review and undo
-
-The **Changes** button appears beside the composer when the current session has retained changes. It opens VS Code's native multi-file diff editor. Select a mutation diff in the transcript to open one file.
-
-Reverting a file or undoing the last turn checks the current files before writing. If a file changed after Flywheel touched it, the revert refuses instead of overwriting the newer work. Missing retained diffs are reported as omissions.
 
 ## Sessions and transcript
 

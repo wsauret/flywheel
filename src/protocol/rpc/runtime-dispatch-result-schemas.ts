@@ -10,7 +10,6 @@ import { protocolMutationTable } from "../protocol-module.js"
 import { ProviderModelViewSchema, RuntimeProviderModelHiddenResultSchema, RuntimeSetProviderAutoEnableNewModelsResultSchema, RuntimeSetProviderModelResultSchema } from "../auth/provider-model-preference-protocol-schemas.js"
 import { RuntimeConfigMutationResultSchema } from "../settings/runtime-config-protocol-schemas.js"
 import { SessionCatalogRowSchema } from "../session/session-catalog-protocol-schemas.js"
-import { SessionChangesSetViewedResultSchema, SessionChangesUndoResultSchema } from "../session/session-changes-protocol-types.js"
 import type { SubscriptionSpendConsentMutationResult } from "../auth/subscription-spend-consent-protocol-types.js"
 import { ClaimComposerReturnsResultSchema } from "../transcript/composer-returns.js"
 
@@ -56,7 +55,6 @@ const VoidResultSchema = Schema.Null.pipe(Schema.decodeTo(Schema.Void, SchemaTra
  *  discard its IDs. Every mutation must register its result here. */
 const RUNTIME_DISPATCH_RESULT_SCHEMAS = {
   "session.claim_composer_returns": ClaimComposerReturnsResultSchema,
-  "session.changes.undo": SessionChangesUndoResultSchema, "session.changes.set_viewed": SessionChangesSetViewedResultSchema,
   "chat.open": MutationResultSchema, "session.send": MutationResultSchema, "chat.compact": MutationResultSchema,
   "chat.interrupt": MutationResultSchema, "chat.resume": MutationResultSchema, "background.terminate": MutationResultSchema, "bash.detach": MutationResultSchema,
   "session.activate": MutationResultSchema, "session.release": MutationResultSchema, "session_detail.release": MutationResultSchema, "background.release": MutationResultSchema, "output.watch": MutationResultSchema,

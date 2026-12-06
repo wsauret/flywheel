@@ -60,7 +60,7 @@ describe("reader expansion scroll ownership", () => {
     assert.deepEqual(writes, [{ top: 400, behavior: "instant" }], "the reader stays 400px into their row instead of landing on its top")
   })
 
-  test("falls forward and then backward when a Changes anchor disappears", () => {
+  test("falls forward and then backward when its anchor row disappears", () => {
     const previous = ["a", "b", "c", "d"]
     assert.equal(survivingReaderAnchor(previous, ["a", "c", "d"], "b"), "c")
     assert.equal(survivingReaderAnchor(previous, ["a"], "b"), "a")

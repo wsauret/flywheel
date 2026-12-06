@@ -12,8 +12,10 @@ import { fixture as generationsFixture, settle } from "./_executor-generations-f
 import { readAskerOf } from "../../../../src/orchestration/app-service/executor/project-executor-generations.js"
 import { runtimeDispatch, runtimeQuery } from "../../../helpers/runtime-dispatch.js"
 
-const HISTORY_FILES = 1
-const EXECUTOR_FILES = 2
+/** The budget view each owner gives: durable history still loads its totals,
+ *  and the executor answers that it holds no budget. */
+const executorBudget = async (request: { readonly sessionIds: readonly string[] }) => ({ snapshotPosition: 900, views: request.sessionIds.map((sessionId) => ({ sessionId, view: null })) })
+const budgetOwner = (result: { readonly views: readonly { readonly view: unknown }[] }) => result.views[0]?.view === null ? "executor" : "history"
 
 function listedRow(metadata: DurableSessionCatalogRow): SessionCatalogRow {
   const row = projectSessionCatalogRow(metadata)
@@ -39,8 +41,8 @@ function statusView(activity: StatusView["activity"], keptCommand = false): Stat
 }
 
 /** A client over a private executor and a history that each answer a
- *  session's change summary with their own count, so each read names the
- *  owner that answered it. Only the executor serves image bodies. */
+ *  session's budget in their own way, so each read names the owner that
+ *  answered it. Only the executor serves image bodies. */
 function routingHarness(
   executorRows: readonly SessionCatalogRow[] = [],
   executorStatuses: ReadonlyMap<string, StatusView> = new Map(),
@@ -53,7 +55,7 @@ function routingHarness(
   let historyDetailReads = 0
   const query = runtimeQuery({
     outputBlockBody: async (request) => ({ blockId: request.request.blockId, images: [{ mediaType: "image/png", data: "AA==" }] }),
-    sessionChangeSummary: async () => ({ snapshotPosition: 900, fileCount: EXECUTOR_FILES, unknownFileMutationGaps: 0 }),
+    budgetSnapshot: executorBudget,
     snapshot: async () => ({ rows: [...executorRows], errors: [], activeRuntimeCount: 0, snapshotPosition: 900, projectRoot: "/workspace", runtimeVersion: "test", runtimeBuildId: null, chatDefault: { kind: "none" }, executor: { kind: "serving" }, service: { kind: "serving" } }),
     statusSnapshot: async (request) => ({ snapshotPosition: 900, views: request.sessionIds.map((sessionId) => ({ sessionId, view: executorStatuses.get(sessionId) ?? null })) }),
   })
@@ -67,7 +69,6 @@ function routingHarness(
     onExecutionReset: (listener) => { reset = listener; return () => {} },
     history: {
       ...f.options.history,
-      sessionChangeSummary: async () => ({ fileCount: HISTORY_FILES, unknownFileMutationGaps: 0 }),
       sessionDetail: async () => { historyDetailReads += 1; return { view: null } },
     },
   })
@@ -79,8 +80,7 @@ function routingHarness(
     repair: () => repair!(),
     historyDetailReads: () => historyDetailReads,
     owner: async (sessionId: string) => {
-      const summary = await client.query({ type: "sessionChangeSummary", sessionId })
-      return summary.fileCount === HISTORY_FILES ? "history" : "executor"
+      return budgetOwner(await client.query({ type: "budgetSnapshot", sessionIds: [sessionId] }))
     },
     publish: async (sessionId: string, payload: { readonly kind: "status.updated"; readonly status: StatusView } | { readonly kind: "status.removed" }) => {
       executor.bus.publish({ cursor: statusCursor(sessionId), payload })
@@ -160,7 +160,7 @@ describe("project control client history routing", () => {
     f.metadata.set("live", durable)
     let historyDetailReads = 0
     const query = runtimeQuery({
-      sessionChangeSummary: async () => ({ snapshotPosition: 999, fileCount: EXECUTOR_FILES, unknownFileMutationGaps: 0 }),
+      budgetSnapshot: executorBudget,
       outputWindow: async (request) => ({
         snapshotPosition: 999,
         totalBlocks: 1,
@@ -189,7 +189,6 @@ describe("project control client history routing", () => {
       },
       history: {
         ...f.options.history,
-        sessionChangeSummary: async () => ({ fileCount: HISTORY_FILES, unknownFileMutationGaps: 0 }),
         sessionDetail: ({ sessionId }) => {
           historyDetailReads += 1
           return f.options.history.sessionDetail({ sessionId })
@@ -208,8 +207,8 @@ describe("project control client history routing", () => {
 
     const heldSend = sending ? client.dispatch({ type: "session.send", sessionId: "live", input: "steer" }) : undefined
     const heldSecond = sending ? client.dispatch({ type: "session.send", sessionId: "live", input: "second" }).catch((error: unknown) => error) : undefined
-    const summaryRequest = { type: "sessionChangeSummary", sessionId: "live" } as const
-    expect(await client.query(summaryRequest)).toMatchObject({ fileCount: EXECUTOR_FILES })
+    const owner = async () => budgetOwner(await client.query({ type: "budgetSnapshot", sessionIds: ["live"] }))
+    expect(await owner()).toBe("executor")
     expect(await client.query({ type: "outputWindow", sessionId: "live", request: { range: { anchor: { kind: "tail" }, maxBlocks: 64, maxBytes: 32_000 } } })).toMatchObject({
       range: { blocks: [{ id: "live-tail", content: "streaming" }] },
     })
@@ -221,11 +220,11 @@ describe("project control client history routing", () => {
     send.resolve({ ok: true, sessionId: "live" })
     await heldSend
     if (heldSecond) {
-      expect(await client.query(summaryRequest)).toMatchObject({ fileCount: EXECUTOR_FILES })
+      expect(await owner()).toBe("executor")
       const error = new Error("send failed")
       secondSend.reject(error)
       expect(await heldSecond).toBe(error)
-      expect(await client.query(summaryRequest)).toMatchObject({ fileCount: HISTORY_FILES })
+      expect(await owner()).toBe("history")
     }
     expect(historyDetailReads).toBe(0)
     await client.close()

@@ -23,7 +23,6 @@ const theme = {
 const noAction = () => {}
 const noActions = {
   update: noAction,
-  changes: noAction,
   model: noAction,
   sessions: noAction,
   new: noAction,

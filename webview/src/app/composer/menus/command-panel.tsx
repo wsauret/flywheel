@@ -212,7 +212,6 @@ function buildGroups(deps: PanelDeps, settingRows: () => readonly InPlaceSetting
     ...(actions.hasHostCommand("flywheel.addFiles")
       ? hostRow("flywheel.addFiles", { id: "mention-file", label: HOST_ACTION_NAMES["flywheel.addFiles"], description: "Put a project file's path into the next message", filterOnly: true, keywords: ["attach", "@"] })
       : [{ id: "mention-file", label: HOST_ACTION_NAMES["flywheel.addFiles"], description: "Put a project file's path into the next message", filterOnly: true, keywords: ["attach", "mention", "@"], keepOpen: true, run: () => client.openMentions() }]),
-    ...hostRow("flywheel.revertTurn", { id: "revert-turn", label: HOST_ACTION_NAMES["flywheel.revertTurn"], description: "Review the files this chat changed and put back what you choose", filterOnly: true }),
     ...(state.settings === undefined ? [] : [
       { id: "available-models", label: HOST_ACTION_NAMES["flywheel.pickProviderModels"], description: "Curate which provider models Flywheel may use", filterOnly: true, run: () => client.openSheet("provider-models") },
       {

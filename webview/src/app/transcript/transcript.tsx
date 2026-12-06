@@ -559,7 +559,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean } = {}) {
         get body() { return body() },
         get mutationEvidence() { return state().sessionId === sessionId() ? client.actions.mutationEvidence : undefined },
         canOpenFiles: client.actions.canOpenFiles,
-        onOpenFile: (path, executionCwd, asDiff) => client.actions.openFile(path, executionCwd, asDiff),
+        onOpenFile: (path, executionCwd) => client.actions.openFile(path, executionCwd),
         onHydrate: (blockId) => client.actions.hydrateBody(blockId),
         onImageLoad: followImage,
         onTerminateBackground: (toolUseId) => client.actions.terminateBackground(toolUseId),

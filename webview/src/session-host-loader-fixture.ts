@@ -46,9 +46,6 @@ const build = await Bun.build({
         contents: 'export { App } from "test-host"', loader: "js",
       }))
       builder.onLoad({ filter: /webview[\\/]src[\\/]modules\.ts$/ }, () => ({ contents: "export const WEB_MODULES = []", loader: "js" }))
-      builder.onLoad({ filter: /[\\/]changes-content\.tsx$/ }, () => ({
-        contents: 'export function ChangesContent() {}', loader: "js",
-      }))
       builder.onLoad({ filter: /[\\/]actions\.ts$/ }, () => ({
         contents: 'export function createClientActions() { return { dispose() {} } }', loader: "js",
       }))

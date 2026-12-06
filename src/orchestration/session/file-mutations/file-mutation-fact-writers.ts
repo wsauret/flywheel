@@ -59,7 +59,6 @@ export interface FileMutationPlan {
   readonly conflictMarkers?: boolean
   readonly change: FileChange
   readonly evidence: FileMutationOperationEvidence
-  readonly origin?: FileMutationOrigin
 }
 
 /** Durably records the complete ordered recovery plan before any item publishes bytes. */
@@ -69,9 +68,9 @@ export async function prepareFileMutationOperation(
 ): Promise<readonly PreparedFileMutation[]> {
   if (plans.length === 0) throw new Error("File mutation operation has no items")
   const operationId = context.origin.kind === "tool_call" ? context.origin.toolUseId : randomUUID()
-  const facts = plans.map(({ change, evidence, origin }) => preparedFact(randomUUID(), operationId, {
+  const facts = plans.map(({ change, evidence }) => preparedFact(randomUUID(), operationId, {
     ...change, beforeContent: evidence.beforeSnapshot?.content ?? null,
-  }, origin ?? context.origin))
+  }, context.origin))
   const writer = context.sessionEventWriter
   const stage = writer?.stageSessionContentNodes.bind(writer)
   const evidence: (MutationFileEvidence | undefined)[] = []

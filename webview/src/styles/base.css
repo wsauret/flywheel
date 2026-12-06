@@ -57,7 +57,7 @@ button {
   cursor: pointer;
   transition: background var(--fw-motion-fast) ease, border-color var(--fw-motion-fast) ease, opacity var(--fw-motion-fast) ease;
 }
-:where(button, label:has(input), [role="button"], [role="menuitem"], [role="option"], .changes-file-header) {
+:where(button, label:has(input), [role="button"], [role="menuitem"], [role="option"]) {
   -webkit-user-select: none;
   user-select: none;
 }
@@ -71,7 +71,7 @@ button:disabled { cursor: default; opacity: 0.4; }
    shows it, so a button on a row does not also light the row. A static disclosure has nothing to do, so it shows no press. iOS
    applies :active only while the page listens for touchstart, which
    mountClient does. */
-:where(button, [role="button"], [role="option"], [role="menuitem"], label:has(input[type="checkbox"], input[type="radio"]), summary, a[href], .changes-file-header):active:not(:disabled, [aria-disabled="true"], .static, :has(:where(button, [role="button"], [role="option"], [role="menuitem"], label, summary, a[href]):active)) {
+:where(button, [role="button"], [role="option"], [role="menuitem"], label:has(input[type="checkbox"], input[type="radio"]), summary, a[href]):active:not(:disabled, [aria-disabled="true"], .static, :has(:where(button, [role="button"], [role="option"], [role="menuitem"], label, summary, a[href]):active)) {
   box-shadow: inset 0 0 0 100vmax var(--fw-press);
 }
 /* A recognized swipe moves what is under the finger, so no control it
@@ -80,7 +80,7 @@ button:disabled { cursor: default; opacity: 0.4; }
    swipe back runs, and a session row marks itself while its tray is dragged.
    Only controls are named, so a card or a status dot under the finger keeps
    its own shadow. */
-.client.dragging :where(button, [role="button"], [role="option"], [role="menuitem"], label, summary, a[href], .changes-file-header):active,
+.client.dragging :where(button, [role="button"], [role="option"], [role="menuitem"], label, summary, a[href]):active,
 .session-row.dragging,
 .session-row.dragging :where(button, [role="button"]):active { box-shadow: none; }
 

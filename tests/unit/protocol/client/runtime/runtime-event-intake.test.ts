@@ -3,28 +3,28 @@ import test from "node:test"
 import { decodeRuntimeEventFrame } from "../../../../../src/protocol/client/runtime/runtime-event-intake.js"
 import { runtimeUiPatchFixtures } from "../../runtime-ui-patch-fixtures.js"
 
-function changesFrame(position: number, prevPosition: number) {
+function backgroundFrame(position: number, prevPosition: number) {
   return {
     type: "patch",
     patch: {
-      cursor: { scope: "session", domain: "changes", sessionId: "session-a" },
+      cursor: { scope: "session", domain: "background", sessionId: "session-a" },
       position,
       prevPosition,
-      payload: { kind: "changes.changed" },
+      payload: { kind: "background.row.removed", rowId: "row-1" },
     },
   }
 }
 
 test("accepts known patch frames without changing their cursor positions", () => {
-  const before = changesFrame(4, 3)
-  const after = changesFrame(6, 5)
+  const before = backgroundFrame(4, 3)
+  const after = backgroundFrame(6, 5)
 
   assert.deepEqual(decodeRuntimeEventFrame(before), { kind: "frame", frame: before })
   assert.deepEqual(
     decodeRuntimeEventFrame({
       type: "patch",
       patch: {
-        cursor: { scope: "session", domain: "changes", sessionId: "session-a" },
+        cursor: { scope: "session", domain: "background", sessionId: "session-a" },
         position: 5,
         prevPosition: 4,
         payload: { kind: "future.changed", body: "must not be reported" },
@@ -34,7 +34,7 @@ test("accepts known patch frames without changing their cursor positions", () =>
       kind: "unsupported",
       diagnostic: {
         kind: "unsupported_patch",
-        cursor: { scope: "session", domain: "changes", sessionId: "session-a" },
+        cursor: { scope: "session", domain: "background", sessionId: "session-a" },
         payloadKind: "future.changed",
       },
     },
@@ -88,29 +88,29 @@ test("skips unsupported event and patch discriminators with metadata only", () =
   assert.deepEqual(decodeRuntimeEventFrame({
     type: "patch",
     patch: {
-      cursor: { scope: "future", domain: "changes" },
-      payload: { kind: "changes.changed", body: "private" },
+      cursor: { scope: "future", domain: "background" },
+      payload: { kind: "background.row.removed", body: "private" },
     },
   }), {
     kind: "unsupported",
     diagnostic: {
       kind: "unsupported_patch",
-      cursor: { scope: "future", domain: "changes" },
-      payloadKind: "changes.changed",
+      cursor: { scope: "future", domain: "background" },
+      payloadKind: "background.row.removed",
     },
   })
   assert.deepEqual(decodeRuntimeEventFrame({
     type: "patch",
     patch: {
       cursor: { scope: "session", domain: "future", sessionId: "session-a" },
-      payload: { kind: "changes.changed", body: "private" },
+      payload: { kind: "background.row.removed", body: "private" },
     },
   }), {
     kind: "unsupported",
     diagnostic: {
       kind: "unsupported_patch",
       cursor: { scope: "session", domain: "future", sessionId: "session-a" },
-      payloadKind: "changes.changed",
+      payloadKind: "background.row.removed",
     },
   })
 })
@@ -119,23 +119,23 @@ test("skips a patch of an unknown kind by its discriminators alone, and reports 
   assert.deepEqual(decodeRuntimeEventFrame({
     type: "patch",
     patch: {
-      cursor: { scope: "session", domain: "changes", future: "private" },
+      cursor: { scope: "session", domain: "background", future: "private" },
       payload: { kind: "future.changed" },
     },
   }), {
     kind: "unsupported",
     diagnostic: {
       kind: "unsupported_patch",
-      cursor: { scope: "session", domain: "changes" },
+      cursor: { scope: "session", domain: "background" },
       payloadKind: "future.changed",
     },
   })
 })
 
 test("rejects malformed known frames", () => {
-  assert.throws(() => decodeRuntimeEventFrame({ ...changesFrame(4, 3), patch: { ...changesFrame(4, 3).patch, position: "4" } }))
-  assert.throws(() => decodeRuntimeEventFrame({ type: "patch", patch: { ...changesFrame(4, 3).patch, cursor: { scope: 7, domain: "changes" } } }))
-  assert.throws(() => decodeRuntimeEventFrame({ type: "patch", patch: { ...changesFrame(4, 3).patch, payload: { kind: 7 } } }))
+  assert.throws(() => decodeRuntimeEventFrame({ ...backgroundFrame(4, 3), patch: { ...backgroundFrame(4, 3).patch, position: "4" } }))
+  assert.throws(() => decodeRuntimeEventFrame({ type: "patch", patch: { ...backgroundFrame(4, 3).patch, cursor: { scope: 7, domain: "background" } } }))
+  assert.throws(() => decodeRuntimeEventFrame({ type: "patch", patch: { ...backgroundFrame(4, 3).patch, payload: { kind: 7 } } }))
   assert.throws(() => decodeRuntimeEventFrame({ type: 7 }))
   assert.throws(() => decodeRuntimeEventFrame(null))
   assert.throws(() => decodeRuntimeEventFrame({
@@ -150,7 +150,7 @@ test("rejects malformed known frames", () => {
   assert.throws(() => decodeRuntimeEventFrame({
     type: "patch",
     patch: {
-      cursor: { scope: "session", domain: "changes", sessionId: "session-a" },
+      cursor: { scope: "session", domain: "background", sessionId: "session-a" },
       position: 1,
       prevPosition: 0,
       payload: { kind: "session.added" },

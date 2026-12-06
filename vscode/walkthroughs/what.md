@@ -20,7 +20,7 @@ That principle is what makes the rest possible:
 
 - **Everything is inspectable.** Sessions are event-sourced into a local SQLite
   store. Nothing the agent claims is something you have to take on faith, and
-  every file it touched shows up under Changes with a real diff you can revert.
+  every file it edits shows up in the transcript with a real diff.
 
 - **It learns, with consent.** Skills and memory accumulate from real session
   outcomes, are stored as files you can read, and trace back to the sessions

@@ -1,4 +1,3 @@
-import type { SessionChangesUndo, SessionChangesUndoResult } from "../../../../protocol/session/session-changes-protocol-types.js"
 import { normalizeChatInput, type ChatInputLike } from "../../../../infra/substrate/events/chat-input.js"
 import { holdQueuedUserInput, queuedUserInputKey } from "../../../session/conversation/queued-user-inputs.js"
 import { errorDetail, errorMessage } from "../../../../infra/diagnostics/error-message.js"
@@ -72,7 +71,6 @@ export function createSessionRuntimeActor(sessionId: string, ctx: SessionRuntime
     return entry?.kind === "chat" ? entry.runner : undefined
   } })
   let titlePending = false
-  let undo: { readonly controller: AbortController; readonly settled: Promise<SessionChangesUndoResult> } | undefined
 
   const durability: ChatDurabilityContext = chatDurabilityContext(ctx, sessionId)
   const backgroundNotifications = createBackgroundNotificationDelivery({ sessionId, projectRoot: ctx.directories.projectRoot, projectionReader: ctx.projectionReader, eventWriter: ctx.eventWriter, admitsDelivery: () => lifecycle.kind === "open" && !ctx.isDisposed(),
@@ -537,21 +535,11 @@ export function createSessionRuntimeActor(sessionId: string, ctx: SessionRuntime
    *  message route outlives it. A runner's failure stays reported once, and
    *  an ended actor stays ended. */
   function markClosing(failure?: string): void {
-    undo?.controller.abort()
     cancelRestWork()
     inputControl.vacate()
     if (lifecycle.kind === "open" || (lifecycle.kind === "closing" && lifecycle.failure === undefined && failure !== undefined)) {
       lifecycle = failure === undefined ? { kind: "closing" } : { kind: "closing", failure }
     }
-  }
-
-  async function runUndo(request: SessionChangesUndo): Promise<SessionChangesUndoResult> {
-    if (lifecycle.kind !== "open" || ctx.isDisposed()) return { status: "refused", message: "Session is closing" }
-    const controller = new AbortController()
-    const operation = { controller, settled: Promise.resolve().then(() => ctx.undoChanges(request, controller.signal)) }
-    undo = operation
-    try { return await operation.settled }
-    finally { undo = undefined }
   }
 
   // The tail of a command whose outcome is already settled inside the mailbox turn:
@@ -721,8 +709,6 @@ export function createSessionRuntimeActor(sessionId: string, ctx: SessionRuntime
    *  the caller's `C`. */
   async function orderedSection(command: SessionMutation): Promise<() => Promise<DispatchOutcome>> {
     switch (command.kind) {
-      case "session.changes.undo":
-        return ready(await runUndo(command.request))
       case "session.activate":
         cancelRestWork()
         if (command.shown) show(true)
@@ -779,7 +765,7 @@ export function createSessionRuntimeActor(sessionId: string, ctx: SessionRuntime
     // preserves durable input waits; workflow shutdown is awaited in teardown.
     // A tab's close ends no work, so it waits its turn in the mailbox.
     if (command.kind === "chat.finish") {
-      // Report the failure at once, even when Undo delays the terminal cleanup.
+      // Report the failure at once, even when an earlier command delays the terminal cleanup.
       markClosing(ctx.sessionStore.get(sessionId)?.kind === "chat" ? command.message : undefined)
     } else if (command.kind === "session.close" && !command.atRest) {
       stopForClose()

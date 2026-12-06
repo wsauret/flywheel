@@ -588,7 +588,6 @@ export function Composer(props: ComposerProps) {
             onModuleAction={props.onModuleAction}
             actions={{
               update: props.onDismissUpdate,
-              changes: props.onOpenChanges,
               sessions: props.onOpenSessions,
               model: props.onOpenModel,
               new: props.onNew,

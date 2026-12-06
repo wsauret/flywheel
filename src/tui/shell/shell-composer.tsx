@@ -173,7 +173,6 @@ export function ShellComposer(props: {
         promptBorderLayout={promptBorderLayout}
         needsYouCount={needsYouCount}
         onDismissUpdate={dismissUpdateStatus}
-        onOpenChanges={modals.openSessionChangesModal}
         history={composer.promptHistory}
         commandFrequency={composer.commandUses}
         clipboard={props.clipboard}

@@ -2,7 +2,7 @@ import { formatElapsed } from "../../../../../src/protocol/client/format.js"
 import { rowIdentity, toolWorkCounts, type TranscriptView, type TranscriptViewRow, type TurnFold } from "./tool-runs.js"
 import { selectFileChangeBody } from "../../../../../src/protocol/client/chat/transcript/file-change-body.js"
 import type { HydratedOutputBlockBody } from "../../../../../src/protocol/transcript/transcript-protocol-types.js"
-import { isReviewableSessionFile } from "../../../../../src/protocol/client/session/changes/session-changes-copy.js"
+import { isSessionWorkFile } from "../../../../../src/protocol/client/session/session-work-files.js"
 import type { MutationFilesView } from "../../../../../src/protocol/client/chat/transcript/mutation-evidence.js"
 import type { FrontendToolEntry } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { isReturnedInputNotice } from "../../../../../src/protocol/transcript/composer-returns.js"
@@ -121,7 +121,7 @@ export function turnChangedFiles(fold: Pick<TurnFold, "rows">, bodies: { readonl
       if (segment === "..") segments.pop()
       else if (segment !== ".") segments.push(segment)
     }
-    if (!isReviewableSessionFile(segments.join("/"), `${location.projectRoot.replace(/\\/g, "/").replace(/\/$/, "")}/.flywheel`)) return undefined
+    if (!isSessionWorkFile(segments.join("/"), `${location.projectRoot.replace(/\\/g, "/").replace(/\/$/, "")}/.flywheel`)) return undefined
     const identity = /^[A-Za-z]:/.test(absolute) ? segments.join("/").toLowerCase() : segments.join("/")
     let file = files.get(identity)
     if (file === undefined) {

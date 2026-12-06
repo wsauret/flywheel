@@ -120,7 +120,6 @@ describe("FlywheelAppService shutdown admission", () => {
       ...projections,
       backgroundLane: {
         ...projections.backgroundLane,
-        sessionChangeSummary: async () => { throw new Error("Session change summary is not used in this fixture") },
         start: () => { laneStarts += 1 },
         snapshot: async () => ({ rows: [], errors: [], totalsLoading: false, generationSpeeds: {} }),
         sessionDetail: async () => ({ view: null }),

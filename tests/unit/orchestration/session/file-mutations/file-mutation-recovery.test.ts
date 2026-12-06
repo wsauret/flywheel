@@ -120,19 +120,18 @@ describe("file mutation recovery", () => {
     })
   })
 
-  it("round trips per-item operator origins and atomically completes runtime diffs", async () => {
+  it("round trips an operator origin and atomically completes runtime diffs", async () => {
     await withStore(async ({ root, store, writer, sessionId }) => {
       const origin = { kind: "user_undo" as const, reviewRevision: 4, scope: "lastTurn" as const, fileId: "a", sourceMutationIds: ["source-a"] }
-      const secondOrigin = { ...origin, fileId: "b", sourceMutationIds: ["source-b", "source-c"] }
       const operationContext = { sessionEventWriter: writer, origin }
       const [first, second] = await prepareFileMutationOperation(operationContext, [
         { change: { path: join(root, "a"), displayPath: "a", changeKind: "modified", beforeContent: "new\n", afterContent: "old\n" }, evidence: { beforeSnapshot: mutationSnapshot("new\n") } },
-        { origin: secondOrigin, change: { path: join(root, "b"), displayPath: "b", changeKind: "deleted", beforeContent: "new\n", afterContent: null }, evidence: { beforeSnapshot: mutationSnapshot("new\n") } },
+        { change: { path: join(root, "b"), displayPath: "b", changeKind: "deleted", beforeContent: "new\n", afterContent: null }, evidence: { beforeSnapshot: mutationSnapshot("new\n") } },
       ])
       expect((await loadSessionPendingFileMutations(store, sessionId)).pending[0]).toMatchObject({ version: 2, payload: { origin } })
       expect(store.readInFlight(sessionId, "file.mutation")[0]?.key).toBe(first!.operationId)
       await settleFileMutation(operationContext, first!, snapshotToFileObjectProof(mutationSnapshot("old\n")))
-      expect((await loadSessionPendingFileMutations(store, sessionId)).pending[0]).toMatchObject({ version: 2, payload: { origin: secondOrigin } })
+      expect((await loadSessionPendingFileMutations(store, sessionId)).pending[0]).toMatchObject({ version: 2, payload: { origin, displayPath: "b" } })
       await settleFileMutation(operationContext, second!, { kind: "absent" })
       const facts = mutationFacts(store, sessionId)
       expect(facts.map(fact => fact.type)).toEqual(["file.changed", "file.artifact.recorded", "file.changed", "file.artifact.recorded"])

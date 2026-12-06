@@ -6,23 +6,12 @@ import { projectFrontendOutputBlocks } from "../../../../src/orchestration/app-s
 import { branchBlocks } from "../../../helpers/branch-blocks.js"
 import { extractDisplayMeta } from "../../../../src/infra/substrate/output/projector/structured-event-tool-results.js"
 import { indexOutputBlocks } from "../../../../src/orchestration/session/conversation/transcript/branch-history-builder.js"
-import { SessionChangesQuerySchema } from "../../../../src/protocol/session/session-changes-protocol-types.js"
 import {
   hydrateDerivedOutputBlockBody,
   hydrateDerivedOutputRange,
 } from "../../../../src/orchestration/app-service/projections/output/transcript-queries.js"
 
 describe("mutation transcript protocol", () => {
-  it("requires explicit budgets and an initial offset on every Session Changes query", () => {
-    const query = { type: "sessionChanges" as const, sessionId: "session-1", offset: 0, maxFiles: 128, maxBytes: 65536 }
-    const decode = Schema.decodeUnknownSync(SessionChangesQuerySchema, { onExcessProperty: "error" })
-    expect(decode(query)).toEqual(query)
-    for (const field of ["offset", "maxFiles", "maxBytes"]) {
-      const missing = { ...query }
-      Reflect.deleteProperty(missing, field)
-      expect(() => decode(missing)).toThrow()
-    }
-  })
   it("rejects inline applied patches on current rows and body responses", () => {
     const mutation = { version: 1, files: [], omissions: [] }
     const decodeRow = Schema.decodeUnknownSync(FrontendOutputBlockSchema, { onExcessProperty: "error" })

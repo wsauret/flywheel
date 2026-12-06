@@ -17,7 +17,7 @@ function declarationsOf(selector: (text: string) => boolean): Set<string> {
 }
 
 test("controls cannot become text selections", () => {
-  const controls = css.match(/:where\(button, label:has\(input\), \[role="button"\], \[role="menuitem"\], \[role="option"\], \.changes-file-header\)\s*\{([^}]*)\}/s)?.[1]
+  const controls = css.match(/:where\(button, label:has\(input\), \[role="button"\], \[role="menuitem"\], \[role="option"\]\)\s*\{([^}]*)\}/s)?.[1]
   assert.ok(controls)
   const declarations = new Set(controls.split(";").map((declaration) => declaration.trim()).filter(Boolean))
   assert.ok(declarations.has("-webkit-user-select: none"))
@@ -33,7 +33,7 @@ test("every tappable control kind shows the press token while pressed, and a dis
   assert.match(body, /box-shadow:\s*inset 0 0 0 100vmax var\(--fw-press\)/)
   const [kinds = "", ...pressed] = prelude.split(":active")
   assert.ok(pressed.length > 0, "the rule applies while the control is pressed")
-  for (const kind of ["button", '[role="button"]', '[role="option"]', '[role="menuitem"]', "summary", "a[href]", ".changes-file-header"]) {
+  for (const kind of ["button", '[role="button"]', '[role="option"]', '[role="menuitem"]', "summary", "a[href]"]) {
     assert.ok(kinds.includes(kind), `${kind} shows a press state`)
   }
   assert.match(prelude, /:not\([^)]*:disabled, \[aria-disabled="true"\], \.static/)
@@ -54,7 +54,7 @@ test("a control whose action runs shows the working state, and it holds still un
   assert.match(frames, /var\(--fw-press\)/)
   const reduced = css.match(/@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n\}/)?.[1] ?? ""
   assert.match(reduced, /\[aria-busy="true"\] \{ animation: none; box-shadow: inset 0 0 0 100vmax var\(--fw-press\); \}/)
-  // A checkbox's label is the control a person taps, such as Viewed.
+  // A checkbox's label is the control a person taps.
   for (const rules of [css, reduced]) assert.match(rules, /:where\([^)]*\blabel\b[^)]*\)\[aria-busy="true"\] \{/)
 })
 

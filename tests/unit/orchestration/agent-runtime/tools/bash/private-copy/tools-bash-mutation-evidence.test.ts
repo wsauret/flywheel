@@ -76,7 +76,6 @@ it("reports shared session-folder writes with project evidence and excludes runt
   expect(result.content).toContain("Recorded in session folder:");
   expect(result.content).not.toContain("No project files changed.");
   expect(result.content).toContain("open this command's file-change evidence");
-  expect(result.content).not.toContain("open Session Changes");
   expect(store.changes.map(change => change.displayPath)).toEqual(["project.txt"]);
 });
 

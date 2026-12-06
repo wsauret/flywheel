@@ -85,7 +85,6 @@ function state(budget: BudgetSummary = LOADING_BUDGET, health: RuntimeHealth = {
     busy: false,
     interruptible: false,
     windowCurrent: true,
-    changes: undefined,
     projectRoot: "/tmp/project",
     git: { directories: {} },
     runtimeVersion: "test",

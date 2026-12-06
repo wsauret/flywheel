@@ -14,7 +14,6 @@ import type { StatusView } from "../../../../src/protocol/session/status-protoco
 import type { BackgroundIndexState } from "../../../../src/protocol/client/work/background-index.js"
 import type { TranscriptStore } from "../../../../src/protocol/client/chat/transcript/transcript-store.js"
 import type { ProviderSetup } from "../../../../src/protocol/client/providers/provider-setup.js"
-import type { SessionChangesController } from "../../../../src/protocol/client/session/changes/session-changes.js"
 import type { LocalChatSubmission } from "../../../../src/protocol/client/chat/chat-submissions.js"
 import type { CommandRoster } from "../commands/command-choices.js"
 import type { PanelSettings } from "../session-settings.js"
@@ -37,7 +36,6 @@ export interface SessionNoticeSummary {
  *  (`view-state.ts`) to read. `RuntimeSession` assembles it with the
  *  session's commands. */
 export interface SessionState {
-  readonly changes: SessionChangesController | undefined
   /** The browser's notification surface, which pages the person when a
    *  session asks a question or a chat stops for the person unread, while the
    *  desktop notifications setting is on. */

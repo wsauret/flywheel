@@ -14,7 +14,6 @@ import type { RuntimeConfigPatchPayload } from "../settings/runtime-config-proto
 import type { GitAiAttributionPatchPayload } from "../git/git-ai-attribution-protocol-types.js"
 import type { GitPatchPayload } from "../git/git-protocol-types.js"
 import type { CommandUsagePatchPayload } from "../commands/command-usage-protocol-types.js"
-import type { ChangesPatchPayload } from "../session/session-changes-protocol-types.js"
 import type { BackgroundPatchPayload } from "../session/background-index-protocol-types.js"
 import type { SettlementPatchPayload } from "../session/chat-settlement-protocol-types.js"
 import type { ProtocolModulePatchPayload, ProtocolModuleSessionDomain, ProtocolModuleWorkspaceDomain, ProtocolModuleWorkflowDomain } from "../modules.js"
@@ -30,7 +29,7 @@ export type RuntimePosition = number
  *  stream never smuggles a fake session id. The kernel states its domains
  *  here; a module states its own in its protocol home and the registry in
  *  `modules.ts` composes them in. */
-export const KERNEL_SESSION_DOMAINS = ["session", "session_detail", "output", "status", "budget", "question", "roles", "auth", "changes", "background"] as const
+export const KERNEL_SESSION_DOMAINS = ["session", "session_detail", "output", "status", "budget", "question", "roles", "auth", "background"] as const
 export const KERNEL_WORKSPACE_DOMAINS = ["runtime", "auth", "commands", "updates", "modules", "config", "gitAiAttribution", "git", "commandUsage", "chat_default", "executor", "service", "settlement", "waitingSessions", "unreadChats"] as const
 export type RuntimeKernelDomain = (typeof KERNEL_SESSION_DOMAINS)[number] | (typeof KERNEL_WORKSPACE_DOMAINS)[number]
 type RuntimeSessionScopedDomain = (typeof KERNEL_SESSION_DOMAINS)[number] | ProtocolModuleSessionDomain
@@ -101,7 +100,6 @@ export type RuntimeUiPatchPayload =
   | GitAiAttributionPatchPayload
   | GitPatchPayload
   | CommandUsagePatchPayload
-  | ChangesPatchPayload
   | BackgroundPatchPayload
   | SettlementPatchPayload
   | ProtocolModulePatchPayload

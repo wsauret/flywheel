@@ -15,7 +15,6 @@ export const KERNEL_COMMAND_NAMES = {
   shortcuts: "Keyboard shortcuts",
   new: "New chat",
   sessions: "Sessions",
-  changes: "Changes",
   compact: "Compact conversation",
   resume: "Resume",
   attach: "Attach files",

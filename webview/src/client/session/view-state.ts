@@ -17,7 +17,6 @@ import type { GitAiAttributionStatus } from "../../../../src/protocol/git/git-ai
 import type { GitView } from "../../../../src/protocol/git/git-protocol-types.js"
 import type { UpdateStatusView } from "../../../../src/protocol/runtime/update-protocol-types.js"
 import { isWorkingStatus, type StatusView } from "../../../../src/protocol/session/status-protocol-types.js"
-import type { SessionChangesSnapshot } from "../../../../src/protocol/client/session/changes/session-changes.js"
 import type { BackgroundIndexState } from "../../../../src/protocol/client/work/background-index.js"
 import type { PanelSettings } from "../session-settings.js"
 import type { DesktopPermission } from "../notifications/desktop-notifier.js"
@@ -155,8 +154,6 @@ export interface ClientViewState {
   /** The selected session's active time, which a workflow's card header
    *  reads through `sessionActiveMs`, as the terminal does. */
   readonly activeTime?: Pick<StatusView, "accumulatedActiveMs" | "streamingStartedAt">
-  /** The selected session's runtime-backed review, independent of transcript retention. */
-  readonly changes: SessionChangesSnapshot | undefined
   readonly projectRoot?: string
   readonly runtimeVersion?: string
   readonly runtimeBuildId?: string | null
@@ -412,7 +409,6 @@ function buildViewState(session: SessionState, lists: SessionSummaryLists, needs
     ...(status === undefined ? {} : { activityStartedAt: status.activityStartedAt }),
     ...waitingOnOf(status, summaryOf(lists, session.sessionId)?.parentSessionId),
     ...(status === undefined ? {} : { processStatus: status, activeTime: status }),
-    changes: session.changes?.snapshot,
     ...(session.projectRoot === undefined ? {} : { projectRoot: session.projectRoot }),
     ...(session.runtimeVersion === undefined ? {} : { runtimeVersion: session.runtimeVersion }),
     ...(session.runtimeBuildId === undefined ? {} : { runtimeBuildId: session.runtimeBuildId }),

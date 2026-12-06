@@ -1,7 +1,6 @@
 import type { FrontendActivity, RuntimeHealth } from "../../runtime/app-service-types.js"
 import type { BudgetView } from "../../session/budget-protocol-types.js"
 import type { ModuleId } from "../../runtime/module-ids.js"
-import type { ChangesSummaryState } from "../session/changes/session-changes.js"
 import type { ProviderSummary } from "../providers/provider-summary.js"
 import type { RuntimeAuthLoginQuestion } from "../../auth/auth-status-protocol-types.js"
 import type { NotificationAction } from "../../../infra/substrate/events/notification-episode.js"
@@ -59,7 +58,6 @@ export interface ClientSummary {
   readonly budget: BudgetSummary | undefined
   readonly hasUsableProvider: boolean
   readonly providers: readonly ProviderSummary[]
-  readonly changes: ChangesSummaryState | undefined
   /** The modules this project has on, once the runtime names them. A host
    *  shows a command that a module owns only while that module is on. A
    *  client older than this field leaves it out, and the host then shows
@@ -68,13 +66,6 @@ export interface ClientSummary {
   /** How many chats need the person: questions plus stopped unread chats
    *  (PI-INTERACTION-057). A client older than this field leaves it out. */
   readonly needsYou?: number
-}
-
-/** Navigation only: the review opens on `path` when the session changed it.
- *  Undo is authorized by the runtime's own proof, never by a path. */
-export interface ChangesReviewTarget {
-  readonly sessionId: string
-  readonly path?: string
 }
 
 /** What a host may ask the client to do. These are the actions a host surfaces
@@ -118,10 +109,9 @@ export type SheetFocus =
 
 /** The sheets the client carries itself. A host may open any of them by name.
  *  Provider sign-in and paid-use review, auth profiles, the role browser, the
- *  provider model catalog, usage, and the session's changes are sheets here and
- *  nowhere else, so the phone and the editor offer the same surfaces
- *  (PI-REMOTE-005). */
-const CLIENT_SHEET_IDS = ["sessions", "status", "capabilities", "model", "providers", "profiles", "models", "provider-models", "settings", "background", "changes", "commands", "shortcuts"] as const
+ *  provider model catalog, and usage are sheets here and nowhere else, so the
+ *  phone and the editor offer the same surfaces (PI-REMOTE-005). */
+const CLIENT_SHEET_IDS = ["sessions", "status", "capabilities", "model", "providers", "profiles", "models", "provider-models", "settings", "background", "commands", "shortcuts"] as const
 export type ClientSheetId = (typeof CLIENT_SHEET_IDS)[number]
 
 export function isClientSheetId(id: string): id is ClientSheetId {

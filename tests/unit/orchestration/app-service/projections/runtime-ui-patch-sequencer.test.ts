@@ -152,7 +152,7 @@ describe("RuntimeUiPatchSequencer", () => {
 
   test("change domains and invalidations always publish", () => {
     const sequencer = createRuntimeUiPatchSequencer({ publishOnChange: true })
-    for (const fixture of [RUNTIME_UI_PATCH_FIXTURES["output.delta"], RUNTIME_UI_PATCH_FIXTURES["changes.changed"], RUNTIME_UI_PATCH_FIXTURES["roles.updated"], RUNTIME_UI_PATCH_FIXTURES["runtime.invalidate"]]) {
+    for (const fixture of [RUNTIME_UI_PATCH_FIXTURES["output.delta"], RUNTIME_UI_PATCH_FIXTURES["settlement.changed"], RUNTIME_UI_PATCH_FIXTURES["roles.updated"], RUNTIME_UI_PATCH_FIXTURES["runtime.invalidate"]]) {
       const input = { cursor: fixture.cursor, payload: fixture.payload }
       const first = sequencer.publish(input)
       expect(sequencer.publish(input)?.prevPosition).toBe(first?.position ?? -1)

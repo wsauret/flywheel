@@ -3,11 +3,9 @@ import { test } from "node:test"
 
 import { createRuntimeSession } from "./session.js"
 import { createViewProjection } from "./view-state.js"
-import { changesLabel } from "../format/changes-label.js"
 import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
 import type { FrontendEvent, SessionCatalogRow } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { StatusView } from "../../../../src/protocol/session/status-protocol-types.js"
-import type { SessionChangesResult } from "../../../../src/protocol/session/session-changes-protocol-types.js"
 import type { RuntimeQuestionSnapshotResult } from "../../../../src/protocol/session/question-protocol-types.js"
 import { fakeConnection, settle } from "../../test-support/session-connection-fixture.js"
 import { mountActivityStatus } from "../../app/transcript/render-ownership-loader-fixture.js"
@@ -291,62 +289,6 @@ test("only the client missing final public output recovers a numeric idle barrie
     mounted.flushFrame()
     assert.equal(mounted.statusExiting(), true)
   } finally { gate.resolve(); for (const client of clients) client.session.dispose(); mounted.dispose() }
-})
-
-test("Changes control stays neutral while review errors remain in controller state", () => {
-  assert.equal(changesLabel(undefined), "Changes")
-  assert.equal(changesLabel({ status: "loading" }), "Changes")
-  assert.equal(changesLabel({ status: "error", error: "disconnected" }), "Changes")
-  assert.equal(changesLabel({ status: "ready", data: { fileCount: 0, unknownFileMutationGaps: 0, snapshotPosition: 0 } }), "0 changed")
-})
-
-test("Changes keeps its last known count while a reconnect reads it again", () => {
-  const data = { fileCount: 3, unknownFileMutationGaps: 0, snapshotPosition: 4 }
-  assert.equal(changesLabel({ status: "loading", data }), "3 changed")
-  assert.equal(changesLabel({ status: "stale", data }), "3 changed")
-})
-
-test("each resident session keeps its own Changes across a switch, a return reads nothing, and disposal retires them", async () => {
-  const reads: string[] = []
-  const base = selectionConnection()
-  const changes = {
-    status: "ready", cursor: "0".repeat(64), offset: 0, nextOffset: null, totalFiles: 0,
-    revision: 0, unknownFileMutationGaps: 0, executionCwd: "/work", files: [], excludedFileCount: 0,
-  } satisfies SessionChangesResult
-  const query = runtimeQuery({
-    sessionChangeSummary: async (request) => {
-      reads.push(request.sessionId)
-      return { fileCount: 71, unknownFileMutationGaps: 0, snapshotPosition: 0 }
-    },
-    sessionChanges: async () => changes,
-  }, base.query)
-  const connection: RuntimeConnection = { ...base, query }
-  const session = createRuntimeSession({ connection })
-  await settle()
-  await session.select("cold-chat")
-  await settle()
-  assert.equal(session.changes?.sessionId, "cold-chat")
-  assert.deepEqual(createViewProjection()(session).changes?.summary, {
-    status: "ready", data: { fileCount: 71, unknownFileMutationGaps: 0, snapshotPosition: 0 },
-  })
-  const previous = session.changes!
-  await previous.openReview()
-  assert.deepEqual(createViewProjection()(session).changes?.summary, {
-    status: "ready", data: { fileCount: 71, unknownFileMutationGaps: 0, snapshotPosition: 0 },
-  })
-  assert.deepEqual(previous.snapshot.list, { status: "ready", data: changes })
-  await session.select("cold-workflow")
-  await settle()
-  assert.notEqual(session.changes, previous)
-  assert.equal(session.changes?.sessionId, "cold-workflow")
-  const before = reads.length
-  await session.select("cold-chat")
-  await settle()
-  assert.equal(session.changes, previous)
-  assert.equal(reads.length, before)
-  session.dispose()
-  await previous.refresh()
-  assert.equal(reads.length, before)
 })
 
 test("status invalidation refreshes the exact unselected session", async () => {

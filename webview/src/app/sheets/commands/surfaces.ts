@@ -5,7 +5,6 @@ import { compactionReading, compactionTrigger } from "../../../../../src/protoco
 import { isClientSheetId, type ClientSheetId } from "../../../../../src/protocol/client/host/host-contract.js"
 import { describeUpdateStatus } from "../../../../../src/protocol/client/runtime/copy/update-status-copy.js"
 import { chatOnlyCommandNotice, UNKNOWN_COMMAND_NOTICE } from "../../../../../src/protocol/client/commands/slash-route.js"
-import { changesLabel } from "../../../client/format/changes-label.js"
 import { summaryOf } from "../../../client/session/view-state.js"
 import type { ClientContextValue } from "../../client-context.js"
 
@@ -48,7 +47,6 @@ function kernelSurfaces(client: ClientContextValue): KernelSurfaceTable {
     commands: sheet("commands"),
     "new-chat": { open: () => client.actions.newSession() },
     sessions: { open: () => client.openSheet("sessions"), value: () => `${client.state().sessions.length}` },
-    changes: { open: () => client.openSheet("changes"), value: () => changesLabel(client.state().changes?.summary) },
     resume: { open: () => client.actions.resume() },
     "attach-files": { open: () => client.pickFiles() },
     find: { open: (opening) => client.openFind(opening?.argument) },

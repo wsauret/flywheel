@@ -28,11 +28,6 @@ export type RetainedPatchSource = RetainedPatch | { readonly kind: "evidence"; r
 const UNRETAINED: RetainedPatch = Object.freeze({ kind: "unretained" })
 const SENSITIVE: RetainedPatch = Object.freeze({ kind: "sensitive" })
 
-/** Returns the one complete retained patch, or no patch when it cannot restore the file exactly. */
-export function completePatch(retained: RetainedPatch): string | undefined {
-  return retained.kind === "patch" && retained.omittedLines === undefined ? retained.unifiedDiff : undefined
-}
-
 /** Read exact retained bytes in bounded windows. Verify the complete logical hash,
  * length, strict UTF-8, and continuation before accepting any patch text.
  * Missing or corrupt evidence returns undefined; storage-service failures propagate. */

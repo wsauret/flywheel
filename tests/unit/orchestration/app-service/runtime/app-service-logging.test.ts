@@ -30,7 +30,7 @@ function recordingLogger() {
  *  flight or sent after a lost connection fails. */
 function flakyClient(state: { down: boolean }): RuntimeClient {
   const outage = async (): Promise<never> => { throw new Error("SocketReadError: ECONNRESET") }
-  const answer = runtimeQuery({ sessionChangeSummary: () => ({ snapshotPosition: 0, fileCount: 0, unknownFileMutationGaps: 0 }) })
+  const answer = runtimeQuery({ sessionBackgroundWork: () => ({ snapshotPosition: 0, rows: [] }) })
   const accepted = async () => ({ ok: true as const })
   return {
     query: (request) => state.down ? outage() : answer(request),
@@ -53,7 +53,7 @@ describe("logged runtime client", () => {
     expect(defaultLevel()[0]?.extra).toMatchObject({ query: "snapshot", error: "SocketReadError: ECONNRESET", errorDetail: { message: "SocketReadError: ECONNRESET" } })
 
     state.down = false
-    await client.query({ type: "sessionChangeSummary", sessionId: "s1" })
+    await client.query({ type: "sessionBackgroundWork", sessionId: "s1" })
 
     expect(defaultLevel().map((call) => call.message)).toEqual(["socket-runtime-client query failed", "socket-runtime-client query failed again"])
     expect(defaultLevel()[1]?.extra).toMatchObject({ error: "SocketReadError: ECONNRESET", count: 2, byQuery: { snapshot: 1, statusSnapshot: 1 } })

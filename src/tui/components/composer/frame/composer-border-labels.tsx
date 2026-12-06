@@ -34,7 +34,7 @@ interface PromptBorderChunksDeps {
   idle: Accessor<boolean>
 }
 
-export type ComposerControlAction = "update" | "changes" | "model" | "sessions" | "new" | "close" | "switch" | "background" | "resume"
+export type ComposerControlAction = "update" | "model" | "sessions" | "new" | "close" | "switch" | "background" | "resume"
 export type ComposerControlLabel = "topRight" | "bottomLeft" | "bottomRight"
 
 export interface ComposerBorderControl {
@@ -109,10 +109,10 @@ function createPromptStatusDisplay(props: PromptStatusChunksProps) {
   return display
 }
 
-/** Update alert, the count of other chats that wait, module labels and Changes, then the model: the alert leads because it asks
+/** Update alert, the count of other chats that wait, module labels, then the model: the alert leads because it asks
  *  for an action, and the model sits at the corner where the eye settles. */
 function promptTopRightLabel(theme: TuiTheme, layout: ComposerBorderLayout) {
-  const { update, modelLabel, composerStatus, needsYouLabel, changesLabel } = layout
+  const { update, modelLabel, composerStatus, needsYouLabel } = layout
   const segments: { action?: ComposerControlAction | ModuleRowAction; chunks: TextChunk[] }[] = []
   if (update) segments.push({ action: "update", chunks: [stFg(theme[update.tone])(update.label)] })
   if (needsYouLabel) segments.push({ action: "sessions", chunks: [stFg(theme.warning)(needsYouLabel)] })
@@ -122,7 +122,6 @@ function promptTopRightLabel(theme: TuiTheme, layout: ComposerBorderLayout) {
     if (label.suffix) chunks.push(stFg(theme.textMuted)(" "), stFg(toneColor(label.suffix.tone))(label.suffix.text))
     segments.push({ ...(label.action ? { action: label.action } : {}), chunks })
   }
-  if (changesLabel) segments.push({ action: "changes", chunks: [stFg(theme.textMuted)(changesLabel)] })
   if (modelLabel) segments.push({ action: "model", chunks: [stFg(theme.textMuted)(modelLabel)] })
   if (segments.length === 0) return { chunks: [], controls: [] }
   const joined: TextChunk[] = [stFg(theme.border)(" ")]

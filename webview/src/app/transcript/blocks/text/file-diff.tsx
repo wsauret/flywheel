@@ -64,8 +64,6 @@ type FileDiffProps = {
   onToggleFile?: (file: Pick<FileDiffFile, "id" | "path" | "expanded">) => void
   /** The caller draws its own path and action; only the rows render here. */
   hideHeading?: boolean
-  /** A derived net patch can continue without a mutation manifest. */
-  moreBytes?: boolean
 } & (
   | { writes?: "none"; writeSyntaxTheme?: WriteSyntaxThemeId }
   | { writes: Exclude<FileWritePolicy, "none">; writeSyntaxTheme: WriteSyntaxThemeId }
@@ -74,7 +72,6 @@ type FileDiffProps = {
 export function FileDiff(props: FileDiffProps) {
   const files = createMemo(() => fileDiffFiles(props.body, props.fileExpanded ?? false, props.writes))
   const referenceBody = () => props.body.kind === "actual" ? props.body : undefined
-  const omissions = () => props.body.kind === "net" ? props.body.diff.omissions : []
 
   return (
     <div class="file-diff">
@@ -85,9 +82,6 @@ export function FileDiff(props: FileDiffProps) {
         <div class="tool-detail">Proposed changes</div>
       </Show>
       <Index each={files()}>{(file) => <DiffFile {...props} file={file()} />}</Index>
-      <For each={omissions()}>{omission =>
-        <div class="mutation-omitted">{omission.path} not shown ({omission.reason.replace(/_/g, " ")})</div>
-      }</For>
     </div>
   )
 }
@@ -250,7 +244,7 @@ function DiffFile(props: FileDiffProps & {
   const html = createMemo(() => renderFileDiffRows(rows(), filePath(), writesSource()))
   const unavailable = () => file().evidenceStatus === "unavailable"
   const canExpand = () => props.onToggleFile !== undefined && !unavailable() && file().evidenceStatus !== "error"
-    && (file().renderedLines > file().rows.length || file().expanded || props.moreBytes === true || (props.patch !== undefined && !props.patch.complete))
+    && (file().renderedLines > file().rows.length || file().expanded || (props.patch !== undefined && !props.patch.complete))
     && (file().evidence === undefined || file().evidence?.patch.kind === "retained")
   return (
     <section ref={props.sectionRef} class="diff-file" classList={{ "write-syntax": writeSyntax().class !== undefined }} style={writeSyntax().style}>

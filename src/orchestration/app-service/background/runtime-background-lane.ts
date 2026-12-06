@@ -10,7 +10,6 @@ import type { RuntimeBackgroundSummaryResult } from "../../../protocol/rpc/runti
 import { RuntimeCallTimeout } from "../../../protocol/rpc/runtime-client-deadlines.js"
 import { PROTOCOL_BACKGROUND_DOMAINS, protocolDomain, type ProtocolBackgroundDomain, type ProtocolBackgroundSnapshot } from "../../../protocol/modules.js"
 import type { RuntimeBackgroundClient } from "./worker-background-client.js"
-import type { SessionFileChangeCounts } from "../../../protocol/session/session-changes-protocol-types.js"
 import { createRuntimeBackgroundConversationSearch, type RuntimeBackgroundConversationSearch } from "./runtime-background-conversation-search.js"
 import { budgetViewsFromSummary, type RuntimeSummarySource } from "../projections/catalog/runtime-summary-read.js"
 
@@ -20,7 +19,6 @@ export interface RuntimeBackgroundLane extends Pick<RuntimeBackgroundClient, "tr
   start(): void
   snapshot(): Promise<RuntimeBackgroundSummaryResult>
   sessionDetail(query: RuntimeSessionDetailQuery): Promise<RuntimeSessionDetailResult>
-  sessionChangeSummary(sessionId: string): Promise<SessionFileChangeCounts>
   /** One module domain's durable history for a session that is not live. */
   moduleSnapshot<Domain extends ProtocolBackgroundDomain>(domain: Domain, sessionId: string): Promise<ProtocolBackgroundSnapshot<Domain>>
   dispose(): Promise<void>
@@ -46,7 +44,6 @@ export async function serveRuntimeBackgroundQuery(
 ): Promise<RuntimeQueryResult<RuntimeQuery> | undefined> {
   switch (request.type) {
     case "sessionDetail": return history.sessionDetail(request)
-    case "sessionChangeSummary": return { snapshotPosition, ...await history.sessionChangeSummary(request.sessionId) }
     // One summary read answers the batch; a budget reads no session history.
     case "budgetSnapshot": return { snapshotPosition, views: budgetViewsFromSummary(await history.sessionSummaryImmediate(request.sessionIds), request.sessionIds) }
     case "statusSnapshot": return { snapshotPosition, views: await Promise.all(request.sessionIds.map(async (sessionId) => ({ sessionId, view: (await history.sessionDetail({ sessionId })).view?.status ?? null }))) }
@@ -161,7 +158,6 @@ export function createRuntimeBackgroundLane(
     sessionSummaryImmediate: (sessionIds) => call("runtime background session summary", { sessions: sessionIds.length }, (active) => active.sessionSummaryImmediate(sessionIds), { failureLevel: "warn", summarize: (result) => ({ rows: result.rows.length, errors: result.errors.length, totalsLoading: result.totalsLoading }) }),
     waitForTotals: (sessionIds) => ownedCall("runtime background wait for totals", { sessions: sessionIds.length }, (active) => active.waitForTotals(sessionIds), { failureLevel: "warn", summarize: (result) => ({ rows: result.rows.length, errors: result.errors.length }) }),
     sessionDetail: (query) => call("runtime background session detail", { sessionId: query.sessionId }, (active) => active.sessionDetail(query), { summarize: (result) => ({ view: result.view ? "present" : "null", source: result.view?.source, kind: result.view?.kind }) }),
-    sessionChangeSummary: (sessionId) => call("runtime background session change summary", { sessionId }, (active) => active.sessionChangeSummary(sessionId)),
     moduleSnapshot: (domain, sessionId) => call("runtime background module snapshot", { domain, sessionId }, (active) => active.moduleSnapshot(domain, sessionId)),
     ...conversationSearch,
     transcriptSearch: (request) => call("runtime background transcript search", { sessionId: request.sessionId }, (active) => active.transcriptSearch(request)),

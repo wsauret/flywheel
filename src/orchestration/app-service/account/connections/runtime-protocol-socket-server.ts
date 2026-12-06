@@ -6,7 +6,6 @@ import { SocketServer } from "effect/socket"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { MutationFilesQuerySchema, MutationFilesResultSchema, MutationPatchWindowQuerySchema, MutationPatchWindowResultSchema } from "../../../../protocol/session/mutation-evidence-protocol-types.js"
 import { fitMutationEvidenceWindow } from "../../../../protocol/session/mutation-evidence-window.js"
-import { SessionChangesQuerySchema, SessionChangesResultSchema } from "../../../../protocol/session/session-changes-protocol-types.js"
 import { SESSION_CONTENT_WINDOW_BYTES } from "../../../../infra/substrate/session-content-schema.js"
 
 type FromServerEncoded = RpcMessage.FromServerEncoded
@@ -27,7 +26,7 @@ interface StreamCredit {
 }
 
 const log = Log.create({ service: "runtime-protocol-socket-server" })
-const isEvidenceQuery = Schema.is(Schema.Union([MutationFilesQuerySchema, MutationPatchWindowQuerySchema, SessionChangesQuerySchema]))
+const isEvidenceQuery = Schema.is(Schema.Union([MutationFilesQuerySchema, MutationPatchWindowQuerySchema]))
 
 /** The RPC server's transport over the current `SocketServer` for every
  *  serving of `RuntimeProtocolRpc`, with a byte window in place of
@@ -69,7 +68,7 @@ export const runtimeProtocolSocketServer: Layer.Layer<RpcServer.Protocol, never,
     // stream still held at the connection's end is interrupted by RpcServer
     // when it reads the disconnect.
     const credits = new Map<string | number, StreamCredit>()
-    const evidenceQueries = new Map<string | number, { readonly type: "mutationFiles" | "mutationPatchWindow" | "sessionChanges"; readonly maxBytes: number }>()
+    const evidenceQueries = new Map<string | number, { readonly type: "mutationFiles" | "mutationPatchWindow"; readonly maxBytes: number }>()
     const stats = { chunks: 0, holds: 0, maxUnacknowledgedBytes: 0 }
     yield* Scope.addFinalizerExit(scope, () => {
       clients.delete(id)
@@ -87,9 +86,7 @@ export const runtimeProtocolSocketServer: Layer.Layer<RpcServer.Protocol, never,
       try {
         if (response._tag === "Exit") evidenceQueries.delete(response.requestId)
         if (evidence && response._tag === "Exit" && response.exit._tag === "Success") {
-          const result = evidence.type === "sessionChanges"
-            ? Schema.decodeUnknownSync(SessionChangesResultSchema)(response.exit.value)
-            : evidence.type === "mutationFiles"
+          const result = evidence.type === "mutationFiles"
             ? Schema.decodeUnknownSync(MutationFilesResultSchema)(response.exit.value)
             : Schema.decodeUnknownSync(MutationPatchWindowResultSchema)(response.exit.value)
           // The transport owns both the actual request id and the active codec.

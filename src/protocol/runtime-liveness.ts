@@ -324,8 +324,13 @@
  *  Version 97: a tool row carries `executionCwd`, the directory that its
  *  call ran in, and a `mutationFiles` query may name that directory, which
  *  its display paths are then relative to. An older peer rejects the field.
+ *  Version 98: the session Changes review is gone. The `sessionChangeSummary`,
+ *  `sessionChanges`, and `sessionChangeDiff` queries, the
+ *  `session.changes.undo` and `session.changes.set_viewed` mutations, and the
+ *  `changes` cursor domain with its `changes.changed` patch no longer exist.
+ *  An older client sends requests that this runtime rejects.
  */
-export const RUNTIME_PROTOCOL_VERSION = 97
+export const RUNTIME_PROTOCOL_VERSION = 98
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

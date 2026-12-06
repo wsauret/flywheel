@@ -26,7 +26,6 @@ const directory = temporaryDirectories()
 
 function backgroundClient(overrides: Partial<RuntimeBackgroundClient> = {}): RuntimeBackgroundClient {
   return {
-    sessionChangeSummary: async () => { throw new Error("Session change summary is not used in this fixture") },
     warm: async () => {},
     snapshot: async () => ({ rows: [], errors: [], totalsLoading: false, generationSpeeds: {} }),
     sessionSummaryImmediate: async () => ({ rows: [], errors: [], totalsLoading: false, generationSpeeds: {} }),

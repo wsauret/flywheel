@@ -10,7 +10,6 @@ Type a command at the start of the prompt, or choose it in the command palette (
 | `/auth` | `/login` |  | Sign in to a model provider, add an API key, or review paid use |
 | `/bg` | `/tasks` |  | Show the work this chat runs in the background |
 | `/btw` |  |  | Ask the question that follows the command on the side, without interrupting the main chat |
-| `/changes` |  |  | Review the file changes of this session and the agents it launched, and undo them per file |
 | `/close` |  |  | End this chat's work now and close it; Resume can continue its turn |
 | `/compact` |  |  | Compact the conversation context |
 | `/doctor` |  |  | Check what Flywheel needs from this machine and report what to repair |
@@ -22,6 +21,7 @@ Type a command at the start of the prompt, or choose it in the command palette (
 | `/help` |  | `ctrl+p` | List every command |
 | `/learn` | `/reflect` |  | Run the learning review on this session now |
 | `/mcp` |  |  | View MCP server status and reauthenticate |
+| `/memory` |  |  | Run memory maintain to propose a memory curation and choose what to apply, or memory history to list memory writes |
 | `/model` |  |  | Choose each role's model and effort |
 | `/model-and-effort` | `/effort` |  | Choose the model and effort of the conversation in view |
 | `/new` |  | `ctrl+n` | Start a new chat session |

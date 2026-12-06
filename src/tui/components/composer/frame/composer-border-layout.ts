@@ -27,7 +27,6 @@ export interface ComposerBorderLayoutInput {
   composerStatus?: readonly ModuleComposerStatus[]
   /** How many listed chats other than the one in front need the person. */
   needsYouCount?: number
-  changesLabel?: string
   /** esc cancel while a question is pending; dropped only as the last resort. */
   primaryHints: readonly KeyHintSpec[]
   showGlobalHints: boolean
@@ -50,7 +49,6 @@ export interface ComposerBorderLayout {
   composerStatus?: readonly ModuleComposerStatus[]
   /** Says how many other chats need the person; it opens the Sessions list. */
   needsYouLabel?: string
-  changesLabel?: string
   hints: readonly KeyHintSpec[]
   /** When present, the trailing hint becomes the clickable sessions target. */
   sessionsClickHint: KeyHintSpec | null
@@ -83,8 +81,8 @@ export function computeComposerBorderLayout(input: ComposerBorderLayoutInput): C
     ? update !== undefined && input.update.label.length + 3 + input.modelLabel.length <= contentWidth
     : input.modelLabel.length <= contentWidth)
   const modelLabel = modelFits ? input.modelLabel : undefined
-  // Module labels and Changes repeat surface information, so neither displaces the
-  // update alert or model. Changes also remains reachable through /changes.
+  // Module labels repeat surface information, so they never displace the
+  // update alert or model.
   const used = (update?.label.length ?? 0) + (modelLabel?.length ?? 0) + (update && modelLabel ? 3 : 0)
   let usedWithModules = used
   const fits = (text: string): boolean => {
@@ -98,7 +96,6 @@ export function computeComposerBorderLayout(input: ComposerBorderLayoutInput): C
   const needsYouText = needsYouCountLabel(input.needsYouCount ?? 0)
   const needsYouLabel = needsYouText && fits(needsYouText) ? needsYouText : undefined
   const composerStatus = (input.composerStatus ?? []).filter((label) => fits(composerStatusText(label)))
-  const changesLabel = input.changesLabel && usedWithModules + (usedWithModules > 0 ? 3 : 0) + input.changesLabel.length <= contentWidth ? input.changesLabel : undefined
 
   const tabHint: KeyHintSpec | undefined =
     input.showGlobalHints && input.activeSessionCount >= 2 ? { ...input.switchHint, separatorStyle: "border" } : undefined
@@ -135,7 +132,6 @@ export function computeComposerBorderLayout(input: ComposerBorderLayoutInput): C
           update,
           composerStatus,
           ...(needsYouLabel ? { needsYouLabel } : {}),
-          changesLabel,
           hints,
           // The sessions hint is always last when its level includes it.
           sessionsClickHint: level.sessions && sessionsHint ? hints.at(-1) ?? null : null,
@@ -144,5 +140,5 @@ export function computeComposerBorderLayout(input: ComposerBorderLayoutInput): C
     }
   }
 
-  return { modelLabel, update, composerStatus, ...(needsYouLabel ? { needsYouLabel } : {}), changesLabel, hints: [], sessionsClickHint: null }
+  return { modelLabel, update, composerStatus, ...(needsYouLabel ? { needsYouLabel } : {}), hints: [], sessionsClickHint: null }
 }

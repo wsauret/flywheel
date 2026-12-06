@@ -57,7 +57,7 @@ test("unsupported events do not reconnect or cancel reads and report once per se
     await server.emit(unsupported)
     await server.emit(unsupported)
     await server.emit({ ...unsupported, patch: { ...unsupported.patch, cursor: { ...unsupported.patch.cursor, sessionId: "session-b" } } })
-    const known = { type: "patch", patch: { cursor: { scope: "session", domain: "changes", sessionId: "session-a" }, position: 2, prevPosition: 0, payload: { kind: "changes.changed" } } }
+    const known = { type: "patch", patch: { cursor: { scope: "session", domain: "background", sessionId: "session-a" }, position: 2, prevPosition: 0, payload: { kind: "background.row.removed", rowId: "row-1" } } }
     await server.emit(known)
     await waitFor(() => received.some((event) => event.type === "patch"))
     assert.deepEqual(await connection.query({ type: "commandUsageSnapshot" }), { usage: { uses: [] }, snapshotPosition: 0 })

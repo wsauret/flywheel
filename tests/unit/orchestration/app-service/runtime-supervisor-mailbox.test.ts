@@ -616,6 +616,30 @@ describe("RuntimeSupervisor actor mailbox", () => {
     expect(await supervisor.deleteSession(id)).toBe(true)
     expect(await ctx.manager.read(id)).toBeNull()
   })
+
+  test("runner callback cleanup rejection is contained and does not poison the mailbox", async () => {
+    const attached = createDeferred<ChatRunnerDeps>()
+    let removals = 0
+    const supervisor = createRuntimeSupervisor({
+      ...supervisorBaseDeps(ctx, { ...ctx.sessionStore, remove: async id => {
+        removals++
+        if (removals === 1) throw new Error("Runtime removal failed")
+        await ctx.sessionStore.remove(id)
+      } }, { createRunner: async deps => { attached.resolve(deps); return mockRunner(deps.sessionId) } }),
+    })
+    try {
+      const id = await supervisor.openSessionRuntime()
+      await supervisor.ensureChatRunner(id)
+      const callbacks = await attached.promise
+      callbacks.onError("Session history flush failed: disk full")
+      expect(await supervisor.renameSession(id, { title: "Retained after failed cleanup" })).toBe(true)
+      expect(removals).toBe(1)
+      expect(await supervisor.closeChat(id)).toBe(true)
+      expect((await ctx.manager.read(id))?.label).toBe("Retained after failed cleanup")
+    } finally {
+      await supervisor.disposeAll()
+    }
+  })
 })
 
 /** A saved chat "s" with one earlier user turn, inactive and not resident,

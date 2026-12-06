@@ -29,11 +29,11 @@ Every memory entry and learned skill has exactly one scope, project or global, a
 
 ## ARCH-LEARNING-006: Learning artifacts keep distinct authorities
 
-Memory, skill package content, semantic-audit evidence, provider request diagnostics, and learning journal state each have one authority and never stand in for one another. The package owns its content, the pinned registry revision owns the bundled corpus, and the journal owns mutation intent. Skill and memory writes belong to the learning domain: they are not project file mutations and never enter session change review or Undo.
+Memory, skill package content, semantic-audit evidence, provider request diagnostics, and learning journal state each have one authority and never stand in for one another. The package owns its content, the pinned registry revision owns the bundled corpus, and the journal owns mutation intent. Skill and memory writes belong to the learning domain: they are not project file mutations.
 
 ## ARCH-LEARNING-007: One journal attributes every learning mutation
 
-Every learning mutation records its durable form, scope, action, origin, resulting content identity, and a mutation identity that the writer prepares. The learning journal records mutation intent before the artifact is published, so recovery can tell whether the write landed. The journal is the mutation outbox, never a second authority for package bytes, and two writes that leave the same content are distinct mutations.
+Every learning mutation records its durable form, scope, action, origin, previous and resulting content identity, and a mutation identity that the writer prepares. A memory mutation also records the entry text that it added and removed, with recognized credentials redacted. The learning journal records mutation intent before the artifact is published, so recovery can tell whether the write landed. The journal is the mutation outbox, never a second authority for package bytes, and two writes that leave the same content are distinct mutations.
 
 ## ARCH-LEARNING-008: Memory protection lives in the canonical memory store
 
@@ -127,3 +127,15 @@ Not: A dependency package that dispatches, routes findings, or synthesizes for i
 Only a chat host runs the background learning review. A workflow agent and a subagent have no review host, counter, or review fork.
 Because: Workflow-agent reviews rarely save anything, and later work rarely loads what they save.
 Not: A per-agent trigger, interval, or signal gate for workflow agents.
+
+## ARCH-LEARNING-027: Memory curation is an isolated proposal
+
+Memory curation is one fresh, tool-less, one-turn request on the Memory Curation role. It receives both stores, the loaded instruction text, and the skill catalog triggers, and inherits no conversation. It returns a closed set of operations, rewrite, merge, move, delete, and flag, each with its reason, and a decoder refuses any other output. The proposal is a fact bound to the content identity of each store and of the instruction text, and it writes nothing. Only an interactive chat applies approved operations, through the memory tool and the authority of each destination.
+Because: The proposer is not the approver (ARCH-LEARNING-004), and a turn-end review is the wrong place to decide merges.
+Not: Curation inside the learning review fork, or curation applied without the person.
+
+## ARCH-LEARNING-028: Memory curation triggers are state checks on the review host
+
+The learning review host of a chat evaluates memory curation triggers when a review settles, with no scheduler of its own. The checks read one held projection of memory writes and curation proposals, the two store files, and the loaded instruction text. A curation starts only when the identity of its inputs differs from the last proposal for that store, and that proposal fact is the only curation marker.
+Because: Memory changes only through writes and authority changes, and entries carry no timestamps.
+Not: A calendar timer, or a marker store beside memory.

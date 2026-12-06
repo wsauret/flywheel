@@ -153,7 +153,7 @@ describe("session content", () => {
     expect(notice.samples).toHaveLength(3)
     expect(formatNotAppliedFiles(notice, "client")).toContain("197 more not-applied files (expand this result)")
     expect(formatNotAppliedFiles(notice, "model")).toContain("197 more not-applied files")
-    expect(formatNotAppliedFiles(notice, "model")).not.toMatch(/expand|Session Changes/)
+    expect(formatNotAppliedFiles(notice, "model")).not.toMatch(/expand/)
     expect(formatFileSamples({ total: 5, samples: ["applied.ts", "refused.ts"] }, { kind: "mixed", audience: "client" }))
       .toBe("applied.ts, refused.ts, and 3 more files (expand this result)")
     expect(formatNotAppliedFiles(summarizeNotAppliedFiles(refusals.slice(0, 1))))

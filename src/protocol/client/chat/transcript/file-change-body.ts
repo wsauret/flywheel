@@ -1,4 +1,3 @@
-import type { MutationDiff } from "../../../../infra/substrate/file-mutations/mutation-diff.js"
 import type { MutationEvidence, MutationFileEvidence, MutationDisplayFileEvidence } from "../../../../infra/substrate/file-mutations/mutation-evidence.js"
 import { formatConflictMarkers, formatFileSamples, formatNotAppliedFiles, mutationEvidenceItems } from "../../../../infra/substrate/file-mutations/not-applied-files.js"
 import { TOOL_PREVIEW_LINE_LIMIT, type ProvisionalDiff, type ProvisionalDiffFile, type ToolPresentation } from "../../../../infra/substrate/events/output-blocks.js"
@@ -10,15 +9,14 @@ import type { MutationFilesView, MutationPatchView } from "./mutation-evidence.j
 
 export type FileChangeBody =
   | { readonly kind: "actual"; readonly mutationEvidence: MutationEvidence; readonly pendingProposal?: Extract<FileChangeBody, { kind: "proposed" }> }
-  | { readonly kind: "net"; readonly diff: MutationDiff }
   | { readonly kind: "advisory"; readonly message: string }
   | { readonly kind: "proposed"; readonly proposedDiff: ProvisionalDiff }
   | { readonly kind: "unavailable" }
 
-type MutationDiffRow =
-  | { readonly path: string; readonly kind: "context"; readonly text: string; readonly oldLine: number; readonly newLine: number }
-  | { readonly path: string; readonly kind: "remove"; readonly text: string; readonly oldLine: number }
-  | { readonly path: string; readonly kind: "add"; readonly text: string; readonly newLine: number }
+type UnifiedDiffRow =
+  | { readonly kind: "context"; readonly text: string; readonly oldLine: number; readonly newLine: number }
+  | { readonly kind: "remove"; readonly text: string; readonly oldLine: number }
+  | { readonly kind: "add"; readonly text: string; readonly newLine: number }
 
 interface FileDiffRow {
   readonly id: string
@@ -226,31 +224,29 @@ export function removedDirectoryGroups(entries: readonly MutationFilesEntry[], f
 
 const HUNK_HEADER = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/
 
-/** Parses renderer-neutral rows from canonical unified diffs. */
-function parseMutationDiffRows(mutation: MutationDiff): MutationDiffRow[] {
-  const rows: MutationDiffRow[] = []
-  for (const file of mutation.files) {
-    let oldLine: number | undefined
-    let newLine: number | undefined
-    for (const line of file.unifiedDiff.split("\n")) {
-      const header = HUNK_HEADER.exec(line)
-      if (header !== null) {
-        oldLine = Number(header[1])
-        newLine = Number(header[2])
-        continue
-      }
-      if (oldLine === undefined || newLine === undefined) continue
-      if (line.startsWith("+")) {
-        rows.push({ path: file.path, kind: "add", text: line.slice(1), newLine })
-        newLine += 1
-      } else if (line.startsWith("-")) {
-        rows.push({ path: file.path, kind: "remove", text: line.slice(1), oldLine })
-        oldLine += 1
-      } else if (line.startsWith(" ")) {
-        rows.push({ path: file.path, kind: "context", text: line.slice(1), oldLine, newLine })
-        oldLine += 1
-        newLine += 1
-      }
+/** Parses renderer-neutral rows from one file's canonical unified diff. */
+function parseUnifiedDiffRows(unifiedDiff: string): UnifiedDiffRow[] {
+  const rows: UnifiedDiffRow[] = []
+  let oldLine: number | undefined
+  let newLine: number | undefined
+  for (const line of unifiedDiff.split("\n")) {
+    const header = HUNK_HEADER.exec(line)
+    if (header !== null) {
+      oldLine = Number(header[1])
+      newLine = Number(header[2])
+      continue
+    }
+    if (oldLine === undefined || newLine === undefined) continue
+    if (line.startsWith("+")) {
+      rows.push({ kind: "add", text: line.slice(1), newLine })
+      newLine += 1
+    } else if (line.startsWith("-")) {
+      rows.push({ kind: "remove", text: line.slice(1), oldLine })
+      oldLine += 1
+    } else if (line.startsWith(" ")) {
+      rows.push({ kind: "context", text: line.slice(1), oldLine, newLine })
+      oldLine += 1
+      newLine += 1
     }
   }
   return rows
@@ -285,22 +281,6 @@ export function fileDiffFiles(
   writes: FileWritePolicy = "none",
   evidenceView?: { readonly files: MutationFilesView; readonly patch?: MutationPatchView },
 ): FileDiffFile[] {
-  if (body.kind === "net") {
-    return body.diff.files.map(file => {
-      const allRows = parseMutationDiffRows({ version: 1, files: [file], omissions: [] })
-      const id = file.path
-      const isExpanded = typeof expanded === "function" ? expanded({ id, path: file.path }) : expanded
-      const selected = isExpanded ? allRows : allRows.slice(0, TOOL_PREVIEW_LINE_LIMIT)
-      return {
-        id, path: file.path,
-        action: file.change === "added" ? "add" : file.change === "removed" ? "delete" : "update",
-        presentation: "edit", expanded: isExpanded,
-        rows: selected.map(({ path: _path, ...row }, index) => ({ ...row, id: `${id}:${index}`, partial: false })),
-        omittedLines: allRows.length - selected.length + (file.omittedLines ?? 0),
-        renderedLines: allRows.length, sourceOmittedLines: file.omittedLines ?? 0,
-      }
-    })
-  }
   if (body.kind === "unavailable" || body.kind === "advisory") return []
   if (body.kind === "actual") {
     return evidenceView?.files.files.flatMap(entry => {
@@ -312,7 +292,7 @@ export function fileDiffFiles(
       const isExpanded = typeof expanded === "function" ? expanded({ id: file.path, path: file.displayPath }) : expanded
       // A collapsed file shows its page preview, so it has its final rows before any patch read.
       const text = isExpanded ? patch?.text : entry.preview
-      const allRows = text === undefined ? [] : parseMutationDiffRows({ version: 1, files: [{ path: file.path, change: file.change, unifiedDiff: text }], omissions: [] })
+      const allRows = text === undefined ? [] : parseUnifiedDiffRows(text)
       const selected = isExpanded ? allRows : allRows.slice(0, TOOL_PREVIEW_LINE_LIMIT)
       const readStatus = isExpanded ? patch?.status ?? "idle" as const : entry.preview === undefined ? "idle" as const : "ready" as const
       return [{
@@ -320,7 +300,7 @@ export function fileDiffFiles(
         action: file.change === "added" ? "add" as const : file.change === "removed" ? "delete" as const : "update" as const,
         // Landed evidence shows only an added file as source; a Write that replaced a file shows its real diff.
         presentation: writes !== "none" && file.change === "added" ? "write" as const : "edit" as const,
-        rows: selected.map(({ path: _path, ...row }, index) => ({
+        rows: selected.map((row, index) => ({
           ...row, id: `${file.path}:${index}`,
           partial: isExpanded && patch !== undefined && !patch.complete && !patch.text.endsWith("\n") && index === allRows.length - 1,
         })),

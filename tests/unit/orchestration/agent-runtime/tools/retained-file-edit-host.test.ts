@@ -12,36 +12,6 @@ beforeEach(() => { workspace = mkdtempSync(join(tmpdir(), "retained-file-edit-")
 afterEach(() => { rmSync(workspace, { recursive: true, force: true }) })
 
 describe("retained file edit authority", () => {
-  it("checks existing and absent preconditions without publishing", () => {
-    const target = join(workspace, "target.txt")
-    const absent = RetainedFileEditAuthority.admitWritable(target)
-    try {
-      absent.verifyPrecondition()
-      writeFileSync(target, "before")
-      expect(() => absent.verifyPrecondition()).toThrow("no longer absent")
-    } finally { absent.close() }
-    const existing = RetainedFileEditAuthority.admit(target)
-    try {
-      existing.admittedSnapshot()!.content.fill(0)
-      existing.verifyPrecondition()
-      writeFileSync(target, "changed")
-      expect(() => existing.verifyPrecondition()).toThrow("changed after admission")
-      expect(readFileSync(target, "utf8")).toBe("changed")
-    } finally { existing.close() }
-  })
-
-  it("requires an admitted missing parent to remain absent without creating it", () => {
-    const parent = join(workspace, "missing")
-    const authority = RetainedFileEditAuthority.admitWritable(join(parent, "nested", "file.txt"))
-    try {
-      authority.verifyPrecondition()
-      expect(existsSync(parent)).toBe(false)
-      mkdirSync(parent)
-      expect(() => authority.verifyPrecondition()).toThrow("parent changed")
-      expect(existsSync(join(parent, "nested"))).toBe(false)
-    } finally { authority.close() }
-  })
-
   it.skipIf(!isPosix)("creates a project file and its missing parents with the permissions the user's own tools would give them", () => {
     const target = join(workspace, "new", "nested", "file.ts")
     const authority = RetainedFileEditAuthority.admitWritable(target)
@@ -53,19 +23,6 @@ describe("retained file edit authority", () => {
     expect(fs.statSync(target).mode & 0o777).toBe(0o666 & ~umask)
     expect(fs.statSync(join(workspace, "new")).mode & 0o777).toBe(0o777 & ~umask)
     expect(fs.statSync(join(workspace, "new", "nested")).mode & 0o777).toBe(0o777 & ~umask)
-  })
-
-  it.skipIf(!isPosix)("refuses replaced directory identity during preflight", () => {
-    const parent = join(workspace, "parent")
-    mkdirSync(parent)
-    writeFileSync(join(parent, "target"), "before")
-    const authority = RetainedFileEditAuthority.admit(join(parent, "target"))
-    try {
-      renameSync(parent, join(workspace, "moved"))
-      mkdirSync(parent)
-      writeFileSync(join(parent, "target"), "before")
-      expect(() => authority.verifyPrecondition()).toThrow()
-    } finally { authority.close() }
   })
 
   it("refuses same-identity byte changes before publication", () => {

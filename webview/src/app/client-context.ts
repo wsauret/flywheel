@@ -1,7 +1,6 @@
 import { createContext, useContext, type Accessor } from "solid-js"
 
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
-import type { SessionChangesController } from "../../../src/protocol/client/session/changes/session-changes.js"
 import type { ClientActions } from "../client/actions.js"
 import type { ReadingPlace } from "../client/input/reading-place.js"
 import type { RuntimeSession } from "../client/session/session.js"
@@ -56,7 +55,6 @@ export interface PromptRequest {
 export interface ClientContextValue {
   /** Aborts pending client actions when this app mount is released. */
   readonly signal: AbortSignal
-  readonly changes: Accessor<SessionChangesController | undefined>
   readonly host: ClientHost
   readonly connection: RuntimeConnection
   readonly actions: ClientActions

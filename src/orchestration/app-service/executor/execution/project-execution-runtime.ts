@@ -56,8 +56,6 @@ import { createAuthRuntime, type AuthRuntime } from "../../auth/auth-runtime.js"
 import type { HeadlessAuthSelection } from "../../auth/headless/headless-profile-runtime.js"
 import { createLazyWorkflowController } from "./lazy-workflow-controller.js"
 import { composeModuleProtocolRuntimes } from "../../module-protocol-host.js"
-import { createSessionChangesPublisher } from "../../projections/changes/session-changes-publisher.js"
-import { createSessionPlacements } from "../../../session/metadata/catalog/session-metadata-store.js"
 import { composeBackgroundIndex } from "../../background/background-index-publisher.js"
 import { createRuntimeSupervisor } from "../../supervisor/runtime-supervisor.js"
 import { createChatRunnerLoader } from "../../supervisor/chat-runner-loader.js"
@@ -93,7 +91,6 @@ import { heldSessionLineage, sessionSubtree } from "../../../session/metadata/ca
 import { readChatTurnEnd } from "../../../session/control/chat-session-run-evidence.js"
 import { isResumableTurnEnd } from "../../../session/conversation/turn-end-record.js"
 import type { MutationEvidenceService } from "../../projections/changes/mutation-evidence-service.js"
-import type { SessionChangesService } from "../../projections/changes/session-changes-service.js"
 const log = Log.create({ service: "runtime-composition" })
 
 export interface RuntimeCompositionOptions extends StartupDirectories {
@@ -319,7 +316,6 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   const streamingEditValidation = scope.own(
     "streaming-edit-validation", createStreamingEditValidationService(), (service) => service.dispose(),
   )
-  scope.own("session-changes-publisher", createSessionChangesPublisher({ onStored: eventStore.onStored, publish: bus.publish, sessionPlacements: createSessionPlacements(projectionReader) }), (publisher) => { publisher.dispose() })
   const backgroundIndex = scope.own("background-index", composeBackgroundIndex({ reader: projectionReader, readSession: manager.read, onStored: eventStore.onStored, publish: bus.publish, snapshotPosition: bus.snapshotPosition, sessionStore, onKeptChange: keeper.onChange }), (index) => { index.dispose() })
   // One service per enabled module, once per process, before any producer
   // can raise: the notify seam reads the live selection, so a module turned
@@ -519,11 +515,6 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   })
   startupTrace("runtime workflow proxy created")
   scope.own("startup-recovery", queueStartupRecovery(manager, log), (cancel) => { cancel() })
-  let changesService: Promise<SessionChangesService> | undefined
-  const sessionChanges = () => {
-    changesService ??= import("../../projections/changes/session-changes-service.js").then(({ createSessionChangesService }) => createSessionChangesService({ reader: eventReader, projectionReader, writer: eventWriter, manager, projectRoot }))
-    return changesService
-  }
   let evidenceService: Promise<MutationEvidenceService> | undefined
   const mutationEvidence = () => {
     evidenceService ??= import("../../projections/changes/mutation-evidence-service.js").then(({ createMutationEvidenceService }) => createMutationEvidenceService({ reader: eventReader, manager, projectRoot }))
@@ -564,7 +555,6 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   const moduleHosts = composeRetainedOperationHosts([bindRetainedOperationHost(workflowLaunchHost, workflows)])
   const retainedOperations = bindRetainedOperations({ reader: projectionReader, writer: eventWriter, hosts: moduleHosts })
   const runtimeSupervisor = scope.own("runtime-supervisor", createRuntimeSupervisor({
-    undoChanges: async (request, signal) => (await sessionChanges()).undo(request, signal),
     transcriptCache, sessionStore, manager, sessionOwnerPid, workflowHosts,
     directories,
     runtime, projectionReader, writer: eventWriter, sessionViewLoader,
@@ -624,7 +614,6 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     authStatusProjection: authRuntime.authStatusProjection,
     commandCatalog,
     commandUsage,
-    sessionChanges,
     mutationEvidence,
     backgroundIndex,
     modelAssignments: authRuntime.modelAssignments,

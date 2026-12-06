@@ -1,4 +1,4 @@
-import type { ChangesReviewTarget, ClientCommand, ClientSummary } from "./host-contract.js"
+import type { ClientCommand, ClientSummary } from "./host-contract.js"
 
 /** The messages between the editor's extension host and the client's webview.
  *
@@ -17,7 +17,6 @@ import type { ChangesReviewTarget, ClientCommand, ClientSummary } from "./host-c
 /** One call the client makes on an editor capability. Every variant names a
  *  thing the editor does with its own APIs and the client cannot. */
 export type CapabilityRequest =
-  | { readonly name: "openChanges"; readonly target: ChangesReviewTarget }
   /** Version-1 clients request replacement without a checkpoint handshake.
    *  Remove this transition after 2027-01-19. */
   | { readonly name: "reload" }
@@ -61,7 +60,7 @@ export type HostMessage =
    *  host does; then an `attention` message follows each change. An older
    *  host leaves it out, and the client then counts the person at no chat,
    *  because its document cannot tell that the view is hidden. */
-  | { readonly type: "hostCommands"; readonly ids: readonly string[]; readonly review?: ChangesReviewTarget; readonly attention?: EditorAttention }
+  | { readonly type: "hostCommands"; readonly ids: readonly string[]; readonly attention?: EditorAttention }
   | { readonly type: "attention"; readonly attention: EditorAttention }
   | { readonly type: "socket.opened"; readonly id: number }
   | { readonly type: "socket.data"; readonly id: number; readonly bytes: Uint8Array }

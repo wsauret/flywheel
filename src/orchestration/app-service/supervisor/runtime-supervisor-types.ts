@@ -2,7 +2,6 @@ import type { WorkflowController } from "../../workflow-host/lifecycle/controlle
 import type { SuccessorRows } from "../executor/project-executor-protocol.js"
 import type { CommandKeeper } from "../runtime/command-keeper.js"
 import type { ChildSessionReconciliation, ChildSessionReconciliationOptions } from "../../session/control/children/child-session-reconciliation.js"
-import type { SessionChangesUndo, SessionChangesUndoResult } from "../../../protocol/session/session-changes-protocol-types.js"
 import type { ChatInputLike } from "../../../infra/substrate/events/chat-input.js"
 import type { ProjectDirectories } from "../../../infra/platform/files/directory-authorities.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../infra/substrate/store/event-store-types.js"
@@ -78,7 +77,6 @@ export interface DiscardTransientOutcome {
 
 export interface RuntimeSupervisorDeps {
   readonly workflowHosts: import("../../workflow-host/host-collection.js").WorkflowHosts
-  readonly undoChanges: (request: SessionChangesUndo, signal: AbortSignal) => Promise<SessionChangesUndoResult>
   readonly transcriptCache: TranscriptProjectionCache
   readonly sessionStore: SessionStore
   readonly manager: SessionManager
@@ -174,7 +172,6 @@ export interface RuntimeRunnerCapabilities {
 export interface RuntimeSupervisor {
   claimComposerReturns(sessionId: string, submissionIds: readonly string[]): Promise<import("../../../protocol/transcript/composer-returns.js").ClaimComposerReturnsResult>
   reconcileChildSessionCompletions(parentSessionId: string): Promise<ChildSessionReconciliation>
-  undoChanges(request: SessionChangesUndo): Promise<SessionChangesUndoResult>
   /** Opens a new chat. A name gives it that catalog name in place of
    *  "New Chat" and a generated title, as a workflow launch's parent takes. */
   openSessionRuntime(options?: { readonly name?: string }): Promise<string>

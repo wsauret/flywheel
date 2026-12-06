@@ -162,7 +162,7 @@ Not: Separate renderings for the notification and the durable parent entry.
 
 ## ARCH-WORKFLOWS-036: Clients see a workflow through workflow cursors and its member sessions
 
-Workflow state reaches clients through workflow-scoped cursors, and a chat lists its bound runs through a session-scoped domain. A workflow id is never an output target: an agent's status, transcript, budget, and changes use the ordinary session domains of its member session, and clients render it with the ordinary child-session body. The changes domain of the launching chat also holds its agents' changes, because a session's review folds the session and every session it launched (ARCH-PROTOCOL-045). Passive workflow holds acquire no session residence and run no agent, and live workflow patches carry only the agents that moved.
+Workflow state reaches clients through workflow-scoped cursors, and a chat lists its bound runs through a session-scoped domain. A workflow id is never an output target: an agent's status, transcript, and budget use the ordinary session domains of its member session, and clients render it with the ordinary child-session body. Passive workflow holds acquire no session residence and run no agent, and live workflow patches carry only the agents that moved.
 Not: A second workflow transcript reader or a workflow-scoped output tail.
 
 ## ARCH-WORKFLOWS-037: A quote field is checked against the agent's own tool results

@@ -1,5 +1,4 @@
 import type { MutationResult, FrontendMutation } from "../../../protocol/runtime/app-service-types.js"
-import type { SessionChangesUndoResult } from "../../../protocol/session/session-changes-protocol-types.js"
 import type { CommandOutcome } from "../../../protocol/commands/command-catalog-protocol-types.js"
 import { isProtocolModuleMutation, type ProtocolModuleMutationResult, type ProtocolModuleMutationType } from "../../../protocol/modules.js"
 import { type ChatMutationDeps, handleChatMutation } from "./chat-mutations.js"
@@ -55,7 +54,6 @@ export async function dispatchFrontendMutation(
     | { type: "provider_free_routes.set" }
     | { type: "background.warm" }
     | { type: "subscription_spend_consent.save" }
-    | { type: "session.changes.set_viewed" }
     | { type: "session_detail.release" }
     | { type: "background.release" }
     | { type: "output.watch" }
@@ -63,12 +61,11 @@ export async function dispatchFrontendMutation(
     | { type: "chat.presence" | "chat.mark_read" | "chat.mark_unread" }
   >,
   deps: MutationHandlerDeps,
-): Promise<MutationResult | SessionChangesUndoResult | CommandOutcome | ProtocolModuleMutationResult<ProtocolModuleMutationType>> {
+): Promise<MutationResult | CommandOutcome | ProtocolModuleMutationResult<ProtocolModuleMutationType>> {
   if (isProtocolModuleMutation(mutation)) return deps.modules.mutate(mutation)
   switch (mutation.type) {
     case "session.send":
       return handleSessionSend(mutation, deps.send)
-    case "session.changes.undo":
     case "chat.open":
     case "chat.compact":
     case "chat.interrupt":

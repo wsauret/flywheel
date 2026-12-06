@@ -10,7 +10,7 @@ import {
 } from "../../../../src/orchestration/session/conversation/transcript/tool-result-meta"
 import { createMutationEvidenceRecovery } from "../../../../src/orchestration/session/history/mutation-evidence-recovery.js"
 import { readMutationEvidenceFiles } from "../../../../src/infra/substrate/file-mutations/mutation-evidence.js"
-import { completePatch, resolveRetainedPatch } from "../../../../src/orchestration/session/metadata/catalog/session-change-sources.js"
+import { resolveRetainedPatch } from "../../../../src/orchestration/session/metadata/catalog/session-change-sources.js"
 import { countStateRequests, factsRead } from "../../../helpers/state-requests.js"
 
 function recoveredReader() {
@@ -194,7 +194,7 @@ describe("transcript auxiliary cursor readers", () => {
     const first = files.files[0]
     if (first?.kind !== "display" || first.file.patch.kind !== "retained") throw new Error("Missing display patch")
     expect(first.file.conflictMarkers).toBe(true)
-    expect(completePatch(await resolveRetainedPatch(reader, sessionId, { kind: "evidence", evidence: first.file }))).toBe(mutation.files[0]!.unifiedDiff)
+    expect(await resolveRetainedPatch(reader, sessionId, { kind: "evidence", evidence: first.file })).toEqual({ kind: "patch", unifiedDiff: mutation.files[0]!.unifiedDiff })
     expect(files.files[1]).toEqual({ kind: "not_applied", ...notApplied[0]! })
     expect(meta.get("failed-edit")).toBeUndefined()
   })

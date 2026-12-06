@@ -71,7 +71,6 @@ const KERNEL_COMMANDS: readonly KernelCommand[] = [
   { id: "shortcuts", title: KERNEL_COMMAND_NAMES.shortcuts, description: "Show the keyboard shortcut reference", aliases: ["hotkeys", "keybindings"], menu: top(140), opens: "keyboard-shortcuts" },
   { id: "new", title: KERNEL_COMMAND_NAMES.new, description: "Start a new chat session", aliases: [], menu: chat(10), opens: "new-chat" },
   { id: "sessions", title: KERNEL_COMMAND_NAMES.sessions, description: "Manage sessions", aliases: [], menu: chat(20), opens: "sessions" },
-  { id: "changes", title: KERNEL_COMMAND_NAMES.changes, description: "Review the file changes of this session and the agents it launched, and undo them per file", aliases: [], menu: chat(30), opens: "changes" },
   {
     id: "compact",
     title: KERNEL_COMMAND_NAMES.compact,

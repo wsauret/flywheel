@@ -596,7 +596,7 @@ On the web client, under the answer of a finished turn, the project files that t
 
 ## PI-INTERACTION-056: A wide web pane docks the workspace beside the transcript
 
-On a web pane wide enough to keep the transcript column beside it, Changes, Background, and Status open as a panel docked at the right of the transcript rather than a sheet over it. The panel shows the selected session, stays open while the person moves between sessions, and closes with its own control or Escape. A narrower pane and the phone show them as sheets.
+On a web pane wide enough to keep the transcript column beside it, Background and Status open as a panel docked at the right of the transcript rather than a sheet over it. The panel shows the selected session, stays open while the person moves between sessions, and closes with its own control or Escape. A narrower pane and the phone show them as sheets.
 
 ## PI-INTERACTION-057: The web session list leads with what needs the person
 
@@ -628,7 +628,7 @@ The web header always shows the open session's title, shortened when space is sh
 
 ## PI-INTERACTION-058: The phone prompt and long messages stay compact
 
-The web prompt is one rounded card with text above a persistent row of controls, including on a phone before the keyboard opens. The row keeps separate commands and attachment controls, the model picker, the changed-file icon and count when nonzero, and the send or run controls. Context usage lives in the header, not the prompt. On every web pane a message from the person longer than eight lines shows those eight lines and a control that shows the rest.
+The web prompt is one rounded card with text above a persistent row of controls, including on a phone before the keyboard opens. The row keeps separate commands and attachment controls, the model picker, and the send or run controls. Context usage lives in the header, not the prompt. On every web pane a message from the person longer than eight lines shows those eight lines and a control that shows the rest.
 
 ## PI-INTERACTION-059: The system terminal theme follows the terminal
 

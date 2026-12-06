@@ -51,8 +51,6 @@ import { RESIDENT_BLOCK_BUDGET } from "../../transcript/transcript-store/output-
 import { sessionLoadFailure } from "./sessions/session-load-failure.js"
 import { withSnapshotHydrationLimit } from "./sessions/snapshot-hydration-limit.js"
 import { createTranscriptVisibilityRefresh } from "../transcript/create-transcript-visibility-refresh.js"
-import { createSessionChangesIntake } from "./create-session-changes.js"
-import type { SessionChangesView } from "../../modals/session-changes-modal-types.js"
 import { createSettingsStore, type SettingsStore } from "./create-settings-store.js"
 import type { RuntimeConfigCache } from "./runtime/create-runtime-config-cache.js"
 import { createSessionSurface, type SessionSurface } from "./sessions/create-session-surface.js"
@@ -90,7 +88,6 @@ interface ShellDisplay {
 /** Pure reactive state: signals and derived memos. */
 export interface ShellSignals {
   spinnerStatusSource: SpinnerStatusSource
-  sessionChanges: Accessor<SessionChangesView | undefined>
   /** The background indexes of the foreground session and of the child
    *  session whose work a child viewer lists. */
   backgroundIndex: BackgroundIndexView
@@ -227,7 +224,7 @@ export interface ShellSignals {
 
 export interface ShellServices {
   /** Starts the readings that wait for the first frame and runtime
-   *  readiness: the foreground session's changes and background index. */
+   *  readiness: the foreground session's background index. */
   startDeferredReadings: () => void
   showToast: (opts: { message: string; variant: "info" | "warning" | "error" | "success"; duration?: number }) => void
   seedSessionCatalogRow: (row: SessionCatalogRow) => void
@@ -425,7 +422,6 @@ export function createShellState(deps: {
   const moduleIntakes = createModuleDomainIntakes({ appService: deps.appService, hydration })
   const sessionCatalog = createSessionCatalog({ appService: deps.appService, projectRoot: deps.projectRoot, attachedIdentity: deps.attachedIdentity })
   const intake = {
-    changes: createSessionChangesIntake({ client: deps.appService, foregroundId }),
     background: createBackgroundIndexFollower({ client: deps.appService, foregroundId }),
     session: sessionCatalog,
     // ONE output store: the same transcript cache owns the live delta intake and the
@@ -674,7 +670,6 @@ export function createShellState(deps: {
     childStatus: (childSessionId: string, parentSessionId: string) => childCardStatus(statusCache.view(childSessionId), parentSessionId),
     runtimeHealth,
     startupStatus: createRuntimeStartupStatus({ appService: deps.appService }),
-    sessionChanges: intake.changes.view,
     backgroundIndex: intake.background,
     auth: authCache.view,
     updateStatus: updateCache.view,
@@ -723,10 +718,7 @@ export function createShellState(deps: {
     pageForegroundOutput: foregroundSurface.pageOutput,
     refreshCommandCatalog: commandCatalog.refresh,
     commandCatalogReadiness: commandCatalog,
-    startDeferredReadings: () => {
-      intake.changes.start()
-      intake.background.start()
-    },
+    startDeferredReadings: () => intake.background.start(),
     appService: deps.appService,
     transcripts: transcriptCache,
     sessionDetails: intake.session_detail,

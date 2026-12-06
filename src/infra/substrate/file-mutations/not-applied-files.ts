@@ -22,7 +22,7 @@ export interface FileSamplesSummary {
 export function formatFileSamples(summary: FileSamplesSummary, options: { kind?: "changed" | "not-applied" | "mixed"; audience?: "model" | "client" } = {}): string {
   const listed = summary.samples.join(", ");
   const remainder = summary.total - summary.samples.length;
-  const destination = options.audience !== "client" ? "" : options.kind === "not-applied" || options.kind === "mixed" ? " (expand this result)" : " (open Session Changes)";
+  const destination = options.audience === "client" && (options.kind === "not-applied" || options.kind === "mixed") ? " (expand this result)" : "";
   const kind = options.kind === "not-applied" ? "not-applied " : "";
   return remainder === 0 ? listed : `${listed}${listed ? ", " : ""}and ${remainder} more ${kind}file${remainder === 1 ? "" : "s"}${destination}`;
 }

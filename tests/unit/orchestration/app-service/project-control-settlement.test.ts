@@ -100,7 +100,7 @@ async function fixture(privateOffset = 99, publicOffset = 0, preAttachment = fal
       read: unused, updateLabel: unused, updateLifecycleState: unused, subscribe: () => () => {}, interruptOwed: unused,
     } },
     history: { start() {}, dispose: async () => {}, recall: unused, transcriptSearch: unused, findChats: unused, snapshot: async () => ({ rows: [], errors: [], totalsLoading: false, generationSpeeds: {} }), sessionSummaryImmediate: async () => ({ rows: [], errors: [], totalsLoading: false, generationSpeeds: {} }), waitForTotals: unused,
-      sessionDetail: async () => ({ view: null }), sessionChangeSummary: unused, moduleSnapshot: unused },
+      sessionDetail: async () => ({ view: null }), moduleSnapshot: unused },
   }
   const client = createProjectControlClient(options)
   const events: FrontendEvent[] = []

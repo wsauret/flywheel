@@ -15,7 +15,7 @@ import { createProjectStateService } from "../../../../../src/orchestration/app-
 import { createSessionManager, type SessionMetadataChange } from "../../../../../src/orchestration/session/manager.js"
 import { createSessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { prepareFileMutationOperation } from "../../../../../src/orchestration/session/file-mutations/file-mutation-fact-writers.js"
-import { completePatch, resolveRetainedPatch } from "../../../../../src/orchestration/session/metadata/catalog/session-change-sources.js"
+import { resolveRetainedPatch } from "../../../../../src/orchestration/session/metadata/catalog/session-change-sources.js"
 
 function fact(payload: { [key: string]: unknown } = {}): EventStoreAppend {
   return { aggregateId: "session:s", sessionId: "s", type: "test.fact", version: 1, timestamp: 1, actor: "test", payload }
@@ -96,8 +96,8 @@ describe("project execution state", () => {
       }])
       const evidence = prepared?.evidence
       if (evidence?.patch.kind !== "retained") throw new Error("Publication evidence was not retained")
-      const text = completePatch(await resolveRetainedPatch(execution.eventStore, "s", { kind: "evidence", evidence }))
-      expect(text).toContain("+new")
+      const retained = await resolveRetainedPatch(execution.eventStore, "s", { kind: "evidence", evidence })
+      expect(retained.kind === "patch" ? retained.unifiedDiff : undefined).toContain("+new")
       expect(await execution.eventStore.readSessionContentNode?.("s", evidence.patch.reference.root)).toBeTruthy()
     } finally {
       await execution?.eventStoreRuntime.dispose()

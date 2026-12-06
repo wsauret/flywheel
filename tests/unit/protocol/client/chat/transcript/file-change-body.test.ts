@@ -112,7 +112,7 @@ describe("file change body protocol", () => {
     expect(notAppliedNotice({ ...evidence, notApplied: 1, samples: [{ kind: "not_applied", path: "a.bin", reason: "binary files are not merged" }] })).toBe("Not applied, because the project also changed these files: a.bin (binary files are not merged)")
     expect(conflictMarkersNotice({ ...evidence, conflictMarkers: 1, samples: [{ kind: "applied", path: "a.ts", conflictMarkers: true }] })).toBe("Flywheel added conflict markers where the project changed the same lines as the command: a.ts")
     expect(notAppliedNotice({ ...evidence, notApplied: 5000, samples: [0, 1, 2].map(index => ({ kind: "not_applied", path: `${index}.ts`, reason: "changed" })) })).toBe("Not applied, because the project also changed these files: 0.ts (changed), 1.ts (changed), 2.ts (changed), and 4997 more not-applied files (expand this result)")
-    expect(conflictMarkersNotice({ ...evidence, conflictMarkers: 5000, samples: [0, 1, 2].map(index => ({ kind: "applied", path: `${index}.ts`, conflictMarkers: true })) })).toBe("Flywheel added conflict markers where the project changed the same lines as the command: 0.ts, 1.ts, 2.ts, and 4997 more files (open Session Changes)")
+    expect(conflictMarkersNotice({ ...evidence, conflictMarkers: 5000, samples: [0, 1, 2].map(index => ({ kind: "applied", path: `${index}.ts`, conflictMarkers: true })) })).toBe("Flywheel added conflict markers where the project changed the same lines as the command: 0.ts, 1.ts, 2.ts, and 4997 more files")
   })
   it("names a running shell mutation Edit without its command, landed files Write or Edit, and a settled mutation that landed nothing by its command", async () => {
     const declared = { declaresMutation: true as const, status: "completed" as const, presentation: { name: "Bash", detail: "bun generate.ts" } }
@@ -258,16 +258,16 @@ describe("file change body protocol", () => {
       .toEqual({ kind: "proposed", proposedDiff: { files: [], unavailable: "malformed" } })
   })
 
-  it("parses canonical mutation rows with true coordinates and source marker text", () => {
-    const [file] = fileDiffFiles({ kind: "net", diff: {
+  it("parses canonical mutation rows with true coordinates and source marker text", async () => {
+    const [file] = await diffModels({
       version: 1,
       files: [{
         path: "src/a.ts",
         change: "modified",
-        unifiedDiff: "--- a/src/a.ts\n+++ b/src/a.ts\n@@ -10,3 +20,4 @@\n context\n--- source marker\n+++ target marker\n-old\n+new",
+        unifiedDiff: "--- a/src/a.ts\n+++ b/src/a.ts\n@@ -10,3 +20,4 @@\n context\n--- source marker\n+++ target marker\n-old\n+new\n",
       }],
       omissions: [],
-    } })
+    }, true)
     expect(file?.rows).toEqual([
       { id: "src/a.ts:0", partial: false, kind: "context", text: "context", oldLine: 10, newLine: 20 },
       { id: "src/a.ts:1", partial: false, kind: "remove", text: "-- source marker", oldLine: 11 },

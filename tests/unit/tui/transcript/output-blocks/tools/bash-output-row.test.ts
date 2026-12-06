@@ -164,7 +164,7 @@ describe("bash output rows", () => {
       await result.renderOnce()
       await result.renderOnce()
       const frame = result.captureCharFrame()
-      expect(frame).toContain("Memory notes.md, and 4999 more files (open Session Changes)")
+      expect(frame).toContain("Memory notes.md, and 4999 more files")
       expect(frame).not.toContain("hidden output")
       expect(spanContaining(result.captureSpans(), "notes.md")?.fg?.equals(theme.text)).toBe(true)
     } finally {

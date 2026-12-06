@@ -85,7 +85,7 @@ Every client attaches to the same live session. Start a job in the terminal, fol
 - From your phone, wake a project that is asleep, or clone a repository onto your machine. Your computer stays awake while your phone uses it.
 - Open the same pairing link in a browser on another computer, and you get the desktop web client there, over the same encrypted relay. Bookmark the page to come back to your last session.
 - `flywheel --remote` drives your main machine from a terminal on another computer.
-- The VS Code extension installs Flywheel for you, also on every SSH host that you open. It opens Flywheel's diff review in an editor tab, with undo for each file.
+- The VS Code extension installs Flywheel for you, also on every SSH host that you open.
 
 ## It does what you asked, and no more
 
@@ -165,7 +165,6 @@ Flywheel ships compiled binaries for macOS (Apple silicon and Intel), Linux (x64
 Flywheel agents work without asking you to approve each step. They run shell commands and edit files with your user account's permissions.
 
 - Guards catch ordinary mistakes, but they are not a sandbox. They do not confine the programs that an agent runs.
-- `/changes` shows the session's file edits, with undo for each file. A shell command can also change files outside that record.
 - For an untrusted repository, or work where a mistake would be costly, run Flywheel inside a boundary: a container, a virtual machine, a low-privilege account, or a disposable checkout.
 
 ## Privacy

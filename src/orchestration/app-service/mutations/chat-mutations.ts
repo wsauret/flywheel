@@ -1,5 +1,4 @@
 import type { ChatInputLike } from "../../../infra/substrate/events/chat-input.js"
-import type { SessionChangesUndo, SessionChangesUndoResult } from "../../../protocol/session/session-changes-protocol-types.js"
 import { assertNever } from "../../../infra/guards/assert-never.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../infra/diagnostics/log.js"
@@ -13,7 +12,6 @@ interface QuestionAnswers {
 }
 export interface ChatMutationDeps {
   readonly supervisor: {
-    undoChanges(request: SessionChangesUndo): Promise<SessionChangesUndoResult>
     openSessionRuntime(): Promise<string>
     forkSession(sourceSessionId: string): Promise<string>
     sendChat(sessionId: string, input: ChatInputLike): Promise<SendChatOutcome>
@@ -37,11 +35,7 @@ export interface ChatMutationDeps {
 
 type ChatMutation = Extract<FrontendMutation, { type: "chat.open" | "chat.compact" | "chat.interrupt" | "chat.resume" | "bash.detach" | "background.terminate" | "session.activate" | "session.release" | "session.fork" | "session.close" | "session.discard_transient" | "session.delete" | "session.rename" | "session.reorder" | "session.dismiss_notice" | "question.answer" | "question.cancel" }>
 
-export function handleChatMutation(mutation: ChatMutation, deps: ChatMutationDeps): Promise<MutationResult>
-export function handleChatMutation(mutation: SessionChangesUndo, deps: ChatMutationDeps): Promise<SessionChangesUndoResult>
-export function handleChatMutation(mutation: ChatMutation | SessionChangesUndo, deps: ChatMutationDeps): Promise<MutationResult | SessionChangesUndoResult>
-export async function handleChatMutation(mutation: ChatMutation | SessionChangesUndo, deps: ChatMutationDeps): Promise<MutationResult | SessionChangesUndoResult> {
-  if (mutation.type === "session.changes.undo") return deps.supervisor.undoChanges(mutation)
+export async function handleChatMutation(mutation: ChatMutation, deps: ChatMutationDeps): Promise<MutationResult> {
   // `chat.interrupt` and `bash.detach` are preemptive: they act at once on the
   // active turn and never wait behind the session's ordered mailbox. Every
   // other mutation reaches the supervisor method that orders it.

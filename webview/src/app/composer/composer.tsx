@@ -4,7 +4,6 @@ import { Key } from "@solid-primitives/keyed"
 import { offeredControls, summaryOf } from "../../client/session/view-state.js"
 import { actionKey, controlActionKey } from "../../client/action-key.js"
 import { useClient } from "../client-context.js"
-import { changesLabel } from "../../client/format/changes-label.js"
 import { createCommandPanel } from "./menus/command-panel.js"
 import { commandRefusal } from "../sheets/commands/surfaces.js"
 import { insertMention, mentionAt } from "../../../../src/protocol/client/chat/mention.js"
@@ -479,11 +478,6 @@ export function Composer(props: {
   document.addEventListener("keydown", claim)
   onCleanup(() => document.removeEventListener("keydown", claim))
 
-  const changedFiles = () => changesLabel(state().changes?.summary)
-  const changedCount = () => {
-    const summary = state().changes?.summary
-    return summary !== undefined && "data" in summary ? summary.data?.fileCount : undefined
-  }
   /** The question the agent is waiting on, if any. It docks here, as in the
    *  TUI; the command panel takes precedence while a slash is being typed. A
    *  child asks its parent, never the person, so a child's pane docks none. */
@@ -653,24 +647,6 @@ export function Composer(props: {
                 <Icon path={ICONS.chevronDown} size={12} />
               </button>
             )}
-          </Show>
-          {/* The one entry point to the session's cumulative diff. The review is
-              the client's own sheet, so it opens the same way on every host;
-              a host with an editor offers to open it there from inside. */}
-          <Show when={state().sessionId !== undefined && (changedCount() ?? 0) > 0}>
-            <button
-              class="composer-changes"
-              data-input-focus={focusKey("changes")}
-              title="Review session changes, retained evidence, and Undo"
-              aria-label={`Show all changes: ${changedFiles()}`}
-              onClick={() => client.openSheet("changes")}
-            >
-              <span class="composer-changes-label" aria-hidden="true">{changedFiles()}</span>
-              <span class="composer-changes-compact" aria-hidden="true">
-                <Icon path={ICONS.file} />
-                <span class="composer-changes-count">{changedCount()}</span>
-              </span>
-            </button>
           </Show>
           {/* One slot, the TUI's rule: Send whenever there is something to send,
               which during a turn queues it for the next tool boundary, and

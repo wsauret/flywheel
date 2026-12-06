@@ -3,7 +3,7 @@ import type { Socket } from "effect/socket"
 
 import type { FrontendMutation } from "../../src/protocol/runtime/app-service-types.js"
 import type { MachinePicker, MachinePickerSnapshot } from "../../src/protocol/modules/remote/machine-picker.js"
-import type { ChangesReviewTarget, ClientCommand, ClientSummary } from "../../src/protocol/client/host/host-contract.js"
+import type { ClientCommand, ClientSummary } from "../../src/protocol/client/host/host-contract.js"
 import type { InputReloadStorage } from "./client/input/input-reload-checkpoint.js"
 
 /** The contract between the web client and whatever hosts it.
@@ -15,8 +15,8 @@ import type { InputReloadStorage } from "./client/input/input-reload-checkpoint.
  *  client, and a place to publish a summary; the client hands back a handle the
  *  host drives. Nothing in the client asks which host it is in.
  *
- *  The shapes that cross to a host built from another tree (the summary, the
- *  commands, the review target) live in `src/protocol/client/host/host-contract.ts`;
+ *  The shapes that cross to a host built from another tree (the summary and
+ *  the commands) live in `src/protocol/client/host/host-contract.ts`;
  *  this file holds only what a host hands the client at mount. */
 
 /** Host commands the client may ask for by id.
@@ -112,8 +112,6 @@ export interface HostCapabilities {
   readonly canMutate?: (type: FrontendMutation["type"]) => boolean
   /** Writes text to the clipboard owned by this device. */
   readonly writeClipboardText?: (text: string) => Promise<void>
-  /** Mounts the same runtime-backed Changes content in the editor area. */
-  readonly openChanges?: (target: ChangesReviewTarget) => Promise<void>
   /** Opens a workspace path in the host's editor. Paths in a transcript are
    *  relative to where the session executes, so the execution directory rides
    *  along for the host to contain the path under (ARCH-DIRECTORIES-007). */
@@ -156,7 +154,6 @@ export interface ClientHost {
   /** Stable project/placement identity, never the served bundle identity. */
   readonly inputScope?: string | (() => string)
   readonly inputStorage?: InputReloadStorage
-  readonly review?: ChangesReviewTarget
   /** Opens this session before a saved reading place. The session owner resolves
    *  unlisted ids through detail and falls back when the session is missing. */
   readonly initialSessionId?: string

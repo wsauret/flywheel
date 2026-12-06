@@ -60,7 +60,7 @@ An agent is read-only exactly when its own persona grants neither the edit tool 
 
 ## ARCH-TOOLS-012: One publication path owns every file mutation
 
-Edit presentations, the write tool, declared mutating shell commands, and operator undo publish file mutations through one shared path. That path admits current state, prepares the durable operation, publishes under compare-and-swap, verifies readback, and settles facts. Parsing and planning take text and caller-owned snapshots, enforce bounds, and return plans, but never take a filesystem path or hold write authority. Publication refuses final targets that are symbolic links or reparse points. It keys on each target's physical identity, while tool output and mutation history keep the logical path. Git attribution keys on that identity and rejects results outside the selected repository.
+Edit presentations, the write tool, and declared mutating shell commands publish file mutations through one shared path. That path admits current state, prepares the durable operation, publishes under compare-and-swap, verifies readback, and settles facts. Parsing and planning take text and caller-owned snapshots, enforce bounds, and return plans, but never take a filesystem path or hold write authority. Publication refuses final targets that are symbolic links or reparse points. It keys on each target's physical identity, while tool output and mutation history keep the logical path. Git attribution keys on that identity and rejects results outside the selected repository.
 Because: One owner of filesystem authority is what lets two edit grammars and shell landings share one race guard, one record of changes, and one recovery.
 
 ## ARCH-TOOLS-013: Only Flywheel's own state is created owner-only
@@ -81,10 +81,6 @@ After a crash, at most one item of a multi-file mutation can be in doubt. Recove
 
 Each agent loop keeps one in-memory ledger of what its reads and searches showed. A publication attaches a warning when its target was never read, changed since the read, or was read only in a part that misses the replaced lines. The warning never blocks, and a verified publication refreshes the ledger. Whole-file replacement by write is the one exception: write replaces an existing file only at its ledger-verified version, because it discards every line the agent did not supply. Read and search output carries ordinary line numbers and creates no editing protocol; its only authority is that version check.
 Because: Flywheel has no approval gates, and compare-and-swap already refuses the one race that corrupts silently.
-
-## ARCH-TOOLS-017: Undo rests only on exact retained evidence
-
-Undo checks the retained evidence and the endpoint preconditions, and it refuses evidence that is omitted, truncated, sensitive, corrupt, or unavailable. A completed file change records the endpoint access metadata captured from its admitted snapshot and its verified readback as the one home of that evidence. Planned access, inherited defaults, and matching content hashes never substitute for captured access, so a change without access evidence does not prove restoration permissions.
 
 ## ARCH-TOOLS-018: Streamed-edit validation is advisory
 

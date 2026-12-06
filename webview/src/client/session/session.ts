@@ -529,7 +529,6 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
   }
 
   return {
-    get changes() { return visible()?.changes },
     get desktopNotifier() { return notifier },
     get commands() { return commands },
     get projectRoot() { return catalog.projectRoot },

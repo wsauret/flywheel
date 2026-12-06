@@ -17,7 +17,6 @@ type BuiltInCommandId = string
  *  - `commands`: the full command list.
  *  - `new-chat`: a new chat, brought to the front.
  *  - `sessions`: Sessions.
- *  - `changes`: Changes of the chat in front and the agents it launched.
  *  - `resume`: the chat in front, continued from where it stopped.
  *  - `attach-files`: this computer's file chooser, which attaches to the prompt.
  *  - `find`: Find in transcripts; the argument is the query.
@@ -25,7 +24,7 @@ type BuiltInCommandId = string
  *    (PI-INTERACTION-082, PI-INTERACTION-119); refused in an agent's view. */
 export type KernelSurface =
   | "background" | "models" | "settings" | "auth-profiles" | "status" | "keyboard-shortcuts" | "commands"
-  | "new-chat" | "sessions" | "changes" | "resume" | "attach-files" | "find" | "close-chat"
+  | "new-chat" | "sessions" | "resume" | "attach-files" | "find" | "close-chat"
 
 /** A place inside a surface that a command opens at. */
 export type SurfacePlace = "authentication"

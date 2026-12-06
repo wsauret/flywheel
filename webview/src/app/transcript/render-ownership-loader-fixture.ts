@@ -29,5 +29,5 @@ const build = await Bun.build({
 if (!build.success) throw new Error(build.logs.map(String).join("\n"))
 const javascript = build.outputs.find((output) => output.kind === "entry-point")
 if (!javascript) throw new Error("Reactive fixture build produced no JavaScript")
-export const { reviewWindow, mountToolGroup, mountTurnChanges, mountTimedRows, mountUserMessage, mountTool, mountActivityStatus, mountAgentGroup, mountMarkdown, mountFileDiff, mountChanges, mountReview }: typeof import("./render-ownership-fixture.js") =
+export const { mountToolGroup, mountTurnChanges, mountTimedRows, mountUserMessage, mountTool, mountActivityStatus, mountAgentGroup, mountMarkdown, mountFileDiff }: typeof import("./render-ownership-fixture.js") =
   await importBuiltModule(javascript)

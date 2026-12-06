@@ -3,7 +3,7 @@ import * as vscode from "vscode"
 
 import type { ClientBundle } from "../../../src/protocol/runtime/account-attach.js"
 import type { CapabilityRequest, EditorAttention, HostMessage, ViewMessage } from "../../../src/protocol/client/host/editor-host.js"
-import { HOST_CONTRACT_VERSION, type ChangesReviewTarget, type ClientSummary } from "../../../src/protocol/client/host/host-contract.js"
+import { HOST_CONTRACT_VERSION, type ClientSummary } from "../../../src/protocol/client/host/host-contract.js"
 import { resolveContainedPath } from "../runtime/contained-path.js"
 import { resolveEditorClient } from "../runtime/connection/editor-client.js"
 import type { RuntimeSocketTarget } from "../runtime/connection/node-socket.js"
@@ -19,17 +19,9 @@ export type PanelContent =
 /** What a status page posts when a person chooses one of its actions. */
 type PageMessage = { readonly type: "pageAction"; readonly id: PageActionId }
 
-/** A view that reports its visibility changes is the chat panel, whose
+/** The chat panel's view, which reports its visibility changes so the
  *  client is told whether the person is at it. */
-export type MountView = Pick<vscode.WebviewView, "webview" | "onDidDispose" | "visible"> & Partial<Pick<vscode.WebviewView, "onDidChangeVisibility">>
-
-/** The session a Changes editor reviews and the project that session belongs
- *  to. They are written together, from the client that named the session, so
- *  a review never pairs one project's session with another project. */
-export interface Review {
-  readonly projectRoot: string
-  readonly target: ChangesReviewTarget
-}
+export type MountView = Pick<vscode.WebviewView, "webview" | "onDidDispose" | "visible" | "onDidChangeVisibility">
 
 /** What a mount reads from and reports to the panel that owns it. */
 export interface MountOwner {
@@ -37,15 +29,12 @@ export interface MountOwner {
   readonly content: () => PanelContent
   readonly onDiagnostic: (message: string) => void
   readonly onPageAction: (id: PageActionId) => void
-  readonly openChanges: (target: ChangesReviewTarget) => void
-  /** Only the chat panel's mount takes these: a review page publishes no
-   *  summary and receives no commands. */
-  readonly onReady?: () => void
-  readonly onSummary?: (summary: ClientSummary) => void
+  readonly onReady: () => void
+  readonly onSummary: (summary: ClientSummary) => void
 }
 
-/** One webview that shows its owner's content: the chat panel, or the
- *  Changes editor with the review it holds. It owns the webview's document,
+/** The chat panel's webview, which shows its owner's content. It owns the
+ *  webview's document,
  *  pumps runtime bytes between it and the account-service socket, and answers
  *  the client's requests for what only the editor can do. */
 export class PanelMount {
@@ -64,16 +53,14 @@ export class PanelMount {
    *  service can mount it again. */
   private clientFailed = false
 
-  constructor(private readonly view: MountView, private readonly owner: MountOwner, private review?: Review) {
+  constructor(private readonly view: MountView, private readonly owner: MountOwner) {
     view.webview.onDidReceiveMessage((message: ViewMessage | PageMessage) => {
       void this.onMessage(message).catch((cause: unknown) => {
         owner.onDiagnostic(`chat view message failed: ${describe(cause)}`)
       })
     }, undefined, this.disposables)
-    if (view.onDidChangeVisibility !== undefined) {
-      const tell = () => { if (this.listening) this.post({ type: "attention", attention: this.attention() }) }
-      this.disposables.push(view.onDidChangeVisibility(tell), vscode.window.onDidChangeWindowState(tell))
-    }
+    const tell = () => { if (this.listening) this.post({ type: "attention", attention: this.attention() }) }
+    this.disposables.push(view.onDidChangeVisibility(tell), vscode.window.onDidChangeWindowState(tell))
     this.render()
   }
 
@@ -102,38 +89,10 @@ export class PanelMount {
     this.showPage(content.page)
   }
 
-  /** Follows a new owner content without replacing a mounted client: the
-   *  document stays, and with it everything the person set on it, such as
-   *  the reading position, a draft, and open rows. Channels of a runtime the
-   *  owner no longer serves end, reported, so the client attaches again in
-   *  place through the current one; while the owner shows a page, the client
-   *  keeps what it has and reconnects by itself. A view with no client
-   *  document, still loading or failed, has nothing to keep and renders. */
-  follow(): void {
-    if (this.bridge === undefined) {
-      this.render()
-      return
-    }
-    const target = this.runtimeTarget()
-    if (target === undefined || sameRuntime(this.bridge.target, target)) return
-    this.bridge.end("The Flywheel runtime of this window changed.")
-    this.bridge = new SocketBridge(target, (message) => this.post(message))
-    this.owner.onDiagnostic(`a kept client page attaches again through the account service at ${target.socketPath}`)
-  }
-
   /** Mounts the client again when the account service had not named it, as
    *  after the service recovers. A client already mounted is left alone. */
   retryClient(): void {
     if (this.clientFailed && this.owner.content().kind === "client") void this.serve()
-  }
-
-  /** Points this Changes editor at `review`. The client reads its target
-   *  once, at mount, so a new target mounts the client again; the same
-   *  target keeps the page as it is. */
-  retarget(review: Review): void {
-    if (this.review?.projectRoot === review.projectRoot && this.review.target.sessionId === review.target.sessionId && this.review.target.path === review.target.path) return
-    this.review = review
-    this.render()
   }
 
   post(message: HostMessage): void {
@@ -148,13 +107,11 @@ export class PanelMount {
     for (const disposable of this.disposables.splice(0)) disposable.dispose()
   }
 
-  /** Where this view's channels attach: the runtime the owner serves now,
-   *  for the project of the review this view holds, or for the owner's own
-   *  project. Undefined while the owner shows a page. */
+  /** Where this view's channels attach: the runtime the owner serves now.
+   *  Undefined while the owner shows a page. */
   private runtimeTarget(): RuntimeSocketTarget | undefined {
     const content = this.owner.content()
-    if (content.kind !== "client") return undefined
-    return this.review === undefined ? content.target : { ...content.target, projectRoot: this.review.projectRoot }
+    return content.kind === "client" ? content.target : undefined
   }
 
   private showPage(page: StatusPage): void {
@@ -213,14 +170,10 @@ export class PanelMount {
         // The client mounts only after it knows which commands this editor
         // carries, so it can hide a row for one it does not.
         const ids = (await vscode.commands.getCommands(true)).filter((id) => id.startsWith("flywheel."))
-        this.post({
-          type: "hostCommands", ids,
-          ...(this.review === undefined ? {} : { review: this.review.target }),
-          ...(this.view.onDidChangeVisibility === undefined ? {} : { attention: this.attention() }),
-        })
+        this.post({ type: "hostCommands", ids, attention: this.attention() })
         this.listening = true
         if (this.bundle) this.owner.onDiagnostic(`client served from ${this.bundle.dir} (${this.bundle.identity})`)
-        this.owner.onReady?.()
+        this.owner.onReady()
         return
       }
       case "capability": {
@@ -233,7 +186,7 @@ export class PanelMount {
         return
       }
       case "summary":
-        this.owner.onSummary?.(message.summary)
+        this.owner.onSummary(message.summary)
         return
       case "socket.open":
       case "socket.data":
@@ -245,9 +198,6 @@ export class PanelMount {
 
   private async runCapability(request: CapabilityRequest): Promise<void> {
     switch (request.name) {
-      case "openChanges":
-        this.owner.openChanges(request.target)
-        return
       case "reload":
         // Version-1 clients remain reachable from older resident runtimes.
         // Remove this transition after 2027-01-19 with its protocol variant.
@@ -344,13 +294,6 @@ export class PanelMount {
 </body>
 </html>`
   }
-}
-
-/** Whether two targets reach the same runtime for the same project. A lane
- *  change, such as an executable setting that names a development build,
- *  moves the socket and its credential while the project stays. */
-function sameRuntime(left: RuntimeSocketTarget, right: RuntimeSocketTarget): boolean {
-  return left.socketPath === right.socketPath && left.credential === right.credential && left.projectRoot === right.projectRoot
 }
 
 function describe(cause: unknown): string {

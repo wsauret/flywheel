@@ -69,7 +69,6 @@ describe("runtime chat kernel readiness", () => {
     const delivered: string[] = []
     const authAdmission = testSessionAuthAdmission()
     const supervisor = createRuntimeSupervisor({
-      undoChanges: async () => { throw new Error("Undo is not used in this test") },
       sessionStore: kernel.sessionStore,
       workflowHosts: kernel.workflowHosts,
       manager: kernel.manager,

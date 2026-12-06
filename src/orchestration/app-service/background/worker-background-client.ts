@@ -10,7 +10,6 @@ import { bunWorkerClientLayers } from "../../../infra/process/workers/bun-worker
 import type { RuntimeSessionDetailQuery, RuntimeSessionDetailResult } from "../../../protocol/session/session-detail-protocol-types.js"
 import { RuntimeBackgroundRpc, type RuntimeBackgroundSummaryResult } from "../../../protocol/rpc/runtime-protocol-schemas.js"
 import { stringRequestId } from "../../../protocol/rpc/rpc-request-id.js"
-import type { SessionFileChangeCounts } from "../../../protocol/session/session-changes-protocol-types.js"
 import { protocolBackgroundSchema, type ProtocolBackgroundDomain, type ProtocolBackgroundSnapshot } from "../../../protocol/modules.js"
 import type { RuntimeBackgroundWorkerInit } from "./runtime-background-worker.js"
 import type { RecallInput, RecallResult } from "../../../protocol/transcript/conversation-recall.js"
@@ -32,7 +31,6 @@ export interface RuntimeBackgroundClient {
   sessionSummaryImmediate(sessionIds: readonly string[]): Promise<RuntimeBackgroundSummaryResult>
   waitForTotals(sessionIds: readonly string[]): Promise<RuntimeBackgroundSummaryResult>
   sessionDetail(query: RuntimeSessionDetailQuery): Promise<RuntimeSessionDetailResult>
-  sessionChangeSummary(sessionId: string): Promise<SessionFileChangeCounts>
   moduleSnapshot<Domain extends ProtocolBackgroundDomain>(domain: Domain, sessionId: string): Promise<ProtocolBackgroundSnapshot<Domain>>
   recall(conversationId: string, contract: RecallInput): Promise<RecallResult>
   transcriptSearch(request: TranscriptSearchRequest): Promise<TranscriptSearchResult>
@@ -137,7 +135,6 @@ export function createProcessBackgroundClient(options: ProcessBackgroundClientOp
         sessionSummaryImmediate: (sessionIds) => projectCall((client) => client.RuntimeBackgroundSessionSummaryImmediate({ projectRoot, sessionIds })),
         waitForTotals: (sessionIds) => projectCall((client) => client.RuntimeBackgroundWaitForTotals({ projectRoot, sessionIds })),
         sessionDetail: ({ sessionId }) => projectCall((client) => client.RuntimeBackgroundSessionDetail({ projectRoot, sessionId })),
-        sessionChangeSummary: (sessionId) => projectCall((client) => client.RuntimeBackgroundSessionChangeSummary({ projectRoot, sessionId })),
         moduleSnapshot: (domain, sessionId) => projectCall((client) => client.RuntimeBackgroundModuleSnapshot({ projectRoot, domain, sessionId }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(protocolBackgroundSchema(domain))))),
         recall: (conversationId, contract) => projectCall((client) => client.RuntimeBackgroundRecall({ projectRoot, conversationId, contract })),
         transcriptSearch: (request) => projectCall((client) => client.RuntimeBackgroundTranscriptSearch({ projectRoot, request })),

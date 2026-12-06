@@ -51,34 +51,6 @@ async function commitUserTurn(baseDir: string, store: LocalSqliteEventStore, ses
 // ---------------------------------------------------------------------------
 
 describe("SessionManager.updateLifecycleState()", () => {
-  it("prunes superseded file review assertions on close and reopens with the latest value", async () => {
-    const baseDir = makeTmpDir()
-    const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
-    const mgr = createSessionManager({ projectRoot: baseDir, executionCwd: baseDir, store })
-    const id = await mgr.createChat({ name: "Review retention" })
-    const writer = asAsyncEventWriter(store)
-    const editToken = { position: 1, eventId: "edit-1" }
-    for (const reviewed of [true, false, true]) {
-      await writer.append({
-        aggregateId: `session:${id}`, sessionId: id, type: "file.reviewed", version: 1,
-        actor: "flywheel", timestamp: Date.now(), payload: { fileId: "file:retained", editToken, reviewed },
-      })
-    }
-    expect(store.read({ aggregateId: `session:${id}`, types: ["file.reviewed"] })).toHaveLength(3)
-
-    await mgr.updateLifecycleState(id, "inactive")
-    store.close()
-    const reopened = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
-    try {
-      const rows = reopened.read({ aggregateId: `session:${id}`, types: ["file.reviewed"] })
-      expect(rows).toHaveLength(1)
-      expect(rows[0]?.payload).toEqual({ fileId: "file:retained", editToken, reviewed: true })
-      expect(reopened.aggregateSeq(`session:${id}`)).toBeGreaterThan(rows[0]!.seq)
-    } finally {
-      reopened.close()
-    }
-  })
-
   it("identifies the changed session in metadata notifications", async () => {
     const baseDir = makeTmpDir();
     const mgr = createSessionManager(makeDeps(baseDir));

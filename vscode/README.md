@@ -18,7 +18,7 @@ If Flywheel is not installed yet, the extension installs the current release the
 Flywheel agents work without asking you to approve each step. They run shell commands and edit files with your user account's permissions.
 
 - Guards catch ordinary mistakes, but they are not a sandbox. They do not confine the programs that an agent runs.
-- **Changes** shows the session's file edits, with undo for each file. A shell command can also change files outside that record.
+- The transcript shows each file edit as a diff. A shell command can also change files that no diff shows.
 - For an untrusted repository, or work where a mistake would be costly, run Flywheel inside a boundary: a container, a virtual machine, a low-privilege account, or a disposable checkout. A dev container works well for this.
 
 ## Ask for the whole job. It keeps going.
@@ -77,12 +77,6 @@ Use VS Code's native pickers instead of copying paths and diagnostics by hand:
 - **Flywheel: Add symbol to message** searches workspace symbols and inserts the selected location.
 - **Flywheel: Add problems to message** attaches selected errors and warnings.
 - Error and warning lightbulbs offer a focused **Fix** action. A non-empty selection also offers **Explain**.
-
-### Review and undo in the native diff editor
-
-When the session has changed files, a **Changes** button appears beside the composer. It opens VS Code's native multi-file diff editor. Mutation tool rows can also open a diff for one file.
-
-A file revert or last-turn undo first checks that the file still matches the recorded change. If you edited the file afterward, Flywheel refuses the revert instead of discarding your work. If a change has no retained diff, Flywheel says so rather than presenting incomplete review as complete.
 
 ### The panel
 

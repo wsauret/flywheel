@@ -57,7 +57,6 @@ export function fixture(executor: ProjectControlClientOptions["executor"] = neve
     }),
     waitForTotals: never,
     sessionDetail: async () => ({ view: null }),
-    sessionChangeSummary: never,
     moduleSnapshot: never,
     async dispose() {},
   }

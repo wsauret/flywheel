@@ -42,9 +42,9 @@ describe("projectFrontendOutputBlock", () => {
       { ...child("shell"), name: "bash", declaresMutation: true as const, mutationEvidence: evidence },
     ].map(compactGroupChild)
     const wire = { children: rows }
-    expect(wire.children[0]?.presentation.detail).toBe("a.ts, b.ts, c.ts, and 4997 more files (open Session Changes)")
+    expect(wire.children[0]?.presentation.detail).toBe("a.ts, b.ts, c.ts, and 4997 more files")
     expect(rowPresentation(wire.children[1]!, false)).toEqual({
-      name: change === "added" ? "Write" : "Edit", detail: "a.ts, b.ts, c.ts, and 4997 more files (open Session Changes)",
+      name: change === "added" ? "Write" : "Edit", detail: "a.ts, b.ts, c.ts, and 4997 more files",
     })
     for (const row of wire.children) {
       expect(row.mutationEvidence).toBe(evidence)

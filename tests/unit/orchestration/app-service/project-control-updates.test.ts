@@ -42,7 +42,7 @@ function options(executor: ProjectControlExecutor, updates: ProjectControlClient
       read: unused, updateLabel: unused, updateLifecycleState: unused, subscribe: () => () => {}, interruptOwed: unused,
     } },
     history: { start() {}, dispose: async () => {}, recall: unused, transcriptSearch: unused, findChats: unused, snapshot: async () => ({ rows: [], errors: [], totalsLoading: false, generationSpeeds: {} }), sessionSummaryImmediate: async () => ({ rows: [], errors: [], totalsLoading: false, generationSpeeds: {} }), waitForTotals: unused,
-      sessionDetail: unused, sessionChangeSummary: unused, moduleSnapshot: unused },
+      sessionDetail: unused, moduleSnapshot: unused },
   }
 }
 

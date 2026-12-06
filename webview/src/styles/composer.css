@@ -114,13 +114,6 @@
 @media (pointer: coarse) {
   .composer-actions { padding-top: 0; }
 }
-@media (pointer: coarse) {
-  @container client (max-width: 40rem) {
-    .composer .composer-changes { flex: 0 0 auto; }
-    .composer-changes-label { display: none; }
-    .composer-changes .composer-changes-compact { display: inline-flex; }
-  }
-}
 
 @media (hover: hover) {
   /* Anchor action bubbles to the card, not the buttons below typed text. */
@@ -137,7 +130,6 @@
    that same shape in the theme's action colours. */
 .composer-slash,
 .composer-attach,
-.composer-revert,
 .composer-send,
 .composer-stop {
   display: grid;
@@ -152,39 +144,18 @@
 /* The slash affordance. A typeahead nobody knows about is a feature nobody
    uses, and this is the smallest thing that says it exists. */
 .composer-slash,
-.composer-attach,
-.composer-revert {
+.composer-attach {
   background: transparent;
   color: var(--fw-fg-muted);
   font-family: var(--fw-font-mono);
   font-size: var(--fw-text-sm);
 }
-.composer-revert svg, .composer-attach svg { display: block; }
+.composer-attach svg { display: block; }
 @media (pointer: coarse) {
   .composer-slash, .composer-attach { background: var(--fw-bg-raised); }
 }
 .composer-slash:hover,
-.composer-attach:hover,
-.composer-revert:hover { background: var(--fw-bg-raised); color: var(--fw-fg); }
-
-/* Phones keep the changes count whole; the model name yields space first.
-   Fine-pointer panes retain the descriptive label and can shorten it. */
-.composer-changes {
-  display: inline-flex;
-  align-items: center;
-  height: var(--composer-control);
-  padding: 0 var(--composer-pill-inset);
-  flex: 0 1 auto;
-  min-width: max(var(--composer-control), calc(2 * var(--composer-pill-inset) + 1em + 2px));
-  overflow: hidden;
-  background: transparent;
-  color: var(--fw-fg-muted);
-  font-size: var(--fw-text-sm);
-  border-radius: var(--composer-control-radius);
-}
-.composer-changes-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.composer-changes-compact { display: none; align-items: center; gap: var(--fw-s1); white-space: nowrap; }
-.composer-changes:hover { background: var(--fw-bg-raised-strong); color: var(--fw-fg); }
+.composer-attach:hover { background: var(--fw-bg-raised); color: var(--fw-fg); }
 
 /* The name yields first; the chevron remains visible as the menu affordance. */
 .composer-model {
@@ -193,7 +164,6 @@
   column-gap: var(--fw-s1);
   height: var(--composer-control);
   padding: 0 var(--composer-pill-inset);
-  /* The model yields width before the phone's compact changes count. */
   flex: 0 1 auto;
   min-width: max(var(--composer-control), calc(2 * var(--composer-pill-inset) + 1em + 2px));
   max-width: 50%;

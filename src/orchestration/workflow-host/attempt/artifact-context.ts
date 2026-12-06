@@ -1,6 +1,6 @@
 import { join, relative } from "node:path";
 import { FLYWHEEL_DIR_NAME } from "../../../infra/platform/files/directory-authorities.js";
-import { isReviewableSessionFile } from "../../../protocol/client/session/changes/session-changes-copy.js";
+import { isSessionWorkFile } from "../../../protocol/client/session/session-work-files.js";
 import { Result, Schema } from "effect";
 import type { AsyncEventStateReadSurface } from "../../../infra/substrate/store/event-store-types.js";
 import { canonicalMutationPath } from "../../../infra/process/locks/file-mutation-queue.js";
@@ -13,8 +13,7 @@ import { readConversationToolUseIds } from "../../session/conversation/session-m
 import type { SessionManager } from "../../session/manager.js";
 import { readLaunchedChildren, type LaunchedChild } from "../../session/control/module-session-operations.js";
 import type { RetainedPatch } from "../../session/metadata/catalog/session-change-sources.js";
-import { getSessionChangeReview, type SessionChangeReview } from "../../session/metadata/catalog/session-change-review.js";
-import type { Change } from "../../session/metadata/catalog/session-file-changes.js";
+import { getSessionFileEdits, type Change, type SessionFileEdits } from "../../session/metadata/catalog/session-file-edits.js";
 import { readSessionMetadata } from "../../session/metadata/catalog/session-metadata-store.js";
 import { workflowMembershipReader } from "../../session/metadata/workflow-membership.js";
 
@@ -147,7 +146,7 @@ function isOwnChange(change: Change, toolUseIds: ReadonlySet<string>): boolean {
  *  session, where the agent's own calls ran, or a session that one of those
  *  calls launched, or a descendant of one. */
 interface EditSource {
-  readonly review: SessionChangeReview;
+  readonly edits: SessionFileEdits;
   /** Whether the writer made this change. */
   readonly owns: (change: Change) => boolean;
   /** How the diffs of a launched session name it, such as `subagent Explorer`. */
@@ -177,11 +176,11 @@ async function launchedSources(
     // The session id, not its name: a person can rename a session, and the
     // edits must read the same on every run of the attempt (ARCH-CONTEXT-047).
     const via = `${child.session.kind} ${child.sessionId}`;
-    const review = await getSessionChangeReview(reader, child.sessionId);
+    const fileEdits = await getSessionFileEdits(reader, child.sessionId);
     const descendants = await readLaunchedChildren(read, child.sessionId);
     signal.throwIfAborted();
-    sources.push({ review, owns: (change) => change.sessionId === child.sessionId, via });
-    const gaps = review.unknownFileMutationGaps(child.sessionId);
+    sources.push({ edits: fileEdits, owns: () => true, via });
+    const gaps = fileEdits.unknownFileMutationGaps();
     if (gaps > 0) notices.push(`Partial evidence: ${gaps === 1 ? "1 recorded file edit" : `${gaps} recorded file edits`} of ${via} could not be read.`);
     unreadable += descendants.unreadable;
     pending.push(...descendants.children);
@@ -212,8 +211,8 @@ async function writerEdits(
 ): Promise<FileEdits[]> {
   const byPath = new Map<string, SourcedChange[]>();
   for (const source of sources) {
-    for (const file of source.review.files()) {
-      if (!isReviewableSessionFile(file.path, canonicalMutationPath(join(deps.projectRoot, FLYWHEEL_DIR_NAME)))) continue;
+    for (const file of source.edits.files()) {
+      if (!isSessionWorkFile(file.path, canonicalMutationPath(join(deps.projectRoot, FLYWHEEL_DIR_NAME)))) continue;
       for (const change of file.changes) {
         if (!source.owns(change)) continue;
         const changes = byPath.get(file.path) ?? [];
@@ -224,7 +223,7 @@ async function writerEdits(
   }
   // Event positions order the facts of every session of the workspace, so
   // the edits of a launched session interleave with the agent's own.
-  const byPosition = (left: SourcedChange, right: SourcedChange): number => left.change.source.position - right.change.source.position;
+  const byPosition = (left: SourcedChange, right: SourcedChange): number => left.change.position - right.change.position;
   const edited = [...byPath]
     .flatMap(([path, changes]) => {
       const first = changes.sort(byPosition)[0];
@@ -236,7 +235,7 @@ async function writerEdits(
     const edits: RecordedEdit[] = [];
     for (const { change, source } of changes) {
       edits.push({
-        created: change.before === null, deleted: change.after === null, retained: await source.review.retainedPatch(change),
+        created: change.before === null, deleted: change.after === null, retained: await source.edits.retainedPatch(change),
         ...(source.via !== undefined ? { via: source.via } : {}),
       });
       signal.throwIfAborted();
@@ -406,11 +405,11 @@ export async function buildArtifactContext(
     const notices = [...batchNotices(calls.unreadableBatches)];
     const launched = [];
     for (const member of members.filter(({ conversationId }) => writer.conversationIds.includes(conversationId))) {
-      const review = await getSessionChangeReview(deps.reader, member.sessionId);
-      sources.push({ review, owns: (change) => change.sessionId === member.sessionId && isOwnChange(change, own) });
+      const fileEdits = await getSessionFileEdits(deps.reader, member.sessionId);
+      sources.push({ edits: fileEdits, owns: (change) => isOwnChange(change, own) });
       const descendants = await readLaunchedChildren(read, member.sessionId);
       launched.push(...descendants.children);
-      const gaps = review.unknownFileMutationGaps(member.sessionId);
+      const gaps = fileEdits.unknownFileMutationGaps();
       if (gaps > 0) notices.push(`Partial evidence: ${gaps} recorded file edits of this agent could not be read.`);
       if (descendants.unreadable > 0) notices.push(`Partial evidence: ${descendants.unreadable} child sessions of this agent could not be read.`);
     }

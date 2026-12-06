@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
-import { sameFileMetadata, sameFileSnapshot, type ContainedDirectory, type ContainedFileMetadata, type ContainedFileSnapshot, type FileMutationAttemptResult } from "../../../../infra/platform/files/descriptor-directory/descriptor-directory-contract.js"
+import { sameFileMetadata, type ContainedDirectory, type ContainedFileMetadata, type ContainedFileSnapshot, type FileMutationAttemptResult } from "../../../../infra/platform/files/descriptor-directory/descriptor-directory-contract.js"
 import { openExistingContainedDirectory } from "../../../../infra/platform/files/descriptor-directory.js"
 import { canonicalMutationPath } from "../../../../infra/process/locks/file-mutation-queue.js"
 
@@ -29,7 +29,6 @@ export class RetainedFileEditAuthority {
   readonly mayCreateMissingParents: boolean
   #directory: ContainedDirectory
   readonly #missingDirectories: readonly string[]
-  readonly #parentPath: string
   /** The admission bound, which every later read of the target keeps. */
   readonly #maxBytes: number
   #sha256: string | undefined
@@ -40,7 +39,6 @@ export class RetainedFileEditAuthority {
     this.#maxBytes = maxBytes
     this.#directory = directory
     this.#missingDirectories = missingDirectories
-    this.#parentPath = directory.canonicalPath()
     this.name = name
     this.canonicalPath = canonicalMutationPath(join(directory.canonicalPath(), ...missingDirectories, name))
     this.#snapshot = snapshot
@@ -111,7 +109,7 @@ export class RetainedFileEditAuthority {
   }
 
   /** A detached copy of the admitted target state, or undefined when no file was there. Changing the copy never
-   *  changes the baseline that verifyPrecondition, publish, and delete compare against. */
+   *  changes the baseline that publish and delete compare against. */
   admittedSnapshot(): ContainedFileSnapshot | undefined {
     return this.#snapshot && { ...this.#snapshot, content: Buffer.from(this.#snapshot.content), metadata: detachedMetadata(this.#snapshot.metadata) }
   }
@@ -145,24 +143,6 @@ export class RetainedFileEditAuthority {
     const bytes = Buffer.from(utf8Encoder.encode(content))
     if (bytes.byteLength > MAX_FILE_EDIT_BYTES) throw new Error(`${this.path} exceeds the ${MAX_FILE_EDIT_BYTES}-byte edit limit`)
     return bytes
-  }
-
-  /** Checks the admitted directory identity and exact target snapshot without creating parents.
-   * A missing parent must remain absent, not become a new directory supplied by another writer. */
-  verifyPrecondition(): void {
-    this.#requireOpen()
-    this.#directory.requireSamePathAs(this.#parentPath)
-    const firstMissing = this.#missingDirectories[0]
-    if (firstMissing !== undefined) {
-      if (this.#directory.hasEntry(firstMissing)) throw new Error(`${this.path} parent changed after admission`)
-      return
-    }
-    const actual = this.#directory.readFileSnapshot(this.name, this.#maxBytes)
-    if (!this.#snapshot) {
-      if (actual) throw new Error(`${this.path} is no longer absent`)
-    } else if (!actual || !sameFileSnapshot(actual, this.#snapshot)) {
-      throw new Error(`${this.path} changed after admission`)
-    }
   }
 
   /** Publishes bytes through the retained parent. Metadata defaults to the admitted target, or to a new project file's

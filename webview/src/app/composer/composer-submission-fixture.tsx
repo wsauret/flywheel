@@ -8,7 +8,6 @@ import type { InlineSettingAction } from "../../client/settings-actions.js"
 import type { ClientViewState } from "../../client/session/view-state.js"
 import type { FrontendQuestionBlock } from "../../client/questions/question-answer.js"
 import type { SessionMemory } from "../../client/session/residents/session-residents.js"
-import { createSessionChangesController, type ChangesSummaryState } from "../../../../src/protocol/client/session/changes/session-changes.js"
 import type { BudgetSummary } from "../../../../src/protocol/client/host/host-contract.js"
 import type { RoleAssignmentView } from "../../../../src/protocol/auth/role-protocol-types.js"
 import { ClientContext } from "../client-context.js"
@@ -100,11 +99,10 @@ export function mountComposerSubmission(options: { readonly catalogLater?: boole
   /** The item that an open agent view's composer addresses. */
   const [address, setAddress] = createSignal<WorkflowAgentAddress>()
   const [agent, setAgent] = createSignal<WorkflowAgentModel>()
-  const [changesSummary, setChangesSummary] = createSignal<ChangesSummaryState>({ status: "idle" })
   const budget: BudgetSummary = { totalsLoading: true, compactionThreshold: 100_000 }
   const state = (): ClientViewState => {
     const pendingQuestion = pendingQuestions().get(listed().sessionId ?? "")
-    const current = { ...listed(), ...(pendingQuestion === undefined ? {} : { pendingQuestion }), budget, changes: { ...idleChanges, summary: changesSummary() }, activity: activity(), transcriptAvailable: true }
+    const current = { ...listed(), ...(pendingQuestion === undefined ? {} : { pendingQuestion }), budget, activity: activity(), transcriptAvailable: true }
     const selected = workflow()
     if (selected === undefined) return current
     const memberId = `member-${agent()?.agentNodeId ?? "json"}`
@@ -162,7 +160,6 @@ export function mountComposerSubmission(options: { readonly catalogLater?: boole
     interrupt: async (targets) => { interrupts.push(state().sessionId); interruptTargets.push(targets) },
   })
   const connection = fakeRuntimeConnection()
-  const idleChanges = createSessionChangesController({ client: connection, sessionId: "chat" }).snapshot
   /** The chat the runtime created for the new chat's first message. */
   let created: string | undefined
   // Every session the fixture opens stays resident, as the page's last eight do.
@@ -309,9 +306,6 @@ export function mountComposerSubmission(options: { readonly catalogLater?: boole
       },
       attachmentMenuOpen: () => nodes(root).some((node) => node.properties.role === "menu"),
       openStoppedSubagent: (runOutcome: "stopped" | "failed" | "cancelled" = "stopped") => setState((current) => ({ ...current, sessionId: "child", children: [fakeSessionSummary({ id: "child", kind: "subagent", title: "Stopped child", admittedActions: ["subagent.resume"], runOutcome })] })),
-      changesLabel: () => nodes(root).find((node) => node.properties.class === "composer-changes")?.properties["aria-label"],
-      changesCount: () => textContent(nodes(root).find((node) => node.properties.class === "composer-changes-count") ?? root),
-      publishChanges: (summary: ChangesSummaryState) => setChangesSummary(summary),
       paneHeight: () => pane.properties["style:--fw-composer-height"],
       wrapperHeight: () => slot.properties["style:--fw-composer-height"],
       recalls: () => recalls,
