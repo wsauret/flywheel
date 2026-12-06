@@ -4,6 +4,7 @@ import type { WorkflowInspectionSubscription, WorkflowReading } from "./inspecti
 import type { WebModuleClientHost } from "../../web-module-client.js"
 import type { WorkflowCardChoices } from "../../../../src/protocol/client/work/workflow/workflow-card.js"
 import type { WorkflowSurface } from "../../../../src/protocol/client/work/workflow/workflow-surface.js"
+import type { WorkflowModelSettingsCache } from "../../../../src/protocol/client/work/workflow/workflow-model-settings.js"
 
 export interface WorkflowsClient {
   choices(key: string): WorkflowCardChoices | undefined
@@ -13,6 +14,12 @@ export interface WorkflowsClient {
   readonly open: (workflowId: string, target?: WorkflowAgentViewTarget) => void
   readonly place: () => WorkflowPlace | undefined
   readonly control: (workflowId: string, kind: "interrupt" | "resume" | "restart" | "stop") => void
+  /** Opens the run's model settings, with the row of record `definitionId`
+   *  focused when one is given. A card resolves the record of an agent from
+   *  its own run's view. */
+  readonly configure: (workflowId: string, definitionId?: string) => void
+  /** The run settings that name the pair each agent that has not started starts with. */
+  readonly models: WorkflowModelSettingsCache
 }
 const Context = createContext<WorkflowsClient>()
 export const WorkflowsProvider = Context.Provider

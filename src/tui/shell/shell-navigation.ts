@@ -42,7 +42,7 @@ export function createShellNavigation(deps: ShellNavigationDeps) {
   const overlay = useOverlay()
   const { places, composer } = deps
   const viewerComposer = { clipboard: deps.clipboard, attachSlot: composer.attachSlot }
-  const { openActiveModelPicker, openBackgroundModal, openSessionsModal, openThemeModal } = deps.overlays.modals
+  const { openActiveModelPicker, openWorkflowModels, openBackgroundModal, openSessionsModal, openThemeModal } = deps.overlays.modals
   const viewer: Parameters<typeof createChildViewerOpener>[0]["viewer"] = (sessionId) => ({
     createSurface: services.createSessionSurface,
     appService: deps.appService, submissions: { send: composer.submissions.sendWithReceipt, recallQueued: composer.submissions.recallQueued },
@@ -99,7 +99,7 @@ export function createShellNavigation(deps: ShellNavigationDeps) {
       return row === undefined ? undefined : effectiveSessionShortTitle(row.title, row.shortTitle)
     },
     navigateUri: followLink.call, navigateSession: activateSessionById, showToast: services.showToast, dispatchCommand: deps.dispatchCommand,
-    composer: viewerComposer,
+    composer: viewerComposer, openWorkflowModels,
   })
   const modules = moduleNavigation(moduleClients)
   openModuleSession.bind(modules.openSession)

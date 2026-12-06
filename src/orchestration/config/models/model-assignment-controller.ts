@@ -14,6 +14,7 @@ import type {
 import type { ModelConfigDeps, ModelPickerConfigDeps } from "./model-assignment-types.js";
 import type { FlywheelConfig } from "../schema/schema.js";
 import {
+  coerceEffort,
   listEffortOptionsForSlot,
   listModelAssignments,
   listModelOptionsForSlot,
@@ -44,6 +45,11 @@ type AssignmentScope = { kind: "defaults" } | {
   inheritedRoles: RoleAssignmentSnapshot;
   /** The persona roles of each agent record of the run, which its record seats read. */
   personas: AgentPersonaRoles;
+} | {
+  /** A workflow run's own settings: `roleCaptureStore` reads and writes the
+   *  run's role assignments under the workflow id. */
+  kind: "workflow"; workflowId: string; roleCaptureStore: RunSettingsStore;
+  personas: AgentPersonaRoles;
 };
 
 export interface RoleCaptureStore {
@@ -52,6 +58,14 @@ export interface RoleCaptureStore {
   removeRoleAssignment(id: string, roleId: string): Promise<boolean>;
   replaceRoleSnapshot(id: string, roles: RoleSettings, overrides?: RoleSettings): Promise<boolean>;
   captureRolesIfAbsent(id: string, roles: RoleSettings): Promise<boolean>;
+}
+
+/** The role store of a workflow run's settings, which also clears several
+ *  of the person's choices in one edit. */
+export interface RunSettingsStore extends RoleCaptureStore {
+  /** Removes the run's overrides of `roleIds` in one edit; false when the
+   *  run held none of them. */
+  removeRoleAssignments(id: string, roleIds: readonly string[]): Promise<boolean>;
 }
 
 export interface ModelAssignmentControllerDeps {
@@ -84,6 +98,7 @@ export function createModelAssignmentController(
 ): ModelAssignmentController {
   const scope = deps.scope ?? { kind: "defaults" };
   if (scope.kind === "defaults") return createDefaultsController(deps);
+  if (scope.kind === "workflow") return createWorkflowRunController(scope, deps);
   return createSessionController(scope.sessionId, scope.roleCaptureStore, deps, scope.kind === "workflow-agent" ? scope : undefined);
 }
 
@@ -137,7 +152,7 @@ function createSessionController(
   sessionId: string,
   roleCaptureStore: RoleCaptureStore,
   deps: ModelAssignmentControllerDeps,
-  run?: Pick<Extract<AssignmentScope, { kind: "workflow-agent" }>, "inheritedRoles" | "personas">,
+  run?: { readonly inheritedRoles?: RoleAssignmentSnapshot; readonly personas: AgentPersonaRoles },
 ): ModelAssignmentController {
   const { configDeps } = deps;
   const inheritedRoles = run?.inheritedRoles;
@@ -219,6 +234,51 @@ function createSessionController(
       const snapshot = (await roleCaptureStore.read(sessionId))?.roleAssignments;
       const kept = (roles: RoleSettings = {}): RoleSettings => Object.fromEntries(Object.entries(roles).filter(([roleId]) => !resets(roleId)));
       await roleCaptureStore.replaceRoleSnapshot(sessionId, kept(snapshot?.defaults), kept(snapshot?.overrides));
+      return loadAssignments(slots);
+    },
+  };
+}
+
+/** The record seats of a workflow run read and write the run's settings as a
+ *  session controller reads and writes a session's, with no run beneath
+ *  them. Each row names its agent record, and its `modelSource` says whether
+ *  the person chose the seat's pair for the run (`explicit`) or the workflow
+ *  and the profile set it (`default`). While no model can serve the run's
+ *  profile, a record that the person chose a pair for still shows that
+ *  pair, which its agents start with once a model can serve. A reset clears
+ *  only the person's choices of `slots`; the workflow's own defaults stay. */
+function createWorkflowRunController(
+  scope: Extract<AssignmentScope, { kind: "workflow" }>,
+  deps: ModelAssignmentControllerDeps,
+): ModelAssignmentController {
+  const { workflowId, roleCaptureStore: store } = scope;
+  const seats = createSessionController(workflowId, store, deps, { personas: scope.personas });
+  const recordLabel = (slot: ModelSelectionSlot) => parseBriefRoleId(slot.roleId)?.definitionId ?? slotLabel(slot);
+  async function loadAssignments(slots: readonly ModelSelectionSlot[]): Promise<readonly ModelAssignmentRow[]> {
+    // The rows and their sources read one snapshot of the run's settings.
+    const run = await store.read(workflowId);
+    const overrides = run?.roleAssignments?.overrides ?? {};
+    const resolved = await createSessionController(workflowId, { ...store, read: async () => run }, deps, { personas: scope.personas }).loadAssignments(slots);
+    const rows = new Map(resolved.map((row) => [row.slot.roleId, row]));
+    return slots.flatMap((slot): ModelAssignmentRow[] => {
+      const row = rows.get(slot.roleId);
+      const chosen = overrides[slot.roleId];
+      if (row !== undefined) return [{ ...row, label: recordLabel(slot), modelSource: chosen === undefined ? "default" : "explicit" }];
+      return chosen?.model === undefined ? [] : [{
+        slot, label: recordLabel(slot), model: chosen.model, effort: coerceEffort(chosen.effort),
+        modelSource: "explicit", matchesInheritedPair: false, configured: { kind: "absent" },
+      }];
+    });
+  }
+  return {
+    ...seats,
+    loadAssignments,
+    async saveEffort(slot, model, effort, expected) {
+      await seats.saveEffort(slot, model, effort, expected);
+      return { label: recordLabel(slot) };
+    },
+    async resetDefaults(slots, resets) {
+      await store.removeRoleAssignments(workflowId, slots.flatMap(({ roleId }) => resets(roleId) ? [roleId] : []));
       return loadAssignments(slots);
     },
   };

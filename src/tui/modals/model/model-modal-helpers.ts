@@ -21,6 +21,21 @@ export function buildModelModalItems(
   return assignmentItems
 }
 
+/** The rows of a workflow run's model settings: each phase under its
+ *  heading, and each agent record that the phase declares under it. */
+export function buildWorkflowModelItems(
+  phases: readonly { readonly phaseId: string; readonly rows: readonly ModelAssignmentRow[] }[],
+  assignments: readonly ModelAssignmentRow[],
+): readonly ModelAssignmentItem[] {
+  const current = new Map(assignments.map((row) => [row.slot.roleId, row]))
+  const items: ModelAssignmentItem[] = []
+  for (const phase of phases) {
+    const rows = phase.rows.map((row) => current.get(row.slot.roleId) ?? row)
+    appendHeadedItems(items, phase.phaseId, visibleLeaves(rows.map((row) => ({ kind: "assignment", row }))))
+  }
+  return items
+}
+
 function visibleLeaves(items: readonly ModelAssignmentContent[]): ModelAssignmentItem[] {
   return flattenModalDisclosureTree(items.map((item) => ({ item })), new Set())
 }

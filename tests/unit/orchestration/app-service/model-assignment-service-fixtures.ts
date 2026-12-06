@@ -34,6 +34,7 @@ type CreateChatOptions = Parameters<SessionManager["createChat"]>[0]
 
 export interface ManagerDouble extends RoleCaptureStore {
   createChat: SessionManager["createChat"]
+  commitWorkflow: SessionManager["commitWorkflow"]
   read(id: string): Promise<Session | null>
   created(): readonly CreateChatOptions[]
   failNextCreateAfterWrite(): void
@@ -62,6 +63,7 @@ export function managerDouble(): ManagerDouble {
       const roles = roleAssignments.get(id)
       return roles ? { ...session, roleAssignments: roles } : session
     },
+    commitWorkflow: async () => { throw new Error("this double holds no workflow runs") },
     async createChat(opts) {
       const id = opts.id ?? "created-id"
       if (sessions.has(id)) throw new Error(`Session already exists: ${id}`)

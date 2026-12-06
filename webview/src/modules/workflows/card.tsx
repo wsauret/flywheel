@@ -50,6 +50,8 @@ export const WORKFLOW_CONTROLS = {
  *  follow-up conversation. */
 export type WorkflowCardAction =
   | { readonly kind: "agent"; readonly agentNodeId: string; readonly state: AgentLine["state"] }
+  /** Opens the run's model settings at the record of an agent that has not started. */
+  | { readonly kind: "configure"; readonly agentNodeId: string }
   | { readonly kind: "phase"; readonly key: string }
   | { readonly kind: "counted"; readonly key: string }
   | { readonly kind: "followUp" }
@@ -76,14 +78,21 @@ function lineKey(line: PhaseLine | AgentLine | CountedLine | FollowUpLine): stri
 }
 
 /** What a selection of a line does. A phase of one agent has no agent line,
- *  so on either card its own line opens its agent once it started. */
+ *  so on either card its own line acts for its agent: an agent that started
+ *  opens, and one that has not started opens the run's model settings at its
+ *  record (PI-INTERACTION-170). */
 function lineAction(line: PhaseLine | AgentLine | CountedLine | FollowUpLine): WorkflowCardAction | undefined {
   switch (line.kind) {
-    case "phase": return line.toggles ? { kind: "phase", key: line.key } : line.opens && line.agentNodeId !== undefined ? { kind: "agent", agentNodeId: line.agentNodeId, state: line.state } : undefined
-    case "agent": return line.opens ? { kind: "agent", agentNodeId: line.agentNodeId, state: line.state } : undefined
+    case "phase": return line.toggles ? { kind: "phase", key: line.key } : line.agentNodeId === undefined ? undefined : agentAction({ ...line, agentNodeId: line.agentNodeId })
+    case "agent": return agentAction(line)
     case "counted": return { kind: "counted", key: line.phaseKey }
     case "followUp": return { kind: "followUp" }
   }
+}
+
+function agentAction(line: Pick<AgentLine, "agentNodeId" | "state" | "opens" | "configures">): WorkflowCardAction | undefined {
+  if (line.opens) return { kind: "agent", agentNodeId: line.agentNodeId, state: line.state }
+  return line.configures ? { kind: "configure", agentNodeId: line.agentNodeId } : undefined
 }
 
 type FollowUpLine = Extract<WorkflowCardLine, { kind: "followUp" }>
@@ -115,12 +124,13 @@ const phaseSection = (section: Section): Extract<Section, { kind: "phase" }> | u
 const plainLine = (section: Section): Extract<Section, { kind: "line" }>["line"] | undefined => section.kind === "line" ? section.line : undefined
 const followUpLine = (section: Section): FollowUpLine | undefined => section.kind === "followUp" ? section.line : undefined
 
-/** The model and effort that serve an agent's session. A full-size row keeps
- *  the cell in its grid while the agent has no session; an inline row leads
- *  its quiet column with the label and adds nothing without one. */
-function ServingModel(props: { readonly sessionId: string | undefined; readonly roles: SessionReadingSource<RoleAssignmentView>; readonly cell: boolean }) {
+/** The model and effort that serve an agent's session, or that an agent
+ *  that has not started starts with. A full-size row keeps the cell in its
+ *  grid while the agent has neither; an inline row leads its quiet column
+ *  with the label and adds nothing without one. */
+function ServingModel(props: { readonly sessionId: string | undefined; readonly roles: SessionReadingSource<RoleAssignmentView>; readonly cell: boolean; readonly pending?: string | undefined }) {
   const roles = createSessionReading(() => props.sessionId, props.roles)
-  const label = () => sessionServingLabel(roles())
+  const label = () => props.sessionId === undefined ? props.pending : sessionServingLabel(roles())
   return <Show when={props.cell || label() !== undefined}><span class="workflow-card-model">{label() ?? ""}</span></Show>
 }
 
@@ -159,17 +169,17 @@ function Chits(props: { readonly counts: WorkflowUnitCounts; readonly slots: num
 }
 
 /** Each started agent follows its session's serving reading at either size. */
-function PhaseView(props: { readonly line: PhaseLine; readonly tree: readonly (AgentLine | CountedLine)[]; readonly now: Accessor<number>; readonly act: (event: MouseEvent, line: PhaseLine | AgentLine | CountedLine) => void; readonly full: WorkflowFullCard | undefined; readonly items: Map<string, HTMLElement>; readonly sessions: ReadonlyMap<string, string>; readonly roles: SessionReadingSource<RoleAssignmentView> }) {
+function PhaseView(props: { readonly line: PhaseLine; readonly tree: readonly (AgentLine | CountedLine)[]; readonly now: Accessor<number>; readonly act: (event: MouseEvent, line: PhaseLine | AgentLine | CountedLine) => void; readonly full: WorkflowFullCard | undefined; readonly items: Map<string, HTMLElement>; readonly sessions: ReadonlyMap<string, string>; readonly roles: SessionReadingSource<RoleAssignmentView>; readonly pendingModel: (agentNodeId: string) => string | undefined }) {
   const content = () => <>
     <Show when={props.full === undefined} fallback={<>
       {identity()}
-      <ServingModel sessionId={props.sessions.get(props.line.agentNodeId ?? "")} roles={props.roles} cell />
+      <ServingModel sessionId={props.sessions.get(props.line.agentNodeId ?? "")} roles={props.roles} cell pending={props.line.configures ? props.pendingModel(props.line.agentNodeId ?? "") : undefined} />
       <span class="workflow-card-chits">{chits()}</span>
     </>}>
       <span class="workflow-card-head">{identity()}<span class="workflow-card-chits">{chits()}</span></span>
     </Show>
     <span class="workflow-card-detail">
-      <Show when={props.full === undefined}><ServingModel sessionId={props.sessions.get(props.line.agentNodeId ?? "")} roles={props.roles} cell={false} /></Show>
+      <Show when={props.full === undefined}><ServingModel sessionId={props.sessions.get(props.line.agentNodeId ?? "")} roles={props.roles} cell={false} pending={props.line.configures ? props.pendingModel(props.line.agentNodeId ?? "") : undefined} /></Show>
       <Show when={props.full === undefined && props.line.count !== undefined}>{props.line.count}{props.line.agentNames !== undefined || props.line.detail !== undefined ? " · " : ""}</Show>
       <span class={`tone-${props.line.detail?.tone ?? "muted"}`}>
       <Show when={props.line.activity} fallback={
@@ -203,14 +213,16 @@ function PhaseView(props: { readonly line: PhaseLine; readonly tree: readonly (A
               <Match when={agentLine(entry())}>
                 {(agent) => {
                   const own = createMemo(() => props.full === undefined ? undefined : agentFigures(agent()))
+                  const acts = () => lineAction(agent()) !== undefined
                   return <button type="button" class={`workflow-card-agent state-${agent().state}`} classList={{ last: agent().last }}
-                    aria-disabled={!agent().opens || undefined} tabindex={agent().opens ? 0 : -1}
+                    aria-disabled={!acts() || undefined} tabindex={acts() ? 0 : -1}
+                    title={agent().configures ? "Choose the model this agent starts with" : undefined}
                     {...treeItem(lineKey(agent()), props.full, props.items)}
-                    onClick={(event) => { if (agent().opens) props.act(event, agent()) }}>
+                    onClick={(event) => { if (acts()) props.act(event, agent()) }}>
                     <AgentLineCells glyph={workflowAgentGlyph(agent().state)} label={agent().label} detail={agent().detail}
                       time={workflowCardTime(agent(), props.now())} full={props.full !== undefined}
-                      detailLead={<Show when={props.full === undefined}><ServingModel sessionId={props.sessions.get(agent().agentNodeId)} roles={props.roles} cell={false} /></Show>}
-                      beforeDetail={<Show when={own()}>{(shown) => <><span class="workflow-card-role">{shown().role}</span><ServingModel sessionId={props.sessions.get(agent().agentNodeId)} roles={props.roles} cell /></>}</Show>}
+                      detailLead={<Show when={props.full === undefined}><ServingModel sessionId={props.sessions.get(agent().agentNodeId)} roles={props.roles} cell={false} pending={agent().configures ? props.pendingModel(agent().agentNodeId) : undefined} /></Show>}
+                      beforeDetail={<Show when={own()}>{(shown) => <><span class="workflow-card-role">{shown().role}</span><ServingModel sessionId={props.sessions.get(agent().agentNodeId)} roles={props.roles} cell pending={agent().configures ? props.pendingModel(agent().agentNodeId) : undefined} /></>}</Show>}
                       afterDetail={<Show when={own()}>{(shown) => <span class="workflow-card-operations">{shown().operations}</span>}</Show>} />
                   </button>
                 }}
@@ -267,6 +279,9 @@ export function WorkflowCard(props: {
   readonly now: Accessor<number>
   readonly sessions: ReadonlyMap<string, string>
   readonly roles: SessionReadingSource<RoleAssignmentView>
+  /** The pair that an agent that has not started starts with, by agent
+   *  node id, which a line asks for only while its agent `configures`. */
+  readonly pendingModel?: (agentNodeId: string) => string | undefined
   /** Opens the workflow. The full-size card passes none, since the
    *  workflow is open. */
   readonly onOpen?: () => void
@@ -348,7 +363,7 @@ export function WorkflowCard(props: {
       <Key each={sections(lines())} by={section => section.kind === "phase" ? section.line.key : section.kind === "followUp" ? "followUp" : section.line.kind}>
         {(section) => (
           <Switch>
-            <Match when={phaseSection(section())}>{(phase) => <PhaseView line={phase().line} tree={phase().tree} now={props.now} act={act} full={props.full} items={items} sessions={props.sessions} roles={props.roles} />}</Match>
+            <Match when={phaseSection(section())}>{(phase) => <PhaseView line={phase().line} tree={phase().tree} now={props.now} act={act} full={props.full} items={items} sessions={props.sessions} roles={props.roles} pendingModel={(agentNodeId) => props.pendingModel?.(agentNodeId)} />}</Match>
             <Match when={followUpLine(section())}>{(line) => <button type="button" class="workflow-card-follow-up" {...treeItem(lineKey(line()), props.full, items)} onClick={(event) => act(event, line())}>{"↳ follow-up"}</button>}</Match>
             <Match when={plainLine(section())}>{(line) => <div class={textClass(line())} role={line().kind === "notice" ? "status" : undefined}>{line().text}</div>}</Match>
           </Switch>

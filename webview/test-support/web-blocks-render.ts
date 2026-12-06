@@ -28,7 +28,7 @@ import type { WebModuleClient } from "../src/web-module-client.js"
 
 const workflows: WorkflowsClient = {
   host: fakeWebModuleHost(), choices: () => undefined, choose() {}, place: () => undefined, control() {}, open() {},
-  configure() {}, models: { pendingLabel: () => undefined, refresh() {} },
+  configure() {}, models: { pendingLabel: () => undefined },
   subscribe: () => Object.assign(() => {}, { update() {} }),
 }
 const workflowExtension: WebModuleClient = {

@@ -607,6 +607,7 @@ export async function createAuthRuntime(options: AuthRuntimeOptions): Promise<Au
     readAdmission: createModelAssignmentReadAdmission({
       userDataRoot: options.userDataRoot, manager: options.manager,
       authProfiles: profileManager, materialize: materializeSessionProfile, prepareEligibility, runtimeConfig: options.runtimeConfig,
+      workflows: workflowAuth,
       captureSubscriptionAdmission: (profileId, profileDirectory) => captureProfileSubscriptionAdmission(profileId, profileDirectory, true),
     }),
   })

@@ -7,7 +7,7 @@ import { canonicalModelId } from "../../../../infra/providers/model-id.js"
 import { TRAINING_ROUTES_REQUIRED } from "../../../../protocol/auth/provider-model-preference-protocol-types.js"
 import type { RuntimeConfigOwner } from "../../../config/runtime-config-owner.js"
 import type { FirstPartyModuleSnapshot } from "../../../module-contract/module-catalog.js"
-import { ensureSessionAuthProfile, resolveSessionAuthProfile, type SessionAuthAdmission, type SessionAuthProfileSelection, type SessionAuthProfileMaterializer } from "../../../auth/session-auth-profile.js"
+import { ensureSessionAuthProfile, resolveSessionAuthProfile, type SessionAuthAdmission, type SessionAuthProfileSelection, type SessionAuthProfileMaterializer, type WorkflowAuthOwner, workflowAuthProfile } from "../../../auth/session-auth-profile.js"
 import type { SessionManager } from "../../../session/manager.js"
 import type { SessionStore } from "../../../session-store/types.js"
 import type { WorkflowDeps } from "../../../agent-runtime/runner/workflow-deps.js"
@@ -40,7 +40,7 @@ const log = Log.create({ service: "model-assignment-admission" })
 interface ModelAssignmentAdmissionDeps {
   readonly userDataRoot: string
   readonly projectRoot: string
-  readonly manager: RoleCaptureStore & Pick<SessionManager, "read" | "createChat">
+  readonly manager: RoleCaptureStore & Pick<SessionManager, "read" | "createChat" | "commitWorkflow">
   readonly sessionStore: Pick<SessionStore, "get">
   readonly eventReader: AsyncEventStateReadSurface
   readonly eventWriter: AsyncEventWriter
@@ -79,13 +79,15 @@ export function createModelAssignmentReadAdmission(deps: {
   readonly materialize: SessionAuthProfileMaterializer
   readonly prepareEligibility: EligibilityPreparation
   readonly runtimeConfig: Pick<RuntimeConfigOwner, "snapshot">
+  /** The profile of a workflow run, which its agents run on. */
+  readonly workflows: Pick<WorkflowAuthOwner, "snapshot">
   /** Captures allowance and paid-use consent for one profile, as a request on its candidates would be admitted with. */
   readonly captureSubscriptionAdmission: (profileId: string, profileDirectory: string) => CaptureSubscriptionAdmission
 }): ModelAssignmentAdmissionDeps["readAdmission"] {
   return async (scope) => {
-    const profile = scope.kind === "defaults"
-      ? resolveSessionAuthProfile({}, deps.authProfiles.inspect())
-      : await ensureSessionAuthProfile({ ...deps, sessionId: scope.sessionId })
+    const profile = scope.kind === "defaults" ? resolveSessionAuthProfile({}, deps.authProfiles.inspect())
+      : scope.kind === "workflow" ? await workflowAuthProfile(deps.workflows, scope.workflowId)
+        : await ensureSessionAuthProfile({ ...deps, sessionId: scope.sessionId })
     const directory = authDir(deps.userDataRoot, profile.effectiveId)
     return deps.prepareEligibility.capture({ id: profile.effectiveId, directory }, (state, auth, composition) => {
       const providers = accessProviderRegistry(composition)
@@ -264,9 +266,9 @@ export function createAdmittedModelAssignmentService(deps: ModelAssignmentAdmiss
   })
 
   const admit = (scope: RuntimeModelAssignmentScope) =>
-    scope.kind === "defaults"
-      ? deps.sessionAuthAdmission.admitDefaults()
-      : deps.sessionAuthAdmission.admit(scope.sessionId)
+    scope.kind === "defaults" ? deps.sessionAuthAdmission.admitDefaults()
+      : scope.kind === "workflow" ? deps.sessionAuthAdmission.admitWorkflow(scope.workflowId)
+        : deps.sessionAuthAdmission.admit(scope.sessionId)
 
   const withAdmission = async <T>(scope: RuntimeModelAssignmentScope, operation: () => Promise<T>): Promise<T> =>
     admissionStorage.run(await admit(scope), operation)

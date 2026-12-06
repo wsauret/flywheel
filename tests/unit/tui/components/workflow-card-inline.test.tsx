@@ -177,7 +177,7 @@ it.each([false, true])("expands the counted line once when a drag releases over 
     const card = createMemo(() => workflowCard(outline, { settled: false, choices: choices() }))
     const onAction = (action: WorkflowCardAction) => {
       actions.push(action)
-      if (action.kind === "agent" || action.kind === "followUp") return
+      if (action.kind === "agent" || action.kind === "configure" || action.kind === "followUp") return
       setChoices(workflowCardChoice(choices(), action, card(), "active"))
     }
     return <ThemeProvider mode="dark"><WorkflowCardBox card={card()} status="active" live={[]}

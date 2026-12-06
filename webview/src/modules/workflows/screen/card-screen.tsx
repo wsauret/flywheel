@@ -4,9 +4,10 @@ import type { LoadedWorkflowView } from "../../../../../src/protocol/session/wor
 import { formatElapsed } from "../../../../../src/protocol/client/format.js"
 import { activeTimeMs } from "../../../../../src/protocol/client/work/session-time.js"
 import { workflowCardControls, workflowResumeTitle } from "../../../../../src/protocol/client/work/session-controls.js"
-import { workflowCard, workflowCardChoice, workflowCardNotice, workflowCardSettled, workflowRunName, workflowRunState, type WorkflowCardChoices } from "../../../../../src/protocol/client/work/workflow/workflow-card.js"
+import { workflowCard, workflowCardChoice, workflowCardNotice, workflowCardSettled, workflowRunConfigurable, workflowRunName, workflowRunState, type WorkflowCardChoices } from "../../../../../src/protocol/client/work/workflow/workflow-card.js"
 import { workflowOutline } from "../../../../../src/protocol/client/work/workflow/workflow-outline.js"
 import { workflowAgentOpenTarget } from "../../../../../src/protocol/client/work/workflow/workflow-agent.js"
+import { workflowAgentRecord } from "../../../../../src/protocol/client/work/workflow/workflow-model-settings.js"
 import { actionKey, controlActionKey } from "../../../client/action-key.js"
 import type { WorkflowAgentViewTarget } from "../navigation.js"
 import { WORKFLOW_CONTROLS, WorkflowCard } from "../card.js"
@@ -49,6 +50,9 @@ export function WorkflowCardScreen(props: {
   })
   const sessions = createMemo(() => new Map(outline()?.phases.flatMap(phase =>
     phase.agents.flatMap(agent => agent.sessionId === undefined ? [] : [[agent.agentNodeId, agent.sessionId] as const]))))
+  const agents = createMemo(() => new Map(outline()?.phases.flatMap(phase => phase.agents.map(agent => [agent.agentNodeId, agent] as const))))
+  // The pair of each agent that has not started, from the run's settings.
+  const pendingModel = (agentNodeId: string) => client.models.pendingLabel(row(), agents().get(agentNodeId)?.definitionId)
   const roles = untrack(() => ({ get: client.host.state().roleAssignments, subscribe: client.host.state().subscribeRoleAssignments }))
 
   // The selected line. With none chosen yet, the phase that runs, else the
@@ -113,6 +117,10 @@ export function WorkflowCardScreen(props: {
             onClick={() => client.control(sessionId(), "stop")}
           ><span aria-hidden="true">{"■"}</span><span class="control-word">Cancel</span></button>
         </Show>
+        <Show when={workflowRunConfigurable(status())}>
+          <button type="button" class="workflow-action" aria-label="Models" title="Choose the model and effort of each agent of this workflow"
+            onClick={() => client.configure(props.workflowId)}><span aria-hidden="true">{"\u2699"}</span><span class="control-word">Models</span></button>
+        </Show>
       </div>
       <div class="workflow-card-screen-scroll">
         <Show when={card() !== undefined && outline() !== undefined ? { card: card()!, outline: outline()! } : undefined} fallback={
@@ -129,6 +137,7 @@ export function WorkflowCardScreen(props: {
           now={now}
           sessions={sessions()}
           roles={roles}
+          pendingModel={pendingModel}
           full={{
             outline: shown().outline,
             followUp: props.view()?.followUp === true,
@@ -138,6 +147,7 @@ export function WorkflowCardScreen(props: {
           onAction={(action) => {
             switch (action.kind) {
               case "agent": props.onOpen({ kind: "agent", ...workflowAgentOpenTarget(action) }); return
+              case "configure": client.configure(props.workflowId, workflowAgentRecord(props.view()?.tree, action.agentNodeId)); return
               case "followUp": props.onOpen({ kind: "followUp" }); return
               case "phase":
               case "counted": setChoices(workflowCardChoice(choices(), action, shown().card, status()))

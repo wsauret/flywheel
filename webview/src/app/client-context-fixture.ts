@@ -137,6 +137,8 @@ export function fakeWebModuleHost(members: Partial<WebModuleClientHost> = {}): W
     actions: fakeClientActions({}, session, connection),
     selectSession: () => {},
     report: () => {},
+    openSheet: () => {},
+    closeSheet: () => {},
     ...members,
   }
 }

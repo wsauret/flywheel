@@ -134,6 +134,14 @@ describe("the workflow card", () => {
     ])
   })
 
+  it("lets a person choose the pair of an agent that has not started while its run can start it, and not once the run ended (PI-INTERACTION-170)", () => {
+    const configures = (outline: WorkflowCard, status: Status) => workflowCardLines(outline, { status, live: [] })
+      .flatMap((line) => (line.kind === "phase" || line.kind === "agent") && line.configures ? [line.kind === "phase" ? line.title : line.label] : [])
+    expect(configures(fanout(FANOUT.launched), "active")).toEqual(["scout", "report"])
+    expect(configures(fanout(FANOUT.lanes), "error")).toContain("api")
+    for (const ended of ["completed", "stopped", "cancelled"] as const) expect(configures(fanout(FANOUT.launched), ended)).toEqual([])
+  })
+
   it("shows at most six agent lines for a phase, then a counted line of the rest by state", () => {
     const outline = fanout(FANOUT.reviews)
     expect(lines(outline).slice(3, 11)).toEqual([

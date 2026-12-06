@@ -13,9 +13,14 @@ import { WorkflowsProvider, type WorkflowsClient } from "./context.js"
 import { createWorkflowInspections, type WorkflowReading } from "./inspection.js"
 import { createWorkflowAgentAdoption, createWorkflowNavigation } from "./navigation.js"
 import type { WorkflowCardChoices } from "../../../../src/protocol/client/work/workflow/workflow-card.js"
+import { createWorkflowModelSettingsCache } from "../../../../src/protocol/client/work/workflow/workflow-model-settings.js"
+import { WorkflowModelsSheet } from "./screen/models-sheet.js"
 
 function createClient(host: WebModuleClientHost): WebModuleClient {
   const [cardChoices, setCardChoices] = createSignal<ReadonlyMap<string, WorkflowCardChoices>>(new Map())
+  const [modelsVersion, setModelsVersion] = createSignal(0)
+  // The read can start inside a memo, so it changes the signal only once it lands.
+  const models = createWorkflowModelSettingsCache(host.connection, { track: () => { modelsVersion() }, changed: () => setModelsVersion((current) => current + 1) })
   const inspections = createWorkflowInspections(host.connection)
   onCleanup(() => inspections.dispose())
   const [reading, setReading] = createSignal<WorkflowReading>({ detail: undefined, view: undefined, live: [] })
@@ -35,7 +40,11 @@ function createClient(host: WebModuleClientHost): WebModuleClient {
     const selected = host.state().sessionId
     return selected === (place.kind === "card" ? place.chatSessionId : navigation.sessionId()) ? place : undefined
   })
+  const configure = (id: string, definitionId?: string): void => {
+    host.openSheet(() => <WorkflowModelsSheet host={host} workflowId={id} definitionId={definitionId} inspect={inspections.subscribe} onClose={host.closeSheet} />)
+  }
   const context: WorkflowsClient = {
+    configure, models,
     choices: key => cardChoices().get(key),
     choose: (key, choices) => setCardChoices(current => new Map(current).set(key, choices)),
     host, subscribe: inspections.subscribe, place: navigation.place,

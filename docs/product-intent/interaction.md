@@ -492,7 +492,7 @@ The card shows no tool calls from inside the workflow. One notice line at the ca
 
 ## PI-INTERACTION-170: Selecting a workflow agent opens it and follows its item
 
-Selecting a started agent on either card opens its agent view in place of any open agent view. Selecting an agent that has not started opens the workflow's model settings at that agent (PI-MODEL-042). A running or interrupted agent of a stream, once opened, moves forward to its item's agent of each later phase as that agent starts, and never moves back. Selecting an agent by hand, or one that settled, keeps the view on that agent. The card counts each logical agent once and opens its current session, and its earlier sessions stay available as history without adding to progress or the Next agent order.
+On either card, selecting a started agent replaces the open agent view. Selecting a pending agent opens workflow model settings at its declaration (PI-MODEL-042). The view of a running or interrupted stream agent follows its item into each later phase as its agent starts, never backward. Selecting an agent by hand, or opening a settled agent, keeps the view there. The card counts each logical agent once and opens its current session. Earlier sessions remain available as history without affecting progress or the Next agent order.
 
 ## PI-INTERACTION-171: The agent view's header separates the workflow from the agent
 

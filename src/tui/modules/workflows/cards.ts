@@ -7,6 +7,7 @@ import type { WorkflowAgentState } from "../../../infra/substrate/events/output-
 import type { WorkflowCardChoices } from "../../../protocol/client/work/workflow/workflow-card.js"
 import type { FrontendWorkflowView, WorkflowAgentLive, WorkflowLiveView } from "../../../protocol/session/workflow-view-protocol-types.js"
 import type { WorkflowRoleReadings } from "./serving-labels.js"
+import type { WorkflowModelSettingsCache } from "../../../protocol/client/work/workflow/workflow-model-settings.js"
 
 /** What a workflow card in a transcript reads beyond its block: the
  *  workflow's view and live state, which it folds while its run goes on or
@@ -33,6 +34,10 @@ export interface WorkflowCards extends WorkflowRoleReadings {
   /** Opens an agent's view over the chat that shows the card: an agent
    *  that runs follows its item, and one that settled stays pinned. */
   openAgent(sessionId: string, agent: { readonly agentNodeId: string; readonly state: WorkflowAgentState }): void
+  /** Opens the run's model settings at the record of an agent that has not started. */
+  configure(workflowId: string, agentNodeId: string): void
+  /** The model settings that name what agents that have not started start with. */
+  readonly models: WorkflowModelSettingsCache
 }
 
 const WorkflowCardsContext = createContext<WorkflowCards>()
@@ -53,6 +58,8 @@ export function createWorkflowCards(deps: {
   /** Shows a refusal, or the info notice of a Resume that is starting. */
   readonly report: (notice: { readonly reason: string; readonly variant: ControlRefusal["variant"] | "info" }) => void
   readonly openAgent: (sessionId: string, target: WorkflowAgentTarget) => void
+  readonly configure: (workflowId: string, agentNodeId: string) => void
+  readonly models: WorkflowModelSettingsCache
 }): WorkflowCards {
   const [choices, setChoices] = createSignal<ReadonlyMap<string, WorkflowCardChoices>>(new Map())
   return {
@@ -84,5 +91,7 @@ export function createWorkflowCards(deps: {
       void deps.client.dispatch({ type: "workflow.restart", workflowId: row.workflowId }).then((result) => { if (!result.ok) deps.report({ reason: result.error, variant: "error" }) })
     },
     openAgent: (sessionId, agent) => deps.openAgent(sessionId, workflowAgentOpenTarget(agent)),
+    configure: deps.configure,
+    models: deps.models,
   }
 }

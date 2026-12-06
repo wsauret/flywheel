@@ -86,8 +86,7 @@ export function createSessionAuthAdmission<Prepared>(deps: SessionAuthAdmissionD
 
   async function workflowProfile(workflowId: string): Promise<SessionAuthProfileSelection> {
     if (!deps.workflows) throw new Error("Workflow auth admission is unavailable")
-    const profile = await deps.workflows.snapshot(workflowId)
-    return { persistedId: profile.persistedId, effectiveId: profile.id }
+    return workflowAuthProfile(deps.workflows, workflowId)
   }
 
   return {
@@ -193,6 +192,12 @@ export function resolveSessionAuthProfile(
     throw new MissingAuthProfileError(effectiveId)
   }
   return { persistedId, effectiveId }
+}
+
+/** The profile that a workflow run and its agents run on. */
+export async function workflowAuthProfile(workflows: Pick<WorkflowAuthOwner, "snapshot">, workflowId: string): Promise<SessionAuthProfileSelection> {
+  const profile = await workflows.snapshot(workflowId)
+  return { persistedId: profile.persistedId, effectiveId: profile.id }
 }
 
 /** Materializes retirement with destination roles, or captures a missing legacy selection.

@@ -1,9 +1,10 @@
 import { createEffect, createMemo, createSignal, Index, on, onCleanup, Show, untrack } from "solid-js"
 import { parseWorkflowLink } from "../../../../src/protocol/client/session/session-links.js"
-import { workflowCard, workflowCardChoice, workflowCardCut, workflowCardHeaderParts, workflowCardNotice, workflowCardSettled, workflowPlanAbsence } from "../../../../src/protocol/client/work/workflow/workflow-card.js"
+import { workflowCard, workflowCardChoice, workflowCardCut, workflowCardHeaderParts, workflowCardNotice, workflowCardSettled, workflowPlanAbsence, workflowRunConfigurable } from "../../../../src/protocol/client/work/workflow/workflow-card.js"
 import { workflowCardControls, workflowResumeTitle } from "../../../../src/protocol/client/work/session-controls.js"
 import { workflowOutline } from "../../../../src/protocol/client/work/workflow/workflow-outline.js"
 import { workflowAgentOpenTarget } from "../../../../src/protocol/client/work/workflow/workflow-agent.js"
+import { workflowAgentRecord } from "../../../../src/protocol/client/work/workflow/workflow-model-settings.js"
 import type { BlockProps } from "../../app/transcript/blocks/blocks.js"
 import { WORKFLOW_TEXT_GLYPH } from "../../app/controls/icons.js"
 import { RowTime } from "../../app/transcript/reading/row-time.js"
@@ -23,7 +24,7 @@ export function WorkflowActivity(props: BlockProps) {
   const [reading, setReading] = createSignal<WorkflowReading>({ detail: undefined, view: undefined, live: [] })
   const key = () => JSON.stringify([props.sessionId, block()?.id])
   const choices = () => client.choices(key())
-  const surface = createMemo(() => ({ kind: "card" as const, status: block()?.status ?? "completed", hasChoices: choices() !== undefined, agentModels: true }),
+  const surface = createMemo(() => ({ kind: "card" as const, status: block()?.status ?? "completed", hasChoices: choices() !== undefined, agentModels: workflowRunConfigurable(block()?.status ?? "completed") }),
     undefined, { equals: (before, after) => {
       const a = workflowSurfaceReads(before)
       const b = workflowSurfaceReads(after)
@@ -49,12 +50,13 @@ export function WorkflowActivity(props: BlockProps) {
       ? workflowCard(workflowOutline(view, workflowCardCut(current.status), reading().live, reading().detail ?? undefined), { settled: workflowCardSettled(current.status), choices: choices() })
       : current?.card
   })
-  const sessions = createMemo(() => {
+  const agents = createMemo(() => {
     const view = reading().view
-    return new Map(view?.attemptsStatus === "loaded"
-      ? workflowOutline(view).phases.flatMap(phase => phase.agents.flatMap(agent => agent.sessionId === undefined ? [] : [[agent.agentNodeId, agent.sessionId] as const]))
-      : [])
+    return new Map(view?.attemptsStatus === "loaded" ? workflowOutline(view).phases.flatMap(phase => phase.agents.map(agent => [agent.agentNodeId, agent] as const)) : [])
   })
+  const sessions = createMemo(() => new Map([...agents()].flatMap(([agentNodeId, agent]) => agent.sessionId === undefined ? [] : [[agentNodeId, agent.sessionId] as const])))
+  // The pair of each agent that has not started, from its run's settings.
+  const pendingModel = (agentNodeId: string) => client.models.pendingLabel(reading().detail, agents().get(agentNodeId)?.definitionId)
   const roles = untrack(() => props.roleAssignments)
   const controls = () => {
     return workflowCardControls(workflowSurfaceReads(surface()).detail ? reading().detail : undefined, active(), block()?.status === "paused", reading().view)
@@ -85,11 +87,12 @@ export function WorkflowActivity(props: BlockProps) {
         </span><span class="agent-open">{"\u2197"}<span class="control-word"> Open</span></span>
       </button>
     </CardActionHeader>
-    <Show when={card()}>{shown => <WorkflowCard card={shown()} status={current().status} live={reading().live} choices={choices()} now={now} sessions={sessions()} roles={roles}
+    <Show when={card()}>{shown => <WorkflowCard card={shown()} status={current().status} live={reading().live} choices={choices()} now={now} sessions={sessions()} roles={roles} pendingModel={pendingModel}
       notice={workflowCardNotice(reading().detail, current(), shown())} onOpen={open} onAction={action => {
         const id = workflowId()
         if (id === undefined) return
         if (action.kind === "agent") client.open(id, { kind: "agent", ...workflowAgentOpenTarget(action) })
+        else if (action.kind === "configure") { const view = reading().view; client.configure(id, view?.attemptsStatus === "loaded" ? workflowAgentRecord(view.tree, action.agentNodeId) : undefined) }
         else if (action.kind === "followUp") client.open(id, { kind: "followUp" })
         else client.choose(key(), workflowCardChoice(choices(), action, card(), current().status))
       }} />}</Show>

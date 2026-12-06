@@ -53,22 +53,27 @@ const VIEW: LoadedWorkflowView = {
 }
 
 test("the full-size card names the run as its inline card does, lists every phase, moves its selection with the keys, opens a started agent and the agent of a phase of one agent, and folds and expands a phase", () => {
-  const mounted = fixture.mountCardScreen(VIEW)
+  const mounted = fixture.mountCardScreen(VIEW, {}, new Map([["review", "chosen-model low"]]))
   try {
     // The run's one name is its record's, never the workflow session's own title.
     assert.match(mounted.text(), /^Back to chatMap Run/)
     assert.match(mounted.text(), /plan[\s\S]*draft[\s\S]*review/)
-    assert.deepEqual(mounted.labels(), ["Interrupt", "Cancel"])
+    assert.deepEqual(mounted.labels(), ["Interrupt", "Cancel", "Models"])
+    // An agent that has not started names the pair it starts with.
+    assert.match(mounted.text(), /bchosen-model low/)
     // The selection starts on the first phase that runs.
     assert.match(mounted.selected()[0] ?? "", /draft/)
     mounted.key("ArrowDown")
     assert.match(mounted.selected()[0] ?? "", /a/)
     // A settled agent opens pinned.
     mounted.key("Enter")
-    // An agent that has not started opens nothing.
+    // An agent that has not started opens the run's model settings at it (PI-INTERACTION-170).
     mounted.key("ArrowDown")
     mounted.key("Enter")
     assert.deepEqual(mounted.opened, [{ kind: "agent", agentNodeId: "map:item:1:phase:1", follow: false }])
+    assert.deepEqual(mounted.configured, ["draft"])
+    mounted.click("Models")
+    assert.deepEqual(mounted.configured.at(-1), "workflow")
     // Left moves from an agent to its phase, then folds the phase; Right
     // expands it again.
     mounted.key("ArrowLeft")
@@ -99,7 +104,7 @@ test("the full-size card says why a changed definition stops the run and offers 
   })
   try {
     assert.match(drifted.text(), /The implement workflow cannot continue because its definition changed after it started\. These parts changed: the order of its phases\. Restore them, then press Resume, or start a new workflow\./)
-    assert.deepEqual(drifted.labels(), ["Resume"])
+    assert.deepEqual(drifted.labels(), ["Resume", "Models"])
   } finally { drifted.dispose() }
   const damaged = fixture.mountCardScreen({ ...VIEW, state: "paused" }, { admittedActions: ["workflow.restart", "workflow.delete"] })
   try {
@@ -137,6 +142,6 @@ test("the full-size card of saved progress that cannot be read keeps its header,
     assert.match(damaged.text(), /Interrupted · 17s/)
     assert.match(damaged.text(), /This workflow's saved progress cannot run\. Restart runs it again from its recorded request\./)
     assert.match(damaged.text(), /This workflow's plan is unavailable\./)
-    assert.deepEqual(damaged.labels(), ["Restart", "Cancel"])
+    assert.deepEqual(damaged.labels(), ["Restart", "Cancel", "Models"])
   } finally { damaged.dispose() }
 })

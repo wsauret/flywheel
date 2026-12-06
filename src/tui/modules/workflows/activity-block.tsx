@@ -7,7 +7,7 @@ import { StyledText, bg as stBg, bold as stBold, fg as stFg, type MouseEvent, ty
 import { useRenderer } from "@opentui/solid"
 import { useNavigateUri } from "@tui/context/navigation.js"
 import { parseWorkflowLink } from "../../../protocol/client/session/session-links.js"
-import { workflowCard, workflowCardChoice, workflowCardCut, workflowCardHeaderParts, workflowCardNotice, workflowCardSettled, workflowPlanAbsence, type WorkflowCardChoices, type WorkflowCardHeaderPart } from "../../../protocol/client/work/workflow/workflow-card.js"
+import { workflowCard, workflowCardChoice, workflowCardCut, workflowCardHeaderParts, workflowCardNotice, workflowCardSettled, workflowPlanAbsence, workflowRunConfigurable, type WorkflowCardChoices, type WorkflowCardHeaderPart } from "../../../protocol/client/work/workflow/workflow-card.js"
 import { workflowOutline } from "../../../protocol/client/work/workflow/workflow-outline.js"
 import { useWorkflowCards } from "./cards.js"
 import { createWorkflowServingLabels } from "./serving-labels.js"
@@ -63,12 +63,15 @@ export function WorkflowActivityBlock(props: AgentGroupBlockProps) {
   const cards = useWorkflowCards()
   const workflowId = () => parseWorkflowLink(props.block.linkUri)?.workflowId
   const choices = (): WorkflowCardChoices | undefined => cards?.choices(props.block.id)
-  const reads = () => workflowSurfaceReads({ kind: "card", status: props.block.status, hasChoices: choices() !== undefined })
-  const folds = () => reads().view
+  // While its run can still start an agent, the card holds the run's view
+  // for the model and the record of each agent that has not started; it
+  // folds the view only while it follows the run.
+  const reads = () => workflowSurfaceReads({ kind: "card", status: props.block.status, hasChoices: choices() !== undefined, agentModels: workflowRunConfigurable(props.block.status) })
+  const folds = () => reads().live
   // Each hold is keyed on the workflow it reads, not on the block: a release
   // empties the cache until a fresh read lands, so a hold renewed on every
   // block update would blank the card's live activity and controls.
-  const followedWorkflow = createMemo(() => folds() ? workflowId() : undefined)
+  const followedWorkflow = createMemo(() => reads().view ? workflowId() : undefined)
   createEffect(on(followedWorkflow, (id) => {
     if (id === undefined || cards === undefined) return
     const hold = cards.follow(id)
@@ -98,13 +101,18 @@ export function WorkflowActivityBlock(props: AgentGroupBlockProps) {
   })
   // Each agent line names the model that serves its agent, as the
   // full-size card does.
-  const modelLabel = cards === undefined ? undefined : createWorkflowServingLabels(() => outline(), cards)
+  const modelLabel = cards === undefined ? undefined : createWorkflowServingLabels(() => outline(), cards, { run: workflowRow, settings: cards.models })
   const workflowNotice = () => workflowCardNotice(workflowRow(), props.block, workflowCardModel())
   const onCardAction = (action: WorkflowCardAction): void => {
     // An agent opens over this chat, so its Back returns here.
     if (action.kind === "agent") {
       const id = workflowId()
       if (id !== undefined) cards?.openAgent(id, action)
+      return
+    }
+    if (action.kind === "configure") {
+      const id = workflowId()
+      if (id !== undefined) cards?.configure(id, action.agentNodeId)
       return
     }
     if (action.kind === "followUp") return

@@ -1,0 +1,143 @@
+import { createResource, createSignal, onCleanup, Show } from "solid-js"
+import { Key } from "@solid-primitives/keyed"
+
+import type { EffortOptionRow, ModelAssignmentRow, ModelOptionRow } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
+import { catalogRevision, readWorkflowModelSettings, workflowModelLabel, workflowModelSettingsEmptyText } from "../../../../../src/protocol/client/work/workflow/workflow-model-settings.js"
+import type { WorkflowSurface } from "../../../../../src/protocol/client/work/workflow/workflow-surface.js"
+import { actionKey } from "../../../client/action-key.js"
+import { describeFailure } from "../../../client/format/failure-message.js"
+import { EffortOptionList, ModelOptionList } from "../../../app/sheets/models/model-option-list.js"
+import { Sheet, SheetEmpty, SheetLoading, SheetRow } from "../../../app/sheets/sheet.js"
+import type { WebModuleClientHost } from "../../../web-module-client.js"
+import type { WorkflowReading } from "../inspection.js"
+
+type Page =
+  | { readonly kind: "records" }
+  | { readonly kind: "options"; readonly row: ModelAssignmentRow; readonly options: readonly ModelOptionRow[] }
+  | { readonly kind: "effort"; readonly row: ModelAssignmentRow; readonly options: readonly ModelOptionRow[]; readonly option: ModelOptionRow; readonly efforts: readonly EffortOptionRow[] }
+
+/** The model settings of one workflow run (PI-MODEL-042): each agent record
+ *  that the run declares, under its phase, with the pair it starts with and
+ *  whether the person or the workflow set it. Picking a record lists the
+ *  models that its seat can use as every picker lists them, with Inherit,
+ *  which clears the person's choice; picking a model asks for an effort when
+ *  the model offers a choice. The row of `definitionId` takes the focus when
+ *  the sheet opens. */
+export function WorkflowModelsSheet(props: {
+  readonly host: Pick<WebModuleClientHost, "connection" | "actions" | "report">
+  readonly workflowId: string
+  readonly definitionId?: string | undefined
+  /** Follows the run's held detail until the returned release. */
+  readonly inspect: (workflowId: string, listener: (reading: WorkflowReading) => void, surface: WorkflowSurface) => () => void
+  readonly onClose: () => void
+}) {
+  const scope = () => ({ kind: "workflow", workflowId: props.workflowId }) as const
+  const [page, setPage] = createSignal<Page>({ kind: "records" })
+  const [settings, { refetch }] = createResource(() => props.workflowId, (workflowId) => readWorkflowModelSettings(props.host.connection, workflowId))
+  let navigation = 0
+  onCleanup(() => { navigation += 1 })
+  // The rows follow the catalog of the run's profile while the sheet shows,
+  // which the run's detail publishes (PI-MODEL-046). The first revision is
+  // the one the first read answered with.
+  let revision: string | undefined
+  let discovering = false
+  onCleanup(props.inspect(props.workflowId, ({ detail }) => {
+    const auth = detail?.auth
+    if (!auth) return
+    if (!discovering) {
+      discovering = true
+      void props.host.connection.dispatch({ type: "auth.catalog.refresh", scope: { kind: "profile", profileId: auth.profile.id } }).catch(() => {})
+    }
+    const next = catalogRevision(auth)
+    if (revision !== undefined && next !== revision) void refetch()
+    revision = next
+  }, { kind: "settings" }))
+  const failed = (verb: string) => (cause: unknown) => props.host.report("warning", `Flywheel could not ${verb}: ${describeFailure(cause)}`)
+  const recordKey = (row: ModelAssignmentRow) => actionKey("workflows.model", `${props.workflowId}:${row.slot.roleId}`)
+  const optionKey = (row: ModelAssignmentRow, option: ModelOptionRow) => actionKey("workflows.model", `${props.workflowId}:${row.slot.roleId}:${option.model ?? ""}`)
+  const effortKey = (row: ModelAssignmentRow, option: ModelOptionRow, effort: EffortOptionRow["effort"]) => actionKey("workflows.model-effort", `${props.workflowId}:${row.slot.roleId}:${option.model ?? ""}:${String(effort)}`)
+
+  const openRecord = (row: ModelAssignmentRow) => {
+    void props.host.actions.run(recordKey(row), async () => {
+      const read = ++navigation
+      const options = await props.host.connection.query({ type: "modelOptions", scope: scope(), slot: row.slot })
+      if (read === navigation) setPage({ kind: "options", row, options })
+    }).catch(failed("list the models"))
+  }
+  // Saves to one record run in order. A save returns to the records, which
+  // read the run's settings again.
+  const save = (row: ModelAssignmentRow, option: ModelOptionRow, effort: EffortOptionRow["effort"]): Promise<boolean> =>
+    props.host.actions.runInOrder(actionKey("workflows.model-seat", `${props.workflowId}:${row.slot.roleId}`), effortKey(row, option, effort), async () => {
+      const read = ++navigation
+      try {
+        const result = await props.host.connection.dispatch({ type: "model.save_effort", scope: scope(), slot: row.slot, model: option.model, effort, expected: row.configured })
+        props.host.report(result.warning ? "warning" : "info", result.warning ?? `${row.label}: ${option.model === null ? "inherits the workflow's choice" : result.label}`)
+      } catch (cause) {
+        failed("change the model")(cause)
+      }
+      await refetch()
+      if (read === navigation) setPage({ kind: "records" })
+    })
+  const choose = (row: ModelAssignmentRow, options: readonly ModelOptionRow[], option: ModelOptionRow) => {
+    if (!option.selectable) return
+    if (option.model === null) { void save(row, option, null); return }
+    void props.host.actions.run(optionKey(row, option), async () => {
+      const read = ++navigation
+      // A concrete model takes a concrete effort in a run's settings.
+      const efforts = (await props.host.connection.query({ type: "effortOptions", scope: scope(), slot: row.slot, model: option.model }))
+        .filter((entry) => entry.selectable && entry.effort !== null)
+      if (read !== navigation) return
+      if (efforts.length > 1) { setPage({ kind: "effort", row, options, option, efforts }); return }
+      await save(row, option, efforts.find((entry) => entry.current)?.effort ?? efforts[0]?.effort ?? null)
+    }).catch(failed("list the efforts"))
+  }
+  /** Back goes one page up: from the efforts to the models, from the models to the records. */
+  const back = () => {
+    navigation += 1
+    const current = page()
+    setPage(current.kind === "effort" ? { kind: "options", row: current.row, options: current.options } : { kind: "records" })
+  }
+  let focused = false
+  const focusRow = (row: ModelAssignmentRow) => (element: HTMLElement) => {
+    if (focused || row.label !== props.definitionId) return
+    focused = true
+    queueMicrotask(() => element.focus())
+  }
+
+  const title = () => {
+    const current = page()
+    return current.kind === "records" ? "Models of this workflow" : current.kind === "options" ? `Model for ${current.row.label}` : `Effort for ${current.option.label}`
+  }
+  const optionsPage = () => { const current = page(); return current.kind === "options" ? current : undefined }
+  const effortPage = () => { const current = page(); return current.kind === "effort" ? current : undefined }
+  const shown = () => (settings.error === undefined ? settings.latest : undefined)
+  return (
+    <Sheet title={title()} place={page().kind} onClose={props.onClose}
+      tools={<Show when={page().kind !== "records"}><button class="ghost-text" onClick={back}>Back</button></Show>}>
+      <Show when={page().kind === "records"}>
+        <Show when={settings.error === undefined} fallback={<SheetEmpty>Could not read this workflow's models: {describeFailure(settings.error)}</SheetEmpty>}>
+          <Show when={shown()} fallback={<SheetLoading />}>
+            <Show when={(shown()?.phases.length ?? 0) > 0} fallback={<SheetEmpty>{workflowModelSettingsEmptyText(shown()!)}</SheetEmpty>}>
+              <div class="sheet-row-detail">Agents start on these. A running agent that inherits switches on its next request.</div>
+              <Key each={shown()?.phases ?? []} by={(phase) => phase.phaseId}>
+                {(phase) => <>
+                  <div class="sheet-section">{phase().phaseId}</div>
+                  <Key each={phase().rows} by={(row) => row.slot.roleId}>
+                    {(row) => <SheetRow label={row().label} value={workflowModelLabel(row())} detail={row().modelSource === "explicit" ? "Set by you" : "Set by the workflow"}
+                      rowRef={focusRow(row())} working={props.host.actions.working(recordKey(row()))} onClick={() => openRecord(row())} />}
+                  </Key>
+                </>}
+              </Key>
+            </Show>
+          </Show>
+        </Show>
+      </Show>
+      <Show when={optionsPage()}>
+        {(current) => <ModelOptionList options={current().options} working={(option) => props.host.actions.working(optionKey(current().row, option))} onChoose={(option) => choose(current().row, current().options, option)} />}
+      </Show>
+      <Show when={effortPage()}>
+        {(current) => <EffortOptionList efforts={current().efforts} working={(effort) => props.host.actions.working(effortKey(current().row, current().option, effort.effort))} onChoose={(effort) => { void save(current().row, current().option, effort.effort) }} />}
+      </Show>
+    </Sheet>
+  )
+}

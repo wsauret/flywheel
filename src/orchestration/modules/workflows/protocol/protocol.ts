@@ -22,6 +22,7 @@ import { BUDGET_FACT_TYPES } from "../../../session/runtime-facts/budget-project
 import { composeModuleServices, moduleServiceHandle } from "../../../../infra/definitions/modules/module-service.js"
 import type { ModuleWorkflowRuns } from "../../../module-contract/module-seams.js"
 import { resumeWithinDeadline } from "../../../session/control/resume-deadline.js"
+import { declaredAgentRecords } from "../../../../workflows/run/declared-agent-records.js"
 
 type WorkflowProtocolInputs = Parameters<ModuleWorkflowRuns["protocolServices"]>[0]
 const workflowProtocolService = moduleServiceHandle<{
@@ -206,6 +207,14 @@ export function createWorkflowsProtocol(services: Pick<ModuleProtocolServices, "
       async workflowViewSnapshot(query) {
         const snapshotPosition = services.snapshotPosition({ kind: "cursor", cursor: { scope: "workflow", domain: "workflow_view", workflowId: query.workflowId } })
         return { snapshotPosition, view: await viewProjection.snapshot(query.workflowId) }
+      },
+      // Settings for agents that have not started read the definition that
+      // the launch recorded, also before any agent of a record starts.
+      async "workflow.modelRecords"({ workflowId }) {
+        const runs = createWorkflowRunReader(services.projectionReader)
+        const run = await runs.read(workflowId)
+        if (!run) throw new Error(`Workflow not found: ${workflowId}`)
+        return { records: declaredAgentRecords(await runs.readDefinitionLineage(workflowId), run.workflowDefinitionId) }
       },
       async workflowLiveSnapshot(query) {
         const snapshotPosition = services.snapshotPosition({ kind: "cursor", cursor: { scope: "workflow", domain: "workflow_live", workflowId: query.workflowId } })

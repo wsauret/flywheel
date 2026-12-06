@@ -1,4 +1,4 @@
-import type { Accessor, JSX } from "solid-js"
+import type { Accessor, Component, JSX } from "solid-js"
 import type { RuntimeConnection } from "../../src/protocol/client/runtime/connection.js"
 import type { FrontendOutputBlock } from "../../src/protocol/runtime/app-service-types.js"
 import type { ClientViewState } from "./client/session/view-state.js"
@@ -16,6 +16,10 @@ export interface WebModuleClientHost {
   readonly session: RuntimeSession
   readonly selectSession: (id: string) => void
   readonly report: (severity: "info" | "warning", message: string) => void
+  /** Shows `sheet` where the client's sheets mount, in place of any other
+   *  sheet, until `closeSheet` or another sheet replaces it. */
+  readonly openSheet: (sheet: Component) => void
+  readonly closeSheet: () => void
 }
 
 export interface ConversationInput {

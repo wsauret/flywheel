@@ -22,10 +22,14 @@ export type ModelModalView =
 
 export interface ModelModalState {
   view: ModelModalView
-  scope: "session" | "defaults"
+  /** Whose settings the list edits: this tab's session, the profile's
+   *  defaults, or one workflow run's agent records. */
+  scope: "session" | "defaults" | "workflow"
   profileOwned?: boolean
   savedModel?: string
   subagent?: boolean
+  /** What a workflow run's settings say while they have no row. */
+  workflowEmpty?: string
   scopeToggleAvailable: boolean
   assignmentItems: readonly ModelAssignmentItem[]
   modelOptions: readonly ModelOptionRow[]

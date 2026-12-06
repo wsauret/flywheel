@@ -9,9 +9,11 @@ import { createElement, insert, nodes, textContent } from "../../../test-support
 import { workflowDetail } from "../../../../../tests/helpers/runtime-views.js"
 
 /** Mounts the passive aggregate card, with no selected session or session hold. */
-export function mountCardScreen(view: LoadedWorkflowView | undefined, overrides: Partial<WorkflowDetail> = {}) {
+export function mountCardScreen(view: LoadedWorkflowView | undefined, overrides: Partial<WorkflowDetail> = {}, pending?: ReadonlyMap<string, string>) {
   return createRoot(dispose => {
     const opened: WorkflowAgentViewTarget[] = []
+    /** The record of each agent, or the workflow, whose model settings opened. */
+    const configured: string[] = []
     const controls: { readonly workflowId: string; readonly control: string }[] = []
     const detail = workflowDetail({
       workflowId: "workflow", title: "Probe each surface", workflowDefinitionId: "probe", executionCwd: "/scratch",
@@ -19,12 +21,13 @@ export function mountCardScreen(view: LoadedWorkflowView | undefined, overrides:
       admittedActions: ["workflow.interrupt", "workflow.stop"], ...overrides,
     })
     const host = fakeWebModuleHost({ actions: fakeClientActions({ working: () => false }) })
-    const context: WorkflowsClient = { host, subscribe: () => Object.assign(() => {}, { update() {} }), open: (_id, target) => { if (target) opened.push(target) }, place: () => undefined, control: (workflowId, control) => { controls.push({ workflowId, control }) }, choices: () => undefined, choose() {} }
+    const context: WorkflowsClient = { host, subscribe: () => Object.assign(() => {}, { update() {} }), open: (_id, target) => { if (target) opened.push(target) }, place: () => undefined, control: (workflowId, control) => { controls.push({ workflowId, control }) }, choices: () => undefined, choose() {},
+      configure: (workflowId, definitionId) => { configured.push(definitionId ?? workflowId) }, models: { pendingLabel: (_run, definitionId) => definitionId === undefined ? undefined : pending?.get(definitionId) } }
     const root = createElement("root")
     insert(root, createComponent(WorkflowsProvider, { value: context, get children() { return <WorkflowCardScreen workflowId="workflow" reading={() => ({ detail, view, live: [] })} view={() => view} onOpen={target => opened.push(target)} onBack={() => {}} /> } }))
     const tree = () => nodes(root).find(node => node.properties.role === "tree")
     return {
-      opened, controls, dispose, text: () => textContent(root),
+      opened, controls, configured, dispose, text: () => textContent(root),
       selected: () => nodes(root).filter(node => node.properties["aria-selected"] === true).map(textContent),
       key(key: string) { const handler = tree()?.properties.onKeyDown; if (typeof handler !== "function") throw new Error("No tree"); handler({ key, preventDefault() {} }) },
       labels: () => nodes(root).filter(node => node.properties.class === "workflow-action").map(node => node.properties["aria-label"]),

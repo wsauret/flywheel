@@ -8,11 +8,12 @@ import { createKeyedListSelection } from "../../hooks/overlays/modals/create-key
 import { useListSelectionReveal } from "../../components/modal/scroll/use-list-selection-reveal.js"
 import type { RuntimeClient } from "../../../protocol/runtime/app-service-types.js"
 import { dispatchInterrupt, resumeMutation, resumeNotice, workflowCardControls, type ControlRefusal } from "../../../protocol/client/work/session-controls.js"
-import { workflowCard, workflowCardChoice, workflowCardNotice, workflowRunName, workflowRunState, type WorkflowCardChoices } from "../../../protocol/client/work/workflow/workflow-card.js"
+import { workflowCard, workflowCardChoice, workflowCardNotice, workflowRunConfigurable, workflowRunName, workflowRunState, type WorkflowCardChoices } from "../../../protocol/client/work/workflow/workflow-card.js"
 import { workflowOutline } from "../../../protocol/client/work/workflow/workflow-outline.js"
 import { workflowAgentOpenTarget, type WorkflowAgentTarget } from "../../../protocol/client/work/workflow/workflow-agent.js"
 import type { WorkflowInspection } from "./inspection.js"
 import { createWorkflowServingLabels, type WorkflowRoleReadings } from "./serving-labels.js"
+import type { WorkflowModelSettingsCache } from "../../../protocol/client/work/workflow/workflow-model-settings.js"
 import { formatElapsed, formatCostSplit } from "../../../protocol/client/format.js"
 import { activeTimeMs } from "../../../protocol/client/work/session-time.js"
 import { useTheme } from "@tui/context/theme.js"
@@ -22,7 +23,9 @@ import { workflowFullCardRows, type WorkflowCardAction, type WorkflowCardRow, ty
 import { hitsDrawnContent } from "@tui/terminal/content-hit.js"
 
 const NO_ROWS: WorkflowFullCardRows = { rows: [], bar: undefined }
-const CARD_VIEWER_KEYS = "↑↓ select · enter open · → expand · ← fold · esc back"
+/** The card's keys; `m` opens the run's model settings while its run can
+ *  still start an agent. */
+const cardViewerKeys = (models: boolean): string => `↑↓ select · enter open · ${models ? "m models · " : ""}→ expand · ← fold · esc back`
 import { bindStyledTextContent } from "@tui/context/find/reactive-text.js"
 import { displayWidth, shareWidth, truncateToWidth } from "@tui/terminal/text.js"
 import { Button } from "@tui/components/controls/button.js"
@@ -63,6 +66,10 @@ export interface WorkflowCardViewerProps extends WorkflowRoleReadings {
   readonly onOpenAgent: (target: WorkflowAgentTarget) => void
   /** Opens the follow-up conversation over this card. */
   readonly onOpenFollowUp: () => void
+  /** Opens the run's model settings, at the record of the agent of
+   *  `agentNodeId` when one is given. */
+  readonly onOpenModels: (agentNodeId?: string) => void
+  readonly models: WorkflowModelSettingsCache
   readonly showToast: (opts: { message: string; variant: "info" | "warning" | "error" | "success" }) => void
 }
 
@@ -90,7 +97,8 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
   const status = () => run().status
   const stateWord = () => run().label
   const outline = createMemo(() => { const loaded = view(); return loaded === undefined ? undefined : workflowOutline(loaded, stateWord(), live(), row() ?? undefined) })
-  const modelLabel = createWorkflowServingLabels(() => outline(), props)
+  const configurable = () => workflowRunConfigurable(status())
+  const modelLabel = createWorkflowServingLabels(() => outline(), props, { run: row, settings: untrack(() => props.models) })
   const [choices, setChoices] = createSignal<WorkflowCardChoices>()
   const card = createMemo(() => {
     const folded = outline()
@@ -163,6 +171,7 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
   const act = (action: WorkflowCardAction): void => {
     switch (action.kind) {
       case "agent": props.onOpenAgent(workflowAgentOpenTarget(action)); return
+      case "configure": props.onOpenModels(action.agentNodeId); return
       case "followUp": props.onOpenFollowUp(); return
       case "phase":
       case "counted":
@@ -184,6 +193,7 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
     const selected = selectedRow()
     switch (name) {
       case "escape": props.onClose(); return
+      case "m": if (configurable()) props.onOpenModels(); return
       case "up": move(-1); return
       case "down": move(1); return
       case "home": setChosenKey(keys()[0]); return
@@ -260,8 +270,13 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
         </scrollbox>
       </Show>
       <box height={1} flexShrink={0} />
-      <Show when={rows().bar}>{(bar) => <text ref={bindStyledTextContent(() => new StyledText([...bar().content(false)]))} wrapMode="none" overflow="hidden" flexShrink={0} />}</Show>
-      <box paddingLeft={2} flexShrink={0}><ModalFooter rows={[CARD_VIEWER_KEYS]} align="left" width={contentWidth() - 2} /></box>
+      {/* The run's model settings sit with its plan, so the header keeps
+          its room for the run's state and its controls. */}
+      <box flexDirection="row" flexShrink={0}>
+        <box flexGrow={1} minWidth={0}><Show when={rows().bar}>{(bar) => <text ref={bindStyledTextContent(() => new StyledText([...bar().content(false)]))} wrapMode="none" overflow="hidden" />}</Show></box>
+        <Show when={configurable()}><box flexShrink={0}><Button label="Models" onPress={() => props.onOpenModels()} /></box></Show>
+      </box>
+      <box paddingLeft={2} flexShrink={0}><ModalFooter rows={[cardViewerKeys(configurable())]} align="left" width={contentWidth() - 2} /></box>
     </box>
   </ModalFrame>
 }

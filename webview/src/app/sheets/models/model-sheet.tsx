@@ -1,18 +1,17 @@
-import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show, type Accessor } from "solid-js"
-import { Key } from "@solid-primitives/keyed"
+import { createEffect, createMemo, createResource, createSignal, on, onCleanup, Show } from "solid-js"
 import { CHAT_SLOT } from "../../../client/session/residents/active-model.js"
 import { isProfileModelRole } from "../../../../../src/protocol/auth/brief-role-id.js"
 import { summaryOf } from "../../../client/session/view-state.js"
 
-import type { EffortOptionRow, ModelAssignmentRow, ModelOptionRow, ModelTier } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
+import type { EffortOptionRow, ModelAssignmentRow, ModelOptionRow } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
 import { actionKey } from "../../../client/action-key.js"
 import { describeFailure } from "../../../client/format/failure-message.js"
 import { useClient } from "../../client-context.js"
 import { createModelCatalogRevision } from "./model-catalog.js"
 import { settingKeys, settingRowKey } from "../../../client/settings-actions.js"
 import { SettingRow, SheetSegment } from "../controls.js"
-import { ModelOptionDetail } from "./model-option-detail.js"
-import { Sheet, SheetEmpty, SheetLoading, SheetRow } from "../sheet.js"
+import { EffortOptionList, ModelOptionList } from "./model-option-list.js"
+import { Sheet, SheetEmpty, SheetLoading } from "../sheet.js"
 
 /** Model and effort: which model answers the transcript in view, a chat,
  *  a subagent, or a workflow agent, and how hard it tries (PI-INTERACTION-019).
@@ -26,14 +25,6 @@ import { Sheet, SheetEmpty, SheetLoading, SheetRow } from "../sheet.js"
  *  Effort travels with the model: the same seat at a different model may not
  *  offer the effort it currently holds, so the runtime is asked what is valid
  *  rather than the old value being carried over. */
-
-const TIERS: readonly { readonly tier: ModelTier | undefined; readonly title: string }[] = [
-  { tier: "default", title: "Default" },
-  { tier: "powerful", title: "Powerful" },
-  { tier: "mid", title: "Mid" },
-  { tier: "cheap", title: "Cheap" },
-  { tier: undefined, title: "Other" },
-]
 
 export function ModelSheet() {
   const client = useClient()
@@ -138,20 +129,6 @@ export function ModelSheet() {
     })
   }
 
-  const grouped = () => {
-    const options = visible()?.options ?? []
-    return TIERS
-      .map((group) => ({ ...group, options: options.filter((option) => (option.tier ?? undefined) === group.tier) }))
-      .filter((group) => group.options.length > 0)
-  }
-  const describe = (option: Accessor<ModelOptionRow>) => (
-    <ModelOptionDetail
-      providers={option().providers}
-      parts={[option().inheritModel !== undefined ? `inherits ${option().inheritModel}` : undefined, option().roleDefault === true ? "role default" : undefined, option().reason]}
-    />
-  )
-  const cost = (option: ModelOptionRow) => (option.cost?.input === undefined ? undefined : `$${option.cost.input.toFixed(2)}/M in`)
-
   return (
     <Sheet
       title={pending() === undefined ? heading() : `Effort for ${pending()!.option.label}`}
@@ -174,40 +151,12 @@ export function ModelSheet() {
                   </SettingRow>
                 </Show>
                 <Show when={visible()?.assignment?.savedModel}>{(saved) => <div class="sheet-section">Saved: {saved()}</div>}</Show>
-                <Show when={grouped().length > 0} fallback={<SheetEmpty>No models are available. Connect a provider first.</SheetEmpty>}>
-                  <Key each={grouped()} by={(group) => group.title}>
-                    {(group) => (
-                      <>
-                        <div class="sheet-section">{group().title}</div>
-                        <Key each={group().options} by={(option) => option.model}>
-                          {(option) => {
-                            const detail = describe(option)
-                            return (
-                              <SheetRow
-                                label={<>{option().current === true ? "✓ " : ""}{option().label}</>}
-                                detail={detail}
-                                value={cost(option())}
-                                tone={option().reason === undefined ? undefined : "warn"}
-                                working={client.actions.working(modelKey(option()))}
-                                disabled={!option().selectable}
-                                onClick={() => choose(option())}
-                              />
-                            )
-                          }}
-                        </Key>
-                      </>
-                    )}
-                  </Key>
-                </Show>
+                <ModelOptionList options={visible()?.options ?? []} working={(option) => client.actions.working(modelKey(option))} onChoose={choose} />
               </Show>
             }
           >
             {(chosen) => (
-              <For each={chosen().efforts}>
-                {(effort) => (
-                  <SheetRow label={<>{effort.current === true ? "✓ " : ""}{effort.label}</>} working={client.actions.working(effortKey(chosen().option, effort.effort))} onClick={() => { void save(chosen().option, effort.effort) }} />
-                )}
-              </For>
+              <EffortOptionList efforts={chosen().efforts} working={(effort) => client.actions.working(effortKey(chosen().option, effort.effort))} onChoose={(effort) => { void save(chosen().option, effort.effort) }} />
             )}
           </Show>
         </Show>

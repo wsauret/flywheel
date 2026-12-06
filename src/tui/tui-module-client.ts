@@ -9,6 +9,7 @@ import type { ShellSignals } from "./hooks/state/shell-state.js"
 import type { AgentGroupBlockProps } from "./transcript/output-blocks/agents/agent-group-block.js"
 import type { ChildPlaces } from "./child-viewer/create-child-viewer-opener.js"
 import type { BackgroundWorkTarget } from "../protocol/session/background-index-protocol-types.js"
+import type { WorkflowModelsTarget } from "./hooks/overlays/modals/model/use-model-modal.js"
 /** The shell lends modules its ordinary child-body and navigation capabilities. */
 export interface TuiModuleClientHost {
   readonly domains: ModuleDomainIntakes
@@ -26,6 +27,8 @@ export interface TuiModuleClientHost {
   readonly dispatchCommand: (text: string) => Promise<boolean>
   /** What an agent view's composer shares with the chat composer. */
   readonly composer: ViewerComposerHost
+  /** Opens the model settings of a workflow run over the screen. */
+  readonly openWorkflowModels: (target: WorkflowModelsTarget) => Promise<void>
 }
 export interface TuiModuleClient {
   readonly provide: (children: () => JSX.Element) => JSX.Element

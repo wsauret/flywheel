@@ -198,23 +198,29 @@ test("a queued workflow phase retains its row and cells when its agent starts", 
     const agent = mounted.elements().find(node => String(node.properties.class).includes("workflow-card-agent state-queued"))
     assert.ok(agent)
     const agentCells = [...agent.children]
+    // An agent that has not started opens the run's model settings at its
+    // record, and starts to open its own view once it starts (PI-INTERACTION-170).
     assert.equal(agent.tag, "button")
-    assert.equal(agent.properties["aria-disabled"], true)
-    assert.equal(agent.properties.tabindex, -1)
+    assert.equal(agent.properties["aria-disabled"], undefined)
+    assert.equal(agent.properties.tabindex, 0)
     const queuedClick = agent.properties.onClick
     assert.equal(typeof queuedClick, "function")
-    if (typeof queuedClick === "function") queuedClick({ stopPropagation() { assert.fail("queued rows must bubble to the inline card") } })
+    if (typeof queuedClick === "function") queuedClick({ stopPropagation() {} })
+    // The fixture's run publishes no view, so its records are unknown and
+    // the settings open at no row.
+    assert.deepEqual(mounted.configured(), ["workflow"])
     agent.focus()
     const cells = [...row.children]
     assert.match(String(row.properties.class), /state-queued/)
-    assert.equal(row.properties["aria-disabled"], true)
-    assert.equal(row.properties.tabindex, -1)
+    assert.equal(row.properties["aria-disabled"], undefined)
+    assert.equal(row.properties.tabindex, 0)
     const click = () => {
       const handler = row.properties.onClick
       assert.equal(typeof handler, "function")
       if (typeof handler === "function") handler({ stopPropagation() {} })
     }
     click()
+    assert.deepEqual(mounted.configured(), ["workflow", "workflow"])
     assert.deepEqual(mounted.selectedSessions(), [])
     mounted.setBlock({ ...block, card: card(true) })
     assert.ok(mounted.elements().includes(row), "starting the agent must not replace its phase row")
@@ -362,7 +368,7 @@ test("workflow summary publications keep their live subscription and label nodes
     mounted.setBlock({ ...block, status: "completed" })
     assert.equal(subscriptions, 1)
     assert.equal(releases, 0, "settlement updates the resident reading without disposing it")
-    assert.deepEqual(updates.at(-1), { kind: "card", status: "completed", hasChoices: false, agentModels: true })
+    assert.deepEqual(updates.at(-1), { kind: "card", status: "completed", hasChoices: false, agentModels: false })
     assert.ok(mounted.elements().includes(card), "settlement must keep the card mounted")
     assert.ok(mounted.elements().includes(bar), "settlement must not redraw the card from the start")
     assert.equal(mounted.elements().some(node => node.properties["aria-label"] === "Resume" || node.properties["aria-label"] === "Interrupt"), false, "settlement must not offer retained controls")

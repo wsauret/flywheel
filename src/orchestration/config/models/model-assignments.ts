@@ -463,7 +463,7 @@ function optionKey(row: Pick<FamilyOptionRow, "family" | "model">): string {
 }
 
 /** A recorded effort as a picker names it; an effort that no picker names reads as medium. */
-function coerceEffort(effort: string | undefined): ModelSelectionEffort {
+export function coerceEffort(effort: string | undefined): ModelSelectionEffort {
   if (effort === "low" || effort === "medium" || effort === "high" || effort === "xhigh" || effort === "max" || effort === "ultra") return effort;
   return "medium";
 }

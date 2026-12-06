@@ -349,6 +349,8 @@ export function App(props: AppProps) {
   const clients = props.modules.flatMap((module: WebModule) => module.createClient ? [module.createClient({
     state, connection: props.connection, actions: props.actions, session: props.session, report,
     selectSession: props.actions.selectSession,
+    openSheet: (component) => { navigation.clearModal(); setModuleSheet({ moduleId: module.id, sheet: component }) },
+    closeSheet,
   })] : [])
   const coversConversation = () => clients.some(client => client.coversConversation())
   const conversationInput = () => clients.map(client => client.input()).find(input => input !== undefined)

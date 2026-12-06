@@ -52,8 +52,10 @@ function effortCacheWarning(model: string | null): string {
 
 export function modalHelpRows(state: ModelModalState, modalWidth: number): readonly string[] {
   const compactForWidth = modalWidth <= 64
-  const resetLabel = compactForWidth ? "ctrl+r reset" : "ctrl+r reset defaults"
-  const confirmResetLabel = compactForWidth ? "ctrl+r again reset" : "ctrl+r again reset defaults"
+  // A workflow run's reset clears only the person's choices for the run.
+  const resetWhat = state.scope === "workflow" ? "clear your choices" : "reset defaults"
+  const resetLabel = compactForWidth ? "ctrl+r reset" : `ctrl+r ${resetWhat}`
+  const confirmResetLabel = compactForWidth ? "ctrl+r again reset" : `ctrl+r again ${resetWhat}`
   if (state.view.kind === "assignments") {
     const selected = state.assignmentItems[state.cursor]
     return actionHelpRows(state, "edit", resetLabel, confirmResetLabel, reviewerExpansionHelp(selected))

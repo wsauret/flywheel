@@ -43,6 +43,8 @@ export function ModelModal(props: ModelModalProps) {
   const assignments = createMemo(() => props.state.assignmentItems)
   const options = createMemo(() => props.state.modelOptions)
   const auth = createMemo(() => props.state.auth)
+  // One subscription for every row: a row reads a boolean, not the whole state.
+  const workflowScope = createMemo(() => props.state.scope === "workflow")
   const rows = createMemo(() => {
     const current = view()
     if (current.kind === "assignments") return assignmentRows(assignments())
@@ -100,7 +102,7 @@ export function ModelModal(props: ModelModalProps) {
               return current.kind === "model" && current.option.model !== null ? props.state.pendingEfforts.get(current.option.model) : undefined
             })
             const rowWidth = createMemo(() => rowContentWidth(row(), contentWidth()))
-            const rowContent = createMemo(() => rowText(row(), isSelected(), theme, rowWidth(), auth(), pendingEffort()))
+            const rowContent = createMemo(() => rowText(row(), isSelected(), theme, rowWidth(), auth(), pendingEffort(), workflowScope()))
             return (
               <box selectable={false} backgroundColor={isSelected() ? theme.backgroundElement : undefined} paddingLeft={rowPaddingLeft(row())} paddingRight={1} onMouseDown={() => selectRow(row(), index(), props.onSelect)}>
                 <text selectable={false} ref={(el: TextRenderable) => { createEffect(() => { el.content = rowContent() }) }} overflow="hidden" wrapMode="none" />
@@ -219,11 +221,11 @@ function selectRow(row: ModalRow, displayIndex: number, onSelect: (flatIndex: nu
 
 function emptyText(state: ModelModalState): string {
   if (state.view.kind === "models") return state.loading ? "Loading models..." : state.query ? "No matching models." : "No models available."
-  return state.loading ? "Loading model assignments..." : "No model assignments found."
+  return state.loading ? "Loading model assignments..." : state.workflowEmpty ?? "No model assignments found."
 }
 
-function rowText(row: ModalRow, selected: boolean, theme: TuiTheme, width: number, auth: ModelModalState["auth"], pendingEffort?: ModelSelectionEffort): StyledText {
-  if (row.kind === "assignment") return assignmentText(row.item, selected, theme, row.labelWidth, width, auth)
+function rowText(row: ModalRow, selected: boolean, theme: TuiTheme, width: number, auth: ModelModalState["auth"], pendingEffort?: ModelSelectionEffort, workflow = false): StyledText {
+  if (row.kind === "assignment") return assignmentText(row.item, selected, theme, row.labelWidth, width, auth, workflow)
   if (row.kind === "model-tier") return tierText(row.tier, theme)
   if (row.kind === "model") {
     return modelText(row.option, selected, theme, width, row.column, pendingEffort)
@@ -237,11 +239,18 @@ function tierText(tier: ModelOptionTier, theme: TuiTheme): StyledText {
   ])
 }
 
-function assignmentText(item: ModelAssignmentItem, selected: boolean, theme: TuiTheme, labelWidth: number, width: number, auth: ModelModalState["auth"]): StyledText {
+/** An assignment row. A row of a workflow run's settings also names who set
+ *  its pair: the person, or the workflow with the profile under it. */
+function assignmentText(item: ModelAssignmentItem, selected: boolean, theme: TuiTheme, labelWidth: number, width: number, auth: ModelModalState["auth"], workflow: boolean): StyledText {
   if (item.kind === "spacer") return new StyledText([stFg(theme.textSubtle)(" ")])
   if (item.kind === "heading") return new StyledText([stBold(stFg(theme.textMuted)(` ${item.title}`))])
   const markerWidth = item.disclosure === undefined ? 0 : 2
   const labelStyle = item.row.slot.roleId === "chat" ? "heading" : "plain"
+  if (workflow) {
+    const owner = item.row.modelSource === "explicit" ? " · set by you" : " · set by workflow"
+    const text = modelAssignmentText({ ...item.row, matchesInheritedPair: false }, selected, theme, labelWidth, width - displayWidth(owner), labelStyle, auth)
+    return new StyledText([...text.chunks, stFg(item.row.modelSource === "explicit" ? theme.primary : theme.textMuted)(owner)])
+  }
   const text = modelAssignmentText(item.row, selected, theme, labelWidth, width - markerWidth, labelStyle, auth)
   if (item.disclosure === undefined) return text
   return new StyledText([

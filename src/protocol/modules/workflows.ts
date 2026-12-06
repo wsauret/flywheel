@@ -3,7 +3,7 @@ import { RoleAssignmentSnapshotSchema } from "../../infra/providers/role-setting
 import { ToolPresentationSchema } from "../../infra/substrate/events/output-blocks.js"
 import { RuntimeAuthViewSchema } from "../auth/auth-status-protocol-schemas.js"
 import { ActivitySchema, ResumeResultSchema } from "../session/session-catalog-protocol-schemas.js"
-import { defineProtocolDomain, defineProtocolModule, defineProtocolMutation } from "../protocol-module.js"
+import { defineProtocolDomain, defineProtocolModule, defineProtocolMutation, defineProtocolQuery } from "../protocol-module.js"
 import type { FrontendWorkflowView, WorkflowLiveView, WorkflowTree } from "../session/workflow-view-protocol-types.js"
 import type { RuntimeWorkflowCursorIdentity } from "../runtime/runtime-ui-protocol-types.js"
 
@@ -136,6 +136,13 @@ const WorkflowLivePatchPayloadSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("workflow_live.changed"), agents: Schema.Array(WorkflowAgentLiveSchema), order: Schema.optionalKey(Schema.Array(Id)) }),
   Schema.Struct({ kind: Schema.Literal("workflow_live.removed") }),
 ])
+/** Each agent record that a run declares, once, in run order: the phase
+ *  that declares it and its record seat, which the model-assignment calls of
+ *  the run's workflow scope address. A client groups the records by phase
+ *  for the run's model settings (PI-MODEL-042). */
+const WorkflowModelRecordsSchema = Schema.Struct({
+  records: Schema.Array(Schema.Struct({ phaseId: Schema.String, definitionId: Schema.String, roleId: Schema.String })),
+})
 const BasicResult = Schema.Union([Schema.Struct({ ok: Schema.Literal(true) }), Schema.Struct({ ok: Schema.Literal(false), error: Schema.String })])
 const addressed = { workflowId: Id, targets: Schema.optionalKey(Schema.Array(Id)) }
 
@@ -176,6 +183,7 @@ export const workflowsProtocol = defineProtocolModule({
       view: { snapshot: (result) => result.view, patch: (payload, current) => payload.kind === "workflow_live.changed" ? foldWorkflowLiveChange(current, payload) : null },
     }),
   ],
+  queries: [defineProtocolQuery({ query: "workflow.modelRecords", input: { workflowId: Id }, result: WorkflowModelRecordsSchema, deadline: "control" })],
   mutations: [
     defineProtocolMutation({ type: "workflow.send", fields: { ...addressed, input: Schema.String }, result: BasicResult }),
     defineProtocolMutation({ type: "workflow.interrupt", fields: addressed, result: Schema.Struct({ kind: Schema.Literal("interrupt"), interrupted: Schema.Boolean, reason: Schema.optionalKey(Schema.String) }), refuse: (reason) => ({ kind: "interrupt" as const, interrupted: false, reason }) }),

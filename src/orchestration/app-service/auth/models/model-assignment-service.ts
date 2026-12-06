@@ -1,5 +1,6 @@
-import type { RoleAssignments } from "../../../session/metadata/schemas.js"
-import { type FirstPartyModuleSnapshot, workflowRunReader } from "../../../module-contract/module-catalog.js"
+import type { RoleAssignments, RoleAssignmentSnapshot } from "../../../session/metadata/schemas.js"
+import { type FirstPartyModuleSnapshot, workflowRunReader, workflowRunWriter } from "../../../module-contract/module-catalog.js"
+import { declaredAgentRecords } from "../../../../workflows/run/declared-agent-records.js"
 import { agentPersonas, installedPersonaRole } from "../../../session/metadata/frontend-attempts.js"
 import type { RuntimeModelRolesResult } from "../../../../protocol/auth/model-role-protocol-types.js"
 import { modelRoleAdmission, publishedModelRoles } from "./model-role-projection.js"
@@ -13,6 +14,7 @@ import {
   createModelAssignmentController,
   loadGlobalDefaultRoles,
   type RoleCaptureStore,
+  type RunSettingsStore,
 } from "../../../config/models/model-assignment-controller.js"
 import { ensureDurableChatSession } from "../../supervisor/actor/session-chat-durability.js"
 import type { DefinitionAvailabilityOwner } from "../../../config/policy/definition-availability.js"
@@ -55,7 +57,7 @@ export interface RuntimeModelAssignmentService {
 }
 
 interface RuntimeModelAssignmentServiceDeps {
-  readonly roleCaptureStore: RoleCaptureStore & Pick<SessionManager, "createChat" | "read">
+  readonly roleCaptureStore: RoleCaptureStore & Pick<SessionManager, "createChat" | "read" | "commitWorkflow">
   readonly sessionStore: Pick<SessionStore, "get">
   readonly projectRoot: string
   /** Supplies the admitted profile's immutable model catalogs and picker projection. */
@@ -132,7 +134,31 @@ export function createRuntimeModelAssignmentService(deps: RuntimeModelAssignment
       personas: agentPersonas(await runs.readDefinitionLineage(workflowId), installedPersonaRole(deps.availability.snapshot().definitionRevision.personas)),
     }
   }
-  const controller = async (scope: RuntimeModelAssignmentsQuery["scope"]) => {
+  // A workflow scope addresses only the record seats that its run declares,
+  // while the run can still start an agent: a run that is gone, deleted, or
+  // completed has none (PI-INTERACTION-022).
+  const workflowSeats = async (workflowId: string) => {
+    const runs = workflowRunReader(deps.eventStore)
+    const run = await runs.readOpen(workflowId)
+    if (!run) throw new Error(`This workflow has ended or no longer exists: ${workflowId}`)
+    const lineage = await runs.readDefinitionLineage(workflowId)
+    return {
+      roleIds: new Set(declaredAgentRecords(lineage, run.workflowDefinitionId).map(({ roleId }) => roleId)),
+      personas: agentPersonas(lineage, installedPersonaRole(deps.availability.snapshot().definitionRevision.personas)),
+    }
+  }
+  const controller = async (scope: RuntimeModelAssignmentsQuery["scope"], slots: readonly ModelSelectionSlot[] = []) => {
+    if (scope.kind === "workflow") {
+      const { roleIds, personas } = await workflowSeats(scope.workflowId)
+      const unknown = slots.find((slot) => !roleIds.has(slot.roleId))
+      if (unknown !== undefined) throw new Error(`This workflow declares no agent record with the seat ${unknown.roleId}`)
+      await prepareModelEligibility()
+      return createModelAssignmentController({
+        scope: { kind: "workflow", workflowId: scope.workflowId, roleCaptureStore: runSettingsStore(deps.eventStore, deps.roleCaptureStore), personas },
+        configDeps: configDeps(scope),
+        afterGlobalConfigWrite: deps.refreshConfig,
+      })
+    }
     await prepareModelEligibility()
     await ensureSessionScopeBacked(scope, deps)
     const manager: Pick<SessionManager, "read"> = deps.roleCaptureStore
@@ -159,15 +185,16 @@ export function createRuntimeModelAssignmentService(deps: RuntimeModelAssignment
 
   return {
     async loadAssignments(query) {
-      return (await controller(query.scope)).loadAssignments(assignable(query.slots))
+      const slots = assignable(query.slots)
+      return (await controller(query.scope, slots)).loadAssignments(slots)
     },
     async listModelOptions(query) {
       refuseTurnedOff(query.slot)
-      return (await controller(query.scope)).listModelOptions(query.slot)
+      return (await controller(query.scope, [query.slot])).listModelOptions(query.slot)
     },
     async listEffortOptions(query) {
       refuseTurnedOff(query.slot)
-      return (await controller(query.scope)).listEffortOptions(query.slot, query.model)
+      return (await controller(query.scope, [query.slot])).listEffortOptions(query.slot, query.model)
     },
     async saveEffort(command) {
       const { slot, model, effort, expected } = command
@@ -179,7 +206,7 @@ export function createRuntimeModelAssignmentService(deps: RuntimeModelAssignment
         return (await controller({ kind: "session", sessionId: command.scope.sessionId })).saveEffort(slot, model, effort, expected)
       }
       if (command.scope.kind !== "defaults-and-session") {
-        return (await controller(command.scope)).saveEffort(slot, model, effort, expected)
+        return (await controller(command.scope, [slot])).saveEffort(slot, model, effort, expected)
       }
       const defaults = await (await controller(DEFAULTS_SCOPE)).saveEffort(slot, model, effort, expected)
       // Effort-inherit on a concrete model has no session-snapshot
@@ -201,7 +228,7 @@ export function createRuntimeModelAssignmentService(deps: RuntimeModelAssignment
         return { rows: await (await controller({ kind: "session", sessionId: command.scope.sessionId })).resetDefaults(slots, admits, command.expected) }
       }
       if (command.scope.kind !== "defaults-and-session") {
-        return { rows: await (await controller(command.scope)).resetDefaults(slots, admits, command.expected) }
+        return { rows: await (await controller(command.scope, slots)).resetDefaults(slots, admits, command.expected) }
       }
       const rows = await (await controller(DEFAULTS_SCOPE)).resetDefaults(slots, admits, command.expected)
       try {
@@ -224,7 +251,7 @@ async function ensureSessionScopeBacked(
   scope: RuntimeModelAssignmentsQuery["scope"],
   deps: RuntimeModelAssignmentServiceDeps,
 ): Promise<void> {
-  if (scope.kind === "defaults" || await deps.roleCaptureStore.read(scope.sessionId)) return
+  if (scope.kind !== "session" || await deps.roleCaptureStore.read(scope.sessionId)) return
 
   const entry = deps.sessionStore.get(scope.sessionId)
   if (entry?.kind !== "chat") return
@@ -248,6 +275,45 @@ async function ensureSessionScopeBacked(
       projectionReader: deps.eventStore,
       eventWriter: deps.eventWriter,
     }, entry.conversationId)
+  }
+}
+
+/** The role store of one workflow run's settings, keyed by workflow id: a
+ *  write publishes the run's `roleAssignments` through the run writer, which
+ *  commits it only on the settings it read, so a write that a concurrent
+ *  commit overtook reads the run again and retries. */
+function runSettingsStore(reader: AsyncEventStateReadSurface, manager: Pick<SessionManager, "commitWorkflow">): RunSettingsStore {
+  const runs = workflowRunReader(reader)
+  const writer = workflowRunWriter(reader, (input) => manager.commitWorkflow(input))
+  const edit = async (workflowId: string, change: (roles: RoleAssignmentSnapshot) => RoleAssignmentSnapshot | null): Promise<boolean> => {
+    for (;;) {
+      let unchanged = false
+      const stored = await writer.update(workflowId, (current) => {
+        const roleAssignments = change(current.roleAssignments)
+        if (roleAssignments === null) unchanged = true
+        return roleAssignments && { ...current, roleAssignments }
+      })
+      if (stored) return true
+      if (unchanged) return false
+      if (!await runs.read(workflowId)) throw new Error(`Workflow not found: ${workflowId}`)
+    }
+  }
+  const removeRoleAssignments = (workflowId: string, roleIds: readonly string[]) => edit(workflowId, (roles) => {
+    if (!roleIds.some((roleId) => roles.overrides[roleId] !== undefined)) return null
+    return { ...roles, overrides: Object.fromEntries(Object.entries(roles.overrides).filter(([roleId]) => !roleIds.includes(roleId))) }
+  })
+  return {
+    read: async (workflowId) => {
+      const run = await runs.read(workflowId)
+      return run && { roleAssignments: run.roleAssignments }
+    },
+    updateRoleAssignment: (workflowId, roleId, assignment) =>
+      edit(workflowId, (roles) => ({ ...roles, overrides: { ...roles.overrides, [roleId]: assignment } })),
+    removeRoleAssignment: (workflowId, roleId) => removeRoleAssignments(workflowId, [roleId]),
+    removeRoleAssignments,
+    replaceRoleSnapshot: (workflowId, defaults, overrides = {}) => edit(workflowId, () => ({ defaults, overrides })),
+    // Registration writes a run's role assignments, so there is never one to capture.
+    captureRolesIfAbsent: async () => false,
   }
 }
 

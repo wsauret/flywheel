@@ -40,6 +40,9 @@ import { unusedProviderModelWrites } from "../../../helpers/provider-model-write
 import { diskAuthObservation } from "../../../helpers/profile-auth-observation.js"
 import { refusingEventWriter } from "../../../helpers/event-writer-doubles.js"
 
+/** These tests read no workflow run. */
+const NO_WORKFLOWS = { snapshot: async () => { throw new Error("no workflow runs") } }
+
 const temporaryDirectory = temporaryDirectories()
 /** Startup directories with an account home of the case, because user defaults and credentials that a case saves in the process-shared test home reach later test files of the same process. */
 function isolatedDirectories(dir: string) {
@@ -103,6 +106,7 @@ test.each(["cold", "stale"] as const)("reads %s eligibility without scheduling d
   const access = await profiles.acquireAccess({ createDefault: true })
   access.close()
   const readAdmission = createModelAssignmentReadAdmission({
+    workflows: NO_WORKFLOWS,
     userDataRoot: directories.userDataRoot,
     manager: { read: async () => null, captureAuthProfileIfAbsent: async () => false },
     authProfiles: profiles, materialize: async () => {}, prepareEligibility: preparation, runtimeConfig,
@@ -185,6 +189,7 @@ test("reads saved model, assignment, and effort options for defaults and session
   const plannedModels: string[] = []
   let lowerKeyResolutions = 0
   const readAdmission = createModelAssignmentReadAdmission({
+    workflows: NO_WORKFLOWS,
     materialize: async (id, profileId, expectedAuthProfileId) => {
       expect(id).toBe("chat-new")
       expect(expectedAuthProfileId).toBe("retired")
@@ -536,6 +541,7 @@ test("keeps connection conditions with the credential capture when a transient f
   })
   const runtimeConfig = await createRuntimeConfigOwner({ userDataRoot: directories.userDataRoot, configPath: join(dir, "flywheel.toml"), watch: false })
   const admission = createModelAssignmentReadAdmission({
+    workflows: NO_WORKFLOWS,
     userDataRoot: directories.userDataRoot,
     manager: {
       read: async () => { throw new Error("Default admission must not read a session") },

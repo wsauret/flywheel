@@ -10,6 +10,7 @@ export const noWorkflowCards: WorkflowCards = {
   follow: () => ({ release: () => {} }), view: () => undefined, live: () => [], hold: () => ({ release: () => {} }), row: () => undefined,
   choices: () => undefined, choose: () => {}, interrupt: () => {}, resume: () => {}, restart: () => {}, openAgent: () => {},
   roleView: () => undefined, ensureRoleViews: () => {},
+  configure: () => {}, models: { pendingLabel: () => undefined },
 }
 
 

@@ -24,11 +24,13 @@ const ModelAssignmentExpectedSchema = Schema.Union([
 const RuntimeModelAssignmentScopeSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("defaults") }),
   Schema.Struct({ kind: Schema.Literal("session"), sessionId: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("workflow"), workflowId: Schema.String }),
 ])
 const RuntimeModelAssignmentWriteScopeSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("defaults") }),
   Schema.Struct({ kind: Schema.Literal("session"), sessionId: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("defaults-and-session"), sessionId: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("workflow"), workflowId: Schema.String }),
 ])
 
 export const RuntimeModelAssignmentsQuerySchema = Schema.Struct({ scope: RuntimeModelAssignmentScopeSchema, slots: Schema.Array(ModelSelectionSlotSchema) })

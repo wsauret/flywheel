@@ -66,6 +66,8 @@ interface WorkflowCardTheme {
  *  follow-up conversation. */
 export type WorkflowCardAction =
   | { readonly kind: "agent"; readonly agentNodeId: string; readonly state: WorkflowAgentState }
+  /** Opens the run's model settings at the record of an agent that has not started. */
+  | { readonly kind: "configure"; readonly agentNodeId: string }
   | { readonly kind: "phase"; readonly key: string }
   | { readonly kind: "counted"; readonly key: string }
   | { readonly kind: "followUp" }
@@ -93,8 +95,9 @@ export interface WorkflowCardInput {
   readonly hovered: boolean
   readonly theme: WorkflowCardTheme
   /** The model and effort that serve an agent, by its agent node id, or
-   *  none while the agent has no session. A card without it names no model. */
-  readonly modelLabel?: ((agentNodeId: string) => string | undefined) | undefined
+   *  that an agent whose line `configures` starts with. A card without it
+   *  names no model. */
+  readonly modelLabel?: ((agentNodeId: string, configures: boolean) => string | undefined) | undefined
 }
 
 type PhaseLine = Extract<WorkflowCardLine, { readonly kind: "phase" }>
@@ -146,8 +149,8 @@ interface Layout {
  *  line, or the agent of a phase of one agent. A phase of several agents
  *  names none, so each agent line keeps its own model in place as its
  *  agents start. */
-function lineModel(agentNodeId: string | undefined, input: Pick<WorkflowCardInput, "modelLabel">): string {
-  return agentNodeId === undefined ? "" : input.modelLabel?.(agentNodeId) ?? ""
+function lineModel(line: Pick<PhaseLine | AgentLine, "agentNodeId" | "configures">, input: Pick<WorkflowCardInput, "modelLabel">): string {
+  return line.agentNodeId === undefined ? "" : input.modelLabel?.(line.agentNodeId, line.configures) ?? ""
 }
 
 /** A line's model in the layout's model column, which a card that names no
@@ -165,8 +168,16 @@ function columnWidth(texts: readonly string[]): number {
  *  agent lines expands or folds, and a phase of one agent, which has no
  *  agent line, opens its agent once it started. */
 function phaseAction(line: PhaseLine): WorkflowCardAction | undefined {
-  return line.toggles ? { kind: "phase", key: line.key }
-    : line.opens && line.agentNodeId !== undefined ? { kind: "agent", agentNodeId: line.agentNodeId, state: line.state } : undefined
+  if (line.toggles) return { kind: "phase", key: line.key }
+  return line.agentNodeId === undefined ? undefined : agentAction({ agentNodeId: line.agentNodeId, state: line.state, opens: line.opens, configures: line.configures })
+}
+
+/** What a selection of an agent does on either card: an agent that started
+ *  opens, and one that has not started opens the run's model settings at its
+ *  record (PI-INTERACTION-170). */
+function agentAction(line: Pick<AgentLine, "agentNodeId" | "state" | "opens" | "configures">): WorkflowCardAction | undefined {
+  if (line.opens) return { kind: "agent", agentNodeId: line.agentNodeId, state: line.state }
+  return line.configures ? { kind: "configure", agentNodeId: line.agentNodeId } : undefined
 }
 
 function phaseRow(line: PhaseLine, layout: Layout, input: WorkflowCardInput): WorkflowCardRow {
@@ -182,7 +193,7 @@ function phaseRow(line: PhaseLine, layout: Layout, input: WorkflowCardInput): Wo
     content: (hovered) => {
       // The identity column bounds a name only while the line holds more:
       // a name alone is cut only once the line is full.
-      const model = layout.modelWidth === 0 ? "" : lineModel(line.agentNodeId, input)
+      const model = layout.modelWidth === 0 ? "" : lineModel(line, input)
       const alone = quiet.length === 0 && line.chits === undefined && model === ""
       const identity = fitChunks(head(line.state, "phaseName", phaseTitle(line), 0, hovered && action !== undefined, theme), alone ? layout.inner : layout.identityWidth)
       const slots = Math.min(layout.slots.phase, layout.identityWidth - chunksWidth(identity) - 1)
@@ -197,15 +208,16 @@ function agentRow(line: AgentLine, layout: Layout, input: WorkflowCardInput, sho
   const { theme } = input
   const time = workflowCardTime(line, input.now)
   const right = time === "" ? [] : [stFg(theme.textMuted)(time)]
+  const action = agentAction(line)
   return {
     key: `agent:${line.agentNodeId}`,
-    ...(line.opens ? { action: { kind: "agent", agentNodeId: line.agentNodeId, state: line.state } as const } : {}),
+    ...(action === undefined ? {} : { action }),
     content: (hovered) => {
       const detail = showDetail ? detailChunks(line.detail, theme) : []
-      const model = layout.modelWidth === 0 ? "" : lineModel(line.agentNodeId, input)
+      const model = layout.modelWidth === 0 ? "" : lineModel(line, input)
       const identity = fitChunks([
         stFg(theme.borderSubtle)(`${layout.indent}${line.last ? "└" : "├"} `),
-        ...head(line.state, "agentName", line.label, 0, hovered && line.opens, theme),
+        ...head(line.state, "agentName", line.label, 0, hovered && action !== undefined, theme),
       ], detail.length === 0 && model === "" ? layout.inner : layout.identityWidth)
       return spread([...identity, stFg(theme.text)(" ".repeat(Math.max(0, layout.identityWidth - chunksWidth(identity))) + GAP), ...modelCell(model, layout, theme), ...detail], right, layout.inner, theme)
     },
@@ -266,7 +278,7 @@ function workflowCardRows(input: WorkflowCardInput): readonly WorkflowCardRow[] 
   ) + GAP.length)
   // The model column takes the same half, and gives way whole before an
   // identity is cut, so a model never pushes a name or a time off the line.
-  const modelColumn = columnWidth([...phases, ...agents].map(({ agentNodeId }) => lineModel(agentNodeId, input)))
+  const modelColumn = columnWidth([...phases, ...agents].map((line) => lineModel(line, input)))
   const layout: Layout = {
     inner: width - 4,
     slots,
@@ -380,7 +392,7 @@ export function workflowFullCardRows(input: WorkflowFullCardInput): WorkflowFull
   const slots = CHIT_SLOTS.terminalFull
   const phases = lines.filter((line): line is PhaseLine => line.kind === "phase")
   const agents = lines.filter((line): line is AgentLine => line.kind === "agent")
-  const model = ({ agentNodeId }: PhaseLine | AgentLine) => lineModel(agentNodeId, input)
+  const model = (line: PhaseLine | AgentLine) => lineModel(line, input)
   const roleShown = inner >= FULL_ROLE_WIDTH
   const titleWidth = columnWidth(phases.map(phaseTitle))
   const modelWidth = columnWidth(phases.map(model))
@@ -421,7 +433,7 @@ export function workflowFullCardRows(input: WorkflowFullCardInput): WorkflowFull
         const time = workflowCardTime(line, input.now)
         const right = [stFg(theme.textMuted)(`${pad(operations(line.operations), OPERATIONS_WIDTH, "start")}${pad(time, COUNT_WIDTH + 1 + TIME_WIDTH, "start")}`)]
         const key = `agent:${line.agentNodeId}`
-        const action = line.opens ? { kind: "agent" as const, agentNodeId: line.agentNodeId, state: line.state } : undefined
+        const action = agentAction(line)
         rows.push({
           key,
           phaseKey: line.phaseKey,

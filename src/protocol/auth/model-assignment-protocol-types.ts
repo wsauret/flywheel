@@ -107,7 +107,15 @@ export interface EffortOptionRow {
   inherit?: boolean
 }
 
-export type RuntimeModelAssignmentScope = { readonly kind: "defaults" } | { readonly kind: "session"; readonly sessionId: string }
+/** Where an assignment read or write applies: the profile's defaults, one
+ *  session's role snapshot, or one workflow run's settings. The workflow
+ *  scope addresses the record seats of the run's declared agent records
+ *  (refer to `briefAtRoleId`), and a write there is the person's choice for
+ *  every agent of that record that inherits it (PI-MODEL-042). */
+export type RuntimeModelAssignmentScope =
+  | { readonly kind: "defaults" }
+  | { readonly kind: "session"; readonly sessionId: string }
+  | { readonly kind: "workflow"; readonly workflowId: string }
 
 /** Scope for writes. The compound member applies the write to the global
  *  defaults and mirrors it into the named session's role snapshot, so the

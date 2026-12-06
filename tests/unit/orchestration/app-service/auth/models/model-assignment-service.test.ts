@@ -3,103 +3,28 @@ import { repoModules } from "../../../../../helpers/project-definitions.js"
 import { Redacted } from "effect"
 import { readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
-import type { AuthContext } from "../../../../../../src/infra/providers/auth/auth-context.js"
 import { asAsyncEventReadSurface } from "../../../../../../src/infra/substrate/store/event-store-types.js"
 import { authDir } from "../../../../../../src/infra/platform/files/paths.js"
-import { inMemoryEventReader } from "../../../../../helpers/in-memory-event-reader.js"
 import { createRuntimeModelAssignmentService } from "../../../../../../src/orchestration/app-service/auth/models/model-assignment-service.js"
 import { createAdmittedModelAssignmentService } from "../../../../../../src/orchestration/app-service/auth/models/model-assignment-admission.js"
 import { loadConfig } from "../../../../../../src/orchestration/config/loader.js"
 import { createRuntimeConfigOwner } from "../../../../../../src/orchestration/config/runtime-config-owner.js"
-import type { RoleAssignments } from "../../../../../../src/orchestration/session/metadata/schemas.js"
-import { temporaryDirectories, testDirectories } from "../../../../../helpers/directories.js"
-import { fakeModelInfos, fakeModelsClient, makeModelsClient, modelInfo } from "../../../../../helpers/model-tier-fixtures.js"
-import { chatEntry } from "../../app-service-doubles.js"
+import { testDirectories } from "../../../../../helpers/directories.js"
+import { fakeModelInfos, fakeModelsClient, modelInfo } from "../../../../../helpers/model-tier-fixtures.js"
 import { composeFirstPartyModules } from "../../../../../../src/orchestration/module-contract/module-composition.js"
 import { CONFIG_DEFAULTS } from "../../../../../../src/orchestration/config/schema/schema.js"
 import { captureRoleAssignments } from "../../../../../../src/orchestration/config/models/session-role-resolver.js"
 import { fakeListingClient } from "../../../../../helpers/fake-listing-client.js"
 
 import { defaultRoleSlots, roleSlot } from "../../../../../../src/orchestration/config/models/role-selection.js"
-import { authProviders } from "../../../../../helpers/auth-context.js"
-import { AVAILABLE_MODELS, availabilityOwner, EXPLORER, managerDouble, pickerEligibility, providerModelCatalogs, type ManagerDouble } from "../../model-assignment-service-fixtures.js"
+import { AVAILABLE_MODELS, availabilityOwner, EXPLORER, managerDouble, pickerEligibility, providerModelCatalogs } from "../../model-assignment-service-fixtures.js"
 import type { AgentDefinition } from "../../../../../../src/infra/definitions/agent-definition.js"
 import { testSessionAuthAdmission } from "../../../../../fixtures/runtime-supervisor-fixtures.js"
-import { refusingEventWriter } from "../../../../../helpers/event-writer-doubles.js"
 
-const temporaryDirectory = temporaryDirectories()
+import { ABSENT, AUTH, ASSIGNMENT_MODELS_CLIENT, DEFAULT_ROLES, FULL_AVAILABILITY, MODULES, SEEDED_CHAT, UNUSED_EVENT_READER, UNUSED_EVENT_WRITER, modelAssignmentHarness, transientChatStore } from "./_model-assignment-service-harness.js"
 
-const DEFAULT_ROLES = {
-  chat: { model: "gpt-5.5", effort: "medium", provider: "openai_api" },
-  "workflow-agent": { model: "gpt-5.5", effort: "high", provider: "openai_api" },
-} satisfies RoleAssignments
+const { temporaryDirectory, compoundService } = modelAssignmentHarness()
 
-const UNUSED_EVENT_READER = inMemoryEventReader([])
-
-const UNUSED_EVENT_WRITER = refusingEventWriter()
-
-function transientChatStore() {
-  return {
-    get: (id: string) => id === "chat-new"
-      ? chatEntry({ conversationId: "conv-new", description: "New Chat", outputBlocks: () => [] })
-      : undefined,
-  }
-}
-
-// The chat entry that every service of this file starts with, and the entry of a role with none.
-const SEEDED_CHAT = { kind: "value", value: { model: "gpt-5.5", effort: "medium" } } as const
-const ABSENT = { kind: "absent" } as const
-const MODULES = ["workflows", "skills", "subagents", "learning", "background-commands"] as const
-const FULL_AVAILABILITY = await availabilityOwner(MODULES)
-
-const AUTH: AuthContext = {
-  providers: authProviders({ apiKeys: { openai_api: "[redacted secret]" } }),
-  credentialLineages: {}, droppedCredentials: [],
-}
-
-const ASSIGNMENT_MODELS_CLIENT = makeModelsClient({
-  "gpt-5.5": modelInfo("openai", "gpt-5.5", "gpt", 5, 30, "2026-04-01"),
-  "gpt-5-mini": modelInfo("openai", "gpt-5-mini", "gpt-mini", 0.25, 2, "2026-04-01"),
-})
-
-async function compoundService(manager: ManagerDouble, prepareModelEligibility?: () => Promise<void>, availability = FULL_AVAILABILITY, eligibility = pickerEligibility(), moduleSelection = () => composeFirstPartyModules()) {
-  const dir = temporaryDirectory("flywheel-models-")
-  const directories = testDirectories(dir)
-  const configPath = join(dir, "flywheel.toml")
-  writeFileSync(configPath, '[profiles.default.roles.chat]\nmodel = "gpt-5.5"\neffort = "medium"\n')
-  const configOwner = await createRuntimeConfigOwner({ userDataRoot: directories.userDataRoot, configPath, watch: false })
-  const service = createRuntimeModelAssignmentService({
-    roleCaptureStore: manager,
-    sessionStore: transientChatStore(),
-    projectRoot: dir,
-
-    eventStore: asAsyncEventReadSurface(UNUSED_EVENT_READER),
-    eventWriter: UNUSED_EVENT_WRITER,
-    availability,
-    moduleSelection,
-    config: () => configOwner.snapshot().config,
-    refreshConfig: async () => (await configOwner.refresh()).config,
-    materializeDefaults: async () => DEFAULT_ROLES,
-    prepareModelEligibility,
-    configDepsForScope: () => ({
-      userDataRoot: directories.userDataRoot,
-      authDirectory: () => authDir(directories.userDataRoot, "default"),
-      authProfileId: () => "default",
-      resolveKey: async () => undefined,
-      moduleSelection,
-      configPath,
-      config: CONFIG_DEFAULTS,
-      auth: AUTH,
-      availableModels: new Map([...AVAILABLE_MODELS].map(([family, models]) => [family, new Set([...models].filter((model) => eligibility.has(model)))])),
-      providerModelEligibility: () => eligibility,
-      providerModelCatalogs,
-      listingClient: fakeListingClient(AVAILABLE_MODELS),
-      modelsClient: ASSIGNMENT_MODELS_CLIENT,
-      modelInfos: ASSIGNMENT_MODELS_CLIENT.modelInfos,
-    }),
-  })
-  return { service, configPath, configOwner }
-}
 
 test("waits for provider-model eligibility before loading assignments", async () => {
   const gate = Promise.withResolvers<void>()

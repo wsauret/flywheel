@@ -41,6 +41,7 @@ async function renderCard(view: LoadedWorkflowView, row: { readonly admittedActi
   const render = await testRender(() => <ThemeProvider mode="dark"><TickPoolProvider>
     <WorkflowCardViewer workflowId="child" inspectWorkflow={() => ({ detail: () => detail, view: shown, live: () => [] })} input={input} active={() => true}
       roleView={() => undefined} ensureRoleViews={() => {}}
+      models={{ pendingLabel: () => undefined }} onOpenModels={(agentNodeId) => events.push(`models:${agentNodeId ?? ""}`)}
       appService={{ dispatch: runtimeDispatch({ "workflow.restart": async (command) => { dispatched.push(command); return { ok: true } } }) }}
       title={(id) => id === "parent" ? "Fanout-fail" : undefined}
       onClose={() => events.push("close")} onOpenAgent={(target) => events.push(target)} onOpenFollowUp={() => events.push("follow-up")} showToast={() => {}} {...props} />
@@ -156,6 +157,33 @@ describe("workflow full-size card", () => {
       expect(frame()).toContain("▸ ● implement")
     } finally { clock.mockRestore(); intervals.mockRestore() }
   })
+  it("names the pair that an agent that has not started starts with, and opens the run's model settings at it (PI-INTERACTION-170)", async () => {
+    const view = mapRun()
+    // Item c of implement waits for its turn.
+    const waiting = view.tree.nodes.filter((node) => node.kind === "agent" && node.label === "Implement")[2]
+    if (waiting?.kind !== "agent") throw new Error("the run has no agent that waits")
+    const asked: string[] = []
+    const { frame, key, selected, events } = await renderCard(view, {}, { models: { pendingLabel: (run, definitionId) => {
+      if (definitionId !== waiting.definitionId || !run) return undefined
+      asked.push(run.workflowId)
+      return "chosen-model low"
+    } } })
+    expect(asked).toContain("child")
+    expect(frame()).toMatch(/└ ○ c\s+chosen-model low/)
+    while (!/▸ +└ ○ c/.test(selected())) await key("down")
+    await key("return")
+    expect(events.at(-1)).toBe(`models:${waiting.id}`)
+  })
+
+  it("opens the run's model settings from its Models control", async () => {
+    const { render, events } = await renderCard(mapRun())
+    const y = render.captureCharFrame().split("\n").findIndex((line) => line.includes("Models"))
+    const x = render.captureCharFrame().split("\n")[y]?.indexOf("Models") ?? -1
+    await render.mockMouse.click(x + 1, y)
+    await render.flush()
+    expect(events.at(-1)).toBe("models:")
+  })
+
   it("names the chat to go back to, the workflow, and its controls, lists every phase and every agent of a running phase, and pins the plan bar and the keys", async () => {
     const { frame, render } = await renderCard(mapRun())
     // The run's name that its view carries names it, as its inline card
@@ -168,13 +196,13 @@ describe("workflow full-size card", () => {
     expect(sameColor(span("c")!.fg, resolvedTheme.agentName)).toBe(true)
     expect(frame()).toMatch(/✓ plan[\s\S]*implement[\s\S]*├ ✗ a[\s\S]*├ ● b[\s\S]*└ ○ c[\s\S]*review[\s\S]*tail/)
     expect(frame()).toMatch(/done · 1 running · 1 failed/)
-    expect(frame()).toContain("↑↓ select · enter open · → expand · ← fold · esc back")
+    expect(frame()).toContain("↑↓ select · enter open · m models · → expand · ← fold · esc back")
   })
 
   it("wraps the keys whole onto more lines in a 40 column terminal (PI-INTERACTION-192)", async () => {
     const { frame } = await renderCard(mapRun(), {}, {}, 40)
     expect(frame()).toContain("↑↓ select · enter open")
-    expect(frame()).toContain("→ expand · ← fold · esc back")
+    expect(frame()).toContain("m models · → expand · ← fold")
     expect(frame()).toContain("╰")
   })
 

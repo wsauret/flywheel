@@ -44,6 +44,21 @@ export function workflowAgentOpens(agent: { readonly state: WorkflowAgentState; 
   return agent.startedAt !== undefined || (!notStarted(agent.state) && agent.state !== "skipped")
 }
 
+/** Whether a person can still choose the model and effort of a run's
+ *  agents: a failed or paused run can resume, but a completed run is
+ *  history (PI-INTERACTION-022), and a cancelled or stopped one starts none
+ *  of the agents it has not started. */
+export function workflowRunConfigurable(status: CardStatus): boolean {
+  return status !== "completed" && status !== "stopped" && status !== "cancelled"
+}
+
+/** Whether a selection of an agent opens the run's model settings at its
+ *  record: an agent that has not started, while its run can still start
+ *  it (PI-INTERACTION-170). */
+function workflowAgentConfigures(agent: { readonly state: WorkflowAgentState; readonly startedAt?: number }, status: CardStatus): boolean {
+  return workflowRunConfigurable(status) && notStarted(agent.state) && !workflowAgentOpens(agent)
+}
+
 function firstLine(text: string): string {
   return text.split("\n", 1)[0]?.trim() ?? ""
 }
@@ -383,7 +398,7 @@ export function workflowCard(outline: WorkflowOutline, options: { readonly settl
       // A counted line that would stand for one agent shows that agent.
       const lines = agents.length - (lineCounts[index] ?? 0) === 1 ? agents.length : lineCounts[index] ?? 0
       const hidden = whole ? agents.slice(lines) : []
-      const own = phase.form === "single" ? phase.agents.filter(({ attemptId }) => attemptId !== undefined) : agents.slice(0, lines)
+      const own = phase.form === "single" ? phase.agents : agents.slice(0, lines)
       const units = phaseUnits(phase)
       const detail = settled || settledState(phase.state) ? phaseDetail(phase, cut, size === "full") : undefined
       const names = size === "full" ? detail === undefined && phase.form === "parallel" && notStarted(phase.state)
@@ -474,6 +489,9 @@ export type WorkflowCardLine =
      *  opens once it started. */
     readonly agentNodeId?: string
     readonly opens: boolean
+    /** Whether a selection of the phase opens the model settings of the
+     *  agent of a phase of one agent, which has not started. */
+    readonly configures: boolean
     /** The full-size card's operations of the agent of a phase of one agent. */
     readonly operations?: number
   }
@@ -490,6 +508,9 @@ export type WorkflowCardLine =
     /** The last line under its phase, which the tree draws with `└`. */
     readonly last: boolean
     readonly opens: boolean
+    /** Whether a selection opens the model settings at the agent's record,
+     *  because the agent has not started. */
+    readonly configures: boolean
     /** The full-size card's figures: the agent's seat, which names its
      *  brief, persona, model, and effort, and its operations. */
     readonly seat?: WorkflowAgentSeat
@@ -528,6 +549,7 @@ function phaseLine(phase: CardPhase, input: { readonly status: CardStatus; reado
   const chits = input.settled || units === undefined || phase.agentCount === undefined ? undefined : { ...units, total: phase.agentCount }
   const count = phase.agentCount === undefined || units === undefined || (input.full && chits === undefined) ? undefined : phase.agentCount === 0 ? "0 targets" : `${units.done}/${phase.agentCount}`
   const agent = phase.form === "single" ? phase.agents?.[0] : undefined
+  const toggles = phase.form !== "single" && (phase.agentCount ?? 0) > 0
   const own = agent?.attemptId === undefined || state !== "running" ? undefined : input.live.get(agent.attemptId)
   const activity = own?.activity
   const detail = phase.agentNames !== undefined ? undefined : phase.detail
@@ -551,9 +573,10 @@ function phaseLine(phase: CardPhase, input: { readonly status: CardStatus; reado
     ...(activity === undefined ? {} : { activity }),
     ...activeTime(phase),
     ...(input.choice === undefined ? {} : { choice: input.choice }),
-    toggles: phase.form !== "single" && (phase.agentCount ?? 0) > 0,
+    toggles,
     ...(agent === undefined ? {} : { agentNodeId: agent.agentNodeId }),
     opens: agent !== undefined && workflowAgentOpens(agent),
+    configures: !toggles && agent !== undefined && workflowAgentConfigures(agent, input.status),
     ...(phase.form === "single" && input.outline?.agents[0]?.operations !== undefined ? { operations: input.outline.agents[0].operations } : {}),
   }
 }
@@ -600,6 +623,7 @@ export function workflowCardLines(card: WorkflowCard, input: {
         ...activeTime(agent),
         last: index === agents.length - 1 && phase.agentsMore === undefined,
         opens: workflowAgentOpens(agent),
+        configures: workflowAgentConfigures(agent, input.status),
         ...(outlined?.seat === undefined ? {} : { seat: outlined.seat }),
         ...(outlined?.operations === undefined ? {} : { operations: outlined.operations }),
       })

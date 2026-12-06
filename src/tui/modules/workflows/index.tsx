@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import { createSignal, type JSX } from "solid-js"
+import { createEffect, createRoot, createSignal, untrack, type JSX } from "solid-js"
 import { Schema } from "effect"
 import type { TuiModule } from "../../tui-module.js"
 import type { TuiModuleClient, TuiModuleClientHost } from "../../tui-module-client.js"
@@ -11,6 +11,9 @@ import type { SessionSurface } from "../../hooks/state/sessions/create-session-s
 import { viewerLinkNavigator } from "../../child-viewer/create-child-viewer-opener.js"
 import { createWorkflowCards, WorkflowCardsProvider } from "./cards.js"
 import { createWorkflowInspection } from "./inspection.js"
+import { createReactiveWorkflowModelSettings } from "./serving-labels.js"
+import { catalogRevision, workflowAgentRecord } from "../../../protocol/client/work/workflow/workflow-model-settings.js"
+import type { RuntimeAuthView } from "../../../protocol/auth/auth-status-protocol-types.js"
 import { WorkflowAgentViewer, type WorkflowAgentViewerTarget } from "./agent-viewer.js"
 import { WorkflowCardViewer, createWorkflowCardViewerInput } from "./card-viewer.js"
 import { WorkflowActivityBlock } from "./activity-block.js"
@@ -23,11 +26,50 @@ const Route = Schema.Struct({
 })
 const decodeRoute = Schema.decodeUnknownSync(Route, { onExcessProperty: "error" })
 
+/** Holds the run's detail while its model settings show, and calls
+ *  `published` with each new catalog revision of the auth of its profile,
+ *  which the detail publishes (PI-MODEL-046). Background discovery for the
+ *  profile starts once the profile is known. The settings rows read the
+ *  eligibility that each query prepares, so nothing waits for the detail. */
+function observeRunCatalog(host: Pick<TuiModuleClientHost, "domains" | "client">, workflowId: string, published: (auth: RuntimeAuthView) => void) {
+  const hold = host.domains.workflow_detail.retain(workflowId)
+  let revision: string | undefined
+  let discovering = false
+  const stop = createRoot((dispose) => {
+    createEffect(() => {
+      const auth = host.domains.workflow_detail.view(workflowId)?.auth
+      if (!auth) return
+      untrack(() => {
+        if (!discovering) {
+          discovering = true
+          void host.client.dispatch({ type: "auth.catalog.refresh", scope: { kind: "profile", profileId: auth.profile.id } }).catch(() => {})
+        }
+        const next = catalogRevision(auth)
+        if (next === revision) return
+        revision = next
+        published(auth)
+      })
+    })
+    return dispose
+  })
+  return { ready: Promise.resolve(), dispose: () => { stop(); hold.release() } }
+}
+
 function createWorkflowClient(host: TuiModuleClientHost): TuiModuleClient {
+  const models = createReactiveWorkflowModelSettings(host.client)
+  /** Opens a run's model settings, with the row of `definitionId` selected. */
+  const openModels = (workflowId: string, definitionId?: string): void => {
+    void host.openWorkflowModels({ workflowId, ...(definitionId === undefined ? {} : { definitionId }), observeCatalog: (published) => observeRunCatalog(host, workflowId, published) })
+  }
+  const configure = (workflowId: string, agentNodeId: string): void => {
+    const view = host.domains.workflow_view.view(workflowId)
+    openModels(workflowId, view?.attemptsStatus === "loaded" ? workflowAgentRecord(view.tree, agentNodeId) : undefined)
+  }
   const cards = createWorkflowCards({
     views: host.domains.workflow_view, live: host.domains.workflow_live, details: host.domains.workflow_detail, roles: host,
     client: host.client, report: (refusal) => host.showToast({ message: refusal.reason, variant: refusal.variant }),
     openAgent: (id, target) => openAgent(id, { kind: "agent", ...target }),
+    configure, models,
   })
   const provide = (children: () => JSX.Element) => <WorkflowCardsProvider value={cards}>{children()}</WorkflowCardsProvider>
   const shared = () => ({
@@ -38,7 +80,8 @@ function createWorkflowClient(host: TuiModuleClientHost): TuiModuleClient {
     const [handle, setHandle] = createSignal<ViewerHandle>()
     const input = createWorkflowCardViewerInput()
     const opened = host.viewerLayer.push(() => <WorkflowCardViewer {...shared()} workflowId={workflowId}
-      roleView={host.roleView} ensureRoleViews={host.ensureRoleViews}
+      roleView={host.roleView} ensureRoleViews={host.ensureRoleViews} models={models}
+      onOpenModels={(agentNodeId) => agentNodeId === undefined ? openModels(workflowId) : configure(workflowId, agentNodeId)}
       input={input} active={() => handle()?.isActive() ?? false} onClose={() => handle()?.close()} showToast={host.showToast}
       onOpenAgent={(target) => openAgent(workflowId, { kind: "agent", ...target }, opened)} onOpenFollowUp={() => openAgent(workflowId, { kind: "followUp" }, opened)} />,
     { onKey: input.onKey, route: { kind: "module", moduleId: "workflows", route: { workflowId } } })
