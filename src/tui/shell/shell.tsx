@@ -9,6 +9,8 @@ import { ToastDisplay } from "@tui/components/notices/toast-display"
 import { NavigationProvider } from "@tui/context/navigation.js"
 import { SubagentControlsProvider } from "@tui/context/subagent-controls.js"
 import { ClientExtensionsProvider } from "@tui/context/client-extensions.js"
+import { QuestionImagesProvider } from "@tui/context/attachment-images.js"
+import { questionImageReads } from "../../protocol/client/chat/questions/question-images.js"
 import { useTheme } from "@tui/context/theme"
 import { useTickPool } from "@tui/context/tick-pool-context"
 import { useToast } from "@tui/context/toast"
@@ -31,7 +33,7 @@ import { createTerminalPresence } from "../hooks/foreground/create-terminal-pres
 import { createFindBar } from "../transcript/output-window/create-find-bar.js"
 import { FindBar } from "../transcript/output-window/find-bar.js"
 import { createSessionProcessControls } from "../hooks/sessions/create-session-process-controls.js"
-import { startSessionChangesWhenReady } from "../hooks/state/create-session-changes.js"
+import { startWhenReady } from "../hooks/state/start-when-ready.js"
 import type { SettingsOperations } from "../hooks/state/create-settings-store.js"
 import { createLateBinding } from "../hooks/wiring/late-binding.js"
 import { createShellState, ShellStateProvider, useShellState } from "../hooks/state/shell-state.js"
@@ -134,7 +136,7 @@ function ShellLayout(props: FlywheelShellProps) {
   onCleanup(() => renderer.off("frame", afterFrame))
   const ready = () => firstFrame() && signals.startupStatus() === null
   // eslint-disable-next-line solid/reactivity -- the helper tracks readiness in its owned effect
-  startSessionChangesWhenReady(ready, services.startDeferredReadings)
+  startWhenReady(ready, services.startDeferredReadings)
   const processControls = createSessionProcessControls({ appService, signals, showToast: services.showToast })
   const transcriptLayout = createTranscriptLayoutCache(() => signals.sessionCatalogRows().filter((row) => row.lifecycleState === "active").length)
   const setup = createMemo(() => providerSetup(signals.auth()))
@@ -185,7 +187,10 @@ function ShellLayout(props: FlywheelShellProps) {
   const releaseInstall = attach.kind === "relay" ? from<ReleaseInstall | undefined>((set) => attach.install.subscribe((install) => set(install))) : () => undefined
   const runtimeFault = createMemo(() => { const health = signals.runtimeHealth(); return health.kind === "healthy" ? null : tuiFaultNotice(runtimeFaultCopy(health, faultReach(attach, releaseInstall())), health, { client: appService, clipboard, showToast: toast.show }) })
 
+  const questionImages = questionImageReads(appService)
+
   return (
+    <QuestionImagesProvider value={questionImages}>
     <SubagentControlsProvider value={subagentControls}><NavigationProvider value={navigation.navigateUri}>
     <ClientExtensionsProvider value={navigation.moduleClients}>{navigation.modules.provide(() => <>
     <box width={dimensions().width} height={dimensions().height} flexDirection="column" backgroundColor={themeContext.baseBackground}
@@ -241,5 +246,6 @@ function ShellLayout(props: FlywheelShellProps) {
     <OverlayHost clipboard={clipboard} />
     </>)}</ClientExtensionsProvider>
     </NavigationProvider></SubagentControlsProvider>
+    </QuestionImagesProvider>
   )
 }

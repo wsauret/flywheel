@@ -32,23 +32,42 @@ export function resolveQuestionAnswer(question: FrontendQuestionEntry, state: Na
   return { kind: "choice", selections, text: formatQuestionChoiceAnswer(question, selections) }
 }
 
+/** An image of a choice the person picked, by the choice that showed it. */
+interface QuestionRecordImage {
+  readonly choiceId: string
+  readonly label: string
+  readonly image: NonNullable<FrontendQuestionEntry["image"]>
+}
+
 /** One row of the transcript's record of a resolved question. Mirrors the
  *  TUI: the question's title where a tool name goes, the answer as the detail,
- *  and a question the person cancelled or skipped ending as an error row. */
+ *  and a question the person cancelled or skipped ending as an error row. An
+ *  answered row carries the images of the choices picked, in the order they
+ *  were picked; `question` is the question's index in its block, which
+ *  addresses those images. */
 export interface QuestionRecordRow {
   readonly id: string
+  readonly question: number
   readonly title: string
   readonly detail: string
   readonly status: "completed" | "error"
+  readonly images: readonly QuestionRecordImage[]
 }
 
 export function questionRecordRows(block: FrontendQuestionBlock): QuestionRecordRow[] {
   return block.questions.map((question, index) => {
     const record = questionRecordState(block, question.question)
-    const row = { id: `${block.toolUseId}#q${index}`, title: question.header ?? question.question }
-    if (record.kind === "answered") return { ...row, detail: record.text, status: "completed" }
+    const row = { id: `${block.toolUseId}#q${index}`, question: index, title: question.header ?? question.question }
+    if (record.kind === "answered") return { ...row, detail: record.text, status: "completed", images: chosenImages(question, block.chosen?.[question.question] ?? []) }
     return record.kind === "cancelled"
-      ? { ...row, detail: "Cancelled", status: "error" }
-      : { ...row, detail: "(unanswered)", status: "completed" }
+      ? { ...row, detail: "Cancelled", status: "error", images: [] }
+      : { ...row, detail: "(unanswered)", status: "completed", images: [] }
+  })
+}
+
+function chosenImages(question: FrontendQuestionEntry, chosen: readonly string[]): QuestionRecordImage[] {
+  return chosen.flatMap((choiceId) => {
+    const choice = question.choices.find((candidate) => candidate.kind === "option" && candidate.choiceId === choiceId)
+    return choice?.kind === "option" && choice.image ? [{ choiceId, label: choice.label, image: choice.image }] : []
   })
 }

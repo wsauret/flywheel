@@ -49,6 +49,9 @@ interface Node {
   select(): void
   /** The one DOM method components call on a ref; records the request under `properties.scrolledIntoView`. */
   scrollIntoView(options?: boolean | ScrollIntoViewOptions): void
+  /** A dialog's modal opening and closing; records the state under `properties.modal`. */
+  showModal(): void
+  close(): void
   scrollTo(options: { top: number }): void
   remove(): void
   replaceChildren(): void
@@ -221,6 +224,8 @@ function createNode(tag: string | undefined, text?: string): Node {
     focus() { document.activeElement = created; created.properties.focused = true },
     select() { created.properties.textSelected = true },
     scrollIntoView(options) { created.properties.scrolledIntoView = options },
+    showModal() { created.properties.modal = true },
+    close() { created.properties.modal = false },
     scrollTo(options) { created.scrollTop = options.top },
     get dataset() {
       return Object.fromEntries(Object.entries(created.properties).flatMap(([name, value]) => name.startsWith("data-")

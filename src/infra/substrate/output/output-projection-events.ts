@@ -1,13 +1,11 @@
 import type { MutationEvidence } from "../file-mutations/mutation-evidence.js";
 import type { LlmToolOutputPart } from "../../providers/llm/tool-output-part-schema.js";
-import type { StreamPhase, QuestionEntry, PausedBy, UserMessageImage, MessageSender, SystemWatch } from "../events/output-blocks.js";
+import type { StreamPhase, QuestionAnswerRecord, QuestionEntry, PausedBy, UserMessageImage, MessageSender, SystemWatch } from "../events/output-blocks.js";
 import type { ToolOutcome } from "../runtime-facts/tool-outcome.js";
 
 export interface ToolInput {
   [key: string]: unknown;
 }
-
-type QuestionAnswers = { [questionId in string]: string };
 
 /** The content steps that settlement of a recorded assistant message
  *  reconciles into the transcript, applied without their live phase writes. */
@@ -45,7 +43,7 @@ export type OutputProjectionEvent =
   | { type: "tool-result"; toolUseId: string; outcome: ToolOutcome; content?: LlmToolOutputPart[]; timestamp: number; source?: "render" | "conversation" | "availability"; details?: unknown; executionOutputTail?: string; parentToolUseId?: string }
   | { type: "tool-result-ack"; toolUseId: string; parentToolUseId?: string }
   | { type: "push-question"; toolUseId: string; questions: QuestionEntry[]; timestamp: number }
-  | { type: "answer-question"; toolUseId: string; answers: QuestionAnswers }
+  | ({ type: "answer-question"; toolUseId: string } & QuestionAnswerRecord)
   | { type: "cancel-question"; toolUseId: string }
   | { type: "agent-paused"; toolUseId: string; timestamp: number; pausedBy: PausedBy }
   | { type: "set-subagent-model"; toolUseId: string; model: string }

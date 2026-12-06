@@ -1,7 +1,18 @@
 import { Schema } from "effect"
 import { defineFact } from "../../../infra/substrate/facts/event-registry.js"
 import { AgentInputAnswerSchema } from "../../../protocol/session/question-protocol-types.js"
+import { StoredAttachmentSchema } from "../../../infra/substrate/stored-images.js"
 
+/** One image that the agent showed with a question or a choice
+ *  (PI-INTERACTION-195). Its bytes were copied into the session content tree
+ *  when the agent asked, so the image outlives its source file; the fact holds
+ *  the reference and the pixel size that a question row states. A request
+ *  written before images existed has no `image` field and reads unchanged. */
+const QuestionImageReferenceSchema = Schema.Struct({
+  attachment: StoredAttachmentSchema,
+  width: Schema.Number,
+  height: Schema.Number,
+})
 
 const CurrentQuestionChoiceSchema = Schema.Union([
   Schema.Struct({
@@ -11,11 +22,16 @@ const CurrentQuestionChoiceSchema = Schema.Union([
     description: Schema.optionalKey(Schema.String),
     recommended: Schema.optionalKey(Schema.Boolean),
     requiresText: Schema.optionalKey(Schema.Boolean),
+    image: Schema.optionalKey(QuestionImageReferenceSchema),
   }),
   Schema.Struct({ kind: Schema.Literal("freeform"), label: Schema.String, placeholder: Schema.optionalKey(Schema.String) }),
 ])
 
-const CurrentQuestionEntrySchema = Schema.Struct({ question: Schema.String, header: Schema.optionalKey(Schema.String), choices: Schema.mutable(Schema.Array(CurrentQuestionChoiceSchema)), multiSelect: Schema.Boolean })
+const CurrentQuestionEntrySchema = Schema.Struct({ question: Schema.String, header: Schema.optionalKey(Schema.String), image: Schema.optionalKey(QuestionImageReferenceSchema), choices: Schema.mutable(Schema.Array(CurrentQuestionChoiceSchema)), multiSelect: Schema.Boolean })
+
+/** One question as its request fact records it. */
+export type AgentInputQuestion = typeof CurrentQuestionEntrySchema.Type
+export type QuestionImageReference = typeof QuestionImageReferenceSchema.Type
 
 /** Typed decision binding of one question. The interaction is bound to the exact
  *  intent it decides and to the two stable choice ids that answer it, so a later

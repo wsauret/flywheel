@@ -29,7 +29,11 @@ export function ImageViewer(props: { image: AttachmentImage; label: string; onCl
   return <dialog ref={(element) => { dialog = element }} class="image-viewer" aria-label={props.label}
     onCancel={(event) => { event.preventDefault(); props.onClose() }}
     onKeyDown={(event) => {
-      if (event.key === "+" || event.key === "=") { event.preventDefault(); setZoom((value) => Math.min(16, value * 2)) }
+      // The dialog owns its keys: Escape closes it through the cancel event,
+      // and an owner around it, such as a question panel that Escape skips,
+      // must not also take the key.
+      if (event.key === "Escape") event.stopPropagation()
+      else if (event.key === "+" || event.key === "=") { event.preventDefault(); setZoom((value) => Math.min(16, value * 2)) }
       else if (event.key === "-") { event.preventDefault(); setZoom((value) => Math.max(0.25, value / 2)) }
       else if (event.key === "0") { event.preventDefault(); reset() }
     }}>

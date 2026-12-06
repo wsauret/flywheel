@@ -1,10 +1,12 @@
 import { createComponent, createRoot, createSignal } from "solid-js"
 
 import type { FrontendQuestionBlock } from "../../../client/questions/question-answer.js"
+import type { QuestionImageQuery, QuestionImageResult } from "../../../../../src/protocol/session/question-protocol-types.js"
 import { createQuestionInteractions, QuestionPanel } from "./question-panel.js"
 import { createElement, insert, nodes, textContent } from "../../../test-support/render-ownership-host-fixture.js"
 import { actionOwner } from "../../action-owner-fixture.js"
 import { fakeClient, fakeClientActions } from "../../client-context-fixture.js"
+import { fakeRuntimeConnection } from "../../../test-support/runtime-connection-fixture.js"
 
 type MemoryNode = ReturnType<typeof createElement>
 
@@ -13,15 +15,21 @@ const settle = async (): Promise<void> => {
 }
 
 /** Mounts the real question panel over one question block, with a client that
- *  records each answer it sends. */
-export function mountQuestionPanel(questions: FrontendQuestionBlock["questions"]) {
+ *  records each answer and each cancel it sends and answers each image read
+ *  with `questionImage`. */
+export function mountQuestionPanel(questions: FrontendQuestionBlock["questions"], questionImage?: (query: QuestionImageQuery) => Promise<QuestionImageResult>) {
   return createRoot((disposeRoot) => {
     const root = createElement("root")
     const [block] = createSignal<FrontendQuestionBlock>({ kind: "question", toolUseId: "question", timestamp: 1, questions })
     const [expand, setExpand] = createSignal<number>()
     const answers: unknown[] = []
-    const client = fakeClient({ actions: fakeClientActions({ ...actionOwner(), answer(_toolUseId, sent) { answers.push(sent) }, cancelQuestion() {} }) })
+    const cancels: string[] = []
+    const connection = fakeRuntimeConnection(questionImage === undefined ? {} : { queries: { questionImage } })
+    const client = fakeClient({ connection, actions: fakeClientActions({ ...actionOwner(), answer(_toolUseId, sent) { answers.push(sent) }, cancelQuestion(toolUseId) { cancels.push(toolUseId) } }) })
     Reflect.set(globalThis, "__flywheelQuestionPanelTestClient", client)
+    // The image viewer watches its viewport's size; the memory host has none to report.
+    const resizeObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver")
+    Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, writable: true, value: class { observe() {} disconnect() {} } })
     insert(root, createComponent(QuestionPanel, { block, expand, interactions: createQuestionInteractions(), sessionId: () => "chat" }))
     const row = (label: string) => {
       const found = nodes(root).find((node) => node.properties.class === "question-choice-row" && textContent(node).startsWith(label))
@@ -39,8 +47,34 @@ export function mountQuestionPanel(questions: FrontendQuestionBlock["questions"]
       handler()
     }
     return {
-      dispose() { disposeRoot(); Reflect.deleteProperty(globalThis, "__flywheelQuestionPanelTestClient") },
+      dispose() {
+        disposeRoot()
+        Reflect.deleteProperty(globalThis, "__flywheelQuestionPanelTestClient")
+        if (resizeObserver) Object.defineProperty(globalThis, "ResizeObserver", resizeObserver)
+        else Reflect.deleteProperty(globalThis, "ResizeObserver")
+      },
       answers,
+      cancels,
+      /** The open image viewer: its label and the image it shows, with its dialog. */
+      viewer() {
+        const dialog = nodes(root).find((node) => node.tag === "dialog" && node.properties.modal === true)
+        if (!dialog) return undefined
+        const image = nodes(dialog).find((node) => node.tag === "img")
+        return { dialog, label: dialog.properties["aria-label"], src: image?.properties.src }
+      },
+      /** The panel itself, which takes the keys of everything inside it. */
+      panel() {
+        const found = nodes(root).find((node) => typeof node.properties.class === "string" && node.properties.class.includes("question-panel"))
+        if (!found) throw new Error("No question panel")
+        return found
+      },
+      /** The image box of the question or choice `label` names. */
+      preview(label: string) {
+        const found = nodes(root).find((node) => node.properties.class === "question-image" && String(node.properties["aria-label"]).endsWith(`: ${label}`))
+        if (!found) throw new Error(`No image of ${label}`)
+        return found
+      },
+      press,
       settle,
       attend: () => setExpand((previous) => (previous ?? 0) + 1),
       pick: (label: string) => press(row(label)),

@@ -15,6 +15,12 @@ import type { SessionFact, SessionFactWriter } from "../../../../../../src/orche
 import { asRecord, isRecord } from "../../../../../../src/infra/guards/record.js";
 import { dispatchedToolContext } from "../../../../../helpers/dispatched-tool-context.js";
 import { discardingSessionFactWriter } from "../../../../../helpers/event-writer-doubles.js";
+import { temporaryDirectories } from "../../../../../helpers/directories.js";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import sharp from "sharp";
+import { parseAgentInputFact } from "../../../../../../src/orchestration/session/agent-input/agent-input-facts.js";
+import type { SessionContentNodeRow } from "../../../../../../src/infra/substrate/session-content.js";
 
 /** A session writer that stores each fact it records, appending it to `recorded`. */
 function recordingWriter(recorded: SessionFact[] = []): SessionFactWriter {
@@ -470,6 +476,96 @@ describe("ask_user tool", () => {
       expect(result.outcome).toBe("cancelled");
       expect(result.content).toContain("The debug workflow is retired. Flywheel no longer launches it.");
       expect(result.content).not.toContain("Confirmation id");
+    });
+  });
+
+  describe("images", () => {
+    const tempDir = temporaryDirectories();
+    const png = (width: number, height: number) => sharp({ create: { width, height, channels: 3, background: { r: 200, g: 40, b: 40 } } }).png().toBuffer();
+
+    function imageHarness(options: { readonly read?: boolean; readonly served?: ReadonlyMap<string, { type: "image"; mediaType: string; data: string }> } = {}) {
+      const recorded: SessionFact[] = [];
+      const staged: SessionContentNodeRow[] = [];
+      let asked: QuestionEntry[] | undefined;
+      const writer = { ...recordingWriter(recorded), stageSessionContentNodes: async (nodes: readonly SessionContentNodeRow[]) => { staged.push(...nodes); } };
+      const cwd = tempDir("flywheel-ask-user-image-");
+      const context: DispatchedToolContext = {
+        ...makeContext(),
+        executionCwd: cwd,
+        sessionEventWriter: writer,
+        availableTools: new Set(options.read === false ? [] : ["read"]),
+        ...(options.served ? { servedImages: { resolve: (id: string) => options.served?.get(id) } } : {}),
+      };
+      const controller: AskUserController = {
+        ask: async (_id, questions) => { asked = questions; return { kind: "answered", answers: {} }; },
+        answerQuestion: () => {},
+        cancelQuestion: () => {},
+        suspendAll: () => false,
+      };
+      return { recorded, staged, cwd, context, controller, asked: () => asked };
+    }
+
+    it("copies an option image by path and an image by id into the content store, and the fact holds references without bytes", async () => {
+      const served = { type: "image" as const, mediaType: "image/png", data: (await png(2, 5)).toString("base64") };
+      const harness = imageHarness({ served: new Map([["img-0123456789ab", served]]) });
+      writeFileSync(join(harness.cwd, "mockup.png"), await png(8, 6));
+      const tool = createAskUserTool(harness.controller, {});
+
+      const result = await tool.execute({
+        context: "Pick a mockup.",
+        question: "Which mockup?",
+        image: "img-0123456789ab",
+        options: [{ label: "A", image: "mockup.png" }, { label: "B" }],
+      }, harness.context);
+
+      expect(result.outcome).toBe("ok");
+      const recordedFact = harness.recorded.find((entry) => entry.type === "agent_input.requested");
+      if (!recordedFact) throw new Error("ask_user recorded no request");
+      const fact = parseAgentInputFact(recordedFact);
+      if (fact.type !== "agent_input.requested") throw new Error("ask_user recorded no request");
+      const [question] = fact.payload.request;
+      const option = question?.choices[0];
+      expect(question?.image).toMatchObject({ width: 2, height: 5, attachment: { mediaType: "image/png", content: { version: 1 } } });
+      expect(option?.kind === "option" ? option.image : undefined).toMatchObject({ width: 8, height: 6, attachment: { mediaType: "image/png", content: { version: 1 } } });
+      expect(question?.choices[1]).toEqual({ kind: "option", choiceId: "choice-2", label: "B" });
+      expect(JSON.stringify(fact.payload)).not.toContain(served.data);
+      const roots = harness.staged.map((node) => node.sha256);
+      expect(roots).toContain(question?.image?.attachment.content.root ?? "no image");
+      expect(harness.asked()?.[0]).toMatchObject({ image: { mediaType: "image/png", width: 2, height: 5 }, choices: [{ label: "A", image: { mediaType: "image/png", width: 8, height: 6 } }, { label: "B" }, { kind: "freeform" }] });
+      expect(JSON.stringify(harness.asked())).not.toContain("attachment");
+    });
+
+    it("refuses an image file without the read grant and records nothing", async () => {
+      const harness = imageHarness({ read: false });
+      writeFileSync(join(harness.cwd, "mockup.png"), await png(4, 4));
+      const result = await createAskUserTool(harness.controller, {}).execute({
+        context: "Pick a mockup.",
+        questions: [{ question: "Which?", options: [{ label: "A", image: "mockup.png" }] }],
+      }, harness.context);
+
+      expect(result).toMatchObject({ outcome: "error" });
+      expect(String(result.content)).toContain("You cannot read files");
+      expect(harness.recorded).toEqual([]);
+      expect(harness.staged).toEqual([]);
+    });
+
+    const imageInputs: [string, { [field: string]: unknown }][] = [
+      ["an option image", { question: "Apply?", options: [{ label: "Yes", image: "mockup.png" }] }],
+      ["a top-level image beside text-only questions", { image: "mockup.png", questions: [{ question: "Apply?", options: [{ label: "Yes" }] }] }],
+      ["a top-level option image beside text-only questions", { options: [{ label: "Yes", image: "mockup.png" }], questions: [{ question: "Apply?", options: [{ label: "Yes" }] }] }],
+      ["an image inside questions", { questions: [{ question: "Apply?", options: [{ label: "Yes", image: "mockup.png" }] }] }],
+    ];
+    it.each(imageInputs)("refuses %s on a typed decision", async (_case, imageInput) => {
+      const harness = imageHarness();
+      const result = await createAskUserTool(harness.controller, { definitionOverrideProposal: () => ({ summary: "Keep mine." }) }).execute({
+        context: "Apply the resolution?",
+        ...imageInput,
+        decision: { definition_override: { preparation_id: "prep-1" } },
+      }, harness.context);
+
+      expect(result).toMatchObject({ outcome: "error" });
+      expect(String(result.content)).toContain("takes no `image`");
+      expect(harness.recorded).toEqual([]);
     });
   });
 });

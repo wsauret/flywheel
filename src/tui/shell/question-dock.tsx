@@ -1,11 +1,12 @@
 /** @jsxImportSource @opentui/solid */
 
-import type { QuestionBlock, QuestionChoice } from "@infra/substrate/events/output-blocks"
+import type { QuestionBlock, QuestionChoice, QuestionImage } from "@infra/substrate/events/output-blocks"
 import { MouseButton, StyledText, bg as stBg, bold as stBold, fg as stFg, type BoxRenderable, type MouseEvent, type TextChunk, type TextRenderable } from "@opentui/core"
 import { useRenderer } from "@opentui/solid"
 import { useQuestionInput } from "@tui/components/modal/question-input"
 import { OpaqueBox } from "@tui/components/layout/opaque-box"
 import { useTheme } from "@tui/context/theme"
+import { useAttachmentImages, useQuestionImages } from "@tui/context/attachment-images.js"
 import { VerticalBarBorder } from "@tui/transcript/output-blocks/border"
 import { createMeasuredWidth } from "@tui/components/layout/create-measured-width"
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show, untrack } from "solid-js"
@@ -13,6 +14,7 @@ import { Key } from "@solid-primitives/keyed"
 import type { AgentInputAnswer } from "../../protocol/session/question-protocol-types.js"
 import type { DraftCache } from "../components/composer/create-draft-cache.js"
 import { MarkdownBody } from "../transcript/output-blocks/markdown/markdown-body.js"
+import { QuestionImagePreview } from "../transcript/output-blocks/message-images.js"
 import { createQuestionForm } from "../components/composer/question-dock-form.js"
 import { layoutQuestionDockEditor } from "./question-dock-editor-layout.js"
 import { createModalScrollController } from "../components/modal/scroll/modal-scroll-controller.js"
@@ -47,6 +49,10 @@ export interface QuestionDockProps {
 
 const NUMBER_SHORTCUT_CEILING = 9
 const QUESTION_DOCK_CHROME_WIDTH = 5
+// An image previews under its question or choice, indented past the choice
+// glyph, and small enough that several choices fit in the dock's rows.
+const IMAGE_PREVIEW_INDENT = 2
+const IMAGE_PREVIEW_ROWS = 6
 
 // The blank rows that separate the dock's parts. The dock gives them back in
 // this order when its rows are short, so the content rows (the header, the
@@ -55,6 +61,11 @@ const QUESTION_DOCK_CHROME_WIDTH = 5
 // least.
 const SPACING_SLOTS = ["choicesTop", "headerBottom", "choicesBottom", "top", "bottom"] as const
 type SpacingSlot = typeof SPACING_SLOTS[number]
+
+/** The option whose image the dock can read: the query names it by its id. */
+function imageChoice(choice: QuestionChoice | undefined): { choiceId: string; label: string; image: QuestionImage } | undefined {
+  return choice?.kind === "option" && choice.image && choice.choiceId !== undefined ? { choiceId: choice.choiceId, label: choice.label, image: choice.image } : undefined
+}
 
 /** The spacing slots the dock keeps when it gets `allottedRows` rows and its
  *  content without spacing needs `contentRows`. Only spare rows become blank
@@ -84,7 +95,7 @@ export function QuestionDock(props: QuestionDockProps) {
   // question (e.g. the auth modal) is dispatched to first - see
   // question-input.tsx.
   const questionInput = useQuestionInput()
-  onMount(() => { questionInput.register({ onKey: form.handleKey, onPaste: form.handlePaste }) })
+  onMount(() => { questionInput.register({ onKey: (event) => viewImage(event) || form.handleKey(event), onPaste: form.handlePaste }) })
   onCleanup(() => { questionInput.clear() })
 
   // The editable row under the dock cursor places the terminal cursor while it
@@ -118,6 +129,41 @@ export function QuestionDock(props: QuestionDockProps) {
   }
 
   const questionText = () => form.currentQuestion()?.question ?? ""
+  const previewWidth = () => props.width - QUESTION_DOCK_CHROME_WIDTH - IMAGE_PREVIEW_INDENT
+  const questionImageLabel = () => form.currentQuestion()?.header ?? "image"
+
+  function ImagePreviewRow(previewProps: { choiceId?: string; label: string; image: QuestionImage }) {
+    return (
+      <box paddingLeft={IMAGE_PREVIEW_INDENT} flexShrink={0}>
+        <QuestionImagePreview
+          address={{ sessionId: props.sessionId, toolUseId: props.question.toolUseId, question: form.tab(), ...(previewProps.choiceId === undefined ? {} : { choiceId: previewProps.choiceId }) }}
+          size={previewProps.image}
+          label={previewProps.label}
+          width={previewWidth()}
+          rows={IMAGE_PREVIEW_ROWS}
+        />
+      </box>
+    )
+  }
+
+  // The image that `v` opens: the focused choice's, or else the question's.
+  // A choice with a text field takes `v` as text, so it offers no key.
+  const attachments = useAttachmentImages()
+  const reads = useQuestionImages()
+  const viewable = () => {
+    if (!reads || !attachments.open || form.isOnEditable()) return undefined
+    const choice = imageChoice(form.currentChoices()[form.cursor()])
+    if (choice) return { choiceId: choice.choiceId, label: choice.label }
+    return form.currentQuestion()?.image ? { choiceId: undefined, label: questionImageLabel() } : undefined
+  }
+  function viewImage(event: { name: string; ctrl?: boolean; meta?: boolean; shift?: boolean; preventDefault?: () => void }): boolean {
+    const target = viewable()
+    if (event.name !== "v" || event.ctrl || event.meta || event.shift || !target || !reads || form.settlement() !== "idle") return false
+    event.preventDefault?.()
+    const address = { sessionId: props.sessionId, toolUseId: props.question.toolUseId, question: form.tab(), ...(target.choiceId === undefined ? {} : { choiceId: target.choiceId }) }
+    void reads.read(address).then((result) => { if (result.kind === "image") attachments.open?.({ mediaType: result.mediaType, data: result.data }, target.label) })
+    return true
+  }
 
   function rowStyle(choiceIndex: number) {
     const isCursor = form.cursor() === choiceIndex
@@ -255,6 +301,7 @@ export function QuestionDock(props: QuestionDockProps) {
       push(form.multi() ? `space toggle · ${enter}` : "enter select")
     }
     push(" · ↑↓ navigate")
+    if (viewable()) push(" \u00B7 v view image")
     if (form.total() > 1 && !form.isOnEditable()) push(" \u00B7 \u2190\u2192 question")
     push(` \u00B7 esc ${props.escapeHint ?? "cancel"}`)
     return new StyledText(chunks)
@@ -307,27 +354,38 @@ export function QuestionDock(props: QuestionDockProps) {
       <box>
         <MarkdownBody cache={true} dimColor={form.isAnswered(form.tab())}>{questionText()}</MarkdownBody>
       </box>
+      <Show when={form.currentQuestion()?.image}>
+        {(image) => <ImagePreviewRow label={questionImageLabel()} image={image()} />}
+      </Show>
 
       <box flexDirection="column" paddingTop={gap("choicesTop")} paddingBottom={gap("choicesBottom")}>
         <Key each={form.currentChoices()} by={(choice) => choice.kind === "option" ? `option:${choice.choiceId}` : "freeform"}>
           {(choice, i) => {
             const editable = () => { const current = choice(); return current.kind === "freeform" || current.requiresText }
+            // A plain choice scrolls into view with its image, so focus
+            // never leaves the image it picks below the fold.
+            let shown: BoxRenderable | undefined
             return (
             <>
-              {editable()
-                ? <EditableRow choice={choice()} choiceIndex={i()} />
-                : (
-                    <text
-                      ref={(element: TextRenderable) => {
-                        createEffect(() => {
-                          const current = choice()
-                          if (current.kind === "option") element.content = optionRowContent(current, i())
-                          if (form.cursor() === i()) scroll.scrollIntoView(element, { preferTop: true })
-                        })
-                      }}
-                      wrapMode="word"
-                    />
-                  )}
+              <box ref={(element: BoxRenderable) => { shown = element }} flexDirection="column" flexShrink={0}>
+                {editable()
+                  ? <EditableRow choice={choice()} choiceIndex={i()} />
+                  : (
+                      <text
+                        ref={(element: TextRenderable) => {
+                          createEffect(() => {
+                            const current = choice()
+                            if (current.kind === "option") element.content = optionRowContent(current, i())
+                            if (form.cursor() === i() && shown) scroll.scrollIntoView(shown, { preferTop: true })
+                          })
+                        }}
+                        wrapMode="word"
+                      />
+                    )}
+                <Show when={imageChoice(choice())}>
+                  {(option) => <ImagePreviewRow choiceId={option().choiceId} label={option().label} image={option().image} />}
+                </Show>
+              </box>
               <Show when={form.editorError()?.choiceIndex === i() ? form.editorError() : undefined}>
                 {(error) => <text fg={theme.error}>{`  ${error().message}`}</text>}
               </Show>

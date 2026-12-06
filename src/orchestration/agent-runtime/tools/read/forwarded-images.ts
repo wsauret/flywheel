@@ -5,6 +5,9 @@ import { resolveToolPath } from "../files/tool-paths.js";
 import { readImage } from "./read.js";
 import type { ToolContext } from "../types.js";
 
+/** How a model names an image that it passes on, in the words of every field that takes one. */
+const IMAGE_SOURCE_WORDS = "the id in the label next to an image that you see, such as img-3f2a9c1b7d4e, or the path of an image file that you can read.";
+
 /** The `images` field of every tool that sends a message to another agent: subagent, message_session, and
  *  workflow (PI-INTERACTION-193). `recipient` names who receives the images in that tool's words, so that each
  *  tool's field states its own sentence. */
@@ -12,8 +15,13 @@ export function forwardedImagesSchema(recipient: string) {
   return {
     type: "array",
     items: { type: "string" },
-    description: `Images that ${recipient} receives as images: the id in the label next to an image that you see, such as img-3f2a9c1b7d4e, or the path of an image file that you can read.`,
+    description: `Images that ${recipient} receives as images: ${IMAGE_SOURCE_WORDS}`,
   } as const;
+}
+
+/** A field that takes one image that the user sees with `subject`, such as an ask_user option (PI-INTERACTION-195). */
+export function shownImageSchema(subject: string) {
+  return { type: "string", description: `One image that the user sees with ${subject}: ${IMAGE_SOURCE_WORDS}` } as const;
 }
 
 /** The one statement, in the guidelines of every tool with the `images` field, that an agent forwards an image

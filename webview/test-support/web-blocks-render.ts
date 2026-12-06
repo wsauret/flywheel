@@ -13,7 +13,8 @@ import type { RunRow } from "../../src/protocol/client/chat/transcript/tool-run-
 import { foldTranscript } from "../../src/protocol/client/chat/transcript/transcript-model.js"
 import { blockEndTimes, presentWebTranscript } from "../src/client/session/residents/tool-runs.js"
 import { presentedBlock } from "../src/client/session/residents/presented-block-fixture.js"
-import { fakeWebModuleHost } from "../src/app/client-context-fixture.js"
+import { fakeClient, fakeWebModuleHost } from "../src/app/client-context-fixture.js"
+import { ClientContext } from "../src/app/client-context.js"
 import { ToolGroupBlock } from "../src/app/transcript/blocks/tools/tool-group.js"
 import { LocalUserMessage } from "../src/app/transcript/blocks/message/message.js"
 import type { LocalChatSubmission } from "../../src/protocol/client/chat/chat-submissions.js"
@@ -27,6 +28,7 @@ import type { WebModuleClient } from "../src/web-module-client.js"
 
 const workflows: WorkflowsClient = {
   host: fakeWebModuleHost(), choices: () => undefined, choose() {}, place: () => undefined, control() {}, open() {},
+  configure() {}, models: { pendingLabel: () => undefined, refresh() {} },
   subscribe: () => Object.assign(() => {}, { update() {} }),
 }
 const workflowExtension: WebModuleClient = {
@@ -66,9 +68,12 @@ function processStatus(options: RenderBlockOptions) {
 export function renderBlock(block: FrontendOutputBlock, options: RenderBlockOptions = {}): string {
   return renderToString(() => createComponent(TranscriptClock.Provider, {
     value: { now: () => options.now ?? Date.now(), end: () => options.end },
-    get children() { return createComponent(ClientExtensionsProvider, {
-      value: [workflowExtension],
-      get children() { return blockComponent(block, options) },
+    get children() { return createComponent(ClientContext.Provider, {
+      value: fakeClient(),
+      get children() { return createComponent(ClientExtensionsProvider, {
+        value: [workflowExtension],
+        get children() { return blockComponent(block, options) },
+      }) },
     }) },
   }))
 }

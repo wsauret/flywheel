@@ -8,6 +8,7 @@ import { questionSkip } from "../../../../../src/protocol/client/chat/questions/
 import { useClient, type ClientContextValue } from "../../client-context.js"
 import type { ClientActions } from "../../../client/actions.js"
 import { Icon, ICONS } from "../../controls/icons.js"
+import { QuestionImage } from "../../transcript/blocks/message/question-image.js"
 
 interface QuestionInteraction {
   readonly chosen: { readonly [question: string]: NamedSelectionState }
@@ -98,7 +99,9 @@ export function createQuestionAttention(client: ClientContextValue, draft: Acces
  *  under it, separated by hairlines so a thumb knows where one choice ends and
  *  the next begins. A choice that needs words, and the freeform "Other" row,
  *  open their text field inside their own row once picked, so the field can
- *  only ever belong to the choice above it. */
+ *  only ever belong to the choice above it. An image that the agent showed
+ *  previews under its question or its choice's text, in a box of its own, so
+ *  looking at it never picks the choice. */
 export function QuestionPanel(props: {
   readonly block: Accessor<FrontendQuestionBlock>
   readonly interactions: ReturnType<typeof createQuestionInteractions>
@@ -262,6 +265,9 @@ export function QuestionPanel(props: {
                 </Show>
               </div>
               <div class="question-text">{question().question}</div>
+              <Show when={question().image}>
+                {(image) => <QuestionImage sessionId={props.sessionId()} toolUseId={props.block().toolUseId} question={index()} image={image()} label={question().header ?? question().question} />}
+              </Show>
               <div class="question-choices" role={question().multiSelect ? "group" : "radiogroup"} aria-label={question().question}>
                 <Key each={question().choices} by={(choice) => choice.kind === "option" ? choice.choiceId ?? choice.label : "freeform"}>
                   {(choice) => {
@@ -290,6 +296,9 @@ export function QuestionPanel(props: {
                                   <Show when={option().description}><span class="question-choice-description">{option().description}</span></Show>
                                 </span>
                               </button>
+                              <Show when={option().image}>
+                                {(image) => <QuestionImage sessionId={props.sessionId()} toolUseId={props.block().toolUseId} question={index()} choiceId={option().choiceId} image={image()} label={option().label} />}
+                              </Show>
                               <Show when={option().requiresText && option().choiceId && picked()}>
                                 <textarea
                                   data-input-focus={JSON.stringify([props.sessionId(), props.block().toolUseId, question().question, option().choiceId, "text"])}

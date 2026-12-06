@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import type { QuestionBlock } from "../../infra/substrate/events/output-blocks.js"
+import type { QuestionAnswerRecord, QuestionBlock } from "../../infra/substrate/events/output-blocks.js"
 import type { RuntimePosition, RuntimeSessionCursorIdentity, RuntimeSessionViewsResult, RuntimeUiPatchPayload } from "../runtime/runtime-ui-protocol-types.js"
 
 export type PendingQuestionView = QuestionBlock
@@ -23,7 +23,7 @@ export type AgentInputAnswer = typeof AgentInputAnswerSchema.Type
 export type AgentInputChoiceSelection = Extract<AgentInputAnswer, { kind: "choice" }>["selections"][number]
 
 /** Derives the model-visible text for selected named options in selection order. */
-export function formatQuestionChoiceAnswer(question: QuestionBlock["questions"][number], selections: readonly AgentInputChoiceSelection[]): string {
+export function formatQuestionChoiceAnswer(question: { readonly choices: readonly ({ readonly kind: "option"; readonly choiceId?: string; readonly label: string } | { readonly kind: "freeform" })[] }, selections: readonly AgentInputChoiceSelection[]): string {
   const options = new Map(question.choices.flatMap((choice) => choice.kind === "option" && choice.choiceId ? [[choice.choiceId, choice] as const] : []))
   return selections.map((selection) => {
     const option = options.get(selection.choiceId)
@@ -33,15 +33,40 @@ export function formatQuestionChoiceAnswer(question: QuestionBlock["questions"][
   }).join(", ")
 }
 export interface AgentInputAnswers { readonly [question: string]: AgentInputAnswer }
-export interface AgentInputAnswerText { readonly [question: string]: string }
 
-/** Converts canonical answers into the text rendered below a settled question. */
-export function formatAgentInputAnswers(answers: AgentInputAnswers): AgentInputAnswerText {
-  return Object.fromEntries(Object.entries(answers).map(([question, answer]) => [
-    question,
-    answer.kind === "freeform" ? `Other: ${answer.text}` : answer.text,
-  ]))
+/** Converts canonical answers into what a settled question block records: the
+ *  text rendered below each question, and the options picked for each
+ *  question answered with options. */
+export function questionAnswerRecord(answers: AgentInputAnswers): QuestionAnswerRecord {
+  const entries = Object.entries(answers)
+  return {
+    answers: Object.fromEntries(entries.map(([question, answer]) => [question, answer.kind === "freeform" ? `Other: ${answer.text}` : answer.text])),
+    chosen: Object.fromEntries(entries.flatMap(([question, answer]) => answer.kind === "choice" ? [[question, answer.selections.map((selection) => selection.choiceId)]] : [])),
+  }
 }
+
+/** Reads the bytes of one image of one question that an agent asked, pending
+ *  or answered (PI-INTERACTION-195). `question` is the question's index in its
+ *  block; a `choiceId` names one option's image, and without it the query
+ *  reads the image of the question itself. A question row states only the
+ *  image's media type and size (ARCH-PROTOCOL-059). */
+export const QuestionImageQuerySchema = Schema.Struct({
+  type: Schema.Literal("questionImage"),
+  sessionId: Schema.NonEmptyString,
+  toolUseId: Schema.NonEmptyString,
+  question: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  choiceId: Schema.optionalKey(Schema.NonEmptyString),
+})
+export type QuestionImageQuery = typeof QuestionImageQuerySchema.Type
+
+/** The image's base64 bytes, or `missing` when the session holds no such
+ *  question image or its stored content is gone. A client never keeps a
+ *  missing result as an image. */
+export const QuestionImageResultSchema = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("image"), mediaType: Schema.String, data: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("missing") }),
+])
+export type QuestionImageResult = typeof QuestionImageResultSchema.Type
 
 export type RuntimeQuestionSnapshotResult = RuntimeSessionViewsResult<PendingQuestionView>
 

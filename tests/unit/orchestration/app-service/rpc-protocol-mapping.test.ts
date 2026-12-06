@@ -88,8 +88,6 @@ describe("Runtime protocol RPC mapping", () => {
       ["provider_model.set", hidden],
       ["provider_models.set_auto_enable", { profileId: "profile", eligibilityRevision: 2, autoEnableNewModels: false }],
       ...(["provider_models.deselect_all", "provider_models.recheck", "provider_free_routes.set"] as const).flatMap((type): [FrontendMutation["type"], unknown][] => [[type, view], [type, hidden]]),
-      ["session.changes.undo", { status: "uncertain", message: "Not verified" }],
-      ["session.changes.set_viewed", { status: "refused", message: "Changed" }],
       ["subscription_spend_consent.save", { kind: "invalid-envelope" }],
     ]
     for (const [type, result] of cases) {
@@ -259,17 +257,26 @@ describe("Runtime protocol RPC mapping", () => {
     expect(() => decode(patch({ ...queue, attempts: [{ ...queue.attempts[0], status: "conditional" }] }))).toThrow()
   })
 
-  test("question snapshot and patch payloads round-trip through schemas", () => {
+  test("question snapshot, patch, and transcript row payloads round-trip through schemas with image metadata and chosen ids", () => {
+    const image = { mediaType: "image/png", width: 800, height: 600 }
     const question = {
       kind: "question",
       toolUseId: "tool-1",
-      questions: [{ question: "Continue?", choices: [{ kind: "option", label: "Yes" }], multiSelect: false }],
+      questions: [{ question: "Which mockup?", image, choices: [{ kind: "option", choiceId: "choice-1", label: "A", image }, { kind: "option", choiceId: "choice-2", label: "B" }], multiSelect: false }],
       timestamp: 2,
     }
     const snapshot = { snapshotPosition: 5, views: [{ sessionId: "s1", view: question }] }
     expect<unknown>(Schema.decodeUnknownSync(runtimeQueryResultSchema("questionSnapshot"))(snapshot)).toEqual(snapshot)
     expect<unknown>(Schema.decodeUnknownSync(RuntimeUiPatchPayloadSchema)({ kind: "question.updated", question })).toEqual({ kind: "question.updated", question })
     expect(Schema.decodeUnknownSync(RuntimeUiPatchPayloadSchema)({ kind: "question.removed" })).toEqual({ kind: "question.removed" })
+    const answered = { ...question, answers: { "Which mockup?": "A" }, chosen: { "Which mockup?": ["choice-1"] } }
+    const row = {
+      cursor: { scope: "session", domain: "output", sessionId: "s1" },
+      position: 2,
+      prevPosition: 1,
+      payload: { kind: "output.delta", delta: { visibleMessageCount: 0, blocks: [{ kind: "upsert", index: 0, blockId: "tool-1", block: answered }] } },
+    }
+    expect<unknown>(decodeRuntimeUiPatch(row)).toEqual(row)
   })
 
   test("a cancelled question block round-trips through the output patch schema", () => {

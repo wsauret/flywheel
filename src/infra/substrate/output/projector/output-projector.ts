@@ -161,7 +161,7 @@ export class OutputProjector {
         this.builder.pushQuestion(event.toolUseId, event.questions, event.timestamp);
         return;
       case "answer-question":
-        this.builder.answerQuestion(event.toolUseId, event.answers);
+        this.builder.answerQuestion(event.toolUseId, { answers: event.answers, chosen: event.chosen });
         return;
       case "cancel-question":
         this.builder.cancelQuestion(event.toolUseId);

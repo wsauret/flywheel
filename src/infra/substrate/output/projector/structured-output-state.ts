@@ -1,4 +1,4 @@
-import type { AnyBlock, QuestionBlock, QuestionEntry, ToolEntry, UserMessageBlock } from "../../events/output-blocks.js";
+import type { AnyBlock, QuestionAnswerRecord, QuestionBlock, QuestionEntry, ToolEntry, UserMessageBlock } from "../../events/output-blocks.js";
 import { insertBlockBeforePinnedTail, rebuildBlockIndexes } from "./structured-output-helpers.js";
 
 const CAP_EVICTION_HEADROOM = 512;
@@ -8,8 +8,6 @@ export interface OutputBuilderIndexes {
   agentIndexById: Map<string, number>;
   contentIndexById: Map<string, number>;
 }
-
-type QuestionAnswers = { [questionId in string]: string };
 
 export function insertOutputBlock(state: OutputBuilderIndexes, block: AnyBlock): number {
   if (block.kind === "userMessage" && block.pending) {
@@ -47,7 +45,7 @@ export function drainQueuedUserMessages(state: OutputBuilderIndexes, identity?: 
 export function updateQuestionBlock(
   blocks: AnyBlock[],
   toolUseId: string,
-  patch: { answers?: QuestionAnswers; cancelled?: true },
+  patch: QuestionAnswerRecord | { cancelled: true },
 ): number | null {
   for (let i = blocks.length - 1; i >= 0; i--) {
     const block = blocks[i];

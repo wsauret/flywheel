@@ -138,33 +138,13 @@ Terminal header statistics, including context usage, stay neutral colored regard
 
 A transcript with content never shows as empty. When Flywheel's view of a session disagrees with the runtime, it keeps showing the current transcript until the replacement arrives, then shows the newest transcript in its place. When Flywheel cannot read a session's transcript, every client says so in place of an empty transcript, and it reads the transcript again when the person opens the session again.
 
-## PI-INTERACTION-008: Session changes are reviewable in one place
-
-Flywheel shows how many project files the current session and every session it launched, at any depth, have changed. On every client surface, one action opens a scrollable review of every changed project file in path order. Each file shows one diff from its content before these sessions first touched it to its content now, as a short preview that expands in place. A diff marks each gap of unchanged lines between its changed sections.
-
-## PI-INTERACTION-108: The change review shows only its sessions' work
-
-The review shows only the work of its session and the sessions it launched, including changes outside the loaded transcript. A subagent's or workflow agent's own review covers only that session and the sessions it launched. A file that something else changed after these sessions last wrote it is neither listed nor counted, and neither are Flywheel-owned files in the project's Flywheel state folder. A review that shows no files while it leaves out files the session changed says why.
-
-## PI-INTERACTION-109: Viewed marks a file's latest edit as reviewed
-
-A Viewed checkbox collapses the whole file and records that its latest session edit was reviewed. Viewed state belongs to the review that records it and remains across clients and restarts. A new edit to that file unchecks it and reveals the updated diff, and edits to other files leave it unchanged.
-
-## PI-INTERACTION-110: The Changes control shows the last known count
-
-In the terminal, a clickable Changes label sits in the prompt bar beside the remote-control display, not in the statistics header. On the web client, a Changes control sits beside the prompt. Each appears only when the last known count is greater than zero, and a plus sign marks an incomplete count. It never shows loading, error, unknown, or stale labels, which appear only inside the review, and the changes command remains available when the label is hidden.
-
-## PI-INTERACTION-111: Each changed file has one header line
-
-Each file in the review has one header line with the change kind, the path, the lines added and removed, and the file controls. The path is shortened from its start to keep the file name. A host with an editor offers to open the file there. The header names each launched agent that changed the file by its view title, in the agent-name color. It names no agent for the session's own changes. Files deleted under a removed directory share one directory header with their count. Expanding it shows each file with its own diff and controls.
-
-## PI-INTERACTION-112: Undo restores a file to its content before the session
-
-Each file offers Undo, which asks for confirmation and then restores the file to its content before the session or a session it launched first touched it. Undo deletes a file that these sessions created and restores one that they deleted, and it starts no agent work. Before it writes, Flywheel checks that the file still matches its last recorded state, and it refuses with a short reason when retained evidence cannot prove the result. A file whose diff was not retained says so and offers no Undo.
-
 ## PI-INTERACTION-009: A pending question docks at the prompt
 
 While a chat waits on a question, the question and its choices appear at the prompt in the command menu's frame, and leave once answered or skipped. On every client, Escape skips the question, and an answer or skip that no longer applies says why. The transcript then records an Ask User entry with one row per question, titled by its header and showing the answer, and marks a skipped question cancelled. A pending question survives a closed session or a stopped Flywheel, and reopening the session shows it at the prompt again, where an answer continues the turn.
+
+## PI-INTERACTION-195: A question can show its choices as images
+
+An agent's question and each of its choices can carry one image. Every client previews it in a box sized before the image loads, and activating a preview opens the full image in the viewer. The image stays visible after its source file changes or is deleted, after a restart, and with the chosen answer in history. A client that cannot show images still shows every choice as text.
 
 ## PI-INTERACTION-185: A waiting question holds its chat
 
@@ -512,7 +492,7 @@ The card shows no tool calls from inside the workflow. One notice line at the ca
 
 ## PI-INTERACTION-170: Selecting a workflow agent opens it and follows its item
 
-Selecting a started agent on either card opens its agent view in place of any open agent view, and an agent that has not started opens nothing. A running or interrupted agent of a stream, once opened, moves forward to its item's agent of each later phase as that agent starts, and never moves back. Selecting an agent by hand, or one that settled, keeps the view on that agent. The card counts each logical agent once and opens its current session, and its earlier sessions stay available as history without adding to progress or the Next agent order.
+Selecting a started agent on either card opens its agent view in place of any open agent view. Selecting an agent that has not started opens the workflow's model settings at that agent (PI-MODEL-042). A running or interrupted agent of a stream, once opened, moves forward to its item's agent of each later phase as that agent starts, and never moves back. Selecting an agent by hand, or one that settled, keeps the view on that agent. The card counts each logical agent once and opens its current session, and its earlier sessions stay available as history without adding to progress or the Next agent order.
 
 ## PI-INTERACTION-171: The agent view's header separates the workflow from the agent
 
@@ -612,7 +592,7 @@ The activity line at the end of the transcript shows how long its current activi
 
 ## PI-INTERACTION-055: A finished turn lists the files it changed
 
-On the web client, under the answer of a finished turn, the project files that the turn's own calls changed are listed with the lines added and removed. Opening a file shows the changes the turn made to it, in the order it made them. Files changed inside a subagent belong to that subagent's session and its own turns, not to the parent's turn. The whole session's changes, with the changes of every session it launched, stay in the one review (PI-INTERACTION-008).
+On the web client, under the answer of a finished turn, the project files that the turn's own calls changed are listed with the lines added and removed. Opening a file shows the changes the turn made to it, in the order it made them. Files changed inside a subagent belong to that subagent's session and its own turns, not to the parent's turn.
 
 ## PI-INTERACTION-056: A wide web pane docks the workspace beside the transcript
 

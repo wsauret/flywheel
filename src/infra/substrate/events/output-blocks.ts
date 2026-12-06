@@ -38,7 +38,9 @@ import { SessionRelationSchema } from "./chat-input-schema.js"
 //   - QuestionChoice (option).recommended: model usually omits the hint.
 //   - QuestionChoice (freeform).placeholder: writer may want a hint per question.
 //   - QuestionEntry.header: optional chip label (≤12 chars) for the multi-question tab strip.
+//   - QuestionEntry.image, QuestionChoice (option).image: set only when the agent showed an image with it.
 //   - QuestionBlock.{answers, cancelled}: set only after user interaction.
+//   - QuestionBlock.chosen: set with answers; a question answered in free text has no entry.
 
 /** Preview budget shared by the TUI and derived-output wire edge. Each file in
  *  a preview-backed mutation receives this many collapsed diff lines; plain
@@ -471,6 +473,16 @@ const UserMessageBlockSchema = Schema.Struct({
 })
 
 
+/** What a question row states about one image that the agent showed with a
+ *  question or a choice: its media type and pixel size, never its bytes
+ *  (ARCH-PROTOCOL-059). A client sizes the preview from it and reads the bytes
+ *  through the `questionImage` query. */
+const QuestionImageSchema = Schema.Struct({
+  mediaType: Schema.String,
+  width: Schema.Number,
+  height: Schema.Number,
+})
+
 const QuestionChoiceOptionSchema = Schema.Struct({
   kind: Schema.Literal("option"),
   /** Stable question-local id of this option, independent of its wording. */
@@ -479,6 +491,7 @@ const QuestionChoiceOptionSchema = Schema.Struct({
   description: Schema.optionalKey(Schema.String),
   recommended: Schema.optionalKey(Schema.Boolean),
   requiresText: Schema.optionalKey(Schema.Boolean),
+  image: Schema.optionalKey(QuestionImageSchema),
 })
 
 const QuestionChoiceFreeformSchema = Schema.Struct({
@@ -495,6 +508,7 @@ const QuestionChoiceSchema = Schema.Union([
 const QuestionEntrySchema = Schema.Struct({
   question: Schema.String,
   header: Schema.optionalKey(Schema.String),
+  image: Schema.optionalKey(QuestionImageSchema),
   choices: Schema.mutable(Schema.Array(QuestionChoiceSchema)),
   multiSelect: Schema.Boolean,
 })
@@ -506,6 +520,9 @@ const QuestionBlockSchema = Schema.Struct({
   sentence: Schema.optionalKey(ToolPresentationSchema),
   questions: Schema.mutable(Schema.Array(QuestionEntrySchema)),
   answers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  /** The ids of the options the person picked, keyed by question text like
+   *  `answers`, so a record can show what was chosen, such as its image. */
+  chosen: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
   cancelled: Schema.optionalKey(Schema.Boolean),
   timestamp: Schema.Number,
 })
@@ -566,10 +583,13 @@ export type SystemMessageOptions = Pick<SystemBlock, "level" | "mutationEvidence
 export type ThinkingBlock = typeof ThinkingBlockSchema.Type
 export type DividerBlock = typeof DividerBlockSchema.Type
 export type UserMessageBlock = typeof UserMessageBlockSchema.Type
+export type QuestionImage = typeof QuestionImageSchema.Type
 export type QuestionChoice = typeof QuestionChoiceSchema.Type
 export type QuestionChoiceOption = typeof QuestionChoiceOptionSchema.Type
 export type QuestionEntry = typeof QuestionEntrySchema.Type
 export type QuestionBlock = typeof QuestionBlockSchema.Type
+/** What an answer settles on its question block. */
+export type QuestionAnswerRecord = Required<Pick<QuestionBlock, "answers" | "chosen">>
 export type DegradedBlock = typeof DegradedBlockSchema.Type
 
 const AnyBlockSchema = Schema.Union([

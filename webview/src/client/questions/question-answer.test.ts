@@ -31,6 +31,22 @@ describe("question record rows", () => {
 
   test("marks a question a skip left in an answered block as cancelled", () => {
     const rows = questionRecordRows(block({ "Which approach?": "A" }))
-    assert.deepEqual(rows[1], { id: "tu1#q1", title: "Keep the tests?", detail: "Cancelled", status: "error" })
+    assert.deepEqual(rows[1], { id: "tu1#q1", question: 1, title: "Keep the tests?", detail: "Cancelled", status: "error", images: [] })
+  })
+
+  test("an answered row carries the images of the picked choices in pick order, and none for choices without one", () => {
+    const image = (width: number) => ({ mediaType: "image/png", width, height: 100 })
+    const rows = questionRecordRows({
+      kind: "question", toolUseId: "tu2", timestamp: 0,
+      questions: [{ question: "Which mockups?", multiSelect: true, choices: [
+        { kind: "option", choiceId: "a", label: "A", image: image(1) },
+        { kind: "option", choiceId: "b", label: "B", image: image(2) },
+        { kind: "option", choiceId: "c", label: "C" },
+        { kind: "option", choiceId: "d", label: "D", image: image(4) },
+      ] }],
+      answers: { "Which mockups?": "B, A, C" },
+      chosen: { "Which mockups?": ["b", "a", "c"] },
+    })
+    assert.deepEqual(rows[0]?.images, [{ choiceId: "b", label: "B", image: image(2) }, { choiceId: "a", label: "A", image: image(1) }])
   })
 })

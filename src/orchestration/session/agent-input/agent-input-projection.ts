@@ -3,16 +3,16 @@ import { heldProjection } from "../../../infra/substrate/projection/projection-r
 import { CorruptEventRowError, type AsyncEventReadSurface, type StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import { yieldToNextTask } from "../../../infra/process/task-scheduling.js"
 import { InvariantViolation } from "../../../infra/guards/invariant.js"
-import type { DegradedBlock, QuestionEntry } from "../../../infra/substrate/events/output-blocks.js"
+import type { DegradedBlock, QuestionEntry, QuestionImage } from "../../../infra/substrate/events/output-blocks.js"
 import type { AgentInputAnswer } from "../../../protocol/session/question-protocol-types.js"
-import type { AgentInputDecision, AgentInputFact } from "./agent-input-facts.js"
+import type { AgentInputDecision, AgentInputFact, AgentInputQuestion, QuestionImageReference } from "./agent-input-facts.js"
 import { AGENT_INPUT_FACT_TYPES, parseAgentInputFact } from "./agent-input-facts.js"
 
 interface AgentInputOpen {
   readonly interactionId: string
   readonly conversationId: string
   readonly toolUseId: string
-  readonly request: readonly QuestionEntry[]
+  readonly request: readonly AgentInputQuestion[]
   readonly decision?: AgentInputDecision
   readonly openedAt: number
 }
@@ -221,6 +221,24 @@ export function createAgentInputCursorReader(reader: AsyncEventReadSurface, sess
       return { position: projection.getPosition(), entries: state.entries, gaps: state.gaps }
     },
   }
+}
+
+/** The questions of a request as a question row shows them: each image as its
+ *  media type and size, never its content reference (ARCH-PROTOCOL-059). */
+export function questionRows(request: readonly AgentInputQuestion[]): QuestionEntry[] {
+  return request.map(({ image, choices, ...question }) => ({
+    ...question,
+    ...(image === undefined ? {} : { image: questionImage(image) }),
+    choices: choices.map((choice) => {
+      if (choice.kind === "freeform") return choice
+      const { image: reference, ...option } = choice
+      return reference === undefined ? option : { ...option, image: questionImage(reference) }
+    }),
+  }))
+}
+
+function questionImage(reference: QuestionImageReference): QuestionImage {
+  return { mediaType: reference.attachment.mediaType, width: reference.width, height: reference.height }
 }
 
 function violation(event: StoredFact, kind: "orphan-event" | "duplicate-event", detail: string): InvariantViolation {

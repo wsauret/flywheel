@@ -1,4 +1,4 @@
-import type { QuestionBlock } from "@infra/substrate/events/output-blocks"
+import type { QuestionBlock, QuestionImage } from "@infra/substrate/events/output-blocks"
 import { questionRecordState } from "../../../../protocol/client/chat/questions/question-settlement.js"
 import type { ToolRenderEntry } from "../tool-entry-helpers.js"
 
@@ -28,4 +28,13 @@ export function adaptQuestionHistoryRows(block: QuestionBlock): ToolRenderEntry[
   })
 }
 
-
+/** The chosen options of one answered question that carry an image, in the
+ *  order the question lists them. History shows only what the person chose. */
+export function chosenImageChoices(block: QuestionBlock, questionIndex: number): { choiceId: string; label: string; image: QuestionImage }[] {
+  const question = block.questions[questionIndex]
+  const chosen = question ? block.chosen?.[question.question] : undefined
+  if (!question || !chosen) return []
+  return question.choices.flatMap((choice) => choice.kind === "option" && choice.image && choice.choiceId !== undefined && chosen.includes(choice.choiceId)
+    ? [{ choiceId: choice.choiceId, label: choice.label, image: choice.image }]
+    : [])
+}

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { asAsyncEventReadSurface, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { claimAnsweredDecision, voidUnclaimedDecisions, type DecisionClaimRequest, type VoidDecisionsRequest } from "../../../../../src/orchestration/session/agent-input/agent-input-decision.js"
-import { parseAgentInputFact, type AgentInputDecision, type AgentInputFact } from "../../../../../src/orchestration/session/agent-input/agent-input-facts.js"
+import { parseAgentInputFact, type AgentInputDecision, type AgentInputFact, type AgentInputQuestion } from "../../../../../src/orchestration/session/agent-input/agent-input-facts.js"
 import { inMemoryEventReader } from "../../../../helpers/in-memory-event-reader.js"
 import { createAgentInputCursorReader } from "../../../../../src/orchestration/session/agent-input/agent-input-projection.js"
 
@@ -322,5 +322,20 @@ describe("strict agent_input facts", () => {
   test("an undeclared decision field fails loudly", () => {
     const payload = payloadWith({ ...launchDecision, invented: true })
     expect(() => parseAgentInputFact({ type: "agent_input.requested", version: 3, actor: "agent", payload })).toThrow()
+  })
+
+  // A request written before questions could show images has no image field
+  // and reads unchanged; a current request holds a content reference and the
+  // pixel size, never the bytes (PI-INTERACTION-195).
+  test("a request before images and a request with stored images both parse", () => {
+    const question: AgentInputQuestion = { question: "Which?", choices: [{ kind: "option", choiceId: "choice-1", label: "A" }, { kind: "freeform", label: "Other" }], multiSelect: false }
+    const previous = { interactionId: INTERACTION, conversationId: "conv-1", toolUseId: INTERACTION, request: [question] }
+    expect(parseAgentInputFact({ type: "agent_input.requested", version: 3, actor: "agent", payload: previous }).payload).toEqual(previous)
+
+    const image = { attachment: { marker: "[Image #1]", mediaType: "image/png", content: { version: 1 as const, root: "a".repeat(64), bytes: 8, sha256: "b".repeat(64) } }, width: 4, height: 3 }
+    const current = { ...previous, request: [{ ...question, image, choices: [{ kind: "option" as const, choiceId: "choice-1", label: "A", image }, { kind: "freeform" as const, label: "Other" }] }] }
+    expect(parseAgentInputFact({ type: "agent_input.requested", version: 3, actor: "agent", payload: current }).payload).toEqual(current)
+    const inline = { ...previous, request: [{ ...question, image: { ...image, attachment: { marker: "[Image #1]", mediaType: "image/png", data: "AAAA" } } }] }
+    expect(() => parseAgentInputFact({ type: "agent_input.requested", version: 3, actor: "agent", payload: inline })).toThrow()
   })
 })

@@ -3,7 +3,7 @@ import type { ChatSendResult } from "../../../chat/runner-types.js"
 import { errorDetail, errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { durationMs } from "../../../../infra/diagnostics/operation-log.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
-import { formatAgentInputAnswers, formatQuestionChoiceAnswer } from "../../../../protocol/session/question-protocol-types.js"
+import { formatQuestionChoiceAnswer, questionAnswerRecord } from "../../../../protocol/session/question-protocol-types.js"
 import type { OutputProjectionEvent } from "../../../../infra/substrate/output/output-projection-events.js"
 import type { AgentInputEntry } from "../../../session/agent-input/agent-input-projection.js"
 import { createSessionFactWriter, type SessionFact } from "../../../session/persistence/session-fact-writer.js"
@@ -49,7 +49,7 @@ export async function recordQuestionSettlement(
 /** The live display change that follows a committed answer or skip. */
 export function questionSettlementDisplay(command: QuestionSettlement): OutputProjectionEvent {
   return command.kind === "question.answer"
-    ? { type: "answer-question", toolUseId: command.toolUseId, answers: formatAgentInputAnswers(command.answers) }
+    ? { type: "answer-question", toolUseId: command.toolUseId, ...questionAnswerRecord(command.answers) }
     : { type: "cancel-question", toolUseId: command.toolUseId }
 }
 

@@ -7,14 +7,13 @@ import { BackgroundWorkRowSchema, SessionBackgroundWorkQuerySchema, SessionBackg
 import { ChatSettlementQuerySchema, ChatSettlementResultSchema, SettlementPatchPayloadSchema } from "../session/chat-settlement-protocol-types.js"
 import { RuntimeUnreadChatsSnapshotResultSchema, UnreadChatsMutationSchemas, UnreadChatsPatchPayloadSchema } from "../session/unread-protocol-types.js"
 import { MutationFilesQuerySchema, MutationFilesResultSchema, MutationPatchWindowQuerySchema, MutationPatchWindowResultSchema } from "../session/mutation-evidence-protocol-types.js"
-import { SessionChangeSummaryQuerySchema, SessionChangeSummaryResultSchema, SessionFileChangeCountsSchema, SessionChangesQuerySchema, SessionChangesResultSchema, SessionChangeDiffQuerySchema, SessionChangeDiffResultSchema, SessionChangesSetViewedSchema, SessionChangesUndoSchema } from "../session/session-changes-protocol-types.js"
 import { Rpc, RpcGroup } from "effect/rpc"
 import { InvariantViolation } from "../../infra/guards/invariant.js"
 import { exactStruct } from "../../infra/guards/exact-struct.js"
 import { isSessionId } from "../../infra/substrate/session-id.js"
 import { ToolStreamingTextSchema } from "../../infra/substrate/events/output-blocks.js"
 import { EffortSchema } from "../../infra/definitions/workflow/workflow-types.js"
-import { AgentInputAnswerSchema } from "../session/question-protocol-types.js"
+import { AgentInputAnswerSchema, QuestionImageQuerySchema, QuestionImageResultSchema } from "../session/question-protocol-types.js"
 import { ModuleIdSchema } from "../runtime/module-ids.js"
 import type { FrontendMutation, RuntimeChatDefault, RuntimeEventFrame, RuntimeExecutorState, RuntimeFaultReportOutcome, RuntimeQuery, RuntimeRestartReadiness, RuntimeServiceState } from "../runtime/app-service-types.js"
 import type { BudgetPatchPayload, RuntimeBudgetSnapshotResult } from "../session/budget-protocol-types.js"
@@ -270,7 +269,6 @@ const RolePatchPayloadSchema: Schema.Codec<RolePatchPayload> = Schema.Union([
 ])
 const RuntimeRoleSnapshotResultSchema: Schema.Codec<RuntimeRoleSnapshotResult> = sessionViewsResultSchema(RoleAssignmentViewSchema)
 export const RuntimeUiPatchPayloadSchema = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("changes.changed") }),
   Schema.Struct({ kind: Schema.Literal("background.row.updated"), row: BackgroundWorkRowSchema }),
   Schema.Struct({ kind: Schema.Literal("background.row.removed"), rowId: Schema.NonEmptyString }),
   Schema.Struct({ kind: Schema.Literal("runtime.invalidate"), reason: Schema.Union([Schema.Literal("overflow"), Schema.Literal("reconnect_required"), Schema.Literal("rebase")]) }),
@@ -333,8 +331,6 @@ const SessionForkMutationSchema = exactStruct(Schema.Struct({
 
 export const FrontendMutationSchema: Schema.Codec<FrontendMutation, FrontendMutationEncoded> = Schema.Union([
   Schema.Struct({ type: Schema.Literal("session.claim_composer_returns"), sessionId: Schema.String, submissionIds: Schema.Array(Schema.NonEmptyString) }),
-  SessionChangesUndoSchema,
-  SessionChangesSetViewedSchema,
   ...UnreadChatsMutationSchemas,
   // A named chat's id becomes a directory name on the machine, so it must
   // have the shape every session id has.
@@ -398,10 +394,9 @@ export const FrontendMutationSchema: Schema.Codec<FrontendMutation, FrontendMuta
   ...PROTOCOL_MODULE_MUTATION_SCHEMAS,
 ])
 export const RuntimeQuerySchema: Schema.Codec<RuntimeQuery> = Schema.Union([
-  SessionChangeSummaryQuerySchema,
-  SessionChangesQuerySchema, SessionChangeDiffQuerySchema,
   SessionBackgroundWorkQuerySchema,
   ChatSettlementQuerySchema,
+  QuestionImageQuerySchema,
   MutationFilesQuerySchema, MutationPatchWindowQuerySchema,
   Schema.Struct({ type: Schema.Literal("snapshot") }),
   Schema.Struct({ type: Schema.Literal("outputWindow"), sessionId: Schema.String, request: OutputWindowRequestSchema }),
@@ -539,9 +534,9 @@ export function classifyRuntimeProtocolErrorKind(err: unknown): RuntimeProtocolE
  *  from the registry. The `satisfies` clause is the completeness gate, so a
  *  query without a result codec fails the build. */
 const RUNTIME_QUERY_RESULT_SCHEMAS = {
-  sessionChangeSummary: SessionChangeSummaryResultSchema, sessionChanges: SessionChangesResultSchema, sessionChangeDiff: SessionChangeDiffResultSchema,
   sessionBackgroundWork: SessionBackgroundWorkResultSchema,
   chatSettlement: ChatSettlementResultSchema,
+  questionImage: QuestionImageResultSchema,
   mutationFiles: MutationFilesResultSchema, mutationPatchWindow: MutationPatchWindowResultSchema,
   snapshot: RuntimeUiSnapshotSchema, outputWindow: OutputWindowSnapshotSchema, outputRange: HydratedOutputRangeSchema,
   outputGroupChildren: HydratedOutputGroupChildrenBatchSchema, outputBlockBody: HydratedOutputBlockBodySchema,
@@ -578,11 +573,11 @@ export const RUNTIME_READ_DOMAINS = {
   statusSnapshot: ["status"], budgetSnapshot: ["budget"], questionSnapshot: ["question"], roleSnapshot: ["roles"], waitingSessionsSnapshot: ["waitingSessions"], unreadChatsSnapshot: ["unreadChats"],
   sessionDetailSnapshot: ["session_detail"], authStatusSnapshot: ["auth"], updateSnapshot: ["updates"], moduleSnapshot: ["modules"], configSnapshot: ["config"],
   gitAiAttributionSnapshot: ["gitAiAttribution"], gitSnapshot: ["git"], commandUsageSnapshot: ["commandUsage"], commandCatalog: ["commands"],
-  outputWindow: ["output"], sessionChangeSummary: ["changes"], sessionBackgroundWork: ["background"],
-  sessionChanges: [], sessionChangeDiff: [], outputRange: [], outputGroupChildren: [], outputBlockBody: [], transcriptSearch: [], transcriptFind: [], chatSearch: [], projectFiles: [],
+  outputWindow: ["output"], sessionBackgroundWork: ["background"],
+  outputRange: [], outputGroupChildren: [], outputBlockBody: [], transcriptSearch: [], transcriptFind: [], chatSearch: [], projectFiles: [],
   mutationFiles: [], mutationPatchWindow: [],
   authProfileDeletionPreview: [], localProviderSuggestion: [], sessionDetail: [], recallQueuedMessage: [], modelAssignments: [], modelOptions: [], effortOptions: [], modelRoles: [], "provider_models.query": [],
-  sessionModelPlan: [], chatSettlement: [], restartReadiness: [],
+  sessionModelPlan: [], chatSettlement: [], restartReadiness: [], questionImage: [],
   ...protocolQueryTable(PROTOCOL_MODULE_READS, (read) => PROTOCOL_MODULE_DOMAINS.filter((domain) => domain.snapshot.query === read.query).map((domain) => domain.domain)),
 } satisfies { readonly [Type in RuntimeQuery["type"]]: readonly RuntimeUiDomain[] }
 
@@ -608,7 +603,6 @@ export const RuntimeBackgroundRpc = RpcGroup.make(
   Rpc.make("RuntimeBackgroundRecall", { payload: Schema.Struct({ projectRoot: Schema.NonEmptyString, conversationId: Schema.NonEmptyString, contract: RecallInputSchema }), success: RecallResultSchema, error: RuntimeProtocolError }).annotate(Rpc.ParseOptions, strictParse),
   Rpc.make("RuntimeBackgroundTranscriptSearch", { payload: Schema.Struct({ projectRoot: Schema.NonEmptyString, request: TranscriptSearchRequestSchema }), success: TranscriptSearchResultSchema, error: RuntimeProtocolError }),
   Rpc.make("RuntimeBackgroundChatSearch", { payload: Schema.Struct({ projectRoot: Schema.NonEmptyString, request: ChatSearchRequestSchema }), success: ChatSearchResultSchema, error: RuntimeProtocolError }).annotate(Rpc.ParseOptions, strictParse),
-  Rpc.make("RuntimeBackgroundSessionChangeSummary", { payload: Schema.Struct({ projectRoot: Schema.NonEmptyString, sessionId: Schema.NonEmptyString }), success: SessionFileChangeCountsSchema, error: RuntimeProtocolError }),
   Rpc.make("RuntimeBackgroundSnapshot", { payload: Schema.Struct({ projectRoot: Schema.NonEmptyString }), success: RuntimeBackgroundSummaryResultSchema, error: RuntimeProtocolError }).annotate(Rpc.ParseOptions, strictParse),
   Rpc.make("RuntimeBackgroundSessionSummaryImmediate", { payload: RuntimeBackgroundSummaryRequestSchema, success: RuntimeBackgroundSummaryResultSchema, error: RuntimeProtocolError }).annotate(Rpc.ParseOptions, strictParse),
   Rpc.make("RuntimeBackgroundWaitForTotals", { payload: RuntimeBackgroundSummaryRequestSchema, success: RuntimeBackgroundSummaryResultSchema, error: RuntimeProtocolError }).annotate(Rpc.ParseOptions, strictParse),

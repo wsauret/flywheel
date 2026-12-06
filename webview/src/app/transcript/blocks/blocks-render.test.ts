@@ -35,6 +35,28 @@ test("a long watch row shows its first lines and a disclosure that counts the re
   assert.match(html, /30 more lines/)
 })
 
+test("an answered question shows the image of the choice the person picked in a box sized before its bytes load", () => {
+  const question = "Which mockup do you prefer?"
+  const image = { mediaType: "image/png", width: 640, height: 480 }
+  const html = renderBlock({
+    kind: "question",
+    toolUseId: "question-images",
+    timestamp: 0,
+    questions: [{ question, multiSelect: false, choices: [
+      { kind: "option", choiceId: "light", label: "Light", image },
+      { kind: "option", choiceId: "dark", label: "Dark", image },
+      { kind: "freeform", label: "Other" },
+    ] }],
+    answers: { [question]: "Dark" },
+    chosen: { [question]: ["dark"] },
+  })
+  const boxes = [...html.matchAll(/<button[^>]*class="question-image"[^>]*>/g)].map((match) => match[0])
+  assert.equal(boxes.length, 1)
+  assert.match(boxes[0]!, /aria-label="Loading image: Dark"/)
+  assert.match(boxes[0]!, /aspect-ratio:\s*640 \/ 480/)
+  assert.match(boxes[0]!, /--question-image-width:\s*640px/)
+})
+
 test("shell rows show the live tail over restored bodies until settled output replaces it", () => {
   for (const status of ["pending", "completed"] as const) {
     for (const background of [undefined, false, true]) {

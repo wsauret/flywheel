@@ -7,13 +7,17 @@ import { createMeasuredWidth } from "@tui/components/layout/create-measured-widt
 import { bindStyledTextContent } from "@tui/context/find/reactive-text.js"
 import { useRowWidth } from "@tui/context/transcript/row-width.js"
 import { useLandingBackground } from "@tui/context/transcript/landing-highlight.js"
-import { createMemo, Index } from "solid-js"
+import { createMemo, Index, Show } from "solid-js"
 import { BlockFrame, BLOCK_GUTTER_WIDTH } from "../block-frame.js"
-import { adaptQuestionHistoryRows } from "./question-history-format.js"
+import { BlankVerticalBarBorder, TreeRailBorder } from "../border.js"
+import { QuestionImagePreview } from "../message-images.js"
+import { adaptQuestionHistoryRows, chosenImageChoices } from "./question-history-format.js"
 import { ToolRow } from "./tool-row.js"
 
 interface QuestionHistoryBlockProps {
   block: QuestionBlock
+  /** The session that asked; without it the block shows no images. */
+  sessionId?: string
 }
 
 // The dock owns the live state; once it resolves the block renders like a
@@ -44,14 +48,34 @@ export function QuestionHistoryBlock(props: QuestionHistoryBlockProps) {
           {(row, i) => {
             const isLast = () => i === rows().length - 1
             return (
-              <ToolRow
-                tool={row()}
-                availWidth={measured.width()}
-                hideStatusIcon
-                padLeft={0}
-                connector={isLast() ? "└ " : "├ "}
-                continuationConnector={isLast() ? undefined : "│"}
-              />
+              <>
+                <ToolRow
+                  tool={row()}
+                  availWidth={measured.width()}
+                  hideStatusIcon
+                  padLeft={0}
+                  connector={isLast() ? "└ " : "├ "}
+                  continuationConnector={isLast() ? undefined : "│"}
+                />
+                <Show when={props.sessionId}>
+                  {(sessionId) => (
+                    <Index each={chosenImageChoices(props.block, i)}>
+                      {(choice) => (
+                        // The rail runs on beside the image to the next question.
+                        <box paddingLeft={1} flexShrink={0} border={["left"]} borderColor={theme.textMuted}
+                          customBorderChars={isLast() ? BlankVerticalBarBorder : TreeRailBorder}>
+                          <QuestionImagePreview
+                            address={{ sessionId: sessionId(), toolUseId: props.block.toolUseId, question: i, choiceId: choice().choiceId }}
+                            size={choice().image}
+                            label={choice().label}
+                            width={measured.width() - 2}
+                          />
+                        </box>
+                      )}
+                    </Index>
+                  )}
+                </Show>
+              </>
             )
           }}
         </Index>

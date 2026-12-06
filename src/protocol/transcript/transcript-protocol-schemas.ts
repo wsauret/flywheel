@@ -94,17 +94,21 @@ const ToolEntrySchema = Schema.Union([
   ToolEntryBaseSchema.pipe(Schema.fieldsAssign({ status: Schema.Literal("blocked"), statusMessage: Schema.String })),
 ])
 
+/** An image's media type and pixel size; its bytes travel only through the
+ *  `questionImage` query (ARCH-PROTOCOL-059). */
+const QuestionImageSchema = Schema.Struct({ mediaType: Schema.String, width: Schema.Number, height: Schema.Number })
 const QuestionChoiceSchema = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("option"), choiceId: Schema.optionalKey(Schema.String), label: Schema.String, description: Schema.optionalKey(Schema.String), recommended: Schema.optionalKey(Schema.Boolean), requiresText: Schema.optionalKey(Schema.Boolean) }),
+  Schema.Struct({ kind: Schema.Literal("option"), choiceId: Schema.optionalKey(Schema.String), label: Schema.String, description: Schema.optionalKey(Schema.String), recommended: Schema.optionalKey(Schema.Boolean), requiresText: Schema.optionalKey(Schema.Boolean), image: Schema.optionalKey(QuestionImageSchema) }),
   Schema.Struct({ kind: Schema.Literal("freeform"), label: Schema.String, placeholder: Schema.optionalKey(Schema.String) }),
 ])
-const QuestionEntrySchema = Schema.Struct({ question: Schema.String, header: Schema.optionalKey(Schema.String), choices: Schema.mutable(Schema.Array(QuestionChoiceSchema)), multiSelect: Schema.Boolean })
+const QuestionEntrySchema = Schema.Struct({ question: Schema.String, header: Schema.optionalKey(Schema.String), image: Schema.optionalKey(QuestionImageSchema), choices: Schema.mutable(Schema.Array(QuestionChoiceSchema)), multiSelect: Schema.Boolean })
 export const QuestionBlockSchema = Schema.Struct({
   kind: Schema.Literal("question"),
   toolUseId: Schema.String,
   sentence: Schema.optionalKey(ToolPresentationSchema),
   questions: Schema.mutable(Schema.Array(QuestionEntrySchema)),
   answers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  chosen: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
   cancelled: Schema.optionalKey(Schema.Boolean),
   timestamp: Schema.Number,
 })

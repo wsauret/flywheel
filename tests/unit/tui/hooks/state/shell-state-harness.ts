@@ -27,6 +27,7 @@ import { runRuntimeShutdownBarrier } from "../../../../../src/orchestration/app-
 import type { FlywheelAppService } from "../../../../../src/orchestration/app-service/app-service.js"
 import type { RuntimeConfigCache } from "../../../../../src/tui/hooks/state/runtime/create-runtime-config-cache.js"
 import type { GitView } from "../../../../../src/protocol/git/git-protocol-types.js"
+import type { QuestionImageQuery } from "../../../../../src/protocol/session/question-protocol-types.js"
 import { runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
 import type { SessionManager } from "../../../../../src/orchestration/session/manager"
 import type { ReplayedSession } from "../../../../../src/orchestration/session/metadata/schemas"
@@ -218,6 +219,7 @@ export function buildAppService(sessionStore: ReturnType<typeof createSessionSto
   const questions = createQuestionProtocolProjection({ sessionStore, reader, onStored: eventStore.onStored, publish: bus.publish })
   const questionProjection = {
     snapshot: async (sessionId: string) => (await questions).snapshot(sessionId),
+    image: async (query: QuestionImageQuery) => (await questions).image(query),
     dispose: () => { void questions.then((resolvedQuestions) => resolvedQuestions.dispose()) },
   }
   const service = createFlywheelAppService({

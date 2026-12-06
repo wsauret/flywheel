@@ -176,6 +176,13 @@
   font-weight: 500;
 }
 .question-choice-description { font-size: var(--fw-text-xs); color: var(--fw-fg-muted); }
+/* An image previews under the text it belongs to: the question's image under
+   the question, and a choice's image under the choice's text, indented past
+   the mark like the choice's field. Previews here are smaller than in the
+   transcript, so a list of choices stays short enough to compare. */
+.question-panel .question-image-frame { --question-image-height: min(160px, 24cqh); }
+.question-panel .panel-scroll-content > .question-image-frame { grid-column: 1 / -1; padding: 0 var(--fw-s3) var(--fw-s2); }
+.question-choice > .question-image-frame { padding: 0 var(--question-row-x) var(--fw-s2) calc(var(--question-row-x) + var(--question-mark) + var(--fw-s3)); }
 /* The field sits under the row's own text, indented past the mark, so it reads
    as part of that choice and not as a row of its own. It is one line at rest
    and grows with its text, wrapping so the first word typed stays in view; past

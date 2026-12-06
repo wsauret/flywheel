@@ -46,7 +46,7 @@ describe("createAskUserController", () => {
     const events: CapturedEvent[] = [];
     const controller = createController({
       pushQuestion: (toolUseId) => { calls.push(`push:${toolUseId}`); },
-      answerQuestion: (toolUseId, answers) => { calls.push(`answer:${toolUseId}:${answers["Pick?"]}`); },
+      answerQuestion: (toolUseId, record) => { calls.push(`answer:${toolUseId}:${record.answers["Pick?"]}`); },
       cancelQuestion: (toolUseId) => { calls.push(`cancel:${toolUseId}`); },
       flush: () => { calls.push("flush"); },
     }, events);

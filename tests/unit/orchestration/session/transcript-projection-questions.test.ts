@@ -10,6 +10,7 @@ import { tryOpenConversationTree } from "../../../../src/orchestration/session/c
 import { createSessionManager } from "../../../../src/orchestration/session/manager"
 import { createTranscriptProjectionCache } from "../../../../src/orchestration/app-service/projections/output/transcript-projection-cache"
 import { readAllOutputBlocks } from "../../../helpers/indexed-output"
+import { planStoredAttachment } from "../../../../src/infra/substrate/stored-images"
 
 let baseDir: string
 let store: LocalSqliteEventStore
@@ -107,6 +108,8 @@ describe("SessionTranscriptProjection questions", () => {
         content: [{ type: "text", text: `User answered:\n- ${sourceQuestion}: GitHub\n- ${modelQuestion}: Custom name` }],
       },
     ])
+    const githubImage = planStoredAttachment({ marker: "[Image #1]", mediaType: "image/png", data: "AAAA" })
+    store.stageSessionContentNodes(sessionId, githubImage.nodes)
     appendSessionFact(sessionId, {
       type: "agent_input.requested",
       version: 3,
@@ -120,7 +123,7 @@ describe("SessionTranscriptProjection questions", () => {
             question: sourceQuestion,
             header: "Source",
             choices: [
-              { kind: "option", choiceId: "github", label: "GitHub" },
+              { kind: "option", choiceId: "github", label: "GitHub", image: { attachment: githubImage.stored, width: 40, height: 30 } },
               { kind: "freeform", label: "Other" },
             ],
             multiSelect: false,
@@ -167,13 +170,14 @@ describe("SessionTranscriptProjection questions", () => {
       kind: "question",
       toolUseId: "ask-1",
       questions: [
-        expect.objectContaining({ header: "Source", question: sourceQuestion }),
+        expect.objectContaining({ header: "Source", question: sourceQuestion, choices: [{ kind: "option", choiceId: "github", label: "GitHub", image: { mediaType: "image/png", width: 40, height: 30 } }, { kind: "freeform", label: "Other" }] }),
         expect.objectContaining({ header: "Model", question: modelQuestion }),
       ],
       answers: {
         [sourceQuestion]: "GitHub",
         [modelQuestion]: "Other: Custom name",
       },
+      chosen: { [sourceQuestion]: ["github"] },
     })
     expect(answered?.consistencyToken).not.toBe(pending?.consistencyToken)
     await projection.dispose()

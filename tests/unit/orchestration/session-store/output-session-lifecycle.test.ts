@@ -113,7 +113,7 @@ describe("createOutputSession — queue/lifecycle/question handling", () => {
     await flushMicrotasks()
     updateEntry.mockClear()
 
-    session.answerQuestion("tool_q1", { "Which color?": "Red" })
+    session.answerQuestion("tool_q1", { answers: { "Which color?": "Red" }, chosen: { "Which color?": ["choice-1"] } })
     await flushMicrotasks()
 
     expect(updateEntry).toHaveBeenCalled()

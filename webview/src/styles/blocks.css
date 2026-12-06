@@ -442,6 +442,8 @@
 .question-record .chevron { height: 1lh; }
 .question-record-text { min-width: 0; overflow-wrap: anywhere; }
 .question-record-text .tool-detail { white-space: pre-wrap; }
+.question-record-images { display: flex; flex-direction: column; align-items: flex-start; gap: var(--fw-s2); padding: var(--fw-s1) 0 var(--fw-s1) var(--fw-gutter); }
+.question-record-images > .question-image-frame { align-self: stretch; }
 .tool-detail-error { color: var(--fw-error); }
 
 .group-body { padding-left: var(--fw-gutter); }

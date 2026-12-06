@@ -1,0 +1,30 @@
+/* The preview of an image an agent showed with a question or a choice. The
+   component sets the image's ratio and pixel width, so the box has its final
+   size before the bytes arrive: never wider than its column, the image, or
+   the preview width, and never taller than the height its place allows. */
+.question-image-frame { --question-image-height: var(--fw-image-preview-height); min-width: 0; }
+/* The tracks and children never grow past the box the ratio sets, so the
+   bytes and the note fill it without changing its size. */
+.question-image {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  box-sizing: border-box;
+  width: min(100%, var(--question-image-width), var(--fw-image-preview-width), calc(var(--question-image-height) * var(--question-image-ratio)));
+  padding: 0;
+  border: 1px solid var(--fw-hairline);
+  border-radius: var(--fw-radius);
+  background: var(--fw-bg-raised);
+  overflow: clip;
+  cursor: zoom-in;
+}
+.question-image[aria-disabled="true"] { cursor: default; }
+.question-image:active > img { opacity: 0.75; }
+.question-image > * { min-width: 0; min-height: 0; }
+.question-image > img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.question-image-note {
+  padding: var(--fw-s1) var(--fw-s2);
+  font-size: var(--fw-text-xs);
+  color: var(--fw-fg-muted);
+  text-align: center;
+}

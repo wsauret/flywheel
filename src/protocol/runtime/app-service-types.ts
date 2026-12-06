@@ -2,7 +2,6 @@ import type { Redacted } from "effect"
 import type { SessionBackgroundWorkQuery, SessionBackgroundWorkResult } from "../session/background-index-protocol-types.js"
 import type { ChatSettlementQuery, ChatSettlementResult } from "../session/chat-settlement-protocol-types.js"
 import type { MutationFilesQuery, MutationFilesResult, MutationPatchWindowQuery, MutationPatchWindowResult } from "../session/mutation-evidence-protocol-types.js"
-import type { SessionChangeSummaryQuery, SessionChangeSummaryResult, SessionChangesQuery, SessionChangesResult, SessionChangeDiffQuery, SessionChangeDiffResult, SessionChangesSetViewed, SessionChangesSetViewedResult, SessionChangesUndo, SessionChangesUndoResult } from "../session/session-changes-protocol-types.js"
 import type { CommandOutcome, RuntimeCommandCatalogResult, RuntimeCommandInvocation } from "../commands/command-catalog-protocol-types.js"
 import type { RuntimeModelRolesResult } from "../auth/model-role-protocol-types.js"
 import type { RuntimeUiPatch, RuntimeUiSnapshot } from "./runtime-ui-protocol-types.js"
@@ -12,7 +11,7 @@ import type { RuntimeUpdateSnapshotResult } from "./update-protocol-types.js"
 import type { BinaryModule, ModulePreset, RuntimeModuleSnapshotResult, WorkflowsMode } from "./module-protocol-types.js"
 import type { RuntimeStatusSnapshotResult } from "../session/status-protocol-types.js"
 import type { ProtocolModuleMutation, ProtocolModuleMutationResult, ProtocolModuleMutationType, ProtocolModuleQuery, ProtocolModuleQueryResult, ProtocolModuleQueryType } from "../modules.js"
-import type { AgentInputAnswer, RuntimeQuestionSnapshotResult, RuntimeWaitingSessionsSnapshotResult } from "../session/question-protocol-types.js"
+import type { AgentInputAnswer, QuestionImageQuery, QuestionImageResult, RuntimeQuestionSnapshotResult, RuntimeWaitingSessionsSnapshotResult } from "../session/question-protocol-types.js"
 import type { RuntimeUnreadChatsSnapshotResult, UnreadChatsMutation } from "../session/unread-protocol-types.js"
 import type { RuntimeSessionDetailQuery, RuntimeSessionDetailResult, RuntimeSessionDetailSnapshotResult } from "../session/session-detail-protocol-types.js"
 import type { RuntimeRoleSnapshotResult } from "../auth/role-protocol-types.js"
@@ -80,11 +79,9 @@ export class AccountAttachFailedError extends Error {
 /** The queries the kernel answers itself. A module's snapshot queries come
  *  from the protocol registry and join them in `RuntimeQuery`. */
 type RuntimeKernelQuery =
-  | SessionChangeSummaryQuery
-  | SessionChangesQuery
-  | SessionChangeDiffQuery
   | SessionBackgroundWorkQuery
   | ChatSettlementQuery
+  | QuestionImageQuery
   | MutationFilesQuery
   | MutationPatchWindowQuery
   | { readonly type: "snapshot" }
@@ -129,11 +126,9 @@ export type RuntimeQuery = RuntimeKernelQuery | ProtocolModuleQuery
  *  the registry; every other discriminant is a kernel row. */
 export type RuntimeQueryResult<Q extends RuntimeQuery> =
   Q extends { readonly type: infer Type extends ProtocolModuleQueryType } ? ProtocolModuleQueryResult<Type>
-    : Q extends SessionChangeSummaryQuery ? SessionChangeSummaryResult
-    : Q extends SessionChangesQuery ? SessionChangesResult
-    : Q extends SessionChangeDiffQuery ? SessionChangeDiffResult
     : Q extends SessionBackgroundWorkQuery ? SessionBackgroundWorkResult
     : Q extends ChatSettlementQuery ? ChatSettlementResult
+    : Q extends QuestionImageQuery ? QuestionImageResult
     : Q extends MutationFilesQuery ? MutationFilesResult
     : Q extends MutationPatchWindowQuery ? MutationPatchWindowResult
     : Q extends { readonly type: "snapshot" } ? RuntimeUiSnapshot
@@ -305,13 +300,19 @@ interface FrontendToolEntryBase {
 interface FrontendQuestionAnswers {
   readonly [question: string]: string
 }
+interface FrontendQuestionImage {
+  readonly mediaType: string
+  readonly width: number
+  readonly height: number
+}
 type FrontendQuestionChoice =
-  | { readonly kind: "option"; readonly choiceId?: string; readonly label: string; readonly description?: string; readonly recommended?: boolean; readonly requiresText?: boolean }
+  | { readonly kind: "option"; readonly choiceId?: string; readonly label: string; readonly description?: string; readonly recommended?: boolean; readonly requiresText?: boolean; readonly image?: FrontendQuestionImage }
   | { readonly kind: "freeform"; readonly label: string; readonly placeholder?: string }
 
 interface FrontendQuestionEntry {
   readonly question: string
   readonly header?: string
+  readonly image?: FrontendQuestionImage
   readonly choices: FrontendQuestionChoice[]
   readonly multiSelect: boolean
 }
@@ -321,6 +322,7 @@ interface FrontendQuestionBlock {
   readonly toolUseId: string
   readonly questions: FrontendQuestionEntry[]
   readonly answers?: FrontendQuestionAnswers
+  readonly chosen?: { readonly [question: string]: readonly string[] }
   readonly cancelled?: boolean
   readonly timestamp: number
 }
@@ -402,8 +404,6 @@ export interface SessionTitlePatch {
 
 export type FrontendMutation =
   | { type: "session.claim_composer_returns"; sessionId: string; submissionIds: readonly string[] }
-  | SessionChangesUndo
-  | SessionChangesSetViewed
   | UnreadChatsMutation
   /** Opens a chat. A client that names the chat's `sessionId` can send the
    *  open again when its answer was lost: the runtime opens that chat once,
@@ -545,8 +545,6 @@ export type MutationResult<C extends FrontendMutation | void = void> =
   C extends void ? BasicMutationResult
     : C extends { readonly type: "session.claim_composer_returns" } ? import("../transcript/composer-returns.js").ClaimComposerReturnsResult
     : C extends { readonly type: infer Type extends ProtocolModuleMutationType } ? ProtocolModuleMutationResult<Type>
-    : C extends SessionChangesUndo ? SessionChangesUndoResult
-    : C extends SessionChangesSetViewed ? SessionChangesSetViewedResult
     : C extends { type: "auth.login" | "auth.login.answer" } ? RuntimeAuthLoginResult
     : C extends LocalProviderAddMutation ? LocalProviderAddResult
     : C extends RuntimeCommandInvocation ? CommandOutcome

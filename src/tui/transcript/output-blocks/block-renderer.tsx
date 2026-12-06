@@ -36,6 +36,9 @@ export interface BlockRendererProps {
   settled?: boolean
   processControls?: RowProcessControls
   roleView?: (sessionId: string) => RoleAssignmentView | undefined
+  /** The session whose transcript holds the row, for reads such as a
+   *  question's images. */
+  sessionId?: string | undefined
   /** What a child session waits on, such as "Waiting on parent", for its card. */
   childStatus?: (sessionId: string) => ChildCardStatus
 }
@@ -95,7 +98,7 @@ export function BlockRenderer(props: BlockRendererProps) {
             {(block) => <UserMessageBlock block={block()} onHydrateBody={props.onHydrateBody} />}
           </Match>
           <Match when={props.block.kind === "question" ? props.block : undefined}>
-            {(block) => <QuestionHistoryBlock block={block()} />}
+            {(block) => <QuestionHistoryBlock block={block()} sessionId={props.sessionId} />}
           </Match>
         </Switch>
       </box>

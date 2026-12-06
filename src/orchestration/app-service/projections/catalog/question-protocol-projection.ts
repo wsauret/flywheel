@@ -1,10 +1,10 @@
-import type { AsyncEventReadSurface, StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
+import type { AsyncEventReadSurface, AsyncEventStateReadSurface, StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { createBackgroundLane } from "../../../../infra/diagnostics/operation-log.js"
 import { AGENT_INPUT_FACT_TYPES } from "../../../session/agent-input/agent-input-facts.js"
-import { loadAgentInputProjection } from "../../../session/agent-input/agent-input-projection.js"
+import { loadAgentInputProjection, questionRows } from "../../../session/agent-input/agent-input-projection.js"
 import type { SessionStore } from "../../../session-store/types.js"
-import { questionCursor, type PendingQuestionView } from "../../../../protocol/session/question-protocol-types.js"
+import { questionCursor, type PendingQuestionView, type QuestionImageQuery, type QuestionImageResult } from "../../../../protocol/session/question-protocol-types.js"
 import { createSessionViewPublisher } from "./session-view-projection.js"
 import type { RuntimeUiPatch, RuntimeUiPatchInput } from "../../../../protocol/runtime/runtime-ui-protocol-types.js"
 
@@ -12,12 +12,15 @@ const log = Log.create({ service: "question-protocol-projection" })
 
 export interface QuestionProtocolProjection {
   snapshot(sessionId: string): Promise<PendingQuestionView | null>
+  /** The bytes of one image of one question, pending or answered, from the
+   *  question's request fact and the session content tree it references. */
+  image(query: QuestionImageQuery): Promise<QuestionImageResult>
   dispose(): void
 }
 
 export interface QuestionProtocolProjectionDeps {
   readonly sessionStore: SessionStore
-  readonly reader: AsyncEventReadSurface
+  readonly reader: AsyncEventReadSurface & Pick<AsyncEventStateReadSurface, "readSessionContentText">
   readonly onStored: (listener: (events: readonly StoredFact[]) => void) => () => void
   readonly publish: (input: RuntimeUiPatchInput) => RuntimeUiPatch
 }
@@ -46,7 +49,7 @@ export async function createQuestionProtocolProjection(deps: QuestionProtocolPro
   async function read(sessionId: string): Promise<PendingQuestionView | null> {
     const entries = await loadAgentInputProjection(deps.reader, sessionId)
     for (const entry of entries.values()) {
-      if (entry.kind === "pending") return { kind: "question", toolUseId: entry.toolUseId, questions: [...entry.request], timestamp: entry.openedAt }
+      if (entry.kind === "pending") return { kind: "question", toolUseId: entry.toolUseId, questions: questionRows(entry.request), timestamp: entry.openedAt }
     }
     return null
   }
@@ -93,6 +96,16 @@ export async function createQuestionProtocolProjection(deps: QuestionProtocolPro
       publisher.prime(sessionId, question)
       return question
     },
+    async image(query) {
+      const entry = (await loadAgentInputProjection(deps.reader, query.sessionId)).get(query.toolUseId)
+      const question = entry?.request[query.question]
+      const reference = query.choiceId === undefined
+        ? question?.image
+        : question?.choices.flatMap((choice) => choice.kind === "option" && choice.choiceId === query.choiceId && choice.image ? [choice.image] : [])[0]
+      if (reference === undefined) return MISSING_IMAGE
+      const data = await deps.reader.readSessionContentText?.(query.sessionId, reference.attachment.content)
+      return typeof data === "string" ? { kind: "image", mediaType: reference.attachment.mediaType, data } : MISSING_IMAGE
+    },
     dispose() {
       disposed = true
       unsubscribeStored()
@@ -100,6 +113,8 @@ export async function createQuestionProtocolProjection(deps: QuestionProtocolPro
     },
   }
 }
+
+const MISSING_IMAGE: QuestionImageResult = { kind: "missing" }
 
 function sameQuestion(a: PendingQuestionView, b: PendingQuestionView): boolean {
   return a === b || JSON.stringify(a) === JSON.stringify(b)

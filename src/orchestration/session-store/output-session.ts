@@ -1,13 +1,10 @@
 import { probe, probeToolRenderPhase } from "../../infra/substrate/output/render-probe.js"
 import { RuntimeEventProjector } from "../../infra/substrate/output/projector/runtime-event-projector.js"
 import { OutputProjector } from "../../infra/substrate/output/projector/output-projector.js"
-import type { AnyBlock, MessageSender, QuestionEntry, SystemMessageOptions, UserMessageBlock, UserMessageImage } from "../../infra/substrate/events/output-blocks.js"
+import type { AnyBlock, MessageSender, QuestionAnswerRecord, QuestionEntry, SystemMessageOptions, UserMessageBlock, UserMessageImage } from "../../infra/substrate/events/output-blocks.js"
 import type { RuntimeEvent } from "../../infra/substrate/runtime-facts/runtime-event-types.js"
 import type { OutputProjectionEvent } from "../../infra/substrate/output/output-projection-events.js"
 import type { SessionEntryBasePatch } from "./types.js"
-interface QuestionAnswers {
-  readonly [question: string]: string
-}
 interface OutputSessionView {
   readonly blocks: readonly AnyBlock[]
   readonly visibleMessageCountSuffix: number
@@ -54,7 +51,7 @@ export interface OutputSession {
    *  `<entry id>:boundary`; without it the divider gets a fresh id. */
   pushDivider(label: string, timestamp: number, id?: string): void
   pushQuestion(toolUseId: string, questions: QuestionEntry[], timestamp: number): void
-  answerQuestion(toolUseId: string, answers: QuestionAnswers): void
+  answerQuestion(toolUseId: string, record: QuestionAnswerRecord): void
   cancelQuestion(toolUseId: string): void
   getBlocks(): readonly AnyBlock[]
   endTurn(finalStatus?: "completed" | "paused" | "teardown"): void
@@ -214,7 +211,7 @@ export function createOutputSession(options: OutputSessionOptions): OutputSessio
     pushSystemMessage: (message: string, timestamp: number, messageOptions?: SystemMessageOptions) => projector.apply({ type: "push-system-message", message, timestamp, ...messageOptions }),
     pushDivider: (label: string, timestamp: number, id?: string) => projector.apply({ type: "push-divider", label, timestamp, ...(id === undefined ? {} : { id }) }),
     pushQuestion: (toolUseId: string, questions: QuestionEntry[], timestamp: number) => projector.apply({ type: "push-question", toolUseId, questions, timestamp }),
-    answerQuestion: (toolUseId: string, answers: QuestionAnswers) => projector.apply({ type: "answer-question", toolUseId, answers }),
+    answerQuestion: (toolUseId: string, record: QuestionAnswerRecord) => projector.apply({ type: "answer-question", toolUseId, ...record }),
     cancelQuestion: (toolUseId: string) => projector.apply({ type: "cancel-question", toolUseId }),
     getBlocks: () => projector.getBlocks(),
     endTurn(finalStatus: "completed" | "paused" | "teardown" = "completed") {

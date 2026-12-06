@@ -1,6 +1,6 @@
 import type { EmitFn } from "../../../../infra/substrate/events/event-bus.js";
-import type { QuestionEntry } from "../../../../infra/substrate/events/output-blocks.js";
-import { formatAgentInputAnswers, type AgentInputAnswers } from "../../../../protocol/session/question-protocol-types.js";
+import type { QuestionAnswerRecord, QuestionEntry } from "../../../../infra/substrate/events/output-blocks.js";
+import { questionAnswerRecord, type AgentInputAnswers } from "../../../../protocol/session/question-protocol-types.js";
 
 export type AskUserResult =
   | { kind: "answered"; answers: AgentInputAnswers }
@@ -22,14 +22,12 @@ interface OwnedAskUserController extends AskUserController {
   hasPendingQuestions(): boolean;
 }
 
-interface AskUserAnswerText { readonly [question: string]: string }
-
 /** The output surface the controller drives: the narrow slice of
  *  OutputSession (chat) or the workflow adapter that question settlement
  *  needs. */
 interface AskUserHost {
   pushQuestion(toolUseId: string, questions: QuestionEntry[], timestamp: number): void;
-  answerQuestion(toolUseId: string, answers: AskUserAnswerText): void;
+  answerQuestion(toolUseId: string, record: QuestionAnswerRecord): void;
   cancelQuestion(toolUseId: string): void;
   flush(): void;
 }
@@ -72,7 +70,7 @@ export function createAskUserController(options: AskUserControllerOptions): Owne
       const prior = early.get(toolUseId);
       if (prior) {
         early.delete(toolUseId);
-        if (prior.kind === "answered") host.answerQuestion(toolUseId, formatAgentInputAnswers(prior.answers));
+        if (prior.kind === "answered") host.answerQuestion(toolUseId, questionAnswerRecord(prior.answers));
         else host.cancelQuestion(toolUseId);
         host.flush();
         return Promise.resolve(prior);

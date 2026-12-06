@@ -2,6 +2,8 @@ import { describe, expect, it } from "bun:test"
 import { testRender } from "@opentui/solid"
 import { createComponent } from "solid-js/web"
 import type { QuestionBlock } from "../../../../../../src/infra/substrate/events/output-blocks.js"
+import { questionImageReads, type QuestionImageAddress, type QuestionImageReads } from "../../../../../../src/protocol/client/chat/questions/question-images.js"
+import { twoColorPng } from "../../../../../helpers/image.js"
 
 function entry(question: string, optionLabels: string[], header?: string): QuestionBlock["questions"][number] {
   return {
@@ -15,12 +17,13 @@ function entry(question: string, optionLabels: string[], header?: string): Quest
   }
 }
 
-async function renderQuestionHistory(block: QuestionBlock, width = 100): Promise<string> {
-  const [{ QuestionHistoryBlock }, { ThemeProvider }, { TickPoolProvider }, { BlockDisclosureProvider, createBlockDisclosureChannel }] = await Promise.all([
+async function renderQuestionHistory(block: QuestionBlock, width = 100, images?: { sessionId: string; reads: QuestionImageReads }): Promise<string> {
+  const [{ QuestionHistoryBlock }, { ThemeProvider }, { TickPoolProvider }, { BlockDisclosureProvider, createBlockDisclosureChannel }, { QuestionImagesProvider }] = await Promise.all([
     import("../../../../../../src/tui/transcript/output-blocks/tools/question-history-block.js"),
     import("../../../../../../src/tui/context/theme.js"),
     import("../../../../../../src/tui/context/tick-pool-context.js"),
     import("../../../../../../src/tui/context/transcript/block-disclosure.js"),
+    import("../../../../../../src/tui/context/attachment-images.js"),
   ])
 
   const result = await testRender(
@@ -33,14 +36,19 @@ async function renderQuestionHistory(block: QuestionBlock, width = 100): Promise
               return createComponent(ThemeProvider, {
                 mode: "dark",
                 get children() {
-                  return createComponent(QuestionHistoryBlock, { block })
+                  return images
+                    ? createComponent(QuestionImagesProvider, {
+                      value: images.reads,
+                      get children() { return createComponent(QuestionHistoryBlock, { block, sessionId: images.sessionId }) },
+                    })
+                    : createComponent(QuestionHistoryBlock, { block })
                 },
               })
             },
           })
         },
       }),
-    { width, height: 14 },
+    { width, height: images ? 30 : 14 },
   )
 
   try {
@@ -48,6 +56,14 @@ async function renderQuestionHistory(block: QuestionBlock, width = 100): Promise
     // Multi-line rows need a second pass: the first layout measures the list
     // width, the second re-lays-out rows whose content grew taller.
     await result.renderOnce()
+    if (images) {
+      // The image read settles, then the preview decodes its bytes and lays out.
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      await result.renderOnce()
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      await result.renderOnce()
+      await result.renderOnce()
+    }
     return result.captureCharFrame()
   } finally {
     result.renderer.destroy()
@@ -102,5 +118,46 @@ describe("QuestionHistoryBlock", () => {
     })
 
     expect(frame).toContain("└ Scope Cancelled")
+  })
+
+  it("shows the image of the chosen choice only, with the rail running beside it to the next question", async () => {
+    const image = { mediaType: "image/png", width: 32, height: 16 }
+    const question = "Which mockup?"
+    const asked: QuestionImageAddress[] = []
+    const query = async ({ type: _type, ...address }: QuestionImageAddress & { type: "questionImage" }) => {
+      asked.push(address)
+      return { kind: "image" as const, mediaType: "image/png", data: twoColorPng(32, 16) }
+    }
+    const frame = await renderQuestionHistory({
+      kind: "question",
+      toolUseId: "tool_mockups",
+      questions: [{
+        question,
+        header: "Mockup",
+        image,
+        choices: [
+          { kind: "option", choiceId: "mockup-a", label: "Mockup A", image },
+          { kind: "option", choiceId: "mockup-b", label: "Mockup B", image },
+          { kind: "freeform", label: "Other" },
+        ],
+        multiSelect: false,
+      }, entry("Ship it?", ["Yes"], "Ship")],
+      answers: { [question]: "Mockup B", "Ship it?": "Yes" },
+      chosen: { [question]: ["mockup-b"], "Ship it?": ["choice-1"] },
+      timestamp: 1000,
+    }, 100, {
+      sessionId: "session-a",
+      reads: questionImageReads({ query, onLane: (listener) => { listener(1); return () => {} } }),
+    })
+
+    expect(asked).toEqual([{ sessionId: "session-a", toolUseId: "tool_mockups", question: 0, choiceId: "mockup-b" }])
+    const lines = frame.split("\n")
+    const answer = lines.findIndex((line) => line.includes("├ Mockup Mockup B"))
+    const next = lines.findIndex((line) => line.includes("└ Ship Yes"))
+    expect(answer).toBeGreaterThanOrEqual(0)
+    expect(next).toBeGreaterThan(answer + 1)
+    expect(lines[answer + 1]).toContain("\u2588")
+    const rail = lines[answer]?.indexOf("├") ?? -1
+    for (const line of lines.slice(answer + 1, next)) expect(line[rail]).toBe("│")
   })
 })

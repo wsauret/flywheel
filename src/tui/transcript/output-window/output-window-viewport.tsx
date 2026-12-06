@@ -320,6 +320,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
             processControls={props.processControls}
             roleView={props.roleView}
             childStatus={props.childStatus}
+            sessionId={props.sessionId}
           />
         )}
       </Key>
@@ -409,6 +410,7 @@ interface RowMountProps {
   processControls?: RowProcessControls
   roleView?: (sessionId: string) => RoleAssignmentView | undefined
   childStatus?: (sessionId: string) => ChildCardStatus
+  sessionId: string | undefined
 }
 
 /** One hydrated row. Reports its laid-out height into the height index (via
@@ -507,6 +509,7 @@ function RowMount(props: RowMountProps) {
           processControls={props.processControls}
           roleView={props.roleView}
           childStatus={props.childStatus}
+          sessionId={props.sessionId}
         />
       </RowGeometryProvider>
     </box>

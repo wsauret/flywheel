@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Match, Show, Switch, type JSX } from "solid-js"
+import { Key } from "@solid-primitives/keyed"
 
 import { useClientExtensions } from "../../client-extensions.js"
 import { PROCESSOR_WAIT_NOTE, toolActivity, toolProcess, waitsForProcessor, watchRowView, type ProcessStatus } from "../../../../../src/protocol/client/chat/transcript/transcript-model.js"
@@ -17,6 +18,7 @@ import type { MutationEvidenceReader, MutationFilesView } from "../../../../../s
 import type { BlockDisclosure } from "./block-disclosure.js"
 import { FileDiff } from "./text/file-diff.js"
 import { questionRecordRows } from "../../../client/questions/question-answer.js"
+import { QuestionImage } from "./message/question-image.js"
 import { readRowPath } from "../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
 import { toolRowDetail } from "./compact-tool-row.js"
 import type { PresentedWebBlock, TurnFold } from "../../../client/session/residents/tool-runs.js"
@@ -70,7 +72,7 @@ export interface BlockProps {
   /** Whether the host can open a path. Without it a diff is evidence to read,
    *  not a door into an editor, and it must not offer one. */
   canOpenFiles: boolean
-  onOpenFile: (path: string, executionCwd: string | undefined, asDiff?: boolean) => void
+  onOpenFile: (path: string, executionCwd: string | undefined) => void
   onHydrate: (blockId: string) => void
   /** Image decoding changes layout without a transcript mutation. */
   onImageLoad?: () => void
@@ -166,7 +168,7 @@ function OrdinaryBlock(props: BlockProps) {
       </Match>
 
       <Match when={props.block.kind === "question" ? props.block : undefined}>
-        {(block) => <QuestionRecord block={block()} />}
+        {(block) => <QuestionRecord block={block()} sessionId={props.sessionId} />}
       </Match>
 
       <Match when={props.block.kind === "system" ? props.block : undefined}>
@@ -318,7 +320,7 @@ export interface ToolProps {
   body?: HydratedOutputBlockBody | undefined
   mutationEvidence?: MutationEvidenceReader | undefined
   canOpenFiles: boolean
-  onOpenFile: (path: string, executionCwd: string | undefined, asDiff?: boolean) => void
+  onOpenFile: (path: string, executionCwd: string | undefined) => void
   onSelectSession: (sessionId: string, label: string) => void
   onHydrate: (blockId: string) => void
   onTerminateBackground: (toolUseId: string) => void
@@ -548,7 +550,7 @@ export function createToolPresentation(props: ToolProps) {
               writeSyntaxTheme={props.writeSyntaxTheme}
               fileExpanded={(file) => props.disclosure.fileExpanded(props.sessionId, disclosureKey(), file, singleFileChange())}
               onToggleFile={(file) => props.disclosure.setFileExpanded(props.sessionId, disclosureKey(), file, !file.expanded, singleFileChange())}
-              onOpenFile={props.canOpenFiles ? (path) => props.onOpenFile(path, props.entry.executionCwd, true) : undefined}
+              onOpenFile={props.canOpenFiles ? (path) => props.onOpenFile(path, props.entry.executionCwd) : undefined}
             />
           </Show>
           {/* A diff is evidence of a write that already happened, so the diff
@@ -596,8 +598,8 @@ export function createToolPresentation(props: ToolProps) {
  *  composer's panel owns it and nothing renders here, as in the TUI; once it
  *  resolves it reads like a tool run: an "Ask User" heading with each question
  *  as its own railed row, the title where a tool name goes and the answer as
- *  the detail. */
-function QuestionRecord(props: { block: FrontendQuestionBlock }) {
+ *  the detail, and the images of the choices the person picked under it. */
+function QuestionRecord(props: { block: FrontendQuestionBlock; sessionId: string }) {
   const settled = () => props.block.answers !== undefined || props.block.cancelled === true
   return (
     <Show when={settled()}>
@@ -607,19 +609,26 @@ function QuestionRecord(props: { block: FrontendQuestionBlock }) {
           <span class="tool-title">Ask User</span>
         </div>
         <div class="group-body">
-          <For each={questionRecordRows(props.block)}>
+          <Key each={questionRecordRows(props.block)} by="id">
             {(row) => (
-              <div class="block tool chain" classList={{ [`status-${row.status}`]: true }}>
+              <div class="block tool chain" classList={{ [`status-${row().status}`]: true }}>
                 <div class="disclosure static">
                   <span class="chevron"><span class="marker-dot" /></span>
                   <span class="question-record-text">
-                    <span class="tool-title">{row.title}</span>{" "}
-                    <span class="tool-detail" classList={{ "tool-detail-error": row.status === "error" }}>{row.detail}</span>
+                    <span class="tool-title">{row().title}</span>{" "}
+                    <span class="tool-detail" classList={{ "tool-detail-error": row().status === "error" }}>{row().detail}</span>
                   </span>
                 </div>
+                <Show when={row().images.length > 0}>
+                  <div class="question-record-images">
+                    <Key each={row().images} by="choiceId">
+                      {(shown) => <QuestionImage sessionId={props.sessionId} toolUseId={props.block.toolUseId} question={row().question} choiceId={shown().choiceId} image={shown().image} label={shown().label} />}
+                    </Key>
+                  </div>
+                </Show>
               </div>
             )}
-          </For>
+          </Key>
         </div>
       </div>
     </Show>

@@ -152,6 +152,19 @@ export async function resizeImage(base64: string): Promise<ImageResizeResult> {
   }
 }
 
+/** The upright width and height of the image in `base64`, or undefined when sharp cannot load or cannot read the
+ *  bytes. Reads the header only, so it decodes no pixels. */
+export async function imageDimensions(base64: string): Promise<{ readonly width: number; readonly height: number } | undefined> {
+  const sharp = await loadSharp();
+  if (!sharp) return undefined;
+  try {
+    const { width, height } = (await sharp(Buffer.from(base64, "base64")).metadata()).autoOrient;
+    return width > 0 && height > 0 ? { width, height } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 interface Candidate { readonly data: Buffer; readonly mimeType: string; readonly width: number; readonly height: number }
 
 async function fitImage(sharp: SharpFactory, inputBuf: Buffer, base64: string): Promise<ResizedImage | UnreadableImage> {

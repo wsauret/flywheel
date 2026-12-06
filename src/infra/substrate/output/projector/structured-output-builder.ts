@@ -2,6 +2,7 @@ import {
   type AnyBlock,
   type AgentFailureDisplay,
   type StreamPhase,
+  type QuestionAnswerRecord,
   type QuestionEntry,
   type PausedBy,
   type SystemMessageOptions,
@@ -54,8 +55,6 @@ import {
 const log = Log.create({ service: "output-builder" });
 
 const BLOCKS_CAP = 20_000;
-
-type QuestionAnswers = { [questionId in string]: string };
 
 /** The fields a call's input settles on its row as the input streams or
  *  completes. An absent field keeps the row's current value. */
@@ -542,13 +541,13 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
     this.notifyChange();
     return idx;
   }
-  answerQuestion(toolUseId: string, answers: QuestionAnswers): void {
-    this.updateQuestion(toolUseId, { answers });
+  answerQuestion(toolUseId: string, record: QuestionAnswerRecord): void {
+    this.updateQuestion(toolUseId, record);
   }
   cancelQuestion(toolUseId: string): void {
     this.updateQuestion(toolUseId, { cancelled: true });
   }
-  private updateQuestion(toolUseId: string, patch: { answers?: QuestionAnswers; cancelled?: true }): void {
+  private updateQuestion(toolUseId: string, patch: QuestionAnswerRecord | { cancelled: true }): void {
     const idx = updateQuestionBlock(this.blocks, toolUseId, patch);
     if (idx !== null) { this.recordBlock("upsert", idx); this.notifyChange(); }
   }

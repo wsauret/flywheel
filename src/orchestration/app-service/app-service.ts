@@ -47,10 +47,8 @@ import { gitAiAttributionCursor } from "../../protocol/git/git-ai-attribution-pr
 import type { GitAiAttributionProjection } from "./projections/changes/git-ai-attribution-projection.js"
 import { commandUsageCursor } from "../../protocol/commands/command-usage-protocol-types.js"
 import type { CommandUsageProjection } from "./definitions/commands/command-usage-projection.js"
-import { changesCursor } from "../../protocol/session/session-changes-protocol-types.js"
 import type { BackgroundIndexOwner } from "./background/background-index-publisher.js"
 import type { MutationEvidenceService } from "./projections/changes/mutation-evidence-service.js"
-import type { SessionChangesService } from "./projections/changes/session-changes-service.js"
 import type { AsyncEventStateReadSurface } from "../../infra/substrate/store/event-store-types.js"
 
 /** Why an executor refuses a held detail read or its release: only the
@@ -71,7 +69,7 @@ const log = Log.create({ service: "app-service" })
 type AdmittedMutationType =
   | "background.warm" | "subscription_spend_consent.save" | "command_usage.record" | "model.save_effort" | "model.reset_assignments"
   | "provider_model.set" | "provider_models.deselect_all" | "provider_models.recheck" | "provider_models.set_auto_enable" | "provider_free_routes.set"
-  | "session.changes.set_viewed" | "session.claim_composer_returns"
+  | "session.claim_composer_returns"
 type AdmittedMutations = { readonly [Type in AdmittedMutationType]: Extract<FrontendMutation, { readonly type: Type }> }
 type AdmittedMutationHandlers = {
   readonly [Type in AdmittedMutationType]: (mutation: AdmittedMutations[Type]) => Promise<MutationResult<FrontendMutation>> | MutationResult<FrontendMutation>
@@ -120,7 +118,6 @@ export interface FlywheelAppServiceDeps extends AuthMutationDeps, SettingsMutati
   /** The account-held public projection's resolved assignment. Snapshot reads
    * use this explicit input and never query the executor during render. */
   readonly chatDefault: () => import("../../protocol/runtime/app-service-types.js").RuntimeChatDefault
-  readonly sessionChanges: () => Promise<SessionChangesService>
   readonly mutationEvidence: () => Promise<MutationEvidenceService>
   /** The background index of each session a client follows, held from its
    *  first read until the account's `background.release` says that no client
@@ -224,13 +221,6 @@ export function createFlywheelAppService(deps: FlywheelAppServiceDeps): Flywheel
   async function query(request: RuntimeQuery, options: RuntimeQueryOptions = {}): Promise<RuntimeQueryResult<RuntimeQuery>> {
     if (isProtocolModuleQuery(request)) return deps.moduleProtocol.serve(request)
     switch (request.type) {
-      case "sessionChanges": return (await deps.sessionChanges()).list(request)
-      case "sessionChangeSummary": {
-        const snapshotPosition = bus.snapshotPosition({ kind: "cursor", cursor: changesCursor(request.sessionId) })
-        const summary = await deps.backgroundLane.sessionChangeSummary(request.sessionId)
-        return { ...summary, snapshotPosition }
-      }
-      case "sessionChangeDiff": return (await deps.sessionChanges()).diff(request)
       case "mutationFiles": return (await deps.mutationEvidence()).files(request)
       case "mutationPatchWindow": return (await deps.mutationEvidence()).patchWindow(request)
       case "sessionBackgroundWork": return await deps.backgroundIndex.snapshot(request.sessionId)
@@ -263,6 +253,7 @@ export function createFlywheelAppService(deps: FlywheelAppServiceDeps): Flywheel
         const budget = (await historyProjection.sessionDetail(sessionId)).view?.budget
         return budget ?? null
       })
+      case "questionImage": return questionProjection.image(request)
       case "questionSnapshot": return sessionViews(request.sessionIds, "question", (sessionId) => questionProjection.snapshot(sessionId))
       case "waitingSessionsSnapshot": throw new Error("The sessions that wait on a question are held through the account service, never through a project executor")
       case "unreadChatsSnapshot": throw new Error(ACCOUNT_UNREAD_ONLY)
@@ -326,7 +317,6 @@ export function createFlywheelAppService(deps: FlywheelAppServiceDeps): Flywheel
     "provider_models.recheck": (mutation) => admission.admit(() => deps.providerModels.recheck(mutation)) ?? Promise.reject(new Error(ADMISSION_CLOSED_ERROR)),
     "provider_models.set_auto_enable": (mutation) => admission.admit(() => deps.providerModels.setAutoEnableNewModels(mutation)) ?? Promise.reject(new Error(ADMISSION_CLOSED_ERROR)),
     "provider_free_routes.set": (mutation) => admission.admit(() => deps.providerModels.setFreeRoutes(mutation)) ?? Promise.reject(new Error(ADMISSION_CLOSED_ERROR)),
-    "session.changes.set_viewed": (mutation) => admission.admit(async () => (await deps.sessionChanges()).setViewed(mutation)) ?? { status: "refused", message: "Runtime is closing" },
     "session.claim_composer_returns": (mutation) => admission.admit(() => deps.runtimeSupervisor.claimComposerReturns(mutation.sessionId, mutation.submissionIds)) ?? { ok: false, error: ADMISSION_CLOSED_ERROR },
   }
   const isAdmittedMutation = (mutation: FrontendMutation): mutation is AdmittedMutations[AdmittedMutationType] => Object.hasOwn(admittedMutations, mutation.type)
@@ -336,7 +326,6 @@ export function createFlywheelAppService(deps: FlywheelAppServiceDeps): Flywheel
   function dispatch<C extends FrontendMutation>(mutation: C): Promise<MutationResult<C>>
   async function dispatch(mutation: FrontendMutation): Promise<MutationResult<FrontendMutation>> {
     if (isAdmittedMutation(mutation)) return dispatchAdmitted(mutation.type, mutation)
-    if (mutation.type === "session.changes.undo") return admission.admit(() => dispatchMutation(mutation)) ?? { status: "refused", message: "Runtime is closing" }
     return admission.admit(() => dispatchMutation(mutation)) ?? moduleMutationRefusal(mutation, ADMISSION_CLOSED_ERROR) ?? { ok: false, error: ADMISSION_CLOSED_ERROR }
   }
 

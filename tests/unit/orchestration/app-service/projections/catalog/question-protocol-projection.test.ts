@@ -12,6 +12,7 @@ import type { SessionEntry } from "../../../../../../src/orchestration/session-s
 import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { asAsyncEventReadSurface, type LocalSqliteEventStore } from "../../../../../../src/infra/substrate/store/event-store-types.js"
 
+import { planStoredAttachment } from "../../../../../../src/infra/substrate/stored-images.js"
 import { fakeSessionStore } from "../../app-service-doubles.js"
 import { entry } from "../../_status-projection-fixtures.js"
 // One microtask tick: the projection batches publishes per burst.
@@ -187,6 +188,40 @@ describe("question protocol projection", () => {
       process.off("unhandledRejection", onUnhandled)
       projection.dispose()
     }
+  })
+
+  // A question row states each image's media type and size and never its
+  // reference or bytes (ARCH-PROTOCOL-059); the questionImage query reads the
+  // bytes for a pending and an answered question, and answers missing for an
+  // address that holds no image or a tree that is gone (PI-INTERACTION-195).
+  test("rows carry image metadata only and the image query reads the stored bytes", async () => {
+    const s = store({ "chat-1": entry() })
+    const reader = createTestEventStore()
+    const local = asAsyncEventReadSurface(reader)
+    const data = Buffer.from("png bytes of the mockup").toString("base64")
+    const planned = planStoredAttachment({ marker: "[Image #1]", mediaType: "image/png", data })
+    reader.stageSessionContentNodes("chat-1", planned.nodes)
+    const image = { attachment: planned.stored, width: 40, height: 30 }
+    const request = [{ question: "Which mockup?", image, choices: [{ kind: "option", choiceId: "choice-1", label: "A", image }, { kind: "option", choiceId: "choice-2", label: "B" }, { kind: "freeform", label: "Other" }], multiSelect: false }]
+    reader.append({ aggregateId: "session:chat-1", sessionId: "chat-1", type: "agent_input.requested", version: 3, actor: "agent", timestamp: 2, payload: { interactionId: "tool-1", conversationId: "conv-1", toolUseId: "tool-1", request } })
+    let treeGone = false
+    const projection = await createQuestionProtocolProjection({ sessionStore: s.store, reader: { ...local, readSessionContentText: async (...args: Parameters<NonNullable<typeof local.readSessionContentText>>) => treeGone ? null : local.readSessionContentText!(...args) }, onStored: reader.onStored, publish: sink().publish })
+    const row = { mediaType: "image/png", width: 40, height: 30 }
+    const read = (choiceId?: string) => projection.image({ type: "questionImage", sessionId: "chat-1", toolUseId: "tool-1", question: 0, ...(choiceId === undefined ? {} : { choiceId }) })
+
+    const pending = await projection.snapshot("chat-1")
+    expect(pending?.questions[0]).toEqual({ question: "Which mockup?", image: row, choices: [{ kind: "option", choiceId: "choice-1", label: "A", image: row }, { kind: "option", choiceId: "choice-2", label: "B" }, { kind: "freeform", label: "Other" }], multiSelect: false })
+    expect(JSON.stringify(pending)).not.toContain(planned.stored.content.root)
+    expect(await read("choice-1")).toEqual({ kind: "image", mediaType: "image/png", data })
+    expect(await read()).toEqual({ kind: "image", mediaType: "image/png", data })
+    expect(await read("choice-2")).toEqual({ kind: "missing" })
+
+    reader.append({ aggregateId: "session:chat-1", sessionId: "chat-1", type: "agent_input.answered", version: 3, actor: "user", timestamp: 3, payload: { interactionId: "tool-1", answers: { "Which mockup?": { kind: "choice", selections: [{ choiceId: "choice-1" }], text: "A" } } } })
+    expect(await projection.snapshot("chat-1")).toBeNull()
+    expect(await read("choice-1")).toEqual({ kind: "image", mediaType: "image/png", data })
+    treeGone = true
+    expect(await read("choice-1")).toEqual({ kind: "missing" })
+    projection.dispose()
   })
 
   test("schema round-trips question snapshot/patch and rejects output fields", () => {

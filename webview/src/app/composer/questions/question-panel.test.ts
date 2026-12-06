@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import type { FrontendQuestionBlock } from "../../../client/questions/question-answer.js"
+import type { QuestionImageQuery, QuestionImageResult } from "../../../../../src/protocol/session/question-protocol-types.js"
 import { importBuiltModule } from "../../../test-support/import-built-module.js"
 import { loadSolidFixture } from "../../../test-support/solid-transform.js"
 
@@ -108,6 +109,95 @@ test("a minimized panel of one question names its header and its text", () => {
   try {
     mounted.minimize()
     assert.equal(mounted.collapsedStrip(), "ColorWhich color do you prefer?")
+  } finally {
+    mounted.dispose()
+  }
+})
+
+const MOCKUPS: FrontendQuestionBlock["questions"] = [{
+  question: "Which mockup do you prefer?", header: "Mockup", multiSelect: false,
+  choices: [
+    { kind: "option", choiceId: "light", label: "Light", image: { mediaType: "image/png", width: 800, height: 600 } },
+    { kind: "option", choiceId: "dark", label: "Dark" },
+    { kind: "freeform", label: "Other" },
+  ],
+}]
+
+/** Holds each image read until the test answers it. */
+function heldImageReads() {
+  const reads: { readonly query: QuestionImageQuery; readonly answer: (result: QuestionImageResult) => void }[] = []
+  return {
+    reads,
+    read: (query: QuestionImageQuery) => new Promise<QuestionImageResult>((resolve) => { reads.push({ query, answer: resolve }) }),
+  }
+}
+
+test("a choice's image holds its size before the bytes arrive, opens the viewer, and leaves the pick to the choice's row", async () => {
+  const held = heldImageReads()
+  const mounted = fixture.mountQuestionPanel(MOCKUPS, held.read)
+  try {
+    await mounted.settle()
+    const box = mounted.preview("Light")
+    assert.deepEqual(held.reads.map((read) => read.query), [{ type: "questionImage", sessionId: "chat", toolUseId: "question", question: 0, choiceId: "light" }])
+    assert.deepEqual(box.properties.style, { "aspect-ratio": "800 / 600", "--question-image-width": "800px", "--question-image-ratio": `${800 / 600}` })
+    assert.equal(box.children.some((node) => node.tag === "img"), false)
+    assert.equal(box.properties["aria-disabled"], "true")
+
+    held.reads[0]!.answer({ kind: "image", mediaType: "image/png", data: "AAAA" })
+    await mounted.settle()
+    assert.equal(mounted.preview("Light"), box, "the bytes fill the box that was already there")
+    assert.equal(box.children.find((node) => node.tag === "img")?.properties.src, "data:image/png;base64,AAAA")
+    assert.equal(box.properties["aria-label"], "View image: Light")
+
+    mounted.press(box)
+    await mounted.settle()
+    const viewer = mounted.viewer()
+    assert.equal(viewer?.label, "Light")
+    assert.equal(viewer?.src, "data:image/png;base64,AAAA")
+    assert.equal(mounted.checked("Light"), false, "looking at the image does not pick the choice")
+
+    // Escape in the viewer bubbles through the dialog to the panel unless the
+    // dialog stops it; the browser then cancels the dialog, which closes it.
+    let stopped = false
+    let prevented = false
+    const escape = { key: "Escape", stopPropagation() { stopped = true }, preventDefault() { prevented = true } }
+    const keyDown = (node: { properties: { [name: string]: unknown } }) => {
+      const handler = node.properties.onKeyDown
+      if (typeof handler === "function") handler(escape)
+    }
+    keyDown(viewer!.dialog)
+    if (!stopped) keyDown(mounted.panel())
+    assert.equal(prevented, false, "the browser still sends the dialog its cancel")
+    const cancel = viewer!.dialog.properties.onCancel
+    if (typeof cancel === "function") cancel({ preventDefault() {} })
+    await mounted.settle()
+    assert.equal(mounted.viewer(), undefined)
+    assert.deepEqual(mounted.cancels, [], "closing the viewer leaves the question pending")
+    mounted.pick("Light")
+    assert.equal(mounted.checked("Light"), true)
+    assert.throws(() => mounted.preview("Dark"), /No image of Dark/)
+  } finally {
+    mounted.dispose()
+  }
+})
+
+test("a missing image stays an empty box that says so and opens no viewer", async () => {
+  const held = heldImageReads()
+  const mounted = fixture.mountQuestionPanel([{ ...MOCKUPS[0]!, image: { mediaType: "image/png", width: 400, height: 100 } }], held.read)
+  try {
+    await mounted.settle()
+    assert.deepEqual(held.reads.map((read) => read.query.choiceId), [undefined, "light"])
+    const question = mounted.preview("Mockup")
+    assert.deepEqual(question.properties.style, { "aspect-ratio": "400 / 100", "--question-image-width": "400px", "--question-image-ratio": "4" })
+    for (const read of held.reads) read.answer({ kind: "missing" })
+    await mounted.settle()
+    assert.equal(mounted.preview("Mockup"), question)
+    assert.equal(question.children.some((node) => node.tag === "img"), false)
+    assert.equal(question.properties["aria-label"], "Image unavailable: Mockup")
+    mounted.press(question)
+    mounted.press(mounted.preview("Light"))
+    await mounted.settle()
+    assert.equal(mounted.viewer(), undefined)
   } finally {
     mounted.dispose()
   }

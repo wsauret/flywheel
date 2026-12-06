@@ -1,7 +1,14 @@
 import { ASK_USER_CANCELLED_RESULT, askUserLeadingContext, normalizeAskUserInput } from "../../../../infra/substrate/output/tools/displays/ask-user.js";
 import type { QuestionEntry } from "../../../../infra/substrate/events/output-blocks.js";
+import { isRecord } from "../../../../infra/guards/record.js";
+import { stageSessionContentBatches } from "../../../../infra/substrate/session-content.js";
+import { planStoredAttachment } from "../../../../infra/substrate/stored-images.js";
+import type { SessionFactWriter } from "../../../session/persistence/session-fact-writer.js";
+import { resolveForwardedImages, shownImageSchema } from "../read/forwarded-images.js";
+import { imageDimensions } from "../read/image-resize.js";
 import type { AskUserController, AskUserResult } from "./ask-user-controller.js";
-import type { AgentInputDecision } from "../../../session/agent-input/agent-input-facts.js";
+import type { AgentInputDecision, AgentInputQuestion, QuestionImageReference } from "../../../session/agent-input/agent-input-facts.js";
+import { questionRows } from "../../../session/agent-input/agent-input-projection.js";
 import { answeredAskUserResult } from "../../../session/history/ask-user-answer.js";
 import { type ResolveWorkflowLaunchTarget, workflowLaunchDecision, workflowRefusalText } from "../definitions/workflow-launch.js";
 import { workflowSource } from "../../../../infra/substrate/output/tools/workflow-call-source.js";
@@ -18,18 +25,21 @@ const OPTION_SCHEMA = {
     description: { type: "string", description: "One sentence." },
     recommended: { type: "boolean", description: "Your suggested default. Put it first." },
     requires_text: { type: "boolean", description: "The user must add text when choosing this option." },
+    image: shownImageSchema("this option"),
   },
   required: ["label"],
   additionalProperties: false,
 } as const;
 
 const HEADER_FIELD = { type: "string", description: "Short tab label, at most 12 characters." } as const;
+const QUESTION_IMAGE_FIELD = shownImageSchema("this question");
 
 const QUESTION_SCHEMA = {
   type: "object",
   properties: {
     question: { type: "string", description: "Phrase it to stand on its own." },
     header: HEADER_FIELD,
+    image: QUESTION_IMAGE_FIELD,
     options: { type: "array", minItems: 1, items: OPTION_SCHEMA },
     multi_select: { type: "boolean" },
   },
@@ -92,6 +102,7 @@ function askUserInputSchema(deps: AskUserToolDeps): AskUserInput {
     properties: {
       question: { type: "string", description: "One question, phrased to stand on its own. For 2-5 questions, use `questions` instead." },
       header: HEADER_FIELD,
+      image: QUESTION_IMAGE_FIELD,
       options: { type: "array", minItems: 1, items: OPTION_SCHEMA },
       multi_select: { type: "boolean" },
       context: { type: "string", description: "Everything the user needs to answer, addressed to the user. It renders as your reply above the question and is the only text sure to reach the user: other prose in your turn can land in thinking, which the user never sees. When the question decides a proposal, plan, or design, put the complete proposal here. Never point to material that the user has not received, such as 'the design above' or 'as before'." },
@@ -170,6 +181,11 @@ export function createAskUserTool(controller: AskUserController, deps: AskUserTo
     async execute(input: AskUserInput, context: ToolContext): Promise<ToolResult> {
       const bound = await resolveDecision(input, deps);
       if (bound && "error" in bound) return { content: bound.error, outcome: "error" };
+      // A bound decision drops every question the model wrote, so an image in
+      // either input shape would vanish without a word: refuse both.
+      const named = [input, ...(Array.isArray(input.questions) ? input.questions : [])];
+      if (bound && named.some((question) => questionImageSources(question, 0).length > 0)) return { content: BOUND_DECISION_IMAGE_REFUSAL, outcome: "error" };
+      const sources = Array.isArray(input.questions) ? input.questions.flatMap(questionImageSources) : questionImageSources(input, 0);
       // Every question depends on visible explanation the user can read:
       // either the turn's committed reply text or the call's own `context`
       // field, which renders as reply text above the question. This includes
@@ -183,20 +199,26 @@ export function createAskUserTool(controller: AskUserController, deps: AskUserTo
       }
       const normalized = bound ? { success: true as const, questions: [bound.question] } : normalizeAskUserInput(input);
       if (!normalized.success) return { content: normalized.message, outcome: "error" };
-      const request = normalized.questions.map((question) => ({
-        ...question,
-        choices: question.choices.map((choice) => {
-          if (choice.kind === "freeform") return choice
-          if (!choice.choiceId) throw new Error("Ask User normalization omitted a choice id.")
-          return { ...choice, choiceId: choice.choiceId }
-        }),
-      }))
       const toolUseId = context.toolUseId;
       if (!toolUseId) return { content: "Ask User requires a tool call id.", outcome: "error" };
       if (!context.sessionEventWriter || !context.conversationId) {
         return { content: "Ask User requires durable session context.", outcome: "error" };
       }
+      const images = await resolveQuestionImages(sources, context);
+      if ("error" in images) return { content: images.error, outcome: "error" };
+      const shown = (question: number, choice?: number) => images.find((image) => image.question === question && image.choice === choice);
+      // Normalization reads no image, so its questions carry none to drop.
+      const request: AgentInputQuestion[] = normalized.questions.map(({ image: _none, choices, ...question }, index) => withImage({
+        ...question,
+        choices: choices.map((choice, choiceIndex) => {
+          if (choice.kind === "freeform") return choice
+          const { image: _noImage, choiceId, ...option } = choice
+          if (!choiceId) throw new Error("Ask User normalization omitted a choice id.")
+          return withImage({ ...option, choiceId }, shown(index, choiceIndex)?.reference)
+        }),
+      }, shown(index)?.reference))
       try {
+        await stageQuestionImages(images, context.sessionEventWriter);
         const stored = await context.sessionEventWriter.record({
           type: "agent_input.requested",
           version: 3,
@@ -215,7 +237,7 @@ export function createAskUserTool(controller: AskUserController, deps: AskUserTo
         return { content: `Ask User could not save the question: ${message}`, outcome: "error" };
       }
 
-      const result: AskUserResult = await controller.ask(toolUseId, [...normalized.questions], context.signal);
+      const result: AskUserResult = await controller.ask(toolUseId, questionRows(request), context.signal);
       if (result.kind === "suspended") return { content: "", outcome: "interrupted", suspendTurn: true };
       if (result.kind === "cancelled") {
         // "cancelled", not "error": the user declined, nothing failed. The
@@ -225,6 +247,69 @@ export function createAskUserTool(controller: AskUserController, deps: AskUserTo
       return answeredAskUserResult(request, result.answers, bound && !("error" in bound) ? bound.decision : undefined, toolUseId);
     },
   };
+}
+
+const BOUND_DECISION_IMAGE_REFUSAL = "A typed decision shows only the question and choices that Flywheel writes, so it takes no `image`. Call ask_user again without `image`.";
+
+/** Where the call puts one image: the index of its question, and the index of
+ *  its option for an option's image. The indexes follow the normalized
+ *  questions and choices, which keep the order of the input. */
+interface ImageSource {
+  readonly question: number;
+  readonly choice?: number;
+  readonly source: unknown;
+}
+
+/** Every `image` that one question of the input names, on the question and
+ *  on its options. `questions` replaces the top-level question when both are
+ *  present, as normalization reads them, so a caller picks one shape. */
+function questionImageSources(question: unknown, index: number): ImageSource[] {
+  if (!isRecord(question)) return [];
+  const options: unknown[] = Array.isArray(question.options) ? question.options : [];
+  return [
+    ...(question.image === undefined ? [] : [{ question: index, source: question.image }]),
+    ...options.flatMap((option, choice) => isRecord(option) && option.image !== undefined ? [{ question: index, choice, source: option.image }] : []),
+  ];
+}
+
+interface QuestionImageCopy {
+  readonly question: number;
+  readonly choice?: number;
+  readonly reference: QuestionImageReference;
+  readonly nodes: ReturnType<typeof planStoredAttachment>["nodes"];
+}
+
+/** Loads every image of the call as forwarded images load, with the same read grant and the same downscale, and
+ *  plans its copy into the session content tree, so the question keeps showing it after its file changes
+ *  (PI-INTERACTION-195). The first image that cannot load refuses the whole call before anything is stored. */
+async function resolveQuestionImages(sources: readonly ImageSource[], context: ToolContext): Promise<QuestionImageCopy[] | { error: string }> {
+  const copies: QuestionImageCopy[] = [];
+  for (const { question, choice, source } of sources) {
+    if (typeof source !== "string" || source.trim().length === 0) return { error: "`image` must be an image id or an image file path." };
+    const resolved = await resolveForwardedImages([source], context);
+    if (!resolved.ok) return { error: resolved.error };
+    const [attachment] = resolved.attachments;
+    if (!attachment) return { error: `Cannot show ${source}: it holds no image.` };
+    const size = await imageDimensions(attachment.data);
+    if (!size) return { error: `Cannot show ${source}: its width and height cannot be read.` };
+    const planned = planStoredAttachment(attachment);
+    copies.push({
+      question,
+      ...(choice === undefined ? {} : { choice }),
+      reference: { attachment: planned.stored, ...size },
+      nodes: planned.nodes,
+    });
+  }
+  return copies;
+}
+
+/** Stages the bytes of each image before the request fact that references them, which the writer proves. */
+async function stageQuestionImages(images: readonly QuestionImageCopy[], writer: SessionFactWriter): Promise<void> {
+  for (const image of images) await stageSessionContentBatches(image.nodes, (nodes) => writer.stageSessionContentNodes(nodes));
+}
+
+function withImage<Value extends object, Image>(value: Value, image: Image | undefined): Value | (Value & { image: Image }) {
+  return image === undefined ? value : { ...value, image };
 }
 
 type BoundDecision = { decision: AgentInputDecision; question: QuestionEntry } | { error: string };
