@@ -210,8 +210,9 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
     // The session tree IS the model-visible context. Build it after any
     // commitUserTurn has settled so the trailing user message is included;
     // the agent runtime treats that trailing user as the current turn and
-    // does not re-seed the instruction.
-    await moduleHosts.beforeTurn()
+    // does not re-seed the instruction. A maintenance start answers no
+    // person, so module work owed to the next person's turn waits for one.
+    if (startupPurpose === "interactive") await moduleHosts.beforeTurn()
     // A chat that a build before 2026-10-14 seeded kept its seed context in
     // the system prompt. Its first interactive turn now commits that context
     // once as a turn of its own. Remove after 2027-04-13.

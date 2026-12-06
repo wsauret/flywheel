@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import type { CapabilityAdmission, CapabilityRequest } from "../../../../../../src/orchestration/config/policy/module-policy.js";
 import { asAsyncEventReadSurface, type StoredFact } from "../../../../../../src/infra/substrate/store/event-store-types.js";
 import type { ConversationMessage } from "../../../../../../src/infra/providers/llm/conversation/conversation-message.js";
+import type { MemoryCurationProposedFact } from "../../../../../../src/workflows/learning/memory/memory-facts.js";
 import { reconcileLearning } from "../../../../../../src/orchestration/modules/learning/review/reconciliation.js";
 import { inMemoryEventReader } from "../../../../../helpers/in-memory-event-reader.js";
 import { countStateRequests, factsRead } from "../../../../../helpers/state-requests.js";
@@ -36,10 +37,11 @@ function recommendation(recommendationId: string, summary = "Promote the plannin
   };
 }
 
-function capabilities(answer: (request: CapabilityRequest) => CapabilityAdmission) {
+function capabilities(answer: (request: CapabilityRequest) => CapabilityAdmission, available: readonly string[] = ["learning", "skills", "ask-user"]) {
   const requests: CapabilityRequest[] = [];
   return {
     requests,
+    available: (moduleId: string) => available.includes(moduleId),
     admit: async (request: CapabilityRequest) => {
       requests.push(request);
       return answer(request);
@@ -113,7 +115,7 @@ describe("reconcileLearning capability gate", () => {
     expect(result).toEqual({ auditsRecorded: 0, delivered: [] });
     expect(appended).toEqual([]);
     expect(probe.counter.take()).toEqual([]);
-    expect(capability.requests).toEqual([{ operation: "learning reconciliation", required: ["skills", "learning"] }]);
+    expect(capability.requests).toEqual([{ operation: "learning reconciliation", required: ["learning"] }]);
   });
 
   it("delivers a recorded recommendation once Learning and Skills admit the settlement", async () => {
@@ -126,6 +128,49 @@ describe("reconcileLearning capability gate", () => {
     expect(result.delivered).toEqual([REC]);
     expect(appended).toHaveLength(1);
     expect(appended[0]).toContain(REC);
+  });
+
+  it("delivers an automatic curation proposal once, after the recommendations before it, and never a requested one", async () => {
+    const appended: string[] = [];
+    const curation = (proposalId: string, trigger: MemoryCurationProposedFact["payload"]["trigger"], position: number): StoredFact => ({
+      ...recommendation(REC), position, id: `c-${position}`, seq: position, type: "memory.curation.proposed", version: 1,
+      payload: {
+        proposalId, sessionId: SESSION, trigger, model: "curator",
+        inputs: { project: "a".repeat(64), global: "b".repeat(64), instructions: "i", globalInstructions: "g" },
+        result: { kind: "proposed", operations: [{ kind: "delete", target: "project", entry: { content: "Use bun.", sha256: "c".repeat(64) }, reason: "Stated in AGENTS.md." }] },
+      },
+    });
+    const AUTO = "2".padStart(64, "0");
+    const probe = deps(capabilities(granted), appended, [], [
+      recommendation(REC),
+      curation(AUTO, { kind: "automatic", reasons: [{ target: "project", reason: "writes" }] }, 2),
+      curation("3".padStart(64, "0"), { kind: "requested" }, 3),
+    ]);
+
+    expect((await reconcileLearning(probe.input)).delivered).toEqual([REC, AUTO]);
+    expect(appended[1]).toContain("<memory_curation>");
+    expect(appended[1]).toContain("multi-select question");
+    expect((await reconcileLearning(probe.input)).delivered).toEqual([]);
+  });
+
+  it("holds a recommendation while Skills is off and delivers a proposal without a question while Ask User is off", async () => {
+    const appended: string[] = [];
+    const AUTO = "2".padStart(64, "0");
+    const probe = deps(capabilities(granted, ["learning"]), appended, [], [
+      recommendation(REC),
+      {
+        ...recommendation(REC), position: 2, id: "c-2", seq: 2, type: "memory.curation.proposed", version: 1,
+        payload: {
+          proposalId: AUTO, sessionId: SESSION, trigger: { kind: "automatic", reasons: [{ target: "project", reason: "writes" }] }, model: "curator",
+          inputs: { project: "a".repeat(64), global: "b".repeat(64), instructions: "i", globalInstructions: "g" },
+          result: { kind: "proposed", operations: [{ kind: "delete", target: "project", entry: { content: "Use bun.", sha256: "c".repeat(64) }, reason: "Stale." }] },
+        },
+      },
+    ]);
+
+    expect((await reconcileLearning(probe.input)).delivered).toEqual([AUTO]);
+    expect(appended[0]).toContain("Apply none of it");
+    expect(appended[0]).not.toContain("multi-select question");
   });
 
   it("delivers as a silent runtime notification carrying the identity and the decision path", async () => {

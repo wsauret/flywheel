@@ -4,7 +4,8 @@
  *  Two obligations outlive the run that created them. A published memory entry
  *  or skill package whose audit fact the event store never accepted leaves a
  *  journal entry beside the store; a recommendation the background review
- *  recorded is worthless until the interactive conversation holds it. Both are
+ *  recorded, or a curation proposal it triggered, is worthless until the
+ *  interactive conversation holds it. Both are
  *  keyed by durable identity, so settling them is idempotent and belongs to the
  *  session, not to the review that happened to produce them: a review that
  *  never fires again, or a process that died before its next one, must not
@@ -18,6 +19,8 @@ import { heldProjection } from "../../../../infra/substrate/projection/projectio
 import { requireContainedDirectory } from "../../../../infra/platform/files/write-file-under.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
 import type { SkillRecommendationRecordedFact } from "../../../../workflows/skills/skill-facts.js";
+import type { MemoryCurationProposedFact } from "../../../../workflows/learning/memory/memory-facts.js";
+import { renderMemoryCurationNotification, type MemoryCurationHandling } from "../curation/memory-curation.js";
 import { ownedSkillStoreDirs } from "../../../../workflows/skills/skills.js";
 import { escapeXml, formatRuntimeNotification } from "../../../session/control/background-work/runtime-notifications.js";
 import { createConversationTreeProjection, currentContextIdentities } from "../../../session/conversation/conversation-projection.js";
@@ -31,6 +34,8 @@ import { parseSessionFact } from "../../../session/persistence/session-fact-regi
 const log = Log.create({ service: "learning-reconciliation" });
 
 export interface LearningJournalStore {
+  /** Memory stores settle with Learning alone; skill stores also need Skills. */
+  readonly kind: "memory" | "skills";
   readonly dir: string;
   readonly baseDir: string;
   readonly relativeDir: string;
@@ -55,11 +60,13 @@ export interface LearningReconciliationDeps {
    *  must act on, so it never uses the transcript-only system-kind channel,
    *  which reaches no provider wire. */
   readonly appendSystemTurn: (content: string) => Promise<void>;
-  /** Capability boundary this settlement admits against (ARCH-RUNTIME-068). Settling an
-   *  audit fact or delivering a managed-skill recommendation is managed-learning
-   *  work, so it needs Learning and Skills. Absent in a realm that owns no
-   *  policy, where the obligations settle as before. */
-  readonly capabilities?: Pick<CapabilityAccess, "admit">;
+  /** Capability boundary this settlement admits against (ARCH-RUNTIME-068).
+   *  Every obligation is learning work, so the settlement admits Learning; a
+   *  skill store's audit and a managed-skill recommendation also need Skills,
+   *  and a curation proposal is offered for a choice only while a question can
+   *  ask the person. Absent in a realm that owns no policy, where the
+   *  obligations settle as before. */
+  readonly capabilities?: Pick<CapabilityAccess, "admit" | "available" | "unattended">;
 }
 
 export interface LearningReconciliation {
@@ -74,17 +81,19 @@ export function learningAuditStores(directories: ProjectDirectories): readonly L
   const skills = ownedSkillStoreDirs(directories);
   const stores: readonly LearningJournalStore[] = [
     {
+      kind: "memory",
       dir: dirname(memoryStorePath(memory, "project")),
       baseDir: memory.locations.project.baseDir,
       relativeDir: dirname(memory.locations.project.relativePath),
     },
     {
+      kind: "memory",
       dir: dirname(memoryStorePath(memory, "global")),
       baseDir: memory.locations.global.baseDir,
       relativeDir: dirname(memory.locations.global.relativePath),
     },
-    { dir: skills.project, baseDir: directories.projectRoot, relativeDir: ".flywheel/skills" },
-    { dir: skills.user, baseDir: memory.locations.global.baseDir, relativeDir: ".flywheel/skills" },
+    { kind: "skills", dir: skills.project, baseDir: directories.projectRoot, relativeDir: ".flywheel/skills" },
+    { kind: "skills", dir: skills.user, baseDir: memory.locations.global.baseDir, relativeDir: ".flywheel/skills" },
   ];
   return [...new Map(stores.map((store) => [store.dir, store])).values()];
 }
@@ -94,93 +103,122 @@ export function learningAuditStores(directories: ProjectDirectories): readonly L
 export async function reconcileLearning(deps: LearningReconciliationDeps): Promise<LearningReconciliation> {
   let auditsRecorded = 0;
   if (deps.capabilities) {
-    const admission = await deps.capabilities.admit({ operation: "learning reconciliation", required: ["skills", "learning"] });
+    const admission = await deps.capabilities.admit({ operation: "learning reconciliation", required: ["learning"] });
     if (!admission.ok) {
       log.info("learning reconciliation skipped", { sessionId: deps.sessionId, reason: admission.reason });
       return { auditsRecorded: 0, delivered: [] };
     }
   }
+  const handling = noticeHandling(deps.capabilities);
   const writer = deps.writer;
   if (writer) {
     for (const store of deps.auditStores) {
+      if (store.kind === "skills" && !handling.skills) continue;
       requireContainedDirectory(store.baseDir, store.relativeDir);
       auditsRecorded += await reconcilePendingAudits({ storeDir: store.dir, workspace: deps.projectRoot, writer, reader: deps.store });
     }
   }
-  const delivered = await deliverSkillRecommendations(deps);
-  if (delivered.length > 0) log.info("delivered skill recommendations", { sessionId: deps.sessionId, delivered });
+  const delivered = await deliverLearningNotices(deps, deps.appendSystemTurn, handling);
+  if (delivered.length > 0) log.info("delivered learning notices", { sessionId: deps.sessionId, delivered });
   return { auditsRecorded, delivered };
 }
 
-/** Deliver every recorded recommendation the parent conversation does not hold
- *  yet, oldest first, and return the identities delivered now.
+/** What the capabilities of a chat allow its notices to say. */
+export function noticeHandling(capabilities: LearningReconciliationDeps["capabilities"]): MemoryCurationHandling {
+  if (!capabilities) return { ask: true, skills: true };
+  return { ask: capabilities.available("ask-user") && capabilities.unattended !== true, skills: capabilities.available("skills") };
+}
+
+/** Deliver every recorded recommendation and automatic curation proposal the
+ *  conversation does not hold yet, oldest first, through `deliver`, and return
+ *  the identities delivered now. A recommendation waits while Skills is off.
  *
- *  The recommendation identity is the delivery key: it is written into the
- *  message, so the conversation itself says what was delivered and no flag or
- *  side table can disagree with it. The fact is recorded before this runs, so a
- *  crash between the fact and the append leaves a recommendation this pass
- *  delivers, and a crash after the append leaves an identity this pass skips.
- *  A compaction or rewind that removes the notice makes it eligible again. */
-async function deliverSkillRecommendations(deps: LearningReconciliationDeps): Promise<readonly string[]> {
-  const index = await recommendationIndex(deps.store, deps.sessionId, deps.conversationId).replay();
+ *  The identity is the delivery key: it is written into the message, so the
+ *  conversation itself says what was delivered and no flag or side table can
+ *  disagree with it. The fact is recorded before this runs, so a crash between
+ *  the fact and the delivery leaves an item a later pass delivers, and a
+ *  delivery the conversation holds is skipped. A compaction or rewind that
+ *  removes the notice makes it eligible again. */
+export async function deliverLearningNotices(
+  deps: Pick<LearningReconciliationDeps, "store" | "sessionId" | "conversationId">,
+  deliver: (content: string) => void | Promise<void>,
+  handling: MemoryCurationHandling,
+): Promise<readonly string[]> {
+  const index = await noticeIndex(deps.store, deps.sessionId, deps.conversationId).replay();
   if (index.size === 0) return [];
   const conversation = createConversationTreeProjection(deps.store, deps.conversationId);
-  const synchronize = async () => {
-    const context = await conversation.replay();
-    index.synchronize(currentContextIdentities(context));
-  };
+  const synchronize = async () => { index.synchronize(currentContextIdentities(await conversation.replay())); };
   await synchronize();
   const delivered: string[] = [];
-  for (const recommendation of index.pendingRecommendations()) {
-    await deps.appendSystemTurn(renderSkillRecommendationNotification(recommendation));
-    delivered.push(recommendation.recommendationId);
+  for (const notice of index.pending()) {
+    const text = notice.render(handling);
+    if (text === undefined) continue;
+    await deliver(text);
+    delivered.push(notice.id);
   }
   if (delivered.length > 0) await synchronize();
   return delivered;
 }
 
-function recommendationIndex(reader: AsyncEventReadSurface, sessionId: string, conversationId: string) {
-  return heldProjection(reader, `learning-recommendations:${sessionId}:${conversationId}`, () => createEventProjection(reader, {
+/** Recommendations, and automatic curation proposals that propose something,
+ *  of this chat, in one fold. A requested proposal reaches the chat as the
+ *  turn the person asked for. */
+function noticeIndex(reader: AsyncEventReadSurface, sessionId: string, conversationId: string) {
+  return heldProjection(reader, `learning-notices:${sessionId}:${conversationId}`, () => createEventProjection(reader, {
     aggregateId: `session:${sessionId}`,
-    factTypes: ["skill.recommendation.recorded"],
-    initialState: () => new RecommendationIndex(),
+    factTypes: ["skill.recommendation.recorded", "memory.curation.proposed"],
+    initialState: () => new DeliveryIndex(),
     reduce(state, event) {
-      state.record(parseProjectionFact(event, parseSessionFact<SkillRecommendationRecordedFact>).payload, event.position);
+      if (event.type === "skill.recommendation.recorded") {
+        const recommendation = parseProjectionFact(event, parseSessionFact<SkillRecommendationRecordedFact>).payload;
+        const text = renderSkillRecommendationNotification(recommendation);
+        state.record({ id: recommendation.recommendationId, position: event.position, render: (handling) => handling.skills ? text : undefined });
+        return state;
+      }
+      const proposal = parseProjectionFact(event, parseSessionFact<MemoryCurationProposedFact>).payload;
+      if (proposal.trigger.kind === "automatic" && proposal.result.kind === "proposed" && proposal.result.operations.length > 0) {
+        state.record({ id: proposal.proposalId, position: event.position, render: (handling) => renderMemoryCurationNotification(proposal, handling) });
+      }
       return state;
     },
   }));
 }
 
-type Recommendation = SkillRecommendationRecordedFact["payload"];
+/** One model-visible notice keyed by the content identity it carries. Its
+ *  text follows the capabilities at delivery, and is absent while they hold
+ *  it back. */
+interface PendingNotice {
+  readonly id: string;
+  readonly position: number;
+  readonly render: (handling: MemoryCurationHandling) => string | undefined;
+}
 
-class RecommendationIndex {
-  private readonly records = new Map<string, { recommendation: Recommendation; position: number }>();
-  private readonly pending = new Map<string, { recommendation: Recommendation; position: number }>();
+class DeliveryIndex {
+  private readonly records = new Map<string, PendingNotice>();
+  private readonly waiting = new Map<string, PendingNotice>();
   private context: ContextContentIdentities | undefined;
 
   get size(): number {
     return this.records.size;
   }
 
-  record(recommendation: Recommendation, position: number): void {
-    const { recommendationId } = recommendation;
-    if (this.records.has(recommendationId)) return;
-    const record = { recommendation, position };
-    this.records.set(recommendationId, record);
-    if (!this.context?.has(recommendationId)) this.pending.set(recommendationId, record);
+  record(notice: PendingNotice): void {
+    if (this.records.has(notice.id)) return;
+    this.records.set(notice.id, notice);
+    if (!this.context?.has(notice.id)) this.waiting.set(notice.id, notice);
   }
 
-  pendingRecommendations(): readonly Recommendation[] {
-    return [...this.pending.values()].sort((left, right) => left.position - right.position).map(record => record.recommendation);
+  pending(): readonly PendingNotice[] {
+    return [...this.waiting.values()].sort((left, right) => left.position - right.position);
   }
 
   synchronize(next: ContextContentIdentities): void {
     const changes = next.changesSince(this.context);
     for (const id of changes.removed) {
       const record = this.records.get(id);
-      if (record) this.pending.set(id, record);
+      if (record) this.waiting.set(id, record);
     }
-    for (const id of changes.added) this.pending.delete(id);
+    for (const id of changes.added) this.waiting.delete(id);
     this.context = next;
   }
 }

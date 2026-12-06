@@ -1331,6 +1331,20 @@ example = "example"
 
 ## `memory`
 
+### `memory.curation_proposals`
+
+- Type: `boolean`
+- Default: `true`
+- Application: `next-request`. Applies when the next provider request captures configuration.
+
+Propose memory curation on its own when a store is nearly full, after several writes, or after the instruction files change.
+
+```toml
+[memory]
+review_interval_turns = 10
+curation_proposals = true
+```
+
 ### `memory.review_interval_turns`
 
 - Type: `number`
@@ -1342,6 +1356,7 @@ Turns between memory reviews.
 
 ```toml
 [memory]
+curation_proposals = true
 review_interval_turns = 10
 ```
 

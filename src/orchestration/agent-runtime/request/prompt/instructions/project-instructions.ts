@@ -41,7 +41,32 @@ interface InstructionOmission {
  * renders as a labelled section that states it is unavailable, and the load
  * reports it with the other omissions in one warning (ARCH-CONTEXT-025).
  */
-export function loadAgentInstructions(input: {
+export function loadAgentInstructions(input: AgentInstructionsInput): string | undefined {
+  const loaded = loadAgentInstructionSet(input);
+  return loaded.labels.length === 0 ? undefined : loaded.text;
+}
+
+/** The loaded instructions for a reader that names or hashes the files: the
+ *  exact text `loadAgentInstructions` returns (empty when no file exists), the
+ *  label of each section in load order, and the rendered section of the
+ *  user-global instruction file alone, without the files it imports (empty
+ *  when that file does not load). */
+export interface AgentInstructionSet {
+  readonly text: string;
+  readonly labels: readonly string[];
+  readonly userGlobalText: string;
+}
+
+export function loadAgentInstructionSet(input: AgentInstructionsInput): AgentInstructionSet {
+  const { sections, userGlobal } = collectInstructionSections(input);
+  return {
+    text: sections.map(renderInstructionSection).join(SYSTEM_PROMPT_SEPARATOR),
+    labels: sections.map((section) => section.label),
+    userGlobalText: userGlobal ? renderInstructionSection(userGlobal) : "",
+  };
+}
+
+interface AgentInstructionsInput {
   executionCwd: string;
   projectRoot: string;
   /** Startup-selected account home. The account-global AGENTS.md derives from
@@ -53,7 +78,16 @@ export function loadAgentInstructions(input: {
   /** Asks git whether a missing import is ignored, so that its omission is
    *  not reported. Without it, every missing import is reported. */
   runCommand?: OwnedCommandRunner;
-}): string | undefined {
+}
+
+/** The loaded sections in order, and the section of the user-global
+ *  instruction file when it loaded. */
+interface CollectedInstructions {
+  readonly sections: readonly InstructionSection[];
+  readonly userGlobal?: InstructionSection;
+}
+
+function collectInstructionSections(input: AgentInstructionsInput): CollectedInstructions {
   const projectRoot = resolve(input.projectRoot);
   const accountHome = resolve(input.accountHome);
   const boundaries: InstructionBoundaries = {
@@ -83,7 +117,7 @@ export function loadAgentInstructions(input: {
     : projectFiles;
   if (files.length === 0) {
     reportOmissions(omissions, input.runCommand);
-    return undefined;
+    return { sections: [] };
   }
 
   const seen = new Set(files.map((file) => file.path));
@@ -93,7 +127,8 @@ export function loadAgentInstructions(input: {
   }
 
   reportOmissions(omissions, input.runCommand);
-  return sections.map(renderInstructionSection).join(SYSTEM_PROMPT_SEPARATOR);
+  const userGlobal = globalFile && files.find((file) => file.path === globalFile.path);
+  return userGlobal ? { sections, userGlobal } : { sections };
 }
 
 /** Where the upward walk begins. A working directory outside the project owns

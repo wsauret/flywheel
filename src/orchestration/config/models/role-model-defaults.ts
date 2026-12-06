@@ -114,6 +114,12 @@ export const ROLE_MODEL_DEFAULTS = {
     { family: "openai", model: "gpt-6.1-sol", effort: "medium" },
     { family: "anthropic", model: "claude-opus-5.5", effort: "medium" },
   ] },
+  // Memory curation judges what the Learning Review role wrote, so in each family it runs on a model other than the
+  // Chat and Learning Review defaults (ARCH-LEARNING-027).
+  "memory-curation": { preferences: [
+    { family: "openai", model: "gpt-6.2-astra", effort: "medium" },
+    { family: "anthropic", model: "claude-fable-5.2", effort: "medium" },
+  ] },
   "title-generation": { preferences: [
     { family: "openai", model: "gpt-6-luna", effort: "low" },
     { family: "anthropic", model: "claude-haiku-5.5", effort: "low" },

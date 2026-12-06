@@ -263,6 +263,7 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
   { owner: "learning", families: {
     // Memory, skills, and improvements.
     "memory.written": HISTORY,
+    "memory.curation.proposed": HISTORY,
     "skill.written": HISTORY,
     "skill.loaded": HISTORY,
     "skill.operation.transitioned": HISTORY,

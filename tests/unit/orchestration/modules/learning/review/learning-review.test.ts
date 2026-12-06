@@ -77,8 +77,9 @@ function recordingWriter(): SessionFactWriter {
   });
 }
 
-function makeReview(config: Partial<LearningReviewConfig> = {}) {
+function makeReview(config: Partial<LearningReviewConfig> = {}, onSettled?: () => Promise<void>) {
   return createLearningReview({
+    ...(onSettled ? { onSettled } : {}),
     sessionId: "sess-1",
     capabilities: reviewCapabilities,
     moduleSelection: reviewCapabilityModules,
@@ -263,6 +264,17 @@ describe("learning review gating", () => {
     expect(specs).toHaveLength(1);
 
     await finishReview(review);
+  });
+
+  it("checks the curation triggers inside the settlement of a review, and starts no turn", async () => {
+    let checks = 0;
+    const review = makeReview({ memoryIntervalTurns: 1 }, async () => { checks += 1; });
+    await completeUserTurn(review);
+    expect(checks).toBe(0);
+
+    await finishReview(review);
+
+    expect(checks).toBe(1);
   });
 
   it("refuses a review whose Learning admission lands after the disable", async () => {

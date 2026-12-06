@@ -609,3 +609,15 @@ A root chat agent can search, list, and read the earlier chats of its project, f
 ## PI-AGENT-152: A large context section reaches a workflow agent as a file
 
 When a section of a workflow agent's context is larger than 16 KB, the brief keeps its heading and Flywheel's directions. A file holds the exact text of its recorded items, with credentials masked, and the brief names the file with its size and outline. Such sections include the output of the phase before, read outputs, withheld join items, and recorded file edits. The agent receives the same context as before. An agent that cannot read the whole file gets the section in its brief. Every run, retry, reopen, or reset of the attempt finds the same file content.
+
+## PI-AGENT-153: Memory curation proposes and the person decides
+
+Flywheel can review both memory stores with a model other than the one that runs the learning review. It compares each entry with the loaded instruction files and the skill list, and proposes to rewrite, merge, move, or delete entries. It points out a protected entry but proposes no change to it. Nothing changes until the person approves each change in the chat. A move adds the entry to its destination before it removes the entry from memory.
+
+## PI-AGENT-154: Memory curation is proposed when memory needs it
+
+A person can ask for memory curation in any chat, and the command line prints a proposal without changing memory. A chat also proposes curation on its own when a store is at least 90% full, after five writes to it, or after the loaded instruction files change. Flywheel does not propose again for memory and instructions that it already reviewed. An automatic proposal waits for the next message of the person and never starts a turn.
+
+## PI-AGENT-155: Memory history shows each write
+
+The memory history lists every recorded memory write of the project, newest first, with its time, store, author, and the entries that it added and removed. A write from the learning review shows like any other write. A change that Flywheel did not record, such as a hand edit or a write from another project to global memory, shows as a gap. Writes from earlier releases show without entry text.

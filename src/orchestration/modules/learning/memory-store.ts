@@ -121,10 +121,14 @@ function legacyFileName(storeName: string): string {
   return `${basename(storeName, ".json")}.md`;
 }
 
+/** One store mutation. `oldText` selects an entry by a unique substring. A
+ *  curation applies the entry a proposal named, so it sets `entrySha256`: the
+ *  operation then selects only the entry whose exact text has that sha256, and
+ *  `oldText` only names the entry in a refusal. */
 export type MemoryOperation =
   | { action: "add"; content: string }
-  | { action: "replace"; oldText: string; content: string }
-  | { action: "remove"; oldText: string };
+  | { action: "replace"; oldText: string; content: string; entrySha256?: string }
+  | { action: "remove"; oldText: string; entrySha256?: string };
 
 export type MemoryMutationResult =
   /** The store changed on disk. */
@@ -312,8 +316,24 @@ function writtenResult(published: MemoryPublished, reach: LearningScope, limit: 
 export interface MemoryPublication {
   /** sha256 of the whole store content this write publishes. */
   readonly contentHash: string;
-  /** sha256 of the content it replaces, or null when the store had no file. */
+  /** sha256 of the JSON document it replaces, or null when that file did not
+   *  exist. A store read from its legacy file has no JSON pre-state. */
   readonly previousSha256: string | null;
+  /** sha256 of the store content it replaces, legacy file included, or null
+   *  when the store had no file: the state a history compares with. */
+  readonly previousContentHash: string | null;
+  /** Entries this write adds and removes. A replacement is one of each. */
+  readonly added: readonly MemoryEntry[];
+  readonly removed: readonly MemoryEntry[];
+}
+
+const entryKey = (entry: MemoryEntry): string => `${entry.protected ? "1" : "0"}${entry.content}`;
+
+/** The entries of `after` absent from `before`. Normalized entries are unique
+ *  by text, so a set of keys is exact. */
+function entriesAbsentFrom(after: readonly MemoryEntry[], before: readonly MemoryEntry[]): readonly MemoryEntry[] {
+  const present = new Set(before.map(entryKey));
+  return after.filter((entry) => !present.has(entryKey(entry)));
 }
 
 export type BeforeMemoryPublish = (publication: MemoryPublication) => void;
@@ -336,6 +356,9 @@ function persist(
   beforePublish?.({
     contentHash: contentEvidence(content).sha256,
     previousSha256: read.source === "store" ? contentEvidence(read.raw).sha256 : null,
+    previousContentHash: read.source === "absent" ? null : contentEvidence(read.raw).sha256,
+    added: entriesAbsentFrom(entries, read.entries),
+    removed: entriesAbsentFrom(read.entries, entries),
   });
   directory.writeFile(storeName, content);
   if (read.source === "legacy") directory.removeFile(legacyFileName(storeName));
@@ -419,7 +442,7 @@ export async function applyMemoryOperation(
       case "replace": {
         const content = normalizeContent(operation.content);
         const oldText = operation.oldText.trim();
-        const matched = matchEntry(entries, oldText);
+        const matched = selectEntry(entries, operation);
         if (matched.kind === "none") {
           return zeroMatchResult(entries, limit, oldText, "replace");
         }
@@ -447,7 +470,7 @@ export async function applyMemoryOperation(
       }
       case "remove": {
         const oldText = operation.oldText.trim();
-        const matched = matchEntry(entries, oldText);
+        const matched = selectEntry(entries, operation);
         if (matched.kind === "none") {
           return zeroMatchResult(entries, limit, oldText, "remove");
         }
@@ -473,6 +496,9 @@ export async function applyMemoryBatch(
   reach: LearningScope,
   operations: readonly MemoryOperation[],
   beforePublish?: BeforeMemoryPublish,
+  /** The store identity the batch must start from, as `readMemoryStore`
+   *  states it. A store that moved on refuses the whole batch. */
+  expectedContentHash?: string,
 ): Promise<MemoryMutationResult> {
   if (operations.length > MAX_MEMORY_BATCH_OPERATIONS) {
     return {
@@ -495,6 +521,9 @@ export async function applyMemoryBatch(
   return withMemoryStoreLock(location, async (directory) => {
     const read = readHeldStore(directory, location);
     if (!read.ok) return readFailedResult(read.reason);
+    if (expectedContentHash !== undefined && contentEvidence(read.raw).sha256 !== expectedContentHash) {
+      return { kind: "refused", error: "The store changed since the operations were prepared, so nothing was applied." };
+    }
 
     const entries = read.entries;
     const working = [...entries];
@@ -517,7 +546,7 @@ export async function applyMemoryBatch(
       }
       const oldText = operation.oldText.trim();
       if (!oldText) return abort(`${position}: old_text is required.`);
-      const matched = matchEntry(working, oldText);
+      const matched = selectEntry(working, operation);
       if (matched.kind === "none") return abort(`${position}: no entry matched '${oldText}'.`);
       if (matched.kind === "ambiguous") return abort(`${position}: '${oldText}' matched multiple distinct entries - be more specific.`);
       if (working[matched.index]?.protected) return abort(`${position}: the matched entry is protected and the agent cannot ${operation.action} it.`);
@@ -558,6 +587,19 @@ type EntryMatch =
   | { kind: "none" }
   | { kind: "one"; index: number }
   | { kind: "ambiguous"; entries: string[] };
+
+/** The entry an edit names: by exact identity when it carries one, else by
+ *  substring. */
+function selectEntry(entries: readonly MemoryEntry[], operation: Exclude<MemoryOperation, { action: "add" }>): EntryMatch {
+  return operation.entrySha256 === undefined ? matchEntry(entries, operation.oldText.trim()) : matchEntryHash(entries, operation.entrySha256);
+}
+
+/** The one entry whose exact text has this sha256. Normalized entries are
+ *  unique by text, so a match is never ambiguous. */
+function matchEntryHash(entries: readonly MemoryEntry[], sha256: string): EntryMatch {
+  const index = entries.findIndex((entry) => contentEvidence(entry.content).sha256 === sha256);
+  return index === -1 ? { kind: "none" } : { kind: "one", index };
+}
 
 /** Substring match with the duplicate rule: several matches that are all
  *  the identical text safely resolve to the first; distinct texts refuse. */
@@ -638,12 +680,21 @@ function duplicateReplacementResult(entries: readonly MemoryEntry[], limit: numb
  *  disk is not a store. Read-only, so an unreadable file is reported, never
  *  repaired or emptied. */
 export type MemoryStoreView =
-  | { readonly ok: true; readonly entries: readonly MemoryEntry[] }
+  /** `contentHash` is the sha256 of the file read, the identity the memory
+   *  snapshot states; a store with no file has the identity of empty content. */
+  | { readonly ok: true; readonly entries: readonly MemoryEntry[]; readonly contentHash: string }
   | { readonly ok: false; readonly reason: string };
 
 export function readMemoryStore(config: MemoryStoreConfig, reach: LearningScope): MemoryStoreView {
   const read = readStoreByPath(config.locations[reach]);
-  return read.ok ? { ok: true, entries: read.entries } : { ok: false, reason: read.reason };
+  if (!read.ok) return { ok: false, reason: read.reason };
+  return { ok: true, entries: read.entries, contentHash: contentEvidence(read.raw).sha256 };
+}
+
+/** Share of the store's limit its entry text fills, from 0 to 1. */
+export function memoryFill(config: MemoryStoreConfig, reach: LearningScope, entries: readonly MemoryEntry[]): number {
+  const limit = limitFor(config, reach);
+  return limit > 0 ? charCount(entries) / limit : 0;
 }
 
 /** One consistent model-facing inventory and its canonical content usage. */

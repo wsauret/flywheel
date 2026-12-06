@@ -1,0 +1,138 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test"
+import { join } from "node:path"
+import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js"
+import { asAsyncEventReadSurface, asAsyncEventWriter, type LocalSqliteEventStore } from "../../../../../../src/infra/substrate/store/event-store-types.js"
+import { createSessionFactWriter, type SessionFactWriter } from "../../../../../../src/orchestration/session/persistence/session-fact-writer.js"
+import type { MemoryCurationState } from "../../../../../../src/orchestration/modules/learning/curation/memory-curation-contract.js"
+import { evaluateMemoryCurationTriggers, memoryCurationReasons, memoryHistoryRows, memoryJournal, renderMemoryHistory } from "../../../../../../src/orchestration/modules/learning/curation/memory-journal.js"
+import { memoryCurationProposedFact, memoryWrittenFact } from "../../../../../../src/workflows/learning/memory/memory-fact-writers.js"
+import type { LearningScope } from "../../../../../../src/infra/definitions/learning/learning-scope.js"
+import { countStateRequests } from "../../../../../helpers/state-requests.js"
+import { temporaryDirectories } from "../../../../../helpers/directories.js"
+
+const tempDir = temporaryDirectories()
+let store: LocalSqliteEventStore
+let writer: SessionFactWriter
+
+beforeEach(() => {
+  store = createSqliteEventStore(join(tempDir("memory-journal-"), "flywheel.sqlite"))
+  writer = createSessionFactWriter({ sessionId: "s1", writer: asAsyncEventWriter(store) })
+})
+
+afterEach(() => {
+  writer.dispose()
+  store.close()
+})
+
+const hash = (n: number): string => n.toString(16).padStart(64, "0")
+
+async function write(target: LearningScope, from: number | null, to: number, added: string[] = [], removed: string[] = []): Promise<void> {
+  await writer.record(memoryWrittenFact({
+    target, action: "batch", origin: { kind: "agent", sessionId: "s1" }, mutationId: `m${to}`, contentHash: hash(to),
+    changes: { previousContentHash: from === null ? null : hash(from), added: added.map((content) => ({ content, protected: false })), removed: removed.map((content) => ({ content, protected: false })) },
+  }))
+}
+
+function input(project: number, fill = 0.1, instructions = "i", entries = 1): MemoryCurationState {
+  return {
+    stores: {
+      project: { entries: Array.from({ length: entries }, (_, n) => ({ content: `Entry ${n}.`, protected: false })), contentHash: hash(project), fill },
+      global: { entries: [], contentHash: hash(0), fill: 0 },
+    },
+    instructions: { text: instructions, labels: [], userGlobalText: "" },
+    identities: { project: hash(project), global: hash(0), instructions, globalInstructions: "gi" },
+  }
+}
+
+async function propose(inputs: MemoryCurationState["identities"], operations: Parameters<typeof memoryCurationProposedFact>[0]["result"] = { kind: "proposed", operations: [] }): Promise<void> {
+  await writer.record(memoryCurationProposedFact({ proposalId: hash(999), sessionId: "s1", trigger: { kind: "requested" }, model: "m", inputs, result: operations }))
+}
+
+describe("memory history", () => {
+  it("lists writes and proposals newest first, with a gap where a store changed between recorded writes", async () => {
+    await write("project", null, 1, ["Use bun."])
+    await propose(input(1).identities)
+    await write("project", 7, 2, ["Prefers tabs."], ["Use bun."])
+
+    const rows = memoryHistoryRows(await memoryJournal(asAsyncEventReadSurface(store)).replay())
+
+    expect(rows.map((row) => row.kind)).toEqual(["write", "gap", "proposal", "write"])
+    const text = renderMemoryHistory(rows)
+    expect(text).toContain("+ Prefers tabs.")
+    expect(text).toContain("- Use bun.")
+    expect(text).toContain("changed without a recorded write")
+  })
+
+  it("starts a gap when the first recorded write of a store found content no write recorded", async () => {
+    await write("global", 4, 5, ["Prefers tabs."])
+
+    const rows = memoryHistoryRows(await memoryJournal(asAsyncEventReadSurface(store)).replay())
+
+    expect(rows.map((row) => row.kind)).toEqual(["write", "gap"])
+  })
+
+  it("filters proposals by the store their operations touch", async () => {
+    await propose(input(1).identities, { kind: "proposed", operations: [{ kind: "delete", target: "project", entry: { content: "Use bun.", sha256: hash(3) }, reason: "Stale." }] })
+    await propose(input(1).identities)
+    const journal = await memoryJournal(asAsyncEventReadSurface(store)).replay()
+
+    expect(memoryHistoryRows(journal, "global").map((row) => row.kind)).toEqual(["proposal"])
+    expect(memoryHistoryRows(journal, "project").map((row) => row.kind)).toEqual(["proposal", "proposal"])
+  })
+})
+
+describe("memory curation triggers", () => {
+  it("is due after five writes, and not again for the same inputs once proposed", async () => {
+    for (let n = 1; n <= 5; n++) await write("project", n - 1, n)
+    const reader = asAsyncEventReadSurface(store)
+    expect(memoryCurationReasons(await memoryJournal(reader).replay(), input(5))).toEqual([{ target: "project", reason: "writes" }])
+
+    await propose(input(5).identities)
+    expect(memoryCurationReasons(await memoryJournal(reader).replay(), input(5, 0.95))).toEqual([])
+    expect(memoryCurationReasons(await memoryJournal(reader).replay(), input(6, 0.95))).toEqual([{ target: "project", reason: "fill" }])
+    expect(memoryCurationReasons(await memoryJournal(reader).replay(), input(5, 0.1, "changed"))).toEqual([{ target: "project", reason: "instructions" }])
+  })
+
+  it("never curates a store without entries", async () => {
+    for (let n = 1; n <= 5; n++) await write("project", n - 1, n)
+    expect(memoryCurationReasons(await memoryJournal(asAsyncEventReadSurface(store)).replay(), input(5, 0, "i", 0))).toEqual([])
+  })
+
+  it("runs one curation when two chats settle together", async () => {
+    for (let n = 1; n <= 5; n++) await write("project", n - 1, n)
+    const reader = asAsyncEventReadSurface(store)
+    let runs = 0
+    const check = () => evaluateMemoryCurationTriggers({
+      reader,
+      read: () => ({ kind: "ready", state: input(5) }),
+      run: async (state) => { runs++; await propose(state.identities) },
+    })
+
+    await Promise.all([check(), check()])
+
+    expect(runs).toBe(1)
+  })
+
+  it("costs the same reads per settled review whatever the history length", async () => {
+    const costOfOneCheck = async (history: number): Promise<number> => {
+      for (let n = 1; n <= history; n++) await write("project", n - 1, n)
+      const counter = countStateRequests(asAsyncEventReadSurface(store))
+      const check = () => evaluateMemoryCurationTriggers({ reader: counter.reader, read: () => ({ kind: "ready", state: input(1) }), run: async () => {} })
+      await check()
+      counter.take()
+      await write("project", history, history + 1)
+      await check()
+      const requests = counter.take()
+      return requests.reduce((facts, request) => facts + request.facts, 0) * 1000 + requests.length
+    }
+
+    const short = await costOfOneCheck(3)
+    // One new fact read since the last check.
+    expect(Math.floor(short / 1000)).toBe(1)
+    writer.dispose()
+    store.close()
+    store = createSqliteEventStore(join(tempDir("memory-journal-"), "flywheel.sqlite"))
+    writer = createSessionFactWriter({ sessionId: "s1", writer: asAsyncEventWriter(store) })
+    expect(await costOfOneCheck(30)).toBe(short)
+  })
+})

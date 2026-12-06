@@ -44,6 +44,7 @@ function memoryFact(mutationId: string, contentHash = MEMORY_HASH): AuditFact {
     origin: { kind: "agent", sessionId: SESSION },
     mutationId,
     contentHash,
+    changes: { previousContentHash: null, added: [{ content: "Fact.", protected: false }], removed: [] },
   });
 }
 

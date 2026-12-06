@@ -183,6 +183,9 @@ export interface LearningReviewDeps {
    * spec's review fields. Returns undefined when the host cannot spawn now; the
    * counters stay hot and the next turn retries. */
   spawnReview: (spec: ReviewRunSpec) => Promise<SpawnedReview | undefined>;
+  /** Runs after a spawned review settles, inside the review's background work,
+   *  so disposal joins it. The memory curation triggers ride it (ARCH-LEARNING-028). */
+  onSettled?: () => Promise<void>;
 }
 
 
@@ -389,6 +392,7 @@ export function createLearningReview(deps: LearningReviewDeps): LearningReview {
         const mutationEvidence = await noticeEvidence(actions, deps);
         await spawned.recordSystemMessage({ content: message, ...(mutationEvidence ? { mutationEvidence } : {}) });
       }
+      if (!aborted) await deps.onSettled?.();
     })().catch((err) => {
       log.warn("learning review bookkeeping failed", { sessionId: deps.sessionId, reviewRunId, err: String(err) });
     }).finally(() => { inFlight = undefined; });

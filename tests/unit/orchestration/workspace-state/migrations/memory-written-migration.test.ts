@@ -9,6 +9,7 @@ import { parseSessionFact } from "../../../../../src/orchestration/session/persi
 import { prepareWorkspaceState } from "../../../../../src/orchestration/workspace-state/workspace-state.js"
 import { testDirectories } from "../../../../helpers/directories.js"
 import { migrateMemoryWrittenFacts } from "../../../../../src/orchestration/modules/learning/migrations/memory-written.js"
+import { recordFactPassSettlement } from "../../../../../src/orchestration/workspace-state/migrations/engine.js"
 interface UnknownObject {
   [key: string]: unknown
 }
@@ -22,19 +23,19 @@ describe("migrateMemoryWrittenFacts", () => {
     const dbFile = makeDbFile()
     seedWrite(dbFile, "legacy-project", 1, legacyV1Payload("memory"))
     seedWrite(dbFile, "legacy-global", 1, legacyV1Payload("user"))
-    seedWrite(dbFile, "current", 3, currentPayload())
+    seedWrite(dbFile, "current", 4, currentPayload())
     const before = memoryRows(dbFile)
 
     expect(migrateMemoryWrittenFacts(dbFile)).toEqual({ repaired: 2 })
 
     const after = memoryRows(dbFile)
     expect(withoutVersionAndPayload(after[0]!)).toEqual(withoutVersionAndPayload(before[0]!))
-    expect(after[0]?.version).toBe(3)
+    expect(after[0]?.version).toBe(4)
     expect(JSON.parse(after[0]?.payload ?? "{}")).toEqual(adoptedV1Payload("project"))
     expect(JSON.parse(after[1]?.payload ?? "{}")).toEqual(adoptedV1Payload("global"))
     expect(after[2]).toEqual(before[2]!)
     expect(migrationFacts(dbFile)).toEqual([{
-      migrationId: "memory-written-v3",
+      migrationId: "memory-written-v4",
       factTypes: ["memory.written"],
       repaired: 2,
     }])
@@ -48,15 +49,28 @@ describe("migrateMemoryWrittenFacts", () => {
     expect(migrateMemoryWrittenFacts(dbFile)).toEqual({ repaired: 2 })
 
     const after = memoryRows(dbFile)
-    expect(after.map(({ version }) => version)).toEqual([3, 3])
+    expect(after.map(({ version }) => version)).toEqual([4, 4])
     expect(JSON.parse(after[0]?.payload ?? "{}")).toEqual({
       ...legacyV2Payload(),
       identity: { kind: "recorded", mutationId: "mutation-1" },
+      changes: { kind: "unrecorded" },
     })
     expect(JSON.parse(after[1]?.payload ?? "{}")).toEqual({
       ...legacyV2Payload(),
       identity: { kind: "adopted_v1" },
+      changes: { kind: "unrecorded" },
     })
+  })
+
+  it("states that a version-3 write recorded no changes and keeps everything else", () => {
+    const dbFile = makeDbFile()
+    seedWrite(dbFile, "v3", 3, legacyV3Payload())
+
+    expect(migrateMemoryWrittenFacts(dbFile)).toEqual({ repaired: 1 })
+
+    const [after] = memoryRows(dbFile)
+    expect(after?.version).toBe(4)
+    expect(JSON.parse(after?.payload ?? "{}")).toEqual({ ...legacyV3Payload(), changes: { kind: "unrecorded" } })
   })
 
   it("is idempotent", () => {
@@ -90,6 +104,26 @@ describe("migrateMemoryWrittenFacts", () => {
     expect(migrationFacts(dbFile)).toEqual([])
   })
 
+  it("upgrades a version-3 write in a workspace that the version-3 pass already settled", () => {
+    const directories = testDirectories(path.join(tmpRoot, crypto.randomUUID()))
+    const seeded = prepareWorkspaceState(directories)
+    const dbFile = seeded.dbFile
+    seeded.generation.release()
+    seedWrite(dbFile, "current", 4, currentPayload())
+    prepareWorkspaceState(directories).generation.release()
+    seedWrite(dbFile, "v3", 3, legacyV3Payload())
+    // The settlement an earlier release recorded: its passes under their
+    // labels then, at the head that holds the version-3 write.
+    const settled = eventRows(dbFile).filter(({ type }) => type === "workspace.facts.settled").at(-1)
+    const passes: string[] = JSON.parse(settled?.payload ?? "{}").passes
+    const head = memoryRows(dbFile).at(-1)?.position ?? 0
+    recordFactPassSettlement(dbFile, passes.map((label) => label === "memory facts v4" ? "memory facts" : label), head)
+
+    prepareWorkspaceState(directories).generation.release()
+
+    expect(memoryRows(dbFile).map(({ version }) => version)).toEqual([4, 4])
+  })
+
   it("makes the migrated fact readable by the strict session fact parser", () => {
     const directories = testDirectories(path.join(tmpRoot, crypto.randomUUID()))
     const seeded = prepareWorkspaceState(directories)
@@ -121,7 +155,7 @@ describe("migrateMemoryWrittenFacts", () => {
         payload: event?.payload,
       })
       expect(fact.type).toBe("memory.written")
-      expect(fact.payload).toMatchObject({ target: "global", identity: { kind: "adopted_v1" } })
+      expect(fact.payload).toMatchObject({ target: "global", identity: { kind: "adopted_v1" }, changes: { kind: "unrecorded" } })
     } finally {
       reopened.close()
       migrated.generation.release()
@@ -157,10 +191,18 @@ function legacyV2Payload(): UnknownObject {
   }
 }
 
+function legacyV3Payload(): UnknownObject {
+  return {
+    ...legacyV2Payload(),
+    identity: { kind: "recorded", mutationId: "mutation-v3" },
+  }
+}
+
 function currentPayload(): UnknownObject {
   return {
     ...legacyV2Payload(),
     identity: { kind: "recorded", mutationId: "mutation-current" },
+    changes: { kind: "recorded", previousContentHash: null, added: [{ content: "Repo uses bun.", protected: false }], removed: [] },
   }
 }
 
@@ -169,7 +211,7 @@ function currentPayload(): UnknownObject {
  *  identities. */
 function adoptedV1Payload(target: "project" | "global"): UnknownObject {
   const { target: _legacy, ...rest } = legacyV1Payload(target === "global" ? "user" : "memory")
-  return { ...rest, target, identity: { kind: "adopted_v1" } }
+  return { ...rest, target, identity: { kind: "adopted_v1" }, changes: { kind: "unrecorded" } }
 }
 
 function makeDbFile(): string {

@@ -4,7 +4,7 @@ import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { modelsSnapshotFile } from "../../../../../src/infra/platform/files/paths.js";
 import type { ModelFamily } from "../../../../../src/infra/providers/llm/models/model-family.js";
-import { reachableRoleModelDefaults, type RoleModelPreferences, selectRoleModelDefault } from "../../../../../src/orchestration/config/models/role-model-defaults.js";
+import { codedRolePreference, reachableRoleModelDefaults, type RoleModelPreferences, selectRoleModelDefault } from "../../../../../src/orchestration/config/models/role-model-defaults.js";
 import { resolveCapturedRole, resolveRoles } from "../../../../../src/orchestration/config/models/role-resolution.js";
 import { installedConfigSchema } from "../../../../../src/orchestration/config/schema/schema.js";
 import { tierOptions, withTempDir } from "../_config-models-fixtures.js";
@@ -43,6 +43,14 @@ describe("role model defaults", () => {
     expect(selectRoleModelDefault("subagent-summary", bothProviders)).toMatchObject({ model: "gpt-6-luna", effort: "low" });
     expect(selectRoleModelDefault("benchmark-judge", bothProviders)).toMatchObject({ model: "gpt-6.1-sol", effort: "high" });
     expect(selectRoleModelDefault("chat", bothProviders)).toMatchObject({ model: "gpt-6.1-sol", effort: "medium" });
+  });
+
+  it("curates memory on a model other than the Chat and Learning Review defaults in each family", () => {
+    for (const family of ["openai", "anthropic"] as const) {
+      const curation = codedRolePreference("memory-curation", family).model;
+      expect(curation).not.toBe(codedRolePreference("chat", family).model);
+      expect(curation).not.toBe(codedRolePreference("learning-review", family).model);
+    }
   });
 
   it("follows the role's own order, so an Anthropic-first role resolves to its Anthropic model when both are listed", () => {

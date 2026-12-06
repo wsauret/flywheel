@@ -64,7 +64,7 @@ const contentNodes = new Map<string, SessionContentNode>();
 // A writer that resolves null wrote nothing, which the tool treats as a failed
 // audit record, so the accepting fake resolves a stored-event stand-in.
 function storedStub(): StoredFact {
-  return { id: `evt-${recorded.length}`, position: recorded.length, seq: recorded.length, aggregateId: "session:sess-test", sessionId: "sess-test", type: "memory.written", version: 3, timestamp: 0, actor: "flywheel", payload: {} };
+  return { id: `evt-${recorded.length}`, position: recorded.length, seq: recorded.length, aggregateId: "session:sess-test", sessionId: "sess-test", type: "memory.written", version: 4, timestamp: 0, actor: "flywheel", payload: {} };
 }
 
 function makeContext(record?: (fact: SessionFact) => Promise<StoredFact | null>): DispatchedToolContext {
@@ -277,7 +277,7 @@ describe("memory tool", () => {
     expect(recorded).toHaveLength(2);
     const fact = asRecord(recorded[0]);
     expect(fact.type).toBe("memory.written");
-    expect(fact.version).toBe(3);
+    expect(fact.version).toBe(4);
     expect(asRecord(fact.payload).target).toBe("global");
     // Session causality: the fact names the session this runner serves, not
     // the conversation the tool call arrived on.
@@ -413,7 +413,42 @@ describe("memory tool", () => {
     expect(result.outcome).toBe("ok");
     expect(result.body.note).toContain("do not repeat");
     expect(recorded).toHaveLength(1);
-    expect(asRecord(recorded[0]).payload).toEqual(expect.objectContaining({ action: "batch" }));
+    const payload = asRecord(asRecord(recorded[0]).payload);
+    expect(payload.action).toBe("batch");
+    expect(payload.changes).toEqual({
+      kind: "recorded",
+      previousContentHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+      added: [{ content: "New fact.", protected: false }],
+      removed: [{ content: "Old fact.", protected: false }],
+    });
+  });
+
+  it("records the pre-state identity and a redacted hand-edited entry that a write removes", async () => {
+    mkdirSync(join(TMP, "project", ".flywheel", "memory"), { recursive: true });
+    // Assembled so that the source holds no credential-shaped literal.
+    const handEdited = { version: 1, entries: [{ content: `Token ${["ghp", "a".repeat(30)].join("_")} is the deploy key.`, protected: false }] };
+    writeFileSync(memoryFile(), JSON.stringify(handEdited));
+    const before = new Bun.CryptoHasher("sha256").update(readFileSync(memoryFile())).digest("hex");
+
+    expect((await call(makeTool(), { action: "remove", target: "project", old_text: "deploy key" })).outcome).toBe("ok");
+
+    expect(asRecord(asRecord(recorded[0]).payload).changes).toEqual({
+      kind: "recorded",
+      previousContentHash: before,
+      added: [],
+      removed: [{ content: "Token [redacted secret] is the deploy key.", protected: false }],
+    });
+  });
+
+  it("records a learning review write with the same change record as any other write", async () => {
+    const tool = createMemoryTool({ accountHome: join(TMP, "home"), origin: { kind: "review", reviewRunId: "review-1" } }, ALL_CAPABILITIES);
+
+    expect((await call(tool, { action: "add", target: "project", content: "Prefers small commits." })).outcome).toBe("ok");
+
+    const fact = asRecord(recorded[0]);
+    expect(fact.version).toBe(4);
+    expect(asRecord(fact.payload).origin).toEqual({ kind: "review", reviewRunId: "review-1" });
+    expect(asRecord(fact.payload).changes).toEqual({ kind: "recorded", previousContentHash: null, added: [{ content: "Prefers small commits.", protected: false }], removed: [] });
   });
 
   it("returns a terminal stop-retrying result after three consecutive consolidation failures", async () => {

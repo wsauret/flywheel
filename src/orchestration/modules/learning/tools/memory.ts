@@ -18,6 +18,8 @@ import type { MutationEvidence } from "../../../../infra/substrate/file-mutation
 import { buildMutationDiffEvidence } from "../../../../infra/substrate/file-mutations/mutation-diff-evidence.js";
 import { openPendingAudit, reconcilePendingAudits, settlePendingAudit, type PendingAudit } from "../skills/learning-journal.js";
 import { requireContainedDirectory } from "../../../../infra/platform/files/write-file-under.js";
+import { loadAgentInstructionSet } from "../../../agent-runtime/request/prompt/instructions/project-instructions.js";
+import { applyMemoryCuration } from "../curation/memory-curation-apply.js";
 import type { SessionFactWriter } from "../../../session/persistence/session-fact-writer.js";
 import {
   applyMemoryBatch,
@@ -31,7 +33,7 @@ import {
   type MemoryPublication,
   type MemoryStoreConfig,
 } from "../memory-store.js";
-import type { RuntimeTool, RuntimeToolInput, ToolResult } from "../../../agent-runtime/tools/types.js";
+import type { RuntimeTool, RuntimeToolInput, ToolContext, ToolResult } from "../../../agent-runtime/tools/types.js";
 
 /** After this many consecutive failed consolidation attempts (overflow or
  *  zero-match) in one turn, stop instructing the model to retry and return a
@@ -75,8 +77,8 @@ const INPUT_SCHEMA = {
   properties: {
     action: {
       type: "string",
-      enum: ["add", "replace", "remove"],
-      description: "The action to perform (single-op shape). Omit when using 'operations'.",
+      enum: ["add", "replace", "remove", "apply_curation"],
+      description: "The action to perform (single-op shape). Omit when using 'operations'. 'apply_curation' applies operations of a memory curation proposal that the person chose; use it only as the proposal's instructions say.",
     },
     title: {
       type: "string",
@@ -94,6 +96,20 @@ const INPUT_SCHEMA = {
     old_text: {
       type: "string",
       description: "REQUIRED for 'replace' and 'remove' (single-op shape): a short unique substring identifying the existing entry to modify. Omit only for 'add'.",
+    },
+    proposal_id: {
+      type: "string",
+      description: "For 'apply_curation': the id of the memory curation proposal.",
+    },
+    chosen: {
+      type: "array",
+      description: "For 'apply_curation': the numbers of the proposal operations the person chose.",
+      items: { type: "integer" },
+    },
+    moved: {
+      type: "array",
+      description: "For 'apply_curation': the numbers of chosen moves whose destination now holds the entry, to remove those entries from memory.",
+      items: { type: "integer" },
     },
     operations: {
       type: "array",
@@ -166,56 +182,123 @@ export function createMemoryTool(deps: MemoryToolDeps, has: CapabilityCheck): Ru
         return errorResult("This runtime names no session, so a memory write could not be attributed to one. Nothing was written.");
       }
 
+      const write = auditedWrite({ config, origin, context, reader: context.projectionReader ?? deps.store });
+      if (input.action === "apply_curation") return applyCurationCall(input, deps, context, config, write);
+
       const call = parseCall(config, target, input);
       if (call.kind === "error") return errorResult(call.message);
       if (call.kind === "recovery") return { content: call.body, outcome: "error" };
 
-      // The audit fact is journalled beside the store before the bytes land, so
-      // a crash after publication loses no evidence, and anything an earlier
-      // crash left is replayed here by the next writer of the same workspace.
-      const writer = context.sessionEventWriter;
-      const memoryPath = memoryStorePath(config, target);
-      const storeDir = dirname(memoryPath);
-      const location = config.locations[target];
-      requireContainedDirectory(location.baseDir, dirname(location.relativePath));
-      const auditReader = context.projectionReader ?? deps.store;
-      if (writer && auditReader) {
-        await reconcilePendingAudits({ storeDir, workspace: context.projectRoot, writer, reader: auditReader });
-      }
-      let pending: PendingAudit | undefined;
-      const beforePublish = (publication: MemoryPublication): void => {
-        pending = openPendingAudit({
-          storeDir,
-          workspace: context.projectRoot,
-          fact: memoryWrittenFact({
-            target,
-            action: call.action,
-            origin,
-            // Identity of this one write, journalled with the fact: a replay
-            // after a crash matches it against the store instead of appending
-            // the same evidence twice.
-            mutationId: randomUUID(),
-            contentHash: publication.contentHash,
-          }),
-          // The entry is true once the store file holds exactly this content.
-          // The pre-state is carried with it, so a replay can tell a write that
-          // never landed from one a later write has already moved past: the
-          // first is dropped, the second keeps its evidence.
-          intended: {
-            kind: "file",
-            path: memoryPath,
-            sha256: publication.contentHash,
-            previous: publication.previousSha256,
-          },
-        });
-      };
-
-      const result = call.kind === "batch"
-        ? await applyMemoryBatch(config, target, call.operations, beforePublish)
-        : await applyMemoryOperation(config, target, call.operation, beforePublish);
-      const audit = { writer, pending: () => pending };
+      const { result, audit } = await write(target, call.action, (beforePublish) => call.kind === "batch"
+        ? applyMemoryBatch(config, target, call.operations, beforePublish)
+        : applyMemoryOperation(config, target, call.operation, beforePublish));
       return render(result, target, call.action, audit, deps, () => consolidationFailures, (value) => { consolidationFailures = value; });
     },
+  };
+}
+
+type AuditedWrite = (
+  target: LearningScope,
+  action: MemoryWrittenFact["payload"]["action"],
+  apply: (beforePublish: (publication: MemoryPublication) => void) => Promise<MemoryMutationResult>,
+) => Promise<{ readonly result: MemoryMutationResult; readonly audit: MemoryAudit }>;
+
+/** One store write with its audit evidence. The audit fact is journalled
+ *  beside the store before the bytes land, so a crash after publication loses
+ *  no evidence, and anything an earlier crash left is replayed here by the
+ *  next writer of the same workspace. */
+function auditedWrite(input: {
+  readonly config: MemoryStoreConfig;
+  readonly origin: MemoryWrittenFact["payload"]["origin"];
+  readonly context: ToolContext;
+  readonly reader: AsyncEventStateReadSurface | undefined;
+}): AuditedWrite {
+  const { config, origin, context, reader } = input;
+  return async (target, action, apply) => {
+    const writer = context.sessionEventWriter;
+    const memoryPath = memoryStorePath(config, target);
+    const storeDir = dirname(memoryPath);
+    const location = config.locations[target];
+    requireContainedDirectory(location.baseDir, dirname(location.relativePath));
+    if (writer && reader) {
+      await reconcilePendingAudits({ storeDir, workspace: context.projectRoot, writer, reader });
+    }
+    let pending: PendingAudit | undefined;
+    const result = await apply((publication) => {
+      pending = openPendingAudit({
+        storeDir,
+        workspace: context.projectRoot,
+        fact: memoryWrittenFact({
+          target,
+          action,
+          origin,
+          // Identity of this one write, journalled with the fact: a replay
+          // after a crash matches it against the store instead of appending
+          // the same evidence twice.
+          mutationId: randomUUID(),
+          contentHash: publication.contentHash,
+          changes: { previousContentHash: publication.previousContentHash, added: publication.added, removed: publication.removed },
+        }),
+        // The entry is true once the store file holds exactly this content.
+        // The pre-state is carried with it, so a replay can tell a write that
+        // never landed from one a later write has already moved past: the
+        // first is dropped, the second keeps its evidence.
+        intended: {
+          kind: "file",
+          path: memoryPath,
+          sha256: publication.contentHash,
+          previous: publication.previousSha256,
+        },
+      });
+    });
+    return { result, audit: { writer, pending: () => pending } };
+  };
+}
+
+function integers(value: unknown): number[] | undefined {
+  return Array.isArray(value) && value.every((item) => typeof item === "number") ? value : undefined;
+}
+
+/** Apply the operations a person chose from one curation proposal. Only an
+ *  interactive chat applies a proposal (ARCH-LEARNING-027), so the review
+ *  fork is refused. */
+async function applyCurationCall(input: RuntimeToolInput, deps: MemoryToolDeps, context: ToolContext, config: MemoryStoreConfig, write: AuditedWrite): Promise<ToolResult> {
+  if (deps.origin?.kind === "review") return errorResult("Only an interactive chat applies a memory curation proposal.");
+  const reader = context.projectionReader ?? deps.store;
+  if (!reader) return errorResult("This runtime reads no event store, so it cannot find the curation proposal.");
+  const proposalId = typeof input.proposal_id === "string" ? input.proposal_id : "";
+  const chosen = integers(input.chosen);
+  const moved = integers(input.moved);
+  if (!proposalId) return errorResult("apply_curation needs proposal_id.");
+  if ((chosen === undefined) === (moved === undefined)) return errorResult("apply_curation needs exactly one of chosen or moved, as a list of operation numbers.");
+  let auditPending = false;
+  const outcome = await applyMemoryCuration({
+    reader,
+    config,
+    instructions: () => loadAgentInstructionSet({ executionCwd: context.executionCwd, projectRoot: context.projectRoot, accountHome: deps.accountHome, userDataRoot: context.userDataRoot }),
+    write: async (target, operations, expectedContentHash) => {
+      const { result, audit } = await write(target, "batch", (beforePublish) => applyMemoryBatch(config, target, operations, beforePublish, expectedContentHash));
+      if (result.kind === "written") {
+        if (await settleWriteEvidence(audit, target)) auditPending = true;
+        deps.onWritten?.({ target, action: "batch" });
+      }
+      return result;
+    },
+  }, chosen ? { proposalId, step: "chosen", numbers: chosen } : { proposalId, step: "moved", numbers: moved ?? [] });
+  const audit = auditPending ? { audit: "A memory.written record is journalled for recovery; tell the person the audit record is pending." } : {};
+  if (outcome.kind === "refused") {
+    return { content: JSON.stringify({ success: false, done: true, error: outcome.error, written: outcome.written, ...audit }), outcome: "error" };
+  }
+  return {
+    content: JSON.stringify({
+      success: true,
+      done: true,
+      written: outcome.written,
+      ...(outcome.pendingMoves.length > 0 ? { pending_moves: outcome.pendingMoves } : {}),
+      ...audit,
+      note: outcome.pendingMoves.length > 0 ? "Write each pending move's destination, then call apply_curation with moved." : "The chosen operations are applied. Do not repeat this call.",
+    }),
+    outcome: auditPending ? "error" : "ok",
   };
 }
 

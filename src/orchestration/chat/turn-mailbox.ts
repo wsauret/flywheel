@@ -124,6 +124,12 @@ export class ChatTurnMailbox implements InputSource, HumanInputQueue {
     this.enqueue(messageInput(text, { origin: "silent-system" }));
   }
 
+  /** Admits a system notice that the parked loop folds into history without
+   *  starting a turn, so the next turn reads it. */
+  enqueueHeldSilentSystem(text: string): void {
+    this.enqueue(messageInput(text, { origin: "silent-system", held: true }));
+  }
+
   /** The loop's runtime-notice channel (`InputSource.enqueueRuntimeNotice`). */
   enqueueRuntimeNotice(text: string): void {
     this.enqueue(messageInput(text, { origin: "silent-system", runtimeNotice: true }));

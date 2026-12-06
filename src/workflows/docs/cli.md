@@ -125,6 +125,8 @@ Run `flywheel <subcommand> --help` for the details of one subcommand.
 | Command | Description |
 | --- | --- |
 | `flywheel memory show` | Print both memory stores with usage against their limits. |
+| `flywheel memory history [--store project\|global] [--json]` | List this project's memory writes and curation proposals, newest first. |
+| `flywheel memory maintain` | Propose a memory curation and print it without changing memory. |
 
 ### `flywheel mcp`
 

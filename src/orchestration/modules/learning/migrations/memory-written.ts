@@ -4,7 +4,9 @@ import type { MemoryWrittenFact } from "../../../../workflows/learning/memory/me
 import { LearningScopeSchema } from "../../../../infra/definitions/learning/learning-scope.js"
 import { migrateFactVersions, type FactMigrationResult } from "../../../workspace-state/migrations/engine.js"
 
-const MEMORY_WRITTEN_MIGRATION_ID = "memory-written-v3"
+/** The pass id names the newest version it produces, so a pass that learned a
+ *  new upgrade scans every fact again instead of trusting an older watermark. */
+const MEMORY_WRITTEN_MIGRATION_ID = "memory-written-v4"
 
 /** The historical target vocabulary: `memory` was the project store and `user`
  *  was the global store. One reach vocabulary (ARCH-LEARNING-005) replaced both. The
@@ -38,16 +40,34 @@ const MemoryWrittenV2PayloadSchema = Schema.Struct({
   contentHash: Schema.String,
 })
 
-/** Identity a legacy fact carries into version 3. A prepared identity is kept
- *  as the recorded case; a fact that never carried one states the adopted case
- *  explicitly, so no strict reader has to bridge an absent field. */
+/** Version 3 stated the write identity explicitly but recorded no change. */
+const MemoryWrittenV3PayloadSchema = Schema.Struct({
+  target: LearningScopeSchema,
+  action: MemoryActionSchema,
+  origin: MemoryOriginSchema,
+  identity: Schema.Union([
+    Schema.Struct({ kind: Schema.Literal("recorded"), mutationId: Schema.String }),
+    Schema.Struct({ kind: Schema.Literal("adopted_v1") }),
+  ]),
+  contentHash: Schema.String,
+})
+
+/** Identity a legacy fact carries into the current version. A prepared
+ *  identity is kept as the recorded case; a fact that never carried one states
+ *  the adopted case explicitly, so no strict reader has to bridge an absent
+ *  field. */
 function adoptedIdentity(mutationId: string | undefined): MemoryWrittenFact["payload"]["identity"] {
   return mutationId === undefined ? { kind: "adopted_v1" } : { kind: "recorded", mutationId }
 }
 
-/** Adopt the reach vocabulary and the explicit write-identity union in
- *  historical `memory.written` facts before any strict reader opens the
- *  store. */
+/** A write before version 4 recorded neither its pre-state nor its entries,
+ *  so it states that its changes are unrecorded. */
+const UNRECORDED_CHANGES: MemoryWrittenFact["payload"]["changes"] = { kind: "unrecorded" }
+
+/** Adopt the reach vocabulary, the explicit write-identity union, and the
+ *  explicit change record in historical `memory.written` facts before any
+ *  strict reader opens the store. Remove the version 1, 2, and 3 upgrades
+ *  after 2027-06-05, when no supported store holds a fact below version 4. */
 export function migrateMemoryWrittenFacts(dbFile: string): FactMigrationResult {
   return migrateFactVersions(dbFile, MEMORY_WRITTEN_MIGRATION_ID, [
     {
@@ -61,8 +81,9 @@ export function migrateMemoryWrittenFacts(dbFile: string): FactMigrationResult {
           origin: legacy.origin,
           identity: adoptedIdentity(undefined),
           contentHash: legacy.contentHash,
+          changes: UNRECORDED_CHANGES,
         }
-        return { version: 3, actor: memoryWriteActor(legacy.origin), payload: migrated }
+        return { version: 4, actor: memoryWriteActor(legacy.origin), payload: migrated }
       },
     },
     {
@@ -71,8 +92,17 @@ export function migrateMemoryWrittenFacts(dbFile: string): FactMigrationResult {
       rebuild: (payload) => {
         const legacy = Schema.decodeUnknownSync(MemoryWrittenV2PayloadSchema, { onExcessProperty: "error" })(payload)
         const { mutationId, ...kept } = legacy
-        const migrated: MemoryWrittenFact["payload"] = { ...kept, identity: adoptedIdentity(mutationId) }
-        return { version: 3, actor: memoryWriteActor(legacy.origin), payload: migrated }
+        const migrated: MemoryWrittenFact["payload"] = { ...kept, identity: adoptedIdentity(mutationId), changes: UNRECORDED_CHANGES }
+        return { version: 4, actor: memoryWriteActor(legacy.origin), payload: migrated }
+      },
+    },
+    {
+      type: "memory.written",
+      fromVersion: 3,
+      rebuild: (payload) => {
+        const legacy = Schema.decodeUnknownSync(MemoryWrittenV3PayloadSchema, { onExcessProperty: "error" })(payload)
+        const migrated: MemoryWrittenFact["payload"] = { ...legacy, changes: UNRECORDED_CHANGES }
+        return { version: 4, actor: memoryWriteActor(legacy.origin), payload: migrated }
       },
     },
   ])

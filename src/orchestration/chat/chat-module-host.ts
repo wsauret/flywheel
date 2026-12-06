@@ -19,7 +19,7 @@ export interface ChatModuleHostInput {
   readonly emit: ReturnType<typeof createEmit>
   readonly background: BackgroundExecutionOwner
   readonly foregroundBashHold: ForegroundBashHoldController
-  readonly mailbox: Pick<ChatTurnMailbox, "parked" | "enqueueSilentSystem">
+  readonly mailbox: Pick<ChatTurnMailbox, "parked" | "enqueueSilentSystem" | "enqueueHeldSilentSystem">
   readonly applyNestedStoredFact: (event: StoredFact) => void | Promise<void>
   readonly hasActiveTurn: () => boolean
 }

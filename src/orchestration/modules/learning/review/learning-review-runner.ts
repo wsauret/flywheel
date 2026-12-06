@@ -1,4 +1,5 @@
 import type { PreparedPackage, SkillSemanticAuditResult } from "../../../agent-runtime/request/module-services/review-types.js";
+import type { MemoryCurationRequest } from "../curation/memory-curation.js";
 import { randomUUID } from "node:crypto";
 import { Effect, Exit, Scope } from "effect";
 import { Log } from "../../../../infra/diagnostics/log.js";
@@ -17,7 +18,7 @@ import type { ServingAttempt } from "../../../agent-runtime/llm/types.js";
 import { ModelUnavailable } from "../../../agent-runtime/llm/routing/runtime-errors.js";
 import { resolveCapturedRole } from "../../../config/models/role-resolution.js";
 import { resolveSessionRoles } from "../../../agent-runtime/request/roles/session-roles.js";
-import { LEARNING_REVIEW_ROLE_ID, type RoleResolver, type ResolvedRole } from "../../../config/roles.js";
+import { DEFAULT_ROLES, LEARNING_REVIEW_ROLE_ID, type RoleId, type RoleResolver, type ResolvedRole } from "../../../config/roles.js";
 
 const log = Log.create({ service: "learning-review-runner" });
 
@@ -114,8 +115,12 @@ export function createLearningReviewExecution(deps: Partial<LearningReviewModelS
    *  proposes several merges and raises it. Past the budget every candidate is
    *  refused without starting a child. */
   readonly auditBudget?: number;
+  /** The background role whose model serves every request; the Learning Review role unless a caller names another. */
+  readonly roleId?: RoleId;
 }): LearningReviewExecution {
   let auditsStarted = 0;
+  const roleId = deps.roleId ?? LEARNING_REVIEW_ROLE_ID;
+  const roleName = (Object.entries(DEFAULT_ROLES).find(([id]) => id === roleId)?.[1].label ?? roleId).toLowerCase();
   const captureProviderConnection = deps.captureProviderConnection;
   const resolveRoles: RoleResolver = deps.resolveRoles ?? (async (capture) =>
     resolveSessionRoles({ defaults: {}, overrides: {} }, capture ?? await captureProviderConnection(), deps.userDataRoot));
@@ -125,7 +130,7 @@ export function createLearningReviewExecution(deps: Partial<LearningReviewModelS
     providerOptions: deps.providerOptions ?? (deps.model === undefined ? current?.setting?.providerOptions : undefined),
   });
   const resolveInitial = async (capture: Awaited<ReturnType<CaptureProviderConnection>>) => {
-    const current = (await resolveRoles(capture)).get(LEARNING_REVIEW_ROLE_ID);
+    const current = (await resolveRoles(capture)).get(roleId);
     return roleSetting(current);
   };
   let pick: Promise<ResolvedRole> | undefined;
@@ -136,17 +141,17 @@ export function createLearningReviewExecution(deps: Partial<LearningReviewModelS
     };
     const held = pick;
     const selection = held === undefined
-      ? resolveInitial(capture).then((setting) => resolveCapturedRole(LEARNING_REVIEW_ROLE_ID, {
+      ? resolveInitial(capture).then((setting) => resolveCapturedRole(roleId, {
         model: setting.model, effort: setting.effort, provider_options: setting.providerOptions,
       }, access, deps.userDataRoot))
-      : held.then((role) => resolveCapturedRole(LEARNING_REVIEW_ROLE_ID, {
+      : held.then((role) => resolveCapturedRole(roleId, {
         model: role.model, effort: role.effort, provider_options: role.providerOptions, fixedModel: true,
       }, access, deps.userDataRoot));
     const admitted = selection.then((selected) => {
       if (selected.kind === "selected") return selected;
       if (selected.kind === "unserved") throw new ModelUnavailable({
         missing: "provider",
-        message: `No signed-in account or enabled provider offers the learning review model "${selected.role.model}".`,
+        message: `No signed-in account or enabled provider offers the ${roleName} model "${selected.role.model}".`,
       });
       throw new ModelUnavailable({
         missing: selected.kind === "access-pending" ? "access" : "provider",
@@ -311,4 +316,15 @@ function renderAuditInstruction(revision: SkillRegistryRevision, candidate: Prep
 
 function packet(files: readonly { readonly path: string; readonly content: string }[]) {
   return files.map((file) => ({ path: file.path, content: file.content }));
+}
+
+/** The curation request through a review execution: one tool-less child
+ *  whose last assistant message is the answer, which the decoder refuses when
+ *  it is malformed, with the model of the attempt that served it. */
+export function executionCurationRequest(execution: Pick<LearningReviewExecution, "request">): MemoryCurationRequest {
+  return async (systemPrompt, instruction) => {
+    let model: string | undefined;
+    const output = await execution.request({ systemPrompt, instruction, turns: "final", onAttempt: (attempt) => { model = attempt.model; } });
+    return output === undefined || model === undefined ? undefined : { output, model };
+  };
 }

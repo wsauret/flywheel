@@ -142,7 +142,7 @@ const skillsNoun = {
 } as const satisfies CliNounContribution
 
 const memoryNoun = {
-  usage: "Usage: flywheel memory show [args]",
+  usage: "Usage: flywheel memory <show|history|maintain> [args]",
   verbs: {
     show: {
       syntax: "show",
@@ -150,6 +150,24 @@ const memoryNoun = {
       run: async (args, { directories }) => {
         const { runMemoryShow } = await import("./learning/cli/memory.js")
         runMemoryShow(args, directories)
+      },
+    },
+    history: {
+      syntax: "history [--store project|global] [--json]",
+      description: "List this project's memory writes and curation proposals, newest first.",
+      run: async (args, { directories }) => {
+        const { runMemoryHistory } = await import("./learning/cli/memory.js")
+        await runMemoryHistory(args, directories)
+      },
+    },
+    maintain: {
+      syntax: "maintain",
+      description: "Propose a memory curation and print it without changing memory.",
+      run: async (args, { directories, launcher }) => {
+        // A curation writes diagnostics while it runs a provider request.
+        await Log.init({ dir: directories.projectRoot })
+        const { runMemoryMaintain } = await import("./learning/cli/memory.js")
+        await runMemoryMaintain(args, directories, launcher.scope)
       },
     },
   },
@@ -168,7 +186,10 @@ export const learningModule = {
   ],
   retiredConfig: [{ section: "self_improvement", key: "enabled", label: "Learning" }],
   workspaceMigrations: [
-    { phase: "stored-facts", order: 100, label: "memory facts", run: ({ dbFile }) => { migrateMemoryWrittenFacts(dbFile) } },
+    // The label keys the settlement of the passes, so it names the newest
+    // version the pass produces: a workspace settled by an earlier pass runs
+    // this one once.
+    { phase: "stored-facts", order: 100, label: "memory facts v4", run: ({ dbFile }) => { migrateMemoryWrittenFacts(dbFile) } },
     { phase: "stored-facts", order: 110, label: "skill reach", run: ({ dbFile }) => { migrateSkillFactReach(dbFile) } },
   ],
   contributions: [
@@ -189,6 +210,13 @@ export const learningModule = {
     } },
     { domain: "memory", id: "learning-memory", value: { snapshot: ({ projectRoot, accountHome }) => renderMemorySnapshot(createMemoryStoreConfig(projectRoot, accountHome)) } },
     { domain: "settings", id: "learning", value: { control: "binary", label: "Learning", description: "Enable durable memory and learning tools" } },
+    { domain: "commands", id: "memory", value: {
+      id: "memory",
+      title: "Memory",
+      description: "Run memory maintain to propose a memory curation and choose what to apply, or memory history to list memory writes",
+      aliases: [],
+      execute: async (host, argument) => (await import("./learning/review/memory-command.js")).runMemoryCommand(host, argument),
+    } },
     { domain: "commands", id: "learn", value: {
       id: "learn",
       title: "Learn",

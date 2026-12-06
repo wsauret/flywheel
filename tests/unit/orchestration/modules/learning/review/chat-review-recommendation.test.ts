@@ -14,6 +14,9 @@ import {
   outputSessionStub,
 } from "../../../chat/_chat-session-agent-runtime-fixtures"
 import { roleCapture } from "../../../../../helpers/role-capture.js"
+import { inMemoryEventReader } from "../../../../../helpers/in-memory-event-reader.js"
+import { asAsyncEventReadSurface, type StoredFact } from "../../../../../../src/infra/substrate/store/event-store-types.js"
+import { memoryCurationProposedFact } from "../../../../../../src/workflows/learning/memory/memory-fact-writers.js"
 
 const RECOMMENDATION: SkillRecommendation = {
   recommendationId: "c0ffee".padEnd(64, "0"),
@@ -52,7 +55,7 @@ function reviewOf(runner: SpawnedRunner) {
 /** Lifecycle with the review enabled. Runner index 0 is the chat runner;
  *  `learn()` spawns the review fork as runner index 1. Zero intervals keep
  *  the counter cadence out of the tests; reflect fires regardless. */
-function makeLifecycle(seedContext?: string, treeWriter = makeMemoryTreeWriter()) {
+function makeLifecycle(seedContext?: string, treeWriter = makeMemoryTreeWriter(), facts: readonly StoredFact[] = []) {
   const runners: SpawnedRunner[] = []
   const chatStarted = Promise.withResolvers<void>()
   const reviewStarted = Promise.withResolvers<void>()
@@ -77,6 +80,7 @@ function makeLifecycle(seedContext?: string, treeWriter = makeMemoryTreeWriter()
       admit: () => ({ createAgent, createLLMClient: async () => { throw new Error("audit client not expected") } }),
     }),
     treeWriter,
+    ...(facts.length > 0 ? { infra: { ...createTestChatSessionDeps({ sessionId: "session-recommendation", createAgent }).infra, eventStore: asAsyncEventReadSurface(inMemoryEventReader([...facts])), projectionReader: asAsyncEventReadSurface(inMemoryEventReader([...facts])) } } : {}),
     reviewConfig: { memory: { review_interval_turns: 0 }, skills: { notifications: "off", review_interval_iterations: 0, stale_after_days: 30, archive_after_days: 90 } },
     seedContext,
     // The review's own policy resolves through the same admitted model as Chat.
@@ -197,6 +201,30 @@ describe("chat runner lifecycle recommendation delivery", () => {
     expect(drained.origin).toBe("silent-system")
     expect(drained.text).toContain("<skill_recommendation>")
     expect(drained.text).toContain(RECOMMENDATION.recommendationId)
+  })
+
+  it("hands an automatic curation proposal to a parked chat as held input that starts no turn", async () => {
+    const proposalId = "be".repeat(32)
+    const fact = memoryCurationProposedFact({
+      proposalId, sessionId: "session-recommendation", trigger: { kind: "automatic", reasons: [{ target: "project", reason: "writes" }] }, model: "curator",
+      inputs: { project: "a".repeat(64), global: "b".repeat(64), instructions: "i", globalInstructions: "g" },
+      result: { kind: "proposed", operations: [{ kind: "delete", target: "project", entry: { content: "Use bun.", sha256: "c".repeat(64) }, reason: "Stale." }] },
+    })
+    const stored: StoredFact = { ...fact, position: 1, id: "f-1", aggregateId: "session:session-recommendation", seq: 1, timestamp: 1, sessionId: "session-recommendation" }
+    const { lifecycle, runners, chatStarted, reviewStarted } = makeLifecycle(undefined, makeMemoryTreeWriter(), [stored])
+    const { chat, parked, abort } = await startAndParkChatTurn(lifecycle, runners, chatStarted)
+    const review = await fireReview(lifecycle, runners, reviewStarted)
+    review.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "completed" } })
+
+    // The loop folds a held message into history and parks again
+    // (agent-loop-input-consumer), so the next person's turn reads it.
+    const held = await parked
+    if (held?.kind !== "message") throw new Error("expected the held proposal")
+    expect(held.held).toBe(true)
+    expect(held.origin).toBe("silent-system")
+    expect(held.text).toContain(proposalId)
+    expect(inputSourceOf(chat).drainPending()).toBeNull()
+    abort.abort()
   })
 
   // The writer answers null for a notice it did not append: one it holds in

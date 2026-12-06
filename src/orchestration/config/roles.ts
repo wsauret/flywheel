@@ -8,6 +8,7 @@ import type { RoleSettingEntry } from "../session/metadata/schemas.js";
 
 export type RoleId = string;
 export const LEARNING_REVIEW_ROLE_ID: RoleId = "learning-review";
+export const MEMORY_CURATION_ROLE_ID: RoleId = "memory-curation";
 export const TITLE_GENERATION_ROLE_ID: RoleId = "title-generation";
 export const SUBAGENT_SUMMARY_ROLE_ID: RoleId = "subagent-summary";
 const BENCHMARK_JUDGE_ROLE_ID: RoleId = "benchmark-judge";
@@ -78,9 +79,10 @@ export const DEFAULT_ROLES = {
   ship: { id: "ship", label: "Ship", group: "agents", order: 12, description: "Publishes verified repository changes." },
   advisor: { id: "advisor", label: "Advisor", group: "agents", order: 13, description: "Provides a second opinion." },
   [LEARNING_REVIEW_ROLE_ID]: { id: LEARNING_REVIEW_ROLE_ID, label: "Learning Review", group: "background", order: 0, description: "Reviews sessions for lessons to keep." },
-  [TITLE_GENERATION_ROLE_ID]: { id: TITLE_GENERATION_ROLE_ID, label: "Title Generation", group: "background", order: 1, description: "Generates automatic session titles." },
-  [SUBAGENT_SUMMARY_ROLE_ID]: { id: SUBAGENT_SUMMARY_ROLE_ID, label: "Subagent Summary", group: "background", order: 2, description: "Summarizes failed subagent work." },
-  [BENCHMARK_JUDGE_ROLE_ID]: { id: BENCHMARK_JUDGE_ROLE_ID, label: "Benchmark Judge", group: "background", moduleOwned: true, order: 3, description: "Evaluates benchmark results." },
+  [MEMORY_CURATION_ROLE_ID]: { id: MEMORY_CURATION_ROLE_ID, label: "Memory Curation", group: "background", order: 1, description: "Proposes how to prune and move memory entries." },
+  [TITLE_GENERATION_ROLE_ID]: { id: TITLE_GENERATION_ROLE_ID, label: "Title Generation", group: "background", order: 2, description: "Generates automatic session titles." },
+  [SUBAGENT_SUMMARY_ROLE_ID]: { id: SUBAGENT_SUMMARY_ROLE_ID, label: "Subagent Summary", group: "background", order: 3, description: "Summarizes failed subagent work." },
+  [BENCHMARK_JUDGE_ROLE_ID]: { id: BENCHMARK_JUDGE_ROLE_ID, label: "Benchmark Judge", group: "background", moduleOwned: true, order: 4, description: "Evaluates benchmark results." },
 } as const satisfies RoleMetadataRegistry;
 
 export const AGENT_ROLE_IDS: readonly RoleId[] = Array.from(discoverAgentRoles()).sort((a, b) => {
@@ -89,7 +91,7 @@ export const AGENT_ROLE_IDS: readonly RoleId[] = Array.from(discoverAgentRoles()
   return orderA - orderB || a.localeCompare(b);
 });
 
-export const AUX_ROLE_IDS: readonly RoleId[] = [LEARNING_REVIEW_ROLE_ID, TITLE_GENERATION_ROLE_ID, SUBAGENT_SUMMARY_ROLE_ID, BENCHMARK_JUDGE_ROLE_ID];
+export const AUX_ROLE_IDS: readonly RoleId[] = [LEARNING_REVIEW_ROLE_ID, MEMORY_CURATION_ROLE_ID, TITLE_GENERATION_ROLE_ID, SUBAGENT_SUMMARY_ROLE_ID, BENCHMARK_JUDGE_ROLE_ID];
 
 
 
