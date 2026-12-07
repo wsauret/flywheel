@@ -1,0 +1,18 @@
+src/orchestration/app-service/project-state/worker/project-state-recovery.ts
+  h_4b47e9e4a8b456 309
+src/orchestration/session/conversation/tree/conversation-tree.ts
+  h_4b47e9e4a8b456 15,301-308,320,323-325,328-329,353-360
+tests/unit/orchestration/session/ended-run-exchange.test.ts
+  h_4b47e9e4a8b456 1-91
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e2aa43c40bf8fadf5fb3fc2c0ed693e15cadf276",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
