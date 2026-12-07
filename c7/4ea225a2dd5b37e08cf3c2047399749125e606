@@ -1,0 +1,18 @@
+scripts/build-binary.ts
+  h_4b47e9e4a8b456 147-149
+scripts/build.ts
+  h_4b47e9e4a8b456 22-24
+src/tui/modules/project-notifications/list.ts
+  h_4b47e9e4a8b456 1,11-13
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "c74ea225a2dd5b37e08cf3c2047399749125e606",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
