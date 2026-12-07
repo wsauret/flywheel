@@ -1,0 +1,28 @@
+docs/architecture-intent/tools.md
+  h_4b47e9e4a8b456 49
+scripts/capability-terms.ts
+  h_4b47e9e4a8b456 420
+src/orchestration/agent-runtime/request/request-inputs.ts
+  h_4b47e9e4a8b456 322-323
+src/orchestration/agent-runtime/tools/bash/policy/bash-command-policy.ts
+  h_4b47e9e4a8b456 148-151,153-154,156,198,318-319,330-331,337,367,371,385
+tests/unit/orchestration/agent-runtime/request/unattended-chat-prompt.test.ts
+  h_4b47e9e4a8b456 315-317
+tests/unit/orchestration/agent-runtime/tools/bash/policy/bash-command-policy.test.ts
+  h_4b47e9e4a8b456 204,236,242
+tests/unit/orchestration/agent-runtime/tools/bash/policy/bash-write-target-policy.test.ts
+  h_4b47e9e4a8b456 44
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash.test.ts
+  h_4b47e9e4a8b456 297
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ef3d6029eb14df8bab2a81196a9a2db85a4a508c",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
