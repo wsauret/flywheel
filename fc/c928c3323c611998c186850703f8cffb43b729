@@ -1,0 +1,138 @@
+docs/architecture-intent/protocol.md
+  h_4b47e9e4a8b456 303
+docs/architecture.md
+  h_4b47e9e4a8b456 97,251,273,275,535
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 145-148,495,595
+src/infra/substrate/events/output-blocks.ts
+  h_4b47e9e4a8b456 41,43,476-485,494,511,523-525,586,591-592
+src/infra/substrate/output/output-projection-events.ts
+  h_4b47e9e4a8b456 3,46
+src/infra/substrate/output/projector/output-projector.ts
+  h_4b47e9e4a8b456 164
+src/infra/substrate/output/projector/structured-output-builder.ts
+  h_4b47e9e4a8b456 5,544-545,550
+src/infra/substrate/output/projector/structured-output-state.ts
+  h_4b47e9e4a8b456 1,48
+src/orchestration/agent-runtime/tools/read/forwarded-images.ts
+  h_4b47e9e4a8b456 8-10,18,22-26
+src/orchestration/agent-runtime/tools/read/image-resize.ts
+  h_4b47e9e4a8b456 155-167
+src/orchestration/agent-runtime/tools/sessions/ask-user-controller.ts
+  h_4b47e9e4a8b456 2-3,30,73
+src/orchestration/agent-runtime/tools/sessions/ask-user.ts
+  h_4b47e9e4a8b456 3-8,10-11,28,35,42,105,184-188,207-219,221,240,252-314
+src/orchestration/app-service/app-service.ts
+  h_4b47e9e4a8b456 72,256
+src/orchestration/app-service/executor/project-executor-generations.ts
+  h_4b47e9e4a8b456 131
+src/orchestration/app-service/projections/catalog/question-protocol-projection.ts
+  h_4b47e9e4a8b456 1,5,7,15-17,23,52,99-108,117-118
+src/orchestration/app-service/supervisor/actor/session-runtime-actor-helpers.ts
+  h_4b47e9e4a8b456 6,52
+src/orchestration/session-store/output-session.ts
+  h_4b47e9e4a8b456 4,54,214
+src/orchestration/session/agent-input/agent-input-facts.ts
+  h_4b47e9e4a8b456 4,6-15,25,30-34
+src/orchestration/session/agent-input/agent-input-projection.ts
+  h_4b47e9e4a8b456 6,8,15,226-243
+src/orchestration/session/conversation/transcript/conversation-block-projection.ts
+  h_4b47e9e4a8b456 23-24,511,515
+src/orchestration/session/history/ask-user-answer.ts
+  h_4b47e9e4a8b456 2,6,25
+src/protocol/client/chat/questions/question-images.ts
+  h_4b47e9e4a8b456 1-117
+src/protocol/rpc/runtime-client-deadlines.ts
+  h_4b47e9e4a8b456 32
+src/protocol/rpc/runtime-protocol-schemas.ts
+  h_4b47e9e4a8b456 16,399,539,576-577,580
+src/protocol/runtime/app-service-types.ts
+  h_4b47e9e4a8b456 14,84,131,303-307,309,315,325
+src/protocol/session/question-protocol-types.ts
+  h_4b47e9e4a8b456 2,26,36-45,48-70
+src/protocol/transcript/transcript-protocol-schemas.ts
+  h_4b47e9e4a8b456 97-99,101,104,111
+src/tui/components/image/attachment-image.tsx
+  h_4b47e9e4a8b456 8-11,13-14,22-23,25,30-33,38
+src/tui/context/attachment-images.ts
+  h_4b47e9e4a8b456 3,24-32
+src/tui/shell/question-dock.tsx
+  h_4b47e9e4a8b456 3,9,17,52-55,65-69,98,132-166,304,357-359,365-367,370-388
+src/tui/shell/shell.tsx
+  h_4b47e9e4a8b456 12-13,36,139,190-191,193,249
+src/tui/transcript/output-blocks/block-renderer.tsx
+  h_4b47e9e4a8b456 39-41,101
+src/tui/transcript/output-blocks/border.ts
+  h_4b47e9e4a8b456 20-26
+src/tui/transcript/output-blocks/message-images.tsx
+  h_4b47e9e4a8b456 3,6-8,14,16-20,24,27-31,35-59
+src/tui/transcript/output-blocks/tools/question-history-block.tsx
+  h_4b47e9e4a8b456 10,12-14,19-20,51-78
+src/tui/transcript/output-blocks/tools/question-history-format.ts
+  h_4b47e9e4a8b456 1,31-40
+src/tui/transcript/output-window/output-window-viewport.tsx
+  h_4b47e9e4a8b456 323,413,512
+tests/unit/orchestration/agent-runtime/tools/sessions/ask-user-controller.test.ts
+  h_4b47e9e4a8b456 49
+tests/unit/orchestration/agent-runtime/tools/sessions/ask-user.test.ts
+  h_4b47e9e4a8b456 18-23,481-570
+tests/unit/orchestration/app-service/app-service-doubles.ts
+  h_4b47e9e4a8b456 73
+tests/unit/orchestration/app-service/projections/catalog/question-protocol-projection.test.ts
+  h_4b47e9e4a8b456 15,193-226
+tests/unit/orchestration/app-service/rpc-protocol-mapping.test.ts
+  h_4b47e9e4a8b456 260-261,265,272-279
+tests/unit/orchestration/session-store/output-session-lifecycle.test.ts
+  h_4b47e9e4a8b456 116
+tests/unit/orchestration/session/agent-input/agent-input-decision.test.ts
+  h_4b47e9e4a8b456 4,326-340
+tests/unit/orchestration/session/transcript-projection-questions.test.ts
+  h_4b47e9e4a8b456 13,111-112,126,173,180
+tests/unit/protocol/client/chat/questions/question-images.test.ts
+  h_4b47e9e4a8b456 1-80
+tests/unit/tui/hooks/state/shell-state-harness.ts
+  h_4b47e9e4a8b456 30,222
+tests/unit/tui/shell/question-dock-images.test.tsx
+  h_4b47e9e4a8b456 1-184
+tests/unit/tui/transcript/output-blocks/tools/question-history-block.test.ts
+  h_4b47e9e4a8b456 5-6,20-21,26,39-44,51,59-66,122-162
+webview/src/app/composer/questions/question-panel-fixture.tsx
+  h_4b47e9e4a8b456 4,9,18-20,26-28,30-32,50-55,57-77
+webview/src/app/composer/questions/question-panel.test.ts
+  h_4b47e9e4a8b456 5,116-204
+webview/src/app/composer/questions/question-panel.tsx
+  h_4b47e9e4a8b456 11,102-104,268-270,299-301
+webview/src/app/transcript/blocks/blocks-render.test.ts
+  h_4b47e9e4a8b456 38-59
+webview/src/app/transcript/blocks/blocks.tsx
+  h_4b47e9e4a8b456 2,21,75,171,323,553,601-602,612,614,618-619,622-628,631
+webview/src/app/transcript/blocks/message/image-viewer.tsx
+  h_4b47e9e4a8b456 32-36
+webview/src/app/transcript/blocks/message/question-image.tsx
+  h_4b47e9e4a8b456 1-82
+webview/src/client/questions/question-answer.test.ts
+  h_4b47e9e4a8b456 34-50
+webview/src/client/questions/question-answer.ts
+  h_4b47e9e4a8b456 35-41,44-47,50,54,60-61,63-71
+webview/src/styles/blocks.css
+  h_4b47e9e4a8b456 445-446
+webview/src/styles/command-panel.css
+  h_4b47e9e4a8b456 179-185
+webview/src/styles/question-image.css
+  h_4b47e9e4a8b456 1-30
+webview/src/test-support/render-ownership-host-fixture.ts
+  h_4b47e9e4a8b456 52-54,227-228
+webview/test-support/web-blocks-render.ts
+  h_4b47e9e4a8b456 16-17,31,71-76
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "fcc928c3323c611998c186850703f8cffb43b729",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
