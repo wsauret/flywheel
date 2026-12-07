@@ -1,0 +1,90 @@
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 612-623
+src/infra/substrate/store/fact-retention-registry.ts
+  h_4b47e9e4a8b456 266
+src/orchestration/agent-runtime/request/prompt/instructions/project-instructions.ts
+  h_4b47e9e4a8b456 44-69,81-90,120,130-131
+src/orchestration/chat/chat-module-host.ts
+  h_4b47e9e4a8b456 22
+src/orchestration/chat/lifecycle/runner-lifecycle.ts
+  h_4b47e9e4a8b456 213-215
+src/orchestration/chat/turn-mailbox.ts
+  h_4b47e9e4a8b456 127-132
+src/orchestration/config/models/role-model-defaults.ts
+  h_4b47e9e4a8b456 117-122
+src/orchestration/config/roles.ts
+  h_4b47e9e4a8b456 11,82-85,94
+src/orchestration/modules/learning.ts
+  h_4b47e9e4a8b456 145,155-172,189-192,213-219
+src/orchestration/modules/learning/cli/memory-curation-host.ts
+  h_4b47e9e4a8b456 1-85
+src/orchestration/modules/learning/cli/memory.ts
+  h_4b47e9e4a8b456 2-7,9-15,91-156
+src/orchestration/modules/learning/config.ts
+  h_4b47e9e4a8b456 9,17-21
+src/orchestration/modules/learning/curation/memory-curation-apply.ts
+  h_4b47e9e4a8b456 1-156
+src/orchestration/modules/learning/curation/memory-curation-contract.ts
+  h_4b47e9e4a8b456 1-323
+src/orchestration/modules/learning/curation/memory-curation.ts
+  h_4b47e9e4a8b456 1-171
+src/orchestration/modules/learning/curation/memory-journal.ts
+  h_4b47e9e4a8b456 1-225
+src/orchestration/modules/learning/memory-store.ts
+  h_4b47e9e4a8b456 124-127,130-131,319-320,322-336,359-361,445,473,499-501,524-526,549,591-603,683-685,690-697
+src/orchestration/modules/learning/migrations/memory-written.ts
+  h_4b47e9e4a8b456 7-9,43-58,63-70,84,86,95-105
+src/orchestration/modules/learning/review/chat-curation.ts
+  h_4b47e9e4a8b456 1-93
+src/orchestration/modules/learning/review/chat-review.ts
+  h_4b47e9e4a8b456 1,4-7,9-19,23,27-34,49-53,55-69,87-90,92-93
+src/orchestration/modules/learning/review/learning-review-runner.ts
+  h_4b47e9e4a8b456 2,21,118-119,122-123,133,144,147,154,320-330
+src/orchestration/modules/learning/review/learning-review.ts
+  h_4b47e9e4a8b456 186-188,395
+src/orchestration/modules/learning/review/memory-command.ts
+  h_4b47e9e4a8b456 1-50
+src/orchestration/modules/learning/review/reconciliation.ts
+  h_4b47e9e4a8b456 7-8,22-23,37-38,63-69,84,90,95-96,106,112,116,121-122,126-134,136-147,150,153-157,163-167,169-170,172-181,187-194,196-198,205-208,211-212,219,221
+src/orchestration/modules/learning/tools/memory.ts
+  h_4b47e9e4a8b456 21-22,36,80-81,100-113,185-187,192-194,200-304
+src/workflows/docs/cli.md
+  h_4b47e9e4a8b456 128-129
+src/workflows/docs/configuration.md
+  h_4b47e9e4a8b456 1334-1347,1359
+src/workflows/learning/memory/memory-fact-writers.ts
+  h_4b47e9e4a8b456 1-2,10-22,25-28,30,32,35,37-46,49-76
+src/workflows/learning/memory/memory-facts.ts
+  h_4b47e9e4a8b456 8-11,30-50,53,62-139,143,146-152
+tests/unit/orchestration/config/models/role-model-defaults.test.ts
+  h_4b47e9e4a8b456 7,48-55
+tests/unit/orchestration/modules/learning/curation/memory-curation-apply.test.ts
+  h_4b47e9e4a8b456 1-122
+tests/unit/orchestration/modules/learning/curation/memory-curation.test.ts
+  h_4b47e9e4a8b456 1-168
+tests/unit/orchestration/modules/learning/curation/memory-journal.test.ts
+  h_4b47e9e4a8b456 1-138
+tests/unit/orchestration/modules/learning/review/chat-review-recommendation.test.ts
+  h_4b47e9e4a8b456 17-19,58,83,206-229
+tests/unit/orchestration/modules/learning/review/learning-review.test.ts
+  h_4b47e9e4a8b456 80,82,269-279
+tests/unit/orchestration/modules/learning/review/reconciliation.test.ts
+  h_4b47e9e4a8b456 5,40,44,118,133-175
+tests/unit/orchestration/modules/learning/skills/learning-journal.test.ts
+  h_4b47e9e4a8b456 47
+tests/unit/orchestration/modules/learning/tools/memory-tool.test.ts
+  h_4b47e9e4a8b456 67,280,416-451
+tests/unit/orchestration/workspace-state/migrations/memory-written-migration.test.ts
+  h_4b47e9e4a8b456 12,26,33,38,52,56,61,65-75,107-126,158,194-200,205,214
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "fbb7454197977dee74ff58f89885a338364b8c34",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
