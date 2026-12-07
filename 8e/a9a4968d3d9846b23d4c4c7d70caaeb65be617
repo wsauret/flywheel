@@ -1,0 +1,56 @@
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 377,389
+src/infra/diagnostics/diagnostics-registry.ts
+  h_4b47e9e4a8b456 156-160
+src/orchestration/agent-runtime/llm/routing/client-factory.ts
+  h_4b47e9e4a8b456 193
+src/orchestration/agent-runtime/llm/routing/provider-availability-types.ts
+  h_4b47e9e4a8b456 148-156,184-187,229-233
+src/orchestration/agent-runtime/llm/routing/provider-availability.ts
+  h_4b47e9e4a8b456 31,74-80,495-508,565-573,576,613-617,717-732
+src/orchestration/app-service/auth/auth-runtime.ts
+  h_4b47e9e4a8b456 31,162-165
+src/orchestration/app-service/auth/capacity-wait-rechecks.ts
+  h_4b47e9e4a8b456 2-3,6,18-20,24,26,35-42
+src/orchestration/modules/provider-claude-agent-sdk/bridge/extra-usage-guard.ts
+  h_4b47e9e4a8b456 128
+src/orchestration/modules/provider-claude-agent-sdk/client.ts
+  h_4b47e9e4a8b456 128
+src/orchestration/modules/provider-claude-agent-sdk/query/sdk-events.ts
+  h_4b47e9e4a8b456 7,132-133,136,143,197-201,214-215,233-246,267-271
+src/orchestration/session/control/capacity-wait.ts
+  h_4b47e9e4a8b456 125-139,157-168,186-188,192-208,229,237-240,250-259,262-266,270-334,371-379
+tests/unit/orchestration/agent-runtime/llm/_provider-chain-harness.ts
+  h_4b47e9e4a8b456 103-104
+tests/unit/orchestration/agent-runtime/llm/routing/client-factory-opencode-go.test.ts
+  h_4b47e9e4a8b456 83
+tests/unit/orchestration/agent-runtime/llm/routing/client-factory-single-account.test.ts
+  h_4b47e9e4a8b456 63
+tests/unit/orchestration/agent-runtime/llm/routing/client-factory-supergrok.test.ts
+  h_4b47e9e4a8b456 69
+tests/unit/orchestration/agent-runtime/request-owned-fallback.test.ts
+  h_4b47e9e4a8b456 209
+tests/unit/orchestration/agent-runtime/runner-prestart.test.ts
+  h_4b47e9e4a8b456 122
+tests/unit/orchestration/app-service/executor/execution/capacity-wait-continuation.test.ts
+  h_4b47e9e4a8b456 95-217
+tests/unit/orchestration/auth/provider-observations/usage-availability-fold.test.ts
+  h_4b47e9e4a8b456 60-88
+tests/unit/orchestration/modules/provider-claude-agent-sdk/_bridge-harness.ts
+  h_4b47e9e4a8b456 384-385,417,446,448,463
+tests/unit/orchestration/modules/provider-claude-agent-sdk/bridge/bridge-extra-usage.test.ts
+  h_4b47e9e4a8b456 24,33-34
+tests/unit/orchestration/modules/provider-claude-agent-sdk/query/sdk-events.test.ts
+  h_4b47e9e4a8b456 175-196
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "8ea9a4968d3d9846b23d4c4c7d70caaeb65be617",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
