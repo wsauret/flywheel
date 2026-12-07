@@ -1,0 +1,124 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 495
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 317
+src/orchestration/app-service/auth/auth-runtime.ts
+  h_4b47e9e4a8b456 610
+src/orchestration/app-service/auth/models/model-assignment-admission.ts
+  h_4b47e9e4a8b456 10,43,82-83,88-90,269-271
+src/orchestration/app-service/auth/models/model-assignment-service.ts
+  h_4b47e9e4a8b456 1-3,17,60,137-161,188-189,193,197,209,231,254,281-319
+src/orchestration/auth/session-auth-profile.ts
+  h_4b47e9e4a8b456 89,197-202
+src/orchestration/config/models/model-assignment-controller.ts
+  h_4b47e9e4a8b456 17,48-52,63-70,101,155,242-286
+src/orchestration/config/models/model-assignments.ts
+  h_4b47e9e4a8b456 466
+src/orchestration/modules/workflows/protocol/protocol.ts
+  h_4b47e9e4a8b456 25,211-218
+src/protocol/auth/model-assignment-protocol-schemas.ts
+  h_4b47e9e4a8b456 27,33
+src/protocol/auth/model-assignment-protocol-types.ts
+  h_4b47e9e4a8b456 110-118
+src/protocol/client/work/workflow/workflow-card.ts
+  h_4b47e9e4a8b456 47-61,401,492-494,511-513,552,576,579,626
+src/protocol/client/work/workflow/workflow-model-settings.ts
+  h_4b47e9e4a8b456 1-124
+src/protocol/client/work/workflow/workflow-surface.ts
+  h_4b47e9e4a8b456 6-8,21
+src/protocol/modules/workflows.ts
+  h_4b47e9e4a8b456 6,139-145,186
+src/tui/hooks/overlays/modals/model/use-model-modal.ts
+  h_4b47e9e4a8b456 17,24,51-53,92-101,111,120,146,179-181,205-206,225-227,229-237,240-249,258,260,277,279,321,350-387,503,541-542,547,554,565,574,703
+src/tui/modals/model/model-modal-chrome.ts
+  h_4b47e9e4a8b456 55-58
+src/tui/modals/model/model-modal-helpers.ts
+  h_4b47e9e4a8b456 24-38
+src/tui/modals/model/model-modal-scope.ts
+  h_4b47e9e4a8b456 8,15,20
+src/tui/modals/model/model-modal-types.ts
+  h_4b47e9e4a8b456 25-27,31-32
+src/tui/modals/model/model-modal.tsx
+  h_4b47e9e4a8b456 46-47,105,224,227-228,242-244,249-253
+src/tui/modules/workflows/activity-block.tsx
+  h_4b47e9e4a8b456 10,66-70,74,104,113-117
+src/tui/modules/workflows/card-viewer.tsx
+  h_4b47e9e4a8b456 11,16,26-28,69-72,100-101,174,196,273-279
+src/tui/modules/workflows/cards.ts
+  h_4b47e9e4a8b456 10,37-40,61-62,94-95
+src/tui/modules/workflows/index.tsx
+  h_4b47e9e4a8b456 2,14-16,29-57,59-67,72,83-84
+src/tui/modules/workflows/serving-labels.ts
+  h_4b47e9e4a8b456 1,3-4,13-29,31,34-37
+src/tui/shell/shell-navigation.ts
+  h_4b47e9e4a8b456 45,102
+src/tui/transcript/output-blocks/agents/workflow-card.tsx
+  h_4b47e9e4a8b456 69-70,98-100,152-153,171-180,196,211,214,217,220,281,395,436
+src/tui/tui-module-client.ts
+  h_4b47e9e4a8b456 12,30-31
+src/workflows/run/declared-agent-records.ts
+  h_4b47e9e4a8b456 1-35
+tests/unit/orchestration/app-service/auth/models/_model-assignment-service-harness.ts
+  h_4b47e9e4a8b456 1-99
+tests/unit/orchestration/app-service/auth/models/model-assignment-service.test.ts
+  h_4b47e9e4a8b456 12-13,20,24,26
+tests/unit/orchestration/app-service/auth/models/model-assignment-workflow-scope.test.ts
+  h_4b47e9e4a8b456 1-106
+tests/unit/orchestration/app-service/model-assignment-read-admission.test.ts
+  h_4b47e9e4a8b456 43-45,109,192,544
+tests/unit/orchestration/app-service/model-assignment-service-fixtures.ts
+  h_4b47e9e4a8b456 37,66
+tests/unit/protocol/client/work/workflow/workflow-card.test.ts
+  h_4b47e9e4a8b456 137-144
+tests/unit/protocol/client/work/workflow/workflow-surface.test.ts
+  h_4b47e9e4a8b456 6-7
+tests/unit/tui/child-viewer/_child-session-viewer-fixtures.ts
+  h_4b47e9e4a8b456 13
+tests/unit/tui/components/workflow-card-inline.test.tsx
+  h_4b47e9e4a8b456 180
+tests/unit/tui/components/workflow-card-viewer.test.tsx
+  h_4b47e9e4a8b456 44,160-186,199,205
+webview/src/app/app.tsx
+  h_4b47e9e4a8b456 352-353
+webview/src/app/client-context-fixture.ts
+  h_4b47e9e4a8b456 140-141
+webview/src/app/sheets/models/model-option-list.tsx
+  h_4b47e9e4a8b456 1-73
+webview/src/app/sheets/models/model-sheet.tsx
+  h_4b47e9e4a8b456 1,6,13-14,154,159
+webview/src/app/transcript/render-continuity.test.ts
+  h_4b47e9e4a8b456 201-202,204-205,208-211,215-216,223,371
+webview/src/modules/workflows/activity-fixture.tsx
+  h_4b47e9e4a8b456 13,19,26
+webview/src/modules/workflows/activity.tsx
+  h_4b47e9e4a8b456 3,7,27,53,55,57-59,90,95
+webview/src/modules/workflows/card.tsx
+  h_4b47e9e4a8b456 53-54,81-83,86-87,93-97,127-131,133,172,176,182,216,218-219,221,224-225,282-284,366
+webview/src/modules/workflows/context.ts
+  h_4b47e9e4a8b456 7,17-22
+webview/src/modules/workflows/index.tsx
+  h_4b47e9e4a8b456 16-17,21-23,43-45,47
+webview/src/modules/workflows/screen/card-screen-fixture.tsx
+  h_4b47e9e4a8b456 12,15-16,24-25,30
+webview/src/modules/workflows/screen/card-screen.tsx
+  h_4b47e9e4a8b456 7,10,53-55,120-123,140,150
+webview/src/modules/workflows/screen/models-sheet.tsx
+  h_4b47e9e4a8b456 1-143
+webview/src/modules/workflows/screen/workflow-card-screen.test.ts
+  h_4b47e9e4a8b456 56,61-63,70,74-76,107,145
+webview/src/web-module-client.ts
+  h_4b47e9e4a8b456 1,19-22
+webview/test-support/web-blocks-render.ts
+  h_4b47e9e4a8b456 31
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "6a404958b2970b963e6a9d9aa19bc5e583e0d12d",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
