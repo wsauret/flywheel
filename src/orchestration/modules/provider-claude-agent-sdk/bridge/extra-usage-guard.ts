@@ -125,7 +125,7 @@ export function usageReports(config: UsageReportsConfig): UsageReports {
 
   const stop = (evidence: ExtraUsageEvidence, resetsAtMs: number | undefined): GuardStop => {
     if (stopped !== undefined) return stopped;
-    const error = quotaFailure(STOP_TEXT[evidence], () => config.markQuotaExhausted(resetsAtMs));
+    const error = quotaFailure(STOP_TEXT[evidence], () => config.markQuotaExhausted(resetsAtMs, "extra-usage-stop"));
     const heldUntilMs = error instanceof QuotaExhaustedError ? error.quotaObservation?.exhaustion.resetsAtMs : undefined;
     stopped = { evidence, heldUntilMs, error };
     config.onStop({ evidence, heldUntilMs });

@@ -190,7 +190,7 @@ export interface AdmittedClientOptions {
   /** Captures all profile-bound spend evidence once before lazy chain construction. */
   requestAdmission: (candidates: readonly AccessProviderCandidate[]) => Promise<RequestAdmission>;
   /** Overrides the process-local availability owner. Tests only. */
-  availability?: ProviderAvailabilityOwner;
+  availability?: Pick<ProviderAvailabilityOwner, "forCandidates">;
   /** Overrides the wait between the walk's in-place retries. Tests only. */
   retrySleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   /** Publishes strict credential-store refusals after their attempts settle. */

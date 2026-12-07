@@ -206,7 +206,7 @@ async function fixture(scenario: Scenario) {
     notify: () => {}, providerSessionLifetime: testProviderSessionLifetime(),
     projectRoot: root, providers, eligibility,
     allowTrainingRoutes: false,
-    availability: { forCandidates: () => availability.availability, dispose: async () => {} },
+    availability: { forCandidates: () => availability.availability },
     retrySleep: async () => {},
     requestAdmission: async () => ({ spendSources: () => undefined, subscriptionSpendAuthorizationFor: () => undefined, subscriptionAllowanceFor: () => ({ freshness: "fresh", allowance: "finite" }) }),
     observeAuthConditions: (conditions) => { authConditions.push(...conditions) },

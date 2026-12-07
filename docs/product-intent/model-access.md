@@ -374,7 +374,7 @@ On every client and in the auth login command, Flywheel refuses a free-plan sign
 
 ## PI-MODEL-039: Every agent waits until its model can serve
 
-When an agent's model is in a provider catalog but cannot serve, the agent waits and continues on its own once the model can serve. It checks again at a stated time, such as a usage reset, at once when a sign-in, a key, an account, or a model setting changes, and soon when no time is stated. An unattended Agent Client Protocol run does not wait for a spent limit (PI-AGENT-128). A runtime-served wait continues across a restart, an unexpected exit, a reboot, or sleep, also when no client shows the session, and reopens a closed project.
+When an agent's model is listed but cannot serve, the agent waits and continues on its own once it can serve. It checks again at a stated reset time, or soon when none is stated. It checks at once when a sign-in, a key, an account, a model setting, or a usage reading changes what can serve. An unattended Agent Client Protocol run does not wait for a spent limit (PI-AGENT-128). A runtime-served wait continues across a restart, an unexpected exit, a reboot, or sleep, also when no client shows the session, and reopens a closed project.
 
 ## PI-MODEL-095: An unknown model id fails at once
 
@@ -386,4 +386,4 @@ While an agent's model cannot serve, every client shows "Waiting for model capac
 
 ## PI-MODEL-088: A usage reading corrects a spent account's reset time
 
-The time until which Flywheel passes over a spent account only spares requests while nothing newer is known. Every usage reading checks it: the reading at startup and each refresh in Usage. When a reading taken after the account was marked spent shows capacity in every window, the next request can use that account at once.
+The time until which Flywheel passes over a spent account only spares requests while nothing newer is known. Every usage reading checks it: the reading at startup and each refresh in Usage. When a reading taken after the account was marked spent shows capacity in every window that covers all its models, the next request can use that account at once. A model refused by its own window stays held until a reading shows capacity in every window.

@@ -122,6 +122,21 @@ interface CapacityWaiter {
  *  rule of a request's walk under the session's current capture. */
 export type CapacityServingCheck = (sessionId: string, model: string) => Promise<boolean>
 
+/** How the ledger learns that a waiting model can serve again before its
+ *  time, such as after the provider's usage reading shows capacity again
+ *  (PI-MODEL-039). */
+export interface CapacityWake {
+  /** Starts to watch for a change that can let a model serve and calls
+   *  `onChange` after each one, until the returned stop runs. A change
+   *  after the call returns is never lost. */
+  watch(onChange: () => void): () => void
+  readonly serves: CapacityServingCheck
+  /** What the answer of `serves` for a session depends on besides the
+   *  model: the session's auth profile. Waits of one key and one model
+   *  share one check. */
+  servingKey(sessionId: string): Promise<string>
+}
+
 /** What the executor's composition holds of its ledger. */
 export interface CapacityWaitLedger {
   /** Whether a run of this executor holds the session's wait now: it armed
@@ -139,6 +154,18 @@ export interface CapacityWaitLedger {
    *  says can serve now ends, or a wait that names no model; every other
    *  wait keeps waiting with no new record. */
   recheck(serves?: CapacityServingCheck): void
+  /** Ends each wait as soon as its model changes from not serving to
+   *  serving, between rechecks: the ledger watches through `wake` only while
+   *  it holds a wait, checks once per distinct pair of serving key and model
+   *  after each change, and checks a new wait once as it registers. Each
+   *  wait keeps its last answer, which the check as it registers only
+   *  records: a model that serves while its wait begins has a cause that no
+   *  shared limit shows, such as a lost connection, so its wait keeps its
+   *  time until the answer goes false and then true. A check that rejects
+   *  or cannot name its key ends nothing and keeps the last answer, and a
+   *  wait that names no model waits for its time or a recheck. Returns the
+   *  release of `wake`. */
+  wakeWhenServing(wake: CapacityWake): () => void
   /** The earliest continue time of the project's capacity rows, or null. */
   wakeAt(): Promise<number | null>
   /** The executor's stop began: from now on no wait is withdrawn, so every
@@ -156,9 +183,27 @@ interface CapacityLedger {
   readonly held: Set<string>
   /** Row writes of each session, one at a time, in the order they were asked. */
   readonly chains: Map<string, Promise<void>>
-  /** Each wait that runs now, with its session. */
-  readonly waiting: Map<CapacityWaiter, string>
+  /** Each wait that runs now, with its session and, once a wake asked, the session's serving key. */
+  readonly waiting: Map<CapacityWaiter, WaitEntry>
+  wake: WakeState | undefined
   closed: boolean
+}
+
+interface WaitEntry {
+  readonly sessionId: string
+  /** The session's serving key, asked once per wait, and again after a recheck, which a profile change runs. */
+  key?: Promise<string | undefined>
+  /** The last answer of the wait's check under its key; only a change from false to true ends the wait. */
+  serving?: boolean
+}
+
+interface WakeState {
+  readonly wake: CapacityWake
+  /** The stop of the watch, which runs while the ledger holds a wait. */
+  stop: (() => void) | undefined
+  /** A pass over the waits runs now; a change during it asks for one more pass after it. */
+  passing: boolean
+  again: boolean
 }
 
 const ledgers = new WeakMap<AsyncEventStateReadSurface, CapacityLedger>()
@@ -181,7 +226,7 @@ export function registerCapacityWaits(store: AsyncEventStateReadSurface, rows: {
       loaded ??= capacityContinuations(rows.reader).then((owed) => new Map(owed.map(({ target, continuesAt }) => [continuationTargetId(target), continuesAt] as const)))
       return loaded
     },
-    held: new Set(), chains: new Map(), waiting: new Map(), closed: false,
+    held: new Set(), chains: new Map(), waiting: new Map(), wake: undefined, closed: false,
   }
   ledgers.set(store, ledger)
   return {
@@ -189,7 +234,10 @@ export function registerCapacityWaits(store: AsyncEventStateReadSurface, rows: {
     hold: (sessionId) => { ledger.held.add(sessionId) },
     retire: (sessionId, reason) => withdraw(ledger, sessionId, reason),
     recheck: (serves) => {
-      for (const [waiter, sessionId] of ledger.waiting) {
+      for (const [waiter, entry] of ledger.waiting) {
+        const { sessionId } = entry
+        delete entry.key
+        delete entry.serving
         const { model } = waiter
         if (serves === undefined || model === undefined) {
           waiter.recheck()
@@ -199,10 +247,89 @@ export function registerCapacityWaits(store: AsyncEventStateReadSurface, rows: {
         void Promise.resolve().then(() => serves(sessionId, model)).catch(() => true).then((now) => { if (now && ledger.waiting.has(waiter)) waiter.recheck() })
       }
     },
+    wakeWhenServing: (wake) => {
+      const state: WakeState = { wake, stop: undefined, passing: false, again: false }
+      ledger.wake = state
+      watchWhileWaiting(ledger)
+      return () => {
+        if (ledger.wake !== state) return
+        state.stop?.()
+        ledger.wake = undefined
+      }
+    },
     wakeAt: async () => earliest(await ledger.rows),
     close: () => { ledger.closed = true },
-    dispose: () => { if (ledgers.get(store) === ledger) ledgers.delete(store) },
+    dispose: () => {
+      ledger.wake?.stop?.()
+      ledger.wake = undefined
+      if (ledgers.get(store) === ledger) ledgers.delete(store)
+    },
   }
+}
+
+/** Starts the wake's watch while the ledger holds a wait, and stops it once the ledger holds none. */
+function watchWhileWaiting(ledger: CapacityLedger): void {
+  const state = ledger.wake
+  if (state === undefined) return
+  if (ledger.waiting.size === 0) {
+    state.stop?.()
+    state.stop = undefined
+  } else {
+    state.stop ??= state.wake.watch(() => { passAfterChange(ledger, state) })
+  }
+}
+
+/** One pass over every wait after a change, and one more for each change during a pass, however many came. */
+function passAfterChange(ledger: CapacityLedger, state: WakeState): void {
+  if (state.passing) {
+    state.again = true
+    return
+  }
+  state.passing = true
+  void (async () => {
+    do {
+      state.again = false
+      await endServingWaits(ledger, state.wake, [...ledger.waiting.keys()])
+    } while (state.again && ledger.wake === state)
+    state.passing = false
+  })()
+}
+
+/** Ends each of `waiters` whose model serves now and did not at its last check, with one check per distinct pair of
+ *  serving key and model, and records each answer as the wait's last. Never rejects: a key or a check that fails ends
+ *  nothing and records nothing. */
+async function endServingWaits(ledger: CapacityLedger, wake: CapacityWake, waiters: readonly CapacityWaiter[]): Promise<void> {
+  const groups = new Map<string, { readonly sessionId: string; readonly model: string; readonly waiters: CapacityWaiter[] }>()
+  await Promise.all(waiters.map(async (waiter) => {
+    const entry = ledger.waiting.get(waiter)
+    const { model } = waiter
+    if (entry === undefined || model === undefined) return
+    entry.key ??= Promise.resolve().then(() => wake.servingKey(entry.sessionId)).catch(() => {
+      delete entry.key
+      return undefined
+    })
+    const key = await entry.key
+    if (key === undefined) return
+    const id = JSON.stringify([key, model])
+    const group = groups.get(id)
+    if (group) group.waiters.push(waiter)
+    else groups.set(id, { sessionId: entry.sessionId, model, waiters: [waiter] })
+  }))
+  const ended: string[] = []
+  await Promise.all([...groups.values()].map(async (group) => {
+    const serving = await Promise.resolve().then(() => wake.serves(group.sessionId, group.model)).catch(() => undefined)
+    if (serving === undefined) return
+    for (const waiter of group.waiters) {
+      const entry = ledger.waiting.get(waiter)
+      if (entry === undefined) continue
+      if (serving && entry.serving === false) {
+        ended.push(entry.sessionId)
+        waiter.recheck()
+      }
+      entry.serving = serving
+    }
+  }))
+  if (ended.length > 0) DebugLog.record({ type: "agent.capacity_wait.woken", payload: { checks: groups.size, ended: ended.length, sessionIds: ended } })
 }
 
 /** The authority of the capacity wait of `target`'s session, or undefined
@@ -241,8 +368,15 @@ export function capacityWaitAuthority(
     withdraw: (reason) => withdraw(ledger, sessionId, reason),
     settle: (reason) => withdraw(ledger, sessionId, reason, { heldOnly: true }),
     whileWaiting(waiter) {
-      ledger.waiting.set(waiter, sessionId)
-      return () => { ledger.waiting.delete(waiter) }
+      ledger.waiting.set(waiter, { sessionId })
+      // The watch starts before the wait's own check, so a change during that check is a change the watch reports.
+      // The check only records the wait's first answer.
+      watchWhileWaiting(ledger)
+      if (ledger.wake !== undefined && waiter.model !== undefined) void endServingWaits(ledger, ledger.wake.wake, [waiter])
+      return () => {
+        ledger.waiting.delete(waiter)
+        watchWhileWaiting(ledger)
+      }
     },
   }
 }

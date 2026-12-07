@@ -145,11 +145,15 @@ export interface ProviderAvailability {
    *  suppresses the account until its reset. Every other provider has one
    *  row, and one row per spent model, which only a refused request closes,
    *  because its report can meter an allowance that does not gate requests.
-   *  A report in which every window states a share below full lifts the
-   *  spent-limit mark of each of those rows; a
-   *  full or unreadable window leaves the mark, and so does a mark that the
-   *  rate-limit headers wrote, which only a probe reopens. A lifted account
-   *  that is still spent refuses its next request, which closes it again.
+   *  A window of one model, such as a weekly window of one Claude model,
+   *  spends that model only: the account's spent-limit mark lifts when the
+   *  report states at least one window of the whole account and each of them
+   *  is below full, whatever the windows of one model state. A spent model's
+   *  row, and a stop of the extra-usage guard, lift only when every window
+   *  of the report is below full. A full or unreadable window that a row
+   *  answers to leaves its mark, and so does a mark that the rate-limit
+   *  headers wrote, which only a probe reopens. A lifted row that is still
+   *  spent refuses its next request, which closes it again (PI-MODEL-088).
    *  Best effort - the publication already happened. */
   observeUsage(candidate: AccessProviderCandidate, metrics: readonly SubscriptionUsageMetric[], observedAtMs: number): void;
   observeChatGptQuotaExhausted(candidate: AccessProviderCandidate, resetsAtSeconds: number | undefined): QuotaExhaustionObservation;
@@ -177,6 +181,10 @@ export interface ProviderAvailability {
    * lands on that model's own row of the account, and the account's other
    * models keep serving. A row that becomes newly spent records one INFO. */
   markQuotaExhausted(candidate: AccessProviderCandidate, resetsAtMs?: number, model?: string): QuotaExhaustionObservation;
+  /** Records that the Claude engine's extra-usage guard stopped the account, as `markQuotaExhausted` records a spent
+   *  account, with the guard's own source: a full window of one model can cause the stop, so a usage report lifts it
+   *  only when every window it states is below full (`observeUsage`). */
+  markExtraUsageStop(candidate: AccessProviderCandidate, resetsAtMs?: number): QuotaExhaustionObservation;
   quotaExhaustion(candidate: AccessProviderCandidate): QuotaExhaustion | undefined;
   /** The account's standing, and with `model` also that model's own row on the account: either one that is spent
    *  holds the request back. A binding reads the row of a model only when `forCandidates` named it. */
@@ -218,6 +226,11 @@ export interface ProviderAvailabilityOwner {
    * whose own rows on that account the binding reads with it, in the same
    * snapshot: only the pairs that a request or a listing can serve. */
   forCandidates(profileId: string, candidates: readonly AccessProviderCandidate[], modelsOf?: (candidate: AccessProviderCandidate) => readonly string[]): ProviderAvailability;
+  /** Calls `listener` after each move of the durable authority's revision, which any process's commit makes, until
+   *  the returned stop runs. It reads the revision once now, so a commit after this call is a move, and then shares the
+   *  owner's revision polling with `waitForChange`. A memory-only owner never calls it. An authority failure ends the
+   *  subscription with one record; disposal ends it quietly. */
+  subscribeRevision(listener: () => void): () => void;
   /** Stops wait admission, cancels and joins polling, then closes the authority.
    * Repeated calls await the same disposal. */
   dispose(): Promise<void>;

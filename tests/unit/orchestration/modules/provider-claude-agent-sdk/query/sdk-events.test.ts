@@ -172,6 +172,28 @@ describe("the error map", () => {
     }
   });
 
+  test("a 429 after a rejected window of one model with its reset holds that model until that reset and marks no login, with no captured answer, with an answer whose usage-limit text states no wait, and with an answer whose long wait decides", () => {
+    const unmarked = () => { throw new Error("the failure marked the login"); };
+    const resetS = Math.ceil(Date.now() / 1000) + 3 * 3_600;
+    const rejection = usageLimitRejection({ status: "rejected", rateLimitType: "seven_day_opus", resetsAt: resetS });
+    expect(rejection).toEqual({ scope: "model", resetsAtMs: resetS * 1000 });
+    const text = "You've hit your Opus limit · resets 12:15am";
+    const walkFailure = (wire?: WireFailure) => classifyProviderFailure(classifyAnthropicError(cliFailure({ error: "rate_limit", text }, turn({ status: 429 }), unmarked, rejection, wire)));
+    const untilReset = (failure: ReturnType<typeof walkFailure>) => resetS * 1000 - Date.now() - ("retryAfterMs" in failure ? failure.retryAfterMs ?? 0 : 0);
+
+    const withoutAnswer = walkFailure();
+    expect(withoutAnswer).toMatchObject({ _tag: "QuotaExhaustedFailure" });
+    expect(untilReset(withoutAnswer)).toBeWithin(-1_000, 1_000);
+    const usageText = walkFailure({ status: 429, body: '{"type":"error","error":{"type":"rate_limit_error","message":"You have reached your usage limit."}}', headers: new Headers({ "retry-after": "5" }) });
+    expect(usageText).toMatchObject({ _tag: "QuotaExhaustedFailure" });
+    expect(untilReset(usageText)).toBeWithin(-1_000, 1_000);
+    const stated = walkFailure({ status: 429, body: '{"type":"error","error":{"type":"rate_limit_error","message":"Rate limited."}}', headers: new Headers({ "retry-after": "278946" }) });
+    expect(stated).toMatchObject({ _tag: "QuotaExhaustedFailure", retryAfterMs: 278_946_000 });
+    // A reset that has passed states no hold, so the request keeps its own answer's class.
+    const passed = cliFailure({ error: "rate_limit", text }, turn({ status: 429 }), unmarked, { scope: "model", resetsAtMs: Date.now() - 1_000 });
+    expect(classifyProviderFailure(classifyAnthropicError(passed))).toMatchObject({ _tag: "RateLimitFailure" });
+  });
+
   test("a login that the engine refuses before it sends a request names Flywheel's login command, not the engine's /login", () => {
     const refused = fail({ error: "authentication_failed", text: "Not logged in · Please run /login" }, turn({ terminalReason: "api_error" }));
     expect(refused).toBeInstanceOf(ProviderAuthenticationError);

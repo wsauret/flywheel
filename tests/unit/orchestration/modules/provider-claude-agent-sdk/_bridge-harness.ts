@@ -381,6 +381,8 @@ export interface Harness {
   readonly refusals: ModelRefusal[];
   /** The reset that each quota mark of the bridge's account named, in order: undefined when the CLI reported none. */
   readonly quotaMarks: (number | undefined)[];
+  /** The cause that each quota mark named, in the order of `quotaMarks`: undefined for a spent allowance. */
+  readonly quotaMarkCauses: ("extra-usage-stop" | undefined)[];
   /** Each stop of the extra-usage guard that the bridge reported, in order. */
   readonly usageStops: ExtraUsageStop[];
   /** The account's usage windows that the bridge recorded, in order. */
@@ -412,6 +414,7 @@ export function withBridge(body: (harness: Harness) => Promise<void>, options: {
     const files = new Map<string, string>();
     const refusals: ModelRefusal[] = [];
     const quotaMarks: (number | undefined)[] = [];
+    const quotaMarkCauses: ("extra-usage-stop" | undefined)[] = [];
     const usageStops: ExtraUsageStop[] = [];
     const usageWindows: UsageWindows[] = [];
     const outcomes: RequestOutcome[] = [];
@@ -440,8 +443,9 @@ export function withBridge(body: (harness: Harness) => Promise<void>, options: {
       engineShell: () => options.engineShell,
       configDir, projectRoot: "/work", wireModelId: "claude-sonnet-5-5", transcriptFiles,
       recordModelRefusal: (refusal) => { refusals.push(refusal); },
-      markQuotaExhausted: (resetsAtMs) => {
+      markQuotaExhausted: (resetsAtMs, cause) => {
         quotaMarks.push(resetsAtMs);
+        quotaMarkCauses.push(cause);
         if (options.quotaRowRefused === true) throw new QuotaCoordinationError({ message: "The account's quota row did not take the mark", provider: "claude_agent_sdk", reason: "row-refused" });
         return { exhaustion: { exhaustedAtMs: 0, resetsAtMs: resetsAtMs ?? 300_000, hold: { kind: "usage_limit", stated: true } }, newlyExhausted: true, reportedResetAtMs: resetsAtMs };
       },
@@ -456,7 +460,7 @@ export function withBridge(body: (harness: Harness) => Promise<void>, options: {
     const ops = opsFor({ contextLimit: 1_000_000, eligibilityRevision: 1 });
     const context = yield* Effect.context<never>();
     const advance = (ms: number) => Effect.runPromiseWith(context)(TestClock.adjust(ms));
-    yield* Effect.promise(() => body({ config, ops, opsFor, queries, log, files, lock, refusals, quotaMarks, usageStops, usageWindows, outcomes, advance }));
+    yield* Effect.promise(() => body({ config, ops, opsFor, queries, log, files, lock, refusals, quotaMarks, quotaMarkCauses, usageStops, usageWindows, outcomes, advance }));
   })).pipe(Effect.provide(TestClock.layer())));
 }
 

@@ -60,7 +60,7 @@ function singleAccountClient(fixture: Fixture, lifetime: ProviderSessionLifetime
   const client = createClient(MODEL, fakeModelsClient, auth, {
     notify: () => {}, providerSessionLifetime: lifetime, authDir: AUTH_DIR, profileId: "default", allowTrainingRoutes: false, connection,
     projectRoot: testDirectories("/scratch").projectRoot,
-    availability: { forCandidates: () => availability, dispose: () => Promise.resolve() },
+    availability: { forCandidates: () => availability },
     requestAdmission: async () => Object.freeze({ spendSources: () => undefined, subscriptionSpendAuthorizationFor: () => undefined }),
     providers: { ...registry, selection: createAccessProviderSelection(definitions), factories: new Map([[SINGLE, fake], ["openai_api", fake]]) },
     getProviderModelEligibility: () => testEligibility({

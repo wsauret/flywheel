@@ -125,7 +125,7 @@ export async function createClaudeAgentSdkClient(build: AccessProviderBuild, sea
       launchQuery, configDir: launch.config.configDir, inPlace: (seams.inPlaceGate ?? selfTestedGate)(selfTest),
       openingEnvironment: environmentFacts, engineShell: () => engineShell(launch.config), silentVersions: processSilentVersions, projectRoot: build.projectRoot, wireModelId: build.wireModelId,
       recordModelRefusal: (refusal) => { build.recordModelRefusal(build.wireModelId, refusal); },
-      markQuotaExhausted: (resetsAtMs) => build.availability.markQuotaExhausted(candidate, resetsAtMs),
+      markQuotaExhausted: (resetsAtMs, cause) => cause === "extra-usage-stop" ? build.availability.markExtraUsageStop(candidate, resetsAtMs) : build.availability.markQuotaExhausted(candidate, resetsAtMs),
       extraUsage: extraUsageOf(candidate.spendMode),
       // A login that the CLI no longer holds states nothing, so its reports confirm no included usage. A token login
       // writes no account into its config, but its reports state the extra-usage state (engine 2.1.306:

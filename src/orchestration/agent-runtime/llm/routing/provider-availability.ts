@@ -28,6 +28,7 @@ import { QUOTA_CODES, QuotaCoordinationError } from "../errors.js";
 import { STREAM_TTFT_TIMEOUT_MS } from "../stream/stream-liveness.js";
 import { startProbeLeaseRenewal } from "./probe-lease-renewal.js";
 import { bridgeExternalPromise } from "../../external-promise-bridge.js";
+import type { SubscriptionUsageMetric } from "../../../../infra/providers/llm/usage/subscription-usage.js";
 import type {
   ProviderAvailability,
   ProviderAvailabilityDeps,
@@ -69,6 +70,13 @@ const ANTHROPIC_RATE_LIMITS = ["requests", "tokens", "input-tokens", "output-tok
 /** The source of a row that the Anthropic rate-limit headers wrote. Every
  *  other exhausted account row is a spent usage limit, quota, or credit. */
 const ANTHROPIC_RATE_LIMIT_SOURCE = "anthropic-rate-headers";
+
+/** The source of a spent mark that a provider's refusal or a spent report wrote. */
+const SPENT_LIMIT_SOURCE = "terminal-quota-error";
+
+/** The source of an account row that the Claude engine's extra-usage guard wrote: the account served a request
+ *  outside its included usage, which a full window of one model can cause as well as a full window of the account. */
+const EXTRA_USAGE_STOP_SOURCE = "extra-usage-stop";
 
 /** How long a suppression the provider stated no reset for holds. It is a
  *  safe recheck bound, not a capacity claim: after it, one request finds out
@@ -484,6 +492,20 @@ export function createProviderAvailability(deps: ProviderAvailabilityDeps = {}):
       }
     }
 
+    function markSpent(candidate: AccessProviderCandidate, window: string, source: string, resetsAtMs: number | undefined): QuotaExhaustionObservation {
+      const provider = candidateProviderId(candidate);
+      const exhaustedAtMs = now();
+      const key = accountKey(candidate, window);
+      const observation = suppress(provider, key, { observedAtMs: exhaustedAtMs, source, ...terminalSuppression(exhaustedAtMs, resetsAtMs) });
+      if (observation.newlyExhausted) {
+        log.info("usage limit spent", {
+          provider, candidateKey: key.candidateKey, window: key.window, source,
+          ...(observation.reportedResetAtMs === undefined ? { recheckAtMs: observation.exhaustion.resetsAtMs } : { resetsAtMs: observation.reportedResetAtMs }),
+        });
+      }
+      return observation;
+    }
+
     function reloadBoundKeys(): void {
       if (!authority || boundKeys.length === 0) return;
       const snapshot = authority.snapshotFor(boundKeys);
@@ -540,10 +562,18 @@ export function createProviderAvailability(deps: ProviderAvailabilityDeps = {}):
         if (candidate.spendMode !== "included") return;
         sync();
         if (candidateProviderId(candidate) !== "chatgpt") {
-          if (metrics.length === 0 || metrics.some((metric) => metric.usedFraction === undefined || metric.usedFraction >= 1)) return;
+          const free = (stated: readonly SubscriptionUsageMetric[]) => stated.length > 0 && stated.every((metric) => metric.usedFraction !== undefined && metric.usedFraction < 1);
+          const everyWindowFree = free(metrics);
+          // A full window of one model, such as a weekly window of one Claude model, spends that model only, so the
+          // account's spent mark answers to the windows of the whole account. A model's own row and a stop of the
+          // extra-usage guard answer to every window that the reading states.
+          const accountWindowsFree = free(metrics.filter((metric) => metric.scope.kind === "account"));
+          if (!everyWindowFree && !accountWindowsFree) return;
+          const lifts = (row: AvailabilityRow): boolean => row.source === EXTRA_USAGE_STOP_SOURCE ? everyWindowFree
+            : row.source === SPENT_LIMIT_SOURCE && (row.window === GENERIC_QUOTA_WINDOW ? accountWindowsFree : everyWindowFree);
           for (const key of [accountKey(candidate, GENERIC_QUOTA_WINDOW), ...statedModelKeys(candidate)]) {
             const known = rows.get(rowKey(key));
-            if (known?.state !== "exhausted" || known.source !== "terminal-quota-error" || known.observedAtMs >= observedAtMs) continue;
+            if (known?.state !== "exhausted" || known.observedAtMs >= observedAtMs || !lifts(known)) continue;
             observeBestEffort(key, { observedAtMs, source: "usage-report", state: "live" });
           }
           return;
@@ -580,21 +610,11 @@ export function createProviderAvailability(deps: ProviderAvailabilityDeps = {}):
       chatGptStanding: standingFor,
 
       markQuotaExhausted(candidate, resetsAtMs, model) {
-        const provider = candidateProviderId(candidate);
-        const exhaustedAtMs = now();
-        const key = accountKey(candidate, model === undefined ? GENERIC_QUOTA_WINDOW : modelWindow(model));
-        const observation = suppress(provider, key, {
-          observedAtMs: exhaustedAtMs,
-          source: "terminal-quota-error",
-          ...terminalSuppression(exhaustedAtMs, resetsAtMs),
-        });
-        if (observation.newlyExhausted) {
-          log.info("usage limit spent", {
-            provider, candidateKey: key.candidateKey, window: key.window,
-            ...(observation.reportedResetAtMs === undefined ? { recheckAtMs: observation.exhaustion.resetsAtMs } : { resetsAtMs: observation.reportedResetAtMs }),
-          });
-        }
-        return observation;
+        return markSpent(candidate, model === undefined ? GENERIC_QUOTA_WINDOW : modelWindow(model), SPENT_LIMIT_SOURCE, resetsAtMs);
+      },
+
+      markExtraUsageStop(candidate, resetsAtMs) {
+        return markSpent(candidate, GENERIC_QUOTA_WINDOW, EXTRA_USAGE_STOP_SOURCE, resetsAtMs);
       },
 
       quotaExhaustion(candidate) {
@@ -693,6 +713,22 @@ export function createProviderAvailability(deps: ProviderAvailabilityDeps = {}):
 
   return {
     forCandidates,
+
+    subscribeRevision(listener) {
+      if (!authority) return () => {};
+      const controller = new AbortController();
+      void (async () => {
+        let revision = authority.revision();
+        while (true) {
+          await sharedRevisionWait({ kind: "recheck_pending", revision, untilMs: Number.POSITIVE_INFINITY }, controller.signal);
+          revision = authority.revision();
+          listener();
+        }
+      })().catch((error: unknown) => {
+        if (!controller.signal.aborted && disposal === undefined) handleAuthorityFailure(error, "watching the availability authority for a change");
+      });
+      return () => { controller.abort(); };
+    },
 
     dispose() {
       if (disposal) return disposal;

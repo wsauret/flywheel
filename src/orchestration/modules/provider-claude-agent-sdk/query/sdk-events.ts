@@ -4,7 +4,7 @@ import type { BetaRawMessageStreamEvent } from "@anthropic-ai/sdk/resources/beta
 import { Effect } from "effect";
 import { ContextLengthExceededError, extendedContextRefusal, LlmStreamError, ModelAccessRefusedError, QuotaExhaustedError, StreamIdleTimeoutError } from "../../../agent-runtime/llm/errors.js";
 import type { QuotaExhaustionObservation } from "../../../agent-runtime/llm/routing/provider-availability-types.js";
-import { ProviderAuthenticationError } from "../../../agent-runtime/llm/stream/provider-failure.js";
+import { getRetryAfterMs, ProviderAuthenticationError, RETRY_AFTER_MAX_MS } from "../../../agent-runtime/llm/stream/provider-failure.js";
 import { eventUsageWindows, type UsageWindows } from "../account-usage.js";
 import type { ReplayAcks } from "./in-place.js";
 import { CLAUDE_AGENT_SDK_LOGIN_COMMAND } from "../names.js";
@@ -129,18 +129,18 @@ const USAGE_WINDOWS: ReadonlySet<string> = new Set<UsageWindow>(["five_hour", "s
 const MODEL_WINDOWS: ReadonlySet<UsageWindow> = new Set(["seven_day_opus", "seven_day_sonnet", "seven_day_overage_included"]);
 
 /** A spent usage window that a rejected rate-limit event named. `account`: the window covers every model on the
- *  account, which is spent until `resetsAtMs` (epoch ms). `model`: the window spends one model's allowance, so the
- *  event says nothing about the account's other models. */
+ *  account, which is spent until `resetsAtMs` (epoch ms). `model`: the window spends one model's allowance, until
+ *  `resetsAtMs` when the event stated it, so the event says nothing about the account's other models. */
 export type UsageLimitRejection =
   | { readonly scope: "account"; readonly resetsAtMs: number }
-  | { readonly scope: "model" };
+  | { readonly scope: "model"; readonly resetsAtMs?: number };
 
 /** The spent usage window that one rate-limit event names, or undefined when the event rejected nothing, rejected the
  *  request on a limit that is no usage window, or named a window of the account without its reset: such an event
  *  cannot bound the whole account, so the request keeps its own answer's scope and reset. */
 export function usageLimitRejection(info: Pick<SDKRateLimitInfo, "status" | "rateLimitType" | "resetsAt">): UsageLimitRejection | undefined {
   if (info.status !== "rejected" || info.rateLimitType === undefined || !USAGE_WINDOWS.has(info.rateLimitType)) return undefined;
-  if (MODEL_WINDOWS.has(info.rateLimitType)) return { scope: "model" };
+  if (MODEL_WINDOWS.has(info.rateLimitType)) return info.resetsAt === undefined ? { scope: "model" } : { scope: "model", resetsAtMs: info.resetsAt * 1000 };
   return info.resetsAt === undefined ? undefined : { scope: "account", resetsAtMs: info.resetsAt * 1000 };
 }
 
@@ -194,6 +194,11 @@ export function readSdkMessage(message: SDKMessage, acks: Pick<ReplayAcks, "sett
  * own at its transport: only that class calls `markQuotaExhausted`, with the reset of the account window that the
  * CLI's rejected rate-limit event named (`rejection`), and the error carries the observation, so the walk records
  * nothing a second time.
+ * A 429 after a rejected window of one model with its reset is that model's spent usage until that reset
+ * (`modelWindowSpent`), whose stated wait lets the walk hold only the request's model on the account. Only the chat
+ * bridge reaches it: its query serves one model, so the query's last report is about the request's model. A shared
+ * host's last report can be another agent's, and the host passes this map no 429 that its report did not widen to the
+ * whole account.
  */
 export function cliFailure(report: CliErrorReport | undefined, turnResult: CliTurnResult | undefined, markQuotaExhausted: QuotaMark, rejection: UsageLimitRejection | undefined, wire?: WireFailure): Error {
   const result = turnResult?.isError === true ? turnResult : undefined;
@@ -206,6 +211,8 @@ export function cliFailure(report: CliErrorReport | undefined, turnResult: CliTu
   if (report?.error === "model_not_found") return new ModelAccessRefusedError(text, { kind: "model" });
   const refusal = extendedContextRefusal(text);
   if (refusal) return refusal;
+  const modelSpent = modelWindowSpent(text, rejection, wire?.status ?? status, wire);
+  if (modelSpent) return modelSpent;
   if (wire !== undefined) return wireFailure(wire);
   if (report?.error === "authentication_failed") return loginRefusal(text);
   // The CLI blocks locally near its model window and sends no request.
@@ -221,6 +228,20 @@ export function cliFailure(report: CliErrorReport | undefined, turnResult: CliTu
   if (status === 429) return new LlmStreamError(text, "rate_limit", undefined, { cause: Object.assign(new Error("429 rate limited"), { status }) });
   if (status !== null) return Anthropic.APIError.generate(status, { type: "error", error: { type: errorType(report?.error), message: text } }, text, new Headers());
   return transportTimeout(text) ?? new LlmStreamError(text, "transient");
+}
+
+/** The spent usage of the request's model, as a quota failure with a stated wait, when the query's last rejected
+ *  rate-limit event named a window of one model with its reset and the request failed with a 429. The service's own
+ *  answer can state the window's reset as a wait longer than the retries in place, which then decides; an answer
+ *  without one, such as a usage-limit text that names no reset, or no captured answer at all, would otherwise spend
+ *  the whole account or read as throttling. Undefined when the reset has passed. */
+function modelWindowSpent(text: string, rejection: UsageLimitRejection | undefined, status: number | null | undefined, wire: WireFailure | undefined): QuotaExhaustedError | undefined {
+  if (rejection?.scope !== "model" || rejection.resetsAtMs === undefined || status !== 429) return undefined;
+  const statedMs = wire === undefined ? undefined : getRetryAfterMs(wireFailure(wire));
+  const retryAfterMs = statedMs !== undefined && statedMs > RETRY_AFTER_MAX_MS ? statedMs : rejection.resetsAtMs - Date.now();
+  // No cause: the Claude adapter's classification (`classifyAnthropicError`) reads an error's cause again, which would
+  // drop the stated wait.
+  return retryAfterMs > 0 ? new QuotaExhaustedError(text, { retryAfterMs }) : undefined;
 }
 
 /**
@@ -243,9 +264,11 @@ function loginRefusal(text: string): ProviderAuthenticationError {
 }
 
 /** Marks the account's allowance spent until `resetsAtMs`, or until the safe recheck when the CLI reported no reset
- *  (`ProviderAvailability.markQuotaExhausted` for the bridge's candidate). It throws `QuotaCoordinationError` when
- *  the account's row does not take the mark. */
-export type QuotaMark = (resetsAtMs: number | undefined) => QuotaExhaustionObservation;
+ *  (`ProviderAvailability.markQuotaExhausted` for the bridge's candidate). With `cause` `extra-usage-stop`, the
+ *  extra-usage guard stopped the account, which the account's row records as such
+ *  (`ProviderAvailability.markExtraUsageStop`). It throws `QuotaCoordinationError` when the account's row does not
+ *  take the mark. */
+export type QuotaMark = (resetsAtMs: number | undefined, cause?: "extra-usage-stop") => QuotaExhaustionObservation;
 
 /** The quota error that carries the account's mark. A mark that the account's row does not take fails the request
  *  with that coordination error instead, as on native. */

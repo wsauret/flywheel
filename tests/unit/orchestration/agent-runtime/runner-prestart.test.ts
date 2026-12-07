@@ -119,7 +119,7 @@ describe("a pre-start's request preparation", () => {
     return createAdmittedClient(plan, fakeModelsClient, connection, {
       notify: () => {}, providerSessionLifetime: testProviderSessionLifetime(),
       projectRoot: root, providers, eligibility, allowTrainingRoutes: false,
-      availability: { forCandidates: () => availability, dispose: async () => {} },
+      availability: { forCandidates: () => availability },
       retrySleep: async () => {},
       requestAdmission: async () => ({ spendSources: () => undefined, subscriptionSpendAuthorizationFor: () => undefined, subscriptionAllowanceFor: () => ({ freshness: "fresh", allowance: "finite" }) }),
     })

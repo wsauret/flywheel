@@ -21,7 +21,7 @@ const unconfirmed = rateLimitReport({ status: "allowed", isUsingOverage: false }
 const refusal = (opened: Promise<unknown>): Promise<Error | undefined> => opened.then(() => undefined, (error: unknown) => error instanceof Error ? error : new Error(String(error)));
 
 describe("the extra-usage guard", () => {
-  test("with extra usage off, a response that the CLI reports as extra usage keeps its answer, holds the account until the included reset, stops the CLI, and tells the person", () => withBridge(async ({ ops, queries, quotaMarks, usageStops, log }) => {
+  test("with extra usage off, a response that the CLI reports as extra usage keeps its answer, holds the account until the included reset as a stop of the guard, stops the CLI, and tells the person", () => withBridge(async ({ ops, queries, quotaMarks, quotaMarkCauses, usageStops, log }) => {
     const first = await send(ops, request([U1]));
     // The CLI reads the usage headers only when the response ends, so the report follows the answer.
     queries[0]?.emit(init, ...answers("Done."), extraUsage);
@@ -30,6 +30,8 @@ describe("the extra-usage guard", () => {
 
     expect(log).toEqual(["push", "close"]);
     expect(quotaMarks).toEqual([RESET_S * 1000]);
+    // The account's row records the guard's stop, which a usage reading lifts only when every window is free.
+    expect(quotaMarkCauses).toEqual(["extra-usage-stop"]);
     expect(usageStops).toEqual([{ evidence: "extra-usage", heldUntilMs: RESET_S * 1000 }]);
     expect(payloads("provider.claude_sdk.query.stopped")).toMatchObject([{ reason: "extra-usage", rule: "extra-usage", poisoned: true }]);
   }, { reports: "manual", extraUsage: "refuse" }));

@@ -100,6 +100,8 @@ export function fakeAvailability(script: AvailabilityScript, nowMs = Date.now())
       leases.delete(provider);
       return { exhaustion, newlyExhausted: prior === undefined, reportedResetAtMs: resetsAtMs };
     },
+    // Only the Claude engine's extra-usage guard records this, which no chain of this harness runs.
+    markExtraUsageStop: () => { throw new Error("the provider chain recorded an extra-usage stop"); },
     quotaExhaustion: (candidate) => {
       state.reads += 1;
       const entry = entries.get(providerId(candidate));

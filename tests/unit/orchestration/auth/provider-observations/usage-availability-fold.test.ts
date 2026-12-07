@@ -57,4 +57,33 @@ describe("usage availability fold", () => {
     expect(view.genericQuotaStanding(stale).kind).toBe("suppressed")
     expect(view.genericQuotaStanding(unread).kind).toBe("suppressed")
   })
+
+  test("a full window of one model lifts the account's spent mark when every window of the whole account is free, and holds each spent model's row and a stop of the extra-usage guard until every window is free (PI-MODEL-088)", () => {
+    let nowMs = NOW_MS
+    const owner = createProviderAvailability({ now: () => nowMs })
+    const spent = candidate("claude_agent_sdk", "spent"); const stopped = candidate("claude_agent_sdk", "stopped")
+    const view = owner.forCandidates("Personal", [spent, stopped], () => ["fable", "opus"])
+    view.markQuotaExhausted(spent, RESET_MS)
+    view.markQuotaExhausted(spent, RESET_MS, "fable")
+    view.markExtraUsageStop(stopped, RESET_MS)
+    const window = (metricKey: string, usedFraction: number, scope: SubscriptionUsageMetric["scope"] = { kind: "account" }): SubscriptionUsageMetric =>
+      ({ metricKey, label: metricKey, scope, rank: 0, usedFraction, timing: { kind: "exact", startMs: NOW_MS - 1_000, endMs: RESET_MS } })
+    const fold = (metrics: readonly SubscriptionUsageMetric[]) => {
+      nowMs += 60_000
+      foldSubscriptionUsageIntoAvailability(owner, published(["spent", "stopped"].map((instanceId) => ({
+        kind: "supported" as const, account: { providerId: "claude_agent_sdk", instanceId },
+        snapshot: { ...report("claude_agent_sdk", instanceId, 0, nowMs), metrics: [...metrics] },
+      }))))
+    }
+
+    fold([window("five_hour", 0), window("seven_day", 0.02), window("seven_day_overage_included", 1, { kind: "feature", featureKey: "Fable" })])
+    expect(view.genericQuotaStanding(spent)).toEqual({ kind: "live" })
+    expect(view.genericQuotaStanding(spent, "opus")).toEqual({ kind: "live" })
+    expect(view.genericQuotaStanding(spent, "fable").kind).toBe("suppressed")
+    expect(view.genericQuotaStanding(stopped).kind).toBe("suppressed")
+
+    fold([window("five_hour", 0), window("seven_day", 0.02), window("seven_day_overage_included", 0.1, { kind: "feature", featureKey: "Fable" })])
+    expect(view.genericQuotaStanding(spent, "fable")).toEqual({ kind: "live" })
+    expect(view.genericQuotaStanding(stopped)).toEqual({ kind: "live" })
+  })
 })

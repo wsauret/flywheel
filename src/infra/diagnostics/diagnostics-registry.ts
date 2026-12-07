@@ -153,6 +153,11 @@ const DIAGNOSTICS: ReadonlyMap<string, DiagnosticDeclaration> = new Map([
   // when its time came and the account continued it, and withdrawn. Ids and
   // times only; it fires once per wait, not per check of the clock.
   ["agent.capacity_wait", { tier: "info" }],
+  // One record per change of the availability authority after which a check
+  // found that a waiting model can serve again and its waits ended: the
+  // number of checks, the number of waits ended, and their session ids. It
+  // fires only when a wait ends, never for a change that ends none.
+  ["agent.capacity_wait.woken", { tier: "debug" }],
   // One record per bash command that ran in a private project copy: file,
   // conflict, and unsupported-change counts plus the apply duration.
   ["agent.bash.mutation.applied", { tier: "info" }],

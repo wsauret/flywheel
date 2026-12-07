@@ -28,7 +28,7 @@ import type { DefinitionAvailabilityOwner } from "../../config/policy/definition
 import type { SessionStore } from "../../session-store/types.js"
 import type { NotificationEpisodeInput } from "../../../infra/substrate/events/notification-episode.js"
 import { createRuntimeAuthProfileSelectionService, type RuntimeAuthProfileSelectionService } from "./auth-profile-selection-service.js"
-import { createSessionAuthAdmission, type SessionAuthAdmission, createWorkflowAuthOwner, type WorkflowAuthOwner } from "../../auth/session-auth-profile.js"
+import { createSessionAuthAdmission, ensureSessionAuthProfile, type SessionAuthAdmission, createWorkflowAuthOwner, type WorkflowAuthOwner } from "../../auth/session-auth-profile.js"
 import { prepareWorkflowDeps, type WorkflowDeps } from "../../agent-runtime/runner/workflow-deps.js"
 import { createSubscriptionUsageRuntime } from "../../auth/provider-observations/runtime-composition.js"
 import type { SubscriptionUsageServiceLease, SubscriptionUsageServicePool } from "../../auth/provider-observations/subscription-usage-service-pool.js"
@@ -159,7 +159,10 @@ export async function createAuthRuntime(options: AuthRuntimeOptions): Promise<Au
   })
   // Once the runtimes hold an authentication or admission change, every waiting agent whose model can serve now asks
   // it again; the rest keep waiting (PI-MODEL-039).
-  const capacityRechecks = options.own("capacity-waits-profile-recheck", capacityWaitRechecks(options.runtimeConfig, options.capacityWaits, (sessionId, model) => admittedModelAssignments.servesNow(sessionId, model)), (rechecks) => rechecks.dispose())
+  // Between those changes, a waiting agent continues as soon as its model serves again, such as after a usage reading
+  // that any process published to the shared availability authority shows capacity again. Waits of one session profile
+  // and one model share one check.
+  const capacityRechecks = options.own("capacity-waits-profile-recheck", capacityWaitRechecks(options.runtimeConfig, options.capacityWaits, { serves: (sessionId, model) => admittedModelAssignments.servesNow(sessionId, model), servingKey: async (sessionId) => (await ensureSessionAuthProfile({ manager: options.manager, sessionId, authProfiles: profileManager, materialize: materializeSessionProfile })).effectiveId }), (rechecks) => rechecks.dispose())
   const refreshAllDeps = async (): Promise<void> => { await Promise.all([options.sessionStore.refreshDeps(), options.workflowHosts.refreshDeps()]); capacityRechecks.afterAuthChange() }
   const resolveScopedProfile = (scope: RuntimeAuthStatusScope, defaults: AuthProfileResolution) => resolveAuthProfileScope(scope, defaults, options.manager, workflowRuns, options.userDataRoot)
   const resolveOwnedProfile = (profileId: string) => resolveOwnedAuthProfile(profileId, currentProfile, options.userDataRoot)

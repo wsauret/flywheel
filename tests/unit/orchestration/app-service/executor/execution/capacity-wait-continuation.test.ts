@@ -92,6 +92,129 @@ describe("capacity waits", () => {
     waits.dispose()
   })
 
+  const waiter = (ended: string[], sessionId: string, model?: string) => capacityWaitAuthority(reader(), { target: { kind: "workflow-agent", sessionId } })
+    ?.whileWaiting({ ...(model === undefined ? {} : { model }), recheck: () => { ended.push(sessionId) } })
+
+  test("end a wait as soon as its model serves again: watch only while a wait runs, check a new wait once as it registers, and after each change end the waits whose model now serves, and no wait whose check fails or that names no model (PI-MODEL-039)", async () => {
+    const waits = registerCapacityWaits(reader(), { reader: reader(), writer: writer() })
+    let onChange: (() => void) | undefined
+    let watches = 0
+    const serving = new Set(["gpt-6-luna"])
+    const asked: string[] = []
+    const release = waits.wakeWhenServing({
+      watch: (listener) => {
+        watches += 1
+        onChange = listener
+        return () => { onChange = undefined }
+      },
+      serves: async (sessionId, model) => {
+        asked.push(`${sessionId} ${model}`)
+        if (model === "broken") throw new Error("the check could not read the session")
+        return serving.has(model)
+      },
+      servingKey: async () => "Personal",
+    })
+    expect(watches).toBe(0)
+    const ended: string[] = []
+    const served = waiter(ended, "served", "gpt-6-luna")
+    const spent = waiter(ended, "spent", "claude-opus-5.5")
+    const failing = waiter(ended, "failing", "broken")
+    const unnamed = waiter(ended, "unnamed")
+    await Bun.sleep(0)
+    expect(watches).toBe(1)
+    expect(asked).toEqual(["served gpt-6-luna", "spent claude-opus-5.5", "failing broken"])
+    expect(ended).toEqual([])
+    served?.()
+
+    asked.length = 0
+    onChange?.()
+    await Bun.sleep(0)
+    expect(asked.toSorted()).toEqual(["failing broken", "spent claude-opus-5.5"])
+    expect(ended).toEqual([])
+    serving.add("claude-opus-5.5")
+    onChange?.()
+    await Bun.sleep(0)
+    expect(ended).toEqual(["spent"])
+
+    for (const wait of [spent, failing, unnamed]) wait?.()
+    expect(onChange).toBeUndefined()
+    const later = waiter(ended, "later", "claude-sonnet-5.5")
+    await Bun.sleep(0)
+    expect(watches).toBe(2)
+    serving.add("claude-sonnet-5.5")
+    onChange?.()
+    await Bun.sleep(0)
+    expect(ended).toEqual(["spent", "later"])
+    later?.()
+    release()
+    waits.dispose()
+  })
+
+  test("end a wait only when its model changes from not serving to serving, so a wait that no shared limit holds, such as a lost connection, keeps waiting while its model serves (PI-MODEL-039)", async () => {
+    const waits = registerCapacityWaits(reader(), { reader: reader(), writer: writer() })
+    let onChange: (() => void) | undefined
+    const serving = new Set(["gpt-6-luna"])
+    const release = waits.wakeWhenServing({
+      watch: (listener) => { onChange = listener; return () => { onChange = undefined } },
+      serves: async (_sessionId, model) => serving.has(model),
+      servingKey: async () => "Personal",
+    })
+    const change = async () => {
+      onChange?.()
+      await Bun.sleep(0)
+    }
+    const ended: string[] = []
+    const offline = waiter(ended, "offline", "gpt-6-luna")
+    await Bun.sleep(0)
+    expect(ended).toEqual([])
+    await change()
+    await change()
+    expect(ended).toEqual([])
+
+    serving.delete("gpt-6-luna")
+    await change()
+    expect(ended).toEqual([])
+    serving.add("gpt-6-luna")
+    await change()
+    expect(ended).toEqual(["offline"])
+    offline?.()
+    release()
+    waits.dispose()
+  })
+
+  test("check each model once per serving key after a change, so a change costs the same however many waits wait for those models", async () => {
+    const costs: number[][] = []
+    for (const waiting of [6, 60]) {
+      const waits = registerCapacityWaits(reader(), { reader: reader(), writer: writer() })
+      let onChange: (() => void) | undefined
+      let checks = 0
+      let keys = 0
+      const release = waits.wakeWhenServing({
+        watch: (listener) => { onChange = listener; return () => {} },
+        serves: async () => { checks += 1; return false },
+        servingKey: async (sessionId) => { keys += 1; return sessionId.endsWith("-work") ? "Work" : "Personal" },
+      })
+      const models = ["gpt-6-luna", "claude-opus-5.5", "claude-sonnet-5.5"]
+      const releases = Array.from({ length: waiting }, (_, index) => waiter([], `agent-${index}${index % 2 === 0 ? "" : "-work"}`, models[index % models.length]))
+      await Bun.sleep(0)
+      expect(keys).toBe(waiting)
+      const perChange: number[] = []
+      for (let change = 0; change < 3; change += 1) {
+        checks = 0
+        onChange?.()
+        await Bun.sleep(0)
+        perChange.push(checks)
+      }
+      expect(keys).toBe(waiting)
+      costs.push(perChange)
+      for (const wait of releases) wait?.()
+      release()
+      waits.dispose()
+    }
+    // Three models, each waited for under two profiles.
+    expect(costs).toEqual([[6, 6, 6], [6, 6, 6]])
+  })
+
   test("leave a planned replacement's row of the session as it is", async () => {
     registerCapacityWaits(reader(), { reader: reader(), writer: writer() })
     await authorizePlannedSessionContinuation({ reader: reader(), writer: writer(), continuation: { target: { kind: "chat", sessionId: "chat-1" }, handoffId: "handoff" } })
