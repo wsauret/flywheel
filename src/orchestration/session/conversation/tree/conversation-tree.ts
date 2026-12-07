@@ -12,6 +12,7 @@ import { InvariantViolation } from "../../../../infra/guards/invariant.js";
 import type { ConversationTreeProjectionState, ConversationTreeTranscriptEntry } from "../conversation-projection.js";
 import type { BranchSummaryEntry, CompactionEntry, MessageEntry, ConversationEntry } from "../conversation-entry-types.js";
 import { buildCommittedForkMessagesWork, buildSessionContextWork, reconstructRawSessionMessages, type BuildSessionContextOptions, type SessionContext } from "./conversation-tree-context.js";
+import { abandonedExchangeResults } from "./conversation-history-correction.js";
 
 
 /** In-flight cells retired by the append that makes their messages durable,
@@ -297,6 +298,14 @@ export class ConversationTree {
    *  transcript, replays in its chronological place, and needs no special
    *  case in the context builder.
    *
+   *  A turn that ended before the results of its last calls were saved, as
+   *  one does when the store refuses their write, leaves its exchange open
+   *  with no turn left to close it. The owner of that ended turn commits an
+   *  interrupted result for each such call (ARCH-SESSIONS-053), in the batch
+   *  of the record, so nothing lands inside the exchange. A question that
+   *  waits keeps its exchange: its answer closes it (ARCH-SESSIONS-050), and
+   *  so does a call in `protectedToolUseIds`, whose own owner still answers it.
+   *
    *  The actions are the whole of it. Tool calls and file changes commit as
    *  they happen, so they survive; the assistant's unfinished reply does not,
    *  and is the one part a resuming turn can write better with the results in
@@ -308,13 +317,16 @@ export class ConversationTree {
    *  too, and the wait that the next attach restores parks only
    *  (`RestoredAgentWait.parkOnly`). `holdsWait` names the reply waits that
    *  are still open, because the tail alone cannot classify a reply wait. */
-  async recordInterruptedTurn(reason: InterruptedTurnReason = "crash", options: { readonly ownerDead?: boolean; readonly cutsRestoredWait?: boolean; readonly holdsWait?: (toolUseId: string) => boolean; readonly ownsBackgroundNotification?: (key: string) => boolean; readonly ownsQueuedUserInput?: (key: string) => boolean } = {}): Promise<void> {
+  async recordInterruptedTurn(reason: InterruptedTurnReason = "crash", options: { readonly ownerDead?: boolean; readonly cutsRestoredWait?: boolean; readonly holdsWait?: (toolUseId: string) => boolean; readonly ownsBackgroundNotification?: (key: string) => boolean; readonly ownsQueuedUserInput?: (key: string) => boolean; readonly protectedToolUseIds?: ReadonlySet<string> } = {}): Promise<void> {
     const boundary = await this.storage.getInterruptionBoundary();
     const id = interruptedTurnEntryId(boundary, reason);
+    const branch = await this.getBranch();
+    const closing = questionExchangeOf(branch) === undefined ? abandonedExchangeResults(branch, options.protectedToolUseIds) : [];
+    let record: ConversationMessage | undefined;
     if (!await this.storage.getEntry(id)) {
-      const branch = await this.getBranch();
       // A result that recovery committed for a dead owner's turn answers its
-      // call in the transcript, but that turn still ended in the crash.
+      // call in the transcript, but that turn still ended in the crash. The
+      // results closed here are read the same way: the branch read before them.
       const answeredToolUseIds = new Set(branch.flatMap((entry) =>
         entry.kind === "message" && entry.message.kind === "toolResult" && !isRecoveredToolResultEntryId(entry.id) ? [entry.message.toolUseId] : []));
       const work = await this.storage.readInterruptedWorkAfter(boundary, answeredToolUseIds);
@@ -338,8 +350,14 @@ export class ConversationTree {
       // ends at a person's question, answered or not, is that question's
       // exchange: its turn was not interrupted.
       const unrecorded = hasInterruptedWork(work) && !endsAtTurnEnd(branch) && questionExchangeOf(branch) === undefined;
-      if (unrecorded || unfinished || cutWait) {
-        await this.appendMessage({ kind: "user", content: interruptedWorkMessage(work, reason), origin: "system" }, id);
+      if (unrecorded || unfinished || cutWait) record = { kind: "user", content: interruptedWorkMessage(work, reason), origin: "system" };
+    }
+    if (closing.length > 0 || record) {
+      const outcome = await this.appendMessages([...closing, ...(record ? [record] : [])], [...closing.map(() => undefined), ...(record ? [id] : [])]);
+      // A concurrent recovery of the same turn may have landed the same batch
+      // first; only a branch that still lacks it is a failure.
+      if (outcome.kind === "notCommitted" && (abandonedExchangeResults(await this.getBranch(), options.protectedToolUseIds).length > 0 || (record && !await this.storage.getEntry(id)))) {
+        throw new Error("ConversationTree.recordInterruptedTurn failed", { cause: outcome.cause });
       }
     }
     // A dead owner leaves its queued input for this record to restore,

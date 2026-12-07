@@ -306,7 +306,7 @@ function createProjectRecovery(input: ProjectRecoveryPorts & {
             await readReconciledTranscript({ ...options, store: projectionReader })
             // The owner is gone, so an unanswered message is a turn it never
             // finished: recorded here, it is what Resume continues.
-            await tree.recordInterruptedTurn(cause, { ownerDead: true, cutsRestoredWait, holdsWait: (id) => openReplyWaits.has(id) })
+            await tree.recordInterruptedTurn(cause, { ownerDead: true, cutsRestoredWait, holdsWait: (id) => openReplyWaits.has(id), protectedToolUseIds })
             recovered.add(conversationId)
           }
         } finally { tree.dispose() }
