@@ -1,0 +1,46 @@
+THIRD-PARTY-NOTICES.md
+  h_4b47e9e4a8b456 57
+src/orchestration/modules/development/cli/minimal-agent.ts
+  h_4b47e9e4a8b456 1-45
+src/orchestration/modules/development/minimal-agent/bash.ts
+  h_4b47e9e4a8b456 1-184
+src/orchestration/modules/development/minimal-agent/context.ts
+  h_4b47e9e4a8b456 1-109
+src/orchestration/modules/development/minimal-agent/headless.ts
+  h_4b47e9e4a8b456 1-207
+src/orchestration/modules/development/minimal-agent/instructions.ts
+  h_4b47e9e4a8b456 1-98
+src/orchestration/modules/development/minimal-agent/loop.ts
+  h_4b47e9e4a8b456 1-193
+src/orchestration/modules/development/minimal-agent/model.ts
+  h_4b47e9e4a8b456 1-172
+src/orchestration/modules/development/minimal-agent/transcript.ts
+  h_4b47e9e4a8b456 1-116
+src/orchestration/modules/development/minimal-agent/vendored/bash-tool.json
+  h_4b47e9e4a8b456 1-26
+src/orchestration/modules/development/minimal-agent/vendored/prompt.md
+  h_4b47e9e4a8b456 1-7
+src/orchestration/modules/development/module.ts
+  h_4b47e9e4a8b456 12,151-152
+tests/unit/orchestration/modules/development/minimal-agent/bash.test.ts
+  h_4b47e9e4a8b456 1-104
+tests/unit/orchestration/modules/development/minimal-agent/instructions.test.ts
+  h_4b47e9e4a8b456 1-46
+tests/unit/orchestration/modules/development/minimal-agent/loop.test.ts
+  h_4b47e9e4a8b456 1-207
+tests/unit/orchestration/modules/development/minimal-agent/model.test.ts
+  h_4b47e9e4a8b456 1-38
+tests/unit/orchestration/modules/development/module.test.ts
+  h_4b47e9e4a8b456 53
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "85db2b80809b3e0da5511201069588528a76f617",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
