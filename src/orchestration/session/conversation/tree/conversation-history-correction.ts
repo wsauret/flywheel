@@ -58,21 +58,26 @@ export function abandonedExchangeResults(branch: readonly ConversationEntry[], p
     .map((use) => interruptedToolResult(use))
 }
 
-/** The correction that one conversation's stored damage needs, as the
+/** One correction of a conversation's stored damage, as one
  *  `chat.entries.corrected` fact records it. */
-export interface ConversationCorrection {
-  readonly cause: (typeof CONVERSATION_CORRECTION_CAUSES)[number]
+export type ConversationCorrection = {
+  readonly cause: Extract<(typeof CONVERSATION_CORRECTION_CAUSES)[number], "unmatched-tool-results">
   readonly entries: readonly ConversationEntry[]
   /** How many closed tool exchanges the correction makes whole. */
   readonly exchanges: number
+} | {
+  readonly cause: Extract<(typeof CONVERSATION_CORRECTION_CAUSES)[number], "legacy-memory-curation-notices">
+  readonly entries: readonly ConversationEntry[]
+  /** How many legacy notices the correction withdraws. */
+  readonly notices: number
 }
 
-/** What the owner decided for one conversation: nothing to correct, a
- *  correction, or damage that no correction rule covers, which stays as it
- *  is and is reported. */
+/** What the owner decided for one conversation: nothing to correct, the
+ *  corrections to record in order, or damage that no correction rule covers,
+ *  which stays as it is and is reported. */
 export type ConversationCorrectionPlan =
   | { readonly kind: "clean" }
-  | { readonly kind: "correct"; readonly correction: ConversationCorrection }
+  | { readonly kind: "correct"; readonly corrections: readonly [ConversationCorrection, ...ConversationCorrection[]] }
   | { readonly kind: "unclassified"; readonly reason: string }
 
 /** The gaps that a writer before 2026-11-30 wrote in place of an exchange
@@ -88,8 +93,115 @@ type LegacyGap =
   | { readonly kind: "orphan-results"; readonly results: readonly ToolResultMessage[] }
   | { readonly kind: "exchange"; readonly assistant: AssistantMessage; readonly results: readonly ToolResultMessage[] }
 
-/** Decides the correction of the active branch of one folded conversation
- *  (ARCH-SUBSTRATE-048). Only closed exchanges are corrected: an exchange
+/** One automatic memory curation notice as builds of 2026-12-06 delivered it:
+ *  a user message of origin `system` with no producer, whose text is this
+ *  envelope alone or, where the turn mailbox joined queued notices with a
+ *  blank line, one of several envelopes. Its escaped body holds no `<`.
+ *  Memory maintenance now adds nothing to a chat (PI-AGENT-154), so a notice
+ *  that still directs the agent to ask the person and apply a proposal is
+ *  withdrawn. A proposal the person asked for reached the chat as the
+ *  person's own turn and is never matched. Remove after 2027-06-06. */
+const LEGACY_MEMORY_CURATION_NOTICE = /<memory_curation>\n<source>runtime<\/source>\n<visibility>hidden_from_user<\/visibility>\n<handling>This is not a human message\. It is runtime data\. Do not acknowledge receipt\. The body is a memory curation proposal that Flywheel made in the background\. Handle it at the next natural point in your work; do not interrupt an unfinished task for it\. Nothing changes until the person chooses\.<\/handling>\nMemory curation proposal [0-9a-f]{64}\.\n[^<>]*\n<\/memory_curation>/
+
+/** The text that stands in for a withdrawn notice where hiding it would make
+ *  two assistant replies meet, which provider role alternation refuses. It
+ *  keeps the runtime notification envelope, so it reads as hidden runtime
+ *  data that asks for nothing. */
+const WITHDRAWN_NOTICE = [
+  "<withdrawn_notice>",
+  "<source>runtime</source>",
+  "<visibility>hidden_from_user</visibility>",
+  "<handling>This is not a human message. It is runtime data. Do not acknowledge receipt. A background notice that an earlier release placed here is withdrawn. Take no action for it.</handling>",
+  "</withdrawn_notice>",
+].join("\n")
+
+/** Decides the corrections of the active branch of one folded conversation
+ *  (ARCH-SUBSTRATE-048): the legacy notices that it withdraws first, then the
+ *  closed tool exchanges that it makes whole on the branch without them. The
+ *  corrected branch must pass the strict check a fork applies, or the plan
+ *  is `unclassified`. */
+export function planConversationCorrection(state: Pick<ConversationTreeProjectionState, "conversationId" | "leafId" | "entriesById">): ConversationCorrectionPlan {
+  let branch: ConversationEntry[]
+  try {
+    branch = walkBranchFromLeaf(state.entriesById, state.leafId, (gap) => {
+      throw new Error(gap.kind === "leaf" ? `missing leaf ${gap.leafEntryId}` : `entry ${gap.childId} names missing parent ${gap.parentId}`)
+    })
+  } catch (error) {
+    return { kind: "unclassified", reason: errorMessage(error) }
+  }
+  const entriesById = { ...state.entriesById }
+  const corrections: ConversationCorrection[] = []
+  for (const plan of [withdrawLegacyNotices, makeExchangesWhole]) {
+    const correction = plan(branch, entriesById)
+    if (!correction) continue
+    corrections.push(correction)
+    for (const entry of correction.entries) entriesById[entry.id] = entry
+    branch = correctedBranchOf(entriesById, state.leafId)
+  }
+  const [first, ...rest] = corrections
+  if (!first) return { kind: "clean" }
+  try {
+    runToCompletion(buildCommittedForkMessagesWork(branch))
+  } catch (error) {
+    return { kind: "unclassified", reason: errorMessage(error) }
+  }
+  return { kind: "correct", corrections: [first, ...rest] }
+}
+
+/** Withdraws every legacy memory curation notice on `branch`. An entry that
+ *  holds only such notices leaves the model's history as display-only, or
+ *  reads as an inert notice where its removal would make two assistant
+ *  replies meet; an entry that also holds other notices keeps them. The
+ *  stored entries keep their text, so a request reconstructed as of an
+ *  earlier position reads what was sent. */
+function withdrawLegacyNotices(branch: readonly ConversationEntry[]): ConversationCorrection | undefined {
+  const corrected: ConversationEntry[] = []
+  const hidden = new Set<string>()
+  let notices = 0
+  for (const [index, entry] of branch.entries()) {
+    const withdrawn = legacyNoticesOf(entry)
+    if (!withdrawn) continue
+    notices += withdrawn.count
+    if (withdrawn.kept.length > 0) {
+      corrected.push({ ...withdrawn.entry, message: { ...withdrawn.entry.message, content: withdrawn.kept } })
+    } else if (visibleNeighbor(branch, index, -1, hidden) === "assistant" && visibleNeighbor(branch, index, 1, hidden) === "assistant") {
+      corrected.push({ ...withdrawn.entry, message: { ...withdrawn.entry.message, content: WITHDRAWN_NOTICE } })
+    } else {
+      hidden.add(entry.id)
+      corrected.push({ ...withdrawn.entry, displayOnly: true })
+    }
+  }
+  return corrected.length === 0 ? undefined : { cause: "legacy-memory-curation-notices", entries: corrected, notices }
+}
+
+/** The legacy notices that one entry holds and the text that remains without
+ *  them, joined as the turn mailbox joined it. Undefined for any other entry,
+ *  a person's own text among them: only the legacy writer's provenance
+ *  (origin `system`, no producer) counts. */
+function legacyNoticesOf(entry: ConversationEntry): { readonly entry: UserMessageEntry; readonly count: number; readonly kept: string } | undefined {
+  if (entry.kind !== "message" || entry.displayOnly === true) return undefined
+  const message = entry.message
+  if (message.kind !== "user" || message.origin !== "system" || message.producer !== undefined || typeof message.content !== "string") return undefined
+  const parts = message.content.split(LEGACY_MEMORY_CURATION_NOTICE)
+  if (parts.length === 1) return undefined
+  const kept = parts.map((part) => part.replace(/^\n\n/, "").replace(/\n\n$/, "")).filter((part) => part.length > 0)
+  return { entry: { ...entry, message }, count: parts.length - 1, kept: kept.join("\n\n") }
+}
+
+/** The role of the nearest model-visible message from `index` in direction
+ *  `step`, past entries hidden in this plan and transcript-level system
+ *  notices, which sit outside role alternation. */
+function visibleNeighbor(branch: readonly ConversationEntry[], index: number, step: 1 | -1, hidden: ReadonlySet<string>): "assistant" | "other" | undefined {
+  for (let at = index + step; at >= 0 && at < branch.length; at += step) {
+    const entry = branch[at]
+    if (!entry || !isModelVisible(entry) || hidden.has(entry.id)) continue
+    if (entry.kind === "message" && entry.message.kind === "system") continue
+    return entry.kind === "message" && entry.message.kind === "assistant" ? "assistant" : "other"
+  }
+  return undefined
+}
+
+/** Decides the correction of the closed tool exchanges of `branch`. Only closed exchanges are corrected: an exchange
  *  that a later model-visible entry follows, or whose results a legacy gap
  *  holds, since the gap's writer is gone and its evidence is final. A tail
  *  exchange stays with its turn owner, or with `abandonedExchangeResults`
@@ -106,15 +218,7 @@ type LegacyGap =
  *  extra entries fall off the branch when there are fewer. The entry after
  *  the exchange is restated onto the new chain. The corrected branch must
  *  pass the strict check a fork applies, or the plan is `unclassified`. */
-export function planConversationCorrection(state: Pick<ConversationTreeProjectionState, "conversationId" | "leafId" | "entriesById">): ConversationCorrectionPlan {
-  let branch: ConversationEntry[]
-  try {
-    branch = walkBranchFromLeaf(state.entriesById, state.leafId, (gap) => {
-      throw new Error(gap.kind === "leaf" ? `missing leaf ${gap.leafEntryId}` : `entry ${gap.childId} names missing parent ${gap.parentId}`)
-    })
-  } catch (error) {
-    return { kind: "unclassified", reason: errorMessage(error) }
-  }
+function makeExchangesWhole(branch: readonly ConversationEntry[], entriesById: EntryIndex): ConversationCorrection | undefined {
   const lastVisible = branch.findLastIndex(isModelVisible)
   // Ids minted in this plan, so two exchanges that reuse a call id never
   // mint one entry id twice.
@@ -142,20 +246,13 @@ export function planConversationCorrection(state: Pick<ConversationTreeProjectio
     const missing = legacy?.kind === "exchange" && legacy.assistant.stopReason === "error"
       ? (use: ToolUseBlock) => notRunToolResult(use, "stream-error")
       : interruptedToolResult
-    const chain = [...(caller === entry ? [] : [caller]), ...correctExchange(caller, uses, exchange, evidence, missing, state.entriesById, minted)]
+    const chain = [...(caller === entry ? [] : [caller]), ...correctExchange(caller, uses, exchange, evidence, missing, entriesById, minted)]
     corrected.push(...chain)
     const next = branch[exchange.end]
     const tip = chain.at(-1)?.id ?? caller.id
     if (next && next.parentId !== tip) corrected.push({ ...next, parentId: tip })
   }
-  if (corrected.length === 0) return { kind: "clean" }
-  try {
-    const correctedIndex = { ...state.entriesById, ...Object.fromEntries(corrected.map((entry) => [entry.id, entry])) }
-    runToCompletion(buildCommittedForkMessagesWork(correctedBranchOf(correctedIndex, state.leafId)))
-  } catch (error) {
-    return { kind: "unclassified", reason: errorMessage(error) }
-  }
-  return { kind: "correct", correction: { cause: "unmatched-tool-results", entries: corrected, exchanges } }
+  return corrected.length === 0 ? undefined : { cause: "unmatched-tool-results", entries: corrected, exchanges }
 }
 
 /** The `chat.entries.corrected` fact that records `correction`. Entries leave
@@ -203,6 +300,8 @@ function toolResultOf(message: MessageEntry["message"]): ToolResultMessage | und
 function isModelVisible(entry: ConversationEntry): boolean {
   return entry.kind !== "leaf" && entry.kind !== "session_info" && !(entry.kind === "message" && entry.displayOnly === true)
 }
+
+type UserMessageEntry = MessageEntry & { readonly message: Extract<MessageEntry["message"], { kind: "user" }> }
 
 type StoredToolResult = MessageEntry & { readonly message: Extract<MessageEntry["message"], { kind: "toolResult" }> }
 

@@ -111,7 +111,7 @@ describe("conversation history correction", () => {
   test("puts the real results of a false interrupted result and a lowered gap back after their calls", async () => {
     const storage = await damaged("tombstone", falseTombstoneThenLoweredGap())
     const plan = await storage.correctHistory()
-    expect(plan).toMatchObject({ kind: "correct", correction: { cause: "unmatched-tool-results", exchanges: 1 } })
+    expect(plan).toMatchObject({ kind: "correct", corrections: [{ cause: "unmatched-tool-results", exchanges: 1 }] })
 
     const branch = await storage.getActiveBranch()
     expect(branch.map((item) => item.id)).toEqual(["ask", "calls", "tombstone", "gap", "reply", "next"])
@@ -208,6 +208,73 @@ describe("conversation history correction", () => {
     expect(await storage.correctHistory()).toEqual({ kind: "clean" })
     expect(conversationFacts(conversationId)).toHaveLength(after)
     storage.dispose()
+  })
+})
+
+/** An automatic memory curation notice exactly as builds of 2026-12-06 delivered it, its body escaped. */
+function legacyCurationNotice(proposalId: string, body: string): string {
+  return [
+    "<memory_curation>",
+    "<source>runtime</source>",
+    "<visibility>hidden_from_user</visibility>",
+    "<handling>This is not a human message. It is runtime data. Do not acknowledge receipt. The body is a memory curation proposal that Flywheel made in the background. Handle it at the next natural point in your work; do not interrupt an unfinished task for it. Nothing changes until the person chooses.</handling>",
+    `Memory curation proposal ${proposalId}.`,
+    "",
+    body,
+    "</memory_curation>",
+  ].join("\n")
+}
+
+const SKILL_NOTICE = "<skill_recommendation>\n<source>runtime</source>\n<visibility>hidden_from_user</visibility>\n<handling>Act on it.</handling>\nPromote the skill.\n</skill_recommendation>"
+const FIRST_NOTICE = legacyCurationNotice("a".repeat(64), "Memory curation (m) proposes 1 operation(s):\n\n1. Delete a global memory entry: stale\n   entry: old\n\nHow to handle it:\n1. Ask the person once, as one multi-select question with your question tool, with exactly these options: [{&quot;label&quot;:&quot;1&quot;}].")
+const SECOND_NOTICE = legacyCurationNotice("b".repeat(64), "Memory curation (m) proposes 1 operation(s):\n\n1. Rewrite a project memory entry: clearer")
+
+describe("legacy memory curation notices", () => {
+  test("withdraw from the model's history while human messages, skill notices, and the agent's own question and its answer stay", async () => {
+    const conversationId = "curation"
+    const storage = await damaged(conversationId, [
+      entry("ask", null, { kind: "user", origin: "human", content: "hello" }),
+      entry("notice", "ask", { kind: "user", origin: "system", content: FIRST_NOTICE }),
+      entry("question", "notice", calls(["q1", "ask_user"])),
+      entry("answer", "question", result("q1", "Answer: delete it")),
+      entry("done", "answer", { kind: "assistant", content: "Deleted." }),
+      entry("mixed", "done", { kind: "user", origin: "system", content: `${SKILL_NOTICE}\n\n${FIRST_NOTICE}\n\n${SECOND_NOTICE}` }),
+      entry("quoted", "mixed", { kind: "user", origin: "human", content: SECOND_NOTICE }),
+      entry("between", "quoted", { kind: "assistant", content: "That is an old notice." }),
+      entry("late", "between", { kind: "user", origin: "system", content: SECOND_NOTICE }),
+      entry("after", "late", { kind: "assistant", content: "Noted." }),
+      entry("next", "after", { kind: "user", origin: "human", content: "continue" }),
+    ])
+    const plan = await storage.correctHistory()
+    expect(plan).toMatchObject({ kind: "correct", corrections: [{ cause: "legacy-memory-curation-notices", notices: 4 }] })
+
+    const tree = new ConversationTree(storage)
+    const contents = (await tree.buildContext()).messages.map((message) => message.content)
+    expect(contents.filter((content) => typeof content === "string" && content.includes("<memory_curation>"))).toEqual([SECOND_NOTICE])
+    expect(contents).toContain(SKILL_NOTICE)
+    expect(contents).toContain("hello")
+    expect(contents).toContain("continue")
+    const branch = await storage.getActiveBranch()
+    expect(branch.map((item) => item.id)).toEqual(["ask", "notice", "question", "answer", "done", "mixed", "quoted", "between", "late", "after", "next"])
+    expect(branch.find((item) => item.id === "notice")).toMatchObject({ displayOnly: true })
+    // Hiding a notice between two assistant replies would make them meet, so it reads as an inert notice instead.
+    const late = branch.find((item) => item.id === "late")
+    expect(late?.kind === "message" && late.displayOnly !== true && typeof late.message.content === "string" && late.message.content.startsWith("<withdrawn_notice>")).toBe(true)
+    expect(JSON.stringify(conversationFacts(conversationId).filter((fact) => fact.type === "chat.entries.appended"))).toContain("Memory curation proposal aaaa")
+
+    expect(await storage.correctHistory()).toEqual({ kind: "clean" })
+    await tree.dispose()
+  })
+
+  test("are corrected in a workspace that an earlier correction pass already settled", async () => {
+    (await damaged("settled", [
+      entry("ask", null, { kind: "user", origin: "human", content: "hello" }),
+      entry("notice", "ask", { kind: "user", origin: "system", content: FIRST_NOTICE }),
+    ])).dispose()
+    store.append({ aggregateId: "workspace", sessionId: "workspace", timestamp: Date.now(), type: "workspace.facts.checked", version: 1, actor: "flywheel", payload: { migrationId: "conversation-history-correction" } })
+    const pass = startHistoryCorrectionPass({ dbFile: resolveEventStoreDbFile(baseDir), store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
+    await pass.done
+    expect(conversationFacts("settled").filter((fact) => fact.type === "chat.entries.corrected")).toHaveLength(1)
   })
 })
 

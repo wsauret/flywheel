@@ -513,7 +513,7 @@ export class ConversationTreeStorage {
       await this.refresh()
       const plan = planConversationCorrection(this.state)
       if (plan.kind !== "correct") return plan
-      const result = await this.appendGuardedFacts([conversationCorrectionFact(this.conversationId, plan.correction)], expectedSeq)
+      const result = await this.appendGuardedFacts(plan.corrections.map((correction) => conversationCorrectionFact(this.conversationId, correction)), expectedSeq)
       if (result.kind === "conflict") continue
       for (const event of result.events) this.state = await this.projection.apply(event)
       return plan

@@ -182,6 +182,9 @@ export const CONVERSATION_CORRECTION_CAUSES = [
   // The results of one closed exchange do not match its calls: a call
   // without a result, a result for no call, or a second result for a call.
   "unmatched-tool-results",
+  // A hidden automatic memory curation notice that builds of 2026-12-06
+  // delivered, which directs the agent to ask the person about a proposal.
+  "legacy-memory-curation-notices",
 ] as const
 
 /** The one correction of stored conversation damage (ARCH-SUBSTRATE-048,

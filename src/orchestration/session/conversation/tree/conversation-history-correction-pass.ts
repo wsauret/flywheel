@@ -7,8 +7,11 @@ import { ConversationTreeStorage } from "./conversation-tree-storage.js"
 
 const log = Log.create({ service: "conversation-history-correction" })
 
-/** The pass's name in its `workspace.facts.checked` watermark. */
-export const HISTORY_CORRECTION_PASS_ID = "conversation-history-correction"
+/** The pass's name in its `workspace.facts.checked` watermark. It names the
+ *  newest set of damage marks, so a workspace that an earlier set settled is
+ *  scanned again once: the legacy memory curation notices were added on
+ *  2026-12-06. */
+export const HISTORY_CORRECTION_PASS_ID = "conversation-history-correction-v2"
 const WORKSPACE_AGGREGATE_ID = "workspace"
 const CONVERSATION_PREFIX = "conversation:"
 
@@ -189,9 +192,9 @@ async function selectCandidates(dbFile: string, after: number, head: number, sig
 }
 
 /** The text marks of damage that select a candidate: an interrupted result,
- *  and each gap reason that a writer before 2026-11-30 lowered an exchange
- *  into. */
-const DAMAGE_MARKS = `(payload like '%"interrupted":true%' or payload like '%conversationHistoryGap reason=%orphan tool results%' or payload like '%conversationHistoryGap reason=%mismatched tool exchange%')`
+ *  each gap reason that a writer before 2026-11-30 lowered an exchange into,
+ *  and the envelope of a memory curation notice of 2026-12-06. */
+const DAMAGE_MARKS = `(payload like '%"interrupted":true%' or payload like '%conversationHistoryGap reason=%orphan tool results%' or payload like '%conversationHistoryGap reason=%mismatched tool exchange%' or payload like '%<memory_curation>%')`
 
 /** A deleted session's history is never read again (delete is an action,
  *  ARCH-SESSIONS-003), and the store refuses its writes, so it is never a
@@ -264,9 +267,11 @@ async function correctConversation(
         log.info("conversation history corrected", {
           conversationId: candidate.conversationId,
           sessionId: candidate.sessionId,
-          cause: plan.correction.cause,
-          exchanges: plan.correction.exchanges,
-          entries: plan.correction.entries.length,
+          corrections: plan.corrections.map((correction) => ({
+            cause: correction.cause,
+            entries: correction.entries.length,
+            repaired: correction.cause === "unmatched-tool-results" ? correction.exchanges : correction.notices,
+          })),
         })
         return "corrected"
       }
