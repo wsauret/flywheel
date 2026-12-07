@@ -1,0 +1,36 @@
+docs/architecture-intent/substrate.md
+  h_4b47e9e4a8b456 138,239-243
+src/orchestration/app-service/project-state/project-state-channel.ts
+  h_4b47e9e4a8b456 14,66
+src/orchestration/app-service/project-state/project-state-protocol.ts
+  h_4b47e9e4a8b456 158-184
+src/orchestration/app-service/project-state/worker/project-state-worker.ts
+  h_4b47e9e4a8b456 321-323,325,583-586,591,598
+src/orchestration/modules/subagents/history/tool-summary.ts
+  h_4b47e9e4a8b456 146-149,151,153-160
+src/orchestration/session/conversation-records/chat-descriptions.ts
+  h_4b47e9e4a8b456 2,33,37,59,66-101
+src/orchestration/session/conversation/conversation-facts.ts
+  h_4b47e9e4a8b456 281-293,295-331,335,342
+tests/unit/orchestration/app-service/project-state/project-state-channel.test.ts
+  h_4b47e9e4a8b456 186,393-408
+tests/unit/orchestration/app-service/project-state/project-state-protocol.test.ts
+  h_4b47e9e4a8b456 3,12-19
+tests/unit/orchestration/app-service/project-state/worker/project-state-worker.test.ts
+  h_4b47e9e4a8b456 463,471-480,487-497
+tests/unit/orchestration/session/conversation-records/transcript-search.test.ts
+  h_4b47e9e4a8b456 10-11,65,255-275
+tests/unit/orchestration/session/conversation-tree-fork.test.ts
+  h_4b47e9e4a8b456 12-14,49,52,151-197
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "dbb8c7be02c3af56ecc3550ea35ea2f50978f5c0",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
