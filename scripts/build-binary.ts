@@ -144,6 +144,9 @@ const bundleResult = await (async () => {
       plugins: [solidPlugin],
       conditions: ["browser"],
       define: {
+        // Bun's bundler adds the `development` export condition unless
+        // NODE_ENV is production, which would ship Solid's dev build.
+        "process.env.NODE_ENV": JSON.stringify("production"),
         "process.env.FLYWHEEL_APP_VERSION": JSON.stringify(packageVersion),
         // The target this build is for, which `buildPlatformArch` states. A
         // musl build is told it is one here; nothing at runtime detects it.

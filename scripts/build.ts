@@ -19,6 +19,9 @@ const result = await (async () => {
       target: "bun",
       plugins: [solidPlugin],
       conditions: ["browser"],
+      // Bun's bundler adds the `development` export condition unless
+      // NODE_ENV is production, which would bundle Solid's dev build.
+      define: { "process.env.NODE_ENV": JSON.stringify("production") },
     })
   } finally {
     await restorePatchedFiles(opentuiPatchOriginals)

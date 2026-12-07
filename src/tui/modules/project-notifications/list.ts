@@ -1,3 +1,4 @@
+import { createRoot } from "solid-js"
 import { createKeyedListSelection } from "../../hooks/overlays/modals/create-keyed-list-selection.js"
 import type { DomainReader } from "../../../protocol/protocol-module.js"
 import { projectNotificationsDomain, type ProjectNotificationAction, type ProjectNotificationEpisode, visibleNotifications } from "../../../protocol/modules/project-notifications.js"
@@ -7,8 +8,9 @@ import type { TuiSurfaceHost } from "../../tui-module.js"
 /** The list state the modal and its key handler share: one cursor over the
  *  visible episodes of the session's view. Module-scoped because the host
  *  binds the key handler once and the modal mounts per open; both read the
- *  same reader, so neither holds a copy of the rows. */
-const selection = createKeyedListSelection()
+ *  same reader, so neither holds a copy of the rows. Its root lives as long
+ *  as the process, so it is never disposed. */
+const selection = createRoot(() => createKeyedListSelection())
 export const notificationNavigationRevision = selection.revision
 
 export function visibleRows(read: DomainReader): readonly ProjectNotificationEpisode[] | undefined {
