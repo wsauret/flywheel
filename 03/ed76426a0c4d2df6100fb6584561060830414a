@@ -1,0 +1,192 @@
+README.md
+  h_4b47e9e4a8b456 88
+docs/architecture-intent/learning.md
+  h_4b47e9e4a8b456 32,36,130-141
+docs/architecture-intent/tools.md
+  h_4b47e9e4a8b456 63
+docs/architecture-intent/workflows.md
+  h_4b47e9e4a8b456 165
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 599,631
+scripts/architecture-allowlist.ts
+  h_4b47e9e4a8b456 26-27
+src/infra/substrate/file-mutations/not-applied-files.ts
+  h_4b47e9e4a8b456 25
+src/orchestration/agent-runtime/tools/bash/private-copy/bash-project-mutation.ts
+  h_4b47e9e4a8b456 452
+src/orchestration/agent-runtime/tools/edit/file-edit-tool-adapter.ts
+  h_4b47e9e4a8b456 76,120,231
+src/orchestration/agent-runtime/tools/file-edits/file-edit-operation.ts
+  h_4b47e9e4a8b456 12,40,97-98,100
+src/orchestration/agent-runtime/tools/file-edits/retained-file-edit-host.ts
+  h_4b47e9e4a8b456 3,112
+src/orchestration/app-service/account/connections/runtime-protocol-socket-server.ts
+  h_4b47e9e4a8b456 29,71,89
+src/orchestration/app-service/background/runtime-background-worker.ts
+  h_4b47e9e4a8b456 19
+src/orchestration/app-service/mutations/chat-mutations.ts
+  h_4b47e9e4a8b456 38
+src/orchestration/app-service/mutations/mutation-handler.ts
+  h_4b47e9e4a8b456 64
+src/orchestration/app-service/supervisor/actor/session-runtime-actor-types.ts
+  h_4b47e9e4a8b456 74,139
+src/orchestration/app-service/supervisor/actor/session-runtime-actor.ts
+  h_4b47e9e4a8b456 768
+src/orchestration/app-service/supervisor/runtime-supervisor.ts
+  h_4b47e9e4a8b456 661
+src/orchestration/session/file-mutations/file-mutation-fact-writers.ts
+  h_4b47e9e4a8b456 71,73
+src/orchestration/session/metadata/catalog/session-file-edits.ts
+  h_4b47e9e4a8b456 1,9-33,36,38-42,46-65,68-75,78-79,81,84-86,88,92,95,100,105-106,109-120,123,128,153,157,174,176-177,183-189,194-200,202
+src/orchestration/session/metadata/catalog/session-subtree.ts
+  h_4b47e9e4a8b456 2,8-9,58,71-72,75
+src/orchestration/session/metadata/catalog/session-summary-index-sql.ts
+  h_4b47e9e4a8b456 242-245
+src/orchestration/workflow-host/attempt/artifact-context.ts
+  h_4b47e9e4a8b456 3,16,149,179,182-183,214-215,226,238,408-409,412
+src/protocol/client/chat/transcript/file-change-body.ts
+  h_4b47e9e4a8b456 16-19,227-249,295,303
+src/protocol/client/host/editor-host.ts
+  h_4b47e9e4a8b456 1,63
+src/protocol/client/host/host-contract.ts
+  h_4b47e9e4a8b456 112-114
+src/protocol/client/session/session-work-files.ts
+  h_4b47e9e4a8b456 1-7,9,15
+src/protocol/commands/command-catalog-protocol-types.ts
+  h_4b47e9e4a8b456 27
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 327-331,333
+src/protocol/runtime/runtime-ui-protocol-types.ts
+  h_4b47e9e4a8b456 32
+src/protocol/session/mutation-evidence-window.ts
+  h_4b47e9e4a8b456 3
+src/tui/components/composer/frame/composer-border-labels.tsx
+  h_4b47e9e4a8b456 37,112,115
+src/tui/components/composer/frame/composer-border-layout.ts
+  h_4b47e9e4a8b456 84-85,143
+src/tui/hooks/overlays/create-modals.tsx
+  h_4b47e9e4a8b456 25,34,158,534
+src/tui/hooks/state/shell-state.ts
+  h_4b47e9e4a8b456 227,721
+src/tui/hooks/state/start-when-ready.ts
+  h_4b47e9e4a8b456 1,3-4
+src/workflows/docs/commands.md
+  h_4b47e9e4a8b456 24
+tests/fixtures/runtime-supervisor-fixtures.ts
+  h_4b47e9e4a8b456 194
+tests/unit/infra/substrate/session-content.test.ts
+  h_4b47e9e4a8b456 156
+tests/unit/orchestration/agent-runtime/tools/edit/file-edit-operation.test.ts
+  h_4b47e9e4a8b456 107,248,278
+tests/unit/orchestration/app-service/app-service-background-lane.test.ts
+  h_4b47e9e4a8b456 13
+tests/unit/orchestration/app-service/definitions/commands/kernel-commands.test.ts
+  h_4b47e9e4a8b456 31
+tests/unit/orchestration/app-service/project-control-client-history-routing.test.ts
+  h_4b47e9e4a8b456 15-18,44-45,58,83,163,210-211,223,227
+tests/unit/orchestration/app-service/project-control-settlement.test.ts
+  h_4b47e9e4a8b456 103
+tests/unit/orchestration/app-service/project-control-updates.test.ts
+  h_4b47e9e4a8b456 45
+tests/unit/orchestration/app-service/project-state/project-execution-state.test.ts
+  h_4b47e9e4a8b456 18,99-100
+tests/unit/orchestration/app-service/projections/output/frontend-output-blocks.test.ts
+  h_4b47e9e4a8b456 45,47
+tests/unit/orchestration/app-service/projections/runtime-ui-patch-sequencer.test.ts
+  h_4b47e9e4a8b456 155
+tests/unit/orchestration/app-service/runtime-supervisor-mailbox.test.ts
+  h_4b47e9e4a8b456 619-642
+tests/unit/orchestration/app-service/runtime/app-service-logging.test.ts
+  h_4b47e9e4a8b456 33,56
+tests/unit/orchestration/app-service/transcript-group-children.test.ts
+  h_4b47e9e4a8b456 407,421
+tests/unit/orchestration/headless-chat.test.ts
+  h_4b47e9e4a8b456 47
+tests/unit/orchestration/session/file-mutations/file-mutation-recovery.test.ts
+  h_4b47e9e4a8b456 123,129,134
+tests/unit/orchestration/session/history/mutation-evidence-recovery.test.ts
+  h_4b47e9e4a8b456 17,176,216
+tests/unit/orchestration/session/metadata/catalog/session-file-edits.test.ts
+  h_4b47e9e4a8b456 2,6-11,22-37,50-53,55,58,62-66,68-70,73-77,81-92,95-100,102-115,117-138,140-142
+tests/unit/orchestration/session/transcript-auxiliary-cursors.test.ts
+  h_4b47e9e4a8b456 13,197
+tests/unit/protocol/client/chat/transcript/file-change-body.test.ts
+  h_4b47e9e4a8b456 115,261-262,267,270
+tests/unit/protocol/client/runtime/connection.test.ts
+  h_4b47e9e4a8b456 60
+tests/unit/protocol/client/runtime/runtime-event-intake.test.ts
+  h_4b47e9e4a8b456 6,10,13,19-20,27,37,91-92,98-99,106,113,122,129,136-138,153
+tests/unit/protocol/runtime-ui-patch-fixtures.ts
+  h_4b47e9e4a8b456 48
+tests/unit/tui/components/composer/frame/prompt-border-layout.test.ts
+  h_4b47e9e4a8b456 37,47-48
+tests/unit/tui/hooks/overlays/modal-source-coherence.test.ts
+  h_4b47e9e4a8b456 15-17
+tests/unit/tui/hooks/state/start-when-ready.test.ts
+  h_4b47e9e4a8b456 1,3,5-6,10,13,18-19,23-27,30,33,36,39,42,44,48
+tests/unit/tui/transcript/output-blocks/tools/bash-output-row.test.ts
+  h_4b47e9e4a8b456 167
+vscode/README.md
+  h_4b47e9e4a8b456 21
+vscode/docs/about-flywheel.md
+  h_4b47e9e4a8b456 22
+vscode/src/catalog-commands.ts
+  h_4b47e9e4a8b456 7
+vscode/src/webview/chat-view.test.ts
+  h_4b47e9e4a8b456 33-34,49-50,62,73,77,85,95-101,104-109,133,151,224,239,254,265-266,269-278,281,283-287,289-290,294,317,341,343,348
+vscode/src/webview/chat-view.ts
+  h_4b47e9e4a8b456 3,5,11,13-14,25,45-46,54-56,71
+vscode/src/webview/panel-mount.ts
+  h_4b47e9e4a8b456 6,22,24,32-33,36-37,56,62-63,110-111,114,173,176,189
+vscode/src/webview/socket-bridge.ts
+  h_4b47e9e4a8b456 23
+vscode/walkthroughs/what.md
+  h_4b47e9e4a8b456 23
+website/src/pages/index.astro
+  h_4b47e9e4a8b456 112
+webview/src/app/app.tsx
+  h_4b47e9e4a8b456 580
+webview/src/app/composer/composer-submission-fixture.tsx
+  h_4b47e9e4a8b456 105
+webview/src/app/controls/control-css.test.ts
+  h_4b47e9e4a8b456 20,36,57
+webview/src/app/screens/workspace-navigation.test.ts
+  h_4b47e9e4a8b456 12,33-34,37,44
+webview/src/app/transcript/blocks/agents/agent-group-controls.test.ts
+  h_4b47e9e4a8b456 5
+webview/src/app/transcript/blocks/text/file-diff.tsx
+  h_4b47e9e4a8b456 247
+webview/src/app/transcript/reader-expansion-scroll.test.ts
+  h_4b47e9e4a8b456 63
+webview/src/app/transcript/render-ownership-loader-fixture.ts
+  h_4b47e9e4a8b456 32
+webview/src/app/transcript/render-ownership.test.ts
+  h_4b47e9e4a8b456 9
+webview/src/app/transcript/transcript.tsx
+  h_4b47e9e4a8b456 562
+webview/src/client/actions.ts
+  h_4b47e9e4a8b456 140,394
+webview/src/client/input/touch-activation.test.ts
+  h_4b47e9e4a8b456 117,123
+webview/src/client/session/residents/session-residents.ts
+  h_4b47e9e4a8b456 68
+webview/src/client/session/residents/turn-folds.ts
+  h_4b47e9e4a8b456 5,124
+webview/src/host.ts
+  h_4b47e9e4a8b456 6,18-19
+webview/src/styles/base.css
+  h_4b47e9e4a8b456 60,74,83
+webview/src/styles/composer.css
+  h_4b47e9e4a8b456 147,153,158
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "03ed76426a0c4d2df6100fb6584561060830414a",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
