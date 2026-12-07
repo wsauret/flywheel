@@ -1,0 +1,22 @@
+src/orchestration/session/conversation/conversation-facts.ts
+  h_4b47e9e4a8b456 185-187
+src/orchestration/session/conversation/tree/conversation-history-correction-pass.ts
+  h_4b47e9e4a8b456 10-14,195-197,270-274
+src/orchestration/session/conversation/tree/conversation-history-correction.ts
+  h_4b47e9e4a8b456 61,63-64,68-72,75-77,80,96-204,221,249,255,304-305
+src/orchestration/session/conversation/tree/conversation-tree-storage.ts
+  h_4b47e9e4a8b456 516
+tests/unit/orchestration/session/conversation/tree/conversation-history-correction.test.ts
+  h_4b47e9e4a8b456 114,214-280
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "84c6efa8f386ed8535f820dd2ec5ea1d3e1d754b",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
