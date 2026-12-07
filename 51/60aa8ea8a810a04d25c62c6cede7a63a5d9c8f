@@ -1,0 +1,56 @@
+docs/architecture-intent/learning.md
+  h_4b47e9e4a8b456 133,135,139,142-147
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 613,615,617,619,623-626
+src/orchestration/modules/learning/config.ts
+  h_4b47e9e4a8b456 9,18
+src/orchestration/modules/learning/curation/memory-curation-apply.ts
+  h_4b47e9e4a8b456 2,6-14,19,23-25,28-29,35-36,39-41,49,56-58,66-71,75,77-80,82-85,87-97,101-102,104-105,107,112,118,129-134,141-142,153,157
+src/orchestration/modules/learning/curation/memory-curation-contract.ts
+  h_4b47e9e4a8b456 71-73
+src/orchestration/modules/learning/curation/memory-curation.ts
+  h_4b47e9e4a8b456 2,6-8,142-148,154,159-163
+src/orchestration/modules/learning/curation/memory-journal.ts
+  h_4b47e9e4a8b456 6-8,42,48-56,71-72,79-80,109-111,119,174,193
+src/orchestration/modules/learning/curation/memory-maintenance.ts
+  h_4b47e9e4a8b456 1-129
+src/orchestration/modules/learning/memory-write.ts
+  h_4b47e9e4a8b456 1-108
+src/orchestration/modules/learning/review/chat-curation.ts
+  h_4b47e9e4a8b456 6-8,18-20,22,28-30,37,39,50-69,92-93,95,101-102,114
+src/orchestration/modules/learning/review/chat-review.ts
+  h_4b47e9e4a8b456 4,51
+src/orchestration/modules/learning/review/reconciliation.ts
+  h_4b47e9e4a8b456 7-8,21,63-64,129,138,159-162,166,169-171
+src/orchestration/modules/learning/tools/memory.ts
+  h_4b47e9e4a8b456 16,101,175,197,205-213,218-222,227,233-234,236-238,325-326,342
+src/workflows/docs/configuration.md
+  h_4b47e9e4a8b456 1340
+src/workflows/learning/memory/memory-facts.ts
+  h_4b47e9e4a8b456 11-13,16
+tests/unit/orchestration/modules/learning/curation/memory-curation-apply.test.ts
+  h_4b47e9e4a8b456 7,12,44,48,64,66,83,85,93,99-107,109-119,121-123,126,129-133,135-140,142-143,145-146
+tests/unit/orchestration/modules/learning/curation/memory-curation.test.ts
+  h_4b47e9e4a8b456 159
+tests/unit/orchestration/modules/learning/curation/memory-journal.test.ts
+  h_4b47e9e4a8b456 96-111
+tests/unit/orchestration/modules/learning/curation/memory-maintenance.test.ts
+  h_4b47e9e4a8b456 1-167
+tests/unit/orchestration/modules/learning/review/chat-review-recommendation.test.ts
+  h_4b47e9e4a8b456 206,216-217,220,222-224,227
+tests/unit/orchestration/modules/learning/review/reconciliation.test.ts
+  h_4b47e9e4a8b456 133,145,149-151,155,157,159-160
+tests/unit/orchestration/modules/learning/tools/memory-tool.test.ts
+  h_4b47e9e4a8b456 2,6-11,522-597
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "5160aa8ea8a810a04d25c62c6cede7a63a5d9c8f",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
