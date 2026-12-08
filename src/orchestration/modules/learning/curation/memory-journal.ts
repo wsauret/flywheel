@@ -11,7 +11,8 @@
 
 import type { LearningScope } from "../../../../infra/definitions/learning/learning-scope.js"
 import { LEARNING_REACHES } from "../../../../infra/definitions/learning/learning-scope.js"
-import type { AsyncEventReadSurface } from "../../../../infra/substrate/store/event-store-types.js"
+import { Log } from "../../../../infra/diagnostics/log.js"
+import type { AsyncEventReadSurface, StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
 import { createEventProjection, parseProjectionFact } from "../../../../infra/substrate/projection/event-projection.js"
 import { heldProjection } from "../../../../infra/substrate/projection/projection-registry.js"
 import type { MemoryCurationProposedFact, MemoryCurationReason, MemoryWrittenFact } from "../../../../workflows/learning/memory/memory-facts.js"
@@ -83,6 +84,25 @@ export class MemoryJournal {
 
 const JOURNAL_FACT_TYPES = ["memory.written", "memory.curation.proposed", "skill.review.completed"] as const
 
+const log = Log.create({ service: "memory-journal" })
+
+/** Facts already reported, so a journal that folds again after an eviction
+ *  does not report the same fact twice in one process. */
+const reportedUnreadable = new Set<string>()
+
+/** An unreadable fact keeps its bytes and folds as if it were absent
+ *  (ARCH-SUBSTRATE-013): an unreadable proposal is no curation marker, so its
+ *  stores can be curated once more, and an unreadable write is no history row
+ *  and no write count. One such fact never stops the history or the curation
+ *  triggers of the whole project. */
+function skipUnreadable(journal: MemoryJournal, event: StoredFact): MemoryJournal {
+  if (!reportedUnreadable.has(event.id)) {
+    reportedUnreadable.add(event.id)
+    log.warn("memory journal fact skipped", { sessionId: event.sessionId, eventId: event.id, eventType: event.type, eventVersion: event.version, position: event.position })
+  }
+  return journal
+}
+
 /** The one held journal of the project whose store `reader` reads. */
 export function memoryJournal(reader: AsyncEventReadSurface) {
   return heldProjection(reader, "learning-memory-journal", () => createEventProjection(reader, {
@@ -99,6 +119,7 @@ export function memoryJournal(reader: AsyncEventReadSurface) {
       }
       return journal
     },
+    reduceUnreadableFact: skipUnreadable,
   }))
 }
 

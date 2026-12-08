@@ -71,6 +71,25 @@ describe("memory history", () => {
     expect(rows.map((row) => row.kind)).toEqual(["write", "gap"])
   })
 
+  it("skips a fact it cannot read and keeps folding the facts after it", async () => {
+    // A development build before the first release of curation proposals
+    // recorded each entry as its bare text, with no sha256.
+    store.append({
+      aggregateId: "session:s1", type: "memory.curation.proposed", version: 1, timestamp: Date.now(), actor: "agent", sessionId: "s1",
+      payload: {
+        proposalId: hash(998), sessionId: "s1", trigger: { kind: "automatic", reasons: [{ target: "project", reason: "fill" }] }, model: "m", inputs: input(1).identities,
+        result: { kind: "proposed", operations: [{ kind: "rewrite", target: "project", entry: "Use bun.", content: "Use Bun.", reason: "Casing." }] },
+      },
+    })
+    await write("project", 1, 2, ["Prefers tabs."])
+    await propose(input(2).identities)
+
+    const journal = await memoryJournal(asAsyncEventReadSurface(store)).replay()
+
+    expect(memoryHistoryRows(journal).map((row) => row.kind)).toEqual(["proposal", "write", "gap"])
+    expect(journal.latestProposal?.proposal.proposalId).toBe(hash(999))
+  })
+
   it("filters proposals by the store their operations touch", async () => {
     await propose(input(1).identities, { kind: "proposed", operations: [{ kind: "delete", target: "project", entry: { content: "Use bun.", sha256: hash(3) }, reason: "Stale." }] })
     await propose(input(1).identities)
