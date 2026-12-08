@@ -89,6 +89,19 @@ export const RuntimeClientDiagnosticSchema = Schema.Union([
     cursor: RuntimeCursorDescriptorSchema,
     payloadKind: Schema.String,
   }),
+  /** One record for each transcript rejoin that failed or that a person
+   *  waited on: what asked for it, how long it waited behind earlier reads,
+   *  how long its reads ran, and the most live patches it held. */
+  Schema.Struct({
+    kind: Schema.Literal("transcript_rejoin"),
+    sessionId: Schema.String.check(Schema.isMaxLength(128)),
+    cause: Schema.Literals(["attach", "repair", "latest", "repave"]),
+    outcome: Schema.Literals(["failed", "installed", "merged", "seeded"]),
+    queueWaitMs: InputCount,
+    reads: InputCount,
+    readMs: InputCount,
+    heldPatches: InputCount,
+  }),
   /** One record for each lane a client opens: how the previous lane ended
    *  and where the time to this one went. Durations and kinds only. */
   Schema.Struct({

@@ -6,6 +6,7 @@ import { outputCursor } from "../../../../../../src/protocol/transcript/output-p
 import { createTranscriptStore, type TranscriptChange } from "../../../../../../src/protocol/client/chat/transcript/transcript-store.js"
 import { RuntimeLaneLost } from "../../../../../../src/protocol/client/runtime/connection-failures.js"
 import { blockIdentity } from "../../../../../../src/protocol/transcript/block-identity.js"
+import type { FrontendOutputBlock } from "../../../../../../src/protocol/runtime/app-service-types.js"
 import { SESSION, textBlock, toolBlock, fakeConnection, deltaPatch, settle, type WindowSpec } from "./_transcript-store-fixtures.js"
 
 // The reader's identities survive recovery; only following or explicit
@@ -523,38 +524,40 @@ describe("transcript store rejoin", () => {
     } finally { store.dispose(); jest.useRealTimers() }
   })
 
-  // A rejoin queued behind another read unanchors the intake, but that earlier
-  // read seeds it again before the rejoin read goes out. A gap held over that
-  // seed can open on a patch the rejoin read does not cover, so its deadline
-  // must still ask for one more read rather than wait on the rejoin.
-  test("a gap held over an earlier read's seed while a queued rejoin reads still recovers every patch", async () => {
-    const around = Promise.withResolvers<WindowSpec>()
-    const rejoinRead = Promise.withResolvers<WindowSpec>()
-    const fake = fakeConnection({ windows: [
-      { blocks: [textBlock("a")], startBlockIndex: 0, totalBlocks: 1, snapshotPosition: 100 },
-      around.promise,
-      rejoinRead.promise,
-      { blocks: ["a", "b", "c", "d"].map((id) => textBlock(id)), startBlockIndex: 0, totalBlocks: 4, snapshotPosition: 202 },
-    ] })
-    const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION })
+  // A reload queued behind a slow page keeps live output applying to the
+  // seeded window, so a gap that opens then is the seeded window's gap. The
+  // reload's read may answer from before it or never run, so the gap's
+  // deadline still asks for its own repair rather than wait on the reload.
+  test("a gap that opens while a reload waits behind a slow page still asks for its repair at the deadline", async () => {
+    const page = Promise.withResolvers<{ blocks: FrontendOutputBlock[]; startBlockIndex: number; hasBefore?: boolean }>()
+    const fake = fakeConnection({
+      windows: [
+        { blocks: [textBlock("a")], startBlockIndex: 4, totalBlocks: 5, hasBefore: true, snapshotPosition: 100 },
+        { blocks: ["a", "b", "c"].map((id) => textBlock(id)), startBlockIndex: 4, totalBlocks: 7, hasBefore: true, snapshotPosition: 102 },
+      ],
+      ranges: [page.promise],
+    })
+    let recoveries = 0
+    const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION, onDiagnostic: (message) => { if (message === "transcript recovering") recoveries += 1 } })
     try {
       await settle()
-      const opening = store.openAround("entry-elsewhere")
-      fake.emit({ type: "patch", patch: { cursor: outputCursor(SESSION), position: 150, prevPosition: 0, payload: { kind: "runtime.invalidate", reason: "overflow" } } })
-      around.resolve({ blocks: [textBlock("a"), textBlock("b")], startBlockIndex: 0, totalBlocks: 2, snapshotPosition: 200 })
-      await opening
-      await settle()
+      const paging = store.loadOlder()
+      const refreshing = store.refresh()
       jest.useFakeTimers()
-      // Position 201 never reaches this client.
-      fake.emit({ type: "patch", patch: deltaPatch(202, 201, 3, textBlock("d")) })
+      // Position 101 never reaches this client.
+      fake.emit({ type: "patch", patch: deltaPatch(102, 101, 6, textBlock("c")) })
+      assert.equal(store.windowCurrent, true, "the queued reload holds nothing")
       jest.advanceTimersByTime(2_000)
-      fake.emit({ type: "patch", patch: deltaPatch(203, 202, 4, textBlock("e")) })
-      rejoinRead.resolve({ blocks: ["a", "b", "c"].map((id) => textBlock(id)), startBlockIndex: 0, totalBlocks: 3, snapshotPosition: 201 })
+      assert.equal(recoveries, 1)
+      assert.equal(store.windowCurrent, false)
+      jest.useRealTimers()
+      page.resolve({ blocks: [textBlock("z")], startBlockIndex: 3, hasBefore: true })
+      await paging
+      await refreshing
       await settle()
-      await settle()
-      assert.deepEqual(store.view.blocks, ["a", "b", "c", "d", "e"].map((id) => textBlock(id)))
-      assert.equal(store.view.appliedOutputPosition, 203)
-      assert.equal(fake.windowCalls, 4)
+      assert.deepEqual(store.view.blocks.slice(-3), ["a", "b", "c"].map((id) => textBlock(id)))
+      assert.equal(store.view.appliedOutputPosition, 102)
+      assert.equal(fake.windowCalls, 2, "the reload and the repair share one read")
     } finally { store.dispose(); jest.useRealTimers() }
   })
 })

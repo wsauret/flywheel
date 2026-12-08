@@ -33,12 +33,25 @@ function submissionsOf(deps: Omit<ChatSubmissionsDeps, "lanes">) {
 const drainMicrotasks = async () => { for (let turn = 0; turn < 10; turn++) await Promise.resolve() }
 
 describe("shared chat submissions", () => {
+  it("output that carries a message past the window marks its entry as the runtime shows it, and a refusal after it still returns the message for editing", async () => {
+    const answer = Promise.withResolvers<ChatSubmissionResult>()
+    const submissions = submissionsOf({ dispatch: () => answer.promise })
+    const sending = submissions.send("s", { text: "unsaved" })
+    const id = submissions.pending("s")[0]!.id
+    // The runtime shows a cold chat's first message before it saves it.
+    submissions.observe("s", [{ kind: "userMessage", id: "person", content: "unsaved", timestamp: 0, pending: false, injected: false, submissionIds: [id] }], WHOLE, "carried")
+    expect(submissions.pending("s").map((entry) => [entry.id, entry.carried])).toEqual([[id, { pending: false }]])
+    answer.resolve({ ok: false, error: "The message was not saved" })
+    await sending
+    expect(submissions.pending("s").map((entry) => [entry.delivery.kind, entry.carried])).toEqual([["failed", undefined]])
+    expect(submissions.recallLocal("s")).toEqual({ kind: "input", input: { text: "unsaved" } })
+  })
   it("a parent return notice retires the child's accepted local submission even without winning its claim", async () => {
     const submissions = createChatSubmissions({ lanes: testLanes(), dispatch: async () => ({ ok: true }), now: () => 1 })
     await submissions.send("child", { text: "unread" })
     expect(submissions.pending("child")).toHaveLength(1)
     const id = submissions.pending("child")[0]!.id
-    submissions.observe("parent", [{ kind: "system", id: `returned-input:child:person:${id}`, message: "Child finished", timestamp: 2 }], WHOLE)
+    submissions.observe("parent", [{ kind: "system", id: `returned-input:child:person:${id}`, message: "Child finished", timestamp: 2 }], WHOLE, "deltas")
     expect(submissions.pending("child")).toEqual([])
   })
   for (const claim of ["claimed", "no_match"] as const) it(`only the sender claims after queued delivery and retires ownership when the claim is ${claim}`, async () => {
@@ -46,7 +59,7 @@ describe("shared chat submissions", () => {
     const submissions = submissionsOf({ dispatch: async (_sessionId, input) => ({ ok: true, confirmedSubmissionIds: input.submissionIds, inTranscript: true }) })
     await submissions.send("child", { text: "unread" })
     const id = submissions.pending("child")[0]!.id
-    submissions.observe("child", [{ kind: "userMessage", id: "queued-child-message", content: "unread", timestamp: 0, pending: true, injected: false, submissionIds: [id] }], WHOLE)
+    submissions.observe("child", [{ kind: "userMessage", id: "queued-child-message", content: "unread", timestamp: 0, pending: true, injected: false, submissionIds: [id] }], WHOLE, "deltas")
     expect(submissions.pending("child")).toEqual([])
     expect(submissions.ownsSubmission(id)).toBe(true)
     const requests: PromiseWithResolvers<ClaimComposerReturnsResult>[] = []
@@ -69,7 +82,7 @@ describe("shared chat submissions", () => {
     await drainMicrotasks()
     expect(otherClaims).toBe(0)
     coordinator.observe("parent", returned)
-    submissions.observe("parent", adoptedBlocks(returned), WHOLE)
+    submissions.observe("parent", adoptedBlocks(returned), WHOLE, "deltas")
     expect(submissions.pending("child")).toEqual([])
     expect(submissions.ownsSubmission(id)).toBe(true)
     await drainMicrotasks()
@@ -120,13 +133,13 @@ describe("shared chat submissions", () => {
     await submissions.send("s", { text: "hello" })
     const id = submissions.pending("s")[0]!.id
     const message = { kind: "userMessage" as const, id: "server", content: "hello", timestamp: 0, pending: false, injected: false, submissionIds: [id] }
-    submissions.observe("s", adoptedBlocks({ kind: "deltas", structural: false, streamingChanged: false, replaced: [{ localIndex: 0, prior: undefined, next: message, appendedText: "o" }] }), WHOLE)
-    submissions.observe("s", adoptedBlocks({ kind: "status" }), WHOLE)
+    submissions.observe("s", adoptedBlocks({ kind: "deltas", structural: false, streamingChanged: false, replaced: [{ localIndex: 0, prior: undefined, next: message, appendedText: "o" }] }), WHOLE, "deltas")
+    submissions.observe("s", adoptedBlocks({ kind: "status" }), WHOLE, "deltas")
     expect(submissions.pending("s")).toHaveLength(1)
-    submissions.observe("s", [{ ...message, pending: true }], WHOLE)
+    submissions.observe("s", [{ ...message, pending: true }], WHOLE, "deltas")
     expect(submissions.pending("s")).toHaveLength(0)
     expect(submissions.ownsSubmission(id)).toBe(true)
-    submissions.observe("s", adoptedBlocks({ kind: "window", reason: "merge", adopted: [message] }), WHOLE)
+    submissions.observe("s", adoptedBlocks({ kind: "window", reason: "merge", adopted: [message] }), WHOLE, "deltas")
     expect(submissions.pending("s")).toHaveLength(0)
     expect(submissions.ownsSubmission(id)).toBe(false)
   })
@@ -139,7 +152,7 @@ describe("shared chat submissions", () => {
     await submissions.send("other", { text: "same" })
     const ids = submissions.pending("s").slice(0, 2).map((entry) => entry.id)
     const retainedId = submissions.pending("s")[2]!.id
-    submissions.observe("s", ids.map((id) => ({ kind: "userMessage", id: `queued:${id}`, content: "same", timestamp: 0, pending: true, injected: false, submissionIds: [id] })), WHOLE)
+    submissions.observe("s", ids.map((id) => ({ kind: "userMessage", id: `queued:${id}`, content: "same", timestamp: 0, pending: true, injected: false, submissionIds: [id] })), WHOLE, "deltas")
     expect(ids.map(submissions.ownsSubmission)).toEqual([true, true])
     const request = Promise.withResolvers<ChatInputLike | null>()
     const recalling = submissions.recallQueued("s", () => request.promise)
@@ -212,7 +225,7 @@ describe("shared chat submissions", () => {
     expect(submissions.pending("s")).toHaveLength(0)
     settle({ ok: true })
     await sending
-    submissions.observe("s", [{ kind: "userMessage", id: "server", content: "hello", timestamp: 0, pending: false, injected: false, submissionIds: [id] }], WHOLE)
+    submissions.observe("s", [{ kind: "userMessage", id: "server", content: "hello", timestamp: 0, pending: false, injected: false, submissionIds: [id] }], WHOLE, "deltas")
     expect(submissions.pending("s")).toHaveLength(0)
   })
 
@@ -225,10 +238,10 @@ describe("shared chat submissions", () => {
     const unrelated = submissions.pending("s")[2]!.id
     await submissions.send("third", { text: "same" })
     const canonical = { kind: "userMessage" as const, id: "server", content: "same", timestamp: 0, pending: false, injected: false }
-    submissions.observe("s", [canonical], WHOLE)
-    submissions.observe("other", [], { startBlockIndex: 100 })
+    submissions.observe("s", [canonical], WHOLE, "deltas")
+    submissions.observe("other", [], { startBlockIndex: 100 }, "deltas")
     expect(submissions.pending("s")).toHaveLength(3)
-    submissions.observe("other", [{ ...canonical, submissionIds: ids }], WHOLE)
+    submissions.observe("other", [{ ...canonical, submissionIds: ids }], WHOLE, "deltas")
     expect(submissions.pending("s").map((entry) => entry.id)).toEqual([unrelated])
     expect(submissions.pending("third")).toHaveLength(1)
   })
@@ -253,7 +266,7 @@ describe("shared chat submissions", () => {
     const submissions = submissionsOf({ dispatch: async () => new Promise((resolve) => { settle = resolve }) })
     const sending = submissions.send("s", { text: "accepted" })
     const id = submissions.pending("s")[0]!.id
-    submissions.observe("s", [{ kind: "userMessage", id: "server", content: "accepted", timestamp: 0, pending: false, injected: false, submissionIds: [id] }], WHOLE)
+    submissions.observe("s", [{ kind: "userMessage", id: "server", content: "accepted", timestamp: 0, pending: false, injected: false, submissionIds: [id] }], WHOLE, "deltas")
     settle({ ok: false, error: "Response lost" })
     await sending
     expect(submissions.pending("s")).toHaveLength(0)
@@ -321,9 +334,9 @@ describe("shared chat submissions", () => {
     ])
     // A window that starts at or before that position could still hold the
     // message later, so it retires nothing. Neither clock takes part.
-    for (const startBlockIndex of [null, 0, 3]) submissions.observe("s", [], { startBlockIndex })
+    for (const startBlockIndex of [null, 0, 3]) submissions.observe("s", [], { startBlockIndex }, "deltas")
     expect(texts()).toEqual(["accepted", "running", "refused"])
-    submissions.observe("s", [], { startBlockIndex: 4 })
+    submissions.observe("s", [], { startBlockIndex: 4 }, "deltas")
     // Only a dispatch the runtime accepted puts the message in its
     // transcript: a running one may not have arrived, and a refused one never will.
     expect(texts()).toEqual(["running", "refused"])
@@ -331,10 +344,10 @@ describe("shared chat submissions", () => {
     running.resolve({ ok: true })
     await Promise.resolve()
     await Promise.resolve()
-    submissions.observe("other", [], { startBlockIndex: 11 })
-    submissions.observe("s", [], { startBlockIndex: 10 })
+    submissions.observe("other", [], { startBlockIndex: 11 }, "deltas")
+    submissions.observe("s", [], { startBlockIndex: 10 }, "deltas")
     expect(texts()).toEqual(["running", "refused"])
-    submissions.observe("s", [], { startBlockIndex: 11 })
+    submissions.observe("s", [], { startBlockIndex: 11 }, "deltas")
     expect(texts()).toEqual(["refused"])
   })
 
@@ -417,7 +430,7 @@ describe("messages lost with the connection", () => {
     lanes.open()
     await drainMicrotasks()
     expect(submissions.pending("s").map((pending) => pending.delivery)).toEqual([{ kind: "accepted", position: 4 }])
-    submissions.observe("s", [{ kind: "userMessage", id: "b", content: "held for a child at rest", timestamp: 0, pending: false, injected: false, submissionIds: [entry!.id] }], WHOLE)
+    submissions.observe("s", [{ kind: "userMessage", id: "b", content: "held for a child at rest", timestamp: 0, pending: false, injected: false, submissionIds: [entry!.id] }], WHOLE, "deltas")
     expect(submissions.pending("s")).toHaveLength(0)
   })
 

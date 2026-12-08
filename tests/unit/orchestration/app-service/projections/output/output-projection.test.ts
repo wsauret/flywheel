@@ -40,10 +40,10 @@ describe("output projection", () => {
     })
     try {
       await submissions.send("flow", { text: "focus" })
-      submissions.observe("flow", [], { startBlockIndex: 0 })
+      submissions.observe("flow", [], { startBlockIndex: 0 }, "deltas")
       expect(submissions.pending("flow")).toHaveLength(1)
       const submissionIds = submissions.pending("flow")[0]?.input.submissionIds
-      submissions.observe("flow", [{ kind: "userMessage", id: "delivered", content: "focus", timestamp: 1, pending: false, injected: false, submissionIds }], { startBlockIndex: 0 })
+      submissions.observe("flow", [{ kind: "userMessage", id: "delivered", content: "focus", timestamp: 1, pending: false, injected: false, submissionIds }], { startBlockIndex: 0 }, "deltas")
       expect(submissions.pending("flow")).toHaveLength(0)
     } finally {
       submissions.dispose()

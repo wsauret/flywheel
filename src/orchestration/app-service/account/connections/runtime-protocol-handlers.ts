@@ -151,6 +151,12 @@ export function runtimeHandlers(
         DebugLog.record({ type: "runtime.client.input_responsiveness", notable: true, ...(sessionId === undefined ? {} : { sessionId }), payload: evidence })
         return
       }
+      if (diagnostic.kind === "transcript_rejoin") {
+        // The client sends only the rejoins that failed or ran slow.
+        const { kind: _kind, sessionId, ...rejoin } = diagnostic
+        DebugLog.record({ type: "transcript.rejoined", sessionId, notable: true, payload: rejoin })
+        return
+      }
       if (diagnostic.kind === "lane_attach") {
         const { kind: _kind, ...timing } = diagnostic
         DebugLog.record({ type: "runtime.client.lane_attached", payload: timing })

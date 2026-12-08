@@ -419,7 +419,7 @@ export function OutputWindow(props: OutputWindowProps) {
               </Index>
               <Index each={props.localSubmissions}>
                 {(entry) => <UserMessageBlock
-                  block={{ kind: "userMessage", id: entry().id, content: entry().input.invocation?.args ?? entry().input.text, timestamp: entry().timestamp, pending: true, injected: false, images: chatInputImages(entry().input) }}
+                  block={{ kind: "userMessage", id: entry().id, content: entry().input.invocation?.args ?? entry().input.text, timestamp: entry().timestamp, pending: entry().carried?.pending ?? true, injected: false, images: chatInputImages(entry().input) }}
                   deliveryUnconfirmed={undeliveredNotice(entry().delivery) !== undefined}
                 />}
               </Index>

@@ -80,7 +80,7 @@ describe("child session viewer input owner", () => {
       expect(input.text()).toBe("")
       const queued = { kind: "userMessage" as const, id: `person:${id}`, content: submitted.text, timestamp: 1, pending: true, injected: false, submissionIds: [id] }
       setTranscript(transcriptOf([queued]))
-      submissions.observe("child", [queued], { startBlockIndex: 0 })
+      submissions.observe("child", [queued], { startBlockIndex: 0 }, "deltas")
       await render.flush()
       expect(render.captureCharFrame().match(/unread guidance/g)).toHaveLength(1)
       const appended: string[] = []

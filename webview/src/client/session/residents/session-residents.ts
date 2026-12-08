@@ -4,6 +4,7 @@ import type { ReadingState } from "../../input/reading-state.js"
 import type { LocalChatSubmission } from "../../../../../src/protocol/client/chat/chat-submissions.js"
 import { backgroundIndexState, createBackgroundIndexReadings, type BackgroundIndexState, type HeldBackgroundIndex } from "../../../../../src/protocol/client/work/background-index.js"
 import { createTranscriptStore, type TranscriptChange, type TranscriptStore } from "../../../../../src/protocol/client/chat/transcript/transcript-store.js"
+import { isNotableRejoin } from "../../../../../src/protocol/client/chat/transcript/transcript-rejoin.js"
 import type { HydratedOutputBlockBody } from "../../../../../src/protocol/transcript/transcript-protocol-types.js"
 import { CHAT_SLOT } from "./active-model.js"
 import { createSessionModuleMonitors, type SessionModuleMonitors } from "../../domains/module-domain-views.js"
@@ -85,7 +86,9 @@ export interface ResidentSession {
 }
 
 export interface ResidentSessionOptions {
-  readonly connection: Pick<RuntimeConnection, "query" | "dispatch" | "watchOutput">
+  /** `reportDiagnostic` takes each transcript rejoin that failed or ran
+   *  slow, so the runtime records it beside its own reads. */
+  readonly connection: Pick<RuntimeConnection, "query" | "dispatch" | "watchOutput" | "reportDiagnostic">
   readonly lanes: ResidentLanes
   readonly sessionId: string
   readonly roles?: Pick<HeldRoles, "get" | "subscribe">
@@ -110,7 +113,10 @@ export function createResidentSession(options: ResidentSessionOptions): Resident
   const changed = (): void => { if (shown) options.changed() }
 
   const memory: SessionMemory = {}
-  const transcript = createTranscriptStore({ connection, sessionId, reader: () => memory.reader, ...(options.knownEmpty === true ? { knownEmpty: true } : {}), ...diagnostic })
+  const transcript = createTranscriptStore({
+    connection, sessionId, reader: () => memory.reader, ...(options.knownEmpty === true ? { knownEmpty: true } : {}), ...diagnostic,
+    onRejoin: (rejoin) => { if (isNotableRejoin(rejoin)) options.connection.reportDiagnostic({ kind: "transcript_rejoin", sessionId, ...rejoin }) },
+  })
   const stopTranscript = transcript.onChange((change) => {
     options.transcriptChanged(change, transcript)
     changed()

@@ -12,11 +12,13 @@ interface QueryCounts {
   [query: string]: number
 }
 
-/** A client dispatch that takes this long is latency a person notices, and
- *  set beside the runtime's own record it shows where the time went. */
-const CLIENT_DISPATCH_SLOW_MS = 1_000
+/** A call that takes this long is latency a person notices, and the client's
+ *  record set beside the runtime's own shows where the time went. */
+const SLOW_CALL_MS = 1_000
 /** How long one failure condition collects repeats before reporting them. */
 const QUERY_FAILURE_WINDOW_MS = 30_000
+/** How many sessions a repeat summary names; the rest count as one number. */
+const SUMMARY_SESSIONS = 16
 
 /** Which end of the protocol a wrapped client serves. The runtime records
  *  every user mutation once; background cleanup records its own decision.
@@ -25,7 +27,7 @@ type ProtocolSide = "runtime" | "client"
 
 const DISPATCH_LEVEL = {
   runtime: { level: "info" },
-  client: { slowMs: CLIENT_DISPATCH_SLOW_MS },
+  client: { slowMs: SLOW_CALL_MS },
 } as const satisfies { readonly [side in ProtocolSide]: CompletionLevel }
 
 /** The client calls of the runtime side of the app service, each recorded.
@@ -61,17 +63,31 @@ export function withLoggedRuntimeClient(client: RuntimeClient, log: OperationLog
     },
     repeated: (key, repeats) => {
       const byQuery: QueryCounts = {}
+      // A repeat keeps the session it read, so a failure joins its session's
+      // other records also when the first failure named another session.
+      const bySession = new Map<string, number>()
+      let otherSessions = 0
       for (const failure of repeats.events) {
         const query = String(failure.fields.query)
         byQuery[query] = (byQuery[query] ?? 0) + 1
+        const sessionId = failure.fields.sessionId
+        if (typeof sessionId !== "string") continue
+        if (bySession.has(sessionId) || bySession.size < SUMMARY_SESSIONS) bySession.set(sessionId, (bySession.get(sessionId) ?? 0) + 1)
+        else otherSessions += 1
       }
-      log.error(`${prefix} query failed again`, { error: key, count: repeats.count, windowMs: repeats.windowMs, byQuery })
+      log.error(`${prefix} query failed again`, {
+        error: key, count: repeats.count, windowMs: repeats.windowMs, byQuery,
+        ...(bySession.size > 0 ? { bySession: Object.fromEntries(bySession) } : {}),
+        ...(otherSessions > 0 ? { otherSessions } : {}),
+      })
     },
   })
   return {
     query: (query) => loggedOperation(
       {
-        log, operation: `${prefix} query`, level: "debug", fields: { query: query.type }, interruptedBy: endedAsOutcome,
+        // Both ends record a query only when it failed or ran slow, so one
+        // slow read shows on each side with the session it read.
+        log, operation: `${prefix} query`, slowMs: SLOW_CALL_MS, fields: { query: query.type, sessionId: "sessionId" in query ? query.sessionId : undefined }, interruptedBy: endedAsOutcome,
         onFailure: (failure) => { failures.observe(errorMessage(failure.error), failure) },
       },
       async () => {

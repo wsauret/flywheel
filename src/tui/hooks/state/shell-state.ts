@@ -431,7 +431,7 @@ export function createShellState(deps: {
     // a live snapshot/delta and a paged range both write the one block list it holds.
     output: createOutputTranscriptCache({
       appService: deps.appService,
-      onBlocksAdopted: (sessionId, blocks, window) => outputObserver?.onBlocksAdopted(sessionId, blocks, window),
+      onBlocksAdopted: (sessionId, blocks, window, via) => outputObserver?.onBlocksAdopted(sessionId, blocks, window, via),
       onTranscriptChange: (sessionId, change) => outputObserver?.onTranscriptChange(sessionId, change),
       // A real millisecond clock, NOT deps.now (the 1s-ticked display clock):
       // the cache forwards `now` to the live intake's 16ms frame batching, and a

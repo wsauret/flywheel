@@ -389,6 +389,7 @@ describe("RuntimeEvents bounded per-connection queue", () => {
         })
         yield* client.RuntimeClientDiagnostic({ kind: "background_read", reader: "workflow_view", errorKind: "RuntimeCallTimeout", phase: "failed", repeats: 0 })
         yield* client.RuntimeClientDiagnostic({ kind: "background_read", reader: "workflow_view", errorKind: "RuntimeCallTimeout", phase: "recovered", repeats: 3 })
+        yield* client.RuntimeClientDiagnostic({ kind: "transcript_rejoin", sessionId: "session-a", cause: "attach", outcome: "merged", queueWaitMs: 900, reads: 1, readMs: 400, heldPatches: 3 })
         return events[0]
       }).pipe(Effect.scoped, Effect.provide(layer)))
       expect(frame).toEqual({ type: "runtime.connected" })
@@ -405,6 +406,9 @@ describe("RuntimeEvents bounded per-connection queue", () => {
         { reader: "workflow_view", errorKind: "RuntimeCallTimeout", phase: "failed", repeats: 0 },
         { reader: "workflow_view", errorKind: "RuntimeCallTimeout", phase: "recovered", repeats: 3 },
       ])
+      const rejoins = [...scanDebugLogFiles(listDebugLogFiles(resolveDebugLogDirectory(logHome)), { types: ["transcript.rejoined"] })]
+      expect(rejoins).toHaveLength(1)
+      expect(rejoins[0]).toMatchObject({ sessionId: "session-a", payload: { cause: "attach", outcome: "merged", queueWaitMs: 900, reads: 1, readMs: 400, heldPatches: 3 } })
     } finally {
       await DebugLog.close()
     }

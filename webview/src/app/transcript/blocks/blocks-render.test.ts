@@ -460,6 +460,10 @@ test("a sent message the runtime has not shown back reads as the person's messag
   assert.match(adopted, /class="user-delivery">Queued</)
   const consumed = renderBlock({ kind: "userMessage", id: "runtime", content: input.text, timestamp: 0, pending: false, injected: false, submissionIds: ["local-1"] })
   assert.doesNotMatch(consumed, /user-delivery/)
+  // Output the window does not show yet carries it: it reads as the runtime has it.
+  const carried = renderLocalMessage({ id: "local-1", input, timestamp: 0, delivery: { kind: "accepted", position: 3 }, carried: { pending: false } })
+  assert.doesNotMatch(carried, /pending|user-delivery/)
+  assert.match(renderLocalMessage({ id: "local-1", input, timestamp: 0, delivery: { kind: "accepted", position: 3 }, carried: { pending: true } }), /class="user-delivery">Queued</)
   const failed = renderLocalMessage({ id: "local-1", input, timestamp: 0, delivery: { kind: "failed", error: "Disconnected" } })
   assert.doesNotMatch(failed, /pending/)
   assert.match(failed, /class="user-delivery failed"/)

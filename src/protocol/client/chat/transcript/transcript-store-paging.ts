@@ -148,6 +148,12 @@ export function detachedDelta(delta: OutputDelta, view: TranscriptView, index: R
   }
 }
 
+/** The user messages a live delta carries that the window does not hold,
+ *  because the intake held the delta or a detached window dropped them. */
+export function unheldUserMessages(delta: OutputDelta, index: ReadonlyMap<string, number>): FrontendOutputBlock[] {
+  return delta.blocks.flatMap((change) => (change.kind === "insert" || change.kind === "upsert") && change.block.kind === "userMessage" && !index.has(change.blockId) ? [change.block] : [])
+}
+
 interface BoundedTranscriptWindow {
   readonly view: TranscriptView
   readonly droppedHead: number

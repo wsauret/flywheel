@@ -3,16 +3,18 @@ import { createStore, produce, reconcile, unwrap } from "solid-js/store"
 import type { BackoffOptions } from "../../../infra/timing/backoff.js"
 import { probe, probeGauge, probeToolRenderPhase } from "../../../infra/substrate/output/render-probe.js"
 import { Log } from "../../../infra/diagnostics/log.js"
+import { DebugLog } from "../../../infra/diagnostics/debug-log.js"
 import { blockIdentity } from "../../../protocol/transcript/block-identity.js"
 import type { AttachedRuntimeClient, FrontendOutputBlock } from "../../../protocol/runtime/app-service-types.js"
 import type { OutputView } from "../../../protocol/transcript/output-protocol-types.js"
 import { createTranscriptStore, type TranscriptChange, type TranscriptStore } from "../../../protocol/client/chat/transcript/transcript-store.js"
+import { isNotableRejoin } from "../../../protocol/client/chat/transcript/transcript-rejoin.js"
 import type { BlockReplacement, TranscriptView } from "../../../protocol/client/chat/transcript/transcript-view.js"
 import type { HydratedOutputBlockBody } from "../../../protocol/transcript/transcript-protocol-types.js"
 import { estimateAppendedBlockRows, estimateFrontendOutputBlockRows, heightEstimatesFromBlocks } from "./output-height-estimates.js"
 import { RESIDENT_BLOCK_BUDGET, type LoadDirection, type LoadPageResult, type OutputTranscriptCache, type OutputTranscriptView, type TranscriptFreshness, type TranscriptSnapshot, type TranscriptStatus } from "./output-transcript-cache-types.js"
 import { transcriptIdentitySample } from "../../../protocol/client/chat/transcript/transcript-delta.js"
-import { adoptedBlocks, type ChatSubmissionWindow } from "../../../protocol/client/chat/chat-submissions.js"
+import { adoptedBlocks, adoptionOf, type ChatAdoption, type ChatSubmissionWindow } from "../../../protocol/client/chat/chat-submissions.js"
 import { createResidency, type ResidentLanes } from "../../../protocol/client/session/residency.js"
 import { mountTranscript } from "./transcript-mount.js"
 
@@ -55,8 +57,9 @@ interface Resident {
   repave: boolean
   streamingChanged: boolean
   statusChanged: boolean
-  /** Blocks a read or delta delivered since the last flush, for delivery confirmation. */
-  adopted: FrontendOutputBlock[]
+  /** The blocks each read or delta delivered since the last flush, with how
+   *  it delivered them, for delivery confirmation. */
+  adopted: { readonly blocks: readonly FrontendOutputBlock[]; readonly via: ChatAdoption }[]
   /** Per-block row estimate point updates (absolute blockIndex -> rows), drained
    *  by the height-index seeding effect. */
   estimateUpdates: Map<number, number>
@@ -103,7 +106,7 @@ export function createOutputTranscriptCache(deps: {
   recoveryBackoff?: BackoffOptions
   /** Confirms adopted runtime blocks against the resident window. Hidden
    *  sessions confirm delivery before their deferred presentation. */
-  onBlocksAdopted?: (sessionId: string, blocks: readonly FrontendOutputBlock[], window: ChatSubmissionWindow) => void
+  onBlocksAdopted?: (sessionId: string, blocks: readonly FrontendOutputBlock[], window: ChatSubmissionWindow, via: ChatAdoption) => void
   onTranscriptChange?: (sessionId: string, change: TranscriptChange) => void
 }): OutputTranscriptCache {
   const now = deps.now ?? (() => Date.now())
@@ -227,6 +230,9 @@ export function createOutputTranscriptCache(deps: {
     const resident = residents.get(id)
     if (!resident) return
     const view = resident.store.view
+    // Carried messages change no window, so they confirm delivery at once
+    // and publish nothing.
+    if (change.kind === "carried") { deps.onBlocksAdopted?.(id, change.blocks, view, "carried"); return }
     const publishedBefore = untrack(() => ({ count: cache[id]?.blocks.length ?? null, origin: cache[id]?.window.startBlockIndex ?? null }))
     const update: Resident["recentUpdates"][number] = {
       kind: change.kind,
@@ -246,7 +252,7 @@ export function createOutputTranscriptCache(deps: {
     probe("output-intake")
     if (change.kind === "deltas" && !residents.retained(id)) {
       const adopted = adoptedBlocks(change)
-      if (adopted.length > 0) deps.onBlocksAdopted?.(id, adopted, view)
+      if (adopted.length > 0) deps.onBlocksAdopted?.(id, adopted, view, "deltas")
       update.publication = "deferred"
       resident.hadDeltas = true
       resident.repave = true
@@ -260,7 +266,8 @@ export function createOutputTranscriptCache(deps: {
     }
     let immediate = false
     const adopted = adoptedBlocks(change)
-    resident.adopted.push(...adopted)
+    const via = adoptionOf(change)
+    if (adopted.length > 0 && via !== undefined) resident.adopted.push({ blocks: adopted, via })
     for (const block of adopted) if (block.kind === "tool" && block.status !== "pending" && block.status !== "streaming") probeToolRenderPhase(block.id, "intake")
     switch (change.kind) {
       case "deltas":
@@ -420,7 +427,7 @@ export function createOutputTranscriptCache(deps: {
       }
       if (resident.statusChanged) { resident.statusChanged = false; syncStatus(id, resident) }
     }
-    for (const block of adopted) if (block.kind === "tool" && block.status !== "pending" && block.status !== "streaming") probeToolRenderPhase(block.id, "application")
+    for (const { blocks } of adopted) for (const block of blocks) if (block.kind === "tool" && block.status !== "pending" && block.status !== "streaming") probeToolRenderPhase(block.id, "application")
     const published = untrack(() => ({ count: cache[id]?.blocks.length ?? null, origin: cache[id]?.window.startBlockIndex ?? null }))
     for (const update of resident.recentUpdates) {
       if (update.publication !== "pending") continue
@@ -436,7 +443,7 @@ export function createOutputTranscriptCache(deps: {
         recentUpdates: resident.recentUpdates.map((update) => ({ ...update })),
       }))
     }
-    if (adopted.length > 0) deps.onBlocksAdopted?.(id, adopted, view)
+    for (const { blocks, via } of adopted) deps.onBlocksAdopted?.(id, blocks, view, via)
   }
 
   function snapshotEvidence(snapshot: TranscriptSnapshot) {
@@ -513,6 +520,7 @@ export function createOutputTranscriptCache(deps: {
       maxResidentBlocks: RESIDENT_BLOCK_BUDGET,
       includeThinkingContent,
       ...(deps.recoveryBackoff ? { recoveryBackoff: deps.recoveryBackoff } : {}),
+      onRejoin: (rejoin) => { DebugLog.record({ type: "transcript.rejoined", sessionId: id, notable: isNotableRejoin(rejoin), payload: { ...rejoin } }) },
       onDiagnostic: (message, detail) => {
         const current = residents.get(id)
         if (message === "transcript delta diverged from the resident window") {

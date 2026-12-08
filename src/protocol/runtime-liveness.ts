@@ -329,8 +329,11 @@
  *  `session.changes.undo` and `session.changes.set_viewed` mutations, and the
  *  `changes` cursor domain with its `changes.changed` patch no longer exist.
  *  An older client sends requests that this runtime rejects.
+ *  Version 99: clients report each transcript rejoin that failed or ran slow
+ *  through the `transcript_rejoin` diagnostic. An older runtime rejects this
+ *  diagnostic.
  */
-export const RUNTIME_PROTOCOL_VERSION = 98
+export const RUNTIME_PROTOCOL_VERSION = 99
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

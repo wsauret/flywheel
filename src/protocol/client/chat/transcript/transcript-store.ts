@@ -6,16 +6,17 @@ import { buildBlockIndex, applyOutputDelta, foldAgentGroupBlock, rewritesSlotsOn
 import type { FrontendOutputBlock } from "../../../runtime/app-service-types.js"
 import { isOutputPayload, outputCursor, type OutputDelta } from "../../../transcript/output-protocol-types.js"
 import type { OutputRangeAnchor, TranscriptUnavailable } from "../../../transcript/transcript-protocol-types.js"
-import type { RuntimePosition } from "../../../runtime/runtime-ui-protocol-types.js"
+import { cursorKey, type RuntimePosition } from "../../../runtime/runtime-ui-protocol-types.js"
 import { createCursorIntake, isLaneBreak, type CursorIntake } from "../../runtime/cursor-intake.js"
 import type { RuntimeConnection } from "../../runtime/connection.js"
-import { bodyId, boundedWindow, coversResidentSpan, detachedDelta, detachedWindowFromRead, EMPTY_TRANSCRIPT_VIEW, showsNothingOfOutput, historicalThrough, pageSplice, protectedCut, readerAccepts, recoveryAnchor, retainPayloads, rewrittenWindow, unchangedOwner, foldHydratedGroups, totalAfterDelta, transcriptRangeRequest, windowFromRead, type ReadWindow } from "./transcript-store-paging.js"
+import { bodyId, boundedWindow, coversResidentSpan, detachedDelta, detachedWindowFromRead, EMPTY_TRANSCRIPT_VIEW, showsNothingOfOutput, historicalThrough, pageSplice, protectedCut, readerAccepts, recoveryAnchor, retainPayloads, rewrittenWindow, unchangedOwner, foldHydratedGroups, totalAfterDelta, transcriptRangeRequest, unheldUserMessages, windowFromRead, type ReadWindow } from "./transcript-store-paging.js"
 import type { BlockReplacement, TranscriptReader, TranscriptStatus, TranscriptView } from "./transcript-view.js"
 import { readTranscriptGroupChildren } from "./transcript-group-children.js"
 import { createEmptyRenderEpisodes } from "./transcript-empty-render.js"
 import { createMutationEvidenceReader, type MutationEvidenceReader } from "./mutation-evidence.js"
 import { retainTranscriptEvidence } from "./transcript-evidence-lifetime.js"
 import { readTranscriptWindow } from "./transcript-window-read.js"
+import type { TranscriptRejoin } from "./transcript-rejoin.js"
 import { createTranscriptSettlementRecovery } from "./transcript-settlement-recovery.js"
 
 /** One session's rendered transcript: a resident window over an absolute block
@@ -56,6 +57,11 @@ export type TranscriptChange =
      *  that confirms delivery. */
     readonly adopted: readonly FrontendOutputBlock[]
   }
+  /** User messages that live output carried while the window could not adopt
+   *  them: held until a read seeds the intake, or outside a detached window.
+   *  The window did not change. A client confirms delivery from them, so a
+   *  queued message does not wait for a read or for the reader's return. */
+  | { readonly kind: "carried"; readonly blocks: readonly FrontendOutputBlock[] }
   | { readonly kind: "status" }
   | { readonly kind: "body"; readonly blockId: string }
   | { readonly kind: "group"; readonly groupBlockId: string }
@@ -151,6 +157,9 @@ export interface TranscriptStoreOptions {
   readonly recoveryMaxAttempts?: number
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- diagnostic sink: callers pass any caught value or context record for logging
   readonly onDiagnostic?: (message: string, detail?: unknown) => void
+  /** Hears one account of each rejoin when it ends, for a client that records
+   *  where a slow transcript read spent its time. */
+  readonly onRejoin?: (rejoin: TranscriptRejoin) => void
   /** The session was just created, so its transcript is empty: the view starts
    *  ready, and the first tail read still seeds the held live output. */
   readonly knownEmpty?: boolean
@@ -198,6 +207,12 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
   let rejoinPending = false
   let rejoinAgain = false
   let rejoinIntent: "merge" | "latest" | "repave" = "merge"
+  // The account of the pending rejoin, which every live patch updates.
+  let rejoining: TranscriptRejoin | undefined
+  // The live anchor a rejoin read put aside when it began: restored if the
+  // read ends without a seed, unless live output stopped applying meanwhile.
+  let parked: { readonly held: RuntimePosition; readonly applied: RuntimePosition | null } | undefined
+  const cursorId = cursorKey(cursor)
   // Overlapping calls in one direction share one read.
   const pendingPages = new Map<"older" | "newer", Promise<boolean>>()
   const pendingBodies = new Map<string, { owner: FrontendOutputBlock; promise: Promise<void> }>()
@@ -248,10 +263,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
     enqueue,
     anchor: () => recoveryAnchor(view, blockIndex, options.reader?.(), false),
     accepts: (tail) => readerAccepts(tail, view, blockIndex, options.reader?.(), false),
-    reset: () => {
-      intake.reset()
-      view = { ...view, appliedOutputPosition: null }
-    },
+    reset: unanchorLive,
     read: readWindow,
     install,
     merge,
@@ -272,7 +284,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
       options.onDiagnostic?.("transcript recovering", { reason: request.reason, policy: request.policy, invalidation: request.invalidation })
       // Only a rebase moves the block coordinates. Every other recovery repairs
       // missed frames over the same coordinates.
-      void rejoin(request.invalidation === "rebase" ? "repave" : "repair")
+      void rejoin(request.invalidation === "rebase" ? "repave" : "repair", true)
     },
   })
 
@@ -313,7 +325,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
     const streamingOutputChars = delta.streamingOutputChars ?? view.streamingOutputChars
     if (!view.atTail || options.reader?.()?.following === false) {
       const retained = detachedDelta(delta, view, blockIndex)
-      if (!retained) { void rejoin("repave"); return }
+      if (!retained) { void rejoin("repave", true); return }
       if (!view.atTail) {
         view = { ...view, hasNewer: true, visibleMessageCount, streamingOutputChars }
         if (retained.blocks.length === 0 && !retained.streamingToolTextOps?.length) { emit({ kind: "status" }); return }
@@ -346,8 +358,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
       // The delta disagrees with the resident window. Guessing here is what
       // produces a pane that renders confidently and wrongly.
       options.onDiagnostic?.("transcript delta diverged from the resident window", outputDeltaRejectionEvidence(view, delta, position, previousPosition, rejection))
-      view = { ...view, appliedOutputPosition: null }
-      void rejoin("repave")
+      void rejoin("repave", true)
       return
     }
     const streamingChanged = draft.streamingToolText !== view.streamingToolText
@@ -485,25 +496,38 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
     if (intent === "repave" || (intent === "latest" && rejoinIntent !== "repave")) rejoinIntent = intent
   }
 
+  /** Live output stops applying to the resident window: the intake holds it
+   *  until a read seeds a new position. */
+  function unanchorLive(): void {
+    parked = undefined
+    intake.reset()
+    if (view.appliedOutputPosition !== null) view = { ...view, appliedOutputPosition: null }
+  }
+
   /** Recovery follows exact visible identities whenever the reader is not
    * following. Rebase changes coordinates, not subject lifetime. A newer
    * recovery directive or reader destination invalidates a pending read.
-   * Explicit latest intent survives queued paging and may replace history. */
-  function rejoin(cause: "attach" | "repair" | "latest" | "repave"): Promise<void> {
+   * Explicit latest intent survives queued paging and may replace history.
+   *
+   * `holdLive` says that live output no longer applies to the resident
+   * window, such as after a rejected delta, which already moved the intake
+   * past what the window holds. The intake then holds from this call on.
+   * Otherwise live output keeps applying while the read waits behind earlier
+   * work, such as a slow page, and the intake holds only while the read runs:
+   * a read that ends without a seed puts the anchor back that it set aside. */
+  function rejoin(cause: "attach" | "repair" | "latest" | "repave", holdLive = false): Promise<void> {
     retainRejoinIntent(cause)
+    if (holdLive) unanchorLive()
     if (rejoinPending) {
       if (cause !== "attach") rejoinAgain = true
       return work
     }
     rejoinPending = true
-    // Unanchor before the read, not after it. While unseeded the intake holds
-    // what arrives instead of applying it to a window that is about to be
-    // replaced, and the seed when the tail lands drains the hold in position
-    // order. Holding while unseeded has its own liveness, so a read that never
-    // answers still ends in recovery rather than silence.
-    intake.reset()
-    if (view.appliedOutputPosition !== null) view = { ...view, appliedOutputPosition: null }
+    const requestedAt = performance.now()
+    const record: TranscriptRejoin = { cause, outcome: "failed", queueWaitMs: 0, reads: 0, readMs: 0, heldPatches: intake.pendingCount }
+    rejoining = record
     return enqueue(async () => {
+      record.queueWaitMs = Math.round(performance.now() - requestedAt)
       try {
         do {
           rejoinAgain = false
@@ -512,28 +536,59 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
           const intent = rejoinIntent
           rejoinIntent = "merge"
           const anchor = recoveryAnchor(view, blockIndex, options.reader?.(), intent === "latest")
+          // From here the read's seed answers for what arrives, and drains the
+          // hold in position order. A read that ends without a seed puts back
+          // the anchor set aside here, or, with none, gives the hold its
+          // deadline back, so it still ends in recovery.
+          if (intake.heldPosition !== null) parked = { held: intake.heldPosition, applied: view.appliedOutputPosition }
+          intake.beginRead()
+          if (view.appliedOutputPosition !== null) view = { ...view, appliedOutputPosition: null }
+          const readStartedAt = performance.now()
           const tail = await readWindow(anchor)
+          record.reads += 1
+          record.readMs += Math.round(performance.now() - readStartedAt)
           if (rejoinAgain) continue
           if (tail !== undefined && !readerAccepts(tail, view, blockIndex, options.reader?.(), intent === "latest")) {
             rejoinAgain = true
             continue
           }
-          if (tail === undefined) retainRejoinIntent(intent)
-          else if (anchor.kind === "residentSpan") install(tail, "merge")
-          else if (intent === "repave" || (intent === "latest" && !view.atTail)) {
-            install(tail)
+          if (tail === undefined) {
+            retainRejoinIntent(intent)
+            resumeParked()
+            record.outcome = "failed"
+            continue
           }
+          parked = undefined
+          record.outcome = "installed"
+          if (anchor.kind === "residentSpan") install(tail, "merge")
+          else if (intent === "repave" || (intent === "latest" && !view.atTail)) install(tail)
           else if (!view.atTail) {
             view = { ...view, hasNewer: view.hasNewer || tail.totalBlocks > view.totalBlocks, visibleMessageCount: tail.visibleMessageCount, streamingOutputChars: tail.range.streamingOutputChars }
             intake.seed(tail.snapshotPosition)
             emit({ kind: "status" })
-          } else if (!merge(tail)) install(tail)
-          if (rejoinAgain) intake.reset()
+            record.outcome = "seeded"
+          } else if (merge(tail)) record.outcome = "merged"
+          else install(tail)
         } while (rejoinAgain)
       } finally {
         rejoinPending = false
+        rejoining = undefined
+        parked = undefined
+        // One account per rejoin, however many requests and reads it took.
+        if (!disposed) options.onRejoin?.(record)
       }
     })
+  }
+
+  /** A rejoin read ended without a seed. The window it read for is still the
+   *  one the parked anchor described, so live output applies to it again,
+   *  held patches first. */
+  function resumeParked(): void {
+    const resumed = parked
+    parked = undefined
+    if (resumed === undefined) { intake.abandonRead(); return }
+    view = { ...view, appliedOutputPosition: resumed.applied }
+    intake.seed(resumed.held)
   }
 
   /** One page toward an edge, spliced onto the resident window when it meets
@@ -589,7 +644,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
         historicalThroughIndex: historicalThrough(page, view.historicalThroughIndex),
       }, "newest")
       emit({ kind: "window", reason: "newer", adopted: splice.blocks })
-      if (reachesTail) void rejoin("attach")
+      if (reachesTail) void rejoin("attach", true)
       return true
     } catch (cause) {
       options.onDiagnostic?.(`${direction} transcript page failed`, cause)
@@ -599,11 +654,15 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
 
   const unsubscribe = options.connection.subscribe((event) => {
     if (disposed || event.type !== "patch") return
-    intake.accept(event.patch)
+    const { patch } = event
+    intake.accept(patch)
+    if (rejoining !== undefined) rejoining.heldPatches = Math.max(rejoining.heldPatches, intake.pendingCount)
+    const carried = isOutputPayload(patch.payload) && cursorKey(patch.cursor) === cursorId ? unheldUserMessages(patch.payload.delta, blockIndex) : []
+    if (carried.length > 0) emit({ kind: "carried", blocks: carried })
     // The intake forgot its position with the lane, so the window proves no
     // live coverage until the next lane's tail read seeds it again.
-    if (isLaneBreak(event.patch)) {
-      if (view.appliedOutputPosition !== null) view = { ...view, appliedOutputPosition: null }
+    if (isLaneBreak(patch)) {
+      unanchorLive()
       emit({ kind: "status" })
     }
   })
@@ -775,8 +834,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
       releaseWatch()
       laneOpened.resolve()
       unsubscribe()
-      intake.reset()
-      if (view.appliedOutputPosition !== null) view = { ...view, appliedOutputPosition: null }
+      unanchorLive()
       listeners.clear()
     },
   }

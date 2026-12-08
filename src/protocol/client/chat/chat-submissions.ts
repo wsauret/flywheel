@@ -64,6 +64,11 @@ export interface LocalChatSubmission {
   readonly input: ChatInput
   readonly timestamp: number
   readonly delivery: ChatSubmissionDelivery
+  /** Set once the runtime's output carries the message before the window
+   *  shows it: whether the runtime holds it queued for a later turn. A client
+   *  shows the message as the runtime does, and the entry stays, with its
+   *  resend state, until the window adopts the runtime's row. */
+  readonly carried?: { readonly pending: boolean }
 }
 
 /** The runtime's answer to one `session.send`. `confirmedSubmissionIds` is
@@ -119,6 +124,9 @@ interface ChatSubmissionFeedback {
     readonly durationMs: number
     readonly dispatchMs: number | null
     readonly adoptedMs: number | null
+    /** What retired the message: the transcript change that carried it, or
+     *  the runtime's receipt for a session with no transcript. */
+    readonly adoptedBy: ChatAdoption | "receipt" | null
     readonly withdrawnMs: number | null
     readonly firstFrameMs: number | null
     readonly maxFrameGapMs: number
@@ -176,8 +184,10 @@ export interface ChatSubmissions {
    *  and entries in `sessionId` that `window` proves the runtime showed before it: the runtime took
    *  them, and the window starts past the block count known then. A client
    *  that comes back to a session reads only its tail, so without this rule a
-   *  message the runtime took while the person was away stays queued for good. */
-  observe(sessionId: string, blocks: readonly FrontendOutputBlock[], window: ChatSubmissionWindow): void
+   *  message the runtime took while the person was away stays queued for good.
+   *  Blocks `carried` past the window retire nothing: they only mark their
+   *  entries `carried`, because the window does not show those rows yet. */
+  observe(sessionId: string, blocks: readonly FrontendOutputBlock[], window: ChatSubmissionWindow, via: ChatAdoption): void
   /** Called once per client frame while feedback is kept. Idle frames do no work. */
   frame(): void
   /** Reports unfinished submissions once and releases listeners. */
@@ -209,6 +219,7 @@ interface SubmissionTiming {
   readonly submittedContext: ChatSubmissionContext | undefined
   dispatchMs?: number
   adoptedMs?: number
+  adoptedBy?: ChatAdoption | "receipt"
   withdrawnMs?: number
   firstFrameMs?: number
   failed: boolean
@@ -225,12 +236,24 @@ const WAITS: ChatSendOutcome = Object.freeze({ kind: "waiting" })
 const NONE_BLOCKS: readonly FrontendOutputBlock[] = Object.freeze([])
 const SLOW_MS = 1_000
 
+/** Which transcript change delivered blocks, for delivery diagnostics. */
+export type ChatAdoption = "deltas" | "carried" | `window.${Extract<TranscriptChange, { readonly kind: "window" }>["reason"]}`
+
 /** The blocks one transcript change delivered. A pure text append only grew a
- *  block that an earlier change already delivered. */
+ *  block that an earlier change already delivered. Carried messages count:
+ *  the runtime's output holds them, though the window does not show them yet,
+ *  so they acknowledge their entries rather than retire them. */
 export function adoptedBlocks(change: TranscriptChange): readonly FrontendOutputBlock[] {
   if (change.kind === "window") return change.adopted
+  if (change.kind === "carried") return change.blocks
   if (change.kind !== "deltas") return NONE_BLOCKS
   return change.replaced.filter((replacement) => replacement.appendedText.length === 0).map((replacement) => replacement.next)
+}
+
+/** How `change` delivered its blocks; undefined for a change that delivers none. */
+export function adoptionOf(change: TranscriptChange): ChatAdoption | undefined {
+  if (change.kind === "window") return `window.${change.reason}`
+  return change.kind === "deltas" || change.kind === "carried" ? change.kind : undefined
 }
 
 /** Owns unconfirmed client input for every client. Adopted runtime output
@@ -294,6 +317,7 @@ export function createChatSubmissions(deps: ChatSubmissionsDeps): ChatSubmission
         durationMs: now() - timing.startedAt,
         dispatchMs: timing.dispatchMs ?? null,
         adoptedMs: timing.adoptedMs ?? null,
+        adoptedBy: timing.adoptedBy ?? null,
         withdrawnMs: timing.withdrawnMs ?? null,
         firstFrameMs: timing.firstFrameMs ?? null,
         maxFrameGapMs: timing.maxFrameGapMs,
@@ -321,22 +345,47 @@ export function createChatSubmissions(deps: ChatSubmissionsDeps): ChatSubmission
   function deliver(id: string, delivery: (owner: string) => ChatSubmissionDelivery): void {
     const found = find(id)
     if (found === undefined) return
+    const next = delivery(found.owner)
+    // A refusal outranks output that carried the message, such as a row the
+    // runtime showed before it failed to save it: the entry is editable again.
+    const { carried: _carried, ...uncarried } = found.entry
+    const updated = undelivered(next) ? { ...uncarried, delivery: next } : { ...found.entry, delivery: next }
     const entries = sessions.get(found.owner) ?? NONE
-    write(found.owner, entries.map((candidate) => (candidate === found.entry ? { ...found.entry, delivery: delivery(found.owner) } : candidate)))
+    write(found.owner, entries.map((candidate) => (candidate === found.entry ? updated : candidate)))
   }
 
-  /** Marks each tracked identity of `sessionId` with `field` once. */
-  function settle(sessionId: string, ids: Iterable<string>, field: "adoptedMs" | "withdrawnMs"): void {
-    const at = now()
-    for (const id of ids) {
-      const timing = timings.get(id)
-      if (timing?.sessionId === sessionId) timing[field] ??= at - timing.startedAt
+  /** Marks the entries whose identities carried runtime rows hold, wherever
+   *  they now are, with how the runtime shows each row. */
+  function acknowledge(blocks: readonly FrontendOutputBlock[]): void {
+    const shown = new Map<string, boolean>()
+    for (const block of blocks) if (block.kind === "userMessage") for (const id of block.submissionIds ?? []) shown.set(id, block.pending)
+    if (shown.size === 0) return
+    for (const [owner, entries] of sessions) {
+      settle(owner, shown.keys(), "carried")
+      const marks = (entry: LocalChatSubmission): boolean => shown.has(entry.id) && !undelivered(entry.delivery) && entry.carried?.pending !== shown.get(entry.id)
+      if (!entries.some(marks)) continue
+      write(owner, entries.map((entry) => marks(entry) ? { ...entry, carried: { pending: shown.get(entry.id) === true } } : entry))
     }
   }
 
-  function confirm(ids: ReadonlySet<string>): void {
+  /** Marks each tracked identity of `sessionId` as withdrawn, or as adopted
+   *  `via` one way, once. */
+  function settle(sessionId: string, ids: Iterable<string>, via: ChatAdoption | "receipt" | "withdrawn"): void {
+    const at = now()
+    for (const id of ids) {
+      const timing = timings.get(id)
+      if (timing?.sessionId !== sessionId) continue
+      if (via === "withdrawn") timing.withdrawnMs ??= at - timing.startedAt
+      else if (timing.adoptedMs === undefined) {
+        timing.adoptedMs = at - timing.startedAt
+        timing.adoptedBy = via
+      }
+    }
+  }
+
+  function confirm(ids: ReadonlySet<string>, via: ChatAdoption | "receipt"): void {
     for (const owner of sessions.keys()) {
-      settle(owner, ids, "adoptedMs")
+      settle(owner, ids, via)
       remove(owner, ids)
     }
   }
@@ -381,7 +430,7 @@ export function createChatSubmissions(deps: ChatSubmissionsDeps): ChatSubmission
       const owner = find(id)?.owner
       sent.delete(id)
       if (owner !== undefined) {
-        settle(owner, [id], "withdrawnMs")
+        settle(owner, [id], "withdrawn")
         remove(owner, new Set([id]))
       }
       return { kind: "draft_kept", error: result.error }
@@ -396,7 +445,7 @@ export function createChatSubmissions(deps: ChatSubmissionsDeps): ChatSubmission
     // until then. A workflow has no transcript, so its receipt retires it.
     if (result.ok && result.confirmedSubmissionIds && !result.inTranscript) {
       for (const confirmedId of result.confirmedSubmissionIds) sent.delete(confirmedId)
-      confirm(new Set(result.confirmedSubmissionIds))
+      confirm(new Set(result.confirmedSubmissionIds), "receipt")
     }
     return result.ok ? SENT : { kind: "failed", error: result.error }
   }
@@ -465,7 +514,8 @@ export function createChatSubmissions(deps: ChatSubmissionsDeps): ChatSubmission
       for (const timing of timings.values()) if (timing.sessionId === from) timing.sessionId = to
       write(to, [...(sessions.get(to) ?? NONE), ...moving])
     },
-    observe(sessionId, blocks, window) {
+    observe(sessionId, blocks, window, via) {
+      if (via === "carried") { acknowledge(blocks); return }
       const confirmed = new Set<string>()
       for (const block of blocks) {
         if (block.kind === "userMessage") for (const id of block.submissionIds ?? []) {
@@ -475,7 +525,7 @@ export function createChatSubmissions(deps: ChatSubmissionsDeps): ChatSubmission
         const returned = block.kind === "system" ? returnedInputSubmissionId(block.id) : undefined
         if (returned !== undefined) confirmed.add(returned)
       }
-      confirm(confirmed)
+      confirm(confirmed, via)
       const entries = sessions.get(sessionId)
       if (entries === undefined) return
       confirmed.clear()
@@ -486,7 +536,7 @@ export function createChatSubmissions(deps: ChatSubmissionsDeps): ChatSubmission
         for (const { id, delivery } of entries) if (delivery.kind === "accepted" && delivery.position !== undefined && start > delivery.position) confirmed.add(id)
       }
       if (confirmed.size === 0) return
-      settle(sessionId, confirmed, "adoptedMs")
+      settle(sessionId, confirmed, via)
       remove(sessionId, confirmed)
     },
     frame() {
@@ -512,7 +562,7 @@ export function createChatSubmissions(deps: ChatSubmissionsDeps): ChatSubmission
       const entry = named ?? entries.findLast((candidate) => undelivered(candidate.delivery))
       if (entry !== undefined && undelivered(entry.delivery)) {
         const { submissionIds: _ids, ...input } = entry.input
-        settle(sessionId, [entry.id], "withdrawnMs")
+        settle(sessionId, [entry.id], "withdrawn")
         sent.delete(entry.id)
         remove(sessionId, new Set([entry.id]))
         return { kind: "input", input }
@@ -528,7 +578,7 @@ export function createChatSubmissions(deps: ChatSubmissionsDeps): ChatSubmission
       // A successful runtime withdrawal can precede transcript adoption. Its
       // correlation retires the local entry even if recovery never sees that row.
       if (input && typeof input !== "string" && input.submissionIds?.length) {
-        settle(sessionId, input.submissionIds, "withdrawnMs")
+        settle(sessionId, input.submissionIds, "withdrawn")
         for (const id of input.submissionIds) sent.delete(id)
         remove(sessionId, new Set(input.submissionIds))
       }

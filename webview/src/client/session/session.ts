@@ -29,7 +29,7 @@ import { withDetailEvidence } from "../../../../src/protocol/client/work/session
 import { createSessionInput, NEW_CHAT_ENTRIES, type SessionInput } from "./session-input.js"
 import type { SessionNoticeSummary, SessionState } from "./session-state.js"
 import { openChat } from "../../../../src/protocol/client/chat/chat-open.js"
-import { adoptedBlocks, type ChatSubmissions, type UnsentChatSubmission } from "../../../../src/protocol/client/chat/chat-submissions.js"
+import { adoptedBlocks, adoptionOf, type ChatSubmissions, type UnsentChatSubmission } from "../../../../src/protocol/client/chat/chat-submissions.js"
 import { createSessionNavigation, type SessionLink, type SessionMove } from "./navigation/session-navigation.js"
 import { backgroundReads } from "../../../../src/protocol/client/runtime/background-reads.js"
 
@@ -333,7 +333,8 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
         ...(open.created === true ? { knownEmpty: true } : {}),
         transcriptChanged(change, store) {
           for (const listener of transcriptListeners) listener(next, change)
-          submissions.observe(next, adoptedBlocks(change), store.view)
+          const via = adoptionOf(change)
+          if (via !== undefined) submissions.observe(next, adoptedBlocks(change), store.view, via)
           if (change.kind === "body" && store.view.bodies[change.blockId] !== undefined) trimResidentBodies(residents.ids().flatMap((id) => residents.get(id) ?? []), visible())
         },
         evidenceChanged: () => trimResidentBodies(residents.ids().flatMap((id) => residents.get(id) ?? []), visible()),

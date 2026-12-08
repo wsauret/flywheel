@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
 import { RpcClientError } from "effect/rpc"
 import { Socket } from "effect/socket"
 import { withLoggedRuntimeClient } from "../../../../../src/orchestration/app-service/runtime/app-service-logging.js"
@@ -57,6 +57,35 @@ describe("logged runtime client", () => {
 
     expect(defaultLevel().map((call) => call.message)).toEqual(["socket-runtime-client query failed", "socket-runtime-client query failed again"])
     expect(defaultLevel()[1]?.extra).toMatchObject({ error: "SocketReadError: ECONNRESET", count: 2, byQuery: { snapshot: 1, statusSnapshot: 1 } })
+  })
+
+  it("records a query at the default level only when it ran slow, on either side, with the session it read", async () => {
+    for (const [prefix, side] of [["app-service", "runtime"], ["socket-runtime-client", "client"]] as const) {
+      const { log, defaultLevel } = recordingLogger()
+      const client = withLoggedRuntimeClient(flakyClient({ down: false }), log, prefix, side)
+      await client.query({ type: "sessionBackgroundWork", sessionId: "s1" })
+      expect(defaultLevel()).toEqual([])
+      let now = 0
+      const clock = spyOn(performance, "now").mockImplementation(() => { now += 1_000; return now })
+      try {
+        await client.query({ type: "sessionBackgroundWork", sessionId: "s1" })
+      } finally {
+        clock.mockRestore()
+      }
+      expect(defaultLevel().map((call) => [call.level, call.message])).toEqual([["info", `${prefix} query done`]])
+      expect(defaultLevel()[0]?.extra).toMatchObject({ query: "sessionBackgroundWork", sessionId: "s1", slowMs: 1_000 })
+    }
+  })
+
+  it("names the session of a failed query, and counts the repeats of the same failure by session", async () => {
+    const { log, defaultLevel } = recordingLogger()
+    const state = { down: true }
+    const client = withLoggedRuntimeClient(flakyClient(state), log, "socket-runtime-client", "client")
+    for (const sessionId of ["s1", "s2", "s2", "s3"]) await expect(client.query({ type: "sessionBackgroundWork", sessionId })).rejects.toThrow("ECONNRESET")
+    expect(defaultLevel()[0]?.extra).toMatchObject({ query: "sessionBackgroundWork", sessionId: "s1" })
+    state.down = false
+    await client.query({ type: "sessionBackgroundWork", sessionId: "s1" })
+    expect(defaultLevel()[1]?.extra).toMatchObject({ count: 3, bySession: { s2: 2, s3: 1 } })
   })
 
   it("records person runtime dispatches, leaves cleanup to its owner, and records client dispatch only when failed or slow", async () => {

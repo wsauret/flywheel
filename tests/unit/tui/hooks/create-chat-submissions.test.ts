@@ -29,14 +29,14 @@ describe("terminal chat submissions", () => {
       clock = 1_500
       request.resolve({ ok: true })
       await sending
-      submissions.observe("s", [{ kind: "userMessage", id: "canonical", content: "private message", timestamp: 1, pending: false, injected: false, submissionIds: [id] }], WHOLE)
+      submissions.observe("s", [{ kind: "userMessage", id: "canonical", content: "private message", timestamp: 1, pending: false, injected: false, submissionIds: [id] }], WHOLE, "carried")
       submissions.frame()
       submissions.frame()
       expect(report).toHaveBeenCalledTimes(1)
       expect(report.mock.calls[0]![0]).toMatchObject({
         type: "chat.submission.feedback",
         sessionId: "s",
-        payload: { submissionId: id, outcome: "adopted", slow: true, failed: false, dispatchMs: 1_500, adoptedMs: 1_500, firstFrameMs: 20 },
+        payload: { submissionId: id, outcome: "adopted", slow: true, failed: false, dispatchMs: 1_500, adoptedMs: 1_500, adoptedBy: "carried", firstFrameMs: 20 },
       })
       const serialized = JSON.stringify(report.mock.calls)
       expect(serialized).not.toContain("private message")
@@ -45,7 +45,7 @@ describe("terminal chat submissions", () => {
       const healthy = createTerminalChatSubmissions({ lanes: NO_LANES, dispatch: async () => ({ ok: true }), report: () => {}, now: () => clock })
       await healthy.send("s", { text: "healthy" })
       healthy.frame()
-      healthy.observe("s", [{ kind: "userMessage", id: "healthy", content: "healthy", timestamp: 2, pending: false, injected: false, submissionIds: [healthy.pending("s")[0]!.id] }], WHOLE)
+      healthy.observe("s", [{ kind: "userMessage", id: "healthy", content: "healthy", timestamp: 2, pending: false, injected: false, submissionIds: [healthy.pending("s")[0]!.id] }], WHOLE, "deltas")
       healthy.frame()
       healthy.dispose()
       expect(report).toHaveBeenCalledTimes(1)
@@ -64,9 +64,9 @@ describe("terminal chat submissions", () => {
       await submissions.send("s", { text: "second" })
       clock = 10
       const canonical = { kind: "userMessage" as const, id: "canonical", content: "message", timestamp: 1, pending: false, injected: false, submissionIds: [id] }
-      submissions.observe("s", [canonical], WHOLE)
+      submissions.observe("s", [canonical], WHOLE, "deltas")
       clock = 500
-      submissions.observe("s", [canonical], WHOLE)
+      submissions.observe("s", [canonical], WHOLE, "deltas")
       expect(report).not.toHaveBeenCalled()
       clock = 4_000
       submissions.frame()

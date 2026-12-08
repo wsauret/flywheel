@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { createRoot } from "solid-js"
 import { createOutputTranscriptCache } from "../../../../src/tui/transcript/transcript-store/create-output-transcript-cache.js"
-import { content, fakeRuntimeClient, gen, windowTotal, rangeOk, rangeUnavailable, textBlock } from "./_output-transcript-cache-fixtures.js"
+import { content, fakeRuntimeClient, gen, liveView, windowTotal, rangeOk, rangeUnavailable, textBlock, toolEntry } from "./_output-transcript-cache-fixtures.js"
 
 describe("createOutputTranscriptCache (live deltas on historical ranges)", () => {
   it("updates the unseen message count without rebuilding the visible range", async () => {
@@ -117,4 +117,32 @@ describe("createOutputTranscriptCache (live deltas on historical ranges)", () =>
       dispose()
     })
   })
+
+  it("confirms each change's blocks with the way that change delivered them, also when a read flushes a buffered delta", async () => {
+    await createRoot(async (dispose) => {
+      const adoptions: { ids: string[]; via: string }[] = []
+      let clock = 1000
+      const fake = fakeRuntimeClient()
+      const cache = createOutputTranscriptCache({
+        appService: fake.client, now: () => clock,
+        onBlocksAdopted: (_id, blocks, _window, via) => { adoptions.push({ ids: blocks.map((block) => "id" in block ? block.id : ""), via }) },
+      })
+      cache.retain("s1")
+      await fake.live(cache, "s1", liveView([textBlock("a", "hello"), { ...toolEntry("t1"), status: "streaming" }]))
+      clock += 20
+      fake.liveDelta("s1", { visibleMessageCount: 1, blocks: [{ kind: "upsert", index: 0, blockId: "text:a", block: textBlock("a", "hello!") }] })
+      adoptions.length = 0
+      // A status change inside the frame waits for it; the read flushes it.
+      fake.liveDelta("s1", { visibleMessageCount: 1, blocks: [{ kind: "upsert", index: 1, blockId: "tool:t1", block: toolEntry("t1") }] })
+      expect(adoptions).toEqual([])
+      const loading = cache.bindSession(() => "s1").loadAround("m")
+      fake.settleTotal(fake.totalCalls().length - 1, windowTotal({ startBlockIndex: 40, hasBefore: true, hasAfter: true }))
+      await Promise.resolve()
+      fake.settleRange(fake.rangeCalls().length - 1, { ...rangeOk([{ kind: "userMessage", id: "m", content: "next", timestamp: 1, pending: false, injected: false, submissionIds: ["sub-1"] }], { startBlockIndex: 40, endBlockIndex: 40, hasBefore: true, hasAfter: true }), anchor: { kind: "around", entryId: "m" } })
+      await loading
+      expect(adoptions).toEqual([{ ids: ["t1"], via: "deltas" }, { ids: ["m"], via: "window.around" }])
+      dispose()
+    })
+  })
+
 })

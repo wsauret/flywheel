@@ -11,13 +11,14 @@ import { PersonText } from "./person-text.js"
 import type { BlockDisclosure } from "../block-disclosure.js"
 
 /** A message this client sent that the runtime has not shown back yet, drawn
- *  as the person's own message with its delivery state: queued, or not
- *  delivered with the way to take it back into the composer. */
+ *  as the person's own message with its delivery state: queued, shown as the
+ *  runtime's output carries it, or not delivered with the way to take it back
+ *  into the composer. */
 export function LocalUserMessage(props: { readonly entry: LocalChatSubmission; readonly onEdit: () => void; readonly onImageLoad?: () => void; readonly sessionId: string; readonly disclosure: BlockDisclosure }) {
   const notice = () => undeliveredNotice(props.entry.delivery)
   const block = createMemo(() => ({
     kind: "userMessage" as const, id: `local:${props.entry.id}`, content: props.entry.input.invocation?.args ?? props.entry.input.text,
-    timestamp: props.entry.timestamp, pending: notice() === undefined, injected: false,
+    timestamp: props.entry.timestamp, pending: notice() === undefined && (props.entry.carried?.pending ?? true), injected: false,
   }))
   const body = createMemo(() => ({
     blockId: block().id,

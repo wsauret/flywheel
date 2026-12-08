@@ -2,6 +2,7 @@ import { describe, expect, it, spyOn } from "bun:test"
 import { createEffect, createMemo, createRoot, createSignal } from "solid-js"
 import { unwrap } from "solid-js/store"
 import { Log } from "../../../../src/infra/diagnostics/log.js"
+import { DebugLog } from "../../../../src/infra/diagnostics/debug-log.js"
 import type { FrontendOutputBlock } from "../../../../src/protocol/runtime/app-service-types.js"
 import { blockIdentity } from "../../../../src/protocol/transcript/block-identity.js"
 import { createOutputTranscriptCache } from "../../../../src/tui/transcript/transcript-store/create-output-transcript-cache.js"
@@ -118,7 +119,8 @@ describe("createOutputTranscriptCache (one shared store per resident session)", 
     })
   })
 
-  it.each(["recovery-failed", "unavailable"] as const)("open reads a resident again whose last read was %s", async (outcome) => {
+  it.each(["recovery-failed", "unavailable"] as const)("open reads a resident again whose last read was %s, and records the failed rejoin at the default level", async (outcome) => {
+    const record = spyOn(DebugLog, "record").mockImplementation(() => {})
     await run(async () => {
       const fake = fakeRuntimeClient()
       const cache = createOutputTranscriptCache({ appService: fake.client, now: () => 1000, recoveryBackoff: INSTANT_BACKOFF })
@@ -140,7 +142,10 @@ describe("createOutputTranscriptCache (one shared store per resident session)", 
       expect(fake.outputWindowCalls()).toBe(reads + 1)
       expect(cache.visibleRange("s1")?.blocks.map(content)).toEqual(["answer"])
       expect(cache.visibleRange("s1")?.status.kind).toBe("complete")
-    })
+      const rejoins = record.mock.calls.map(([input]) => input).filter((input) => input.type === "transcript.rejoined")
+      expect(rejoins).toHaveLength(2)
+      expect(rejoins).toMatchObject([{ sessionId: "s1", notable: true, payload: { outcome: "failed" } }, { sessionId: "s1", notable: false, payload: { outcome: "installed" } }])
+    }).finally(() => { record.mockRestore() })
   })
 
   it.each(["refresh", "jumpToLatest"] as const)("keeps the resident window and coordinates through %s", async (action) => {

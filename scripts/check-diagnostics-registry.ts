@@ -119,6 +119,11 @@ const PRODUCERS: readonly Producer[] = [
     pattern: /DebugLog\.record\(\{\s*type:\s*"([^"]+)"/g,
   },
   {
+    file: "src/tui/transcript/transcript-store/create-output-transcript-cache.ts",
+    what: "terminal transcript rejoin accounts",
+    pattern: /DebugLog\.record\(\{\s*type:\s*"([^"]+)"/g,
+  },
+  {
     file: "src/orchestration/app-service/account/account-service.ts",
     what: "account project lifecycle",
     pattern: /DebugLog\.record\(\{\s*type:\s*"([^"]+)"/g,

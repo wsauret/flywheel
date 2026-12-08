@@ -90,6 +90,12 @@ const DIAGNOSTICS: ReadonlyMap<string, DiagnosticDeclaration> = new Map([
   ["tui.row.mount_churn.repeated", { tier: "info" }],
   ["tui.row.mount_churn.ended", { tier: "info" }],
   ["chat.submission.feedback", { tier: "notable" }],
+  // One record per transcript rejoin: its cause, how long it waited behind
+  // earlier reads, how long its reads ran, and how many live patches it held.
+  // The terminal records each one; a web client reports only a failed or slow
+  // one, which the runtime records. Only a failed or slow rejoin reaches the
+  // default level.
+  ["transcript.rejoined", { tier: "notable" }],
   ["runtime.worker.allocated", { tier: "debug" }],
   ["runtime.worker.retired", { tier: "notable" }],
   ["runtime.state.operation", { tier: "debug" }],
