@@ -1,0 +1,36 @@
+docs/architecture-intent/tools.md
+  h_4b47e9e4a8b456 105-110
+src/orchestration/agent-runtime/tools/bash/private-copy/bash-private-copy-mirror.ts
+  h_4b47e9e4a8b456 66-67,140-143,166-167,184-185,193-197,239-243,259-262,347
+src/orchestration/agent-runtime/tools/bash/private-copy/bash-private-copy-worker.ts
+  h_4b47e9e4a8b456 101
+src/orchestration/agent-runtime/tools/bash/private-copy/bash-project-mutation.ts
+  h_4b47e9e4a8b456 35,314-320,335,340-343
+src/orchestration/agent-runtime/tools/bash/private-copy/bash-session-observation.ts
+  h_4b47e9e4a8b456 13-17,24-29,43-44,51-53,71-75,83,92
+src/protocol/client/chat/transcript/file-change-body.ts
+  h_4b47e9e4a8b456 44,47-58
+src/tui/transcript/output-blocks/tools/diff-preview.tsx
+  h_4b47e9e4a8b456 9,58,316
+tests/unit/orchestration/agent-runtime/tools/bash/private-copy/bash-private-copy-mirror.test.ts
+  h_4b47e9e4a8b456 8-9,506-537
+tests/unit/orchestration/agent-runtime/tools/bash/private-copy/bash-private-copy.test.ts
+  h_4b47e9e4a8b456 64
+tests/unit/orchestration/agent-runtime/tools/bash/private-copy/tools-bash-mutation-evidence.test.ts
+  h_4b47e9e4a8b456 14,83-103
+webview/src/app/transcript/blocks/text/file-diff.tsx
+  h_4b47e9e4a8b456 3,148,286
+webview/src/client/session/residents/turn-folds.ts
+  h_4b47e9e4a8b456 3,141,151
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d8b170127d4ea80e86edf92cbc313b0192329d46",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
