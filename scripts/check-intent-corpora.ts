@@ -269,8 +269,9 @@ function repositoryFiles(repoRoot: string): string[] {
     windowsHide: true,
   });
   if (proc.exitCode !== 0) throw new Error(`intent: git ls-files failed: ${proc.stderr.toString()}`);
-  // A tracked file deleted in the working tree is still listed until the deletion is staged.
-  return proc.stdout.toString().split("\n").filter((file) => file.length > 0 && fs.existsSync(path.join(repoRoot, file)));
+  // A tracked file deleted in the working tree is still listed until the deletion is staged,
+  // and an untracked nested repository is listed as its directory.
+  return proc.stdout.toString().split("\n").filter((file) => file.length > 0 && fs.statSync(path.join(repoRoot, file), { throwIfNoEntry: false })?.isFile() === true);
 }
 
 if (import.meta.main) {
