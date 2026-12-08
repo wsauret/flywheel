@@ -81,9 +81,9 @@ test("bounded queries use the existing rowid, aggregate, type, and session index
   const family = { $aggregatePrefix: "conversation:", $aggregatePrefixEnd: "conversation;" }
   const probes: Array<{ query: FactQuery; parameters: SqlParameters; plan: string[]; order: string }> = [
     { query: { positions: [4], sessionId: "one", types: ["wanted"] }, parameters: { $n0: 4, $sessionId: "one", $t0: "wanted" }, plan: ["INTEGER PRIMARY KEY"], order: "position asc" },
-    { query: { sessionId: "one", types: ["wanted"], order: "desc", limit: 1 }, parameters: { $sessionId: "one", $t0: "wanted", $limit: 1 }, plan: ["event_session_idx"], order: "position desc" },
+    { query: { sessionId: "one", types: ["wanted"], order: "desc", limit: 1 }, parameters: { $sessionId: "one", $t0: "wanted" }, plan: ["event_session_idx"], order: "position desc" },
     { query: { aggregateId: "conversation:alpha", sessionId: "one", types: ["wanted"] }, parameters: { $aggregateId: "conversation:alpha", $sessionId: "one", $t0: "wanted" }, plan: ["event_aggregate_type_position_idx"], order: "position asc" },
-    { query: { aggregateId: "conversation:alpha", fromSeq: 1, order: "desc", limit: 1 }, parameters: { $aggregateId: "conversation:alpha", $seq: 1, $limit: 1 }, plan: ["sqlite_autoindex_event_2"], order: "seq desc" },
+    { query: { aggregateId: "conversation:alpha", fromSeq: 1, order: "desc", limit: 1 }, parameters: { $aggregateId: "conversation:alpha", $seq: 1 }, plan: ["sqlite_autoindex_event_2"], order: "seq desc" },
     // One aggregate's catch-up seeks its own new rows.
     { query: { aggregateId: "conversation:alpha", afterPosition: 2 }, parameters: { $aggregateId: "conversation:alpha", $position: 2 }, plan: ["event_aggregate_position_idx (aggregate_id=? AND position>?)"], order: "position asc" },
     // A typed family read merges one ordered seek for each type, cold or advancing.
@@ -111,7 +111,7 @@ test("a per-aggregate bound seeks each aggregate's newest rows and never scans i
   const sql = query.mock.calls.at(-1)?.[0]
   query.mockRestore()
   if (typeof sql !== "string") throw new Error("Expected a cached SQLite query")
-  const parameters = { $a0: "conversation:alpha", $a1: "conversation:beta", $t0: "wanted", $t1: "other", $limitPerAggregate: 2, $limit: 4 }
+  const parameters = { $a0: "conversation:alpha", $a1: "conversation:beta", $t0: "wanted", $t1: "other" }
   const plan = db.query<{ detail: string }, [SqlParameters]>(`explain query plan ${sql}`).all(parameters).map((row) => row.detail)
   // Two aggregates with two types each: four ordered seeks, each stopped by
   // its aggregate's bound. Only the bounded rows are sorted.
@@ -119,6 +119,24 @@ test("a per-aggregate bound seeks each aggregate's newest rows and never scans i
   expect(plan.filter((step) => step.startsWith("SCAN event"))).toEqual([])
   expect(() => reader.read({ types: ["wanted"], limitPerAggregate: 1 })).toThrow("FactQuery.limitPerAggregate requires aggregateIds")
   expect(() => reader.read({ aggregateIds: ["session:alpha"], limitPerAggregate: 1 })).toThrow("FactQuery.limitPerAggregate requires types")
+})
+
+test("a row bound that is not an integer is refused before any SQL runs", () => {
+  const query = spyOn(db, "query")
+  const refusal = (factQuery: FactQuery): string => {
+    try {
+      reader.read(factQuery)
+      return "read"
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error)
+    }
+  }
+  const bounds = [2.5, Number.NaN, Number.POSITIVE_INFINITY]
+  expect(bounds.map((limit) => refusal({ limit }))).toEqual(bounds.map(() => "FactQuery.limit must be an integer"))
+  expect(bounds.map((limitPerAggregate) => refusal({ aggregateIds: ["conversation:alpha"], types: ["wanted"], limitPerAggregate })))
+    .toEqual(bounds.map(() => "FactQuery.limitPerAggregate must be an integer"))
+  expect(query).not.toHaveBeenCalled()
+  query.mockRestore()
 })
 
 test("a family read names no aggregate", () => {

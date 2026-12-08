@@ -57,6 +57,9 @@ export function createSqliteEventReadSurface(db: Database): EventStoreReadSurfac
     if (query.aggregatePrefix !== undefined && query.aggregateId !== undefined) throw new Error("FactQuery.aggregatePrefix excludes aggregateId")
     if (query.limitPerAggregate !== undefined && query.aggregateIds === undefined) throw new Error("FactQuery.limitPerAggregate requires aggregateIds")
     if (query.limitPerAggregate !== undefined && query.types === undefined) throw new Error("FactQuery.limitPerAggregate requires types")
+    // The bounds enter the SQL text, so only an integer may reach it.
+    if (query.limit !== undefined && !Number.isSafeInteger(query.limit)) throw new Error("FactQuery.limit must be an integer")
+    if (query.limitPerAggregate !== undefined && !Number.isSafeInteger(query.limitPerAggregate)) throw new Error("FactQuery.limitPerAggregate must be an integer")
   }
 
   // A per-aggregate bound reads each aggregate apart: its type seeks merge in
@@ -65,10 +68,10 @@ export function createSqliteEventReadSurface(db: Database): EventStoreReadSurfac
   // window rank would instead rank every row of every aggregate. SQLite caps
   // one compound select at 500 arms, so one such read takes at most 500
   // aggregates and 500 types.
-  function perAggregateSql(aggregates: number, types: number, where: readonly string[], direction: string, limit: string): string {
+  function perAggregateSql(aggregates: number, types: number, where: readonly string[], direction: string, limitPerAggregate: number, limit: string): string {
     const perAggregate = Array.from({ length: aggregates }, (_, a) => {
       const seeks = Array.from({ length: types }, (_unused, t) => `select * from event indexed by event_aggregate_type_position_idx where ${[`aggregate_id = $a${a}`, `type = $t${t}`, ...where].join(" and ")}`)
-      return `select * from (${seeks.join(" union all ")} order by position ${direction} limit $limitPerAggregate)`
+      return `select * from (${seeks.join(" union all ")} order by position ${direction} limit ${limitPerAggregate})`
     })
     return `${perAggregate.join(" union all ")} order by position ${direction}${limit}`
   }
@@ -132,11 +135,15 @@ export function createSqliteEventReadSurface(db: Database): EventStoreReadSurfac
     // split only exists to match each shape's covering index.
     const order = query.aggregateId !== undefined && query.types === undefined && query.afterPosition === undefined && query.beforePosition === undefined && query.positions === undefined ? "seq" : "position"
     const direction = query.order ?? "asc"
-    const limit = query.limit === undefined ? "" : " limit $limit"
-    if (query.limit !== undefined) parameters.$limit = query.limit
+    // The row bounds are literals, not parameters: SQLite re-prepares a
+    // statement on every execution that rebinds a LIMIT parameter, which made
+    // a bounded read with several type arms up to 5x slower through
+    // bun:sqlite, measured on SQLite 3.54. Callers use a
+    // few fixed bounds per query shape, or a bound that follows the arity
+    // already in the text, so the statement cache gains no new shapes.
+    const limit = query.limit === undefined ? "" : ` limit ${query.limit}`
     if (aggregateIds !== undefined && types !== undefined && query.limitPerAggregate !== undefined) {
-      parameters.$limitPerAggregate = query.limitPerAggregate
-      return db.query<EventRow, [SqlParameters]>(perAggregateSql(aggregateIds.length, types.length, where, direction, limit)).all(parameters)
+      return db.query<EventRow, [SqlParameters]>(perAggregateSql(aggregateIds.length, types.length, where, direction, query.limitPerAggregate, limit)).all(parameters)
     }
     const hint = indexHint(query)
     // Global and single-aggregate type equality scans merge in index order.
