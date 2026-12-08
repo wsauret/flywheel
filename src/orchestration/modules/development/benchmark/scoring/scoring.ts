@@ -1,5 +1,6 @@
 import { completeJudge, type JudgeLoopOptions, type JudgeModel, type JudgeSettlement } from "./judge.js";
 import type { ReviewDefect, ReviewManifest } from "../catalog.js";
+import type { JudgeScoreIdentity } from "./run-store.js";
 
 export interface ReviewCandidate {
   variant: string;
@@ -116,11 +117,12 @@ export async function scoreReviews(
     }
     const manifest = manifests.get(result.task);
     if (!manifest) throw new Error(`Missing review manifest for task ${result.task}`);
-    const completion = await completeJudge(model, buildScoringPrompt(manifest, result.summary), options.timeoutMs, options.signal);
+    const identity: JudgeScoreIdentity = { kind: "review-score", variant: result.variant, task: result.task, repeat: result.repeat };
+    const completion = await completeJudge(model, buildScoringPrompt(manifest, result.summary), options.timeoutMs, options.signal, identity);
     // The call is accounted before anything is published: the request was paid
     // for whatever it produced.
     await options.onAttempt?.({
-      score: { kind: "review-score", variant: result.variant, task: result.task, repeat: result.repeat },
+      score: identity,
       terminal: completion.terminal,
       accounting: completion.accounting,
     });

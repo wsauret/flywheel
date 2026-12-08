@@ -299,6 +299,11 @@ const PRODUCERS: readonly Producer[] = [
     pattern: /DebugLog\.record\(\{\s*type:\s*"([^"]+)"/g,
   },
   {
+    file: "src/orchestration/modules/development/benchmark/scoring/judge.ts",
+    what: "benchmark judge calls that wait for provider capacity",
+    pattern: /DebugLog\.record\(\{\s*type:\s*"([^"]+)"/g,
+  },
+  {
     file: "src/infra/providers/llm/access/model-listing.ts",
     what: "saved model refusals",
     pattern: /DebugLog\.record\(\{\s*type:\s*"([^"]+)"/g,

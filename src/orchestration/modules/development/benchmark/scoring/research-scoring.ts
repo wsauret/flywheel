@@ -1,6 +1,6 @@
 import { completeJudge, judgePairs, type JudgeAttemptReport, type JudgeCandidate, type JudgeLoopOptions, type JudgeModel, type JudgeSettlement, type JudgeVerdict } from "./judge.js";
 import type { ResearchAnswerKey } from "../tasks/research-task.js";
-import type { ResearchScore, RunStore, ScoreRecord } from "./run-store.js";
+import type { JudgeScoreIdentity, ResearchScore, RunStore, ScoreRecord } from "./run-store.js";
 import type { CommitSnapshot } from "../tasks/task-schema.js";
 
 type CitationCheck = ResearchScore["citations"];
@@ -180,10 +180,11 @@ export async function scoreResearch(
     const lines = pins.get(pin) ?? materialize(task.snapshot);
     pins.set(pin, lines);
     const citations = checkCitations(answerText(result.summary), await lines);
-    const completion = await completeJudge(model, buildScoringPrompt(task.prompt, task.answerKey, result.summary), options.timeoutMs, options.signal);
+    const identity: JudgeScoreIdentity = { kind: "research-score", variant: result.variant, task: result.task, repeat: result.repeat };
+    const completion = await completeJudge(model, buildScoringPrompt(task.prompt, task.answerKey, result.summary), options.timeoutMs, options.signal, identity);
     // The call is accounted before anything is published: the request was paid for whatever it produced.
     await options.onAttempt?.({
-      score: { kind: "research-score", variant: result.variant, task: result.task, repeat: result.repeat },
+      score: identity,
       terminal: completion.terminal,
       accounting: completion.accounting,
     });

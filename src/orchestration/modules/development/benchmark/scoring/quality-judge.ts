@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { completeJudge, type JudgeLoopOptions, type JudgeModel, type JudgeSettlement } from "./judge.js";
 import { planForQualityJudging, type ImplementCandidate } from "./implement-scoring.js";
-import type { QualityFinding, QualityScore } from "./run-store.js";
+import type { JudgeScoreIdentity, QualityFinding, QualityScore } from "./run-store.js";
 import type { ImplementTask } from "../catalog.js";
 import { bytesIdentity, structuredIdentity } from "../campaign/content-identity.js";
 import { realFileUnder } from "../campaign/paths.js";
@@ -189,8 +189,9 @@ export async function scoreImplementQuality(
     const input = inputs.get(candidate.task);
     if (!input) throw new Error(`Missing judged-quality input for task ${candidate.task}`);
     const { variant, task, repeat } = candidate;
-    const completion = await completeJudge(model, buildQualityJudgePrompt(input, candidate.diff, candidate.summary), options.timeoutMs, options.signal);
-    await options.onAttempt?.({ score: { kind: "quality-score", variant, task, repeat }, terminal: completion.terminal, accounting: completion.accounting });
+    const identity: JudgeScoreIdentity = { kind: "quality-score", variant, task, repeat };
+    const completion = await completeJudge(model, buildQualityJudgePrompt(input, candidate.diff, candidate.summary), options.timeoutMs, options.signal, identity);
+    await options.onAttempt?.({ score: identity, terminal: completion.terminal, accounting: completion.accounting });
     if (completion.terminal === "cancelled") return scores;
     const parsed = completion.error === null ? parseQualityJudgment(completion.value, candidate.diff) : { value: undefined, error: completion.error };
     const score: QualityScore = { variant, task, repeat, ...parsed.value ?? { findings: [], scopeOk: true, discarded: 0 } };

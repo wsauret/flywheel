@@ -1,4 +1,5 @@
 import { completeJudge, judgePairs, type JudgeLoopOptions, type JudgeModel, type JudgePairOptions, type JudgeSettlement, type JudgeVerdict } from "./judge.js";
+import type { JudgeScoreIdentity } from "./run-store.js";
 import type { ImplementManifest, ManifestPoint } from "../tasks/task-schema.js";
 import type { ImplementTask } from "../catalog.js";
 import { judgeOverheadNote, type ReportArgs, type ReportCounts } from "./reports.js";
@@ -115,11 +116,12 @@ export async function scoreImplementTraps(
     if (manifest.traps.length === 0) {
       parsed = { value: [], error: null };
     } else {
-      const completion = await completeJudge(model, buildTrapPrompt(manifest.traps, result.diff, result.summary), options.timeoutMs, options.signal);
+      const identity: JudgeScoreIdentity = { kind: "trap-score", variant: result.variant, task: result.task, repeat: result.repeat };
+      const completion = await completeJudge(model, buildTrapPrompt(manifest.traps, result.diff, result.summary), options.timeoutMs, options.signal, identity);
       // The call is accounted before anything is published: the request was
       // paid for whatever it produced.
       await options.onAttempt?.({
-        score: { kind: "trap-score", variant: result.variant, task: result.task, repeat: result.repeat },
+        score: identity,
         terminal: completion.terminal,
         accounting: completion.accounting,
       });

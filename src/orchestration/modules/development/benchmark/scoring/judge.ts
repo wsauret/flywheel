@@ -1,4 +1,8 @@
 import type { RuntimeEvent } from "../../../../../infra/substrate/runtime-facts/runtime-event-types.js";
+import { DebugLog } from "../../../../../infra/diagnostics/debug-log.js";
+import type { CapacityReset } from "../../../../../infra/providers/llm/errors/provider-error-copy.js";
+import { sleepUntil, systemWallClock } from "../../../../../infra/timing/wall-clock-sleep.js";
+import { heldCapacity, unattendedReset } from "../../../../agent-runtime/runner/unattended-recovery.js";
 import { failureTerminal, type AgentFactory, type AgentRunTerminal, type RuntimeToolSurfaces } from "../../../../agent-runtime/types.js";
 import { createBenchmarkAccounting } from "../accounting/accounting.js";
 import { invokeBenchmarkAgent } from "../execution/invocation.js";
@@ -47,9 +51,11 @@ interface JudgeCompletion {
 }
 
 /** A judge call that produced no usable text. It carries the accounting of the
- *  work already paid for, so a failed call is still accounted. */
+ *  work already paid for, so a failed call is still accounted. `heldUntil` is
+ *  set when no provider could serve until a stated time, so the same call can
+ *  run again then. */
 export class JudgeCallFailure extends Error {
-  constructor(readonly accounting: JudgeAccounting, message: string) {
+  constructor(readonly accounting: JudgeAccounting, message: string, readonly heldUntil?: CapacityReset) {
     super(message);
     this.name = "JudgeCallFailure";
   }
@@ -165,8 +171,13 @@ export function createAgentJudge(options: AgentJudgeOptions): JudgeModel {
         const failure = run.terminal.kind === "interrupted" || run.terminal.kind === "input_closed"
           ? { kind: "aborted" as const }
           : failureTerminal(run.terminal);
-        if (failure) throw new Error(terminalMessage(model, failure));
+        if (failure) {
+          // No person can end a judge's wait, so it waits as an unattended run does.
+          const held = heldCapacity(failure);
+          throw new JudgeCallFailure(accounting(), terminalMessage(model, failure), held && unattendedReset(held));
+        }
       } catch (error) {
+        if (error instanceof JudgeCallFailure) throw error;
         const message = error instanceof Error ? error.message : String(error);
         throw new JudgeCallFailure(accounting(), message);
       } finally {
@@ -249,13 +260,35 @@ export interface JudgeCallSettlement extends JudgeSettlement<string> {
   accounting: JudgeAccounting;
 }
 
+/** One judge call, for `score` when the caller judges a stored score. When no
+ *  provider can serve it until a stated time, it waits until then, outside the
+ *  call's bound, and makes the same call again; only `signal` ends that wait,
+ *  and the call then ends as cancelled. A refused call served no request, so
+ *  the settlement reports the accounting of the call that settled. Each wait
+ *  writes one diagnostic record with the score's ids and the time it waits
+ *  for. */
+export async function completeJudge(model: JudgeModel, prompt: string, timeoutMs = 120_000, signal?: AbortSignal, score?: JudgeScoreIdentity): Promise<JudgeCallSettlement> {
+  const cancelled = signal ?? new AbortController().signal;
+  for (;;) {
+    const { settlement, heldUntil } = await boundedJudgeCall(model, prompt, timeoutMs, signal);
+    if (heldUntil === undefined) return settlement;
+    DebugLog.record({
+      type: "benchmark.judge.capacity_wait",
+      payload: { score, atMs: heldUntil.atMs, hold: heldUntil.hold.kind, delayMs: Math.max(0, heldUntil.atMs - systemWallClock.now()) },
+    });
+    await sleepUntil(heldUntil.atMs, cancelled, systemWallClock);
+    if (cancelled.aborted) return { value: "", error: JUDGE_CANCELLED, terminal: "cancelled", accounting: settlement.accounting };
+  }
+}
+
 /** One judge call, bounded by `timeoutMs` and by `signal`. A bound does not
  *  abandon the call: it requests cancellation through the signal the judge is
  *  given and then awaits that call's real settlement, so a benchmark's terminal
  *  event never lands while a judge request is still in flight. A bounded call
  *  produces no score, and its accounting survives either way: the request was
- *  paid for whether or not its answer arrived. */
-export async function completeJudge(model: JudgeModel, prompt: string, timeoutMs = 120_000, signal?: AbortSignal): Promise<JudgeCallSettlement> {
+ *  paid for whether or not its answer arrived. `heldUntil` is the stated time
+ *  of a call that failed because no provider could serve it before then. */
+async function boundedJudgeCall(model: JudgeModel, prompt: string, timeoutMs: number, signal: AbortSignal | undefined): Promise<{ settlement: JudgeCallSettlement; heldUntil?: CapacityReset }> {
   const call = new AbortController();
   let bound: { reason: string; terminal: JudgeTerminal } | undefined;
   const bind = (reason: string, terminal: JudgeTerminal): void => {
@@ -268,17 +301,21 @@ export async function completeJudge(model: JudgeModel, prompt: string, timeoutMs
   else signal?.addEventListener("abort", onAbort, { once: true });
   try {
     const completion = await model.complete(prompt, call.signal);
-    return bound === undefined
-      ? { value: completion.text, error: null, terminal: "completed", accounting: completion.accounting }
-      : { value: "", error: bound.reason, terminal: bound.terminal, accounting: completion.accounting };
+    return {
+      settlement: bound === undefined
+        ? { value: completion.text, error: null, terminal: "completed", accounting: completion.accounting }
+        : { value: "", error: bound.reason, terminal: bound.terminal, accounting: completion.accounting },
+    };
   } catch (error) {
     const accounting = error instanceof JudgeCallFailure
       ? error.accounting
       : unavailableJudgeAccounting("the judge call failed before it reported usage");
     const message = error instanceof Error ? error.message : String(error);
-    return bound === undefined
-      ? { value: "", error: `Judge call failed: ${message}`, terminal: "failed", accounting }
-      : { value: "", error: bound.reason, terminal: bound.terminal, accounting };
+    if (bound !== undefined) return { settlement: { value: "", error: bound.reason, terminal: bound.terminal, accounting } };
+    return {
+      settlement: { value: "", error: `Judge call failed: ${message}`, terminal: "failed", accounting },
+      ...(error instanceof JudgeCallFailure && error.heldUntil !== undefined ? { heldUntil: error.heldUntil } : {}),
+    };
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", onAbort);
@@ -323,11 +360,12 @@ export async function judgePairs(
         const firstInA = flip();
         const slotA = firstInA ? first : second;
         const slotB = firstInA ? second : first;
-        const completion = await completeJudge(model, promptBuilder(taskPrompt, slotA.summary, slotB.summary), options.timeoutMs, options.signal);
+        const identity: JudgeScoreIdentity = { kind: "pair-score", task, repeat, slotA: slotA.variant, slotB: slotB.variant };
+        const completion = await completeJudge(model, promptBuilder(taskPrompt, slotA.summary, slotB.summary), options.timeoutMs, options.signal, identity);
         // The call is accounted before anything is published: the request was
         // paid for whatever it produced.
         await options.onAttempt?.({
-          score: { kind: "pair-score", task, repeat, slotA: slotA.variant, slotB: slotB.variant },
+          score: identity,
           terminal: completion.terminal,
           accounting: completion.accounting,
         });

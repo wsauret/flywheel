@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { createRuntimeEvent } from "../../../src/infra/substrate/runtime-facts/runtime-event-factory.js";
 import type { UsageEntry } from "../../../src/infra/providers/llm/usage/usage-entry.js";
+import type { CapacityHold } from "../../../src/infra/providers/llm/errors/provider-error-copy.js";
 import type { AgentFactory, AgentRunTerminal } from "../../../src/orchestration/agent-runtime/types.js";
 import {
   completeJudge,
@@ -228,11 +229,9 @@ describe("judged loop attempt settlement", () => {
   });
 
   it("reports one attempt for every review it scored", async () => {
-    const manifest: ReviewManifest = { title: "fixture", review_prompt_hint: "review the fixture", defects: [{ id: "d1", title: "t", category: "correctness", files: ["fixture.ts"], catch_criteria: "c" }] };
-    const results: readonly ReviewCandidate[] = [{ variant: "a", task: "t", repeat: 0, summary: "review text" }];
     const attempts: JudgeAttemptReport[] = [];
 
-    const scores = await scoreReviews(results, new Map([["t", manifest]]), answering(`{"caught":["d1"],"uncertain":[],"unsupported_finding_count":0,"unsupported_severe_finding_count":0}`), {
+    const scores = await scoreReviews(REVIEWS, REVIEW_MANIFESTS, answering(REVIEW_SCORE), {
       onAttempt: async (report) => { attempts.push(report); },
     });
 
@@ -240,5 +239,70 @@ describe("judged loop attempt settlement", () => {
     expect(attempts).toHaveLength(1);
     expect(attempts[0]?.score).toEqual({ kind: "review-score", variant: "a", task: "t", repeat: 0 });
     expect(attempts[0]?.terminal).toBe("completed");
+  });
+});
+
+const REVIEW_MANIFESTS = new Map<string, ReviewManifest>([["t", { title: "fixture", review_prompt_hint: "review the fixture", defects: [{ id: "d1", title: "t", category: "correctness", files: ["fixture.ts"], catch_criteria: "c" }] }]]);
+const REVIEWS: readonly ReviewCandidate[] = [{ variant: "a", task: "t", repeat: 0, summary: "review text" }];
+const REVIEW_SCORE = `{"caught":["d1"],"uncertain":[],"unsupported_finding_count":0,"unsupported_severe_finding_count":0}`;
+
+/** An Agent judge whose first run ends as the walk ends a run while every provider is held until `atMs()`, and
+ *  whose later runs serve the review score. */
+function heldJudge(atMs: () => number, hold: CapacityHold = { kind: "recheck" }) {
+  let runs = 0;
+  const createAgent: AgentFactory = (options) => {
+    runs += 1;
+    if (runs > 1) return judgeAgent([], { kind: "completed" }, REVIEW_SCORE)(options);
+    return judgeAgent([], {
+      kind: "api_error",
+      message: "No access provider can run the judge model right now.",
+      recovery: { kind: "at", atMs: atMs(), hold },
+      candidatesExhausted: true,
+    }, "")(options);
+  };
+  return { judge: model(createAgent), runs: () => runs };
+}
+
+describe("judge call held by provider capacity", () => {
+  it("waits for the stated recheck and scores the cell with the call that follows", async () => {
+    const held = heldJudge(() => Date.now() + 5);
+    const attempts: JudgeAttemptReport[] = [];
+
+    const scores = await scoreReviews(REVIEWS, REVIEW_MANIFESTS, held.judge, {
+      onAttempt: async (report) => { attempts.push(report); },
+    });
+
+    expect(held.runs()).toBe(2);
+    expect(scores).toHaveLength(1);
+    expect(attempts.map((report) => report.terminal)).toEqual(["completed"]);
+  });
+
+  it("ends as cancelled when the caller cancels during the wait", async () => {
+    const held = heldJudge(() => Date.now() + 60_000);
+    const controller = new AbortController();
+    const attempts: JudgeAttemptReport[] = [];
+    setTimeout(() => controller.abort(), 10);
+
+    const scores = await scoreReviews(REVIEWS, REVIEW_MANIFESTS, held.judge, {
+      signal: controller.signal,
+      onAttempt: async (report) => { attempts.push(report); },
+    });
+
+    expect(held.runs()).toBe(1);
+    expect(scores).toEqual([]);
+    expect(attempts.map((report) => report.terminal)).toEqual(["cancelled"]);
+  });
+
+  it("fails at once when every provider's usage limit is spent, as an unattended run does", async () => {
+    const held = heldJudge(() => Date.now() + 60_000, { kind: "usage_limit", stated: true });
+    const attempts: JudgeAttemptReport[] = [];
+
+    const scores = await scoreReviews(REVIEWS, REVIEW_MANIFESTS, held.judge, {
+      onAttempt: async (report) => { attempts.push(report); },
+    });
+
+    expect(held.runs()).toBe(1);
+    expect(scores).toEqual([]);
+    expect(attempts.map((report) => report.terminal)).toEqual(["failed"]);
   });
 });

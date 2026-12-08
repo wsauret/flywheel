@@ -172,6 +172,21 @@ function withdrawalOf(end: WaitEnd): CapacityWaitWithdrawal | undefined {
   }
 }
 
+/** The capacity that a failed run waits for: the time that the walk stated
+ *  when it found no candidate that serves now, and no route that can serve
+ *  now only stalled or lost its connection. Undefined for every other
+ *  failure, which no wait for capacity can clear. */
+export function heldCapacity(failure: AgentFailureReason): Extract<ProviderRecovery, { kind: "at" }> | undefined {
+  return failure.kind === "api_error" && failure.recovery.kind === "at" && failure.requestFault === undefined ? failure.recovery : undefined
+}
+
+/** The reset that an unattended run waits for: a spent usage limit fails at
+ *  once unless part of the hold clears by itself, and every other hold waits
+ *  for its stated time (PI-AGENT-128). */
+export function unattendedReset(recovery: Extract<ProviderRecovery, { kind: "at" }>): CapacityReset | undefined {
+  return recovery.hold.kind === "usage_limit" ? recovery.selfClearing : recovery
+}
+
 export function createUnattendedRecovery(deps: UnattendedRecoveryDeps): UnattendedRecovery {
   const now = deps.now ?? Date.now
   // The wait ends early when its signal aborts, which is the expected end of
@@ -302,7 +317,7 @@ export function createUnattendedRecovery(deps: UnattendedRecoveryDeps): Unattend
    *  run waits only for a hold that clears by itself, and lets the failure
    *  stand when every candidate's limit is spent. */
   async function capacityWait(failure: AgentFailureReason, recovery: Extract<ProviderRecovery, { kind: "at" }>, signal: AbortSignal): Promise<NextRun | null> {
-    const reset = deps.unattendedRun === true && recovery.hold.kind === "usage_limit" ? recovery.selfClearing : recovery
+    const reset = deps.unattendedRun === true ? unattendedReset(recovery) : recovery
     if (reset === undefined) {
       record("fail", failure, undefined, recovery)
       return null
@@ -353,12 +368,14 @@ export function createUnattendedRecovery(deps: UnattendedRecoveryDeps): Unattend
       served = servedRequests
       if (servedRequests > 0) streak = 0
       if (deps.caller === "chat") return failure.kind === "api_error" && failure.recovery.kind === "at" ? await capacityWait(failure, failure.recovery, signal) : null
+      const capacity = heldCapacity(failure)
+      if (capacity !== undefined) return await capacityWait(failure, capacity, signal)
       switch (failure.kind) {
         case "api_error":
           switch (failure.recovery.kind) {
             // The routes that can serve now only stalled or lost their
             // connection, so the attempt counts (PI-AGENT-118).
-            case "at": return failure.requestFault === undefined ? await capacityWait(failure, failure.recovery, signal) : await freshAttempt(failure, signal, failure.heldRoutes ? failure.recovery : undefined)
+            case "at": return await freshAttempt(failure, signal, failure.heldRoutes ? failure.recovery : undefined)
             case "retry": return await freshAttempt(failure, signal)
             case "none": break
           }

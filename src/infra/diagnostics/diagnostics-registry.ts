@@ -148,6 +148,11 @@ const DIAGNOSTICS: ReadonlyMap<string, DiagnosticDeclaration> = new Map([
   // It fires once per failed run, which the six-attempt rule bounds. Ids,
   // kinds, and counts only.
   ["agent.unattended.recovery", { tier: "info" }],
+  // One record per benchmark judge call that no provider could serve until a
+  // stated time, as the call starts to wait for that time: the score's ids,
+  // the time, the delay, and the hold kind. It fires once per refused call,
+  // never per check of the clock. No content.
+  ["benchmark.judge.capacity_wait", { tier: "info" }],
   // One record per change of a capacity wait's continuation authority: armed
   // before an agent waits, re-armed by the account after a restart, fired
   // when its time came and the account continued it, and withdrawn. Ids and
