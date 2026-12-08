@@ -159,11 +159,13 @@ function sameTexts(a: readonly string[], b: readonly string[]): boolean {
  * Bridge rule 2: how the handler path sends a result, or why it cannot. The CLI (2.1.306, verified on a fake host)
  * sends a success result whose text is blank, or that has no content, as `(<tool> completed with no output)`, with
  * the tool's MCP name. It sends an error result as one text: its blocks joined by newlines and trimmed, with the middle
- * cut out of a text over 10,000 characters. It drops images. The chat's query restarts in place, so `handler`
- * "successes" takes only a result that the CLI keeps intact: non-blank text within the server's size limit, and no
- * error. A shared agent host also takes a result whose rewrite is fixed, which its transport record states
- * (`rewrite`): a blank success and an error within the limit. A result that the CLI cuts or drops, and a result that
- * is only partly blank, goes by a rotation push instead.
+ * cut out of a text over 10,000 characters. It changes every image (2.1.332, verified on a fake host): it adds a text
+ * block that names the file where it saved the image, at a random path, and it re-encodes a large image. No rule fixes
+ * that change, so an image always goes by a rotation push, also on a shared agent host: one rotation for each request
+ * that adds an image. The chat's query restarts in place, so `handler` "successes" takes only a result that the CLI
+ * keeps intact: non-blank text within the server's size limit, and no error. A shared agent host also takes a result
+ * whose rewrite is fixed, which its transport record states (`rewrite`): a blank success and an error within the limit.
+ * A result that the CLI cuts or changes, and a result that is only partly blank, goes by a rotation push instead.
  */
 function handlerPath(result: Extract<CliBlock, { type: "tool_result" }>, handler: HandlerResults): { readonly undeliverable: UndeliverableResult } | { readonly rewrite?: ResultRewrite } {
   const texts = result.content.flatMap((block) => block.type === "text" ? [block.text] : []);
