@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { repoModules } from "../../../../../helpers/project-definitions.js"
 import { Redacted } from "effect"
 import { readFileSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 import { asAsyncEventReadSurface } from "../../../../../../src/infra/substrate/store/event-store-types.js"
 import { authDir } from "../../../../../../src/infra/platform/files/paths.js"
 import { createRuntimeModelAssignmentService } from "../../../../../../src/orchestration/app-service/auth/models/model-assignment-service.js"
@@ -424,7 +424,7 @@ describe("defaults-and-session write scope", () => {
   })
 
   test("saving another role and reading one row preserves saved brief defaults", async () => {
-    const { service, configPath, configOwner } = await compoundService(managerDouble())
+    const { service, configPath, configOwner, userDataRoot } = await compoundService(managerDouble())
     writeFileSync(configPath, ["brief.fly.spec-create", "brief.fly.spec-review"].map((id) =>
       `[profiles.default.roles."${id}"]\nmodel = "gpt-5-mini"\neffort = "medium"\n`).join("\n"))
     await configOwner.refresh()
@@ -434,7 +434,7 @@ describe("defaults-and-session write scope", () => {
     expect(config.profiles.default?.roles["brief.fly.spec-create"]).toEqual({ model: "gpt-5-mini", effort: "medium" })
     expect(config.profiles.default?.roles["brief.fly.spec-review"]).toEqual({ model: "gpt-5-mini", effort: "medium" })
     const captured = await captureRoleAssignments({
-      userDataRoot: testDirectories(dirname(configPath)).userDataRoot,
+      userDataRoot,
       profileRoles: configOwner.snapshot().config.profiles.default?.roles ?? {},
       availableModels: AVAILABLE_MODELS,
       modelInfos: fakeModelInfos,

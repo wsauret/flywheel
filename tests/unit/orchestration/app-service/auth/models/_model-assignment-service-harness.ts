@@ -7,7 +7,8 @@ import { inMemoryEventReader } from "../../../../../helpers/in-memory-event-read
 import { createRuntimeModelAssignmentService } from "../../../../../../src/orchestration/app-service/auth/models/model-assignment-service.js"
 import { createRuntimeConfigOwner } from "../../../../../../src/orchestration/config/runtime-config-owner.js"
 import type { RoleAssignments } from "../../../../../../src/orchestration/session/metadata/schemas.js"
-import { temporaryDirectories, testDirectories } from "../../../../../helpers/directories.js"
+import { temporaryDirectories } from "../../../../../helpers/directories.js"
+import { FLYWHEEL_DIR_NAME } from "../../../../../../src/infra/platform/files/directory-authorities.js"
 import { makeModelsClient, modelInfo } from "../../../../../helpers/model-tier-fixtures.js"
 import { chatEntry } from "../../app-service-doubles.js"
 import { composeFirstPartyModules } from "../../../../../../src/orchestration/module-contract/module-composition.js"
@@ -59,10 +60,13 @@ export function modelAssignmentHarness() {
    *  medium effort for chat, and the remaining defaults of `DEFAULT_ROLES`. */
   async function compoundService(manager: Parameters<typeof createRuntimeModelAssignmentService>[0]["roleCaptureStore"], prepareModelEligibility?: () => Promise<void>, availability = FULL_AVAILABILITY, eligibility = pickerEligibility(), moduleSelection = () => composeFirstPartyModules(), eventStore = asAsyncEventReadSurface(UNUSED_EVENT_READER)) {
     const dir = temporaryDirectory("flywheel-models-")
-    const directories = testDirectories(dir)
+    // The account home lives in the case's own directory, not the process-shared
+    // test home, because the config owner copies legacy root roles into every
+    // profile it finds there, including profiles that other test files create.
+    const userDataRoot = join(dir, "account", FLYWHEEL_DIR_NAME)
     const configPath = join(dir, "flywheel.toml")
     writeFileSync(configPath, '[profiles.default.roles.chat]\nmodel = "gpt-5.5"\neffort = "medium"\n')
-    const configOwner = await createRuntimeConfigOwner({ userDataRoot: directories.userDataRoot, configPath, watch: false })
+    const configOwner = await createRuntimeConfigOwner({ userDataRoot, configPath, watch: false })
     const service = createRuntimeModelAssignmentService({
       roleCaptureStore: manager,
       sessionStore: transientChatStore(),
@@ -77,8 +81,8 @@ export function modelAssignmentHarness() {
       materializeDefaults: async () => DEFAULT_ROLES,
       prepareModelEligibility,
       configDepsForScope: () => ({
-        userDataRoot: directories.userDataRoot,
-        authDirectory: () => authDir(directories.userDataRoot, "default"),
+        userDataRoot,
+        authDirectory: () => authDir(userDataRoot, "default"),
         authProfileId: () => "default",
         resolveKey: async () => undefined,
         moduleSelection,
@@ -93,7 +97,7 @@ export function modelAssignmentHarness() {
         modelInfos: ASSIGNMENT_MODELS_CLIENT.modelInfos,
       }),
     })
-    return { service, configPath, configOwner }
+    return { service, configPath, configOwner, userDataRoot }
   }
   return { temporaryDirectory, compoundService }
 }
