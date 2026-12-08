@@ -1,0 +1,30 @@
+scripts/check-diagnostics-registry.ts
+  h_4b47e9e4a8b456 301-305
+src/infra/diagnostics/diagnostics-registry.ts
+  h_4b47e9e4a8b456 151-155
+src/orchestration/agent-runtime/runner/unattended-recovery.ts
+  h_4b47e9e4a8b456 175-189,320,371-372,378
+src/orchestration/modules/development/benchmark/scoring/implement-scoring.ts
+  h_4b47e9e4a8b456 2,119-120,124
+src/orchestration/modules/development/benchmark/scoring/judge.ts
+  h_4b47e9e4a8b456 2-5,54-56,58,174-178,180,263-283,289-291,304-308,314-318,363-364,368
+src/orchestration/modules/development/benchmark/scoring/quality-judge.ts
+  h_4b47e9e4a8b456 4,192-194
+src/orchestration/modules/development/benchmark/scoring/research-scoring.ts
+  h_4b47e9e4a8b456 3,183-184,187
+src/orchestration/modules/development/benchmark/scoring/scoring.ts
+  h_4b47e9e4a8b456 3,120-121,125
+tests/unit/bench/judge-accounting.test.ts
+  h_4b47e9e4a8b456 4,234,244-308
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "f26b70a8d0bb603a5824051cdce510bd811b4f8a",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
