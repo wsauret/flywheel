@@ -11,6 +11,7 @@ import { bashMutationHarness, settled } from "./_bash-mutations-harness.js";
 import { createRecordingFileMutationStore } from "../../_fixtures.js";
 import { makeMockOwnedProcess, type OwnedExit } from "../_bash-fixtures.js";
 import { readSessionContentRange } from "../../../../../../../src/infra/substrate/session-content.js";
+import { MAX_BEFORE_IMAGE_FILE_BYTES } from "../../../../../../../src/orchestration/agent-runtime/tools/bash/private-copy/bash-session-observation.js";
 
 const createDirectory = temporaryDirectories();
 const { project, runMutation, runManagedMutation, runHandedOverMutation, closeShells } = bashMutationHarness(createDirectory);
@@ -77,6 +78,27 @@ it("reports shared session-folder writes with project evidence and excludes runt
   expect(result.content).not.toContain("No project files changed.");
   expect(result.content).toContain("open this command's file-change evidence");
   expect(store.changes.map(change => change.displayPath)).toEqual(["project.txt"]);
+});
+
+it("records a change to a session file over the bound as omitted for size, and still diffs a smaller file", async () => {
+  const prefix = ".flywheel/sessions/own/scratch";
+  const root = project([[`${prefix}/notes.md`, "before\n"], [`${prefix}/large.bin`, ""]]);
+  const scratchDir = path.join(root, prefix);
+  fs.truncateSync(path.join(scratchDir, "large.bin"), MAX_BEFORE_IMAGE_FILE_BYTES + 1);
+  const { result, store } = await runMutation(root, () => {
+    fs.unlinkSync(path.join(scratchDir, "large.bin"));
+    fs.appendFileSync(path.join(scratchDir, "notes.md"), "after\n");
+  }, {}, { scratchDir });
+  const evidence = mutationOf(result.details);
+  expect(evidence).toMatchObject({ applied: 1, modified: 1, omissions: 1, unknownChanges: 1 });
+  const page = await readMutationEvidenceFiles(evidence, 0, 100, store.readContentNode);
+  if (page.kind !== "available") throw new Error("missing session-folder evidence");
+  expect(page.files.filter(entry => entry.kind === "omitted")).toEqual([
+    { kind: "omitted", path: path.join(prefix, "large.bin"), displayPath: path.join(prefix, "large.bin"), reason: "target_over_bound" },
+  ]);
+  const notes = page.files.flatMap(entry => entry.kind === "applied" ? [entry.file] : [])[0]!;
+  expect(notes).toMatchObject({ displayPath: path.join(prefix, "notes.md"), change: "modified", patch: { kind: "retained" } });
+  expect(result.content).toContain(`Deleted ${path.join(prefix, "large.bin")}`);
 });
 
 it("records each topmost removed directory once before its files and removes the emptied project directory", async () => {

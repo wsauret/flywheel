@@ -10,19 +10,23 @@ import { BACKGROUND_COMMAND_FILE_PREFIX } from "../bash-script.js";
 /** The home directory that holds the session folder as the command starts. */
 export const BEFORE_IMAGE = "session-before";
 
+/** The largest regular file the before image clones. A clone of a larger file
+ *  would hold its disk after the session deletes the file, so the image keeps
+ *  only its fingerprint, and a change to it is evidence omitted for size. */
+export const MAX_BEFORE_IMAGE_FILE_BYTES = 16 * 1024 * 1024;
+
 export interface SessionFolderSnapshot {
   readonly startedNs: bigint;
   readonly files: ReadonlyMap<string, FileFingerprint>;
   readonly imageFiles: ReadonlyMap<string, FileFingerprint>;
 }
 
-/** Regular session-folder contents that already landed, not publication requests. */
-interface ObservedSessionChange {
-  readonly path: string;
-  readonly before: Uint8Array | undefined;
-  readonly after: Uint8Array | undefined;
-  readonly binary?: { readonly before: MutationFileEvidence["before"]; readonly after: MutationFileEvidence["after"] };
-}
+/** Regular session-folder contents that already landed, not publication
+ *  requests. A file over `MAX_BEFORE_IMAGE_FILE_BYTES` at either endpoint
+ *  carries only its change, which its fingerprints decided. */
+export type ObservedSessionChange =
+  | { readonly kind: "read"; readonly path: string; readonly before: Uint8Array | undefined; readonly after: Uint8Array | undefined; readonly binary?: { readonly before: MutationFileEvidence["before"]; readonly after: MutationFileEvidence["after"] } }
+  | { readonly kind: "over_bound"; readonly path: string; readonly change: MutationFileEvidence["change"] };
 
 export type SessionFolderObservation = { readonly kind: "observed"; readonly changes: readonly ObservedSessionChange[]; readonly removedDirectories: readonly RemovedDirectory[] } | { readonly kind: "damaged" };
 
@@ -36,15 +40,17 @@ export function snapshotSessionFolder(home: string, prior?: MirrorState, tally?:
   const sessionDir = sessionFolder(home);
   if (!sessionDir || !lstatSync(sessionDir, { throwIfNoEntry: false })?.isDirectory()) return undefined;
   const startedNs = BigInt(Date.now()) * 1_000_000n;
-  const state = mirrorTree({ source: sessionDir, target: join(home, BEFORE_IMAGE), plan: sessionPlan, prior, startedNs, pin: true, clone: cloneEntry, ...(tally ? { tally } : {}) });
-  const files = new Map([...state.files].map(([path, file]) => [path, file.source]));
+  const state = mirrorTree({ source: sessionDir, target: join(home, BEFORE_IMAGE), plan: sessionPlan, prior, startedNs, pin: true, clone: cloneEntry, maxCloneBytes: MAX_BEFORE_IMAGE_FILE_BYTES, ...(tally ? { tally } : {}) });
+  const files = new Map([...[...state.files].map(([path, file]) => [path, file.source] as const), ...state.fingerprinted]);
   const imageFiles = new Map([...state.files].map(([path, file]) => [path, file.target]));
   return { snapshot: { startedNs, files, imageFiles }, state };
 }
 
 /** Compares the real session folder with the copy-local before image. Old copy homes
  * without an image observe nothing. Links are not followed; only regular file
- * contents participate. Concurrent session-folder writers are attributed to this command. */
+ * contents participate. A file over `MAX_BEFORE_IMAGE_FILE_BYTES` at either endpoint is
+ * compared by fingerprint, and none of its bytes are read. Concurrent session-folder
+ * writers are attributed to this command. */
 export function scanSessionChanges(home: string, projectRoot: string | undefined, snapshot?: SessionFolderSnapshot): SessionFolderObservation {
   const sessionDir = sessionFolder(home);
   if (!sessionDir) return { kind: "observed", changes: [], removedDirectories: [] };
@@ -62,6 +68,11 @@ export function scanSessionChanges(home: string, projectRoot: string | undefined
   for (const path of new Set([...beforeFiles.keys(), ...afterFiles.keys()])) {
     const original = snapshot?.files.get(path);
     const current = afterFiles.get(path);
+    const beforeFile = beforeFiles.get(path);
+    if ((beforeFile && beforeFile.size > MAX_BEFORE_IMAGE_FILE_BYTES) || (current && current.size > MAX_BEFORE_IMAGE_FILE_BYTES)) {
+      if (!original || !current || !sameObservedState(current, original)) changes.push({ kind: "over_bound", path: evidencePath(path), change: !beforeFile ? "added" : !current ? "removed" : "modified" });
+      continue;
+    }
     // Recent same-tick writes require byte comparison. Adopted copies have no
     // in-memory observations and trust regular files in the retained image.
     if (original && current && snapshot && original.mtimeNs < snapshot.startedNs - RACY_WINDOW_NS && original.ctimeNs < snapshot.startedNs - RACY_WINDOW_NS && sameObservedState(current, original)) continue;
@@ -69,7 +80,7 @@ export function scanSessionChanges(home: string, projectRoot: string | undefined
     const before = imageFiles.has(path) ? readFileSync(join(beforeRoot, path)) : undefined;
     const after = afterFiles.has(path) ? readFileSync(join(sessionDir, path)) : undefined;
     if (before && after && before.equals(after)) continue;
-    let binary: ObservedSessionChange["binary"];
+    let binary: Extract<ObservedSessionChange, { readonly kind: "read" }>["binary"];
     try {
       const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
       if (before) decoder.decode(before);
@@ -78,7 +89,7 @@ export function scanSessionChanges(home: string, projectRoot: string | undefined
       const identity = (bytes: Uint8Array | undefined) => bytes === undefined ? null : { bytes: bytes.byteLength, sha256: new Bun.CryptoHasher("sha256").update(bytes).digest("hex") };
       binary = { before: identity(before), after: identity(after) };
     }
-    changes.push({ path: evidencePath(path), before, after, ...(binary ? { binary } : {}) });
+    changes.push({ kind: "read", path: evidencePath(path), before, after, ...(binary ? { binary } : {}) });
   }
   const removed = removedDirectories(beforeRoot, sessionDir, [...beforeFiles].map(([path, file]) => [path, file.size] as const), excludedSessionEntry);
   return {

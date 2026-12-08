@@ -5,8 +5,8 @@ import * as path from "node:path";
 
 import { cloneEntry, mirrorTree, type MirrorRequest, type MirrorState } from "../../../../../../../src/orchestration/agent-runtime/tools/bash/private-copy/bash-private-copy-mirror.js";
 import { copyProjectTree, scanCopyChanges, type CopiedTree, type CopyTreeRequest, type CopyTreeState } from "../../../../../../../src/orchestration/agent-runtime/tools/bash/private-copy/bash-private-copy-tree.js";
-import { scanSessionChanges, snapshotSessionFolder } from "../../../../../../../src/orchestration/agent-runtime/tools/bash/private-copy/bash-session-observation.js";
-import { observeFileState, sameObservedState } from "../../../../../../../src/orchestration/agent-runtime/tools/file-edits/file-state.js";
+import { MAX_BEFORE_IMAGE_FILE_BYTES, scanSessionChanges, snapshotSessionFolder } from "../../../../../../../src/orchestration/agent-runtime/tools/bash/private-copy/bash-session-observation.js";
+import { fileFingerprint, observeFileState, sameObservedState } from "../../../../../../../src/orchestration/agent-runtime/tools/file-edits/file-state.js";
 import { temporaryDirectories } from "../../../../../../helpers/directories.js";
 
 const createDirectory = temporaryDirectories();
@@ -501,6 +501,38 @@ describe("private copy mirror", () => {
     const changed = [...after].filter(([entry, stamp]) => before.get(entry) !== stamp && fs.lstatSync(path.join(image, entry)).isFile()).map(([entry]) => entry);
     expect(changed).toEqual([path.join("scratch", "a.md")]);
     expect(fs.readFileSync(path.join(image, "scratch", "a.md"), "utf8")).toBe("ALPHA, longer\n");
+    expect(scanSessionChanges(home, root, second.snapshot)).toEqual({ kind: "observed", changes: [], removedDirectories: [] });
+  });
+
+  it("records only the fingerprint of a session file over the bound, and a refresh removes a cloned file that grew over it", () => {
+    const root = fs.realpathSync(createDirectory("mirror-session-large-"));
+    const scratchDir = path.join(root, ".flywheel", "sessions", "own", "scratch");
+    const home = path.join(scratchDir, "mutations", "one");
+    fs.mkdirSync(path.join(scratchDir, "notes"), { recursive: true });
+    fs.mkdirSync(home, { recursive: true });
+    fs.writeFileSync(path.join(scratchDir, "notes", "b.md"), "bravo\n");
+    fs.writeFileSync(path.join(scratchDir, "notes", "big.bin"), "");
+    fs.truncateSync(path.join(scratchDir, "notes", "big.bin"), MAX_BEFORE_IMAGE_FILE_BYTES + 1);
+    fs.writeFileSync(path.join(scratchDir, "grows.bin"), "small\n");
+    const image = path.join(home, "session-before");
+    const big = path.join("scratch", "notes", "big.bin");
+    const grows = path.join("scratch", "grows.bin");
+
+    const first = snapshotSessionFolder(home)!;
+
+    expect(fs.existsSync(path.join(image, big))).toBe(false);
+    expect(fs.readFileSync(path.join(image, "scratch", "notes", "b.md"), "utf8")).toBe("bravo\n");
+    expect(first.snapshot.imageFiles.has(big)).toBe(false);
+    expect(first.snapshot.files.get(big)).toEqual(fileFingerprint(fs.lstatSync(path.join(scratchDir, "notes", "big.bin"), { bigint: true })));
+    expect(first.snapshot.imageFiles.has(grows)).toBe(true);
+
+    fs.truncateSync(path.join(scratchDir, "grows.bin"), MAX_BEFORE_IMAGE_FILE_BYTES + 1);
+    const second = snapshotSessionFolder(home, first.state)!;
+
+    expect(fs.existsSync(path.join(image, grows))).toBe(false);
+    expect(second.snapshot.imageFiles.has(grows)).toBe(false);
+    expect(second.snapshot.files.get(grows)).toEqual(fileFingerprint(fs.lstatSync(path.join(scratchDir, "grows.bin"), { bigint: true })));
+    expect(second.snapshot.files.get(big)).toEqual(first.snapshot.files.get(big));
     expect(scanSessionChanges(home, root, second.snapshot)).toEqual({ kind: "observed", changes: [], removedDirectories: [] });
   });
 });

@@ -6,7 +6,7 @@ import { diffOmittedLinesForFile } from "../../../../protocol/transcript/diff-om
 import { RGBA, ScrollBoxRenderable, StyledText, bg as stBg, fg as stFg, type BoxRenderable, type TextChunk } from "@opentui/core"
 import { renderHunk, renderTypedDiffRows, type DiffSyntaxHighlighter } from "@tui/adapters/color-diff"
 import { parseUnifiedDiff, type Hunk, type TypedDiffRow } from "@tui/adapters/diff-parser"
-import { fileDiffFiles, removedDirectoryGroups, type FileChangeBody, type FileDiffFile, type FileWritePolicy } from "../../../../protocol/client/chat/transcript/file-change-body.js"
+import { fileDiffFiles, OMISSION_REASON_TEXT, removedDirectoryGroups, type FileChangeBody, type FileDiffFile, type FileWritePolicy } from "../../../../protocol/client/chat/transcript/file-change-body.js"
 import { useBlockDisclosure } from "@tui/context/transcript/block-disclosure.js"
 import type { MutationEvidence } from "../../../../infra/substrate/file-mutations/mutation-evidence.js"
 import { useMutationEvidence } from "@tui/context/mutation-evidence.js"
@@ -55,7 +55,7 @@ export interface ParsedDiffs {
     readonly expanded: boolean
     readonly hideHeading: boolean
     readonly evidenceStatus?: FileDiffFile["evidenceStatus"]
-    readonly omissionReason?: string
+    readonly omissionReason?: FileDiffFile["omissionReason"]
     readonly moreBytes?: boolean
   }[]
   readonly renderedLines: number
@@ -113,17 +113,6 @@ const STANDARD_DIFF_COLORS = {
   removedFg: RGBA.fromHex("#b3596b"),
   lineNumber: RGBA.fromHex("#8b95a7"),
 }
-interface OmissionReasonText { [reason: string]: string }
-
-const OMISSION_REASON_TEXT: OmissionReasonText = {
-  sensitive: "sensitive",
-  target_over_bound: "unavailable from an earlier version",
-  collection_over_budget: "unavailable from an earlier version",
-  // Legacy: only a diff persisted before project event stores were established
-  // as user-local carries this reason.
-  private_reach: "private to this reach",
-}
-
 interface PreviewLine {
   readonly kind: "line"
   readonly gutter: StyledText
@@ -324,7 +313,7 @@ export function DiffPreview(props: DiffPreviewProps) {
           {loading() ? <text fg={theme.textMuted}>{"  Loading..."}</text> : null}
           <Switch>
             <Match when={fileProps.file.evidenceStatus === "omitted"}>
-              <text fg={theme.textMuted}>{`  ${fileProps.file.path}  (diff omitted: ${OMISSION_REASON_TEXT[fileProps.file.omissionReason ?? ""]})`}</text>
+              <text fg={theme.textMuted}>{`  ${fileProps.file.path}  (diff omitted: ${fileProps.file.omissionReason && OMISSION_REASON_TEXT[fileProps.file.omissionReason]})`}</text>
             </Match>
             <Match when={fileProps.file.evidenceStatus === "unavailable"}><text fg={theme.textMuted}>{"  Change evidence is unavailable"}</text></Match>
             <Match when={fileProps.file.evidenceStatus === "error"}>

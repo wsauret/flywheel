@@ -102,6 +102,12 @@ Not: Diffing the shared working tree after a command, which attributes concurren
 A session keeps its copy between its mutating commands. Before each command it resets every entry that differs from the project and removes what the previous command left. It never reuses a copy that another command uses. It never reuses one whose command was interrupted, rejected, or handed over, or whose landing did not finish. Nor does it reuse one whose refresh failed or found its directories replaced, or one whose command may still have a running process. Where the host allows, Linux runs each mutating command in its own process namespace, so every process it starts ends with it.
 Not: Reusing a copy across sessions.
 
+## ARCH-TOOLS-061: The session-folder before-image holds no large file
+
+The before-image of the session folder clones no regular file larger than 16 MiB. It records only that file's fingerprint, and a change to the file enters the evidence as omitted for size, with no bytes read.
+Because: A clone of a large file holds its disk after the session deletes the file, until a later command refreshes the copy.
+Not: Discarding the whole before-image after each command, which mirrors the whole scratch folder again for every command.
+
 ## ARCH-TOOLS-021: A mutating command's copy never publishes repository state
 
 A declared mutating command's copy never publishes Git objects, the index, HEAD, refs, or stash. Repository writes run as separate calls without the declaration. A Git wrapper ahead on PATH refuses repository-write modes before they run. A semantic repository check before any file publication rejects detected changes and keeps the copy for recovery. Read-only Git stays allowed. On macOS and Linux an operating-system write guard also protects the real tree, its registered worktrees, and its Git directories while the copy runs. The boundary is cooperative, not containment.

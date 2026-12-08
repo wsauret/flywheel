@@ -41,8 +41,20 @@ export interface FileDiffFile {
   readonly expanded: boolean
   readonly evidence?: MutationFileEvidence | MutationDisplayFileEvidence
   readonly evidenceStatus?: MutationPatchView["status"] | "omitted"
-  readonly omissionReason?: string
+  readonly omissionReason?: OmissionReason
 }
+
+type OmissionReason = Extract<MutationFileEvidence["patch"], { readonly kind: "omitted" }>["reason"]
+
+/** How every client names the reason that a file's diff is not shown. */
+export const OMISSION_REASON_TEXT = {
+  sensitive: "sensitive",
+  target_over_bound: "too large to record",
+  collection_over_budget: "unavailable from an earlier version",
+  // Legacy: only a diff persisted before project event stores were established
+  // as user-local carries this reason.
+  private_reach: "private to this reach",
+} as const satisfies { readonly [reason in OmissionReason]: string }
 
 /** Selects actual metadata without reading patches. A pendingProposal remains explicitly
  * proposed until the caller has actual bytes to show; it is never an applied diff. */

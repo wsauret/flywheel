@@ -61,7 +61,7 @@ describe("private project copy", () => {
     fs.writeFileSync(path.join(home, "junk"), "not scratch\n");
     const observed = await jobs.run({ kind: "session", home: adopted.copy.home, projectRoot: adopted.copy.realRoot });
     if (observed.kind !== "observed") throw new Error("session image damaged");
-    expect(observed.changes.map(change => [path.basename(change.path), change.before && Buffer.from(change.before).toString("hex"), change.after && Buffer.from(change.after).toString("hex")])).toEqual([
+    expect(observed.changes.map(change => change.kind === "over_bound" ? change : [path.basename(change.path), change.before && Buffer.from(change.before).toString("hex"), change.after && Buffer.from(change.after).toString("hex")])).toEqual([
       ["d1.txt", undefined, "6469726563740a"],
       ["deleted.bin", "ff0001", undefined],
       ["new.txt", undefined, "6e65770a"],

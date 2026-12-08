@@ -1,6 +1,6 @@
 import { formatElapsed } from "../../../../../src/protocol/client/format.js"
 import { rowIdentity, toolWorkCounts, type TranscriptView, type TranscriptViewRow, type TurnFold } from "./tool-runs.js"
-import { selectFileChangeBody } from "../../../../../src/protocol/client/chat/transcript/file-change-body.js"
+import { OMISSION_REASON_TEXT, selectFileChangeBody } from "../../../../../src/protocol/client/chat/transcript/file-change-body.js"
 import type { HydratedOutputBlockBody } from "../../../../../src/protocol/transcript/transcript-protocol-types.js"
 import { isSessionWorkFile } from "../../../../../src/protocol/client/session/session-work-files.js"
 import type { MutationFilesView } from "../../../../../src/protocol/client/chat/transcript/mutation-evidence.js"
@@ -138,7 +138,7 @@ export function turnChangedFiles(fold: Pick<TurnFold, "rows">, bodies: { readonl
     for (const entry of metadata.get(call.id)?.files ?? []) {
       if (entry.kind === "omitted") {
         const file = fileAt(entry.path, entry.displayPath, executionCwd)
-        if (file !== undefined) { file.partial = true; file.omissions.push(entry.reason.replace(/_/g, " ")) }
+        if (file !== undefined) { file.partial = true; file.omissions.push(OMISSION_REASON_TEXT[entry.reason]) }
         continue
       }
       if (entry.kind !== "applied" && entry.kind !== "display") continue
@@ -148,7 +148,7 @@ export function turnChangedFiles(fold: Pick<TurnFold, "rows">, bodies: { readonl
       file.added += evidence.addedLines
       file.removed += evidence.removedLines
       file.partial ||= evidence.omittedLines > 0 || evidence.patch.kind !== "retained"
-      if (evidence.patch.kind === "omitted") file.omissions.push(evidence.patch.reason.replace(/_/g, " "))
+      if (evidence.patch.kind === "omitted") file.omissions.push(OMISSION_REASON_TEXT[evidence.patch.reason])
       else file.edits.push({ callId: call.id, executionCwd: call.executionCwd, evidence: body.mutationEvidence, entry })
     }
   }

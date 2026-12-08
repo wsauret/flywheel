@@ -32,7 +32,7 @@ import { rebaseChange, type RebaseContext } from "./bash-copy-rebase.js";
 import { deniedWriteNote, guardedArgv, hostMutationGuard, type MutationGuardKind } from "./bash-mutation-guard.js";
 import { prepareMutationGitEnvironment } from "../git/bash-git-wrapper.js";
 import { createPrivateCopyJobs, type PrivateCopyJobs } from "./bash-private-copy-jobs.js";
-import type { SessionFolderSnapshot } from "./bash-session-observation.js";
+import type { ObservedSessionChange, SessionFolderSnapshot } from "./bash-session-observation.js";
 import type { RuntimePlatform } from "../bash-script.js";
 import { detectCopyChanges, inspectPrivateCopyTopology, NoContainingWorkTreeError, pathInCopy, readPrivateProjectCopy, rewriteProjectRoot, takePrivateProjectCopy, type CopyRefresh, type LandableCopy, type LandableCopyRead, type PrivateProjectCopy } from "./bash-private-copy.js";
 import type { CopyRelease, LaunchStamp, PrivateCopyPool } from "./bash-private-copy-pool.js";
@@ -311,6 +311,13 @@ async function landPrivateCopy(context: MutationLandingContext, copy: LandableCo
   }
 }
 
+function sessionChangeLine(change: ObservedSessionChange): string {
+  const verb = change.kind === "over_bound"
+    ? { added: "Created", modified: "Updated", removed: "Deleted" }[change.change]
+    : change.after === undefined ? "Deleted" : change.before === undefined ? "Created" : "Updated";
+  return `${verb} ${change.path}`;
+}
+
 /** Session-folder writes land in place, even when project publication is refused. */
 async function mergeSessionEvidence(context: Pick<MutationLandingContext, "sessionEventWriter">, jobs: PrivateCopyJobs, home: string, projectRoot: string | undefined, landing: ProjectMutationLanding, projectEntries: readonly MutationEvidenceEntry[] = [], snapshot?: SessionFolderSnapshot): Promise<ProjectMutationLanding> {
   const writer = context.sessionEventWriter;
@@ -325,11 +332,15 @@ async function mergeSessionEvidence(context: Pick<MutationLandingContext, "sessi
   }
   if (observed?.kind === "damaged") lines.push("Session-folder changes could not be verified because the before image was damaged.");
   if (observed?.kind === "observed" && (observed.changes.length > 0 || observed.removedDirectories.length > 0)) {
-    lines.push("Recorded in session folder:", ...removedDirectoryLines(observed.removedDirectories), ...observed.changes.slice(0, 4).map(change => `${change.after === undefined ? "Deleted" : change.before === undefined ? "Created" : "Updated"} ${change.path}`));
+    lines.push("Recorded in session folder:", ...removedDirectoryLines(observed.removedDirectories), ...observed.changes.slice(0, 4).map(sessionChangeLine));
     if (observed.changes.length > 4) lines.push(`and ${observed.changes.length - 4} more files (open this command's file-change evidence)`);
     if (stage) {
       entries.push(...observed.removedDirectories.map(directory => ({ kind: "removed_directory" as const, ...directory, displayPath: directory.path })));
       for (const change of observed.changes) {
+        if (change.kind === "over_bound") {
+          entries.push({ kind: "omitted", path: change.path, displayPath: change.path, reason: "target_over_bound" });
+          continue;
+        }
         const file = await buildMutationBytesEvidence({ ...change, mutationId: randomUUID() }, stage);
         if (file) entries.push({ kind: "applied", file });
       }

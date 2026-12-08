@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createRenderEffect, createSignal, For, Index, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js"
 
-import { fileDiffFiles, removedDirectoryGroups, type FileChangeBody, type FileDiffFile, type FileWritePolicy } from "../../../../../../src/protocol/client/chat/transcript/file-change-body.js"
+import { fileDiffFiles, OMISSION_REASON_TEXT, removedDirectoryGroups, type FileChangeBody, type FileDiffFile, type FileWritePolicy } from "../../../../../../src/protocol/client/chat/transcript/file-change-body.js"
 import { renderCode } from "./markdown.js"
 import { patchMarkdownChildren } from "./markdown-dom.js"
 import { writeSyntaxPresentation } from "./write-syntax.js"
@@ -145,7 +145,7 @@ function EvidenceDiff(props: FileDiffProps & { body: Extract<FileChangeBody, { m
           <RemovedDirectory {...props} directory={entry} label={group().label} hidden={pending() !== undefined}
             members={() => group().members.map(index => evidenceEntries()[index]!)}
             renderFile={evidenceFile} />}</Show>
-        : <div class="mutation-omitted">{entry.kind === "omitted" ? `${entry.displayPath} not shown` : `${entry.path} not applied`} ({entry.reason.replace(/_/g, " ")})</div>
+        : <div class="mutation-omitted">{entry.kind === "omitted" ? `${entry.displayPath} not shown` : `${entry.path} not applied`} ({entry.kind === "omitted" ? OMISSION_REASON_TEXT[entry.reason] : entry.reason})</div>
       }</For>
       <Show when={unavailable()}><div class="omitted">Change evidence is unavailable</div></Show>
       <Show when={files()?.status === "error"}><div class="omitted">Could not load change evidence. <button onClick={() => { void handle()?.loadFiles() }}>Retry</button></div></Show>
@@ -283,7 +283,7 @@ function DiffFile(props: FileDiffProps & {
       </Show>
       <Show when={unavailable()}><div class="omitted">Change evidence is unavailable</div></Show>
       <Show when={file().evidenceStatus === "error"}><div class="omitted">Could not load change evidence. <button onClick={() => props.onContinue?.()}>Retry</button></div></Show>
-      <Show when={file().evidenceStatus === "omitted"}><div class="mutation-omitted">{file().path} not shown ({file().omissionReason?.replace(/_/g, " ")})</div></Show>
+      <Show when={file().evidenceStatus === "omitted" && file().omissionReason}>{reason => <div class="mutation-omitted">{file().path} not shown ({OMISSION_REASON_TEXT[reason()]})</div>}</Show>
       <Show when={file().expanded && props.patch?.status === "ready" && !props.patch.complete}>
         <DiffContinuation onContinue={() => props.onContinue?.()} />
       </Show>

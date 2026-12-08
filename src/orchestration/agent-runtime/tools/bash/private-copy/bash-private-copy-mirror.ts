@@ -63,6 +63,8 @@ type SharedPlaceholder = { readonly kind: "link"; readonly target: string } | { 
 /** What one mirror left in its target, by target-relative path. */
 export interface MirrorState {
   readonly files: ReadonlyMap<string, MirroredFile>;
+  /** Source files over `MirrorRequest.maxCloneBytes`, by fingerprint only; the target holds none of them. */
+  readonly fingerprinted: ReadonlyMap<string, FileFingerprint>;
   readonly links: ReadonlyMap<string, MirroredLink>;
   readonly shared: ReadonlyMap<string, SharedPlaceholder>;
   /** The listing of each target directory ("" is the target itself) that
@@ -135,6 +137,10 @@ export interface MirrorRequest {
    *  cloned bytes. */
   readonly pin: boolean;
   readonly clone: CloneEntry;
+  /** The largest regular file the mirror clones. A larger file stays out of
+   *  the target, is recorded by fingerprint only, and no pin hash reads it. A
+   *  directory that holds one is mirrored entry by entry, never cloned whole. */
+  readonly maxCloneBytes?: number;
   /** Counts what this mirror writes, added to whatever the tally already holds. */
   readonly tally?: MirrorTally;
 }
@@ -157,6 +163,8 @@ export function mirrorTree(request: MirrorRequest): MirrorState {
   const generated = request.generated ?? new Set<string>();
   const tally = request.tally ?? { recloned: 0, removed: 0 };
   const files = new Map<string, MirroredFile>();
+  const fingerprinted = new Map<string, FileFingerprint>();
+  const overBound = (size: number | bigint): boolean => request.maxCloneBytes !== undefined && Number(size) > request.maxCloneBytes;
   const links = new Map<string, MirroredLink>();
   const shared = new Map<string, SharedPlaceholder>();
   const listings = new Map<string, HeldListing>();
@@ -173,6 +181,8 @@ export function mirrorTree(request: MirrorRequest): MirrorState {
 
   // A file the source no longer holds as a regular file leaves the target as
   // well. `placed` is the target file's stats when the caller just read them.
+  // A file over the bound in the source, or in a clone that a concurrent write
+  // grew, leaves the target without a hash of its bytes.
   const record = (path: string, observed: FileFingerprint | undefined, placed?: BigIntStats): void => {
     const state = observed ?? observeFileState(join(source, path));
     if (state.kind !== "file") {
@@ -180,6 +190,11 @@ export function mirrorTree(request: MirrorRequest): MirrorState {
       return;
     }
     const stats = placed ?? lstatSync(join(target, path), { bigint: true });
+    if (overBound(state.size) || overBound(stats.size)) {
+      remove(path);
+      fingerprinted.set(path, state);
+      return;
+    }
     const racy = !observed || state.mtimeNs >= startedNs - RACY_WINDOW_NS || state.ctimeNs >= startedNs - RACY_WINDOW_NS;
     files.set(path, {
       source: request.pin && racy ? { ...state, sha256: sha256Of(join(target, path)) } : state,
@@ -221,6 +236,11 @@ export function mirrorTree(request: MirrorRequest): MirrorState {
       }
     };
     observe(path);
+    if ([...observedFiles.values()].some(file => overBound(file.size))) {
+      mkdirSync(join(target, path));
+      mirrorDirectory(path);
+      return;
+    }
     clone(join(source, path), join(target, path), "directory");
     adoptClone(path, observedFiles, observedLinks);
   };
@@ -236,6 +256,10 @@ export function mirrorTree(request: MirrorRequest): MirrorState {
       }
     }
     if (targetEntry(path)) remove(path);
+    if (state.kind === "file" && overBound(state.size)) {
+      fingerprinted.set(path, state);
+      return;
+    }
     clone(join(source, path), join(target, path), "file");
     record(path, state.kind === "file" ? state : undefined);
   };
@@ -320,7 +344,7 @@ export function mirrorTree(request: MirrorRequest): MirrorState {
 
   mkdirSync(target, { recursive: true });
   mirrorDirectory("");
-  return { files, links, shared, listings, directories };
+  return { files, fingerprinted, links, shared, listings, directories };
 }
 
 function sha256Of(path: string): string {
