@@ -190,6 +190,9 @@ export async function prepareTuiUatSandbox(options: TuiUatOptions): Promise<TuiU
       mkdir(evidence, { recursive: true, mode: 0o700 }),
     ])
     await captureCommandOutput(["git", "init", "--quiet"], project)
+    // The isolated HOME has no git identity, so a product commit in the project (such as an experiment keep) needs a repository-local one.
+    await captureCommandOutput(["git", "config", "user.name", "Flywheel UAT"], project)
+    await captureCommandOutput(["git", "config", "user.email", "uat@flywheel.invalid"], project)
     const canonicalProject = await realpath(project)
     const gitRoot = await realpath(await captureCommandOutput(["git", "rev-parse", "--show-toplevel"], project))
     if (gitRoot !== canonicalProject) throw new Error(`isolated git root mismatch: expected ${canonicalProject}, got ${gitRoot}`)
