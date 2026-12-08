@@ -1,0 +1,18 @@
+src/tui/modals/background-modal.tsx
+  h_4b47e9e4a8b456 20,133,145,147,153,156,169
+tests/unit/tui/modals/background-modal.test.tsx
+  h_4b47e9e4a8b456 10,15,158-163,166-174
+tests/unit/tui/modals/child-cancel-confirmation.test.tsx
+  h_4b47e9e4a8b456 5-6,16-21,30-35,44-51
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "9d49d13347abe7cb18a61d8ea2eabebb072e4afa",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
