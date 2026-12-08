@@ -1,0 +1,36 @@
+THIRD-PARTY-NOTICES.md
+  h_4b47e9e4a8b456 46
+bench/ab-persona/tables/implementer.md
+  h_4b47e9e4a8b456 15,18,26-27,31-33,36,38-39,51,53,55,57,59-61,63-64,66,72-74,81,92-93,97-99,102,104-105,117,119,122,125,128-130,133-134,136,145,182,184,187,189-190,192,194-195,197-198,200-202,204,206-207,209-210,241,267,274-275,279-281,284,286-287
+scripts/check-doc-src-paths.ts
+  h_4b47e9e4a8b456 11-13,18
+src/orchestration/workflow-host/execution/agent-callback.ts
+  h_4b47e9e4a8b456 68,394-401
+src/orchestration/workflow-host/execution/agent-prior-context.ts
+  h_4b47e9e4a8b456 1-95
+tests/unit/bench/chat-ab-isolation.test.ts
+  h_4b47e9e4a8b456 152,154
+tests/unit/orchestration/agent-runtime/capability-render-matrix.test.ts
+  h_4b47e9e4a8b456 294-296
+tests/unit/orchestration/agent-runtime/subagent/_durable-harness.ts
+  h_4b47e9e4a8b456 1-63
+tests/unit/orchestration/agent-runtime/subagent/durable-conversation.test.ts
+  h_4b47e9e4a8b456 1,17-18,20,28,70,156,199,240
+tests/unit/orchestration/agent-runtime/subagent/durable-fork-recall.test.ts
+  h_4b47e9e4a8b456 1-309
+tests/unit/orchestration/app-service/protocol-contract.test.ts
+  h_4b47e9e4a8b456 347
+tests/unit/orchestration/modules/workspace-migrations.test.ts
+  h_4b47e9e4a8b456 31
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "dc3d7ecb558a329f0fbfd97dce689b4ae26805ea",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
