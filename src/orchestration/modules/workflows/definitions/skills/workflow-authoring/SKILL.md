@@ -217,7 +217,7 @@ An agent outside a list that fails after its `retry` fails its phase once its ot
 | `repeat.each` | `input.<field>` or `<earlier phase>.<field>`, a list: one round for each item, one after another. Each agent of a round receives the round's item. |
 | `repeat.reassess` | With `each`: the last phase of the repeat, with one agent, whose brief declares no output. After each round it can drop, replace, or insert the remaining items. The `each` list declares `unique: id` of a required string `id`. |
 
-- Inside a repeat, a name refers to the same round; a `reads` of a later phase of it gets the previous round. Outside it, a phase of the repeat means its output in every round, round 1 first, without a round that skipped it. A phase after a repeat receives the output of the repeat's last phase.
+- Inside a repeat, a name refers to the same round; a `reads` of a later phase of it gets the previous round. Outside it, a phase of the repeat means its output in every round, round 1 first, without a round that skipped it.
 - A `while` on a list of a `dedupe` join repeats until a round keeps nothing new, or `max` rounds (`examples/loop-until-dry.workflow.yaml`). `dedupe@2` drops keys that earlier rounds saw, so each agent writes one key per item (section 10). A round with a failed agent is not dry.
 
 ## 7. What an agent receives
@@ -225,7 +225,7 @@ An agent outside a list that fails after its `retry` fails its phase once its ot
 An agent receives the request as background, not as its task, the launch input, and these outputs, and nothing more:
 
 - The output of the phase before it: its one handoff, or its join output with the content of each handoff that the join names. After a repeat, the output of the repeat's last phase.
-- In a phase over a list, its item. In a stream phase, also the handoff of the agent that it follows, but no earlier phase of its stream.
+- In a phase over a list, its item, not the output of the phase before the list unless `reads` names it. In a stream phase, also the handoff of the agent that it follows, but no earlier phase of its stream.
 - With `reads: [<id>]`, earlier outputs that finish before it starts: a phase's handoff or join output, or a named agent's handoff. Only that agent receives them, labeled with the id that its brief uses. A stream reads only outputs that finished before its first phase started.
 - A durable write outside a stream reaches every later agent without `reads`; use it only when every later agent needs it. One inside a stream reaches no other agent.
 - A join reads only the last phase of each stream, so each stream phase copies forward each field that a later agent needs.
