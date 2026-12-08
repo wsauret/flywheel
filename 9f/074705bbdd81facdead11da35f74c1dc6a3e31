@@ -1,0 +1,178 @@
+bench/chat-ab/workflow-authorship/patches/handcrafted-forced.patch
+  h_4b47e9e4a8b456 6
+bench/chat-ab/workflow-authorship/patches/handcrafted.patch
+  h_4b47e9e4a8b456 6
+docs/architecture-intent/sessions.md
+  h_4b47e9e4a8b456 60,78,92,181
+docs/architecture-intent/workflows.md
+  h_4b47e9e4a8b456 34
+docs/architecture.md
+  h_4b47e9e4a8b456 24,107,109,364,451,519
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 257,259,261,263,291,331,419
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 35-39,79,233,369,381,441,443,487
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 385
+docs/terminology.md
+  h_4b47e9e4a8b456 42,79-82
+src/infra/substrate/store/fact-retention-registry.ts
+  h_4b47e9e4a8b456 316
+src/orchestration/agent-runtime/loop/closure/agent-loop-handoff.ts
+  h_4b47e9e4a8b456 122
+src/orchestration/agent-runtime/runner/unattended-recovery.ts
+  h_4b47e9e4a8b456 147,171,265,327,362,408
+src/orchestration/agent-runtime/tools/definitions/workflow-tool.ts
+  h_4b47e9e4a8b456 263
+src/orchestration/agent-runtime/tools/definitions/workflow.ts
+  h_4b47e9e4a8b456 10
+src/orchestration/agent-runtime/tools/sessions/message-session.ts
+  h_4b47e9e4a8b456 107-109
+src/orchestration/agent-runtime/tools/sessions/process.ts
+  h_4b47e9e4a8b456 4,114,233,382,386-404
+src/orchestration/module-contract/module-seams.ts
+  h_4b47e9e4a8b456 65,181,196-200,204-205,434-438
+src/orchestration/modules/experiments/definitions/skills/experiment-finalize/SKILL.md
+  h_4b47e9e4a8b456 17
+src/orchestration/modules/experiments/finalize-child-run.ts
+  h_4b47e9e4a8b456 399-406
+src/orchestration/modules/subagents.ts
+  h_4b47e9e4a8b456 20-22,83,98-118,285-286,289
+src/orchestration/modules/subagents/execution/control/child-session.ts
+  h_4b47e9e4a8b456 4-5,41-42,51,56-57
+src/orchestration/modules/subagents/execution/control/continuation-service.ts
+  h_4b47e9e4a8b456 10,29-32,43-44
+src/orchestration/modules/subagents/execution/control/direct-child-control.ts
+  h_4b47e9e4a8b456 6-7,10,35-39,42,46-70,74,80-84,88-94,106-114,142-156,186-191
+src/orchestration/modules/subagents/execution/prompts.ts
+  h_4b47e9e4a8b456 60
+src/orchestration/modules/subagents/execution/result/result-resolver.ts
+  h_4b47e9e4a8b456 25,116-117,154-155,228,251-252,261,264
+src/orchestration/modules/subagents/execution/session-authority.ts
+  h_4b47e9e4a8b456 12,175-178
+src/orchestration/modules/subagents/execution/tool.ts
+  h_4b47e9e4a8b456 41
+src/orchestration/modules/subagents/facts.ts
+  h_4b47e9e4a8b456 330-344,366
+src/orchestration/modules/subagents/history/subagent-run-fact-writers.ts
+  h_4b47e9e4a8b456 5,120-128
+src/orchestration/modules/subagents/history/subagent-run-projection.ts
+  h_4b47e9e4a8b456 9,127-144
+src/orchestration/modules/subagents/history/subagent-run-types.ts
+  h_4b47e9e4a8b456 84-88,156-158
+src/orchestration/modules/workflows/child-session.ts
+  h_4b47e9e4a8b456 7,9,11,36-37,42-46,50-60,67,71-73,75-77
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/SKILL.md
+  h_4b47e9e4a8b456 301
+src/orchestration/modules/workflows/protocol/protocol.ts
+  h_4b47e9e4a8b456 37,55-57,249-258
+src/orchestration/session/control/background-work/background-work-notifications.ts
+  h_4b47e9e4a8b456 202,210
+src/orchestration/session/control/capacity-wait.ts
+  h_4b47e9e4a8b456 88-91
+src/orchestration/session/control/chat-session-run-evidence.ts
+  h_4b47e9e4a8b456 6,270-280,302-313,318-319,321-329,332-337,339-340,343-346,393,413-433,436-438,447,453,458-459
+src/orchestration/session/control/child-continuation.ts
+  h_4b47e9e4a8b456 11-12,18,23-28,33-34,38-40,52-59,74-75
+src/orchestration/session/control/child-session-run-evidence.ts
+  h_4b47e9e4a8b456 2,7,28-41,48,53
+src/orchestration/session/control/children/child-session-completion.ts
+  h_4b47e9e4a8b456 8-14
+src/orchestration/session/control/children/child-session-reconciliation.ts
+  h_4b47e9e4a8b456 323,378-379,382,387-388,393,435,440-460
+src/orchestration/session/control/children/child-workflow-candidate.ts
+  h_4b47e9e4a8b456 3,100
+src/orchestration/session/control/children/child-workflow-result.ts
+  h_4b47e9e4a8b456 5,12,26-34,37,49,53-58,62-65,80,83-84
+src/orchestration/session/control/messaging/child-session-control.ts
+  h_4b47e9e4a8b456 5,72-74,234-235,238
+src/orchestration/session/control/messaging/session-input-delivery.ts
+  h_4b47e9e4a8b456 262-264
+src/orchestration/session/control/module-session-operations.ts
+  h_4b47e9e4a8b456 6-13,103-166,171-172,177-178,180
+src/orchestration/session/metadata/resumable.ts
+  h_4b47e9e4a8b456 10-13
+src/orchestration/workflow-host/lifecycle/controller.ts
+  h_4b47e9e4a8b456 7-8,10,40-41,93-95,153-157,162-168,269-273,276,287-288,306-309,311-312,324-325,330-331,422,559-567
+src/orchestration/workflow-host/lifecycle/launch-lifecycle.ts
+  h_4b47e9e4a8b456 119-121,276-285,308-309,311-312,314-316
+src/workflows/vm/recovery/fact-fold.ts
+  h_4b47e9e4a8b456 69-74,99-110
+src/workflows/vm/recovery/workflow-completion.ts
+  h_4b47e9e4a8b456 2,531-538,545-558,568-578
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 391,695
+tests/unit/orchestration/agent-runtime/context/loop-finite-wait.test.ts
+  h_4b47e9e4a8b456 461
+tests/unit/orchestration/agent-runtime/runner/unattended-recovery.test.ts
+  h_4b47e9e4a8b456 168
+tests/unit/orchestration/agent-runtime/subagent/execute-construction.test.ts
+  h_4b47e9e4a8b456 374
+tests/unit/orchestration/agent-runtime/subagent/execute-validation.test.ts
+  h_4b47e9e4a8b456 49
+tests/unit/orchestration/agent-runtime/subagent/resilience.test.ts
+  h_4b47e9e4a8b456 227
+tests/unit/orchestration/agent-runtime/subagent/result-resolver.test.ts
+  h_4b47e9e4a8b456 195
+tests/unit/orchestration/agent-runtime/tools/definitions/workflow-tool.test.ts
+  h_4b47e9e4a8b456 332
+tests/unit/orchestration/agent-runtime/tools/sessions/process.test.ts
+  h_4b47e9e4a8b456 82-110
+tests/unit/orchestration/agent-runtime/tools/sessions/tools-handoff.test.ts
+  h_4b47e9e4a8b456 530,574
+tests/unit/orchestration/app-service/executor/execution/capacity-wait-continuation.test.ts
+  h_4b47e9e4a8b456 69
+tests/unit/orchestration/app-service/mutations/session-send.test.ts
+  h_4b47e9e4a8b456 158,160
+tests/unit/orchestration/app-service/output-live-derived-equivalence.test.ts
+  h_4b47e9e4a8b456 219-232
+tests/unit/orchestration/app-service/runtime-supervisor-workflow-stop.test.ts
+  h_4b47e9e4a8b456 54
+tests/unit/orchestration/modules/experiments/experiment-skills.test.ts
+  h_4b47e9e4a8b456 440
+tests/unit/orchestration/modules/subagents/pause-resume-projection.test.ts
+  h_4b47e9e4a8b456 5,193-212
+tests/unit/orchestration/modules/subagents/subagent-child-controls.test.ts
+  h_4b47e9e4a8b456 14,74,85-111,116,120,199,371,382-383
+tests/unit/orchestration/modules/subagents/subagent-continuation.test.ts
+  h_4b47e9e4a8b456 318,339,406,411,487,502,505,508,512
+tests/unit/orchestration/modules/subagents/subagent-process-control.test.ts
+  h_4b47e9e4a8b456 8,30,125,152-153,441,449,451-551
+tests/unit/orchestration/modules/subagents/subagent-session-send.test.ts
+  h_4b47e9e4a8b456 141
+tests/unit/orchestration/modules/workflows/child-session.test.ts
+  h_4b47e9e4a8b456 1-31
+tests/unit/orchestration/session/child-reconciliation-work-count.test.ts
+  h_4b47e9e4a8b456 37,332-333,377,402
+tests/unit/orchestration/session/child-workflow-stop.test.ts
+  h_4b47e9e4a8b456 14,124-125,128,138-139,223-224,260-277,310-311,313,317,327,336-338,340-341,360
+tests/unit/orchestration/session/control/chat-session-run-evidence.test.ts
+  h_4b47e9e4a8b456 80,84,86-87,97,99,111,113-114,131-132
+tests/unit/orchestration/session/control/child-continuation.test.ts
+  h_4b47e9e4a8b456 2,14-16,32-33
+tests/unit/orchestration/session/control/child-session-run-evidence.test.ts
+  h_4b47e9e4a8b456 17-18,21-22,24,26,29-32
+tests/unit/orchestration/session/control/children/child-session-reconciliation.test.ts
+  h_4b47e9e4a8b456 59,72,79,83,100-101,105-106,109
+tests/unit/orchestration/session/subagent-completion-single-delivery.test.ts
+  h_4b47e9e4a8b456 112-140,282
+tests/unit/orchestration/workflow-host/workflow-agent-interruption.test.ts
+  h_4b47e9e4a8b456 19,300
+tests/unit/orchestration/workflow-host/workflow-controller-interrupt.test.ts
+  h_4b47e9e4a8b456 12,135,144-155,163,168,197,203,205-206,209-213,266,272-273,276,280,301-302,308-315,325,330
+tests/unit/orchestration/workflow-host/workflow-controller-launch.test.ts
+  h_4b47e9e4a8b456 384,437,442
+tests/unit/orchestration/workflow-host/workflow-runner.test.ts
+  h_4b47e9e4a8b456 232,237,239-241
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "9f074705bbdd81facdead11da35f74c1dc6a3e31",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
