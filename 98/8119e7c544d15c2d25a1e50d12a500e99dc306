@@ -1,0 +1,28 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 609-612
+src/tui/context/toast-presenter.ts
+  h_4b47e9e4a8b456 18-22
+src/tui/hooks/create-terminal-background.ts
+  h_4b47e9e4a8b456 1,3,5,26-28,30,33-34,36-39,41,45
+src/tui/hooks/state/shell-state.ts
+  h_4b47e9e4a8b456 155-157,678
+src/tui/shell/shell.tsx
+  h_4b47e9e4a8b456 30-32,53,151-152
+src/tui/terminal/terminal-reports.ts
+  h_4b47e9e4a8b456 1-8,12-79,81-86,88-89,91,95,100-134
+src/tui/terminal/terminal-writer.ts
+  h_4b47e9e4a8b456 1-58
+tests/unit/tui/terminal/terminal-reports.test.ts
+  h_4b47e9e4a8b456 1,3-15,69-79,82-86,88-95,97-106,124,136,142,148,160,179,191,197,201,203,206-325,328-352
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "988119e7c544d15c2d25a1e50d12a500e99dc306",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
