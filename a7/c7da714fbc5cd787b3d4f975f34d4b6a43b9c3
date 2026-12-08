@@ -1,0 +1,20 @@
+src/infra/substrate/projection/projection-fold-cache.ts
+  h_4b47e9e4a8b456 16-17,81,109-115,135-138,140,244-247,256,260,284,307-308,364
+src/orchestration/modules/workflows/history/final-cards.ts
+  h_4b47e9e4a8b456 12-18,54-56,109,138,166
+tests/unit/infra/substrate/projection/projection-fold-cache.test.ts
+  h_4b47e9e4a8b456 113-127
+tests/unit/orchestration/modules/workflows/final-cards.test.ts
+  h_4b47e9e4a8b456 98,102-103,123,125,135-138
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a7c7da714fbc5cd787b3d4f975f34d4b6a43b9c3",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
