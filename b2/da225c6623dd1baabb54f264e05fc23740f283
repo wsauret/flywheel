@@ -1,0 +1,18 @@
+package.json
+  h_4b47e9e4a8b456 64
+scripts/regenerate-module-baseline.ts
+  h_4b47e9e4a8b456 1-8
+tests/unit/infra/module-regression.test.ts
+  h_4b47e9e4a8b456 39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b2da225c6623dd1baabb54f264e05fc23740f283",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
