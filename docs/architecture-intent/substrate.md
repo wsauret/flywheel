@@ -18,7 +18,7 @@ Not: A status field, shadow record, or per-session file that is written independ
 
 ## ARCH-SUBSTRATE-003: Projections and caches are rebuildable views
 
-Workflow state, session summaries, accumulated context, budgets, metrics, and inspection surfaces are projections over their owning facts. Snapshots, indexes, materialized views, persisted folds, and caches may accelerate reads, but stay rebuildable and non-authoritative. Each records the fact prefix or content identity and the code identity that built it. When it cannot prove those inputs current, it is a miss, never a conversion or a warning. A stored representation that cannot be rebuilt from its declared inputs is an authority and is governed as one. Inspection surfaces read projections and keep links to their source facts.
+Workflow state, session summaries, accumulated context, budgets, metrics, and inspection surfaces are projections over their owning facts. Snapshots, indexes, materialized views, persisted folds, and caches may accelerate reads, but stay rebuildable and non-authoritative. Each records the fact prefix or content identity and the code identity or format version that built it. When it cannot prove those inputs current, it is a miss, never a conversion or a warning. A stored representation that cannot be rebuilt from its declared inputs is an authority and is governed as one. Inspection surfaces read projections and keep links to their source facts.
 Not: Treating rendered output, indexes, snapshots, or runtime caches as authority because they are recorded.
 
 ## ARCH-SUBSTRATE-004: External systems of record keep their authority
