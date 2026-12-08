@@ -15,8 +15,7 @@ import { readTranscriptGroupChildren } from "./transcript-group-children.js"
 import { createEmptyRenderEpisodes } from "./transcript-empty-render.js"
 import { createMutationEvidenceReader, type MutationEvidenceReader } from "./mutation-evidence.js"
 import { retainTranscriptEvidence } from "./transcript-evidence-lifetime.js"
-import { readTranscriptWindow } from "./transcript-window-read.js"
-import type { TranscriptRejoin } from "./transcript-rejoin.js"
+import { readTranscriptWindow, type TranscriptRejoin } from "./transcript-window-read.js"
 import { createTranscriptSettlementRecovery } from "./transcript-settlement-recovery.js"
 
 /** One session's rendered transcript: a resident window over an absolute block

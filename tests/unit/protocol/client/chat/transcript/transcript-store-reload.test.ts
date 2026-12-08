@@ -3,7 +3,7 @@ import { describe, test } from "node:test"
 
 import { outputCursor } from "../../../../../../src/protocol/transcript/output-protocol-types.js"
 import { createTranscriptStore, type TranscriptChange } from "../../../../../../src/protocol/client/chat/transcript/transcript-store.js"
-import type { TranscriptRejoin } from "../../../../../../src/protocol/client/chat/transcript/transcript-rejoin.js"
+import type { TranscriptRejoin } from "../../../../../../src/protocol/client/chat/transcript/transcript-window-read.js"
 import { createChatSubmissions, adoptedBlocks, adoptionOf } from "../../../../../../src/protocol/client/chat/chat-submissions.js"
 import type { FrontendOutputBlock } from "../../../../../../src/protocol/runtime/app-service-types.js"
 import { SESSION, textBlock, fakeConnection, deltaPatch, settle, type WindowSpec } from "./_transcript-store-fixtures.js"
