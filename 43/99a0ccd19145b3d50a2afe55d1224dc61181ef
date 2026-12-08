@@ -1,0 +1,44 @@
+src/orchestration/workflow-host/execution/runner.ts
+  h_4b47e9e4a8b456 285-286
+src/orchestration/workflow-host/lifecycle/controller.ts
+  h_4b47e9e4a8b456 41,159-161
+src/orchestration/workflow-host/runner-types.ts
+  h_4b47e9e4a8b456 102-104
+src/workflows/view/view-store.ts
+  h_4b47e9e4a8b456 20,103-106,122,126,132,160,162
+src/workflows/vm/control/transition.ts
+  h_4b47e9e4a8b456 44-49,87,270-274,337-352
+src/workflows/vm/host/host.ts
+  h_4b47e9e4a8b456 352-354,462-470,473-475,482-484
+src/workflows/vm/recovery/control-status.ts
+  h_4b47e9e4a8b456 5-10,16-19
+src/workflows/vm/recovery/fact-fold.ts
+  h_4b47e9e4a8b456 20,81-88,342
+src/workflows/vm/recovery/recovery-fold.ts
+  h_4b47e9e4a8b456 15,208-209,262-265,269,341,377,382-386,395,398-399
+tests/unit/orchestration/app-service/session-detail-workflow-controls.test.ts
+  h_4b47e9e4a8b456 245,287
+tests/unit/orchestration/workflow-host/workflow-controller-launch.test.ts
+  h_4b47e9e4a8b456 37,367-388
+tests/unit/orchestration/workflow-host/workflow-runner.test.ts
+  h_4b47e9e4a8b456 230-231,242-243,250,254,256-257
+tests/unit/workflows/vm/host-follow-up-resume.test.ts
+  h_4b47e9e4a8b456 12,78,80,83
+tests/unit/workflows/vm/host-test-support.ts
+  h_4b47e9e4a8b456 19,21,181,187
+tests/unit/workflows/vm/host/host.test.ts
+  h_4b47e9e4a8b456 12-13,27,69-75,129-131,133-207,209-211
+tests/unit/workflows/vm/recovery/control-status.test.ts
+  h_4b47e9e4a8b456 10,65-71
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "4399a0ccd19145b3d50a2afe55d1224dc61181ef",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
