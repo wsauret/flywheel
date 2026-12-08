@@ -99,7 +99,9 @@ export interface WorkflowRunner extends Runner {
   /** Ends the run in this runner: a Stop ends it for good, and a runtime
    *  stop or a replacement leaves it to resume. `cause` names who ended it,
    *  and the run records it as the reason of its abort, so a runtime pause
-   *  never reads as a person's Stop. */
+   *  never reads as a person's Stop. A completed run stays completed: the
+   *  abort ends its wait for the parent's acknowledgement and records
+   *  nothing. */
   abort(cause: WorkflowInterruption): Promise<void>
   /** A planned replacement's cut: each running agent's worker is
    *  interrupted by the runtime. A running shell command is never cut: the caller moves

@@ -17,7 +17,7 @@ import { retriableFailedNodes } from "../transitions/attempt-continuation.js"
 import { CURRENT_PROPOSAL_ENCODING } from "../../control-facts/events.js"
 import { proposedTransition } from "../control/machine.js"
 import { inheritGraphTopology } from "../graph/graph-topology.js"
-import { replayDecodedWorkflow, transitionDecodedWorkflow } from "../control/transition.js"
+import { replayDecodedWorkflow, transitionRecordedWorkflow } from "../control/transition.js"
 import { selectNewestWorkflowRoot, workflowFamilyEvents } from "../../control-facts/workflow-root.js"
 
 const controlFactTypes: ReadonlySet<string> = new Set(WORKFLOW_CONTROL_FACT_TYPES)
@@ -77,6 +77,14 @@ export interface FailedAgentRetryEvidence {
 }
 
 export const NO_RETRY_EVIDENCE: FailedAgentRetryEvidence = { endingVersion: undefined }
+
+/** Whether `fact` records the completion of a workflow's control, after
+ *  which the run is final (PI-INTERACTION-022). Builds before 2026-12-08
+ *  aborted a completed run when its runtime stopped, so its control can
+ *  replay as paused after this fact; it stays final. */
+export function isWorkflowCompletion(fact: { readonly type: string }): boolean {
+  return fact.type === "workflow.completed"
+}
 
 export function advanceRetryEvidence(evidence: FailedAgentRetryEvidence, event: StoredFact): FailedAgentRetryEvidence {
   return event.type === "workflow.control.committed" ? { endingVersion: event.version } : evidence
@@ -331,7 +339,7 @@ function foldParsedWorkflowControl(
   }
 
   const event = committedWorkflowEvent(terminal)
-  const replayed = transitionDecodedWorkflow(replayDecodedWorkflow(previous), event, terminal.version)
+  const replayed = transitionRecordedWorkflow(replayDecodedWorkflow(previous), event, terminal.version)
   const pending = replayed.state.context.pending
   if (replayed.command.kind !== "commit" || !pending) {
     throw new Error(`Workflow control replay rejected ${terminal.payload.event.type} while ${previous.status}`)

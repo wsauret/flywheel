@@ -17,6 +17,7 @@ interface WorkflowStateResult {
 
 /**
  * Read held queue lifecycle status for many sessions over a shared event store.
+ * A run whose control recorded `workflow.completed` reads completed.
  * A retained queue stays readable when strict execution control needs recovery,
  * so this display index is separate from the recovery owner of strict control.
  *
@@ -99,6 +100,10 @@ interface WorkflowStatusEvidence {
   readonly rootPosition?: number
   readonly rootError?: string
   readonly control: boolean
+  /** Control recorded `workflow.completed`, which makes the run final
+   *  (PI-INTERACTION-022). Builds before 2026-12-08 aborted such a run
+   *  when its runtime stopped, and its later rows say paused. */
+  readonly completed: boolean
   readonly rows: readonly ParsedStatusRow[]
   readonly status?: WorkflowView["status"]
   readonly error?: string
@@ -114,16 +119,17 @@ function advanceWorkflowStatus(state: WorkflowStatuses, event: StatusRow): Workf
   const envelope = event instanceof CorruptEventRowError ? event.row : event
   if (!envelope.aggregateId.startsWith("workflow:")) return state
   const id = workflowIdOf(event)
-  const previous: WorkflowStatusEvidence = state.workflows.get(id) ?? { control: false, rows: [] }
+  const previous: WorkflowStatusEvidence = state.workflows.get(id) ?? { control: false, completed: false, rows: [] }
   const isRoot = WORKFLOW_ROOT_FACT_TYPES.some((type) => type === envelope.type)
   const rootPosition = isRoot ? event.position : previous.rootPosition
   const control = previous.control || !WORKFLOW_RUN_FACT_TYPES.some((type) => type === envelope.type)
+  const completed = previous.completed || envelope.type === "workflow.completed"
   let rows = isRoot && envelope.type === "workflow.control.recovered" ? [] : previous.rows
   if (QUEUE_STATUS_FACT_TYPES.some((type) => type === envelope.type)) {
     rows = [...rows.filter((row) => row.type !== envelope.type), parseStatusRow(event)]
       .sort((a, b) => a.position - b.position)
   }
-  if (!isRoot && control === previous.control && rows === previous.rows) return state
+  if (!isRoot && control === previous.control && completed === previous.completed && rows === previous.rows) return state
   let rootError = previous.rootError
   if (isRoot) {
     try { workflowFamilyBoundary([event]); rootError = undefined } catch (error) { rootError = errorMessage(error) }
@@ -151,9 +157,9 @@ function advanceWorkflowStatus(state: WorkflowStatuses, event: StatusRow): Workf
       kind: "missing-producer-event", eventType: missingCreation.type, eventPosition: missingCreation.position, aggregateId: envelope.aggregateId,
       detail: `queue.created has not been observed before ${missingCreation.type}`,
     })
-    evidence = { rootPosition, rootError, control, rows, status }
+    evidence = { rootPosition, rootError, control, completed, rows, status: completed && status !== undefined ? "completed" : status }
   } catch (error) {
-    evidence = { rootPosition, rootError, control, rows, error: errorMessage(error) }
+    evidence = { rootPosition, rootError, control, completed, rows, error: errorMessage(error) }
   }
   state.workflows.set(id, evidence)
   return state

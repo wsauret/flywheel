@@ -242,7 +242,7 @@ describe("workflow aggregate detail controls", () => {
   test("reads and transitions the workflow only through the shared recovery owner while the aggregate grows", async () => {
     const root = tmp("workflow-duration-growth-")
     const store = createSqliteEventStore(resolveEventStoreDbFile(root))
-    const transitions = spyOn(transition, "transitionDecodedWorkflow")
+    const transitions = spyOn(transition, "transitionRecordedWorkflow")
     try {
       const manager = createSessionManager({ projectRoot: root, executionCwd: root, store })
       const workflowId = await publishTestWorkflow(manager, { id: "growth" })
@@ -284,7 +284,7 @@ describe("workflow aggregate detail controls", () => {
     rows.push(...history.slice(0, seedEnd))
     await readWorkflowRecovery(reader, scenario.id)
     await read(scenario.id, false)
-    const transitions = spyOn(transition, "transitionDecodedWorkflow")
+    const transitions = spyOn(transition, "transitionRecordedWorkflow")
     try {
       let commits = 0
       for (const end of laterEnds) {

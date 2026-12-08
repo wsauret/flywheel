@@ -16,9 +16,9 @@ import type { WorkflowVmHostDeps } from "../../../../src/workflows/vm/host/host-
 import { flattenWorkflowView } from "../../../../src/workflows/vm/view/view-flatten.js"
 import { buildWorkflowControlInitializedFact } from "../../../../src/workflows/control-facts/family.js"
 import { parseWorkflowSessionFact } from "../../../../src/workflows/vm/facts/session-facts.js"
-import type { DecodedWorkflowProposalEvent, WorkflowProposalEncoding } from "../../../../src/workflows/control-facts/events.js"
+import { CURRENT_PROPOSAL_ENCODING, type DecodedWorkflowProposalEvent, type WorkflowProposalEncoding } from "../../../../src/workflows/control-facts/events.js"
 import { replayWorkflowControl } from "../../../../src/workflows/vm/recovery/fact-fold.js"
-import { replayDecodedWorkflow, transitionDecodedWorkflow } from "../../../../src/workflows/vm/control/transition.js"
+import { replayDecodedWorkflow, transitionRecordedWorkflow } from "../../../../src/workflows/vm/control/transition.js"
 import { composeWorkflowCompanions } from "../../../../src/workflows/vm/control/companions.js"
 import { resolveWorkflowAgents } from "../../../../src/workflows/definitions/agent-resolution.js"
 import { loadedWorkflow } from "../../../helpers/workflow-files.js"
@@ -178,13 +178,13 @@ type HistoricalFollowUpRequest = Pick<Extract<DecodedWorkflowProposalEvent, { ty
  *  test uses it to build a stored history that no current path writes. */
 export async function recordProposal(
   store: ReturnType<typeof createMemoryStore>,
-  event: Parameters<typeof transitionDecodedWorkflow>[1],
+  event: Parameters<typeof transitionRecordedWorkflow>[1],
   encoding?: WorkflowProposalEncoding,
   selectedWorkflow: WorkflowDefinition = workflow,
 ): Promise<void> {
   const { queueStore } = workflowStores(store)
   const proposed = composeWorkflowCompanions(
-    transitionDecodedWorkflow(replayDecodedWorkflow(replayWorkflowControl(store.events)), event, encoding),
+    transitionRecordedWorkflow(replayDecodedWorkflow(replayWorkflowControl(store.events)), event, encoding ?? CURRENT_PROPOSAL_ENCODING),
     { queue: await queueStore.loadQueue(), resolvedAgents: resolveWorkflowAgents(selectedWorkflow), timestamp: 10, addenda: [] },
   )
   if (proposed.command.kind !== "commit") throw new Error(`Expected a commit for ${event.type}`)

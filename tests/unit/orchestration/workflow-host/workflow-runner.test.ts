@@ -227,6 +227,8 @@ describe("workflow durable completion ownership", () => {
   // The delayed report stands for a parent reconciliation that waits on
   // the parent's turn, and that turn can be the one that asks for the Stop
   // and then a Resume, which waits for the teardown.
+  // Completed control is final (PI-INTERACTION-022), so the Stop ends the
+  // completed wait and records no abort.
   it("keeps Stop available without an agent and answers its call, and its teardown does not wait on a delayed parent report", async () => {
     const run = await workflowRun("delayed")
     try {
@@ -234,24 +236,25 @@ describe("workflow durable completion ownership", () => {
       expect(liveWorkflowControls(run.reader).map(control => control.workflowId)).toContain("child")
       await run.lifecycle.stopLaunch("child", "person")
       expect(await run.tracking.done).toMatchObject({ status: "stopped" })
-      await until(() => abortReasons(run).length > 0, "the Stop's abort")
-      expect(abortReasons(run)).toEqual(["Workflow stopped by a person"])
       expect(run.ctx.store.read({ aggregateId: "session:parent", types: ["tool.result.recorded"] }).map(({ payload }) => payload.outcome)).toEqual(["stopped"])
       await run.ended
       expect(liveWorkflowControl(run.reader, "child")).toBeUndefined()
+      expect(abortReasons(run)).toEqual([])
+      expect((await readWorkflowControl(run.reader, "child")).status).toBe("completed")
     } finally {
       run.releaseReport()
       await run.workflowHosts.disposeAll(() => "runtime")
     }
   })
 
-  it("joins disposal while a terminal run still waits for parent acknowledgement, and records a replacement's pause as no Stop", async () => {
+  it.each(["replacement", "runtime"] as const)("joins disposal by a %s stop while a completed run still waits for parent acknowledgement, and keeps it completed", async (cause) => {
     const run = await workflowRun("pending")
     await run.reported
     expect(liveWorkflowControls(run.reader).map(control => control.workflowId)).toContain("child")
-    await run.workflowHosts.disposeAll(() => "replacement")
+    await run.workflowHosts.disposeAll(() => cause)
     expect(liveWorkflowControl(run.reader, "child")).toBeUndefined()
-    expect(abortReasons(run)).toEqual(["Workflow paused for a runtime replacement"])
+    expect(abortReasons(run)).toEqual([])
+    expect((await readWorkflowControl(run.reader, "child")).status).toBe("completed")
   })
 })
 

@@ -34,6 +34,7 @@ import { createMockWorkflowHosts } from "./_workflow-host-fixtures"
 import { installedDefinitionBundles, workflowRunOwner, workflowRunReader } from "../../../../src/orchestration/module-contract/module-catalog"
 import type { WorkflowResult } from "../../../../src/orchestration/workflow-host/runner-types"
 import { terminalWorkflowFacts } from "../session/_child-session-reconciliation-fixtures"
+import { createMemoryStore, initialFacts, recordProposal, testHost } from "../../workflows/vm/host-test-support.js"
 import { WHOLE_WORKFLOW } from "../../../../src/orchestration/session/conversation/addressed-workflow-messages.js"
 
 afterEach(() => {
@@ -361,6 +362,28 @@ describe("WorkflowController", () => {
       expect(result).toMatchObject({ error: 'Workflow "repair" declares no input contract, so it takes no input. Launch it again without input, and put the details in the description.' })
       expect(manager.publishWorkflow).not.toHaveBeenCalled()
       expect(workflowHosts.start).not.toHaveBeenCalled()
+    })
+
+    // Builds before 2026-12-08 aborted a completed run when its runtime
+    // stopped, so its control replays as paused. It stays final.
+    it("refuses a Resume and a message of a workflow whose completion a later runtime stop aborted", async () => {
+      const history = createMemoryStore(initialFacts())
+      const host = testHost(history, {
+        attemptRunner: {
+          run: async (input, active) => ({ kind: "success", attemptId: input.attemptId, conversationId: active.conversationId, handoff: { summary: "done" }, reassessment: null }),
+        },
+      })
+      expect((await host.run()).kind).toBe("completed")
+      await host.dispose()
+      await recordProposal(history, { type: "ABORT", reason: "Workflow paused because the runtime stopped" })
+      const deps = createDeps({ workflowHosts: createMockWorkflowHosts() })
+      await deps.eventWriter.appendBatch(history.events.map(({ type, version, actor, payload, timestamp }) => ({
+        type, version, actor, payload, timestamp, aggregateId: "workflow:historical", sessionId: "historical",
+      })))
+      const controller = createWorkflowController(deps)
+      const finished = "This workflow has finished and is read-only. Continue in its parent chat."
+      await expect(controller.resumeWorkflow("historical")).resolves.toEqual({ kind: "terminal", message: finished })
+      await expect(controller.sendWorkflow("historical", "continue here")).resolves.toEqual({ kind: "resume_failed", sessionId: "historical", message: finished })
     })
 
     it("keeps a paused workflow call pending and settles terminal work through its parent once", async () => {

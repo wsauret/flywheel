@@ -12,7 +12,7 @@ import { selectNewestWorkflowRoot, WORKFLOW_ROOT_FACT_TYPES, workflowFamilyEvent
 import { matchingIdentities, validateWorkflowBootstrap } from "./bootstrap-validation.js"
 import type { CommittedWorkflowControl } from "../../control-facts/committed-control.js"
 import { controlledActivity, observedActivity, seedControlActivity, type WorkflowControlActivity } from "./control-activity.js"
-import { advanceRetryEvidence, NO_RETRY_EVIDENCE, replayWorkflowControl, replayWorkflowControlFrom, resumesFailedAgents, resumesFailedAgentsWith, type FailedAgentRetryEvidence } from "./fact-fold.js"
+import { advanceRetryEvidence, isWorkflowCompletion, NO_RETRY_EVIDENCE, replayWorkflowControl, replayWorkflowControlFrom, resumesFailedAgents, resumesFailedAgentsWith, type FailedAgentRetryEvidence } from "./fact-fold.js"
 import { advanceDefinitionDriftRejection, currentDefinitionDriftRejection, type WorkflowRecoveryPlan } from "./recovery.js"
 
 /** What a workflow's durable history says about running it: the recovery
@@ -205,6 +205,8 @@ interface RecoveryState {
   readonly activity: WorkflowControlActivity | undefined
   readonly assessmentIdentity: object
   readonly aggregateSeq: number
+  /** Control recorded `workflow.completed`, which no later fact undoes. */
+  readonly completed: boolean
 }
 
 /** A held state that needs no seed. A fold is stale exactly when its
@@ -257,10 +259,14 @@ export async function readWorkflowControlActivity(reader: AsyncEventStateReadSur
   return (await replaySeeded(reader, workflowId)).activity
 }
 
-/** One workflow's strict control and its control activity, read together. */
+/** One workflow's strict control and its control activity, read together.
+ *  `completed` holds once control recorded `workflow.completed`: the run is
+ *  final (PI-INTERACTION-022), also when builds before 2026-12-08 recorded
+ *  an abort after it that replays as paused control. */
 export interface WorkflowControlEvidence {
   readonly control: CommittedWorkflowControl
   readonly activity: WorkflowControlActivity
+  readonly completed: boolean
 }
 
 /** Strict control and activity of each distinct workflow, from one durable
@@ -332,7 +338,7 @@ async function controlEvidence(reader: AsyncEventStateReadSurface, workflowId: s
   if (!state) return undefined
   try {
     const seeded = isSeeded(state) ? state : await replaySeeded(reader, workflowId)
-    return { control: seededControl(seeded), activity: seeded.activity }
+    return { control: seededControl(seeded), activity: seeded.activity, completed: seeded.completed }
   } catch {
     return undefined
   }
@@ -368,12 +374,16 @@ function workflowRecoveryProjection(reader: AsyncEventStateReadSurface, key: str
     aggregateId,
     // A damaged row reseeds the fold instead of failing the read.
     tolerateScopedCorruption: true,
-    initialState: () => ({ fold: STALE, activity: undefined, assessmentIdentity: {}, aggregateSeq: 0 }),
+    initialState: () => ({ fold: STALE, activity: undefined, assessmentIdentity: {}, aggregateSeq: 0, completed: false }),
     seed: async () => {
       const position = await reader.capturePosition()
       const { facts } = await reader.readSlice({ aggregateId, beforePosition: position + 1 }, true)
       const last = facts.at(-1)
-      return { state: { fold: seedWorkflowRecoveryFold(facts), activity: seedControlActivity(facts), assessmentIdentity: {}, aggregateSeq: last ? (last instanceof CorruptEventRowError ? last.row.seq : last.seq) + 1 : 0 }, position }
+      return { state: {
+        fold: seedWorkflowRecoveryFold(facts), activity: seedControlActivity(facts), assessmentIdentity: {},
+        aggregateSeq: last ? (last instanceof CorruptEventRowError ? last.row.seq : last.seq) + 1 : 0,
+        completed: facts.some((fact) => !(fact instanceof CorruptEventRowError) && isWorkflowCompletion(fact)),
+      }, position }
     },
     reduce: (state, fact) => {
       const fold = advanceWorkflowRecoveryFold(state.fold, fact)
@@ -382,8 +392,10 @@ function workflowRecoveryProjection(reader: AsyncEventStateReadSurface, key: str
         activity: advancedActivity(state, fold, fact),
         assessmentIdentity: validSettingsUpdate(fact) ? state.assessmentIdentity : {},
         aggregateSeq: fact.seq + 1,
+        completed: state.completed || isWorkflowCompletion(fact),
       }
     },
-    reduceCorruptRow: (_state, row) => ({ fold: STALE, activity: undefined, assessmentIdentity: {}, aggregateSeq: row.row.seq + 1 }),
+    // The next seed reads `completed` again with the rest of the history.
+    reduceCorruptRow: (_state, row) => ({ fold: STALE, activity: undefined, assessmentIdentity: {}, aggregateSeq: row.row.seq + 1, completed: false }),
   }))
 }

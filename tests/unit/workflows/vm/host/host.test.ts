@@ -9,7 +9,8 @@ import { flattenWorkflowView } from "../../../../../src/workflows/vm/view/view-f
 import { drive, fourLaneControl, interrupt, startNext, wideBindings, wideControl } from "../_tree-fixtures.js"
 import { runningControl } from "../_machine-semantics-fixtures.js"
 import { createWorkflowHostCommitController, startedAgents } from "../../../../../src/workflows/vm/host/host-commit-controller.js"
-import { initializeWorkflow, transitionDecodedWorkflow } from "../../../../../src/workflows/vm/control/transition.js"
+import { initializeWorkflow, replayDecodedWorkflow, transitionDecodedWorkflow } from "../../../../../src/workflows/vm/control/transition.js"
+import { createWorkflowVmHost } from "../../../../../src/workflows/vm/host/host.js"
 import type { CommittedWorkflowControl } from "../../../../../src/workflows/control-facts/committed-control.js"
 import type { StoredAddressedAddendum } from "../../../../../src/workflows/context-bundle/context-facts.js"
 import type { ResolvedAgent } from "../../../../../src/workflows/definitions/agent-resolution.js"
@@ -23,6 +24,7 @@ import {
   createMemoryStore,
   fixtureSkills,
   initialFacts,
+  recordProposal,
   sequentialWorkflow,
   testHost,
   testHostDeps,
@@ -62,6 +64,13 @@ async function retiredAcross(
   const event = { type: "ABORT", reason: "Interrupted by the person" } as const
   await controller.commit({ event, result: transitionDecodedWorkflow(initializeWorkflow(before).state, event) })
   return retired
+}
+
+const succeedingRunner = {
+  run: async (input: { readonly attemptId: string }, active: { readonly conversationId: string }) => ({
+    kind: "success" as const, attemptId: input.attemptId, conversationId: active.conversationId,
+    handoff: { summary: "done" }, reassessment: null,
+  }),
 }
 
 describe("workflow VM host", () => {
@@ -117,19 +126,89 @@ describe("workflow VM host", () => {
     expect((await createWorkflowViewProtocolReader(asAsyncEventReadSurface(store))("session"))?.attempts[0]?.toolUses).toBe(3)
   })
 
-  it("durably aborts from the completed wait and resumes with completed plan semantics", async () => {
+  // Completed control is final (PI-INTERACTION-022): a stop in the wait for
+  // the parent's acknowledgement ends the wait and records no abort.
+  it("keeps completed control completed when the completed wait is aborted", async () => {
     const store = createMemoryStore(initialFacts())
-    const host = testHost(store, {
-      attemptRunner: {
-        run: async (input, active) => ({
-          kind: "success", attemptId: input.attemptId, conversationId: active.conversationId,
-          handoff: { summary: "done" }, reassessment: null,
-        }),
-      },
-    })
+    const host = testHost(store, { attemptRunner: succeedingRunner })
     expect((await host.run()).kind).toBe("completed")
-    expect(await host.abort("close completed wait")).toBe(true)
-    expect(store.events.filter(({ type }) => type === "workflow.aborted")).toHaveLength(1)
+    expect(await host.abort("Workflow paused because the runtime stopped")).toBe(false)
+    expect(store.events.filter(({ type }) => type === "workflow.aborted")).toHaveLength(0)
+    expect(replayWorkflowControl(store.events).status).toBe("completed")
+    // The oracle refuses it too, so no path that drives the machine proposes it.
+    const proposed = transitionDecodedWorkflow(replayDecodedWorkflow(replayWorkflowControl(store.events)), { type: "ABORT", reason: "stop" })
+    expect(proposed.command.kind).toBe("none")
+    expect(proposed.state.lifecycle).toBe("completed")
+  })
+
+  it("refuses an abort during the completed run's last queue read and reads the queue no more", async () => {
+    const store = createMemoryStore(initialFacts())
+    const deps = testHostDeps(store, { attemptRunner: succeedingRunner })
+    let completed = false
+    let readsAfterCompletion = 0
+    const held = Promise.withResolvers<void>()
+    const entered = Promise.withResolvers<void>()
+    const loadQueue = deps.queueStore.loadQueue.bind(deps.queueStore)
+    deps.queueStore.loadQueue = async (...args) => {
+      // The first read after the completing commit is its publication; the
+      // second is the run's last read, which the abort lands in.
+      if (completed && ++readsAfterCompletion === 2) {
+        entered.resolve()
+        await held.promise
+      }
+      return loadQueue(...args)
+    }
+    const appendBatchGuarded = store.appendBatchGuarded
+    store.appendBatchGuarded = async (events) => {
+      const result = await appendBatchGuarded(events)
+      if (events.some(({ type }) => type === "workflow.completed")) completed = true
+      return result
+    }
+    const host = createWorkflowVmHost(deps)
+    const run = host.run()
+    await entered.promise
+    const aborted = host.abort("Workflow paused because the runtime stopped")
+    held.resolve()
+    expect((await run).kind).toBe("completed")
+    expect(await aborted).toBe(false)
+    await host.dispose()
+    expect(readsAfterCompletion).toBe(2)
+    expect(store.events.filter(({ type }) => type === "workflow.aborted")).toHaveLength(0)
+    expect(replayWorkflowControl(store.events).status).toBe("completed")
+  })
+
+  it("keeps a run completed when an abort arrives while its completing commit is stored", async () => {
+    const store = createMemoryStore(initialFacts())
+    const completing = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const originalAppend = store.appendBatchGuarded
+    store.appendBatchGuarded = async (events) => {
+      if (events.some(({ type }) => type === "workflow.completed")) {
+        completing.resolve()
+        await release.promise
+      }
+      return originalAppend(events)
+    }
+    const host = testHost(store, { attemptRunner: succeedingRunner })
+    const run = host.run()
+    await completing.promise
+    const aborted = host.abort("Workflow paused because the runtime stopped")
+    release.resolve()
+    expect((await run).kind).toBe("completed")
+    expect(await aborted).toBe(false)
+    expect(store.events.filter(({ type }) => type === "workflow.aborted")).toHaveLength(0)
+    expect(replayWorkflowControl(store.events).status).toBe("completed")
+  })
+
+  // Builds before 2026-12-08 aborted a completed run when its runtime
+  // stopped, and that recorded history still replays and resumes as completed.
+  it("resumes recorded completed-then-aborted control with completed plan semantics", async () => {
+    const store = createMemoryStore(initialFacts())
+    const host = testHost(store, { attemptRunner: succeedingRunner })
+    expect((await host.run()).kind).toBe("completed")
+    await host.dispose()
+    await recordProposal(store, { type: "ABORT", reason: "Workflow paused because the runtime stopped" })
+    expect(replayWorkflowControl(store.events).status).toBe("paused")
 
     const resumed = testHost(store, {
       startMode: "operator_resume",

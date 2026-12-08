@@ -41,9 +41,12 @@ import type { WorkflowView } from "../../view/types.js";
 
 /** An event as `transitionDecodedWorkflow` sends it, with the encoding that
  *  its proposal commits at. The encoding is required here, so the caller's
- *  value or `CURRENT_PROPOSAL_ENCODING` is its one source. */
-type InvocationEvent = DecodedWorkflowEvent & { readonly proposalEncoding: WorkflowProposalEncoding };
-type ProposalInvocation = DecodedWorkflowProposalEvent & { readonly proposalEncoding: WorkflowProposalEncoding };
+ *  value or `CURRENT_PROPOSAL_ENCODING` is its one source. `recorded` marks
+ *  the replay of a stored proposal (`transitionRecordedWorkflow`), which an
+ *  arm that only history takes admits. */
+interface Invocation { readonly proposalEncoding: WorkflowProposalEncoding; readonly recorded: boolean }
+type InvocationEvent = DecodedWorkflowEvent & Invocation;
+type ProposalInvocation = DecodedWorkflowProposalEvent & Invocation;
 type Invoked<T extends InvocationEvent["type"]> = Extract<InvocationEvent, { readonly type: T }>;
 
 function lowerWorkflowCommand(_command: WorkflowMutation): void {
@@ -81,7 +84,7 @@ function makePending(
   event: ProposalInvocation,
 ): PendingWorkflowCommit {
   if (context.pending) throw new Error(`Workflow invariant rejected proposal while "${context.pending.proposalId}" is pending`);
-  const { proposalEncoding, ...semanticEvent } = event;
+  const { proposalEncoding, recorded: _recorded, ...semanticEvent } = event;
   return buildWorkflowCommit(context.committed, semanticEvent, proposalEncoding);
 }
 
@@ -264,7 +267,11 @@ const workflowMachine = createMachine({
     completed: {
       on: {
         FOLLOW_UP_REQUESTED: { to: ({ context, event }, enq) => proposalRoute(context, event, enq) },
-        ABORT: { to: ({ context, event }, enq) => proposalRoute(context, event, enq) },
+        // Completed control is final (PI-INTERACTION-022), so it refuses a
+        // current abort. Builds before 2026-12-08 aborted a completed run
+        // when its runtime stopped, and replay of that history still takes
+        // this arm.
+        ABORT: { to: ({ context, event }, enq) => event.recorded ? proposalRoute(context, event, enq) : undefined },
       },
     },
     // A Resume runs the failed agents of a run that ended on an agent's
@@ -327,8 +334,23 @@ export function transitionDecodedWorkflow(
   event: DecodedWorkflowEvent,
   proposalEncoding: WorkflowProposalEncoding = CURRENT_PROPOSAL_ENCODING,
 ): WorkflowTransitionResult {
+  return driveMachine(state, { ...event, proposalEncoding, recorded: false });
+}
+
+/** Replay one stored proposal event at the encoding it was committed at.
+ *  It takes every transition that `transitionDecodedWorkflow` takes, and
+ *  also the arms that only recorded history takes, such as the abort of
+ *  completed control. */
+export function transitionRecordedWorkflow(
+  state: WorkflowMachineState,
+  event: DecodedWorkflowEvent,
+  proposalEncoding: WorkflowProposalEncoding,
+): WorkflowTransitionResult {
+  return driveMachine(state, { ...event, proposalEncoding, recorded: true });
+}
+
+function driveMachine(state: WorkflowMachineState, invocation: InvocationEvent): WorkflowTransitionResult {
   const snapshot = workflowMachine.resolveState({ value: state.lifecycle, context: state.context });
-  const invocation = { ...event, proposalEncoding };
   const [next, actions] = transition(workflowMachine, snapshot, invocation);
   const result = { state: stateFromSnapshot(next), command: commandFromActions(actions) };
   if (result.state.context.pending && result.command.kind !== "commit" && result.command.kind !== "none") {

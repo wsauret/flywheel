@@ -282,7 +282,8 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
         log.warn("workflow parent completion reconciliation deferred", { sessionId, error: errorMessage(error) })
       }
       if (terminal) await completionAcknowledged.promise
-      runOutcome = abortPromise ? "interrupted" : coreResult.completed ? "ok" : "error"
+      // A completed run refuses an abort from its completed wait, so it stays ok.
+      runOutcome = (await abortPromise) ? "interrupted" : coreResult.completed ? "ok" : "error"
       return coreResult
     })
     running = true

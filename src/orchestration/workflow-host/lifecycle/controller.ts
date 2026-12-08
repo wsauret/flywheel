@@ -38,7 +38,7 @@ import { runDefinition } from "./definition-source.js"
 import type { WorkflowLaunchApprovalSource } from "../../session/agent-input/agent-input-facts.js"
 import { assessWorkflowRecovery, commitWorkflowRecovery } from "../recovery-commit.js"
 import { describeWorkflowRecoveryDegradation } from "../../../workflows/vm/recovery/recovery.js"
-import { replayWorkflowControl, resumesFailedAgents } from "../../../workflows/vm/recovery/fact-fold.js"
+import { isWorkflowCompletion, replayWorkflowControl, resumesFailedAgents } from "../../../workflows/vm/recovery/fact-fold.js"
 import { workflowAggregateId } from "../../../workflows/run/run-facts.js"
 import { createWorkflowLaunchLifecycle, type WorkflowLaunchLifecycleDeps } from "./launch-lifecycle.js"
 import type { WorkflowLaunchHost } from "./launch-operation-contract.js"
@@ -156,8 +156,9 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
     try {
       const facts = await readCapturedFacts(projectionReader, { aggregateId: workflowAggregateId(sessionId) })
       const control = replayWorkflowControl(facts)
-      if (operation === "resume" && (resumesFailedAgents(facts, control) || control.budgetPaused)) return { kind: "ended" }
-      const message = workflowInteractionRefusal(control.status)
+      const status = facts.some(isWorkflowCompletion) ? "completed" : control.status
+      if (status !== "completed" && operation === "resume" && (resumesFailedAgents(facts, control) || control.budgetPaused)) return { kind: "ended" }
+      const message = workflowInteractionRefusal(status)
       return message === undefined ? { kind: "open" } : { kind: "refused", message }
     } catch {
       // Historical or unreadable control keeps the existing recovery path,

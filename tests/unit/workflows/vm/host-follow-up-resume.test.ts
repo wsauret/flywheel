@@ -9,7 +9,7 @@ import {
   replayDecodedWorkflow,
   transitionDecodedWorkflow,
 } from "../../../../src/workflows/vm/control/transition.js"
-import { createMemoryStore, initialFacts, recordHistoricalFollowUp, testHost } from "./host-test-support.js"
+import { createMemoryStore, initialFacts, recordHistoricalFollowUp, recordProposal, testHost } from "./host-test-support.js"
 
 const transferDestination = {
   parentSessionId: "parent-session",
@@ -75,12 +75,12 @@ describe("workflow VM host historical follow-up", () => {
     }
   })
 
-  it("does not rerun a completed follow-up after abort and operator resume", async () => {
+  it("does not rerun a completed follow-up after a recorded abort and operator resume", async () => {
     const { store, host } = await completedFollowUp()
+    await host.dispose()
     const completed = replayWorkflowControl(store.events)
     expect(completed.followUp?.pendingInput).toBeNull()
-    expect(await host.abort("close completed follow-up")).toBe(true)
-    await host.dispose()
+    await recordProposal(store, { type: "ABORT", reason: "close completed follow-up" })
     const start = store.events.length
     const resumed = testHost(store, { startMode: "operator_resume" })
     try {

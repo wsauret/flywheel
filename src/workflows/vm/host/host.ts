@@ -349,6 +349,9 @@ export function createWorkflowVmHost(deps: WorkflowVmHostDeps): WorkflowVmHost {
           const input = inputs.shift()
           if (input) {
             current = drive(current.result, input)
+            // The machine refuses an abort that reaches settled control: a
+            // run that completed while the abort waited for its turn.
+            if (current.result.command.kind !== "commit") refuseAbort()
             continue
           }
           // A Resume waits for a turn that starts nothing, so it never
@@ -456,19 +459,29 @@ export function createWorkflowVmHost(deps: WorkflowVmHostDeps): WorkflowVmHost {
     return result
   }
 
+  /** Records that an abort found settled control and leaves the host as if
+   *  no abort arrived. Completed control is final (PI-INTERACTION-022), so
+   *  the abort only ends the runner's wait for the parent. */
+  function refuseAbort(): false {
+    abortState = "idle"
+    log.info("workflow refused abort of settled control", { sessionId: deps.sessionId, lifecycle: current?.result.state.lifecycle })
+    return false
+  }
+
   async function abort(reason: string): Promise<boolean> {
     if (!acceptingInputs || abortState !== "idle") return false
-    // Parent reconciliation can keep the runner live after the VM failed; a
-    // completed VM still accepts ABORT from its completed wait.
-    if (!activeRun && current?.result.state.lifecycle === "failed") return false
+    // Parent reconciliation can keep the runner live after the VM failed.
+    const lifecycle = current?.result.state.lifecycle
+    if (lifecycle === "completed" || (!activeRun && lifecycle === "failed")) return refuseAbort()
     lastPauseReason = reason
     abortState = "accepted"
     inputs.push({ type: "ABORT", reason })
     children.interrupt()
     const result = await drainAcceptedControls()
     if (result.kind === "failed") throw publicFailureCause(result.failure)
-    if (abortState === "accepted") throw lifecycleError("abort", `Abort settled as ${result.kind} before its commit`)
-    if (result.kind !== "paused") throw lifecycleError("abort", `Abort settled as ${result.kind}`)
+    // A run that completed before the abort could commit refused it.
+    if (result.kind === "completed") return false
+    if (abortState === "accepted") throw lifecycleError("abort", "Abort settled as paused before its commit")
     return true
   }
 

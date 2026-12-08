@@ -7,6 +7,7 @@ import { createSessionFactWriter } from "../../../../../src/orchestration/sessio
 import { skillLoadedFact } from "../../../../../src/workflows/skills/skill-facts.js"
 import { readWorkflowActivity, readWorkflowControlStatuses } from "../../../../../src/workflows/vm/recovery/control-status.js"
 import { replayWorkflowControl } from "../../../../../src/workflows/vm/recovery/fact-fold.js"
+import { readWorkflowStatees } from "../../../../../src/workflows/view/view-store.js"
 import { buildWorkflowControlRecoveredFact } from "../../../../../src/workflows/control-facts/family.js"
 import { countStateRequests, factsRead } from "../../../../helpers/state-requests.js"
 import { createMemoryStore, initialFacts, recordProposal, testHost } from "../host-test-support.js"
@@ -61,6 +62,13 @@ test("the completed host's strict control status is read-only after later module
   } finally {
     writer.dispose()
   }
+  // Builds before 2026-12-08 aborted a completed run when its runtime
+  // stopped. Its control replays as paused, and it stays final.
+  await host.dispose()
+  await recordProposal(store, { type: "ABORT", reason: "Workflow paused because the runtime stopped" })
+  expect(replayWorkflowControl(store.events).status).toBe("paused")
+  expect(await status()).toBe("completed")
+  expect((await readWorkflowStatees(["session"], reader)).statuses.get("session")).toBe("completed")
 })
 
 test("invalid control and run-only aggregates remain unknown", async () => {
