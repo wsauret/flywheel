@@ -1,0 +1,66 @@
+scripts/check-diagnostics-registry.ts
+  h_4b47e9e4a8b456 121-125
+src/infra/diagnostics/diagnostics-registry.ts
+  h_4b47e9e4a8b456 93-98
+src/orchestration/app-service/account/connections/runtime-protocol-handlers.ts
+  h_4b47e9e4a8b456 154-159
+src/orchestration/app-service/runtime/app-service-logging.ts
+  h_4b47e9e4a8b456 15-17,20-21,30,66-69,73-76,78-82,88-90
+src/protocol/client/chat/chat-submissions.ts
+  h_4b47e9e4a8b456 67-71,127-129,187-190,222,239-241,243-245,248,253-258,320,348-352,354-368,371-373,377-382,386,388,433,448,517-518,528,539,565,581
+src/protocol/client/chat/transcript/transcript-rejoin.ts
+  h_4b47e9e4a8b456 1-22
+src/protocol/client/chat/transcript/transcript-store-paging.ts
+  h_4b47e9e4a8b456 151-156
+src/protocol/client/chat/transcript/transcript-store.ts
+  h_4b47e9e4a8b456 9,12,19,60-64,160-162,210-215,266,287,328,361,499-506,510-518,520,526-528,530,539-546,548-549,555-559,561-564,569-571,575-578,583-593,647,657-661,664-665,837
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 332-334,336
+src/protocol/runtime/runtime-client-diagnostics.ts
+  h_4b47e9e4a8b456 92-104
+src/tui/hooks/state/shell-state.ts
+  h_4b47e9e4a8b456 434
+src/tui/transcript/output-window/output-window.tsx
+  h_4b47e9e4a8b456 422
+src/tui/transcript/transcript-store/create-output-transcript-cache.ts
+  h_4b47e9e4a8b456 6,11,17,60-62,109,233-235,255,269-270,430,446,523
+tests/unit/orchestration/app-service/projections/output/output-projection.test.ts
+  h_4b47e9e4a8b456 43,46
+tests/unit/orchestration/app-service/runtime-event-stream.test.ts
+  h_4b47e9e4a8b456 392,409-411
+tests/unit/orchestration/app-service/runtime/app-service-logging.test.ts
+  h_4b47e9e4a8b456 1,62-90
+tests/unit/protocol/client/chat/chat-submissions.test.ts
+  h_4b47e9e4a8b456 36-48,54,62,85,136-137,139,142,155,228,241-242,244,269,337,339,347-348,350,433
+tests/unit/protocol/client/chat/transcript/transcript-store-rejoin.test.ts
+  h_4b47e9e4a8b456 9,527-541,544-545,547-549,551-556,558-560
+tests/unit/protocol/client/chat/transcript/transcript-store-reload.test.ts
+  h_4b47e9e4a8b456 1-192
+tests/unit/tui/child-viewer/child-session-viewer-input.test.tsx
+  h_4b47e9e4a8b456 83
+tests/unit/tui/hooks/create-chat-submissions.test.ts
+  h_4b47e9e4a8b456 32,39,48,67,69
+tests/unit/tui/hooks/create-output-transcript-cache-live-range.test.ts
+  h_4b47e9e4a8b456 4,120-147
+tests/unit/tui/hooks/create-output-transcript-cache.test.ts
+  h_4b47e9e4a8b456 5,122-123,145-148
+webview/src/app/transcript/blocks/blocks-render.test.ts
+  h_4b47e9e4a8b456 463-466
+webview/src/app/transcript/blocks/message/message.tsx
+  h_4b47e9e4a8b456 14-16,21
+webview/src/client/session/residents/session-residents.ts
+  h_4b47e9e4a8b456 7,89-91,116-119
+webview/src/client/session/session.ts
+  h_4b47e9e4a8b456 32,336-337
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "751f5d4131cd2191390b1d56dc6ea89be5e71330",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
