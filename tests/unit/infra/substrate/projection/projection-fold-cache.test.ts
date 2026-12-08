@@ -110,6 +110,21 @@ test("a process of another build never reads the fold", async () => {
   expect(other.reduced()).toBe(HISTORY)
 })
 
+test("an entry bound to a format version serves every build of that version and no other version", async () => {
+  const path = join(directory("fold-cache-version-"), "folds.sqlite")
+  const slotOf = (identity: string, version: number) => {
+    const cache = openProjectionFoldCache(path, identity, {})
+    opened.push(cache)
+    return cache.slot("executor", KEY, version)
+  }
+  expect(await saveAt(slotOf("build-a", 1), { at: 1 })).toBe(true)
+  const nextBuild = slotOf("build-b", 1)
+  expect(nextBuild.adopt(nextBuild.load()!, evidenceAt(1))).toEqual({ at: 1 })
+  expect(slotOf("build-b", 2).load()).toBeUndefined()
+  // A slot with no version never reads an entry bound to one.
+  expect(cacheSlot(path, "build-a").load()).toBeUndefined()
+})
+
 test("a cache file of an older format is emptied when it opens, and then saves and loads", async () => {
   const path = join(directory("fold-cache-format-"), "folds.sqlite")
   const old = new Database(path)

@@ -95,10 +95,12 @@ describe("final workflow cards", () => {
   const readsMembers = (requests: ReturnType<ReturnType<typeof countStateRequests>["take"]>) =>
     requests.filter(({ query }) => (query?.aggregateIds ?? [query?.aggregateId]).some((id) => id?.startsWith("session:final-parent-workflow")) && query?.types?.some((type) => memberTypes.has(type)))
 
-  test("a final card states the entry that its first measurement records, equal to the full computation, also after the store reopens", async () => {
+  test("a final card states the entry that its first measurement records, equal to the full computation, also after the store reopens under a new build", async () => {
     const { parent, launches } = await parentWithCompletedWorkflows(2)
     const [first, second] = launches.map(({ toolUseId }) => toolUseId)
     const cache = openProjectionFoldCache(join(root, "folds.sqlite"), "test-code", {})
+    // The process after an install folds with another code identity.
+    const nextBuild = openProjectionFoldCache(join(root, "folds.sqlite"), "next-build-code", {})
     try {
       const reader = asAsyncEventReadSurface(store)
       attachProjectionFoldCache([reader], cache, "test")
@@ -118,9 +120,9 @@ describe("final workflow cards", () => {
       store.close()
       store = createSqliteEventStore(resolveEventStoreDbFile(root))
       const counter = countStateRequests(asAsyncEventReadSurface(store))
-      attachProjectionFoldCache([counter.reader], cache, "test")
+      attachProjectionFoldCache([counter.reader], nextBuild, "test")
       const reopened = await createWorkflowToolSummaryReader(counter.reader, parent).replay()
-      // The stored entry is proven with no read of any member's history.
+      // The stored entry of the same format version is proven with no read of any member's history.
       expect(reopened.summaries.get(first!)).toEqual(full!)
       expect(reopened.summaries.get(second!)).toEqual(measured.get(second!)!)
       expect(readsMembers(counter.take())).toEqual([])
@@ -130,7 +132,10 @@ describe("final workflow cards", () => {
       const computed = (await measureAll(fresh)).measured
       expect(computed.get(first!)).toEqual(full!)
       expect(computed.get(second!)).toEqual(measured.get(second!)!)
-    } finally { cache.close() }
+    } finally {
+      cache.close()
+      nextBuild.close()
+    }
   })
 
   test("a late Cancel of one launch, a member's late fact, and a deleted run each move only their own card", async () => {

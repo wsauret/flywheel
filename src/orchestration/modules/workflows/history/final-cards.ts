@@ -9,8 +9,13 @@ import type { AggregateWatch } from "./aggregate-watch.js"
 
 const log = Log.create({ service: "workflow-final-cards" })
 
-/** The layout of a stored entry. A change to what an entry holds or how the
- *  card is computed changes the key, so no entry of another layout is read. */
+/** The format version of a stored entry, which binds it in place of the code
+ *  identity so that an entry survives a new build. Bump it in the same
+ *  change as anything that changes a final card: what `FinalCardState` or
+ *  `ToolHistorySummary` holds, how the card or its totals are computed
+ *  (this module, `tool-summary.ts`, and the member totals and measures it
+ *  reads), or which aggregates `readWorkflowTotalsAggregates` names. An
+ *  entry of another version is a miss, and the next save replaces it. */
 const FINAL_CARD_FORMAT = 2
 
 /** What the entry of a final card holds: the card as the full computation
@@ -46,9 +51,9 @@ type FinalCardLookup =
  *  no fact of any aggregate that the card read (the workflow's, its
  *  residual history's, and each member's and descendant's session) landed
  *  after the position its build started from, no fact of them was
- *  rewritten, the entry's format and the code that built it are this
- *  process's, and the launching call's Cancel is the one the entry was
- *  built under. Anything else is a miss, and the card is computed again.
+ *  rewritten, the entry's format version is this process's, and the
+ *  launching call's Cancel is the one the entry was built under. Anything
+ *  else is a miss, and the card is computed again.
  *
  *  An entry is kept in this process and, where the reader has a projection
  *  fold cache, in it, so a cold start proves each entry with one evidence
@@ -101,7 +106,7 @@ export function createFinalCards(reader: AsyncEventStateReadSurface, watch: Aggr
       if (looked.has(childId)) return { kind: "none" }
       looked.add(childId)
       const scope = await readWorkflowTotalsAggregates(reader, childId, run)
-      const slot = foldCacheSlot(reader, entryKey(childId, scope))
+      const slot = foldCacheSlot(reader, entryKey(childId, scope), FINAL_CARD_FORMAT)
       const fold = slot?.load()
       if (slot === undefined || fold === undefined) return { kind: "none" }
       const evidence = await evidenceOf(scope, head)
@@ -130,7 +135,7 @@ export function createFinalCards(reader: AsyncEventStateReadSurface, watch: Aggr
         const state: FinalCardState = { summary, stop: stop ?? null }
         pending.set(childId, { state, scope, position: at, anchor: before.anchor, generation: before.generation })
         // A save records its own failures, and a failed save is a miss of a later process.
-        saved = await foldCacheSlot(reader, entryKey(childId, scope))?.save({ state, position: at, readPosition: at, generation: before.generation, evidence: after, contended: () => false }) === true
+        saved = await foldCacheSlot(reader, entryKey(childId, scope), FINAL_CARD_FORMAT)?.save({ state, position: at, readPosition: at, generation: before.generation, evidence: after, contended: () => false }) === true
       }
       log.debug("workflow final card built", { workflowId: childId, aggregates: scope.length, recorded, saved, durationMs: durationMs(start) })
       return summary
@@ -158,5 +163,5 @@ function sameScope(left: readonly string[], right: readonly string[]): boolean {
  *  entry's evidence covers, so a card whose members or descendants changed
  *  finds no entry rather than one proven over other aggregates. */
 function entryKey(childId: string, scope: readonly string[]): string {
-  return `workflow-final-card:${FINAL_CARD_FORMAT}:${childId}:${Bun.hash([...scope].sort().join("\n")).toString(36)}`
+  return `workflow-final-card:${childId}:${Bun.hash([...scope].sort().join("\n")).toString(36)}`
 }

@@ -13,7 +13,8 @@ import { applySqliteBusyTimeout, applySqliteDurabilityPragmas, isSqliteBusyError
  *  ARCH-SUBSTRATE-046): the folded state of a held projection, saved so that
  *  a later process can start from it instead of from position 0.
  *
- *  It is disposable. An entry records the code identity that folded it, the
+ *  It is disposable. An entry records the code identity that folded it (or
+ *  the format version that its owner states in place of it), the
  *  position it folded through, the rewrite generation of its scope, and an
  *  anchor fact; a projection adopts an entry only when the store proves all
  *  of them current, and anything else is a miss that rebuilds. A failure of
@@ -77,7 +78,7 @@ interface FoldToSave {
 
 /** The cache entry of one held projection in one placement. */
 export interface FoldCacheSlot {
-  /** The stored entry of this code identity, or undefined. */
+  /** The stored entry of this slot's code identity or version, or undefined. */
   load(): CachedFold | undefined
   /** The stored state when `evidence`, read at the entry's read position,
    *  proves the entry current, or undefined after it discards the entry. */
@@ -105,7 +106,13 @@ export interface FoldCacheSlot {
 }
 
 export interface ProjectionFoldCache {
-  slot(role: string, key: string): FoldCacheSlot
+  /** The entry of `key` in placement `role`. Without `version`, an entry is
+   *  bound to the code identity of the cache, so every new build misses it.
+   *  With `version`, the entry is bound to that format version instead and
+   *  survives a new build: its owner then states every change to what the
+   *  state holds or how it is computed by a new version. Every other proof
+   *  (position, rewrite generation, anchor) applies the same way. */
+  slot(role: string, key: string, version?: number): FoldCacheSlot
   /** Stops admission and closes the file: every requested save is
    *  cancelled, a save already queued writes nothing, later loads miss, and
    *  later requests do nothing. */
@@ -125,11 +132,12 @@ export function attachProjectionFoldCache(readers: readonly AsyncEventReadSurfac
   for (const reader of readers) attachments.set(reader, { cache, role })
 }
 
-/** The cache entry of the projection held for `key` over `reader`, or
- *  undefined when no cache is attached to the reader. */
-export function foldCacheSlot(reader: AsyncEventReadSurface, key: string): FoldCacheSlot | undefined {
+/** The cache entry of the projection held for `key` over `reader`, bound to
+ *  `version` when given (see `ProjectionFoldCache.slot`), or undefined when
+ *  no cache is attached to the reader. */
+export function foldCacheSlot(reader: AsyncEventReadSurface, key: string, version?: number): FoldCacheSlot | undefined {
   const attachment = attachments.get(reader)
-  return attachment?.cache.slot(attachment.role, key)
+  return attachment?.cache.slot(attachment.role, key, version)
 }
 
 /** One decision about one entry, recorded once and then counted. */
@@ -233,7 +241,10 @@ export function openProjectionFoldCache(path: string, codeIdentity: string, poli
     }
   }
 
-  function slot(role: string, key: string): FoldCacheSlot {
+  function slot(role: string, key: string, version?: number): FoldCacheSlot {
+    // A version is never a code identity, so an entry bound to one is never
+    // read as an entry bound to the other.
+    const identity = version === undefined ? codeIdentity : `version:${version}`
     let requested: ReturnType<typeof setTimeout> | undefined
     let requestedSave: (() => void) | undefined
     let unsavedFacts = 0
@@ -242,11 +253,11 @@ export function openProjectionFoldCache(path: string, codeIdentity: string, poli
       attempt("discard", (open) => open.query("delete from fold where role = ? and key = ? and read_position = ?").run(role, key, readPosition))
     }
     const accepts = (): boolean => attempt("accepts", (open) =>
-      open.query("select 1 from uncacheable where role = ? and key = ? and code = ?").get(role, key, codeIdentity) === null) ?? false
+      open.query("select 1 from uncacheable where role = ? and key = ? and code = ?").get(role, key, identity) === null) ?? false
     const refuse = (reason: string): false => {
       decide({ decision: "not cached", role, key, reason })
       attempt("refuse", (open) => open.query("insert into uncacheable (role, key, code) values (?, ?, ?) on conflict (role, key) do update set code = excluded.code")
-        .run(role, key, codeIdentity))
+        .run(role, key, identity))
       return false
     }
     const request = (save: () => void): void => {
@@ -270,7 +281,7 @@ export function openProjectionFoldCache(path: string, codeIdentity: string, poli
         const start = performance.now()
         const row = attempt("load", (open) => open.query<{
           position: number; read_position: number; anchor_position: number | null; anchor_id: string | null; generation: number; state: Uint8Array
-        }, [string, string, string]>("select position, read_position, anchor_position, anchor_id, generation, state from fold where role = ? and key = ? and code = ?").get(role, key, codeIdentity))
+        }, [string, string, string]>("select position, read_position, anchor_position, anchor_id, generation, state from fold where role = ? and key = ? and code = ?").get(role, key, identity))
         if (!row) return undefined
         log.debug("projection fold loaded", { key, role, bytes: row.state.byteLength, durationMs: durationMs(start) })
         return {
@@ -293,7 +304,8 @@ export function openProjectionFoldCache(path: string, codeIdentity: string, poli
           const state = decodeFoldState(fold.bytes)
           log.debug("projection fold restored", { key, role, bytes: fold.bytes.byteLength, decodeMs: durationMs(start), readPosition: fold.readPosition })
           // SAFETY: the role and key name one projection, whose own state
-          // this entry encoded, and the code identity names its code.
+          // this entry encoded, and the code identity or the owner's format
+          // version names how it was computed.
           // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: decoded bytes of a state this slot's projection saved
           return state as S
         } catch (error) {
@@ -349,7 +361,7 @@ export function openProjectionFoldCache(path: string, codeIdentity: string, poli
               anchor_position = excluded.anchor_position, anchor_id = excluded.anchor_id, generation = excluded.generation,
               written_at = excluded.written_at, state = excluded.state
             where fold.code <> excluded.code or fold.read_position < excluded.read_position`)
-            .run(role, key, codeIdentity, fold.position, fold.readPosition, anchor?.position ?? null, anchor?.id ?? null,
+            .run(role, key, identity, fold.position, fold.readPosition, anchor?.position ?? null, anchor?.id ?? null,
               fold.generation, Date.now(), bytes)
           if (changes > 0) evictPastCap(open)
           return changes > 0
