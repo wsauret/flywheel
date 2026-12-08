@@ -1,0 +1,122 @@
+src/protocol/client/work/background-index.ts
+  h_4b47e9e4a8b456 35,74,145-147,150-151
+src/protocol/client/work/session-controls.ts
+  h_4b47e9e4a8b456 26-28,77-79,82-91,226-245
+src/protocol/client/work/workflow/workflow-card.ts
+  h_4b47e9e4a8b456 14,52,113-114,118-119,127,243
+src/tui/child-viewer/child-session-body.tsx
+  h_4b47e9e4a8b456 9,127-128,162,173
+src/tui/child-viewer/child-session-viewer.tsx
+  h_4b47e9e4a8b456 274-275,277-280,284
+src/tui/hooks/overlays/create-modals.tsx
+  h_4b47e9e4a8b456 324-325
+src/tui/hooks/overlays/modals/use-background-modal.ts
+  h_4b47e9e4a8b456 21,60-69,82,129-148,153-156,186,218-225,237,252-253
+src/tui/hooks/sessions/create-session-process-controls.ts
+  h_4b47e9e4a8b456 11-12,32-42
+src/tui/modals/background-modal.tsx
+  h_4b47e9e4a8b456 12-13,18-19,33-36,73-86,113-117,123,179-183,185-190
+src/tui/modals/child-cancel-confirmation.tsx
+  h_4b47e9e4a8b456 1-67
+src/tui/modules/workflows/activity-block.tsx
+  h_4b47e9e4a8b456 4,172,176
+src/tui/modules/workflows/card-viewer.tsx
+  h_4b47e9e4a8b456 10-12,75-76,110,154-155,158-159,171-176
+src/tui/modules/workflows/index.tsx
+  h_4b47e9e4a8b456 85
+src/tui/shell/shell-navigation.ts
+  h_4b47e9e4a8b456 11,103
+src/tui/shell/shell.tsx
+  h_4b47e9e4a8b456 38,143
+src/tui/transcript/output-blocks/agents/agent-group-block.tsx
+  h_4b47e9e4a8b456 8,57,66-68,73
+src/tui/transcript/output-blocks/stop-affordance.ts
+  h_4b47e9e4a8b456 23-26,46-47,51,53,56-57
+src/tui/tui-module-client.ts
+  h_4b47e9e4a8b456 26-27
+tests/unit/protocol/client/work/background-index.test.ts
+  h_4b47e9e4a8b456 97-98
+tests/unit/protocol/client/work/subagent-line.test.ts
+  h_4b47e9e4a8b456 80-82
+tests/unit/tui/child-viewer/child-session-viewer.test.tsx
+  h_4b47e9e4a8b456 88,104-105,107,480,506-509,526-527
+tests/unit/tui/components/workflow-card-viewer.test.tsx
+  h_4b47e9e4a8b456 47,329-351
+tests/unit/tui/hooks/overlays/modals/background-modal.test.ts
+  h_4b47e9e4a8b456 255,260-266,269-273,275-277,279-284,290-308
+tests/unit/tui/hooks/sessions/create-session-process-controls.test.ts
+  h_4b47e9e4a8b456 12,15-17,22,25-26,31-32,65-84
+tests/unit/tui/modals/background-modal.test.tsx
+  h_4b47e9e4a8b456 30,70-71,73-74,86-99
+tests/unit/tui/modals/child-cancel-confirmation.test.tsx
+  h_4b47e9e4a8b456 1-48
+tests/unit/tui/transcript/output-blocks/agents/agent-group-stop.test.ts
+  h_4b47e9e4a8b456 41,85,117,219,253
+webview/src/app/app.tsx
+  h_4b47e9e4a8b456 350
+webview/src/app/client-context-fixture.ts
+  h_4b47e9e4a8b456 140
+webview/src/app/composer/composer-submission-fixture.tsx
+  h_4b47e9e4a8b456 291,308
+webview/src/app/composer/composer.tsx
+  h_4b47e9e4a8b456 7,14,244,246,684-688,727
+webview/src/app/composer/drafts/composer-session-drafts.test.ts
+  h_4b47e9e4a8b456 18,32-34,129
+webview/src/app/composer/menus/command-panel-controls-fixture.tsx
+  h_4b47e9e4a8b456 65-66,97,131,150
+webview/src/app/composer/menus/command-panel-controls.test.ts
+  h_4b47e9e4a8b456 30-31,62,64,66-72,74-76
+webview/src/app/composer/menus/command-panel.tsx
+  h_4b47e9e4a8b456 14,186-189
+webview/src/app/controls/child-cancel.ts
+  h_4b47e9e4a8b456 1-10
+webview/src/app/sheets/workspace/background-sheet.tsx
+  h_4b47e9e4a8b456 15,22,36,106-111,116
+webview/src/app/transcript/blocks/agents/agent-group-controls.test.ts
+  h_4b47e9e4a8b456 25,31-32,36-45,231-239
+webview/src/app/transcript/blocks/agents/agent-group-fixture.ts
+  h_4b47e9e4a8b456 9,46-47,50,56
+webview/src/app/transcript/blocks/agents/agent-group.tsx
+  h_4b47e9e4a8b456 3,16,28,51,82-88
+webview/src/app/transcript/blocks/agents/card-action-header.tsx
+  h_4b47e9e4a8b456 8
+webview/src/app/transcript/blocks/blocks.tsx
+  h_4b47e9e4a8b456 79-80,327-328,493
+webview/src/app/transcript/render-ownership-fixture.ts
+  h_4b47e9e4a8b456 74,442,471
+webview/src/app/transcript/transcript.tsx
+  h_4b47e9e4a8b456 565
+webview/src/client/actions.ts
+  h_4b47e9e4a8b456 116,350
+webview/src/client/session/session-input.ts
+  h_4b47e9e4a8b456 49-52,60-63,253,256,261-264,270
+webview/src/client/session/session-send.test.ts
+  h_4b47e9e4a8b456 85
+webview/src/client/session/view-state.ts
+  h_4b47e9e4a8b456 207
+webview/src/modules/workflows/activity-fixture.tsx
+  h_4b47e9e4a8b456 4,11,15
+webview/src/modules/workflows/activity.tsx
+  h_4b47e9e4a8b456 4,18,63-64,78-84
+webview/src/modules/workflows/inspection.test.ts
+  h_4b47e9e4a8b456 118,120,137-140
+webview/src/modules/workflows/screen/card-screen-fixture.tsx
+  h_4b47e9e4a8b456 23-25,32
+webview/src/modules/workflows/screen/card-screen.tsx
+  h_4b47e9e4a8b456 6,14,84-85,93,117,119-123
+webview/src/modules/workflows/screen/workflow-card-screen.test.ts
+  h_4b47e9e4a8b456 100-115
+webview/src/web-module-client.ts
+  h_4b47e9e4a8b456 9,20-21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "2e043ac93c2610da1dcea2eb81fa05b967a6ae1c",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
