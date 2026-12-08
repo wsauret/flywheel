@@ -606,6 +606,10 @@ The web session list shows Needs you, then Working, then Recent. Needs you holds
 
 The terminal session picker shows Needs you, then Working, then Recent. Needs you holds every chat of the project with a question that waits for the person's answer, then every chat that stopped and that the person has not read, closed chats included. Working holds the chats whose agent still works. Each row carries the mark that a tab in that state carries. While a chat other than the one in front needs the person, the terminal shows how many do.
 
+## PI-INTERACTION-196: The terminal tells its terminal program what needs the person
+
+The terminal client reports one status to the terminal program that hosts it, for terminal programs that show program status. A chat that waits for an answer comes first, then a chat that stopped unread or failed, then a chat in an open tab whose agent works; otherwise the status is idle. The status names that chat, or says how many chats need the person. The terminal client clears its status when it exits.
+
 ## PI-INTERACTION-186: A chat that stops for the person says so
 
 A chat stops for the person when its agent ends a turn with nothing still running and nothing awaited, with a final message or on an error. Until the person reads it, every client lists the chat under Needs you. Its row shows the first line of the final message, or the error, and how long ago the chat stopped. A chat whose turn the person interrupted, also by closing the chat, is not listed.

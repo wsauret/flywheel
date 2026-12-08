@@ -27,7 +27,9 @@ import { tuiFaultNotice } from "../modules.js"
 import { StartupViewport } from "../components/startup/startup-viewport.js"
 import { OutputWindow, type OutputWindowCommand, type OutputWindowCommandType } from "../transcript/output-window/output-window.js"
 import { createTranscriptLayoutCache } from "../transcript/output-window/output-window-scroll.js"
-import { createTerminalBackground, type TerminalBackgroundWriter } from "../hooks/create-terminal-background.js"
+import { createTerminalBackground } from "../hooks/create-terminal-background.js"
+import { createTerminalReports } from "../terminal/terminal-reports.js"
+import type { NativeOutput } from "../terminal/terminal-writer.js"
 import { createTranscriptSelectionDrag } from "../hooks/transcript/create-transcript-selection-drag.js"
 import { createTerminalPresence } from "../hooks/foreground/create-terminal-presence.js"
 import { createFindBar } from "../transcript/output-window/create-find-bar.js"
@@ -48,7 +50,7 @@ import { createShellNavigation } from "./shell-navigation.js"
 import { createShellPlaces } from "./shell-places.js"
 import { createShellOverlays } from "./shell-overlays.js"
 
-interface FlywheelShellProps { appService: AttachedRuntimeClient; attach: TerminalAttach; runtimeConfig: RuntimeConfigCache; projectRoot: string; stateRoot: string; userDataRoot: string; accountHome: string; appVersion: string; launcher: LauncherScope; clipboard: Clipboard; settingsOperations: SettingsOperations; launchState: LaunchState | undefined; attachedIdentity: Promise<RuntimeIdentity | undefined>; registerForeground?: (read: () => string | undefined) => void; terminalWriter: TerminalBackgroundWriter }
+interface FlywheelShellProps { appService: AttachedRuntimeClient; attach: TerminalAttach; runtimeConfig: RuntimeConfigCache; projectRoot: string; stateRoot: string; userDataRoot: string; accountHome: string; appVersion: string; launcher: LauncherScope; clipboard: Clipboard; settingsOperations: SettingsOperations; launchState: LaunchState | undefined; attachedIdentity: Promise<RuntimeIdentity | undefined>; registerForeground?: (read: () => string | undefined) => void; terminalWriter: NativeOutput }
 
 /** The terminal shell: it creates the one shell state, and the layout below
  *  composes the owners that read it. */
@@ -146,6 +148,8 @@ function ShellLayout(props: FlywheelShellProps) {
   const dispatchCommand = createLateBinding<[text: string], Promise<boolean>>("command dispatch")
   const composer = createShellComposer({ appService, stateRoot, launchState })
   const places = createShellPlaces({ appService, composer, firstFrame, ready })
+  // eslint-disable-next-line solid/reactivity -- the ordered terminal writer belongs to this shell's lifetime
+  createTerminalReports({ output: props.terminalWriter, renderer, client: appService, row: signals.sessionRow, paging: signals.desktopPaging, needsYou: signals.needsYou, tabs: places.tabs })
   const overlays = createShellOverlays({
     appService, attach, runtimeConfig, directories, appVersion, launcher, clipboard, settingsOperations, composer, places, navigateToProcess, openFind: findBar.open,
     openSession: openSession.call, openTarget: openTarget.call, dispatchCommand: dispatchCommand.call,

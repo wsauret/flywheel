@@ -36,7 +36,6 @@ import { createOutputTranscriptCache } from "../../transcript/transcript-store/c
 import { createBudgetCache } from "./sessions/create-budget-cache.js"
 import { createModuleDomainIntakes, ensureModuleSessionDomains, type ModuleDomainIntakes } from "./domains/create-module-domain-intakes.js"
 import { createQuestionCache } from "./sessions/create-question-cache.js"
-import { useDesktopPages } from "./use-desktop-pages.js"
 import { createUpdateStatusCache } from "./runtime/create-update-status-cache.js"
 import { createModuleCache } from "./domains/create-module-cache.js"
 import { createCommandCatalog } from "./create-command-catalog.js"
@@ -153,6 +152,9 @@ export interface ShellSignals {
    *  and any configuration error, from the one workspace projection. Undefined
    *  until its first snapshot; the shell holds no selection of its own. */
   moduleSelection: Accessor<RuntimeModulesView | undefined>
+  /** Whether the terminal pages the desktop: the desktop switch is on and
+   *  the module that claims it is in force. */
+  desktopPaging: Accessor<boolean>
   display: ShellDisplay
   gitAiAttribution: Accessor<GitAiAttributionStatus | undefined>
   /** Reads the branch for a session, or the project directory before its row is known. */
@@ -549,7 +551,6 @@ export function createShellState(deps: {
   // client's `desktopNotificationsOn` does.
   const desktopPaging = createMemo(() => (deps.runtimeConfig.view()?.values.notificationsDesktop ?? false)
     && (moduleCache.view()?.modules.some((module) => module.effective && module.configSettings?.some((setting) => setting.control === "config-boolean" && !("section" in setting) && setting.setting === "notificationsDesktop")) ?? false))
-  useDesktopPages({ client: deps.appService, row: sessionCatalog.row, enabled: desktopPaging })
 
   const loadFailure = () => {
     return sessionLoadFailure({
@@ -674,6 +675,7 @@ export function createShellState(deps: {
     auth: authCache.view,
     updateStatus: updateCache.view,
     moduleSelection: moduleCache.view,
+    desktopPaging,
     display,
     gitAiAttribution: gitAiAttribution.status,
     branch: (sessionId = foregroundId()) => {

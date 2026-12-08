@@ -1,5 +1,4 @@
 import type { PresentationChannel, PresentationIdOn } from "../../infra/substrate/events/error-presentation.js"
-import type { PresentationResult } from "../../infra/substrate/output/notify/desktop-notify.js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
 
 interface ToastDisplay {
@@ -15,6 +14,11 @@ export interface ToastOptions extends ToastDisplay {
    *  message is news again in a new context (another session, for one). */
   dedupeKey?: string
 }
+
+type PresentationResult =
+  | { readonly kind: "accepted" }
+  | { readonly kind: "skipped-by-policy" }
+  | { readonly kind: "failed"; readonly error: string }
 
 type ToastPresentation = PresentationIdOn<Extract<PresentationChannel, "toast">>
 type ToastSink = (options: ToastDisplay) => void | PresentationResult

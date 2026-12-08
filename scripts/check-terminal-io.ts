@@ -9,7 +9,6 @@ export interface TerminalIoViolation {
 }
 
 const INTENTIONAL_STDOUT_WRITE_ALLOWLIST = new Set([
-  "src/infra/substrate/output/notify/desktop-notify.ts",
   "src/tui/components/error-boundary.tsx",
   "src/tui/terminal/clipboard.ts",
 ]);
