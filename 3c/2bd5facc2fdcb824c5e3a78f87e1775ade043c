@@ -1,0 +1,16 @@
+tests/unit/orchestration/app-service/auth/models/_model-assignment-service-harness.ts
+  h_4b47e9e4a8b456 10-11,63-66,69,84-85,100
+tests/unit/orchestration/app-service/auth/models/model-assignment-service.test.ts
+  h_4b47e9e4a8b456 5,427,437
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3c2bd5facc2fdcb824c5e3a78f87e1775ade043c",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
