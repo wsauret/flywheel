@@ -1,0 +1,18 @@
+bench/chat-ab/campaign-runner.ts
+  h_4b47e9e4a8b456 205
+bench/chat-ab/isolation.ts
+  h_4b47e9e4a8b456 12-14,74,76-80,313-319,329,336
+tests/unit/bench/chat-ab-isolation.test.ts
+  h_4b47e9e4a8b456 2,144,146-161
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "945bce1fc1d5f178b9464d0c602727fdafe838b2",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
