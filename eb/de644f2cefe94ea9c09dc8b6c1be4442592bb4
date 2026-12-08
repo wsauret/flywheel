@@ -1,0 +1,40 @@
+bench/README.md
+  h_4b47e9e4a8b456 276-278,323,329
+bench/chat-ab/campaign-subject.ts
+  h_4b47e9e4a8b456 19-20,143-144,167,171
+bench/chat-ab/isolation.ts
+  h_4b47e9e4a8b456 6-12,16-23,44-53,172-177,179,182-183,194-195,215-217,260,312-316
+bench/harbor/harbor-config.ts
+  h_4b47e9e4a8b456 17,25
+bench/harbor/run-harbor.ts
+  h_4b47e9e4a8b456 12-13
+bench/shared/claude-setup-token.ts
+  h_4b47e9e4a8b456 1-81
+bench/shared/native-persona-launcher.ts
+  h_4b47e9e4a8b456 1,16-19,42-76,78-81
+bench/shared/native-persona-worker.ts
+  h_4b47e9e4a8b456 25,66,148-150
+bench/shared/runtime.ts
+  h_4b47e9e4a8b456 20,80,96-102,139,146,192-194
+src/orchestration/modules/development/benchmark/execution/headless-execution.ts
+  h_4b47e9e4a8b456 21-34,75-76,310-311
+tests/unit/bench/campaign-subject.test.ts
+  h_4b47e9e4a8b456 1,11,88-110,112-114
+tests/unit/bench/chat-ab-isolation.test.ts
+  h_4b47e9e4a8b456 47,49-52,55,59-60,124-127,132-136
+tests/unit/bench/harbor-jobs.test.ts
+  h_4b47e9e4a8b456 6-7
+tests/unit/orchestration/modules/development/benchmark/execution/headless-execution.test.ts
+  h_4b47e9e4a8b456 17,342,346,391-397,418,429,460
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ebde644f2cefe94ea9c09dc8b6c1be4442592bb4",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
