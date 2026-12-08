@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { mkdirSync, realpathSync, symlinkSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { cellIsolation, claudeCodeRules, profileKeychainRules, inheritedCellEnvironment, profileCredentialRules } from "../../../bench/chat-ab/isolation.js";
 import { temporaryDirectories } from "../../helpers/directories.js";
@@ -141,7 +141,24 @@ describe.if(process.platform === "darwin")("chat A/B cell isolation", () => {
     const environment = { ...inheritedCellEnvironment({ HOME: "/scratch/operator", TMPDIR: "/scratch/operator/tmp" }), ...await confined.prepareHome(cellHome) };
     expect(environment).toEqual({
       HOME: cellHome, TMPDIR: join(cellHome, "tmp"), TMUX_TMPDIR: join(cellHome, "tmp"), GH_CONFIG_DIR: join(cellHome, "gh"),
+      GIT_CONFIG_GLOBAL: join(cellHome, ".gitconfig"),
     });
+    // An operator with no identity still gets a file, so git never reads the denied ~/.gitconfig.
+    expect(readFileSync(environment.GIT_CONFIG_GLOBAL!, "utf8")).toBe("[core]\n\texcludesFile = /dev/null\n");
+  });
+
+  it("points a cell's git at a global config that holds only the operator's identity", async () => {
+    const root = realpathSync(temporaryDirectory("chat-ab-git-identity-"));
+    const identity: { readonly [key: string]: string } = { "user.name": "Operator Name\n", "user.email": "operator@example.test\n" };
+    const { run } = fakeOwnedCommandRunner((command) => Promise.resolve(ownedCommandResult(
+      command.includes("--git-common-dir") ? `${root}/.git\n` : command.includes("--global") ? identity[command.at(-1)!] ?? "" : "",
+    )));
+    const isolation = await cellIsolation(root, root, run, { kind: "claude-code" });
+    const tmp = join(root, "cell", "tmp");
+    mkdirSync(tmp, { recursive: true });
+    const environment = await isolation.writeGitIdentity(tmp);
+    expect(environment).toEqual({ GIT_CONFIG_GLOBAL: join(tmp, ".gitconfig") });
+    expect(readFileSync(environment.GIT_CONFIG_GLOBAL!, "utf8")).toBe("[user]\n\tname = Operator Name\n\temail = operator@example.test\n[core]\n\texcludesFile = /dev/null\n");
   });
 
   it("keeps checkout confinement after Claude configuration allowances when the checkout lies under .claude/worktrees", async () => {

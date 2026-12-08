@@ -202,7 +202,7 @@ export async function runCampaign<Task extends { readonly id: string }, Grade ex
       return {
         launcher: launcher.scope,
         env: { ...inheritedCellEnvironment(process.env), HOME: isolation.accountHome, TMPDIR: tmp, TMUX_TMPDIR: tmp,
-          ...treatment.environment },
+          ...await isolation.writeGitIdentity(tmp), ...treatment.environment },
         wrapCommand: (command: readonly string[]) => isolation.wrap(command),
         ...(claudeCodeSessionId ? { claudeCodeSessionId } : {}),
       };

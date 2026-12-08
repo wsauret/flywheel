@@ -9,7 +9,9 @@
 //    through the official headless subject's account resolution; the profile
 //    below, not the environment, keeps `~` out of reach. A native-persona cell
 //    also gets its own HOME and GH_CONFIG_DIR (`prepareHome`) and reads the
-//    account through the canonical account home.
+//    account through the canonical account home. Every cell gets its own git
+//    global config (`writeGitIdentity`), because the profile denies the
+//    operator's ~/.gitconfig as home data.
 // 2. A macOS `sandbox-exec` profile denies what an environment cannot
 //    redirect, because the agent can always name a real path:
 //    - home data reads except the runtime's source, dependencies, campaign
@@ -69,9 +71,13 @@ export interface CellIsolation {
   /** The operator's account home, canonical. The cell reads its account from here. */
   readonly accountHome: string;
   /** Creates the cell's home and returns the environment entries that point
-   *  the cell at it. The home carries the operator's git identity and nothing
-   *  else of the operator's git configuration. */
+   *  the cell at it, including its git identity (`writeGitIdentity`). */
   prepareHome(cellHome: string): Promise<{ readonly [name: string]: string }>;
+  /** Writes `.gitconfig` into `directory`, an existing folder that the cell can read, and returns the environment
+   *  entry that makes it the cell's git global config. The file holds the operator's `[user]` name and email, if any,
+   *  and nothing else of the operator's git configuration, so git in the cell never reads the operator's
+   *  ~/.gitconfig, which the profile denies. It also turns off the default excludes file, which the profile denies. */
+  writeGitIdentity(directory: string): Promise<{ readonly GIT_CONFIG_GLOBAL: string }>;
   /** The command that runs `command` inside the profile. */
   wrap(command: readonly string[]): string[];
   /** This isolation for one cell, which may read and write only its own folders of the folders that hold every cell's
@@ -304,23 +310,30 @@ export async function cellIsolation(repoRoot: string, resultsRoot: string, run: 
     const value = await run(["git", "config", "--global", `user.${key}`], { cwd: repoRoot });
     if (value.exitCode === 0 && value.stdout.trim()) identity.push(`\t${key} = ${value.stdout.trim()}`);
   }
+  const writeGitIdentity: CellIsolation["writeGitIdentity"] = async (directory) => {
+    const config = join(directory, ".gitconfig");
+    // The default excludes file lies under the operator's ~/.config, which the profile denies, so git would warn on
+    // every command that reads it.
+    await writeFile(config, `${identity.length > 0 ? `[user]\n${identity.join("\n")}\n` : ""}[core]\n\texcludesFile = /dev/null\n`);
+    return { GIT_CONFIG_GLOBAL: config };
+  };
   const prepareHome: CellIsolation["prepareHome"] = async (cellHome) => {
     const temp = join(cellHome, "tmp");
     await mkdir(temp, { recursive: true });
     await mkdir(join(cellHome, "gh"), { recursive: true });
-    if (identity.length > 0) await writeFile(join(cellHome, ".gitconfig"), `[user]\n${identity.join("\n")}\n`);
     // An empty gh config directory leaves the gh CLI unauthenticated in a cell
     // with this home. Its keychain token is out of reach in every cell, because
     // the profile denies the login keychains. A chat-ab cell, whose HOME stays
     // the operator's, gets no GH_CONFIG_DIR, and the profile denies it the
     // operator's gh configuration as home data.
-    return { HOME: cellHome, TMPDIR: temp, TMUX_TMPDIR: temp, GH_CONFIG_DIR: join(cellHome, "gh") };
+    return { HOME: cellHome, TMPDIR: temp, TMUX_TMPDIR: temp, GH_CONFIG_DIR: join(cellHome, "gh"), ...await writeGitIdentity(cellHome) };
   };
   const isolationOf = (confinement: readonly string[]): CellIsolation => {
     const profile = profileOf(confinement);
     return {
       accountHome,
       prepareHome,
+      writeGitIdentity,
       wrap: (command) => [SANDBOX_EXEC, "-p", profile, ...command],
       async confine({ hidden, own, readonly = [], writeDenied = [], claudeCode }) {
         const real = async (paths: readonly string[]) => await Promise.all(paths.map(canonical));
