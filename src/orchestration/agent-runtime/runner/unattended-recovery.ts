@@ -144,7 +144,7 @@ interface UnattendedRecovery {
  *  `cutWait`, at the run's cancellation, at a rejected end event, at a
  *  person's message (`continueNow`), or at a recheck of the
  *  executor's capacity ledger. */
-type WaitEnd = "ended" | "cut" | "cancelled" | "rejected" | "message" | "recheck"
+type WaitEnd = "ended" | "cut" | "aborted" | "rejected" | "message" | "recheck"
 
 /** What one wait does besides waiting for its time. */
 interface WaitPlan {
@@ -168,7 +168,7 @@ function withdrawalOf(end: WaitEnd): CapacityWaitWithdrawal | undefined {
     case "recheck": return undefined
     case "message": return "message"
     case "cut": return "interrupted"
-    case "cancelled": return "cancelled"
+    case "aborted": return "withdrawn"
   }
 }
 
@@ -262,7 +262,7 @@ export function createUnattendedRecovery(deps: UnattendedRecoveryDeps): Unattend
       record("interrupted", failure, undefined, reset)
       return "cut"
     }
-    if (signal.aborted) return "cancelled"
+    if (signal.aborted) return "aborted"
     if (current.message) return "message"
     if (current.recheck) {
       record("recheck", failure, undefined, reset)
@@ -324,7 +324,7 @@ export function createUnattendedRecovery(deps: UnattendedRecoveryDeps): Unattend
     }
     const { atMs } = reset
     record("wait", failure, Math.max(0, atMs - now()), reset)
-    let end: WaitEnd = "cancelled"
+    let end: WaitEnd = "aborted"
     const unserved = failure.kind === "api_error" ? failure.unserved : undefined
     if (deps.capacity) {
       armsOutstanding += 1
@@ -359,7 +359,7 @@ export function createUnattendedRecovery(deps: UnattendedRecoveryDeps): Unattend
     record("wait", failure)
     const startedAt = now()
     const end = await wait(failure, signal, startedAt, startedAt + WAIT_LIMIT_MS, { until: awaitAccessSettled })
-    if (end === "cancelled" || end === "cut") return null
+    if (end === "aborted" || end === "cut") return null
     return await freshAttempt(failure, signal)
   }
 
@@ -405,7 +405,7 @@ export function createUnattendedRecovery(deps: UnattendedRecoveryDeps): Unattend
       return by
     },
     async settle(result) {
-      await awaitWithdrawal(deps.capacity?.settle(result.terminal.kind === "aborted" ? "cancelled" : "continued"))
+      await awaitWithdrawal(deps.capacity?.settle(result.terminal.kind === "aborted" ? "withdrawn" : "continued"))
     },
     async parked(park) {
       await awaitWithdrawal(deps.capacity?.settle(park === "interrupted" ? "interrupted" : "continued"))

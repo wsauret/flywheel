@@ -57,7 +57,7 @@ export const subagentDescription = (has: CapabilityCheck, unattendedChat: boolea
 
 Each dispatch returns at once; the result comes to you, not to the user, in a later runtime notification.
 
-Steer a running child with message_session; it replies only to a question. Check, interrupt, or resume it with process by its session_id. A child that you or the runtime interrupted never blocks your handoff: do its work yourself, leave it, or continue it.
+Steer a running child with message_session; it replies only to a question. Check, interrupt, or resume it with process by its session_id. A child that you or the runtime interrupted never blocks your handoff: continue it, or do its work yourself and cancel it so that it settles.
 
 Writing the prompt: ${has("type:general") ? "unless you fork, " : ""}the child has not seen your conversation. Give it the goal, file paths, constraints, and the output you want; a scoped task needs only a few sentences. Set a report length only when your context budget needs one.
 

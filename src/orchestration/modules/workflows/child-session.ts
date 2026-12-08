@@ -4,9 +4,11 @@ import { loadQueueSnapshotFromReader } from "../../../workflows/vm/recovery/work
 import { frontendAttempts } from "../../session/metadata/frontend-attempts.js"
 import { workflowAddressText } from "../../session/control/messaging/workflow-addressing.js"
 import { workflowLaunchHost, type WorkflowLaunchHost } from "../../workflow-host/lifecycle/launch-operation-contract.js"
-import { readChildCall, readChildStop } from "../../session/control/chat-session-run-evidence.js"
+import { isFinalWorkflow, readChildCall } from "../../session/control/chat-session-run-evidence.js"
 import { liveWorkflowControl } from "../../session/control/live-session-control.js"
+import { readWorkflowControlStatuses } from "../../../workflows/vm/recovery/control-status.js"
 import { workflowMembershipReader } from "../../session/metadata/workflow-membership.js"
+import { retirePlannedSessionContinuation } from "../../session/control/planned-session-continuation.js"
 
 function launchHost({ hosts }: WorkflowWorkTarget): WorkflowLaunchHost {
   const host = hosts.get(workflowLaunchHost)
@@ -31,37 +33,48 @@ async function workflowProgressLines({ workflowId, projectionReader }: WorkflowW
   ]
 }
 
-/** The workflows module's owner of its children: the Stop of a person or of
- *  the parent agent, the parent agent's Resume, and the reads of its cut
+/** The workflows module's owner of its children: the Cancel of a person or
+ *  of the parent agent, the parent agent's Resume, and the reads of its cut
  *  and progress. Progress reads the workflow's queue through its held
  *  projection on each call, and copies nothing into the parent. */
 export const workflowWorkControl: ModuleWorkControl<WorkflowWorkTarget> = {
   restoreTracking: (input) => launchHost(input).restoreLaunchTracking(input.workflowId, input.tasks),
+  // The Cancel answers canceled only when the launching call holds a
+  // durable Cancel, this one's or an earlier one's (ARCH-SESSIONS-016). A
+  // canceled workflow owes no continuation, so the rows that a planned
+  // replacement left for it and that capacity waits left for its agents
+  // retire, also when no host holds the run, and no wake runs it again.
   async stop(input) {
     await launchHost(input).stopLaunch(input.workflowId, input.by)
     const call = await readChildCall(input.projectionReader, input.run.launchedFrom)
-    if (call?.stoppedBy) return { ok: true, status: call.stoppedBy === "agent" ? "cancelled" : "stopped" }
-    const queue = await loadQueueSnapshotFromReader(input.projectionReader, input.workflowId)
-    if (queue?.status === "completed" || queue?.status === "failed") return { ok: true, status: queue.status }
-    if (call?.settled) return { ok: true, status: "settled" }
-    return { ok: false, error: "This workflow's Stop did not record a terminal result. Cancellation was not confirmed." }
+    if (call?.stoppedBy) {
+      const members = await workflowMembershipReader(input.projectionReader).list(input.workflowId)
+      for (const sessionId of [input.workflowId, ...members.map((member) => member.sessionId)]) {
+        await retirePlannedSessionContinuation({ reader: input.projectionReader, writer: input.writer, sessionId })
+      }
+      return { ok: true, status: call.stoppedBy === "agent" ? "cancelled" : "stopped" }
+    }
+    if ((await readWorkflowControlStatuses(input.projectionReader, [input.workflowId])).get(input.workflowId) === "completed") {
+      return { ok: false, error: "This child completed; there is nothing to cancel." }
+    }
+    return { ok: false, error: "This workflow's Cancel was not recorded. Cancellation was not confirmed." }
   },
   resume: (input) => launchHost(input).resumeLaunch(input.workflowId, input.address, input.window, input.turnBudget),
   cut: (input) => launchHost(input).launchCut(input.workflowId),
   progress: workflowProgressLines,
   addresses: async (input) => {
     const cut = await launchHost(input).launchCut(input.workflowId)
-    return workflowAddressText(input.projectionReader, input.workflowId, cut !== undefined && cut.kind !== "stop" ? "interrupted" : undefined)
+    return workflowAddressText(input.projectionReader, input.workflowId, cut !== undefined && cut.kind !== "cancel" ? "interrupted" : undefined)
   },
 }
 
+/** A final workflow is settled. Finality reads control, never the queue,
+ *  whose status a build before 2026-12-08 turned back to paused when it
+ *  aborted a completed run (PI-INTERACTION-022). */
 export const workflowWorkState: ModuleWorkflowRuns["state"] = async (input) => {
-  const binding = input.run.launchedFrom
-  const stop = await readChildStop(input.projectionReader, { parentSessionId: binding.parentSessionId, toolUseId: binding.toolUseId })
-  if (stop) return "settled"
-  const queue = await loadQueueSnapshotFromReader(input.projectionReader, input.workflowId)
-  if (queue?.status === "completed") return "settled"
-  if (queue?.status === "failed") return "interrupted"
+  const status = (await readWorkflowControlStatuses(input.projectionReader, [input.workflowId])).get(input.workflowId)
+  if (isFinalWorkflow(status, await readChildCall(input.projectionReader, input.run.launchedFrom))) return "settled"
+  if (status === "failed") return "interrupted"
   if (await workflowWorkControl.cut(input)) return "interrupted"
   return liveWorkflowControl(input.reader, input.workflowId) ? "running" : "idle"
 }

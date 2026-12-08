@@ -199,7 +199,7 @@ export function formatWatchEnded(input: {
 export function formatChildInterruptedNotification(child: { readonly description: string; readonly sessionId?: string }): string {
   return formatRuntimeNotification({
     tag: "child_interrupted_notification",
-    handling: "The runtime interrupted this child. It is not active work, so no wait parks on it and a handoff does not wait for it. You can continue it with process(action='resume') or a message to it. Do its remaining work yourself, leave it, or ask the person.",
+    handling: "The runtime interrupted this child. It is not active work, so no wait parks on it and a handoff does not wait for it. Continue it with process(action='resume') or a message. If its work was done another way, cancel it so that it settles, or ask the person.",
     fields: [["description", child.description], ...(child.sessionId ? [["session_id", child.sessionId] as const] : [])],
   })
 }
@@ -207,7 +207,7 @@ export function formatChildInterruptedNotification(child: { readonly description
 export function formatSubagentNotificationBatch(entries: readonly BackgroundNotificationEntry[], remainingActive: number): string {
   return formatRuntimeNotification({
     tag: "subagent_notifications",
-    handling: handlingFor(entries, "Incorporate all completed subagent results into the task and continue.", "When remaining_active is greater than zero and all remaining work depends on those subagents, call process with { action: \"wait\" }. If a result needs a decision from the person, ask the person."),
+    handling: handlingFor(entries, "Incorporate the delivered subagent results into the task and continue.", "When remaining_active is greater than zero and all remaining work depends on those subagents, call process with { action: \"wait\" }. If a result needs a decision from the person, ask the person."),
     fields: [["remaining_active", String(remainingActive)], ["completed_count", String(entries.length)]],
     body: entries.map(formatNotificationEntry).join("\n"),
   })

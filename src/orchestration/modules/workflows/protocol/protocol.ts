@@ -34,7 +34,7 @@ const workflowProtocolService = moduleServiceHandle<{
   readonly onHostChanged: (listener: () => void) => () => void
   readonly onAuthChanged: (listener: () => void) => () => void
   readonly interrupt: (workflowId: string, address: import("../../../session/conversation/addressed-workflow-messages.js").WorkflowDeliveryAddress) => Promise<boolean>
-  readonly stop: (workflowId: string) => Promise<void>
+  readonly cancel: (parentSessionId: string, toolUseId: string) => Promise<void>
   readonly abort: (workflowId: string) => Promise<boolean>
   readonly deletion: Pick<import("../../../session/manager.js").SessionManager, "admitDeletion" | "finalizeDeletionTarget">
 }>("workflows")
@@ -52,7 +52,9 @@ export const workflowProtocolServices: ModuleWorkflowRuns["protocolServices"] = 
       return () => input.bus.removeListener(observe)
     },
     interrupt: (id: string, address: import("../../../session/conversation/addressed-workflow-messages.js").WorkflowDeliveryAddress) => input.supervisor.interruptSession(id, "person", address),
-    stop: (id: string) => input.controller.stopLaunch(id, "person"),
+    // A person's Cancel takes the one path of every child Cancel, on the
+    // parent's launching call, so it answers honestly and cascades.
+    cancel: (parentSessionId: string, toolUseId: string) => input.supervisor.terminateBackgroundWork(parentSessionId, toolUseId),
     abort: input.hosts.abort,
     deletion: input.deletion,
   }
@@ -244,7 +246,16 @@ export function createWorkflowsProtocol(services: Pick<ModuleProtocolServices, "
         const result = await port.controller.restartWorkflow(command.workflowId)
         return result.kind === "restarted" ? ok : { ok: false, error: result.message }
       },
-      async "workflow.stop"(command) { await port.stop(command.workflowId); return ok },
+      async "workflow.stop"(command) {
+        const launch = (await createWorkflowRunReader(services.projectionReader).read(command.workflowId))?.launchedFrom
+        if (launch?.toolUseId === undefined) return { ok: false, error: "This workflow has no parent call to cancel." }
+        try {
+          await port.cancel(launch.parentSessionId, launch.toolUseId)
+          return ok
+        } catch (error) {
+          return { ok: false, error: errorMessage(error) }
+        }
+      },
       async "workflow.delete"(command) {
         const plan = await port.deletion.admitDeletion(command.workflowId)
         await executeChildSessionDeletionPlan({

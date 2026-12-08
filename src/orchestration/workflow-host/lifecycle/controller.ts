@@ -4,11 +4,10 @@ import { readCapturedFacts } from "../../../infra/substrate/store/event-store-ty
 import { errorMessage as extractErrorMessage } from "../../../infra/diagnostics/error-message.js"
 import type { ProjectDirectories } from "../../../infra/platform/files/directory-authorities.js"
 import { chatInputText, type ChatInputLike } from "../../../infra/substrate/events/chat-input.js"
-import { childCallOf, readChildStop, readWorkflowAgentTurnEnds, workflowInteractionRefusal, workflowStopRefusal } from "../../session/control/chat-session-run-evidence.js"
-import { readToolExecution } from "../../session/runtime-facts/tool-execution-projection.js"
-import { recordChildWorkflowResume } from "../../session/control/children/child-workflow-result.js"
+import { FAILED_WORKFLOW_MESSAGE_REFUSAL, readChildCall, readChildStop, readWorkflowAgentTurnEnds, workflowFinalRefusal, workflowStopRefusal } from "../../session/control/chat-session-run-evidence.js"
+import { readWorkflowControlStatuses } from "../../../workflows/vm/recovery/control-status.js"
 import type { StoppedBy } from "../../../protocol/runtime/app-service-types.js"
-import { parentMayContinue, personCutRefusal, workflowStepCut, type ChildCut } from "../../session/control/child-continuation.js"
+import { parentMayContinue, PERSON_INTERRUPT_REFUSAL, workflowStepCut, type ChildCut } from "../../session/control/child-continuation.js"
 import { WHOLE_WORKFLOW, type WorkflowDeliveryAddress } from "../../session/conversation/addressed-workflow-messages.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { waitWithin, type ResumeAnswer, type ResumeWindow } from "../../session/control/resume-deadline.js"
@@ -38,7 +37,8 @@ import { runDefinition } from "./definition-source.js"
 import type { WorkflowLaunchApprovalSource } from "../../session/agent-input/agent-input-facts.js"
 import { assessWorkflowRecovery, commitWorkflowRecovery } from "../recovery-commit.js"
 import { describeWorkflowRecoveryDegradation } from "../../../workflows/vm/recovery/recovery.js"
-import { isWorkflowCompletion, replayWorkflowControl, resumesFailedAgents } from "../../../workflows/vm/recovery/fact-fold.js"
+import { workflowCanceledText } from "../../../workflows/vm/recovery/workflow-completion.js"
+import { failedRerunRefusal, isWorkflowCompletion, replayWorkflowControl, retryEvidenceOf } from "../../../workflows/vm/recovery/fact-fold.js"
 import { workflowAggregateId } from "../../../workflows/run/run-facts.js"
 import { createWorkflowLaunchLifecycle, type WorkflowLaunchLifecycleDeps } from "./launch-lifecycle.js"
 import type { WorkflowLaunchHost } from "./launch-operation-contract.js"
@@ -90,9 +90,9 @@ type RestartWorkflowResult =
   | { kind: "failed"; message: string }
 
 /** What asks a workflow to run again: the explicit Resume of a person or
- *  of the parent agent (`explicit` names which), which alone passes a
- *  Cancel, or an automatic wake. A resume that a message or a settled
- *  question implies passes neither, and a Cancel refuses it. When the
+ *  of the parent agent (`explicit` names which), or an automatic wake. A
+ *  Cancel is final, so it refuses every start, explicit or not
+ *  (PI-INTERACTION-115). When the
  *  `window` of an explicit Resume closes before its commit point, the
  *  Resume rejects with the window's reason and changes nothing that a later
  *  Resume needs (PI-AGENT-140). An explicit Resume lifts the spent workflow
@@ -150,16 +150,22 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
   const { notifyOriginCoreCompleted, handleRunnerDone, handleRunnerError } = lifecycle
 
   /** How the workflow's control answers a message or a Resume: a refusal, a
-   *  failed run whose failed agents a Resume runs again (`resumesFailedAgents`),
-   *  or open. A failed run takes no message. */
+   *  run that its failed agents ended and whose Resume runs them again, or
+   *  that its spent budget paused (`ended`), or open. Completed control is
+   *  final (PI-INTERACTION-022). A failed run takes no message, and a failed
+   *  run that a Resume cannot run again says why and stays cancelable
+   *  (PI-INTERACTION-115). */
   async function terminalControl(sessionId: string, operation: "message" | "resume"): Promise<TerminalControl> {
     try {
       const facts = await readCapturedFacts(projectionReader, { aggregateId: workflowAggregateId(sessionId) })
       const control = replayWorkflowControl(facts)
-      const status = facts.some(isWorkflowCompletion) ? "completed" : control.status
-      if (status !== "completed" && operation === "resume" && (resumesFailedAgents(facts, control) || control.budgetPaused)) return { kind: "ended" }
-      const message = workflowInteractionRefusal(status)
-      return message === undefined ? { kind: "open" } : { kind: "refused", message }
+      const final = workflowFinalRefusal(facts.some(isWorkflowCompletion) ? "completed" : control.status, undefined)
+      if (final !== undefined) return { kind: "refused", message: final }
+      if (operation === "resume" && control.budgetPaused) return { kind: "ended" }
+      if (control.status !== "failed") return { kind: "open" }
+      const rerun = failedRerunRefusal(retryEvidenceOf(facts), control)
+      if (rerun !== undefined) return { kind: "refused", message: `${rerun} Cancel it, or launch a new workflow.` }
+      return operation === "resume" ? { kind: "ended" } : { kind: "refused", message: FAILED_WORKFLOW_MESSAGE_REFUSAL }
     } catch {
       // Historical or unreadable control keeps the existing recovery path,
       // which owns its typed diagnosis and preserves the original bytes.
@@ -260,14 +266,14 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
     })
   }
 
-  /** The latest cut of a launched workflow: a Cancel that no explicit
-   *  Resume passed, its recorded run cut, its live runner's cut of the
-   *  addressed agents, or the turn end its agent recorded while no runner
-   *  holds it. A cut that only a person may continue wins over any cut the
-   *  parent may continue, wherever each is recorded. */
+  /** The latest cut of a launched workflow: a current Cancel, which is
+   *  final, its recorded run cut, its live runner's cut of the addressed
+   *  agents, or the turn end its agent recorded while no runner holds it. A
+   *  cut that only a person may continue wins over any cut the parent may
+   *  continue, wherever each is recorded. */
   async function launchCut(sessionId: string, address: WorkflowDeliveryAddress = WHOLE_WORKFLOW): Promise<ChildCut | undefined> {
     const stoppedBy = await readChildStop(projectionReader, (await runs.read(sessionId))?.launchedFrom)
-    if (stoppedBy) return { kind: "stop", by: stoppedBy }
+    if (stoppedBy) return { kind: "cancel", by: stoppedBy }
     const pending = await runs.readCut(sessionId)
     const recorded = pending && (pending.by === "person" || pending.by === "agent") ? { kind: "interrupt", by: pending.by } as const : undefined
     if (recorded?.by === "person") return recorded
@@ -278,7 +284,8 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
 
   async function resumeLaunch(sessionId: string, address: WorkflowDeliveryAddress = WHOLE_WORKFLOW, window?: ResumeWindow, turnBudget?: TurnBudget): Promise<ResumeAnswer> {
     const cut = await launchCut(sessionId, address)
-    if (cut && !parentMayContinue(cut)) return { ok: false, error: personCutRefusal(cut) }
+    if (cut?.kind === "cancel") return { ok: false, error: workflowCanceledText(cut.by) }
+    if (cut && !parentMayContinue(cut)) return { ok: false, error: PERSON_INTERRUPT_REFUSAL }
     const resumed = await resumeWorkflow(sessionId, address, { explicit: "agent", ...(window ? { window } : {}), ...(turnBudget === undefined ? {} : { turnBudget }) })
     switch (resumed.kind) {
       case "resumed": return { ok: true }
@@ -296,15 +303,13 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
     // starts the run, so it runs to its end and reports what it did.
     const waitOn = <T>(what: string, work: Promise<T>): Promise<T> => waitWithin(window, what, work)
     const session = await waitOn("the workflow's saved state", runs.read(sessionId))
-    // A Cancel ended the run for its parent, so only an explicit Resume of a
-    // person or the parent agent runs it again (PI-INTERACTION-140), never
-    // an automatic wake, a message, or a settled question. The Resume passes
-    // the Cancel that it reads here and no later one.
+    // A Cancel is final, so no start runs a canceled workflow again: not an
+    // explicit Resume, a wake, a message, or a settled question
+    // (PI-INTERACTION-115). A Cancel that lands after this read ends the new
+    // run, which reads it before its first attempt.
     const launch = session?.launchedFrom
-    const call = launch?.toolUseId === undefined ? undefined : await waitOn("the workflow's saved state", readToolExecution(projectionReader, launch.parentSessionId, launch.toolUseId))
-    const canceledBy = call === undefined ? undefined : childCallOf(call).stoppedBy
-    const stopped = workflowInteractionRefusal(undefined, canceledBy)
-    if (stopped !== undefined && (start === undefined || !("explicit" in start))) return { kind: "stopped", message: stopped }
+    const stopped = await waitOn("the workflow's saved state", workflowStopRefusal(projectionReader, launch))
+    if (stopped !== undefined) return { kind: "stopped", message: stopped }
     let terminal = await waitOn("the workflow's saved state", terminalControl(sessionId, "resume"))
     if (terminal.kind === "refused") return { kind: "terminal", message: terminal.message }
     // The runner that the ended run ended with, which this Resume may
@@ -316,15 +321,14 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
     // Every Resume is new work, so it passes the same module gate a launch
     // does, and a refusal starts nothing and leaves the workflow paused.
     const operation = `resuming the ${session.workflowDefinitionId} workflow`
-    // A host whose teardown runs holds a run that ended, such as one that a
-    // Cancel ended, so no Resume hands an agent of that run back.
+    // A host whose teardown runs holds a run that ended, so no Resume hands
+    // an agent of that run back.
     await waitOn("the teardown of the workflow's ended run", workflowHosts.whenClosed(sessionId))
     // A run that its failed agents ended, or that its spent budget paused,
     // has no agent to hand back: a runner still registered for it only waits
     // for its parent to acknowledge the end, so the Resume continues the run
-    // in a new run. So does a run that a Cancel ended, whose host the Cancel
-    // tears down.
-    if (canceledBy === undefined && terminal.kind !== "ended" && workflowHosts.isRunning(sessionId)) {
+    // in a new run.
+    if (terminal.kind !== "ended" && workflowHosts.isRunning(sessionId)) {
       // A capacity wake continues the waiting agents inside the live run, and
       // only them, so an agent whose wait outlived an earlier wake's start
       // continues at its own time (PI-MODEL-039).
@@ -400,13 +404,6 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
     }
     const description = await waitOn("the workflow's recorded request", runs.readRequest(sessionId))
     if (description === null) return { kind: "runtime_start", message: "The original workflow request is unreadable. The workflow remains paused." }
-    // The Cancel that this explicit Resume passes.
-    const cancelPass = canceledBy !== undefined && call?.resultEventId !== undefined && launch !== undefined && start !== undefined && "explicit" in start
-      ? { canceledBy, launch, toolUseId: call.toolUseId, resultEventId: call.resultEventId, by: start.explicit }
-      : undefined
-    // The run that the Cancel ended leaves before the new run starts. The
-    // Cancel's own teardown removes it, which this joins.
-    if (cancelPass) await waitOn("the teardown of the run that the Cancel ended", workflowHosts.remove(sessionId, cancelPass.canceledBy))
     if (terminal.kind === "ended") {
       const current = workflowHosts.get(sessionId)
       if (current !== undefined ? current !== endedRunner : workflowHosts.allIds().includes(sessionId)) return { kind: "already_running", sessionId }
@@ -422,23 +419,8 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
       if (workflowHosts.allIds().includes(sessionId)) return { kind: "already_running", sessionId }
     }
     // The commit point of a new run. Its preparation commits the run's
-    // control and reads the Cancel that the Resume passes, so both come
-    // after this point.
+    // control, so it comes after this point.
     window?.commit()
-    if (cancelPass) {
-      // The Resume is recorded beside the Cancel before anything starts, so
-      // every start reads the Cancel passed, and a Cancel that lands from
-      // here on is current again and ends the new run.
-      const passed = await recordChildWorkflowResume({
-        projectionReader, writer: deps.eventWriter, parentSessionId: cancelPass.launch.parentSessionId, toolUseId: cancelPass.toolUseId,
-        childSessionId: sessionId, resultEventId: cancelPass.resultEventId, by: cancelPass.by,
-      })
-      log.info("workflow resume decision", { sessionId, canceledBy: cancelPass.canceledBy, by: cancelPass.by, decision: passed ? "passed-cancel" : "cancel-changed" })
-      if (!passed) {
-        const current = await workflowStopRefusal(projectionReader, cancelPass.launch)
-        return current === undefined ? { kind: "already_running", sessionId } : { kind: "stopped", message: current }
-      }
-    }
     try {
       await workflowHosts.start({
         sessionId,
@@ -574,6 +556,15 @@ export function createWorkflowController(deps: WorkflowControllerDeps): Workflow
   async function restartWorkflow(sessionId: string): Promise<RestartWorkflowResult> {
     const session = await runs.read(sessionId)
     if (!session) return { kind: "failed", message: `Workflow session ${sessionId} was not found` }
+    // A final workflow restarts no more than it resumes, and the refusal
+    // comes before the recovery bootstrap is written (PI-INTERACTION-115,
+    // PI-INTERACTION-022). Only finality refuses: a failed run whose saved
+    // progress cannot execute is what a Restart recovers.
+    const final = workflowFinalRefusal(
+      (await readWorkflowControlStatuses(projectionReader, [sessionId])).get(sessionId),
+      await readChildCall(projectionReader, session.launchedFrom),
+    )
+    if (final !== undefined) return { kind: "failed", message: final }
     if (workflowHosts.isRunning(sessionId)) return { kind: "failed", message: "This workflow runs, so it has nothing to restart." }
     try {
       for (;;) {

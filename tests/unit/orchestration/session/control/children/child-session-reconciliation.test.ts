@@ -56,7 +56,7 @@ function appendedEntries(store: LocalSqliteEventStore, conversationId: string): 
 const WORK_STEP = "\n\nAgent results, in the order of the workflow:\n\n## work: completed, with no recorded handoff"
 
 describe("child workflow completion reconciliation", () => {
-  test("a Stop between prefetched child publications keeps one terminal result per call", async () => {
+  test("a Cancel between prefetched child publications of completed children records nothing: each call keeps its one completed result", async () => {
     const { store, writer, parentSessionId, toolUseId } = await setup("completed")
     await addWorkflowChild(store, tmpDir, parentSessionId, "child-2", "workflow-tool-2", "Second change")
     const reader = asAsyncEventReadSurface(store)
@@ -69,18 +69,18 @@ describe("child workflow completion reconciliation", () => {
           expect(await recordChildWorkflowStop({
             parentSessionId, reader, projectionReader: reader, writer, childSessionId: "child-2",
             toolUseId: "workflow-tool-2", workflowDefinitionId: "workflow", stoppedBy: "person",
-          })).toBe(true)
+          })).toBe(false)
         }
         return true
       },
     })
     const results = store.read({ aggregateId: `session:${parentSessionId}`, types: ["tool.result.recorded"] })
     expect(results.map((fact) => fact.payload.toolUseId)).toEqual([toolUseId, "workflow-tool-2"])
-    expect(parentTools(store).map((tool) => tool.resultOutcome)).toEqual(["ok", "stopped"])
+    expect(parentTools(store).map((tool) => tool.resultOutcome)).toEqual(["ok", "ok"])
     expect(notifications).toBe(2)
   })
 
-  test.each([false, true])("completion during a pending Stop read preserves terminal evidence (correctPriorResult: %s)", async (correctPriorResult) => {
+  test("completion during a pending Cancel read wins: the completed workflow is final and keeps its result", async () => {
     const { store, writer, parentSessionId, toolUseId } = await setup("completed")
     const reader = asAsyncEventReadSurface(store)
     let completionPublished = false
@@ -97,16 +97,15 @@ describe("child workflow completion reconciliation", () => {
     }
     expect(await recordChildWorkflowStop({
       parentSessionId, reader: stopReader, projectionReader: stopReader, writer, childSessionId: "child",
-      toolUseId, workflowDefinitionId: "workflow", stoppedBy: "person", correctPriorResult,
-    })).toBe(correctPriorResult)
+      toolUseId, workflowDefinitionId: "workflow", stoppedBy: "person",
+    })).toBe(false)
     expect(completionPublished).toBe(true)
     const results = store.read({ aggregateId: `session:${parentSessionId}`, types: ["tool.result.recorded"] })
     expect(results.map((fact) => fact.payload.outcome)).toEqual(["ok"])
-    const corrections = store.read({ aggregateId: `session:${parentSessionId}`, types: ["workflow.tool_result.corrected"] })
-    expect(corrections).toHaveLength(correctPriorResult ? 1 : 0)
-    if (correctPriorResult) expect(corrections[0]?.payload.priorResultEventId).toBe(results[0]?.id)
-    expect(parentTools(store).map((tool) => tool.resultOutcome)).toEqual([correctPriorResult ? "stopped" : "ok"])
+    expect(store.read({ aggregateId: `session:${parentSessionId}`, types: ["workflow.tool_result.corrected"] })).toHaveLength(0)
+    expect(parentTools(store).map((tool) => tool.resultOutcome)).toEqual(["ok"])
   })
+
 
   test("reconciles a parent whose creation row predates the current session.created version", async () => {
     const { store, writer, parentSessionId, toolUseId } = await setup("completed", "", { historicalParent: true })

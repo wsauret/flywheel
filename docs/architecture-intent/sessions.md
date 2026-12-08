@@ -57,7 +57,7 @@ Not: A synchronized copy of the run's choices in each member session.
 
 ## ARCH-SESSIONS-012: A reopened workflow agent keeps its session; other new attempts get new sessions
 
-Each workflow retry and overflow continuation runs in a new attempt session, and earlier attempt sessions stay immutable history, not resumable workers. A failed-run reopen continues in the failed attempt's session and conversation. Each subagent run binds to one parent session, conversation, and tool call before it executes. A Resume after a non-completed outcome starts a new run in the same child session under the original binding. It never rewrites an earlier run or a settled parent result. Interrupt, planned replacement, crash recovery, and in-run provider recovery keep the current run, and a completed workflow admits no new conversation.
+Each workflow retry and overflow continuation runs in a new attempt session, and earlier attempt sessions stay immutable history. A failed-run reopen continues in the failed attempt's session and conversation. Each subagent run binds to one parent session, conversation, and tool call before it executes. A Resume after a partial or failed outcome starts a new run in the same child session under the original binding. It never rewrites an earlier run or a settled parent result. Interrupt, planned replacement, crash recovery, and in-run provider recovery keep the current run, and a completed or canceled workflow admits no new conversation.
 
 ## ARCH-SESSIONS-013: Live ownership is distinct from immutable ancestry
 
@@ -75,7 +75,7 @@ Each module that launches child sessions registers the owner of its child kind, 
 
 ## ARCH-SESSIONS-016: Stop belongs to the parent's tool call
 
-Every Stop of a subagent, a child workflow, or a background command is addressed through and terminates the parent's tool call, never through the child's chat interrupt. Stop is durable and distinct by actor, and it stays current until an explicit Resume of the child records a later run. Concurrent Stop and Resume of one waiting run cannot both take effect, so neither settles or starts the wrong attempt.
+Every Stop of a subagent, a child workflow, or a background command is addressed through and terminates the parent's tool call, never through the child's chat interrupt. Stop is durable and distinct by actor. A child's Stop is its Cancel and is final: no later Resume or message continues the child, and it cancels the child's non-final children. Concurrent Cancel and Resume of one waiting run cannot both take effect, so neither settles or starts the wrong attempt.
 Not: A child-specific Stop control or a Stop through the child's chat interrupt.
 
 ## ARCH-SESSIONS-017: Child controls run only after their call commits
@@ -89,7 +89,7 @@ Not: A person-facing pause beside Interrupt, or a separate interrupt-actor field
 
 ## ARCH-SESSIONS-019: One predicate decides whether a parent may continue its child
 
-One admission predicate decides both whether a parent may resume its child and whether a parent's message continues it: the parent may continue every cut that a person did not make. Behind a person's interrupt or Cancel, the parent's Resume refuses and its message stays held. Rules test for the runtime actor, never for the person.
+One admission predicate decides both whether a parent may resume its child and whether a parent's message continues it: the parent may continue every non-final cut that a person did not make. Behind a person's interrupt, the parent's Resume refuses and its message stays held. After any Cancel, every Resume and message refuses. Rules test for the runtime actor, never for the person.
 
 ## ARCH-SESSIONS-020: A child runs only under its direct parent's live runtime
 
@@ -178,7 +178,7 @@ Session close stops new admission and aborts foreground and queued shell operati
 
 ## ARCH-SESSIONS-042: A fork carries complete causal state and publishes only when valid
 
-A fork begins at a coherent committed boundary. It inherits every durable state slice that can affect later context, including the conversation checkpoint, or it invalidates and rebuilds that slice. Resume does the same by verifying a complete durable prefix. A fork writes the selected branch, its recorded corrections applied, into a new conversation and validates it before it publishes the destination session and fork relationship. A failure leaves no half-listed session. A tool exchange still open at the fork point stays out of the copy and never refuses the fork. Workflow-agent conversations are resumable but are not chat forks.
+A fork begins at a coherent committed boundary. It inherits every durable state slice that can affect later context, including the conversation checkpoint, or it invalidates and rebuilds that slice. Resume verifies a complete durable prefix. A fork writes the selected branch, its recorded corrections applied, into a new conversation and validates it before it publishes the destination session and fork relationship. A failure leaves no half-listed session. A tool exchange open at the fork point stays out of the copy and never refuses the fork. A non-final workflow's agent conversations resume but are not chat forks.
 Not: Forking only the conversation messages while keeping incompatible workflow, handoff, file, or tool state.
 
 ## ARCH-SESSIONS-043: A side conversation never writes into the main conversation

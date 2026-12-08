@@ -46,7 +46,7 @@ describe("subagent tool — execute validation", () => {
       for (const kind of ["resume", "retry"]) {
         expect(await tool.execute({ kind, session_id: "child-session" }, makeContext())).toEqual({
           outcome: "error",
-          content: "The subagent tool only dispatches. Use process(action='resume') with the child's session_id to continue or retry a child.",
+          content: "The subagent tool only dispatches. Use process(action='resume') with the child's session_id on an interrupted, partial, or failed child, never on a completed or canceled one.",
         });
       }
     });

@@ -66,7 +66,7 @@ describe("capacity waits", () => {
     refuse = false
     await chat?.arm(AT)
     waits.close()
-    await chat?.withdraw("cancelled")
+    await chat?.withdraw("withdrawn")
     expect((await row("chat-1"))?.continuesAt).toBe(AT)
     waits.dispose()
   })

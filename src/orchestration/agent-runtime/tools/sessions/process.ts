@@ -1,6 +1,7 @@
 import { createStreamingSanitizer } from "../../../../infra/substrate/output/control-characters.js";
 import type { PersistentProcessRecord } from "../../../../infra/supervision/persistent/persistent-process-manager.js";
 import type { ChildRow, ChildSessionControl, ChildStatus } from "../../../session/control/messaging/child-session-control.js";
+import type { ChildStopAnswer } from "../../../module-contract/module-seams.js";
 import type { BackgroundWorkRegistry } from "../../../session/control/background-work/background-work.js";
 import type { BackgroundOutputRequest, BackgroundProcessRecord } from "../../../session/control/background-work/background-work-processes.js";
 import { formatRuntimeNotification } from "../../../session/control/background-work/runtime-notifications.js";
@@ -110,7 +111,7 @@ function interrupterName(by: NonNullable<ChildStatus["interruptedBy"]>): string 
 function describeChildStatus(status: ChildStatus): string {
   const next = status.state !== "interrupted" ? undefined
     : status.interruptedBy === "person" ? "A person interrupted it, so only a person continues it."
-    : "Continue it with action='resume' or a message to it, or leave it and do the work another way.";
+    : "Continue it with action='resume' or a message to it. If you do its work another way instead, cancel it with action='stop' so that it settles.";
   return [
     describeChild(status),
     ...(status.interruptedBy ? [`interrupted by: ${interrupterName(status.interruptedBy)}`] : []),
@@ -229,7 +230,7 @@ function processId(input: RuntimeToolInput, action: string): string | ToolResult
 const CONTROL_ACTIONS: ReadonlySet<unknown> = new Set(["stop", "interrupt", "resume"]);
 
 const PROCESS_SCOPE = "Manage the work that you started: your managed commands and your children.";
-const PROCESS_ACTIONS = "list returns the ids of your work; never guess an id from a log suffix. status shows one process, with a child's state and progress, or lists all without process_id. wait parks after the turn's other tool calls until the next process completes or soft_timeout expires; it waits on every process, but never on a child that you or the runtime interrupted. stop requests cancellation. interrupt cuts a running child so that its work can continue later. resume continues your interrupted child, or starts a new attempt of a child whose run failed, unless a person made its latest interrupt. read_output reads a command's retained output.";
+const PROCESS_ACTIONS = "list returns the ids of your work; never guess an id from a log suffix. status shows one process, with a child's state and progress, or lists all without process_id. wait parks after the turn's other tool calls until the next process completes or soft_timeout expires; it waits on every process, but never on a child that you or the runtime interrupted. interrupt pauses a running child, and its work stays where it stopped until a resume or a message continues it. Interrupt is the default way to stop a child. stop cancels a child for good: a canceled child is final and never resumes. Cancel a child only when nobody will continue its work, such as a child that you replaced with a new launch, work that you finished another way, or work that you were told to drop. Do not cancel to pause, to free capacity, or because a child failed or stalled: interrupt a stalled child, resume a failed one, or report the blocker. For a managed command, stop ends the command. resume continues your interrupted child, or starts a new attempt of a child whose run failed or ended partial, unless a person made its latest interrupt; a completed or canceled child is final. read_output reads a command's retained output.";
 
 /** The advertised form of the native process tool. It names no background
  *  owner, so an agent without one advertises the same bytes. An unattended
@@ -378,15 +379,29 @@ async function childAction(
   if (action === "interrupt") {
     const answer = await children.interrupt(parentSessionId, id, targets);
     if (!answer.ok) return { content: answer.error, outcome: "error" };
-    return { content: `Child '${id}' is interrupted. Its work stays where it stopped. Continue it later with action='resume' or a message to it, or do the work another way.`, outcome: "ok" };
+    return { content: `Child '${id}' is interrupted. Its work stays where it stopped. Continue it later with action='resume' or a message to it. If you do its work another way instead, cancel it with action='stop' so that it settles.`, outcome: "ok" };
   }
   const answer = await children.stop(parentSessionId, id);
   if (!answer.ok) return { content: answer.error, outcome: "error" };
-  const state = answer.status === "cancelled" ? "is Canceled"
-    : answer.status === "stopped" ? "is Stopped"
-    : answer.status === "partial" ? "already ended with a partial result"
-    : `already ${answer.status}`;
-  return { content: `Child '${id}' ${state}.`, outcome: "ok" };
+  return { content: stopAnswerText(id, answer.status), outcome: "ok" };
+}
+
+/** What follows the parent's own Cancel of a child: the parent chose to drop
+ *  the work, so it decides whether any part of it is still needed. */
+export const AGENT_CANCEL_FINAL_TEXT = "This is final: it cannot resume. If any of its work is still needed, start new work for it.";
+/** What follows a person's Cancel of a child: the person dropped the work, so
+ *  only the person brings it back. */
+export const PERSON_CANCEL_FINAL_TEXT = "It is final and cannot resume. Do not redo its work unless the person asks.";
+
+/** The parent's reading of its Cancel. The runtime answers ok only once a
+ *  durable Cancel exists, and a Cancel is final (ARCH-SESSIONS-016); a
+ *  completed child, or a Cancel that was not confirmed, answers with its own
+ *  refusal. */
+function stopAnswerText(id: string, status: Extract<ChildStopAnswer, { ok: true }>["status"]): string {
+  switch (status) {
+    case "cancelled": return `Child '${id}' is Canceled. ${AGENT_CANCEL_FINAL_TEXT}`;
+    case "stopped": return `Child '${id}' was already canceled by the person. ${PERSON_CANCEL_FINAL_TEXT}`;
+  }
 }
 
 /** Silent model feedback for a wait action that found no live process after the turn's other calls settled. */

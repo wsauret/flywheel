@@ -259,8 +259,9 @@ async function recipientState(
   }
 }
 
-/** Whether a child's run reads no more input: it ended, and no Resume
- *  continues it. A paused or interrupted run reads its held input when it
+/** Whether a child's run takes no more messages: it ended. That is not
+ *  finality: a failed or partial run still resumes as a new attempt
+ *  (PI-AGENT-072). A paused or interrupted run reads its held input when it
  *  resumes. */
 function childRunEnded(run: NonNullable<ChildSessionRunEvidence["run"]>): boolean {
   return run.status !== "created" && run.status !== "paused" && run.status !== "interrupted"

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { parentMayContinue, personCutRefusal, subagentRunCut, workflowStepCut, type ChildCut } from "../../../../../src/orchestration/session/control/child-continuation"
+import { parentMayContinue, subagentRunCut, workflowStepCut, type ChildCut } from "../../../../../src/orchestration/session/control/child-continuation"
 import { interruptedTurnMessage, turnEndEntryId, turnEndOfEntry } from "../../../../../src/orchestration/session/conversation/turn-end-record"
 import type { WorkflowAgentTurnEnd } from "../../../../../src/orchestration/session/control/chat-session-run-evidence"
 import type { WorkflowDeliveryAddress } from "../../../../../src/orchestration/session/conversation/addressed-workflow-messages"
@@ -11,17 +11,13 @@ describe("the parent agent's continuation of its own child", () => {
     [{ kind: "interrupt", by: "person" }, false],
     [{ kind: "interrupt", by: "agent" }, true],
     [{ kind: "interrupt", by: "runtime" }, true],
-    [{ kind: "stop", by: "person" }, false],
-    [{ kind: "stop", by: "agent" }, true],
+    // A Cancel is final, whoever made it (ARCH-SESSIONS-016).
+    [{ kind: "cancel", by: "person" }, false],
+    [{ kind: "cancel", by: "agent" }, false],
     [{ kind: "exit" }, true],
     [{ kind: "attempt" }, true],
   ])("admits %o: %p", (cut, admitted) => {
     expect(parentMayContinue(cut)).toBe(admitted)
-  })
-
-  test("tells the parent that only a person continues work that a person cut", () => {
-    expect(personCutRefusal({ kind: "interrupt", by: "person" })).toBe("A person interrupted this child, so only a person can continue it, with Resume or a message.")
-    expect(personCutRefusal({ kind: "stop", by: "person" })).toBe("A person stopped this child, so only a person can resume it.")
   })
 
   test("reads a paused or interrupted subagent run's interrupter from its turn-end record, and a paused run's own record only when no turn end names one", () => {
@@ -33,8 +29,8 @@ describe("the parent agent's continuation of its own child", () => {
     expect(subagentRunCut({ status: "paused" }, undefined)).toEqual({ kind: "exit" })
     expect(subagentRunCut({ status: "interrupted" }, pausedBy("person"))).toEqual({ kind: "interrupt", by: "person" })
     expect(subagentRunCut({ status: "interrupted" }, { reason: "crash" })).toEqual({ kind: "exit" })
-    expect(subagentRunCut({ status: "cancelled" }, undefined)).toEqual({ kind: "stop", by: "agent" })
-    expect(subagentRunCut({ status: "stopped" }, undefined)).toEqual({ kind: "stop", by: "person" })
+    expect(subagentRunCut({ status: "cancelled" }, undefined)).toEqual({ kind: "cancel", by: "agent" })
+    expect(subagentRunCut({ status: "stopped" }, undefined)).toEqual({ kind: "cancel", by: "person" })
     expect(subagentRunCut({ status: "failed" }, undefined)).toEqual({ kind: "attempt" })
     expect(subagentRunCut({ status: "completed" }, undefined)).toBeUndefined()
   })

@@ -315,7 +315,7 @@ describe("explicit child Resume", () => {
       expect(clients).toBe(0)
     } finally { sleep.mockRestore(); await host.close(); await harness.close() }
   })
-  test.each(["partial", "failed", "stopped", "cancelled"] as const)("resumes settled %s in the same child under the original call without changing its result", async (status) => {
+  test.each(["partial", "failed"] as const)("resumes settled %s in the same child under the original call without changing its result", async (status) => {
     const calls: AgentOptions[] = []
     const results: Array<PromiseWithResolvers<AgentRunResult>> = []
     const harness = createHarness((options) => {
@@ -336,9 +336,7 @@ describe("explicit child Resume", () => {
       await conversation.append({ kind: "toolResult", toolUseId: "recorded-read", content: [{ type: "text", text: "saved result" }] })
       await conversation.append({ kind: "assistant", content: "earlier assistant work" })
       await conversation.flush?.()
-      if (status === "stopped") liveChildRuns(harness.reader)[0]!.child.stop("person")
-      else if (status === "cancelled") harness.backgroundTasks.terminateProcess(liveChildRuns(harness.reader)[0]!.child.runId, "agent")
-      else if (status === "partial") {
+      if (status === "partial") {
         calls[0]!.runtimeSurfaces?.handoff?.onContent({ summary: "earlier work" })
         results[0]!.resolve({ servedRequests: 0, durationMs: 7, terminal: { kind: "budget_exhausted" } })
       } else results[0]!.resolve({ servedRequests: 0, durationMs: 7, terminal: { kind: "api_error", message: "provider failed", recovery: { kind: "none" } } })
@@ -400,25 +398,17 @@ describe("explicit child Resume", () => {
       expect(JSON.stringify(continued.priorMessages)).not.toContain("process exited unexpectedly")
       // The recorded task states the old budget, so only a continuation whose budget changed says which applies now.
       expect(JSON.stringify(continued.priorMessages).includes("This continued run has no turn limit")).toBe(status === "partial")
-      if (status === "stopped") {
-        liveChildRuns(harness.reader)[0]!.child.stop("person")
-        await waitForSettled(harness, root.sessionId)
-        expect(runs(harness.store, child).at(-1)?.status).toBe("stopped")
-        expect(originalCallResults()).toEqual(parentResults)
-        const { toolUseId: _toolUseId, ...personContext } = context
-        expect((await tool.resume(child, personContext)).outcome).toBe("ok")
-      }
       calls.at(-1)!.runtimeSurfaces?.handoff?.onContent({ summary: "finished remaining work" })
       results.at(-1)!.resolve({ servedRequests: 0, durationMs: 11, terminal: { kind: "completed" } })
       await waitForSettled(harness, root.sessionId)
       await reconcileChildSessionCompletions({ parentSessionId: root.sessionId, reader: harness.reader, projectionReader: harness.reader, writer: harness.writer })
       expect(originalCallResults()).toEqual(parentResults)
-      const attemptCount = status === "stopped" ? 3 : 2
+      const attemptCount = 2
       expect(await harness.reader.readInFlight(root.sessionId, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND)).toHaveLength(attemptCount)
       expect((await tool.processResume(child, { ...context, toolUseId: "completed-resume" })).outcome).toBe("error")
       expect(runs(harness.store, child)).toHaveLength(attemptCount)
       const summaries = await createSubagentToolSummaryReader(harness.reader, root.sessionId).replay()
-      expect(summaries.summaries.get("original-tool")?.duration).toBe(status === "stopped" ? 25 : 18)
+      expect(summaries.summaries.get("original-tool")?.duration).toBe(18)
     } finally {
       await harness.close()
     }
@@ -494,12 +484,7 @@ describe("explicit child Resume", () => {
       parentDepth: 0,
       description: "crash paused child",
     })
-    const promptFact = prepareSessionFactAppend(childSessionId, buildSubagentPrompted({
-      childRunId,
-      prompt: "inspect",
-      task: "inspect",
-      toolNames: ["read"],
-    }))
+    const promptFact = prepareSessionFactAppend(childSessionId, buildSubagentPrompted({ childRunId, prompt: "inspect", task: "inspect", toolNames: ["read"] }))
     await harness.manager.publishSubagent({
       id: childSessionId,
       conversationId: childConversationId,
@@ -514,30 +499,17 @@ describe("explicit child Resume", () => {
     const now = new Date().toISOString()
     await harness.writer.appendBatch([
       ...(status === "attach_failure" || status === "metrics_failure" ? [prepareSessionFactAppend(childSessionId, {
-        type: "subagent.paused",
-        version: 1,
-        actor: "flywheel",
-        payload: { childRunId, pausedBy: "person" },
+        type: "subagent.paused", version: 1, actor: "flywheel", payload: { childRunId, pausedBy: "person" },
       })] : []),
       ...(status === "interrupted" ? [prepareSessionFactAppend(childSessionId, {
-        type: "subagent.interrupted",
-        version: 1,
-        actor: "flywheel",
-        payload: { childRunId, reason: "runtime_restarted", recoveryId: "crash-recovery" },
+        type: "subagent.interrupted", version: 1, actor: "flywheel", payload: { childRunId, reason: "runtime_restarted", recoveryId: "crash-recovery" },
       })] : []),
       buildSessionMetadataAppend(childSessionId, {
-        type: "session.lifecycle.changed",
-        version: 1,
-        actor: "flywheel",
-        payload: { lifecycleState: "inactive", lastUpdated: now },
+        type: "session.lifecycle.changed", version: 1, actor: "flywheel", payload: { lifecycleState: "inactive", lastUpdated: now },
       }),
     ])
 
-    const prepared = await harness.authority.prepareResume({
-      childSessionId,
-      parentSessionId: root.sessionId,
-      parentConversationId: root.conversationId,
-    })
+    const prepared = await harness.authority.prepareResume({ childSessionId, parentSessionId: root.sessionId, parentConversationId: root.conversationId })
     expect(prepared.ok).toBe(true)
     if (!prepared.ok) throw new Error(prepared.error)
     const publication: Parameters<typeof harness.authority.publishResume>[0] = {

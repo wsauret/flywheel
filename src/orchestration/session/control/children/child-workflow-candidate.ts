@@ -1,6 +1,6 @@
 import { CorruptEventRowError, type StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
 import { workflowCallLaunched } from "../../../../infra/substrate/output/tools/workflow-call-source.js"
-import { readAdvancingCompletionEvidence, readTerminalHandoff, terminalWorkflow, workflowStartFailureContent, workflowStopContent, type AgentResult, type FailedAgent, type TerminalHandoff } from "../../../../workflows/vm/recovery/workflow-completion.js"
+import { readAdvancingCompletionEvidence, readTerminalHandoff, terminalWorkflow, workflowStartFailureContent, workflowStopContents, type AgentResult, type FailedAgent, type TerminalHandoff } from "../../../../workflows/vm/recovery/workflow-completion.js"
 import { createReplayingWorkflowView } from "../../../../workflows/vm/recovery/workflow-view.js"
 import { readWorkflowControl } from "../../../../workflows/vm/recovery/recovery-fold.js"
 import { workflowRunOwner } from "../../../module-contract/module-catalog.js"
@@ -97,7 +97,7 @@ export async function completionCandidate(
       kind: "settled",
       conversationId: parent.conversationId,
       childSessionId,
-      content: retainedSettledContent(workflowStopContent({ label, sessionId: childSessionId, stoppedBy, handoff }), childSessionId, tool),
+      content: retainedSettledContent(workflowStopContents({ label, sessionId: childSessionId, stoppedBy, handoff }), childSessionId, tool),
       revision: tool.resultEventId ?? toolUseId,
       ...(tool.resumedResultEventId === undefined ? {} : { afterResume: true as const }),
     }

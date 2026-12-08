@@ -229,14 +229,16 @@ describe("workflow durable completion ownership", () => {
   // and then a Resume, which waits for the teardown.
   // Completed control is final (PI-INTERACTION-022), so the Stop ends the
   // completed wait and records no abort.
-  it("keeps Stop available without an agent and answers its call, and its teardown does not wait on a delayed parent report", async () => {
+  it("records no Cancel of a completed run that waits on a delayed parent report", async () => {
     const run = await workflowRun("delayed")
     try {
       await until(() => run.reports() === 1, "the zero-agent completion report")
       expect(liveWorkflowControls(run.reader).map(control => control.workflowId)).toContain("child")
+      // A completed workflow is final, so its Cancel changes nothing (PI-INTERACTION-022).
       await run.lifecycle.stopLaunch("child", "person")
-      expect(await run.tracking.done).toMatchObject({ status: "stopped" })
-      expect(run.ctx.store.read({ aggregateId: "session:parent", types: ["tool.result.recorded"] }).map(({ payload }) => payload.outcome)).toEqual(["stopped"])
+      expect(run.ctx.store.read({ aggregateId: "session:parent", types: ["tool.result.recorded"] })).toEqual([])
+      run.releaseReport()
+      expect(await run.tracking.done).toMatchObject({ status: "completed" })
       await run.ended
       expect(liveWorkflowControl(run.reader, "child")).toBeUndefined()
       expect(abortReasons(run)).toEqual([])

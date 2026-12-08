@@ -11,7 +11,7 @@ import { createSessionManager } from "../../../../src/orchestration/session/mana
 import { createSessionFactWriter } from "../../../../src/orchestration/session/persistence/session-fact-writer"
 import { createSessionToolExecutionStore, repairInterruptedToolExecutions } from "../../../../src/orchestration/session/persistence/tool-execution-store"
 import { reconcileChildSessionCompletions } from "../../../../src/orchestration/session/control/children/child-session-reconciliation"
-import { recordChildWorkflowResume, recordChildWorkflowStartFailure, recordChildWorkflowStop } from "../../../../src/orchestration/session/control/children/child-workflow-result.js"
+import { recordChildWorkflowStartFailure, recordChildWorkflowStop } from "../../../../src/orchestration/session/control/children/child-workflow-result.js"
 import { readToolExecution } from "../../../../src/orchestration/session/runtime-facts/tool-execution-projection"
 import { readChildCall, readChildStop, workflowSessionActions, workflowToolCall } from "../../../../src/orchestration/session/control/chat-session-run-evidence"
 import { workflowRunReader, workflowRunOwner } from "../../../../src/orchestration/module-contract/module-catalog.js"
@@ -121,28 +121,27 @@ describe("a workflow Stop", () => {
     const reopened = openStore()
     expect(await readChildStop(asAsyncEventReadSurface(reopened.store), LAUNCH)).toBe("person")
     const call = await readChildCall(asAsyncEventReadSurface(reopened.store), LAUNCH)
-    expect(workflowSessionActions("inactive", "paused", { toolCall: workflowToolCall(TOOL_USE_ID, call), message: false })).toEqual(["workflow.resume", "session.delete"])
+    // A Cancel is final, so the row offers deletion only (PI-INTERACTION-115).
+    expect(workflowSessionActions("inactive", "paused", { toolCall: workflowToolCall(TOOL_USE_ID, call), message: false })).toEqual(["session.delete"])
   })
 
-  test("is passed only by a Resume that names it, after which a new Stop ends the run again and owes its own notice", async () => {
+  test("passed by a Resume of a build before 2026-12-08 stays passed, after which a new Cancel ends the run again and owes its own notice", async () => {
     const { store, writer } = await setup()
     const reader = asAsyncEventReadSurface(store)
     const notifications = parentNotifications(store, writer)
     const reconcile = () => reconcileChildSessionCompletions({ parentSessionId: "parent", reader, projectionReader: reader, writer, deliverNotification: notifications.deliverNotification })
-    const resume = (resultEventId: string) => recordChildWorkflowResume({ projectionReader: reader, writer, parentSessionId: "parent", toolUseId: TOOL_USE_ID, childSessionId: "child", resultEventId, by: "person" })
     await stop(store, writer, "person")
     await reconcile()
     const first = await notifications.commit()
     const cancel = (await readToolExecution(reader, "parent", TOOL_USE_ID))?.resultEventId
     if (cancel === undefined) throw new Error("the Cancel recorded no result")
-    expect(await resume("an-earlier-result")).toBe(false)
-    expect(await resume(cancel)).toBe(true)
+    // The fact that such a Resume recorded beside the Cancel it passed.
+    store.append({ aggregateId: "session:parent", sessionId: "parent", timestamp: Date.now(), type: "workflow.tool_result.resumed", version: 1, actor: "flywheel", payload: { toolUseId: TOOL_USE_ID, childSessionId: "child", resultEventId: cancel, by: "person" } })
     expect(await readChildCall(reader, LAUNCH)).toEqual({})
     expect((await reconcile()).linkedNonterminalWorkflowToolUseIds).toEqual([TOOL_USE_ID])
 
     expect(await stop(store, writer, "person")).toBe(true)
     expect(await readChildStop(reader, LAUNCH)).toBe("person")
-    expect(await resume(cancel)).toBe(false)
     // The second Cancel says what the first said, and it is still a new
     // decision that the parent reads.
     await reconcile()
@@ -221,9 +220,8 @@ describe("a workflow Stop", () => {
     expect(store.readInFlight("parent", QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND)).toHaveLength(1)
     expect((await reconcile()).durableTerminalChildSessionIds).toEqual([])
     const delivered = await notifications.commit()
-    expect(delivered).toContain("The user stopped it before it finished; it will not resume.")
-    expect(delivered).toContain('The last handoff before the Stop, a record of finished work and not a request to continue, is from step "Review":\n{\n  "summary": "Plan reviewed"\n}')
-    expect(delivered).toEndWith("Do not redo the stopped work. Tell the user it stopped and wait for their direction.")
+    expect(delivered).toContain("The user canceled it before it finished. It is final and cannot resume.")
+    expect(delivered).toEndWith('The last handoff before the Cancel, a record of finished work and not a request to continue, is from step "Review":\n{\n  "summary": "Plan reviewed"\n}')
     expect((await reconcile()).durableTerminalChildSessionIds).toContain("child")
     expect(store.readInFlight("parent", QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND)).toEqual([])
     expect(notifications.queue.drainPending()).toBeNull()
@@ -259,6 +257,24 @@ describe("a workflow Stop", () => {
     expect(await stop(store, writer, stoppedBy)).toBe(false)
     expect(store.read({ aggregateId: "session:parent", types: ["tool.result.recorded"] })[0]?.payload).toMatchObject({ outcome: "ok" })
   })
+
+  test("records nothing when the workflow completes after the Cancel read its control and before the Cancel's append", async () => {
+    const { store, writer } = await setup()
+    let completed = false
+    const racing: AsyncEventWriter = {
+      ...writer,
+      async appendBatchGuarded(events) {
+        if (!completed) {
+          completed = true
+          await replaceWorkflowState(store, "child", "Implement the reviewed change", "completed")
+        }
+        return await writer.appendBatchGuarded(events)
+      },
+    }
+
+    expect(await stop(store, racing, "agent")).toBe(false)
+    expect(store.read({ aggregateId: "session:parent", types: ["tool.result.recorded", "workflow.tool_result.corrected"] })).toEqual([])
+  })
 })
 
 describe("a workflow that cannot start", () => {
@@ -291,14 +307,14 @@ describe("a workflow that cannot start", () => {
     expect((await reconcile()).durableTerminalChildSessionIds).toContain("child")
     expect(notifications.queue.drainPending()).toBeNull()
 
-    // A Resume ran the child again under its parent, and the parent stopped
-    // that run: the Stop is a new outcome and owes its own notice, once.
+    // The start failure left the workflow resumable, and its parent cancels
+    // it: the Cancel is a new outcome and owes its own notice, once.
     expect(await recordChildWorkflowStop({
-      reader: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer, parentSessionId: "parent", toolUseId: TOOL_USE_ID, childSessionId: "child", workflowDefinitionId: "workflow", stoppedBy: "agent", correctPriorResult: true,
+      reader: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer, parentSessionId: "parent", toolUseId: TOOL_USE_ID, childSessionId: "child", workflowDefinitionId: "workflow", stoppedBy: "agent",
     })).toBe(true)
     await reconcile()
     await reconcile()
-    expect(await notifications.commit()).toContain("Workflow stopped: ")
+    expect(await notifications.commit()).toContain("Workflow canceled: ")
     expect((await reconcile()).durableTerminalChildSessionIds).toContain("child")
     expect(store.readInFlight("parent", QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND)).toEqual([])
     expect(notifications.queue.drainPending()).toBeNull()
@@ -308,22 +324,21 @@ describe("a workflow that cannot start", () => {
     expect((await manager.read("parent"))?.childSessionIds).toBeUndefined()
   })
 
-  test("leaves its row no Stop once the call holds the failure, also while it runs again after a Resume, and a Stop records nothing", async () => {
+  test("stays admitted once the call holds a start failure, and the Cancel corrects that result", async () => {
     const { store, writer } = await setup()
     const actionsWhileRunning = async () => workflowSessionActions("active", "running", {
       toolCall: workflowToolCall(TOOL_USE_ID, await readChildCall(asAsyncEventReadSurface(store), LAUNCH)),
     })
-    expect(await actionsWhileRunning()).toContain("background.terminate")
-
     await recordChildWorkflowStartFailure({
       reader: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer, parentSessionId: "parent", toolUseId: TOOL_USE_ID, childSessionId: "child", workflowDefinitionId: "workflow",
     })
 
-    // The call no longer waits, so a Stop has nothing to settle: the row
-    // offers Interrupt and deletion, and a Stop sent anyway changes nothing.
-    expect(await actionsWhileRunning()).toEqual(["workflow.interrupt", "session.delete"])
-    expect(await stop(store, writer, "person")).toBe(false)
+    // A failed workflow is not final until it is canceled (PI-INTERACTION-115).
+    expect(await actionsWhileRunning()).toEqual(["workflow.interrupt", "background.terminate", "session.delete"])
+    expect(await stop(store, writer, "person")).toBe(true)
     expect(store.read({ aggregateId: "session:parent", types: ["tool.result.recorded"] }).map(({ payload }) => payload.outcome)).toEqual(["error"])
+    expect((await readToolExecution(asAsyncEventReadSurface(store), "parent", TOOL_USE_ID))?.resultOutcome).toBe("stopped")
+    expect(await actionsWhileRunning()).toEqual(["session.delete"])
   })
 })
 
@@ -342,7 +357,7 @@ describe("a workflow Stop of a call whose description has line breaks", () => {
   test("corrects the call's earlier result, and the parent's tool history still reads", async () => {
     const { writer, reader } = await startFailed()
 
-    expect(await recordChildWorkflowStop({ reader, projectionReader: reader, writer, parentSessionId: "parent", toolUseId: TOOL_USE_ID, childSessionId: "child", workflowDefinitionId: "workflow", stoppedBy: "agent", correctPriorResult: true })).toBe(true)
+    expect(await recordChildWorkflowStop({ reader, projectionReader: reader, writer, parentSessionId: "parent", toolUseId: TOOL_USE_ID, childSessionId: "child", workflowDefinitionId: "workflow", stoppedBy: "agent" })).toBe(true)
 
     expect((await readToolExecution(reader, "parent", TOOL_USE_ID))?.resultOutcome).toBe("cancelled")
   })

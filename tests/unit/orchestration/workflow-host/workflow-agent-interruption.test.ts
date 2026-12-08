@@ -16,7 +16,7 @@ import { fixtureSkills, workflow } from "../../workflows/vm/host-test-support"
 import { cleanupProjectRoots, createCapabilities, createDeps, makeWorkflowDeps, noConversationRecall } from "./_workflow-controller-fixtures"
 import { createMockWorkflowHosts } from "./_workflow-host-fixtures"
 import { createWorkflowController } from "../../../../src/orchestration/workflow-host/lifecycle/controller"
-import { personCutRefusal } from "../../../../src/orchestration/session/control/child-continuation"
+import { PERSON_INTERRUPT_REFUSAL } from "../../../../src/orchestration/session/control/child-continuation"
 import { newTestRunner } from "../../../helpers/agent-runner"
 import { refusingLauncher } from "../../../helpers/launcher-fake"
 import { asModelClient } from "../agent-runtime/_model-client"
@@ -297,7 +297,7 @@ test("the parent's whole-run Interrupt after a person's targeted Interrupt leave
     const workflowHosts = createMockWorkflowHosts()
     workflowHosts._runners.set("session", f.runner)
     const controller = createWorkflowController(createDeps({ workflowHosts, eventReader: f.store, projectionReader: f.store, eventWriter: f.store }))
-    expect(await controller.resumeLaunch("session")).toEqual({ ok: false, error: personCutRefusal({ kind: "interrupt", by: "person" }) })
+    expect(await controller.resumeLaunch("session")).toEqual({ ok: false, error: PERSON_INTERRUPT_REFUSAL })
     expect(await f.runner.cut(a)).toEqual({ kind: "interrupt", by: "person" })
     expect(f.counts.get(first)).toBe(1)
     expect(f.counts.get(second)).toBe(1)

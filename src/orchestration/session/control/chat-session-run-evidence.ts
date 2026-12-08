@@ -3,6 +3,7 @@ import { parseProjectionFact } from "../../../infra/substrate/projection/event-p
 import type { ChatSessionAction, StoppedBy, WorkflowSessionAction } from "../../../protocol/runtime/app-service-types.js"
 import type { WorkflowView } from "../../../workflows/view/types.js"
 import { loadQueueSnapshotFromReader } from "../../../workflows/vm/recovery/workflow-view.js"
+import { workflowCanceledText } from "../../../workflows/vm/recovery/workflow-completion.js"
 import { parseConversationTreeFact, type ConversationTreeFact } from "../conversation/conversation-facts.js"
 import { chatTurnEndEvidenceOf, isPlannedCut, isProducedInput, isResumableTurnEnd, isSkippedByWalk, pendingTurnEndEntry, restoredWaitReadsOlder, turnEndOfEntry, waitsAtRuntimeInterrupt, waitsForPerson, type ChatTurnEnd, type RestoredAgentWait, type TurnEnd, type TurnEndEntry } from "../conversation/turn-end-record.js"
 import { isWorkflowResumeCandidate } from "../metadata/resumable.js"
@@ -266,17 +267,17 @@ export function resumableAgentTurnEnd(agents: readonly WorkflowAgentTurnEnd[]): 
     ?? agents.find(({ turnEnd }) => isResumableTurnEnd(turnEnd?.end))?.turnEnd
 }
 
-/** The parent's call that launched a workflow, as its Stop reads it. An
- *  empty value is a call that still waits and a Stop can end. Crash
- *  recovery's `interrupted` guess is not a result, as reconciliation reads
- *  it, so a call that holds only the guess still waits. `stoppedBy`
- *  names who canceled it when its current result is a Cancel: `stopped` is
- *  a person's, `cancelled` the requesting agent's. An explicit Resume that
- *  names that result passes it, so the call waits again until a later
- *  result or Cancel lands, and the newest decision wins. `settled` is a call
- *  that holds another result, such as a start failure, or that the parent
- *  never recorded. A live tracked run can correct an earlier result with its
- *  Stop. */
+/** The parent's call that launched a workflow, as its Cancel reads it. An
+ *  empty value is a call that still waits. Crash recovery's `interrupted`
+ *  guess is not a result, as reconciliation reads it, so a call that holds
+ *  only the guess still waits. `stoppedBy` names who canceled the workflow
+ *  when the call's current result is a Cancel: `stopped` is a person's,
+ *  `cancelled` the requesting agent's. A Cancel is final (PI-INTERACTION-115).
+ *  Builds before 2026-12-08 let an explicit Resume pass a Cancel, recorded
+ *  as `workflow.tool_result.resumed`; such a passed Cancel stays passed, so
+ *  the call waits again until a later result or Cancel lands. `settled` is a
+ *  call that holds another result, such as a start failure or a failed run,
+ *  or that the parent never recorded. */
 export interface ChildCall {
   readonly stoppedBy?: StoppedBy
   readonly settled?: true
@@ -298,30 +299,50 @@ export function childCallOf(tool: ToolExecutionEntry | undefined): ChildCall {
   return tool !== undefined && (tool.resultEventId === undefined || passed || holdsInterruptedGuess(tool)) ? {} : { settled: true }
 }
 
-/** Who ended a child's run for its parent with a Cancel that no explicit
- *  Resume passed. Absent for a child no Cancel ended and for one no tool
- *  call waits on. A canceled child is not its parent's work, and it admits
- *  an explicit Resume and no message. */
+/** Whether a workflow is final: its control completed, or its launching
+ *  call holds a current Cancel. Final work admits no Resume, Restart,
+ *  message, or Cancel, and every surface shows it read-only
+ *  (PI-INTERACTION-022, PI-INTERACTION-115, ARCH-WORKFLOWS-006). A failed
+ *  workflow is not final until it is canceled. `status` is the control
+ *  status that reads a recorded completion as completed. */
+export function isFinalWorkflow(status: string | undefined, call: ChildCall | undefined): boolean {
+  return status === "completed" || call?.stoppedBy !== undefined
+}
+
+/** Who canceled a child workflow with a current Cancel. Absent for a child
+ *  no Cancel ended and for one no tool call waits on. */
 export async function readChildStop(reader: AsyncEventStateReadSurface, launchedFrom: { readonly parentSessionId: string; readonly toolUseId?: string } | undefined): Promise<StoppedBy | undefined> {
   return (await readChildCall(reader, launchedFrom))?.stoppedBy
 }
 
-/** Why a current Cancel refuses a message or an implicit resume of a
- *  workflow, or nothing. An explicit Resume continues it. */
+/** Why a current Cancel refuses every start of a workflow and every
+ *  message to it, or nothing. */
 export async function workflowStopRefusal(reader: AsyncEventStateReadSurface, launchedFrom: { readonly parentSessionId: string; readonly toolUseId?: string } | undefined): Promise<string | undefined> {
-  const stoppedBy = await readChildStop(reader, launchedFrom)
-  return workflowInteractionRefusal(undefined, stoppedBy)
+  return workflowFinalRefusal(undefined, await readChildCall(reader, launchedFrom))
 }
 
-/** Terminal control forbids both a message and Resume. A current Cancel
- *  forbids a message and leaves Resume to an explicit request.
- * Unknown control remains eligible for explicit-message recovery, never implicit execution. */
-export function workflowInteractionRefusal(status: string | undefined, stoppedBy?: StoppedBy): string | undefined {
-  if (stoppedBy !== undefined) return stoppedBy === "person" ? "This workflow was canceled. Resume it to continue." : "This workflow was canceled by its parent agent. Resume it to continue."
-  return status === "completed" || status === "failed"
-    ? "This workflow has finished and is read-only. Continue in its parent chat."
-    : undefined
+/** Why a final workflow (`isFinalWorkflow`) refuses every start and every
+ *  message, or nothing for a workflow that is not final. A Cancel's refusal
+ *  names who canceled it. */
+export function workflowFinalRefusal(status: string | undefined, call: ChildCall | undefined): string | undefined {
+  if (!isFinalWorkflow(status, call)) return undefined
+  return call?.stoppedBy !== undefined ? workflowCanceledText(call.stoppedBy) : WORKFLOW_COMPLETED_REFUSAL
 }
+
+/** Why a workflow takes no message, or nothing. A Cancel and completed
+ *  control are final and refuse every start too (PI-INTERACTION-115,
+ *  PI-INTERACTION-022). A failed run takes no message but stays resumable
+ *  until it is canceled; the Resume of one that cannot run again says why
+ *  (`failedRerunRefusal`). Unknown control remains eligible for
+ *  explicit-message recovery, never implicit execution. */
+export function workflowInteractionRefusal(status: string | undefined, stoppedBy?: StoppedBy): string | undefined {
+  return workflowFinalRefusal(status, stoppedBy === undefined ? undefined : { stoppedBy })
+    ?? (status === "failed" ? FAILED_WORKFLOW_MESSAGE_REFUSAL : undefined)
+}
+
+
+export const WORKFLOW_COMPLETED_REFUSAL = "This workflow completed and is read-only. Continue in its parent chat."
+export const FAILED_WORKFLOW_MESSAGE_REFUSAL = "This failed workflow takes no messages. Resume runs its failed agents again."
 
 /** Whether a turn end admits Resume. A turn that waits for the person (a
  *  recorded interrupt or crash end) admits it; the crash shape (an
@@ -369,7 +390,7 @@ export function workflowToolCall(toolUseId: string | undefined, call: ChildCall 
 
 /** The durable evidence a workflow's row reads beyond its control state. */
 interface WorkflowActionEvidence {
-  /** Whether the workflow takes a message: false once it ended or a Stop ended it. */
+  /** Whether the workflow takes a message: false once it completed, failed, or a Cancel ended it. */
   readonly message?: boolean
   readonly executable?: boolean
   /** Whether durable state that cannot execute can run again from its
@@ -389,38 +410,32 @@ interface WorkflowActionEvidence {
   readonly retriesFailedAgents?: boolean
 }
 
-/** The actions a workflow's row admits. A workflow that a Cancel ended
- *  takes no message and no Cancel: its run ended for its parent. Once its
- *  teardown ended, it admits an explicit Resume as a paused one does
- *  (PI-INTERACTION-140). In every lifecycle a workflow admits Stop while
- *  its parent's tool call waits on it, because
- *  each child has its own Stop (PI-INTERACTION-043, PI-INTERACTION-115): a
- *  call that holds another result, such as a start failure, has no Stop left
- *  to record, so a Resume of its workflow brings back Interrupt but no Stop.
- *  A running workflow admits Interrupt and Resume while any started agent's
- *  turn end records an interrupt or any of its agents failed
- *  (`retriesFailedAgents`), whatever the kind of the failure (PI-AGENT-072);
- *  a listed row cannot tell whether its call
- *  waits, and admits Stop while it runs. An inactive one admits Resume while
- *  its committed control is not terminal: paused by the runtime, or left
- *  running by an unexpected exit; a listed one with an unread launching call
- *  admits neither Resume nor Stop, because a listing cannot tell whether a
- *  Stop ended it. A workflow a successor owes its continuation admits
- *  Interrupt and no Resume, whatever its lifecycle (`continuationOwed`), as
- *  a chat does (`chatSessionActions`). A workflow
- *  whose last Resume met a changed definition still admits Resume, which
- *  checks the definition again. A workflow whose saved progress cannot
- *  execute admits Restart while its recorded request can run again
- *  (`restartable`). A failed run that an agent's failure
- *  ended admits Resume as a paused one does, which runs its failed agents
- *  again, and takes no message (`retriesFailedAgents`); a listed one admits
- *  no Resume until its detail is read. */
+/** The actions a workflow's row admits. A final workflow, completed or
+ *  canceled, admits deletion only: no Resume, Restart, message, or Cancel
+ *  (PI-INTERACTION-022, PI-INTERACTION-115). Every other workflow that its
+ *  parent's call launched admits Cancel, in every lifecycle and also after
+ *  its call holds another result, such as a failed run's
+ *  (PI-INTERACTION-169); a listed row that cannot tell whether a Cancel
+ *  ended it admits Cancel only while it runs. A running workflow admits
+ *  Interrupt and Resume while any started agent's turn end records an
+ *  interrupt or any of its agents failed (`retriesFailedAgents`), whatever
+ *  the kind of the failure (PI-AGENT-072). An inactive one admits Resume
+ *  while its committed control is not terminal: paused by the runtime, or
+ *  left running by an unexpected exit; a listed one with an unread
+ *  launching call admits neither Resume nor Cancel. A workflow a successor
+ *  owes its continuation admits Interrupt and no Resume, whatever its
+ *  lifecycle (`continuationOwed`), as a chat does (`chatSessionActions`). A
+ *  workflow whose last Resume met a changed definition still admits Resume,
+ *  which checks the definition again. A workflow whose saved progress
+ *  cannot execute admits Restart while its recorded request can run again
+ *  (`restartable`). A failed run admits Resume only while a Resume runs its
+ *  failed agents again (`retriesFailedAgents`), and takes no message; a
+ *  listed one admits no Resume until its detail is read. */
 export function workflowSessionActions(lifecycleState: SessionLifecycleState, workflowState: WorkflowView["status"] | undefined, evidence: WorkflowActionEvidence = {}): readonly WorkflowSessionAction[] {
   const toolCall = evidence.toolCall
-  const canceled = toolCall?.read === true && toolCall.stoppedBy !== undefined
-  if (canceled && lifecycleState === "active") return ["session.delete"]
-  const retry = workflowState === "failed" && evidence.retriesFailedAgents === true
-  if (!retry && ((evidence.message === false && !canceled) || workflowInteractionRefusal(workflowState) !== undefined)) return ["session.delete"]
+  if (isFinalWorkflow(workflowState, toolCall?.read === true ? toolCall : undefined)) return ["session.delete"]
+  const failed = workflowState === "failed"
+  const retry = failed && evidence.retriesFailedAgents === true
   const message = evidence.message === true ? ["session.send" as const] : []
   const owed = evidence.continuationOwed === true
   // A Resume after a changed definition checks the definition again, so
@@ -429,17 +444,17 @@ export function workflowSessionActions(lifecycleState: SessionLifecycleState, wo
   // it itself, so the run offers no Resume of its own until that settles.
   const executable = evidence.executable !== false && !owed
   const restart = evidence.executable === false && evidence.restartable === true ? ["workflow.restart" as const] : []
-  const stop = !canceled && toolCall !== undefined && (toolCall.read === false || toolCall.settled !== true) ? ["background.terminate" as const] : []
+  const cancel = toolCall !== undefined ? ["background.terminate" as const] : []
   if (lifecycleState === "active") {
     return [
       ...message,
       "workflow.interrupt",
       ...(executable && (admitsResume("workflow-agent", lifecycleState, evidence.stepTurnEnd) || evidence.retriesFailedAgents === true) ? ["workflow.resume" as const] : []),
-      ...stop,
+      ...cancel,
       "session.delete",
     ]
   }
   if (toolCall?.read === false) return ["session.delete"]
-  const resumable = executable && (workflowState !== "failed" || retry) && isWorkflowResumeCandidate({ kind: "workflow", lifecycleState, ...(workflowState ? { workflowState } : {}) })
-  return [...(owed ? ["workflow.interrupt" as const] : []), ...message, ...(resumable ? ["workflow.resume" as const] : []), ...restart, ...stop, "session.delete"]
+  const resumable = executable && (!failed || retry) && isWorkflowResumeCandidate({ kind: "workflow", lifecycleState, ...(workflowState ? { workflowState } : {}) })
+  return [...(owed ? ["workflow.interrupt" as const] : []), ...message, ...(resumable ? ["workflow.resume" as const] : []), ...restart, ...cancel, "session.delete"]
 }

@@ -81,6 +81,11 @@ export interface SubagentPauseInput {
   pausedBy: Exclude<PausedBy, "agent">
 }
 
+export interface SubagentCancelInput {
+  childRunId: string
+  by: "person" | "agent"
+}
+
 export interface SubagentResumeInput {
   childRunId: string
   authorizationId: string
@@ -148,6 +153,9 @@ export interface SubagentRunEntry {
   resultSha256?: string
   resultPreview?: string
   result?: string
+  /** The status a run ended with before a later Cancel made it final. The
+   *  run keeps that attempt's result, tokens, and completion time. */
+  canceledAfter?: Extract<SubagentRunStatus, "failed" | "partial">
 }
 
 export interface SubagentRunState {

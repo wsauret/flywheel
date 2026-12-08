@@ -216,6 +216,20 @@ function appendStrictDecorationFixtures(store: ReturnType<typeof createSqliteEve
     } },
     { ...base, aggregateId: "session:durable-uncapped", sessionId: "durable-uncapped", timestamp: 21, type: "subagent.paused", version: 1, payload: { childRunId: "durable-uncapped", pausedBy: "person" } },
     { ...base, aggregateId: "session:durable-uncapped", sessionId: "durable-uncapped", timestamp: 21, type: "subagent.resumed", version: 2, payload: { childRunId: "durable-uncapped", authorizationId: "resume-uncapped", continuation: 1, maxTurns: 7 } },
+    // A Cancel after a failed attempt makes the run final and keeps that attempt's result.
+    { ...base, timestamp: 21, type: "session.child.linked", version: 1, payload: { childSessionId: "durable-canceled", lastUpdated: DECORATION_WORKER_TIME } },
+    { ...base, aggregateId: "session:durable-canceled", sessionId: "durable-canceled", timestamp: 21, type: "child_run.created", version: 4, payload: {
+      childSessionId: "durable-canceled", childRunId: "durable-canceled", conversationId: "conversation-canceled",
+      parentSessionId: DECORATION_SESSION_ID, parentConversationId: "workflow-conversation", parentToolCallId: "dispatch-canceled",
+      persona: { name: "explorer", kind: "persona" }, capabilityGrant: {
+        operation: "subagent", required: [], capabilities: [], moduleIds: [],
+        requireWorkflowConfirmation: false, workflowsMode: "off", identity: "durable-canceled",
+      },
+      admittedModuleIds: [], skillsRevision: 0, tools: [], executionCwd,
+      budget: { maxTurns: 1, maxTokens: 1 }, parentDepth: 0, description: "find",
+    } },
+    { ...base, aggregateId: "session:durable-canceled", sessionId: "durable-canceled", timestamp: 21, type: "subagent.completed", version: 5, payload: { childRunId: "durable-canceled", status: "failed", isError: true, durationMs: 1, result: "failed", resultBytes: 6, resultSha256: "sha", resultPreview: "failed" } },
+    { ...base, aggregateId: "session:durable-canceled", sessionId: "durable-canceled", timestamp: 21, type: "subagent.canceled", version: 1, payload: { childRunId: "durable-canceled", by: "agent" } },
     { ...base, timestamp: 22, type: "workflow.worker_boundary.recorded", version: 1, payload: { data: { type: "workflow.worker_boundary.recorded", timestamp: DECORATION_WORKER_TIME, sessionId: DECORATION_SESSION_ID, stepId: "step" } } },
     { ...base, timestamp: 22, type: "workflow.worker_boundary.recorded", version: 2, payload: { data: { attemptId: "step", timestamp: DECORATION_WORKER_TIME } } },
   ] satisfies EventStoreAppend[]

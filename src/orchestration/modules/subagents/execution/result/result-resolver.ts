@@ -12,7 +12,6 @@
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js";
 import { Log } from "../../../../../infra/diagnostics/log.js";
 import type { RuntimeEvent } from "../../../../../infra/substrate/runtime-facts/runtime-event-types.js";
-import { PERSON_STOP_INSTRUCTION } from "../../../../../infra/substrate/runtime-facts/tool-outcome.js";
 import { formatAgentFailure } from "../../../../agent-runtime/runner/failure-message.js";
 import { failureTerminal, type AgentFailureReason, type AgentRunResult } from "../../../../agent-runtime/types.js";
 import type { BackgroundWorkResult, EndedWorkResult } from "../../../../session/control/background-work/background-work-types.js";
@@ -23,6 +22,7 @@ import { boundHandoff, boundText, type ResultBudget } from "./result-budget.js";
 import type { RunEnd } from "./run-end.js";
 import { describeOutputIssues } from "../../../../../workflows/output-contract/accept.js";
 import type { DeliveredHandoff } from "../../../../agent-runtime/tools/sessions/handoff-tool-schema.js";
+import { AGENT_CANCEL_FINAL_TEXT, PERSON_CANCEL_FINAL_TEXT } from "../../../../agent-runtime/tools/sessions/process.js";
 
 interface CapturedHandoff {
   [key: string]: unknown;
@@ -113,7 +113,8 @@ function cancelledSubagentResult(
   return { status: "cancelled", content: `${label} ${CANCELLED_TEXT}`, usage };
 }
 
-const CANCELLED_TEXT = "was canceled by the requesting agent.";
+const CANCELLED_TEXT = `was canceled by the requesting agent. ${AGENT_CANCEL_FINAL_TEXT}`;
+const FAILED_ATTEMPT_TEXT = "The attempt failed; resume the child if its work is still needed.";
 
 /** The parent-facing result of its own Stop, whether it cut a live run or
  *  ended a run that waited. */
@@ -150,8 +151,8 @@ async function failedSubagentResult(
   }
   const detailSentence = failureDetail.endsWith(".") ? failureDetail : `${failureDetail}.`;
   const baseMessage = interrupted
-    ? `${label} was interrupted: ${detailSentence} The runner exited before producing a result.`
-    : `${label} failed: ${detailSentence}`;
+    ? `${label} was interrupted: ${detailSentence} The runner exited before producing a result. ${FAILED_ATTEMPT_TEXT}`
+    : `${label} failed: ${detailSentence} ${FAILED_ATTEMPT_TEXT}`;
   const content = await boundText(await appendWorkSummary(baseMessage, turnLog, failureDetail, deps, signal, interrupted), ctx.budget);
   return { status: "failed", content, usage, ...(!interrupted && failure.kind !== "local_persistence_error" ? { modelFailure: true as const } : {}) };
 }
@@ -224,7 +225,7 @@ async function emptySubagentResult(
     inputTokens: stats.totalInputTokens,
     outputTokens: stats.totalOutputTokens,
   });
-  const baseMessage = `${label} completed without producing text output or a handoff. Retry with a tighter scope, or do the work directly.`;
+  const baseMessage = `${label} ended without producing text output or a handoff. The attempt failed; if its work is still needed, resume the child or do the work directly.`;
   const content = await appendWorkSummary(baseMessage, turnLog, "no output produced", deps, signal, false);
   return { status: "failed", content: await boundText(content, ctx.budget), usage };
 }
@@ -247,8 +248,8 @@ export async function failedRunResult(err: unknown, phase: "run" | "settlement",
   log.error(phase === "run" ? "subagent promise rejected" : "subagent settlement failed", { agentType, toolUseId, childSessionId, error: errorMessage(err) });
   const label = subagentLabel(agentType, descriptionText);
   const baseMessage = phase === "run"
-    ? `${label} failed mid-run: ${errorMessage(err)}. The subagent did not produce a final result.`
-    : `${label} finished, but its result could not be settled: ${errorMessage(err)}.`;
+    ? `${label} failed mid-run: ${errorMessage(err)}. The subagent did not produce a final result. ${FAILED_ATTEMPT_TEXT}`
+    : `${label} ended, but its result could not be settled: ${errorMessage(err)}. ${FAILED_ATTEMPT_TEXT}`;
   const content = await appendWorkSummary(baseMessage, turnLog, errorMessage(err), deps, signal, false);
   return { status: "failed", content: await boundText(content, ctx.budget), usage: usageFromStats(stats, 0) };
 }
@@ -257,10 +258,10 @@ function subagentLabel(agentType: string, descriptionText: string): string {
   return `Subagent '${agentType}' (${descriptionText})`;
 }
 
-/** The parent-facing result of a person's Stop, whether it cut a live run or
+/** The parent-facing result of a person's Cancel, whether it cut a live run or
  *  ended one that an interrupt or an unexpected exit left waiting. */
 export function stoppedSubagentContent(agentType: string, descriptionText: string): string {
-  return `${subagentLabel(agentType, descriptionText)} was stopped by the user. ${PERSON_STOP_INSTRUCTION}`;
+  return `${subagentLabel(agentType, descriptionText)} was canceled by the person. ${PERSON_CANCEL_FINAL_TEXT}`;
 }
 
 export function usageFromStats(stats: SubagentStats, durationMs: number): NonNullable<BackgroundWorkResult["usage"]> {

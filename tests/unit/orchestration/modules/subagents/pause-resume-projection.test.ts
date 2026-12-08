@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { asAsyncEventReadSurface, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { InvariantViolation } from "../../../../../src/infra/guards/invariant.js"
 import { parseSubagentRunFact, type SubagentRunFact } from "../../../../../src/orchestration/modules/subagents/facts.js"
-import { buildDurableSubagentCreated, buildSubagentCompleted, buildSubagentPaused, buildSubagentResumed } from "../../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers.js"
+import { buildDurableSubagentCreated, buildSubagentCanceled, buildSubagentCompleted, buildSubagentPaused, buildSubagentResumed } from "../../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers.js"
 import { loadSubagentRunsFromEvents } from "../../../../../src/orchestration/modules/subagents/history/subagent-run-projection.js"
 import { createSubagentToolSummaryReader } from "../../../../../src/orchestration/modules/subagents/history/tool-summary.js"
 import { interruptedTurnEnd, interruptedTurnMessage, turnEndEntryId } from "../../../../../src/orchestration/session/conversation/turn-end-record.js"
@@ -188,5 +188,25 @@ describe("subagent.paused", () => {
     facts.push(personTurnEnd)
     const interrupted = (await reader.replay()).summaries.get("tool-1")
     expect(interrupted).toMatchObject({ status: "paused", pausedBy: "person" })
+  })
+})
+
+describe("subagent.canceled", () => {
+  test.each([["failed", "person", "stopped"], ["partial", "agent", "cancelled"]] as const)("a Cancel after a %s attempt by the %s makes the run %s and keeps the attempt's result", (ended, by, status) => {
+    const runs = loadSubagentRunsFromEvents(stored([
+      created(),
+      buildSubagentCompleted({ childRunId: "run-1", status: ended, isError: ended === "failed", content: "The attempt's result.", durationMs: 7, totalTokens: 40 }),
+      buildSubagentCanceled({ childRunId: "run-1", by }),
+    ]))
+    expect(runs[0]).toMatchObject({ status, canceledAfter: ended, result: "The attempt's result.", durationMs: 7, totalTokens: 40, completedAt: 1001, completionEventId: "e-2" })
+  })
+
+  test.each([
+    ["running", []],
+    ["completed", [buildSubagentCompleted({ childRunId: "run-1", status: "completed", isError: false, content: "done", durationMs: 1 })]],
+    ["paused", [buildSubagentPaused({ childRunId: "run-1", pausedBy: "person" })]],
+    ["already canceled", [buildSubagentCompleted({ childRunId: "run-1", status: "failed", isError: true, content: "failed", durationMs: 1 }), buildSubagentCanceled({ childRunId: "run-1", by: "agent" })]],
+  ] as const)("only a failed or partial run takes a Cancel, not a %s one", (_state, before) => {
+    expect(() => loadSubagentRunsFromEvents(stored([created(), ...before, buildSubagentCanceled({ childRunId: "run-1", by: "person" })]))).toThrow(InvariantViolation)
   })
 })

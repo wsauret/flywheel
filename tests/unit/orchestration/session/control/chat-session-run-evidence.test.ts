@@ -77,13 +77,14 @@ describe("workflow session admission", () => {
     expect(workflowSessionActions("active", "completed")).toEqual(["session.delete"])
   })
 
-  test("an inactive workflow admits Resume while its control is not terminal, and Stop while its parent's call waits", () => {
+  test("an inactive workflow admits Resume while its control is not terminal, and Cancel while it is not final, also after its call holds another result", () => {
     expect(workflowSessionActions("inactive", "paused", { toolCall: { read: true } })).toEqual(["workflow.resume", "background.terminate", "session.delete"])
     // An unexpected exit leaves the workflow inactive with its control running.
     expect(workflowSessionActions("inactive", "running", { message: true, toolCall: { read: true } })).toEqual(["session.send", "workflow.resume", "background.terminate", "session.delete"])
-    expect(workflowSessionActions("inactive", "paused", { toolCall: { read: true, settled: true } })).toEqual(["workflow.resume", "session.delete"])
+    expect(workflowSessionActions("inactive", "paused", { toolCall: { read: true, settled: true } })).toEqual(["workflow.resume", "background.terminate", "session.delete"])
     expect(workflowSessionActions("inactive", "paused")).toEqual(["workflow.resume", "session.delete"])
-    expect(workflowSessionActions("inactive", "failed", { toolCall: { read: true } })).toEqual(["session.delete"])
+    // A failed workflow is not final until it is canceled (PI-INTERACTION-115).
+    expect(workflowSessionActions("inactive", "failed", { toolCall: { read: true } })).toEqual(["background.terminate", "session.delete"])
     expect(workflowSessionActions("inactive", "completed", { toolCall: { read: true } })).toEqual(["session.delete"])
   })
 
@@ -93,9 +94,9 @@ describe("workflow session admission", () => {
   })
 
   test("a run that a failed step ended admits Resume, which runs its failed steps again, and takes no message", () => {
-    expect(workflowSessionActions("inactive", "failed", { message: false, retriesFailedAgents: true, toolCall: { read: true, settled: true } })).toEqual(["workflow.resume", "session.delete"])
+    expect(workflowSessionActions("inactive", "failed", { message: false, retriesFailedAgents: true, toolCall: { read: true, settled: true } })).toEqual(["workflow.resume", "background.terminate", "session.delete"])
     // A refusal or an older build ended it, or its row is listed without its detail.
-    expect(workflowSessionActions("inactive", "failed", { message: false, toolCall: { read: true, settled: true } })).toEqual(["session.delete"])
+    expect(workflowSessionActions("inactive", "failed", { message: false, toolCall: { read: true, settled: true } })).toEqual(["background.terminate", "session.delete"])
     expect(workflowSessionActions("inactive", "failed", { retriesFailedAgents: true, toolCall: { read: false } })).toEqual(["session.delete"])
     expect(workflowSessionActions("inactive", "failed", { message: false, retriesFailedAgents: true, executable: false })).toEqual(["session.delete"])
   })
@@ -107,9 +108,10 @@ describe("workflow session admission", () => {
     expect(workflowSessionActions("inactive", "paused", { message: true, restartable: true, toolCall: { read: true } })).toEqual(["session.send", "workflow.resume", "background.terminate", "session.delete"])
   })
 
-  test("a workflow a Cancel ended takes no message and no Cancel, and admits an explicit Resume once its teardown ended", () => {
+  test("a workflow a Cancel ended is final: it takes no message, Resume, Restart, or Cancel", () => {
     expect(workflowSessionActions("active", "running", { stepTurnEnd: interrupted, toolCall: { read: true, stoppedBy: "person" } })).toEqual(["session.delete"])
-    expect(workflowSessionActions("inactive", "paused", { message: false, toolCall: { read: true, stoppedBy: "agent" } })).toEqual(["workflow.resume", "session.delete"])
+    expect(workflowSessionActions("inactive", "paused", { message: false, toolCall: { read: true, stoppedBy: "agent" } })).toEqual(["session.delete"])
+    expect(workflowSessionActions("inactive", "failed", { retriesFailedAgents: true, executable: false, restartable: true, toolCall: { read: true, stoppedBy: "person" } })).toEqual(["session.delete"])
   })
 
   test("a listed workflow cannot tell whether a Stop ended it, so it admits no Resume until its detail is read", () => {
@@ -126,8 +128,8 @@ describe("workflow session admission", () => {
     expect(workflowToolCall("call", { settled: true })).toEqual({ read: true, settled: true })
   })
 
-  test("a running workflow whose call holds another result admits no Stop, because a Stop can only be the call's first result", () => {
-    expect(workflowSessionActions("active", "running", { toolCall: { read: true, settled: true } })).toEqual(["workflow.interrupt", "session.delete"])
+  test("a running workflow whose call holds another result admits Cancel, which corrects that result", () => {
+    expect(workflowSessionActions("active", "running", { toolCall: { read: true, settled: true } })).toEqual(["workflow.interrupt", "background.terminate", "session.delete"])
   })
 })
 

@@ -14,19 +14,22 @@ describe("child session admission from run evidence", () => {
     expect(subagentSessionActions("active", { run: { status: "paused" }, continuationAuthorized: false })).toEqual(["session.send", "subagent.resume", "background.terminate", "session.delete"])
   })
 
-  test("a continuation-authorized child admits a message and Resume; its successor owns the run, so it admits no Stop", () => {
-    expect(subagentSessionActions("inactive", { run: { status: "created" }, continuationAuthorized: true })).toEqual(["session.send", "subagent.resume", "session.delete"])
+  test("a continuation-authorized child admits a message, Resume, and Cancel, which retires the continuation it owes", () => {
+    expect(subagentSessionActions("inactive", { run: { status: "created" }, continuationAuthorized: true })).toEqual(["session.send", "subagent.resume", "background.terminate", "session.delete"])
   })
 
-  test("every inactive non-completed child admits explicit Resume", () => {
-    for (const status of ["partial", "failed", "stopped", "cancelled", "interrupted", "created"] as const) {
+  test("every inactive child that is not final admits explicit Resume and Cancel", () => {
+    for (const status of ["partial", "failed", "interrupted"] as const) {
       expect(subagentSessionActions("inactive", { run: { status }, continuationAuthorized: false }))
-        .toEqual(["subagent.resume", "session.delete"])
+        .toEqual(["subagent.resume", "background.terminate", "session.delete"])
     }
+    expect(subagentSessionActions("inactive", { run: { status: "created" }, continuationAuthorized: false })).toEqual(["subagent.resume", "background.terminate", "session.delete"])
   })
 
-  test("a completed child and a row without evidence admit deletion only", () => {
-    expect(subagentSessionActions("inactive", { run: { status: "completed" }, continuationAuthorized: false })).toEqual(["session.delete"])
+  test("a final child, completed or canceled, and a row without evidence admit deletion only", () => {
+    for (const status of ["completed", "stopped", "cancelled"] as const) {
+      expect(subagentSessionActions("inactive", { run: { status }, continuationAuthorized: false })).toEqual(["session.delete"])
+    }
     expect(subagentSessionActions("active")).toEqual(["session.delete"])
   })
 })

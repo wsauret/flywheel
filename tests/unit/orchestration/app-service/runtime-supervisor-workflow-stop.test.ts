@@ -51,7 +51,7 @@ describe("a person's Stop of a workflow child", () => {
 
     await stopsOnce(ctx, composition, launch.workflowId)
 
-    await expect(launch.done).resolves.toMatchObject({ status: "stopped", content: expect.stringContaining("The user stopped it before it finished") })
+    await expect(launch.done).resolves.toMatchObject({ status: "stopped", content: expect.stringContaining("The user canceled it before it finished") })
   })
 
   test("of a model launch settles after the executor restarts, when no runner holds the call", async () => {

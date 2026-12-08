@@ -1,7 +1,8 @@
 import { formatElapsed } from "../../../../../protocol/client/format.js"
 import type { ChildSessionTarget, ModuleChildSession } from "../../../../module-contract/module-seams.js"
 import { readPendingTurnEnd } from "../../../../session/control/chat-session-run-evidence.js"
-import { parentMayContinue, personCutRefusal, subagentRunCut, type ChildCut } from "../../../../session/control/child-continuation.js"
+import { parentMayContinue, PERSON_INTERRUPT_REFUSAL, subagentRunCut, type ChildCut } from "../../../../session/control/child-continuation.js"
+import { SUBAGENT_CANCELED_REFUSAL } from "../../../../session/control/child-session-run-evidence.js"
 import { liveChildRun } from "../../../../session/control/live-session-control.js"
 import { readSubagentRuns } from "../../history/subagent-run-projection.js"
 import { subagentContinuationService } from "./continuation-service.js"
@@ -37,8 +38,8 @@ async function subagentProgress({ sessionId, reader, projectionReader }: ChildSe
   ].join(", ")]
 }
 
-/** The subagents module's owner of its children: the Stop of a person or of
- *  the parent agent, the parent agent's Resume, and the reads of its cut
+/** The subagents module's owner of its children: the Cancel of a person or
+ *  of the parent agent, the parent agent's Resume, and the reads of its cut
  *  and progress. */
 export const subagentChildSession: ModuleChildSession = {
   kind: "subagent",
@@ -47,12 +48,13 @@ export const subagentChildSession: ModuleChildSession = {
     return stopSubagentSession({
       eventStore: input.reader, projectionReader: input.projectionReader, writer: input.writer, projectRoot: input.projectRoot,
       childSessionId: input.sessionId, parentSessionId: input.session.launchedFrom.parentSessionId,
-      deliverNotification: input.deliverNotification, by: input.by,
+      deliverNotification: input.deliverNotification, by: input.by, inactive: input.session.lifecycleState === "inactive",
     })
   },
   async resume(input) {
     const cut = await waitWithin(input.window, "the child's saved state", subagentCut(input))
-    if (cut && !parentMayContinue(cut)) return { ok: false, error: personCutRefusal(cut) }
+    if (cut?.kind === "cancel") return { ok: false, error: SUBAGENT_CANCELED_REFUSAL }
+    if (cut && !parentMayContinue(cut)) return { ok: false, error: PERSON_INTERRUPT_REFUSAL }
     const continuation = input.modules.get(subagentContinuationService)
     if (!continuation) return { ok: false, error: "Subagent execution is unavailable" }
     const result = await continuation.resume(input.sessionId, {

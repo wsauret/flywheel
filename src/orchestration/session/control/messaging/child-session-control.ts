@@ -2,7 +2,7 @@ import { Log } from "../../../../infra/diagnostics/log.js"
 import type { PausedBy } from "../../../../infra/substrate/events/output-blocks.js"
 import type { ChildControlAnswer, ChildStopAnswer, ChildSessionPorts, ChildSessionTarget, WorkflowWorkTarget } from "../../../module-contract/module-seams.js"
 import type { ChildCut } from "../child-continuation.js"
-import { installedChildSession } from "../module-session-operations.js"
+import { cancelChild, installedChildSession } from "../module-session-operations.js"
 import { observeSessionChanged, waitsReach } from "./reply-waits.js"
 import { sessionDisplayName, type ReplayedSession } from "../../metadata/schemas.js"
 import { readRecipientState, type SessionInputDeliveryDeps } from "./session-input-delivery.js"
@@ -69,7 +69,9 @@ export interface ChildSessionControl {
    *  `max_llm_calls`, is the budget of the runs that the Resume starts again
    *  (PI-AGENT-139). */
   resume(parentSessionId: string, childSessionId: string, options?: ChildResumeOptions): Promise<ResumeAnswer>
-  /** The parent's Stop reports the child's durable outcome, not assumed cancellation. */
+  /** The parent's Cancel, which is final and cascades to the child's own
+   *  children (`cancelChild`). It reports the child's durable outcome, not
+   *  assumed cancellation. */
   stop(parentSessionId: string, childSessionId: string): Promise<ChildStopAnswer>
 }
 
@@ -229,10 +231,11 @@ export function createChildSessionControl(deps: ChildSessionControlDeps): ChildS
 
     async stop(parentSessionId, childSessionId) {
       const workflow = await workflowOf(parentSessionId, childSessionId)
-      if (workflow) return workflowRunOwner().work.stop({ ...workflow, by: "agent" })
+      const cancelPorts = { ...ports, hosts: hosts(), read: manager.read }
+      if (workflow) return cancelChild(cancelPorts, { kind: "workflow", workflowId: workflow.workflowId, run: workflow.run }, "agent")
       const session = await childOf(parentSessionId, childSessionId)
       if (!session) return notChild(childSessionId)
-      return owner(session).stop({ ...target(childSessionId, session), by: "agent" })
+      return cancelChild(cancelPorts, { kind: "subagent", sessionId: childSessionId, session }, "agent")
     },
   }
 }

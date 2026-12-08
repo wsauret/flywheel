@@ -254,13 +254,13 @@ A Resume of a run that is already running continues only the agents that are int
 
 A person, the parent agent, or the runtime can interrupt a running subagent from any surface. Interrupting stops it at once, keeps every result it already committed, and shows on its card who interrupted it, never as failed. Resume continues the child's saved conversation without a new assignment and without running recorded tool calls again. A resumed workflow or subagent counts as its parent's running background work, the same as a newly launched one.
 
-## PI-AGENT-072: Any unfinished subagent can resume under its running parent
+## PI-AGENT-072: Any non-final subagent can resume under its running parent
 
-Every subagent that has not completed successfully, including partial, failed, stopped, and canceled work, admits explicit Resume from a person or its parent agent. A failed workflow agent admits Resume at any time, whatever its error, also while its siblings run. Resume continues its saved conversation, and the agents that wait for it run after it completes. A child resumes only while its parent runs, and resuming opens an idle chat parent without starting its turn. When the parent cannot run, Resume says to resume the parent first, and any other failed Resume says what prevents it.
+Every interrupted, partial, or failed subagent admits explicit Resume from a person or its parent agent. A completed or canceled subagent is final and admits no Resume. A failed agent of a non-final workflow admits Resume whatever its error, also while its siblings run. Resume continues the saved conversation, and the agents that wait for it run after it completes. A child resumes only while its parent runs; resuming opens an idle chat parent without starting its turn. Otherwise Resume says what prevents it, such as a parent to resume first.
 
-## PI-AGENT-073: A person's interrupt or stop binds the parent agent
+## PI-AGENT-073: A person's interrupt binds the parent agent
 
-The parent agent never resumes a child that a person interrupted or stopped. A child that a person interrupted continues only when a person resumes it or sends it a message. A child that a person stopped continues only when a person resumes it. Resume availability never recommends resuming or authorizes automatic continuation.
+The parent agent never resumes a child that a person interrupted. That child continues only when a person resumes it or sends it a message. A Cancel is final for everyone, and nobody resumes a canceled child. Resume availability never recommends resuming or authorizes automatic continuation.
 
 ## PI-AGENT-021: Global skill edits need no separate permission
 
@@ -288,7 +288,7 @@ A chat agent asks the person a blocking question only when it cannot continue wi
 
 ## PI-AGENT-082: A child never stops as blocked
 
-A child never stops as blocked. A child run ends only as completed, as partial at its turn budget, as stopped or canceled, or as failed. It fails only on a fault that only a person can clear or a fault that repeats on fresh attempts with no progress between them. Interrupted work has not ended and can resume.
+A child never stops as blocked. A child run ends only as completed, as partial at its turn budget, as canceled, or as failed; completed and canceled children are final, and partial and failed ones can resume. It fails only on a fault that only a person can clear or a fault that repeats on fresh attempts with no progress between them. Interrupted work has not ended and can resume.
 
 ## PI-AGENT-083: Agents message other sessions only with a purpose
 
@@ -328,7 +328,7 @@ An agent can read the progress of its own child without waking it or sending it 
 
 ## PI-AGENT-026: A child hands off only after its background work ends
 
-A subagent or an agent of a workflow hands off only when none of its background work remains. No command, subagent, or workflow that it started still runs or has a result that has not reached it. It waits for work that ends on its own and stops a command that does not, such as a server. A handoff that it tries earlier is refused, and the refusal names each item of work. While it waits on its background work, it is still working and never ends because of inactivity. Canceled work that nobody resumed is not background work.
+A subagent or an agent of a workflow hands off only when none of its background work remains. No command, subagent, or workflow that it started still runs or has a result that has not reached it. It waits for work that ends on its own and stops a command that does not, such as a server. A handoff that it tries earlier is refused, and the refusal names each item of work. While it waits on its background work, it is still working and never ends because of inactivity. Canceled work is not background work.
 
 ## PI-AGENT-027: A message to a workflow reaches the agents that it is for
 
@@ -416,7 +416,7 @@ A workflow can require an agent to quote its evidence. Flywheel accepts a quote 
 
 ## PI-AGENT-116: A failed run resumes its failed agents
 
-A failed run tells its parent at once and stays resumable, unless it failed because it could not add or expand work within its limits. A Resume from the person or the parent runs the failed agents again with the agents that wait on them, and every other finished agent keeps its result. When an item agent runs again, its list's join folds again, and each later phase that reads that join runs again in full over what it reads now. Each client offers this Resume where it offers an interrupted run's Resume, and the failed run takes no message.
+A failed run tells its parent at once and stays resumable until it is canceled. A Resume from the person or the parent reruns the failed agents and their waiting agents; other finished agents keep their results. A rerun item agent folds its list's join again, and each later phase reading that join reruns in full. A Resume that cannot rerun the run, such as on a refused expansion or an old run, says why and offers Cancel or a new launch. Each client offers this Resume where it offers an interrupted run's, and the failed run takes no message.
 
 ## PI-AGENT-117: The completion result gives the parent every agent's result
 

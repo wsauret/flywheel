@@ -192,7 +192,7 @@ describe("resolveSubagentResult — status derives from the typed result, not pr
       }),
     );
 
-    expect(out).toMatchObject({ status: "stopped", content: expect.stringContaining("was stopped by the user. Do not redo the stopped work. Tell the user it stopped and wait for their direction.") });
+    expect(out).toMatchObject({ status: "stopped", content: expect.stringContaining("was canceled by the person. It is final and cannot resume. Do not redo its work unless the person asks.") });
     expect(out).not.toHaveProperty("modelFailure");
     expect(events).toEqual([]);
   });

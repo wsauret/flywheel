@@ -437,7 +437,7 @@ describe("createFinalizeChildGrant", () => {
       ["writer", [auditorRun("No findings.", { agentType: "general", personaKind: "general", promptToolNames: ["bash", "edit", "write"] })], "needs a read-only persona"],
       ["forked", [auditorRun("No findings.", { fork: true })], "from a copy of this conversation"],
       ["running", reviewed(auditorRun("", { childSessionId: "slow", status: "created", result: undefined })), "these have not: slow (status created). Wait for a running auditor"],
-      ["stopped", reviewed(auditorRun("", { childSessionId: "cut", status: "stopped", result: undefined })), "cut (status stopped). Wait for a running auditor; resume one that ended without completing. Another auditor does not replace it."],
+      ["stopped", reviewed(auditorRun("", { childSessionId: "cut", status: "stopped", result: undefined })), "cut (status canceled). A canceled auditor is final and blocks finalization: stop and report it. Another auditor does not replace it."],
     ]
     const { run, commands } = auditRunner(8)
     for (const [label, auditors, message] of refusals) {

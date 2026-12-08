@@ -2,6 +2,7 @@ import { contentEvidence } from "../../../../infra/substrate/runtime-facts/conte
 import type { StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
 import { parseSubagentRunFact, type SubagentRunFact } from "../facts.js"
 import type {
+  SubagentCancelInput,
   SubagentCompletionInput,
   DurableSubagentRunCreateInput,
   SubagentInterruptionInput,
@@ -110,6 +111,15 @@ export function recordSubagentInterrupted(
 export function buildSubagentPaused(input: SubagentPauseInput): SubagentRunFact {
   return parseSubagentRunFact({
     type: "subagent.paused",
+    version: 1,
+    actor: "flywheel",
+    payload: input,
+  })
+}
+
+export function buildSubagentCanceled(input: SubagentCancelInput): SubagentRunFact {
+  return parseSubagentRunFact({
+    type: "subagent.canceled",
     version: 1,
     actor: "flywheel",
     payload: input,

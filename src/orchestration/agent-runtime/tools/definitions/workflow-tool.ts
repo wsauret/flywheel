@@ -260,7 +260,7 @@ export function createWorkflowToolCore(deps: LaunchableWorkflowToolDeps): Workfl
         tool_use_id: toolUseId,
       }));
       return {
-        content: `Workflow started (workflow ${launch.workflowId}).${launch.workflowFile ? workflowFileReport(launch.workflowFile) : ""}${agentModelsReport(launch.stepModels)} Open this activity row to inspect it. The process tool takes this workflow id for its progress, an interrupt, a resume, or a stop. To add workflow direction, target this workflow id in message_session, with item or named-agent targets when needed. To answer one agent, use that agent's session id from workflow status. Completion or Stop will settle this call and notify this chat once. Closing the viewer or interrupting this chat does not stop the workflow. Continue follow-up conversation in this chat; the completed workflow is read-only.`,
+        content: `Workflow started (workflow ${launch.workflowId}).${launch.workflowFile ? workflowFileReport(launch.workflowFile) : ""}${agentModelsReport(launch.stepModels)} Open this activity row to inspect it. The process tool takes this workflow id for its progress, an interrupt, a resume, or a stop. To add workflow direction, target this workflow id in message_session, with item or named-agent targets when needed. To answer one agent, use that agent's session id from workflow status. Completion or Cancel will settle this call and notify this chat once. Closing the viewer or interrupting this chat does not stop the workflow. Continue follow-up conversation in this chat; completed and canceled workflows are read-only.`,
         outcome: "ok",
         deferCompletion: true,
       };

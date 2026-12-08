@@ -371,7 +371,7 @@ describe("subagent tool — execute runner construction", () => {
       await notification.next;
 
       expect(notification.read()).toContain("<status>failed</status>");
-      expect(notification.read()).toContain("completed without producing text output");
+      expect(notification.read()).toContain("ended without producing text output");
 
       rmSync(sessionDir, { recursive: true, force: true });
     });

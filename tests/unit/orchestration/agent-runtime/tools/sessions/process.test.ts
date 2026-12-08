@@ -79,6 +79,35 @@ describe("process tool", () => {
     expect(budgets).toEqual([40, "none", undefined]);
   });
 
+  // Interrupt is the default way to stop a child, and a Cancel is final
+  // (PI-INTERACTION-115, PI-AGENT-072): the advertised guidance and the
+  // answer to a Stop both say so, and a child that ended before the Stop
+  // never reads as canceled or finished.
+  it("teaches interrupt as the default and answers a child's Cancel as final", async () => {
+    const stops: string[] = [];
+    let answer: { ok: true; status: "cancelled" | "stopped" } | { ok: false; error: string } = { ok: true, status: "cancelled" };
+    const tool = createProcessTool(createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} }), unusedChildSessionControl({
+      isChild: async () => true,
+      stop: async (_parent, child) => { stops.push(child); return answer; },
+    }));
+    for (const text of [
+      "Interrupt is the default way to stop a child.",
+      "stop cancels a child for good: a canceled child is final and never resumes.",
+      "Do not cancel to pause, to free capacity, or because a child failed or stalled: interrupt a stalled child, resume a failed one, or report the blocker.",
+      "a completed or canceled child is final.",
+    ]) expect(tool.description).toContain(text);
+    const stop = () => tool.execute({ action: "stop", process_id: "child-1" }, { ...context, sessionId: "parent" });
+    expect(await stop()).toEqual({ outcome: "ok", content: "Child 'child-1' is Canceled. This is final: it cannot resume. If any of its work is still needed, start new work for it." });
+    // The person dropped the work, so the parent must not redo it on its own.
+    answer = { ok: true, status: "stopped" };
+    expect((await stop()).content).toBe("Child 'child-1' was already canceled by the person. It is final and cannot resume. Do not redo its work unless the person asks.");
+    // A completed child, or a Cancel that was not confirmed, refuses in the
+    // runtime's own words.
+    answer = { ok: false, error: "This child completed; there is nothing to cancel." };
+    expect(await stop()).toMatchObject({ outcome: "error", content: expect.stringContaining("This child completed; there is nothing to cancel.") });
+    expect(stops).toEqual(["child-1", "child-1", "child-1"]);
+  });
+
   it("names neither list_sessions nor the person in an unattended chat, where every other run names both", async () => {
     const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {} });
     const [attended, unattended] = [createProcessTool(registry), createProcessTool(registry, undefined, true)];

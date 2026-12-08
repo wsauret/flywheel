@@ -224,7 +224,7 @@ describe("subagent recovery edge paths", () => {
     await settle(() => notifications.some((text) => text.includes("wait in line")));
 
     const cancelled = notifications.find((text) => text.includes("wait in line")) ?? notifications.join("\n");
-    expect(cancelled).toContain("was stopped by the user");
+    expect(cancelled).toContain("was canceled by the person");
     expect(cancelled).not.toContain("failed mid-run");
 
     rmSync(sessionDir, { recursive: true, force: true });

@@ -11,7 +11,7 @@ import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventWriter, typ
 import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths";
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store";
 import { createConversationTreeWriterController } from "../../../../../src/orchestration/chat/tree-writer";
-import { buildSubagentCompleted, buildSubagentPaused, buildSubagentResumed } from "../../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers";
+import { buildSubagentCanceled, buildSubagentCompleted, buildSubagentPaused, buildSubagentResumed } from "../../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers";
 import { readSubagentRuns } from "../../../../../src/orchestration/modules/subagents/history/subagent-run-projection";
 import { settleDeletedSubagent, stopSubagentSession } from "../../../../../src/orchestration/modules/subagents/execution/control/direct-child-control";
 import { createSessionManager, type SessionManager } from "../../../../../src/orchestration/session/manager";
@@ -71,7 +71,7 @@ describe("durable child controls", () => {
       },
     };
     const answer = await stopSubagentSession({
-      eventStore: reader, projectionReader: reader, writer, projectRoot: root, childSessionId, parentSessionId, by: "agent",
+      eventStore: reader, projectionReader: reader, writer, projectRoot: root, childSessionId, parentSessionId, by: "agent", inactive: false,
     });
     if (winner === "Resume") {
       expect(answer).toMatchObject({ ok: false, error: expect.stringContaining("Cancellation was not confirmed") });
@@ -82,23 +82,42 @@ describe("durable child controls", () => {
     }
   });
 
+  // A Cancel makes a failed or partial child final over its kept result; a completed child is final already.
+  test.each([["failed", "person", "stopped"], ["partial", "agent", "cancelled"], ["completed", "person", "refusal"]] as const)("a Cancel of a %s child by the %s answers %s", async (ended, by, answer) => {
+    store.append(prepareSessionFactAppend(childSessionId, buildSubagentCompleted({ childRunId: "run-1", status: ended, isError: ended === "failed", content: "The attempt's result.", durationMs: 1 })));
+    const reader = asAsyncEventReadSurface(store);
+    expect(await stopSubagentSession({ eventStore: reader, projectionReader: reader, writer: asAsyncEventWriter(store), projectRoot: root, childSessionId, parentSessionId, by, inactive: false })).toEqual(answer !== "refusal" ? { ok: true, status: answer } : { ok: false, error: "This child completed; there is nothing to cancel." });
+    expect((await readSubagentRuns(reader, childSessionId)).at(-1)).toMatchObject(answer !== "refusal" ? { status: answer, canceledAfter: ended, result: "The attempt's result." } : { status: "completed" });
+  });
+
+  test.each(["failed", "partial"] as const)("deleting a %s child keeps its result and records no second completion", async (ended) => {
+    store.append(prepareSessionFactAppend(childSessionId, buildSubagentCompleted({ childRunId: "run-1", status: ended, isError: true, content: "The attempt's result.", durationMs: 1 })));
+    const reader = asAsyncEventReadSurface(store);
+    await settleDeletedSubagent({ eventStore: reader, projectionReader: reader, writer: asAsyncEventWriter(store), projectRoot: root, childSessionId, parentSessionId, conversationId: childConversationId });
+    expect(store.read({ aggregateId: `session:${childSessionId}`, types: ["subagent.completed", "subagent.canceled"] })).toHaveLength(1);
+    expect((await readSubagentRuns(reader, childSessionId)).at(-1)).toMatchObject({ status: ended, result: "The attempt's result." });
+  });
+
+  test("a Cancel of a child that a concurrent Cancel already canceled reports that Cancel and records no second one", async () => {
+    store.append(prepareSessionFactAppend(childSessionId, buildSubagentCompleted({ childRunId: "run-1", status: "failed", isError: true, content: "failed", durationMs: 1 })));
+    const [reader, base] = [asAsyncEventReadSurface(store), asAsyncEventWriter(store)];
+    const writer: AsyncEventWriter = { ...base, appendBatchGuarded: (events) => { store.append(prepareSessionFactAppend(childSessionId, buildSubagentCanceled({ childRunId: "run-1", by: "person" }))); return base.appendBatchGuarded(events); } };
+    const cancel = (via: AsyncEventWriter) => stopSubagentSession({ eventStore: reader, projectionReader: reader, writer: via, projectRoot: root, childSessionId, parentSessionId, by: "agent", inactive: false });
+    expect(await cancel(writer)).toEqual({ ok: true, status: "stopped" });
+    // A later Cancel finds the child final and reports the Cancel that made it so.
+    expect(await cancel(base)).toEqual({ ok: true, status: "stopped" });
+    expect(store.read({ aggregateId: `session:${childSessionId}`, types: ["subagent.canceled"] })).toHaveLength(1);
+  });
+
   test("the run registry addresses only the selected child session", () => {
     let childInterrupted = false;
     let siblingInterrupted = false;
     const releaseChild = registerTestChildRun(asAsyncEventReadSurface(store), {
-      sessionId: childSessionId,
-      runId: "run-1",
-      parentSessionId,
-      parentConversationId,
-      parentToolCallId: "dispatch-tool",
+      sessionId: childSessionId, runId: "run-1", parentSessionId, parentConversationId, parentToolCallId: "dispatch-tool",
       stop: () => { childInterrupted = true; },
     });
     const releaseSibling = registerTestChildRun(asAsyncEventReadSurface(store), {
-      sessionId: "sibling",
-      runId: "run-2",
-      parentSessionId,
-      parentConversationId,
-      parentToolCallId: "dispatch-sibling",
+      sessionId: "sibling", runId: "run-2", parentSessionId, parentConversationId, parentToolCallId: "dispatch-sibling",
       stop: () => { siblingInterrupted = true; },
     });
 
@@ -177,7 +196,7 @@ describe("durable child controls", () => {
       projectRoot: root,
       childSessionId,
       parentSessionId,
-      by: "person",
+      by: "person", inactive: false,
     });
     expect(answer).toEqual({ ok: true, status: "stopped" });
 
@@ -349,7 +368,7 @@ describe("live child messages", () => {
       if (cut === "deadline") deadline.abort();
       else stopped = stopSubagentSession({
         eventStore: harness.reader, projectionReader: harness.reader, writer: harness.writer,
-        projectRoot: harness.projectRoot, childSessionId: child, parentSessionId: parent, by: "person",
+        projectRoot: harness.projectRoot, childSessionId: child, parentSessionId: parent, by: "person", inactive: false,
       }).then(() => {});
       let settled = false;
       const done = Promise.all([finished, stopped]).then(() => { settled = true; });
@@ -360,7 +379,8 @@ describe("live child messages", () => {
       await done;
       expect(summarySignal?.aborted).toBe(true);
       const failed = (await readSubagentRuns(harness.reader, child)).at(-1);
-      expect(failed?.status).toBe("failed");
+      // A person's Cancel of the failed run makes it final and keeps its result.
+      expect(failed?.status).toBe(cut === "deadline" ? "failed" : "stopped");
       expect(failed?.result).toContain("provider broke");
       expect(failed?.result).toContain("## Work completed before error");
     } finally {

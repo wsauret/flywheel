@@ -527,7 +527,7 @@ describe("handoff tool", () => {
     const commandBlocked = await attempt("Premature");
     expect(commandBlocked.outcome).toBe("blocked");
     expect(commandBlocked.content).toContain("bun run test:perf");
-    expect(commandBlocked.content).toContain("Wait for each to end, or stop it with the process tool");
+    expect(commandBlocked.content).toContain("Cancel a child with process action stop only when you no longer need its work, because a canceled child is final.");
     expect(captured).toBeNull();
 
     commandDone.resolve({ status: "completed", content: "ok" });
@@ -571,7 +571,7 @@ describe("handoff tool", () => {
     const serverRunning = await attempt("Server still up");
     expect(serverRunning.outcome).toBe("blocked");
     expect(serverRunning.content).toContain("Still running: python3 server.py");
-    expect(serverRunning.content).toContain("stop it with the process tool");
+    expect(serverRunning.content).toContain("Wait for a command that ends on its own; stop one that does not.");
     expect(captured).toBeNull();
 
     serverDone.resolve({ status: "completed", content: "" });

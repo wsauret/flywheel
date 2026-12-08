@@ -313,6 +313,7 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     "subagent.interrupted": HISTORY,
     "subagent.paused": HISTORY,
     "subagent.resumed": HISTORY,
+    "subagent.canceled": HISTORY,
   } },
 ]
 

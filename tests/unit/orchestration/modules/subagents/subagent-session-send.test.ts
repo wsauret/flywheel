@@ -138,7 +138,7 @@ describe("a person's message to a subagent", () => {
     const here = await project(async () => ({ outcome: "ok" }))
     await here.record(buildSubagentCompleted({ childRunId: `${here.child}-run`, status: "completed", isError: false, content: "done", durationMs: 1 }))
 
-    expect(await here.protocol.send("subagent", here.child, "one more thing")).toEqual({ ok: false, error: "This subagent has ended, so it reads no more messages." })
+    expect(await here.protocol.send("subagent", here.child, "one more thing")).toEqual({ ok: false, error: "This subagent completed and is final, so it reads no more messages." })
     expect(here.resumed).toEqual([])
     expect(await here.unread()).toEqual([])
   })

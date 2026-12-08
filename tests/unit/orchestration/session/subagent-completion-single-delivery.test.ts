@@ -109,6 +109,35 @@ describe("subagent completion delivery", () => {
     expect(costs[1]).toEqual(costs[0])
   })
 
+  test("a Cancel after a delivered failed result tells the parent once and keeps its failed tool result", async () => {
+    const projectRoot = mkdtempSync(join(tmpdir(), "flywheel-subagent-cancel-after-failure-"))
+    directories.push(projectRoot)
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    try {
+      const reader = asAsyncEventReadSurface(store)
+      const writer = asAsyncEventWriter(store)
+      const manager = createSessionManager({ projectRoot, executionCwd: projectRoot, store })
+      const parentSessionId = await manager.createChat({ id: "parent", conversationId: "parent-conversation", name: "Parent" })
+      await addSubagentChild(store, writer, projectRoot, parentSessionId, "parent-conversation", 0, "created")
+      store.append(prepareSessionFactAppend("child-0", buildSubagentCompleted({ childRunId: "run-0", status: "failed", isError: true, content: "The attempt failed.", durationMs: 1 })))
+      const sweep = () => reconcileChildSessionCompletions({ parentSessionId, reader, projectionReader: reader, writer, deliverNotification: async () => false })
+      await sweep()
+      const held = () => store.readInFlight(parentSessionId, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND).map((row) => String(row.payload.text))
+      expect(held()).toEqual([expect.stringContaining("The attempt failed.")])
+
+      expect(await stopSubagentSession({ eventStore: reader, projectionReader: reader, writer, projectRoot, childSessionId: "child-0", parentSessionId, by: "person", inactive: false }))
+        .toEqual({ ok: true, status: "stopped" })
+      await sweep()
+      const notices = held()
+      expect(notices).toHaveLength(2)
+      expect(notices.filter((text) => text.includes("was canceled by the person"))).toHaveLength(1)
+      const results = store.read({ aggregateId: `session:${parentSessionId}`, types: ["tool.result.recorded"] })
+      expect(results.filter((fact) => fact.payload.toolUseId === "tool-0")).toEqual([expect.objectContaining({ payload: expect.objectContaining({ outcome: "error" }) })])
+    } finally {
+      store.close()
+    }
+  })
+
   test("a parent row this release cannot read leaves only the child it names open", async () => {
     const projectRoot = mkdtempSync(join(tmpdir(), "flywheel-subagent-unreadable-link-"))
     directories.push(projectRoot)
@@ -250,7 +279,7 @@ describe("subagent completion delivery", () => {
     if (parentKind.startsWith("stopped")) expect(registry.awaitedTaskCount()).toBe(1)
     if (parentKind.startsWith("stopped")) expect(await stopSubagentSession({
       eventStore: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer,
-      projectRoot, childSessionId, parentSessionId, by: "person",
+      projectRoot, childSessionId, parentSessionId, by: "person", inactive: false,
     })).toEqual({ ok: true, status: "stopped" })
 
     // The subagent tool's path: reconciliation settles the parent tool, holds

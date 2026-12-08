@@ -85,9 +85,10 @@ export function capacityWaitNotice(input: { readonly sessionId: string; readonly
 }
 
 /** How an agent's capacity wait ended: the run that continued it ended, a
- *  person's message continued it, an interrupt cut it, the run's
- *  cancellation ended it, or its continuation was refused. */
-export type CapacityWaitWithdrawal = "continued" | "message" | "interrupted" | "cancelled" | "refused"
+ *  person's message continued it, an interrupt cut it, an abort of its run
+ *  withdrew it, or its continuation was refused. An abort is not a Cancel:
+ *  the runtime never cancels a child (ARCH-SESSIONS-016). */
+export type CapacityWaitWithdrawal = "continued" | "message" | "interrupted" | "withdrawn" | "refused"
 
 /** The durable authority of one session's capacity wait. */
 export interface CapacityWaitAuthority {

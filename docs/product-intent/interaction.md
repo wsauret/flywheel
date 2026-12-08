@@ -32,7 +32,11 @@ Detach and Stop are separate controls on a running command. Detach, or the comma
 
 ## PI-INTERACTION-140: Stopped and canceled work reads apart from interrupted work
 
-Stop ends a background command, and Cancel ends a subagent's current work or a workflow. The pending tool call in the parent then resolves. A command a person stopped reads Stopped, and one an agent stopped reads Canceled. A child a person canceled reads Canceled, and one its parent agent canceled reads Canceled by the parent, also in saved transcripts. Work that its parent agent interrupted reads as interrupted by the parent, in both transcripts. A canceled subagent or workflow admits explicit Resume, but completed subagents and stopped commands do not.
+Cancel ends a subagent or a workflow for good. Stop ends a background command. The pending tool call in the parent then resolves. A command a person stopped reads Stopped, and one an agent stopped reads Canceled. A child a person canceled reads Canceled, and one its parent agent canceled reads Canceled by the parent, also in saved transcripts. Work that its parent agent interrupted reads as interrupted by the parent, in both transcripts. Canceled and completed children and stopped commands admit no Resume; interrupted children do.
+
+## PI-INTERACTION-197: Only a person or the parent agent cancels a child
+
+Only a person's Cancel or the parent agent's Cancel ends a subagent or a workflow. The runtime never cancels: closing a chat, a restart, or a capacity wait interrupts the work instead. A Cancel also cancels each child of the canceled work that is not final.
 
 ## PI-INTERACTION-141: File edits preview as diffs while they stream
 
@@ -72,7 +76,7 @@ A script the agent runs through the code tool has no row of its own, and on ever
 
 ## PI-INTERACTION-150: A subagent reads as one compact row
 
-A subagent dispatch appears in the parent transcript as a header and one agent line, in the words of an agent line on a workflow card (PI-INTERACTION-164). The header names the subagent's persona, goal, model and effort, and operations, and holds Open, Interrupt or Resume as its state admits, and Cancel while it runs. The agent line marks its handoff summary as partial when the subagent stopped at its turn budget. The parent transcript renders none of the subagent's tool output, and the subagent's own session keeps its normal tool views.
+A subagent dispatch appears in the parent transcript as a header and one agent line, in the words of an agent line on a workflow card (PI-INTERACTION-164). The header names the subagent's persona, goal, model and effort, and operations, and holds Open, Interrupt or Resume as its state admits, and Cancel while it is not final. The agent line marks its handoff summary as partial when the subagent stopped at its turn budget. The parent transcript renders none of the subagent's tool output, and the subagent's own session keeps its normal tool views.
 
 ## PI-INTERACTION-151: A subagent header fits a narrow width
 
@@ -226,7 +230,7 @@ Ordinary terminal action buttons have consistent padding, readable default styli
 
 ## PI-INTERACTION-022: Workflows belong to their parent chat
 
-Every workflow belongs to the chat whose agent launches it, including a headless chat, and clients offer no direct workflow launch. A workflow is not a session, but each agent attempt that starts has its own conversation session directly under that chat. Earlier workflows stay reachable from the parent chat with their history and statistics intact, and a completed workflow is read-only. Follow-up conversation happens in the parent, where unfinished follow-up input waits for the person to continue it explicitly.
+Every workflow belongs to the chat whose agent launches it, including a headless chat, and clients offer no direct workflow launch. A workflow is not a session, but each agent attempt that starts has its own conversation session directly under that chat. Earlier workflows stay reachable from the parent chat with their history and statistics intact, and a completed or canceled workflow is read-only. Follow-up conversation happens in the parent, where unfinished follow-up input waits for the person to continue it explicitly.
 
 ## PI-INTERACTION-087: A workflow's launch call waits for its result
 
@@ -362,7 +366,7 @@ The background command opens the background list, and the web command menu offer
 
 ## PI-INTERACTION-093: Background rows show progress and outcome
 
-A workflow's row states how many of its agents are done of all and how many failed, and while it runs, how many agents run and their names. A finished command shows its exit status and how long it ran, or only that it ended when Flywheel did not record its end. A finished subagent or workflow shows its status: interrupted, completed, partial, failed, stopped, or canceled. A finished subagent also shows how long it ran, and finished rows are dimmed.
+A workflow's row states how many of its agents are done of all and how many failed, and while it runs, how many agents run and their names. A finished command shows its exit status and how long it ran, or only that it ended when Flywheel did not record its end. A subagent or workflow that does not run shows its status: interrupted, completed, partial, failed, or canceled. Such a subagent also shows how long it ran, and rows that do not run are dimmed.
 
 ## PI-INTERACTION-176: The background list shows its rows at once
 
@@ -374,7 +378,7 @@ Clicking or tapping a row in the background list closes the list and shows the r
 
 ## PI-INTERACTION-095: A background row opens or stops its work
 
-Enter, or the Open control on the web client, opens a subagent in its viewer or a workflow's full-size card. A separate x control, also the x key in the terminal, ends a row that is still active: it stops a command and cancels a child. On the web client it asks for confirmation first.
+Enter, or the Open control on the web client, opens a subagent in its viewer or a workflow's full-size card. A separate x control, also the x key in the terminal, ends a row that is still active: it stops a command and cancels a child. Every client asks for confirmation before it cancels a child, because a canceled child is final.
 
 ## PI-INTERACTION-096: Background command output expands in the list
 
@@ -434,9 +438,9 @@ Interrupt stops the agents it names at once: from an agent view, that agent alon
 
 While a module that a workflow needs is off, Resume says which module is off and how to turn it on. A message that the person sends to an interrupted agent meanwhile stays in its agent view, marked as waiting. Once the module is on, the agent continues with that message, and the person does not send it again.
 
-## PI-INTERACTION-115: Cancel ends a workflow for its parent
+## PI-INTERACTION-115: Cancel ends a workflow for good
 
-Cancel ends a workflow for its parent and resolves the parent's call as stopped. A canceled workflow is not its parent's work until an explicit Resume runs it again. The parent's result includes the last handoff written before the Cancel, as a record of finished work and not as a request to continue. An agent view has no Cancel for its agent alone.
+Cancel ends a workflow for good and resolves the parent's call as stopped. A canceled workflow is final and read-only, and no surface or tool offers Resume for it. Interrupt stops a workflow that may continue, and a failed workflow stays resumable until it is canceled. The parent's result includes the last handoff written before the Cancel, as a record of finished work and not as a request to continue. An agent view has no Cancel for its agent alone.
 
 ## PI-INTERACTION-116: Escape and Back in a workflow's views
 
@@ -480,7 +484,7 @@ A settled phase's line and the plan bar show a survey's coverage in the same wor
 
 ## PI-INTERACTION-169: A workflow card's header names the run and holds its controls
 
-The header names the run by its launch title, or else by the workflow's name, and every surface of the run uses that name. It shows the elapsed time and, at full size, the cost. At both sizes it shows the state of a run that is not running, and Interrupt, Resume, or Restart as the run admits. It also shows Open on the inline card, and Cancel while the parent's call can end the run. A narrow header shortens the name, then the state, but keeps the time and keeps every control reachable from its action menu.
+The header names the run by its launch title, or else by the workflow's name, and every surface of the run uses that name. It shows the elapsed time and, at full size, the cost. At both sizes it shows the state of a run that is not running, and Interrupt, Resume, or Restart as the run admits. It also shows Open on the inline card, and Cancel while the run is not final. A narrow header shortens the name, then the state, but keeps the time and keeps every control reachable from its action menu.
 
 ## PI-INTERACTION-191: A workflow card states its run's current state
 

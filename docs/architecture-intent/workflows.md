@@ -31,7 +31,7 @@ A workflow is an orchestration aggregate that owns its control and its run confi
 
 ## ARCH-WORKFLOWS-006: The workflow aggregate is the only workflow authority
 
-Workflow progress, terminal state (completion, pause, and failure), Resume eligibility, publication, replay, and recovery come only from the committed control facts of the workflow aggregate. The aggregate also owns the current binding to the launching chat. Session metadata owns only member lifecycle and relationships. The published workflow state, workflow views, accumulated context, statechart state, runtime fields, provider continuations, and rendered caches are deterministic projections of that aggregate and never a recovery source or an independent terminal authority. Clients render those projections and send actions, and never advance control.
+Workflow progress, outcome (completion, interruption, failure), Resume eligibility, publication, replay, and recovery come only from the workflow aggregate's committed control facts. Its Cancel lives on the parent's tool call, and the workflow is final when its control completed or that Cancel is current. The aggregate owns the current binding to the launching chat. Session metadata owns only member lifecycle and relationships. Published state, workflow views, accumulated context, statechart state, runtime fields, provider continuations, and rendered caches are deterministic projections of that aggregate and never a recovery source or an outcome authority. Clients render them, send actions, and never advance control.
 Because: Snapshots and provider state duplicate the ledger and do not survive provider changes and restarts.
 Not: Persisted statechart snapshots as a recovery source.
 

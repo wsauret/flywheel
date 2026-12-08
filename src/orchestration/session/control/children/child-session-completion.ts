@@ -5,10 +5,13 @@ import type { ToolOutcome } from "../../../../infra/substrate/runtime-facts/tool
 import type { ToolExecutionEntry } from "../../runtime-facts/tool-execution-types.js"
 import type { tryOpenConversationTree } from "../../conversation/tree/conversation-tree-handle.js"
 
-/** Old result bytes remain the notification identity when only workflow terminology changed. */
-export function retainedSettledContent(content: string, workflowId: string, tool: ToolExecutionEntry): string {
-  const previous = content.replace(`(workflow ${workflowId})`, `(session ${workflowId})`).replace("from its workflow card.", "from its session.")
-  return tool.contentSha256 === contentEvidence(previous).sha256 ? previous : content
+/** Old result bytes remain the notification identity when only the words
+ *  changed: the workflow terminology, or an earlier wording of the same
+ *  result, which `contents` lists after the current one. */
+export function retainedSettledContent(contents: string | readonly string[], workflowId: string, tool: ToolExecutionEntry): string {
+  const wordings = typeof contents === "string" ? [contents] : contents
+  const variants = wordings.flatMap((content) => [content, content.replace(`(workflow ${workflowId})`, `(session ${workflowId})`).replace("from its workflow card.", "from its session.")])
+  return variants.find((content) => tool.contentSha256 === contentEvidence(content).sha256) ?? wordings[0] ?? ""
 }
 
 /** Prepares the canonical result without inventing provider identity for

@@ -66,7 +66,12 @@ export function workflowInsertionRefusalReason(events: readonly StoredFact[]): s
  *  on such a refusal or on a recorded blocked attempt, so it stays failed as
  *  it did then. */
 export function resumesFailedAgents(events: readonly StoredFact[], control: CommittedWorkflowControl): boolean {
-  return resumesFailedAgentsWith(workflowFamilyEvents(events).reduce(advanceRetryEvidence, NO_RETRY_EVIDENCE), control)
+  return resumesFailedAgentsWith(retryEvidenceOf(events), control)
+}
+
+/** The retry evidence that `events`, a workflow's facts, hold. */
+export function retryEvidenceOf(events: readonly StoredFact[]): FailedAgentRetryEvidence {
+  return workflowFamilyEvents(events).reduce(advanceRetryEvidence, NO_RETRY_EVIDENCE)
 }
 
 /** What the family's facts say about running failed agents again: the
@@ -91,10 +96,18 @@ export function advanceRetryEvidence(evidence: FailedAgentRetryEvidence, event: 
 }
 
 /** `resumesFailedAgents` for a caller that holds the family's retry evidence. */
-export function resumesFailedAgentsWith({ endingVersion }: FailedAgentRetryEvidence, control: CommittedWorkflowControl): boolean {
-  return endingVersion !== undefined && endingVersion >= 8
-    && control.status === "failed" && retriableFailedNodes(control, endingVersion).length > 0
-    && !resumeFailsAtOnce(control)
+export function resumesFailedAgentsWith(evidence: FailedAgentRetryEvidence, control: CommittedWorkflowControl): boolean {
+  return control.status === "failed" && failedRerunRefusal(evidence, control) === undefined
+}
+
+/** Why a person's Resume cannot run the failed agents of failed `control`
+ *  again, in the words its refusal states, or nothing when it can
+ *  (`resumesFailedAgents`). Such a workflow stays failed and offers no
+ *  Resume; its person can still cancel it (PI-INTERACTION-115). */
+export function failedRerunRefusal({ endingVersion }: FailedAgentRetryEvidence, control: CommittedWorkflowControl): string | undefined {
+  if (endingVersion === undefined || endingVersion < 8) return "This workflow failed in an earlier release, which cannot run its failed agents again."
+  if (retriableFailedNodes(control, endingVersion).length === 0) return "This workflow has no failed agent to run again."
+  return resumeFailsAtOnce(control) ? "A Resume would fail this workflow again before any agent runs." : undefined
 }
 
 /** Whether the RESUME that a person's Resume commits would fail `control`

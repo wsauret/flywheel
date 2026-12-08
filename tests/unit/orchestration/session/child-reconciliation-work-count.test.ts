@@ -34,7 +34,7 @@ afterEach(() => { for (const store of stores.splice(0)) store.close() })
 // stops a slow machine from failing them.
 const scaleSetupTimeoutMs = 30_000
 
-async function setup(status: "completed" | "paused" = "completed", suffix = "") {
+async function setup(status: "completed" | "failed" | "paused" = "completed", suffix = "") {
   const projectRoot = temporaryDirectory("child-reconciliation-cost-")
   const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
   stores.push(store)
@@ -329,7 +329,8 @@ describe("child reconciliation work", () => {
   /** Sweeps the parent of a completed workflow, after `prepare`, with a
    *  reader that holds nothing yet, as a reopen in a new process does. */
   async function reopen(suffix: string, prepare: (fixture: Awaited<ReturnType<typeof setup>>, reader: AsyncEventStateReadSurface) => Promise<void>) {
-    const fixture = await setup("completed", suffix)
+    // A Cancel settles only a workflow that is not final, such as a failed one.
+    const fixture = await setup(suffix === "-stopped" ? "failed" : "completed", suffix)
     const { store, writer, parentSessionId } = fixture
     const counter = countStateRequests(asAsyncEventReadSurface(store))
     await prepare(fixture, counter.reader)
@@ -373,7 +374,7 @@ describe("child reconciliation work", () => {
       if (suffix === "-stopped") {
         await recordChildWorkflowStop({
           parentSessionId, reader: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), writer, childSessionId: `child${suffix}`, toolUseId,
-          workflowDefinitionId: "workflow", stoppedBy: "person", correctPriorResult: true,
+          workflowDefinitionId: "workflow", stoppedBy: "person",
         })
       }
     })
@@ -398,7 +399,7 @@ describe("child reconciliation work", () => {
       expect(idle.length).toBeLessThanOrEqual(5)
       await recordChildWorkflowStop({
         ...input, childSessionId: `cost-${siblings}-0`, toolUseId: `cost-tool-${siblings}-0`,
-        workflowDefinitionId: "workflow", stoppedBy: "person", correctPriorResult: true,
+        workflowDefinitionId: "workflow", stoppedBy: "person",
       })
       counter.take()
       await reconcileChildSessionCompletions(input)

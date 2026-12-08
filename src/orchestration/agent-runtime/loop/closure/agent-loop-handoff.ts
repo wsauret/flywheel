@@ -119,7 +119,7 @@ export function createHandoffTracker(options?: {
 function blockedHandoffMessage(block: HandoffBlock): string {
   const lines = ["handoff blocked: owned background work is still running or its result has not reached this conversation."];
   if (block.pending > 0) lines.push(`Results still owed: ${block.pendingDescriptions.join("; ")}. Wait for their delivery before handoff.`);
-  if (block.active > 0) lines.push(`Still running: ${block.activeDescriptions.join("; ")}. Wait for each to end, or stop it with the process tool, before handoff.`);
+  if (block.active > 0) lines.push(`Still running: ${block.activeDescriptions.join("; ")}. Wait for each child whose result you need. Cancel a child with process action stop only when you no longer need its work, because a canceled child is final. Wait for a command that ends on its own; stop one that does not.`);
   lines.push("Then call handoff again.");
   return lines.join("\n");
 }

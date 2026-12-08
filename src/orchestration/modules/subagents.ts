@@ -17,6 +17,9 @@ import { createSubagentContinuationService, subagentContinuationService } from "
 import { subagentsRuntime, type SubagentsRuntime } from "./subagents/execution/control/runtime-binding.js"
 // oxlint-disable-next-line import/no-cycle -- the descriptor constructs its own child-session authority.
 import { createSubagentSessionAuthority } from "./subagents/execution/session-authority.js"
+import { isFinalSubagentRun } from "../session/control/child-continuation.js"
+import { cancelledSubagentContent, stoppedSubagentContent } from "./subagents/execution/result/result-resolver.js"
+import type { SubagentRunEntry } from "./subagents/history/subagent-run-types.js"
 import { settleDeletedSubagent } from "./subagents/execution/control/direct-child-control.js"
 import { subagentChildSession } from "./subagents/execution/control/child-session.js"
 import { buildSubagentCompleted, buildSubagentResumed } from "./subagents/history/subagent-run-fact-writers.js"
@@ -77,7 +80,7 @@ function createSubagentsProtocol(services: ModuleProtocolServices): ModuleProtoc
         }, sessionId, input)
         if (outcome.status === "refused") return { ok: false as const,
           ...(outcome.reason === "handing_off" ? { kind: "handing_off" as const } : {}),
-          error: outcome.reason === "handing_off" ? "This agent has started its handoff and cannot read another message. Your draft was kept." : outcome.reason === "settled" ? "This subagent has ended, so it reads no more messages." : "Subagent session was not found" }
+          error: outcome.reason === "handing_off" ? "This agent has started its handoff and cannot read another message. Your draft was kept." : outcome.reason === "settled" ? await settledSendRefusal(services.eventStore, sessionId) : "Subagent session was not found" }
         // A receipt confirms a message the child holds already, and the
         // child's transcript retires the sender's copy when it shows it.
         const receipt = outcome.confirmedSubmissionIds ? { confirmedSubmissionIds: outcome.confirmedSubmissionIds, inTranscript: outcome.status === "delivered" ? outcome.inTranscript ?? true : true } : {}
@@ -90,6 +93,27 @@ function createSubagentsProtocol(services: ModuleProtocolServices): ModuleProtoc
     },
     dispose() {},
   }
+}
+
+/** One run as the kernel's child-session history reads it. A run that a
+ *  Cancel made final after it ended failed or partial carries the notice
+ *  that tells its parent of that Cancel, once (ARCH-SESSIONS-016). */
+function childSessionRun({ parentToolCallId, toolUseId, ...run }: SubagentRunEntry) {
+  return {
+    ...run,
+    ...((parentToolCallId ?? toolUseId) ? { parentToolUseId: parentToolCallId ?? toolUseId } : {}),
+    ...(run.canceledAfter === undefined ? {} : { cancellationNotice: (run.status === "stopped" ? stoppedSubagentContent : cancelledSubagentContent)(run.agentType, run.description) }),
+  }
+}
+
+/** Why a subagent whose run ended reads no message: a final one is
+ *  completed or canceled for good, and a failed or partial attempt
+ *  continues only by Resume (PI-AGENT-072). */
+async function settledSendRefusal(reader: Parameters<typeof readSubagentRuns>[0], sessionId: string): Promise<string> {
+  const status = (await readSubagentRuns(reader, sessionId)).at(-1)?.status
+  return status === undefined || isFinalSubagentRun(status)
+    ? `This subagent ${status === "completed" ? "completed" : "was canceled"} and is final, so it reads no more messages.`
+    : "This subagent's attempt ended, so it reads no message. Resume it to start a new attempt."
 }
 
 /** The agent types the roster names, from the tree check so every agent of
@@ -258,20 +282,11 @@ export const subagentsModule = {
       type: "child_run.ownership.recovered", version: 1, actor: "flywheel", payload: input,
     })),
     factTypes: SUBAGENT_RUN_FACT_TYPES,
-    loadRuns: (events) => loadSubagentRunsFromEvents(events).map(({ parentToolCallId, toolUseId, ...run }) => ({
-      ...run,
-      ...((parentToolCallId ?? toolUseId) ? { parentToolUseId: parentToolCallId ?? toolUseId } : {}),
-    })),
-    readRuns: async (reader, sessionId) => (await readSubagentRuns(reader, sessionId)).map(({ parentToolCallId, toolUseId, ...run }) => ({
-      ...run,
-      ...((parentToolCallId ?? toolUseId) ? { parentToolUseId: parentToolCallId ?? toolUseId } : {}),
-    })),
+    loadRuns: (events) => loadSubagentRunsFromEvents(events).map(childSessionRun),
+    readRuns: async (reader, sessionId) => (await readSubagentRuns(reader, sessionId)).map(childSessionRun),
     readParentReconciliationRuns: async (reader, parentSessionId, children) => new Map([...await readSubagentParentReconciliationRuns(reader, parentSessionId, children)].map(([childSessionId, { runs, latestRunId }]) => [childSessionId, {
       latestRunId,
-      runs: runs.map(({ parentToolCallId, toolUseId, ...run }) => ({
-        ...run,
-        ...((parentToolCallId ?? toolUseId) ? { parentToolUseId: parentToolCallId ?? toolUseId } : {}),
-      })),
+      runs: runs.map(childSessionRun),
     }])),
     holdParentReconciliationRuns: holdSubagentParentRuns,
     prepareCompleted: (sessionId, input) => prepareSessionFactAppend(sessionId, buildSubagentCompleted(input)),

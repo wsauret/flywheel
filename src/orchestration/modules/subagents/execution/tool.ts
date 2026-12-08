@@ -38,7 +38,7 @@ async function dispatchSubagent(
   // and a model that reads an older conversation can still send one. Remove
   // this refusal after 2027-04-08.
   if (!continuation && (input.kind === "resume" || input.kind === "retry")) {
-    return { content: "The subagent tool only dispatches. Use process(action='resume') with the child's session_id to continue or retry a child.", outcome: "error" };
+    return { content: "The subagent tool only dispatches. Use process(action='resume') with the child's session_id on an interrupted, partial, or failed child, never on a completed or canceled one.", outcome: "error" };
   }
   const modelRequestId = context.modelRequestId;
   const preparation = await waitWithin(context.resumeWindow, "the child's preparation", prepareSubagentDispatch(input, context, deps, continuation));

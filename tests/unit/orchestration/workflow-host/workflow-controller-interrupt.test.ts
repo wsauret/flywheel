@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, mock } from "bun:test"
 import { workflowRunner } from "../app-service/_frontend-projection-fixtures.js"
 import { FIXTURE_WORKFLOW_ID } from "../../../helpers/project-definitions.js"
 import { fullAuthority } from "../../../helpers/launch-authority.js"
-import { fixtureSource } from "./_workflow-controller-fixtures.js"
 import { createWorkflowController } from "../../../../src/orchestration/workflow-host/lifecycle/controller"
 import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
 import { interruptedTurnMessage, turnEndEntryId } from "../../../../src/orchestration/session/conversation/turn-end-record"
@@ -10,14 +9,13 @@ import { createMockWorkflowHosts, publishWorkerAttempt } from "./_workflow-host-
 import { workflowMembershipReader } from "../../../../src/orchestration/session/metadata/workflow-membership"
 import { workflowRunReader } from "../../../../src/orchestration/module-contract/module-catalog.js"
 import type { WorkflowControllerDeps } from "../../../../src/orchestration/workflow-host/lifecycle/controller"
-import { cleanupProjectRoots, createCapabilities, createDeps, createMockManager, modelLaunch, until } from "./_workflow-controller-fixtures"
+import { cleanupProjectRoots, createCapabilities, createDeps, createMockManager, fixtureSource, modelLaunch, until } from "./_workflow-controller-fixtures"
 import { moduleDisabledReason } from "../../../../src/protocol/runtime/module-ids"
 import type { WorkflowHandBack } from "../../../../src/orchestration/workflow-host/runner-types"
 import { contentEvidence } from "../../../../src/infra/substrate/runtime-facts/content-evidence"
 import { createSessionFactWriter } from "../../../../src/orchestration/session/persistence/session-fact-writer"
 import { readChildCall, readChildStop, workflowSessionActions, workflowToolCall } from "../../../../src/orchestration/session/control/chat-session-run-evidence"
 import { WHOLE_WORKFLOW, type WorkflowDeliveryAddress } from "../../../../src/orchestration/session/conversation/addressed-workflow-messages.js"
-import { personCutRefusal } from "../../../../src/orchestration/session/control/child-continuation"
 import type { AgentFactory } from "../../../../src/orchestration/agent-runtime/types.js"
 import { Database } from "bun:sqlite"
 import { cpSync, mkdtempSync, rmSync } from "node:fs"
@@ -134,7 +132,7 @@ describe("workflow Stop", () => {
     const controller = createWorkflowController(deps)
     const launch = await controller.startWorkflow({ source: fixtureSource(deps), description: "Build it", origin: await modelLaunch({ manager }, { toolUseId: "workflow-call" }) })
     if ("error" in launch) throw new Error(launch.error)
-    return { launch, workflowHosts }
+    return { launch, workflowHosts, deps }
   }
 
   it("a person's Stop tears the child down and settles its background work as stopped by the user", async () => {
@@ -143,7 +141,18 @@ describe("workflow Stop", () => {
     await launch.terminate("user")
 
     expect(workflowHosts._abortCalls).toEqual([launch.workflowId])
-    await expect(launch.done).resolves.toMatchObject({ status: "stopped", content: expect.stringContaining("The user stopped it before it finished; it will not resume. Do not redo the stopped work. Tell the user it stopped and wait for their direction.") })
+    await expect(launch.done).resolves.toMatchObject({ status: "stopped", content: expect.stringContaining("The user canceled it before it finished. It is final and cannot resume.") })
+  })
+
+  it("a runtime stop interrupts the child and records no Cancel, so the workflow stays resumable", async () => {
+    const { launch, workflowHosts, deps } = await launchChild()
+    const run = await workflowRunReader(deps.projectionReader).read(launch.workflowId)
+
+    await launch.terminate("runtime")
+
+    expect(workflowHosts._abortCalls).toEqual([])
+    expect(workflowHosts._runners.has(launch.workflowId)).toBe(false)
+    expect(await readChildStop(deps.eventReader, run?.launchedFrom)).toBeUndefined()
   })
 
   it("the requesting agent's Stop says the agent canceled it", async () => {
@@ -151,12 +160,12 @@ describe("workflow Stop", () => {
 
     await launch.terminate("agent")
 
-    await expect(launch.done).resolves.toMatchObject({ status: "cancelled", content: expect.stringContaining("You canceled it before it finished") })
+    await expect(launch.done).resolves.toMatchObject({ status: "cancelled", content: expect.stringContaining("You canceled it before it finished. It is final and cannot resume.") })
   })
 })
 
 describe("a canceled workflow child", () => {
-  it("takes no message and no automatic wake, and an explicit Resume of a person runs it again as its parent's work", async () => {
+  it("is final: it takes no message, wake, Resume, or Restart, also from a controller that holds no memory of the Cancel", async () => {
     const manager = createMockManager()
     await manager.createChat({ id: "parent-chat", conversationId: "parent-conversation", name: "Parent chat" })
     const workflowHosts = createMockWorkflowHosts()
@@ -185,33 +194,23 @@ describe("a canceled workflow child", () => {
     // teardown is what takes the child idle, and every client re-reads the
     // child's detail on that edge: the Stop is already durable then.
     await until(() => atTeardown !== undefined, "the child's teardown")
-    expect(atTeardown).toEqual({ stoppedBy: "person", actions: ["workflow.resume", "session.delete"] })
+    expect(atTeardown).toEqual({ stoppedBy: "person", actions: ["session.delete"] })
 
     const id = launch.workflowId
     const child = await workflowRunReader(deps.projectionReader).read(id)
     expect(await readChildStop(deps.eventReader, child?.launchedFrom)).toBe("person")
     await expect(launch.done).resolves.toMatchObject({ status: "stopped" })
-    expect(await controller.sendWorkflow(id, "keep going")).toEqual({ kind: "resume_failed", sessionId: id, message: "This workflow was canceled. Resume it to continue." })
+    expect(await controller.sendWorkflow(id, "keep going")).toEqual({ kind: "resume_failed", sessionId: id, message: "This workflow was canceled and is final. Continue in the parent chat or launch a new workflow." })
     expect(await controller.resumeWorkflow(id, WHOLE_WORKFLOW, { wake: "planned" })).toMatchObject({ kind: "stopped" })
-    // A person canceled it, so its parent agent cannot run it again.
-    expect(await controller.resumeLaunch(id)).toEqual({ ok: false, error: personCutRefusal({ kind: "stop", by: "person" }) })
-
-    // A resume that a message or a settled question implies is no Resume.
+    // A Cancel is final, whoever asks to run it again (PI-INTERACTION-115).
+    expect(await controller.resumeLaunch(id)).toEqual({ ok: false, error: "This workflow was canceled and is final. Continue in the parent chat or launch a new workflow." })
     expect(await controller.resumeWorkflow(id)).toMatchObject({ kind: "stopped" })
-
-    // A new controller holds no memory of the Cancel; a person's explicit
-    // Resume starts the run again from the durable state alone.
     const restarted = createWorkflowController(deps)
-    expect(await restarted.resumeWorkflow(id, WHOLE_WORKFLOW, { explicit: "person" })).toEqual({ kind: "resumed", sessionId: id })
-    expect(workflowHosts._startCalls.at(-1)).toMatchObject({ sessionId: id, startMode: "operator_resume", wake: WHOLE_WORKFLOW })
-
-    // The Resume passed the Cancel before the run started: the call waits
-    // again, so the row offers Cancel again and the child is no longer
-    // canceled.
-    const resumedCall = await readChildCall(deps.eventReader, child?.launchedFrom)
-    expect(resumedCall).toEqual({})
-    const resumedToolCall = workflowToolCall(child?.launchedFrom.toolUseId, resumedCall)
-    expect(workflowSessionActions("active", "running", resumedToolCall ? { toolCall: resumedToolCall } : {})).toContain("background.terminate")
+    const starts = workflowHosts._startCalls.length
+    expect(await restarted.resumeWorkflow(id, WHOLE_WORKFLOW, { explicit: "person" })).toEqual({ kind: "stopped", message: "This workflow was canceled and is final. Continue in the parent chat or launch a new workflow." })
+    expect(await restarted.restartWorkflow(id)).toEqual({ kind: "failed", message: "This workflow was canceled and is final. Continue in the parent chat or launch a new workflow." })
+    expect(workflowHosts._startCalls).toHaveLength(starts)
+    expect(await readChildCall(deps.eventReader, child?.launchedFrom)).toEqual({ stoppedBy: "person" })
   })
 })
 
@@ -264,25 +263,21 @@ describe("a canceled workflow child in a workflow host", () => {
     return { parentId, id: launch.workflowId, launchedFrom }
   }
 
-  it("refuses every automatic wake and implicit resume of a paused canceled run, and a person's Resume starts its first attempt again", async () => {
+  it("refuses every wake and Resume of a canceled run, a person's explicit one too, and starts no attempt", async () => {
     const hosted = await hostedLaunch()
     const { composition, ctx } = hosted
     const { id, launchedFrom } = await launchAndCancel(hosted)
     expect(replayWorkflowControl(ctx.store.read({ aggregateId: `workflow:${id}` })).status).toBe("paused")
 
-    for (const start of [{ wake: "planned" as const }, { wake: { capacity: new Set(["agent"]) } }, undefined]) {
-      expect(await composition.controller.resumeWorkflow(id, WHOLE_WORKFLOW, start)).toEqual({ kind: "stopped", message: "This workflow was canceled. Resume it to continue." })
+    for (const start of [{ wake: "planned" as const }, { wake: { capacity: new Set(["agent"]) } }, undefined, { explicit: "person" as const }, { explicit: "agent" as const }]) {
+      expect(await composition.controller.resumeWorkflow(id, WHOLE_WORKFLOW, start)).toEqual({ kind: "stopped", message: "This workflow was canceled and is final. Continue in the parent chat or launch a new workflow." })
     }
     expect(ctx.workflowHosts.allIds()).toEqual([])
+    expect(hosted.agents()).toBe(1)
     expect(await readChildStop(composition.reader, launchedFrom)).toBe("person")
-
-    expect(await composition.controller.resumeWorkflow(id, WHOLE_WORKFLOW, { explicit: "person" })).toEqual({ kind: "resumed", sessionId: id })
-    await until(() => hosted.agents() === 2, "the resumed run's first attempt")
-    expect(ctx.workflowHosts.isRunning(id)).toBe(true)
-    expect(await readChildStop(composition.reader, launchedFrom)).toBeUndefined()
   })
 
-  it("runs a run that a crash left executing when a person resumes it after a Cancel, rather than pausing it again", async () => {
+  it("refuses a person's Resume of a run that a crash left executing after a Cancel", async () => {
     const first = await hostedLaunch()
     const parentId = await parentChat(first.ctx)
     const launch = await modelCall(first.ctx, first.composition, parentId)
@@ -303,16 +298,21 @@ describe("a canceled workflow child in a workflow host", () => {
     expect(replayWorkflowControl(hosted.ctx.store.read({ aggregateId: `workflow:${launch.workflowId}` })).status).toBe("executing")
     await composition.supervisor.terminateBackgroundWork(parentId, "workflow-call")
     expect(await readChildStop(composition.reader, launchedFrom)).toBe("person")
-    expect(await composition.controller.resumeWorkflow(launch.workflowId, WHOLE_WORKFLOW, { explicit: "person" })).toEqual({ kind: "resumed", sessionId: launch.workflowId })
-    await until(() => hosted.agents() === 1, "the resumed run's attempt")
-    expect(hosted.ctx.workflowHosts.isRunning(launch.workflowId)).toBe(true)
-    expect(await readChildStop(composition.reader, launchedFrom)).toBeUndefined()
+    expect(await composition.controller.resumeWorkflow(launch.workflowId, WHOLE_WORKFLOW, { explicit: "person" })).toMatchObject({ kind: "stopped" })
+    expect(hosted.agents()).toBe(0)
   })
 
   it("lets a Cancel that lands while a Resume prepares the run win: the run starts no attempt and stays canceled", async () => {
     const hosted = await hostedLaunch()
     const { composition, ctx } = hosted
-    const { parentId, id, launchedFrom } = await launchAndCancel(hosted)
+    const parentId = await parentChat(ctx)
+    const launch = await modelCall(ctx, composition, parentId)
+    const id = launch.workflowId
+    await until(() => hosted.agents() === 1, "the first step's agent")
+    // A runtime stop leaves the run resumable, which a Cancel does not.
+    await ctx.workflowHosts.remove(id, "runtime")
+    expect(ctx.workflowHosts.isRunning(id)).toBe(false)
+    const launchedFrom = (await workflowRunReader(composition.reader).read(id))?.launchedFrom
 
     hosted.holdPreparation()
     const resuming = composition.controller.resumeWorkflow(id, WHOLE_WORKFLOW, { explicit: "person" })
@@ -322,9 +322,10 @@ describe("a canceled workflow child in a workflow host", () => {
     expect(await readChildStop(composition.reader, launchedFrom)).toBe("person")
     hosted.releasePreparation()
 
-    expect(await resuming).toEqual({ kind: "stopped", message: "This workflow was canceled. Resume it to continue." })
+    expect(await resuming).toEqual({ kind: "stopped", message: "This workflow was canceled and is final. Continue in the parent chat or launch a new workflow." })
     expect(ctx.workflowHosts.allIds()).toEqual([])
     expect(hosted.agents()).toBe(1)
     expect(await composition.controller.resumeWorkflow(id, WHOLE_WORKFLOW, { wake: "planned" })).toMatchObject({ kind: "stopped" })
   })
+
 })

@@ -396,8 +396,14 @@ async function reviewFindings(deps: FinalizeChildRunDeps, brief: string): Promis
   }
   const unfinished = auditors.filter((run) => run.status !== "completed" || run.result === undefined)
   if (unfinished.length > 0) {
-    const states = unfinished.map((run) => `${run.childSessionId ?? run.childRunId} (status ${run.status})`).join(", ")
-    throw new Error(`Every auditor with this brief must complete its review, and these have not: ${states}. Wait for a running auditor; resume one that ended without completing. Another auditor does not replace it.`)
+    // The stored statuses `stopped` (a person's) and `cancelled` (an agent's)
+    // are both a Cancel, so the agent reads one word for them.
+    const canceled = (run: ChildSessionRun) => run.status === "stopped" || run.status === "cancelled"
+    const states = unfinished.map((run) => `${run.childSessionId ?? run.childRunId} (status ${canceled(run) ? "canceled" : run.status})`).join(", ")
+    const guidance = unfinished.some(canceled)
+      ? "A canceled auditor is final and blocks finalization: stop and report it."
+      : "Wait for a running auditor or resume a non-final one."
+    throw new Error(`Every auditor with this brief must complete its review, and these have not: ${states}. ${guidance} Another auditor does not replace it.`)
   }
   return [...new Set(auditors.flatMap((run) => reviewLines(run.result ?? "")))]
 }

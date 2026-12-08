@@ -165,7 +165,7 @@ describe("unattended recovery", () => {
     await runWithResilience(async () => { steps.push("run"); return runs.shift()! }, { recover: recovery.recover, settle: recovery.settle })
     expect(steps).toEqual(["run", "arm 60000", "sleep", "run", "settle continued"])
 
-    for (const [end, reason] of [["cut", "interrupted"], ["message", "message"], ["cancel", "cancelled"]] as const) {
+    for (const [end, reason] of [["cut", "interrupted"], ["message", "message"], ["cancel", "withdrawn"]] as const) {
       steps.length = 0
       const held = fakeClock()
       held.holdNextSleep()

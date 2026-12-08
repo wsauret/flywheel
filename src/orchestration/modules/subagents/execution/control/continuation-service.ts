@@ -7,6 +7,7 @@ import { parentHost } from "../../../../chat/children/parent-host.js"
 import { subagentsRuntime } from "./runtime-binding.js"
 import type { TurnBudget } from "../../../../../infra/definitions/turn-budget.js"
 import { waitWithin, type ResumeWindow } from "../../../../session/control/resume-deadline.js"
+import { subagentFinalRefusal } from "../../../../session/control/child-session-run-evidence.js"
 
 /** The Resume's own `max_llm_calls`, when it sets one, and its deadline
  *  window (PI-AGENT-140). */
@@ -25,7 +26,10 @@ export const subagentContinuationService = moduleServiceHandle<SubagentContinuat
 
 type ContinuationServices = Pick<ModuleProcessServices, "executionEnvironment" | "sessionManager" | "sessionStore" | "eventStore" | "projectionReader" | "directories" | "enabled">
 
-/** Reattaches a child to its parent's live host without starting a parent turn. */
+/** Reattaches a child to its parent's live host without starting a parent turn.
+ *  It is the one admission of every Resume of a subagent, a person's or its
+ *  parent agent's, and of a message that continues one: a final child
+ *  refuses before any host or sign-in is touched (PI-AGENT-072). */
 export function createSubagentContinuationService(services: ContinuationServices): SubagentContinuationService {
   return {
     dispose() {},
@@ -36,6 +40,8 @@ export function createSubagentContinuationService(services: ContinuationServices
         const child = await waitWithin(window, "the child's saved state", services.sessionManager.read(childSessionId))
         if (child?.kind !== "subagent") return { outcome: "error", content: "Subagent session was not found" }
         const run = (await waitWithin(window, "the child's saved state", readSubagentRuns(services.projectionReader, childSessionId))).at(-1)
+        const final = subagentFinalRefusal(run?.status)
+        if (final !== undefined) return { outcome: "error", content: final }
         if (!run?.parentSessionId || !run.parentConversationId) return { outcome: "error", content: "Subagent recorded execution context is incomplete" }
         const host = await waitWithin(window, "the child's parent host", parentHost({
           manager: services.sessionManager, sessionStore: services.sessionStore, eventReader: services.eventStore,

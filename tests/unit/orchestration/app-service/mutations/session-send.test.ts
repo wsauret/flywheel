@@ -155,8 +155,8 @@ describe("session.send", () => {
   })
 
   test("a subagent's refusal reaches the person in its owner's words", async () => {
-    const { deps } = runtime({ child: "subagent" }, { child: async () => ({ ok: false, error: "This subagent has ended, so it reads no more messages." }) })
+    const { deps } = runtime({ child: "subagent" }, { child: async () => ({ ok: false, error: "This subagent completed and is final, so it reads no more messages." }) })
 
-    expect(await handleSessionSend({ type: "session.send", sessionId: "child", input: "one more thing" }, deps)).toEqual({ ok: false, error: "This subagent has ended, so it reads no more messages." })
+    expect(await handleSessionSend({ type: "session.send", sessionId: "child", input: "one more thing" }, deps)).toEqual({ ok: false, error: "This subagent completed and is final, so it reads no more messages." })
   })
 })

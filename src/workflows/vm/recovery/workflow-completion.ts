@@ -1,5 +1,5 @@
-import type { AsyncEventReadSurface, AsyncEventStateReadSurface, StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import { PERSON_STOP_INSTRUCTION } from "../../../infra/substrate/runtime-facts/tool-outcome.js"
+import type { AsyncEventReadSurface, AsyncEventStateReadSurface, StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import { createEventProjection, parseProjectionFact } from "../../../infra/substrate/projection/event-projection.js"
 import { heldProjection } from "../../../infra/substrate/projection/projection-registry.js"
 import { expandJoinReferences, joinedListNodeId } from "../../context-bundle/context.js"
@@ -528,19 +528,34 @@ export function terminalOnlyCompletionContent(input: WorkflowCompletionInput): s
   return `${head}\n\nTerminal handoff from ${handoffBlock(input.handoff)}`
 }
 
-/** What the parent's model reads when its workflow tool call ends by Stop:
- *  the call failed, who stopped the run, and the last handoff an agent wrote
- *  before the Stop. That handoff is work the run finished, so the parent
- *  does not redo it; the words frame it as a record, never as a request to
- *  continue, and a person's Stop still ends with its instruction. The same
- *  words are the durable tool result and the notification that reaches the
- *  waiting parent. */
+/** What the parent's model reads when its workflow tool call ends by
+ *  Cancel: who canceled the run, that it is final (PI-INTERACTION-115), and
+ *  the last handoff an agent wrote before the Cancel. That handoff is work
+ *  the run finished, so the parent does not redo it; the words frame it as a
+ *  record, never as a request to continue. The same words are the durable
+ *  tool result and the notification that reaches the waiting parent. A
+ *  result recorded before 2026-12-08 keeps its earlier words, because
+ *  reconciliation never rewrites a delivered Cancel. */
 export function workflowStopContent(input: {
   readonly label: string
   readonly sessionId: string
   readonly stoppedBy: "person" | "agent"
   readonly handoff: TerminalHandoff | null
 }): string {
+  const by = input.stoppedBy === "person"
+    ? "The user canceled it before it finished. It is final and cannot resume. Do not redo its work unless the user asks."
+    : "You canceled it before it finished. It is final and cannot resume. If any of its work is still needed, start new work for it."
+  const head = `Workflow canceled: "${input.label}" (workflow ${input.sessionId}). ${by}`
+  return input.handoff?.content
+    ? `${head}\n\nThe last handoff before the Cancel, a record of finished work and not a request to continue, is from ${handoffBlock(input.handoff)}`
+    : head
+}
+
+/** The words that builds before 2026-12-08 recorded for a workflow's
+ *  Cancel, when a Cancel did not yet make the run final. A recorded result
+ *  in these words is history: reconciliation keeps it and announces nothing
+ *  again (`workflowStopContents`). */
+function workflowStopContentBefore20261208(input: Parameters<typeof workflowStopContent>[0]): string {
   const head = `Workflow stopped: "${input.label}" (workflow ${input.sessionId}).`
   const evidence = input.handoff?.content
     ? `\n\nThe last handoff before the Stop, a record of finished work and not a request to continue, is from ${handoffBlock(input.handoff)}\n\n`
@@ -548,6 +563,17 @@ export function workflowStopContent(input: {
   return input.stoppedBy === "person"
     ? `${head} The user stopped it before it finished; it will not resume.${evidence}${PERSON_STOP_INSTRUCTION}`
     : `${head} You canceled it before it finished; it will not resume.${evidence.trimEnd()}`
+}
+
+/** Every wording of one Cancel's result, current first, so a reader matches
+ *  the recorded result against each. */
+export function workflowStopContents(input: Parameters<typeof workflowStopContent>[0]): readonly string[] {
+  return [workflowStopContent(input), workflowStopContentBefore20261208(input)]
+}
+
+/** Why a canceled workflow takes no Resume, Restart, or message. */
+export function workflowCanceledText(by: "person" | "agent"): string {
+  return `This workflow was canceled${by === "agent" ? " by its parent agent" : ""} and is final. Continue in the parent chat or launch a new workflow.`
 }
 
 /** What the parent's model reads when its workflow tool call ends because the

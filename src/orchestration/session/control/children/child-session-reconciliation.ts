@@ -320,7 +320,7 @@ async function reconcileSubagentCompletions(
         run,
         settlesLifecycle: run.childRunId === latestRunId,
         toolUseId: run.parentToolUseId,
-        result: childSessionBackgroundResult(run),
+        result: childSessionBackgroundResult(settledAttempt(run)),
       })
     }
     context.index.active += active - (context.index.activeByChild.get(childSessionId) ?? 0)
@@ -375,29 +375,22 @@ async function publishSubagentCompletions(
       return tool ? [{ ...candidate, tool }] : []
     })
     const held = await reader.readInFlight(input.parentSessionId, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND)
-    const notificationCandidates = currentCandidates.filter((candidate) =>
-      !hasDurableSubagentNotificationEvidence(state.completedNotificationRunIds, held, candidate.run.childRunId))
+    const notices = currentCandidates.flatMap((candidate) => subagentNotices(candidate)
+      .filter(({ notice }) => !hasDurableSubagentNotificationEvidence(state.completedNotificationRunIds, held, notice.childRunId)))
     const missingResults = currentCandidates.filter((candidate) =>
       candidate.tool.status === "called" || candidate.tool.status === "interrupted")
-    if (notificationCandidates.length === 0 && missingResults.length === 0) {
+    if (notices.length === 0 && missingResults.length === 0) {
       tree.dispose()
       return 0
     }
 
-    const notification = notificationCandidates.length > 0
-      ? durableSubagentCompletionNotification(notificationCandidates.map((candidate) => ({
-          childRunId: candidate.run.childRunId,
-          type: "subagent",
-          description: candidate.run.description,
-          toolUseId: candidate.run.parentToolUseId,
-          sessionId: candidate.childSessionId,
-          result: candidate.result,
-        })), remainingActive)
+    const notification = notices.length > 0
+      ? durableSubagentCompletionNotification(notices.map(({ notice }) => notice), remainingActive)
       : null
     const resultAppends: GuardedEventStoreAppend[] = missingResults.map((candidate, index) => ({
       ...prepareSessionFactAppend(
         input.parentSessionId,
-        childSessionResultFact(candidate.tool, candidate.result.content, subagentToolOutcome(candidate.run)),
+        childSessionResultFact(candidate.tool, candidate.result.content, subagentToolOutcome(settledAttempt(candidate.run))),
       ),
       expectedSeq: parentExpectedSeq + index,
     }))
@@ -439,9 +432,30 @@ async function publishSubagentCompletions(
       )
     }
     if (notification) await offerChildCompletion(input, notification)
-    return new Set([...missingResults, ...notificationCandidates].map((candidate) => candidate.run.childRunId)).size
+    return new Set([...missingResults, ...notices.map(({ candidate }) => candidate)].map((candidate) => candidate.run.childRunId)).size
   }
   return 0
+}
+
+/** The attempt that the parent's call holds. A Cancel after a failed or
+ *  partial attempt makes the run final and leaves that attempt's result. */
+function settledAttempt(run: ChildSessionRun): ChildSessionRun {
+  return run.canceledAfter ? { ...run, status: run.canceledAfter } : run
+}
+
+/** What the parent reads about one settled run: its result, and a Cancel
+ *  recorded after that result. Each notice has its own delivery identity,
+ *  so each reaches the parent once, also when the result reached it before
+ *  the Cancel. */
+function subagentNotices(candidate: SubagentCompletionCandidate) {
+  const { run } = candidate
+  const notice = { type: "subagent" as const, description: run.description, toolUseId: run.parentToolUseId, sessionId: candidate.childSessionId }
+  const canceled = run.cancellationNotice === undefined ? [] : [{ candidate, notice: {
+    ...notice,
+    childRunId: `${run.childRunId}:canceled`,
+    result: { status: run.status === "stopped" ? "stopped" as const : "cancelled" as const, content: run.cancellationNotice },
+  } }]
+  return [{ candidate, notice: { ...notice, childRunId: run.childRunId, result: candidate.result } }, ...canceled]
 }
 
 /** The appends that mark each child inactive whose newest run `candidates`

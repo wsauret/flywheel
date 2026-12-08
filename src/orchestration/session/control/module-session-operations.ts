@@ -3,6 +3,14 @@ import type { ChildSessionPorts, ChildStopAnswer, ModuleChildSession, ModuleChil
 import type { SessionManager } from "../manager.js"
 import type { ReplayedSession } from "../metadata/schemas.js"
 import { readToolExecution } from "../runtime-facts/tool-execution-projection.js"
+import { workflowMembershipReader } from "../metadata/workflow-membership.js"
+import type { WorkflowRunRecord } from "../metadata/workflow-run-record.js"
+import { Log } from "../../../infra/diagnostics/log.js"
+import { readWorkflowControlStatuses } from "../../../workflows/vm/recovery/control-status.js"
+import { isFinalWorkflow, readChildCall } from "./chat-session-run-evidence.js"
+import { isFinalSubagentRun } from "./child-continuation.js"
+
+const log = Log.create({ service: "child-cancel" })
 
 export function installedChildSessionHistory(modules: readonly FirstPartyModule[] = installedModules()): ModuleChildSessionHistory {
   const histories = modules.flatMap((module) => module.childSessionHistory ? [module.childSessionHistory] : [])
@@ -92,22 +100,83 @@ export async function readLaunchedChildren(read: SessionManager["read"], parentS
   return { children, unreadable }
 }
 
-/** Binds every installed kind owner's Stop, a person's, over one
+/** One child that a Cancel ends: a subagent session, or a workflow with its
+ *  run record. */
+export type CancelTarget =
+  | { readonly kind: "subagent"; readonly sessionId: string; readonly session: ReplayedSession }
+  | { readonly kind: "workflow"; readonly workflowId: string; readonly run: WorkflowRunRecord }
+
+type CancelPorts = ChildSessionPorts & { readonly read: SessionManager["read"] }
+
+/** The Cancel of one child by a person or by its parent agent, through its
+ *  kind's installed owner. A Cancel is final, so once the owner answers that
+ *  the child is canceled, every non-final child that the canceled child
+ *  owns is canceled too before the answer returns: a subagent's own
+ *  children, and the children of each agent of a workflow, each by the same
+ *  actor (ARCH-SESSIONS-016). Runtime teardown never reaches here, so it
+ *  never cascades a Cancel. A final child of the cascade is left as it is.
+ *  A non-final one that refuses, such as one that a concurrent Resume
+ *  moved, is read again and canceled once more; if it still refuses, the
+ *  answer says that the Cancel was not confirmed, because non-final work
+ *  remains under the canceled child. */
+export async function cancelChild(input: CancelPorts, target: CancelTarget, by: "person" | "agent"): Promise<ChildStopAnswer> {
+  const { read, ...ports } = input
+  let answer: ChildStopAnswer
+  if (target.kind === "workflow") answer = await workflowRunOwner().work.stop({ ...ports, workflowId: target.workflowId, run: target.run, by })
+  else {
+    const owner = installedChildSession("subagent")
+    if (!owner) return { ok: false, error: "No installed module owns subagent children." }
+    answer = await owner.stop({ ...ports, sessionId: target.sessionId, session: target.session, by })
+  }
+  if (!answer.ok) return answer
+  const owners = target.kind === "workflow"
+    ? (await workflowMembershipReader(input.projectionReader).list(target.workflowId)).map(({ sessionId }) => sessionId)
+    : [target.sessionId]
+  const owned = (await Promise.all(owners.map(async (owner) => [
+    ...(await readLaunchedChildren(read, owner)).children.flatMap(({ sessionId, session }) => session.kind === "subagent" ? [sessionId] : []),
+    ...(await workflowRunReader(input.projectionReader).listForParent(owner)).map(({ workflowId }) => workflowId),
+  ]))).flat()
+  const refused: string[] = []
+  await Promise.all(owned.map(async (childId) => {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const child = await nonFinalChild(input, childId)
+      if (!child || (await cancelChild(input, child, by)).ok) return
+    }
+    refused.push(childId)
+  }))
+  if (owned.length > 0) log.info("cancel cascaded to owned children", { sessionId: target.kind === "workflow" ? target.workflowId : target.sessionId, by, children: owned.length, refused: refused.length })
+  return refused.length === 0 ? answer : { ok: false, error: `This child is canceled, but its own children ${refused.join(", ")} did not cancel. Cancellation was not confirmed.` }
+}
+
+/** The child as a Cancel targets it, read fresh, or nothing for a child that
+ *  is final (completed or canceled) or no longer reads: the one finality
+ *  predicate of its kind decides (PI-AGENT-072, PI-INTERACTION-115). */
+async function nonFinalChild(input: CancelPorts, childId: string): Promise<CancelTarget | undefined> {
+  const workflow = await workflowRunReader(input.projectionReader).read(childId)
+  if (workflow) {
+    const status = (await readWorkflowControlStatuses(input.projectionReader, [childId])).get(childId)
+    return isFinalWorkflow(status, await readChildCall(input.projectionReader, workflow.launchedFrom)) ? undefined : { kind: "workflow", workflowId: childId, run: workflow }
+  }
+  const session = await input.read(childId)
+  if (session?.kind !== "subagent") return undefined
+  const run = (await installedChildSessionHistory().readRuns(input.projectionReader, childId)).at(-1)
+  return run === undefined || isFinalSubagentRun(run.status) ? undefined : { kind: "subagent", sessionId: childId, session }
+}
+
+/** Binds every installed kind owner's Cancel, a person's, over one
  *  composition's ports. It finds the child from the durable relationship
  *  that both sides record, never from a runner's memory. Only a call that
  *  opens a child's own view can have launched one, so the Stop of any other
  *  call, such as a background command's, reads no child. */
-export function bindSessionStops(input: ChildSessionPorts & { readonly read: SessionManager["read"] }): SessionStops {
-  const { read, ...ports } = input
+export function bindSessionStops(input: CancelPorts): SessionStops {
+  const { read } = input
   return async (parentSessionId, toolUseId) => {
     if ((await readToolExecution(input.projectionReader, parentSessionId, toolUseId))?.childHasOwnViewport !== true) return undefined
-    const { children } = await readLaunchedChildren(read, parentSessionId)
     const workflow = (await workflowRunReader(input.projectionReader).listForParent(parentSessionId))
       .find(({ run }) => run.launchedFrom.toolUseId === toolUseId)
-    if (workflow) return () => workflowRunOwner().work.stop({ ...ports, ...workflow, by: "person" })
+    if (workflow) return () => cancelChild(input, { kind: "workflow", ...workflow }, "person")
+    const { children } = await readLaunchedChildren(read, parentSessionId)
     const child = children.find(({ session }) => session.kind === "subagent" && session.launchedFrom.toolUseId === toolUseId)
-    if (!child || child.session.kind !== "subagent") return undefined
-    const owner = installedChildSession(child.session.kind)
-    return owner ? () => owner.stop({ ...ports, ...child, by: "person" }) : undefined
+    return child && installedChildSession("subagent") ? () => cancelChild(input, { kind: "subagent", ...child }, "person") : undefined
   }
 }

@@ -116,7 +116,9 @@ export function createWorkflowLaunchLifecycle(deps: WorkflowLaunchLifecycleDeps)
         forget(id, existing)
       }
       const completion = Promise.withResolvers<BackgroundWorkResult>()
-      const terminate = (source: BackgroundKillSource) => stopLaunch(id, source === "agent" ? "agent" : "person")
+      // Only a person or the parent agent cancels a child. A runtime stop
+      // interrupts it, and a later Resume continues it (PI-INTERACTION-115).
+      const terminate = (source: BackgroundKillSource) => source === "runtime" ? workflowHosts.remove(id, "runtime") : stopLaunch(id, source === "agent" ? "agent" : "person")
       tracked = { done: completion.promise, terminate, interruption: interruption(id) }
       origins.set(id, { workflowName, resolve: completion.resolve, tracking: tracked, release: Promise.withResolvers<UnprovenEnd>(), retired: false })
     }
@@ -271,14 +273,16 @@ export function createWorkflowLaunchLifecycle(deps: WorkflowLaunchLifecycleDeps)
     return end
   }
 
-  /** The one Stop of a launched workflow (`WorkflowLaunchHost.stopLaunch`).
-   *  The Stop is the first result of the parent's launching call, so the
-   *  child's row, its resume, and the parent's transcript all read it from
-   *  one fact. The fact lands before the teardown, because the teardown
-   *  takes the child idle and every client re-reads the child's admitted
-   *  actions on that edge. A live tracked run corrects an earlier result
-   *  through the workflow correction fact, leaving the earlier fact intact.
-   *  A call without a live run keeps its earlier result.
+  /** The one Cancel of a launched workflow (`WorkflowLaunchHost.stopLaunch`),
+   *  which makes it final (PI-INTERACTION-115). The Cancel is the result of
+   *  the parent's launching call, so the child's row, its resume, and the
+   *  parent's transcript all read it from one fact. The fact lands before
+   *  the teardown, because the teardown takes the child idle and every
+   *  client re-reads the child's admitted actions on that edge. A call that
+   *  holds an earlier result, such as a failed run's or a start failure's,
+   *  is corrected through the workflow correction fact, leaving the earlier
+   *  fact intact. A completed workflow is final already, so its Cancel
+   *  records nothing.
    *
    *  The Stop is complete once the fact is durable. It answers a model's
    *  waiting call from the fact at once, then asks the parent to reconcile
@@ -301,15 +305,15 @@ export function createWorkflowLaunchLifecycle(deps: WorkflowLaunchLifecycleDeps)
       return
     }
     const { parentSessionId } = binding
-    // A tracked run is work to stop whatever result its call holds, and so
-    // is a run whose host still prepares it, which is tracked only once
-    // prepared. A host whose run ended only waits for its parent.
+    // A host that still prepares a run is torn down too; it is tracked only
+    // once prepared. A host whose run ended only waits for its parent.
     const hosted = origins.has(id) || (workflowHosts.allIds().includes(id) && !workflowHosts.isRunning(id))
-    const stopped = await recordChildWorkflowStop({ reader: deps.eventReader, projectionReader, writer: deps.eventWriter, parentSessionId, toolUseId: binding.toolUseId, childSessionId: id, workflowDefinitionId: child.workflowDefinitionId, stoppedBy, correctPriorResult: hosted })
-    log.info("workflow stop decision", { sessionId: id, parentSessionId, stoppedBy, hosted, decision: stopped ? "stopped" : "already-settled" })
+    const stopped = await recordChildWorkflowStop({ reader: deps.eventReader, projectionReader, writer: deps.eventWriter, parentSessionId, toolUseId: binding.toolUseId, childSessionId: id, workflowDefinitionId: child.workflowDefinitionId, stoppedBy })
+    log.info("workflow stop decision", { sessionId: id, parentSessionId, stoppedBy, hosted, decision: stopped ? "stopped" : "already-final" })
     if (!stopped) {
-      // The call holds a current Cancel already: a host that still holds the
-      // run is the teardown of that Cancel, which this Stop joins.
+      // The call holds a current Cancel already, or the workflow completed:
+      // a host that still holds the run is the teardown of that end, which
+      // this Cancel joins.
       if (hosted) void workflowHosts.abort(id, stoppedBy).catch((error: unknown) => {
         log.warn("workflow stop teardown failed", { sessionId: id, parentSessionId, error: errorMessage(error) })
       })

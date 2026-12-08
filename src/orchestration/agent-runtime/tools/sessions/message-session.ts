@@ -104,7 +104,9 @@ const REASON_TEXT = {
   wake_limit: "a chain of messages between sessions reached its limit of five hops. It reads the message later, and this message starts no work",
   not_found: "no session or workflow of this project has that id for the selected target kind. Call list_sessions to find other targets, or process(action='list') to find your own work",
   deleted: "the session was deleted",
-  settled: "the session has ended and reads no more messages",
+  // One reason covers every ended session, so the text separates a final
+  // session from a failed attempt that a Resume can still continue.
+  settled: "the session has ended and reads no more messages. A completed or canceled session is final. A failed or partial attempt takes no message either; if it is your child, resume it with process(action='resume') when its work is still needed",
   handing_off: "the agent has started its handoff and reads no more messages",
   self: "a session cannot message itself",
   waits_on_you: "it already waits on you, so a wait with no message would never end. Send it what it needs instead",

@@ -9,6 +9,7 @@ import { Log } from "../../../../infra/diagnostics/log.js"
 import { reconcileChildSessionCompletions } from "../../../session/control/children/child-session-reconciliation.js"
 import type { HeldBackgroundNotification } from "../../../session/conversation/queued-background-notifications.js"
 import { readSubagentRuns } from "../history/subagent-run-projection.js"
+import { subagentFinalRefusal } from "../../../session/control/child-session-run-evidence.js"
 import { buildSubagentCompleted, buildSubagentResumed } from "../history/subagent-run-fact-writers.js"
 import { buildSessionMetadataAppend } from "../../../session/metadata/catalog/session-metadata-store.js"
 import { liveChildRun, registerLiveSessionControl } from "../../../session/control/live-session-control.js"
@@ -171,7 +172,10 @@ export function createSubagentSessionAuthority(input: SessionStorePorts & {
         && !(planned?.target.kind === "subagent" && planned.runId === run.childRunId)) {
         return { ok: false as const, error: "Subagent is already starting or running" }
       }
-      if (run?.status === "completed") return { ok: false as const, error: "Subagent has already completed" }
+      // Read under the guard that the activation appends against, so a
+      // Cancel that lands after this read refuses the activation (PI-AGENT-072).
+      const final = subagentFinalRefusal(run?.status)
+      if (final !== undefined) return { ok: false as const, error: final }
       if (run && (run.parentSessionId !== request.parentSessionId || run.parentConversationId !== request.parentConversationId)) {
         return { ok: false as const, error: "Subagent recorded binding does not match this parent conversation" }
       }

@@ -62,7 +62,7 @@ export interface ModuleWorkflowRuns {
     readonly controller: import("../workflow-host/lifecycle/controller.js").WorkflowController
     readonly auth: import("../auth/session-auth-profile.js").WorkflowAuthOwner
     readonly authStatus: Pick<import("../app-service/auth/auth-status-projection.js").AuthStatusProjection, "view">
-    readonly supervisor: Pick<import("../app-service/supervisor/runtime-supervisor-types.js").RuntimeSupervisor, "interruptSession">
+    readonly supervisor: Pick<import("../app-service/supervisor/runtime-supervisor-types.js").RuntimeSupervisor, "interruptSession" | "terminateBackgroundWork">
     readonly deletion: Pick<SessionManager, "admitDeletion" | "finalizeDeletionTarget">
     readonly bus: import("../app-service/projections/runtime-ui-bus.js").RuntimeUiBus
     readonly hosts: Pick<import("../workflow-host/host-collection.js").WorkflowHosts, "isRunning" | "onChange" | "abort">
@@ -178,7 +178,7 @@ export type ChildControlAnswer = { readonly ok: true } | { readonly ok: false; r
 
 /** A Stop reports the durable outcome, which can have won before the request. */
 export type ChildStopAnswer =
-  | { readonly ok: true; readonly status: "completed" | "partial" | "failed" | "stopped" | "cancelled" | "settled" }
+  | { readonly ok: true; readonly status: "stopped" | "cancelled" }
   | { readonly ok: false; readonly error: string }
 
 /** Installed kind owner of the children that a parent's call launches. The
@@ -193,14 +193,16 @@ export type ChildStopAnswer =
 export interface ModuleWorkControl<Target> {
   /** Reattaches an observer of a still-running child without resuming it. */
   restoreTracking?(input: Target & { readonly tasks: BackgroundWorkTracking }): Promise<void>
-  /** A Stop by a person or by the parent agent: a person's shows as
-   *  Stopped and the parent's as Canceled. A Stop of a call that already
-   *  holds a result changes nothing. */
+  /** A Cancel by a person or by the parent agent, which makes the child
+   *  final: a person's shows as Canceled and the parent's as Canceled by the
+   *  parent. It answers ok only with `stopped` or `cancelled`, once a
+   *  durable Cancel exists, this one's or an earlier one's; a completed
+   *  child, or a Cancel that was not recorded, refuses (ARCH-SESSIONS-016). */
   stop(input: Target & { readonly by: "person" | "agent" }): Promise<ChildStopAnswer>
   /** The parent agent's Resume of its own child. It is admitted only when
    *  `parentMayContinue` admits the child's latest cut, so work that a
-   *  person interrupted or stopped continues only when a person continues
-   *  it. `window` is the Resume's deadline window (PI-AGENT-140): an owner
+   *  person interrupted continues only when a person continues it, and a
+   *  canceled child never continues. `window` is the Resume's deadline window (PI-AGENT-140): an owner
    *  waits on other work, such as the teardown of an ended run, through it,
    *  and calls its commit point just before it changes durable state.
    *  `turnBudget` is the Resume's
@@ -429,6 +431,11 @@ export interface ChildSessionRun {
   readonly toolUses?: number
   readonly resultPreview?: string
   readonly result?: string
+  /** The status the run ended with before a later Cancel made it final.
+   *  `result` stays that attempt's, which the parent's call already holds. */
+  readonly canceledAfter?: "failed" | "partial"
+  /** What the parent reads about that later Cancel, once. */
+  readonly cancellationNotice?: string
 }
 
 interface PublishChildSessionExecution {

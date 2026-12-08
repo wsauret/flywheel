@@ -327,6 +327,21 @@ const SubagentResumedV2Schema = defineFact({
   }),
 })
 
+/** A Cancel of a run that already ended failed or partial: a person's
+ *  (`stopped`) or the parent agent's (`cancelled`). The ended attempt's
+ *  result stays as recorded, because the parent's call already holds it; the
+ *  Cancel only makes the child final (ARCH-SESSIONS-016). A build that does
+ *  not know this type skips it and reads the run as it ended. */
+const SubagentCanceledSchema = defineFact({
+  type: "subagent.canceled",
+  version: 1,
+  actor: Schema.Literal("flywheel"),
+  payload: Schema.Struct({
+    childRunId: Schema.String,
+    by: Schema.Literals(["person", "agent"]),
+  }),
+})
+
 const ChildRunOwnershipRecoveredSchema = defineFact({
   type: "child_run.ownership.recovered", version: 1, actor: Schema.Literal("flywheel"),
   payload: Schema.Struct({ childRunId: Schema.NonEmptyString, parentSessionId: Schema.NonEmptyString, parentConversationId: Schema.NonEmptyString }),
@@ -348,6 +363,7 @@ export const SubagentRunFactSchemas = [
   SubagentPausedSchema,
   SubagentResumedSchema,
   SubagentResumedV2Schema,
+  SubagentCanceledSchema,
 ] as const
 
 const SubagentRunFactSchema = Schema.Union(SubagentRunFactSchemas)

@@ -6,7 +6,7 @@ import { parseSubagentRunFact, type SubagentRunFact } from "../facts.js"
 import type { SubagentRunEntry, SubagentRunState } from "./subagent-run-types.js"
 import { HashMap, Option } from "effect"
 
-export const SUBAGENT_RUN_FACT_TYPES = ["child_run.created", "child_run.ownership.recovered", "subagent.prompted", "subagent.completed", "subagent.interrupted", "subagent.paused", "subagent.resumed"] as const
+export const SUBAGENT_RUN_FACT_TYPES = ["child_run.created", "child_run.ownership.recovered", "subagent.prompted", "subagent.completed", "subagent.interrupted", "subagent.paused", "subagent.resumed", "subagent.canceled"] as const
 
 // Equal activity timestamps keep the original ledger's creation order.
 function subagentRunsFromProjection(state: SubagentRunState): SubagentRunEntry[] {
@@ -123,6 +123,24 @@ function reduceSubagentRunEvent(state: SubagentRunState, event: StoredFact): Sub
         pausedAt: undefined,
         pauseEventId: undefined,
       })
+    }
+    case "subagent.canceled": {
+      const existing = requireSubagentRun(state, fact.payload.childRunId, event)
+      if (existing.status !== "failed" && existing.status !== "partial") {
+        throw new InvariantViolation({
+          kind: "duplicate-event",
+          eventType: event.type,
+          eventPosition: event.position,
+          aggregateId: event.aggregateId,
+          detail: `subagent ${fact.payload.childRunId} did not end failed or partial (${existing.status})`,
+        })
+      }
+      const byPerson = fact.payload.by === "person"
+      return commitRun(state, {
+        ...existing,
+        status: byPerson ? "stopped" : "cancelled",
+        canceledAfter: existing.status,
+      }, { failedCount: existing.status === "failed" ? -1 : 0 })
     }
   }
 }
