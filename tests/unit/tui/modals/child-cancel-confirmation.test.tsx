@@ -2,7 +2,8 @@
 import { afterEach, expect, it } from "bun:test"
 import { Show } from "solid-js"
 import { testRender } from "@opentui/solid"
-import { ThemeProvider } from "../../../../src/tui/context/theme.js"
+import { ThemeProvider, useTheme } from "../../../../src/tui/context/theme.js"
+import { BOLD } from "../../../../src/tui/terminal/text-attributes.js"
 import { createModalStack } from "../../../../src/tui/components/modal-stack.js"
 import { confirmChildCancel } from "../../../../src/tui/modals/child-cancel-confirmation.js"
 
@@ -12,9 +13,12 @@ afterEach(() => { for (const render of renders.splice(0)) render.renderer.destro
 async function renderDialog(name: string) {
   const dialog = createModalStack()
   const answer = confirmChildCancel(dialog, name)
-  const render = await testRender(() => <ThemeProvider mode="dark">
-    <Show when={dialog.stack.at(-1)} keyed>{(entry) => typeof entry.element === "function" ? entry.element() : entry.element}</Show>
-  </ThemeProvider>, { width: 80, height: 12 })
+  let colors: ReturnType<typeof useTheme>["theme"] | undefined
+  function Top() {
+    colors = useTheme().theme
+    return <Show when={dialog.stack.at(-1)} keyed>{(entry) => typeof entry.element === "function" ? entry.element() : entry.element}</Show>
+  }
+  const render = await testRender(() => <ThemeProvider mode="dark"><Top /></ThemeProvider>, { width: 80, height: 12 })
   renders.push(render)
   await render.flush()
   const press = async (label: string) => {
@@ -23,7 +27,12 @@ async function renderDialog(name: string) {
     await render.mockMouse.pressDown(rows[y]!.indexOf(label) + 1, y)
     await render.mockMouse.release(rows[y]!.indexOf(label) + 1, y)
   }
-  return { dialog, answer, render, press }
+  const span = (label: string) => {
+    const found = render.captureSpans().lines.flatMap((line) => line.spans).find((item) => item.text.includes(label))
+    if (!found) throw new Error(`${label} was not rendered`)
+    return found
+  }
+  return { dialog, answer, render, press, span, colors: () => colors! }
 }
 
 it("asks before a child Cancel, says it is final, and answers only the person's choice", async () => {
@@ -32,6 +41,14 @@ it("asks before a child Cancel, says it is final, and answers only the person's 
   expect(frame).toContain("Cancel Explorer?")
   expect(frame).toContain("Canceled work is final and cannot resume. Use Interrupt to pause it.")
   expect(frame).toMatch(/Cancel it y\s+Keep it esc/)
+  // The terminal's convention for a question that a key answers, such as
+  // Disconnect or Remove local server: the confirming action is the primary
+  // bold button with its key, and the keeping action is muted on esc.
+  const theme = declined.colors()
+  expect(declined.span("Cancel it").fg.equals(theme.primary)).toBe(true)
+  expect(declined.span("Cancel it").attributes & BOLD).toBe(BOLD)
+  expect(declined.span("Keep it").fg.equals(theme.textMuted)).toBe(true)
+  expect(declined.span("Keep it").attributes & BOLD).toBe(0)
   await declined.press("Keep it")
   expect(await declined.answer).toBe(false)
   expect(declined.dialog.stack).toHaveLength(0)

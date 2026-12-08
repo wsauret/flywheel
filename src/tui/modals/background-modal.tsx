@@ -17,6 +17,7 @@ import { useHoverHighlight } from "../components/controls/use-hover-highlight.js
 import { KERNEL_COMMAND_NAMES } from "../../protocol/commands/command-names.js"
 import { childCancelConfirmation } from "../../protocol/client/work/session-controls.js"
 import { ChildCancelQuestion } from "./child-cancel-confirmation.js"
+import { BOLD } from "../terminal/text-attributes.js"
 
 interface BackgroundModalProps {
   result: FilteredResult<BackgroundIndexEntry>
@@ -129,6 +130,7 @@ export function BackgroundModal(props: BackgroundModalProps) {
                 const entry = () => row().option.value
                 const tail = createMemo(() => props.tail(row().option.id))
                 const expandable = () => entry().row.kind === "command" && entry().row.status === "running"
+                const selected = () => props.cursor === row().rowIndex
                 return (
                   <box
                     id={row().option.id}
@@ -140,17 +142,18 @@ export function BackgroundModal(props: BackgroundModalProps) {
                       id={`${row().option.id}:header`}
                       flexDirection="row"
                       flexShrink={0}
-                      paddingLeft={1 + 2 * entry().depth}
+                      paddingLeft={2 * entry().depth}
                       paddingRight={1}
-                      backgroundColor={props.cursor === row().rowIndex ? theme.backgroundElement : undefined}
+                      backgroundColor={selected() ? theme.backgroundElement : undefined}
                       onMouseDown={() => props.onRowClick(row().rowIndex)}
                     >
                       {/* Text is selectable by default, and OpenTUI starts a selection on press
                           before this row's handler runs; the click then closes the modal and
                           scrolls the transcript under that live selection. */}
+                      <text selectable={false} width={2} flexShrink={0} fg={theme.primary}>{selected() ? ">" : " "}</text>
                       <text selectable={false} width={2} flexShrink={0} fg={theme.textMuted}>{expandable() ? tail() === undefined ? "▸" : "▾" : " "}</text>
                       <box flexDirection="column" flexGrow={1} flexShrink={1}>
-                        <text selectable={false} fg={entry().dimmed ? theme.textMuted : theme.text} wrapMode="word">{row().option.title}</text>
+                        <text selectable={false} fg={entry().dimmed ? theme.textMuted : theme.text} attributes={selected() ? BOLD : undefined} wrapMode="word">{row().option.title}</text>
                         {/* The status line is muted in every row; the title alone carries the
                             dimming. No text slot is dimmer than `textMuted` in every theme:
                             `textSubtle` defaults to the midpoint of `text` and `textMuted`. */}
@@ -163,7 +166,7 @@ export function BackgroundModal(props: BackgroundModalProps) {
                       </Show>
                     </box>
                     <Show when={tail()}>
-                      <box flexDirection="column" flexShrink={0} paddingLeft={3 + 2 * entry().depth} paddingRight={1} paddingTop={1}>
+                      <box flexDirection="column" flexShrink={0} paddingLeft={4 + 2 * entry().depth} paddingRight={1} paddingTop={1}>
                         <text fg={theme.textSubtle}>Recent output</text>
                         <For each={tail()} fallback={<text fg={theme.textMuted}>No output yet</text>}>
                           {(line) => <text fg={theme.textMuted} wrapMode="word">{line || " "}</text>}

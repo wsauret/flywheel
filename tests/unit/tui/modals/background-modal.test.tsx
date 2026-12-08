@@ -7,11 +7,12 @@ import type { BackgroundIndexEntry } from "../../../../src/protocol/client/work/
 import { flattenWithCategories } from "../../../../src/tui/components/modal/select/modal-select-helpers.js"
 import { contrastRatio } from "../../../../src/tui/context/theme/color-contrast.js"
 
-const [{ testRender }, { createComponent }, { ThemeProvider }, { BackgroundModal }] = await Promise.all([
+const [{ testRender }, { createComponent }, { ThemeProvider, useTheme }, { BackgroundModal }, { BOLD }] = await Promise.all([
   import("@opentui/solid"),
   import("solid-js/web"),
   import("../../../../src/tui/context/theme.js"),
   import("../../../../src/tui/modals/background-modal.js"),
+  import("../../../../src/tui/terminal/text-attributes.js"),
 ])
 
 const goal = "Implement versioned workflow recovery so interrupted work can resume with its original settings and retain every completed action"
@@ -154,11 +155,23 @@ describe("BackgroundModal", () => {
       { id: "first", title: "Selected goal", rightDetail: "claude-opus-4-6", value: command },
       { id: "second", title: "Other goal", value: command },
     ], false)
-    const rendered = await testRender(() => <ThemeProvider mode={mode}>
-      <BackgroundModal {...MODAL_ACTIONS} result={result} cursor={0} tail={(id) => id === "first" ? ["Visible live output"] : undefined} />
-    </ThemeProvider>, { width: 80, height: 30 })
+    let colors: ReturnType<typeof useTheme>["theme"] | undefined
+    function Harness() {
+      colors = useTheme().theme
+      return <BackgroundModal {...MODAL_ACTIONS} result={result} cursor={0} tail={(id) => id === "first" ? ["Visible live output"] : undefined} />
+    }
+    const rendered = await testRender(() => <ThemeProvider mode={mode}><Harness /></ThemeProvider>, { width: 80, height: 30 })
     try {
       await rendered.renderOnce()
+      if (!colors) throw new Error("BackgroundModal theme was not provided")
+      // Like every other terminal list, the selected row carries the primary
+      // cursor mark and a bold title, not only a background tint.
+      const lineOf = (text: string) => rendered.captureSpans().lines.find((line) => line.spans.some((span) => span.text.includes(text)))?.spans ?? []
+      const mark = lineOf("Selected goal").find((span) => span.text.includes(">"))
+      expect(mark?.fg.equals(colors.primary)).toBe(true)
+      expect(lineOf("Other goal").some((span) => span.text.includes(">"))).toBe(false)
+      expect(lineOf("Selected goal").find((span) => span.text.includes("Selected goal"))!.attributes & BOLD).toBe(BOLD)
+      expect(lineOf("Other goal").find((span) => span.text.includes("Other goal"))!.attributes & BOLD).toBe(0)
       const spans = rendered.captureSpans().lines.flatMap((line) => line.spans)
       const selected = spans.find((span) => span.text.includes("Selected goal"))
       const other = spans.find((span) => span.text.includes("Other goal"))
