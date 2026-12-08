@@ -44,21 +44,20 @@ describe.if(process.platform === "darwin")("chat A/B cell isolation", () => {
     ]);
   });
 
-  it("allows normal profile keychain access while denying historical bench credentials", () => {
+  it("denies a Flywheel cell the login keychains and historical bench credentials", () => {
     const home = "/scratch/operator";
-    const normalLogin = `(allow file-read* file-read-data file-write* (subpath "${home}/Library/Keychains"))`;
-    const denied = `(deny file-read* file-read-data file-write* (subpath "${home}/.flywheel-bench"))`;
-
-    // The runtime and agent tools share this allowance. OS item-level protections remain in force.
-    expect(profileKeychainRules(home)).toEqual([normalLogin, denied]);
+    // The runtime and the agent's shell share one sandbox, which cannot filter keychain items, so no item is reachable.
+    expect(profileKeychainRules(home)).toEqual([
+      `(deny file-read* file-read-data file-write* (subpath "${home}/Library/Keychains") (subpath "${home}/.flywheel-bench"))`,
+    ]);
   });
 
-  it("allows Claude Code's normal configuration and keychains while denying the Flywheel and bench stores", () => {
+  it("allows Claude Code's normal configuration while denying the login keychains and the Flywheel and bench stores", () => {
     const home = "/scratch/operator";
     const rules = claudeCodeRules(home);
     expect(rules.slice(0, 2)).toEqual([
-      `(allow file-read* file-read-data file-write* (subpath "${home}/.claude") (subpath "${home}/Library/Keychains") (regex #"^/scratch/operator/\\.claude\\.json[^/]*$"))`,
-      `(deny file-read* file-read-data file-write* (subpath "${home}/.flywheel") (subpath "${home}/.flywheel-bench"))`,
+      `(allow file-read* file-read-data file-write* (subpath "${home}/.claude") (regex #"^/scratch/operator/\\.claude\\.json[^/]*$"))`,
+      `(deny file-read* file-read-data file-write* (subpath "${home}/Library/Keychains") (subpath "${home}/.flywheel") (subpath "${home}/.flywheel-bench"))`,
     ]);
     expect(rules[2]).toStartWith("(deny file-read-data file-write* ");
     for (const store of ["projects", "file-history", "todos", "history.jsonl", "session-env", "plans", "tasks", "debug", "paste-cache", "uploads", "feedback", "feedback-bundles", "jobs", "daemon", "daemon.log", "sessions", "teams"]) {
@@ -122,18 +121,22 @@ describe.if(process.platform === "darwin")("chat A/B cell isolation", () => {
     })).wrap(["true"])[2]!.split("\n");
     expect(campaignProfile.indexOf(`(deny file-read-data file-write* (subpath "${hiddenTasks}"))`)).toBeGreaterThan(campaignProfile.indexOf(`(allow file-read-data (subpath "${readonly}"))`));
     expect(campaignProfile).toContain(`(deny file-write* (subpath "${controllerCache}"))`);
-    // Configuration allowances precede confinement; private store denials remain last.
-    expect(profile.findIndex((line) => line.includes("Library/Keychains"))).toBeLessThan(hidden);
+    // Configuration allowances precede confinement; private store and keychain denials remain last.
+    const keychainDenial = profile.indexOf(claudeCodeRules(isolation.accountHome)[1]!);
+    expect(keychainDenial).toBeGreaterThan(hidden);
+    expect(profile.some((line) => line.startsWith("(allow") && line.includes("Library/Keychains"))).toBe(false);
     // The campaign's isolation, which other cells share, stays as it was.
     expect(isolation.wrap(["true"])[2]).not.toContain(cells);
     expect(confined.accountHome).toBe(isolation.accountHome);
     const nativeProfile = (await cellIsolation(root, results, run, { kind: "flywheel", authProfile: "native-profile" })).wrap(["true"])[2]!;
-    const keychainAllowance = profileKeychainRules(isolation.accountHome)[0]!;
-    expect(nativeProfile).toContain(keychainAllowance);
+    const nativeLines = nativeProfile.split("\n");
+    const keychainDenied = nativeLines.indexOf(profileKeychainRules(isolation.accountHome)[0]!);
+    expect(keychainDenied).toBeGreaterThan(-1);
+    // No later allowance reopens the keychains.
+    expect(nativeLines.slice(keychainDenied).some((line) => line.startsWith("(allow") && line.includes("Library/Keychains"))).toBe(false);
     for (const rule of profileCredentialRules(join(isolation.accountHome, ".flywheel"), "native-profile")) {
       expect(nativeProfile).toContain(rule);
     }
-    expect(isolation.wrap(["true"])[2]).toContain(`(subpath "${join(isolation.accountHome, "Library", "Keychains")}")`);
     const cellHome = join(results, "block", "claude-code", "home");
     const environment = { ...inheritedCellEnvironment({ HOME: "/scratch/operator", TMPDIR: "/scratch/operator/tmp" }), ...await confined.prepareHome(cellHome) };
     expect(environment).toEqual({

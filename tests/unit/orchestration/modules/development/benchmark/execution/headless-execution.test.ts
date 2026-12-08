@@ -14,6 +14,7 @@ import { temporaryDirectories } from "../../../../../../helpers/directories.js";
 import { executeHeadlessBenchmark } from "../../../../../../../src/orchestration/modules/development/benchmark/execution/headless-execution.js";
 import type { HeadlessBenchmarkExecution } from "../../../../../../../src/orchestration/modules/development/benchmark/execution/headless-execution-contract.js";
 import * as sourceTreatment from "../../../../../../../bench/chat-ab/source-treatment.js";
+import * as claudeSetupToken from "../../../../../../../bench/shared/claude-setup-token.js";
 import { resolveCampaignSubject, type CampaignInvocationCapture } from "../../../../../../../bench/chat-ab/campaign-subject.js";
 import { chatLedger, type ChatCampaign } from "../../../../../../../bench/chat-ab/chat-store.js";
 import { campaignHeadlessOutcome } from "../../../../../../../bench/chat-ab/campaign-execution.js";
@@ -338,10 +339,11 @@ test("resumes the named session in a new process, and its prompt answers the que
   expect(prompt).toBeGreaterThan(reply);
 });
 
-test("prepares once, resumes after an inherited role edit, and retains each cell's current roles", async () => {
+test("prepares once, resumes after an inherited role edit, retains each cell's current roles, and gives setup tokens to the auth export only", async () => {
   const hash = "a".repeat(64);
   const source = { revision: "revision", tree: hash, packageIdentity: hash, lockIdentity: hash, dependencyIdentity: hash };
   const resolve = spyOn(sourceTreatment, "resolveSourceTreatment").mockResolvedValue(source);
+  const authExport = spyOn(claudeSetupToken, "cellAuthExport").mockResolvedValue({ providers: ["chatgpt", "claude_agent_sdk"], environment: { CLAUDE_CODE_OAUTH_TOKEN: "synthetic-setup-token" } });
   const prepare = spyOn(sourceTreatment, "prepareSourceTreatment").mockResolvedValue({
     version: 1, source, sourceIdentity: hash, harnessIdentity: hash, installedDependencyIdentity: hash, root: "/scratch/source",
   });
@@ -386,6 +388,13 @@ test("prepares once, resumes after an inherited role edit, and retains each cell
     expect(preflightIdentity).not.toBe(settings);
     expect(preflight.launches[1]?.command).toContain("--disable-tool");
     expect(preflight.launches.some(launch => launch.command.includes("search"))).toBe(false);
+    // The cell cannot read the login keychain: the export keeps the profile's providers and makes the token an engine account.
+    const snapshot = preflight.launches[0]!.command.at(-1)!;
+    expect(preflight.launches[0]).toEqual({
+      command: [process.execPath, "--conditions=browser", "/scratch/source/scripts/source-cli.ts", "headless", "snapshot-auth", "--auth-profile", "Personal", "--provider", "chatgpt", "--provider", "claude_agent_sdk", "--output", snapshot],
+      env: { HOME: "/scratch/home", CLAUDE_CODE_OAUTH_TOKEN: "synthetic-setup-token" },
+    });
+    expect(preflight.launches.slice(1).map(launch => launch.env)).toEqual([{ HOME: "/scratch/home" }, { HOME: "/scratch/home" }]);
     for (const offered of ["none", "root", "child", "missing"]) {
       const checked = subject({ toolAudit: offered === "missing" ? [] : await toolAudit(offered),
         evidence: { ...evidence, sessions: evidence.sessions.map(session => session.sessionId === "child" ? { ...session, kind: "workflow-agent" } : session) } });
@@ -406,6 +415,7 @@ test("prepares once, resumes after an inherited role edit, and retains each cell
   } finally {
     resolve.mockRestore();
     prepare.mockRestore();
+    authExport.mockRestore();
   }
 });
 
@@ -416,6 +426,7 @@ test("delivers a challenge as a resumed prompt that answers the open design ques
   const prepare = spyOn(sourceTreatment, "prepareSourceTreatment").mockResolvedValue({
     version: 1, source, sourceIdentity: hash, harnessIdentity: hash, installedDependencyIdentity: hash, root: "/scratch/source",
   });
+  const authExport = spyOn(claudeSetupToken, "cellAuthExport").mockResolvedValue(undefined);
   try {
     const run = async () => { throw new Error("Unexpected command"); };
     const prepared = await (await resolveCampaignSubject({ revision: "revision" }, { model: "claude-sonnet-5-5", effort: "medium", authProfile: "Personal" }, run)).prepare("/scratch/source");
@@ -446,6 +457,7 @@ test("delivers a challenge as a resumed prompt that answers the open design ques
   } finally {
     resolve.mockRestore();
     prepare.mockRestore();
+    authExport.mockRestore();
   }
 });
 

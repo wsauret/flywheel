@@ -10,7 +10,6 @@ import {
 } from "../../src/orchestration/agent-runtime/llm/routing/shared-provider-availability.js";
 import { captureRuntimeConfigRequest } from "../../src/orchestration/config/request-config.js";
 import { createRuntimeConfigOwner } from "../../src/orchestration/config/runtime-config-owner.js";
-import { AuthProfileManager } from "../../src/orchestration/auth/auth-profile-manager.js";
 import { startModulePolicy } from "../../src/orchestration/config/policy/module-policy.js";
 import { composeRealmModuleSnapshot, installedAccessProviderIds } from "../../src/orchestration/module-contract/module-composition.js";
 import { type ModuleId, installedModules } from "../../src/orchestration/module-contract/module-catalog.js";
@@ -18,7 +17,7 @@ import { createAgentJudge, type JudgeModel } from "../../src/orchestration/modul
 import { prepareWorkflowDeps, type WorkflowDeps } from "../../src/orchestration/agent-runtime/runner/workflow-deps.js";
 import { createCliLauncher } from "../../src/cli/account-service/runtime-launch.js";
 import { createInstalledDefinitionRegistry } from "../../src/orchestration/app-service/definitions/definition-catalog.js";
-import { createHeadlessProfileRuntime, resolveHeadlessAuthProfile } from "../../src/orchestration/app-service/auth/headless/headless-profile-runtime.js";
+import { createHeadlessProfileRuntime, resolveHeadlessAuth } from "../../src/orchestration/app-service/auth/headless/headless-profile-runtime.js";
 import { getSharedModelsClient } from "../../src/orchestration/config/models/llm-clients.js";
 import { createHeadlessUsageAuthorityOwner } from "../../src/orchestration/app-service/auth/headless/headless-usage-authority.js";
 import { createBackgroundExecutionOwner, type BackgroundExecutionOwner } from "../../src/orchestration/agent-runtime/background-execution/background-execution-owner.js";
@@ -78,7 +77,7 @@ export interface BenchmarkRuntimeComposition {
 const PRODUCTION_COMPOSITION: BenchmarkRuntimeComposition = {
   acquireAvailability: (userDataRoot) => { acquireSharedProviderAvailability(userDataRoot, installedAccessProviderIds); },
   disposeAvailability: disposeSharedProviderAvailability,
-  async prepare(directories, { stored, authProfile: selected, excludedModules = [], definitions: definitionOwner, watchConfig = false }) {
+  async prepare(directories, { stored, authProfile: selected, authSnapshot, excludedModules = [], definitions: definitionOwner, watchConfig = false }) {
     await using resources = new AsyncDisposableStack();
     const definitions = definitionOwner ?? createInstalledDefinitionRegistry(directories);
     const launcher = await createCliLauncher();
@@ -86,12 +85,6 @@ const PRODUCTION_COMPOSITION: BenchmarkRuntimeComposition = {
     const configLocation = { configPath: findConfigFile(directories.userDataRoot), userDataRoot: directories.userDataRoot };
     const configOwner = await createRuntimeConfigOwner({ ...configLocation, watch: watchConfig });
     resources.defer(async () => { await configOwner.dispose(); });
-    const authProfiles = new AuthProfileManager({
-      userDataRoot: directories.userDataRoot,
-      projectRoot: directories.projectRoot,
-      ...(stored || selected !== undefined ? { env: { FLYWHEEL_AUTH_PROFILE: stored?.profileId ?? selected } } : {}),
-    });
-    const authProfile = await resolveHeadlessAuthProfile(authProfiles);
     // The modules the account enables less the modules the caller leaves out,
     // through the entry that a headless run with these excluded modules starts
     // its policy through (headless-bootstrap.ts), so the obsolete-setting
@@ -100,6 +93,13 @@ const PRODUCTION_COMPOSITION: BenchmarkRuntimeComposition = {
     resources.defer(async () => { await modulePolicy.dispose(); });
     const moduleComposition = composeRealmModuleSnapshot({ moduleIds: modulePolicy.policy.state().moduleIds });
     const moduleSelection = () => moduleComposition;
+    const profileSelector = stored?.profileId ?? selected;
+    const { profile: authProfile, snapshot } = await resolveHeadlessAuth(
+      { userDataRoot: directories.userDataRoot, projectRoot: directories.projectRoot },
+      { ...(profileSelector === undefined ? {} : { profile: profileSelector }), ...(authSnapshot === undefined ? {} : { snapshotPath: authSnapshot }) },
+      accessProviderRegistry(moduleComposition).selection.definitions,
+    );
+    if (snapshot) resources.defer(() => { snapshot.release(); });
     const moduleServices = composePortableModuleServices(installedModules(), () => moduleComposition.enabledModuleIds, {
       directories,
       config: configOwner,
@@ -136,12 +136,14 @@ const PRODUCTION_COMPOSITION: BenchmarkRuntimeComposition = {
       captureRuntimeConfig: () => captureRuntimeConfigRequest(configOwner.snapshot(), authProfile.id),
       moduleSelection,
       resolveKey,
+      ...(snapshot ? { connection: snapshot.connection } : {}),
       workflowPreparation: {
         ...directories,
         definitions,
         moduleSelection,
         launcher: launcher.scope,
         resolveKey,
+        ...(snapshot ? { overrides: { connection: snapshot.connection } } : {}),
       },
       captureSubscriptionAdmission: (candidates, providerSettings) => captureSubscriptionAdmission({
         candidates,
@@ -187,6 +189,9 @@ export interface BenchmarkRuntimeOptions {
   readonly stored?: UsageAuthorityGeneration;
   /** The auth profile the runtime selects; the process environment's selection by default. */
   readonly authProfile?: string;
+  /** A one-use auth snapshot of that profile, consumed at preparation, whose captured connection serves every
+   *  request instead of the profile's auth files. */
+  readonly authSnapshot?: string;
   /** Persona campaigns inherit profile edits in later cells; historical harnesses retain a fixed capture. */
   readonly watchConfig?: boolean;
   /** Installed modules the runtime leaves off whatever the account's selection

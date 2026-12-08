@@ -3,18 +3,24 @@
 // operator's checkout, installed a build of it over the operator's Flywheel,
 // and restarted the account service. Two layers stop that.
 //
-// 1. The cell process gets its own HOME and TMPDIR. The agent's commands
-//    inherit them, so `~`, an install, `flywheel kill`, process spools, and
-//    tmux sockets name the cell. The cell keeps the operator's account (auth,
-//    models, usage) through the official headless subject's account resolution.
+// 1. The cell process gets its own TMPDIR and TMUX_TMPDIR, so process spools
+//    and tmux sockets name the cell. A chat-ab cell keeps the operator's HOME,
+//    because its runtime reads the operator's account (auth, models, usage)
+//    through the official headless subject's account resolution; the profile
+//    below, not the environment, keeps `~` out of reach. A native-persona cell
+//    also gets its own HOME and GH_CONFIG_DIR (`prepareHome`) and reads the
+//    account through the canonical account home.
 // 2. A macOS `sandbox-exec` profile denies what an environment cannot
 //    redirect, because the agent can always name a real path:
 //    - home data reads except the runtime's source, dependencies, campaign
-//      files, and, for Flywheel cells, account inputs, shared skills, and
-//      normal login keychains;
-//    - home writes except the cell's account store, caches, campaign results,
-//      and, for Flywheel cells, normal login keychains for credential refresh.
-//      Installed builds, the launcher, and account service state stay protected;
+//      files, and, for Flywheel cells, account inputs and shared skills;
+//    - home writes except the cell's account store, caches, and campaign
+//      results. Installed builds, the launcher, and account service state stay
+//      protected;
+//    - every read and write of the login keychains (`~/Library/Keychains`).
+//      The sandbox cannot filter keychain items, and the agent's shell runs in
+//      the same sandbox as the runtime, so any allowance there would let the
+//      agent read every item, such as the gh token;
 //    - writes to this repository, its main checkout, the package managers'
 //      prefixes, and the operator's tmux sockets, apart from the campaign
 //      results and the compile cache;
@@ -35,10 +41,16 @@
 // of the campaign's results and sandbox copies, so neither agent reads the
 // other's report, transcripts, or work in progress.
 //
-// Flywheel cells use their selected ordinary profile, including native
-// program-owned credentials in the operator's login keychains. The runtime
-// and agent tools share this sandbox, so both receive keychain-file access;
-// OS item-level protections remain. Historical bench credentials stay denied.
+// Without the login keychain, a Claude login there is out of reach. The
+// harness reads the Claude setup tokens outside the sandbox
+// (bench/shared/claude-setup-token.ts) and gives them only to the process that
+// serves the Claude route: a Flywheel cell's auth snapshot export, which makes
+// them engine accounts, or the Claude Code CLI of an external-harness arm. That
+// CLI is the engine and its shell commands inherit its environment, so in that
+// arm the agent's shells can read its one setup token, and nothing else of the
+// keychain. A login that a provider keeps in its own keychain file under the
+// account store, such as Google Antigravity's, stays reachable.
+// Historical bench credentials stay denied.
 // Every Flywheel subject reads the operator's account and its auth store. The cell's
 // runtime and its agent's shell share one sandbox, so the profile denies the
 // credential file of every profile but the arm's own: a cell still lists the
@@ -157,14 +169,18 @@ export function profileCredentialRules(store: string, ownProfile: string): strin
   ];
 }
 
-/** Allow normal program-owned credential refresh, but never expose historical private-runner credentials. */
-export function profileKeychainRules(accountHome: string): string[] {
-  const normalLogin = `(allow file-read* file-read-data file-write* ${subpaths([join(accountHome, "Library", "Keychains")])})`;
-  const denied = `(deny file-read* file-read-data file-write* ${subpaths([join(accountHome, ".flywheel-bench")])})`;
-  return [normalLogin, denied];
+/** The login keychains of the account home, whose items the sandbox cannot tell apart. */
+function loginKeychains(accountHome: string): string {
+  return join(accountHome, "Library", "Keychains");
 }
 
-/** Permit the ordinary Claude Code login and configuration while keeping Flywheel state and the bench home private. */
+/** Deny a Flywheel cell the login keychains and the historical private-runner credentials. */
+export function profileKeychainRules(accountHome: string): string[] {
+  return [`(deny file-read* file-read-data file-write* ${subpaths([loginKeychains(accountHome), join(accountHome, ".flywheel-bench")])})`];
+}
+
+/** Permit the ordinary Claude Code configuration while keeping the login keychains, Flywheel state, and the bench
+ *  home private. The CLI runs on a setup token in its environment instead of its keychain login. */
 export function claudeCodeRules(accountHome: string): string[] {
   const recordedWork = [
     "projects", "file-history", "todos", "history.jsonl", "session-env", "plans", "tasks",
@@ -175,8 +191,8 @@ export function claudeCodeRules(accountHome: string): string[] {
   // work to a readable path; writes there are denied with the reads. `confine` reopens the cell's own entries.
   const claude = join(accountHome, ".claude");
   return [
-    `(allow file-read* file-read-data file-write* ${subpaths([claude, join(accountHome, "Library", "Keychains")])} (regex #"^${regexPath(join(accountHome, ".claude.json"))}[^/]*$"))`,
-    `(deny file-read* file-read-data file-write* ${subpaths([join(accountHome, ".flywheel"), join(accountHome, ".flywheel-bench")])})`,
+    `(allow file-read* file-read-data file-write* ${subpaths([claude])} (regex #"^${regexPath(join(accountHome, ".claude.json"))}[^/]*$"))`,
+    `(deny file-read* file-read-data file-write* ${subpaths([loginKeychains(accountHome), join(accountHome, ".flywheel"), join(accountHome, ".flywheel-bench")])})`,
     `(deny file-read-data file-write* ${subpaths(recordedWork.map((name) => join(claude, name)))})`,
     `(deny file-write* (literal ${quoted(claude)}))`,
   ];
@@ -196,9 +212,9 @@ function claudeProjectName(realProjectRoot: string): string {
 
 /** Which agent a cell runs, and so which credentials its profile allows. A
  *  Flywheel cell names the id of its arm's own auth profile, the one profile
- *  whose credential file it reads. It also permits normal login keychain access
- *  (`profileKeychainRules`). A Claude Code subject uses its normal configuration
- *  and native login (`claudeCodeRules`). */
+ *  whose credential file it reads (`profileCredentialRules`). A Claude Code
+ *  subject uses its normal configuration (`claudeCodeRules`). Neither reads the
+ *  login keychains. */
 export type CellAgent =
   | {
     readonly kind: "flywheel";
@@ -241,7 +257,7 @@ export async function cellIsolation(repoRoot: string, resultsRoot: string, run: 
   const tmuxSockets = `/private/tmp/tmux-${process.getuid?.() ?? 0}`;
   // Exact operations outrank wildcard operations, regardless of order. The
   // account and keychain rules name file-read-data explicitly to override the
-  // home policy. Within that operation, the protected paths come last.
+  // allowances above them. Within that operation, the protected paths come last.
   const claudeRules = claudeCodeRules(accountHome);
   const agentRules = agent.kind === "claude-code" ? [claudeRules[1]!] : [
     ...profileKeychainRules(accountHome),
@@ -293,8 +309,11 @@ export async function cellIsolation(repoRoot: string, resultsRoot: string, run: 
     await mkdir(temp, { recursive: true });
     await mkdir(join(cellHome, "gh"), { recursive: true });
     if (identity.length > 0) await writeFile(join(cellHome, ".gitconfig"), `[user]\n${identity.join("\n")}\n`);
-    // An empty gh config directory leaves the gh CLI unauthenticated in
-    // every arm alike.
+    // An empty gh config directory leaves the gh CLI unauthenticated in a cell
+    // with this home. Its keychain token is out of reach in every cell, because
+    // the profile denies the login keychains. A chat-ab cell, whose HOME stays
+    // the operator's, gets no GH_CONFIG_DIR, and the profile denies it the
+    // operator's gh configuration as home data.
     return { HOME: cellHome, TMPDIR: temp, TMUX_TMPDIR: temp, GH_CONFIG_DIR: join(cellHome, "gh") };
   };
   const isolationOf = (confinement: readonly string[]): CellIsolation => {

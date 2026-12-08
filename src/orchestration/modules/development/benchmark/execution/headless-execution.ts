@@ -18,6 +18,20 @@ interface HeadlessBenchmarkEnvironment {
   readonly [name: string]: string | undefined;
 }
 
+/** What an auth snapshot export keeps: only these credential providers, and
+ *  the variables that only the export process receives, such as the login
+ *  tokens of a provider that takes them (`headless snapshot-auth --provider`). */
+interface HeadlessAuthExport {
+  readonly providers: readonly string[];
+  readonly environment: { readonly [name: string]: string };
+}
+
+/** The subject arguments that export one auth snapshot of `profile` to `output`. Without `authExport` the
+ *  snapshot keeps the whole profile. */
+function authSnapshotExportArgs(profile: string, output: string, authExport: HeadlessAuthExport | undefined): string[] {
+  return ["headless", "snapshot-auth", "--auth-profile", profile, ...(authExport?.providers ?? []).flatMap((provider) => ["--provider", provider]), "--output", output];
+}
+
 /** The parts of a session result this client reads (protocol/rpc/acp.ts): the
  *  configuration options and the read-only settings under `_meta`. The
  *  subject is an external process, so excess fields are ignored. */
@@ -58,6 +72,8 @@ interface HeadlessBenchmarkOptions {
   readonly env: HeadlessBenchmarkEnvironment;
   /** The auth profile that the subject exports as a one-use snapshot before each launch. */
   readonly profile: string;
+  /** Narrows that export and adds variables to the export process only; absent exports the whole profile. */
+  readonly authExport?: HeadlessAuthExport;
   /** Canonical model id and effort. The public plan must report this exact pair. */
   readonly model: string;
   readonly effort: ModelSelectionEffort;
@@ -291,7 +307,8 @@ export async function executeHeadlessBenchmark(input: HeadlessBenchmarkInput): P
       stage = await mkdtemp(join(env.TMPDIR ?? tmpdir(), "flywheel-auth-bundle-"));
       applyWindowsPrivateDirectoryAcl(stage);
       const snapshot = join(stage, "auth.json");
-      const exported = await runCaptured(scope, command(["headless", "snapshot-auth", "--auth-profile", input.profile, "--output", snapshot]), launch, artifacts,
+      const exportLaunch = input.authExport ? { ...launch, env: { ...env, ...input.authExport.environment } } : launch;
+      const exported = await runCaptured(scope, command(authSnapshotExportArgs(input.profile, snapshot, input.authExport)), exportLaunch, artifacts,
         [["authSnapshot", join(input.artifactDir, "auth-snapshot.txt")], ["authSnapshotStderr", join(input.artifactDir, "auth-snapshot-stderr.txt")]]);
       if (!exported) {
         failure = "subject auth snapshot export failed";

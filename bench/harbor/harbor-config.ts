@@ -14,6 +14,7 @@ import type { AccessProviderDefinition } from "../../src/infra/providers/llm/acc
 import { ALL_TASKS, harborBenchmark, type HarborBenchmark } from "./benchmarks.js";
 import { command, harborPython } from "./harbor-process.js";
 import { roundPath } from "./rounds.js";
+import { CLAUDE_TOKEN_KEYCHAIN_ITEMS } from "../shared/claude-setup-token.js";
 
 const REPOSITORY_ROOT = resolve(import.meta.dir, "../..");
 /** The auth profile id a trial with a Flywheel config runs under. The trial's
@@ -21,7 +22,7 @@ const REPOSITORY_ROOT = resolve(import.meta.dir, "../..");
  *  tables name no host profile. */
 export const TRIAL_AUTH_PROFILE = "benchmark";
 /** The macOS keychain item (service name) that holds a Claude arm's token when no `--claude-token-keychain-item` names one. */
-const DEFAULT_CLAUDE_TOKEN_KEYCHAIN_ITEM = "flywheel-claude-oauth-token";
+const [DEFAULT_CLAUDE_TOKEN_KEYCHAIN_ITEM] = CLAUDE_TOKEN_KEYCHAIN_ITEMS;
 const DEFAULT_CONCURRENCY = 4;
 /** The FrontierHarness board's concurrency on Runta, which its quota of 32 vCPU and 64 GiB holds at the largest task's 4 vCPU and 8 GiB. */
 const RUNTA_DEFAULT_CONCURRENCY = 8;

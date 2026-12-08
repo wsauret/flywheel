@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { chmod, realpath, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -8,6 +8,7 @@ import { structuredIdentity } from "../../../src/orchestration/modules/developme
 import { temporaryDirectories } from "../../helpers/directories.js";
 import { fakeOwnedCommandRunner, ownedCommandResult } from "../../helpers/owned-command-fake.js";
 import { challengeConversationEvidence } from "../../../bench/chat-ab/challenge-reply.js";
+import * as claudeSetupToken from "../../../bench/shared/claude-setup-token.js";
 
 const temporary = temporaryDirectories();
 
@@ -84,27 +85,33 @@ async function withClaudeOnPath(body: (binary: string, resolvedBinary: string, d
 const settings = { model: "claude-sonnet-5.5", effort: "medium", authProfile: "Personal" } as const;
 const binarySha256 = createHash("sha256").update("synthetic version binary").digest("hex");
 
-test("pins the real version binary and refuses changed bytes without a paid preflight", async () => {
-  await withClaudeOnPath(async (binary, resolvedBinary, directory) => {
-    const { run, calls } = fakeOwnedCommandRunner(() => Promise.resolve(ownedCommandResult("2.1.296 (Claude Code)\n")));
-    const resolved = await resolveCampaignSubject({ subject: "claude-code" }, settings, run);
-    const identity = { subject: "claude-code", binaryPath: resolvedBinary, binarySha256, binaryVersion: "2.1.296 (Claude Code)", model: "claude-sonnet-5-5", effort: "medium" } as const;
-    expect(resolved.identity).toEqual(identity);
-    const prepared = await resolved.prepare(join(directory, "unused"));
-    expect(prepared.isolationAgent).toEqual({ kind: "claude-code" });
-    expect(prepared.environment).toEqual({});
-    expect(prepared.confinement(["/scratch/hidden"])).toMatchObject({ hidden: [], own: [], readonly: [resolvedBinary] });
-    const settingsIdentity = await prepared.preflight({
-      launcher: { open: () => { throw new Error("no paid preflight"); }, spawnOwned: async () => { throw new Error("no paid preflight"); }, adoptOwned: async () => { throw new Error("no adoption"); }, close: async () => ({ settled: true }) },
-      projectRoot: directory, artifactDir: directory, env: {}, wrapCommand: (command) => command,
+test("pins the real version binary, runs the CLI on its setup token, and refuses changed bytes without a paid preflight", async () => {
+  const token = spyOn(claudeSetupToken, "claudeCodeTokenEnvironment").mockResolvedValue({ CLAUDE_CODE_OAUTH_TOKEN: "synthetic-setup-token" });
+  try {
+    await withClaudeOnPath(async (binary, resolvedBinary, directory) => {
+      const { run, calls } = fakeOwnedCommandRunner(() => Promise.resolve(ownedCommandResult("2.1.296 (Claude Code)\n")));
+      const resolved = await resolveCampaignSubject({ subject: "claude-code" }, settings, run);
+      const identity = { subject: "claude-code", binaryPath: resolvedBinary, binarySha256, binaryVersion: "2.1.296 (Claude Code)", model: "claude-sonnet-5-5", effort: "medium" } as const;
+      expect(resolved.identity).toEqual(identity);
+      const prepared = await resolved.prepare(join(directory, "unused"));
+      expect(prepared.isolationAgent).toEqual({ kind: "claude-code" });
+      // The cell cannot read the login keychain, so only the CLI process receives the token that the harness read.
+      expect(prepared.environment).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: "synthetic-setup-token" });
+      expect(prepared.confinement(["/scratch/hidden"])).toMatchObject({ hidden: [], own: [], readonly: [resolvedBinary] });
+      const settingsIdentity = await prepared.preflight({
+        launcher: { open: () => { throw new Error("no paid preflight"); }, spawnOwned: async () => { throw new Error("no paid preflight"); }, adoptOwned: async () => { throw new Error("no adoption"); }, close: async () => ({ settled: true }) },
+        projectRoot: directory, artifactDir: directory, env: {}, wrapCommand: (command) => command,
+      });
+      expect(settingsIdentity).toBe(structuredIdentity(identity));
+      expect(prepared.record("candidate", settingsIdentity)).toEqual({ id: "candidate", ...identity, settingsIdentity });
+      expect(calls).toHaveLength(1);
+      await prepared.validate();
+      await writeFile(binary, "changed version binary");
+      await expect(prepared.validate()).rejects.toThrow("binary changed");
     });
-    expect(settingsIdentity).toBe(structuredIdentity(identity));
-    expect(prepared.record("candidate", settingsIdentity)).toEqual({ id: "candidate", ...identity, settingsIdentity });
-    expect(calls).toHaveLength(1);
-    await prepared.validate();
-    await writeFile(binary, "changed version binary");
-    await expect(prepared.validate()).rejects.toThrow("binary changed");
-  });
+  } finally {
+    token.mockRestore();
+  }
 });
 
 test("pins a plugin revision in the treatment identity and refuses a revision without the plugin builder", async () => {

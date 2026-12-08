@@ -9,7 +9,8 @@ import { harborBenchmark } from "./benchmarks.js";
 import { appendRoundRun, requireRoundIdentity, roundPath, type RoundIdentity, type UnlaunchedOutcome } from "./rounds.js";
 import { command, harborPython } from "./harbor-process.js";
 import { quotaPreflightLines, quotaRefusal, readQuotaPreflight, type QuotaPreflight } from "./quota-preflight.js";
-import { awaitHostedJob, decodeResolvedTasks, defaultBuildAgentPackage, defaultPublishAgentPackage, defaultValidateHostedConfig, hostedJobConfig, launchedJobId, localJobConfig, offlineAgentHosts, releaseTagFor, repositoryConfigPath, runtaEnvironment, runtaJobConfig, SECRET_VALUE_LIMIT, SNAPSHOT_SECRET, snapshotCommand, snapshotEnvironment, worstCaseJobSeconds, type AgentPackageBuild, type AgentPackagePublication, type ResolvedTask } from "./harbor-jobs.js";
+import { awaitHostedJob, decodeResolvedTasks, defaultBuildAgentPackage, defaultPublishAgentPackage, defaultValidateHostedConfig, hostedJobConfig, launchedJobId, localJobConfig, offlineAgentHosts, releaseTagFor, repositoryConfigPath, runtaEnvironment, runtaJobConfig, SECRET_VALUE_LIMIT, SNAPSHOT_SECRET, snapshotCommand, worstCaseJobSeconds, type AgentPackageBuild, type AgentPackagePublication, type ResolvedTask } from "./harbor-jobs.js";
+import { snapshotEnvironment } from "../shared/claude-setup-token.js";
 
 const WHEELHOUSE_TARGET = "/opt/flywheel-verifier-wheelhouse";
 const REPOSITORY_ROOT = resolve(import.meta.dir, "../..");

@@ -199,38 +199,6 @@ export function snapshotCommand(config: ResolvedHarborConfig, minValidSeconds: n
   ];
 }
 
-/** The credential provider of Flywheel's Claude engine route, which takes the
- *  token that the person made with `claude setup-token` from TOKEN_VARIABLE. */
-const CLAUDE_TOKEN_PROVIDER = "claude_agent_sdk";
-const TOKEN_VARIABLE = "CLAUDE_CODE_OAUTH_TOKEN";
-
-/** The environment of the one export process of `snapshotCommand`. When the
- *  arm enables the Claude engine route it adds the Claude tokens, one per
- *  line, which the export makes into one account each: the token of each
- *  macOS keychain item of `keychainItems` when every item holds one, else,
- *  when no item holds one, the launcher's own CLAUDE_CODE_OAUTH_TOKEN. Throws,
- *  naming the items and no token, when only some items hold a token or when
- *  no source holds one. No other process receives the tokens. */
-export async function snapshotEnvironment(providers: readonly string[], keychainItems: readonly string[], env: Record<string, string | undefined> = process.env, readKeychain: (item: string) => Promise<string | undefined> = macosKeychainSecret): Promise<Record<string, string | undefined>> {
-  if (!providers.includes(CLAUDE_TOKEN_PROVIDER)) return env;
-  const tokens = await Promise.all(keychainItems.map((item) => readKeychain(item)));
-  const missing = keychainItems.filter((_item, index) => tokens[index] === undefined);
-  if (missing.length === 0) return { ...env, [TOKEN_VARIABLE]: tokens.join("\n") };
-  if (missing.length < keychainItems.length) throw new Error(`the Claude arm names keychain items that hold no token: ${missing.join(", ")}; store the token that \`claude setup-token\` makes in each`);
-  const token = env[TOKEN_VARIABLE];
-  if (token === undefined || token.length === 0) throw new Error(`the Claude arm needs the token that \`claude setup-token\` makes: store it in the macOS keychain item ${keychainItems.join(", ")} or set ${TOKEN_VARIABLE}`);
-  return { ...env, [TOKEN_VARIABLE]: token };
-}
-
-/** The password of the macOS keychain item whose service is `item`, or
- *  undefined off macOS or when no such item exists. */
-async function macosKeychainSecret(item: string): Promise<string | undefined> {
-  if (process.platform !== "darwin") return undefined;
-  const child = Bun.spawn(["security", "find-generic-password", "-s", item, "-w"], { stdout: "pipe", stderr: "ignore", windowsHide: true });
-  const [stdout, exitCode] = await Promise.all([new Response(child.stdout).text(), child.exited]);
-  return exitCode === 0 && stdout.trim().length > 0 ? stdout.trim() : undefined;
-}
-
 /** The variables of Runta's client that a Runta run's Harbor process keeps. */
 const RUNTA_VARIABLES = ["RUNTA_CONFIG", "RUNTA_TOKEN", "RUNTA_ENDPOINT"] as const;
 /** The Runta config path, under the home directory, that the FrontierHarness submission command names. */

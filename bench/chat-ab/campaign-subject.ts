@@ -16,7 +16,8 @@ import { campaignDesignAnswer, campaignWorkflowApproval, recordCampaignAnswer } 
 import { challengeConversationEvidence } from "./challenge-reply.js";
 import { REPO_ROOT } from "./harness-paths.js";
 import { prepareSourceTreatment, resolveSourceTreatment, validatePreparedTreatment } from "./source-treatment.js";
-import type { CellAgent, CellIsolation } from "./isolation.js";
+import { operatorAccountHome, type CellAgent, type CellIsolation } from "./isolation.js";
+import { cellAuthExport, claudeCodeTokenEnvironment } from "../shared/claude-setup-token.js";
 import { captureBenchmarkPipe } from "../../src/orchestration/modules/development/benchmark/execution/artifact-capture.js";
 import { campaignToolExclusionEvidence } from "./campaign-tool-evidence.js";
 
@@ -139,7 +140,8 @@ export async function resolveCampaignSubject(treatment: CampaignTreatment, setti
           return { dir, record: { revision: pluginSource.revision, identity: await directoryIdentity(dir) } };
         })();
         return {
-          kind: "claude-code", isolationAgent: { kind: "claude-code" }, environment: {},
+          // The cell cannot read the login keychain, so the CLI runs on a setup token, which its shell commands inherit.
+          kind: "claude-code", isolationAgent: { kind: "claude-code" }, environment: await claudeCodeTokenEnvironment(),
           confinement: () => ({ hidden: [], own: [], readonly: [binaryPath, ...(plugin ? [plugin.dir] : [])], writeDenied: controllerWriteDenied() }),
           preflight: async () => structuredIdentity({ ...identity, ...(family ? { family } : {}) }),
           record: (id, settingsIdentity) => ({ id, ...binary, ...(plugin ? { plugin: plugin.record } : {}), settingsIdentity }),
@@ -162,9 +164,11 @@ export async function resolveCampaignSubject(treatment: CampaignTreatment, setti
     kind: "flywheel" as const, identity: { ...source, ...(treatment.disabledTools ? { disabledTools: treatment.disabledTools } : {}) },
     async prepare(directory: string): Promise<PreparedCampaignSubject> {
       const prepared = await prepareSourceTreatment({ repoRoot: REPO_ROOT, harnessRoot: REPO_ROOT, directory, source, run });
+      const authExport = await cellAuthExport(await operatorAccountHome(), settings.authProfile, REPO_ROOT);
       const input = (context: CampaignSubjectContext) => ({
         ...context, commandPrefix: [process.execPath, "--conditions=browser", join(prepared.root, "scripts/source-cli.ts")],
         profile: settings.authProfile, model: settings.model, effort: settings.effort,
+        ...(authExport ? { authExport } : {}),
         inspectRoles: true,
         disabledTools: treatment.disabledTools,
         requireWorkflowsOn: settings.workflowsMode === "on",

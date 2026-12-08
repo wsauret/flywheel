@@ -22,7 +22,7 @@ installModuleCatalog({
 });
 
 /** One confined process owns one ordinary runtime generation. Candidate accounting is recoverable during disposal. */
-async function main(requestPath: string, resultPath: string, cancelPath: string): Promise<void> {
+async function main(requestPath: string, resultPath: string, cancelPath: string, authSnapshot: string): Promise<void> {
   const startedAt = performance.now();
   let phase: Parameters<typeof nativePersonaStartupFailure>[0] = "request";
   let cause: Parameters<typeof nativePersonaStartupFailure>[1] = "operation-failed";
@@ -63,6 +63,7 @@ async function main(requestPath: string, resultPath: string, cancelPath: string)
       accountHome: request.accountHome,
       stored: request.usageAuthority,
       authProfile: request.usageAuthority.profileId,
+      authSnapshot,
       watchConfig: true,
     });
     let settling = false;
@@ -144,6 +145,6 @@ async function main(requestPath: string, resultPath: string, cancelPath: string)
   if (result) await writeNativePersonaResult(resultPath, result);
 }
 
-const [requestPath, resultPath, cancelPath] = process.argv.slice(2);
-if (!requestPath || !resultPath || !cancelPath) throw new Error("Native worker requires request, result, and cancellation paths");
-await main(requestPath, resultPath, cancelPath);
+const [requestPath, resultPath, cancelPath, authSnapshot] = process.argv.slice(2);
+if (!requestPath || !resultPath || !cancelPath || !authSnapshot) throw new Error("Native worker requires request, result, cancellation, and auth snapshot paths");
+await main(requestPath, resultPath, cancelPath, authSnapshot);
