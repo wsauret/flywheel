@@ -23,7 +23,6 @@ import type { CapabilityPlanner } from "../../agent-runtime/loop/turn/request-pr
 import { createAgentGeneration } from "../../agent-runtime/runner/turn-host/host.js"
 import { createBackgroundNotificationDelivery } from "./background-notification-delivery.js"
 import type { AgentHostContextOptions } from "../../agent-runtime/runner/turn-host/types.js"
-import { CONTINUATION_MESSAGES, reopenedContinuation } from "../../session/conversation/turn-end-record.js"
 import { readAuthorizedRestoredWait, readChatTurnEndEvidence } from "../../session/control/chat-session-run-evidence.js"
 import type { SessionFactWriter } from "../../session/persistence/session-fact-writer.js"
 import { personaRoleChain, resolveWorkflowAgentRole } from "../../config/models/role-selection.js"
@@ -45,7 +44,6 @@ import type { CaptureProviderConnection, LLMClientFactory } from "../../agent-ru
 import { createRefusedHandoff, handoffToolSchemaFromOutput } from "../../agent-runtime/tools/sessions/handoff-tool-schema.js"
 import { createRunnerBusBridge } from "../../agent-runtime/runner/bus-bridge.js"
 import { createWorkflowLoopObservers } from "./loop-observers.js"
-import { AssistantPrefillSessionContextError } from "../../session/conversation/tree/conversation-tree-context.js"
 import type { CapabilityAccess } from "../../agent-runtime/tools/types.js"
 import type { AttachChildSessionProjection, ChildSessionAuthority } from "../../module-contract/module-seams.js"
 import type { SessionMessaging } from "../../session/control/messaging/session-messaging.js"
@@ -53,7 +51,6 @@ import type { CommandEvidenceSource } from "../attempt/command-evidence.js"
 import type { WorkflowAgentInput, WorkflowAgentInputs } from "./agent-inputs.js"
 import { loadQueueSnapshotFromReader } from "../../../workflows/vm/recovery/workflow-view.js"
 import { startedAgents } from "../../../workflows/vm/host/host-commit-controller.js"
-import { historicalWorkerTaskRootId } from "../attempt/historical-worker-task.js"
 import { awaitPlannedChildResumes } from "../../session/control/planned-session-continuation.js"
 import { createWorkflowTurnInterruptions, type WorkflowTurnInterruptions } from "./turn-interruptions.js"
 import type { RuntimeEvent } from "../../../infra/substrate/runtime-facts/runtime-event-types.js"
@@ -68,6 +65,7 @@ import { createConversationTreeWriterController, type ConversationTreeWriterCont
 import { registerLiveSessionControl } from "../../session/control/live-session-control.js"
 import { createWorkflowMemberInputs } from "./member-inputs.js"
 import { workflowMemberDelivery } from "./member-delivery.js"
+import { buildPriorAgentContext } from "./agent-prior-context.js"
 import { maxLLMCallsOf, type TurnBudget } from "../../../infra/definitions/turn-budget.js"
 
 const log = Log.create({ service: "workflow-agent" })
@@ -203,21 +201,6 @@ async function settleMember(resources: ChildExecutionResources, foreground: Retu
   try { await resources.settle() } catch (error) { failures.push(error) }
   try { await deactivate() } catch (error) { failures.push(error) }
   if (failures.length > 0) throw new AggregateError(failures, "Workflow member settlement failed")
-}
-
-/** Remove after 2027-04-13, with the restatement that uses it. */
-const RESTATED_BRIEF = "Your brief follows. It applies to all of the work above and to the rest of your work."
-
-async function buildContextCommittingContinuation(tree: ConversationTreeWriterController, allowAssistantTail = false): Promise<Awaited<ReturnType<ConversationTreeWriterController["buildContext"]>>> {
-  try {
-    return await tree.buildContext({ allowAssistantTail })
-  } catch (err) {
-    if (!(err instanceof AssistantPrefillSessionContextError)) throw err
-    // A resumed worker can be parked after an assistant wait marker, unlike
-    // chat paths that commit a fresh user turn before reading context.
-    await tree.commitSystemTurn(CONTINUATION_MESSAGES.unexpected_exit)
-    return await tree.buildContext()
-  }
 }
 
 export function createWorkerCallback(
@@ -408,49 +391,14 @@ export function createWorkerCallback(
     }
 
     const buildPriorContext = async (restoringWait: boolean): Promise<Awaited<ReturnType<typeof treeWriter.buildContext>>> => {
-      if (firstRun && !fresh) {
-        const rootId = await historicalWorkerTaskRootId(opts.projectionReader, workflowId, attempt.id, conversationId)
-        if (rootId) {
-          // This append closes an assistant-ended suffix itself, before the
-          // ordinary context builder can add an unexpected-exit nudge.
-          await treeWriter.commitSystemTurn(
-            `Recovered original task context, not a new request. Recorded operator instructions and completed work still apply.\n\n${userPrompt}`,
-            `workflow-task-recovery:${rootId}:${attempt.id}`,
-          )
-        }
-        // A reopened agent continues its failed attempt's conversation,
-        // which can end on its answer. The continuation says why it
-        // continues, before the context builder can add an unexpected-exit
-        // nudge, and its entry id commits it once per reopened attempt.
-        if (reopenedFailure !== undefined) await treeWriter.commitSystemTurn(reopenedContinuation(reopenedFailure), `workflow-reopen:${attempt.id}`)
-      }
-      let priorContext = await buildContextCommittingContinuation(treeWriter, restoringWait)
-      if (firstRun) {
-        if (!fresh) {
-          // An agent that a build before 2026-10-14 started held its brief in
-          // the system prompt, so its tree has no brief entry: restate the brief
-          // once. A tree that has the entry commits nothing. Remove after
-          // 2027-04-13.
-          if (task) {
-            await treeWriter.commitSystemTurn(`${RESTATED_BRIEF}\n\n${task}`, briefEntry)
-            priorContext = await treeWriter.buildContext()
-          }
-          // An agent a person interrupted and a restart then took down resumes
-          // here, in its own conversation. Its record states only the
-          // interrupt, so this resume records the continuation a live Resume
-          // records, and the agent goes on without its brief being seeded again.
-          if (!restoringWait && (await readChatTurnEndEvidence(opts.projectionReader, conversationId))?.turnEnd.end.reason === "paused" && agentInput.cut === undefined) {
-            await treeWriter.commitSystemTurn(CONTINUATION_MESSAGES.resumed)
-            priorContext = await treeWriter.buildContext()
-          }
-        }
-        if (await agentInput.adopt(treeWriter)) {
-          priorContext = await treeWriter.buildContext()
-        }
-        if (await privateInputs.adopt()) priorContext = await treeWriter.buildContext()
-        firstRun = false
-      }
-      return priorContext
+      const context = await buildPriorAgentContext({
+        tree: treeWriter, reader: opts.projectionReader, workflowId, attemptId: attempt.id, conversationId, briefEntry,
+        fresh, firstRun, restoringWait, userPrompt, task, reopenedFailure,
+        interruptPending: () => agentInput.cut !== undefined,
+        adopt: [() => agentInput.adopt(treeWriter), () => privateInputs.adopt()],
+      })
+      firstRun = false
+      return context
     }
 
     const busBridge = createRunnerBusBridge({ emit: emitAgent, sessionId })

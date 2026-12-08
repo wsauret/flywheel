@@ -8,13 +8,14 @@ import * as path from "node:path";
 //
 // Dated evidence records are point-in-time captures and are exempt: research
 // audits, QA runs, solved-problem writeups, audit reports, and kept experiment
-// charters describe the tree as it was, not as it is. Plans are exempt because they cite files the
-// plan will create.
+// charters describe the tree as it was, not as it is. Benchmark results are
+// captured run output, including copied task workspaces of other repositories,
+// not documents. Plans are exempt because they cite files the plan will create.
 //
 // The scan covers docs/, the benchmark findings in bench/findings/, and, where
 // the maintainer's private companion checkout exists, private/, whose release
 // playbooks are living documents too.
-const EXEMPT_DIRS = new Set(["research", "qa", "solutions", "audits", "plans", "experiments"]);
+const EXEMPT_DIRS = new Set(["research", "qa", "solutions", "audits", "plans", "experiments", "results"]);
 
 // Citations that intentionally do not resolve: placeholders and named
 // anti-pattern locations whose absence is the point.

@@ -149,9 +149,9 @@ describe.if(process.platform === "darwin")("chat A/B cell isolation", () => {
 
   it("points a cell's git at a global config that holds only the operator's identity", async () => {
     const root = realpathSync(temporaryDirectory("chat-ab-git-identity-"));
-    const identity: { readonly [key: string]: string } = { "user.name": "Operator Name\n", "user.email": "operator@example.test\n" };
+    const identity = new Map([["user.name", "Operator Name\n"], ["user.email", "operator@example.test\n"]]);
     const { run } = fakeOwnedCommandRunner((command) => Promise.resolve(ownedCommandResult(
-      command.includes("--git-common-dir") ? `${root}/.git\n` : command.includes("--global") ? identity[command.at(-1)!] ?? "" : "",
+      command.includes("--git-common-dir") ? `${root}/.git\n` : command.includes("--global") ? identity.get(command.at(-1)!) ?? "" : "",
     )));
     const isolation = await cellIsolation(root, root, run, { kind: "claude-code" });
     const tmp = join(root, "cell", "tmp");

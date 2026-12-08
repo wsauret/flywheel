@@ -28,7 +28,7 @@ test("installed owner migrations retain the historical semantic order across cat
     [85, "workflow child ownership"],
     [86, "workflow agent session ownership"], [87, "workflow agent session titles"],
     [90, "subagent prompts"],
-    [100, "memory facts"],
+    [100, "memory facts v4"],
     [110, "skill reach"],
   ])
 })

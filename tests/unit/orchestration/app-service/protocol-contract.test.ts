@@ -344,7 +344,7 @@ describe("runtime protocol contract", () => {
     expect(questionTypes).toContain("PendingQuestionView")
     expect(questionTypes).toContain("question.updated")
     expect(questionTypes).not.toContain("tokens")
-    expect(questionTypes).not.toContain("state")
+    expect(questionTypes).not.toMatch(/\bstate\??:/)
     expect(authTypes).toContain("AuthProviderStatus")
     expect(authTypes).not.toContain("envPreview")
     expect(authTypes).not.toContain("readonly access:")

@@ -291,9 +291,9 @@ const sentencesOf = (text: string): string[] => text
   .map((sentence) => sentence.replace(/^[-*\d.\s]+/, "").replace(/\s+/g, " ").trim())
   .filter((sentence) => sentence.split(" ").length >= 6);
 
-// The single-question shorthand of ask_user shares its option subschema and its header field with `questions[]`, so
-// each renders under both question shapes; removing the copy needs a schema-shape change.
-const SHARED_QUESTION_FIELD_HOMES = new Set(["tool ask_user field options,tool ask_user field questions", "tool ask_user field header,tool ask_user field questions"]);
+// The single-question shorthand of ask_user shares its option subschema and its header and image fields with
+// `questions[]`, so each renders under both question shapes; removing the copy needs a schema-shape change.
+const SHARED_QUESTION_FIELD_HOMES = new Set(["tool ask_user field options,tool ask_user field questions", "tool ask_user field header,tool ask_user field questions", "tool ask_user field image,tool ask_user field questions"]);
 const exempt = (homes: ReadonlySet<string>): boolean => SHARED_QUESTION_FIELD_HOMES.has([...homes].toSorted().join(","));
 // Every short-form tool's one line ends with the same call hint, because each line must stand alone (ARCH-CONTEXT-038).
 const SHORT_FORM_HINT = "Call with {} to read its full contract first.";

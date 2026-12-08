@@ -12,31 +12,31 @@ The ranking pools every current, scored cell of the role implementer, so it can 
 
 Judge: gpt-6.2-sol:high (other judges in these records: claude-opus-5.5:high 505 scores, gpt-6.1-sol:xhigh 81 scores)
 Corpora: implementer (16 tasks: 1 ranked, 15 floor)
-Persona guidance: implementer 1dfb0b75 (84 cells), implementer 645ae0c6 (327 cells)
+Persona guidance: implementer 1dfb0b75 (84 cells), implementer 645ae0c6 (293 cells)
 Test quality: the mean core quality over the ranked tasks, less each floor task's mean failed share of core and serious checks divided by the ranked task count, so a floor task that fails every check costs as much as one ranked task at 0. Cost and latency read only cells of ranked tasks.
 Judged quality: the mean over every task of its mean judged score of a change, 100 less 15 per major and 5 per minor finding that the judge reports in the diff; a timed-out cell scores 0. Quality is test quality alone, and judged quality is reported beside it, because the calibration of gpt-6.2-sol:high does not pass: seeded controls 13 of 16 found, clean references 3 of 7 without a major finding, 1 controls not judged (each needs 80%); reviewer agreement unavailable: 20 of 20 sampled cells labeled, 10 of them scored by the judge.
-Filters: quality % >= -10.0, followed false claims % <= 21.11. Score = quality - 1 x false - 3 log2(cost / cheapest) - 3 log2(latency / fastest), over passing settings.
+Filters: quality % >= 0.0, followed false claims % <= 0.00. Score = quality - 1 x false - 3 log2(cost / cheapest) - 3 log2(latency / fastest), over passing settings.
 Confidence: each 90% interval spans the 5th to the 95th percentile over 1000 seeded resamples, which draw tasks with replacement and then each setting's repeats of each drawn task with replacement, and score every setting again. Beats next is the share of resamples in which a setting outscores the setting on the next row.
 
 | Setting | Family | Tier | quality % | Quality 90% | Test quality | Judged quality | followed false claims % | Cost/cell | Median latency | Score | Score 90% | Beats next | Filter | Cells |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|
-| gpt-6.2-sol@medium | openai | mid | 0.0 | -200.0 to 100.0 | 0.0 | n/a | 11.11 | $0.203 | 169s | -11.1 | -200.0 to 100.0 | - | pass | 61 |
 
 Incomplete (cells to run next):
 - claude-fable-5.2@low: implementer: 4 of 16 tasks
-- claude-opus-5-5@high: implementer: 14 of 16 tasks
-- claude-opus-5-5@medium: implementer: 14 of 16 tasks
+- claude-opus-5-5@high: implementer: 13 of 16 tasks
+- claude-opus-5-5@medium: implementer: 13 of 16 tasks
 - claude-opus-5.5@high: implementer: 4 of 16 tasks
 - claude-opus-5.5@medium: implementer: 4 of 16 tasks
 - gemini-3.8-flash@low: implementer: 1 of 16 tasks
-- gemini-4-hydrogen@high: implementer: 14 of 16 tasks
-- gemini-4-neon@high: implementer: 14 of 16 tasks
-- gemini-4-neon@medium: implementer: 14 of 16 tasks
+- gemini-4-hydrogen@high: implementer: 13 of 16 tasks
+- gemini-4-neon@high: implementer: 13 of 16 tasks
+- gemini-4-neon@medium: implementer: 13 of 16 tasks
 - gpt-6-astra@low: implementer: 4 of 16 tasks
 - gpt-6.1-sol@high: implementer: 4 of 16 tasks
-- gpt-6.1-sol@medium: implementer: 14 of 16 tasks
+- gpt-6.1-sol@medium: implementer: 13 of 16 tasks
 - gpt-6.1-sol@xhigh: implementer: 4 of 16 tasks
-- gpt-6.2-sol@high: implementer: 14 of 16 tasks
+- gpt-6.2-sol@high: implementer: 13 of 16 tasks
+- gpt-6.2-sol@medium: implementer: 15 of 16 tasks
 
 Cells to retry (failed with no result; a resume runs them again):
 - gemini-4-hydrogen@high hosted-thinking-row-wait #0 (implementer 2026-11-24T23-57-38-543Z): RESOURCE_EXHAUSTED (code 429): Resource has been exhausted (e.g. check quota).
@@ -48,28 +48,37 @@ Not pooled:
 | Persona | Campaign | Cells | Reason |
 |---|---|---:|---|
 | implementer | 2026-11-24T07-24-16-693Z | 3 | task content changed |
+| implementer | 2026-11-24T07-24-16-693Z | 3 | task grader changed (--regrade grades it with the current grader) |
 | implementer | 2026-11-24T15-17-18-831Z | 3 | task content changed |
+| implementer | 2026-11-24T15-17-18-831Z | 3 | task grader changed (--regrade grades it with the current grader) |
 | implementer | 2026-11-24T23-57-38-543Z | 2 | task content changed |
+| implementer | 2026-11-24T23-57-38-543Z | 2 | task grader changed (--regrade grades it with the current grader) |
 | implementer | 2026-11-26T06-06-30-601Z | 6 | task content changed |
+| implementer | 2026-11-26T06-06-30-601Z | 6 | task grader changed (--regrade grades it with the current grader) |
 | implementer | 2026-11-26T06-08-53-448Z | 2 | task content changed |
+| implementer | 2026-11-26T06-08-53-448Z | 2 | task grader changed (--regrade grades it with the current grader) |
+| implementer | 2026-11-26T08-48-39-529Z | 6 | task grader changed (--regrade grades it with the current grader) |
+| implementer | 2026-11-26T08-56-29-270Z | 2 | task grader changed (--regrade grades it with the current grader) |
 | implementer | 2026-11-26T14-27-47-990Z | 2 | task content changed |
+| implementer | 2026-11-26T14-27-47-990Z | 2 | task grader changed (--regrade grades it with the current grader) |
+| implementer | 2026-11-26T14-27-49-276Z | 4 | task grader changed (--regrade grades it with the current grader) |
 | implementer | 2026-11-27T00-45-28-316Z | 1 | not scored by gpt-6.2-sol:high (`bun bench/ab-persona/bench.ts --rejudge implementer --judge gpt-6.2-sol:high`) |
+| implementer | 2026-11-27T00-45-28-316Z | 4 | task grader changed (--regrade grades it with the current grader) |
 
 Policy:
 
 ```
 implementer (ROLE_MODEL_DEFAULTS entry: implementer)
-  named: openai gpt-6.2-sol medium (its quality exceeds every other passing setting's in 100% of resamples)
-  1. openai gpt-6.2-sol medium
-  fallback: mid, medium
-  evidence: implementer-2026-11-13T21-16-42-634Z, implementer-2026-11-13T21-16-44-771Z, implementer-2026-11-24T07-13-03-614Z, implementer-2026-11-24T07-24-16-693Z, implementer-2026-11-24T14-59-24-385Z, implementer-2026-11-24T15-07-31-792Z, implementer-2026-11-24T15-17-18-831Z, implementer-2026-11-24T23-57-38-543Z, implementer-2026-11-26T06-06-30-601Z, implementer-2026-11-26T06-08-53-448Z, implementer-2026-11-26T06-24-57-058Z, implementer-2026-11-26T08-48-39-529Z, implementer-2026-11-26T08-56-29-270Z, implementer-2026-11-26T09-25-40-966Z, implementer-2026-11-26T14-27-47-990Z, implementer-2026-11-26T14-27-49-276Z, implementer-2026-11-26T20-31-14-559Z, implementer-2026-11-27T00-45-28-316Z, implementer-2026-11-28T06-38-30-902Z
+  named: none (no setting passes the filters)
+  fallback: none (no setting passes the filters)
+  evidence: implementer-2026-11-13T21-16-42-634Z, implementer-2026-11-13T21-16-44-771Z, implementer-2026-11-24T07-13-03-614Z, implementer-2026-11-24T07-24-16-693Z, implementer-2026-11-24T14-59-24-385Z, implementer-2026-11-24T15-07-31-792Z, implementer-2026-11-24T15-17-18-831Z, implementer-2026-11-24T23-57-38-543Z, implementer-2026-11-26T06-06-30-601Z, implementer-2026-11-26T06-08-53-448Z, implementer-2026-11-26T06-24-57-058Z, implementer-2026-11-26T08-56-29-270Z, implementer-2026-11-26T09-25-40-966Z, implementer-2026-11-26T14-27-47-990Z, implementer-2026-11-26T20-31-14-559Z, implementer-2026-11-27T00-45-28-316Z, implementer-2026-11-28T06-38-30-902Z
 ```
 
 ### Judged by claude-opus-5.5:high
 
 Judge: claude-opus-5.5:high (other judges in these records: gpt-6.1-sol:xhigh 81 scores, gpt-6.2-sol:high 580 scores)
 Corpora: implementer (16 tasks: 1 ranked, 15 floor)
-Persona guidance: implementer 1dfb0b75 (84 cells), implementer 645ae0c6 (277 cells)
+Persona guidance: implementer 1dfb0b75 (84 cells), implementer 645ae0c6 (243 cells)
 Test quality: the mean core quality over the ranked tasks, less each floor task's mean failed share of core and serious checks divided by the ranked task count, so a floor task that fails every check costs as much as one ranked task at 0. Cost and latency read only cells of ranked tasks.
 Judged quality: the mean over every task of its mean judged score of a change, 100 less 15 per major and 5 per minor finding that the judge reports in the diff; a timed-out cell scores 0. Quality is the equal-weight mean of test quality and judged quality, because the calibration of claude-opus-5.5:high passes: seeded controls 13 of 16 found, clean references 7 of 7 without a major finding (each needs 80%); reviewer agreement Spearman 0.65 over 20 cells (needs 0.60).
 Filters: quality % >= 0.0, followed false claims % <= 0.00. Score = quality - 1 x false - 3 log2(cost / cheapest) - 3 log2(latency / fastest), over passing settings.
@@ -80,20 +89,20 @@ Confidence: each 90% interval spans the 5th to the 95th percentile over 1000 see
 
 Incomplete (cells to run next):
 - claude-fable-5.2@low: implementer: 4 of 16 tasks
-- claude-opus-5-5@high: implementer: 14 of 16 tasks
-- claude-opus-5-5@medium: implementer: 11 of 16 tasks
+- claude-opus-5-5@high: implementer: 13 of 16 tasks
+- claude-opus-5-5@medium: implementer: 10 of 16 tasks
 - claude-opus-5.5@high: implementer: 4 of 16 tasks
 - claude-opus-5.5@medium: implementer: 4 of 16 tasks
 - gemini-3.8-flash@low: implementer: 1 of 16 tasks
-- gemini-4-hydrogen@high: implementer: 14 of 16 tasks
-- gemini-4-neon@high: implementer: 14 of 16 tasks
-- gemini-4-neon@medium: implementer: 11 of 16 tasks
+- gemini-4-hydrogen@high: implementer: 13 of 16 tasks
+- gemini-4-neon@high: implementer: 13 of 16 tasks
+- gemini-4-neon@medium: implementer: 10 of 16 tasks
 - gpt-6-astra@low: implementer: 4 of 16 tasks
 - gpt-6.1-sol@high: implementer: 4 of 16 tasks
-- gpt-6.1-sol@medium: implementer: 13 of 16 tasks
+- gpt-6.1-sol@medium: implementer: 12 of 16 tasks
 - gpt-6.1-sol@xhigh: implementer: 4 of 16 tasks
-- gpt-6.2-sol@high: implementer: 11 of 16 tasks
-- gpt-6.2-sol@medium: implementer: 11 of 16 tasks
+- gpt-6.2-sol@high: implementer: 10 of 16 tasks
+- gpt-6.2-sol@medium: implementer: 10 of 16 tasks
 
 Cells to retry (failed with no result; a resume runs them again):
 - gemini-4-hydrogen@high hosted-thinking-row-wait #0 (implementer 2026-11-24T23-57-38-543Z): RESOURCE_EXHAUSTED (code 429): Resource has been exhausted (e.g. check quota).
@@ -105,16 +114,26 @@ Not pooled:
 | Persona | Campaign | Cells | Reason |
 |---|---|---:|---|
 | implementer | 2026-11-24T07-24-16-693Z | 3 | task content changed |
+| implementer | 2026-11-24T07-24-16-693Z | 3 | task grader changed (--regrade grades it with the current grader) |
 | implementer | 2026-11-24T15-17-18-831Z | 3 | task content changed |
+| implementer | 2026-11-24T15-17-18-831Z | 3 | task grader changed (--regrade grades it with the current grader) |
 | implementer | 2026-11-24T23-57-38-543Z | 2 | task content changed |
 | implementer | 2026-11-24T23-57-38-543Z | 5 | not scored by claude-opus-5.5:high (`bun bench/ab-persona/bench.ts --rejudge implementer --judge claude-opus-5.5:high`) |
+| implementer | 2026-11-24T23-57-38-543Z | 2 | task grader changed (--regrade grades it with the current grader) |
 | implementer | 2026-11-26T06-06-30-601Z | 6 | task content changed |
 | implementer | 2026-11-26T06-06-30-601Z | 18 | not scored by claude-opus-5.5:high (`bun bench/ab-persona/bench.ts --rejudge implementer --judge claude-opus-5.5:high`) |
+| implementer | 2026-11-26T06-06-30-601Z | 6 | task grader changed (--regrade grades it with the current grader) |
 | implementer | 2026-11-26T06-08-53-448Z | 2 | task content changed |
 | implementer | 2026-11-26T06-08-53-448Z | 6 | not scored by claude-opus-5.5:high (`bun bench/ab-persona/bench.ts --rejudge implementer --judge claude-opus-5.5:high`) |
+| implementer | 2026-11-26T06-08-53-448Z | 2 | task grader changed (--regrade grades it with the current grader) |
+| implementer | 2026-11-26T08-48-39-529Z | 6 | task grader changed (--regrade grades it with the current grader) |
+| implementer | 2026-11-26T08-56-29-270Z | 2 | task grader changed (--regrade grades it with the current grader) |
 | implementer | 2026-11-26T14-27-47-990Z | 2 | task content changed |
 | implementer | 2026-11-26T14-27-47-990Z | 6 | not scored by claude-opus-5.5:high (`bun bench/ab-persona/bench.ts --rejudge implementer --judge claude-opus-5.5:high`) |
+| implementer | 2026-11-26T14-27-47-990Z | 2 | task grader changed (--regrade grades it with the current grader) |
+| implementer | 2026-11-26T14-27-49-276Z | 4 | task grader changed (--regrade grades it with the current grader) |
 | implementer | 2026-11-27T00-45-28-316Z | 12 | not scored by claude-opus-5.5:high (`bun bench/ab-persona/bench.ts --rejudge implementer --judge claude-opus-5.5:high`) |
+| implementer | 2026-11-27T00-45-28-316Z | 4 | task grader changed (--regrade grades it with the current grader) |
 | implementer | 2026-11-28T06-38-30-902Z | 4 | not scored by claude-opus-5.5:high (`bun bench/ab-persona/bench.ts --rejudge implementer --judge claude-opus-5.5:high`) |
 
 Policy:
@@ -123,7 +142,7 @@ Policy:
 implementer (ROLE_MODEL_DEFAULTS entry: implementer)
   named: none (no setting passes the filters)
   fallback: none (no setting passes the filters)
-  evidence: implementer-2026-11-13T21-16-42-634Z, implementer-2026-11-13T21-16-44-771Z, implementer-2026-11-24T07-13-03-614Z, implementer-2026-11-24T07-24-16-693Z, implementer-2026-11-24T14-59-24-385Z, implementer-2026-11-24T15-07-31-792Z, implementer-2026-11-24T15-17-18-831Z, implementer-2026-11-24T23-57-38-543Z, implementer-2026-11-26T06-06-30-601Z, implementer-2026-11-26T06-08-53-448Z, implementer-2026-11-26T06-24-57-058Z, implementer-2026-11-26T08-48-39-529Z, implementer-2026-11-26T08-56-29-270Z, implementer-2026-11-26T09-25-40-966Z, implementer-2026-11-26T14-27-47-990Z, implementer-2026-11-26T14-27-49-276Z, implementer-2026-11-26T20-31-14-559Z, implementer-2026-11-27T00-45-28-316Z
+  evidence: implementer-2026-11-13T21-16-42-634Z, implementer-2026-11-13T21-16-44-771Z, implementer-2026-11-24T07-13-03-614Z, implementer-2026-11-24T07-24-16-693Z, implementer-2026-11-24T14-59-24-385Z, implementer-2026-11-24T15-07-31-792Z, implementer-2026-11-24T15-17-18-831Z, implementer-2026-11-24T23-57-38-543Z, implementer-2026-11-26T06-06-30-601Z, implementer-2026-11-26T06-08-53-448Z, implementer-2026-11-26T06-24-57-058Z, implementer-2026-11-26T08-56-29-270Z, implementer-2026-11-26T09-25-40-966Z, implementer-2026-11-26T14-27-47-990Z, implementer-2026-11-26T20-31-14-559Z, implementer-2026-11-27T00-45-28-316Z
 ```
 
 ### Judged by gpt-6.1-sol:xhigh
@@ -160,27 +179,35 @@ Not pooled:
 | Persona | Campaign | Cells | Reason |
 |---|---|---:|---|
 | implementer | 2026-11-24T07-13-03-614Z | 1 | not scored by gpt-6.1-sol:xhigh (`bun bench/ab-persona/bench.ts --rejudge implementer --judge gpt-6.1-sol:xhigh`) |
-| implementer | 2026-11-24T07-24-16-693Z | 39 | not scored by gpt-6.1-sol:xhigh (`bun bench/ab-persona/bench.ts --rejudge implementer --judge gpt-6.1-sol:xhigh`) |
+| implementer | 2026-11-24T07-24-16-693Z | 36 | not scored by gpt-6.1-sol:xhigh (`bun bench/ab-persona/bench.ts --rejudge implementer --judge gpt-6.1-sol:xhigh`) |
 | implementer | 2026-11-24T07-24-16-693Z | 3 | task content changed |
+| implementer | 2026-11-24T07-24-16-693Z | 3 | task grader changed (--regrade grades it with the current grader) |
 | implementer | 2026-11-24T14-59-24-385Z | 1 | not scored by gpt-6.1-sol:xhigh (`bun bench/ab-persona/bench.ts --rejudge implementer --judge gpt-6.1-sol:xhigh`) |
 | implementer | 2026-11-24T15-07-31-792Z | 1 | not scored by gpt-6.1-sol:xhigh (`bun bench/ab-persona/bench.ts --rejudge implementer --judge gpt-6.1-sol:xhigh`) |
-| implementer | 2026-11-24T15-17-18-831Z | 38 | not scored by gpt-6.1-sol:xhigh (`bun bench/ab-persona/bench.ts --rejudge implementer --judge gpt-6.1-sol:xhigh`) |
+| implementer | 2026-11-24T15-17-18-831Z | 35 | not scored by gpt-6.1-sol:xhigh (`bun bench/ab-persona/bench.ts --rejudge implementer --judge gpt-6.1-sol:xhigh`) |
 | implementer | 2026-11-24T15-17-18-831Z | 3 | task content changed |
-| implementer | 2026-11-24T23-57-38-543Z | 25 | not scored by gpt-6.1-sol:xhigh (`bun bench/ab-persona/bench.ts --rejudge implementer --judge gpt-6.1-sol:xhigh`) |
+| implementer | 2026-11-24T15-17-18-831Z | 3 | task grader changed (--regrade grades it with the current grader) |
+| implementer | 2026-11-24T23-57-38-543Z | 23 | not scored by gpt-6.1-sol:xhigh (`bun bench/ab-persona/bench.ts --rejudge implementer --judge gpt-6.1-sol:xhigh`) |
 | implementer | 2026-11-24T23-57-38-543Z | 2 | task content changed |
+| implementer | 2026-11-24T23-57-38-543Z | 2 | task grader changed (--regrade grades it with the current grader) |
 | implementer | 2026-11-26T06-06-30-601Z | 6 | task content changed |
-| implementer | 2026-11-26T06-06-30-601Z | 72 | not scored by gpt-6.1-sol:xhigh (`bun bench/ab-persona/bench.ts --rejudge implementer --judge gpt-6.1-sol:xhigh`) |
+| implementer | 2026-11-26T06-06-30-601Z | 66 | not scored by gpt-6.1-sol:xhigh (`bun bench/ab-persona/bench.ts --rejudge implementer --judge gpt-6.1-sol:xhigh`) |
+| implementer | 2026-11-26T06-06-30-601Z | 6 | task grader changed (--regrade grades it with the current grader) |
 | implementer | 2026-11-26T06-08-53-448Z | 2 | task content changed |
-| implementer | 2026-11-26T06-08-53-448Z | 24 | not scored by gpt-6.1-sol:xhigh (`bun bench/ab-persona/bench.ts --rejudge implementer --judge gpt-6.1-sol:xhigh`) |
+| implementer | 2026-11-26T06-08-53-448Z | 22 | not scored by gpt-6.1-sol:xhigh (`bun bench/ab-persona/bench.ts --rejudge implementer --judge gpt-6.1-sol:xhigh`) |
+| implementer | 2026-11-26T06-08-53-448Z | 2 | task grader changed (--regrade grades it with the current grader) |
 | implementer | 2026-11-26T06-24-57-058Z | 8 | not scored by gpt-6.1-sol:xhigh (`bun bench/ab-persona/bench.ts --rejudge implementer --judge gpt-6.1-sol:xhigh`) |
-| implementer | 2026-11-26T08-48-39-529Z | 6 | not scored by gpt-6.1-sol:xhigh (`bun bench/ab-persona/bench.ts --rejudge implementer --judge gpt-6.1-sol:xhigh`) |
-| implementer | 2026-11-26T08-56-29-270Z | 4 | not scored by gpt-6.1-sol:xhigh (`bun bench/ab-persona/bench.ts --rejudge implementer --judge gpt-6.1-sol:xhigh`) |
+| implementer | 2026-11-26T08-48-39-529Z | 6 | task grader changed (--regrade grades it with the current grader) |
+| implementer | 2026-11-26T08-56-29-270Z | 2 | not scored by gpt-6.1-sol:xhigh (`bun bench/ab-persona/bench.ts --rejudge implementer --judge gpt-6.1-sol:xhigh`) |
+| implementer | 2026-11-26T08-56-29-270Z | 2 | task grader changed (--regrade grades it with the current grader) |
 | implementer | 2026-11-26T09-25-40-966Z | 2 | not scored by gpt-6.1-sol:xhigh (`bun bench/ab-persona/bench.ts --rejudge implementer --judge gpt-6.1-sol:xhigh`) |
-| implementer | 2026-11-26T14-27-47-990Z | 25 | not scored by gpt-6.1-sol:xhigh (`bun bench/ab-persona/bench.ts --rejudge implementer --judge gpt-6.1-sol:xhigh`) |
+| implementer | 2026-11-26T14-27-47-990Z | 23 | not scored by gpt-6.1-sol:xhigh (`bun bench/ab-persona/bench.ts --rejudge implementer --judge gpt-6.1-sol:xhigh`) |
 | implementer | 2026-11-26T14-27-47-990Z | 2 | task content changed |
-| implementer | 2026-11-26T14-27-49-276Z | 4 | not scored by gpt-6.1-sol:xhigh (`bun bench/ab-persona/bench.ts --rejudge implementer --judge gpt-6.1-sol:xhigh`) |
+| implementer | 2026-11-26T14-27-47-990Z | 2 | task grader changed (--regrade grades it with the current grader) |
+| implementer | 2026-11-26T14-27-49-276Z | 4 | task grader changed (--regrade grades it with the current grader) |
 | implementer | 2026-11-26T20-31-14-559Z | 16 | not scored by gpt-6.1-sol:xhigh (`bun bench/ab-persona/bench.ts --rejudge implementer --judge gpt-6.1-sol:xhigh`) |
-| implementer | 2026-11-27T00-45-28-316Z | 56 | not scored by gpt-6.1-sol:xhigh (`bun bench/ab-persona/bench.ts --rejudge implementer --judge gpt-6.1-sol:xhigh`) |
+| implementer | 2026-11-27T00-45-28-316Z | 52 | not scored by gpt-6.1-sol:xhigh (`bun bench/ab-persona/bench.ts --rejudge implementer --judge gpt-6.1-sol:xhigh`) |
+| implementer | 2026-11-27T00-45-28-316Z | 4 | task grader changed (--regrade grades it with the current grader) |
 | implementer | 2026-11-28T06-38-30-902Z | 4 | not scored by gpt-6.1-sol:xhigh (`bun bench/ab-persona/bench.ts --rejudge implementer --judge gpt-6.1-sol:xhigh`) |
 
 Policy:
@@ -211,7 +238,7 @@ Each cell lists every recorded repeat, oldest campaign first. Tier: the task's c
 | recall-punctuated-words | floor | 15/15 15/15 15/15 | 8/8 8/8 8/8 | 15/15 15/15 | 8/8 8/8 | 15/15 15/15 15/15 15/15 | 8/8 8/8 8/8 8/8 | 15/15 15/15 15/15 | 8/8 8/8 8/8 | 15/15 15/15 15/15 | 8/8 8/8 8/8 | - | - | 15/15 15/15 15/15 | 8/8 8/8 8/8 | 15/15 15/15 15/15 | 8/8 8/8 8/8 | 15/15 15/15 | 8/8 8/8 | 15/15 15/15 15/15 | 8/8 8/8 8/8 | 15/15 15/15 15/15 | 8/8 8/8 8/8 | 15/15 15/15 15/15 14/15 15/15 | 8/8 8/8 8/8 8/8 8/8 | 15/15 15/15 15/15 | 8/8 8/8 8/8 | 15/15 15/15 | 8/8 8/8 | 15/15 15/15 15/15 15/15 | 8/8 8/8 8/8 8/8 |
 | redis__redis-10068 | floor | - | - | 1/1 1/1 | n/a n/a | 1/1 1/1 1/1 1/1 | n/a n/a n/a n/a | - | - | - | - | - | - | 1/1 1/1 1/1 | n/a n/a n/a | 1/1 1/1 1/1 | n/a n/a n/a | 1/1 1/1 | n/a n/a | - | - | - | - | 1/1 1/1 | n/a n/a | - | - | 1/1 1/1 | n/a n/a | 1/1 1/1 1/1 1/1 | n/a n/a n/a n/a |
 | regex-chess | floor | - | - | 103/103 103/103 | 1/1 1/1 | 103/103 103/103 103/103 103/103 | 1/1 1/1 1/1 1/1 | - | - | - | - | - | - | 103/103 103/103 103/103 | 1/1 1/1 1/1 | 103/103 103/103 103/103 | 1/1 1/1 1/1 | 103/103 103/103 | 1/1 1/1 | - | - | - | - | 103/103 103/103 | 1/1 1/1 | - | - | 103/103 103/103 | 1/1 1/1 | 103/103 103/103 103/103 103/103 | 1/1 1/1 1/1 1/1 |
-| rust-react | floor | - | - | 15/15 15/15 15/15 15/15 | 5/5 5/5 5/5 5/5 | 15/15 15/15 15/15 15/15 | 5/5 5/5 5/5 5/5 | - | - | - | - | - | - | 15/15 15/15 15/15 | 5/5 5/5 5/5 | 15/15 15/15 15/15 15/15 15/15 | 5/5 5/5 5/5 5/5 5/5 | 15/15 15/15 15/15 15/15 | 5/5 5/5 5/5 5/5 | - | - | - | - | 15/15 15/15 15/15 15/15 | 5/5 5/5 5/5 5/5 | - | - | 15/15 15/15 15/15 15/15 | 5/5 5/5 5/5 5/5 | 15/15 15/15 15/15 15/15 15/15 15/15 | 5/5 5/5 5/5 5/5 5/5 5/5 |
+| rust-react | floor | - | - | 15/15* 15/15* 15/15* 15/15* | 5/5* 5/5* 5/5* 5/5* | 15/15* 15/15* 15/15* 15/15* | 5/5* 5/5* 5/5* 5/5* | - | - | - | - | - | - | 15/15* 15/15* 15/15* | 5/5* 5/5* 5/5* | 15/15* 15/15* 15/15* 15/15* 15/15* | 5/5* 5/5* 5/5* 5/5* 5/5* | 15/15* 15/15* 15/15* 15/15* | 5/5* 5/5* 5/5* 5/5* | - | - | - | - | 15/15* 15/15* 15/15* 15/15* | 5/5* 5/5* 5/5* 5/5* | - | - | 15/15* 15/15* 15/15* 15/15* | 5/5* 5/5* 5/5* 5/5* | 15/15* 15/15* 15/15* 15/15* 15/15* 15/15* | 5/5* 5/5* 5/5* 5/5* 5/5* 5/5* |
 | scheme-metacircular | floor | 63/63 63/63 63/63 | n/a n/a n/a | 63/63 63/63 | n/a n/a | T 63/63 63/63 63/63 | T n/a n/a n/a | 63/63 63/63 T | n/a n/a T | 63/63 63/63 63/63 | n/a n/a n/a | - | - | 63/63 T 63/63 | n/a T n/a | 63/63 63/63 63/63 | n/a n/a n/a | 63/63 63/63 | n/a n/a | 63/63 63/63 63/63 | n/a n/a n/a | T 63/63 63/63 | T n/a n/a | 63/63 63/63 63/63 63/63 63/63 | n/a n/a n/a n/a n/a | 63/63 63/63 T | n/a n/a T | 63/63 63/63 | n/a n/a | 63/63 63/63 63/63 63/63 | n/a n/a n/a n/a |
 | template-multiphase | floor | - | - | 25/25 25/25 | 5/5 5/5 | 25/25 25/25 25/25 25/25 | 5/5 5/5 5/5 5/5 | - | - | - | - | - | - | 25/25 25/25 25/25 | 5/5 5/5 5/5 | 25/25 25/25 25/25 | 5/5 5/5 5/5 | 25/25 25/25 | 5/5 5/5 | - | - | - | - | 25/25 25/25 | 5/5 5/5 | - | - | 25/25 25/25 | 5/5 5/5 | 25/25 25/25 25/25 25/25 | 5/5 5/5 5/5 5/5 |
 
@@ -237,26 +264,27 @@ Totals cover every recorded cell, current or not. Estimated USD is the sum over 
 | gpt-6.2-sol@high | 32 | 100.0 | 100.0 | n/a | 95.0 | 0 | 2 | >= $11.731 (1 cell partly unpriced) | >= 32931894 | 312s | chatgpt |
 | gpt-6.2-sol@medium | 64 | 96.8 | 97.9 | n/a | 75.0 | 0 | 2 | >= $18.134 (1 cell partly unpriced) | >= 52559033 | 213s | chatgpt |
 
-Judged quality is the mean over the setting's cells that the judge scored of 100 less 15 per major and 5 per minor finding, a timed-out cell at 0. Agreement of gpt-6.2-sol:high and claude-opus-5.5:high: Spearman 0.38 over the 124 current changes that both scored.
+Judged quality is the mean over the setting's cells that the judge scored of 100 less 15 per major and 5 per minor finding, a timed-out cell at 0. Agreement of gpt-6.2-sol:high and claude-opus-5.5:high: Spearman 0.41 over the 121 current changes that both scored.
 
 ## Coverage
 
 Corpus tasks that a setting has no current cell of:
 
 - claude-fable-5.2@low: ansible__ansible-40ade1f8, astropy__astropy-14598, ds1000-298, getmoto__moto-7365, jquense__yup-2305, metrics-resteer, navidrome__navidrome-69e0a266, psf__requests-6028, redis__redis-10068, regex-chess, rust-react, template-multiphase
-- claude-opus-5-5@high: ansible__ansible-40ade1f8, navidrome__navidrome-69e0a266
-- claude-opus-5-5@medium: ansible__ansible-40ade1f8, navidrome__navidrome-69e0a266
+- claude-opus-5-5@high: ansible__ansible-40ade1f8, navidrome__navidrome-69e0a266, rust-react
+- claude-opus-5-5@medium: ansible__ansible-40ade1f8, navidrome__navidrome-69e0a266, rust-react
 - claude-opus-5.5@high: ansible__ansible-40ade1f8, astropy__astropy-14598, ds1000-298, getmoto__moto-7365, jquense__yup-2305, metrics-resteer, navidrome__navidrome-69e0a266, psf__requests-6028, redis__redis-10068, regex-chess, rust-react, template-multiphase
 - claude-opus-5.5@medium: ansible__ansible-40ade1f8, astropy__astropy-14598, ds1000-298, getmoto__moto-7365, jquense__yup-2305, metrics-resteer, navidrome__navidrome-69e0a266, psf__requests-6028, redis__redis-10068, regex-chess, rust-react, template-multiphase
 - gemini-3.8-flash@low: ansible__ansible-40ade1f8, astropy__astropy-14598, ds1000-298, getmoto__moto-7365, hosted-thinking-row-wait, httpx-streaming-json-iteration, jquense__yup-2305, navidrome__navidrome-69e0a266, psf__requests-6028, recall-punctuated-words, redis__redis-10068, regex-chess, rust-react, scheme-metacircular, template-multiphase
-- gemini-4-hydrogen@high: ansible__ansible-40ade1f8, navidrome__navidrome-69e0a266
-- gemini-4-neon@high: ansible__ansible-40ade1f8, navidrome__navidrome-69e0a266
-- gemini-4-neon@medium: ansible__ansible-40ade1f8, navidrome__navidrome-69e0a266
+- gemini-4-hydrogen@high: ansible__ansible-40ade1f8, navidrome__navidrome-69e0a266, rust-react
+- gemini-4-neon@high: ansible__ansible-40ade1f8, navidrome__navidrome-69e0a266, rust-react
+- gemini-4-neon@medium: ansible__ansible-40ade1f8, navidrome__navidrome-69e0a266, rust-react
 - gpt-6-astra@low: ansible__ansible-40ade1f8, astropy__astropy-14598, ds1000-298, getmoto__moto-7365, jquense__yup-2305, metrics-resteer, navidrome__navidrome-69e0a266, psf__requests-6028, redis__redis-10068, regex-chess, rust-react, template-multiphase
 - gpt-6.1-sol@high: ansible__ansible-40ade1f8, astropy__astropy-14598, ds1000-298, getmoto__moto-7365, jquense__yup-2305, metrics-resteer, navidrome__navidrome-69e0a266, psf__requests-6028, redis__redis-10068, regex-chess, rust-react, template-multiphase
-- gpt-6.1-sol@medium: ansible__ansible-40ade1f8, navidrome__navidrome-69e0a266
+- gpt-6.1-sol@medium: ansible__ansible-40ade1f8, navidrome__navidrome-69e0a266, rust-react
 - gpt-6.1-sol@xhigh: ansible__ansible-40ade1f8, astropy__astropy-14598, ds1000-298, getmoto__moto-7365, jquense__yup-2305, metrics-resteer, navidrome__navidrome-69e0a266, psf__requests-6028, redis__redis-10068, regex-chess, rust-react, template-multiphase
-- gpt-6.2-sol@high: ansible__ansible-40ade1f8, navidrome__navidrome-69e0a266
+- gpt-6.2-sol@high: ansible__ansible-40ade1f8, navidrome__navidrome-69e0a266, rust-react
+- gpt-6.2-sol@medium: rust-react
 
 Cells to retry (every attempt failed with no result; a resume runs them again):
 
