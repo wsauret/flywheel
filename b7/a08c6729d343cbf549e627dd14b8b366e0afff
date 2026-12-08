@@ -1,0 +1,40 @@
+scripts/aggregate-read-allowlist.ts
+  h_4b47e9e4a8b456 64-65
+scripts/architecture-allowlist.ts
+  h_4b47e9e4a8b456 32
+src/orchestration/modules/workflows/history/aggregate-watch.ts
+  h_4b47e9e4a8b456 1-64
+src/orchestration/modules/workflows/history/final-cards.ts
+  h_4b47e9e4a8b456 1-162
+src/orchestration/modules/workflows/history/launch-calls.ts
+  h_4b47e9e4a8b456 1-100
+src/orchestration/modules/workflows/history/tool-summary.ts
+  h_4b47e9e4a8b456 1,10-11,14,18,20-22,28-31,37-42,46-53,56,58-63,68-69,79,82,86-88,93-98,103-104,106-109,111-114,118,120-130,132-154,157-162,167-193,197-212,230-232,240-307,310-312,314,318-327,330-346,348-351,359,363-367,369-397,399-403,417,419-420,422-425
+src/orchestration/modules/workflows/runs/duration.ts
+  h_4b47e9e4a8b456 5,44-57,69-70,72,86,122-123
+src/orchestration/modules/workflows/runs/run-record.ts
+  h_4b47e9e4a8b456 26-34,43-77,81,84,92,110,115-136
+src/orchestration/session/control/children/child-reconciliation-index.ts
+  h_4b47e9e4a8b456 260
+src/orchestration/session/metadata/frontend-attempts.ts
+  h_4b47e9e4a8b456 7,93-103
+src/orchestration/workflow-host/member-totals.ts
+  h_4b47e9e4a8b456 334-342,349-375
+tests/unit/orchestration/app-service/project-state/project-state-commit-window.test.ts
+  h_4b47e9e4a8b456 340-343
+tests/unit/orchestration/modules/workflows/final-cards.test.ts
+  h_4b47e9e4a8b456 1-303
+tests/unit/orchestration/modules/workflows/tool-summary.test.ts
+  h_4b47e9e4a8b456 114-121,124-125,346,354,364,384
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b7a08c6729d343cbf549e627dd14b8b366e0afff",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
