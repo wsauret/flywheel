@@ -111,16 +111,18 @@ describe("workflow card summaries", () => {
     })
     const base = asAsyncEventReadSurface(store)
     const readOrder: string[] = []
+    // Each child's reads of its own workflow, as they finish; the first
+    // child's reads are slower.
+    const ordered = async <T>(aggregateId: string | undefined, read: () => Promise<T>): Promise<T> => {
+      if (aggregateId === "workflow:workflow-child") for (let tick = 0; tick < 20; tick++) await Promise.resolve()
+      const result = await read()
+      if (aggregateId === "workflow:workflow-child" || aggregateId === "workflow:second-workflow") readOrder.push(aggregateId)
+      return result
+    }
     const reader: AsyncEventStateReadSurface = {
       ...base,
-      async aggregateSeq(id) {
-        if (id === "workflow:workflow-child") {
-          await Promise.resolve()
-          await Promise.resolve()
-        }
-        if (id === "workflow:workflow-child" || id === "workflow:second-workflow") readOrder.push(id)
-        return base.aggregateSeq(id)
-      },
+      readSlice: (query, ...rest) => ordered(query.aggregateId, () => base.readSlice(query, ...rest)),
+      readPage: (query, ...rest) => ordered(query.aggregateId, () => base.readPage(query, ...rest)),
     }
     const snapshot = await createWorkflowToolSummaryReader(reader, parent).replay()
     expect(readOrder.indexOf("workflow:second-workflow")).toBeLessThan(readOrder.indexOf("workflow:workflow-child"))
@@ -341,8 +343,7 @@ describe("workflow card summaries", () => {
   test.each([
     ["first", "ends"],
     ["later", "ends"],
-    // The racing read stores the card's key and then fails when it totals
-    // the members.
+    // The racing read fails at the read that the retirement raced.
     ["later", "fails"],
   ] as const)("a refused resume that retires the row while the %s read of an owed card runs, and that read %s, shows the run interrupted on the next read", async (read, outcome) => {
     const { parent } = await parentWithChildren()
@@ -350,14 +351,9 @@ describe("workflow card summaries", () => {
     // Holds the next read of the child's continuation rows after it read
     // them, until the test releases it.
     let hold: { readonly reached: () => void; readonly release: Promise<void> } | undefined
-    let failNextPosition = false
+    let failRacingRead = false
     const reader: AsyncEventStateReadSurface = {
       ...base,
-      async capturePosition() {
-        if (!failNextPosition) return base.capturePosition()
-        failNextPosition = false
-        throw new Error("store read failed")
-      },
       async readInFlight(id, kind, keyPrefix) {
         const rows = await base.readInFlight(id, kind, keyPrefix)
         const held = hold
@@ -365,6 +361,7 @@ describe("workflow card summaries", () => {
           hold = undefined
           held.reached()
           await held.release
+          if (failRacingRead) throw new Error("store read failed")
         }
         return rows
       },
@@ -384,7 +381,7 @@ describe("workflow card summaries", () => {
     const racing = summaries.replay()
     await reached
     await retirePlannedSessionContinuation({ reader, writer, sessionId: "workflow-child" })
-    failNextPosition = outcome === "fails"
+    failRacingRead = outcome === "fails"
     release()
     if (outcome === "fails") await expect(racing).rejects.toThrow("store read failed")
     else expect((await racing).summaries.get("workflow-tool")?.status).toBe("active")

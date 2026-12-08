@@ -331,18 +331,48 @@ function workflowMemberTotalsOwner(reader: AsyncEventReadSurface) {
   })
 }
 
-/** Folds every owner's facts through one captured position. Owners found
- *  after that position fold their later facts in the projection itself, so the
- *  membership reads may run ahead of it. */
-async function seedWorkflowMembers(reader: AsyncEventReadSurface, workflowId: string, position: number): Promise<WorkflowMemberState> {
-  const run = await workflowRunOwner().settings(reader).read(workflowId)
+/** The part of a workflow's registration that places its totals: the
+ *  residual history that a conversion left, if any. A reader that holds the
+ *  registration passes it, so no fold of the run's own registration opens. */
+interface TotalsRun { readonly historicalResidualAggregateId?: string | undefined }
+
+/** The owners of a workflow's totals: the workflow and its residual history,
+ *  which count toward policy, then every member and descendant session. */
+async function readMemberOwners(reader: AsyncEventReadSurface, workflowId: string, known: TotalsRun | undefined) {
+  const run = known ?? await workflowRunOwner().settings(reader).read(workflowId)
   const { members, all } = await workflowUsageSessions(reader, workflowId)
   const policyOwners = [durableOwnerAggregate({ kind: "workflow", workflowId }), ...(run?.historicalResidualAggregateId ? [run.historicalResidualAggregateId] : [])]
-  const state: WorkflowMemberState = { owners: new Map(), parents: new Set([workflowId, ...all]), policy: ZERO_USAGE, display: ZERO_USAGE, toolCount: 0, durations: new Map(), durationsVersion: ++durationsVersions, memberCount: 0 }
   const owners = [
     ...policyOwners.map(aggregateId => ({ aggregateId, policy: true, session: false })),
     ...[...all].map(sessionId => ({ aggregateId: `session:${sessionId}`, policy: members.has(sessionId), session: true })),
   ]
+  return { owners, all }
+}
+
+/** Every aggregate whose facts a workflow's totals read at a seed: the
+ *  workflow's own, its residual history's, and each member's and
+ *  descendant's session. It reads only the membership and the session
+ *  catalog, never an owner's history. */
+export async function readWorkflowTotalsAggregates(reader: AsyncEventReadSurface, workflowId: string, run: TotalsRun): Promise<readonly string[]> {
+  return (await readMemberOwners(reader, workflowId, run)).owners.map(({ aggregateId }) => aggregateId)
+}
+
+/** A workflow's totals through `position`, and its direct members' newest
+ *  running-loop evidence, folded once for a caller that keeps what it
+ *  derives from them: the held fold never holds the workflow, so it neither
+ *  grows by it nor routes its later facts. */
+export async function foldWorkflowMemberTotals(reader: AsyncEventReadSurface, workflowId: string, position: number, run: TotalsRun): Promise<{ readonly totals: WorkflowMemberTotals; readonly evidence: MemberEvidence | undefined }> {
+  const state = await seedWorkflowMembers(reader, workflowId, position, run)
+  if (state.usageFailure) throw state.usageFailure
+  return { totals: memberTotals(state), evidence: state.evidence?.maximum }
+}
+
+/** Folds every owner's facts through one captured position. Owners found
+ *  after that position fold their later facts in the projection itself, so the
+ *  membership reads may run ahead of it. */
+async function seedWorkflowMembers(reader: AsyncEventReadSurface, workflowId: string, position: number, run?: TotalsRun): Promise<WorkflowMemberState> {
+  const { owners, all } = await readMemberOwners(reader, workflowId, run)
+  const state: WorkflowMemberState = { owners: new Map(), parents: new Set([workflowId, ...all]), policy: ZERO_USAGE, display: ZERO_USAGE, toolCount: 0, durations: new Map(), durationsVersion: ++durationsVersions, memberCount: 0 }
   for (const { aggregateId, policy, session } of owners) {
     const member = session && policy ? ++state.memberCount : undefined
     state.owners.set(aggregateId, { policy, member, budget: initialBudgetProjectionState(), ...(session ? { tools: initialToolCallCount() } : {}) })

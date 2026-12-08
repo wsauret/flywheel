@@ -23,8 +23,15 @@ interface RunRegistration {
 }
 /** Keyed with structural sharing, so a fact copies the path to its own run
  *  and never the index of every run. `completed` holds every workflow whose
- *  control completed, also one that a conversion registered later. */
-interface RunIndex { readonly runs: HashMap.HashMap<string, RunRegistration>; readonly completed: HashSet.HashSet<string> }
+ *  control completed, also one that a conversion registered later.
+ *  `byParent` holds each parent's runs, and a fact replaces only the map of
+ *  the parent whose run it moves, so an unchanged map names an unchanged
+ *  parent. */
+interface RunIndex {
+  readonly runs: HashMap.HashMap<string, RunRegistration>
+  readonly completed: HashSet.HashSet<string>
+  readonly byParent: HashMap.HashMap<string, HashMap.HashMap<string, ParentRun>>
+}
 
 /** A completed workflow is read-only (PI-INTERACTION-022): it takes no turn
  *  again, and only this fact of its control ends it. A paused, aborted, or
@@ -33,22 +40,48 @@ const WORKFLOW_COMPLETED = "workflow.completed"
 const RUN_INDEX_FACT_TYPES = [...factTypes(WorkflowRunFactSchemas), WORKFLOW_COMPLETED]
 const RUN_INDEX_FACT_TYPE_SET: ReadonlySet<string> = new Set(RUN_INDEX_FACT_TYPES)
 
+/** The run index of one workflow, or of every workflow without an id. */
+function runIndex(reader: AsyncEventReadSurface, workflowId?: string) {
+  return heldProjection(reader, `workflow-runs:${workflowId ?? "all"}`, () => createEventProjection(reader, {
+    name: "workflow-runs",
+    ...(workflowId === undefined ? {} : { aggregateId: `workflow:${workflowId}` }),
+    factTypes: RUN_INDEX_FACT_TYPES,
+    initialState: emptyRunIndex,
+    reduce: reduceRunIndex,
+  }))
+}
+
+/** One run that a parent session launched, as the index of every run holds it. */
+export interface ParentRun {
+  readonly workflowId: string
+  /** The position of the registration, which orders the runs as they were registered. */
+  readonly position: number
+  readonly run: WorkflowRunRecord
+  readonly cut: WorkflowRunCut | null
+  /** Whether the run's control committed `workflow.completed`, which no
+   *  later control fact undoes. */
+  readonly completed: boolean
+}
+
+const NO_PARENT_RUNS: HashMap.HashMap<string, ParentRun> = HashMap.empty()
+
+/** The runs that `parentSessionId` launched, by workflow id, from the one
+ *  held index of every run. A reader of many runs of one parent reads them
+ *  here: a held fold of each run would evict the others past the family's
+ *  bound and fold its aggregate again from its start. The same map answers
+ *  until a run fact of this parent's runs folds, so a reader compares it by
+ *  identity to learn that none moved. */
+export async function readParentRuns(reader: AsyncEventReadSurface, parentSessionId: string): Promise<HashMap.HashMap<string, ParentRun>> {
+  return Option.getOrElse(HashMap.get((await runIndex(reader).replay()).byParent, parentSessionId), () => NO_PARENT_RUNS)
+}
+
 /** Reads lifetime run facts across every control epoch. No session metadata or workflow/session alias is consulted. */
 export function createWorkflowSettingsReader(reader: AsyncEventReadSurface): Omit<WorkflowRunReader, "readRequest" | "readDefinitionLineage" | "readAttempt" | "readMemberAttempt"> {
-  function projection(workflowId?: string) {
-    return heldProjection(reader, `workflow-runs:${workflowId ?? "all"}`, () => createEventProjection(reader, {
-      name: "workflow-runs",
-      ...(workflowId === undefined ? {} : { aggregateId: `workflow:${workflowId}` }),
-      factTypes: RUN_INDEX_FACT_TYPES,
-      initialState: emptyRunIndex,
-      reduce: reduceRunIndex,
-    }))
-  }
   async function registration(id: string): Promise<RunRegistration | null> {
-    return Option.getOrNull(HashMap.get((await projection(id).replay()).runs, id))
+    return Option.getOrNull(HashMap.get((await runIndex(reader, id).replay()).runs, id))
   }
   async function registered(include: (workflowId: string, run: WorkflowRunRecord, completed: RunIndex["completed"]) => boolean): Promise<Array<{ workflowId: string, run: WorkflowRunRecord }>> {
-    const { runs, completed } = await projection().replay()
+    const { runs, completed } = await runIndex(reader).replay()
     return [...runs].filter(([workflowId, { run }]) => include(workflowId, run, completed))
       .sort(([, left], [, right]) => left.position - right.position)
       .map(([workflowId, { run }]) => ({ workflowId, run }))
@@ -56,7 +89,7 @@ export function createWorkflowSettingsReader(reader: AsyncEventReadSurface): Omi
   return {
     read: async (id) => (await registration(id))?.run ?? null,
     readOpen: async (id) => {
-      const index = await projection(id).replay()
+      const index = await runIndex(reader, id).replay()
       return HashSet.has(index.completed, id) ? null : Option.getOrNull(HashMap.get(index.runs, id))?.run ?? null
     },
     readCut: async (id) => (await registration(id))?.cut ?? null,
@@ -74,11 +107,33 @@ export function createWorkflowSettingsReader(reader: AsyncEventReadSurface): Omi
 }
 
 function emptyRunIndex(): RunIndex {
-  return { runs: HashMap.empty(), completed: HashSet.empty() }
+  return { runs: HashMap.empty(), completed: HashSet.empty(), byParent: HashMap.empty() }
 }
 
 function reduceRunIndex(state: RunIndex, event: StoredFact): RunIndex {
   const id = event.aggregateId.slice("workflow:".length)
+  const before = Option.getOrUndefined(HashMap.get(state.runs, id))
+  return placed(reduceRun(state, event, id), id, before)
+}
+
+/** `state` with the parent entry of run `id` matching its registration,
+ *  which was `before` until the fact that `state` folded. */
+function placed(state: RunIndex, id: string, before: RunRegistration | undefined): RunIndex {
+  const registration = Option.getOrUndefined(HashMap.get(state.runs, id))
+  const completed = HashSet.has(state.completed, id)
+  const from = before?.run.launchedFrom.parentSessionId
+  const to = registration?.run.launchedFrom.parentSessionId
+  let byParent = state.byParent
+  if (from !== undefined && from !== to) byParent = HashMap.modify(byParent, from, (runs) => HashMap.remove(runs, id))
+  if (to === undefined || !registration) return byParent === state.byParent ? state : { ...state, byParent }
+  const known = Option.getOrUndefined(HashMap.get(byParent, to))
+  const held = known && Option.getOrUndefined(HashMap.get(known, id))
+  if (held && held.run === registration.run && held.cut === registration.cut && held.completed === completed) return byParent === state.byParent ? state : { ...state, byParent }
+  const run: ParentRun = { workflowId: id, position: registration.position, run: registration.run, cut: registration.cut, completed }
+  return { ...state, byParent: HashMap.set(byParent, to, HashMap.set(known ?? NO_PARENT_RUNS, id, run)) }
+}
+
+function reduceRun(state: RunIndex, event: StoredFact, id: string): RunIndex {
   // Only the type of a completion is read; its payload is empty.
   if (event.type === WORKFLOW_COMPLETED) return { ...state, completed: HashSet.add(state.completed, id) }
   const fact = parseProjectionFact(event, parseWorkflowRunFact)

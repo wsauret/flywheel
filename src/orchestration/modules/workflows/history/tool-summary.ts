@@ -1,3 +1,4 @@
+import { HashMap, Option } from "effect"
 import type { AsyncEventStateReadSurface } from "../../../../infra/substrate/store/event-store-types.js"
 import { formatAgentFailureDisplay } from "../../../../infra/substrate/output/output-formatter.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
@@ -6,200 +7,209 @@ import { createReadQueue } from "../../../../infra/substrate/projection/read-que
 import type { StoppedBy } from "../../../../protocol/runtime/app-service-types.js"
 import type { WorkflowView } from "../../../../workflows/view/types.js"
 import { loadQueueSnapshotFromReader } from "../../../../workflows/vm/recovery/workflow-view.js"
+import { readWorkflowControls } from "../../../../workflows/vm/recovery/recovery-fold.js"
+import { seedControlActivity, type WorkflowControlActivity } from "../../../../workflows/vm/recovery/control-activity.js"
 import { workflowCard, workflowCardCut, workflowCardSettled } from "../../../../protocol/client/work/workflow/workflow-card.js"
 import { workflowOutline, type WorkflowRunActivity } from "../../../../protocol/client/work/workflow/workflow-outline.js"
-import { frontendAttempts, readWorkflowRunRecords, type WorkflowRunRecords } from "../../../session/metadata/frontend-attempts.js"
+import { frontendAttempts, readLaunchedRunRecords, type WorkflowRunRecords } from "../../../session/metadata/frontend-attempts.js"
 import { workflowAggregateId } from "../../../../workflows/run/run-facts.js"
 import type { AgentFailureDisplay, PausedBy } from "../../../../infra/substrate/events/output-blocks.js"
 import type { SessionToolSummaryReader, SessionToolSummarySnapshot, ToolHistorySummary } from "../../../module-contract/module-seams.js"
-import { readChatTurnEnd, readChildStop } from "../../../session/control/chat-session-run-evidence.js"
+import { childCallOf, readChatTurnEnd } from "../../../session/control/chat-session-run-evidence.js"
 import { holdsForPerson, type ChatTurnEnd } from "../../../session/conversation/turn-end-record.js"
-import { createWorkflowRunReader } from "../runs/run-record.js"
-import { createWorkflowDurationReader } from "../runs/duration.js"
-import { readHeldWorkflowMemberTotals, readWorkflowMemberTotals, type WorkflowMemberTotals } from "../../../workflow-host/member-totals.js"
+import { readParentRuns, type ParentRun } from "../runs/run-record.js"
+import { createWorkflowDurationReader, type WorkflowRunSources, type WorkflowRunTime } from "../runs/duration.js"
+import { foldWorkflowMemberTotals, readHeldWorkflowMemberTotals, readWorkflowMemberTotals, type WorkflowMemberTotals } from "../../../workflow-host/member-totals.js"
 import { memoizeSuccess } from "../../../../infra/async/success-memo.js"
 import { workflowMembershipReader, type WorkflowMember } from "../../../session/metadata/workflow-membership.js"
 import { readAttemptStarts, servedAttempts, type AttemptStarts } from "../../../../workflows/vm/host/attempt-conversations.js"
 import { awaitsPlannedContinuation, onPlannedContinuationRetired } from "../../../session/control/planned-session-continuation.js"
 import { readSessionMetadata } from "../../../session/metadata/catalog/session-metadata-store.js"
+import type { ToolExecutionEntry } from "../../../session/runtime-facts/tool-execution-types.js"
+import { createAggregateWatch } from "./aggregate-watch.js"
+import { createFinalCards } from "./final-cards.js"
+import { createLaunchCallReader } from "./launch-calls.js"
 
 /** Resolve workflow cards from current ownership, independent of invocation origin.
  * The parent tool result remains the settlement owner; until it settles, the
  * card states the workflow's own state (`workflowCardState`). A Stop's result
  * states the card as the parent's builder will settle it, at once.
- * Workflows, not the chat's child sessions, own these cards. */
+ * A final workflow (completed or canceled, so it cannot resume) shows the
+ * card that an entry proven current holds, and costs no read per pass.
+ * A pass reads only the cards that something moved: a run fact of this
+ * parent's runs, a result of a launching call, a fact of the aggregates that
+ * a card watches, or a live card's members. Workflows, not the chat's child
+ * sessions, own these cards. */
 export function createWorkflowToolSummaryReader(reader: AsyncEventStateReadSurface, sessionId: string): SessionToolSummaryReader {
-  const runs = createWorkflowRunReader(reader)
   const durationOf = createWorkflowDurationReader(reader)
   const members = workflowMembershipReader(reader)
+  const launchCalls = createLaunchCallReader(reader, sessionId)
+  // What each card watches: a proven final entry its every aggregate, and a
+  // live card its workflow and its current agent's conversation, where an
+  // interrupt records the agent's turn end. A member's own work moves none
+  // of a live card's: it moves only the totals, which one held fold of
+  // every member advances.
+  const watch = createAggregateWatch(reader)
+  const finals = createFinalCards(reader, watch)
   const continuationEvidence = { reader, projectionReader: reader, manager: { read: (id: string) => readSessionMetadata(reader, id) } }
   const summaries = new Map<string, ToolHistorySummary>()
-  // What each card was last read from: its members, workflow control, and
-  // its current agent's conversation, where an interrupt records the agent's
-  // turn end. A member's own work moves none of these: it moves only the
-  // totals, which one held fold of every member advances. The membership
-  // owner answers with the same members until a membership fact moves them.
-  const sequences = new Map<string, { readonly key: string; readonly members: readonly WorkflowMember[] }>()
+  // Every card that states no proven entry, as its last read found it.
   const cards = new Map<string, CardEntry>()
+  // The members of each live card as its last read found them. The
+  // membership owner answers with the same array until a membership fact
+  // moves them.
+  const liveMembers = new Map<string, readonly WorkflowMember[]>()
+  // Each live card's control activity from the pass's one read of them all.
+  const activities = new Map<string, WorkflowControlActivity>()
   // The card behind each published summary that states no members' totals
   // yet. Its measurement totals and folds that card once per summary.
   const unmeasured = new WeakMap<ToolHistorySummary, CardEntry>()
   const measurements = new WeakMap<ToolHistorySummary, ToolHistorySummary>()
+  // Summaries from a final card's proven entry, which states every figure.
+  const settled = new WeakSet<ToolHistorySummary>()
   // The member times that each published card folded, by the version of the
   // held member fold's durations, so a card folds again only when they move.
   const timed = new Map<string, number>()
-  const agentConversations = new Map<string, string | undefined>()
-  const launches = new Map<string, string>()
-  // Who stopped each child, read at the parent sequence named beside it. A
-  // Stop is a fact of this session, so it is read again only when this
-  // session moves, never on another session's write.
-  const stops = new Map<string, { readonly at: number; readonly by: StoppedBy | undefined }>()
   // A child whose attempt rows this build cannot read shows no outline, and
   // the parent's transcript still reads.
   const queueReads = containSessionReads(log, "read workflow view")
   // What each child's launch recorded once: the run's name and the persona
   // of each agent record.
   const records = new Map<string, WorkflowRunRecords>()
-  async function recordsOf(childId: string): Promise<WorkflowRunRecords | undefined> {
+  async function recordsOf(childId: string, call: ToolExecutionEntry | undefined): Promise<WorkflowRunRecords | undefined> {
     const known = records.get(childId)
     if (known !== undefined) return known
-    const read = await queueReads.read(childId, () => readWorkflowRunRecords(reader, childId), undefined)
+    const read = await queueReads.read(childId, () => readLaunchedRunRecords(reader, childId, call), undefined)
     if (read !== undefined) records.set(childId, read)
     return read
   }
+  let runs: HashMap.HashMap<string, ParentRun> | undefined
+  const childOfLaunch = new Map<string, string>()
+  let calls: ReadonlyMap<string, ToolExecutionEntry | undefined> = new Map()
   let position = 0
   // The store's head when the last read ran: one card per transcript block
   // asks again, and an unmoved head has nothing new to read.
   let readThrough = -1
-  // A retired continuation row moves no aggregate: the card of a run that a
-  // planned replacement paused reads again when its successor's resume
-  // settles, so a refused resume shows the run interrupted again. A read
-  // that runs while a row retires may have read the row before it retired,
-  // so it keeps neither that child's key nor the head it read through.
-  const retiredDuringRead = new Set<string>()
-  const offRetired = onPlannedContinuationRetired(reader, (childId) => {
-    retiredDuringRead.add(childId)
-    sequences.delete(childId)
-    readThrough = -1
-  })
+  // Children that the next read visits although no fact moved them: a
+  // final card whose entry a measurement built, and the card of a run whose
+  // planned continuation retired, which moves no aggregate, so a refused
+  // resume shows the run interrupted again.
+  const dirty = new Set<string>()
+  const offRetired = onPlannedContinuationRetired(reader, (childId) => { dirty.add(childId) })
   // A transcript refresh asks again while a slow read runs; the refreshes
   // that wait share the next read, so a burst reads the children once more.
   return { replay: createReadQueue(replay).read, dispose: offRetired }
 
-  async function stopOf(childId: string, toolUseId: string, at: number): Promise<StoppedBy | undefined> {
-    const known = stops.get(childId)
-    if (known?.at === at) return known.by
-    const by = await readChildStop(reader, { parentSessionId: sessionId, toolUseId })
-    stops.set(childId, { at, by })
-    return by
-  }
-
-  // A read that fails may already have stored a retired child's stale key,
-  // so the retirements it saw apply whether or not it completes.
+  // A read consumes what moved the cards it visits, so a read that fails
+  // leaves them to the next one.
   async function replay(): Promise<SessionToolSummarySnapshot> {
-    retiredDuringRead.clear()
+    const head = await reader.capturePosition()
+    if (head === readThrough && dirty.size === 0) return { position, summaries, changedToolUseIds: new Set(), measure }
+    const visit = new Set(dirty)
+    dirty.clear()
     try {
-      return await readCards()
-    } finally {
-      for (const id of retiredDuringRead) sequences.delete(id)
-      if (retiredDuringRead.size > 0) readThrough = -1
+      return await readCards(head, visit)
+    } catch (error) {
+      for (const id of visit) dirty.add(id)
+      throw error
     }
   }
 
-  async function readCards(): Promise<SessionToolSummarySnapshot> {
-    const head = await reader.capturePosition()
-    if (head === readThrough) return { position, summaries, changedToolUseIds: new Set(), measure }
+  async function readCards(head: number, visit: Set<string>): Promise<SessionToolSummarySnapshot> {
     const changedToolUseIds = new Set<string>()
-    const sequence = await reader.aggregateSeq(`session:${sessionId}`)
-    const owned = await runs.listForParent(sessionId)
-    const children = owned.map(({ workflowId }) => workflowId)
-    for (const { workflowId, run } of owned) launches.set(workflowId, run.launchedFrom.toolUseId)
-    const resolveChild = async (childId: string) => {
-      const toolUseId = launches.get(childId)
-      if (toolUseId === undefined) return null
-      // The agent is the one the last read found. A new agent moves the
-      // workflow aggregate too, so the card is read again and learns it.
-      // Every sequence is read before the facts it guards, so a fact
-      // written during the reads moves the key and is read next time.
-      const knownConversation = agentConversations.get(childId)
-      const registration = await runs.read(childId)
-      if (!registration) return null
-      // A Stop is the launching call's result, in this session, not the
-      // child's: it lands before the Stop's teardown moves the child.
-      const [workflowSeq, knownConversationSeq, stoppedBy, memberships] = await Promise.all([
-        reader.aggregateSeq(workflowAggregateId(childId)),
-        conversationSeq(knownConversation),
-        stopOf(childId, toolUseId, sequence),
-        members.list(childId),
-      ])
-      const stop = stoppedBy ?? "none"
-      const known = sequences.get(childId)
-      if (known?.members === memberships && known.key === `${workflowSeq}:${knownConversationSeq}:${stop}`) return { toolUseId, changed: false as const }
-      const [queueRead, starts, cut] = await Promise.all([
-        queueReads.read(childId, () => loadQueueSnapshotFromReader(reader, childId), UNREADABLE_QUEUE),
-        queueReads.read(childId, () => readAttemptStarts(reader, childId), NO_STARTS),
-        runs.readCut(childId),
-      ])
-      const queue = queueRead === UNREADABLE_QUEUE ? null : queueRead
-      const current = queue?.attempts[queue.cursor]?.lastConversationId
-      const [run, currentSeq, agentTurnEnd, owed] = await Promise.all([
-        recordsOf(childId),
-        current === knownConversation ? knownConversationSeq : conversationSeq(current),
-        current === undefined ? undefined : readChatTurnEnd(reader, current),
-        // Only control that a planned replacement paused can be owed.
-        queue?.status === "paused" && !stoppedBy ? awaitsPlannedContinuation(continuationEvidence, childId) : false,
-      ])
-      // The key names the agent this read found, so the next replay compares
-      // the same conversation and an unmoved card is not read again.
-      const key = `${workflowSeq}:${currentSeq}:${stop}`
-      const cardState: WorkflowCardState = stoppedBy
-        ? { status: stoppedBy === "person" ? "stopped" : "cancelled" }
-        : queueRead === UNREADABLE_QUEUE ? UNREADABLE_PROGRESS_STATE : workflowCardState(owed ? "running" : queue?.status, agentTurnEnd, cut?.by)
-      const summary: UntotalledSummary = {
-        toolUseId,
-        linkUri: `flywheel://workflow/${childId}`,
-        memberSessionIds: memberships.map((membership) => membership.sessionId),
-        ...cardState,
-        ownsSettlement: false,
-        ...(run === undefined ? {} : { label: run.name }),
+    // Registrations, cuts, and completions of every child come from the one
+    // held index of every run, never from a fold per child; its map of this
+    // parent's runs is the same until one of them moves.
+    const next = await readParentRuns(reader, sessionId)
+    if (next !== runs) {
+      const known = runs ?? HashMap.empty<string, ParentRun>()
+      for (const [childId, run] of next) {
+        const previous = Option.getOrUndefined(HashMap.get(known, childId))
+        if (previous === run) continue
+        visit.add(childId)
+        if (previous && previous.run.launchedFrom.toolUseId !== run.run.launchedFrom.toolUseId) forget(childId, previous, changedToolUseIds)
       }
-      const served = queue === null ? undefined : servedAttempts(starts, queue.attempts)
-      const plan: CardPlan | undefined = queue === null ? undefined : {
-        view: { attempts: frontendAttempts(queue, run?.personas), tree: queue.tree },
-        status: cardState.status,
-        agents: memberships.flatMap((member) => member.membership.kind === "attempt" ? [{ sessionId: member.sessionId, attemptId: served?.get(member.conversationId) ?? member.membership.attemptId }] : []),
-      }
-      return { toolUseId, childId, current, key, memberships, summary, plan, changed: true as const }
+      for (const [childId, run] of known) if (!HashMap.has(next, childId)) forget(childId, run, changedToolUseIds)
+      runs = next
+      childOfLaunch.clear()
+      for (const [childId, run] of next) childOfLaunch.set(run.run.launchedFrom.toolUseId, childId)
+      launchCalls.track(childOfLaunch.keys())
     }
-    const retained = new Set<string>()
+    const [launchRead, watchRead] = await Promise.allSettled([launchCalls.read(), watch.advance(head)])
+    // The watch and the launch reader each hand a moved card over once, so
+    // it joins the visit before any failure, which leaves the visit to the
+    // next read.
+    if (watchRead.status === "fulfilled") {
+      for (const childId of watchRead.value) {
+        finals.moved(childId)
+        visit.add(childId)
+      }
+    }
+    if (launchRead.status === "fulfilled") {
+      calls = launchRead.value.calls
+      // A Cancel is the launching call's result, in this session, not the
+      // child's: it lands before the Cancel's teardown moves the child.
+      for (const toolUseId of launchRead.value.changed) {
+        const childId = childOfLaunch.get(toolUseId)
+        if (childId !== undefined) visit.add(childId)
+      }
+    }
+    if (launchRead.status === "rejected") throw launchRead.reason
+    if (watchRead.status === "rejected") throw watchRead.reason
+    const live = [...liveMembers.keys()]
+    const lists = await Promise.all(live.map((childId) => members.list(childId)))
+    for (const [index, childId] of live.entries()) if (lists[index] !== liveMembers.get(childId)) visit.add(childId)
+    const visited = [...visit].flatMap((childId) => Option.toArray(HashMap.get(next, childId))).sort((left, right) => left.position - right.position)
     // Cards whose own evidence states something new in this read.
     const restated = new Set<string>()
     // Unbounded reads delayed a control request by seconds on populated
     // sessions. Four children keep the expensive history reads bounded.
-    for (let offset = 0; offset < children.length; offset += 4) {
-      const resolved = await Promise.all(children.slice(offset, offset + 4).map(resolveChild))
-      for (const result of resolved) {
-        if (!result) continue
-        const { toolUseId } = result
-        retained.add(toolUseId)
-        if (!result.changed) continue
-        const { childId, current, key, memberships, summary, plan } = result
-        agentConversations.set(childId, current)
-        sequences.set(childId, { key, members: memberships })
-        // A card is read again only when its own evidence moved, never on a
-        // member's work.
+    for (let offset = 0; offset < visited.length; offset += 4) {
+      for (const result of await Promise.all(visited.slice(offset, offset + 4).map((run) => resolveChild(run, head)))) {
+        const { toolUseId, childId } = result
+        if (result.kind === "proven") {
+          cards.delete(childId)
+          leaveLive(childId)
+          if (summaries.get(toolUseId) === result.summary) continue
+          settled.add(result.summary)
+          summaries.set(toolUseId, result.summary)
+          changedToolUseIds.add(toolUseId)
+          continue
+        }
+        cards.set(childId, result.card)
+        if (result.kind === "final") {
+          // A final card without an entry is read again only when its Cancel
+          // moves or a measurement builds its entry, never per pass.
+          leaveLive(childId)
+          watch.forget(childId)
+          const untotalled: ToolHistorySummary = { ...result.card.summary, totalToolCount: 0 }
+          unmeasured.set(untotalled, result.card)
+          summaries.set(toolUseId, untotalled)
+          changedToolUseIds.add(toolUseId)
+          continue
+        }
+        finals.forget(childId)
+        liveMembers.set(childId, result.memberships)
+        watch.watch(childId, [workflowAggregateId(childId), ...(result.current === undefined ? [] : [`conversation:${result.current}`])])
         restated.add(toolUseId)
-        cards.set(childId, { summary, plan })
       }
     }
-    // The totals of every member and descendant come from one held fold,
-    // which reads only the facts committed since its last read. A card that
-    // no reader measured yet states only its own evidence, so a replay seeds
-    // no card's members: `measure` does, for the cards a client reads.
-    for (const childId of children) {
-      const toolUseId = launches.get(childId)
-      const card = cards.get(childId)
-      if (toolUseId === undefined || card === undefined || !retained.has(toolUseId)) continue
+    if (liveMembers.size > 0) {
+      // One read advances the control of every live card, and its held
+      // folds stay held during it, however many cards the parent has.
+      const controls = await readWorkflowControls(reader, [...liveMembers.keys()])
+      activities.clear()
+      for (const [childId, control] of controls) if (control) activities.set(childId, control.activity)
+    }
+    // The totals of every live card's members and descendants come from one
+    // held fold, which reads only the facts committed since its last read. A
+    // card that no reader measured yet states only its own evidence, so a
+    // replay seeds no card's members: `measure` does, for the cards a client
+    // reads. A final card states its totals only through its entry.
+    for (const childId of liveMembers.keys()) {
+      // SAFETY: a live card's read sets its entry before its members.
+      const card = cards.get(childId)!
+      const { toolUseId } = card
       const published = summaries.get(toolUseId)
       const totals = await readHeldWorkflowMemberTotals(reader, childId)
       if (totals === undefined) {
@@ -217,42 +227,128 @@ export function createWorkflowToolSummaryReader(reader: AsyncEventStateReadSurfa
       const refold = !published || restated.has(toolUseId) || timed.get(childId) !== totals.durations.version
       if (!refold && published.totalToolCount === totals.toolCount && published.totalTokens === tokensOf(totals)) continue
       timed.set(childId, totals.durations.version)
-      const next = !refold ? { ...published, ...figuresOf(totals) } : await totalled(childId, card, totals)
-      if (published && JSON.stringify(published) === JSON.stringify(next)) continue
-      summaries.set(toolUseId, next)
+      const folded = !refold ? { ...published, ...figuresOf(totals) } : await totalled(childId, card, totals)
+      if (published && JSON.stringify(published) === JSON.stringify(folded)) continue
+      summaries.set(toolUseId, folded)
       changedToolUseIds.add(toolUseId)
     }
-    for (const id of summaries.keys()) {
-      if (!retained.has(id)) {
-        summaries.delete(id)
-        changedToolUseIds.add(id)
-      }
-    }
-    for (const id of sequences.keys()) if (!children.includes(id)) sequences.delete(id)
-    for (const id of agentConversations.keys()) if (!children.includes(id)) agentConversations.delete(id)
-    for (const id of launches.keys()) if (!children.includes(id)) launches.delete(id)
-    for (const id of records.keys()) if (!children.includes(id)) records.delete(id)
-    for (const id of cards.keys()) if (!children.includes(id)) cards.delete(id)
-    for (const id of timed.keys()) if (!children.includes(id)) timed.delete(id)
     if (changedToolUseIds.size > 0) position += 1
     readThrough = head
     return { position, summaries, changedToolUseIds, measure }
   }
 
+  /** Drops the card of `childId`, whose run left this parent or changed its launching call. */
+  function forget(childId: string, run: ParentRun, changed: Set<string>): void {
+    const { toolUseId } = run.run.launchedFrom
+    if (summaries.delete(toolUseId)) changed.add(toolUseId)
+    cards.delete(childId)
+    leaveLive(childId)
+    records.delete(childId)
+    finals.forget(childId)
+    watch.forget(childId)
+  }
+
+  function leaveLive(childId: string): void {
+    liveMembers.delete(childId)
+    activities.delete(childId)
+    timed.delete(childId)
+  }
+
+  async function resolveChild(run: ParentRun, head: number) {
+    const { workflowId: childId } = run
+    const { toolUseId } = run.run.launchedFrom
+    const call = calls.get(toolUseId)
+    const stoppedBy = childCallOf(call).stoppedBy
+    const linkUri = `flywheel://workflow/${childId}`
+    // Final: no turn changes the run again (PI-INTERACTION-022). The
+    // completion fact settles it, also for a run whose completed control
+    // a later runtime stop aborted.
+    if (stoppedBy !== undefined || run.completed) {
+      const entry = await finals.card(childId, stoppedBy, run.run, head)
+      if (entry.kind === "proven") return { kind: "proven" as const, toolUseId, childId, summary: entry.summary }
+      const launch = await recordsOf(childId, call)
+      const summary: UntotalledSummary = {
+        toolUseId, linkUri, status: stoppedBy === undefined ? "completed" : stoppedBy === "person" ? "stopped" : "cancelled", ownsSettlement: false,
+        ...(launch === undefined ? {} : { label: launch.name }),
+      }
+      return { kind: "final" as const, toolUseId, childId, card: { toolUseId, run, summary, final: { stop: stoppedBy } } satisfies CardEntry }
+    }
+    const [evidence, memberships] = await Promise.all([readCardEvidence(childId, call), members.list(childId)])
+    const { queue } = evidence
+    const current = queue?.attempts[queue.cursor]?.lastConversationId
+    const [agentTurnEnd, owed] = await Promise.all([
+      current === undefined ? undefined : readChatTurnEnd(reader, current),
+      // Only control that a planned replacement paused can be owed.
+      queue?.status === "paused" ? awaitsPlannedContinuation(continuationEvidence, childId) : false,
+    ])
+    const cardState = evidence.unreadable ? UNREADABLE_PROGRESS_STATE : workflowCardState(owed ? "running" : queue?.status, agentTurnEnd, run.cut?.by)
+    const summary: UntotalledSummary = {
+      toolUseId, linkUri,
+      // Only a live card asks whether a member's turn runs.
+      memberSessionIds: memberships.map((membership) => membership.sessionId),
+      ...cardState,
+      ownsSettlement: false,
+      ...(evidence.launch === undefined ? {} : { label: evidence.launch.name }),
+    }
+    const card: CardEntry = { toolUseId, run, summary, plan: planOf(evidence, memberships, cardState.status) }
+    return { kind: "live" as const, toolUseId, childId, current, memberships, card }
+  }
+
+  /** What a card folds from its workflow's own records: its view, the
+   *  conversation each attempt started in, and what its launch recorded. */
+  async function readCardEvidence(childId: string, call: ToolExecutionEntry | undefined): Promise<CardEvidence> {
+    const [queueRead, starts, launch] = await Promise.all([
+      queueReads.read(childId, () => loadQueueSnapshotFromReader(reader, childId), UNREADABLE_QUEUE),
+      queueReads.read(childId, () => readAttemptStarts(reader, childId), NO_STARTS),
+      recordsOf(childId, call),
+    ])
+    return queueRead === UNREADABLE_QUEUE ? { queue: null, unreadable: true, starts, launch } : { queue: queueRead, unreadable: false, starts, launch }
+  }
+
   /** The card's members' totals, its fold, and its active time, measured
    *  when the card is drawn rather than when its evidence is read. The first
-   *  measurement of a card seeds its members in the held fold, and every
-   *  replay after it restates the card as they move. */
+   *  measurement of a live card seeds its members in the held fold, and
+   *  every replay after it restates the card as they move. A final card's
+   *  first measurement records its entry, which every later replay states. */
   async function measure(summary: ToolHistorySummary, live = false): Promise<ToolHistorySummary> {
+    if (settled.has(summary)) return summary
     // SAFETY: resolveChild sets this URI on every summary; the history registry routes measurements only to their publishing owner.
     const childId = summary.linkUri!.slice("flywheel://workflow/".length)
     const card = unmeasured.get(summary)
+    if (card?.final !== undefined) {
+      const { final } = card
+      return await memoizeSuccess(measurements, summary, async () => {
+        const built = await finals.build(childId, final.stop, card.run.run, (at) => computeFinal(childId, card, at))
+        // The entry moves no aggregate, so the next replay visits the card to state it.
+        dirty.add(childId)
+        return built
+      })
+    }
+    const run = card?.run ?? Option.getOrUndefined(HashMap.get(runs ?? HashMap.empty(), childId))
     const [measured, time] = await Promise.all([
       card === undefined ? summary : memoizeSuccess(measurements, summary, async () => totalled(childId, card, await readWorkflowMemberTotals(reader, childId))),
-      durationOf(childId, live),
+      durationOf(childId, live, sourcesOf(childId, run)),
     ])
-    if (!live) return time.durationMs > 0 ? { ...measured, duration: time.durationMs } : measured
-    return { ...measured, duration: time.durationMs, ...(time.streamingStartedAt === null ? {} : { activeStartedAt: time.streamingStartedAt }) }
+    return timedSummary(measured, time, live)
+  }
+
+  /** The full computation of a final card, from inputs read at or after
+   *  `at`: its own evidence, its members' totals and their newest evidence
+   *  folded once through `at` and not held, and its run's activity from one
+   *  read of its control. A final card is computed once, so none of these
+   *  holds a fold of its own that would evict a live card's. */
+  async function computeFinal(childId: string, card: CardEntry, at: number): Promise<ToolHistorySummary> {
+    const { run } = card
+    const [evidence, memberships, folded, activity] = await Promise.all([
+      readCardEvidence(childId, calls.get(card.toolUseId)),
+      members.list(childId),
+      foldWorkflowMemberTotals(reader, childId, at, run.run),
+      readFinalActivity(reader, childId, at),
+    ])
+    const { totals } = folded
+    const time = await durationOf(childId, false, { activity, historicalResidualAggregateId: run.run.historicalResidualAggregateId, memberEvidence: async () => folded.evidence })
+    const plan = planOf(evidence, memberships, card.summary.status)
+    return timedSummary({ ...card.summary, ...(plan === undefined ? {} : { card: foldCard(plan, totals.durations.bySession, time) }), ...figuresOf(totals) }, time, false)
   }
 
   /** The card with its members' totals and the fold of its plan, with each
@@ -260,14 +356,51 @@ export function createWorkflowToolSummaryReader(reader: AsyncEventStateReadSurfa
    *  card that a client does not fold itself is one whose run does not run,
    *  so its phases read the run's intervals with no open one. */
   async function totalled(childId: string, card: CardEntry, totals: WorkflowMemberTotals): Promise<ToolHistorySummary> {
-    const folded = card.plan === undefined ? undefined : foldCard(card.plan, totals.durations.bySession, await durationOf(childId, false))
+    const folded = card.plan === undefined ? undefined : foldCard(card.plan, totals.durations.bySession, await durationOf(childId, false, sourcesOf(childId, card.run)))
     return { ...card.summary, ...(folded === undefined ? {} : { card: folded }), ...figuresOf(totals) }
   }
 
-  async function conversationSeq(conversationId: string | undefined): Promise<number> {
-    return conversationId === undefined ? -1 : await reader.aggregateSeq(`conversation:${conversationId}`)
+  /** The activity and registration that this reader holds for a live card,
+   *  so its time opens no fold of its run alone. */
+  function sourcesOf(childId: string, run: ParentRun | undefined): WorkflowRunSources | undefined {
+    const activity = activities.get(childId)
+    return activity === undefined || run === undefined ? undefined : { activity, historicalResidualAggregateId: run.run.historicalResidualAggregateId }
   }
+}
 
+/** The control activity of a final run through `at`, from one read of its
+ *  workflow's facts. It runs once per final card, when a client first draws
+ *  it; the entry it builds serves every later pass. */
+async function readFinalActivity(reader: AsyncEventStateReadSurface, workflowId: string, at: number): Promise<WorkflowControlActivity> {
+  return seedControlActivity((await reader.readSlice({ aggregateId: workflowAggregateId(workflowId), beforePosition: at + 1 }, true)).facts)
+}
+
+/** What a card folds from its workflow's own records. `queue` is null when
+ *  the view does not exist yet or this build cannot read it (`unreadable`). */
+interface CardEvidence {
+  readonly queue: WorkflowView | null
+  readonly unreadable: boolean
+  readonly starts: AttemptStarts
+  readonly launch: WorkflowRunRecords | undefined
+}
+
+/** The plan of a card in `status`: its attempts and tree, and the attempt
+ *  that each member session serves. */
+function planOf({ queue, starts, launch }: CardEvidence, memberships: readonly WorkflowMember[], status: ToolHistorySummary["status"]): CardPlan | undefined {
+  if (queue === null) return undefined
+  const served = servedAttempts(starts, queue.attempts)
+  return {
+    view: { attempts: frontendAttempts(queue, launch?.personas), tree: queue.tree },
+    status,
+    agents: memberships.flatMap((member) => member.membership.kind === "attempt" ? [{ sessionId: member.sessionId, attemptId: served.get(member.conversationId) ?? member.membership.attemptId }] : []),
+  }
+}
+
+/** A measured card with its run's time: the accumulated time alone, or for
+ *  a live card that time and its open interval as one coherent clock. */
+function timedSummary(measured: ToolHistorySummary, time: WorkflowRunTime, live: boolean): ToolHistorySummary {
+  if (!live) return time.durationMs > 0 ? { ...measured, duration: time.durationMs } : measured
+  return { ...measured, duration: time.durationMs, ...(time.streamingStartedAt === null ? {} : { activeStartedAt: time.streamingStartedAt }) }
 }
 
 const log = Log.create({ service: "workflow-tool-summary" })
@@ -281,10 +414,15 @@ interface CardPlan {
 }
 
 /** A card as its own evidence states it, before its members' totals and
- *  times, with the plan that its card folds once those are read. */
+ *  times, with its run and the plan that its card folds once those are read. */
 interface CardEntry {
+  readonly toolUseId: string
+  readonly run: ParentRun
   readonly summary: UntotalledSummary
-  readonly plan: CardPlan | undefined
+  /** A live card's plan. A final card's computation reads its own. */
+  readonly plan?: CardPlan
+  /** Present for a final card: the launching call's Cancel it was read under. */
+  readonly final?: { readonly stop: StoppedBy | undefined }
 }
 
 /** The bounded fold of a card's plan, with each started agent timed by the

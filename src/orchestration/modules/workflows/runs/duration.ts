@@ -2,7 +2,7 @@ import type { AsyncEventStateReadSurface, StoredFact } from "../../../../infra/s
 import type { ActiveInterval, ActivityOpening, WorkflowControlActivity } from "../../../../workflows/vm/recovery/control-activity.js"
 import { readWorkflowControlActivity } from "../../../../workflows/vm/recovery/recovery-fold.js"
 import { readEpisodeEvidenceEnd } from "../../../session-store/duration.js"
-import { readWorkflowMemberEvidence } from "../../../workflow-host/member-totals.js"
+import { readWorkflowMemberEvidence, type MemberEvidence } from "../../../workflow-host/member-totals.js"
 import { workflowMembershipReader } from "../../../session/metadata/workflow-membership.js"
 import { reduceSessionDurationEvent } from "../../../session/runtime-facts/session-duration-projection.js"
 import { createWorkflowRunReader } from "./run-record.js"
@@ -41,6 +41,20 @@ interface Measured {
   withOpen?: { readonly start: number; readonly end: number; readonly intervals: readonly ActiveInterval[] }
 }
 
+/** What a caller that already holds a run's evidence passes, so that the
+ *  reader opens no fold of that one run for it: a reader of many runs
+ *  would evict each run's fold past its family's bound and fold it again
+ *  from its start. */
+export interface WorkflowRunSources {
+  readonly activity: WorkflowControlActivity
+  /** The residual history of the run's registration, if any. */
+  readonly historicalResidualAggregateId: string | undefined
+  /** The newest running-loop evidence of the run's direct members, read
+   *  only for an interval that no running clock measures. Without it, the
+   *  held member fold answers. */
+  readonly memberEvidence?: () => Promise<MemberEvidence | undefined>
+}
+
 /** Active time comes only from the run's active intervals, which the shared
  *  recovery owner advances from the transitions it already runs. This reader
  *  measures a workflow's closed intervals again only when one closes or a
@@ -52,10 +66,10 @@ export function createWorkflowDurationReader(reader: AsyncEventStateReadSurface)
   const cutEnds = new Map<string, number>()
   const measures = new Map<string, Measured>()
   const members = workflowMembershipReader(reader)
-  return async (workflowId: string, live: boolean): Promise<WorkflowRunTime> => {
-    const residual = residuals.get(workflowId) ?? await readResidual(workflowId)
+  return async (workflowId: string, live: boolean, sources?: WorkflowRunSources): Promise<WorkflowRunTime> => {
+    const residual = residuals.get(workflowId) ?? await readResidual(workflowId, sources)
     residuals.set(workflowId, residual)
-    const activity = await readWorkflowControlActivity(reader, workflowId)
+    const activity = sources?.activity ?? await readWorkflowControlActivity(reader, workflowId)
     const afterRegistration = residual.afterRegistration && activity.registeredAt !== undefined
     const counted = (opening: ActivityOpening): StoredFact | undefined => afterRegistration ? opening.afterRegistration : opening.first
     const known = measures.get(workflowId)
@@ -69,7 +83,7 @@ export function createWorkflowDurationReader(reader: AsyncEventStateReadSurface)
     // An interval that no running clock measures ends at the newest
     // running-loop evidence after it opened: the workflow's own facts, which
     // the shared owner read, or a member's, which the held member fold keeps.
-    const member = await readWorkflowMemberEvidence(reader, workflowId)
+    const member = await (sources?.memberEvidence?.() ?? readWorkflowMemberEvidence(reader, workflowId))
     const first = open.first
     const end = Math.max(...[first, activity.latest, member].flatMap((evidence) => evidence && evidence.position >= first.position ? [evidence.timestamp] : []))
     if (measured.withOpen?.start !== first.timestamp || measured.withOpen.end !== end) {
@@ -105,8 +119,8 @@ export function createWorkflowDurationReader(reader: AsyncEventStateReadSurface)
     return length
   }
 
-  async function readResidual(workflowId: string): Promise<Residual> {
-    const aggregateId = (await createWorkflowRunReader(reader).read(workflowId))?.historicalResidualAggregateId
+  async function readResidual(workflowId: string, sources: WorkflowRunSources | undefined): Promise<Residual> {
+    const aggregateId = sources ? sources.historicalResidualAggregateId : (await createWorkflowRunReader(reader).read(workflowId))?.historicalResidualAggregateId
     const old = aggregateId ? await reader.readLatestByAggregateAndTypes(aggregateId, ["session.duration.recorded"]) : []
     return { accumulatedActiveMs: old.reduce(reduceSessionDurationEvent, { accumulatedActiveMs: 0 }).accumulatedActiveMs, afterRegistration: aggregateId !== undefined }
   }

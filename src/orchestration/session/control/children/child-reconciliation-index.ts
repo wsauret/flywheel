@@ -257,7 +257,7 @@ export async function readChildReconciliationChanges(reader: AsyncEventStateRead
 
 /** The call that a parent result fact, or a Resume that passes one, names. A reference-backed stored result
  *  decodes from its stored version, so the index loads no tool content. */
-function resultToolUseId(event: StoredFact): string {
+export function resultToolUseId(event: StoredFact): string {
   const stored = storedToolCallIdentity(event)
   if (stored) return stored.toolUseId
   const fact = parseSessionRuntimeFact({ type: event.type, version: event.version, actor: event.actor, payload: event.payload })

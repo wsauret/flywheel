@@ -4,6 +4,7 @@ import type { FrontendAttempt, WorkflowAgentPersona } from "../../../protocol/se
 import { getPersonaMetadataIndex } from "../../../workflows/agents/agent-roles.js"
 import { personaRoleChain } from "../../config/models/role-selection.js"
 import { readToolExecutions } from "../runtime-facts/tool-execution-projection.js"
+import type { ToolExecutionEntry } from "../runtime-facts/tool-execution-types.js"
 import type { DefinitionLineageView } from "../../../workflows/run/definition-provenance-projection.js"
 import type { AttemptRow, WorkflowView } from "../../../workflows/view/types.js"
 import { workflowRunReader } from "../../module-contract/module-catalog.js"
@@ -89,5 +90,16 @@ export async function readWorkflowRunRecords(reader: AsyncEventStateReadSurface,
   if (lineage.compiledWorkflow === null) return undefined
   const from = run?.launchedFrom
   const call = from?.toolUseId === undefined ? undefined : (await readToolExecutions(reader, from.parentSessionId, [from.toolUseId])).get(from.toolUseId)
+  return runRecordsOf(lineage, call)
+}
+
+/** The run records of `workflowId` for a caller that already holds its
+ *  launching call, as a reader of every card of one parent does. */
+export async function readLaunchedRunRecords(reader: AsyncEventStateReadSurface, workflowId: string, call: ToolExecutionEntry | undefined): Promise<WorkflowRunRecords | undefined> {
+  return runRecordsOf(await workflowRunReader(reader).readDefinitionLineage(workflowId), call)
+}
+
+function runRecordsOf(lineage: DefinitionLineageView, call: ToolExecutionEntry | undefined): WorkflowRunRecords | undefined {
+  if (lineage.compiledWorkflow === null) return undefined
   return { personas: agentPersonas(lineage), name: (call?.input === undefined ? null : workflowLaunchTitle(call.input)) ?? lineage.compiledWorkflow.workflowName }
 }
