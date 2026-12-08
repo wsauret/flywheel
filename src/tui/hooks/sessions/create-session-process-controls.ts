@@ -8,6 +8,8 @@ interface SessionProcessControlDeps {
   readonly appService: Pick<RuntimeClient, "dispatch">
   readonly signals: Pick<ShellSignals, "statusView">
   readonly showToast: ShellServices["showToast"]
+  /** Asks the person to confirm the Cancel of the child that `name` names. */
+  readonly confirmCancel: (name: string) => Promise<boolean>
 }
 
 /** The process controls of one session's transcript rows. The controls hold
@@ -27,11 +29,17 @@ export function createSessionProcessControls(deps: SessionProcessControlDeps): (
         void terminateBackgroundCommand(deps, sessionId, toolUseId)
       },
       // A child's Cancel ends the parent's tool call it answers: the parent is
-      // this transcript's session, and the call is the card's.
-      onStopChild: (toolUseId) => {
-        void deps.appService.dispatch({ type: "background.terminate", sessionId, toolUseId }).then((result) => {
-          if (!result.ok) deps.showToast({ message: result.error, variant: "error" })
-        })
+      // this transcript's session, and the call is the card's. A Cancel is
+      // final, so it waits for the person's confirmation, and a refusal
+      // shows the runtime's reason.
+      onStopChild: (toolUseId, name) => {
+        void deps.confirmCancel(name)
+          .then(async (confirmed) => {
+            if (!confirmed) return
+            const result = await deps.appService.dispatch({ type: "background.terminate", sessionId, toolUseId })
+            if (!result.ok) deps.showToast({ message: result.error, variant: "error" })
+          })
+          .catch((cause: unknown) => deps.showToast({ message: errorMessage(cause), variant: "error" }))
       },
     }
   }

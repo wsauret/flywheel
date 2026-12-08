@@ -23,8 +23,9 @@ type SessionAction = ChatSessionAction | WorkflowSessionAction | SubagentSession
 
 /** The controls a row admits. A message reaches every chat, and a child
  *  while it has not ended; Interrupt is the one resumable cut of every
- *  agent-shaped session; Resume continues it; Cancel ends the current child
- *  execution. Non-completed subagents also admit explicit Resume after Cancel.
+ *  agent-shaped session; Resume continues it; Cancel ends a child for good:
+ *  a canceled child admits no Resume, Interrupt, or message. A client never
+ *  decides finality itself: it reads what the runtime admits.
  *  A row listed without turn-end evidence
  *  admits no Resume; the detail read always carries it. */
 export interface SessionControls {
@@ -73,10 +74,21 @@ export function offeredSessionControls(row: Pick<SessionRow, "kind" | "admittedA
 }
 
 /** A subagent header takes Interrupt or Resume from its child's admitted
- *  row. Cancel belongs to the running parent call, not to a settled card. */
+ *  row. Cancel ends the parent's call: offered while the child runs, and
+ *  after that while its row admits it, as for an interrupted, partial, or
+ *  failed child. A card holds no row once its child is final. */
 export function subagentCardControls(row: Parameters<typeof offeredSessionControls>[0], inFlight: boolean): OfferedSessionControls {
   const offered = offeredSessionControls(row, inFlight)
-  return { primary: offered.primary, stop: inFlight }
+  return { primary: offered.primary, stop: inFlight || offered.stop }
+}
+
+/** What a subagent's own view says under its transcript once its run ended:
+ *  a completed child reads finished, and a partial one reads Partial and
+ *  keeps its Resume. Nothing for any other child. */
+export function subagentOutcomeNotice(row: Pick<SessionRow, "kind"> & { readonly runOutcome?: string } | null | undefined): string | undefined {
+  if (row?.kind !== "subagent") return undefined
+  if (row.runOutcome === "completed") return "This subagent finished. Unread messages stay in the parent chat and return to the sending window's composer while it is open."
+  return row.runOutcome === "partial" ? `${PARTIAL_LABEL}: this subagent stopped before its work was done. Resume continues it.` : undefined
 }
 
 /** A listed chat as its detail read leaves it. The catalog listing carries
@@ -209,6 +221,26 @@ function workflowPrimaryControl(admitted: SessionControls, parked: boolean): Wor
   if (admitted.restart) return "restart"
   if (!parked && admitted.interrupt) return "interrupt"
   return admitted.resume ? "resume" : undefined
+}
+
+/** Whether a child card's own status says its child is final: completed, or
+ *  canceled by a person (`stopped`) or by its parent (`cancelled`). The card's
+ *  status is the runtime's settled evidence, so a final card offers no
+ *  control, whatever an older held row of its child still admits. */
+export function childCardFinal(status: AgentGroupBlock["status"]): boolean {
+  return status === "completed" || status === "stopped" || status === "cancelled"
+}
+
+/** The question every client asks before it cancels a child (PI-INTERACTION-095),
+ *  because a canceled child is final. `name` is the child's title as the
+ *  control's surface shows it. Command Stop asks nothing. */
+export function childCancelConfirmation(name: string) {
+  return {
+    title: `Cancel ${name}?`,
+    detail: "Canceled work is final and cannot resume. Use Interrupt to pause it.",
+    confirmLabel: "Cancel it",
+    keepLabel: "Keep it",
+  } as const
 }
 
 /** Cancel is the parent's termination of the tool call this session answers:

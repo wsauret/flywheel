@@ -6,6 +6,7 @@ import type { ClientActions } from "./client/actions.js"
 import type { RuntimeSession } from "./client/session/session.js"
 import type { BlockProps } from "./app/transcript/blocks/blocks.js"
 import type { ClientCommand } from "../../src/protocol/client/host/host-contract.js"
+import type { ClientContextValue } from "./app/client-context.js"
 import type { BackgroundWorkTarget } from "../../src/protocol/session/background-index-protocol-types.js"
 
 /** Module presentation composes around the resident ordinary conversation. */
@@ -16,6 +17,8 @@ export interface WebModuleClientHost {
   readonly session: RuntimeSession
   readonly selectSession: (id: string) => void
   readonly report: (severity: "info" | "warning", message: string) => void
+  /** Asks the person a yes-or-no question before something irreversible. */
+  readonly confirm: ClientContextValue["confirm"]
   /** Shows `sheet` where the client's sheets mount, in place of any other
    *  sheet, until `closeSheet` or another sheet replaces it. */
   readonly openSheet: (sheet: Component) => void

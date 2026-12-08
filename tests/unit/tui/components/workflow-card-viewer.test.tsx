@@ -44,7 +44,7 @@ async function renderCard(view: LoadedWorkflowView, row: { readonly admittedActi
       models={{ pendingLabel: () => undefined }} onOpenModels={(agentNodeId) => events.push(`models:${agentNodeId ?? ""}`)}
       appService={{ dispatch: runtimeDispatch({ "workflow.restart": async (command) => { dispatched.push(command); return { ok: true } } }) }}
       title={(id) => id === "parent" ? "Fanout-fail" : undefined}
-      onClose={() => events.push("close")} onOpenAgent={(target) => events.push(target)} onOpenFollowUp={() => events.push("follow-up")} showToast={() => {}} {...props} />
+      onClose={() => events.push("close")} onOpenAgent={(target) => events.push(target)} onOpenFollowUp={() => events.push("follow-up")} showToast={() => {}} confirmCancel={async () => true} {...props} />
   </TickPoolProvider></ThemeProvider>, { width, height: 36 })
   renders.push(render)
   await render.flush()
@@ -324,6 +324,29 @@ describe("workflow full-size card", () => {
     await render.mockMouse.release(rows[y]!.indexOf(" Resume ") + 2, y)
     await render.flush()
     expect(dispatched).toEqual([{ type: "workflow.resume", workflowId: "child" }])
+  })
+
+  it("cancels the workflow only after the person confirms it", async () => {
+    const dispatched: FrontendMutation[] = []
+    const answers = [false, true]
+    const asked: string[] = []
+    const { frame, render } = await renderCard({ ...mapRun(), state: "paused" }, { admittedActions: ["workflow.resume", "background.terminate", "session.delete"] }, {
+      appService: { dispatch: runtimeDispatch({ "workflow.stop": async (command) => { dispatched.push(command); return { ok: true } } }) },
+      confirmCancel: async (name) => { asked.push(name); return answers.shift() ?? false },
+    })
+    const press = async () => {
+      const rows = frame().split("\n")
+      const y = rows.findIndex((row) => row.includes(" Cancel "))
+      await render.mockMouse.pressDown(rows[y]!.indexOf(" Cancel ") + 2, y)
+      await render.mockMouse.release(rows[y]!.indexOf(" Cancel ") + 2, y)
+      await render.flush()
+    }
+    await press()
+    expect(asked).toHaveLength(1)
+    expect(dispatched).toEqual([])
+    await press()
+    expect(asked).toHaveLength(2)
+    expect(dispatched).toEqual([{ type: "workflow.stop", workflowId: "child" }])
   })
 
   it("offers Restart for saved progress that cannot run, and runs it", async () => {

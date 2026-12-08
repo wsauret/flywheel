@@ -252,22 +252,60 @@ describe("useBackgroundModal", () => {
     fixture.dispose()
   })
 
-  it("`x` stops the selected row through its launching call without a toast, and a finished row has no Stop", async () => {
+  it("`x` stops a command at once, cancels a child only after its confirmation, and a finished row has no Stop", async () => {
     const fixture = await new Promise<ReturnType<typeof createModal>>((resolve) => {
       createRoot(() => resolve(createModal()))
     })
     fixture.modal.openBackgroundModal()
-    fixture.press("down")
     fixture.press("x")
     await flush()
+    expect(fixture.dispatch.mock.calls).toEqual([[{ type: "background.terminate", sessionId: "chat-1", toolUseId: "tool-a" }]])
+    expect(fixture.modals.stack).toHaveLength(1)
 
-    expect(fixture.dispatch.mock.calls).toEqual([[{ type: "background.terminate", sessionId: "chat-1", toolUseId: "toolu_workflow" }]])
+    // A canceled child is final: the list asks inside itself, so it stays
+    // mounted, the question takes every key, and Escape keeps the child.
+    fixture.press("down")
+    fixture.press("x")
+    expect(fixture.modals.stack).toHaveLength(1)
+    expect(fixture.modal.backgroundModalCancelQuestion()).toBe("Implement")
+    fixture.press("down")
+    expect(fixture.modal.backgroundModalCursor()).toBe(1)
+    fixture.press("escape")
+    await flush()
+    expect(fixture.modals.stack).toHaveLength(1)
+    expect(fixture.modal.backgroundModalCancelQuestion()).toBeUndefined()
+    expect(fixture.dispatch.mock.calls).toHaveLength(1)
+
+    fixture.press("x")
+    fixture.press("y")
+    await flush()
+    expect(fixture.modals.stack).toHaveLength(1)
+    expect(fixture.modal.backgroundModalCancelQuestion()).toBeUndefined()
+    expect(fixture.dispatch.mock.calls.slice(1)).toEqual([[{ type: "background.terminate", sessionId: "chat-1", toolUseId: "toolu_workflow" }]])
     expect(fixture.showToast).not.toHaveBeenCalled()
 
     fixture.press("a")
     fixture.modal.stopBackgroundRow(4)
     await flush()
-    expect(fixture.dispatch.mock.calls).toHaveLength(1)
+    expect(fixture.dispatch.mock.calls).toHaveLength(2)
+  })
+
+  it("shows the runtime's reason when it refuses a Cancel", async () => {
+    const showToast = mock((_toast: { message: string; variant: string }) => {})
+    const { modal, modals } = await new Promise<ReturnType<typeof createModal>>((resolve) => {
+      createRoot(() => resolve(createModal({ showToast, dispatch: async () => ({ ok: false, error: "Cancellation was not confirmed." }) })))
+    })
+    modal.openBackgroundModal()
+    modal.stopBackgroundRow(1)
+    modal.answerBackgroundCancel(true)
+    await flush()
+    expect(showToast.mock.calls).toEqual([[{ message: "Cancellation was not confirmed.", variant: "error" }]])
+    // A list that closes under its question cancels nothing.
+    modal.stopBackgroundRow(1)
+    modals.clear()
+    await flush()
+    expect(showToast.mock.calls).toHaveLength(1)
+    expect(modal.backgroundModalCancelQuestion()).toBeUndefined()
   })
 
   it("a click closes the list and lands on the row's card, and a nested row lands on its top-level card", () => {

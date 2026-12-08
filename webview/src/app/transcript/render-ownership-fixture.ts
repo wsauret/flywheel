@@ -71,7 +71,7 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored
     let requestedPages = 0
     const actions = fakeClientActions({
       canOpenFiles, openFile: (path) => { openedFiles.push(path) }, working: () => false, hydrateBody: noop, hydrateGroup: noop, mutationEvidence: evidenceReader,
-      detachBash: id => { detached.push(id) }, terminateBackground: id => { terminated.push(id) },
+      detachBash: id => { detached.push(id) }, terminateBackground: (_session, id) => { terminated.push(id) },
       loadOlder: () => new Promise<boolean>(resolve => { pageRequests.push(resolve); requestedPages += 1 }), jumpToLatest: () => { jumps++ },
     })
     const memories = new Map<string, SessionMemory>()
@@ -439,7 +439,7 @@ export function mountAgentGroup(initial: Extract<FrontendOutputBlock, { kind: "a
       canOpenFiles: false,
       onOpenFile() {},
       onHydrate() {},
-      onTerminateBackground(id) { terminated.push(id) },
+      onTerminateBackground(_session, id) { terminated.push(id) },
       onDetachBash() {},
       working: () => false,
       onHydrateGroup() { hydrationRequests += 1 },
@@ -468,7 +468,7 @@ export function mountAgentGroup(initial: Extract<FrontendOutputBlock, { kind: "a
       elements: () => nodes(root).filter(node => node.tag !== undefined),
       hydrationRequests: () => hydrationRequests,
       selectedSessions: () => selectedSessions,
-      mutations: controls.mutations, terminated, failures: controls.failures, detailReads: controls.detailReads,
+      mutations: controls.mutations, terminated, failures: controls.failures, detailReads: controls.detailReads, confirmations: controls.confirmations,
       heldDetails: controls.heldDetails, replaceAdmission: controls.replaceAdmission,
       click(label: string, menu = false) {
         const button = nodes(root).find(node => node.tag === "button" && node.properties["aria-label"] === label && (!menu || node.properties.role === "menuitem"))

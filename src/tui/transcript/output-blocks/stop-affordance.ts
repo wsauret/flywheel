@@ -20,9 +20,10 @@ export interface RowProcessControls {
   status: () => ProcessStatus | undefined
   onDetach: (toolUseId: string) => void
   onStop: (toolUseId: string) => void
-  /** Stops a linked child (a durable subagent or a workflow) by ending the
-   *  parent's tool call it answers, the same Cancel every surface offers. */
-  onStopChild?: (toolUseId: string) => void
+  /** Cancels a linked child (a durable subagent or a workflow) by ending the
+   *  parent's tool call it answers, the same Cancel every surface offers.
+   *  It asks the person to confirm first, naming the child by `name`. */
+  onStopChild?: (toolUseId: string, name: string) => void
 }
 
 export interface RowProcessControl {
@@ -42,16 +43,18 @@ export function rowProcessControl(
   return undefined
 }
 
-/** The Cancel of a running linked child's card: its parent's tool call. */
+/** The Cancel of a linked child's card, named `name`: its parent's tool
+ *  call, while the card `offered` it. */
 export function childProcessControl(
   controls: RowProcessControls | undefined,
   toolUseId: string,
+  name: string,
   linked: boolean,
-  active: boolean,
+  offered: boolean,
 ): RowProcessControl | undefined {
   const onStopChild = controls?.onStopChild
-  if (!active || !linked || onStopChild === undefined) return undefined
-  return { label: CANCEL_TEXT, dispatch: () => onStopChild(toolUseId) }
+  if (!offered || !linked || onStopChild === undefined) return undefined
+  return { label: CANCEL_TEXT, dispatch: () => onStopChild(toolUseId, name) }
 }
 
 export function processControlChunks(theme: TuiTheme, label: RowProcessControl["label"]): TextChunk[] {

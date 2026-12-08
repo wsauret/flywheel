@@ -27,7 +27,7 @@ const commandRow: BackgroundWorkRow = {
   stop: { sessionId: "chat", toolUseId: "tool-review" },
 }
 const command: BackgroundIndexEntry = { row: commandRow, depth: 0, dimmed: false }
-const MODAL_ACTIONS = { navigationRevision: 0, filter: "active" as const, empty: "No active background work · a shows all", onClose: () => {}, onRowClick: () => {}, onStopClick: () => {}, onFilter: () => {} }
+const MODAL_ACTIONS = { navigationRevision: 0, filter: "active" as const, empty: "No active background work · a shows all", onClose: () => {}, onRowClick: () => {}, onStopClick: () => {}, onFilter: () => {}, onCancelAnswer: () => {} }
 
 const entry = (fields: Partial<BackgroundWorkRow>, depth = 0): BackgroundIndexEntry => {
   const row = { ...commandRow, ...fields }
@@ -67,8 +67,11 @@ describe("BackgroundModal", () => {
     const [output, setOutput] = createSignal<readonly string[]>(["initial output"])
     const [cursor, setCursor] = createSignal(0)
     const [revision, setRevision] = createSignal(0)
+    const [question, setQuestion] = createSignal<string>()
+    const answers: boolean[] = []
     const rendered = await testRender(() => <ThemeProvider mode="dark">
-      <BackgroundModal {...MODAL_ACTIONS} result={result()} cursor={cursor()} navigationRevision={revision()} tail={(id) => id === "tool-0" ? output() : undefined} />
+      <BackgroundModal {...MODAL_ACTIONS} result={result()} cursor={cursor()} navigationRevision={revision()} tail={(id) => id === "tool-0" ? output() : undefined}
+        cancelQuestion={question()} onCancelAnswer={(confirmed) => answers.push(confirmed)} />
     </ThemeProvider>, { width: 70, height: 24 })
     const visible = () => rendered.captureCharFrame().split("\n").flatMap((line, y) => line.includes("Process ") ? [{ y, text: line }] : [])
     try {
@@ -78,6 +81,20 @@ describe("BackgroundModal", () => {
       expect(anchor).toBeDefined()
       expect(rendered.captureCharFrame()).not.toContain("Process 0")
       setResult(resultOf(initial.map((value) => ({ ...value, row: { ...value.row } }))))
+      await rendered.flush()
+      expect(visible()[0]).toEqual(anchor)
+      // A child-Cancel question shows inside the list, which keeps its scroll.
+      setQuestion("Process 9")
+      await rendered.flush()
+      const asking = rendered.captureCharFrame()
+      expect(asking).toContain("Cancel Process 9?")
+      expect(asking).toContain("Canceled work is final and cannot resume.")
+      expect(visible()[0]?.text.trim()).toBe(anchor!.text.trim())
+      const rows = asking.split("\n")
+      const buttons = rows.findIndex((line) => line.includes("Cancel it"))
+      await rendered.mockMouse.click(rows[buttons]!.indexOf("Cancel it") + 1, buttons)
+      expect(answers).toEqual([true])
+      setQuestion(undefined)
       await rendered.flush()
       expect(visible()[0]).toEqual(anchor)
       setResult(resultOf(initial.map((value, index) => index === 0 ? { ...value, row: { ...value.row, status: "completed" } } : value)))

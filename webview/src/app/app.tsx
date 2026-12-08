@@ -347,7 +347,7 @@ export function App(props: AppProps) {
   onCleanup(props.onCaptureSurfaceOpener(captureSurfaceOpener))
 
   const clients = props.modules.flatMap((module: WebModule) => module.createClient ? [module.createClient({
-    state, connection: props.connection, actions: props.actions, session: props.session, report,
+    state, connection: props.connection, actions: props.actions, session: props.session, report, confirm: confirmations.confirm,
     selectSession: props.actions.selectSession,
     openSheet: (component) => { navigation.clearModal(); setModuleSheet({ moduleId: module.id, sheet: component }) },
     closeSheet,

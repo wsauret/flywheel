@@ -288,7 +288,7 @@ export function mountComposerSubmission(options: { readonly catalogLater?: boole
       insertText: (text: string) => handle?.insertText(text),
       /** The open transcript shows these messages as sent, oldest first. */
       publishSent: (texts: readonly string[]) => setState((current) => ({ ...current, blocks: texts.map((content, index) => ({ kind: "userMessage" as const, id: `sent-${index}`, content, timestamp: index, pending: false, injected: false })) })),
-      completeSubagent: (runOutcome: "completed" | "partial" = "completed") => setState((current) => ({ ...current, children: [fakeSessionSummary({ id: "child", kind: "subagent", parentSessionId: "chat", title: "Finished child", admittedActions: [], runOutcome })] })),
+      completeSubagent: () => setState((current) => ({ ...current, children: [fakeSessionSummary({ id: "child", kind: "subagent", parentSessionId: "chat", title: "Finished child", admittedActions: [], runOutcome: "completed" })] })),
       capture: () => {
         if (!handle || !("capture" in handle) || typeof handle.capture !== "function") throw new Error("Composer cannot capture owned input")
         return handle.capture()
@@ -305,7 +305,7 @@ export function mountComposerSubmission(options: { readonly catalogLater?: boole
         dispatch(button, "onClick", {})
       },
       attachmentMenuOpen: () => nodes(root).some((node) => node.properties.role === "menu"),
-      openStoppedSubagent: (runOutcome: "stopped" | "failed" | "cancelled" = "stopped") => setState((current) => ({ ...current, sessionId: "child", children: [fakeSessionSummary({ id: "child", kind: "subagent", title: "Stopped child", admittedActions: ["subagent.resume"], runOutcome })] })),
+      openStoppedSubagent: (runOutcome: "failed" | "partial" = "failed") => setState((current) => ({ ...current, sessionId: "child", children: [fakeSessionSummary({ id: "child", kind: "subagent", title: "Stopped child", admittedActions: ["subagent.resume"], runOutcome })] })),
       paneHeight: () => pane.properties["style:--fw-composer-height"],
       wrapperHeight: () => slot.properties["style:--fw-composer-height"],
       recalls: () => recalls,

@@ -94,6 +94,8 @@ describe("background index rows", () => {
     expect(await stopBackgroundRow(client, { ...ROWS[3]!, status: "ended" })).toBe(false)
     expect(await stopBackgroundRow(client, ROWS[1]!)).toBe(true)
     expect(sent).toEqual([{ type: "background.terminate", sessionId: "workflow", toolUseId: "toolu_reviewer" }])
+    const refusing: Pick<AttachedRuntimeClient, "dispatch"> = { dispatch: runtimeDispatch({ "background.terminate": async () => ({ ok: false, error: "Cancellation was not confirmed." }) }) }
+    await expect(stopBackgroundRow(refusing, ROWS[1]!)).rejects.toThrow("Cancellation was not confirmed.")
   })
 })
 

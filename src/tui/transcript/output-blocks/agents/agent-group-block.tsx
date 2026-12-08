@@ -5,7 +5,7 @@ import { useRenderer } from "@opentui/solid"
 import type { AgentGroupBlock as AgentGroupBlockModel } from "../../../../infra/substrate/events/output-blocks.js"
 import type { RoleAssignmentView } from "../../../../protocol/auth/role-protocol-types.js"
 import { agentGroupClockRuns, agentGroupInFlight } from "../../../../protocol/client/work/agent-group-summary.js"
-import { dispatchInterrupt, resumeMutation, resumeNotice, subagentCardControls, type ChildCardStatus } from "../../../../protocol/client/work/session-controls.js"
+import { childCardFinal, dispatchInterrupt, resumeMutation, resumeNotice, subagentCardControls, type ChildCardStatus } from "../../../../protocol/client/work/session-controls.js"
 import { subagentCard, type SubagentHeaderPart } from "../../../../protocol/client/work/subagent-line.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { parseSessionLink } from "../../../../protocol/client/session/session-links.js"
@@ -54,7 +54,7 @@ function ChildActivityBlock(props: AgentGroupBlockProps) {
   const card = createMemo(() => { clock(); return subagentCard(props.block, { roles: role(), child: child(), now: Date.now(), timedHeader: true }) })
   const initializing = () => card().initializing
   const controls = useSubagentControls()
-  const heldChild = createMemo(() => initializing() || props.block.status === "completed" ? undefined : sessionId())
+  const heldChild = createMemo(() => initializing() || childCardFinal(props.block.status) ? undefined : sessionId())
   createEffect(on(heldChild, (id) => {
     if (id === undefined || controls === undefined) return
     const hold = controls.details.retain(id)
@@ -63,13 +63,14 @@ function ChildActivityBlock(props: AgentGroupBlockProps) {
   const row = () => { const id = heldChild(); return id === undefined ? undefined : controls?.details.view(id)?.row }
   const canOpen = () => !initializing() && sessionId() !== undefined && navigate !== undefined
   const action = useUnifiedToggle(() => canOpen(), () => { if (props.block.linkUri) navigate?.(props.block.linkUri) }, () => active(), (event) => controlAt(event) !== undefined || hitsDrawnContent(event))
-  const stop = () => initializing() || !active() ? undefined : childProcessControl(props.processControls, props.block.toolUseId, sessionId() !== undefined, active())
-    ?? rowProcessControl(props.processControls, props.block.toolUseId)
+  const offered = () => subagentCardControls(row(), active())
+  const stop = () => initializing() ? undefined : childProcessControl(props.processControls, props.block.toolUseId, props.block.label, sessionId() !== undefined, offered().stop)
+    ?? (active() ? rowProcessControl(props.processControls, props.block.toolUseId) : undefined)
   const headerControls = createMemo(() => {
     const items: { label: string; chunks: readonly TextChunk[]; dispatch: () => void }[] = []
     if (initializing()) return items
     const current = row()
-    const primary = subagentCardControls(current, active()).primary
+    const primary = offered().primary
     if (primary !== null && current !== undefined && controls !== undefined) {
       const label = `\u00a0${primary}\u00a0`
       items.push({ label, chunks: [stFg(theme.text)("  "), stBg(theme.primary)(stFg(theme.background)(label))], dispatch: () => {

@@ -12,13 +12,14 @@ import {
 } from "../../../../../src/protocol/client/work/background-index.js"
 import { actionKey } from "../../../client/action-key.js"
 import { useClient } from "../../client-context.js"
+import { childCancelRequest } from "../../controls/child-cancel.js"
 import { SheetEmpty, SheetLoading, SheetRow } from "../sheet.js"
 import { WorkspaceSurface } from "./workspace-surface.js"
 import { useClientExtensions } from "../../client-extensions.js"
 import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/command-names.js"
 
 /** The word of a row's end control: a person stops a command but cancels a
- *  child, whose run ends for its parent. */
+ *  child, which is then final. */
 function backgroundStopWord(row: Pick<BackgroundWorkRow, "kind">): "Stop" | "Cancel" {
   return row.kind === "command" ? "Stop" : "Cancel"
 }
@@ -32,7 +33,7 @@ function backgroundStopWord(row: Pick<BackgroundWorkRow, "kind">): "Stop" | "Can
  *  held rows and row patches change them in place. A tap
  *  lands on the row's card, a child opens with Open or Enter, and Stop (of a
  *  command) or Cancel (of a child) ends the launching call after a
- *  confirmation. */
+ *  confirmation. A canceled child is final. */
 
 const TAIL_LINES = 6
 const FILTER_KEY = "flywheel.background.filter"
@@ -102,18 +103,17 @@ export function BackgroundSheet(props: { readonly docked?: boolean; readonly onC
     else land(row)
   }
   const stop = (row: BackgroundWorkRow) => {
-    const word = backgroundStopWord(row)
-    const detail = row.kind === "command" ? "The work ends now. Its output so far stays in the transcript."
-      : "Its run ends for its parent now. Its output so far stays in the transcript."
-    void client.confirm({ title: `${word} ${row.title}?`, detail, confirmLabel: word, destructive: true })
-      .then((confirmed) => {
-        if (confirmed) void client.actions.run(actionKey("stop-tool", row.id), () => stopBackgroundRow(client.connection, row))
-      })
+    const confirmed = row.kind === "command"
+      ? client.confirm({ title: `Stop ${row.title}?`, detail: "The work ends now. Its output so far stays in the transcript.", confirmLabel: "Stop", destructive: true })
+      : client.confirm(childCancelRequest(row.title))
+    void confirmed.then((stopped) => {
+      if (stopped) void client.actions.run(actionKey("stop-tool", row.id), () => stopBackgroundRow(client.connection, row))
+    })
   }
   const empty = () => {
     const current = index()
     if (current?.status === "error") return `Flywheel could not read the background work: ${current.error}`
-    return rows().length === 0 ? "No background work in this chat." : "No active background work. Choose All to see finished work."
+    return rows().length === 0 ? "No background work in this chat." : "No active background work. Choose All to see work that is not running."
   }
   const renderEntry = (entry: Accessor<BackgroundIndexEntry>) => (
     <div class="background-row" classList={{ "background-row-done": entry().dimmed }} style={{ "--background-depth": entry().depth }}>

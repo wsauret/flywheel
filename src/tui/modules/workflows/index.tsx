@@ -82,7 +82,7 @@ function createWorkflowClient(host: TuiModuleClientHost): TuiModuleClient {
     const opened = host.viewerLayer.push(() => <WorkflowCardViewer {...shared()} workflowId={workflowId}
       roleView={host.roleView} ensureRoleViews={host.ensureRoleViews} models={models}
       onOpenModels={(agentNodeId) => agentNodeId === undefined ? openModels(workflowId) : configure(workflowId, agentNodeId)}
-      input={input} active={() => handle()?.isActive() ?? false} onClose={() => handle()?.close()} showToast={host.showToast}
+      input={input} active={() => handle()?.isActive() ?? false} onClose={() => handle()?.close()} showToast={host.showToast} confirmCancel={host.confirmCancel}
       onOpenAgent={(target) => openAgent(workflowId, { kind: "agent", ...target }, opened)} onOpenFollowUp={() => openAgent(workflowId, { kind: "followUp" }, opened)} />,
     { onKey: input.onKey, route: { kind: "module", moduleId: "workflows", route: { workflowId } } })
     setHandle(opened)

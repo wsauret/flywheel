@@ -32,7 +32,7 @@ export type HeldBackgroundIndex = Exclude<BackgroundIndexState, { readonly statu
 
 const LOADING: BackgroundIndexState = { status: "loading" }
 
-/** One row as a client lists it: how deep it nests, and whether it is dimmed because it finished. */
+/** One row as a client lists it: how deep it nests, and whether it is dimmed because it is not running. */
 export interface BackgroundIndexEntry {
   readonly row: BackgroundWorkRow
   readonly depth: number
@@ -71,7 +71,7 @@ function orderBackgroundRows(rows: readonly BackgroundWorkRow[]): readonly (read
 /** The rows a filter shows, in the index's order, from rows in any order.
  *  Active keeps the running rows and the rows that wait on their parent, and
  *  keeps the parent row of each such nested row in view, dimmed when it
- *  finished. */
+ *  does not run. */
 export function backgroundIndexEntries(rows: readonly BackgroundWorkRow[], filter: BackgroundIndexFilter): readonly BackgroundIndexEntry[] {
   const byId = new Map(rows.map((row) => [row.id, row]))
   const shown = new Set<string>()
@@ -142,10 +142,13 @@ export function canStopBackgroundRow(row: BackgroundWorkRow): row is BackgroundW
   return row.stop !== undefined && isActiveBackgroundRow(row)
 }
 
-/** Stops or cancels an active row through its launching call. False when the row admits neither. */
+/** Stops or cancels an active row through its launching call. False when the
+ *  row admits neither. Rejects with the runtime's reason when the runtime
+ *  refuses the Stop or Cancel, so the person sees why the row did not end. */
 export async function stopBackgroundRow(client: Pick<AttachedRuntimeClient, "dispatch">, row: BackgroundWorkRow): Promise<boolean> {
   if (!canStopBackgroundRow(row)) return false
-  await client.dispatch({ type: "background.terminate", sessionId: row.stop.sessionId, toolUseId: row.stop.toolUseId })
+  const result = await client.dispatch({ type: "background.terminate", sessionId: row.stop.sessionId, toolUseId: row.stop.toolUseId })
+  if (!result.ok) throw new Error(result.error)
   return true
 }
 

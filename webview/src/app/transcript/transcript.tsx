@@ -562,7 +562,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean } = {}) {
         onOpenFile: (path, executionCwd) => client.actions.openFile(path, executionCwd),
         onHydrate: (blockId) => client.actions.hydrateBody(blockId),
         onImageLoad: followImage,
-        onTerminateBackground: (toolUseId) => client.actions.terminateBackground(toolUseId),
+        onTerminateBackground: (owner, toolUseId) => client.actions.terminateBackground(owner, toolUseId),
         onDetachBash: (toolUseId) => client.actions.detachBash(toolUseId),
         working: client.actions.working,
         onHydrateGroup: (groupBlockId) => client.actions.hydrateGroup(groupBlockId),

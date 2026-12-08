@@ -76,7 +76,8 @@ export interface BlockProps {
   onHydrate: (blockId: string) => void
   /** Image decoding changes layout without a transcript mutation. */
   onImageLoad?: () => void
-  onTerminateBackground: (toolUseId: string) => void
+  /** Stops or cancels the call `toolUseId` of the session `sessionId`. */
+  onTerminateBackground: (sessionId: string, toolUseId: string) => void
   onDetachBash: (toolUseId: string) => void
   /** Whether the action under an action key runs, for a tool's Stop and Detach. */
   working: (key: string) => boolean
@@ -323,7 +324,8 @@ export interface ToolProps {
   onOpenFile: (path: string, executionCwd: string | undefined) => void
   onSelectSession: (sessionId: string, label: string) => void
   onHydrate: (blockId: string) => void
-  onTerminateBackground: (toolUseId: string) => void
+  /** Stops or cancels the call `toolUseId` of the session `sessionId`. */
+  onTerminateBackground: (sessionId: string, toolUseId: string) => void
   onDetachBash: (toolUseId: string) => void
   working: (key: string) => boolean
   streaming?: FrontendToolStreamingText | undefined
@@ -488,7 +490,7 @@ export function createToolPresentation(props: ToolProps) {
                 class="tool-action"
                 title="Stop this background task. The turn keeps going."
                 aria-busy={props.working(actionKey("stop-tool", props.entry.id)) || undefined}
-                onClick={() => props.onTerminateBackground(props.entry.id)}
+                onClick={() => props.onTerminateBackground(props.sessionId, props.entry.id)}
               >
                 Stop
               </button>

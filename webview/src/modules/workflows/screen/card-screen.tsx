@@ -3,7 +3,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack, 
 import type { LoadedWorkflowView } from "../../../../../src/protocol/session/workflow-view-protocol-types.js"
 import { formatElapsed } from "../../../../../src/protocol/client/format.js"
 import { activeTimeMs } from "../../../../../src/protocol/client/work/session-time.js"
-import { workflowCardControls, workflowResumeTitle } from "../../../../../src/protocol/client/work/session-controls.js"
+import { childCardFinal, workflowCardControls, workflowResumeTitle } from "../../../../../src/protocol/client/work/session-controls.js"
 import { workflowCard, workflowCardChoice, workflowCardNotice, workflowCardSettled, workflowRunConfigurable, workflowRunName, workflowRunState, type WorkflowCardChoices } from "../../../../../src/protocol/client/work/workflow/workflow-card.js"
 import { workflowOutline } from "../../../../../src/protocol/client/work/workflow/workflow-outline.js"
 import { workflowAgentOpenTarget } from "../../../../../src/protocol/client/work/workflow/workflow-agent.js"
@@ -11,6 +11,7 @@ import { workflowAgentRecord } from "../../../../../src/protocol/client/work/wor
 import { actionKey, controlActionKey } from "../../../client/action-key.js"
 import type { WorkflowAgentViewTarget } from "../navigation.js"
 import { WORKFLOW_CONTROLS, WorkflowCard } from "../card.js"
+import { childCancelRequest } from "../../../app/controls/child-cancel.js"
 import { useWorkflows } from "../context.js"
 import type { WorkflowReading } from "../inspection.js"
 
@@ -80,7 +81,8 @@ export function WorkflowCardScreen(props: {
     const word = stateWord() ?? ""
     return [word === "" ? "" : `${word[0]?.toUpperCase() ?? ""}${word.slice(1)}`, elapsed >= 1000 ? formatElapsed(elapsed) : ""].filter(Boolean)
   })
-  const controls = () => workflowCardControls(row(), false, parked(), props.view())
+  // A final run offers nothing, whatever an older held row still admits.
+  const controls = () => workflowCardControls(childCardFinal(status()) ? undefined : row(), false, parked(), props.view())
 
   return (
     <div class="workflow-card-screen">
@@ -88,7 +90,7 @@ export function WorkflowCardScreen(props: {
         <button class="workflow-agent-back" onClick={props.onBack}>Back to chat</button>
         <strong>{row() === undefined && props.view() === undefined ? "Loading workflow…" : workflowRunName(props.view(), row()?.title)}</strong>
         <Show when={row()?.auth}>{auth => <label class="workflow-profile">Profile
-          <select aria-label="Workflow auth profile" value={auth().profile.id} onChange={event => {
+          <select aria-label="Workflow auth profile" value={auth().profile.id} disabled={!workflowRunConfigurable(status())} onChange={event => {
             const profileId = event.currentTarget.value
             void client.host.actions.run(`workflow-profile:${props.workflowId}`, async () => {
               const result = await client.host.connection.dispatch({ type: "workflow.profile.select", workflowId: props.workflowId, profileId })
@@ -112,9 +114,13 @@ export function WorkflowCardScreen(props: {
           ><span aria-hidden="true">{WORKFLOW_CONTROLS.resume.icon}</span><span class="control-word">{WORKFLOW_CONTROLS.resume.word}</span></button>
         </Show>
         <Show when={controls().stop}>
-          <button type="button" class="workflow-action" aria-label="Cancel" title="Cancel this workflow. Its run ends for the chat that started it."
+          <button type="button" class="workflow-action" aria-label="Cancel" title="Cancel this workflow for good. It cannot resume."
             aria-busy={client.host.actions.working(actionKey("stop", sessionId())) || undefined}
-            onClick={() => client.control(sessionId(), "stop")}
+            onClick={() => {
+              // The card can show another workflow before the person answers.
+              const workflowId = sessionId()
+              void client.host.confirm(childCancelRequest(workflowRunName(props.view(), row()?.title))).then(confirmed => { if (confirmed) client.control(workflowId, "stop") })
+            }}
           ><span aria-hidden="true">{"■"}</span><span class="control-word">Cancel</span></button>
         </Show>
         <Show when={workflowRunConfigurable(status())}>

@@ -6,6 +6,7 @@ import { createRuntimeSession } from "../../../../client/session/session.js"
 import { selectionConnection } from "../../../../client/session/session-selection-fixture.js"
 import { detailView } from "../../../../../../tests/helpers/runtime-views.js"
 import { fakeClient, fakeClientActions } from "../../../client-context-fixture.js"
+import type { ConfirmRequest } from "../../../client-context.js"
 
 /** A real held-detail owner behind a scripted transport for mounted cards. */
 export function agentGroupClient(admittedActions: readonly ("subagent.interrupt" | "subagent.resume")[], failDetail: boolean) {
@@ -42,14 +43,17 @@ export function agentGroupClient(admittedActions: readonly ("subagent.interrupt"
     }),
   }
   const session = createRuntimeSession({ connection, initialNewChat: true })
+  // Each question the card asks waits until the test answers it.
+  const confirmations: { readonly request: ConfirmRequest; readonly answer: (confirmed: boolean) => void }[] = []
   const client = fakeClient({
     connection,
+    confirm: (request) => new Promise(answer => { confirmations.push({ request, answer }) }),
     sessionDetails: { get: session.sessionDetail, subscribe: session.subscribeSessionDetail },
     report(_severity, message) { failures.push(message) },
     actions: fakeClientActions({ async run(_key, work) { try { await work(); return true } catch (cause) { failures.push(cause); return false } } }, session, connection),
   })
   return {
-    client, mutations, failures, detailReads,
+    client, mutations, failures, detailReads, confirmations,
     dispose: () => session.dispose(),
     heldDetails: () => session.children.length,
     replaceAdmission(next: typeof admittedActions) {

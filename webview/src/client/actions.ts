@@ -113,7 +113,7 @@ export interface ClientActions {
   routeSlashCommand(name: string): SlashRoute<SlashOwner>
   answer(toolUseId: string, answers: { readonly [question: string]: AgentInputAnswer }): void
   cancelQuestion(toolUseId: string): void
-  terminateBackground(toolUseId: string): void
+  terminateBackground(sessionId: string, toolUseId: string): void
   detachBash(toolUseId: string): void
   hydrateBody(blockId: string): void
   /** The selected transcript's passive, resident file-evidence reader. */
@@ -347,7 +347,7 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
     }),
     answer: (toolUseId, answers) => perform(actionKey("answer", toolUseId), () => session.answer(toolUseId, answers)),
     cancelQuestion: (toolUseId) => perform(actionKey("skip", toolUseId), () => session.cancelQuestion(toolUseId)),
-    terminateBackground: (toolUseId) => perform(actionKey("stop-tool", toolUseId), () => session.terminateBackground(toolUseId)),
+    terminateBackground: (sessionId, toolUseId) => perform(actionKey("stop-tool", toolUseId), () => session.terminateBackground(sessionId, toolUseId)),
     detachBash: (toolUseId) => perform(actionKey("detach", toolUseId), () => session.detachBash(toolUseId)),
     hydrateBody: (blockId) => attempt(async () => { await session.transcript?.hydrateBody(blockId) }),
     get mutationEvidence() { return session.transcript?.mutationEvidence },

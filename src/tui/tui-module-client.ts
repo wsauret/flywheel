@@ -23,6 +23,8 @@ export interface TuiModuleClientHost {
   readonly navigateUri: (uri: string) => void
   readonly navigateSession: (sessionId: string) => Promise<void>
   readonly showToast: ChildSessionViewerProps["showToast"]
+  /** Asks the person to confirm the Cancel of the child that `name` names. */
+  readonly confirmCancel: (name: string) => Promise<boolean>
   /** Routes slash text typed in an agent view, as the chat composer does. */
   readonly dispatchCommand: (text: string) => Promise<boolean>
   /** What an agent view's composer shares with the chat composer. */

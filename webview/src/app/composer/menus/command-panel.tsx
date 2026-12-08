@@ -11,6 +11,7 @@ import type { PanelSettings } from "../../../client/session-settings.js"
 import { offeredControls, summaryOf } from "../../../client/session/view-state.js"
 import type { ClientContextValue } from "../../client-context.js"
 import { copySessionId } from "../../sessions/copy/session-copy.js"
+import { childCancelRequest } from "../../controls/child-cancel.js"
 import { promptSessionRename } from "../../sessions/session-actions.js"
 import { createInPlaceSettingRows, createSettingRowState, type InPlaceSettingRow } from "../../sheets/settings/setting-rows.js"
 import { commandReading, commandRefusal, offeredCommandGroups } from "../../sheets/commands/surfaces.js"
@@ -182,8 +183,10 @@ function buildGroups(deps: PanelDeps, settingRows: () => readonly InPlaceSetting
     ...(sessionId === undefined || !offered.stop ? [] : [{
       id: "stop-session",
       label: "Cancel",
-      description: "End this run for the chat that started it",
-      run: () => actions.stop(sessionId),
+      description: "Cancel this run for good. It cannot resume.",
+      run: () => {
+        void client.confirm(childCancelRequest(selectedSession?.title || sessionId)).then((confirmed) => { if (confirmed) actions.stop(sessionId) })
+      },
     }]),
     ...(sessionId === undefined || childActions !== undefined ? [] : [{
       id: "rename-chat",

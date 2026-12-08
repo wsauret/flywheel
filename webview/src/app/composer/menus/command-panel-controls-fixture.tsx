@@ -62,7 +62,8 @@ function childConnection(dispatched: unknown[], childStatus: ChildStatus, kind: 
 /** Mounts the real command panel over the real session and client actions,
  *  with a running child open (a subagent unless `kind` says otherwise), or
  *  its parent chat when `chat` is set, and records every mutation the panel's
- *  rows dispatch, every sheet it opens, and every notice it reports. The
+ *  rows dispatch, every sheet it opens, every notice it reports, and every
+ *  question it asks, which waits in `confirmations` for its answer. The
  *  panel's command rows record their invocation in `invoked`, and
  *  `openSurface` opens the surface such a command names.
  *  `builtInCommands` the runtime's published commands, which the footer
@@ -93,6 +94,7 @@ export async function mountChildCommandPanel(options: {
   const settingWrites: InlineSettingAction[] = []
   const prompts: PromptRequest[] = []
   const invoked: string[] = []
+  const confirmations: { readonly title: string; readonly answer: (confirmed: boolean) => void }[] = []
   const base = fakePanelSettings()
   const settings = fakePanelSettings({ seatEfforts: [
     { effort: "low", label: "Low", current: true, selectable: true },
@@ -126,7 +128,7 @@ export async function mountChildCommandPanel(options: {
     host: fakeClientHost({ capabilities: { writeClipboardText: async () => {}, ...(options.keyboardShortcuts ? { keyboardShortcuts: true } : {}) } }),
     openSheet: (sheet) => { sheets.push(sheet) },
     report: (_severity, message) => { reports.push(message) },
-    confirm: async () => false,
+    confirm: (request) => new Promise((resolve) => { confirmations.push({ title: request.title, answer: resolve }) }),
     prompt: async (request) => { prompts.push(request); return undefined },
   })
   return createRoot((dispose) => {
@@ -145,6 +147,7 @@ export async function mountChildCommandPanel(options: {
       settingWrites,
       prompts,
       invoked,
+      confirmations,
       /** Opens the surface `id` as the command that names it does. */
       async openSurface(id: string) {
         client.surface(id)?.open()

@@ -7,8 +7,9 @@ import { Key } from "@solid-primitives/keyed"
 import { createKeyedListSelection } from "../../hooks/overlays/modals/create-keyed-list-selection.js"
 import { useListSelectionReveal } from "../../components/modal/scroll/use-list-selection-reveal.js"
 import type { RuntimeClient } from "../../../protocol/runtime/app-service-types.js"
-import { dispatchInterrupt, resumeMutation, resumeNotice, workflowCardControls, type ControlRefusal } from "../../../protocol/client/work/session-controls.js"
-import { workflowCard, workflowCardChoice, workflowCardNotice, workflowRunConfigurable, workflowRunName, workflowRunState, type WorkflowCardChoices } from "../../../protocol/client/work/workflow/workflow-card.js"
+import { childCardFinal, dispatchInterrupt, resumeMutation, resumeNotice, workflowCardControls, type ControlRefusal } from "../../../protocol/client/work/session-controls.js"
+import { errorMessage } from "../../../infra/diagnostics/error-message.js"
+import { workflowCard, workflowCardChoice, workflowCardNotice, workflowCardSettled, workflowRunConfigurable, workflowRunName, workflowRunState, type WorkflowCardChoices } from "../../../protocol/client/work/workflow/workflow-card.js"
 import { workflowOutline } from "../../../protocol/client/work/workflow/workflow-outline.js"
 import { workflowAgentOpenTarget, type WorkflowAgentTarget } from "../../../protocol/client/work/workflow/workflow-agent.js"
 import type { WorkflowInspection } from "./inspection.js"
@@ -71,6 +72,8 @@ export interface WorkflowCardViewerProps extends WorkflowRoleReadings {
   readonly onOpenModels: (agentNodeId?: string) => void
   readonly models: WorkflowModelSettingsCache
   readonly showToast: (opts: { message: string; variant: "info" | "warning" | "error" | "success" }) => void
+  /** Asks the person to confirm the Cancel of the workflow that `name` names. */
+  readonly confirmCancel: (name: string) => Promise<boolean>
 }
 
 /** The full-size card of a workflow: its whole plan, which replaces the
@@ -104,7 +107,7 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
     const folded = outline()
     if (folded === undefined) return undefined
     const chosen = choices()
-    return workflowCard(folded, { settled: status() === "completed" || status() === "error" || status() === "stopped", size: "full", ...(chosen === undefined ? {} : { choices: chosen }) })
+    return workflowCard(folded, { settled: workflowCardSettled(status()), size: "full", ...(chosen === undefined ? {} : { choices: chosen }) })
   })
   const tick = useTickPool().createSharedTick(1000, () => props.active() && status() === "active")
   const now = () => { tick(); return Date.now() }
@@ -148,11 +151,12 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
     if (accepted) props.showToast({ message: accepted, variant: "info" })
   }
   const reportRefusal = (failed: ControlRefusal | undefined): void => { if (failed) props.showToast({ message: `Interrupt failed: ${failed.reason}`, variant: failed.variant }) }
-  const admitted = createMemo(() => workflowCardControls(row(), false, parked(), view()))
+  // A final run offers nothing, whatever an older held row still admits.
+  const admitted = createMemo(() => workflowCardControls(childCardFinal(status()) ? undefined : row(), false, parked(), view()))
   const controls = createMemo(() => {
     const current = row()
-    const { primary, resumeFailed } = admitted()
-    const stop = current?.admittedActions.includes("workflow.stop") ? { type: "workflow.stop", workflowId: props.workflowId } as const : undefined
+    const { primary, resumeFailed, stop: cancels } = admitted()
+    const stop = cancels ? { type: "workflow.stop", workflowId: props.workflowId } as const : undefined
     return [
       ...(current === undefined || primary === undefined ? [] : [{
         label: primary === "interrupt" ? "Interrupt" : primary === "resume" ? "Resume" : "Restart",
@@ -164,7 +168,12 @@ export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
         },
       }]),
       ...(current === undefined || !resumeFailed ? [] : [{ label: "Resume", press: () => { void props.appService.dispatch(resumeMutation(current)).then(report) } }]),
-      ...(stop === undefined ? [] : [{ label: "Cancel", press: () => { void props.appService.dispatch(stop).then(report) } }]),
+      ...(stop === undefined ? [] : [{ label: "Cancel", press: () => {
+        void props.confirmCancel(label())
+          .then((confirmed) => confirmed ? props.appService.dispatch(stop) : undefined)
+          .then((result) => { if (result !== undefined) report(result) })
+          .catch((cause: unknown) => report({ ok: false, error: errorMessage(cause) }))
+      } }]),
     ]
   })
 

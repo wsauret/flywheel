@@ -77,5 +77,8 @@ describe("subagent agent line", () => {
     expect(subagentCardControls(row, false)).toEqual({ primary: "resume", stop: false })
     expect(subagentCardControls({ kind: "subagent", admittedActions: [] }, false)).toEqual({ primary: null, stop: false })
     expect(subagentCardControls(undefined, true)).toEqual({ primary: null, stop: true })
+    // An interrupted, partial, or failed child keeps the Cancel its row admits.
+    const settled = { kind: "subagent" as const, admittedActions: ["subagent.resume", "background.terminate"] as const, parentSessionId: "chat", parentToolUseId: "call" }
+    expect(subagentCardControls(settled, false)).toEqual({ primary: "resume", stop: true })
   })
 })

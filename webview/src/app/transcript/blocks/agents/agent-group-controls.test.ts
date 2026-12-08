@@ -22,14 +22,26 @@ test("subagent controls use child admission and dispatch its interrupt, resume, 
     mounted.click("Actions")
     assert.deepEqual(mounted.elements().filter(node => node.properties.role === "menuitem").map(node => node.properties["aria-label"]), ["Interrupt", "Cancel"])
     assert.match(mounted.text(), /Cut it now\. Resume continues it\./)
-    assert.match(mounted.text(), /End this run for its parent\./)
+    assert.match(mounted.text(), /Cancel for good\. It cannot resume\./)
     const menu = mounted.elements().find(node => node.properties.role === "menu")
     mounted.setBlock({ ...group, totalTokens: 50 })
     assert.equal(mounted.elements().find(node => node.properties.role === "menu"), menu, "a publication keeps the open menu")
     mounted.click("Interrupt", true)
     assert.equal(mounted.elements().some(node => node.properties.role === "menu"), false)
+    // Cancel is final, so it asks first: nothing ends before the answer, a
+    // declined question ends nothing, and a confirmed one ends the call once.
     mounted.click("Actions")
     mounted.click("Cancel", true)
+    await settle()
+    assert.deepEqual(mounted.confirmations.map(({ request }) => [request.title, request.detail, request.confirmLabel, request.cancelByDefault]),
+      [["Cancel Explorer?", "Canceled work is final and cannot resume. Use Interrupt to pause it.", "Cancel it", true]])
+    assert.deepEqual(mounted.terminated, [])
+    mounted.confirmations[0]!.answer(false)
+    await settle()
+    assert.deepEqual(mounted.terminated, [])
+    mounted.click("Cancel")
+    await settle()
+    mounted.confirmations[1]!.answer(true)
     await settle()
     assert.deepEqual(mounted.mutations, [{ type: "subagent.interrupt", sessionId: "child" }])
     assert.deepEqual(mounted.terminated, ["dispatch"])
@@ -216,6 +228,15 @@ test("detail replacements remove stale Resume and completed cards release detail
     assert.deepEqual(complete.detailReads, [])
     assert.equal(complete.elements().some(node => node.properties["aria-label"] === "Actions"), false)
   } finally { complete.dispose() }
+  // A canceled card is final: a held row that still admits Resume offers nothing.
+  for (const status of ["stopped", "cancelled"] as const) {
+    const canceled = mountAgentGroup({ ...group, status }, undefined, ["subagent.resume"])
+    try {
+      await settle()
+      assert.deepEqual(canceled.detailReads, [])
+      assert.equal(canceled.elements().some(node => node.properties["aria-label"] === "Actions"), false)
+    } finally { canceled.dispose() }
+  }
 })
 
 test("An agent card lists its compact tool rows in order, with read runs folded", () => {

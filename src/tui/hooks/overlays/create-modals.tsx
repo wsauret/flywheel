@@ -321,6 +321,8 @@ export function createModalModals(deps: ModalsDeps) {
           onRowClick={backgroundModal.landBackgroundRow}
           onStopClick={backgroundModal.stopBackgroundRow}
           onFilter={backgroundModal.setBackgroundFilter}
+          cancelQuestion={backgroundModal.backgroundModalCancelQuestion()}
+          onCancelAnswer={backgroundModal.answerBackgroundCancel}
         />
       ),
       signals,

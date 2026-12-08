@@ -82,7 +82,7 @@ test("nested child selection retains its root runner and sends every message as 
   await session.interrupt()
   assert.deepEqual(connection.dispatched, [{ type: "chat.interrupt", sessionId: "cold-workflow" }])
   connection.clearDispatched()
-  await assert.rejects(session.stop("cold-workflow"), /cannot be stopped/)
+  await assert.rejects(session.stop("cold-workflow"), /This child cannot be canceled\./)
   assert.deepEqual(connection.dispatched, [])
   connection.publishStatus("cold-workflow", "idle")
   await settle()

@@ -27,6 +27,8 @@ if (!output) throw new Error("Command panel fixture build produced no JavaScript
 const fixture: typeof import("./command-panel-controls-fixture.js") =
   await importBuiltModule(output)
 
+const settle = () => new Promise<void>((resolve) => { setTimeout(resolve, 0) })
+
 test("a running child's panel offers Interrupt and Cancel, and no Pause", async () => {
   const mounted = await fixture.mountChildCommandPanel()
   try {
@@ -57,11 +59,21 @@ test("a child parked on its own background work still offers Interrupt", async (
   }
 })
 
-test("a child's Cancel terminates the parent's tool call instead of interrupting the child", async () => {
+test("a child's Cancel asks first, then terminates the parent's tool call instead of interrupting the child", async () => {
   const mounted = await fixture.mountChildCommandPanel()
+  const terminations = () => mounted.dispatched.filter((mutation) => typeof mutation === "object" && mutation !== null && "type" in mutation && mutation.type === "background.terminate")
   try {
+    assert.equal(mounted.description("Cancel"), "Cancel this run for good. It cannot resume.")
     await mounted.pick("Cancel")
-    assert.deepEqual(mounted.dispatched.at(-1), { type: "background.terminate", sessionId: "parent-chat", toolUseId: "tu-explorer" })
+    assert.equal(mounted.confirmations.length, 1)
+    assert.deepEqual(terminations(), [], "nothing is canceled before the answer")
+    mounted.confirmations[0]!.answer(false)
+    await settle()
+    assert.deepEqual(terminations(), [], "a declined question cancels nothing")
+    await mounted.pick("Cancel")
+    mounted.confirmations[1]!.answer(true)
+    await settle()
+    assert.deepEqual(terminations(), [{ type: "background.terminate", sessionId: "parent-chat", toolUseId: "tu-explorer" }])
     assert.deepEqual(mounted.reports, [])
   } finally {
     mounted.dispose()

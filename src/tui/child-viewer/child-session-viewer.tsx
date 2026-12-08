@@ -271,13 +271,17 @@ export function ChildSessionViewer(props: ChildSessionViewerProps) {
   // Interrupt only while the child runs, Resume only while it does not.
   const offered = createMemo(() => offeredSessionControls(summary() ?? undefined, surface.interruptible()))
   // Cancel terminates the parent's tool call, so it names the parent session,
-  // not this child.
+  // not this child, and goes through the parent's process controls, which
+  // ask the person to confirm it as every other child Cancel does.
   const stop = createMemo(() => stopMutation(summary() ?? undefined))
-  const stopControl = (mutation: ReturnType<typeof stopMutation>) => mutation === undefined ? {} : { stop: () => { void props.appService.dispatch(mutation).then(report) } }
+  const stopControl = (mutation: ReturnType<typeof stopMutation>) => {
+    const cancel = mutation === undefined ? undefined : props.createProcessControls(mutation.sessionId).onStopChild
+    return mutation === undefined || cancel === undefined ? {} : { stop: () => cancel(mutation.toolUseId, summary()?.title || "this subagent") }
+  }
   const messageable = createMemo(() => controls().message)
   createEffect(() => {
     const row = summary()
-    if (props.inputReady?.() !== false && row?.kind === "subagent" && (row.runOutcome === "completed" || row.runOutcome === "partial")) untrack(() => props.input.finish())
+    if (props.inputReady?.() !== false && row?.kind === "subagent" && row.runOutcome === "completed") untrack(() => props.input.finish())
   })
   // A message reads the same row as every other control, so a message the
   // row does not admit is never sent, and a refused one shows its reason.

@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, Index, on, onCleanup, Show, untrack } from "solid-js"
 import { parseWorkflowLink } from "../../../../src/protocol/client/session/session-links.js"
 import { workflowCard, workflowCardChoice, workflowCardCut, workflowCardHeaderParts, workflowCardNotice, workflowCardSettled, workflowPlanAbsence, workflowRunConfigurable } from "../../../../src/protocol/client/work/workflow/workflow-card.js"
-import { workflowCardControls, workflowResumeTitle } from "../../../../src/protocol/client/work/session-controls.js"
+import { childCardFinal, workflowCardControls, workflowResumeTitle } from "../../../../src/protocol/client/work/session-controls.js"
 import { workflowOutline } from "../../../../src/protocol/client/work/workflow/workflow-outline.js"
 import { workflowAgentOpenTarget } from "../../../../src/protocol/client/work/workflow/workflow-agent.js"
 import { workflowAgentRecord } from "../../../../src/protocol/client/work/workflow/workflow-model-settings.js"
@@ -15,6 +15,7 @@ import type { WorkflowReading } from "./inspection.js"
 import { workflowSurfaceReads } from "../../../../src/protocol/client/work/workflow/workflow-surface.js"
 import { agentGroupInFlight } from "../../../../src/protocol/client/work/agent-group-summary.js"
 import { CARD_ACTION_COPY, CardActionHeader, type CardAction } from "../../app/transcript/blocks/agents/card-action-header.js"
+import { childCancelRequest } from "../../app/controls/child-cancel.js"
 
 /** Workflow cards read passive run cursors, never a session detail or transcript. */
 export function WorkflowActivity(props: BlockProps) {
@@ -59,7 +60,8 @@ export function WorkflowActivity(props: BlockProps) {
   const pendingModel = (agentNodeId: string) => client.models.pendingLabel(reading().detail, agents().get(agentNodeId)?.definitionId)
   const roles = untrack(() => props.roleAssignments)
   const controls = () => {
-    return workflowCardControls(workflowSurfaceReads(surface()).detail ? reading().detail : undefined, active(), block()?.status === "paused", reading().view)
+    const status = block()?.status ?? "completed"
+    return workflowCardControls(workflowSurfaceReads(surface()).detail && !childCardFinal(status) ? reading().detail : undefined, active(), status === "paused", reading().view)
   }
   const open = () => { const id = workflowId(); if (id !== undefined) client.open(id) }
   const parts = () => { const current = block(); return current ? workflowCardHeaderParts(current, now()) : [] }
@@ -73,8 +75,13 @@ export function WorkflowActivity(props: BlockProps) {
     }
     if (admitted.resumeFailed) result.push({ kind: "resume", ...CARD_ACTION_COPY.resume, title: workflowResumeTitle("failed"),
       busyKey: controlActionKey("resume", workflowId() ?? ""), run: () => { const id = workflowId(); if (id) client.control(id, "resume") } })
-    if (admitted.stop) result.push({ kind: "stop", ...CARD_ACTION_COPY.stop, title: "Cancel this workflow. Its run ends for the chat that started it.",
-      busyKey: actionKey("stop-tool", block()?.toolUseId ?? ""), run: () => { const current = block(); if (current) props.onTerminateBackground(current.toolUseId) } })
+    if (admitted.stop) result.push({ kind: "stop", ...CARD_ACTION_COPY.stop, title: "Cancel this workflow for good. It cannot resume.",
+      busyKey: actionKey("stop-tool", block()?.toolUseId ?? ""), run: () => {
+        // Another chat can open before the person answers.
+        const current = block()
+        const parentSessionId = props.sessionId
+        if (current) void client.host.confirm(childCancelRequest(current.label)).then(confirmed => { if (confirmed) props.onTerminateBackground(parentSessionId, current.toolUseId) })
+      } })
     return result
   }
   return <Show when={block()}>{current => <div class="block agent-group-block chain">

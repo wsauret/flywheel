@@ -15,7 +15,7 @@ test("an inactive nonresident draft settles and transfers once through its owner
   assert.equal(drafts.move("child", result.active, false), undefined)
 })
 
-for (const runOutcome of ["stopped", "failed", "cancelled"] as const) {
+for (const runOutcome of ["failed", "partial"] as const) {
   test(`a ${runOutcome} child keeps its draft for Resume with no question or editable prompt`, () => {
     const mounted = mountComposerSubmission()
     try {
@@ -29,6 +29,9 @@ for (const runOutcome of ["stopped", "failed", "cancelled"] as const) {
       assert.equal(mounted.resumeOffered(), true)
       assert.equal(mounted.text(), "keep for Resume")
       assert.equal(mounted.elements().some(node => textContent(node).includes("finished.")), false)
+      // Partial says so, and Resume continues it.
+      const notice = mounted.elements().find(node => node.properties.class === "composer-finished-notice")
+      assert.equal(notice === undefined ? undefined : textContent(notice), runOutcome === "partial" ? "Partial: this subagent stopped before its work was done. Resume continues it." : undefined)
       mounted.openSubagent()
       assert.equal(mounted.text(), "keep for Resume")
     } finally { mounted.dispose() }
@@ -123,7 +126,7 @@ for (const inactive of [false, true]) {
         mounted.openSubagent()
       }
       assert.equal(mounted.text(), " edits")
-      mounted.completeSubagent(inactive ? "partial" : "completed")
+      mounted.completeSubagent()
       const notice = mounted.elements().find(node => node.properties.class === "composer-finished-notice")
       assert.ok(notice)
       assert.notEqual(notice.parent?.properties.class, "composer-field")

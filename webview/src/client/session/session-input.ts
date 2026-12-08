@@ -46,9 +46,10 @@ export interface SessionInput {
   /** Continues the open session with no new message, using the same optional workflow targets as Interrupt.
    *  Answers the notice of an accepted Resume that the session shows no other change for (`resumeNotice`), if any. */
   resume(targets?: readonly string[]): Promise<string | undefined>
-  /** Stops a session that answers a parent's tool call: the parent's
-   *  `background.terminate` of that call. Cancel ends the call; a canceled
-   *  subagent or workflow admits only an explicit Resume. */
+  /** Cancels a session that answers a parent's tool call: the parent's
+   *  `background.terminate` of that call. A canceled subagent or workflow is
+   *  final and admits no Resume. Rejects with the runtime's reason when the
+   *  runtime refuses the Cancel. */
   stop(sessionId: string): Promise<void>
   answer(toolUseId: string, answers: { readonly [question: string]: AgentInputAnswer }): Promise<void>
   /** Withdraws a question the agent asked, letting the turn continue without an
@@ -56,8 +57,10 @@ export interface SessionInput {
   cancelQuestion(toolUseId: string): Promise<void>
   /** Summarises the conversation so far so a long one can keep going. */
   compact(): Promise<void>
-  /** Stops one background task without interrupting the turn. */
-  terminateBackground(toolUseId: string): Promise<void>
+  /** Stops one background task of the session `sessionId` without
+   *  interrupting its turn. The caller names the session, because a child
+   *  Cancel can wait on a question while another session opens. */
+  terminateBackground(sessionId: string, toolUseId: string): Promise<void>
   /** Releases a foreground bash hold so the turn continues while the command
    *  keeps running. */
   detachBash(toolUseId: string): Promise<void>
@@ -247,21 +250,24 @@ export function createSessionInput(options: {
     async resume(targets) { return resumeRow(controlledRow("resume"), targets) },
     async stop(target) {
       const mutation = stopMutation(options.row(target))
-      if (!mutation) throw new Error("This session cannot be stopped")
+      if (!mutation) throw new Error("This child cannot be canceled.")
       const result = await connection.dispatch(mutation)
       options.refreshStatus(target)
-      if (!result.ok) throw new Error(result.error)
+      if (!result.ok) throw new Error(`This child cannot be canceled: ${result.error}`)
     },
     answer: (toolUseId, answers) => onOpenSession((sessionId) => ({ type: "question.answer", sessionId, toolUseId, answers })),
     cancelQuestion: (toolUseId) => onOpenSession((sessionId) => ({ type: "question.cancel", sessionId, toolUseId })),
     compact: () => onOpenSession((sessionId) => ({ type: "chat.compact", sessionId })),
-    terminateBackground: (toolUseId) => onOpenSession((sessionId) => ({ type: "background.terminate", sessionId, toolUseId })),
+    async terminateBackground(sessionId, toolUseId) {
+      const result = await connection.dispatch({ type: "background.terminate", sessionId, toolUseId })
+      if (!result.ok) throw new Error(result.error)
+    },
     detachBash: (toolUseId) => onOpenSession((sessionId) => ({ type: "bash.detach", sessionId, toolUseId })),
   }
 }
 
 /** The controls that act on the open session and answer only accepted or refused. */
-type OpenSessionMutation = Extract<FrontendMutation, { type: "question.answer" | "question.cancel" | "chat.compact" | "background.terminate" | "bash.detach" }>
+type OpenSessionMutation = Extract<FrontendMutation, { type: "question.answer" | "question.cancel" | "chat.compact" | "bash.detach" }>
 
 const SESSION_MISSING = "Flywheel could not find this session"
 const unreadable = (cause: unknown): string => `Flywheel could not read this session: ${describeFailure(cause)}`

@@ -18,6 +18,7 @@ import { flattenWithCategories } from "../../../components/modal/select/modal-se
 import type { ModalSelectOption, FilteredResult } from "../../../components/modal/select/modal-select-types.js"
 import type { ModalContext } from "../../../components/modal-stack.js"
 import type { ShellServices, ShellSignals } from "../../state/shell-state.js"
+import { childCancelKeyAnswer } from "../../../modals/child-cancel-confirmation.js"
 
 /** Lines of live output shown for each expanded process. */
 const TAIL_LINES = 12
@@ -56,6 +57,16 @@ export interface BackgroundModalHook {
   landBackgroundRow: (rowIndex: number) => void
   stopBackgroundRow: (rowIndex: number) => void
   setBackgroundFilter: (filter: BackgroundIndexFilter) => void
+  /** The child whose Cancel the list asks about now, by name. */
+  backgroundModalCancelQuestion: Accessor<string | undefined>
+  /** The person's answer to that question. */
+  answerBackgroundCancel: (confirmed: boolean) => void
+}
+
+/** A child-Cancel question that waits for the person's answer. */
+interface CancelQuestion {
+  readonly name: string
+  readonly answer: (confirmed: boolean) => void
 }
 
 function isRunningCommand(row: BackgroundWorkRow): boolean {
@@ -68,6 +79,7 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
   // A convenience for this terminal only, kept for the life of its process.
   const [filter, setFilter] = createSignal<BackgroundIndexFilter>("active")
   const index = deps.signals.backgroundIndex
+  const [cancelQuestion, setCancelQuestion] = createSignal<CancelQuestion>()
 
   const indexState = createMemo<BackgroundIndexState | undefined>(() => {
     const sessionId = target()?.sessionId
@@ -114,11 +126,34 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
     return content.replace(/\r?\n$/, "").split(/\r?\n/).slice(-TAIL_LINES)
   }
 
+  /** Asks inside the list, which stays mounted, whether to cancel the child
+   *  `name` names. A new question or the list's close declines the one
+   *  before it. */
+  function askCancel(name: string): Promise<boolean> {
+    cancelQuestion()?.answer(false)
+    return new Promise((resolve) => {
+      const question: CancelQuestion = {
+        name,
+        answer: (confirmed) => {
+          if (cancelQuestion() === question) setCancelQuestion(undefined)
+          resolve(confirmed)
+        },
+      }
+      setCancelQuestion(question)
+    })
+  }
+
+  /** Stops a command at once, and cancels a child only after the person
+   *  confirms it, because a canceled child is final. A refusal shows the
+   *  runtime's reason. */
   function stopBackgroundRow(rowIndex: number): void {
     const row = rowAt(rowIndex)
     if (!row || !canStopBackgroundRow(row)) return
     setCursor(rowIndex)
-    void dispatchStop(deps.appService, row).catch((err: unknown) => { deps.showToast({ message: errorMessage(err), variant: "error" }) })
+    const confirmed = row.kind === "command" ? Promise.resolve(true) : askCancel(row.title)
+    void confirmed
+      .then((stop) => stop ? dispatchStop(deps.appService, row) : false)
+      .catch((err: unknown) => { deps.showToast({ message: errorMessage(err), variant: "error" }) })
   }
 
   function landBackgroundRow(rowIndex: number): void {
@@ -148,7 +183,7 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
     })
   }
 
-  const handleKey = createListModalKeys({
+  const listKeys = createListModalKeys({
     rows: () => result().rows,
     cursor: clampedCursor,
     setCursor,
@@ -180,6 +215,14 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
       return true
     },
   })
+  // An open question takes every key, so a key meant for it never moves the list.
+  const handleKey: typeof listKeys = (event) => {
+    const question = cancelQuestion()
+    if (question === undefined) return listKeys(event)
+    event.preventDefault?.()
+    const answer = childCancelKeyAnswer(event.name)
+    if (answer !== undefined) question.answer(answer)
+  }
 
   function openBackgroundModal(nextTarget?: BackgroundModalTarget): void {
     const foregroundId = deps.signals.foregroundId()
@@ -191,7 +234,7 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
     // Replace first: it closes the previous entry, whose onClose releases
     // the target that this open sets. The foreground or the child viewer
     // that opens the list follows its index, so the list reads nothing.
-    deps.modal.replace(deps.renderModal, { onKey: handleKey, onClose: () => setTarget(undefined) })
+    deps.modal.replace(deps.renderModal, { onKey: handleKey, onClose: () => { cancelQuestion()?.answer(false); setTarget(undefined) } })
     setTarget(opened)
   }
 
@@ -206,5 +249,7 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
     landBackgroundRow,
     stopBackgroundRow,
     setBackgroundFilter,
+    backgroundModalCancelQuestion: () => cancelQuestion()?.name,
+    answerBackgroundCancel: (confirmed) => cancelQuestion()?.answer(confirmed),
   }
 }

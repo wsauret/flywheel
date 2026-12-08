@@ -1,6 +1,6 @@
 import { createMemo, createSignal, Show, useContext } from "solid-js"
 import { agentGroupClockRuns, agentGroupInFlight } from "../../../../../../src/protocol/client/work/agent-group-summary.js"
-import { childCardStatus, dispatchInterrupt, resumeMutation, resumeNotice, subagentCardControls } from "../../../../../../src/protocol/client/work/session-controls.js"
+import { childCardFinal, childCardStatus, dispatchInterrupt, resumeMutation, resumeNotice, subagentCardControls } from "../../../../../../src/protocol/client/work/session-controls.js"
 import { subagentCard } from "../../../../../../src/protocol/client/work/subagent-line.js"
 import { parseSessionLink } from "../../../../../../src/protocol/client/session/session-links.js"
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../../../src/protocol/runtime/app-service-types.js"
@@ -13,6 +13,7 @@ import { CompactToolRows } from "../compact-tool-rows.js"
 import { AgentLineCells } from "./agent-line.js"
 import { SubagentHeader } from "./subagent-header.js"
 import { ClientContext } from "../../../client-context.js"
+import { childCancelRequest } from "../../../controls/child-cancel.js"
 import { actionKey, controlActionKey } from "../../../../client/action-key.js"
 import { CARD_ACTION_COPY, CardActionHeader, type CardAction } from "./card-action-header.js"
 import "../../../../styles/workflow-card.css"
@@ -24,7 +25,7 @@ export function AgentGroup(props: {
   block: AgentGroupBlock
   children?: { readonly children: readonly FrontendToolEntry[]; readonly total: number } | undefined
   onSelectSession: (sessionId: string, label: string) => void
-  onTerminateBackground: (toolUseId: string) => void
+  onTerminateBackground: (sessionId: string, toolUseId: string) => void
   working: (key: string) => boolean
   onHydrateGroup: (groupBlockId: string) => void
   roleAssignments: SessionReadingSource<RoleAssignmentView>
@@ -47,7 +48,7 @@ export function AgentGroup(props: {
   const initializing = () => card().initializing
   const line = () => card().line
   const parts = () => card().header
-  const heldSession = createMemo(() => props.block.status === "completed" ? undefined : linkedSession())
+  const heldSession = createMemo(() => childCardFinal(props.block.status) ? undefined : linkedSession())
   const row = createSessionReading(heldSession, {
     get: id => client?.sessionDetails?.get(id),
     subscribe: (id, listener) => client?.sessionDetails?.subscribe(id, listener) ?? (() => {}),
@@ -78,8 +79,13 @@ export function AgentGroup(props: {
         title: kind === "interrupt" ? "Interrupt this subagent. Resume continues it." : "Continue this subagent with no new message.",
         busyKey: controlActionKey(kind, linkedSession() ?? ""), run: () => control(kind) })
     }
-    if (admitted.stop) result.push({ kind: "stop", ...CARD_ACTION_COPY.stop, title: "Cancel this subagent. Its run ends for its parent.",
-      busyKey: actionKey("stop-tool", props.block.toolUseId), run: () => props.onTerminateBackground(props.block.toolUseId) })
+    if (admitted.stop && client !== undefined) result.push({ kind: "stop", ...CARD_ACTION_COPY.stop, title: "Cancel this subagent for good. It cannot resume.",
+      busyKey: actionKey("stop-tool", props.block.toolUseId), run: () => {
+        // Another chat can open before the person answers.
+        const parentSessionId = props.sessionId
+        const toolUseId = props.block.toolUseId
+        void client.confirm(childCancelRequest(props.block.label)).then(confirmed => { if (confirmed) props.onTerminateBackground(parentSessionId, toolUseId) })
+      } })
     return result
   }
   const expandable = () => !initializing() && (linkedSession() !== undefined || (!active() && count() > 0))

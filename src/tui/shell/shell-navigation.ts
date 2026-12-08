@@ -8,6 +8,7 @@ import type { TranscriptLayoutSlot } from "../transcript/output-window/output-wi
 import type { SessionIntroProps } from "../transcript/welcome-notice.js"
 import { createTuiModuleClients, moduleNavigation } from "../modules.js"
 import { createChildViewerOpener } from "../child-viewer/create-child-viewer-opener.js"
+import { confirmChildCancel } from "../modals/child-cancel-confirmation.js"
 import { createLaunchState } from "../hooks/create-launch-state.js"
 import { createLateBinding } from "../hooks/wiring/late-binding.js"
 import { createLinkNavigator, createSessionActivatorById, readSessionRoute } from "../hooks/foreground/session-activation.js"
@@ -99,6 +100,7 @@ export function createShellNavigation(deps: ShellNavigationDeps) {
       return row === undefined ? undefined : effectiveSessionShortTitle(row.title, row.shortTitle)
     },
     navigateUri: followLink.call, navigateSession: activateSessionById, showToast: services.showToast, dispatchCommand: deps.dispatchCommand,
+    confirmCancel: (name) => confirmChildCancel(overlay.dialog, name),
     composer: viewerComposer, openWorkflowModels,
   })
   const modules = moduleNavigation(moduleClients)

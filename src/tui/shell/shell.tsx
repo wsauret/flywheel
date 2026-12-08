@@ -35,6 +35,7 @@ import { createTerminalPresence } from "../hooks/foreground/create-terminal-pres
 import { createFindBar } from "../transcript/output-window/create-find-bar.js"
 import { FindBar } from "../transcript/output-window/find-bar.js"
 import { createSessionProcessControls } from "../hooks/sessions/create-session-process-controls.js"
+import { confirmChildCancel } from "../modals/child-cancel-confirmation.js"
 import { startWhenReady } from "../hooks/state/start-when-ready.js"
 import type { SettingsOperations } from "../hooks/state/create-settings-store.js"
 import { createLateBinding } from "../hooks/wiring/late-binding.js"
@@ -139,7 +140,7 @@ function ShellLayout(props: FlywheelShellProps) {
   const ready = () => firstFrame() && signals.startupStatus() === null
   // eslint-disable-next-line solid/reactivity -- the helper tracks readiness in its owned effect
   startWhenReady(ready, services.startDeferredReadings)
-  const processControls = createSessionProcessControls({ appService, signals, showToast: services.showToast })
+  const processControls = createSessionProcessControls({ appService, signals, showToast: services.showToast, confirmCancel: (name) => confirmChildCancel(overlay.dialog, name) })
   const transcriptLayout = createTranscriptLayoutCache(() => signals.sessionCatalogRows().filter((row) => row.lifecycleState === "active").length)
   const setup = createMemo(() => providerSetup(signals.auth()))
 

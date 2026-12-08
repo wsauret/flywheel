@@ -97,6 +97,22 @@ test("the full-size card names the run as its inline card does, lists every phas
   } finally { mounted.dispose() }
 })
 
+test("the full-size card cancels its workflow only after the person confirms it", async () => {
+  const mounted = fixture.mountCardScreen(VIEW)
+  try {
+    mounted.click("Cancel")
+    assert.deepEqual(mounted.confirmations.map(({ title }) => title), ["Cancel Map Run?"])
+    assert.deepEqual(mounted.controls, [], "a Cancel waits for its confirmation")
+    mounted.confirmations[0]!.answer(false)
+    await Promise.resolve()
+    assert.deepEqual(mounted.controls, [])
+    mounted.click("Cancel")
+    mounted.confirmations[1]!.answer(true)
+    await Promise.resolve()
+    assert.deepEqual(mounted.controls, [{ workflowId: "workflow", control: "stop" }])
+  } finally { mounted.dispose() }
+})
+
 test("the full-size card says why a changed definition stops the run and offers Resume, and offers Restart for saved progress that cannot run", () => {
   const drifted = fixture.mountCardScreen({ ...VIEW, state: "paused" }, {
     admittedActions: ["workflow.resume", "workflow.delete"],

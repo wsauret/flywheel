@@ -9,21 +9,27 @@ import { terminalTranscript } from "../../../../../src/tui/transcript/output-blo
 import { runtimeDispatch } from "../../../../helpers/runtime-dispatch.js"
 import { statusView } from "../../../../helpers/runtime-views.js"
 
-function harness(initial: StatusView) {
+function harness(initial: StatusView, terminate: (command: FrontendMutation) => { ok: true } | { ok: false; error: string } = () => ({ ok: true })) {
   const [views, setViews] = createStore<{ [sessionId: string]: StatusView }>({ parent: initial })
   const dispatched: FrontendMutation[] = []
+  const toasts: { message: string; variant: string }[] = []
+  // Each Cancel question waits until the test answers it.
+  const questions: { readonly name: string; readonly answer: (confirmed: boolean) => void }[] = []
   let reads = 0
   const controls = createSessionProcessControls({
     appService: { dispatch: runtimeDispatch({
       "bash.detach": (command) => { dispatched.push(command); return { ok: true } },
-      "background.terminate": (command) => { dispatched.push(command); return { ok: true } },
+      "background.terminate": (command) => { dispatched.push(command); return terminate(command) },
     }) },
     signals: { statusView: (sessionId) => { reads += 1; return views[sessionId] } },
-    showToast: () => {},
+    showToast: (toast) => { toasts.push(toast) },
+    confirmCancel: (name) => new Promise((answer) => { questions.push({ name, answer }) }),
   })
   return {
     controls,
     dispatched,
+    toasts,
+    questions,
     // The per-session cache replaces a session's whole view on every patch.
     publish: (next: StatusView) => { setViews(produce((state) => { state.parent = next })) },
     takeReads: () => { const taken = reads; reads = 0; return taken },
@@ -54,6 +60,26 @@ it("shows the control and the processor wait that the session's current status n
   expect(rowProcessControl(row, "held")).toBeUndefined()
   expect(rowProcessControl(row, "managed")).toBeUndefined()
   expect(rowWaitsForProcessor(row, { id: "held", status: "completed" })).toBe(false)
+})
+
+it("cancels a child only after the person confirms it, and shows a refused Cancel", async () => {
+  const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+  const { controls, dispatched, toasts, questions } = harness(statusView("idle"), () => ({ ok: false, error: "This child completed; there is nothing to cancel." }))
+  const row = controls("parent")
+
+  row.onStopChild?.("child-call", "Explorer")
+  await settle()
+  expect(questions.map(({ name }) => name)).toEqual(["Explorer"])
+  expect(dispatched).toEqual([])
+  questions[0]!.answer(false)
+  await settle()
+  expect(dispatched).toEqual([])
+
+  row.onStopChild?.("child-call", "Explorer")
+  questions[1]!.answer(true)
+  await settle()
+  expect(dispatched).toEqual([{ type: "background.terminate", sessionId: "parent", toolUseId: "child-call" }])
+  expect(toasts).toEqual([{ message: "This child completed; there is nothing to cancel.", variant: "error" }])
 })
 
 // A row checks its control on every pointer move, in a handler that has no

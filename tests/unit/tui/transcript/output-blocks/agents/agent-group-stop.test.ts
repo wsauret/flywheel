@@ -2,7 +2,6 @@ import { expect, it, mock } from "bun:test"
 import type { AgentGroupBlock as AgentGroupBlockType } from "../../../../../../src/infra/substrate/events/output-blocks.js"
 import { terminalTranscript } from "../../../../../../src/tui/transcript/output-blocks/visible-output-blocks.js"
 import { workflowDetail, processStatus } from "../../../../../helpers/runtime-views.js"
-import { runtimeDispatch } from "../../../../../helpers/runtime-dispatch.js"
 
 it("cancels a linked durable child through its parent's tool call", async () => {
   const [{ testRender }, { createComponent }, { BlockRenderer }, { ThemeProvider }, { TickPoolProvider }, { RowWidthProvider }] = await Promise.all([
@@ -39,7 +38,7 @@ it("cancels a linked durable child through its parent's tool call", async () => 
   }
   const detach = mock((_toolUseId: string) => {})
   const stop = mock((_toolUseId: string) => {})
-  const stopChild = mock((_toolUseId: string) => {})
+  const stopChild = mock((_toolUseId: string, _name: string) => {})
   const result = await testRender(
     () =>
       createComponent(TickPoolProvider, {
@@ -83,7 +82,7 @@ it("cancels a linked durable child through its parent's tool call", async () => 
     expect(cancelColumn).toBeGreaterThanOrEqual(0)
 
     await result.mockMouse.click(cancelColumn + 1, cancelRow)
-    expect(stopChild).toHaveBeenCalledWith("subagent-call")
+    expect(stopChild).toHaveBeenCalledWith("subagent-call", "Explorer with a deliberately long display name")
     await result.mockMouse.click(cancelColumn + "cancel".length, cancelRow)
     expect(stopChild).toHaveBeenCalledTimes(2)
     expect(stop).not.toHaveBeenCalled()
@@ -115,7 +114,7 @@ it("keeps an unlinked inline subagent stoppable through its parent tool", async 
     timestamp: Date.now(),
   }
   const stop = mock((_toolUseId: string) => {})
-  const stopChild = mock((_toolUseId: string) => {})
+  const stopChild = mock((_toolUseId: string, _name: string) => {})
   const result = await testRender(
     () =>
       createComponent(TickPoolProvider, {
@@ -155,19 +154,6 @@ it("keeps an unlinked inline subagent stoppable through its parent tool", async 
   } finally {
     result.renderer.destroy()
   }
-})
-
-it("dispatches a child's Cancel as background.terminate on the parent session and the card's tool call", async () => {
-  const { createSessionProcessControls } = await import("../../../../../../src/tui/hooks/sessions/create-session-process-controls.js")
-  const dispatched: unknown[] = []
-  const controls = createSessionProcessControls({
-    appService: { dispatch: runtimeDispatch({ "background.terminate": async (mutation) => { dispatched.push(mutation); return { ok: true } } }) },
-    signals: { statusView: () => undefined },
-    showToast: () => {},
-  })("parent-session")
-  controls.onStopChild?.("subagent-call")
-  await Promise.resolve()
-  expect(dispatched).toEqual([{ type: "background.terminate", sessionId: "parent-session", toolUseId: "subagent-call" }])
 })
 
 it("labels a subagent a person canceled Canceled, and one the agent canceled Canceled by the parent", async () => {
@@ -230,7 +216,7 @@ it("keeps the Cancel of a workflow card that the chat reads from its history", a
     linkUri: "flywheel://workflow/workflow-session", timestamp: Date.now(),
   }
   const row = workflowDetail({ workflowId: "workflow-session", admittedActions: ["workflow.resume", "workflow.stop", "workflow.delete"] })
-  const stopChild = mock((_toolUseId: string) => {})
+  const stopChild = mock((_toolUseId: string, _name: string) => {})
   const result = await testRender(
     () =>
       createComponent(TickPoolProvider, {
@@ -264,7 +250,7 @@ it("keeps the Cancel of a workflow card that the chat reads from its history", a
     expect(frame).toMatch(/resume\s+cancel/)
     const cancelRow = frame.split("\n").findIndex((line) => line.includes("cancel"))
     await result.mockMouse.click((frame.split("\n")[cancelRow]?.lastIndexOf("cancel") ?? 0) + 1, cancelRow)
-    expect(stopChild).toHaveBeenCalledWith("workflow-call")
+    expect(stopChild).toHaveBeenCalledWith("workflow-call", "Fanout Ui")
   } finally {
     result.renderer.destroy()
   }

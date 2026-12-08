@@ -6,7 +6,7 @@ import type { SyntaxStyle, TextareaRenderable } from "@opentui/core"
 import { selectPrimarySessionNotice, sessionNoticeChannel } from "../../infra/substrate/events/session-notice.js"
 import type { DiffColorMode } from "../../orchestration/config/schema/schema.js"
 import type { RoleAssignmentView } from "../../protocol/auth/role-protocol-types.js"
-import type { ChildCardStatus } from "../../protocol/client/work/session-controls.js"
+import { subagentOutcomeNotice, type ChildCardStatus } from "../../protocol/client/work/session-controls.js"
 import { OutputWindow, type OutputWindowCommand, type OutputWindowCommandType } from "../transcript/output-window/output-window.js"
 import type { TranscriptLayoutSlot } from "../transcript/output-window/output-window-scroll.js"
 import type { RowProcessControls } from "../transcript/output-blocks/stop-affordance.js"
@@ -124,11 +124,8 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
   const spinnerTick = useTickPool().createSharedTick(50, () => props.active() && spinnerAnimates(spinnerSource))
   const { status: spinnerStatus } = createSpinnerStatus({ source: spinnerSource, terminalWidth: () => props.width, tick: spinnerTick })
   const modelReading = () => surface.sessionKind() === null ? undefined : props.modelLabel()
-  const finished = () => {
-    const row = surface.summary()
-    return row?.kind === "subagent" && (row.runOutcome === "completed" || row.runOutcome === "partial")
-  }
-  const finishedNotice = "This subagent finished. Unread messages stay in the parent chat and return to the sending window's composer while it is open."
+  const outcomeNotice = () => subagentOutcomeNotice(surface.summary())
+  const outcomeNoticeLines = () => { const notice = outcomeNotice(); return notice === undefined ? 0 : wrappedLineCount(notice, composerBodyGeometry(props.width, 1).width) }
   const initialMessageId = () => {
     if (!props.initialMessageLabel) return undefined
     const range = surface.transcript.visibleRange()
@@ -162,7 +159,7 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
           /></InitialMessageProvider>
         }</Show>
       </box>
-      <ComposerFrame theme={theme} width={props.width} bodyHeight={props.messaging.shown() ? composerBodyGeometry(props.width, props.input.lines()).height : finished() ? wrappedLineCount(finishedNotice, composerBodyGeometry(props.width, 1).width) : 0}
+      <ComposerFrame theme={theme} width={props.width} bodyHeight={props.messaging.shown() ? composerBodyGeometry(props.width, props.input.lines()).height : outcomeNoticeLines()}
         topRightChunks={border.topRightChunks} bottomLeftChunks={border.bottomLeftChunks} bottomRightChunks={border.bottomRightChunks}
         controls={border.controls} onMouseDown={() => { if (props.messaging.shown()) props.input.focus() }}
         actions={{
@@ -173,7 +170,7 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
             navigateToProcess: (entryId) => setOutputCommand({ id: ++outputCommandId, type: "block", entryId }),
           }),
         }}>
-        <Show when={props.messaging.shown()} fallback={<Show when={finished()}><text fg={theme.textMuted} wrapMode="word">{finishedNotice}</text></Show>}>
+        <Show when={props.messaging.shown()} fallback={<Show when={outcomeNotice()}>{(notice) => <text fg={theme.textMuted} wrapMode="word">{notice()}</text>}</Show>}>
           <ComposerBody theme={theme} width={props.width} lines={props.input.lines()} text={props.input.text()}
             placeholder={props.placeholder} onSubmit={props.input.submit}
             attach={(prompt) => {

@@ -11,7 +11,7 @@ import { isAgentInFlight, type AgentGroupBlock, type ToolPresentation, type Work
 import type { FrontendActivity, WorkflowDefinitionDrift } from "../../../runtime/app-service-types.js"
 import type { LoadedWorkflowView, WorkflowAgentLive } from "../../../session/workflow-view-protocol-types.js"
 import { workflowDriftExplanation } from "./workflow-drift-copy.js"
-import { presentedWorkflowState, runStatusLabel, workflowParked, workflowStateLabel, CONDITIONAL_PHASE_LABEL, type ControlRow, type WorkflowStateRow } from "../session-controls.js"
+import { childCardFinal, presentedWorkflowState, runStatusLabel, workflowParked, workflowStateLabel, CONDITIONAL_PHASE_LABEL, type ControlRow, type WorkflowStateRow } from "../session-controls.js"
 import { formatActivity, formatDuration, formatElapsed } from "../../format.js"
 import { activeTimeMs } from "../session-time.js"
 import { workflowUnitCounts, type WorkflowUnitCounts } from "./workflow-chits.js"
@@ -49,7 +49,7 @@ export function workflowAgentOpens(agent: { readonly state: WorkflowAgentState; 
  *  history (PI-INTERACTION-022), and a cancelled or stopped one starts none
  *  of the agents it has not started. */
 export function workflowRunConfigurable(status: CardStatus): boolean {
-  return status !== "completed" && status !== "stopped" && status !== "cancelled"
+  return !childCardFinal(status)
 }
 
 /** Whether a selection of an agent opens the run's model settings at its
@@ -110,12 +110,13 @@ export function workflowCardSettled(status: CardStatus): boolean {
 
 /** The word that parks the agents a cut holds, in the words of the card's
  *  own state, or nothing while the run goes on. A completed or failed run
- *  has no agent to park. */
+ *  has no agent to park. A Cancel names who canceled the run, as the card's
+ *  header does. */
 export function workflowCardCut(status: CardStatus): string | undefined {
   switch (status) {
     case "paused": return "interrupted"
-    case "stopped": return "stopped"
-    case "cancelled": return "canceled"
+    case "stopped": return "canceled"
+    case "cancelled": return "canceled by the parent"
     default: return undefined
   }
 }
@@ -123,7 +124,7 @@ export function workflowCardCut(status: CardStatus): string | undefined {
 /** What a settled phase did: its agent's handoff summary, a list's join, a
  *  phase's count, why it failed or was skipped, or how far it got before a
  *  Cancel cut it. The count reads a list's failed agents as finished, as its
- *  join does, so `9/14 done, 5 stopped` adds up to the phase's agents. */
+ *  join does, so `9/14 done, 5 canceled` adds up to the phase's agents. */
 function phaseDetail(phase: WorkflowPhase, cut: string, full: boolean): CardPhase["detail"] {
   const agent = phase.agents[0]
   const count = `${phase.done}/${phase.total} done`
@@ -239,7 +240,7 @@ export function workflowRunState(state: LoadedWorkflowView["state"] | undefined,
  *  run's end, or an interrupt that holds it. A run that a successor owes its
  *  continuation is active (`presentedWorkflowState`). */
 export function workflowViewCardStatus(state: LoadedWorkflowView["state"], row: Pick<WorkflowStateRow, "stoppedBy" | "continuationOwed"> | null | undefined, parked: boolean): CardStatus {
-  if (row?.stoppedBy !== undefined) return "stopped"
+  if (row?.stoppedBy !== undefined) return row.stoppedBy === "person" ? "stopped" : "cancelled"
   switch (presentedWorkflowState(state, row)) {
     case "completed": return "completed"
     case "failed": return "error"

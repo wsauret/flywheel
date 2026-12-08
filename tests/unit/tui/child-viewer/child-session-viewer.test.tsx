@@ -85,7 +85,7 @@ function openerViewerProps(overrides: Partial<ReturnType<Parameters<typeof creat
 }
 
 describe("child session viewer", () => {
-  it.each(["stopped", "failed", "cancelled"] as const)("keeps a %s child's draft for Resume without a finished notice", async (runOutcome) => {
+  it.each(["failed", "partial"] as const)("keeps a %s child's draft for Resume without a finished notice", async (runOutcome) => {
     const original = viewerSurface("subagent").summary()!
     const [settled, setSettled] = createSignal(false)
     const surface = viewerSurface("subagent", { summary: () => ({ ...original, kind: "subagent", inputMode: { kind: "message" },
@@ -101,8 +101,10 @@ describe("child session viewer", () => {
     expect(input.text()).toBe("keep for Resume")
     expect(render.captureCharFrame()).not.toContain("finished")
     expect(render.captureCharFrame()).toContain("Resume")
+    // Partial says so, and a failed child shows no notice.
+    expect(render.captureCharFrame().includes("Partial: this subagent stopped before its work was done.")).toBe(runOutcome === "partial")
   })
-  it.each([{ width: 60, runOutcome: "completed" }, { width: 100, runOutcome: "partial" }, { width: 140, runOutcome: "completed" }] as const)("wraps the finished notice inside an intact frame at %s", async ({ width, runOutcome }) => {
+  it.each([{ width: 60, runOutcome: "completed" }, { width: 100, runOutcome: "completed" }, { width: 140, runOutcome: "completed" }] as const)("wraps the finished notice inside an intact frame at %s", async ({ width, runOutcome }) => {
     const original = viewerSurface("subagent").summary()!
     const surface = viewerSurface("subagent", { summary: () => ({ ...original, kind: "subagent", inputMode: { kind: "message" },
       runOutcome, admittedActions: [], lifecycleState: "inactive" }) })
@@ -475,6 +477,7 @@ describe("child session viewer", () => {
   })
   it("offers subagent controls and cancels through the parent's tool call", async () => {
     const kind = "subagent" as const
+    const canceled: (readonly [string, string, string])[] = []
     const [admittedActions, setAdmittedActions] = createSignal<readonly SubagentSessionAction[]>(["session.send", "subagent.interrupt", "background.terminate"])
     const [agentState, setAgentState] = createSignal<"active" | "idle">("active")
     const dispatched: FrontendMutation[] = []
@@ -500,8 +503,10 @@ describe("child session viewer", () => {
     // A running child animates its status, so its frames never go idle.
     const render = await renderViewer(surface, input, { width: 80, height: 32 }, { appService: {
       query: unexpectedQuery,
-      dispatch: runtimeDispatch({ "subagent.interrupt": answered, "subagent.resume": answered, "background.terminate": answered, "workflow.interrupt": async (command) => { dispatched.push(command); return { ok: true, kind: "interrupt", interrupted: true } } }),
-    } })
+      dispatch: runtimeDispatch({ "subagent.interrupt": answered, "subagent.resume": answered, "workflow.interrupt": async (command) => { dispatched.push(command); return { ok: true, kind: "interrupt", interrupted: true } } }),
+    },
+    // The parent's process controls confirm and dispatch every child Cancel.
+    createProcessControls: (sessionId) => ({ status: () => undefined, onDetach: () => {}, onStop: () => {}, onStopChild: (toolUseId, name) => { canceled.push([sessionId, toolUseId, name]) } }) })
     const press = async (label: string) => {
       const rows = render.captureCharFrame().split("\n")
       const y = rows.findIndex((row) => row.includes(` ${label} `))
@@ -518,10 +523,8 @@ describe("child session viewer", () => {
     await press("Interrupt")
     await press("Cancel")
     await Promise.resolve()
-    expect(dispatched).toEqual([
-      { type: "subagent.interrupt", sessionId: "child" },
-      { type: "background.terminate", sessionId: "parent", toolUseId: "tool-7" },
-    ])
+    expect(dispatched).toEqual([{ type: "subagent.interrupt", sessionId: "child" }])
+    expect(canceled).toEqual([["parent", "tool-7", "Child"]])
 
     // Interrupt is offered only while the child runs.
     setAgentState("idle")

@@ -4,13 +4,14 @@ import { Key } from "@solid-primitives/keyed"
 import { offeredControls, summaryOf } from "../../client/session/view-state.js"
 import { actionKey, controlActionKey } from "../../client/action-key.js"
 import { useClient } from "../client-context.js"
+import { childCancelRequest } from "../controls/child-cancel.js"
 import { createCommandPanel } from "./menus/command-panel.js"
 import { commandRefusal } from "../sheets/commands/surfaces.js"
 import { insertMention, mentionAt } from "../../../../src/protocol/client/chat/mention.js"
 import { offCommandRefusal } from "../../../../src/protocol/client/commands/off-command.js"
 import { UNKNOWN_COMMAND_NOTICE, type SettledSlashRoute } from "../../../../src/protocol/client/commands/slash-route.js"
 import type { SlashOwner } from "../../client/actions.js"
-import { sessionControls } from "../../../../src/protocol/client/work/session-controls.js"
+import { sessionControls, subagentOutcomeNotice } from "../../../../src/protocol/client/work/session-controls.js"
 import type { ConversationInput } from "../../web-module-client.js"
 import { createMentionPanel } from "./menus/mention-panel.js"
 import { createAttachMenu } from "./menus/attach-menu.js"
@@ -240,8 +241,9 @@ export function Composer(props: {
    *  what the person typed while the runtime created it. */
   const activeDraft = () => ({ text: draftOf(box()), attachments: attachments.toInput("").attachments })
   const subagentFinished = () => {
-    const row = selectedRow(); return row?.kind === "subagent" && (row.runOutcome === "completed" || row.runOutcome === "partial")
+    const row = selectedRow(); return row?.kind === "subagent" && row.runOutcome === "completed"
   }
+  const outcomeNotice = () => subagentOutcomeNotice(selectedRow())
   const drafts = createComposerSessionDrafts({
     sessionId: () => state().sessionId, parentSessionId: () => state().rootSessionId, created: () => client.residents.destination.created === true,
     finished: () => state().windowCurrent && subagentFinished(), memory: client.residents.memory, read: activeDraft,
@@ -679,7 +681,11 @@ export function Composer(props: {
                 </button>
               </Show>
               <Show when={controls().stop}>
-                <button data-input-focus={focusKey("stop")} class="composer-stop" title="Cancel this run. It ends for its parent." aria-label="Cancel" aria-busy={working("stop")} onClick={() => { const sessionId = state().sessionId; if (sessionId !== undefined) client.actions.stop(sessionId) }}>
+                <button data-input-focus={focusKey("stop")} class="composer-stop" title="Cancel this run for good. It cannot resume." aria-label="Cancel" aria-busy={working("stop")} onClick={() => {
+                  const sessionId = state().sessionId
+                  if (sessionId === undefined) return
+                  void client.confirm(childCancelRequest(selectedRow()?.title || "this run")).then((confirmed) => { if (confirmed) client.actions.stop(sessionId) })
+                }}>
                   <Icon path={ICONS.stop} size={16} />
                 </button>
               </Show>
@@ -718,7 +724,7 @@ export function Composer(props: {
           </Show>
         </div>
       </div>
-      <Show when={subagentFinished()}><p class="composer-finished-notice">This subagent finished. Unread messages stay in the parent chat and return to the sending window's composer while it is open.</p></Show>
+      <Show when={outcomeNotice()}>{(notice) => <p class="composer-finished-notice">{notice()}</p>}</Show>
     </footer>
   )
 }

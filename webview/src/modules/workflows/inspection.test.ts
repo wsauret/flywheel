@@ -115,7 +115,9 @@ test("inline workflow menus keep admitted controls and dispatch the selected act
     status: "active" as const, label: "Review", description: "Review files", children: [], totalToolCount: 1,
     timestamp: 0, linkUri: "flywheel://workflow/run",
   }
+  const questions: { readonly title: string; readonly answer: (confirmed: boolean) => void }[] = []
   const mounted = mountWorkflowActivity(block, {
+    confirm: (request) => new Promise(answer => { questions.push({ title: request.title, answer }) }),
     control: (id, kind) => { sent.push(`${id}:${kind}`) },
     subscribe: (_id, notify) => {
       publish = notify
@@ -132,6 +134,10 @@ test("inline workflow menus keep admitted controls and dispatch the selected act
     assert.deepEqual(menuWords(), [])
     mounted.click("Actions")
     mounted.click("Cancel", true)
+    assert.deepEqual(questions.map(({ title }) => title), ["Cancel Review?"])
+    assert.deepEqual(mounted.terminated, [], "a Cancel waits for its confirmation")
+    questions[0]!.answer(true)
+    await Promise.resolve()
     assert.deepEqual(mounted.terminated, ["workflow-call"])
     mounted.setBlock({ ...block, status: "paused", pausedBy: "person" })
     publish?.({ detail: { ...detail, workflowState: "paused", admittedActions: ["workflow.resume"] }, view: undefined, live: [] })

@@ -20,14 +20,16 @@ export function mountCardScreen(view: LoadedWorkflowView | undefined, overrides:
       launchedFrom: { parentSessionId: "chat", conversationId: "conversation", toolUseId: "toolu_run" }, readability: view ? "readable" : "unavailable",
       admittedActions: ["workflow.interrupt", "workflow.stop"], ...overrides,
     })
-    const host = fakeWebModuleHost({ actions: fakeClientActions({ working: () => false }) })
+    // Each question the card asks waits until the test answers it.
+    const confirmations: { readonly title: string; readonly answer: (confirmed: boolean) => void }[] = []
+    const host = fakeWebModuleHost({ actions: fakeClientActions({ working: () => false }), confirm: (request) => new Promise(answer => { confirmations.push({ title: request.title, answer }) }) })
     const context: WorkflowsClient = { host, subscribe: () => Object.assign(() => {}, { update() {} }), open: (_id, target) => { if (target) opened.push(target) }, place: () => undefined, control: (workflowId, control) => { controls.push({ workflowId, control }) }, choices: () => undefined, choose() {},
       configure: (workflowId, definitionId) => { configured.push(definitionId ?? workflowId) }, models: { pendingLabel: (_run, definitionId) => definitionId === undefined ? undefined : pending?.get(definitionId) } }
     const root = createElement("root")
     insert(root, createComponent(WorkflowsProvider, { value: context, get children() { return <WorkflowCardScreen workflowId="workflow" reading={() => ({ detail, view, live: [] })} view={() => view} onOpen={target => opened.push(target)} onBack={() => {}} /> } }))
     const tree = () => nodes(root).find(node => node.properties.role === "tree")
     return {
-      opened, controls, configured, dispose, text: () => textContent(root),
+      opened, controls, configured, confirmations, dispose, text: () => textContent(root),
       selected: () => nodes(root).filter(node => node.properties["aria-selected"] === true).map(textContent),
       key(key: string) { const handler = tree()?.properties.onKeyDown; if (typeof handler !== "function") throw new Error("No tree"); handler({ key, preventDefault() {} }) },
       labels: () => nodes(root).filter(node => node.properties.class === "workflow-action").map(node => node.properties["aria-label"]),

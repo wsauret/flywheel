@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import { agentGroupClockRuns, agentGroupGlyph, agentGroupInFlight } from "../../../protocol/client/work/agent-group-summary.js"
-import { workflowCardControls } from "../../../protocol/client/work/session-controls.js"
+import { childCardFinal, workflowCardControls } from "../../../protocol/client/work/session-controls.js"
 import type { AgentGroupBlock as AgentGroupBlockModel } from "../../../infra/substrate/events/output-blocks.js"
 import { StyledText, bg as stBg, bold as stBold, fg as stFg, type MouseEvent, type TextChunk, type TextRenderable } from "@opentui/core"
 import { useRenderer } from "@opentui/solid"
@@ -169,11 +169,11 @@ export function WorkflowActivityBlock(props: AgentGroupBlockProps) {
   // A workflow card's header holds the workflow's Interrupt or Resume, as
   // its held detail admits them, before the Cancel of its parent's call.
   const headerControls = createMemo((): readonly HeaderControl[] => {
-    const row = reads().detail ? workflowRow() : undefined
+    const row = reads().detail && !childCardFinal(props.block.status) ? workflowRow() : undefined
     const id = workflowId()
     const view = id === undefined ? undefined : cards?.view(id)
     const admitted = workflowCardControls(row, isActive(), props.block.status === "paused", view)
-    const stop = childProcessControl(props.processControls, props.block.toolUseId, workflowId() !== undefined, admitted.stop)
+    const stop = childProcessControl(props.processControls, props.block.toolUseId, props.block.label, workflowId() !== undefined, admitted.stop)
     const primary = admitted.primary === undefined || row === undefined || cards === undefined ? undefined : workflowControl(admitted.primary, () => cards[admitted.primary ?? "resume"](row))
     const resumeFailed = !admitted.resumeFailed || row === undefined || cards === undefined ? undefined : workflowControl("resume", () => cards.resume(row))
     return [
