@@ -1,0 +1,16 @@
+src/orchestration/modules/learning/curation/memory-journal.ts
+  h_4b47e9e4a8b456 14-15,87-105,122
+tests/unit/orchestration/modules/learning/curation/memory-journal.test.ts
+  h_4b47e9e4a8b456 74-92
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "65e6bc48f7610a433dbb4516be7dae2690295ecf",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
