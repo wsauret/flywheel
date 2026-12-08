@@ -36,6 +36,7 @@ describe("capability module regression baseline", () => {
   test("matches the committed current-production manifest", async () => {
     // Module commands appear only when the runtime catalog supplies them. The
     // byte comparison also holds every unrelated registration and prompt stable.
+    // After an intended change, rewrite the fixture with `bun run fixtures:module-baseline`.
     expect(await generateCapabilityModuleBaseline()).toBe(await readFile(fixturePath, "utf8"));
   });
 

@@ -61,6 +61,7 @@
     "workflow:verify": "bun run src/cli/index.ts workflow verify",
     "search:benchmark": "bun run bench/search-benchmark.ts",
     "models:snapshot": "bun run scripts/refresh-models-snapshot.ts",
+    "fixtures:module-baseline": "bun --env-file=.env.test run scripts/regenerate-module-baseline.ts",
     "licenses:generate": "bun run scripts/generate-third-party-licenses.ts",
     "licenses:check": "bun run scripts/generate-third-party-licenses.ts --check",
     "docs:generate": "bun --conditions=browser --preload=@opentui/solid/preload run scripts/generate-docs.ts",

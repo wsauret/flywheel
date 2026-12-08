@@ -1,4 +1,3 @@
-import { resolve } from "node:path";
 import type { AuthContext } from "../../../src/infra/providers/auth/auth-context.js";
 import { composeFirstPartyModules } from "../../../src/orchestration/module-contract/module-composition.js";
 import { moduleSelectionFromConfig, normalizeModuleSelection } from "../../../src/orchestration/config/module-descriptor.js";
@@ -18,7 +17,6 @@ import { testKernelToolDeps } from "../../helpers/request-tool-surface.js";
 import { accessProviderRegistry } from "../../../src/orchestration/config/models/access-provider-registry.js";
 import { authProviders } from "../../helpers/auth-context.js";
 import { promptCapabilities, promptOptions } from "../../helpers/prompt-capabilities.js";
-const fixturePath = resolve(import.meta.dir, "../../fixtures/modules/baseline.json");
 
 function runtimeToolManifest(tool: AdvertisedTool) {
   return {
@@ -157,8 +155,4 @@ async function renderCapabilityModuleBaseline(): Promise<string> {
     workflowObservers: ["doom-loop", "budget-awareness", "context-pressure"],
   };
   return `${JSON.stringify(manifest, null, 2)}\n`;
-}
-
-if (import.meta.main) {
-  await Bun.write(fixturePath, await generateCapabilityModuleBaseline());
 }
