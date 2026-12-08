@@ -293,6 +293,36 @@ describe.skipIf(!hasTmux || process.platform === "win32")("UAT lifecycle with re
     expect(await attachTuiUat(outside).catch((error: unknown) => error)).toHaveProperty("message", expect.stringContaining("ENOENT"))
   }, 15_000)
 
+  it("never captures a synchronized frame half applied", async () => {
+    const root = await fs.realpath(await mkdtemp(join(tmpdir(), "flywheel-uat-sync-")))
+    roots.push(root)
+    const gate = join(root, "gate")
+    const script = join(root, "frame.sh")
+    await fs.writeFile(script, `#!/bin/sh
+printf '\\033[2J\\033[1;1HOLD-TOP\\033[5;1HOLD-BOTTOM'
+printf '\\033[?2026h\\033[1;1HNEW-TOP'
+until [ -e '${gate}' ]; do sleep 0.01; done
+printf '\\033[5;1HNEW-BOTTOM\\033[?2026l'
+while :; do sleep 1; done
+`, { mode: 0o755 })
+    const server = join(root, "tmux")
+    const sessionName = `flywheel-uat-sync-${process.pid}`
+    extraSessions.push({ server, sessionName })
+    const app = driver.launchApp({ server, sessionName, binaryPath: script, workDir: root, stderrFile: join(root, "stderr") })
+    const deadline = performance.now() + 5_000
+    while (tmux(server, ["display-message", "-p", "-t", `${sessionName}:app`, "#{synchronized_output_flag}"]) !== "1") {
+      if (performance.now() > deadline) throw new Error("the frame never entered synchronized output")
+      await Bun.sleep(5)
+    }
+    // capture() is synchronous, so another process opens the gate while it runs.
+    const opener = Bun.spawn(["sh", "-c", `sleep 0.3; : > '${gate}'`], { windowsHide: true })
+    const pane = app.capture()
+    await opener.exited
+    expect(pane).toContain("NEW-TOP")
+    expect(pane).toContain("NEW-BOTTOM")
+    expect(pane).not.toContain("OLD-BOTTOM")
+  }, 15_000)
+
   it("reaps an idle fixture and removes its process, tmux session, and HOME", async () => {
     const { app, pid } = await startFixture()
     const deadline = performance.now() + 5_000

@@ -178,7 +178,23 @@ export function attachApp(server: string, sessionName: string, home: string): Tm
   const target = `${sessionName}:app`
 
   const hasPane = (): boolean => tmux(server, ["list-panes", "-s", "-t", sessionName, "-F", "#{window_name}"]).trim().split("\n").includes("app")
-  const capture = (): string => tmux(server, ["capture-pane", "-p", "-t", target])
+  // tmux applies a synchronized frame to the grid as its bytes arrive, and
+  // capture-pane reads the grid, so a capture inside the frame shows its new
+  // top over the old bottom. The flag and the grid come from one invocation so
+  // that they describe the same moment. tmux clears the flag after one second
+  // even when the frame never ends, which bounds the wait. A tmux without the
+  // format expands it to an empty line, which reads as not synchronized.
+  // psmux 3.3.8, which provides tmux on Windows, expands the flag to an empty
+  // line and prints a `;` sequence as message text, so Windows captures alone.
+  const capture = (): string => {
+    if (process.platform === "win32") return tmux(server, ["capture-pane", "-p", "-t", target])
+    for (;;) {
+      const output = tmux(server, ["display-message", "-p", "-t", target, "#{synchronized_output_flag}", ";", "capture-pane", "-p", "-t", target])
+      const newline = output.indexOf("\n")
+      if (output.slice(0, newline) !== "1") return output.slice(newline + 1)
+      Bun.sleepSync(5)
+    }
+  }
   const captureHistory = (): string => tmux(server, ["capture-pane", "-p", "-S", "-", "-t", target])
   const sendKeys = (...keys: string[]): void => {
     tmux(server, ["send-keys", "-t", target, ...keys])
