@@ -1,0 +1,86 @@
+scripts/regenerate-output-seam-corpus.ts
+  h_4b47e9e4a8b456 511
+src/infra/substrate/store/event-store-types.ts
+  h_4b47e9e4a8b456 405-410
+src/orchestration/app-service/app-service.ts
+  h_4b47e9e4a8b456 238-239
+src/orchestration/app-service/background/background-index.ts
+  h_4b47e9e4a8b456 18,190-191
+src/orchestration/app-service/project-state/project-state-client.ts
+  h_4b47e9e4a8b456 3,436,495,613
+src/orchestration/app-service/project-state/project-state-commit-window.ts
+  h_4b47e9e4a8b456 1,6,326,342
+src/orchestration/app-service/project-state/project-state-newest-reads.ts
+  h_4b47e9e4a8b456 1,17,47
+src/orchestration/app-service/project-state/project-state-protocol.ts
+  h_4b47e9e4a8b456 5,233,478
+src/orchestration/app-service/projections/frontend-projections.ts
+  h_4b47e9e4a8b456 62
+src/orchestration/app-service/projections/output/output-projection.ts
+  h_4b47e9e4a8b456 35-36,266-270
+src/orchestration/app-service/projections/output/output-sequence.ts
+  h_4b47e9e4a8b456 25,35-36,40-42,48,58-59,76,90
+src/orchestration/app-service/projections/output/transcript-projection-cache.ts
+  h_4b47e9e4a8b456 17,22-23,45-81,120-129,132-135,200,239-264,266-271,417-418,426,430-442,444,452,454,457,459,464-465,467-468,474-476,494,507,512-514,521,529,548-549,556
+src/orchestration/app-service/projections/session-detail-projection.ts
+  h_4b47e9e4a8b456 187
+src/orchestration/session/runtime-facts/module-tool-history.ts
+  h_4b47e9e4a8b456 13-102,108-111,116-119,146,152,157-167,174
+src/orchestration/session/runtime-facts/session-duration-projection.ts
+  h_4b47e9e4a8b456 2,22-42
+src/protocol/runtime/app-service-types.ts
+  h_4b47e9e4a8b456 174-176
+tests/helpers/output-projection-deps.ts
+  h_4b47e9e4a8b456 7,9
+tests/integration/local/executor-state-read-responsiveness.test.ts
+  h_4b47e9e4a8b456 18,40
+tests/unit/orchestration/app-service/background/background-index.test.ts
+  h_4b47e9e4a8b456 2,13,179,192
+tests/unit/orchestration/app-service/output-projection-cards.test.ts
+  h_4b47e9e4a8b456 48-53,97,140,180-187
+tests/unit/orchestration/app-service/output-projection-child-cards.test.ts
+  h_4b47e9e4a8b456 37,115,179,249,264,313,364,410,440,458,519,523,568
+tests/unit/orchestration/app-service/output-projection-shipped.test.ts
+  h_4b47e9e4a8b456 466
+tests/unit/orchestration/app-service/output-projection-watch.test.ts
+  h_4b47e9e4a8b456 17,69
+tests/unit/orchestration/app-service/projections/catalog/status-projection.test.ts
+  h_4b47e9e4a8b456 239,305,358
+tests/unit/orchestration/app-service/projections/output/_card-chat-fixture.ts
+  h_4b47e9e4a8b456 1-65
+tests/unit/orchestration/app-service/projections/output/kept-output-projection.test.ts
+  h_4b47e9e4a8b456 43
+tests/unit/orchestration/app-service/projections/output/output-projection.test.ts
+  h_4b47e9e4a8b456 19-26,29,95,423,459,635-679
+tests/unit/orchestration/app-service/projections/output/transcript-projection-cache.test.ts
+  h_4b47e9e4a8b456 8-15,18,259-308
+tests/unit/orchestration/app-service/runtime-supervisor-reactivation-seed.test.ts
+  h_4b47e9e4a8b456 72-77
+tests/unit/orchestration/app-service/runtime/command-keeper.test.ts
+  h_4b47e9e4a8b456 316-320
+tests/unit/orchestration/app-service/transcript-child-index.test.ts
+  h_4b47e9e4a8b456 44,54
+tests/unit/orchestration/app-service/transcript-protocol.test.ts
+  h_4b47e9e4a8b456 274
+tests/unit/orchestration/session/runtime-facts/module-tool-history.test.ts
+  h_4b47e9e4a8b456 67-89
+tests/unit/orchestration/session/runtime-facts/session-duration-projection.test.ts
+  h_4b47e9e4a8b456 1-28
+tests/unit/orchestration/session/transcript-projection-child-index.test.ts
+  h_4b47e9e4a8b456 114-117,120-121,126-128,145,150,155,179,184,189,193,196,229,232,261,269,296,350,420,424
+tests/unit/orchestration/session/transcript-projection-child-work-count.test.ts
+  h_4b47e9e4a8b456 51
+tests/unit/orchestration/session/transcript-projection-subagent-summary.test.ts
+  h_4b47e9e4a8b456 65,69
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "8db108f466a76e9f39dfb71dd3346ebbcfe5cffd",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
