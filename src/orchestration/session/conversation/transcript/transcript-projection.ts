@@ -7,7 +7,7 @@ import { createReadQueue } from "../../../../infra/substrate/projection/read-que
 import { createMicrotaskBatch } from "../../../../infra/async/microtask-batch.js"
 import { createSessionToolSummaryReader } from "../../runtime-facts/module-tool-history.js"
 import type { ToolHistorySummary, SessionToolSummaryReader, SessionToolSummarySnapshot } from "../../../module-contract/module-seams.js"
-import { branchVisibleTranscriptEntries, createConversationTreeProjection, type ConversationTreeProjectionState, type ConversationTreeTranscriptEntry } from "../conversation-projection.js"
+import { branchVisibleTranscriptEntries, createConversationTreeProjection, pinConversationTreeProjection, type ConversationTreeProjectionState, type ConversationTreeTranscriptEntry } from "../conversation-projection.js"
 import type { ConversationEntry } from "../conversation-entry-types.js"
 import type { ToolExecutionEntry } from "../../runtime-facts/tool-execution-types.js"
 import { ConversationTreeError } from "../tree/conversation-tree-storage.js"
@@ -67,6 +67,8 @@ interface DisplaySlot {
 export class SessionTranscriptProjection {
   private readonly projectionReader: AsyncEventStateReadSurface
   private readonly tree: ReturnType<typeof createConversationTreeProjection>
+  /** Releases the hold that keeps `tree` the registry's tree until dispose. */
+  private readonly releaseTree: () => void
   private readonly toolResultMetaReader: ToolResultDisplayMetaCursorReader | null
   private readonly toolSummariesReader: Required<SessionToolSummaryReader> | null
   private readonly agentInputReader: AgentInputCursorReader | null
@@ -101,6 +103,7 @@ export class SessionTranscriptProjection {
 
   constructor(private readonly options: SessionTranscriptProjectionOptions) {
     this.projectionReader = options.projectionReader ?? options.store
+    this.releaseTree = pinConversationTreeProjection(this.projectionReader, options.conversationId)
     this.tree = createConversationTreeProjection(
       this.projectionReader,
       options.conversationId,
@@ -195,6 +198,7 @@ export class SessionTranscriptProjection {
 
   async dispose(): Promise<void> {
     this.disposed = true
+    this.releaseTree()
     this.toolSummariesReader?.dispose()
   }
 

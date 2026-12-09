@@ -73,8 +73,17 @@ interface HeldEntry {
 // reader is process-global, and threading a registry handle through every
 // projection factory would be ceremony that buys nothing.
 const heldByReader = new WeakMap<AsyncEventReadSurface, Map<string, Map<string, HeldEntry>>>()
-/** Each pinned key over a reader, with its count of pins. */
-const pinsByReader = new WeakMap<AsyncEventReadSurface, Map<string, number>>()
+/** Every reader's families, weakly, for the counts a memory record reports.
+ *  A reader's families leave the set when the reader is collected. */
+const heldFamilies = new Set<WeakRef<Map<string, Map<string, HeldEntry>>>>()
+const forgetFamilies = new FinalizationRegistry<WeakRef<Map<string, Map<string, HeldEntry>>>>((ref) => heldFamilies.delete(ref))
+/** Each pinned key over a reader: its count of pins, and whether its last
+ *  release also drops it. */
+interface Pin {
+  count: number
+  dropOnLastRelease: boolean
+}
+const pinsByReader = new WeakMap<AsyncEventReadSurface, Map<string, Pin>>()
 
 /** The held projection for `key` over `reader`, built by `create` on first ask.
  *
@@ -91,6 +100,9 @@ export function heldProjection<P extends object>(
   if (!families) {
     families = new Map<string, Map<string, HeldEntry>>()
     heldByReader.set(reader, families)
+    const ref = new WeakRef(families)
+    heldFamilies.add(ref)
+    forgetFamilies.register(families, ref)
   }
   const family = familyOf(key)
   let held = families.get(family)
@@ -115,17 +127,25 @@ export function heldProjection<P extends object>(
   const projection = create()
   bindHeldKey(projection, key)
   held.set(key, { projection })
-  if (held.size > (HELD_PER_FAMILY.get(family) ?? DEFAULT_HELD_PER_FAMILY)) {
-    // The least recently used key that no owner pins. A family whose keys are
-    // all pinned holds more than its bound until a pin is released.
-    const pins = pinsByReader.get(reader)
-    for (const candidate of held.keys()) {
-      if (pins?.has(candidate)) continue
-      held.delete(candidate)
-      break
-    }
-  }
+  trimFamily(reader, family)
   return projection
+}
+
+/** Drops the least recently used unpinned keys of one family until it is
+ *  within its bound. A family whose keys are all pinned holds more than its
+ *  bound while they are pinned. A release does not trim: a caller that pins
+ *  a batch larger than the bound for one call, such as the workflow recovery
+ *  reads, asks for the same batch again next, and its next call finds every
+ *  fold held. The next build of a new key trims the family back. */
+function trimFamily(reader: AsyncEventReadSurface, family: string): void {
+  const held = heldByReader.get(reader)?.get(family)
+  if (!held) return
+  const bound = HELD_PER_FAMILY.get(family) ?? DEFAULT_HELD_PER_FAMILY
+  const pins = pinsByReader.get(reader)
+  for (const candidate of held.keys()) {
+    if (held.size <= bound) return
+    if (!pins?.has(candidate)) held.delete(candidate)
+  }
 }
 
 /** Keeps the projection held for `key` over `reader` out of eviction until
@@ -141,29 +161,54 @@ export function heldProjection<P extends object>(
 export function pinHeldProjection(reader: AsyncEventReadSurface, key: string, options: { readonly dropOnLastRelease?: boolean } = {}): () => void {
   let pins = pinsByReader.get(reader)
   if (!pins) {
-    pins = new Map<string, number>()
+    pins = new Map<string, Pin>()
     pinsByReader.set(reader, pins)
   }
   const readerPins = pins
-  readerPins.set(key, (readerPins.get(key) ?? 0) + 1)
+  const pin = readerPins.get(key) ?? { count: 0, dropOnLastRelease: false }
+  pin.count += 1
+  if (options.dropOnLastRelease) pin.dropOnLastRelease = true
+  readerPins.set(key, pin)
   let released = false
   return () => {
     if (released) return
     released = true
-    const remaining = (readerPins.get(key) ?? 1) - 1
-    if (remaining > 0) {
-      readerPins.set(key, remaining)
-      return
-    }
+    pin.count -= 1
+    if (pin.count > 0) return
     readerPins.delete(key)
-    if (options.dropOnLastRelease) releaseHeldProjection(reader, key)
+    if (pin.dropOnLastRelease) releaseHeldProjection(reader, key)
   }
 }
 
-/** Drops the one projection held for `key` over `reader`, if any. For an owner
- *  that knows the aggregate is no longer in use, such as a session whose runner
- *  closed. A caller that still holds the projection keeps its instance; the next
- *  `heldProjection` call for the key builds a new one. */
+/** Drops the projection held for `key` over `reader` once no owner pins it:
+ *  now when the key is unpinned, otherwise at its last release. For an owner
+ *  that stops reading an aggregate that another owner may still hold open,
+ *  which keeps reading the one instance it captured. Unlike
+ *  `releaseHeldProjection`, this never makes a second instance of a pinned
+ *  key. */
+export function releaseHeldProjectionWhenUnpinned(reader: AsyncEventReadSurface, key: string): void {
+  const pin = pinsByReader.get(reader)?.get(key)
+  if (pin) pin.dropOnLastRelease = true
+  else releaseHeldProjection(reader, key)
+}
+
+/** The number of projections held now in each family, summed over every
+ *  reader that is still alive. A family that holds none is absent. */
+export function heldProjectionCounts(): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>()
+  for (const ref of heldFamilies) {
+    for (const [family, held] of ref.deref() ?? []) {
+      if (held.size > 0) counts.set(family, (counts.get(family) ?? 0) + held.size)
+    }
+  }
+  return counts
+}
+
+/** Drops the one projection held for `key` over `reader`, if any, also when
+ *  it is pinned. For an owner that must discard the held instance, such as a
+ *  fold that has to seed again from the whole history. A caller that still
+ *  holds the projection keeps its instance; the next `heldProjection` call
+ *  for the key builds a new one. */
 export function releaseHeldProjection(reader: AsyncEventReadSurface, key: string): void {
   heldByReader.get(reader)?.get(familyOf(key))?.delete(key)
 }

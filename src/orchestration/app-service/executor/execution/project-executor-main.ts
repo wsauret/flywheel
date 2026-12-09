@@ -13,6 +13,7 @@ import { connectPersistentProcessBridge } from "../../../../infra/supervision/pe
 import { connectProjectStateChannel } from "../../project-state/project-state-channel.js"
 import { startReleaseMemorySampler } from "../../../../infra/diagnostics/startup-trace.js"
 import { ensureProcessMemorySampler } from "../../../../infra/process/kernel/process-memory.js"
+import { heldProjectionCounts } from "../../../../infra/substrate/projection/projection-registry.js"
 import { serveProjectExecutionChannel } from "../project-execution-channel.js"
 import { connectProjectNotifyChannel } from "../project-notify-channel.js"
 import { createProjectExecutionRuntime } from "./project-execution-composition.js"
@@ -86,7 +87,7 @@ export async function runProjectExecutorMain(): Promise<void> {
   }
   const endpoints = new Map<ProjectExecutorEndpointKind, ReattachableProcessEndpoint<unknown, unknown>>()
   const memorySampler = startReleaseMemorySampler({ role: "project-executor" })
-  ensureProcessMemorySampler()
+  ensureProcessMemorySampler(heldProjectionCounts)
   const connect = async (kind: ProjectExecutorEndpointKind): Promise<InternalProcessEndpoint<unknown, unknown>> => {
     const live = await connectInternalProcessChannel<unknown, unknown>({ path: init.endpoints[kind], decode: (value) => value, ...projectExecutorChannelLimits(kind) })
     await live.send(encodeProjectExecutorCredential({ projectId: init.projectId, generation: init.generation, endpoint: kind, credential: init.credentials[kind] }))

@@ -1,5 +1,5 @@
 import { createEventProjection, type EventProjection } from "../../../infra/substrate/projection/event-projection.js"
-import { heldProjection, releaseHeldProjection } from "../../../infra/substrate/projection/projection-registry.js"
+import { heldProjection, pinHeldProjection, releaseHeldProjectionWhenUnpinned } from "../../../infra/substrate/projection/projection-registry.js"
 import type { DegradedBlock } from "../../../infra/substrate/events/output-blocks.js"
 import { CorruptEventRowError, type AsyncEventReadSurface, type EventStoreReadSurface, type StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import { resolveToolContentReference, type ContentResolver } from "../../../infra/substrate/runtime-facts/tool-content.js"
@@ -176,11 +176,21 @@ export function createConversationTreeProjection(
   })
 }
 
+/** Keeps the held tree of one conversation over `reader` out of eviction until
+ *  the returned release, which is idempotent. For an owner that captures the
+ *  tree and keeps it open, such as a tree storage or a transcript projection:
+ *  an eviction would make the next asker fold a second instance of the same
+ *  aggregate while the captured one stays live. */
+export function pinConversationTreeProjection(reader: AsyncEventReadSurface, conversationId: string): () => void {
+  return pinHeldProjection(reader, conversationTreeKey(conversationId))
+}
+
 /** Drops the held tree of one conversation over `store`, for an owner whose
- *  session no longer reads it. A tree another holder still uses stays correct:
- *  that holder keeps its instance, and the next ask builds a new one. */
+ *  session no longer reads it. A tree that a tree storage or a transcript
+ *  projection still holds open stays held until that owner disposes, so no
+ *  asker folds a second instance of it. */
 export function releaseConversationTreeProjection(reader: AsyncEventReadSurface, conversationId: string): void {
-  releaseHeldProjection(reader, conversationTreeKey(conversationId))
+  releaseHeldProjectionWhenUnpinned(reader, conversationTreeKey(conversationId))
 }
 
 function initialState(): ConversationTreeProjectionState {

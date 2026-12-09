@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { createEventProjection } from "../../../../../src/infra/substrate/projection/event-projection.js"
-import { heldProjection, pinHeldProjection } from "../../../../../src/infra/substrate/projection/projection-registry.js"
+import { heldProjection, heldProjectionCounts, pinHeldProjection, releaseHeldProjection, releaseHeldProjectionWhenUnpinned } from "../../../../../src/infra/substrate/projection/projection-registry.js"
 import { asAsyncEventReadSurface, type EventReader, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { inMemoryEventReader } from "../../../../helpers/in-memory-event-reader.js"
 
@@ -133,6 +133,36 @@ describe("projection registry", () => {
     expect(build()).not.toBe(first)
   })
 
+  test("a release when unpinned keeps a pinned key until its last pin, and drops an unpinned key at once", () => {
+    const { reader } = countingReader(facts(2))
+    const build = (key: string) => heldProjection(reader, key, () => createEventProjection(reader, counting))
+    const release = pinHeldProjection(reader, "conversation-tree:open")
+    const open = build("conversation-tree:open")
+    releaseHeldProjectionWhenUnpinned(reader, "conversation-tree:open")
+    expect(build("conversation-tree:open")).toBe(open)
+    release()
+    expect(build("conversation-tree:open")).not.toBe(open)
+
+    const closed = build("conversation-tree:closed")
+    releaseHeldProjectionWhenUnpinned(reader, "conversation-tree:closed")
+    expect(build("conversation-tree:closed")).not.toBe(closed)
+  })
+
+  test("a family that pins carried past its bound trims back to it at the first build after the pins release", () => {
+    const { reader } = countingReader(facts(2))
+    const build = (key: string) => heldProjection(reader, key, () => createEventProjection(reader, counting))
+    const keys = Array.from({ length: 12 }, (_, i) => `conversation-tree:p${i}`)
+    const releases = keys.map((key) => pinHeldProjection(reader, key))
+    const built = keys.map((key) => ({ key, projection: build(key) }))
+    for (const release of releases) release()
+    const next = build("conversation-tree:next")
+    // The new key and the seven most recently used stay; the five oldest are
+    // dropped, the newest of them included.
+    expect(build("conversation-tree:next")).toBe(next)
+    for (const { key, projection } of built.slice(5)) expect(build(key)).toBe(projection)
+    expect(build("conversation-tree:p4")).not.toBe(built[4]?.projection)
+  })
+
   test("a heavy family is held to a tighter bound than a light one", () => {
     // Measured on a real workspace: a budget projection is 10 KB and a
     // conversation tree 5 MB, so one count across both is either wasteful or
@@ -149,6 +179,16 @@ describe("projection registry", () => {
     for (let i = 1; i <= 12; i += 1) build(`budget:s${i}`)
     // Well inside the default bound, so the same projection comes back.
     expect(build("budget:s0")).toBe(firstLight)
+  })
+
+  test("counts the projections it holds per family across readers, and only what it still holds", () => {
+    const first = countingReader(facts(2)).reader
+    for (const reader of [first, countingReader(facts(2)).reader]) {
+      for (let i = 0; i < 3; i += 1) heldProjection(reader, `held-count:s${i}`, () => createEventProjection(reader, counting))
+    }
+    releaseHeldProjection(first, "held-count:s0")
+    expect(heldProjectionCounts().get("held-count")).toBe(5)
+    expect(heldProjectionCounts().has("absent-family")).toBe(false)
   })
 
   test("families never evict each other", () => {

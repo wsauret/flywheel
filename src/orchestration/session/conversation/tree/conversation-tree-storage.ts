@@ -4,7 +4,7 @@ import { runInTaskSlices, runToCompletion, type TaskSliceScheduling } from "../.
 import { chatEntriesFacts, parseConversationTreeFact, type ConversationTreeFact } from "../conversation-facts.js"
 import { extractTreeFactStorage } from "./conversation-tree-content-extraction.js"
 import { hydrateHeldAttachments } from "../queued-user-inputs.js"
-import { branchVisibleTranscriptWork, createConversationTreeProjection, type ConversationTreeProjectionState, type ConversationTreeTranscriptEntry, type DegradedTranscriptRecord, type DegradedTranscriptSequence } from "../conversation-projection.js"
+import { branchVisibleTranscriptWork, createConversationTreeProjection, pinConversationTreeProjection, type ConversationTreeProjectionState, type ConversationTreeTranscriptEntry, type DegradedTranscriptRecord, type DegradedTranscriptSequence } from "../conversation-projection.js"
 import type { LeafEntry, ConversationEntry } from "../conversation-entry-types.js"
 import { validateBranchExtensionWork, walkBranchWork, type BranchWalkGap } from "./conversation-tree-context.js"
 import { readInterruptedWork, type InterruptedWork } from "./interrupted-turn-summary.js"
@@ -112,34 +112,41 @@ export class ConversationTreeStorage {
     private readonly workflowId: string | undefined,
     private readonly now: () => string,
     private state: ConversationTreeProjectionState,
+    /** Releases the hold on `projection` that keeps it the registry's tree. */
+    private readonly releaseTree: () => void,
   ) {}
 
   static async create(options: StorageOptions): Promise<ConversationTreeStorage> {
     const storage = await ConversationTreeStorage.openHandle(options)
-    if (storage.state.created) {
+    try {
+      return await storage.createTree(options.conversationId)
+    } catch (error) {
+      // The caller gets no handle to dispose, so the hold on the tree ends here.
       storage.dispose()
-      throw new ConversationTreeError("already_exists", `Chat tree ${options.conversationId} already exists`)
+      throw error
     }
+  }
+
+  private async createTree(conversationId: string): Promise<ConversationTreeStorage> {
+    if (this.state.created) throw new ConversationTreeError("already_exists", `Chat tree ${conversationId} already exists`)
     // expectedSeq 0: creation must write the aggregate's FIRST event. Two
     // processes racing to create the same conversation would otherwise both
     // commit and brick every later replay on the duplicate-creation gate.
-    const created = await storage.appendGuardedFacts([{
+    const created = await this.appendGuardedFacts([{
       type: "chat.tree.created",
       version: 1,
       actor: "flywheel",
       payload: {
-        conversationId: options.conversationId,
-        createdAt: storage.now(),
+        conversationId,
+        createdAt: this.now(),
       },
     }], 0)
     if (created.kind === "conflict") {
-      await storage.refresh()
-      storage.dispose()
-      throw new ConversationTreeError("already_exists", `Chat tree ${options.conversationId} already exists`, { cause: created.conflict })
+      await this.refresh()
+      throw new ConversationTreeError("already_exists", `Chat tree ${conversationId} already exists`, { cause: created.conflict })
     }
-    const event = onlyStoredEvent(created)
-    storage.state = await storage.projection.apply(event)
-    return storage
+    this.state = await this.projection.apply(onlyStoredEvent(created))
+    return this
   }
 
   /** Build guarded tree creation for a larger owner-managed atomic batch. */
@@ -563,21 +570,31 @@ export class ConversationTreeStorage {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.releaseTree()
   }
 
   private static async openHandle(options: StorageOptions): Promise<ConversationTreeStorage> {
     const store = options.store
-    const projection = createConversationTreeProjection(store, options.conversationId)
-    return new ConversationTreeStorage(
-      store,
-      projection,
-      options.writer ?? READ_ONLY_TREE_WRITER,
-      options.conversationId,
-      options.sessionId,
-      options.workflowId,
-      options.now ?? (() => new Date().toISOString()),
-      await projection.replay(),
-    )
+    // Held from before its first build, so every other asker reads the tree
+    // this handle captures instead of folding a second one.
+    const releaseTree = pinConversationTreeProjection(store, options.conversationId)
+    try {
+      const projection = createConversationTreeProjection(store, options.conversationId)
+      return new ConversationTreeStorage(
+        store,
+        projection,
+        options.writer ?? READ_ONLY_TREE_WRITER,
+        options.conversationId,
+        options.sessionId,
+        options.workflowId,
+        options.now ?? (() => new Date().toISOString()),
+        await projection.replay(),
+        releaseTree,
+      )
+    } catch (error) {
+      releaseTree()
+      throw error
+    }
   }
 
   private get aggregateId(): string {

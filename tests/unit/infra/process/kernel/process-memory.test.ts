@@ -41,8 +41,8 @@ function scriptFootprints(footprints: readonly (number | undefined)[]): void {
 }
 
 /** Starts the production sampler of a fresh process, runs one sample per
- *  scripted footprint, and returns the steps it recorded. */
-async function recordedSteps(footprints: readonly (number | undefined)[]): Promise<unknown[]> {
+ *  scripted footprint, and returns the fields of each record it wrote. */
+async function recordedFields(footprints: readonly (number | undefined)[], heldProjections: ReadonlyMap<string, number> = new Map()): Promise<({ readonly [field: string]: unknown } | undefined)[]> {
   scriptFootprints(footprints);
   // The sampler captures the timer function when its module loads.
   const schedule = spyOn(globalThis, "setInterval");
@@ -52,8 +52,8 @@ async function recordedSteps(footprints: readonly (number | undefined)[]): Promi
   try {
     samplers += 1;
     const memory: typeof import("../../../../../src/infra/process/kernel/process-memory.js") = await import(`../../../../../src/infra/process/kernel/process-memory.js?sampler=${samplers}`);
-    memory.ensureProcessMemorySampler();
-    memory.ensureProcessMemorySampler();
+    memory.ensureProcessMemorySampler(() => heldProjections);
+    memory.ensureProcessMemorySampler(() => heldProjections);
     scheduled = schedule.mock.calls.map(([callback]) => callback);
     for (const result of schedule.mock.results) if (result.type === "return") clearInterval(result.value);
   } finally {
@@ -63,7 +63,12 @@ async function recordedSteps(footprints: readonly (number | undefined)[]): Promi
   const [sample] = scheduled;
   if (typeof sample !== "function") throw new Error("the sampler scheduled no sample");
   for (let index = 0; index < footprints.length; index += 1) sample();
-  return info.mock.calls.map(([, fields]) => ({ footprintBytes: fields?.footprintBytes, previousFootprintBytes: fields?.previousFootprintBytes }));
+  return info.mock.calls.map(([, fields]) => fields);
+}
+
+/** The steps the sampler recorded for the scripted footprints. */
+async function recordedSteps(footprints: readonly (number | undefined)[]): Promise<unknown[]> {
+  return (await recordedFields(footprints)).map((fields) => ({ footprintBytes: fields?.footprintBytes, previousFootprintBytes: fields?.previousFootprintBytes }));
 }
 
 describe("process memory step sampler", () => {
@@ -80,6 +85,12 @@ describe("process memory step sampler", () => {
 
   test("moves the level only on a record, so drift records once it adds up to a step", async () => {
     expect(await recordedSteps([2048 * MIB, 2662 * MIB, 3277 * MIB])).toEqual([{ footprintBytes: 3277 * MIB, previousFootprintBytes: 2048 * MIB }]);
+  });
+
+  test("names the count of held projections per family in the step record it already writes", async () => {
+    const records = await recordedFields([2 * GIB, 3 * GIB], new Map([["memory-step", 3]]));
+    expect(records).toHaveLength(1);
+    expect(records[0]?.heldProjections).toMatchObject({ "memory-step": 3 });
   });
 
   test("skips a sample the platform did not answer, including the first", async () => {

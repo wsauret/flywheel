@@ -9,6 +9,7 @@ import { ConversationTreeStorage } from "../../../../src/orchestration/session/c
 import type { ConversationEntry } from "../../../../src/orchestration/session/conversation/conversation-entry-types"
 import { ConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree"
 import { createConversationTreeProjection } from "../../../../src/orchestration/session/conversation/conversation-projection"
+import { SessionTranscriptProjection } from "../../../../src/orchestration/session/conversation/transcript/transcript-projection"
 import { ContextContentIdentities } from "../../../../src/orchestration/session/conversation/conversation-context-identities"
 import { countStateRequests, factsRead } from "../../../helpers/state-requests"
 import { createProjectExecutionState } from "../../../../src/orchestration/app-service/project-state/project-execution-state"
@@ -574,5 +575,57 @@ describe("borrowed store lifecycle", () => {
     })
 
     expect(store.read({ aggregateId: "owner:lifecycle" })).toEqual([event])
+  })
+})
+
+describe("held conversation tree", () => {
+  it("keeps the tree it captured held while open, so asks for other trees do not fold it again", async () => {
+    const counter = countStateRequests(reader)
+    reader = counter.reader
+    const storage = await createStorage()
+    const others = (round: string) => Array.from({ length: 9 }, (_, index) => `c_${round}${index}`)
+    try {
+      // Nine other trees pass the conversation-tree family's bound of eight.
+      for (const other of others("open")) await createConversationTreeProjection(reader, other).replay()
+      counter.take()
+      const tree = createConversationTreeProjection(reader, conversationId)
+      expect(await tree.replay()).toBe(await storage.getState())
+      expect(factsRead(counter.take())).toBe(0)
+    } finally {
+      storage.dispose()
+      storage.dispose()
+    }
+    const held = createConversationTreeProjection(reader, conversationId)
+    for (const other of others("closed")) createConversationTreeProjection(reader, other)
+    expect(createConversationTreeProjection(reader, conversationId)).not.toBe(held)
+  })
+
+  it("a transcript projection keeps its tree held from construction until dispose", async () => {
+    const projection = new SessionTranscriptProjection({ sessionId, conversationId, store: reader, executionCwd: baseDir })
+    const tree = createConversationTreeProjection(reader, conversationId)
+    // Nine other trees pass the conversation-tree family's bound of eight.
+    for (let index = 0; index < 9; index += 1) createConversationTreeProjection(reader, `c_open${index}`)
+    expect(createConversationTreeProjection(reader, conversationId)).toBe(tree)
+
+    await projection.dispose()
+    await projection.dispose()
+    for (let index = 0; index < 9; index += 1) createConversationTreeProjection(reader, `c_closed${index}`)
+    expect(createConversationTreeProjection(reader, conversationId)).not.toBe(tree)
+  })
+
+  it("releases its hold when creating the tree fails after the open", async () => {
+    const refusing = { ...asAsyncEventWriter(store), appendBatchGuarded: () => Promise.reject(new Error("refused")) }
+    await expect(ConversationTreeStorage.create({ conversationId, sessionId, store: reader, writer: refusing })).rejects.toThrow("refused")
+    const tree = createConversationTreeProjection(reader, conversationId)
+    for (let index = 0; index < 9; index += 1) createConversationTreeProjection(reader, `c_refused${index}`)
+    expect(createConversationTreeProjection(reader, conversationId)).not.toBe(tree)
+  })
+
+  it("releases its hold when the open fails", async () => {
+    const failing: AsyncEventStateReadSurface = { ...reader, readPage: () => Promise.reject(new Error("unreadable")) }
+    await expect(ConversationTreeStorage.open({ conversationId, sessionId, store: failing })).rejects.toThrow("unreadable")
+    const tree = createConversationTreeProjection(failing, conversationId)
+    for (let index = 0; index < 9; index += 1) createConversationTreeProjection(failing, `c_failed${index}`)
+    expect(createConversationTreeProjection(failing, conversationId)).not.toBe(tree)
   })
 })

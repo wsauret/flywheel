@@ -76,6 +76,9 @@ async function startedAgents(agents: number, turns: number) {
   const conversationIds = bindings.map(({ conversationId }) => conversationId)
   return {
     dir, store, reader, counter, states, trees, call, conversationIds,
+    /** Closes every agent's conversation, as a parked agent's is. An open
+     *  conversation keeps its tree held, so a release would not fold anew. */
+    park() { for (const tree of trees) tree.dispose() },
     operations: async () => new Map([...await states.conversations("wf", conversationIds, () => true)].map(([id, live]) => [id, live.operations])),
     dispose() { states.dispose(); store.close() },
   }
@@ -85,6 +88,7 @@ async function startedAgents(agents: number, turns: number) {
  *  as a new conversation tree and a new owner each count it from the whole
  *  history in the store now. */
 async function freshCounts(f: Awaited<ReturnType<typeof startedAgents>>, conversationId: string) {
+  f.park()
   releaseConversationTreeProjection(f.reader, conversationId)
   const states = createStartedAgentStates({ reader: f.reader, onStored: f.store.onStored })
   try {
@@ -187,6 +191,7 @@ describe("started agent states", () => {
         expect(factRowsChanged(db)).toBe(1)
       } finally { db.close() }
       const failure = "chat.tree.created has not been observed"
+      f.park()
       releaseConversationTreeProjection(f.reader, "conv-0")
       await expect(createConversationTreeProjection(f.reader, "conv-0").replay()).rejects.toThrow(failure)
       await expect(readStartedAgentsLive(f.reader).conversations("wf", ["conv-0"], () => true)).rejects.toThrow(failure)

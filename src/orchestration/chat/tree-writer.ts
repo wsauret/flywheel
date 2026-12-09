@@ -245,6 +245,9 @@ export function createConversationTreeWriterController(
   deps: ConversationTreeWriterDeps,
 ): ConversationTreeWriterController {
   let resolved: ResolvedWriter | null = null
+  /** The one open of the tree that every first use waits for, so concurrent
+   *  first uses share one tree and dispose releases the only hold on it. */
+  let resolving: Promise<ResolvedWriter> | null = null
   let disposed = false
   const liveNotificationKeys = new Set<string>()
   const notificationCommits = new Map<string, PromiseWithResolvers<void>>()
@@ -275,6 +278,11 @@ export function createConversationTreeWriterController(
 
   async function ensureResolved(): Promise<ResolvedWriter> {
     if (resolved) return resolved
+    resolving ??= resolveWriter().finally(() => { resolving = null })
+    return resolving
+  }
+
+  async function resolveWriter(): Promise<ResolvedWriter> {
     const handle = { conversationId: deps.conversationId, sessionId: deps.sessionId, ...(deps.workflowId ? { workflowId: deps.workflowId } : {}), projectRoot: deps.projectRoot, store: deps.projectionReader, writer: deps.writer }
     // The turn context reads the corrected history (ARCH-SUBSTRATE-048).
     await historyCorrected(deps.projectionReader, deps.conversationId, deps.sessionId)
@@ -595,6 +603,8 @@ export function createConversationTreeWriterController(
   async function dispose(): Promise<void> {
     disposed = true
     rejectNotificationCommits(new Error("Conversation writer disposed before background notification commit"))
+    // An open in flight resolves into `resolved`; a failed open holds nothing.
+    await resolving?.catch(() => undefined)
     if (!resolved) {
       liveNotificationKeys.clear()
       return

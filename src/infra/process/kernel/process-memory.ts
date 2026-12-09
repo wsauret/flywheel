@@ -12,7 +12,8 @@
  * memory included: a leaking process is pushed out to swap, so its resident
  * size stays flat while it grows. The record also carries the JavaScript
  * heap, whose distance from the footprint tells memory the JavaScript engine
- * holds from memory the runtime holds outside it.
+ * holds from memory the runtime holds outside it. The count of held
+ * projections per family names the largest owners of that heap.
  */
 
 import * as fs from "node:fs";
@@ -40,11 +41,13 @@ let started = false;
 
 /** Starts the sampler of this process once; later calls do nothing. The
  *  first sample runs one interval after the start, so the start does no work,
- *  and the timer never holds the process open. */
-export function ensureProcessMemorySampler(): void {
+ *  and the timer never holds the process open. `heldProjections` counts the
+ *  held projections per family for each step record; the caller passes it
+ *  because the projection registry sits above this module. */
+export function ensureProcessMemorySampler(heldProjections: () => ReadonlyMap<string, number>): void {
   if (started) return;
   started = true;
-  const sample = createProcessMemorySampler(readFootprintBytes, recordStep);
+  const sample = createProcessMemorySampler(readFootprintBytes, (step) => recordStep(step, heldProjections()));
   scheduleInterval(sample, SAMPLE_INTERVAL_MS).unref();
 }
 
@@ -69,9 +72,9 @@ function createProcessMemorySampler(readFootprint: () => number | undefined, rec
   };
 }
 
-function recordStep(step: MemoryStep): void {
+function recordStep(step: MemoryStep, heldProjections: ReadonlyMap<string, number>): void {
   const { heapUsed, external } = process.memoryUsage();
-  log.info("process memory footprint moved a step", { ...step, heapUsedBytes: heapUsed, externalBytes: external });
+  log.info("process memory footprint moved a step", { ...step, heapUsedBytes: heapUsed, externalBytes: external, heldProjections: Object.fromEntries(heldProjections) });
 }
 
 /** The footprint of this process in bytes, swapped-out memory included, or
