@@ -1,0 +1,38 @@
+src/infra/process/kernel/process-memory.ts
+  h_4b47e9e4a8b456 15-16,44-47,50,75,77
+src/infra/substrate/projection/projection-registry.ts
+  h_4b47e9e4a8b456 76-86,103-105,130,134-150,164,168-171,176-177,179-202,204,207-211
+src/orchestration/app-service/account/account-service-runtime.ts
+  h_4b47e9e4a8b456 15,185
+src/orchestration/app-service/executor/execution/project-executor-main.ts
+  h_4b47e9e4a8b456 16,90
+src/orchestration/chat/tree-writer.ts
+  h_4b47e9e4a8b456 248-250,281-285,606-607
+src/orchestration/session/conversation/conversation-projection.ts
+  h_4b47e9e4a8b456 2,179-187,189-191,193
+src/orchestration/session/conversation/transcript/transcript-projection.ts
+  h_4b47e9e4a8b456 10,70-71,106,201
+src/orchestration/session/conversation/tree/conversation-tree-storage.ts
+  h_4b47e9e4a8b456 7,115-116,121-124,126,128-131,135,140-141,145-146,148-149,573,578-597
+tests/unit/infra/process/kernel/process-memory.test.ts
+  h_4b47e9e4a8b456 44-45,55-56,66-71,90-95
+tests/unit/infra/substrate/projection/projection-registry.test.ts
+  h_4b47e9e4a8b456 3,136-165,184-193
+tests/unit/orchestration/chat/tree-writer.test.ts
+  h_4b47e9e4a8b456 1-37
+tests/unit/orchestration/session/conversation-tree-storage.test.ts
+  h_4b47e9e4a8b456 12,580-631
+tests/unit/orchestration/workflow-host/started-agent-states.test.ts
+  h_4b47e9e4a8b456 79-81,91,194
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7cc5b50a77e7beda6c3cb06b6b65d194c1599c67",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
