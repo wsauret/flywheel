@@ -1,0 +1,36 @@
+src/orchestration/app-service/project-state/project-state-client.ts
+  h_4b47e9e4a8b456 351
+src/orchestration/app-service/project-state/project-state-protocol.ts
+  h_4b47e9e4a8b456 139-141,243,248,256-261,264
+src/orchestration/app-service/project-state/project-state-worker-spawner.ts
+  h_4b47e9e4a8b456 31-36,57-58,80,82,86,112
+src/orchestration/app-service/project-state/worker/project-state-worker.ts
+  h_4b47e9e4a8b456 80,83-92,98,100,119-120,153-155,409-412,446,451,459,467-497,501,564,568
+tests/integration/local/_executor-heartbeats.ts
+  h_4b47e9e4a8b456 80
+tests/unit/orchestration/app-service/_project-state-worker-fixture.ts
+  h_4b47e9e4a8b456 130
+tests/unit/orchestration/app-service/_served-project-state-fixture.ts
+  h_4b47e9e4a8b456 65
+tests/unit/orchestration/app-service/project-state-worker-scheduler.test.ts
+  h_4b47e9e4a8b456 2,4,41-68,137-178
+tests/unit/orchestration/app-service/project-state/project-execution-state.test.ts
+  h_4b47e9e4a8b456 59
+tests/unit/orchestration/app-service/project-state/project-state-client.test.ts
+  h_4b47e9e4a8b456 11,117
+tests/unit/orchestration/app-service/project-state/project-state-protocol.test.ts
+  h_4b47e9e4a8b456 35,44
+tests/unit/orchestration/app-service/project-state/project-state-worker-spawner.test.ts
+  h_4b47e9e4a8b456 1-176
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "fc944a57872c16f62f1ea394f857e888454cf2a5",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
