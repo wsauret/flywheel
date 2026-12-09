@@ -1,12 +1,12 @@
 import { durableOwnerAggregate } from "../../infra/substrate/facts/durable-owner.js"
 import { isDeepStrictEqual } from "node:util"
-import { capturedFacts, CorruptEventRowError, type AsyncEventReadSurface, type StoredFact } from "../../infra/substrate/store/event-store-types.js"
+import { CorruptEventRowError, type AsyncEventReadSurface, type StoredFact } from "../../infra/substrate/store/event-store-types.js"
 import { InvariantViolation } from "../../infra/guards/invariant.js"
 import { heldProjection } from "../../infra/substrate/projection/projection-registry.js"
 import { createOrderedLane } from "../../infra/async/ordered-lane.js"
 import { yieldToNextTask } from "../../infra/process/task-scheduling.js"
 import { workflowRunOwner } from "../module-contract/module-catalog.js"
-import { BUDGET_FACT_TYPES, initialBudgetProjectionState, reduceBudgetEvent, type BudgetProjectionState } from "../session/runtime-facts/budget-projection.js"
+import { BUDGET_FACT_TYPES, draftedBudgetFold, initialBudgetProjectionState, reduceBudgetEvent, type BudgetProjectionState } from "../session/runtime-facts/budget-projection.js"
 import type { UsageTotals } from "../session/metadata/catalog/budget-summary.js"
 import { createSessionMetadataProjection, readableSessions, reduceSessionMetadataEvent } from "../session/metadata/session-metadata-projection.js"
 import { countToolCall, initialToolCallCount, TOOL_EXECUTION_FACT_TYPES, type ToolCallCount } from "../session/runtime-facts/tool-execution-projection.js"
@@ -184,6 +184,10 @@ const EVIDENCE_FACT_TYPE_NAMES: readonly string[] = EPISODE_EVIDENCE_FACT_TYPES
 const BUDGET_FACT_TYPE_NAMES: readonly string[] = BUDGET_FACT_TYPES
 const DURATION_FACT_TYPE_NAMES: readonly string[] = SESSION_DURATION_FACT_TYPES
 const ACTIVITY_FACT_TYPES = [...new Set([...BUDGET_FACT_TYPES, ...TOOL_EXECUTION_FACT_TYPES, ...EPISODE_EVIDENCE_FACT_TYPES, ...SESSION_DURATION_FACT_TYPES])]
+/** Owner reads that one seed keeps in flight. Each read is a round trip to
+ *  the project state Worker, which answers one at a time, so a few in flight
+ *  hide the trip's latency without filling the Worker's queue. */
+const SEED_READ_CONCURRENCY = 8
 /** Every durations version that any fold gave, so a seed that replaces a
  *  workflow's state never gives a version that an earlier state gave. */
 let durationsVersions = 0
@@ -368,8 +372,12 @@ export async function foldWorkflowMemberTotals(reader: AsyncEventReadSurface, wo
 }
 
 /** Folds every owner's facts through one captured position. Owners found
- *  after that position fold their later facts in the projection itself, so the
- *  membership reads may run ahead of it. */
+ *  after that position fold their later facts in the projection itself, so
+ *  the membership reads may run ahead of it. Each owner is read apart, by
+ *  type: SQLite merges one aggregate's type seeks in position order, while a
+ *  read across owners sorts every remaining row again for each page. An
+ *  owner's figures depend only on its own facts, so the reads may overlap;
+ *  failures are taken in owner order, so one history gives one failure. */
 async function seedWorkflowMembers(reader: AsyncEventReadSurface, workflowId: string, position: number, run?: TotalsRun): Promise<WorkflowMemberState> {
   const { owners, all } = await readMemberOwners(reader, workflowId, run)
   const state: WorkflowMemberState = { owners: new Map(), parents: new Set([workflowId, ...all]), policy: ZERO_USAGE, display: ZERO_USAGE, toolCount: 0, durations: new Map(), durationsVersion: ++durationsVersions, memberCount: 0 }
@@ -377,60 +385,102 @@ async function seedWorkflowMembers(reader: AsyncEventReadSurface, workflowId: st
     const member = session && policy ? ++state.memberCount : undefined
     state.owners.set(aggregateId, { policy, member, budget: initialBudgetProjectionState(), ...(session ? { tools: initialToolCallCount() } : {}) })
   }
-  // Stored rows never change, so an unreadable budget row marks this workflow's
-  // usage unknown for good instead of failing the shared owner's advance.
-  try {
-    for await (const fact of capturedFacts(reader, { aggregateIds: [...state.owners.keys()], types: BUDGET_FACT_TYPES }, { upperPosition: position })) {
-      // SAFETY: the query filters by these owners' aggregate ids, so each fact has an owner.
-      const owner = state.owners.get(fact.aggregateId)!
-      state.owners.set(fact.aggregateId, { ...owner, budget: reduceBudgetEvent(owner.budget, fact) })
+  const pending = [...state.owners]
+  const seeds = new Map<string, OwnerSeed>()
+  let next = 0
+  // The first read that fails stops every loop before its next owner and
+  // page, so a refused seed does not keep loading a busy Worker.
+  let failure: { readonly error: unknown } | undefined
+  const stopped = () => failure !== undefined
+  await Promise.all(Array.from({ length: Math.min(SEED_READ_CONCURRENCY, pending.length) }, async () => {
+    while (!failure && next < pending.length) {
+      // SAFETY: `next` stays below the length that the loop condition checked.
+      const [aggregateId, owner] = pending[next++]!
+      try {
+        seeds.set(aggregateId, await seedOwner(reader, owner, aggregateId, position, stopped))
+      } catch (error) {
+        failure ??= { error }
+      }
     }
-  } catch (error) {
-    if (!(error instanceof CorruptEventRowError || error instanceof InvariantViolation)) throw error
-    state.usageFailure = error
-  }
-  await seedMemberActivity(reader, state, position)
-  for (const owner of state.owners.values()) {
-    addOwnerUsage(state, owner.policy, owner.budget, 1)
+  }))
+  if (failure) throw failure.error
+  for (const [aggregateId, owner] of pending) {
+    // SAFETY: the loop above seeded every pending owner.
+    const { budget, usageFailure, toolFailure, evidence, activeMs } = seeds.get(aggregateId)!
+    state.owners.set(aggregateId, { ...owner, budget })
+    state.usageFailure ??= usageFailure
+    state.toolFailure ??= toolFailure
+    addOwnerUsage(state, owner.policy, budget, 1)
     state.toolCount += owner.tools?.topLevel ?? 0
+    if (owner.member !== undefined && evidence) state.evidence = updateEvidence(state.evidence, owner.member, evidence)
+    if (activeMs !== undefined) state.durations.set(aggregateId.slice("session:".length), activeMs)
   }
   return state
 }
 
-/** Tool damage stops only that owner's tool fold. Evidence still takes its
- * latest row, including damage, as in the descending limit-one reader. */
-async function seedMemberActivity(reader: AsyncEventReadSurface, state: WorkflowMemberState, position: number): Promise<void> {
-  const aggregateIds = [...state.owners].filter(([, owner]) => owner.tools).map(([aggregateId]) => aggregateId)
-  const types = [...new Set([...TOOL_EXECUTION_FACT_TYPES, ...EPISODE_EVIDENCE_FACT_TYPES, ...SESSION_DURATION_FACT_TYPES])]
-  const failures = new Map<string, Error>()
+/** What one owner's seed gives, which the workflow's state takes in owner order. */
+interface OwnerSeed {
+  readonly budget: BudgetProjectionState
+  /** Stored rows never change, so an unreadable budget row marks the
+   *  workflow's usage unknown for good instead of failing the shared
+   *  owner's advance. */
+  readonly usageFailure: Error | undefined
+  /** Tool damage stops only this owner's tool fold. */
+  readonly toolFailure: Error | undefined
+  /** A direct member's latest evidence row, including damage, as in the
+   *  descending limit-one reader. */
+  readonly evidence: NonNullable<MemberEvidenceTree["row"]> | undefined
+  /** A direct member's time from its newest readable duration row. */
+  readonly activeMs: number | undefined
+}
+
+/** Folds one owner's facts through `position`: its budget and, for a
+ *  session, its tool calls in `owner.tools`, its evidence, and its recorded
+ *  time. It reads no further page once `stopped` returns true. */
+async function seedOwner(reader: AsyncEventReadSurface, owner: MemberOwner, aggregateId: string, position: number, stopped: () => boolean): Promise<OwnerSeed> {
+  const types = owner.tools ? ACTIVITY_FACT_TYPES : BUDGET_FACT_TYPES
+  // The draft is this seed's own, so it takes each usage entry in place
+  // instead of copying the owner's settled entries for every entry.
+  const fold = draftedBudgetFold()
+  let budget = fold.draft(owner.budget)
+  let usageFailure: Error | undefined
+  let toolFailure: Error | undefined
+  let evidence: OwnerSeed["evidence"]
+  let activeMs: number | undefined
   let after = 0
-  while (after < position) {
-    const page = await reader.readPage({ aggregateIds, types }, position, after, true, "deferred")
+  while (after < position && !stopped()) {
+    const page = await reader.readPage({ aggregateId, types }, position, after, true, "deferred")
     for (const fact of page.facts) {
-      const aggregateId = fact instanceof CorruptEventRowError ? fact.row.aggregateId : fact.aggregateId
-      const type = fact instanceof CorruptEventRowError ? fact.row.type : fact.type
-      // SAFETY: the query filters by these owners' aggregate ids, so each fact has an owner.
-      const owner = state.owners.get(aggregateId)!
-      if (owner.member !== undefined && EVIDENCE_FACT_TYPE_NAMES.includes(type)) {
-        state.evidence = updateEvidence(state.evidence, owner.member, fact instanceof CorruptEventRowError ? { position: fact.position } : { position: fact.position, timestamp: fact.timestamp })
+      if (fact instanceof CorruptEventRowError) {
+        if (owner.member !== undefined && EVIDENCE_FACT_TYPE_NAMES.includes(fact.row.type)) evidence = { position: fact.position }
+        if (BUDGET_FACT_TYPE_NAMES.includes(fact.row.type)) usageFailure ??= fact
+        if (owner.tools && TOOL_FACT_TYPE_NAMES.includes(fact.row.type)) toolFailure ??= fact
+        continue
       }
-      if (!(fact instanceof CorruptEventRowError)) recordDuration(state, owner, fact)
-      if (!TOOL_FACT_TYPE_NAMES.includes(type) || failures.has(aggregateId)) continue
-      try {
-        // oxlint-disable-next-line eslint/no-throw-literal -- boundary: preserve the narrowed durable-row Error and its identity
-        if (fact instanceof CorruptEventRowError) throw fact
-        // SAFETY: the query reads only owners that count tools.
-        countToolCall(owner.tools!, fact)
-      } catch (error) {
-        if (!(error instanceof InvariantViolation || error instanceof CorruptEventRowError)) throw error
-        failures.set(aggregateId, error)
+      if (owner.member !== undefined && EVIDENCE_FACT_TYPE_NAMES.includes(fact.type)) evidence = { position: fact.position, timestamp: fact.timestamp }
+      if (owner.member !== undefined && DURATION_FACT_TYPE_NAMES.includes(fact.type)) activeMs = readDuration(fact) ?? activeMs
+      if (!usageFailure && BUDGET_FACT_TYPE_NAMES.includes(fact.type)) {
+        try {
+          budget = fold.reduce(budget, fact)
+        } catch (error) {
+          if (!(error instanceof InvariantViolation)) throw error
+          usageFailure = error
+        }
+      }
+      if (owner.tools && !toolFailure && TOOL_FACT_TYPE_NAMES.includes(fact.type)) {
+        try {
+          countToolCall(owner.tools, fact)
+        } catch (error) {
+          if (!(error instanceof InvariantViolation)) throw error
+          toolFailure = error
+        }
       }
     }
     if (page.continuationPosition === null) break
     after = page.continuationPosition
     await yieldToNextTask()
   }
-  for (const aggregateId of aggregateIds) state.toolFailure ??= failures.get(aggregateId)
+  return { budget, usageFailure, toolFailure, evidence, activeMs }
 }
 
 function updateEvidence(tree: MemberEvidenceTree | undefined, slot: number, row: NonNullable<MemberEvidenceTree["row"]>): MemberEvidenceTree {
@@ -479,25 +529,29 @@ function reduceWorkflowMembers(state: WorkflowMemberState, event: StoredFact, wo
 }
 
 /** Keeps a direct member's recorded active time from its newest duration
- *  fact. Returns whether `event` is a duration fact. A duration row that
- *  this build cannot read keeps the time the member recorded before it, and
- *  never makes the workflow's usage unknown. */
+ *  fact. Returns whether `event` is a duration fact. */
 function recordDuration(state: WorkflowMemberState, owner: MemberOwner, event: StoredFact): boolean {
   if (!DURATION_FACT_TYPE_NAMES.includes(event.type)) return false
   if (owner.member === undefined) return true
+  const accumulatedActiveMs = readDuration(event)
   const sessionId = event.aggregateId.slice("session:".length)
-  let accumulatedActiveMs: number
-  try {
-    ({ accumulatedActiveMs } = reduceSessionDurationEvent({ accumulatedActiveMs: 0 }, event))
-  } catch (error) {
-    if (!(error instanceof InvariantViolation)) throw error
-    unreadableDurations.observe(sessionId, { position: event.position, version: event.version })
-    return true
-  }
-  if (state.durations.get(sessionId) === accumulatedActiveMs) return true
+  if (accumulatedActiveMs === undefined || state.durations.get(sessionId) === accumulatedActiveMs) return true
   state.durations.set(sessionId, accumulatedActiveMs)
   state.durationsVersion = ++durationsVersions
   return true
+}
+
+/** The active time that a duration fact records, or undefined for a row that
+ *  this build cannot read: the member keeps the time it recorded before, and
+ *  the workflow's usage never becomes unknown. */
+function readDuration(event: StoredFact): number | undefined {
+  try {
+    return reduceSessionDurationEvent({ accumulatedActiveMs: 0 }, event).accumulatedActiveMs
+  } catch (error) {
+    if (!(error instanceof InvariantViolation)) throw error
+    unreadableDurations.observe(event.aggregateId.slice("session:".length), { position: event.position, version: event.version })
+    return undefined
+  }
 }
 
 function countOwnerToolCall(state: WorkflowMemberState, tools: ToolCallCount, event: StoredFact): void {

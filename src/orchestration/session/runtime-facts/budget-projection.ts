@@ -62,9 +62,11 @@ export function createBudgetProjection(
   }))
 }
 
-/** The held projection's fold. A draft copies each id set once, at its first
- *  committed usage entry, so a pushed fact of another type copies nothing. */
-function draftedBudgetFold() {
+/** A fold that changes the states it drafts in place. A draft copies each id
+ *  set once, at its first committed usage entry, so a pushed fact of another
+ *  type copies nothing. A caller keeps a draft private until it stops
+ *  reducing into it. */
+export function draftedBudgetFold() {
   let drafted = new WeakSet<object>()
   return {
     draft(state: BudgetProjectionState): BudgetProjectionState {

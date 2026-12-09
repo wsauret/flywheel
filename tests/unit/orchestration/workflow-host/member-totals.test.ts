@@ -1,9 +1,9 @@
 import { describe, expect, it } from "bun:test"
 import { Database } from "bun:sqlite"
-import { asAsyncEventReadSurface, type AsyncEventStateReadSurface, type LocalSqliteEventStore, type StoredFact } from "../../../../src/infra/substrate/store/event-store-types.js"
+import { asAsyncEventReadSurface, CorruptEventRowError, type AsyncEventStateReadSurface, type LocalSqliteEventStore, type StoredFact } from "../../../../src/infra/substrate/store/event-store-types.js"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store.js"
-import { advanceWorkflowMemberTotals, readHeldWorkflowMemberTotals, readWorkflowMemberEvidence, readWorkflowMemberTotals, readWorkflowUsage } from "../../../../src/orchestration/workflow-host/member-totals.js"
+import { advanceWorkflowMemberTotals, readHeldWorkflowMemberTotals, readWorkflowMemberDurations, readWorkflowMemberEvidence, readWorkflowMemberTotals, readWorkflowUsage } from "../../../../src/orchestration/workflow-host/member-totals.js"
 import { temporaryDirectories } from "../../../helpers/directories.js"
 import { countStateRequests } from "../../../helpers/state-requests.js"
 import { createdFact, memberCreated, usageV4Fact } from "../../../fixtures/session-summary-history.js"
@@ -47,19 +47,109 @@ function workflowWithMembers(members: number) {
   return store
 }
 
+/** Three workflows of two members each, in which every member commits usage,
+ *  a tool call, model evidence, and its active time. Both members of
+ *  `wf-tool` hold an unreadable tool row and both members of `wf-usage` an
+ *  unreadable budget row, the second member's earlier in its own history.
+ *  `interleave` commits the members' facts round robin instead of one member
+ *  after another, so the second member's row comes first by position. */
+function workflowsWithActivity(interleave: boolean) {
+  const file = resolveEventStoreDbFile(temporary("workflow-activity-"))
+  const store = createSqliteEventStore(file)
+  append(store, createdFact(0, "chat", "chat"))
+  const workflows = { wf: ["a0", "a1"], "wf-tool": ["t0", "t1"], "wf-usage": ["u0", "u1"] }
+  const members = Object.entries(workflows).flatMap(([workflowId, ids]) => ids.map((id) => ({ id, workflowId })))
+  for (const { id, workflowId } of members) append(store, memberCreated(id, workflowId, "chat"))
+  const fact = (id: string, type: string, payload: StoredFact["payload"], timestamp = 1) => () => store.append({ aggregateId: `session:${id}`, sessionId: id, type, version: 1, actor: type === "session.duration.recorded" ? "flywheel" : "agent", timestamp, payload })
+  const call = (id: string, toolUseId: string) => fact(id, "tool.input.completed", { toolUseId, toolName: "read", input: {}, inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false })
+  const steps = members.map(({ id }, index) => [
+    () => append(store, usageV4Fact(0, id, `${id}-first`, index + 1)),
+    call(id, `${id}-call`),
+    ...(id === "t1" ? [call(id, "t1-unreadable-call")] : []),
+    ...(id === "u1" ? [() => append(store, usageV4Fact(0, id, "u1-unreadable-usage"))] : []),
+    fact(id, "model.requested", {}, 100 + index),
+    fact(id, "session.duration.recorded", { accumulatedActiveMs: 1_000 * (index + 1) }),
+    () => append(store, usageV4Fact(0, id, `${id}-second`, 10)),
+    ...(id === "t0" ? [call(id, "t0-unreadable-call")] : []),
+    ...(id === "u0" ? [() => append(store, usageV4Fact(0, id, "u0-unreadable-usage"))] : []),
+    fact(id, "session.duration.recorded", { accumulatedActiveMs: 5_000 * (index + 1) }),
+  ])
+  const rounds = Math.max(...steps.map((owned) => owned.length))
+  if (interleave) for (let round = 0; round < rounds; round++) for (const owned of steps) owned[round]?.()
+  else for (const owned of steps) for (const step of owned) step()
+  const db = new Database(file)
+  try {
+    db.run("UPDATE event SET payload = '{' WHERE json_extract(payload, '$.toolUseId') LIKE '%unreadable%' OR json_extract(payload, '$.usageEntryId') LIKE '%unreadable%'")
+  } finally { db.close() }
+  return store
+}
+
 describe("readWorkflowUsage", () => {
-  it("seeds all members with a fixed number of store reads", async () => {
+  it("seeds each owner with its own reads, never one scan across owners", async () => {
     const coldReads = async (members: number) => {
       const store = workflowWithMembers(members)
       try {
-        const counted = countingReader(asAsyncEventReadSurface(store))
-        const totals = await readWorkflowMemberTotals(counted.reader, "wf")
+        const counter = countStateRequests(asAsyncEventReadSurface(store))
+        const totals = await readWorkflowMemberTotals(counter.reader, "wf")
         expect(totals.policy.totalCost).toBe(members * 2)
         expect(totals.display.totalInputTokens).toBe(members * 100)
-        return counted.reads.length
+        const requests = counter.take()
+        expect(requests.filter(({ query }) => query?.aggregateIds !== undefined)).toEqual([])
+        return requests.length
       } finally { store.close() }
     }
-    expect(await coldReads(20)).toBe(await coldReads(2))
+    // One page for each added member.
+    expect(await coldReads(20) - await coldReads(2)).toBe(18)
+  })
+
+  it("starts no owner read after one owner's read fails", async () => {
+    const readsAfterRefusal = async (members: number) => {
+      const store = workflowWithMembers(members)
+      try {
+        let refused = false
+        let late = 0
+        const base = asAsyncEventReadSurface(store)
+        const reader: typeof base = {
+          ...base,
+          readPage: (query, ...rest) => {
+            if (query.aggregateId === "session:m0") {
+              refused = true
+              return Promise.reject(new Error("refused"))
+            }
+            if (refused && query.aggregateId?.startsWith("session:")) late++
+            return base.readPage(query, ...rest)
+          },
+        }
+        await expect(readWorkflowMemberTotals(reader, "wf")).rejects.toThrow("refused")
+        return late
+      } finally { store.close() }
+    }
+    // A refusal stops the seed, so the reads after it do not grow with the owners left.
+    expect(await readsAfterRefusal(60)).toBe(await readsAfterRefusal(20))
+  })
+
+  it("seeds the same figures and failures whatever order the members' facts interleave in", async () => {
+    const figures = async (interleave: boolean) => {
+      const store = workflowsWithActivity(interleave)
+      try {
+        const reader = asAsyncEventReadSurface(store)
+        const totals = await readWorkflowMemberTotals(reader, "wf")
+        // The first failing owner in owner order names the failure.
+        const failed = async (read: Promise<unknown>) => read.then(() => undefined, (error: unknown) => error instanceof CorruptEventRowError ? error.sessionId : error)
+        return {
+          failures: { tool: await failed(readWorkflowMemberTotals(reader, "wf-tool")), usage: await failed(readWorkflowUsage(reader, "wf-usage")) },
+          wf: { policy: totals.policy, display: totals.display, toolCount: totals.toolCount, durations: [...totals.durations.bySession].sort(), evidence: (await readWorkflowMemberEvidence(reader, "wf"))?.timestamp },
+          "wf-tool": { usage: await readWorkflowUsage(reader, "wf-tool"), durations: [...await readWorkflowMemberDurations(reader, "wf-tool")].sort(), evidence: (await readWorkflowMemberEvidence(reader, "wf-tool"))?.timestamp },
+        }
+      } finally { store.close() }
+    }
+    const blocked = await figures(false)
+    expect(blocked).toMatchObject({
+      failures: { tool: "t0", usage: "u0" },
+      wf: { policy: { totalCost: 23 }, toolCount: 2, durations: [["a0", 5_000], ["a1", 10_000]], evidence: 101 },
+      "wf-tool": { usage: { policy: { totalCost: 27 } }, durations: [["t0", 15_000], ["t1", 20_000]], evidence: 103 },
+    })
+    expect(await figures(true)).toEqual(blocked)
   })
 
   it("reads each committed fact once across held workflows without loading tool content", async () => {
