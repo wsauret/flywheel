@@ -2,6 +2,7 @@ import { pack, unpack, unpackMultiple } from "msgpackr"
 import { isStartupStep, type StartupReached } from "../../../protocol/runtime/startup-steps.js"
 import { Schema } from "effect"
 import {
+  MAX_STATE_PAGE_ROWS,
   CorruptEventRowError,
   PersistenceWriteRefused,
   type EventStoreItemSettlement,
@@ -59,7 +60,6 @@ export function decodeProjectStateStartupStep(value: unknown): StartupReached | 
   return { step: message.step, ...(message.pass === undefined ? {} : { pass: message.pass }) }
 }
 export const PROJECT_STATE_MAX_BYTES = 8 * 1024 * 1024
-export const PROJECT_STATE_MAX_PAGE_ROWS = 256
 
 export type ProjectStateLane = "control" | "execution"
 
@@ -230,7 +230,7 @@ export function encodeProjectStateRequest(request: ProjectStateRequest, limitByt
 
 
 export function boundedProjectStatePage(maxRows: number, maxBytes: number): boolean {
-  return Number.isSafeInteger(maxRows) && maxRows > 0 && maxRows <= PROJECT_STATE_MAX_PAGE_ROWS
+  return Number.isSafeInteger(maxRows) && maxRows > 0 && maxRows <= MAX_STATE_PAGE_ROWS
     && Number.isSafeInteger(maxBytes) && maxBytes > 0 && maxBytes <= PROJECT_STATE_MAX_BYTES
 }
 
@@ -475,7 +475,7 @@ const ReferenceSchema = Schema.Struct({
   sessionId: Schema.String, reference: ToolContentReferenceSchema,
   fact: Schema.Struct({ eventType: Schema.String, eventPosition: Positive, aggregateId: Schema.String }),
 })
-const PageFields = { maxRows: Positive.check(Schema.isLessThanOrEqualTo(PROJECT_STATE_MAX_PAGE_ROWS)), maxBytes: Positive.check(Schema.isLessThanOrEqualTo(PROJECT_STATE_MAX_BYTES)) }
+const PageFields = { maxRows: Positive.check(Schema.isLessThanOrEqualTo(MAX_STATE_PAGE_ROWS)), maxBytes: Positive.check(Schema.isLessThanOrEqualTo(PROJECT_STATE_MAX_BYTES)) }
 const GenerationFields = { projectId: Schema.NonEmptyString, generation: Positive }
 const ContentBudget = Positive.check(Schema.isLessThanOrEqualTo(PROJECT_STATE_MAX_BYTES))
 const ContentHash = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))

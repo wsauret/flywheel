@@ -171,7 +171,9 @@ export type RuntimeQueryResult<Q extends RuntimeQuery> =
 /** How a caller withdraws one query. */
 export interface RuntimeQueryOptions {
   /** Aborting it withdraws the query: the call rejects with an AbortError, and each owner that the query passes
-   *  through drops the work that remains for it. */
+   *  through drops the work that remains for it, except work that other reads share. A transcript read
+   *  (`outputWindow`, `outputRange`) keeps its shared projection work, because the next read of the session
+   *  joins it. */
   readonly signal?: AbortSignal
 }
 

@@ -1,6 +1,5 @@
-import type { AsyncEventStateReadSurface, CorruptEventRowError, StoredFact } from "../../../infra/substrate/store/event-store-types.js"
+import { MAX_STATE_PAGE_ROWS, type AsyncEventStateReadSurface, type CorruptEventRowError, type StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import { ProjectStateRefusedError } from "./project-state-client.js"
-import { PROJECT_STATE_MAX_PAGE_ROWS } from "./project-state-protocol.js"
 
 /** SQLite caps one compound select, so one read names at most this many aggregates. */
 const MAX_AGGREGATES_PER_READ = 500
@@ -15,7 +14,7 @@ export interface NewestPerAggregateRead {
 /** Reads the newest `perAggregate` facts of `types` of each aggregate of
  *  `aggregateIds`, after `afterPosition` when it is given, through tolerant
  *  descending reads that the state boundary serves. Each read names at most
- *  `min(500, floor(PROJECT_STATE_MAX_PAGE_ROWS / perAggregate))` aggregates,
+ *  `min(500, floor(MAX_STATE_PAGE_ROWS / perAggregate))` aggregates,
  *  and at least one, so it stays under the row bound. A read that the
  *  boundary refuses as `oversize` is split in two until it names one
  *  aggregate; one aggregate whose facts alone are still oversize is returned
@@ -45,7 +44,7 @@ export async function readNewestPerAggregate(
       await read(ids.slice(half))
     }
   }
-  const perRead = Math.max(1, Math.min(MAX_AGGREGATES_PER_READ, Math.floor(PROJECT_STATE_MAX_PAGE_ROWS / perAggregate)))
+  const perRead = Math.max(1, Math.min(MAX_AGGREGATES_PER_READ, Math.floor(MAX_STATE_PAGE_ROWS / perAggregate)))
   for (let index = 0; index < aggregateIds.length; index += perRead) await read(aggregateIds.slice(index, index + perRead))
   return { facts, unserved }
 }

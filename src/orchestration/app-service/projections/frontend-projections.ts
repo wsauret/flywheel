@@ -59,7 +59,7 @@ export async function createFrontendProjections(scope: RuntimeOwnership, deps: F
   // The session store's output and the keeper's live tails publish on one
   // cursor, so they share the one owner of what that cursor's clients hold.
   const shippedOutput = createShippedOutput({ publish: bus.publish })
-  const outputProjection = scope.own("output-projection", createOutputProjection({ sessionStore, keptOutput: deps.keeper, shipped: shippedOutput, projectBlock: transcriptCache.projectBlock, onStored: deps.onStored, onContinuationRetired: (listener) => onPlannedContinuationRetired(projectionReader, listener) }), (owned) => { owned.dispose() })
+  const outputProjection = scope.own("output-projection", createOutputProjection({ sessionStore, keptOutput: deps.keeper, shipped: shippedOutput, projector: transcriptCache.projector, onStored: deps.onStored, onContinuationRetired: (listener) => onPlannedContinuationRetired(projectionReader, listener) }), (owned) => { owned.dispose() })
   const statusProjection = scope.own("status-projection", createStatusProjection({
     sessionStore,
     publish: bus.publish,

@@ -40,7 +40,7 @@ describe("the output of commands a keeper holds for a session no host holds", ()
       // A chat reads no workflow: any member of the surface it holds throws.
       projectionReader: new Proxy(asAsyncEventReadSurface(inMemoryEventReader([])), { get: () => { throw new Error("no workflow reads") } }),
       projectRoot: FIXTURE_EXECUTION_CWD,
-      transcriptCache: { projectBlock: async (_sessionId, block) => block, read: async () => history, createSessionReader: () => { throw new Error("no workflow") }, children: async () => { throw new Error("no groups") }, projectGroupChildren: (indexed) => indexed },
+      transcriptCache: { createSessionReader: () => ({ readConversation: async () => history, readAgentInput: () => { throw new Error("no agent input") }, projectBlock: async (block) => block }), children: async () => { throw new Error("no groups") }, projectGroupChildren: (indexed) => indexed },
     })
 
     expect(snapshot?.streamingToolText).toEqual({ toolu_kept: TAIL })

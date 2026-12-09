@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test"
-import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../src/infra/substrate/store/event-store-types"
+import { MAX_STATE_PAGE_ROWS, asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../src/infra/substrate/store/event-store-types"
 import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work"
 import type { BackgroundWorkResult } from "../../../../../src/orchestration/session/control/background-work/background-work-types"
 import { createSessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer"
@@ -10,7 +10,7 @@ import { validateWorkflowBootstrap } from "../../../../../src/workflows/vm/recov
 import { buildSessionMetadataAppend } from "../../../../../src/orchestration/session/metadata/catalog/session-metadata-store"
 import { buildSessionChildLinkedFact, buildSessionChildUnlinkedFact } from "../../../../../src/orchestration/session/metadata/session-metadata-facts"
 import { countStateRequests } from "../../../../helpers/state-requests"
-import { boundedProjectStateSlice, PROJECT_STATE_MAX_BYTES, PROJECT_STATE_MAX_PAGE_ROWS } from "../../../../../src/orchestration/app-service/project-state/project-state-protocol"
+import { boundedProjectStateSlice, PROJECT_STATE_MAX_BYTES } from "../../../../../src/orchestration/app-service/project-state/project-state-protocol"
 import { backgroundIndexFixtures, byId } from "./_background-index-fixtures"
 
 const { chatWithWork, closedProject, follow } = backgroundIndexFixtures()
@@ -176,7 +176,7 @@ describe("the background index of a chat", () => {
 
   test("reads the kinds of more children than one state page holds in slices the state Worker serves", async () => {
     const fixture = closedProject()
-    const children = Array.from({ length: PROJECT_STATE_MAX_PAGE_ROWS + 1 }, (_, index) => `child-${index}`)
+    const children = Array.from({ length: MAX_STATE_PAGE_ROWS + 1 }, (_, index) => `child-${index}`)
     const [first, ...rest] = children
     await fixture.manager.createChat({ id: first, conversationId: "conversation-child", name: "Child" })
     const [created] = fixture.store.read({ aggregateId: `session:${first}`, types: ["session.created"] })
@@ -189,7 +189,7 @@ describe("the background index of a chat", () => {
     expect(await fixture.indexOn(counter.reader).rows("chat")).toEqual([])
 
     const slices = counter.take().flatMap((request) => request.method === "readSlice" && request.query ? [request.query] : [])
-    expect(slices.filter((query) => !boundedProjectStateSlice(query, PROJECT_STATE_MAX_PAGE_ROWS, PROJECT_STATE_MAX_BYTES))).toEqual([])
+    expect(slices.filter((query) => !boundedProjectStateSlice(query, MAX_STATE_PAGE_ROWS, PROJECT_STATE_MAX_BYTES))).toEqual([])
     // Every child's creation fact was read, so none is read in full.
     expect(fixture.sessionReads).toEqual(["chat"])
   })

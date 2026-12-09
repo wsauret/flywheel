@@ -22,7 +22,7 @@ export interface OutputSequenceDeps {
   readonly reader: AsyncEventStateReadSurface
   readonly projectionReader: AsyncEventStateReadSurface
   readonly projectRoot: string
-  readonly transcriptCache: Pick<TranscriptProjectionCache, "read" | "createSessionReader" | "children" | "projectBlock" | "projectGroupChildren">
+  readonly transcriptCache: Pick<TranscriptProjectionCache, "createSessionReader" | "children" | "projectGroupChildren">
 }
 
 /** Reads one absolute logical transcript. The runtime entry owns paired block
@@ -32,17 +32,20 @@ export interface OutputSequenceDeps {
  * session's metadata once and passes it, or `null` for a session with none:
  * such a session has no durable transcript and reads from the project root.
  * An agent of a workflow reads paths in its workflow's recorded directory.
- * A workflow has no transcript, so it reads none. */
+ * A workflow has no transcript, so it reads none. Every block that one
+ * sequence reads is projected from the snapshot its history read took. */
 export async function readOutputSequence(sessionId: string, session: ReplayedSession | null, deps: OutputSequenceDeps): Promise<OutputSequence | null> {
   if (session?.kind === "workflow") return null
   const executionCwd = await readRecordedExecutionCwd(session, deps.projectRoot, deps.projectionReader)
-  const durable = session && await deps.transcriptCache.read(sessionId, session.conversationId, executionCwd)
+  const view = deps.transcriptCache.createSessionReader(sessionId, executionCwd, "session")
+  const durable = session && await view.readConversation(session.conversationId)
+  const { projectBlock } = view
   const entry = deps.sessionStore.get(sessionId)
   if (!entry) {
     if (!durable) return null
     return {
       ...durable,
-      readBlock: async (index) => deps.transcriptCache.projectBlock(sessionId, await durable.readBlock(index)),
+      readBlock: async (index) => projectBlock(await durable.readBlock(index)),
       streamingToolText: deps.keptOutput?.liveOutput(sessionId) ?? {},
       streamingOutputChars: 0,
       groupChildren: async (id) => deps.transcriptCache.projectGroupChildren(await durable.groupChildren(id)),
@@ -52,8 +55,8 @@ export async function readOutputSequence(sessionId: string, session: ReplayedSes
   const start = Math.min(durable?.blockCount ?? 0, entry.outputSequenceStart)
   // Indexed from the runtime blocks as they are, because a projection keeps
   // each block's identity. A block is projected only when a read asks for
-  // it, and a range reads its blocks together, so the subagent cards of one
-  // range share one snapshot replay and one batched read of their sources.
+  // it, and a range reads its blocks together, so the cards of one range
+  // share one snapshot and one batched read of their sources.
   const runtime = indexOutputBlocks(entry.outputBlocks())
   return {
     blockCount: start + runtime.blockCount,
@@ -70,7 +73,7 @@ export async function readOutputSequence(sessionId: string, session: ReplayedSes
       const liveIndex = runtime.indexOfEntry(entryId)
       return liveIndex >= 0 ? start + liveIndex : -1
     },
-    readBlock: async (index) => deps.transcriptCache.projectBlock(sessionId, index < start && durable ? await durable.readBlock(index) : runtime.readBlock(index - start)),
+    readBlock: async (index) => projectBlock(index < start && durable ? await durable.readBlock(index) : runtime.readBlock(index - start)),
     async groupChildren(id) {
       return deps.transcriptCache.projectGroupChildren(await readGroupChildren(id))
     },
@@ -84,7 +87,7 @@ export async function readOutputSequence(sessionId: string, session: ReplayedSes
     if (durable && durableIndex >= 0) return durable.groupChildren(id)
     const liveIndex = runtime.indexOf(id)
     if (liveIndex < 0 && durable) return durable.groupChildren(id)
-    const block = await deps.transcriptCache.projectBlock(sessionId, runtime.readBlock(liveIndex))
+    const block = await projectBlock(runtime.readBlock(liveIndex))
     if (block.kind !== "agentGroup") throw new Error(`Output block ${id} is not an agent group`)
     // Live group ids are UUIDs, not conversation-suffixed tool ids. Their
     // children keep raw tool ids, even before the parent conversation commits.

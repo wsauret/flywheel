@@ -111,21 +111,21 @@ describe("SessionTranscriptProjection child indexes", () => {
       ? { kind: "tool", id, name: "subagent", presentation: { name: "Subagent resume", detail: "Read files" }, status, errorMessage: "Already running", timestamp: 1 }
       : { kind: "tool", id, name: "subagent", presentation: { name: "Subagent", detail: "Read files" }, status, timestamp: 1 }
     try {
-      expect(await cache.projectBlock(sessionId, card("dispatch"))).toMatchObject({ kind: "agentGroup", id: "dispatch", status: "interrupted", totalToolCount: 0 })
-      expect(await cache.projectBlock(sessionId, card("resume"))).toMatchObject({ kind: "agentGroup", id: "resume", status: "active", totalToolCount: 0 })
-      expect(await cache.projectBlock(sessionId, card("rejected", "error"))).toMatchObject({ kind: "tool", id: "rejected", status: "error" })
-      expect(await cache.projectBlock(sessionId, card("resume"))).toMatchObject({ id: "resume", status: "active" })
+      expect(await cache.projector(sessionId)(card("dispatch"))).toMatchObject({ kind: "agentGroup", id: "dispatch", status: "interrupted", totalToolCount: 0 })
+      expect(await cache.projector(sessionId)(card("resume"))).toMatchObject({ kind: "agentGroup", id: "resume", status: "active", totalToolCount: 0 })
+      expect(await cache.projector(sessionId)(card("rejected", "error"))).toMatchObject({ kind: "tool", id: "rejected", status: "error" })
+      expect(await cache.projector(sessionId)(card("resume"))).toMatchObject({ id: "resume", status: "active" })
 
       appendCall("resume-again", { kind: "resume", session_id: "child" }, "ok")
-      expect(await cache.projectBlock(sessionId, card("resume"))).toMatchObject({ id: "resume", status: "interrupted" })
-      expect(await cache.projectBlock(sessionId, card("resume-again"))).toMatchObject({ id: "resume-again", status: "active" })
+      expect(await cache.projector(sessionId)(card("resume"))).toMatchObject({ id: "resume", status: "interrupted" })
+      expect(await cache.projector(sessionId)(card("resume-again"))).toMatchObject({ id: "resume-again", status: "active" })
 
       store.append({ aggregateId: "session:child", sessionId: "child", timestamp: Date.now(), actor: "flywheel", type: "subagent.completed", version: 5, payload: {
         childRunId: "dispatch", status: "completed", isError: false, durationMs: 5000, totalTokens: 200, toolUses: 4, result: "Done", resultBytes: 4, resultSha256: "sha", resultPreview: "Done",
       } })
-      expect(await cache.projectBlock(sessionId, card("dispatch"))).toMatchObject({ id: "dispatch", status: "interrupted", totalToolCount: 4 })
-      expect(await cache.projectBlock(sessionId, card("resume"))).toMatchObject({ id: "resume", status: "interrupted", totalToolCount: 4 })
-      expect(await cache.projectBlock(sessionId, card("resume-again"))).toMatchObject({ id: "resume-again", status: "completed", totalToolCount: 4 })
+      expect(await cache.projector(sessionId)(card("dispatch"))).toMatchObject({ id: "dispatch", status: "interrupted", totalToolCount: 4 })
+      expect(await cache.projector(sessionId)(card("resume"))).toMatchObject({ id: "resume", status: "interrupted", totalToolCount: 4 })
+      expect(await cache.projector(sessionId)(card("resume-again"))).toMatchObject({ id: "resume-again", status: "completed", totalToolCount: 4 })
     } finally {
       await cache.dispose()
     }
@@ -142,17 +142,17 @@ describe("SessionTranscriptProjection child indexes", () => {
     let child: ChatSessionEntry | undefined = { ...entryRuntimeDefaults(() => [], now), kind: "chat", runner: null, conversationId: "child-conversation", description: "Child", accumulatedActiveMs: 12_000, streamingStartedAt: null }
     const cache = createTranscriptProjectionCache({ reader: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), sessionStore: { get: (id) => id === "child" ? child : undefined }, projectRoot: baseDir })
     try {
-      const idle = await cache.projectBlock(sessionId, running)
+      const idle = await cache.projector(sessionId)(running)
       expect(idle).toMatchObject({ duration: 12_000 })
       expect(idle).not.toHaveProperty("activeStartedAt")
 
       child = { ...child, streamingStartedAt: now - 3_000 }
-      expect(await cache.projectBlock(sessionId, running)).toMatchObject({ duration: 12_000, activeStartedAt: now - 3_000 })
+      expect(await cache.projector(sessionId)(running)).toMatchObject({ duration: 12_000, activeStartedAt: now - 3_000 })
 
       // No live child: the recorded active time, and a stopped clock.
       child = undefined
       appendSessionFact("child", { type: "session.duration.recorded", version: 1, actor: "flywheel", payload: { accumulatedActiveMs: 15_000 } })
-      const unowned = await cache.projectBlock(sessionId, running)
+      const unowned = await cache.projector(sessionId)(running)
       expect(unowned).toMatchObject({ duration: 15_000 })
       expect(unowned).not.toHaveProperty("activeStartedAt")
     } finally {
@@ -176,24 +176,24 @@ describe("SessionTranscriptProjection child indexes", () => {
     }
     const cache = createTranscriptProjectionCache({ reader: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), sessionStore: { get: () => undefined }, projectRoot: baseDir })
     try {
-      const interrupted = await cache.projectBlock(sessionId, live)
+      const interrupted = await cache.projector(sessionId)(live)
       expect(interrupted).toMatchObject({ kind: "agentGroup", status: "paused", pausedBy: "runtime", duration: 4_000 })
       expect(interrupted).not.toHaveProperty("activeStartedAt")
       // A card this projection stated while the run was live, such as the copy
       // a client holds, states the pause again with no stale start.
-      const restated = await cache.projectBlock(sessionId, { ...live, status: "active", duration: 1_000, activeStartedAt: Date.now() - 1_000 })
+      const restated = await cache.projector(sessionId)({ ...live, status: "active", duration: 1_000, activeStartedAt: Date.now() - 1_000 })
       expect(restated).toMatchObject({ status: "paused", pausedBy: "runtime", duration: 4_000 })
       expect(restated).not.toHaveProperty("activeStartedAt")
 
       store.append({ aggregateId: "workflow:workflow-child", sessionId: "workflow-child", type: "queue.state.changed", version: 1, timestamp: 1, actor: "flywheel", payload: { status: "running", cursor: 0 } })
-      expect(await cache.projectBlock(sessionId, live)).toMatchObject({ status: "active", duration: 4_000 })
+      expect(await cache.projector(sessionId)(live)).toMatchObject({ status: "active", duration: 4_000 })
 
       // A copy that settled as failed or completed before a Resume continued
       // the run states the run as it is now, with no stale failure.
-      const resumed = await cache.projectBlock(sessionId, { ...live, status: "error", failure: { title: "Workflow failed", message: "An agent failed.", guidance: "Resume the run." } })
+      const resumed = await cache.projector(sessionId)({ ...live, status: "error", failure: { title: "Workflow failed", message: "An agent failed.", guidance: "Resume the run." } })
       expect(resumed).toMatchObject({ status: "active", duration: 4_000 })
       expect(resumed).not.toHaveProperty("failure")
-      expect(await cache.projectBlock(sessionId, { ...live, status: "completed" })).toMatchObject({ status: "active" })
+      expect(await cache.projector(sessionId)({ ...live, status: "completed" })).toMatchObject({ status: "active" })
     } finally {
       await cache.dispose()
     }
@@ -226,10 +226,10 @@ describe("SessionTranscriptProjection child indexes", () => {
     }
     const cache = createTranscriptProjectionCache({ reader: asAsyncEventReadSurface(store), projectionReader: asAsyncEventReadSurface(store), sessionStore: { get: () => undefined }, projectRoot: baseDir })
     try {
-      expect(await cache.projectBlock(sessionId, live)).toMatchObject({ status: "paused", totalToolCount: 1, totalTokens: 1_200 })
+      expect(await cache.projector(sessionId)(live)).toMatchObject({ status: "paused", totalToolCount: 1, totalTokens: 1_200 })
 
       appendSessionFact(sessionId, { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "workflow-tool", outcome: "stopped" } })
-      const stopped = await cache.projectBlock(sessionId, live)
+      const stopped = await cache.projector(sessionId)(live)
       expect(stopped).toMatchObject({ status: "stopped", totalToolCount: 1, totalTokens: 1_200 })
       expect(stopped).not.toHaveProperty("pausedBy")
     } finally {
@@ -258,7 +258,7 @@ describe("SessionTranscriptProjection child indexes", () => {
     const card = (status: "pending" | "paused"): AnyBlock => status === "paused" ? { ...pending, status, pausedBy: "runtime" } : pending
     try {
       // No runner runs the step: the recorded exit is the truth.
-      expect(await cache.projectBlock(sessionId, card("pending"))).toMatchObject({ status: "paused", pausedBy: "runtime" })
+      expect(await cache.projector(sessionId)(card("pending"))).toMatchObject({ status: "paused", pausedBy: "runtime" })
       const start = store.read({ aggregateId: "workflow:workflow-child", types: ["attempt.started"] })[0]!.timestamp
       child = { ...entryRuntimeDefaults(() => [], start), kind: "workflow-agent", workflowId: "workflow-child", operations: null, runner: null, conversationId: member.conversationId, description: "Review", runnerState: "streaming", streamingStartedAt: start + 2_000 }
       store.append({ aggregateId: `session:${memberId}`, sessionId: memberId, timestamp: start + 4_000, actor: "agent", type: "tool.input.completed", version: 1, payload: {
@@ -266,7 +266,7 @@ describe("SessionTranscriptProjection child indexes", () => {
       } })
       // The live tail's card and a reopened transcript's card both read the run.
       for (const status of ["pending", "paused"] as const) {
-        const running = await cache.projectBlock(sessionId, card(status))
+        const running = await cache.projector(sessionId)(card(status))
         expect(running).toMatchObject({ status: "active", activeStartedAt: start, duration: 0 })
         if (running.kind !== "agentGroup") throw new Error("Expected workflow card")
         expect(workflowCardHeaderParts(running, start + 5_000).map(part => part.text)).toContain("5s")
@@ -293,7 +293,7 @@ describe("SessionTranscriptProjection child indexes", () => {
       children: [], totalToolCount: 0, linkUri: "flywheel://workflow/workflow-child", timestamp: Date.now() - 60_000, toolUseId: "workflow-tool",
     }
     try {
-      const running = await cache.projectBlock(sessionId, pending)
+      const running = await cache.projector(sessionId)(pending)
       expect(running).toMatchObject({ status: "active", duration: 4_000 })
       expect(Object.keys(running)).not.toContain("activeStartedAt")
       expect(Schema.decodeUnknownExit(FrontendOutputBlockSchema)(running)._tag).toBe("Success")
@@ -347,7 +347,7 @@ describe("SessionTranscriptProjection child indexes", () => {
     outputStore.drainOutputChanges = () => ({ fullResync: true, changes: [], changedTools: new Set() })
     const publication = createOutputProjection({ ...quietOutputCollaborators(),
       sessionStore: outputStore,
-      projectBlock: cache.projectBlock,
+      projector: cache.projector,
       onStored(listener) { notifyStored = listener; return () => { notifyStored = undefined } },
       shipped: createShippedOutput({
         publish(input) {
@@ -417,11 +417,11 @@ describe("SessionTranscriptProjection child indexes", () => {
         ...priorCreated.payload, childRunId: "later-retry", parentToolCallId: "later-retry",
       } })
       const earlierResume: AnyBlock = { kind: "tool", id: "resume", name: "subagent", presentation: { name: "Resume", detail: "child" }, status: "completed", timestamp: 1 }
-      expect(await cache.projectBlock(sessionId, earlierResume)).toMatchObject({ kind: "agentGroup", label: "Explorer resume", status: "error", totalToolCount: 7 })
+      expect(await cache.projector(sessionId)(earlierResume)).toMatchObject({ kind: "agentGroup", label: "Explorer resume", status: "error", totalToolCount: 7 })
       const retainedResume = await cache.read(sessionId, conversationId, baseDir)
       const resumeIndex = retainedResume?.indexOf("tool:resume") ?? -1
       if (!retainedResume || resumeIndex < 0) throw new Error("Missing retained resume")
-      expect(await cache.projectBlock(sessionId, await retainedResume.readBlock(resumeIndex))).toMatchObject({ status: "error", totalToolCount: 7 })
+      expect(await cache.projector(sessionId)(await retainedResume.readBlock(resumeIndex))).toMatchObject({ status: "error", totalToolCount: 7 })
     } finally {
       publication.dispose()
       await cache.dispose()

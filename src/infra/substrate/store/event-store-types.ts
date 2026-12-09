@@ -402,6 +402,12 @@ export function readCapturedFacts(reader: AsyncEventReadSurface, query: FactQuer
   return Array.fromAsync(capturedFacts(reader, query, bounds))
 }
 
+/** The most rows one page of an asynchronous state surface holds, such as a
+ *  `readSlice` with a limit. The project state boundary refuses a larger page,
+ *  so a caller that reads many aggregates at once splits its read by this
+ *  bound. */
+export const MAX_STATE_PAGE_ROWS = 256
+
 /** Exact asynchronous state reads used by interactive executors and by local
  * offline compositions through the direct adapter. */
 export interface AsyncEventStateReadSurface extends AsyncEventReadSurface {

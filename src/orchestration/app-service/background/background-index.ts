@@ -15,7 +15,7 @@
  * same reads, so an advanced tree holds the rows that a fresh build reads.
  */
 
-import { CorruptEventRowError, type AsyncEventStateReadSurface } from "../../../infra/substrate/store/event-store-types.js"
+import { MAX_STATE_PAGE_ROWS, CorruptEventRowError, type AsyncEventStateReadSurface } from "../../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { loggedOperation } from "../../../infra/diagnostics/operation-log.js"
 import { containSessionReads } from "../../../infra/substrate/session-read-containment.js"
@@ -37,7 +37,6 @@ import { readToolExecutions } from "../../session/runtime-facts/tool-execution-p
 import type { SessionLifecycleState } from "../../session/metadata/types.js"
 import type { WorkflowRunRecord } from "../../session/metadata/workflow-run-record.js"
 import { workflowRunReader } from "../../module-contract/module-catalog.js"
-import { PROJECT_STATE_MAX_PAGE_ROWS } from "../project-state/project-state-protocol.js"
 
 const log = Log.create({ service: "background-index" })
 
@@ -188,8 +187,8 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
    *  time. */
   async function subagentCandidates(childIds: readonly string[]): Promise<string[]> {
     const kinds = new Map<string, string>()
-    for (let start = 0; start < childIds.length; start += PROJECT_STATE_MAX_PAGE_ROWS) {
-      const chunk = childIds.slice(start, start + PROJECT_STATE_MAX_PAGE_ROWS)
+    for (let start = 0; start < childIds.length; start += MAX_STATE_PAGE_ROWS) {
+      const chunk = childIds.slice(start, start + MAX_STATE_PAGE_ROWS)
       const { facts } = await deps.reader.readSlice({ aggregateIds: chunk.map((id) => `session:${id}`), types: ["session.created"], limit: chunk.length }, true)
       for (const fact of facts) {
         if (fact instanceof CorruptEventRowError) continue

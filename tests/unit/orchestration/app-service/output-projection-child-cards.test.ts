@@ -34,7 +34,7 @@ describe("output projection child cards", () => {
       sessionStore: store,
       shipped: s.shipped,
       onStored: (listener) => { stored = listener; return () => {} },
-      projectBlock: async (sessionId, block) => {
+      projector: (sessionId) => async (block) => {
         if (sessionId !== "parent" || block.kind !== "tool") return block
         projectedIds.push(block.id)
         return { kind: "agentGroup", containerKind: "subagent", id: block.id, toolUseId: block.id, label: block.id, description: "", children: [], totalToolCount: childToolCounts.get(block.id) ?? 0, status: "active", timestamp: 1, linkUri: `flywheel://session/child-${block.id}` }
@@ -112,7 +112,7 @@ describe("output projection child cards", () => {
       shipped: s.shipped,
       onStored: (listener) => { stored = listener; return () => {} },
       onContinuationRetired: (listener) => { retired = listener; return () => {} },
-      projectBlock,
+      projector: (sessionId) => (block) => projectBlock(sessionId, block),
     })
     try {
       store.openSessionRuntime({ sessionId: "parent", conversationId: "conv-parent", ...(placement === "history" ? { outputSequenceStart: historyLength } : {}) })
@@ -176,7 +176,7 @@ describe("output projection child cards", () => {
       sessionStore: store,
       shipped: s.shipped,
       onStored: (listener) => { stored = listener; return () => {} },
-      projectBlock: async (_sessionId, block) => block.kind === "agentGroup" && block.containerKind === "workflow" ? workflowCard() : block,
+      projector: () => async (block) => block.kind === "agentGroup" && block.containerKind === "workflow" ? workflowCard() : block,
     })
     const read = (onRead: () => void) => s.shipped.serve("parent", async () => {
       const blocks: FrontendOutputBlock[] = [workflowCard()]
@@ -246,7 +246,7 @@ describe("output projection child cards", () => {
       sessionStore: store,
       shipped: s.shipped,
       onStored: (listener) => { stored = listener; return () => {} },
-      projectBlock: cache.projectBlock,
+      projector: cache.projector,
     })
     const card: AnyBlock = { kind: "tool", id: "dispatch", name: "subagent", presentation: { name: "Agent", detail: "Read files" }, status: "pending", timestamp: 1 }
     try {
@@ -261,7 +261,7 @@ describe("output projection child cards", () => {
 
       // A concurrent projection of the same card reads the parent's tool facts
       // at once, then holds while it reads the child's.
-      const concurrent = cache.projectBlock("parent", card)
+      const concurrent = cache.projector("parent")(card)
       hold = { reached: Promise.withResolvers(), release: Promise.withResolvers() }
       const held = hold
       await held.reached.promise
@@ -310,7 +310,7 @@ describe("output projection child cards", () => {
       sessionStore: store,
       shipped: s.shipped,
       onStored: (listener) => { stored = listener; return () => {} },
-      projectBlock: async (sessionId, block) => {
+      projector: (sessionId) => async (block) => {
         if (sessionId !== "parent" || block.kind !== "tool") return block
         projectedIds.push(block.id)
         if (!bound.has(block.id)) return block
@@ -361,7 +361,7 @@ describe("output projection child cards", () => {
       sessionStore: store,
       shipped: s.shipped,
       onStored: (listener) => { stored = listener; return () => {} },
-      projectBlock: async (sessionId, block) => {
+      projector: (sessionId) => async (block) => {
         if (sessionId !== "parent" || block.kind !== "tool") return block
         projectedIds.push(block.id)
         // The first projection read the run summaries before the link committed.
@@ -407,7 +407,7 @@ describe("output projection child cards", () => {
     const store = createSessionStore(runtime, runtime.runSync(EventReaderService))
     const s = sink()
     let stored: (events: readonly StoredFact[]) => void = () => {}
-    const projection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore: store, shipped: s.shipped, onStored: (listener) => { stored = listener; return () => {} }, projectBlock: cache.projectBlock })
+    const projection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore: store, shipped: s.shipped, onStored: (listener) => { stored = listener; return () => {} }, projector: cache.projector })
     // The envelope keeps the name the sender had when it sent: the quick title
     // that a workflow carries until its generated title arrives.
     const message: AnyBlock = { kind: "userMessage", id: "msg:wf:call", content: "Which file should I check?", timestamp: 1, pending: false, injected: false, from: { sessionId: "wf", name: quickTitle, relation: "child" } }
@@ -437,7 +437,7 @@ describe("output projection child cards", () => {
         : { kind: "upsert", index: 0, blockId: "userMessage:msg:wf:call", block: { ...message, from: { sessionId: "wf", name: "Messaging test, not a real bug", relation: "child" } } },
       ])
       // A transcript read later, as a reopened client makes, names it the same way.
-      expect(await cache.projectBlock("parent", message)).toMatchObject({ from: { sessionId: "wf", name: "Messaging test, not a real bug", relation: "child" } })
+      expect(await cache.projector("parent")(message)).toMatchObject({ from: { sessionId: "wf", name: "Messaging test, not a real bug", relation: "child" } })
     } finally {
       projection.dispose()
       await cache.dispose()
@@ -455,7 +455,7 @@ describe("output projection child cards", () => {
     const store = createSessionStore(runtime, runtime.runSync(EventReaderService))
     const s = sink()
     let stored: (events: readonly StoredFact[]) => void = () => {}
-    const projection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore: store, shipped: s.shipped, onStored: (listener) => { stored = listener; return () => {} }, projectBlock: cache.projectBlock })
+    const projection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore: store, shipped: s.shipped, onStored: (listener) => { stored = listener; return () => {} }, projector: cache.projector })
     // Each row was built with the name its result recorded at sending. The
     // second recipient was deleted since, so no metadata names it now.
     const toRecipient: AnyBlock = { kind: "tool", id: "to-recipient", name: "message_session", presentation: { name: "Message to", detail: "Draft plan" }, action: "ui_meta", status: "completed", timestamp: 1, targetSessionId: "recipient" }
@@ -516,11 +516,11 @@ describe("output projection child cards", () => {
     const message: AnyBlock = { kind: "userMessage", id: "received", content: "Use main.ts", timestamp: 1, pending: false, injected: false,
       from: { sessionId: "target", name: "Recorded name", relation: "sibling", personWords: "Keep tests green" } }
     try {
-      expect(await cache.projectBlock("parent", message)).toMatchObject({
+      expect(await cache.projector("parent")(message)).toMatchObject({
         ...message, from: { ...message.from, name, ...(typeLabel ? { typeLabel } : {}) },
       })
       const initialRunReads = runReads
-      expect(await cache.projectBlock("parent", { kind: "tool", id: "sent", name: "message_session", status: "completed", timestamp: 1,
+      expect(await cache.projector("parent")({ kind: "tool", id: "sent", name: "message_session", status: "completed", timestamp: 1,
         presentation: { name: "Message to", detail: "Recorded name" }, targetSessionId: "target" })).toMatchObject({
         presentation: { name: "Message to", detail: typeLabel ? `${typeLabel} · ${name}` : name },
       })
@@ -565,7 +565,7 @@ describe("output projection child cards", () => {
     const store = createSessionStore(runtime, runtime.runSync(EventReaderService))
     const s = sink()
     let stored: (events: readonly StoredFact[]) => void = () => {}
-    const projection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore: store, shipped: s.shipped, onStored: (listener) => { stored = listener; return () => {} }, projectBlock: cache.projectBlock })
+    const projection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore: store, shipped: s.shipped, onStored: (listener) => { stored = listener; return () => {} }, projector: cache.projector })
     const card: AnyBlock = { kind: "tool", id: "dispatch", name: "subagent", presentation: { name: "Agent", detail: "Alpha waiter" }, status: "pending", timestamp: 1 }
     const activity = () => {
       const shipped = deltas(s.patches, "parent").flatMap((delta) => delta.blocks).findLast((change) => change.kind === "upsert")

@@ -32,7 +32,8 @@ export interface OutputProjection {
 }
 
 export interface OutputProjectionDeps {
-  readonly projectBlock: (sessionId: string, block: AnyBlock) => Promise<AnyBlock>
+  /** A projector for one pass of the session (`TranscriptProjectionCache.projector`). */
+  readonly projector: (sessionId: string) => (block: AnyBlock) => Promise<AnyBlock>
   readonly onStored: (listener: (events: readonly StoredFact[]) => void) => () => void
   /** Each retirement of a session's continuation row
    *  (`onPlannedContinuationRetired`), which commits no fact: a card that
@@ -262,11 +263,11 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
     // pass drained, so nothing is projected or shipped.
     if (!drained || !shipped.watches(sessionId)) return
     // Drain before awaiting: writes during projection belong to the next batch.
-    // Key by the actual copy, since an insert and a later upsert can share an id.
-    const projectedBlocks = new Map<AnyBlock, AnyBlock>()
-    for (const block of [...drained.blocks, ...drained.historyCards.map(({ card }) => card)]) {
-      projectedBlocks.set(block, await deps.projectBlock(sessionId, block))
-    }
+    // Key by the actual copy, since an insert and a later upsert can share an
+    // id. The pass's blocks project together from one snapshot.
+    const project = deps.projector(sessionId)
+    const blocks = [...drained.blocks, ...drained.historyCards.map(({ card }) => card)]
+    const projectedBlocks = new Map(await Promise.all(blocks.map(async (block) => [block, await project(block)] as const)))
     if (disposed) return
     probeLoopUnit("output-projection", "ship", () => shipSession(sessionId, drained, projectedBlocks))
   }

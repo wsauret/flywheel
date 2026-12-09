@@ -1,9 +1,9 @@
-import { pageReadQuery, type FactQuery, type StoredFact } from "../../../infra/substrate/store/event-store-types.js"
+import { MAX_STATE_PAGE_ROWS, pageReadQuery, type FactQuery, type StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import { factRetention } from "../../../infra/substrate/store/fact-retention-registry.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { coalesceRepeats } from "../../../infra/diagnostics/repeat-coalescer.js"
 import type { ToolContentRow } from "../../../infra/substrate/runtime-facts/tool-content.js"
-import { boundedProjectStateSlice, isDegradedStoredFact, PROJECT_STATE_MAX_BYTES, PROJECT_STATE_MAX_PAGE_ROWS } from "./project-state-protocol.js"
+import { boundedProjectStateSlice, isDegradedStoredFact, PROJECT_STATE_MAX_BYTES } from "./project-state-protocol.js"
 
 /** The heap the held facts retain (user decision). */
 const RETAINED_BYTES = 8 * 1024 * 1024
@@ -323,7 +323,7 @@ export function createProjectStateCommitWindow(): ProjectStateCommitWindow {
     },
     page,
     maySlice(query) {
-      return boundedProjectStateSlice(query, PROJECT_STATE_MAX_PAGE_ROWS, PROJECT_STATE_MAX_BYTES) && slice(query, complete) !== undefined
+      return boundedProjectStateSlice(query, MAX_STATE_PAGE_ROWS, PROJECT_STATE_MAX_BYTES) && slice(query, complete) !== undefined
     },
     slice,
     sequence(aggregateId) {
@@ -339,7 +339,7 @@ export function createProjectStateCommitWindow(): ProjectStateCommitWindow {
 
   function page(query: FactQuery, upperPosition: number, afterPosition: number): { facts: StoredFact[]; continuationPosition: number | null } | undefined {
     if (!anchored || !locallyAnswerable(query) || upperPosition > complete) return undefined
-    const bounds = pageReadQuery(query, upperPosition, afterPosition, PROJECT_STATE_MAX_PAGE_ROWS)
+    const bounds = pageReadQuery(query, upperPosition, afterPosition, MAX_STATE_PAGE_ROWS)
     // SAFETY: pageReadQuery always sets the composed upper bound.
     const upper = Math.min(upperPosition, bounds.query.beforePosition! - 1)
     if (upper <= bounds.after) return { facts: [], continuationPosition: null }

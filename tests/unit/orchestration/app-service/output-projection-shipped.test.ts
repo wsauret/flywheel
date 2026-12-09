@@ -463,7 +463,7 @@ describe("output projection shipped copies", () => {
       sessionStore: fake.store,
       shipped: s.shipped,
       keptOutput: { liveOutput: () => kept },
-      projectBlock: async (_sessionId, block) => { entered.resolve(); await projected.promise; return block },
+      projector: () => async (block) => { entered.resolve(); await projected.promise; return block },
     })
     await projection.flush("chat-long")
     const client: MutableOutputView = { blocks: [], streamingToolText: {} }

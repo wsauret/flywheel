@@ -16,8 +16,17 @@ import { handleSessionSend } from "../../../../../../src/orchestration/app-servi
 import { runtimeDispatchResultSchema } from "../../../../../../src/protocol/rpc/runtime-dispatch-result-schemas.js"
 import { Schema } from "effect"
 import { quietOutputCollaborators } from "../../../../../helpers/output-projection-deps.js"
+import { projectFrontendOutputBlock } from "../../../../../../src/orchestration/app-service/projections/output/frontend-output-blocks.js"
+import { createTranscriptProjectionCache } from "../../../../../../src/orchestration/app-service/projections/output/transcript-projection-cache.js"
+import { asAsyncEventReadSurface } from "../../../../../../src/infra/substrate/store/event-store-types.js"
+import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js"
+import { resolveEventStoreDbFile } from "../../../../../../src/infra/platform/files/paths.js"
+import { temporaryDirectories } from "../../../../../helpers/directories.js"
+import { countStateRequests } from "../../../../../helpers/state-requests.js"
+import { createCardChat } from "./_card-chat-fixture.js"
 
 const runtime = outputProjectionRuntime()
+const directories = temporaryDirectories()
 
 // Solid schedules effects on the microtask/timer queue; a 0ms tick lets the
 // observer's per-session effect run after a store mutation.
@@ -83,7 +92,7 @@ describe("output projection", () => {
     const entered = Promise.withResolvers<void>()
     const projection = createOutputProjection({ ...quietOutputCollaborators(),
       sessionStore: store, shipped: s.shipped,
-      projectBlock: async (sessionId, block) => {
+      projector: (sessionId) => async (block) => {
         if (sessionId === "a") { entered.resolve(); await held.promise }
         return block
       },
@@ -411,7 +420,7 @@ describe("output projection", () => {
     const projection = createOutputProjection({ ...quietOutputCollaborators(),
       sessionStore: fake.store,
       shipped: s.shipped,
-      projectBlock: async (_sessionId, block) => {
+      projector: () => async (block) => {
         if (block.kind !== "text") throw new Error("Expected text")
         projected.push(block.content)
         if (block.content === "first") {
@@ -447,7 +456,7 @@ describe("output projection", () => {
     const projection = createOutputProjection({ ...quietOutputCollaborators(),
       sessionStore: fake.store,
       shipped: s.shipped,
-      projectBlock: async (_sessionId, block) => {
+      projector: () => async (block) => {
         if (block.kind === "text" && block.content === "unreadable") throw new Error("state read refused")
         return block
       },
@@ -621,5 +630,50 @@ describe("output projection", () => {
       truncateTo: 40,
     }])
     projection.dispose()
+  })
+})
+
+describe("output projection work", () => {
+  /** The durable requests of one pass that refreshes the `cards` completed
+   *  workflow cards that a client read from history, after two passes that
+   *  built and proved each final card. */
+  async function historyCardPassRequests(cards: number): Promise<number> {
+    const baseDir = directories("fw-history-card-pass-")
+    const events = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+    const chat = await createCardChat(events, baseDir, cards)
+    const counter = countStateRequests(asAsyncEventReadSurface(events))
+    const cache = createTranscriptProjectionCache({ reader: counter.reader, projectionReader: counter.reader, sessionStore: { get: () => undefined }, projectRoot: baseDir })
+    const store = createSessionStore(runtime, runtime.runSync(EventReaderService))
+    const s = sink()
+    const projection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore: store, shipped: s.shipped, projector: cache.projector })
+    try {
+      store.openSessionRuntime({ sessionId: chat.sessionId, conversationId: "conv-parent", outputSequenceStart: cards })
+      store.updateChatEntry(chat.sessionId, { outputBlocks: [textBlock("after")], visibleMessageCountSuffix: 1, outputChanges: batch([upsertChange(cards, textBlock("after"))]) })
+      await projection.flush(chat.sessionId)
+      const blocks = chat.workflowCards.map(projectFrontendOutputBlock)
+      const servePass = async () => {
+        await s.shipped.serve(chat.sessionId, async () => ({
+          kind: "ok" as const, consistencyToken: "read", anchor: { kind: "tail" as const }, blocks, streamingToolText: {}, streamingOutputChars: 0,
+          window: { startBlockIndex: 0, endBlockIndex: cards, hasBefore: false, hasAfter: true, contentBytes: 1 },
+        }), (range) => range)
+        await projection.flush(chat.sessionId)
+      }
+      await servePass()
+      await servePass()
+      counter.take()
+      await servePass()
+      const completed = deltas(s.patches, chat.sessionId).flatMap((delta) => delta.blocks)
+        .filter((change) => change.kind === "upsert" && change.block.kind === "agentGroup" && change.block.status === "completed")
+      expect(new Set(completed.map((change) => change.blockId)).size).toBe(cards)
+      return counter.take().length
+    } finally {
+      projection.dispose()
+      await cache.dispose()
+      events.close()
+    }
+  }
+
+  test("a pass that refreshes the workflow cards a client read from history reads state that does not grow with its cards", async () => {
+    expect(await historyCardPassRequests(32)).toBe(await historyCardPassRequests(4))
   })
 })

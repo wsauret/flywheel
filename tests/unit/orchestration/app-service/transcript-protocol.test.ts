@@ -271,7 +271,7 @@ describe("bounded output history protocol", () => {
       const deps = { projectRoot: FIXTURE_EXECUTION_CWD, sessionStore: { get: () => entry }, manager: { read: async () => durableSession() }, reader, projectionReader: reader }
       const cache = createTranscriptProjectionCache(deps)
       let projected = 0
-      const projection = testSessionDetailProjection({ ...deps, transcriptCache: { ...cache, projectBlock: (sessionId, block) => { projected += 1; return cache.projectBlock(sessionId, block) } } })
+      const projection = testSessionDetailProjection({ ...deps, transcriptCache: { ...cache, projector: (sessionId) => { const project = cache.projector(sessionId); return (block) => { projected += 1; return project(block) } } } })
       try {
         for (const id of ids) {
           const blockId = `userMessage:${id}`

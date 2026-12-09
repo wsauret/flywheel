@@ -236,7 +236,7 @@ describe("status projection", () => {
     const initialized = Promise.withResolvers<void>()
     const outputProjection = createOutputProjection({ ...quietOutputCollaborators(),
       sessionStore, shipped: createShippedOutput({ publish: out.publish }),
-      projectBlock: async (_sessionId, block) => {
+      projector: () => async (block) => {
         started.resolve()
         await release.promise
         return block
@@ -302,7 +302,7 @@ describe("status projection", () => {
       onStored: (listener) => { storedListeners.add(listener); return () => { storedListeners.delete(listener) } },
       // A projection of the child's card takes longer than the child takes
       // to change again, as a child that streams does many times a second.
-      projectBlock: async (_sessionId, block) => {
+      projector: () => async (block) => {
         if (block.kind !== "tool" || block.id !== "card") return block
         cardProjections += 1
         await Bun.sleep(2)
@@ -355,7 +355,7 @@ describe("status projection", () => {
     const out = sink()
     const outputProjection = createOutputProjection({ ...quietOutputCollaborators(),
       sessionStore, shipped: createShippedOutput({ publish: out.publish }),
-      projectBlock: async () => { throw new Error("state read refused") },
+      projector: () => async () => { throw new Error("state read refused") },
     })
     const statusProjection = createStatusProjection({ sessionStore, publish: out.publish, flushOutput: outputProjection.flush, outputPosition: out.outputPosition, ...NOTHING_OWED })
     sessionStore.openSessionRuntime({ sessionId: "chat-failed", conversationId: "conv-failed" })

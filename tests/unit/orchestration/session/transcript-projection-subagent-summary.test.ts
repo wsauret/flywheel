@@ -62,11 +62,11 @@ it.each([
   const live: AnyBlock = { kind: "agentGroup", containerKind: "subagent", id: "dispatch", toolUseId: "dispatch",
     label: "Explorer", description: "Finish the work", status: "partial", summary: "Earlier partial work", children: [], totalToolCount: 0, timestamp: 1 }
   try {
-    await cache.projectBlock(sessionId, live)
+    await cache.projector(sessionId)(live)
     await cache.read(sessionId, conversationId, baseDir)
     createAttempt("second")
     completeAttempt("second", laterStatus, JSON.stringify({ summary: expected === undefined ? 42 : "**Finished** all remaining work. Tests pass." }))
-    const resident = await cache.projectBlock(sessionId, live)
+    const resident = await cache.projector(sessionId)(live)
     const history = await cache.read(sessionId, conversationId, baseDir)
     const saved = await history?.readBlock(history.indexOf("tool:dispatch"))
     for (const block of [resident, saved]) {

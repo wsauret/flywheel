@@ -1,5 +1,6 @@
 import { trackLoopSpan } from "../../../infra/diagnostics/event-loop-lag.js"
 import {
+  MAX_STATE_PAGE_ROWS,
   CorruptEventRowError,
   InFlightSwapConflictError,
   StateRequestNotServedError,
@@ -30,7 +31,6 @@ import {
   validateProjectStateRequest,
   PROJECT_STATE_MAX_BYTES,
   PROJECT_STATE_MAX_QUEUED_ITEMS,
-  PROJECT_STATE_MAX_PAGE_ROWS,
   PROJECT_STATE_MAX_CONTENT_NODES,
   operationUnits,
   encodeProjectStateRequest,
@@ -433,7 +433,7 @@ export function createProjectStateClient(
       return { ...local, upperPosition: upper, toolContent: await hydrateFacts(content === "eager" ? local.facts : []) }
     }
     const result = await request("control", { kind: "facts.page", query, upperPosition: upper, afterPosition, tolerant: tolerant ?? false, content,
-      maxRows: PROJECT_STATE_MAX_PAGE_ROWS, maxBytes: PROJECT_STATE_MAX_BYTES, ...(evidence ? { evidence } : {}) })
+      maxRows: MAX_STATE_PAGE_ROWS, maxBytes: PROJECT_STATE_MAX_BYTES, ...(evidence ? { evidence } : {}) })
     if (result.kind !== "facts") throw stateReadError(result)
     return {
       facts: result.facts, upperPosition: result.upperPosition, continuationPosition: result.continuationPosition,
@@ -492,7 +492,7 @@ export function createProjectStateClient(
     // tool result, each queued behind every other state read.
     let offset = 0
     while (offset < references.length) {
-      const page = await request("control", { kind: "content.page", references, offset, maxRows: PROJECT_STATE_MAX_PAGE_ROWS, maxBytes: PROJECT_STATE_MAX_BYTES })
+      const page = await request("control", { kind: "content.page", references, offset, maxRows: MAX_STATE_PAGE_ROWS, maxBytes: PROJECT_STATE_MAX_BYTES })
       if (page.kind !== "content") throw stateReadError(page)
       if (page.rows.length === 0) throw new ProjectStateUnavailableError("incomplete content response")
       for (const row of page.rows) retain(row)
@@ -610,7 +610,7 @@ export function createProjectStateClient(
       }
       const result = await request("control", {
         kind: "facts.slice", query, tolerant,
-        maxRows: PROJECT_STATE_MAX_PAGE_ROWS, maxBytes: PROJECT_STATE_MAX_BYTES,
+        maxRows: MAX_STATE_PAGE_ROWS, maxBytes: PROJECT_STATE_MAX_BYTES,
       })
       if (result.kind !== "fact-slice") throw stateReadError(result)
       return { facts: result.facts, toolContent: await hydrateFacts(result.facts, result.contentRows) }

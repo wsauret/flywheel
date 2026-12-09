@@ -1,14 +1,21 @@
 import { describe, expect, it } from "bun:test"
 import { createTranscriptProjectionCache } from "../../../../../../src/orchestration/app-service/projections/output/transcript-projection-cache.js"
 import { inMemoryEventReader } from "../../../../../helpers/in-memory-event-reader.js"
-import { asAsyncEventReadSurface } from "../../../../../../src/infra/substrate/store/event-store-types.js"
 import { indexOutputBlocks } from "../../../../../../src/orchestration/session/conversation/transcript/branch-history-builder.js"
 import { entryRuntimeDefaults } from "../../../../../../src/orchestration/session-store/entry-defaults.js"
 import type { ChatSessionEntry } from "../../../../../helpers/session-entries.js"
 import { createConversationTreeProjection } from "../../../../../../src/orchestration/session/conversation/conversation-projection.js"
+import { asAsyncEventReadSurface as asyncSurface } from "../../../../../../src/infra/substrate/store/event-store-types.js"
+import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js"
+import { resolveEventStoreDbFile } from "../../../../../../src/infra/platform/files/paths.js"
+import { readOutputSequence } from "../../../../../../src/orchestration/app-service/projections/output/output-sequence.js"
+import { hydrateDerivedOutputRange } from "../../../../../../src/orchestration/app-service/projections/output/transcript-queries.js"
+import { createCardChat } from "./_card-chat-fixture.js"
+import { temporaryDirectories } from "../../../../../helpers/directories.js"
+import { countStateRequests } from "../../../../../helpers/state-requests.js"
 
 function reader() {
-  return asAsyncEventReadSurface(inMemoryEventReader([]))
+  return asyncSurface(inMemoryEventReader([]))
 }
 
 
@@ -247,5 +254,55 @@ describe("transcript projection cache", () => {
     // does, keeps no conversation tree either.
     expect(createConversationTreeProjection(harness.store, "conv-a-2")).not.toBe(tree)
     await expect(harness.cache.read("c", "conv-c", "/workspace/packages/nested")).rejects.toThrow("disposed")
+  })
+})
+
+describe("transcript projector", () => {
+  const directories = temporaryDirectories()
+
+  /** The durable requests of the third tail range of a chat whose transcript
+   *  alternates `cards` settled subagent cards and `cards` completed workflow
+   *  cards, read through the production range path. The first range builds
+   *  each final workflow card and the second proves what it built. */
+  async function rangeRequests(cards: number): Promise<{ readonly tools: number; readonly durations: number; readonly other: number }> {
+    const baseDir = directories("transcript-projector-")
+    const store = createSqliteEventStore(resolveEventStoreDbFile(baseDir))
+    try {
+      const chat = await createCardChat(store, baseDir, cards)
+      const blocks = chat.subagentCards.flatMap((card, index) => [card, chat.workflowCards[index]!])
+      const entry: ChatSessionEntry = { ...entryRuntimeDefaults(() => blocks, 0), kind: "chat", runner: null, conversationId: "live", description: "Chat" }
+      const sessionStore = { get: (sessionId: string) => sessionId === chat.sessionId ? entry : undefined }
+      const counter = countStateRequests(asyncSurface(store))
+      const cache = createTranscriptProjectionCache({ reader: counter.reader, projectionReader: counter.reader, sessionStore, projectRoot: baseDir })
+      try {
+        const range = async () => {
+          const sequence = await readOutputSequence(chat.sessionId, chat.session, { sessionStore, reader: counter.reader, projectionReader: counter.reader, projectRoot: baseDir, transcriptCache: cache })
+          if (!sequence) throw new Error("missing transcript")
+          return hydrateDerivedOutputRange(sequence, { anchor: { kind: "tail" }, maxBlocks: blocks.length, maxBytes: 10_000_000 })
+        }
+        await range()
+        await range()
+        counter.take()
+        const projected = await range()
+        if (projected.kind !== "ok") throw new Error("range unavailable")
+        expect(projected.blocks.filter((block) => block.kind === "agentGroup" && block.containerKind === "subagent")).toHaveLength(cards)
+        expect(projected.blocks.filter((block) => block.kind === "agentGroup" && block.containerKind === "workflow" && block.status === "completed")).toHaveLength(cards)
+        expect(projected.blocks.find((block) => block.kind === "agentGroup" && block.id === "dispatch-1")).toMatchObject({ status: "completed", duration: 1_001 })
+        const requests = counter.take()
+        // The cards' own tool facts, read by position from the chat's aggregate.
+        const tools = requests.filter((request) => request.aggregateId === `session:${chat.sessionId}` && request.query?.types === undefined).length
+        const durations = requests.filter((request) => request.query?.types?.includes("session.duration.recorded")).length
+        return { tools, durations, other: requests.length - tools - durations }
+      } finally { await cache.dispose() }
+    } finally { store.close() }
+  }
+
+  it("projects a range of cards from one snapshot, with one read of their sources per hydration batch", async () => {
+    const [few, many] = [await rangeRequests(4), await rangeRequests(32)]
+    expect(many.other).toBe(few.other)
+    // A range hydrates its blocks in batches of 16, 32, then 64: 8 blocks in
+    // one batch and 64 in three. The cards of each batch read their tool
+    // facts together, and their children's recorded active time together.
+    expect([few.tools, many.tools, few.durations, many.durations]).toEqual([1, 3, 1, 3])
   })
 })

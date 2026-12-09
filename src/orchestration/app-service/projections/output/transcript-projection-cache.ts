@@ -14,12 +14,13 @@ import { runsWorkflowClock } from "../../../session-store/activity.js"
 import { createAgentInputCursorReader, type AgentInputCursorReader } from "../../../session/agent-input/agent-input-projection.js"
 import { isAgentInFlight, type AgentGroupBlock, type AnyBlock, type ToolEntry } from "../../../../infra/substrate/events/output-blocks.js"
 import { singleLine } from "../../../../infra/substrate/output/tools/detail-helpers.js"
-import { sessionDisplayName } from "../../../session/metadata/schemas.js"
+import { sessionDisplayName, type ReplayedSession } from "../../../session/metadata/schemas.js"
 import { createChildExecutionCwdReader, readSessionMetadata } from "../../../session/metadata/catalog/session-metadata-store.js"
 import { projectToolUse, runFigures } from "../../../session/conversation/transcript/conversation-block-projection.js"
 import { rawToolUseId } from "../../../../protocol/transcript/block-identity.js"
 import { newestCall } from "../../../../infra/substrate/output/newest-call.js"
-import { readSessionDurationFromReader } from "../../../session/runtime-facts/session-duration-projection.js"
+import { readSessionDurationsFromReader, type SessionDurationProjectionState } from "../../../session/runtime-facts/session-duration-projection.js"
+import { createMicrotaskBatch, type MicrotaskBatch } from "../../../../infra/async/microtask-batch.js"
 import { assignSubagentCards, ownSubagentCard, type SubagentCardAssignment } from "../../../session/conversation/transcript/subagent-card-ownership.js"
 import { releaseConversationTreeProjection } from "../../../session/conversation/conversation-projection.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
@@ -40,6 +41,43 @@ const log = Log.create({ service: "transcript-projection-cache" })
 
 type SubagentCall = Parameters<typeof assignSubagentCards>[0][number]
 type SubagentCardAssignments = ReadonlyMap<string, SubagentCardAssignment>
+
+/** Projects blocks as a client shows them, for one unit of projection work. */
+type BlockProjector = (block: AnyBlock) => Promise<AnyBlock>
+
+/** A session reader whose projector reads the snapshot its reads share. */
+interface TranscriptReadView extends SessionTranscriptReadView {
+  readonly projectBlock: BlockProjector
+}
+
+/** The state that the cards of one unit of projection work read. */
+interface CardSnapshot {
+  readonly resident: ResidentSession
+  readonly toolMeta: ToolResultDisplayMetaCatchUp
+  readonly toolSummaries: SessionToolSummarySnapshot
+}
+
+/** The session names of one unit of projection work: each named session's
+ *  metadata, and the tool summaries of each session that launched one, read
+ *  once for the unit. The summaries of the unit's own session are the ones
+ *  its cards read. */
+interface SessionNames {
+  readonly metadata: Map<string, NamedSession | Promise<NamedSession>>
+  toolSummaries(sessionId: string): SessionToolSummarySnapshot | Promise<SessionToolSummarySnapshot>
+}
+
+/** What one unit of projection work reads once for all its blocks: the
+ *  snapshot its cards read, taken when the first card needs it, the names
+ *  of its rows, and the recorded active time of its cards' children in one
+ *  read for the cards that ask together. */
+interface ProjectionUnit extends SessionNames {
+  snapshot(): Promise<CardSnapshot>
+  readonly durations: MicrotaskBatch<string, SessionDurationProjectionState>
+}
+
+interface NamedSession {
+  readonly session: ReplayedSession | null
+}
 
 interface TranscriptProjection {
   read(auxiliary?: TranscriptAuxiliarySnapshot): Promise<IndexedTranscript | null>
@@ -79,14 +117,22 @@ interface ResidentSession {
 }
 
 export interface TranscriptProjectionCache {
-  /** Shared live and retained row projection. Child operations and metrics
-   * come from the linked session, never parent-attributed copies. A row that
-   * names another session names it by that session's current display name. */
-  projectBlock(sessionId: string, block: AnyBlock): Promise<AnyBlock>
-  /** The operations of a card, each named as `projectBlock` names a row. */
+  /** The shared live and retained row projection for one unit of work, such
+   *  as one publish pass. Child operations and metrics come from the linked
+   *  session, never parent-attributed copies. A row that names another
+   *  session names it by that session's current display name. Every card of
+   *  the unit reads one snapshot of the session's tool summaries and tool
+   *  results, taken when the first card needs it, and the unit reads each
+   *  named session once. A later unit takes a new projector, which reads
+   *  what committed since. */
+  projector(sessionId: string): BlockProjector
+  /** The operations of a card, each named as a projector names a row. */
   projectGroupChildren(children: IndexedGroupChildren): IndexedGroupChildren
   read(sessionId: string, conversationId: string, executionCwd: string): Promise<IndexedTranscript | null>
-  createSessionReader(sessionId: string, executionCwd: string): SessionTranscriptReadView
+  /** A reader whose conversations and projector share one resident and one
+   *  auxiliary snapshot. The `session` scope reads the history that `read`
+   *  reads; the default reads one conversation's own history. */
+  createSessionReader(sessionId: string, executionCwd: string, historyScope?: "session" | "conversation"): TranscriptReadView
   children(sessionId: string, parentToolUseId: string, context: ToolChildRenderContext): Promise<IndexedGroupChildren>
   /** Drops the session's resident, the conversation trees it read, and the
    *  residents of the subagent children its cards kept, unless a child is
@@ -151,7 +197,7 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
   /** Every conversation the returned reader reads shares one resident and one
    *  auxiliary snapshot, taken at its first call. Nothing starts before that
    *  call, so a failure always reaches a caller that awaits it. */
-  function createSessionReader(sessionId: string, executionCwd: string, historyScope: "session" | "conversation" = "conversation"): SessionTranscriptReadView {
+  function createSessionReader(sessionId: string, executionCwd: string, historyScope: "session" | "conversation" = "conversation"): TranscriptReadView {
     if (disposePromise) throw new Error("Transcript projection cache is disposed")
     let query: Promise<{ resident: ResidentSession; auxiliary: TranscriptAuxiliarySnapshot }> | undefined
     function readSnapshot(): Promise<{ resident: ResidentSession; auxiliary: TranscriptAuxiliarySnapshot }> {
@@ -190,7 +236,39 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
     return {
       readAgentInput: async () => (await readSnapshot()).auxiliary.agentInput,
       readConversation,
+      projectBlock: createProjector(sessionId, async () => {
+        const { resident, auxiliary } = await readSnapshot()
+        return { resident, toolMeta: auxiliary.toolMeta, toolSummaries: auxiliary.toolSummaries }
+      }),
     }
+  }
+
+  function projector(sessionId: string): BlockProjector {
+    if (disposePromise) throw new Error("Transcript projection cache is disposed")
+    return createProjector(sessionId, async () => {
+      const resident = ensureResident(sessionId, deps.projectRoot)
+      const [toolSummaries, toolMeta] = await Promise.all([
+        resident.auxiliaryReaders.toolSummaries.replay(),
+        resident.auxiliaryReaders.toolMeta.replay(),
+      ])
+      return { resident, toolMeta, toolSummaries }
+    })
+  }
+
+  /** Takes the snapshot when the first card needs it, so a unit of plain
+   *  rows reads none. */
+  function createProjector(sessionId: string, snapshot: () => Promise<CardSnapshot>): BlockProjector {
+    let taken: Promise<CardSnapshot> | undefined
+    const unitSnapshot = () => {
+      taken ??= snapshot()
+      return taken
+    }
+    const unit: ProjectionUnit = {
+      ...sessionNames({ sessionId, snapshot: unitSnapshot }),
+      snapshot: unitSnapshot,
+      durations: createMicrotaskBatch((childSessionIds) => readSessionDurationsFromReader(projectionReader, childSessionIds)),
+    }
+    return (block) => projectBlock(sessionId, block, unit)
   }
 
   async function getResident(sessionId: string, executionCwd: string): Promise<ResidentSession> {
@@ -336,8 +414,8 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
    *  sending, which the model read, and which a quick title or a later rename
    *  can since have replaced. That name stands only when the session's
    *  metadata is gone, as for a deleted session. */
-  async function currentSessionLabel(namedSessionId: string, recorded: string): Promise<{ readonly name: string; readonly typeLabel?: string }> {
-    const session = await readSessionMetadata(projectionReader, namedSessionId)
+  async function currentSessionLabel(names: SessionNames, namedSessionId: string, recorded: string): Promise<{ readonly name: string; readonly typeLabel?: string }> {
+    const { session } = await memoizeSuccess(names.metadata, namedSessionId, async () => ({ session: await readSessionMetadata(projectionReader, namedSessionId) }))
     if (!session) return { name: recorded }
     const name = sessionDisplayName({ id: namedSessionId, session })
     if (session.kind === "chat") return { name, typeLabel: messageSessionTypeLabel("chat") }
@@ -345,14 +423,25 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
     if (session.kind === "workflow") return { name, typeLabel: messageSessionTypeLabel(session.workflowDefinitionId, true) }
     const { parentSessionId, toolUseId } = session.launchedFrom
     if (toolUseId === undefined) return { name: recorded }
-    const resident = ensureResident(parentSessionId, deps.projectRoot)
-    const summary = (await building(resident, () => resident.auxiliaryReaders.toolSummaries.replay())).summaries.get(toolUseId)
+    const summary = (await names.toolSummaries(parentSessionId)).summaries.get(toolUseId)
     return summary?.agentType ? { name, typeLabel: messageSessionTypeLabel(summary.agentType) } : { name: recorded }
   }
 
-  async function nameTarget(row: ToolEntry): Promise<ToolEntry> {
+  function sessionNames(own?: { readonly sessionId: string; readonly snapshot: () => Promise<CardSnapshot> }): SessionNames {
+    const launchers = new Map<string, SessionToolSummarySnapshot | Promise<SessionToolSummarySnapshot>>()
+    return {
+      metadata: new Map(),
+      toolSummaries: (sessionId) => memoizeSuccess(launchers, sessionId, async () => {
+        if (sessionId === own?.sessionId) return (await own.snapshot()).toolSummaries
+        const resident = ensureResident(sessionId, deps.projectRoot)
+        return building(resident, () => resident.auxiliaryReaders.toolSummaries.replay())
+      }),
+    }
+  }
+
+  async function nameTarget(names: SessionNames, row: ToolEntry): Promise<ToolEntry> {
     if (row.targetSessionId === undefined) return row
-    const label = await currentSessionLabel(row.targetSessionId, row.presentation.detail)
+    const label = await currentSessionLabel(names, row.targetSessionId, row.presentation.detail)
     const detail = singleLine(messageSessionLabel(label.name, label.typeLabel)) || row.presentation.detail
     return detail === row.presentation.detail ? row : {
       ...row, presentation: { ...row.presentation, detail },
@@ -360,32 +449,31 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
     }
   }
 
-  async function nameSessions(block: AnyBlock): Promise<AnyBlock> {
+  async function nameSessions(names: SessionNames, block: AnyBlock): Promise<AnyBlock> {
     if (block.kind === "userMessage" && block.from) {
-      const label = await currentSessionLabel(block.from.sessionId, block.from.name)
+      const label = await currentSessionLabel(names, block.from.sessionId, block.from.name)
       return label.name === block.from.name && label.typeLabel === block.from.typeLabel ? block : { ...block, from: { ...block.from, ...label } }
     }
-    if (block.kind === "tool") return nameTarget(block)
+    if (block.kind === "tool") return nameTarget(names, block)
     if (block.kind === "agentGroup" && block.children.some((child) => child.targetSessionId !== undefined)) {
-      return { ...block, children: await Promise.all(block.children.map(nameTarget)) }
+      return { ...block, children: await Promise.all(block.children.map((child) => nameTarget(names, child))) }
     }
     return block
   }
 
+  /** The rows of one read of a card's operations name their sessions from
+   *  one read of each. */
   function projectGroupChildren(indexed: IndexedGroupChildren): IndexedGroupChildren {
-    return { ...indexed, readBlock: async (index) => nameTarget(await indexed.readBlock(index)) }
+    const names = sessionNames()
+    return { ...indexed, readBlock: async (index) => nameTarget(names, await indexed.readBlock(index)) }
   }
 
   /** The block as a client shows it: a card states its run, and every row
    *  names the sessions it reads by their titles. A running subagent card
    *  names its newest call as it reads it, so each name is read once. */
-  async function projectBlock(sessionId: string, block: AnyBlock): Promise<AnyBlock> {
-    if (block.kind !== "agentGroup" && !(block.kind === "tool" && block.name === "subagent")) return nameSessions(block)
-    const resident = ensureResident(sessionId, deps.projectRoot)
-    const [toolSummarySnapshot, meta] = await Promise.all([
-      resident.auxiliaryReaders.toolSummaries.replay(),
-      resident.auxiliaryReaders.toolMeta.replay(),
-    ])
+  async function projectBlock(sessionId: string, block: AnyBlock, unit: ProjectionUnit): Promise<AnyBlock> {
+    if (block.kind !== "agentGroup" && !(block.kind === "tool" && block.name === "subagent")) return nameSessions(unit, block)
+    const { resident, toolSummaries: toolSummarySnapshot, toolMeta: meta } = await unit.snapshot()
     const summaries = toolSummarySnapshot.summaries
     const toolUseId = block.kind === "agentGroup" ? block.toolUseId : rawToolUseId(block.id)
     let group: AnyBlock = block
@@ -403,7 +491,7 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
     // stopped, and only the summary reads the run as it is now.
     const workflowRun = block.kind === "agentGroup" && block.containerKind === "workflow" ? summaries.get(toolUseId) : undefined
     const run = assignment?.run ?? workflowRun
-    if (block.kind === "tool" && (!assignment || !input)) return nameSessions(block)
+    if (block.kind === "tool" && (!assignment || !input)) return nameSessions(unit, block)
     if (assignment && input) {
       // The card states the figures its run's history measures.
       const measured = await toolSummarySnapshot.measure(assignment.run)
@@ -416,21 +504,21 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
       }) ?? false
       group = stateWorkflowCard(block, await toolSummarySnapshot.measure(workflowRun, live), live)
     }
-    if (group.kind !== "agentGroup" || !group.linkUri?.startsWith("flywheel://session/")) return nameSessions(group)
+    if (group.kind !== "agentGroup" || !group.linkUri?.startsWith("flywheel://session/")) return nameSessions(unit, group)
     const childSessionId = group.linkUri.slice("flywheel://session/".length)
     if (!isAgentInFlight(group.status)) {
       const linkUri = group.linkUri
       const latest = [...summaries.values()].findLast((summary) => summary.linkUri === linkUri)
-      if (latest !== run) return nameSessions(group)
-      const duration = (await readSessionDurationFromReader(projectionReader, childSessionId)).accumulatedActiveMs
-      return nameSessions(duration > 0 ? { ...group, duration } : group)
+      if (latest !== run) return nameSessions(unit, group)
+      const duration = (await unit.durations(childSessionId)).accumulatedActiveMs
+      return nameSessions(unit, duration > 0 ? { ...group, duration } : group)
     }
     const child = deps.sessionStore.get(childSessionId)
     resident.children.add(childSessionId)
     // The builder's and the history's figures are wall time or an earlier
     // run's time, so the card drops them and states only the child's clock.
     const { duration: _claimed, ...card } = group
-    const live = { ...(await childActiveTime(childSessionId, child)), ...(child ? { totalTokens: child.tokens } : {}) }
+    const live = { ...(await childActiveTime(unit, childSessionId, child)), ...(child ? { totalTokens: child.tokens } : {}) }
     // A workflow card draws its plan from its outline, never the tool calls
     // inside the workflow, so it reads no tool rows of the child.
     if (card.containerKind === "workflow") return { ...card, children: [], ...live }
@@ -438,7 +526,7 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
     const indexed = (await ensureResident(childSessionId, childCwd).auxiliaryReaders.toolMeta.replay()).sessionChildren({
       executionCwd: childCwd, idSuffix: `#${group.id}`, presentation: "container",
     })
-    const newest = indexed.blockCount > 0 ? await nameTarget(await indexed.readBlock(indexed.blockCount - 1)) : undefined
+    const newest = indexed.blockCount > 0 ? await nameTarget(unit, await indexed.readBlock(indexed.blockCount - 1)) : undefined
     const activity = newest === undefined ? undefined : newestCall([newest])
     return {
       ...card,
@@ -457,15 +545,15 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
    *  child's own view agree. A child no runner holds has no open episode: its
    *  recorded active time is all there is, so the card never ticks from a
    *  start it does not know. */
-  async function childActiveTime(childSessionId: string, child: { readonly accumulatedActiveMs: number; readonly streamingStartedAt: number | null } | undefined): Promise<{ duration?: number; activeStartedAt?: number }> {
-    const duration = child?.accumulatedActiveMs ?? (await readSessionDurationFromReader(projectionReader, childSessionId)).accumulatedActiveMs
+  async function childActiveTime(unit: ProjectionUnit, childSessionId: string, child: { readonly accumulatedActiveMs: number; readonly streamingStartedAt: number | null } | undefined): Promise<{ duration?: number; activeStartedAt?: number }> {
+    const duration = child?.accumulatedActiveMs ?? (await unit.durations(childSessionId)).accumulatedActiveMs
     return {
       ...(duration > 0 ? { duration } : {}),
       ...(child !== undefined && child.streamingStartedAt !== null ? { activeStartedAt: child.streamingStartedAt } : {}),
     }
   }
 
-  return { read, createSessionReader, children, projectBlock, projectGroupChildren, release, dispose }
+  return { read, createSessionReader, children, projector, projectGroupChildren, release, dispose }
 }
 
 /** A workflow card with the state and the counts its workflow's summary

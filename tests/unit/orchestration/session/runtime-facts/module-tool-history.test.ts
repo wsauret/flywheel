@@ -64,6 +64,29 @@ test("a merged snapshot measures each summary through the owner that published i
   expect(await merged.measure(unowned)).toBe(unowned)
 })
 
+test("a published snapshot keeps its summaries and their owners when a later replay moves them", async () => {
+  const original = summary("moved")
+  const kept = summary("kept")
+  let left = snapshot(1, [original, kept], [], async (run) => ({ ...run, totalToolCount: 4 }))
+  let right = snapshot(1, [])
+  const reader = createModuleToolHistoryReader([{ replay: async () => left }, { replay: async () => right }])
+  const published = await reader.replay()
+  const transferred = summary("moved", 2)
+  const added = summary("added")
+  left = snapshot(2, [kept], ["moved"], left.measure)
+  right = snapshot(2, [transferred, added], ["moved", "added"])
+  const next = await reader.replay()
+  expect([...next.summaries.keys()]).toEqual(["moved", "kept", "added"])
+  expect(next.summaries.get("moved")).toBe(transferred)
+  expect(published.summaries.get("moved")).toBe(original)
+  expect([...published.summaries.entries()]).toEqual([["moved", original], ["kept", kept]])
+  expect(await published.measure(original)).toEqual({ ...original, totalToolCount: 4 })
+  expect(await next.measure(transferred)).toBe(transferred)
+  // A replay that moves nothing answers the revision it already published.
+  const unchanged = await reader.replay()
+  expect(unchanged.summaries).toBe(next.summaries)
+})
+
 test("a collision cannot publish partial history or disappear on a repeated replay", async () => {
   const original = summary("owned")
   let left = snapshot(1, [original])

@@ -69,12 +69,12 @@ let ctx: SupervisorTestContext
 
 function transcriptCache(sessionId: string): OutputSequenceDeps["transcriptCache"] {
   return {
-    projectBlock: async (_sessionId, block) => block,
-    read: async (_sessionId, conversationId, executionCwd) => {
-      const projection = new SessionTranscriptProjection({ conversationId, sessionId, store: asAsyncEventReadSurface(ctx.store), executionCwd })
-      try { return await projection.read() } finally { await projection.dispose() }
-    },
-    createSessionReader: () => { throw new Error("workflow reader is not used") },
+    createSessionReader: (_sessionId, executionCwd) => ({
+      readAgentInput: () => { throw new Error("agent input is not used") }, projectBlock: async (block) => block,
+      readConversation: async (conversationId) => {
+        const projection = new SessionTranscriptProjection({ conversationId, sessionId, store: asAsyncEventReadSurface(ctx.store), executionCwd })
+        try { return await projection.read() } finally { await projection.dispose() }
+      } }),
     children: async () => { throw new Error("group reader is not used") },
     projectGroupChildren: (indexed) => indexed,
   }

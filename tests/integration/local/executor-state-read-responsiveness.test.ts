@@ -15,13 +15,12 @@ import { mkdir } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { runtimeWorkerUrl } from "../../../src/cli/account-service/runtime-launch.js"
-import type { StoredFact } from "../../../src/infra/substrate/store/event-store-types.js"
+import { MAX_STATE_PAGE_ROWS, type StoredFact } from "../../../src/infra/substrate/store/event-store-types.js"
 import { listenInternalProcessChannel, type InternalProcessChannelServer } from "../../../src/infra/process/channels/internal-process-channel.js"
 import { extractContent } from "../../../src/infra/substrate/runtime-facts/tool-content.js"
 import { projectExecutorChannelLimits } from "../../../src/orchestration/app-service/executor/project-executor-protocol.js"
 import { serveProjectStateChannel } from "../../../src/orchestration/app-service/project-state/project-state-channel.js"
 import { spawnProjectStateWorker } from "../../../src/orchestration/app-service/project-state/project-state-worker-spawner.js"
-import { PROJECT_STATE_MAX_PAGE_ROWS } from "../../../src/orchestration/app-service/project-state/project-state-protocol.js"
 import { temporaryDirectories } from "../../helpers/directories.js"
 
 const temporaryDirectory = temporaryDirectories()
@@ -38,7 +37,7 @@ const AGGREGATE_ID = "state-read-probe"
  *  of referenced content, below the 8 MiB bound of each state response, so
  *  the read is at least four Worker responses and tens of milliseconds of
  *  Worker work. */
-const FACTS = 2 * PROJECT_STATE_MAX_PAGE_ROWS
+const FACTS = 2 * MAX_STATE_PAGE_ROWS
 const PADDING_BYTES = 24 * 1024
 const CONTENT_BYTES = 24 * 1024
 const APPEND_BATCH = 32

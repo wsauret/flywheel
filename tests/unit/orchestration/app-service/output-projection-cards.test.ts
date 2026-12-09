@@ -45,9 +45,12 @@ describe("output projection of subagent cards and live ranges", () => {
     let cardProjections = 0
     const projection = createOutputProjection({ ...quietOutputCollaborators(),
       sessionStore: store, shipped: s.shipped,
-      projectBlock: (sessionId, block) => {
-        if (sessionId === "parent") cardProjections += 1
-        return cache.projectBlock(sessionId, block)
+      projector: (sessionId) => {
+        const project = cache.projector(sessionId)
+        return (block) => {
+          if (sessionId === "parent") cardProjections += 1
+          return project(block)
+        }
       },
     })
     const flushChildren = async (): Promise<void> => {
@@ -91,7 +94,7 @@ describe("output projection of subagent cards and live ranges", () => {
     let cardProjections = 0
     const projection = createOutputProjection({ ...quietOutputCollaborators(),
       sessionStore: store, shipped: s.shipped,
-      projectBlock: async (sessionId, block) => {
+      projector: (sessionId) => async (block) => {
         if (sessionId !== "parent" || block.kind !== "tool") return block
         cardProjections += 1
         return { kind: "agentGroup", containerKind: "subagent", id: block.id, toolUseId: block.id, label: block.id, description: "", children: [], totalToolCount: 0, status: "active", timestamp: 1, linkUri: "flywheel://session/child" }
@@ -134,7 +137,7 @@ describe("output projection of subagent cards and live ranges", () => {
     let tokens = 0
     const projection = createOutputProjection({ ...quietOutputCollaborators(),
       sessionStore: store, shipped: s.shipped,
-      projectBlock: async (sessionId, block) => {
+      projector: (sessionId) => async (block) => {
         if (sessionId !== "parent" || block.kind !== "tool") return block
         return { kind: "agentGroup", containerKind: "subagent", id: block.id, toolUseId: block.id, label: block.id, description: "", children: [], totalToolCount: 0, status: "active", timestamp: 1, linkUri: "flywheel://session/child", totalTokens: tokens }
       },
@@ -174,11 +177,14 @@ describe("output projection of subagent cards and live ranges", () => {
         projectionReader: asAsyncEventReadSurface(events),
         projectRoot: SCRATCH,
         transcriptCache: {
-          read: unread, createSessionReader: unread, children: unread, projectGroupChildren: unread,
-          projectBlock: async (_sessionId, block) => {
-            projected.push(blockIdentity(block))
-            return block
-          },
+          children: unread, projectGroupChildren: unread,
+          createSessionReader: () => ({
+            readConversation: unread, readAgentInput: unread,
+            projectBlock: async (block) => {
+              projected.push(blockIdentity(block))
+              return block
+            },
+          }),
         },
       })
       if (!sequence) throw new Error("Expected a live output sequence")

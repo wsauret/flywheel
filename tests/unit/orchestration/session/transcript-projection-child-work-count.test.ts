@@ -48,7 +48,7 @@ it.each([3, 30])("materializes one newest child for each card change with %s ear
   try {
     for (let change = 0; change < 3; change++) {
       if (change > 0) appendOperation(historyLength + change - 1)
-      const projected = await cache.projectBlock(sessionId, card)
+      const projected = await cache.projector(sessionId)(card)
       expect(projected).toMatchObject({ activity: { name: "Read", detail: `file-${historyLength + change - 1}.ts` } })
       expect(projected.kind === "agentGroup" && projected.children).toHaveLength(1)
       const materialized = take().flatMap((request) => request.query?.positions ?? []).filter((position) => operationPositions.has(position))

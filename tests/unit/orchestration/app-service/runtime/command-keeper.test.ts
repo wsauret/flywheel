@@ -313,9 +313,11 @@ describe("the executor's keeper of handed-over commands", () => {
       projectionReader: fixture.authority.reader,
       projectRoot: FIXTURE_EXECUTION_CWD,
       transcriptCache: {
-        projectBlock: async (_sessionId, block) => block,
-        read: async () => null,
-        createSessionReader: () => { throw new Error("not needed for the resident chat") },
+        createSessionReader: () => ({
+          readConversation: async () => null,
+          readAgentInput: () => { throw new Error("not needed for the resident chat") },
+          projectBlock: async (block) => block,
+        }),
         children: async () => { throw new Error("not needed for a tool row") },
         projectGroupChildren: (indexed) => indexed,
       },

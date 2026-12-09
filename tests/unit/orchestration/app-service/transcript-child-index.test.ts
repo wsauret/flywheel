@@ -41,7 +41,7 @@ describe("subagent card projection", () => {
     const block = { kind: "tool", id: "sub-0", name: "subagent", presentation: { name: "Agent", detail: "" }, status: "pending", timestamp: 1 } as const
     const reads = spyOn(reader, "read")
     const positionReads = () => reads.mock.calls.filter(([query]) => query?.positions !== undefined).length
-    await cache.projectBlock("session", block)
+    await cache.projector("session")(block)
     // The projected row and the three calls the assignment pass needs share one batched read.
     expect(positionReads()).toBe(1)
     reads.mockClear()
@@ -51,7 +51,7 @@ describe("subagent card projection", () => {
       toolUseId: "other", toolName: "read", input: { path: "file" },
       inputBytes: 2, inputSha256: "sha", inputPreview: "{}", executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
     })
-    await cache.projectBlock("session", block)
+    await cache.projector("session")(block)
     expect(positionReads()).toBe(1)
   })
 })

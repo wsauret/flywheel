@@ -14,7 +14,7 @@ describe("output projection watches", () => {
     const store = createSessionStore(runtime, runtime.runSync(EventReaderService))
     const s = sink()
     let projected = 0
-    const projection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore: store, shipped: s.shipped, projectBlock: async (_sessionId, block) => { projected++; return block } })
+    const projection = createOutputProjection({ ...quietOutputCollaborators(), sessionStore: store, shipped: s.shipped, projector: () => async (block) => { projected++; return block } })
     try {
       projection.watch(["other"])
       store.openSessionRuntime({ sessionId: "unwatched", conversationId: "conv-unwatched" })
@@ -66,7 +66,7 @@ describe("output projection watches", () => {
     const projection = createOutputProjection({ ...quietOutputCollaborators(),
       sessionStore: store, shipped: s.shipped,
       onStored: (listener) => { stored = listener; return () => {} },
-      projectBlock: async (sessionId, block) => sessionId !== "parent" || block.kind !== "tool" ? block
+      projector: (sessionId) => async (block) => sessionId !== "parent" || block.kind !== "tool" ? block
         : { kind: "agentGroup", containerKind: "subagent", id: block.id, toolUseId: block.id, label: block.id, description: "", children: [], totalToolCount: childTools, status: "active", timestamp: 1, linkUri: "flywheel://session/child" },
     })
     try {

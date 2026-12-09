@@ -235,6 +235,8 @@ export function createFlywheelAppService(deps: FlywheelAppServiceDeps): Flywheel
           // this process, states more.
           executor: { kind: "serving" }, service: { kind: "serving" } }
       }
+      // A withdrawn transcript read keeps its projection work: it builds the
+      // session's shared resident, which the next read of the session joins.
       case "outputWindow": return { snapshotPosition: bus.snapshotPosition({ kind: "cursor", cursor: outputCursor(request.sessionId) }), ...await historyProjection.outputWindow(request.sessionId, request.request.range) }
       case "outputRange": return historyProjection.outputRange(request.sessionId, request.request)
       case "transcriptSearch": return deps.backgroundLane.transcriptSearch(request.request)

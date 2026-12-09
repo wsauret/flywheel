@@ -184,7 +184,7 @@ export function createSessionDetailProjection(deps: SessionDetailProjectionDeps)
     // live client asks for sits, and the last occurrence wins, as it does in
     // `indexOutputBlocks`.
     const live = deps.sessionStore.get(sessionId)?.outputBlocks().findLast((block) => blockIdentity(block) === request.blockId)
-    if (live) return hydrateDerivedOutputBlockBody(indexOutputBlocks([await transcriptCache.projectBlock(sessionId, live)]), request)
+    if (live) return hydrateDerivedOutputBlockBody(indexOutputBlocks([await transcriptCache.projector(sessionId)(live)]), request)
     const sequence = await readOutputSequence(sessionId, await deps.manager.read(sessionId), deps)
     if (!sequence) throw new Error(`Session ${sessionId} has no readable history: it is not in the workspace session catalog.`)
     return hydrateDerivedOutputBlockBody(sequence, request)
