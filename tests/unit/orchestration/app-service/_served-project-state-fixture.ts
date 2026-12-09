@@ -62,7 +62,7 @@ export function servedProjectState(directories: ProjectDirectories, options: Ser
   })
   const state = createProjectStateClient({
     send(request, encoded) {
-      const decoded = decodeProjectStateRequest(structuredClone(encoded), request.lane)
+      const decoded = decodeProjectStateRequest(structuredClone(encoded))
       if (!decoded) throw new Error("Invalid state request")
       requests.push(decoded.operation.kind)
       void service.enqueue(decoded.lane, decoded.operation, { bytes: encoded.byteLength, units: operationUnits(decoded.operation) }).then((served) => {

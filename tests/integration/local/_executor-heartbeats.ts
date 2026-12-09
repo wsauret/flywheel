@@ -77,7 +77,7 @@ export function holdStopAcknowledgement() {
             if (kind === "refused" && message.id === dispatchId) refused.resolve()
           }
           // An executor sends its session writes inside its generation wrapper.
-          const request = decodeProjectStateRequest(message, "execution")
+          const request = decodeProjectStateRequest(message)
           const operation = request?.operation.kind === "execution.operation" ? request.operation.operation : undefined
           if (request && operation?.kind === "session.control" && operation.command.kind === "session.update-lifecycle"
             && operation.command.id === sessionId && operation.command.lifecycleState === "inactive") pauseId = request.id

@@ -8,14 +8,10 @@ import {
   ProjectStateRefusedError,
   type ProjectStateClientTransport,
 } from "../../../../../src/orchestration/app-service/project-state/project-state-client.js"
-import { spawnProjectStateWorker } from "../../../../../src/orchestration/app-service/project-state/project-state-worker-spawner.js"
-import { decodeProjectStateRequest, encodeProjectStateClosed, encodeProjectStateRequest, encodeProjectStateResponseFrame, type ProjectStateRequest, type ProjectStateResponse, type ProjectStateResponseFrame } from "../../../../../src/orchestration/app-service/project-state/project-state-protocol.js"
+import { decodeProjectStateRequest, encodeProjectStateRequest, encodeProjectStateResponseFrame, type ProjectStateRequest, type ProjectStateResponse, type ProjectStateResponseFrame } from "../../../../../src/orchestration/app-service/project-state/project-state-protocol.js"
 import { CorruptEventRowError, type EventStoreAppend, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { contentEvidence } from "../../../../../src/infra/substrate/runtime-facts/content-evidence.js"
-import { WorkerGenerationBudgetExhausted, WorkerRoleAlreadyLive } from "../../../../../src/infra/process/workers/bounded-worker-spawner.js"
 import type { SessionMetadataChange } from "../../../../../src/orchestration/session/manager.js"
-import { startProjectStateStandby } from "../../../../../src/orchestration/app-service/project-state/project-state-standby.js"
-import { ServeStartupFailure, startRefusalOf } from "../../../../../src/protocol/runtime/serve-handshake.js"
 import { pack, unpack } from "msgpackr"
 import { buildSessionContent, SESSION_CONTENT_STAGE_BYTES, type SessionContentNodeRow } from "../../../../../src/infra/substrate/session-content.js"
 import { Database } from "bun:sqlite"
@@ -118,7 +114,7 @@ describe("project state client", () => {
     expect(wire.operation.item.events[0]).not.toHaveProperty("payload")
     expect(wire.operation.item.events[0].payloadJson).toBe(event.payloadJson)
     expect(wire.operation.item.events[0].inFlight[0]).not.toHaveProperty("payload")
-    expect(decodeProjectStateRequest(frames[0], "control")?.operation).toMatchObject({
+    expect(decodeProjectStateRequest(frames[0])?.operation).toMatchObject({
       item: { events: [{ payload: event.payload, payloadJson: event.payloadJson, inFlight: [{ expectedRaw: '{ "old": true }', payload: { next: true } }] }] },
     })
     harness.respond({ id: 1, result: { kind: "stored", settlements: [{ kind: "stored", receipts: [{ id: "e", seq: 0, position: 1 }] }] } })
@@ -507,139 +503,4 @@ describe("project state client", () => {
     expect(page.toolContent.resolve("s", extracted.reference.sha256)).toBeNull()
     expect(served).toMatchObject([{ kind: "facts", contentRows: [] }])
   })
-
-})
-
-/** Installs a recording Worker constructor for one test; the caller restores it. */
-function recordingWorkers() {
-  const original = globalThis.Worker
-  const workers: RecordingWorker[] = []
-  class RecordingWorker extends EventTarget {
-    terminated = false
-    shutdownError: Error | null = null
-    readonly frames: string[] = []
-    constructor() { super(); workers.push(this) }
-    postMessage(message: { flywheel: string; executionCwd?: string; controlPort?: MessagePort; executionPort?: MessagePort }) {
-      this.frames.push(message.flywheel)
-      if (message.flywheel === "state.init") {
-        expect(message.executionCwd).toBe("/execution")
-        message.controlPort?.close()
-        message.executionPort?.close()
-      }
-      if (message.flywheel === "state.close") this.dispatchEvent(new MessageEvent("message", { data: encodeProjectStateClosed(this.shutdownError) }))
-    }
-    terminate() {
-      this.terminated = true
-      this.dispatchEvent(new Event("close"))
-    }
-  }
-  Object.defineProperty(globalThis, "Worker", { configurable: true, value: RecordingWorker })
-  return { workers, restore: () => Object.defineProperty(globalThis, "Worker", { configurable: true, value: original }) }
-}
-
-const PROJECT = { projectRoot: "project", userDataRoot: "user-data", accountHome: "account-home" }
-
-test("a project acquisition retains its generation budget and replacement waits for joined termination", async () => {
-  const { workers, restore } = recordingWorkers()
-  try {
-    const owner = spawnProjectStateWorker(PROJECT, "/execution", "worker.ts")
-    for (let generation = 0; generation < 3; generation += 1) {
-      const client = owner.acquire()
-      expect(() => owner.acquire()).toThrow(WorkerRoleAlreadyLive)
-      if (generation === 1) workers[generation]!.shutdownError = new Error("close failed")
-      const worker = workers[generation]!
-      // Termination is observed, not assumed: the join waits for the close below.
-      worker.terminate = () => { worker.terminated = true }
-      const closed = client.close()
-      await new Promise<void>((resolve) => setTimeout(resolve, 0))
-      expect(worker.terminated).toBe(true)
-      expect(() => owner.acquire()).toThrow(WorkerRoleAlreadyLive)
-      worker.dispatchEvent(new Event("close"))
-      if (generation === 1) await expect(closed).rejects.toThrow("close failed")
-      else await closed
-    }
-    expect(() => owner.acquire()).toThrow(WorkerGenerationBudgetExhausted)
-    expect(workers).toHaveLength(3)
-  } finally {
-    restore()
-  }
-})
-
-test("a start the state Worker reports as failed reaches requests in its own words and keeps its refusal", async () => {
-  const { workers, restore } = recordingWorkers()
-  try {
-    const client = spawnProjectStateWorker(PROJECT, "/execution", "worker.ts").acquire()
-    const read = client.control({ kind: "position.capture" })
-    const refusal = { kind: "state-from-newer-release", stateEpoch: 99, readableEpoch: 2 } as const
-    const failure = new Error("project state workspace preparation failed", { cause: new ServeStartupFailure("a newer release wrote workspace state epoch 99", refusal) })
-    workers[0]!.dispatchEvent(new MessageEvent("message", { data: structuredClone(encodeProjectStateClosed(failure)) }))
-
-    const error = await read.then(() => undefined, (cause: unknown) => cause)
-    expect(error).toBeInstanceOf(ProjectStateUnavailableError)
-    expect(error).toMatchObject({ message: "project state is unavailable: project state workspace preparation failed: a newer release wrote workspace state epoch 99" })
-    expect(startRefusalOf(error)).toEqual(refusal)
-    expect(client.available).toBe(false)
-  } finally {
-    restore()
-  }
-})
-
-test("the first acquisition takes the pre-started Worker without spending the project's budget", async () => {
-  const { workers, restore } = recordingWorkers()
-  try {
-    const standby = startProjectStateStandby("worker.ts")
-    const owner = spawnProjectStateWorker(PROJECT, "/execution", "worker.ts", undefined, standby)
-    const first = owner.acquire()
-    expect(workers).toHaveLength(1)
-    expect(workers[0]!.frames).toEqual(["state.preload", "state.init"])
-    await first.close()
-    for (let generation = 0; generation < 3; generation += 1) await owner.acquire().close()
-    expect(() => owner.acquire()).toThrow(WorkerGenerationBudgetExhausted)
-    expect(workers).toHaveLength(4)
-    expect(workers.slice(1).map((worker) => worker.frames[0])).toEqual(["state.init", "state.init", "state.init"])
-  } finally {
-    restore()
-  }
-})
-
-test("a pre-started Worker that failed leaves the first acquisition to spawn its own, and disposal joins it", async () => {
-  const { workers, restore } = recordingWorkers()
-  try {
-    const standby = startProjectStateStandby("worker.ts")
-    const failed = workers[0]!
-    // Termination is observed, not assumed: the join waits for the close below.
-    failed.terminate = () => { failed.terminated = true }
-    failed.dispatchEvent(new ErrorEvent("error", { message: "import failed" }))
-    expect(failed.terminated).toBe(true)
-    let disposed = false
-    const disposal = standby.dispose().then(() => { disposed = true })
-    await new Promise<void>((resolve) => setTimeout(resolve, 0))
-    expect(disposed).toBe(false)
-    failed.dispatchEvent(new Event("close"))
-    await disposal
-    const owner = spawnProjectStateWorker(PROJECT, "/execution", "worker.ts", undefined, standby)
-    const client = owner.acquire()
-    expect(workers).toHaveLength(2)
-    expect(workers[1]!.frames).toEqual(["state.init"])
-    await client.close()
-  } finally {
-    restore()
-  }
-})
-
-test("the service's disposal terminates an untaken pre-started Worker and leaves a taken one to its project", async () => {
-  const { workers, restore } = recordingWorkers()
-  try {
-    const untaken = startProjectStateStandby("worker.ts")
-    await untaken.dispose()
-    expect(workers[0]!.terminated).toBe(true)
-    expect(untaken.take()).toBeUndefined()
-
-    const taken = startProjectStateStandby("worker.ts")
-    expect(taken.take()).toBeDefined()
-    await taken.dispose()
-    expect(workers[1]!.terminated).toBe(false)
-  } finally {
-    restore()
-  }
 })

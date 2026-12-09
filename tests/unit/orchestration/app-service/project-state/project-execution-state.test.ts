@@ -56,7 +56,7 @@ function fixture() {
   })
   const client = createProjectStateClient({
     send(request, encoded) {
-      const decoded = decodeProjectStateRequest(structuredClone(encoded), request.lane)
+      const decoded = decodeProjectStateRequest(structuredClone(encoded))
       if (!decoded) throw new Error("invalid request")
       void ready.promise.then(async () => {
         const served = refuse ? { result: { kind: "refused" as const, reason: "pressure" as const } } : await service.enqueue(decoded.lane, decoded.operation, { bytes: encoded.byteLength, units: operationUnits(decoded.operation) })

@@ -32,7 +32,7 @@ describe("project state protocol", () => {
       { kind: "generation.admit", projectId: "p", generation: 1 },
       { kind: "facts.slice", query: {}, maxRows: 256, maxBytes: 1024 },
     ]) {
-      expect(decodeProjectStateRequest(pack({ id: 1, lane: "control", operation }), "control")).toBeUndefined()
+      expect(decodeProjectStateRequest(pack({ id: 1, lane: "control", operation }))).toBeUndefined()
     }
     for (const result of [
       { kind: "unknown" }, { kind: "position", position: "2" },
@@ -41,7 +41,7 @@ describe("project state protocol", () => {
       { kind: "failed", error: { kind: "seq-conflict", aggregateId: "s" } },
     ]) expect(decodeProjectStateResponse(responseFrame(1, { result }))).toBeUndefined()
     expect(decodeProjectStateResponse({ id: 1, result: { kind: "count", count: 2 } })).toBeUndefined()
-    expect(decodeProjectStateRequest(pack({ id: 1, lane: "control", operation: { kind: "position.capture" } }), "control")).toBeDefined()
+    expect(decodeProjectStateRequest(pack({ id: 1, lane: "control", operation: { kind: "position.capture" } }))).toBeDefined()
   })
 
   test("carries fact bodies to their reader without reading them", () => {

@@ -28,8 +28,12 @@ export function spawnProjectStateWorker(directories: ProjectDirectories, executi
     if (active) throw new WorkerRoleAlreadyLive("project-state")
     const worker = standby?.take() ?? spawn(workerUrl, { type: "module" })
     active = true
-    const control = new MessageChannel()
-    const execution = new MessageChannel()
+    // Both request lanes share one ordered port, and the Worker queues each
+    // request on the lane it names. A runtime port with a continuous backlog
+    // can starve another port: with one port per lane, a burst of control
+    // reads held a person's message commit for tens of seconds before the
+    // Worker saw it.
+    const channel = new MessageChannel()
     const listeners = new Set<(frame: ProjectStateResponseFrame) => boolean>()
     const closeListeners = new Set<(reason: string, cause?: Error) => void>()
     const sessionListeners = new Set<(change: SessionMetadataChange) => void>()
@@ -50,10 +54,8 @@ export function spawnProjectStateWorker(directories: ProjectDirectories, executi
       else if (message?.kind === "session-change") for (const listener of sessionListeners) listener(message.change)
       else notifyClose("invalid worker response")
     }
-    control.port1.addEventListener("message", listen)
-    execution.port1.addEventListener("message", listen)
-    control.port1.start()
-    execution.port1.start()
+    channel.port1.addEventListener("message", listen)
+    channel.port1.start()
     worker.addEventListener("error", (event) => notifyClose(event.message ? `worker error: ${event.message}` : "worker error"), { once: true })
     worker.addEventListener("close", () => notifyClose("worker closed"), { once: true })
     worker.addEventListener("message", (event) => {
@@ -75,14 +77,13 @@ export function spawnProjectStateWorker(directories: ProjectDirectories, executi
       directories,
       executionCwd,
       predecessorPids,
-      controlPort: control.port2,
-      executionPort: execution.port2,
+      port: channel.port2,
     }
-    worker.postMessage(init, [control.port2, execution.port2])
+    worker.postMessage(init, [channel.port2])
     return createProjectStateClient({
       send(request, encoded) {
         // oxlint-disable-next-line unicorn/require-post-message-target-origin -- boundary: MessagePort.postMessage has no target origin
-        (request.lane === "control" ? control.port1 : execution.port1).postMessage(encoded, [encoded.buffer])
+        channel.port1.postMessage(encoded, [encoded.buffer])
       },
       onResponse(listener) {
         listeners.add(listener)
@@ -108,8 +109,7 @@ export function spawnProjectStateWorker(directories: ProjectDirectories, executi
             if (failure) throw failure
           }
         } finally {
-          control.port1.close()
-          execution.port1.close()
+          channel.port1.close()
           sessionListeners.clear()
           storedListeners.clear()
           await terminateWorker(worker)

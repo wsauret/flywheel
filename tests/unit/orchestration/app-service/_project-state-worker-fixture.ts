@@ -127,7 +127,7 @@ export async function fixture(
   const sentFrames: { readonly kind: ProjectStateOperation["kind"]; readonly bytes: number }[] = []
   const client = createProjectStateClient({
     send(request, encoded) {
-      const decoded = decodeProjectStateRequest(structuredClone(encoded), request.lane)
+      const decoded = decodeProjectStateRequest(structuredClone(encoded))
       if (!decoded) throw new Error("invalid request")
       sentFrames.push({ kind: decoded.operation.kind, bytes: encoded.byteLength })
       void service.enqueue(decoded.lane, decoded.operation, { bytes: encoded.byteLength, units: operationUnits(decoded.operation) }).then((answer) => {

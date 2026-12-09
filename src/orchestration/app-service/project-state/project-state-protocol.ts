@@ -136,8 +136,9 @@ export interface ProjectStateWorkerInit {
   readonly directories: ProjectDirectories
   readonly executionCwd: string
   readonly predecessorPids?: readonly number[]
-  readonly controlPort: MessagePort
-  readonly executionPort: MessagePort
+  /** The one port of both request lanes, every response, every commit
+   *  notification, and every startup step. Each request names its lane. */
+  readonly port: MessagePort
 }
 
 export interface ProjectStateSessionChange {
@@ -239,12 +240,12 @@ export function boundedProjectStateSlice(query: FactQuery, maxRows: number, maxB
     || (query.positions !== undefined && query.positions.length <= maxRows)
 }
 
-export function decodeProjectStateRequest(value: unknown, lane?: ProjectStateLane): ProjectStateRequest | undefined {
+export function decodeProjectStateRequest(value: unknown): ProjectStateRequest | undefined {
   try {
     if (!(value instanceof Uint8Array) || value.byteLength > PROJECT_STATE_MAX_BYTES) return undefined
     const wire = Schema.decodeUnknownSync(WireRequestSchema, { onExcessProperty: "error" })(unpack(value))
     const request: ProjectStateRequest = { ...wire, operation: decodeProjectStatePayloads(wire.operation) }
-    checkRequestRoute(request, lane)
+    checkRequestRoute(request)
     return request
   } catch {
     return undefined
@@ -252,15 +253,15 @@ export function decodeProjectStateRequest(value: unknown, lane?: ProjectStateLan
 }
 
 /** Throws the failure of a request that typed code built and the receiver
- *  would refuse because of where it travels: a lane it does not belong to or
- *  an unbounded fact slice. Typed code builds every field, and the receiver
- *  decodes the whole request strictly, so the sender decodes nothing. */
-export function validateProjectStateRequest(request: ProjectStateRequest, lane?: ProjectStateLane): void {
-  checkRequestRoute(request, lane)
+ *  would refuse because of where it travels: a lane its operation does not
+ *  belong to or an unbounded fact slice. Typed code builds every field, and
+ *  the receiver decodes the whole request strictly, so the sender decodes
+ *  nothing. */
+export function validateProjectStateRequest(request: ProjectStateRequest): void {
+  checkRequestRoute(request)
 }
 
-function checkRequestRoute(request: ProjectStateRequest, lane: ProjectStateLane | undefined): void {
-  if (lane !== undefined && request.lane !== lane) throw new Error("lane does not match the channel lane")
+function checkRequestRoute(request: ProjectStateRequest): void {
   if (!operationBelongsToLane(request.operation.kind, request.lane)) throw new Error("operation.kind does not belong to lane")
   const operation = request.operation.kind === "execution.operation" ? request.operation.operation : request.operation
   if (operation.kind === "facts.slice" && !boundedProjectStateSlice(operation.query, operation.maxRows, operation.maxBytes)) {

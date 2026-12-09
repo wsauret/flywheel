@@ -1,7 +1,7 @@
 import { describe, expect, test, spyOn } from "bun:test"
-import { createProjectStateScheduler } from "../../../../src/orchestration/app-service/project-state/worker/project-state-worker.js"
+import { createProjectStateScheduler, serveProjectStatePort } from "../../../../src/orchestration/app-service/project-state/worker/project-state-worker.js"
 import type { ProjectStateOperation } from "../../../../src/orchestration/app-service/project-state/project-state-operation.js"
-import type { ProjectStateResult } from "../../../../src/orchestration/app-service/project-state/project-state-protocol.js"
+import { decodeProjectStateResponse, encodeProjectStateRequest, type ProjectStateRequest, type ProjectStateResult } from "../../../../src/orchestration/app-service/project-state/project-state-protocol.js"
 import { enqueue, served } from "./_project-state-worker-fixture.js"
 
 describe("project state scheduler queueing", () => {
@@ -36,6 +36,34 @@ describe("project state scheduler queueing", () => {
       "start:generation.close",
       "end:generation.close",
     ])
+  })
+
+  test("while both lanes hold work they take turns, so neither waits behind a backlog of the other", async () => {
+    const order: string[] = []
+    let gate = Promise.withResolvers<void>()
+    const scheduler = createProjectStateScheduler(async (operation) => {
+      const kind = operation.kind === "execution.operation" ? operation.operation.kind : operation.kind
+      order.push(kind === "position.capture" ? "read" : kind === "append" ? "append" : "admit")
+      if (order.length === 1) await gate.promise
+      return { result: { kind: "ok" } }
+    })
+    const read = () => enqueue(scheduler, "control", { kind: "position.capture" })
+    const append = () => enqueue(scheduler, "execution", { kind: "execution.operation", projectId: "p", generation: 1, operation: { kind: "append", item: { sessionId: "s", events: [] } } })
+    const reads = Array.from({ length: 5 }, read)
+    const committed = [append(), append(), append()]
+    reads.push(read(), read())
+    gate.resolve()
+    await Promise.all([...reads, ...committed])
+    expect(order).toEqual(["read", "append", "read", "append", "read", "append", "read", "read", "read", "read"])
+
+    order.length = 0
+    gate = Promise.withResolvers<void>()
+    const admits = Array.from({ length: 5 }, () => enqueue(scheduler, "execution", { kind: "generation.admit", projectId: "p", generation: 1 }))
+    const controls = [read(), read(), read()]
+    gate.resolve()
+    await Promise.all([...admits, ...controls])
+    expect(order).toEqual(["admit", "read", "admit", "read", "admit", "read", "admit", "admit"])
+    await scheduler.close()
   })
 
   test("serves requests without a timer, alone or behind a backlog", async () => {
@@ -105,5 +133,47 @@ describe("project state scheduler queueing", () => {
     await expect(control).resolves.toEqual({ kind: "ok" })
     await close
     expect(joined).toBe(true)
+  })
+
+  test("the request port queues each request on the lane it names in port order and refuses a request outside its lane", async () => {
+    const scheduler = createProjectStateScheduler(async () => ({ result: { kind: "ok" } }))
+    const admitted: string[] = []
+    const channel = new MessageChannel()
+    serveProjectStatePort(channel.port2, {
+      enqueue(lane, operation, admission, onServed) {
+        admitted.push(`${lane} ${operation.kind === "execution.operation" ? operation.operation.kind : operation.kind}`)
+        return scheduler.enqueue(lane, operation, admission, onServed)
+      },
+    })
+    const answered = new Map<number, string>()
+    const allAnswered = Promise.withResolvers<void>()
+    channel.port1.addEventListener("message", (event) => {
+      const response = decodeProjectStateResponse(event.data)
+      if (response) answered.set(response.id, response.result.kind)
+      if (answered.size === 7) allAnswered.resolve()
+    })
+    channel.port1.start()
+    let id = 0
+    const post = (request: Omit<ProjectStateRequest, "id">) => {
+      const encoded = encodeProjectStateRequest({ id: ++id, ...request })
+      channel.port1.postMessage(encoded, [encoded.buffer])
+    }
+    const capture = { lane: "control", operation: { kind: "position.capture" } } as const
+    // An execution operation that names the control lane is refused unanswered.
+    post({ lane: "control", operation: { kind: "generation.admit", projectId: "p", generation: 1 } })
+    for (let index = 0; index < 3; index += 1) post(capture)
+    post({ lane: "execution", operation: { kind: "execution.operation", projectId: "p", generation: 1, operation: { kind: "append", item: { sessionId: "s", events: [] } } } })
+    for (let index = 0; index < 3; index += 1) post(capture)
+    await allAnswered.promise
+    channel.port1.close()
+
+    expect(admitted).toEqual([
+      "control position.capture", "control position.capture", "control position.capture",
+      "execution append",
+      "control position.capture", "control position.capture", "control position.capture",
+    ])
+    expect(answered.has(1)).toBe(false)
+    expect(answered.get(5)).toBe("ok")
+    await scheduler.close()
   })
 })

@@ -77,15 +77,27 @@ export function createProjectStateScheduler(
   }
   let running = false
   let closing = false
+  let lastLane: ProjectStateLane = "execution"
   const joined = Promise.withResolvers<void>()
+
+  /** While both lanes hold work, they take turns; a lane alone drains. So
+   *  each lane waits at most one transaction of the other. With control
+   *  first, a continuous backlog of reads on the control lane starved a
+   *  person's message commit on the execution lane for up to 89 s. */
+  function nextLane(): ProjectStateLane | undefined {
+    const other = lastLane === "control" ? "execution" : "control"
+    if (queues[other].length > 0) return other
+    return queues[lastLane].length > 0 ? lastLane : undefined
+  }
 
   async function drain(): Promise<void> {
     if (running) return
     running = true
     try {
       for (;;) {
-        const lane: ProjectStateLane | undefined = queues.control.length > 0 ? "control" : queues.execution.length > 0 ? "execution" : undefined
+        const lane = nextLane()
         if (!lane) return
+        lastLane = lane
         const entry = queues[lane].shift()
         if (!entry) throw new Error(`project state ${lane} queue became empty before drain`)
         const startedAt = performance.now()
@@ -104,8 +116,8 @@ export function createProjectStateScheduler(
         }
         entry.onServed?.({ queueWaitMs: Math.round((startedAt - entry.queuedAt) * 10) / 10, serviceMs: durationMs(startedAt) })
         entry.resolve(served)
-        // With work still queued, let both ports deliver new control requests
-        // before selecting another transaction. With none, there is nothing to
+        // With work still queued, let the port deliver new requests before
+        // selecting another transaction. With none, there is nothing to
         // select: the drain ends and the next request starts it again at once.
         // The yield is an immediate, not a timer: Bun clamps a zero timer to
         // about one millisecond, which capped a backlog near a thousand
@@ -138,8 +150,9 @@ export function createProjectStateScheduler(
     enqueue(lane: ProjectStateLane, operation: ProjectStateOperation, admission: ProjectStateAdmission, onServed?: QueueEntry["onServed"]): Promise<ProjectStateServed> {
       return admit(lane, { kind: "operation", operation }, admission, onServed)
     },
-    /** Queues the Worker's own work behind the operations already admitted,
-     *  so it never runs beside one. */
+    /** Queues the Worker's own work behind the earlier items of its lane. It
+     *  takes turns with queued work of the other lane and never runs beside
+     *  another item. */
     schedule(lane: ProjectStateLane, run: () => Promise<void>): Promise<ProjectStateServed> {
       return admit(lane, { kind: "task", run }, { bytes: 0, units: 1 })
     },
@@ -393,9 +406,10 @@ export function createProjectStateService(ports: ProjectStateServicePorts) {
       return { kind: "failed", error: error instanceof Error ? error : new Error(errorMessage(error)) }
     }
   }
-  /** Recovers each owed session in the background, one per task, after the
-   *  operations already admitted. A write to an owed session that comes first
-   *  recovers it at once, and its task then finds nothing to do. */
+  /** Recovers each owed session in the background, one per task on the
+   *  execution lane, behind the earlier items of that lane and in turn with
+   *  control work. A write to an owed session that comes first recovers it
+   *  at once, and its task then finds nothing to do. */
   function scheduleRecoveries(): void {
     for (const sessionId of ports.owedRecoveries()) void scheduler.schedule("execution", () => ports.settleRecovery([sessionId]))
   }
@@ -429,39 +443,12 @@ export async function runProjectStateWorker(worker: WorkerSelf, init: ProjectSta
     await Log.init({ dir: init.directories.projectRoot })
     service = await createWorkerProjectStateService(init)
   } catch (error) {
-    init.controlPort.close()
-    init.executionPort.close()
+    init.port.close()
     // oxlint-disable-next-line unicorn/require-post-message-target-origin -- boundary: Bun Worker.postMessage has no target origin
     worker.postMessage(encodeProjectStateClosed(error))
     return
   }
-  const attach = (port: MessagePort, lane: ProjectStateLane) => {
-    port.addEventListener("message", (event) => {
-      const request = decodeProjectStateRequest(event.data, lane)
-      if (!request) return
-      let timing = { queueWaitMs: 0, serviceMs: 0 }
-      void service.enqueue(lane, request.operation, { bytes: event.data.byteLength, units: operationUnits(request.operation) }, served => { timing = served }).then((served) => {
-        const response: ProjectStateResponse = { id: request.id, ...served }
-        // One outbound FIFO orders all commit notifications before their acknowledgements.
-        try {
-          const encodeStartedAt = performance.now()
-          const encoded = encodeProjectStateResponse(response)
-          const encodeMs = durationMs(encodeStartedAt)
-          DebugLog.record({ type: "runtime.state.operation", payload: {
-            operation: request.operation.kind === "execution.operation" ? request.operation.operation.kind : request.operation.kind,
-            lane, ...timing, encodeMs, responseBytes: encoded.byteLength, outcome: served.result.kind,
-          } })
-          // oxlint-disable-next-line unicorn/require-post-message-target-origin -- boundary: MessagePort.postMessage has no target origin
-          init.controlPort.postMessage(encoded, [encoded.buffer])
-        } catch (error) {
-          throw new Error(`project state ${request.operation.kind} response failed: ${errorMessage(error)}`, { cause: error })
-        }
-      })
-    })
-    port.start()
-  }
-  attach(init.controlPort, "control")
-  attach(init.executionPort, "execution")
+  serveProjectStatePort(init.port, service)
   worker.addEventListener("message", (event) => {
     if (typeof event.data === "object" && event.data !== null && "flywheel" in event.data && event.data.flywheel === "state.close") {
       void service.close().then(
@@ -469,8 +456,7 @@ export async function runProjectStateWorker(worker: WorkerSelf, init: ProjectSta
         (error: unknown) => encodeProjectStateClosed(error),
       ).then(async (closed) => {
         await Log.closeGlobal()
-        init.controlPort.close()
-        init.executionPort.close()
+        init.port.close()
         // oxlint-disable-next-line unicorn/require-post-message-target-origin -- boundary: Bun Worker.postMessage has no target origin
         worker.postMessage(closed)
       })
@@ -478,10 +464,41 @@ export async function runProjectStateWorker(worker: WorkerSelf, init: ProjectSta
   })
 }
 
+/** Queues each request that arrives on `port` on the lane it names, in the
+ *  order the port delivers them, and answers each on the same port. A frame
+ *  that does not decode, or whose operation does not belong to its lane, is
+ *  dropped unanswered. */
+export function serveProjectStatePort(port: MessagePort, service: Pick<ReturnType<typeof createProjectStateService>, "enqueue">): void {
+  port.addEventListener("message", (event) => {
+    const request = decodeProjectStateRequest(event.data)
+    if (!request) return
+    const { lane } = request
+    let timing = { queueWaitMs: 0, serviceMs: 0 }
+    void service.enqueue(lane, request.operation, { bytes: event.data.byteLength, units: operationUnits(request.operation) }, served => { timing = served }).then((served) => {
+      const response: ProjectStateResponse = { id: request.id, ...served }
+      // One outbound FIFO orders all commit notifications before their acknowledgements.
+      try {
+        const encodeStartedAt = performance.now()
+        const encoded = encodeProjectStateResponse(response)
+        const encodeMs = durationMs(encodeStartedAt)
+        DebugLog.record({ type: "runtime.state.operation", payload: {
+          operation: request.operation.kind === "execution.operation" ? request.operation.operation.kind : request.operation.kind,
+          lane, ...timing, encodeMs, responseBytes: encoded.byteLength, outcome: served.result.kind,
+        } })
+        // oxlint-disable-next-line unicorn/require-post-message-target-origin -- boundary: MessagePort.postMessage has no target origin
+        port.postMessage(encoded, [encoded.buffer])
+      } catch (error) {
+        throw new Error(`project state ${request.operation.kind} response failed: ${errorMessage(error)}`, { cause: error })
+      }
+    })
+  })
+  port.start()
+}
+
 async function createWorkerProjectStateService(init: ProjectStateWorkerInit) {
   const report = (reached: StartupReached): void => {
     // oxlint-disable-next-line unicorn/require-post-message-target-origin -- boundary: MessagePort.postMessage has no target origin
-    init.controlPort.postMessage(encodeProjectStateStartupStep(reached))
+    init.port.postMessage(encodeProjectStateStartupStep(reached))
   }
   let prepared: WorkspaceStatePreparation | undefined
   let runtime: LocalEventStoreRuntime | undefined
@@ -544,11 +561,11 @@ async function createWorkerProjectStateService(init: ProjectStateWorkerInit) {
       onStored: store.onStored,
       notifyStored: (events) => {
         // oxlint-disable-next-line unicorn/require-post-message-target-origin -- boundary: MessagePort.postMessage has no target origin
-        init.controlPort.postMessage(encodeProjectStateStored(events))
+        init.port.postMessage(encodeProjectStateStored(events))
       },
       notifySessionChange: (change) => {
         // oxlint-disable-next-line unicorn/require-post-message-target-origin -- boundary: MessagePort.postMessage has no target origin
-        init.controlPort.postMessage(encodeProjectStateSessionChange(change))
+        init.port.postMessage(encodeProjectStateSessionChange(change))
       },
       close: async () => {
         try {

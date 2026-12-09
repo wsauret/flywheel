@@ -348,7 +348,7 @@ export function createProjectStateClient(
     if (!available) return Promise.reject(new ProjectStateUnavailableError("worker closed"))
     const outbound = transport.prepare?.({ id: nextId, lane, operation }) ?? { id: nextId, lane, operation }
     try {
-      validateProjectStateRequest(outbound, outbound.lane)
+      validateProjectStateRequest(outbound)
     } catch (error) {
       return Promise.resolve(answer({ result: { kind: "refused", reason: "invalid", message: errorMessage(error) } }))
     }
