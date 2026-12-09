@@ -1,0 +1,58 @@
+src/infra/diagnostics/diagnostics-registry.ts
+  h_4b47e9e4a8b456 273-276
+src/orchestration/modules/provider-claude-agent-sdk/agent-host/agent-bridge.ts
+  h_4b47e9e4a8b456 292-293
+src/orchestration/modules/provider-claude-agent-sdk/agent-host/host-gate.ts
+  h_4b47e9e4a8b456 44-45,77-80,115-117,257-270
+src/orchestration/modules/provider-claude-agent-sdk/agent-host/host-plugin/hooks/register.js.txt
+  h_4b47e9e4a8b456 21-32,46-50,74
+src/orchestration/modules/provider-claude-agent-sdk/agent-host/host.ts
+  h_4b47e9e4a8b456 274,412-413,418-421,682
+src/orchestration/modules/provider-claude-agent-sdk/agent-host/hosted-requests.ts
+  h_4b47e9e4a8b456 2,6-7,13-15,17-32,52-56,121-128,131-134,157-159,181-204,209,219-220,222-235,238-241,244-247,273-276,298-303,306,309-310,312,379-380,387,403-409,414-418,486
+src/orchestration/modules/provider-claude-agent-sdk/bridge/bridge-state.ts
+  h_4b47e9e4a8b456 239-242,285-286
+src/orchestration/modules/provider-claude-agent-sdk/bridge/bridge.ts
+  h_4b47e9e4a8b456 27,32,506,641-642,646-647,684,735-739
+src/orchestration/modules/provider-claude-agent-sdk/engine/query-launcher.ts
+  h_4b47e9e4a8b456 78
+src/orchestration/modules/provider-claude-agent-sdk/engine/service-requests.ts
+  h_4b47e9e4a8b456 3,75-84
+src/orchestration/modules/provider-claude-agent-sdk/engine/stderr-signals.ts
+  h_4b47e9e4a8b456 21-24,123-133,253-254,377-378,457-464,467-469,472-476,481-482,492-493,496,499
+src/orchestration/modules/provider-claude-agent-sdk/engine/step-gate-plugin/hooks/register.js.txt
+  h_4b47e9e4a8b456 11-13,15-16,19-30,36-41,47
+src/orchestration/modules/provider-claude-agent-sdk/engine/step-gate.ts
+  h_4b47e9e4a8b456 7,64-67,72-74,100-102,195-196,198,202,204-211,251-256
+src/orchestration/modules/provider-claude-agent-sdk/query/in-place-check.ts
+  h_4b47e9e4a8b456 146
+tests/unit/orchestration/modules/provider-claude-agent-sdk/agent-host/agent-bridge.test.ts
+  h_4b47e9e4a8b456 27,338-340,347,386-397
+tests/unit/orchestration/modules/provider-claude-agent-sdk/agent-host/host-gate.test.ts
+  h_4b47e9e4a8b456 12-14,33,35,38,146-170,181,185,199-215
+tests/unit/orchestration/modules/provider-claude-agent-sdk/agent-host/host.test.ts
+  h_4b47e9e4a8b456 129,141,246,368,381,402,415,429
+tests/unit/orchestration/modules/provider-claude-agent-sdk/agent-host/hosted-requests.test.ts
+  h_4b47e9e4a8b456 20,22,27-28,279-286,299,303-383
+tests/unit/orchestration/modules/provider-claude-agent-sdk/bridge/bridge.test.ts
+  h_4b47e9e4a8b456 13,281-291
+tests/unit/orchestration/modules/provider-claude-agent-sdk/engine/query-launcher.test.ts
+  h_4b47e9e4a8b456 74,135
+tests/unit/orchestration/modules/provider-claude-agent-sdk/engine/service-requests.test.ts
+  h_4b47e9e4a8b456 83-99
+tests/unit/orchestration/modules/provider-claude-agent-sdk/engine/stderr-signals.test.ts
+  h_4b47e9e4a8b456 80,88,91-93
+tests/unit/orchestration/modules/provider-claude-agent-sdk/engine/step-gate.test.ts
+  h_4b47e9e4a8b456 26-27,129-167
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e5753c8eef731057f4ad817a11fb902db14904ab",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
