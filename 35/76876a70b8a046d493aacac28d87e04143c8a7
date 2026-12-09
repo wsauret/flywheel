@@ -1,0 +1,18 @@
+src/orchestration/session/runtime-facts/budget-projection.ts
+  h_4b47e9e4a8b456 65-69
+src/orchestration/workflow-host/member-totals.ts
+  h_4b47e9e4a8b456 3,9,187-190,375-380,388-403,405-413,415-416,421-449,451-452,454-458,460-476,483,532,536,538-547,549,552-553
+tests/unit/orchestration/workflow-host/member-totals.test.ts
+  h_4b47e9e4a8b456 3,6,50-86,88,92-93,96-143,146-152
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3576876a70b8a046d493aacac28d87e04143c8a7",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
