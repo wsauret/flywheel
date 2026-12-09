@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import type { JsonValue } from "../../../../infra/providers/auth/bounded-json.js";
 import { DebugLog } from "../../../../infra/diagnostics/debug-log.js";
 import { asRecord } from "../../../../infra/guards/record.js";
-import { ProviderRequestValidationError } from "../../../agent-runtime/llm/errors.js";
+import { LlmStreamError, ProviderRequestValidationError } from "../../../agent-runtime/llm/errors.js";
 import { CLAUDE_AGENT_SDK_LABEL } from "../names.js";
 import pluginManifest from "./step-gate-plugin/plugin.json" with { type: "json" };
 import pluginHooks from "./step-gate-plugin/hooks/hooks.json" with { type: "json" };
@@ -61,12 +61,17 @@ export interface StepGate {
   /** Answers one ask of the hook: true for the step that the armed admission is for, which uses it up, and false
    *  otherwise. A replayed turn start's step uses its admission up and is refused without a report. */
   ask(step: StepAsk): boolean;
+  /** The hook reports that `step` sent nothing after it asked, because it could not read the gate's answer, such as one
+   *  that came after the engine's fetch timeout. A report of the last admitted step reaches `onUnsent`; any other report
+   *  changes nothing. */
+  unsent(step: StepAsk): void;
   /** Refuses every later ask. */
   close(): void;
 }
 
-/** Builds the admission of one query. `onRefused` hears each refused step; it must return at once. */
-export function createStepGate(onRefused: (step: StepAsk) => void): StepGate {
+/** Builds the admission of one query. `onRefused` hears each refused step and `onUnsent` each admitted step that sent
+ *  nothing (`StepGate.unsent`); both must return at once. */
+export function createStepGate(onRefused: (step: StepAsk) => void, onUnsent: (step: StepAsk) => void): StepGate {
   let admission: StepAdmission | undefined;
   let closed = false;
   let admitted: StepAsk | undefined;
@@ -91,6 +96,9 @@ export function createStepGate(onRefused: (step: StepAsk) => void): StepGate {
       }
       onRefused(step);
       return false;
+    },
+    unsent(step) {
+      if (admitted !== undefined && step.turnId === admitted.turnId && step.index === admitted.index) onUnsent(step);
     },
     close() {
       closed = true;
@@ -184,15 +192,23 @@ export function servePluginGate(gate: PluginGate): PluginGateServer {
 
 /**
  * Serves the step gate of one query (`servePluginGate`). The hook's request is a JSON object with a string `turnId`
- * and a numeric `index` and `messageCount`.
+ * and a numeric `index` and `messageCount`: at `/step` it asks for the step's admission, and at `/unsent` it reports
+ * that the step sent nothing (`StepGate.unsent`).
  */
-export function serveStepGate(gate: Pick<StepGate, "ask">): PluginGateServer {
+export function serveStepGate(gate: Pick<StepGate, "ask" | "unsent">): PluginGateServer {
   return servePluginGate({
     prefix: "step-gate-", files: STEP_GATE_PLUGIN_FILES,
     onRejected: (bytes) => { DebugLog.record({ type: "provider.claude_sdk.step_gate.rejected", payload: { bytes } }); },
-    answer: (_path, body) => {
+    answer: (path, body) => {
       const step = stepAsk(body);
-      return step === undefined ? undefined : { admit: gate.ask(step) };
+      if (step === undefined) return undefined;
+      switch (path) {
+        case "/step": return { admit: gate.ask(step) };
+        case "/unsent":
+          gate.unsent(step);
+          return {};
+        default: return undefined;
+      }
     },
   });
 }
@@ -231,4 +247,10 @@ export function stepGateFailure(fault: StepGateFault, plugin: string = STEP_GATE
       : `the Claude CLI's ${plugin} plugin could not reach Flywheel's step gate, so it refused every model request. `
         + "A sandbox that blocks Unix domain sockets, or a temporary directory path that is too long for a socket, stops the plugin's hook.";
   return new ProviderRequestValidationError(CLAUDE_AGENT_SDK_LABEL, reason);
+}
+
+/** The failure of a request whose admitted step the plugin refused by itself after it asked the gate, such as when the
+ *  gate's answer came after the engine's fetch timeout. The request reached no service, so a retry sends it again. */
+export function stepUnsentFailure(): LlmStreamError {
+  return new LlmStreamError("The Claude CLI's step gate plugin sent no request for the admitted step", "transient");
 }

@@ -24,12 +24,12 @@ import type { EngineObserver } from "../engine/observed-engine.js";
 import { queueIterable } from "../engine/queue-iterable.js";
 import { planRequest, type QueryState, type StartPlan } from "../query/request-plan.js";
 import { cliFailure, cliResendFailure, readSdkMessage, type CliErrorReport, type CliTurnResult, type SdkInput } from "../query/sdk-events.js";
-import { decidedAtTurnEnd, serviceRequests, wireFailure, wireKind } from "../engine/service-requests.js";
+import { decidedAtTurnEnd, provenRules, serviceRequests, wireFailure, wireKind } from "../engine/service-requests.js";
 import { bridgeSessionId } from "../engine/session-id.js";
 import {
   countBySource, recordLateRequests, silentDebugOutputFailure, type StderrSignal, type StoppedQuery,
 } from "../engine/stderr-signals.js";
-import { createStepGate, STEP_GATE_PLUGIN, stepGateFailure, type StepGateFault } from "../engine/step-gate.js";
+import { createStepGate, STEP_GATE_PLUGIN, stepGateFailure, stepUnsentFailure, type StepGateFault } from "../engine/step-gate.js";
 import { cliKeyOrder, removeTranscript, sessionLocks, transcriptFiles, transcriptRows, userRowIds, writeTranscript, type WrittenTranscript } from "../engine/transcript.js";
 
 /** How long a failed request waits for the CLI's error report and turn result before it fails without them. */
@@ -503,7 +503,7 @@ export function makeBridge(config: BridgeConfig): Effect.Effect<(window: Admitte
       const unlock = yield* Effect.try({ try: () => locks.hold(sessionId), catch: asError }).pipe(Effect.onError(() => Scope.close(scope, Exit.void)));
       yield* Scope.addFinalizer(scope, Effect.sync(unlock));
       if (!use.reserve) fixLifetime(sessionId);
-      const stepGate = createStepGate((step) => { offer({ kind: "step-refused", query: id, sessionId, step }); });
+      const stepGate = createStepGate((step) => { offer({ kind: "step-refused", query: id, sessionId, step }); }, () => { offer({ kind: "step-unsent", query: id }); });
       const acks = createReplayAcks();
       const usage = usageReports({ extraUsage: config.extraUsage, reportsExtraUsage: config.reportsExtraUsage(), sessionId, markQuotaExhausted: config.markQuotaExhausted, onStop: config.onExtraUsageStop, recordUsage: config.recordUsage });
       // The answer to a replayed row settles its wait in the reader, and a usage report reaches the guard as it
@@ -638,15 +638,13 @@ export function makeBridge(config: BridgeConfig): Effect.Effect<(window: Admitte
      * model request of the chat's engine is its main loop's, so the failure of a complete main-loop model record is
      * the open request's answer. An answer of any other record is recorded and fails nothing. An error body that no
      * record takes means that the engine's debug output is not the format that the bridge reads, so its version
-     * serves nothing more.
+     * serves nothing more, unless the version joined a body before (`SilentVersions.drifted`): the turn's result then
+     * ends the request.
      */
     const onServiceRequest = (live: LiveQuery, line: Parameters<LiveQuery["requests"]["read"]>[0]) => Effect.gen(function* () {
       const event = live.requests.read(line);
-      if (event?.kind === "unjoinable") {
-        if (live.cliVersion === undefined) return;
-        config.silentVersions.drifted(live.sessionId, live.cliVersion, "body-unjoined");
-        return yield* refuseSilent(live, live.cliVersion);
-      }
+      if (live.cliVersion !== undefined) config.silentVersions.proved(live.cliVersion, provenRules(line, event));
+      if (event?.kind === "unjoinable") return live.cliVersion !== undefined && config.silentVersions.drifted(live.sessionId, live.cliVersion, "body-unjoined") ? yield* refuseSilent(live, live.cliVersion) : undefined;
       // A new main-loop model request starts a new answer.
       if (event?.kind === "opened" && event.request.agent === undefined && event.request.model) live.answer = undefined;
       if (event?.kind !== "failed") return;
@@ -683,7 +681,7 @@ export function makeBridge(config: BridgeConfig): Effect.Effect<(window: Admitte
         case "request-line":
           if (event.request.model) live.requestLines.push({ source: event.request.source, arrivedIn: live.phase.kind, endedWith: live.endedWith });
           return;
-        case "request-unread":
+        case "request-unread": case "engine-error":
           return;
         case "sdk-end": {
           if (live.launched.process.cannotStart()) {
@@ -734,6 +732,11 @@ export function makeBridge(config: BridgeConfig): Effect.Effect<(window: Admitte
           if (openRequest(live)?.id !== input.request) return;
           return yield* stopLive(live, { reason: "abort", rule: input.source }, { turnActive: turnActive(live), poisoned: true, error: asError(input.reason) });
         }
+        case "step-unsent":
+          // The plugin refused the admitted step by itself, such as after its fetch timeout, so the request reached no
+          // service. A retry or failover sends it again; a report that comes after the turn result finds no request.
+          if (input.query !== live.id || live.phase.kind !== "awaiting") return;
+          return yield* stopLive(live, { reason: "step-gate", rule: "step-unsent", evidence: live.launched.stepGateEvidence() }, { turnActive: turnActive(live), poisoned: true, error: stepUnsentFailure() });
         case "timer": {
           if (input.query !== live.id || input.armed !== live.armed) return;
           live.timer = undefined;

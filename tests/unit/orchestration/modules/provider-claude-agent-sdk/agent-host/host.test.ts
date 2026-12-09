@@ -126,7 +126,7 @@ describe("the shared agent host", () => {
     const agentId = "a0000000000000001";
     emit(cliInit({ session_id: host.sessionId, claude_code_version: "2.1.999", plugins: [{ name: AGENT_HOST_PLUGIN, path: "/plugins/agent-host" }] }));
     await Bun.sleep(1);
-    await host.admit(agentId, {}, { item: () => {}, done: () => {} });
+    await host.admit(agentId, {}, { item: () => {}, done: () => {}, unsent: () => {} });
     expect(await ask("/step", { turnId: "t", index: 0, messageCount: 1, agentId })).toMatchObject({ admit: true });
     stderr([
       ...sentBlock("log_1"), ...responseBlock("error", 404, { "request-id": "req_1" }, "log_1"),
@@ -138,7 +138,7 @@ describe("the shared agent host", () => {
     expect(payloads("provider.claude_sdk.debug_output.silent")).toEqual([{ sessionId: host.sessionId, cliVersion: "2.1.999", rule: "agent-header-missing" }]);
     // A chat bridge on the same version refuses to serve too.
     expect(versions.check({ sessionId: "chat", cliVersion: "2.1.999", admitted: 0, requestLines: [] })).toBe("2.1.999");
-    await expect(host.admit(agentId, {}, { item: () => {}, done: () => {} })).rejects.toThrow(ProviderRequestValidationError);
+    await expect(host.admit(agentId, {}, { item: () => {}, done: () => {}, unsent: () => {} })).rejects.toThrow(ProviderRequestValidationError);
     expect(await closedRecord()).toMatchObject([{ sessionId: host.sessionId, reason: "debug-output" }]);
 
     const next = fakeEngineHost({ silentVersions: versions });
@@ -243,7 +243,7 @@ describe("the shared agent host", () => {
     const opus = "a0000000000000002";
     const sonnet = "a0000000000000003";
     for (const agentId of [fable, opus, sonnet]) {
-      await engine.host.admit(agentId, {}, { item: () => {}, done: () => {} });
+      await engine.host.admit(agentId, {}, { item: () => {}, done: () => {}, unsent: () => {} });
       expect(await engine.ask("/step", { turnId: `t-${agentId}`, index: 0, messageCount: 1, agentId })).toMatchObject({ admit: true });
     }
     let logs = 0;
@@ -365,7 +365,7 @@ describe("the shared agent host's usage guard", () => {
   const PLUGIN = { plugins: [{ name: AGENT_HOST_PLUGIN, path: "/plugins/agent-host" }] };
   /** Admits one step of `agentId` and answers it with a complete response. */
   async function servedStep(engine: ReturnType<typeof fakeEngineHost>, agentId: string, index: number) {
-    await engine.host.admit(agentId, {}, { item: () => {}, done: () => {} });
+    await engine.host.admit(agentId, {}, { item: () => {}, done: () => {}, unsent: () => {} });
     expect(await engine.ask("/step", { turnId: "t", index, messageCount: index + 1, agentId })).toMatchObject({ admit: true });
     await engine.ask("/item", { agentId, item: { kind: "stop", stopReason: "tool_use", usage: null } });
   }
@@ -378,7 +378,7 @@ describe("the shared agent host's usage guard", () => {
     // The engine's output ends without the report that the response owes.
     engine.end();
 
-    await expect(engine.host.admit(agentId, {}, { item: () => {}, done: () => {} })).rejects.toThrow("sent no usage report");
+    await expect(engine.host.admit(agentId, {}, { item: () => {}, done: () => {}, unsent: () => {} })).rejects.toThrow("sent no usage report");
     expect(engine.usageStops).toMatchObject([{ evidence: "unreported" }]);
     await engine.host.close("lifetime-end");
   });
@@ -399,7 +399,7 @@ describe("the shared agent host's usage guard", () => {
     engine.emit(cliInit({ session_id: engine.host.sessionId, ...PLUGIN }));
     await streamingDispatcher(engine);
 
-    const admitted = engine.host.admit("a0000000000000001", {}, { item: () => {}, done: () => {} }).then(() => "admitted");
+    const admitted = engine.host.admit("a0000000000000001", {}, { item: () => {}, done: () => {}, unsent: () => {} }).then(() => "admitted");
     expect(await Promise.race([admitted, Bun.sleep(25).then(() => "held")])).toBe("admitted");
     expect(engine.usageStops).toEqual([]);
     await engine.host.close("lifetime-end");
@@ -412,7 +412,7 @@ describe("the shared agent host's usage guard", () => {
     // The dispatcher asks for its next step only after its response ended, so the response's report is owed.
     const next = engine.ask("/step", { turnId: "frame", index: 1, messageCount: 3, agentId: null });
     await Bun.sleep(5);
-    const admissions = ["a0000000000000001", "a0000000000000002"].map((agentId) => engine.host.admit(agentId, {}, { item: () => {}, done: () => {} }).then(() => undefined, (error: unknown) => error));
+    const admissions = ["a0000000000000001", "a0000000000000002"].map((agentId) => engine.host.admit(agentId, {}, { item: () => {}, done: () => {}, unsent: () => {} }).then(() => undefined, (error: unknown) => error));
     engine.emit(rateLimitReport({ status: "allowed", resetsAt: 1_791_540_527, rateLimitType: "five_hour", overageStatus: "allowed", isUsingOverage: true }));
 
     expect(await next).toEqual({ admit: false });
@@ -426,7 +426,7 @@ describe("the shared agent host's usage guard", () => {
     const engine = fakeEngineHost({ extraUsage: "refuse" });
     engine.emit(cliInit({ session_id: engine.host.sessionId, ...PLUGIN }));
     await servedStep(engine, "a0000000000000001", 0);
-    const admissions = ["a0000000000000001", "a0000000000000002"].map((agentId) => engine.host.admit(agentId, {}, { item: () => {}, done: () => {} }).then(() => undefined, (error: unknown) => error));
+    const admissions = ["a0000000000000001", "a0000000000000002"].map((agentId) => engine.host.admit(agentId, {}, { item: () => {}, done: () => {}, unsent: () => {} }).then(() => undefined, (error: unknown) => error));
     engine.end();
 
     for (const failure of await Promise.all(admissions)) expect(failure).toBeInstanceOf(QuotaExhaustedError);

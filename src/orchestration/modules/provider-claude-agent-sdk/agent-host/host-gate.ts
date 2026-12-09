@@ -41,6 +41,8 @@ export interface AgentStepSink {
   item(item: HostStepItem): void;
   /** The step's response ended, with its stop chunk or without it. */
   done(): void;
+  /** The engine sent no request for the step: the plugin refused it after it asked the gate. */
+  unsent(): void;
 }
 
 /** What the gate states for an admitted step: its effort, or none for a model without efforts, and, for a coordinator
@@ -72,7 +74,10 @@ interface RefusedHostStep {
  * after the SendMessage results, both with the dispatcher's values, and the step 2 that answers a call of step 1 that
  * the host denied (`denied`), and refuses every other main-thread step.
  * A hosted agent's step is admitted only while the agent holds an unused admission, and that step's chunks go to the
- * admission's sink. Every refused step answers as the empty refusal: no text, no tool use, no stop reason.
+ * admission's sink. Every refused step answers as the empty refusal: no text, no tool use, no stop reason. The plugin
+ * also refuses a step by itself when it cannot read the gate's answer, such as one that came after its fetch timeout,
+ * and then reports that it sent nothing (`/unsent`): the agent's admitted step ends at once, and an answer that the
+ * gate has not given yet refuses the step.
  */
 export interface HostGate {
   /** A fresh nonce for the next dispatch frame, which the frame's text carries. The gate keeps the frame's record
@@ -107,6 +112,9 @@ export interface HostGateHooks {
   dispatcherAsked(nonce: string): void;
   /** The gate admitted a step of the agent, which now sends its one request. */
   agentAdmitted(agentId: string): void;
+  /** The plugin refused the agent's step after it asked the gate, so the engine sent no request for it. `counted`
+   *  states that the gate had already reported the step's admission (`agentAdmitted`). */
+  agentUnsent(agentId: string, counted: boolean): void;
   refused(step: RefusedHostStep): void;
   /** Settles the usage report that a complete response of the engine owes before a step sends. Resolves false when the
    *  host's usage guard stopped the account, so the step is refused. */
@@ -244,6 +252,20 @@ export function createHostGate(hooks: HostGateHooks): HostGate {
         }
         case "/done": {
           streamingSink(body)?.done();
+          return {};
+        }
+        case "/unsent": {
+          const agentId = body?.["agentId"];
+          if (typeof agentId !== "string") return undefined;
+          // The admission streams when the gate answered before the plugin gave up on the answer; otherwise the step's
+          // ask still waits for the host's settlement, which then refuses it.
+          const open = admissions.get(agentId);
+          if (open === undefined || !open.used || open.closed) return {};
+          open.closed = true;
+          const counted = streaming.get(agentId) === open;
+          if (counted) streaming.delete(agentId);
+          hooks.agentUnsent(agentId, counted);
+          open.sink.unsent();
           return {};
         }
         default:

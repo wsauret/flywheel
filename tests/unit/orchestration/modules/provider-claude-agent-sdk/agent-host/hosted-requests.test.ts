@@ -17,12 +17,14 @@ const RATE_LIMITED = (requestId: string) => `{"type":"error","error":{"type":"ra
 const statusLine = (logId: string, requestId: string, status: number) =>
   `[Anthropic SDK INFO] [${logId}, request-id: "${requestId}"] post http://127.0.0.1:1/v1/messages?beta=true failed with status ${status} in 1ms - error; not retryable`;
 
-function host(version = "2.1.306", recordBoundMs = 10) {
+function host(version = "2.1.306", recordBoundMs = 10, versions = silentVersions()) {
   let served = 0;
-  const requests = hostedRequests({ sessionId: "host-session", silentVersions: silentVersions(), cliVersion: () => version, recordBoundMs, dispatcherServed: () => { served += 1; } });
+  const requests = hostedRequests({ sessionId: "host-session", silentVersions: versions, cliVersion: () => version, recordBoundMs, dispatcherServed: () => { served += 1; } });
   const read = debugLineReader((line) => { requests.read(line); });
   return { requests, served: () => served, write: (lines: readonly string[]) => { for (const line of lines) read(line); } };
 }
+
+const NO_CREDENTIAL = "2026-12-08T10:00:00.000Z [ERROR] API error (attempt 1/11): Could not resolve authentication method. Expected either apiKey or authToken to be set.";
 
 const failureOf = (error: Error) => normalizeProviderAttemptFailure(classifyAnthropicError(error)).failure;
 
@@ -274,6 +276,14 @@ describe("the service requests of an agent host's engine", () => {
     const missing = await requests.failure(A);
     expect(missing).toBeInstanceOf(ProviderRequestValidationError);
     expect(missing.message).toContain("The Claude engine 2.1.999");
+    // A main-loop request that no frame asked for came while the step waited, and the version never wrote an agent's
+    // header, so the block is the step's request without its header.
+    expect(payloads("provider.claude_sdk.host.step_unsent")).toEqual([{ sessionId: "host-session", agentId: A, reason: "unknown", cliVersion: "2.1.999", versionSilent: true }]);
+    // A version that never wrote a request block that the reader could read is silent too.
+    const unread = host("2.1.997");
+    unread.requests.admitted(A);
+    unread.write([NO_CREDENTIAL]);
+    expect(await unread.requests.failure(A)).toBeInstanceOf(ProviderRequestValidationError);
 
     const unjoined = host("2.1.998");
     unjoined.requests.admitted(A);
@@ -286,7 +296,89 @@ describe("the service requests of an agent host's engine", () => {
     expect(await unjoined.requests.failure(A)).toBeInstanceOf(ProviderRequestValidationError);
     expect(payloads("provider.claude_sdk.debug_output.silent")).toEqual([
       { sessionId: "host-session", cliVersion: "2.1.999", rule: "agent-header-missing" },
+      { sessionId: "host-session", cliVersion: "2.1.997", rule: "request-unrecorded" },
       { sessionId: "host-session", cliVersion: "2.1.998", rule: "body-unjoined" },
     ]);
+  });
+
+  test("on a version that wrote readable answers and joined bodies before, a body that joins no record and a response block longer than the reader reads fail only their own step, and the version serves on", async () => {
+    const versions = silentVersions();
+    const { requests, write } = host("2.1.332", 10, versions);
+    requests.admitted(A);
+    write([...sentBlock("log_0", { agent: A }), ...responseBlock("error", 404, { "request-id": "req_0" }, "log_0"), apiErrorLine(404, MODEL_REFUSED("req_0"))]);
+    expect(await requests.failure(A)).toMatchObject({ requestID: "req_0" });
+
+    // Two agents' gateway errors whose body names no request id, so the body joins neither record.
+    requests.admitted(A);
+    requests.admitted(B);
+    write([
+      ...sentBlock("log_a", { agent: A }), ...sentBlock("log_b", { agent: B }),
+      ...responseBlock("error", 502, { "request-id": "req_a" }, "log_a"), ...responseBlock("error", 502, { "request-id": "req_b" }, "log_b"),
+      apiErrorLine(502, '{"type":"error","error":{"type":"api_error","message":"bad gateway"}}'),
+    ]);
+    expect(await requests.failure(A)).toMatchObject({ status: 502, requestID: "req_a" });
+    requests.admitted(A);
+    const headers = Object.fromEntries(Array.from({ length: 70 }, (_, index) => [`x-extra-${String(index)}`, "v"]));
+    write([...sentBlock("log_c", { agent: A }), ...responseBlock("error", 529, headers, "log_c")]);
+    const cut = await requests.failure(A);
+
+    expect(cut).toBeInstanceOf(LlmStreamError);
+    expect(cut).toMatchObject({ kind: "transient" });
+    expect(versions.has("2.1.332")).toBe(false);
+    expect(payloads("provider.claude_sdk.debug_output.silent")).toEqual([]);
+  });
+
+  test("an admitted step that no record took, on a version that already wrote a record of an admitted agent, sent nothing: it fails as transient with the engine's error kind recorded, the version serves on in every engine of the process, and the step's admission returns", async () => {
+    const versions = silentVersions();
+    const proving = host("2.1.332", 10, versions);
+    proving.requests.admitted(A);
+    proving.write([...sentBlock("log_1", { agent: A }), ...responseBlock("error", 404, { "request-id": "req_1" }, "log_1"), apiErrorLine(404, MODEL_REFUSED("req_1"))]);
+    expect(await proving.requests.failure(A)).toMatchObject({ requestID: "req_1" });
+
+    // Another engine of the same version fails a step by itself before it sends, as without a credential.
+    const { requests, write } = host("2.1.332", 10, versions);
+    requests.admitted(B);
+    write([NO_CREDENTIAL]);
+    const unsent = await requests.failure(B);
+
+    expect(unsent).toBeInstanceOf(LlmStreamError);
+    expect(unsent).toMatchObject({ kind: "transient" });
+    expect(versions.has("2.1.332")).toBe(false);
+    expect(payloads("provider.claude_sdk.debug_output.silent")).toEqual([]);
+    expect(payloads("provider.claude_sdk.host.step_unsent")).toEqual([{ sessionId: "host-session", agentId: B, reason: "engine-error", engineError: "authentication-unresolved", cliVersion: "2.1.332", versionSilent: false }]);
+    // The unsent step left no admission behind: a block of B before its next admission is hidden, and the next step's
+    // record is its own.
+    write(sentBlock("log_late", { agent: B }));
+    requests.admitted(B);
+    write([...sentBlock("log_2", { agent: B }), ...responseBlock("error", 429, { "request-id": "req_2", "retry-after": "17" }, "log_2"), apiErrorLine(429, RATE_LIMITED("req_2"))]);
+    expect(await requests.failure(B)).toMatchObject({ requestID: "req_2", status: 429 });
+    expect(requests.takeHidden(B)).toEqual([{ source: "agent-host-agent" }]);
+  });
+
+  test("a dispatcher's readable record proves the version too, so the host's first hosted step that sends nothing fails as transient; an engine error while another request is in flight names no step", async () => {
+    const versions = silentVersions();
+    const { requests, write } = host("2.1.333", 10, versions);
+    requests.frameOpened("n1");
+    write([...sentBlock("log_d"), ...responseBlock("start", 200, { "request-id": "req_d" }, "log_d")]);
+    requests.frameEnded("n1");
+    requests.admitted(A);
+    requests.admitted(B);
+    // B's request is in flight when a connection error that names no request comes.
+    write([...sentBlock("log_b", { agent: B }), "2026-12-08T10:00:00.000Z [ERROR] API error (attempt 1/11): Connection error."]);
+    const unsent = await requests.failure(A);
+
+    expect(unsent).toMatchObject({ kind: "transient" });
+    expect(versions.has("2.1.333")).toBe(false);
+    expect(payloads("provider.claude_sdk.host.step_unsent")).toEqual([{ sessionId: "host-session", agentId: A, reason: "unknown", cliVersion: "2.1.333", versionSilent: false }]);
+  });
+
+  test("a step that the plugin refused after the gate counted its admission returns the admission and is recorded as refused by the gate, so a request block of the agent that comes later is a hidden request", () => {
+    const { requests, write } = host();
+    requests.admitted(A);
+    requests.unsent(A, true);
+    write(sentBlock("log_1", { agent: A }));
+
+    expect(requests.takeHidden(A)).toEqual([{ source: "agent-host-agent" }]);
+    expect(payloads("provider.claude_sdk.host.step_unsent")).toEqual([{ sessionId: "host-session", agentId: A, reason: "gate-refused", cliVersion: "2.1.306", versionSilent: false }]);
   });
 });

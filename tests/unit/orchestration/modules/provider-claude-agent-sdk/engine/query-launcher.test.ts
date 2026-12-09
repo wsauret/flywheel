@@ -71,7 +71,7 @@ function launchInput(overrides: Partial<QueryLaunch> = {}): QueryLaunch {
     prompt: noInput(),
     systemPrompt: ["Flywheel system prompt"],
     mcpServer: new McpServer({ name: "runtime", version: "0.0.0" }),
-    stepGate: createStepGate(() => {}),
+    stepGate: createStepGate(() => {}, () => {}),
     tools: [{ name: "read", description: "Reads a file." }, { name: "bash", description: "x".repeat(3_000) }],
     cwd: "/work/project",
     session: { kind: "fresh", id: bridgeSessionId() },
@@ -132,7 +132,7 @@ describe("the bridge query launcher", () => {
   test("loads its own copy of the step gate plugin through the documented plugins option, and the hook reaches the query's gate on a private socket until the query closes", async () => {
     const recorded = recordingQuery();
     const asks: StepAsk[] = [];
-    const stepGate = createStepGate((step) => { asks.push(step); });
+    const stepGate = createStepGate((step) => { asks.push(step); }, () => {});
     stepGate.arm("turn-start");
     const launched = trackedLauncher(launcherConfig(), recorded.sdkQuery)(launchInput({ stepGate }));
     const [options] = recorded.options;

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { temporaryDirectories } from "../../../../../helpers/directories.js";
 import {
   A1, A2, admittedStart, answers, apiErrorLine, assistantError, callHandler, cliInit, concurrentsRejected, ENVELOPE, event, extendedWindowRefused, forwardDiagnostics, GENERIC_USAGE_LIMIT_TEXT, includedReport, init, logLines, messageStart, messageStop, MODEL_REQUEST_LINE, parked,
-  modelRequest, payloads, ping, R1, rateLimitReport, records, refused, request, responseBlock, send, settle, STEP, stopReason, text, toolUse, turnDone, turnResult, U1, U1_WITH_ENVIRONMENT, U2, until, withBridge, type FakeQuery, originsOf,
+  modelRequest, payloads, ping, R1, rateLimitReport, records, refused, request, REQUEST_STEP, responseBlock, send, settle, STEP, stopReason, text, toolUse, turnDone, turnResult, U1, U1_WITH_ENVIRONMENT, U2, until, withBridge, type FakeQuery, originsOf,
 } from "../_bridge-harness.js";
 
 forwardDiagnostics();
@@ -276,6 +276,17 @@ describe("the bridge request machine", () => {
     const stops = payloads("provider.claude_sdk.query.stopped");
     expect(stops).toMatchObject([{ rule: "gate-unreachable", evidence: { retry: "fresh-engine" } }, { reason: "step-gate", rule: "gate-unreachable", evidence: { asks: 0, rejected: 0 } }]);
     expect(stops[1]).not.toHaveProperty("evidence.retry");
+  }));
+
+  test("a hook that reports that it sent nothing for the request's admitted step, as after a gate answer that came past its fetch timeout, fails the request at once as transient", () => withBridge(async ({ ops, queries }) => {
+    const first = await send(ops, request([U1]));
+    queries[0]?.emit(REQUEST_STEP);
+    expect(queries[0]?.steps).toEqual([true]);
+    queries[0]?.launch.stepGate.unsent({ turnId: "turn-1", index: 0, messageCount: 1 });
+    const error = await first.error;
+    expect(error).toBeInstanceOf(LlmStreamError);
+    expect(error).toMatchObject({ kind: "transient" });
+    expect(payloads("provider.claude_sdk.query.stopped")).toMatchObject([{ reason: "step-gate", rule: "step-unsent", poisoned: true }]);
   }));
 
   test("a pushed tail writes each tool result in the CLI's own key order, as a transcript row and a replay frame do", () => withBridge(async ({ ops, queries }) => {

@@ -271,6 +271,7 @@ export function openAgentHost(config: AgentHostConfig): AgentHost {
     dispatcherAdvanced: (nonce) => { if (frame?.nonce === nonce) watch(frame); },
     dispatcherAsked: (nonce) => { requests.dispatcherAsked(nonce); },
     agentAdmitted: (agentId) => { requests.admitted(agentId); },
+    agentUnsent: (agentId, counted) => { requests.unsent(agentId, counted); },
     settled: async () => (await settleUsage()) === undefined,
     refused: (step) => {
       if (step.agentId === undefined) return;
@@ -408,12 +409,16 @@ export function openAgentHost(config: AgentHostConfig): AgentHost {
    *  request (`HostedRequests.frameFailure`). A refusal for the login's spent usage (`reportsSpentUsage`), which the
    *  engine reports as a rate limit with its usage-limit text, belongs to the login and not to the model: every
    *  coordinator model would get it, so the error map marks the login's quota. A request that the service answered
-   *  without a record that Flywheel can read is drift of the engine's debug output, never a failure that its SDK error kind classifies. */
+   *  without a record that Flywheel can read is drift of the engine's debug output, never a failure that its SDK error kind classifies,
+   *  unless the engine's version wrote a readable answer before: the turn's own result then decides the failure. */
   const frameFailed = async (done: Frame, result: CliTurnResult) => {
     const wire = await requests.frameFailure(done.nonce);
     if (closed) return;
     if (reportsSpentUsage(done.report?.text ?? result.text, reports.limitRejection)) frameEnded(done, cliFailure(done.report, result, config.markQuotaExhausted, reports.limitRejection));
-    else if (wire === undefined) frameEnded(done, result.status === null ? cliFailure(done.report, result, config.markQuotaExhausted, reports.limitRejection) : requests.drifted("record-incomplete"));
+    else if (wire === undefined) {
+      const drifted = result.status === null ? undefined : requests.drifted("record-incomplete");
+      frameEnded(done, drifted ?? cliFailure(done.report, result, config.markQuotaExhausted, reports.limitRejection));
+    }
     else {
       const spentModel = coordinator.wireModelId;
       const moved = demote(wire, done.report);
@@ -674,7 +679,7 @@ export function openAgentHost(config: AgentHostConfig): AgentHost {
       const silent = refusesSilent();
       if (silent !== undefined) throw silent;
       // The stop chunk ends a complete response, whose usage report the engine then owes.
-      return gate.admit(agentId, values, { item: (item) => { if (item.kind === "stop") reports.served(); sink.item(item); }, done: () => { sink.done(); } });
+      return gate.admit(agentId, values, { item: (item) => { if (item.kind === "stop") reports.served(); sink.item(item); }, done: () => { sink.done(); }, unsent: () => { sink.unsent(); } });
     },
     dispatch(agentId, listener, wireModelId) {
       const pending: Pending = { agentId, wireModelId, listener, started: Promise.withResolvers(), tries: 0 };

@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { DebugLog } from "../../../../infra/diagnostics/debug-log.js";
-import type { DebugLine } from "./stderr-signals.js";
+import type { DebugLine, EngineDrift } from "./stderr-signals.js";
 
 /**
  * The service's own answer to a failed request, as the CLI's debug output states it: an HTTP error response with its
@@ -71,6 +71,16 @@ interface OpenRecord extends ServiceRequest {
 }
 
 type RequestLine = Extract<DebugLine, { kind: "request-sent" | "status-line" | "response" | "response-unread" | "api-error" | "stream-error" }>;
+
+/** The drift rules whose output `line` shows readable, with the `event` that it gave (`SilentVersions.proved`): a model
+ *  request block, and the agent header of one, a response block with its status, and an error body that joined its
+ *  record. */
+export function provenRules(line: RequestLine, event: ServiceRequestEvent | undefined): readonly EngineDrift[] {
+  if (event?.kind === "opened" && event.request.model) return event.request.agent === undefined ? ["request-unrecorded"] : ["request-unrecorded", "agent-header-missing"];
+  if (line.kind === "response") return ["record-incomplete"];
+  if (line.kind === "api-error" && event?.kind === "failed") return ["body-unjoined"];
+  return [];
+}
 
 /**
  * The service requests of one engine, keyed by the internal client's log id (bridge rule 4; ARCH-CONTEXT-008). A

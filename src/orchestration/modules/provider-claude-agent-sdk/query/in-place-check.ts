@@ -143,7 +143,7 @@ function selfTest(launch: (launch: QueryLaunch) => LaunchedQuery, config: SelfTe
   return Effect.gen(function* () {
     const prompt = yield* Queue.unbounded<CliFrame, Error | Cause.Done>();
     const write = (frame: CliFrame) => { Queue.offerUnsafe(prompt, frame); };
-    const stepGate = createStepGate(() => {});
+    const stepGate = createStepGate(() => {}, () => {});
     const tool = { name: "check", description: "Checks.", inputSchema: { type: "object", properties: {} } };
     const toolGate = createToolGate([tool]);
     // Every turn result answers a frame the test wrote and waits for, so the replay acknowledgements read them all.

@@ -8,25 +8,43 @@ function refused(e) {
   return { turnId: e.turnId, index: e.index, answer: "", toolUses: [], stopReason: null, usage: null };
 }
 
-/** Whether the bridge admits this step. The bridge names its socket in the CLI's environment. */
-async function admitted($, e) {
+/** Posts the step to the bridge's gate at `path` and returns its JSON answer, or undefined when the gate did not
+ *  answer. The bridge names its socket in the CLI's environment. */
+async function ask($, path, e) {
   const socketPath = await $.env.get("STEP_GATE_SOCKET");
-  if (socketPath === undefined) return false;
-  const response = await $.http.fetch("http://localhost/step", {
+  if (socketPath === undefined) return undefined;
+  const response = await $.http.fetch("http://localhost/" + path, {
     method: "POST", socketPath, body: JSON.stringify({ turnId: e.turnId, index: e.index, messageCount: e.messageCount }),
   });
-  return response.ok && JSON.parse(response.text).admit === true;
+  return response.ok ? JSON.parse(response.text) : undefined;
+}
+
+/** Tells the bridge that the step sent nothing after the hook asked for it, such as when the gate's answer came after
+ *  the engine's fetch timeout, so the request that the gate admitted ends at once. Best effort: when the report cannot
+ *  reach the gate, the CLI's turn result ends the request. */
+async function reportUnsent($, e) {
+  try {
+    await ask($, "unsent", e);
+  } catch {
+    // The CLI's turn result ends the request.
+  }
 }
 
 // Each hook names the engine's `next` as `send`: calling it sends the step's model request.
 export const register = (on) => {
   on("turn.step", async function* ($, e, send) {
-    if (!(await admitted($, e))) return refused(e);
+    const decision = await ask($, "step", e);
+    if (decision?.admit !== true) {
+      // A gate that answered refused the step itself; an answer that the hook could not read may hide an admission.
+      if (decision === undefined) await reportUnsent($, e);
+      return refused(e);
+    }
     return yield* send(e);
   }).catch(async function* ($, e, send) {
     // After the request went out, the hook only passes its response on. The mod API replays the settled call
     // here and sends nothing again.
     if (send.called) return yield* send(e);
+    await reportUnsent($, e);
     return refused(e);
   });
 };

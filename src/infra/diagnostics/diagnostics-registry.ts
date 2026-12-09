@@ -270,6 +270,10 @@ const DIAGNOSTICS: ReadonlyMap<string, DiagnosticDeclaration> = new Map([
   ["provider.claude_sdk.host.frame", { tier: "debug" }],
   ["provider.claude_sdk.host.step_refused", { tier: "info" }],
   ["provider.claude_sdk.host.agent_failed", { tier: "info" }],
+  // One record when a hosted agent's admitted step ended without a request, with its reason kind and the engine's
+  // error kind; repeats of one kind in a host coalesce into one count per minute.
+  ["provider.claude_sdk.host.step_unsent", { tier: "info" }],
+  ["provider.claude_sdk.host.step_unsent.repeated", { tier: "info" }],
   // Once per engine version: a hosted agent's stream ended by an SSE error that the engine reports without a key.
   ["provider.claude_sdk.host.stream_error.unattributed", { tier: "info" }],
   ["provider.claude_sdk.host.agent_dispatched", { tier: "info" }],

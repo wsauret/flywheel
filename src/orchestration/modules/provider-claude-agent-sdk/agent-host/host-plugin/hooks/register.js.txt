@@ -18,6 +18,18 @@ async function ask($, path, body) {
   return response.ok ? JSON.parse(response.text) : undefined;
 }
 
+/** Tells the host's gate that a hosted agent's step sent nothing after the hook asked for it, such as when the gate's
+ *  answer came after the engine's fetch timeout, so the step that the gate admitted ends at once. Best effort: when the
+ *  report cannot reach the gate, the host's deadline ends the step. */
+async function reportUnsent($, e) {
+  if (e.agentId === undefined) return;
+  try {
+    await ask($, "unsent", { agentId: e.agentId });
+  } catch {
+    // The host's deadline ends the step.
+  }
+}
+
 // Each hook names the engine's `next` as `send`: calling it sends the step's model request.
 export const register = (on) => {
   // Flywheel delivers every completion of a hosted agent itself, so the dispatcher model never reads one.
@@ -31,7 +43,11 @@ export const register = (on) => {
   });
   on("turn.step", async function* ($, e, send) {
     const decision = await ask($, "step", { turnId: e.turnId, index: e.index, messageCount: e.messageCount, agentId: e.agentId ?? null });
-    if (decision?.admit !== true) return refused(e);
+    if (decision?.admit !== true) {
+      // A gate that answered refused the step itself; an answer that the hook could not read may hide an admission.
+      if (decision === undefined) await reportUnsent($, e);
+      return refused(e);
+    }
     const step = {
       ...e,
       ...(typeof decision.effort === "string" ? { effort: decision.effort } : {}),
@@ -55,6 +71,7 @@ export const register = (on) => {
     // After the request went out, the hook only passes its response on. The mod API replays the settled call
     // here and sends nothing again.
     if (send.called) return yield* send(e);
+    await reportUnsent($, e);
     return refused(e);
   });
 };

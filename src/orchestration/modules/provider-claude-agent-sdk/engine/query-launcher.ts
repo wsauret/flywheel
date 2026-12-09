@@ -75,7 +75,7 @@ export interface EngineLaunch {
   /** The in-process `runtime` MCP server, as the SDK hosts it. */
   readonly mcpServer: McpSdkServerConfigWithInstance["instance"];
   /** The query's step admission, which the step gate plugin's hook asks before each model request. */
-  readonly stepGate: Pick<StepGate, "ask">;
+  readonly stepGate: Pick<StepGate, "ask" | "unsent">;
   readonly tools: readonly DeclaredTool[];
   readonly wireModelId: string;
   readonly contextLimit: number;

@@ -18,6 +18,10 @@ const SIGN_IN_LINES = [
 
 type SignInKind = (typeof SIGN_IN_LINES)[number][0];
 
+/** The kind of an error that the engine reports before any answer of the service: a credential that it could not
+ *  resolve, or `unclassified` for any other `API error` line without a status. */
+export type EngineErrorKind = "authentication-unresolved" | "unclassified";
+
 function signInKind(line: string): SignInKind | undefined {
   const level = line.indexOf(" [");
   if (level < 0) return undefined;
@@ -114,6 +118,17 @@ function apiErrorLine(line: string): ApiErrorLine | undefined {
   const [, status = "", message = ""] = reported;
   const body = message.startsWith(`${status} `) ? message.slice(status.length + 1) : message;
   return { status: Number(status), body, requestId: bodyRequestId(body) };
+}
+
+/**
+ * The kind of the error that a line of the CLI's `--debug-to-stderr` output reports when the engine failed a request
+ * by itself, before any HTTP answer: an `API error` line without a status, such as `[ERROR] API error (attempt 1/11):
+ * Could not resolve authentication method.` (CLI 2.1.332 without a credential, which sends no request). Undefined for
+ * any other line. Only the kind crosses the diagnostics boundary, never the line's text.
+ */
+function engineErrorLine(line: string): EngineErrorKind | undefined {
+  if (!/\[ERROR\] API error \(attempt \d+\/\d+\): (?!\d{3} )/u.test(line)) return undefined;
+  return signInKind(line) === "authentication-unresolved" ? "authentication-unresolved" : "unclassified";
 }
 
 /**
@@ -235,6 +250,8 @@ export type DebugLine =
   | { readonly kind: "status-line"; readonly logId: string; readonly status: number; readonly requestId: string | undefined }
   | { readonly kind: "api-error"; readonly response: ApiErrorLine }
   | { readonly kind: "stream-error"; readonly body: string }
+  /** The engine failed a request by itself, before any answer of the service. The line names no request. */
+  | { readonly kind: "engine-error"; readonly error: EngineErrorKind }
   | { readonly kind: "response"; readonly logId: string; readonly response: LoggedResponse }
   /** A response block that ended without a status that the reader could read. */
   | { readonly kind: "response-unread"; readonly logId: string }
@@ -357,6 +374,8 @@ function debugLine(line: string): DebugLine | undefined {
   if (response !== undefined) return { kind: "api-error", response };
   const body = streamErrorLine(line);
   if (body !== undefined) return { kind: "stream-error", body };
+  const error = engineErrorLine(line);
+  if (error !== undefined) return { kind: "engine-error", error };
   const signal = classifyStderrLine(line);
   return signal === undefined ? undefined : { kind: "stderr", signal };
 }
@@ -435,20 +454,32 @@ export interface SilentVersions {
    * a query's stop, or before a later request of the query, finds the announcement of every admitted request.
    */
   check(query: QueryAnnouncements): string | undefined;
-  /** Marks `cliVersion` silent because an engine's service-request records do not account for a request, as `rule`
-   *  names (`service-requests.ts`). The set records the version once, by whichever check found it first. */
-  drifted(sessionId: string, cliVersion: string, rule: EngineDrift): void;
+  /**
+   * Marks `cliVersion` silent because an engine's service-request records do not account for a request, as `rule`
+   * names (`service-requests.ts`), unless an engine of the version in this process already wrote the output that
+   * `rule` reads (`proved`): the version's format is then the one that Flywheel reads, and the rule's state is
+   * evidence about one request, which an ordinary failure such as an engine error or a late or long block reaches.
+   * Returns whether the version is silent now. The set records the version once, by whichever check found it first.
+   */
+  drifted(sessionId: string, cliVersion: string, rule: EngineDrift): boolean;
   /** Whether a check found `cliVersion` silent, so that it serves nothing more. */
   has(cliVersion: string): boolean;
+  /** An engine of `cliVersion` wrote output that each of `rules` reads (`provenRules`), so none of them marks the
+   *  version silent from now on. */
+  proved(cliVersion: string, rules: readonly EngineDrift[]): void;
 }
 
-/** How an engine's debug output failed to account for a request: a hosted request block without its agent header, a
- *  hosted agent's failed step that no complete record answers, or an error body that joins no record. */
-export type EngineDrift = "agent-header-missing" | "record-incomplete" | "body-unjoined";
+/** How an engine's debug output failed to account for a request: a hosted agent's admitted step that no record took
+ *  while the version never wrote a request block that the reader could read (`request-unrecorded`), a hosted request
+ *  block without its agent header, a hosted agent's failed step that no complete record answers, or an error body that
+ *  joins no record. */
+export type EngineDrift = "request-unrecorded" | "agent-header-missing" | "record-incomplete" | "body-unjoined";
 
 /** Builds the set. The provider client keeps one for the process, so no bridge or host serves a request on a version
  *  that another found silent; a test gives each case its own. */
 export function silentVersions(known = new Set<string>()): SilentVersions {
+  /** Each rule whose output a version wrote readable, as `<rule> <version>`. */
+  const readable = new Set<string>();
   return {
     check({ sessionId, cliVersion, admitted, requestLines }) {
       if (cliVersion === undefined || known.has(cliVersion)) return cliVersion;
@@ -458,11 +489,14 @@ export function silentVersions(known = new Set<string>()): SilentVersions {
       return cliVersion;
     },
     drifted(sessionId, cliVersion, rule) {
-      if (known.has(cliVersion)) return;
+      if (known.has(cliVersion)) return true;
+      if (readable.has(`${rule} ${cliVersion}`)) return false;
       known.add(cliVersion);
       DebugLog.record({ type: "provider.claude_sdk.debug_output.silent", payload: { sessionId, cliVersion, rule } });
+      return true;
     },
     has: (cliVersion) => known.has(cliVersion),
+    proved: (cliVersion, rules) => { for (const rule of rules) readable.add(`${rule} ${cliVersion}`); },
   };
 }
 

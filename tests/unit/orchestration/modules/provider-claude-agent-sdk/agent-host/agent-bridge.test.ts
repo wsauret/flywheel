@@ -24,6 +24,7 @@ import { temporaryDirectories } from "../../../../../helpers/directories.js";
 import { holdSharedTree } from "../../../../../../src/orchestration/agent-runtime/request/shared-tree.js";
 import { composeFirstPartyModules } from "../../../../../../src/orchestration/module-contract/module-composition.js";
 import { silentVersions } from "../../../../../../src/orchestration/modules/provider-claude-agent-sdk/engine/stderr-signals.js";
+import { LlmStreamError } from "../../../../../../src/orchestration/agent-runtime/llm/errors.js";
 
 const directory = temporaryDirectories();
 // A case that leases from the hosts of this process leaves no host there.
@@ -334,14 +335,16 @@ function hostedRequest(text: string, maxTokens = 64_000): BridgeRequest {
 }
 
 describe("a hosted agent's request that its consumer leaves", () => {
-  /** One agent on a host whose admitted step streams `items`, with each task stop that the bridge asked for. */
-  function scriptedAgent(items: readonly HostStepItem[]) {
+  /** One agent on a host whose admitted step streams `items`, and then reports that it sent nothing when `unsent`
+   *  holds, with each task stop that the bridge asked for. */
+  function scriptedAgent(items: readonly HostStepItem[], { unsent = false } = {}) {
     const stops: (readonly [string, string])[] = [];
     const host: AgentHost = {
       sessionId: "host", folder: { configDir: directory("hosted-login-"), cwd: directory("hosted-host-"), sessionId: "host" }, get toolGate() { return unused(); },
       definition: () => "flywheel-agents:agent", settled: async () => {}, takeHiddenRequests: () => [], released: () => {}, requestFailure: unused, dispatch: async () => {},
       admit: async (_agentId, _values, sink) => {
         for (const item of items) sink.item(item);
+        if (unsent) sink.unsent();
         return { close: () => {} };
       },
       stopTask: (agentId, cause) => { stops.push([agentId, cause]); },
@@ -378,6 +381,18 @@ describe("a hosted agent's request that its consumer leaves", () => {
     caller.abort(new Error("the person stopped the turn"));
     await agent.close("lifetime-end");
     expect(stops).toHaveLength(1);
+  });
+
+  test("fails at once as transient when the host's plugin reports that the engine sent nothing for the admitted step, and stops that agent's task", async () => {
+    const { agent, stops, leases, open } = scriptedAgent([], { unsent: true });
+    const { data } = await open();
+    const read = await (async () => { for await (const _ of data) { /* the consumer reads until the stream fails */ } })().then(() => undefined, (error: unknown) => error);
+
+    expect(read).toBeInstanceOf(LlmStreamError);
+    expect(read).toMatchObject({ kind: "transient" });
+    expect(stops).toEqual([[expect.any(String), "request-failed"]]);
+    expect(leases.released).toBe(0);
+    await agent.close("lifetime-end");
   });
 
   test("keeps the agent parked when the adapter releases a stream that it read to its tool call's end", async () => {

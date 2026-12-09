@@ -23,7 +23,8 @@ const readText = (root: string, file: string): string => readFileSync(join(root,
 
 function gateWithRefusals() {
   const refused: StepAsk[] = [];
-  return { gate: createStepGate((ask) => { refused.push(ask); }), refused };
+  const unsent: StepAsk[] = [];
+  return { gate: createStepGate((ask) => { refused.push(ask); }, (ask) => { unsent.push(ask); }), refused, unsent };
 }
 
 /** Every file under `root`, as paths relative to it. */
@@ -122,6 +123,45 @@ describe("the step gate", () => {
       expect(server.evidence()).toEqual({ asks: 1, rejected: 1, socketPathBytes: Buffer.byteLength(server.socketPath) });
     } finally {
       DebugLog.setVerbose(false);
+      server.close();
+    }
+  });
+
+  test("the plugin's hook refuses an admitted step whose answer came after the engine's fetch timeout and reports that it sent nothing, which the gate hands on for the admitted step only", async () => {
+    const { gate, unsent } = gateWithRefusals();
+    gate.arm("turn-start");
+    const server = serveStepGate(gate);
+    try {
+      // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: the hook input and step that the Claude engine passes to a plugin hook
+      type Handler = ($: unknown, e: StepAsk, send: (step: unknown) => AsyncGenerator<unknown, unknown>) => AsyncGenerator<unknown, unknown>;
+      const hooks = new Map<string, Handler>();
+      const catches = new Map<string, Handler>();
+      const plugin: { register(on: (event: string, handler: Handler) => { catch(handler: Handler): void }): void } = await import(join(server.pluginPath, PLUGIN_HOOK_MODULE));
+      plugin.register((event, handler) => {
+        hooks.set(event, handler);
+        return { catch: (caught) => { catches.set(event, caught); } };
+      });
+      const timedOut = new DOMException("The operation timed out.", "TimeoutError");
+      const $ = {
+        env: { get: async (name: string) => name === "STEP_GATE_SOCKET" ? server.socketPath : undefined },
+        http: {
+          // The gate answers, but the answer reaches the hook only after the engine's fetch timeout.
+          fetch: async (url: string, init: { readonly method: string; readonly socketPath: string; readonly body: string }) => {
+            const response = await fetch(url, { method: init.method, unix: init.socketPath, body: init.body });
+            if (url.endsWith("/step")) throw timedOut;
+            return { ok: response.ok, text: await response.text() };
+          },
+        },
+      };
+      const sent = Object.assign(async function* (): AsyncGenerator<unknown, unknown> { yield* []; throw new Error("the refused step sent a request"); }, { called: false });
+      await expect(hooks.get("turn.step")?.($, step("turn-1", 0), sent).next() ?? Promise.resolve()).rejects.toBe(timedOut);
+      expect(await catches.get("turn.step")?.($, step("turn-1", 0), sent).next()).toEqual({ done: true, value: { turnId: "turn-1", index: 0, answer: "", toolUses: [], stopReason: null, usage: null } });
+      expect(gate.armed()).toBe(false);
+      expect(unsent).toEqual([step("turn-1", 0)]);
+      // A report of a step that the gate did not admit changes nothing.
+      gate.unsent(step("turn-1", 1));
+      expect(unsent).toEqual([step("turn-1", 0)]);
+    } finally {
       server.close();
     }
   });

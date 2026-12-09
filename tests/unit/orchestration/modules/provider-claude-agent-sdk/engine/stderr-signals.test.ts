@@ -77,7 +77,7 @@ describe("the CLI stderr signals", () => {
     ])).toEqual([]);
   });
 
-  test("reads the status, the raw response body, and the body's request id of each HTTP error that the CLI logs", () => {
+  test("reads the status, the raw response body, and the body's request id of each HTTP error that the CLI logs, and only the kind of an error that the engine reports without a status", () => {
     const body = '{"type":"error","error":{"type":"invalid_request_error","message":"messages.2.content.0: bad"}}';
     // The CLI writes the status, then the Anthropic SDK error's message, which repeats the status.
     expect(readAll([`2026-10-08T12:00:00.000Z [ERROR] API error (attempt 1/1): 400 400 ${body}`])).toEqual([apiError({ status: 400, body, requestId: undefined })]);
@@ -85,8 +85,12 @@ describe("the CLI stderr signals", () => {
     const named = '{"type":"error","error":{"type":"not_found_error","message":"model: claude-opus-5-5"},"request_id":"req_2"}';
     expect(readAll([`2026-11-01T21:59:47.152Z [ERROR] API error (attempt 1/1): 404 404 ${named}`])).toEqual([apiError({ status: 404, body: named, requestId: "req_2" })]);
     expect(readAll(["2026-10-08T12:00:00.000Z [ERROR] API error (attempt 2/3): 529 529 Overloaded"])).toEqual([apiError({ status: 529, body: "Overloaded", requestId: undefined })]);
+    // An error that the engine reports without a status is its own, before any answer: only its kind is read.
     expect(readAll([
       "2026-10-08T12:00:00.000Z [ERROR] API error (attempt 1/1): Connection error.",
+      "2026-12-08T23:00:35.125Z [ERROR] API error (attempt 1/11): Could not resolve authentication method. Expected one of apiKey, authToken, credentials, config, or profile to be set.",
+    ])).toEqual([{ kind: "engine-error", error: "unclassified" }, { kind: "engine-error", error: "authentication-unresolved" }]);
+    expect(readAll([
       `2026-10-08T12:00:00.000Z [ERROR] Error in API request: 400 ${body}`,
       `2026-10-08T12:00:00.000Z [WARN] API error (attempt 1/1): 400 400 ${body}`,
     ])).toEqual([]);

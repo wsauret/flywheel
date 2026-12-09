@@ -80,6 +80,23 @@ describe("the chat engine's service requests in its debug output", () => {
     expect(payloads("provider.claude_sdk.debug_output.silent")).toEqual([{ sessionId: query?.launch.session.id, cliVersion: expect.any(String), rule: "body-unjoined" }]);
   }));
 
+  test("on a version whose engine joined an error body before, a body that joins no record is evidence about one request: the version serves on and the turn's result ends the request", () => withBridge(async ({ ops, queries }) => {
+    const first = await send(ops, request([U1]));
+    const query = queries[0];
+    query?.emit(init);
+    await settle();
+    logLines(query, [
+      ...modelRequest(), ...responseBlock("error", 400, { "request-id": "req_1" }),
+      ...sentBlock("log_count", { path: "/v1/messages/count_tokens" }), ...responseBlock("error", 400, { "request-id": "req_count" }, "log_count"),
+      apiErrorLine(400, '{"type":"error","error":{"type":"invalid_request_error","message":"count refused"},"request_id":"req_count"}'),
+      apiErrorLine(400, '{"type":"error","error":{"type":"invalid_request_error","message":"other"},"request_id":"req_other"}'),
+    ]);
+    await settle();
+    query?.emit(...answers("Done."));
+    expect(await first.error).toBeUndefined();
+    expect(payloads("provider.claude_sdk.debug_output.silent")).toEqual([]);
+  }));
+
   test("an HTTP error that the engine logs for the open request fails it at once with the native error, its retry-after, and its request id, and the report of the refused request holds nothing", () => withBridge(async ({ ops, queries, log, quotaMarks, usageStops }) => {
     const body = '{"type":"error","error":{"type":"rate_limit_error","message":"Number of request tokens has exceeded your per-minute rate limit"},"request_id":"req_wire"}';
     const first = await send(ops, request([U1]));

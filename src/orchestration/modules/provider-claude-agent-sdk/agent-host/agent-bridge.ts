@@ -289,6 +289,8 @@ export function createHostedAgent(config: HostedAgentConfig): HostedAgent {
     const sink = {
       item: (item: HostStepItem) => { Queue.offerUnsafe(events, { kind: "item", item }); },
       done: () => { Queue.offerUnsafe(events, { kind: "done" }); },
+      // The step sent nothing, so it fails at once as transient, and the retry or failover sends it again.
+      unsent: () => { Queue.failCauseUnsafe(events, Cause.fail(new LlmStreamError(`The ${CLAUDE_AGENT_SDK_LABEL} agent host's plugin sent no request for the step`, "transient"))); },
     };
     /** Opens the request's step on `target`. Its first end, whatever ends it (an abort, the end of the agent's task
      *  or host, or a failed dispatch), withdraws the admission, stops the agent's task when Flywheel decided the end,

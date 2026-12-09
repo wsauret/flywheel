@@ -236,8 +236,10 @@ export type StopDecision =
   | { readonly reason: "cli-error"; readonly rule: "turn-result-during-request" | "error-hold-expired" | "api-error-line" | "stream-error-line"; readonly evidence: CliErrorEvidence }
   /** `engine-not-started`: the engine's process could not start (`OwnedClaudeProcess.cannotStart`). */
   | { readonly reason: "cli-exited"; readonly rule: "sdk-stream-ended" | "sdk-stream-failed" | "engine-not-started"; readonly evidence?: { readonly errorClass: string } }
-  /** The step gate does not hold, so the bridge refuses to serve, or sends the request once more on a fresh engine. */
-  | { readonly reason: "step-gate"; readonly rule: StepGateFault; readonly evidence: StepGateEvidence & { readonly retry?: "fresh-engine" } }
+  /** The step gate does not hold, so the bridge refuses to serve, or sends the request once more on a fresh engine.
+   *  `step-unsent`: the plugin refused the admitted step by itself after it asked the gate, so the request sent nothing
+   *  and fails as transient. */
+  | { readonly reason: "step-gate"; readonly rule: StepGateFault | "step-unsent"; readonly evidence: StepGateEvidence & { readonly retry?: "fresh-engine" } }
   /** The query's CLI version announces no model request, so the bridge cannot see a request of the CLI's own. */
   | { readonly reason: "debug-output"; readonly rule: "requests-unannounced" }
   | { readonly reason: "turn-ended"; readonly rule: "turn-result-at-rest" }
@@ -280,6 +282,8 @@ export type Inbox =
   | BridgeRequestInput
   | EngineInput
   | { readonly kind: "step-refused"; readonly query: number; readonly sessionId: string; readonly step: StepAsk }
+  /** The plugin reports that the admitted step of query `query` sent nothing (`StepGate.unsent`). */
+  | { readonly kind: "step-unsent"; readonly query: number }
   | { readonly kind: "timer"; readonly query: number; readonly armed: number }
   /** A claim on the engine of query `query` was released: on its reservation, or on the live query. */
   | { readonly kind: "claim-released"; readonly query: number; readonly held: "reserved" | "live" }

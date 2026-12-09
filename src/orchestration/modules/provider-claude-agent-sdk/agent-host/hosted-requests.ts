@@ -1,15 +1,35 @@
 import { DebugLog } from "../../../../infra/diagnostics/debug-log.js";
+import { coalesceRepeats } from "../../../../infra/diagnostics/repeat-coalescer.js";
 import { LlmStreamError } from "../../../agent-runtime/llm/errors.js";
 import type { ProviderTransportHiddenRequest } from "../../../session/runtime-facts/provider-request-audit-types.js";
 import { CLAUDE_AGENT_SDK_LABEL } from "../names.js";
-import { serviceRequests, wireFailure, type WireFailure } from "../engine/service-requests.js";
-import { silentDebugOutputFailure, type DebugLine, type EngineDrift, type SilentVersions } from "../engine/stderr-signals.js";
+import { provenRules, serviceRequests, wireFailure, type WireFailure } from "../engine/service-requests.js";
+import { silentDebugOutputFailure, type DebugLine, type EngineDrift, type EngineErrorKind, type SilentVersions } from "../engine/stderr-signals.js";
 
 /** How long a hosted agent's failed step waits for the record of its request to complete. stderr and the gate's
  *  socket are separate pipes, so the record can complete moments after the step ended. */
 const RECORD_BOUND_MS = 10_000;
 
+/** How long repeats of one kind of unsent step count before their summary record. */
+const UNSENT_WINDOW_MS = 60_000;
+
 const endedWithoutResponse = () => new LlmStreamError(`The ${CLAUDE_AGENT_SDK_LABEL} agent host's request ended without a response`, "transient");
+const sentNothing = () => new LlmStreamError(`The ${CLAUDE_AGENT_SDK_LABEL} agent host's engine sent no request for the step`, "transient");
+
+/** Why an admitted step of a hosted agent ended without a request: its plugin refused it after it asked the gate
+ *  (`gate-refused`), or the engine's debug output holds no record of it, after an engine error since the admission
+ *  that no request in flight can own (`engine-error`), or without one (`unknown`). */
+type UnsentReason = "gate-refused" | "engine-error" | "unknown";
+
+/** One admitted step that ended without a request, for its record. */
+interface UnsentStep {
+  readonly agentId: string;
+  readonly reason: UnsentReason;
+  readonly engineError: EngineErrorKind | undefined;
+  /** The engine's version is silent (`SilentVersions.drifted`): its output did not account for the step. Otherwise the
+   *  step failed as transient and the version serves on. */
+  readonly versionSilent: boolean;
+}
 
 /** The engine versions whose hosted SSE error was recorded as unattributed, so each version records it once. */
 const unattributedStreamErrors = new Set<string>();
@@ -29,6 +49,11 @@ interface AgentRequests {
   /** The transport of the agent's newest step was consumed (`released`): its stream ended or its consumer left it, so
    *  no consumer reads this state again for that step. */
   released: boolean;
+  /** The count of engine errors that no request in flight can own (`engine-error` lines) when the agent's newest step
+   *  was admitted. */
+  errorsAtAdmission: number;
+  /** The count of main-loop model requests that no frame asked for when the agent's newest step was admitted. */
+  unframedAtAdmission: number;
 }
 
 /** One request of the dispatcher in one frame, by its record. */
@@ -93,11 +118,20 @@ export interface HostedRequests {
    * reports without a key (CLI 2.1.306), so that step fails as a transient cut, as it did before. A record that still
    * awaits its body when the bound ends fails with its status and headers. A record that got no answer at all when the
    * bound ends met a transport failure before its headers, and fails as a transient cut too, so a retry or failover
-   * sends it again. A record whose answer the reader could not read when the bound ends, or
-   * a step that no record took, means that the engine's debug output is not the format that this reads: the engine's
-   * version then serves nothing more (`silentDebugOutputFailure`).
+   * sends it again. A record whose answer the reader could not read when the bound ends means that the engine's debug
+   * output is not the format that this reads, and the engine's version then serves nothing more
+   * (`silentDebugOutputFailure`), unless the version wrote a readable answer before (`SilentVersions.drifted`): the
+   * step then fails as a transient cut. A step that no record took when the bound ends sent nothing, and its admission
+   * returns: the engine failed the step by itself, such as on a sign-in it could not read, so the step fails as
+   * transient and a retry or failover sends it again. Only a version that never wrote a request block that the reader
+   * could read, or a main-loop request that no frame asked for since the step's admission, which can be the step's
+   * request without its agent header, is a version whose output is not the format that this reads.
    */
   failure(agentId: string): Promise<Error>;
+  /** The engine sent no request for the agent's admitted step: its plugin refused the step after it asked the gate,
+   *  as for a gate answer that came after the plugin's fetch timeout. `counted` states that the gate had counted the
+   *  admission (`admitted`), which then returns. Records the step once. */
+  unsent(agentId: string, counted: boolean): void;
   /** The hidden requests for the agent's next transport record: the requests of every ended frame that no record took
    *  yet, which the next record of any agent takes, and the agent's own requests without an admitted step. */
   takeHidden(agentId: string): readonly ProviderTransportHiddenRequest[];
@@ -120,8 +154,9 @@ export interface HostedRequests {
    *  record awaits more evidence, else when the bound ends, with the status and headers of a record that still awaits
    *  its body. Undefined when no request of the frame failed at the service. */
   frameFailure(nonce: string): Promise<WireFailure | undefined>;
-  /** Fails the engine's version as one whose debug output Flywheel cannot read (`silentDebugOutputFailure`). */
-  drifted(rule: EngineDrift): Error;
+  /** Fails the engine's version as one whose debug output Flywheel cannot read (`silentDebugOutputFailure`), or
+   *  undefined when the version wrote the output that `rule` reads before (`SilentVersions.drifted`). */
+  drifted(rule: EngineDrift): Error | undefined;
   /** Ends every wait with `error`, and every frame, whose response that streamed was cut. Returns how many requests
    *  no transport record took. */
   close(error: Error): number;
@@ -143,11 +178,35 @@ export function hostedRequests(config: HostedRequestsConfig): HostedRequests {
   const leftover: ProviderTransportHiddenRequest[] = [];
   /** The drift that this engine's output showed, which fails every later step that has no answer. */
   let drift: EngineDrift | undefined;
+  /** The engine errors that the debug output reported while no request was in flight, and the kind of the last one. The
+   *  lines name no request, so an error while a request is in flight can be that request's, and no step records it;
+   *  a step's record names the last error since its admission. */
+  let engineErrors = 0;
+  let lastEngineError: EngineErrorKind | undefined;
+  /** The main-loop model requests that opened while no frame was open. */
+  let unframed = 0;
+  const version = () => config.cliVersion() ?? "unknown";
+  // A failure of the engine's sign-in fails every step of the host, so its steps record once per kind and window.
+  const unsentSteps = coalesceRepeats<UnsentStep>({
+    windowMs: UNSENT_WINDOW_MS,
+    first: (_kind, step) => {
+      DebugLog.record({ type: "provider.claude_sdk.host.step_unsent", payload: {
+        sessionId, agentId: step.agentId, reason: step.reason, ...(step.engineError === undefined ? {} : { engineError: step.engineError }),
+        cliVersion: version(), versionSilent: step.versionSilent,
+      } });
+    },
+    repeated: (kind, repeats) => {
+      DebugLog.record({ type: "provider.claude_sdk.host.step_unsent.repeated", payload: { sessionId, kind, count: repeats.count, windowMs: repeats.windowMs } });
+    },
+  });
+  const recordUnsent = (step: UnsentStep) => {
+    unsentSteps.observe(`${step.reason}:${step.engineError ?? "none"}:${String(step.versionSilent)}`, step);
+  };
 
   const agentOf = (agentId: string): AgentRequests => {
     let state = agents.get(agentId);
     if (state === undefined) {
-      state = { allowance: 0, record: undefined, outcome: undefined, waiters: [], hidden: [], ended: false, released: false };
+      state = { allowance: 0, record: undefined, outcome: undefined, waiters: [], hidden: [], ended: false, released: false, errorsAtAdmission: 0, unframedAtAdmission: 0 };
       agents.set(agentId, state);
     }
     return state;
@@ -157,19 +216,35 @@ export function hostedRequests(config: HostedRequestsConfig): HostedRequests {
     for (const waiter of state.waiters.splice(0)) waiter(error);
   };
 
-  const drifted = (rule: EngineDrift): Error => {
+  const drifted = (rule: EngineDrift): Error | undefined => {
+    if (!config.silentVersions.drifted(sessionId, version(), rule)) return undefined;
     drift ??= rule;
-    const version = config.cliVersion() ?? "unknown";
-    config.silentVersions.drifted(sessionId, version, rule);
-    return silentDebugOutputFailure(version);
+    return silentDebugOutputFailure(version());
   };
+
+  /** The failure of an admitted step that no record took when its bound ended: the engine sent nothing for it, so its
+   *  admission returns, and a request block that comes later is a hidden request. */
+  const noRecord = (agentId: string, state: AgentRequests): Error => {
+    state.allowance -= 1;
+    const silent = drifted(unframed > state.unframedAtAdmission ? "agent-header-missing" : "request-unrecorded");
+    const engineError = engineErrors > state.errorsAtAdmission ? lastEngineError : undefined;
+    recordUnsent({ agentId, reason: engineError === undefined ? "unknown" : "engine-error", engineError, versionSilent: silent !== undefined });
+    if (silent !== undefined) return silent;
+    const error = sentNothing();
+    state.outcome = { kind: "failed", error };
+    return error;
+  };
+
+  /** Whether a request whose failure the engine could report without a key is in flight: an agent's admitted record or
+   *  a dispatcher record that no answer completed. */
+  const inFlight = () => [...agents.values()].some((state) => state.record !== undefined) || [...dispatcher.values()].some(({ request }) => !request.complete);
 
   /** The failure of a step whose response began: the engine names no key of the SSE error that ended it. */
   const streamCut = (agentId: string): Error => {
-    const version = config.cliVersion();
-    if (version !== undefined && !unattributedStreamErrors.has(version)) {
-      unattributedStreamErrors.add(version);
-      DebugLog.record({ type: "provider.claude_sdk.host.stream_error.unattributed", payload: { sessionId, agentId, cliVersion: version } });
+    const cliVersion = config.cliVersion();
+    if (cliVersion !== undefined && !unattributedStreamErrors.has(cliVersion)) {
+      unattributedStreamErrors.add(cliVersion);
+      DebugLog.record({ type: "provider.claude_sdk.host.stream_error.unattributed", payload: { sessionId, agentId, cliVersion } });
     }
     return endedWithoutResponse();
   };
@@ -195,7 +270,10 @@ export function hostedRequests(config: HostedRequestsConfig): HostedRequests {
       // A request that no frame asked for joins no frame, so no frame waits for its answer; its record still takes
       // the evidence that the engine writes for it.
       const frame = openFrame ?? frameOf("");
-      if (openFrame === undefined) ended.push(frame);
+      if (openFrame === undefined) {
+        ended.push(frame);
+        unframed += 1;
+      }
       frame.requests.push(request);
       dispatcher.set(logId, { frame, request });
       return;
@@ -217,12 +295,21 @@ export function hostedRequests(config: HostedRequestsConfig): HostedRequests {
   };
 
   const read = (line: DebugLine) => {
+    if (line.kind === "engine-error") {
+      if (inFlight()) return;
+      engineErrors += 1;
+      lastEngineError = line.error;
+      return;
+    }
     if (line.kind !== "request-sent" && line.kind !== "status-line" && line.kind !== "response" && line.kind !== "response-unread" && line.kind !== "api-error" && line.kind !== "stream-error") return;
     const event = requests.read(line);
+    config.silentVersions.proved(version(), provenRules(line, event));
     if (event === undefined) return;
     if (event.kind === "unjoinable") {
+      // On a version that joined a body before, the body is one request's, and each record that awaits a body fails
+      // with its status and headers when its bound ends.
       const error = drifted("body-unjoined");
-      for (const state of agents.values()) if (state.outcome?.kind === "sent") settle(state, error);
+      if (error !== undefined) for (const state of agents.values()) if (state.outcome?.kind === "sent") settle(state, error);
       return;
     }
     const { request } = event;
@@ -289,13 +376,15 @@ export function hostedRequests(config: HostedRequestsConfig): HostedRequests {
       state.outcome = undefined;
       state.ended = false;
       state.released = false;
+      state.errorsAtAdmission = engineErrors;
+      state.unframedAtAdmission = unframed;
     },
     failure(agentId) {
       const state = agentOf(agentId);
       const { outcome } = state;
       if (outcome?.kind === "failed") return Promise.resolve(outcome.error);
       if (outcome?.kind === "succeeded") return Promise.resolve(streamCut(agentId));
-      if (drift !== undefined) return Promise.resolve(drifted(drift));
+      if (drift !== undefined) return Promise.resolve(silentDebugOutputFailure(version()));
       const waited = Promise.withResolvers<Error>();
       const timer = setTimeout(() => {
         state.waiters.splice(state.waiters.indexOf(waited.resolve), 1);
@@ -311,10 +400,21 @@ export function hostedRequests(config: HostedRequestsConfig): HostedRequests {
           state.record = undefined;
           state.outcome = { kind: "failed", error };
           waited.resolve(error);
-        } else waited.resolve(drifted(state.allowance > 0 ? "agent-header-missing" : "record-incomplete"));
+        } else if (state.allowance > 0) waited.resolve(noRecord(agentId, state));
+        else {
+          const error = drifted("record-incomplete") ?? endedWithoutResponse();
+          state.record = undefined;
+          state.outcome = { kind: "failed", error };
+          waited.resolve(error);
+        }
       }, boundMs);
       state.waiters.push(waited.resolve);
       return waited.promise.finally(() => { clearTimeout(timer); });
+    },
+    unsent(agentId, counted) {
+      const state = agents.get(agentId);
+      if (counted && state !== undefined && state.allowance > 0) state.allowance -= 1;
+      recordUnsent({ agentId, reason: "gate-refused", engineError: undefined, versionSilent: config.silentVersions.has(version()) });
     },
     takeHidden(agentId) {
       return [...takeFrames(), ...leftover.splice(0), ...agents.get(agentId)?.hidden.splice(0) ?? []];
@@ -383,6 +483,7 @@ export function hostedRequests(config: HostedRequestsConfig): HostedRequests {
     },
     drifted,
     close(error) {
+      unsentSteps.end();
       for (const state of agents.values()) settle(state, error);
       for (const frame of frames.values()) endFrame(frame, false);
       return leftover.length + ended.reduce((count, frame) => count + frame.requests.length, 0);
