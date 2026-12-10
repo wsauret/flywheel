@@ -183,6 +183,32 @@ describe("a terminal paired with a remote machine", () => {
     expect(printed.filter((line) => line.includes("an earlier release"))).toHaveLength(1)
   })
 
+  test("a machine on the terminal's own release with an earlier protocol names both protocols while the terminal waits", async () => {
+    await machine.dispose()
+    machine = startMachine("0.1.5")
+    const link = await machineCode()
+    const printed: string[] = []
+    const waiting = Promise.withResolvers<void>()
+    const choice = terminalRemote.choose({
+      userDataRoot: laptop,
+      terminal: { version: "0.1.5", protocolVersion: RUNTIME_PROTOCOL_VERSION + 1 },
+      prompt: async (question) => { printed.push(question); return printed.length === 1 ? link : "1" },
+      print: (line) => {
+        printed.push(line)
+        if (line.includes("Press Ctrl+C to stop.")) waiting.resolve()
+      },
+    })
+    await waiting.promise
+    // The machine moves to the next release, which ends the wait.
+    await machine.dispose()
+    machine = startMachine("0.1.6")
+    await connected(machine)
+    expect((await choice).kind).toBe("install")
+    const said = printed.find((line) => line.includes("Press Ctrl+C to stop."))
+    expect(said).toContain(`runs a build of Flywheel 0.1.5 that speaks protocol ${RUNTIME_PROTOCOL_VERSION}, and this terminal runs a later build that speaks protocol ${RUNTIME_PROTOCOL_VERSION + 1}.`)
+    expect(said).not.toContain("an earlier release")
+  })
+
   test("a terminal from source that speaks an earlier protocol says so and opens nothing", async () => {
     const link = await machineCode()
     expect(String(await choose([link, "1"], [], { version: undefined, protocolVersion: RUNTIME_PROTOCOL_VERSION - 1 }).catch((error: unknown) => error))).toContain("this terminal runs Flywheel from source")

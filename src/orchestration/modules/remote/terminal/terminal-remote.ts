@@ -75,7 +75,9 @@ async function chooseWith(client: RelayClient, request: TerminalRemoteRequest): 
           ? `${runtime.label} runs Flywheel ${placement.version}, which speaks protocol ${placement.protocolVersion}, and this terminal runs Flywheel from source with protocol ${request.terminal.protocolVersion}. A source run installs no release: update this checkout, or run an installed Flywheel.`
           : `${runtime.label} runs a build of Flywheel ${placement.version} that speaks protocol ${placement.protocolVersion}, which the release ${placement.version} does not. Run a release on ${runtime.label}, or run the same build here.`)
       }
-      say(`${runtime.label} runs Flywheel ${placement.version}, an earlier release than this terminal's ${request.terminal.version ?? "source"}. This terminal opens ${placement.projectLabel} once ${runtime.label} has updated. Press Ctrl+C to stop.`)
+      say(fit.by === "release"
+        ? `${runtime.label} runs Flywheel ${placement.version}, an earlier release than this terminal's ${request.terminal.version ?? "source"}. This terminal opens ${placement.projectLabel} once ${runtime.label} has updated. Press Ctrl+C to stop.`
+        : `${runtime.label} runs a build of Flywheel ${placement.version} that speaks protocol ${placement.protocolVersion}, and this terminal runs a later build that speaks protocol ${request.terminal.protocolVersion}. This terminal opens ${placement.projectLabel} once ${runtime.label} runs a build that speaks protocol ${request.terminal.protocolVersion}. Press Ctrl+C to stop.`)
     }
     await nextChange(client)
   }
