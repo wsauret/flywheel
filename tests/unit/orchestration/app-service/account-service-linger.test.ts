@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test"
 
 import { createAccountServiceInstallation } from "../../../../src/orchestration/app-service/account/installation/account-service-installation.js"
-import { fixture, missing, ok, unanswered, type Response } from "./_account-service-fixtures.js"
+import { SERVICE_NAMES } from "../../../../src/orchestration/app-service/account/installation/account-service-registration.js"
+import { currentUnit, fixture, isActive, isEnabled, missing, ok, unanswered, unitPath, type Response } from "./_account-service-fixtures.js"
 
 /** logind's answer about the account: its name and whether its user manager
  *  outlives the last logout. */
@@ -111,6 +112,29 @@ describe("registering the account service on Linux", () => {
     expect(await installation.lingerOffFor()).toBe("wes")
     expect(bounds).toHaveLength(1)
     expect(bounds[0]).toBeLessThanOrEqual(2_000)
+  })
+
+  // A shell with no login session, such as EC2 user data, SSM Run Command,
+  // or `sudo -u`, has no user manager until lingering starts one, and logind
+  // starts it some time after it answers the request. logind keeps no record
+  // of an account with no session and no lingering, so it refuses the reading
+  // (Ubuntu 24.04, systemd 255).
+  test("registers and starts the unit from a shell with no login session, once the user manager that lingering starts answers", async () => {
+    const untracked: Response = { exitCode: 1, stdout: "", stderr: "Failed to get user: User ID 1000 is not logged in or lingering" }
+    const setup = fixture("linux", new Map([[SHOW_USER.join("\0"), untracked], [isActive.join("\0"), missing], [isEnabled.join("\0"), missing]]))
+    const noBus: Response = { exitCode: 1, stdout: "", stderr: "Failed to connect to bus: No medium found" }
+    let lingeringSince: number | undefined
+    const installation = createAccountServiceInstallation(() => ({ ...setup.platform, runCommand: async (command, options) => {
+      const answer = await setup.platform.runCommand(command, options)
+      if (command[1] === "enable-linger") lingeringSince = setup.platform.now()
+      if (command[0] !== "systemctl") return answer
+      return lingeringSince !== undefined && setup.platform.now() - lingeringSince >= 700 ? answer : noBus
+    } }))
+
+    await installation.install()
+
+    expect(setup.files.get(unitPath)).toBe(await currentUnit())
+    expect(setup.commands).toContainEqual(["systemctl", "--user", "enable", "--no-reload", "--now", SERVICE_NAMES.installed.systemdUnit])
   })
 
   test.each([

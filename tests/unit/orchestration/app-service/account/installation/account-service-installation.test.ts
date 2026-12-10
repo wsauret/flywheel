@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
-import { createAccountServiceInstallation, currentLoginHome, isLoginHome, serviceCommandLaunch } from "../../../../../../src/orchestration/app-service/account/installation/account-service-installation.js"
+import { createAccountServiceInstallation, currentLoginHome, isLoginHome, serviceCommandLaunch, serviceCommandRunner } from "../../../../../../src/orchestration/app-service/account/installation/account-service-installation.js"
 import { osAccount } from "../../../../../../src/infra/platform/os-account.js"
 import { registrationFingerprint, SERVICE_NAMES, SERVICE_STOP_TIMEOUT_SECONDS } from "../../../../../../src/orchestration/app-service/account/installation/account-service-registration.js"
 import { ACCOUNT_DRAIN_HARD_EXIT_MS } from "../../../../../../src/orchestration/app-service/runtime/runtime-shutdown.js"
@@ -255,6 +255,21 @@ describe("account service start", () => {
     expect(serviceCommandLaunch(["launchctl"], { platform: "darwin", env: { XDG_RUNTIME_DIR: "/scratch/x" }, uid: 1000 }, () => true).env.XDG_RUNTIME_DIR).toBeUndefined()
   })
 
+  // `serve install` runs from shells with no login session, such as EC2 user
+  // data, SSM Run Command, or `sudo -u`, which name no XDG_RUNTIME_DIR.
+  test("a systemctl launch of `serve install` carries the user bus beside the process environment", async () => {
+    const launched: Array<{ readonly [name: string]: string | undefined } | undefined> = []
+    const owned = async (_command: readonly string[], options?: { readonly env?: { readonly [name: string]: string | undefined } }) => {
+      launched.push(options?.env)
+      return ok()
+    }
+
+    await serviceCommandRunner(owned, { platform: "linux", env: { HOME: "/scratch/test" }, uid: 1000 })(["systemctl", "--user", "daemon-reload"])
+    await serviceCommandRunner(owned, { platform: "linux", env: { HOME: "/scratch/test", XDG_RUNTIME_DIR: "/run/user/77" }, uid: 1000 })(["systemctl", "--user", "daemon-reload"])
+
+    expect(launched).toEqual([{ HOME: "/scratch/test", XDG_RUNTIME_DIR: "/run/user/1000" }, { HOME: "/scratch/test", XDG_RUNTIME_DIR: "/run/user/77" }])
+  })
+
   test("asks Task Scheduler to run a registered task", async () => {
     const setup = fixture("win32", new Map([[taskStatus.join("\0"), ok(listedTask("Ready", "Enabled"))]]))
 
@@ -422,7 +437,7 @@ describe("account service installation", () => {
 
     await setup.installation.install()
 
-    expect(setup.commands.slice(0, 4)).toEqual([isActive, isEnabled, daemonReload, ["systemctl", "--user", "start", SERVICE_NAMES.installed.systemdUnit]])
+    expect(systemctlCommands(setup.commands).slice(0, 4)).toEqual([isActive, isEnabled, daemonReload, ["systemctl", "--user", "start", SERVICE_NAMES.installed.systemdUnit]])
     expect(setup.commands).not.toContainEqual(expect.arrayContaining(["enable"]))
   })
 

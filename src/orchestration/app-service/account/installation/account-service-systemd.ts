@@ -8,7 +8,9 @@ import { answered, assertOk, failure, type ServiceCommandOutput, type ServiceCom
 /** The account service on Linux (PI-REMOTE-013): the systemd user unit that
  *  registers it with the user's service manager, and logind's lingering,
  *  which decides whether that manager outlives the user's last logout.
- *  Registering the service also turns lingering on for the account. */
+ *  Registering the service first turns lingering on for the account: a shell
+ *  with no login session, such as EC2 user data, SSM Run Command, or
+ *  `sudo -u`, has no user manager until lingering starts one. */
 
 const log = Log.create({ service: "account-service-installation" })
 
@@ -25,6 +27,7 @@ export function systemdManager(platform: AccountServicePlatform, isForeign: () =
     registered,
     async installed() { return (await run(["systemctl", "--user", "is-enabled", "--quiet", platform.names.systemdUnit])).exitCode === 0 },
     async install() {
+      if (platform.uid !== undefined && await keepUserManagerAfterLogout(run, platform.uid) === "enabled") await awaitUserManager(platform)
       const active = (await run(["systemctl", "--user", "is-active", "--quiet", platform.names.systemdUnit])).exitCode === 0
       const enabled = (await run(["systemctl", "--user", "is-enabled", "--quiet", platform.names.systemdUnit])).exitCode === 0
       // An active unit is neither written nor reloaded. A reload under a
@@ -48,7 +51,6 @@ export function systemdManager(platform: AccountServicePlatform, isForeign: () =
         platform.files.remove(posix.join(dirname(unit), retired.systemdUnit))
       }
       if (!active) await run(["systemctl", "--user", "daemon-reload"])
-      if (platform.uid !== undefined) await keepUserManagerAfterLogout(run, platform.uid)
     },
     async uninstall() {
       // Neither step here stops anything. A stop from inside the unit's own
@@ -110,8 +112,18 @@ export function systemdControl(platform: AccountServicePlatform): NonNullable<Ac
  *  install bounds. */
 const LINGER_TIMEOUT_MS = 2_000
 
+/** logind starts the user manager of an account whose lingering it turned
+ *  on after it answers the request: on Ubuntu 24.04 the manager answered 0.5
+ *  to 1 s later. The bound covers the wait and its commands together, and
+ *  leaves room in the `serve install` run that a first install bounds. Past
+ *  it the install goes on, and its first command that needs the manager
+ *  fails with the manager's own message. */
+const USER_MANAGER_WAIT_MS = 3_000
+const USER_MANAGER_POLL_MS = 100
+
 interface SystemdUserLingerStatus {
-  readonly user: string
+  /** Absent when logind keeps no record of the account. */
+  readonly user?: string
   readonly linger: "yes" | "no"
 }
 
@@ -120,9 +132,13 @@ interface SystemdUserLingerStatus {
  *  OpenClaw's readSystemdUserLingerStatus (its systemd-linger.ts) and
  *  edited: the command names the uid, and logind names the user in the same
  *  answer, as the account database rather than the environment names the
- *  login home. It runs through the installation's runner. A command that
- *  cannot start, such as a loginctl outside the directories a trusted launch
- *  searches, fails, or does not answer, answers nothing. */
+ *  login home. It runs through the installation's runner. logind keeps a
+ *  record of an account only while it has a session or lingers, and refuses
+ *  the reading of any other ("User ID 1000 is not logged in or lingering",
+ *  systemd 255), which is what a shell with no login session gets: that
+ *  refusal is lingering off, with no name. A command that cannot start, such
+ *  as a loginctl outside the directories a trusted launch searches, or that
+ *  does not answer, answers nothing. */
 async function readSystemdUserLingerStatus(run: ServiceCommandRunner, uid: number): Promise<SystemdUserLingerStatus | undefined> {
   let result: ServiceCommandOutput
   try {
@@ -131,15 +147,18 @@ async function readSystemdUserLingerStatus(run: ServiceCommandRunner, uid: numbe
     // A command that never started proves nothing about lingering.
     return undefined
   }
+  if (!answered(result)) return undefined
+  if (result.exitCode !== 0) return { linger: "no" }
   const field = (name: string): string | undefined => result.stdout.split("\n").find((entry) => entry.trim().startsWith(`${name}=`))?.trim().slice(name.length + 1)
   const user = field("Name")
   const value = field("Linger")?.toLowerCase()
-  return answered(result) && result.exitCode === 0 && user && (value === "yes" || value === "no") ? { user, linger: value } : undefined
+  return user && (value === "yes" || value === "no") ? { user, linger: value } : undefined
 }
 
 /** The name logind states for `uid` while lingering is off for it, so the
  *  user manager, and the account service with it, stops at the user's last
- *  logout. Nothing while lingering is on or when logind does not answer. */
+ *  logout. Nothing while lingering is on, when logind does not answer, or
+ *  when logind keeps no record of the account and so states no name. */
 export async function logindLingerOffFor(run: ServiceCommandRunner, uid: number): Promise<string | undefined> {
   const status = await readSystemdUserLingerStatus(run, uid)
   log.debug("logind lingering read", { linger: status?.linger ?? "no answer" })
@@ -156,12 +175,14 @@ export async function logindLingerOffFor(run: ServiceCommandRunner, uid: number)
  *  instead. A refusal, or a logind that does not answer, fails nothing; the
  *  lingering reading then still finds it off and names the command the
  *  person can run. Turning Process initiation off leaves lingering on,
- *  because other services of the account can depend on it. */
-async function keepUserManagerAfterLogout(run: ServiceCommandRunner, uid: number): Promise<void> {
+ *  because other services of the account can depend on it. Answers whether
+ *  the request turned lingering on, which starts the user manager of an
+ *  account with no login session. */
+async function keepUserManagerAfterLogout(run: ServiceCommandRunner, uid: number): Promise<"enabled" | "refused" | "no answer" | "unchanged"> {
   const status = await readSystemdUserLingerStatus(run, uid)
   if (status?.linger !== "no") {
     log.debug("logind lingering needs no change", { linger: status?.linger ?? "no answer" })
-    return
+    return "unchanged"
   }
   let result: ServiceCommandOutput | undefined
   try {
@@ -171,4 +192,26 @@ async function keepUserManagerAfterLogout(run: ServiceCommandRunner, uid: number
   }
   const outcome = result === undefined || !answered(result) ? "no answer" : result.exitCode === 0 ? "enabled" : "refused"
   log.info("asked logind to keep the account service running after logout", { outcome, ...(outcome === "refused" ? { exitCode: result?.exitCode } : {}) })
+  return outcome
+}
+
+/** Waits until the user manager that lingering starts answers, for at most
+ *  USER_MANAGER_WAIT_MS. `show-environment` only reads the manager's
+ *  environment block, and exits 0 exactly when the manager answers it. */
+async function awaitUserManager(platform: Pick<AccountServicePlatform, "runCommand" | "sleep" | "now">): Promise<void> {
+  const started = platform.now()
+  for (;;) {
+    const remainingMs = USER_MANAGER_WAIT_MS - (platform.now() - started)
+    const answer = await platform.runCommand(["systemctl", "--user", "show-environment"], { timeoutMs: Math.max(remainingMs, USER_MANAGER_POLL_MS) })
+    const elapsedMs = platform.now() - started
+    if (answer.exitCode === 0) {
+      log.debug("the systemd user manager that lingering started answers", { elapsedMs })
+      return
+    }
+    if (elapsedMs >= USER_MANAGER_WAIT_MS) {
+      log.warn("the systemd user manager did not answer after lingering was turned on; the install goes on", { elapsedMs })
+      return
+    }
+    await platform.sleep(USER_MANAGER_POLL_MS)
+  }
 }

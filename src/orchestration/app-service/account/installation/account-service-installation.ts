@@ -110,7 +110,7 @@ export function accountServicePlatform(input: {
   readonly userDataRoot: string
   readonly accountHome: string
   readonly retired: readonly RetiredServiceInstallation[]
-  readonly runCommand: ServiceCommandRunner
+  readonly runCommand: ServiceCommandLauncher
 }): AccountServicePlatform | undefined {
   const lane = serveLaneFor(process.execPath)
   const command = serviceCommand(lane, input)
@@ -118,11 +118,12 @@ export function accountServicePlatform(input: {
   const launcher = process.platform === "darwin" && lane === "installed"
     ? { source: join(nativeAssetDir(), MACOS_LAUNCHER_BUNDLE), target: accountServeLauncherPath(input.userDataRoot), executable: accountServeLauncherExecutablePath(input.userDataRoot), errorLog: accountServeErrorLogPath(input.userDataRoot) }
     : undefined
+  const host = { platform: process.platform, env: process.env, uid: process.getuid?.() }
   return {
-    ...accountLaunchdHost(input),
-    platform: process.platform,
+    ...accountLaunchdHost({ accountHome: input.accountHome, runCommand: serviceCommandRunner(input.runCommand, host) }),
+    platform: host.platform,
     loginHome: currentLoginHome,
-    env: process.env,
+    env: host.env,
     command,
     launcher,
     retired: lane === "installed" ? input.retired : [],
@@ -149,6 +150,23 @@ interface ServiceCommandHost {
  *  fixed probe environment alone does not name. */
 export function serviceCommandLaunch(command: readonly string[], host: ServiceCommandHost, exists?: (filePath: string) => boolean): TrustedProbeLaunch {
   return trustedProbeLaunch(command, { env: userBusEnvironment(host), ...(exists === undefined ? {} : { exists }) })
+}
+
+/** What launches the installation's service manager commands: an owned
+ *  command runner, whose `env` replaces the process environment. A client
+ *  attach's trusted run of `serviceCommandLaunch` ignores `env`, because that
+ *  launch already carries the user bus. */
+type ServiceCommandLauncher = (command: readonly string[], options?: { readonly timeoutMs?: number; readonly env?: ServiceEnvironment }) => Promise<ServiceCommandOutput>
+
+/** How the installation runs a service manager command through `run`: on
+ *  Linux with the user bus added to the process environment. A shell with no
+ *  login session, such as EC2 user data, SSM Run Command, or `sudo -u`, names
+ *  no XDG_RUNTIME_DIR, and without it systemctl does not find the systemd
+ *  user manager. */
+export function serviceCommandRunner(run: ServiceCommandLauncher, host: ServiceCommandHost): ServiceCommandRunner {
+  const bus = userBusEnvironment(host)
+  if (Object.keys(bus).length === 0) return run
+  return (command, options) => run(command, { ...options, env: { ...host.env, ...bus } })
 }
 
 function userBusEnvironment(host: ServiceCommandHost) {
