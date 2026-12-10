@@ -410,6 +410,12 @@ export async function keyDigest(publicKey: Uint8Array): Promise<string> {
   return toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", ownedBytes(publicKey))))
 }
 
+/** The runtime id of the machine a pairing code names: the digest of the
+ *  code's public key, whose private half a pairing proves the machine holds. */
+export async function pairingRuntimeId(code: Pick<PairingCode, "publicKey">): Promise<string> {
+  return await keyDigest(fromBase64Url(code.publicKey))
+}
+
 /** Bun types `generateKey` as returning either a pair or a symmetric key; an
  *  asymmetric algorithm always yields the pair, and this says so without a cast. */
 export function asKeyPair(generated: CryptoKey | CryptoKeyPair): CryptoKeyPair {

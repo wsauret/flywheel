@@ -31,6 +31,13 @@ interface PromptOptions {
    *  question shows how many characters arrived, and Enter confirms the key
    *  by its stored-key hint. */
   readonly secret?: boolean
+  /** With `false`, Enter on a secret prints no stored-key hint, because the
+   *  answer is a passphrase or a password and the hint shows its last four
+   *  characters. */
+  readonly keyHint?: false
+  /** With `false`, the answer is the line exactly as typed, with its leading
+   *  and trailing blanks, as a passphrase or a password is. */
+  readonly trim?: false
   /** Ends the prompt with no answer when another source settled the question
    *  first, such as a browser that finished a login. */
   readonly signal?: AbortSignal
@@ -46,7 +53,8 @@ export type ReadlinePrompt = (question: string, options?: PromptOptions) => Prom
 
 const CLEAR_ROW = "\r\u001b[2K"
 
-/** Asks one question on the terminal and resolves with the trimmed answer.
+/** Asks one question on the terminal and resolves with the trimmed answer,
+ *  or with `trim: false` the answer as typed.
  *  Rejects with `PromptCancelled` when input ends or the person presses
  *  Ctrl+C before an answer. A secret answer is never echoed. On a terminal,
  *  the question prints once on its own line, the row under it shows only the
@@ -121,8 +129,8 @@ export function promptFromReadline(question: string, options: PromptOptions = {}
       if (secret) output.write(newline)
       rl.close()
       const trimmed = answer.trim()
-      if (counter && trimmed !== "") output.write(`Received API key ${apiKeyHint(trimmed)}.\n`)
-      resolve(trimmed)
+      if (counter && trimmed !== "" && options.keyHint !== false) output.write(`Received API key ${apiKeyHint(trimmed)}.\n`)
+      resolve(options.trim === false ? answer : trimmed)
     })
   })
 }

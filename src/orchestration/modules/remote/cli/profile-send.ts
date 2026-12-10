@@ -4,6 +4,7 @@ import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import type { StartupDirectories } from "../../../../infra/platform/files/directory-authorities.js"
 import { isCredentialCollection, type Credential } from "../../../../infra/providers/auth/store/auth-store-types.js"
 import { loadAuthStoreWithDiagnostics } from "../../../../infra/providers/auth/store/auth-store.js"
+import { sanitizeExternalText } from "../../../../infra/substrate/output/control-characters.js"
 import { openExternalUrl } from "../../../../infra/substrate/output/notify/open-external-url.js"
 import type { AccessProviderAccountIdentity } from "../../../../infra/providers/auth/provider-account.js"
 import { loadAndMigrateProviderModelPreferences } from "../../../../infra/providers/auth/provider-models/provider-model-preference-store.js"
@@ -33,8 +34,10 @@ export interface ProfileSendDependencies extends SendTerminal {
  *  on the machine that holds the profile (PI-REMOTE-036). It attaches to a
  *  project runtime on a paired machine, waking the project when it is asleep,
  *  and sends the profile there. Answers the exit status: 0 when every
- *  provider ended copied, signed in, or already there, 1 when one did not or
- *  nothing was sent, and 2 for a usage error. */
+ *  provider ended copied, signed in, or already there, or, with no person at
+ *  the terminal, was skipped for a sign-in that waits for one beside at least
+ *  one provider or model settings sent; 1 when a provider ended otherwise,
+ *  or nothing was done; and 2 for a usage error. */
 export async function runProfileSend(args: readonly string[], directories: StartupDirectories, deps: ProfileSendDependencies): Promise<number> {
   const request = parseArguments(args)
   if (request === undefined) {
@@ -47,14 +50,61 @@ export async function runProfileSend(args: readonly string[], directories: Start
     return 1
   }
   const client = await openTerminalRelayClient(directories.userDataRoot)
+  let target: Awaited<ReturnType<typeof chooseProject>>
+  try {
+    target = await chooseProject(client, request)
+  } catch (cause) {
+    client.close()
+    deps.error(errorMessage(cause))
+    return 1
+  }
+  if (typeof target === "string") {
+    client.close()
+    deps.error(target)
+    return 1
+  }
+  return await sendThrough(client, target.selection, profile, deps)
+}
+
+/** Sends this machine's auth profile named `name` through the project that
+ *  `selection` names, as `flywheel remote profile send` does, for a command
+ *  that has already chosen the project. Ends `client`. Answers the exit
+ *  status of `flywheel remote profile send`. */
+export async function sendNamedProfile(client: RelayClient, selection: RemoteSelection, name: string, directories: StartupDirectories, deps: ProfileSendDependencies): Promise<number> {
+  const profile = await readProfile(directories, name)
+  if (typeof profile === "string") {
+    client.close()
+    deps.error(profile)
+    return 1
+  }
+  return await sendThrough(client, selection, profile, deps)
+}
+
+/** One of this machine's auth profiles, as a person names it: by its id or its display name. */
+export interface NamedProfile {
+  readonly id: string
+  readonly displayName: string
+}
+
+/** This machine's auth profiles. */
+export async function authProfiles(directories: StartupDirectories): Promise<readonly NamedProfile[]> {
+  const profile = await new AuthProfileManager({ userDataRoot: directories.userDataRoot, projectRoot: directories.projectRoot, env: {} }).resolve()
+  return profile.availableProfiles.map(({ id, displayName }) => ({ id, displayName }))
+}
+
+/** The profile of `profiles` that `selector` names, as `flywheel remote
+ *  profile send` reads its profile argument: the profile with that id, else
+ *  the one whose display name it is without regard to case. */
+export function namedProfile(profiles: readonly NamedProfile[], selector: string): NamedProfile | undefined {
+  return profiles.find(({ id }) => id === selector) ?? profiles.find(({ displayName }) => displayName.toLowerCase() === selector.toLowerCase())
+}
+
+/** Attaches to the project `selection` names, waking it when it is asleep,
+ *  and sends `profile` there. Ends `client`. */
+async function sendThrough(client: RelayClient, selection: RemoteSelection, profile: SentProfile, deps: ProfileSendDependencies): Promise<number> {
   let closeClient = true
   try {
-    const target = await chooseProject(client, request)
-    if (typeof target === "string") {
-      deps.error(target)
-      return 1
-    }
-    const choice = await openChosen(client, target.selection, { terminal: deps.release, print: deps.print })
+    const choice = await openChosen(client, selection, { terminal: deps.release, print: deps.print })
     if (choice.kind === "install") {
       deps.error(`${choice.machine} runs Flywheel ${choice.version}, a later release than this terminal's. Run \`flywheel --remote\` once to update this terminal, then send the profile again.`)
       return 1
@@ -165,7 +215,7 @@ async function readModelSettings(manager: AuthProfileManager, accounts: readonly
  *  terminal opened last on that machine, else its first open project, else
  *  its first one. */
 async function chooseProject(client: RelayClient, request: SendRequest): Promise<{ readonly selection: RemoteSelection } | string> {
-  if (client.snapshot().runtimes.length === 0) return "This terminal is not paired with a machine. Run `flywheel remote pair` on the machine, then `flywheel remote machines add <link>` here with the link it shows."
+  if (client.snapshot().runtimes.length === 0) return "This terminal is not paired with a machine. To set one up, run `flywheel remote machines setup`."
   await presenceSettled(client)
   const snapshot = client.snapshot()
   const runtimes = snapshot.runtimes
@@ -193,12 +243,22 @@ async function chooseProject(client: RelayClient, request: SendRequest): Promise
 
 /** The verb on this process's terminal, browser, and exit status. */
 export async function runProfileSendCommand(args: readonly string[], context: Pick<CliCommandContext, "directories" | "launcher" | "prompt">): Promise<void> {
-  const status = await runProfileSend(args, context.directories, {
-    print: (line) => { process.stdout.write(`${line}\n`) },
-    error: (line) => { process.stderr.write(`${line}\n`) },
-    prompt: context.prompt,
+  const status = await runProfileSend(args, context.directories, profileSendDependencies(context))
+  if (status !== 0) process.exitCode = status
+}
+
+/** A profile send on this process's terminal and browser. A person can
+ *  answer only when standard input is a terminal, as the prompt reads it.
+ *  The paired machine, and for setup SSH, write much of what these commands
+ *  show, machine names included, so every line and question shown loses its
+ *  terminal control characters but tab and line feed. */
+export function profileSendDependencies(context: Pick<CliCommandContext, "launcher" | "prompt">): ProfileSendDependencies & { readonly prompt: CliCommandContext["prompt"] } {
+  return {
+    interactive: process.stdin.isTTY === true,
+    print: (line) => { process.stdout.write(`${sanitizeExternalText(line)}\n`) },
+    error: (line) => { process.stderr.write(`${sanitizeExternalText(line)}\n`) },
+    prompt: (question, options) => context.prompt(sanitizeExternalText(question), options),
     openUrl: (url) => openExternalUrl(context.launcher.scope, url),
     release: { version: process.env.FLYWHEEL_APP_VERSION, protocolVersion: RUNTIME_PROTOCOL_VERSION },
-  })
-  if (status !== 0) process.exitCode = status
+  }
 }

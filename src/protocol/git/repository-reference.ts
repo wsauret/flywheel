@@ -62,3 +62,20 @@ function nameFromPath(path: string): string {
   if (!usableName(name)) throw new Error("That repository URL names no repository.")
   return name
 }
+
+/** How a machine's reason for a failed clone starts when git could not read
+ *  the repository: a credential the machine lacks, or a name git cannot
+ *  find, which a private repository without access also gives. A missing
+ *  git, a timeout, a stop, and other git failures say something else. */
+const UNREADABLE_REPOSITORY = "The machine could not read "
+
+/** The machine's reason for a repository that git could not read. */
+export function unreadableRepositoryMessage(repository: string, advice: string): string {
+  return `${UNREADABLE_REPOSITORY}${repository}. ${advice}`
+}
+
+/** Whether a machine's reason for a failed clone says git could not read the
+ *  repository, so that giving the machine access is the remedy. */
+export function isUnreadableRepository(message: string): boolean {
+  return message.startsWith(UNREADABLE_REPOSITORY)
+}

@@ -4,6 +4,7 @@ import type { ServeLane } from "../../infra/platform/cli-subprocess.js"
 import type { LaunchState } from "../../infra/update/distribution/launch-state.js"
 import { accountServeDir } from "../../infra/platform/files/paths.js"
 import { shutdownSignals } from "../../infra/process/shutdown-signals.js"
+import { REMOTE_HANDOFF_ENV } from "../../orchestration/module-contract/terminal-remote.js"
 import type { LeftTerminal } from "../../tui/terminal/exit.js"
 
 type Environment = { readonly [name: string]: string | undefined }
@@ -23,13 +24,6 @@ export interface TerminalSuccessor {
  *  it does not know and starts plain, where an unknown argument would refuse
  *  to start. */
 export const LAUNCH_STATE_ENV = "FLYWHEEL_LAUNCH_STATE"
-
-/** The successor's environment variable that names the project on a remote
- *  machine a terminal attached through the relay was showing, as
- *  `RemoteAttach.handoff` states it. It rides the environment for the same
- *  reason the place does, and the successor opens that project without
- *  asking. */
-export const REMOTE_HANDOFF_ENV = "FLYWHEEL_REMOTE_PROJECT"
 
 export interface TerminalHandoffOptions {
   readonly lane: ServeLane

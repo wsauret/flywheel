@@ -147,6 +147,16 @@ describe("promptFromReadline secret answers on a terminal", () => {
     expect(terminal.counter()).toBe(`${key.length} ${key.length === 1 ? "character" : "characters"}`)
   })
 
+  test("answer a passphrase exactly as typed, its blanks included, with no part of it shown", async () => {
+    const terminal = fakeTerminal()
+    const answer = promptFromReadline(QUESTION, { secret: true, keyHint: false, trim: false }, terminal)
+    terminal.input.write(` ${KEY} ${ENTER}`)
+
+    expect(await answer).toBe(` ${KEY} `)
+    expect(keyCharacters(terminal.written())).toBe("")
+    expect(terminal.written()).not.toContain("Received")
+  })
+
   test.each([
     ["Ctrl+C", `${KEY}${CTRL_C}`, "interrupt"],
     ["Ctrl+D", `${KEY}${CTRL_U}${CTRL_D}`, "no-answer"],

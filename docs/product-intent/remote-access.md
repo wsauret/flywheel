@@ -145,3 +145,19 @@ The installed Flywheel and a source run of Flywheel on the same machine pair dev
 ## PI-REMOTE-036: A person sends an auth profile to a machine they paired
 
 From the terminal of the machine that holds an auth profile, a person sends that profile to a machine they paired. The profile of the same name on that machine becomes its default, so that machine serves models from it. API keys and model settings travel over the sealed channel. Each sign-in is made again on that machine from the person's own browser, so no sign-in token leaves the machine that holds it. The command reports each provider as copied, signed in, already there, or skipped with the reason.
+
+## PI-REMOTE-037: A person sets up another machine from their own computer
+
+From their own computer, a person sets up another machine with one command whose questions each show an example. Given the person's SSH command, it installs this computer's release there when needed and pairs, with nothing typed on the machine. Without SSH, it shows what to run there and asks for the link shown there. It then has the machine clone a repository, offers to send an auth profile, and opens the project. An empty answer keeps what a question already has, so a second run goes on. Options answer the repository, profile, and open questions.
+
+## PI-REMOTE-038: A profile send with no person at the terminal sends what it can
+
+When nobody can answer at the terminal, a profile send still copies API keys and model settings. A sign-in that shows a code waits until the person enters the code in a browser. A sign-in that needs a typed or pasted answer, or asks whether to replace an account, is skipped, and its result line names the command that makes it later. Such a skip still counts as success when something else reached the machine. A send that copied, signed in, and found nothing fails, so an agent can tell.
+
+## PI-REMOTE-039: Setup signs the machine in to GitHub with its own grant
+
+When the machine could not read a GitHub repository and the person gave the SSH command, setup offers to sign the machine in to GitHub. It installs GitHub's command-line program there when needed and shows the one-time code. It opens the device page in this computer's browser, sets git on the machine to use the sign-in, and clones again. The machine gets its own grant, and no token of this computer is read or sent.
+
+## PI-REMOTE-040: An agent can run setup with no terminal
+
+With no terminal, setup asks nothing, so an agent can run it and the person only approves the GitHub sign-in in the browser. Each question takes the answer that Enter gives. A question that has no such answer stops setup with the option or input it needs. A question that SSH asks also stops setup. Setup then never opens the project, and it says how to open it.

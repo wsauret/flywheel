@@ -12,7 +12,7 @@ import { createStartupTimeline } from "../../infra/diagnostics/startup-timeline.
 import { registerLiveBuild } from "../../infra/update/live-builds.js"
 import { serveLaneFor, type ServeLane } from "../../infra/platform/cli-subprocess.js"
 import type { HeadlessFailure, HeadlessOutputObserver } from "../../orchestration/app-service/headless/headless-output.js"
-import type { RemoteAttach, TerminalRemoteChoice, TerminalRemoteRequest } from "../../orchestration/module-contract/terminal-remote.js"
+import { REMOTE_HANDOFF_ENV, type RemoteAttach, type TerminalRemoteChoice, type TerminalRemoteRequest } from "../../orchestration/module-contract/terminal-remote.js"
 import { RUNTIME_PROTOCOL_VERSION } from "../../protocol/runtime-liveness.js"
 import { hasHeadlessFlag, isHeadlessChat, needsHeadlessUsage } from "../headless-args.js"
 import { installAccountCrashPolicy } from "./fatal-exit.js"
@@ -23,7 +23,7 @@ import type { RuntimeIdentity } from "../account-service/runtime-identity-record
 import { keepServiceErrorLogBounded } from "../account-service/service-error-log.js"
 import { selectRunDirectories, shouldSelectStartupInteractively, type AnotherMachine } from "./startup-directories.js"
 import { subcommandDispatch, type SubcommandDispatch } from "../subcommands.js"
-import { createTerminalHandoff, LAUNCH_STATE_ENV, REMOTE_HANDOFF_ENV, type TerminalHandoff, type TerminalHandoffSeams, type TerminalSuccessor } from "../account-service/terminal-handoff.js"
+import { createTerminalHandoff, LAUNCH_STATE_ENV, type TerminalHandoff, type TerminalHandoffSeams, type TerminalSuccessor } from "../account-service/terminal-handoff.js"
 
 type RunCliAction = Extract<RootCliAction, { kind: "run" }>
 

@@ -57,6 +57,10 @@ export interface SendDestination {
 
 /** The terminal that the person sends from. */
 export interface SendTerminal {
+  /** Whether a person can answer at this terminal. Without one, a sign-in
+   *  that needs a typed or pasted answer is skipped, and a device-code
+   *  sign-in waits for the browser alone (PI-REMOTE-038). */
+  readonly interactive: boolean
   readonly print: (line: string) => void
   /** Resolves with the trimmed answer. Rejects when the person presses
    *  Ctrl+C, input ends, or `signal` aborts. */
@@ -70,16 +74,24 @@ type SendRuntime = Pick<AttachedRuntimeClient, "query" | "dispatch" | "subscribe
 
 type Outcome =
   | { readonly kind: "copied" | "signed in" | "already there" }
-  | { readonly kind: "skipped"; readonly reason: string }
+  /** `later` marks a sign-in that waits for a person at a terminal. */
+  | { readonly kind: "skipped"; readonly reason: string; readonly later?: true }
 
 const SKIPPED_BY_PERSON = "skipped at the prompt"
+
+function needsPerson(profile: string): Outcome {
+  return { kind: "skipped", reason: `it needs a person at a terminal; to sign it in later, run \`flywheel remote profile send ${profile}\` in a terminal`, later: true }
+}
 
 /** Makes `profile` the default profile of the runtime's machine, creating it
  *  there when no profile has its name, then sends each provider's keys or
  *  makes each sign-in again, and then the model settings. Prints one result
  *  line for each provider, and resolves true only when every provider ended
- *  copied, signed in, or already there and the model settings were copied.
- *  Rejects with the runtime's reason when the profile cannot be selected. */
+ *  copied, signed in, already there, or skipped because no person is at the
+ *  terminal, the model settings were not refused, and at least one provider
+ *  ended copied, signed in, or already there or the model settings were
+ *  copied: a send that did nothing resolves false. Rejects with the
+ *  runtime's reason when the profile cannot be selected. */
 export async function sendProfile(runtime: SendRuntime, profile: SentProfile, destination: SendDestination, terminal: SendTerminal): Promise<boolean> {
   const notices = watchLoginNotices(runtime, terminal)
   try {
@@ -92,18 +104,19 @@ export async function sendProfile(runtime: SendRuntime, profile: SentProfile, de
       terminal.print(`${destination.project} on ${destination.machine} still uses the ${auth.profile.displayName} profile, which the project is bound to.`)
       const reason = `${destination.project} uses another profile; send again with --project naming a project that uses the default profile`
       for (const provider of profile.providers) terminal.print(`${provider.displayName}: skipped: ${reason}`)
-      return profile.providers.length === 0
+      return false
     }
     const ended: { readonly provider: ProfileProvider; readonly outcome: Outcome }[] = []
     for (const provider of profile.providers) {
-      const outcome = await sendProvider(runtime, notices, terminal, profileId, destination.machine, provider, auth.providers.find((candidate) => candidate.providerId === provider.providerId))
+      const outcome = await sendProvider(runtime, notices, terminal, { profileId, profile: profile.displayName, machine: destination.machine }, provider, auth.providers.find((candidate) => candidate.providerId === provider.providerId))
       terminal.print(`${provider.displayName}: ${outcome.kind === "skipped" ? `skipped: ${outcome.reason}` : outcome.kind}`)
       ended.push({ provider, outcome })
     }
     const sent = ended.flatMap(({ provider, outcome }) => outcome.kind === "copied" || outcome.kind === "signed in" ? [provider.providerId] : [])
     const models = await sendModelSettings(runtime, profileId, profile.models, sent)
     if (models !== undefined) terminal.print(models.ok ? "Model settings: copied" : `Model settings: skipped: ${models.reason}`)
-    return ended.every(({ outcome }) => outcome.kind !== "skipped") && models?.ok !== false
+    const done = ended.some(({ outcome }) => outcome.kind !== "skipped") || models?.ok === true
+    return done && ended.every(({ outcome }) => outcome.kind !== "skipped" || outcome.later === true) && models?.ok !== false
   } finally {
     notices.stop()
   }
@@ -129,7 +142,14 @@ function connected(status: AuthProviderStatus | undefined): boolean {
   return status.accounts.some((account) => !account.expired) || (status.accounts.length === 0 && status.source === "stored_key")
 }
 
-async function sendProvider(runtime: SendRuntime, notices: LoginNotices, terminal: SendTerminal, profileId: string, machine: string, provider: ProfileProvider, remote: AuthProviderStatus | undefined): Promise<Outcome> {
+/** The profile a provider is sent into: its id on the machine, its name, and the machine. */
+interface SendTarget {
+  readonly profileId: string
+  readonly profile: string
+  readonly machine: string
+}
+
+async function sendProvider(runtime: SendRuntime, notices: LoginNotices, terminal: SendTerminal, { profileId, profile, machine }: SendTarget, provider: ProfileProvider, remote: AuthProviderStatus | undefined): Promise<Outcome> {
   if (connected(remote)) return { kind: "already there" }
   const credential = provider.credential
   if (credential.kind === "command") return { kind: "skipped", reason: "its key is a command that runs on this machine" }
@@ -142,15 +162,16 @@ async function sendProvider(runtime: SendRuntime, notices: LoginNotices, termina
     }
     return { kind: "copied" }
   }
-  return await signIn(runtime, notices, terminal, profileId, { providerId: provider.providerId, displayName: provider.displayName })
+  return await signIn(runtime, notices, terminal, { profileId, profile }, { providerId: provider.providerId, displayName: provider.displayName })
 }
 
 /** Runs one sign-in on the runtime's machine, as the Authentication sheet of
  *  a relay terminal does: the runtime reports each step, this terminal opens
  *  and prints each page and asks each question, and the account settles on
  *  the `auth` cursor. Leaving a step skips the provider and stops its flow
- *  there. */
-async function signIn(runtime: SendRuntime, notices: LoginNotices, terminal: SendTerminal, profileId: string, target: LoginTarget): Promise<Outcome> {
+ *  there, and so does a step that needs an answer when no person is at the
+ *  terminal. */
+async function signIn(runtime: SendRuntime, notices: LoginNotices, terminal: SendTerminal, { profileId, profile }: Pick<SendTarget, "profileId" | "profile">, target: LoginTarget): Promise<Outcome> {
   let operationId: string | undefined
   const stop = async (): Promise<void> => {
     if (operationId !== undefined) await runtime.dispatch({ type: "auth.login.cancel", operationId }).catch(() => undefined)
@@ -166,6 +187,10 @@ async function signIn(runtime: SendRuntime, notices: LoginNotices, terminal: Sen
     if (outcome.kind === "failed") return { kind: "skipped", reason: outcome.message }
     if (outcome.kind === "connected") return { kind: "signed in" }
     const step: LoginStep = outcome.step
+    if (!terminal.interactive && (step.kind === "prompt" || step.kind === "browser")) {
+      await stop()
+      return needsPerson(profile)
+    }
     if (step.kind === "prompt") {
       const answer = await ask(terminal, step.prompt)
       if (answer === undefined) {
@@ -181,13 +206,18 @@ async function signIn(runtime: SendRuntime, notices: LoginNotices, terminal: Sen
       ? `${target.displayName}: open ${page} and enter the code ${step.userCode}.`
       : `${target.displayName}: sign in at ${page}`)
     void terminal.openUrl(page).catch(() => undefined)
-    const ended = await settledOrLeft(runtime, notices, terminal, step)
+    const ended = terminal.interactive ? await settledOrLeft(runtime, notices, terminal, step) : await notices.ended(step.operationId)
     if (ended.kind === "left") {
       await stop()
       return { kind: "skipped", reason: ended.reason }
     }
     if (ended.kind === "completed") return { kind: "signed in" }
     if (ended.kind === "failed") return { kind: "skipped", reason: ended.message }
+    // The account question waits for a person, and none is at this terminal.
+    if (!terminal.interactive) {
+      await stop()
+      return needsPerson(profile)
+    }
     const confirmed = await terminal.prompt(`${ended.message} [y/N] `).then((answer) => /^y(es)?$/i.test(answer), () => false)
     if (!confirmed) {
       await stop()

@@ -18,10 +18,12 @@ export const remoteNoun = {
     // This terminal is the device here, which this machine's own remote
     // access setting does not govern.
     machines: {
-      syntax: "machines [add|forget]",
-      description: "List, pair with, or forget the machines this terminal opens projects on.",
+      syntax: "machines [setup|add|forget]",
+      description: "Set up, list, pair with, or forget the machines this terminal opens projects on.",
       runsWhileOff: true,
-      run: async (args, { directories }) => (await import("./machines.js")).runMachines(args, directories),
+      run: async (args, context) => args[0] === "setup"
+        ? (await import("./machine-setup.js")).runMachineSetupCommand(args.slice(1), context)
+        : (await import("./machines.js")).runMachines(args, context.directories),
     },
     // Run on the machine that holds the profile, which is the device here.
     profile: {

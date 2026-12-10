@@ -6,7 +6,7 @@ import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { durationMs } from "../../../infra/diagnostics/operation-log.js"
 import type { OwnedCommandResult, OwnedCommandRunner } from "../../../infra/owned-command.js"
-import { parseRepository, type RepositoryReference } from "../../../protocol/git/repository-reference.js"
+import { parseRepository, unreadableRepositoryMessage, type RepositoryReference } from "../../../protocol/git/repository-reference.js"
 import type { AccountProjectRegistry } from "./account-project-registry.js"
 
 const log = Log.create({ service: "account-project-clone" })
@@ -167,7 +167,7 @@ function failureMessage(repository: string, result: OwnedCommandResult, stopped:
   const lines = result.stderr.split(/\r?\n|\r/).map((line) => line.trim()).filter((line) => line.length > 0 && !/^(Cloning into|remote: (Enumerating|Counting|Compressing|Total))/.test(line))
   const detail = lines.slice(-REPORTED_ERROR_LINES).join(" ")
   if (CREDENTIAL_FAILURE.test(result.stderr) || NOT_FOUND.test(result.stderr)) {
-    return `The machine could not read ${repository}. Check the name, and give the machine git access to it: run \`gh auth login\` and \`gh auth setup-git\` on the machine, or set up an SSH key or a git credential helper there.${detail === "" ? "" : ` Git said: ${detail}`}`
+    return unreadableRepositoryMessage(repository, `Check the name, and give the machine git access to it: run \`gh auth login\` and \`gh auth setup-git\` on the machine, or set up an SSH key or a git credential helper there.${detail === "" ? "" : ` Git said: ${detail}`}`)
   }
   return detail === "" ? `The machine could not clone ${repository}.` : `The machine could not clone ${repository}. Git said: ${detail}`
 }

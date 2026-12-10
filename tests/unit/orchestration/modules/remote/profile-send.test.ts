@@ -16,7 +16,7 @@ import { temporaryDirectories } from "../../../../helpers/directories.js"
 import { recordedDispatch, runtimeDispatch, runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
 
 /** A terminal sends one of its auth profiles to a paired machine through a
- *  project runtime there (PI-REMOTE-036). The runtime is a fake that answers
+ *  project runtime there (PI-REMOTE-036, PI-REMOTE-038). The runtime is a fake that answers
  *  the auth reads and mutations as a project runtime does. */
 
 const temporary = temporaryDirectories()
@@ -33,7 +33,7 @@ function provider(providerId: string, displayName: string, accounts: number): Au
 /** A project runtime of the paired machine, with the profiles `profiles` and
  *  the providers of the profile it shows. `bound` names a profile that the
  *  project is bound to, which its defaults view then shows. */
-function fakeRuntime(options: { readonly profiles: readonly { readonly id: string; readonly displayName: string }[]; readonly providers: readonly AuthProviderStatus[]; readonly bound?: string; readonly models?: readonly { readonly modelId: string; readonly checked: boolean }[] }) {
+function fakeRuntime(options: { readonly profiles: readonly { readonly id: string; readonly displayName: string }[]; readonly providers: readonly AuthProviderStatus[]; readonly bound?: string; readonly models?: readonly { readonly modelId: string; readonly checked: boolean }[]; readonly deviceCodeConfirmation?: string }) {
   const profiles = [...options.profiles]
   let selected = "default"
   const sent: FrontendMutation[] = []
@@ -68,9 +68,15 @@ function fakeRuntime(options: { readonly profiles: readonly { readonly id: strin
         selected = id
         return { id }
       },
-      "auth.login": ({ providerId, apiKey }) => apiKey === undefined
-        ? { kind: "browser", operationId: `op-${providerId}`, providerId, authorizeUri: AUTHORIZE }
-        : { kind: "completed", providerId },
+      "auth.login": ({ providerId, apiKey }) => {
+        if (apiKey !== undefined) return { kind: "completed", providerId }
+        const operationId = `op-${providerId}`
+        const message = options.deviceCodeConfirmation
+        if (message === undefined) return { kind: "browser", operationId, providerId, authorizeUri: AUTHORIZE }
+        // The account the person signed in with replaces another one, which the flow asks about first.
+        queueMicrotask(() => publish({ ...view(), confirmation: { kind: "confirmation", operationId, providerId, message } }))
+        return { kind: "device_code", operationId, providerId, userCode: "ABCD-1234", verificationUri: AUTHORIZE }
+      },
       "auth.login.complete": ({ operationId }) => {
         queueMicrotask(() => publish({ ...view(), settlement: { kind: "completed", operationId, providerId: "chatgpt" } }))
         return { ok: true }
@@ -89,11 +95,12 @@ function fakeRuntime(options: { readonly profiles: readonly { readonly id: strin
   return { runtime, sent }
 }
 
-function terminal(answers: readonly string[] = []) {
+function terminal(answers: readonly string[] = [], interactive = true) {
   const printed: string[] = []
   const opened: string[] = []
   const pending = [...answers]
   const io: SendTerminal = {
+    interactive,
     print: (line) => { printed.push(line) },
     prompt: async (question) => {
       printed.push(question)
@@ -163,6 +170,43 @@ describe("sending a profile to a paired machine", () => {
     expect(remote.sent[1]).toEqual({ type: "auth.login", providerId: "chatgpt", profileId: "work" })
     const completion = remote.sent[2]
     if (completion?.type === "auth.login.complete") expect(Redacted.value(completion.input)).toBe("the-code")
+  })
+
+  test("with no person at the terminal, copies the keys and skips a sign-in that needs a pasted answer, naming the command that makes it later", async () => {
+    const remote = fakeRuntime({ profiles: [{ id: "default", displayName: "Default" }, { id: "work", displayName: "Work" }], providers: [provider("chatgpt", "ChatGPT", 0)] })
+    const { io, printed, opened } = terminal([], false)
+    const providers: ProfileProvider[] = [
+      { providerId: "openai", displayName: "OpenAI", credential: keys("sk-secret-one") },
+      { providerId: "chatgpt", displayName: "ChatGPT", credential: { kind: "sign-in" } },
+    ]
+    expect(await sendProfile(remote.runtime, { displayName: "Work", providers, models: noModels }, { machine: "box", project: "tool" }, io)).toBe(true)
+    expect(printed).toEqual([
+      "Work is now the default profile on box.",
+      "OpenAI: copied",
+      "ChatGPT: skipped: it needs a person at a terminal; to sign it in later, run `flywheel remote profile send Work` in a terminal",
+    ])
+    expect(opened).toEqual([])
+    expect(remote.sent.map((mutation) => mutation.type)).toEqual(["auth.profile.select", "auth.login", "auth.login", "auth.login.cancel"])
+  })
+
+  test("with no person at the terminal, reports nothing done as a failure when every sign-in waits for a person", async () => {
+    const remote = fakeRuntime({ profiles: [{ id: "default", displayName: "Default" }, { id: "work", displayName: "Work" }], providers: [provider("chatgpt", "ChatGPT", 0)] })
+    const { io } = terminal([], false)
+    const providers: ProfileProvider[] = [{ providerId: "chatgpt", displayName: "ChatGPT", credential: { kind: "sign-in" } }]
+    expect(await sendProfile(remote.runtime, { displayName: "Work", providers, models: noModels }, { machine: "box", project: "tool" }, io)).toBe(false)
+  })
+
+  test("with no person at the terminal, cancels a device-code sign-in that asks to replace an account, and reads no answer", async () => {
+    const remote = fakeRuntime({ profiles: [{ id: "default", displayName: "Default" }, { id: "work", displayName: "Work" }], providers: [provider("copilot", "GitHub Copilot", 0)], deviceCodeConfirmation: "Replace the free-plan account?" })
+    const { io, printed } = terminal(["yes"], false)
+    const providers: ProfileProvider[] = [{ providerId: "copilot", displayName: "GitHub Copilot", credential: { kind: "sign-in" } }]
+    await sendProfile(remote.runtime, { displayName: "Work", providers, models: noModels }, { machine: "box", project: "tool" }, io)
+    expect(printed).toEqual([
+      "Work is now the default profile on box.",
+      `GitHub Copilot: open ${AUTHORIZE} and enter the code ABCD-1234.`,
+      "GitHub Copilot: skipped: it needs a person at a terminal; to sign it in later, run `flywheel remote profile send Work` in a terminal",
+    ])
+    expect(remote.sent.map((mutation) => mutation.type)).toEqual(["auth.profile.select", "auth.login", "auth.login.cancel"])
   })
 
   test("sends the model choices of a provider it connected, for the models that the machine lists", async () => {

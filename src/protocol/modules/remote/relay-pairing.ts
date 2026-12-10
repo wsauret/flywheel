@@ -3,7 +3,7 @@ import { Socket } from "effect/socket"
 
 import type { PairedRuntime } from "./relay-device.js"
 import { openPairingChannel } from "./relay-channel.js"
-import { decodeJsonFrame, decodePairingResult, fromBase64Url, keyDigest, parsePairingCodeUrl } from "./relay-protocol.js"
+import { decodeJsonFrame, decodePairingResult, fromBase64Url, keyDigest, pairingRuntimeId, parsePairingCodeUrl } from "./relay-protocol.js"
 import { runSealedExchange, sealedSocket } from "./sealed-socket.js"
 
 const PAIRING_TIMEOUT_MS = 30_000
@@ -22,7 +22,7 @@ interface PairingDevice {
 export async function pairDevice(text: string, device: PairingDevice, now: number = Date.now()): Promise<PairedRuntime> {
   const code = parsePairingCodeUrl(text)
   if (code.expiresAt < now) throw new Error("This pairing code has expired. Show a new one on the machine.")
-  const runtimeId = await keyDigest(fromBase64Url(code.publicKey))
+  const runtimeId = await pairingRuntimeId(code)
   const channel = await openPairingChannel(code.relay, runtimeId, code.windowId)
   try {
     return await Effect.runPromise(Effect.scoped(Effect.gen(function*() {

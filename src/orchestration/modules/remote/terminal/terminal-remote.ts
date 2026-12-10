@@ -1,6 +1,6 @@
 import type { FrontendEvent, RuntimeStartupStatus } from "../../../../protocol/runtime/app-service-types.js"
 import { createRuntimeConnection } from "../../../../protocol/client/runtime/connection.js"
-import { canCreateProject, creationDetail, creationOn, machineStatus, projectPlacements, projectStatus, type MachinePickerSnapshot, type RemoteCreation } from "../../../../protocol/modules/remote/machine-picker.js"
+import { canCreateProject, creationDetail, creationOn, machineStatus, projectPlacements, projectStatus, type MachinePicker, type MachinePickerSnapshot, type RemoteCreation } from "../../../../protocol/modules/remote/machine-picker.js"
 import type { RelayClient } from "../../../../protocol/modules/remote/relay-client.js"
 import type { RemoteSelection } from "../../../../protocol/modules/remote/relay-device.js"
 import { releaseFit, type RemoteAttach, type TerminalRemote, type TerminalRemoteChoice, type TerminalRemoteRequest } from "../../../module-contract/terminal-remote.js"
@@ -208,7 +208,7 @@ async function ask(client: RelayClient, request: TerminalRemoteRequest): Promise
       await client.pair(answer)
       const paired = client.snapshot().runtimes.at(-1)
       request.print(`Paired with ${paired?.label ?? "the machine"}.`)
-      if (paired !== undefined) await presenceShows(client, (snapshot) => machineAwake(snapshot, paired.runtimeId), PAIRED_ONLINE_MS)
+      if (paired !== undefined) await pairedMachineAwake(client, paired.runtimeId)
     } catch (cause) {
       request.print(cause instanceof Error && cause.message === "not a Flywheel pairing code" ? `${answer} is not a choice or a pairing link.` : `Pairing failed: ${cause instanceof Error ? cause.message : String(cause)}`)
     }
@@ -226,24 +226,40 @@ async function ask(client: RelayClient, request: TerminalRemoteRequest): Promise
 async function createProject(client: RelayClient, request: TerminalRemoteRequest, choice: { readonly runtimeId: string; readonly machine: string }): Promise<RemoteSelection | undefined> {
   const repository = (await request.prompt(`Repository to clone on ${choice.machine} (owner/repo or a git URL), or press Enter to go back: `)).trim()
   if (repository === "") return undefined
+  try {
+    return await createProjectFrom(client, choice.runtimeId, repository, request.print)
+  } catch {
+    return undefined
+  }
+}
+
+/** Asks the machine `runtimeId` to clone `repository` into a new project,
+ *  printing what the machine is doing as the phone's row says it, and
+ *  answers the project, chosen as starting, once the machine has opened it.
+ *  Rejects with the machine's own reason when it could not. */
+export async function createProjectFrom(client: MachinePicker, runtimeId: string, repository: string, print: (line: string) => void): Promise<RemoteSelection> {
   let said: string | undefined
   const stop = client.onChange((snapshot) => {
-    const creation = creationOn(snapshot, choice.runtimeId)
+    const creation = creationOn(snapshot, runtimeId)
     if (creation === undefined || creation.status === "failed") return
     // A clone can take minutes, so each line says how to stop, as every
     // other wait of the picker does.
     const line = `${creationLine(creation)} Press Ctrl+C to stop.`
     if (line === said) return
     said = line
-    request.print(line)
+    print(line)
   })
   try {
-    return await client.createProject(choice.runtimeId, repository, { choose: true })
-  } catch {
-    return undefined
+    return await client.createProject(runtimeId, repository, { choose: true })
   } finally {
     stop()
   }
+}
+
+/** Resolves once the machine `runtimeId` shows awake, or after the bound
+ *  that a machine paired a moment ago has to come online. */
+export function pairedMachineAwake(client: MachinePicker, runtimeId: string): Promise<void> {
+  return presenceShows(client, (snapshot) => machineAwake(snapshot, runtimeId), PAIRED_ONLINE_MS)
 }
 
 function machineAwake(snapshot: MachinePickerSnapshot, runtimeId: string): boolean {
@@ -253,12 +269,12 @@ function machineAwake(snapshot: MachinePickerSnapshot, runtimeId: string): boole
 
 /** Resolves once the relay has answered for every paired machine, or after
  *  the settle bound. */
-export function presenceSettled(client: RelayClient): Promise<void> {
+export function presenceSettled(client: MachinePicker): Promise<void> {
   return presenceShows(client, (snapshot) => snapshot.runtimes.every((runtime) => runtime.presence !== "watching"), PRESENCE_SETTLE_MS)
 }
 
 /** Resolves once presence shows what `shows` asks for, or after `boundMs`. */
-function presenceShows(client: RelayClient, shows: (snapshot: MachinePickerSnapshot) => boolean, boundMs: number): Promise<void> {
+function presenceShows(client: MachinePicker, shows: (snapshot: MachinePickerSnapshot) => boolean, boundMs: number): Promise<void> {
   if (shows(client.snapshot())) return Promise.resolve()
   const { promise, resolve } = Promise.withResolvers<void>()
   const timer = setTimeout(resolve, boundMs)

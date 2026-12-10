@@ -26,6 +26,15 @@ export interface TerminalRemote {
   choose(request: TerminalRemoteRequest): Promise<TerminalRemoteChoice>
 }
 
+/** The environment variable that names the project on a remote machine that
+ *  a new terminal opens without asking, as `RemoteAttach.handoff` states it.
+ *  A terminal that becomes a later release hands its project on through it,
+ *  and so does a command that sets up a machine and then opens its project.
+ *  It rides the environment rather than an argument, because a build that
+ *  predates it ignores a variable it does not know, where an unknown argument
+ *  would refuse to start. */
+export const REMOTE_HANDOFF_ENV = "FLYWHEEL_REMOTE_PROJECT"
+
 export interface TerminalRemoteRequest {
   readonly userDataRoot: string
   /** The release and protocol of this terminal's own build. */

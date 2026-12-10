@@ -15,10 +15,12 @@ export function updateRepository(): string | undefined {
 }
 
 /** The platform's bootstrap installer, the one a person runs from the README,
- *  at the address that always serves the latest release's copy. The installer
- *  itself resolves `latest` to one immutable tag before it downloads anything. */
-export function bootstrapInstallerUrl(platform: NodeJS.Platform, repository: string): string {
-  return `https://github.com/${repository}/releases/latest/download/${platform === "win32" ? "install.ps1" : "install.sh"}`
+ *  at the address that always serves the latest release's copy, or with
+ *  `version` the copy that release ships. The installer itself resolves
+ *  `latest` to one immutable tag before it downloads anything. */
+export function bootstrapInstallerUrl(platform: NodeJS.Platform, repository: string, version?: string): string {
+  const release = version === undefined ? "latest/download" : `download/v${version}`
+  return `https://github.com/${repository}/releases/${release}/${platform === "win32" ? "install.ps1" : "install.sh"}`
 }
 
 /** The environment the installer ran with; only `FLYWHEEL_INSTALL_DIR` and,

@@ -14,7 +14,7 @@ interface MachinesIo {
 
 const defaultIo: MachinesIo = { log: (line) => process.stdout.write(`${line}\n`), error: (line) => process.stderr.write(`${line}\n`) }
 
-const NOT_PAIRED = "This terminal is not paired with a machine. Run `flywheel remote pair` on the machine, then `flywheel remote machines add <link>` here with the link it shows."
+const NOT_PAIRED = "This terminal is not paired with a machine. To set one up, run `flywheel remote machines setup`."
 
 /** `flywheel remote machines`: this terminal's side of remote access, where
  *  it is the paired device (PI-REMOTE-016). It lists the machines this

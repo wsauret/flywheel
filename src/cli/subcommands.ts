@@ -277,8 +277,11 @@ function moduleNounDispatch(name: string, noun: InstalledCliNoun, catalog: reado
         attach.close()
       }
     }
-    const prompt: CliCommandContext["prompt"] = async (question, options) => (await import("./readline-prompt.js")).promptFromReadline(question, options)
-    await selected.verb.run(selected.args, { directories, launcher, resources, accountRequest, prompt, enabledModuleIds: modules.enabledModuleIds })
+    // A prompt loads the terminal prompt, so only a loaded one can have cancelled.
+    let readline: typeof import("./readline-prompt.js") | undefined
+    const prompt: CliCommandContext["prompt"] = async (question, options) => (readline ??= await import("./readline-prompt.js")).promptFromReadline(question, options)
+    const cancelledPromptStatus: CliCommandContext["cancelledPromptStatus"] = (cause) => readline !== undefined && cause instanceof readline.PromptCancelled ? readline.promptCancelledExitCode(cause) : undefined
+    await selected.verb.run(selected.args, { directories, launcher, resources, accountRequest, prompt, cancelledPromptStatus, enabledModuleIds: modules.enabledModuleIds })
   }
 }
 
