@@ -151,6 +151,7 @@ Run `flywheel <subcommand> --help` for the details of one subcommand.
 | `flywheel remote projects [forget <root>]` | List projects a paired device can open, or forget one. |
 | `flywheel remote status` | Show relay, paired device, and process initiation status. |
 | `flywheel remote machines [add\|forget]` | List, pair with, or forget the machines this terminal opens projects on. |
+| `flywheel remote profile send <profile> [--to <machine>] [--project <n\|name>]` | Send an auth profile to a paired machine and make it the default profile there. |
 
 ### `flywheel workflow`
 

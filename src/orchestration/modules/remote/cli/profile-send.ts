@@ -1,0 +1,204 @@
+import { Redacted } from "effect"
+
+import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
+import type { StartupDirectories } from "../../../../infra/platform/files/directory-authorities.js"
+import { isCredentialCollection, type Credential } from "../../../../infra/providers/auth/store/auth-store-types.js"
+import { loadAuthStoreWithDiagnostics } from "../../../../infra/providers/auth/store/auth-store.js"
+import { openExternalUrl } from "../../../../infra/substrate/output/notify/open-external-url.js"
+import type { AccessProviderAccountIdentity } from "../../../../infra/providers/auth/provider-account.js"
+import { loadAndMigrateProviderModelPreferences } from "../../../../infra/providers/auth/provider-models/provider-model-preference-store.js"
+import { projectPlacements } from "../../../../protocol/modules/remote/machine-picker.js"
+import type { RelayClient } from "../../../../protocol/modules/remote/relay-client.js"
+import type { RemoteSelection } from "../../../../protocol/modules/remote/relay-device.js"
+import { RUNTIME_PROTOCOL_VERSION } from "../../../../protocol/runtime-liveness.js"
+import { credentialProviderDisplayName, getAuthStatusWithDiagnostics } from "../../../auth/auth-actions.js"
+import { AuthProfileManager } from "../../../auth/auth-profile-manager.js"
+import { publishCustomProvidersFromConfig } from "../../../config/custom-providers.js"
+import { createRuntimeConfigOwner } from "../../../config/runtime-config-owner.js"
+import type { CliCommandContext } from "../../../module-contract/cli-contribution.js"
+import type { ReleaseSide } from "../../../module-contract/terminal-remote.js"
+import { installedCredentialProviderIds, installedCredentialSlotClassifier } from "../../../module-contract/module-composition.js"
+import { openTerminalRelayClient } from "../terminal/terminal-device-store.js"
+import { sendProfile, type ProfileModelSettings, type ProfileProvider, type ProviderModelChoices, type SendTerminal, type SentProfile } from "../terminal/profile-send.js"
+import { openChosen, presenceSettled } from "../terminal/terminal-remote.js"
+import { REMOTE_USAGE } from "./usage.js"
+
+export interface ProfileSendDependencies extends SendTerminal {
+  readonly error: (line: string) => void
+  /** This terminal's release, which decides whether it can attach to the machine's runtime. */
+  readonly release: ReleaseSide
+}
+
+/** `flywheel remote profile send <profile> [--to <machine>] [--project <n|name>]`,
+ *  on the machine that holds the profile (PI-REMOTE-036). It attaches to a
+ *  project runtime on a paired machine, waking the project when it is asleep,
+ *  and sends the profile there. Answers the exit status: 0 when every
+ *  provider ended copied, signed in, or already there, 1 when one did not or
+ *  nothing was sent, and 2 for a usage error. */
+export async function runProfileSend(args: readonly string[], directories: StartupDirectories, deps: ProfileSendDependencies): Promise<number> {
+  const request = parseArguments(args)
+  if (request === undefined) {
+    deps.error(REMOTE_USAGE)
+    return 2
+  }
+  const profile = await readProfile(directories, request.profile)
+  if (typeof profile === "string") {
+    deps.error(profile)
+    return 1
+  }
+  const client = await openTerminalRelayClient(directories.userDataRoot)
+  let closeClient = true
+  try {
+    const target = await chooseProject(client, request)
+    if (typeof target === "string") {
+      deps.error(target)
+      return 1
+    }
+    const choice = await openChosen(client, target.selection, { terminal: deps.release, print: deps.print })
+    if (choice.kind === "install") {
+      deps.error(`${choice.machine} runs Flywheel ${choice.version}, a later release than this terminal's. Run \`flywheel --remote\` once to update this terminal, then send the profile again.`)
+      return 1
+    }
+    closeClient = false
+    const runtime = choice.attach.connect(() => {})
+    try {
+      return await sendProfile(runtime, profile, { machine: choice.attach.machine, project: choice.attach.project }, deps) ? 0 : 1
+    } finally {
+      await runtime.close()
+    }
+  } catch (cause) {
+    deps.error(errorMessage(cause))
+    return 1
+  } finally {
+    if (closeClient) client.close()
+  }
+}
+
+interface SendRequest {
+  readonly profile: string
+  readonly to?: string
+  readonly project?: string
+}
+
+function parseArguments(args: readonly string[]): SendRequest | undefined {
+  const [verb, profile, ...options] = args
+  if (verb !== "send" || profile === undefined || profile.startsWith("--")) return undefined
+  let to: string | undefined
+  let project: string | undefined
+  for (let index = 0; index < options.length; index += 2) {
+    const [flag, value] = [options[index], options[index + 1]]
+    if (value === undefined) return undefined
+    if (flag === "--to" && to === undefined) to = value
+    else if (flag === "--project" && project === undefined) project = value
+    else return undefined
+  }
+  return { profile, ...(to === undefined ? {} : { to }), ...(project === undefined ? {} : { project }) }
+}
+
+/** Reads the profile named `selector` as `flywheel auth status` reads a
+ *  profile: its stored credentials, through the providers this account's
+ *  config publishes, and its model settings. Answers why when this machine
+ *  has no such profile. */
+async function readProfile(directories: StartupDirectories, selector: string): Promise<SentProfile | string> {
+  const runtimeConfig = await createRuntimeConfigOwner({ userDataRoot: directories.userDataRoot, watch: false })
+  const config = runtimeConfig.snapshot().config
+  try {
+    publishCustomProvidersFromConfig(config)
+  } finally {
+    await runtimeConfig.dispose()
+  }
+  const manager = new AuthProfileManager({ userDataRoot: directories.userDataRoot, projectRoot: directories.projectRoot, env: { FLYWHEEL_AUTH_PROFILE: selector }, config: () => config })
+  const profile = await manager.resolve()
+  if (!profile.availableProfiles.some(({ id }) => id === profile.id)) {
+    const names = profile.availableProfiles.map(({ displayName }) => displayName)
+    return `This machine has no auth profile named ${selector}. Profiles here: ${names.length === 0 ? "none" : names.join(", ")}.`
+  }
+  const load = loadAuthStoreWithDiagnostics(profile.directory, installedCredentialProviderIds(), installedCredentialSlotClassifier(), false)
+  const statuses = getAuthStatusWithDiagnostics(profile.directory, load).providers
+  const named = (providerId: string, displayName: string | undefined) => ({ providerId, displayName: displayName ?? credentialProviderDisplayName(providerId) })
+  const keys: ProfileProvider[] = []
+  const signIns: ProfileProvider[] = []
+  const accounts: AccessProviderAccountIdentity[] = []
+  for (const status of statuses) {
+    if (status.source === "oauth") signIns.push({ ...named(status.providerId, status.displayName), credential: { kind: "sign-in" } })
+    if (status.source !== "stored_key") continue
+    const stored = load.store[status.providerId]
+    const credentials: readonly Credential[] = isCredentialCollection(stored) ? stored.map(({ credential }) => credential) : stored === undefined ? [] : [stored]
+    const storedKeys = credentials.flatMap((credential) => credential.type === "api_key" ? [credential.key] : [])
+    keys.push({
+      ...named(status.providerId, status.displayName),
+      credential: storedKeys.some((key) => key.startsWith("!")) ? { kind: "command" } : { kind: "keys", keys: storedKeys.map((key) => Redacted.make(key)) },
+    })
+  }
+  for (const status of statuses) {
+    if (status.source !== "stored_key" && status.source !== "oauth") continue
+    if (status.accounts.length === 0) accounts.push({ kind: "singleton", providerId: status.providerId })
+    for (const account of status.accounts) accounts.push({ kind: "subscription", providerId: status.providerId, instanceId: account.instanceId })
+  }
+  return { displayName: profile.displayName, providers: [...keys, ...signIns], models: await readModelSettings(manager, accounts) }
+}
+
+/** The profile's model settings, by provider. A provider whose settings this
+ *  machine records for several accounts names no one account of the paired
+ *  machine, so it sends none. */
+async function readModelSettings(manager: AuthProfileManager, accounts: readonly AccessProviderAccountIdentity[]): Promise<ProfileModelSettings> {
+  const access = await manager.acquireAccess()
+  try {
+    const preferences = await loadAndMigrateProviderModelPreferences(access, "", accounts, () => "", new Map(), "read-only")
+    if (preferences === undefined) return { kind: "unreadable", reason: "this machine could not read them" }
+    const byProvider = new Map<string, ProviderModelChoices[]>()
+    for (const preference of preferences.accounts.values()) {
+      const choices = { enabled: [...preference.enabled], disabled: [...preference.disabled], preferFreeRoutes: preference.preferFreeRoutes }
+      byProvider.set(preference.account.providerId, [...byProvider.get(preference.account.providerId) ?? [], choices])
+    }
+    const providers = new Map([...byProvider].flatMap(([providerId, [only, ...others]]) => only !== undefined && others.length === 0 ? [[providerId, only] as const] : []))
+    return { kind: "read", autoEnableNewModels: preferences.autoEnableNewModels, providers }
+  } catch (cause) {
+    return { kind: "unreadable", reason: errorMessage(cause) }
+  } finally {
+    access.close()
+  }
+}
+
+/** The paired machine and its project that the request names, or a sentence
+ *  that says why there is none. With no `--project`, the project this
+ *  terminal opened last on that machine, else its first open project, else
+ *  its first one. */
+async function chooseProject(client: RelayClient, request: SendRequest): Promise<{ readonly selection: RemoteSelection } | string> {
+  if (client.snapshot().runtimes.length === 0) return "This terminal is not paired with a machine. Run `flywheel remote pair` on the machine, then `flywheel remote machines add <link>` here with the link it shows."
+  await presenceSettled(client)
+  const snapshot = client.snapshot()
+  const runtimes = snapshot.runtimes
+  const runtime = request.to === undefined
+    ? runtimes.length === 1 ? runtimes[0] : undefined
+    : runtimes.find((candidate) => candidate.runtimeId === request.to || candidate.label.toLowerCase() === request.to?.toLowerCase())
+  if (runtime === undefined) {
+    const names = runtimes.map(({ label }) => label).join(", ")
+    return request.to === undefined
+      ? `This terminal is paired with several machines: ${names}. Name one with --to <machine>.`
+      : `This terminal is not paired with a machine named ${request.to}. Paired machines: ${names}.`
+  }
+  if (runtime.placements.length === 0) return `${runtime.label} does not answer now. Start Flywheel on it, then send the profile again.`
+  const projects = projectPlacements(runtime)
+  if (projects.length === 0) return `${runtime.label} has no project. Open or create a project on it first with \`flywheel --remote\`, then send the profile again.`
+  const named = request.project
+  const placement = named === undefined
+    ? projects.find(({ id }) => snapshot.selected?.runtimeId === runtime.runtimeId && snapshot.selected.placementId === id) ?? projects.find(({ state }) => state === "live") ?? projects[0]
+    : /^\d+$/.test(named) ? projects[Number(named) - 1] : projects.find(({ projectLabel }) => projectLabel.toLowerCase() === named.toLowerCase())
+  if (placement === undefined) return `${runtime.label} has no project ${named}. Its projects: ${projects.map(({ projectLabel }, index) => `${index + 1}. ${projectLabel}`).join(", ")}.`
+  const selection = { runtimeId: runtime.runtimeId, placementId: placement.id }
+  client.select(selection)
+  return { selection }
+}
+
+/** The verb on this process's terminal, browser, and exit status. */
+export async function runProfileSendCommand(args: readonly string[], context: Pick<CliCommandContext, "directories" | "launcher" | "prompt">): Promise<void> {
+  const status = await runProfileSend(args, context.directories, {
+    print: (line) => { process.stdout.write(`${line}\n`) },
+    error: (line) => { process.stderr.write(`${line}\n`) },
+    prompt: context.prompt,
+    openUrl: (url) => openExternalUrl(context.launcher.scope, url),
+    release: { version: process.env.FLYWHEEL_APP_VERSION, protocolVersion: RUNTIME_PROTOCOL_VERSION },
+  })
+  if (status !== 0) process.exitCode = status
+}

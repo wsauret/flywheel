@@ -56,6 +56,7 @@ export async function runMachines(args: readonly string[], directories: StartupD
         return
       }
       io.log(`Paired with ${client.snapshot().runtimes.at(-1)?.label ?? "the machine"}. Run \`flywheel --remote\` to open one of its projects.`)
+      io.log("To use an auth profile of this machine there, run `flywheel remote profile send <profile>`.")
       return
     }
     const runtime = client.snapshot().runtimes.find((candidate) => candidate.runtimeId === argument || candidate.label === argument)

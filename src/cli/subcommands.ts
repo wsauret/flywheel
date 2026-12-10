@@ -20,7 +20,7 @@ import type { StartupDirectories } from "../infra/platform/files/directory-autho
 import type { LauncherContext } from "../infra/process-supervisor.js"
 import type { ProjectStateStandby } from "../orchestration/app-service/project-state/project-state-standby.js"
 import type { FirstPartyModule, FirstPartyModuleComposition, InstalledCliNoun } from "../orchestration/module-contract/module-catalog.js"
-import type { CliVerbSummary, CommandProcessResources } from "../orchestration/module-contract/cli-contribution.js"
+import type { CliCommandContext, CliVerbSummary, CommandProcessResources } from "../orchestration/module-contract/cli-contribution.js"
 import type { AccountModuleAnswerHandler, AccountModuleRequest } from "../protocol/runtime/account-attach.js"
 
 export type SubcommandDispatch = (args: readonly string[], directories: StartupDirectories, launcher: LauncherContext, resources: CommandProcessResources) => void | Promise<void>
@@ -277,7 +277,8 @@ function moduleNounDispatch(name: string, noun: InstalledCliNoun, catalog: reado
         attach.close()
       }
     }
-    await selected.verb.run(selected.args, { directories, launcher, resources, accountRequest, enabledModuleIds: modules.enabledModuleIds })
+    const prompt: CliCommandContext["prompt"] = async (question, options) => (await import("./readline-prompt.js")).promptFromReadline(question, options)
+    await selected.verb.run(selected.args, { directories, launcher, resources, accountRequest, prompt, enabledModuleIds: modules.enabledModuleIds })
   }
 }
 

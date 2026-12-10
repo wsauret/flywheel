@@ -27,6 +27,11 @@ export interface CliCommandContext {
    *  ends at the service when this process exits. Rejects with the reason
    *  when no service can serve it. */
   readonly accountRequest: (request: AccountModuleRequest, onAnswer: AccountModuleAnswerHandler) => Promise<void>
+  /** Asks one question on this process's terminal and resolves with the
+   *  trimmed answer. A `secret` answer is never echoed, and `signal` ends the
+   *  question when another source answered it first. Rejects when input ends,
+   *  the person presses Ctrl+C, or `signal` aborts. */
+  readonly prompt: (question: string, options?: { readonly secret?: boolean; readonly signal?: AbortSignal }) => Promise<string>
 }
 
 /** One verb as the root help and the generated CLI reference list it. */

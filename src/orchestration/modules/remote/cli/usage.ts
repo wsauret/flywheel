@@ -1,6 +1,6 @@
 /** The help text of `flywheel remote`, which the noun registration and each verb that refuses its arguments print. */
 export const REMOTE_USAGE = [
-  "Usage: flywheel remote <pair|devices|projects|status|machines> [options]",
+  "Usage: flywheel remote <pair|devices|projects|status|machines|profile> [options]",
   "",
   "Pair a phone, a browser, or a terminal on another machine with this machine",
   "so it can open this account's projects through the relay. Nothing on this",
@@ -21,4 +21,11 @@ export const REMOTE_USAGE = [
   "                            projects, pair with the machine whose",
   "                            `flywheel remote pair` shows <link>, or forget",
   "                            one. `flywheel --remote` opens their projects.",
+  "  profile send <profile> [--to <machine>] [--project <n|name>]",
+  "                            Send an auth profile of this machine to a paired",
+  "                            machine through one of its projects, the one opened",
+  "                            last unless --project names one, and make it the",
+  "                            default profile there. API keys and model settings",
+  "                            are copied; each sign-in is made again there from",
+  "                            this machine's browser.",
 ].join("\n")

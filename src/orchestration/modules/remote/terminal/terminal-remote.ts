@@ -47,6 +47,16 @@ async function chooseWith(client: RelayClient, request: TerminalRemoteRequest): 
   const handed = handedSelection(request.handed, client.snapshot())
   const choice = handed === undefined ? await ask(client, request) : chosen(client, handed)
   if (choice === undefined) return { kind: "cancelled" }
+  return await openChosen(client, choice, request)
+}
+
+/** Settles how this terminal's release fits the release that the machine of
+ *  `choice`, the project the client has chosen, runs, as `flywheel --remote`
+ *  does: an attach wakes a project that is asleep, and the terminal waits,
+ *  with a line that says why, while the machine offers no such project or
+ *  runs an earlier release. Rejects with a message a person can act on when
+ *  no release this terminal can install reaches the machine's. */
+export async function openChosen(client: RelayClient, choice: RemoteSelection, request: Pick<TerminalRemoteRequest, "terminal" | "print">): Promise<Exclude<TerminalRemoteChoice, { readonly kind: "cancelled" }>> {
   let said: string | undefined
   const say = (line: string): void => {
     if (line === said) return

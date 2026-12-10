@@ -23,5 +23,12 @@ export const remoteNoun = {
       runsWhileOff: true,
       run: async (args, { directories }) => (await import("./machines.js")).runMachines(args, directories),
     },
+    // Run on the machine that holds the profile, which is the device here.
+    profile: {
+      syntax: "profile send <profile> [--to <machine>] [--project <n|name>]",
+      description: "Send an auth profile to a paired machine and make it the default profile there.",
+      runsWhileOff: true,
+      run: async (args, context) => (await import("./profile-send.js")).runProfileSendCommand(args, context),
+    },
   },
 } as const satisfies CliNounContribution

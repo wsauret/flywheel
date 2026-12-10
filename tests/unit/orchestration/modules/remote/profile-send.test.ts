@@ -1,0 +1,221 @@
+import { afterEach, describe, expect, spyOn, test } from "bun:test"
+import { Redacted } from "effect"
+import { join } from "node:path"
+
+import { AuthProfileManager } from "../../../../../src/orchestration/auth/auth-profile-manager.js"
+import { runProfileSend } from "../../../../../src/orchestration/modules/remote/cli/profile-send.js"
+import { sendProfile, type ProfileProvider, type SendTerminal } from "../../../../../src/orchestration/modules/remote/terminal/profile-send.js"
+import { openTerminalDeviceStore } from "../../../../../src/orchestration/modules/remote/terminal/terminal-device-store.js"
+import type { AuthProviderStatus, RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
+import { SUBSCRIPTION_SPEND_DETECTION_FAILURE_MESSAGE } from "../../../../../src/protocol/auth/subscription-spend-consent-protocol-types.js"
+import * as channel from "../../../../../src/protocol/modules/remote/relay-channel.js"
+import { machinePlacementId } from "../../../../../src/protocol/modules/remote/project-creation.js"
+import type { FrontendEvent, FrontendMutation } from "../../../../../src/protocol/runtime/app-service-types.js"
+import { RUNTIME_PROTOCOL_VERSION } from "../../../../../src/protocol/runtime-liveness.js"
+import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { recordedDispatch, runtimeDispatch, runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
+
+/** A terminal sends one of its auth profiles to a paired machine through a
+ *  project runtime there (PI-REMOTE-036). The runtime is a fake that answers
+ *  the auth reads and mutations as a project runtime does. */
+
+const temporary = temporaryDirectories()
+const AUTHORIZE = "https://auth.example.test/authorize"
+
+function provider(providerId: string, displayName: string, accounts: number): AuthProviderStatus {
+  return {
+    providerId, displayName, kind: "subscription", source: accounts === 0 ? "unconfigured" : "oauth", expired: false, modelCapable: true,
+    loginMethod: "browser-auth", statusRank: 0, group: "model",
+    accounts: Array.from({ length: accounts }, (_, index) => ({ instanceId: `${providerId}-${index}`, accountCorrelationId: `c-${index}`, identity: "me", displayLabel: "me", expired: false, source: "oauth" as const })),
+  }
+}
+
+/** A project runtime of the paired machine, with the profiles `profiles` and
+ *  the providers of the profile it shows. `bound` names a profile that the
+ *  project is bound to, which its defaults view then shows. */
+function fakeRuntime(options: { readonly profiles: readonly { readonly id: string; readonly displayName: string }[]; readonly providers: readonly AuthProviderStatus[]; readonly bound?: string; readonly models?: readonly { readonly modelId: string; readonly checked: boolean }[] }) {
+  const profiles = [...options.profiles]
+  let selected = "default"
+  const sent: FrontendMutation[] = []
+  const listeners = new Set<(event: FrontendEvent) => void>()
+  const view = (): RuntimeAuthView => {
+    const shown = profiles.find(({ id }) => id === (options.bound ?? selected)) ?? { id: selected, displayName: selected }
+    return {
+      providers: options.providers, warnings: [],
+      profile: { ...shown, source: options.bound === undefined ? "sticky" : "project", availableProfiles: profiles },
+      subscriptionSpendConsent: { kind: "unavailable", profileId: shown.id, message: SUBSCRIPTION_SPEND_DETECTION_FAILURE_MESSAGE },
+    }
+  }
+  const publish = (auth: RuntimeAuthView): void => {
+    for (const listener of listeners) listener({ type: "patch", patch: { cursor: { scope: "workspace", domain: "auth" }, position: 1, prevPosition: 0, payload: { kind: "auth.changed", auth } } })
+  }
+  const runtime: Parameters<typeof sendProfile>[0] = {
+    query: runtimeQuery({
+      authStatusSnapshot: () => ({ snapshotPosition: 0, auth: view() }),
+      "provider_models.query": ({ profileId, target }) => ({
+        profileId, target, eligibilityRevision: 1, providerDisplayName: target.providerId,
+        catalog: { kind: "available", provenance: "static", liveOutcome: "valid" },
+        rows: (options.models ?? []).map((row) => ({ ...row, optInAvailable: true, configured: true })),
+      }),
+    }),
+    dispatch: recordedDispatch((mutation) => { sent.push(mutation) }, runtimeDispatch({
+      "auth.profile.create": ({ displayName }) => {
+        profiles.push({ id: "work", displayName })
+        selected = "work"
+        return { id: "work" }
+      },
+      "auth.profile.select": ({ id }) => {
+        selected = id
+        return { id }
+      },
+      "auth.login": ({ providerId, apiKey }) => apiKey === undefined
+        ? { kind: "browser", operationId: `op-${providerId}`, providerId, authorizeUri: AUTHORIZE }
+        : { kind: "completed", providerId },
+      "auth.login.complete": ({ operationId }) => {
+        queueMicrotask(() => publish({ ...view(), settlement: { kind: "completed", operationId, providerId: "chatgpt" } }))
+        return { ok: true }
+      },
+      "auth.login.cancel": () => ({ ok: true }),
+      "provider_model.set": ({ queriedProfileId, queriedEligibilityRevision, target, modelId, checked }) => ({
+        profileId: queriedProfileId, eligibilityRevision: queriedEligibilityRevision + 1, target,
+        row: { modelId, checked, optInAvailable: true, configured: true },
+      }),
+    })),
+    subscribe: (listener) => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+  }
+  return { runtime, sent }
+}
+
+function terminal(answers: readonly string[] = []) {
+  const printed: string[] = []
+  const opened: string[] = []
+  const pending = [...answers]
+  const io: SendTerminal = {
+    print: (line) => { printed.push(line) },
+    prompt: async (question) => {
+      printed.push(question)
+      return pending.shift() ?? ""
+    },
+    openUrl: async (url) => {
+      opened.push(url)
+      return true
+    },
+  }
+  return { io, printed, opened }
+}
+
+const keys = (...values: string[]): ProfileProvider["credential"] => ({ kind: "keys", keys: values.map((value) => Redacted.make(value)) })
+const noModels = { kind: "read", autoEnableNewModels: true, providers: new Map() } as const
+
+describe("sending a profile to a paired machine", () => {
+  test("creates the same-named profile as the machine's default and copies each API key into it, printing no key", async () => {
+    const remote = fakeRuntime({ profiles: [{ id: "default", displayName: "Default" }], providers: [] })
+    const { io, printed } = terminal()
+    const providers: ProfileProvider[] = [
+      { providerId: "openai", displayName: "OpenAI", credential: keys("sk-secret-one") },
+      { providerId: "exa", displayName: "Exa", credential: keys("exa-secret-two") },
+      { providerId: "fireworks", displayName: "Fireworks", credential: { kind: "command" } },
+    ]
+    const ok = await sendProfile(remote.runtime, { displayName: "Work", providers, models: noModels }, { machine: "box", project: "tool" }, io)
+    expect(printed).toEqual([
+      "Work is now the default profile on box.",
+      "OpenAI: copied",
+      "Exa: copied",
+      "Fireworks: skipped: its key is a command that runs on this machine",
+    ])
+    expect(ok).toBe(false)
+    expect(remote.sent[0]).toEqual({ type: "auth.profile.create", scope: { kind: "defaults" }, displayName: "Work" })
+    const logins = remote.sent.flatMap((mutation) => mutation.type === "auth.login" ? [mutation] : [])
+    expect(logins.map(({ providerId, profileId, apiKey }) => ({ providerId, profileId, key: apiKey === undefined ? undefined : Redacted.value(apiKey) }))).toEqual([
+      { providerId: "openai", profileId: "work", key: "sk-secret-one" },
+      { providerId: "exa", profileId: "work", key: "exa-secret-two" },
+    ])
+    expect(printed.join("\n")).not.toMatch(/secret/)
+  })
+
+  test.each([
+    { pasted: "the-code", outcome: "ChatGPT: signed in", ok: true, ended: "auth.login.complete" },
+    { pasted: "", outcome: "ChatGPT: skipped: skipped at the prompt", ok: false, ended: "auth.login.cancel" },
+  ])("makes a sign-in again on the machine and leaves a provider it already has untouched (paste $pasted)", async ({ pasted, outcome, ok, ended }) => {
+    // A stored API key is a provider with no account rows.
+    const storedKey: AuthProviderStatus = { ...provider("exa", "Exa", 0), kind: "singleton", source: "stored_key", loginMethod: "api-key" }
+    const remote = fakeRuntime({ profiles: [{ id: "default", displayName: "Default" }, { id: "work", displayName: "work" }], providers: [provider("chatgpt", "ChatGPT", 0), provider("copilot", "GitHub Copilot", 1), storedKey] })
+    const { io, printed, opened } = terminal([pasted])
+    const providers: ProfileProvider[] = [
+      { providerId: "chatgpt", displayName: "ChatGPT", credential: { kind: "sign-in" } },
+      { providerId: "copilot", displayName: "GitHub Copilot", credential: { kind: "sign-in" } },
+      { providerId: "exa", displayName: "Exa", credential: keys("exa-secret") },
+    ]
+    expect(await sendProfile(remote.runtime, { displayName: "Work", providers, models: noModels }, { machine: "box", project: "tool" }, io)).toBe(ok)
+    expect(printed).toEqual([
+      "Work is now the default profile on box.",
+      `ChatGPT: sign in at ${AUTHORIZE}`,
+      "Paste the code or address the page shows, or press Enter to skip: ",
+      outcome,
+      "GitHub Copilot: already there",
+      "Exa: already there",
+    ])
+    expect(opened).toEqual([AUTHORIZE])
+    expect(remote.sent.map((mutation) => mutation.type)).toEqual(["auth.profile.select", "auth.login", ended])
+    expect(remote.sent[1]).toEqual({ type: "auth.login", providerId: "chatgpt", profileId: "work" })
+    const completion = remote.sent[2]
+    if (completion?.type === "auth.login.complete") expect(Redacted.value(completion.input)).toBe("the-code")
+  })
+
+  test("sends the model choices of a provider it connected, for the models that the machine lists", async () => {
+    const openai: AuthProviderStatus = { ...provider("openai", "OpenAI", 0), kind: "singleton", loginMethod: "api-key" }
+    const remote = fakeRuntime({ profiles: [{ id: "default", displayName: "Default" }, { id: "work", displayName: "Work" }], providers: [openai], models: [{ modelId: "on-there", checked: true }, { modelId: "off-there", checked: false }] })
+    const { io, printed } = terminal()
+    const models = { kind: "read", autoEnableNewModels: true, providers: new Map([["openai", { enabled: ["off-there", "not-listed"], disabled: ["on-there"], preferFreeRoutes: false }]]) } as const
+    const providers: ProfileProvider[] = [{ providerId: "openai", displayName: "OpenAI", credential: keys("sk-secret-one") }]
+    expect(await sendProfile(remote.runtime, { displayName: "Work", providers, models }, { machine: "box", project: "tool" }, io)).toBe(true)
+    expect(printed).toEqual(["Work is now the default profile on box.", "OpenAI: copied", "Model settings: copied"])
+    expect(remote.sent.flatMap((mutation) => mutation.type === "provider_model.set" ? [{ modelId: mutation.modelId, checked: mutation.checked, profile: mutation.queriedProfileId }] : [])).toEqual([
+      { modelId: "off-there", checked: true, profile: "work" },
+      { modelId: "on-there", checked: false, profile: "work" },
+    ])
+  })
+
+  test("on a project bound to another profile, names the binding and sends nothing through it", async () => {
+    const remote = fakeRuntime({ profiles: [{ id: "default", displayName: "Default" }, { id: "work", displayName: "Work" }, { id: "pinned", displayName: "Pinned" }], providers: [], bound: "pinned" })
+    const { io, printed } = terminal()
+    const providers: ProfileProvider[] = [{ providerId: "openai", displayName: "OpenAI", credential: keys("sk-secret-one") }]
+    expect(await sendProfile(remote.runtime, { displayName: "Work", providers, models: noModels }, { machine: "box", project: "tool" }, io)).toBe(false)
+    expect(printed).toEqual([
+      "Work is now the default profile on box.",
+      "tool on box still uses the Pinned profile, which the project is bound to.",
+      "OpenAI: skipped: tool uses another profile; send again with --project naming a project that uses the default profile",
+    ])
+    expect(remote.sent.map((mutation) => mutation.type)).toEqual(["auth.profile.select"])
+  })
+})
+
+describe("flywheel remote profile send", () => {
+  const restores: (() => void)[] = []
+  afterEach(() => {
+    for (const restore of restores.splice(0)) restore()
+  })
+
+  test("on a paired machine with no project says to open one there first, and exits 1", async () => {
+    const laptop = join(temporary("fw-laptop-"), ".flywheel")
+    const projectRoot = temporary("fw-project-")
+    await new AuthProfileManager({ userDataRoot: laptop, projectRoot, env: {} }).create("Work")
+    const store = await openTerminalDeviceStore(laptop, "laptop")
+    await store.putRuntime({ runtimeId: "machine", publicKey: "AA", relay: "wss://relay.example.test", label: "box", pairedAt: 0 })
+    const machinePlacement = { id: machinePlacementId("machine"), projectLabel: "box", version: "test", protocolVersion: RUNTIME_PROTOCOL_VERSION, state: "live" as const }
+    const watch = spyOn(channel, "watchPresence").mockImplementation((_relay, _runtime, _device, onPlacements) => {
+      queueMicrotask(() => onPlacements([machinePlacement]))
+      return { close() {} }
+    })
+    restores.push(() => watch.mockRestore())
+    const errors: string[] = []
+    const { io } = terminal()
+    const directories = { userDataRoot: laptop, accountHome: join(laptop, ".."), projectRoot, executionCwd: projectRoot }
+    const status = await runProfileSend(["send", "Work"], directories, { ...io, error: (line) => { errors.push(line) }, release: { version: "test", protocolVersion: RUNTIME_PROTOCOL_VERSION } })
+    expect(status).toBe(1)
+    expect(errors).toEqual(["box has no project. Open or create a project on it first with `flywheel --remote`, then send the profile again."])
+  })
+})

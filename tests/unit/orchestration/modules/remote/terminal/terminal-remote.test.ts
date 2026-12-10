@@ -103,7 +103,8 @@ describe("a terminal paired with a remote machine", () => {
     const io = { log: (line: string) => { lines.push(line) }, error: (line: string) => { lines.push(line) } }
     const directories = { userDataRoot: laptop, accountHome: join(laptop, ".."), projectRoot: laptop, executionCwd: laptop }
     await runMachines(["add", fragment], directories, io)
-    expect(lines.at(-1)).toMatch(/^Paired with .+\. Run `flywheel --remote` to open one of its projects\.$/)
+    expect(lines.at(-2)).toMatch(/^Paired with .+\. Run `flywheel --remote` to open one of its projects\.$/)
+    expect(lines.at(-1)).toBe("To use an auth profile of this machine there, run `flywheel remote profile send <profile>`.")
     lines.length = 0
     await runMachines([], directories, io)
     expect(lines.some((line) => /^ {4}1\. .+ \(open\)$/.test(line))).toBe(true)

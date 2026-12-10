@@ -141,3 +141,7 @@ A machine whose Flywheel is too old or too new for the relay is refused, and the
 ## PI-REMOTE-018: A source run pairs devices on its own
 
 The installed Flywheel and a source run of Flywheel on the same machine pair devices separately, and both can be attached to the relay at once. A paired device lists the installed Flywheel under the machine's name, and the source run as its own machine named dev followed by the machine's name in parentheses, as in "dev (Studio)". Neither is named after a project. A paired device shows each machine's current name, which it learns whenever that machine is awake, without pairing again.
+
+## PI-REMOTE-036: A person sends an auth profile to a machine they paired
+
+From the terminal of the machine that holds an auth profile, a person sends that profile to a machine they paired. The profile of the same name on that machine becomes its default, so that machine serves models from it. API keys and model settings travel over the sealed channel. Each sign-in is made again on that machine from the person's own browser, so no sign-in token leaves the machine that holds it. The command reports each provider as copied, signed in, already there, or skipped with the reason.
