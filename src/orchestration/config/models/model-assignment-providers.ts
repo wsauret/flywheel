@@ -3,11 +3,11 @@ import { AuthProfileDirectoryNotFoundError, openExistingAuthProfileDirectory } f
 import { authStoreObservationKey, loadAuthStoreWithDiagnostics } from "../../../infra/providers/auth/store/auth-store.js";
 import { loadAndMigrateProviderModelPreferences, type AccountProviderModelPreference } from "../../../infra/providers/auth/provider-models/provider-model-preference-store.js";
 import { accessProviderAccountIdentity, compareAutomaticSelection, type AccessProviderCandidate, type AccessProviderId } from "../../../infra/providers/llm/access/access-provider.js";
-import type { ModelFamily } from "../../../infra/providers/llm/models/model-family.js";
+import { offeringTransportFamily, type ModelFamily } from "../../../infra/providers/llm/models/model-family.js";
 import type { ModelDiscoveryMode, ModelListingClient } from "../../../infra/providers/llm/access/model-listing.js";
 import type { AccessAuditProgressListener } from "../../../infra/providers/llm/access/model-access-audit.js";
 import type { AccessAuditStatus } from "../../../infra/providers/llm/access/model-listing-rows.js";
-import { groupedOfferingIndex, offeringTransportFamily, type ResolvedModelCatalog } from "../../../infra/providers/llm/catalog/model-catalog-resolution.js";
+import { groupedOfferingIndex, type ResolvedModelCatalog } from "../../../infra/providers/llm/catalog/model-catalog-resolution.js";
 import { offeringTransport } from "../../../infra/providers/model-catalog-rows.js";
 import type { CatalogModelOffering } from "../../../infra/providers/catalog-model-offering.js";
 import { deriveProviderModelPreferences, resolveAccountProviderModelPreferences, type ProviderModelCatalog, type ResolvedProviderModels } from "../../../infra/providers/auth/provider-models/provider-model-preferences.js";

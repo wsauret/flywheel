@@ -4,9 +4,9 @@ import type { CredentialLineages, CredentialSlotClassifier } from "../../auth/st
 import { credentialIdOf, type AccessProviderAccountIdentity, type AuthProfileConversion, type CredentialProvider, type CredentialProviderCli, type CredentialStrategy, type ExternalAccount } from "../../auth/provider-account.js";
 import type { ExternalUrlOpener } from "../../../substrate/output/notify/open-external-url.js";
 import type { LauncherScope } from "../../../process-supervisor.js";
-import { offeringTransportFamily, type CatalogDiscovery, type ModelCatalogContribution } from "../catalog/model-catalog-resolution.js";
+import type { CatalogDiscovery, ModelCatalogContribution } from "../catalog/model-catalog-resolution.js";
 import type { CatalogJsonValue, OfferingTransport } from "../../catalog-model-offering.js";
-import type { ModelFamily } from "../models/model-family.js";
+import { offeringTransportFamily, type ModelFamily } from "../models/model-family.js";
 import { canonicalModelId, type CatalogDataUse } from "../../model-id.js";
 import type { ModelInfo } from "../models/models.js";
 import type { CacheRetentionPolicy } from "./provider-options.js";

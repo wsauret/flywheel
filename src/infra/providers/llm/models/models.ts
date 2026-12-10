@@ -29,7 +29,8 @@ import {
   type ClaudeTokenizerIdentity,
   parseCanonicalModelGeneration,
 } from "../../model-id.js";
-import { inferModelFamilyFromProvider } from "./model-family.js";
+import { routeModelFamily, type ModelFamily } from "./model-family.js";
+import { offeringTransport } from "../../model-catalog-rows.js";
 import { awaitWithAbortSignal } from "../../../timing/abort.js";
 import {
   admitModelsDocument,
@@ -102,7 +103,7 @@ export type ProviderReasoningEffort = (typeof PROVIDER_REASONING_EFFORTS)[number
 
 export interface ModelInfo {
   readonly provider: string;
-  readonly family: ReturnType<typeof inferModelFamilyFromProvider>;
+  readonly family: ModelFamily;
   readonly id: string;
   readonly name: string;
   readonly modelFamily?: string;
@@ -380,7 +381,7 @@ export function createModelsClient(
     return efforts.length > 0 ? efforts : undefined;
   }
 
-  function normalize(provider: string, raw: RawModel, catalog: ModelsDevCatalogProvenance): ModelInfo {
+  function normalize(provider: string, raw: RawModel, catalog: ModelsDevCatalogProvenance, npm: string | undefined): ModelInfo {
     const reasoningEfforts = normalizeReasoningEfforts(raw);
     const interleaved = raw.interleaved;
     const interleavedReasoningField = typeof interleaved === "object" && interleaved !== null && "field" in interleaved && typeof interleaved.field === "string"
@@ -399,7 +400,7 @@ export function createModelsClient(
         });
     return Object.freeze({
       provider,
-      family: inferModelFamilyFromProvider(provider),
+      family: routeModelFamily(provider, offeringTransport({ transport: { npm } })),
       id: raw.id,
       name: raw.name ?? raw.id,
       modelFamily: raw.family,
@@ -483,7 +484,7 @@ export function createModelsClient(
           providerName: provider.name,
           wireModelId: raw.id,
           dataUse,
-          metadata: Object.freeze(normalize(providerKey, raw, provenance)),
+          metadata: Object.freeze(normalize(providerKey, raw, provenance, npm)),
           provenance,
           canonical,
           // models.dev qualifies every canonical_model_id with its owner namespace.

@@ -1,7 +1,6 @@
 
 import { DebugLog } from "../../../diagnostics/debug-log.js";
 import { canonicalCatalogModelId, canonicalModelId, preferredWireModelId, type CatalogDataUse } from "../../model-id.js";
-import type { ModelFamily } from "../models/model-family.js";
 import type { ModelInfo } from "../models/models.js";
 import { capContextWindow, enrichProviderModelInfo, providerModelInfo } from "./provider-model-info.js";
 import type { CatalogJsonValue, CatalogModelOffering, OfferingTransport } from "../../catalog-model-offering.js";
@@ -67,15 +66,6 @@ export function recordUnresolvedModelRelationships(
       omitted: total - included.length,
     },
   });
-}
-
-export function offeringTransportFamily(transport: OfferingTransport): ModelFamily {
-  switch (transport) {
-    case "anthropic-messages": return "anthropic";
-    case "openai-responses": return "openai";
-    case "chat-completions": return "chat-completions";
-    case "google": return "google";
-  }
 }
 
 type CatalogDiscoveryFailure = "http" | "timeout" | "transport" | "malformed" | "oversized";

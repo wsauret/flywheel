@@ -1,5 +1,5 @@
 import type { CatalogModelOffering } from "../../catalog-model-offering.js";
-import { inferModelFamilyFromProvider, type ModelFamily } from "../models/model-family.js";
+import { routeModelFamily, type ModelFamily } from "../models/model-family.js";
 import {
   MAX_MODEL_OUTPUT_TOKENS,
   type ModelInfo,
@@ -55,7 +55,7 @@ export function providerModelInfo(input: ProviderModelInfoInput): ModelInfo {
   if (input.modalities !== undefined) providerFields.push("modalities");
   return Object.freeze({
     provider: input.provider,
-    family: input.family ?? inferModelFamilyFromProvider(input.provider) ?? "openai",
+    family: input.family ?? routeModelFamily(input.provider),
     id: input.id,
     name: input.name ?? input.id,
     ...(input.modelFamily === undefined ? {} : { modelFamily: input.modelFamily }),

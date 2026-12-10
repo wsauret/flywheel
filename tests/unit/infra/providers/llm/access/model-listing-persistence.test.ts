@@ -7,6 +7,7 @@ import { readSavedProviderModels, recordProviderModelRefusal, writeProviderModel
 import { createAccessProviderSelection, type AccessProviderDefinition } from "../../../../../../src/infra/providers/llm/access/access-provider.js";
 import { createModelListingClient } from "../../../../../../src/infra/providers/llm/access/model-listing.js";
 import { normalizeResolvedCatalogRows } from "../../../../../../src/infra/providers/llm/catalog/model-catalog-resolution.js";
+import { isListableRoute } from "../../../../../../src/infra/providers/llm/catalog/provider-model-info.js";
 import { createModelsClient } from "../../../../../../src/infra/providers/llm/models/models.js";
 import { githubCopilotModule } from "../../../../../../src/orchestration/modules/provider-github-copilot/module.js";
 import { normalizeCopilotCatalogRow } from "../../../../../../src/orchestration/modules/provider-github-copilot/model-support.js";
@@ -122,9 +123,9 @@ test.each(["fresh", "cached-first"] as const)("Copilot context authority reconci
     document["github-copilot"] = {
       id: "github-copilot", name: "Copilot", npm: "@ai-sdk/openai",
       models: {
-        "gpt-6.1-sol": { id: "gpt-6.1-sol", limit: { input: 922_000, context: 1_050_000, output: 128_000 } },
-        "claude-opus-4.8": { id: "claude-opus-4.8", limit: { context: 1_000_000, output: 128_000 } },
-        "capacity-absent": { id: "capacity-absent" },
+        "gpt-6.1-sol": { id: "gpt-6.1-sol", tool_call: true, limit: { input: 922_000, context: 1_050_000, output: 128_000 } },
+        "claude-opus-4.8": { id: "claude-opus-4.8", tool_call: true, limit: { context: 1_000_000, output: 128_000 } },
+        "capacity-absent": { id: "capacity-absent", tool_call: true },
       },
     };
     globalThis.fetch = Object.assign(async () => Response.json(combinedModelsDevProviders(document)), { preconnect: original.preconnect });
@@ -155,8 +156,10 @@ test.each(["fresh", "cached-first"] as const)("Copilot context authority reconci
           : source.modelId === "gpt-6.1-sol" ? 922_000
           : source.modelId === "claude-opus-4.8" ? 1_000_000 : 328_000;
         expect(offering?.resolvedMetadata?.contextLimit).toBe(expectedContext);
+        // Copilot states no total window, so the route takes the one models.dev states, which the fresh run removes
+        // after its catalog-owned pass.
         expect(offering?.resolvedMetadata?.totalContextLimit).toBe(
-          !catalogOwned ? undefined
+          mode === "fresh" && !catalogOwned ? undefined
             : source.modelId === "gpt-6.1-sol" ? 1_050_000
             : source.modelId === "claude-opus-4.8" ? 1_000_000 : undefined,
         );
@@ -182,6 +185,46 @@ test.each(["fresh", "cached-first"] as const)("Copilot context authority reconci
         expect(cached?.models?.get("claude-opus-4.8")?.[0]?.resolvedMetadata?.contextLimit).toBe(328_000);
       }
     }
+  } finally {
+    access.close();
+    globalThis.fetch = original;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a Copilot route that GitHub leaves unpriced takes its models.dev price and is listed, while GitHub billing keeps precedence", async () => {
+  const root = mkdtempSync(join(tmpdir(), "flywheel-copilot-pricing-"));
+  const access = await new AuthProfileStore(root).create("default");
+  const original = globalThis.fetch;
+  const copilotCatalog = githubCopilotModule.contributions[0].value.definition.dynamicCatalog;
+  try {
+    seedCredential(access.authDirectory);
+    const document = modelsDevDocument();
+    document["github-copilot"] = {
+      id: "github-copilot", name: "Copilot", npm: "@ai-sdk/openai-compatible",
+      models: {
+        "claude-opus-4.8": { id: "claude-opus-4.8", tool_call: true, cost: { input: 5, output: 25 }, provider: { npm: "@ai-sdk/anthropic" } },
+        "gpt-6.1-sol": { id: "gpt-6.1-sol", tool_call: true, cost: { input: 7, output: 70 } },
+      },
+    };
+    globalThis.fetch = Object.assign(async () => Response.json(combinedModelsDevProviders(document)), { preconnect: original.preconnect });
+    const metadataClient = createModelsClient(join(root, "models.json"));
+    await metadataClient.refresh(new AbortController().signal);
+    const rows = [
+      { id: "claude-opus-4.8", supported_endpoints: ["/v1/messages"] },
+      { id: "gpt-6.1-sol", supported_endpoints: ["/responses"], billing: { token_prices: { batch_size: 1_000_000, default: { input_price: 3, cache_price: 1, output_price: 12 } } } },
+    ];
+    const fetchCatalog: NonNullable<AccessProviderDefinition["dynamicCatalog"]>["fetch"] = async ({ credential }) => ({ discovery: { kind: "rows", rows }, credential });
+    const client = createModelListingClient({
+      classifySlot: () => "metered", authDir: access.authDirectory, modelsClient: metadataClient,
+      providers: createAccessProviderSelection([{ ...provider(fetchCatalog), dynamicCatalog: { ...copilotCatalog, fetch: fetchCatalog } }]),
+    });
+    const candidate = (await client.getModelCatalogs(auth(), { mode: "fresh" })).candidates.get(accessProviderAccountKey(ACCOUNT));
+    const unpriced = candidate?.models?.get("claude-opus-4.8")?.[0];
+    expect(unpriced?.resolvedMetadata?.pricing).toMatchObject({ status: "available", rateCard: { input: 5, output: 25 }, provenance: { source: "models.dev" } });
+    expect(unpriced !== undefined && isListableRoute(unpriced)).toBe(true);
+    const priced = candidate?.models?.get("gpt-6.1-sol")?.[0];
+    expect(priced?.resolvedMetadata?.pricing).toMatchObject({ status: "available", rateCard: { input: 3, output: 12 }, provenance: { source: "provider-api" } });
   } finally {
     access.close();
     globalThis.fetch = original;

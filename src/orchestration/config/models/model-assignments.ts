@@ -2,8 +2,7 @@ import type { AuthContext } from "../../../infra/providers/auth/auth-context.js"
 import { resolveAuthContext } from "../../../infra/providers/auth/auth-context.js";
 import { installedCredentialProviderIds } from "../../module-contract/module-composition.js";
 import { credentialSlotClassifier } from "../../module-contract/module-catalog.js";
-import type { ModelFamily } from "../../../infra/providers/llm/models/model-family.js";
-import { offeringTransportFamily } from "../../../infra/providers/llm/catalog/model-catalog-resolution.js";
+import { offeringTransportFamily, type ModelFamily } from "../../../infra/providers/llm/models/model-family.js";
 import type { ResolvedProviderModels } from "../../../infra/providers/auth/provider-models/provider-model-preferences.js";
 import { resolveEnabledProviderModelCatalog } from "./model-assignment-providers.js";
 import type { EffortOptionRow, ModelAssignmentExpected, ModelAssignmentPatch, ModelAssignmentRow, ModelOptionRow, ModelSelectionEffort, ModelSelectionSlot, ModelTier } from "../../../protocol/auth/model-assignment-protocol-types.js";

@@ -1,6 +1,7 @@
 import { canonicalize } from "../../canonical-name.js";
 import { isCustomProviderModel } from "../custom-provider-registry.js";
 import { canonicalModelId } from "../../model-id.js";
+import type { OfferingTransport } from "../../catalog-model-offering.js";
 
 /** The wire family that serves a model: the Anthropic Messages API, the OpenAI Responses API, the vendor-neutral Chat
  *  Completions API, or the Google Generative AI API. It names the wire, not the vendor that trained the model. */
@@ -56,7 +57,7 @@ export function detectModelFamily(modelId: string): ModelFamily | null { // prov
   return null;
 }
 
-export function inferModelFamilyFromProvider(providerId: string): ModelFamily | null {
+function inferModelFamilyFromProvider(providerId: string): ModelFamily | null {
   const normalized = canonicalize(providerId);
   if (normalized === "anthropic" || normalized.startsWith("anthropic-")) return "anthropic";
   if (normalized === "openai" || normalized.startsWith("openai-")) return "openai";
@@ -77,3 +78,17 @@ export function inferModelFamilyFromProvider(providerId: string): ModelFamily | 
   return null;
 }
 
+export function offeringTransportFamily(transport: OfferingTransport): ModelFamily {
+  switch (transport) {
+    case "anthropic-messages": return "anthropic";
+    case "openai-responses": return "openai";
+    case "chat-completions": return "chat-completions";
+    case "google": return "google";
+  }
+}
+
+/** The wire family of a provider's model: the family that the provider id decides, else the family of the wire that
+ *  the route declares, else the OpenAI wire. */
+export function routeModelFamily(providerId: string, transport?: OfferingTransport): ModelFamily {
+  return inferModelFamilyFromProvider(providerId) ?? (transport === undefined ? "openai" : offeringTransportFamily(transport));
+}
