@@ -233,9 +233,11 @@ function failureReason(stderr: string): string {
   return line === undefined ? "" : `: ${line.slice(0, MAX_REASON_CHARS)}`;
 }
 
-/** The URL that the CLI prints for a person whose browser did not open: "If the browser didn't open, visit: <url>".
- *  That page shows the code that the person pastes. */
-const VISIT_URL = /visit:\s*(https:\/\/\S+)/u;
+/** The page that the person opens to sign in, which shows the code that the person pastes. `auth login` writes its
+ *  stdout for the person, and the only URL that it writes there is this page, so the first `https://` URL of stdout
+ *  is the page wherever it stands. CLI 2.1.332 prints it on its own line after "If the browser didn't open, visit:";
+ *  earlier versions printed it on the same line. */
+const SIGN_IN_URL = /https:\/\/\S+/u;
 // oxlint-disable-next-line no-control-regex -- boundary: the CLI's output can carry terminal escape sequences
 const TERMINAL_ESCAPES = /\u001B\[[0-9;?]*[A-Za-z]|\u001B\][^\u0007\u001B]*(?:\u0007|\u001B\\)/gu;
 /** What the CLI writes to stderr for a pasted line that it cannot read as `code#state` (CLI 2.1.295). The CLI then
@@ -307,7 +309,7 @@ async function runCliLogin(configDir: string, host: EngineHost, ports: ExternalL
   ports.signal?.addEventListener("abort", end, { once: true });
   let reported = false;
   const reportUrl = (line: string): void => {
-    const url = VISIT_URL.exec(line)?.[1];
+    const url = SIGN_IN_URL.exec(line)?.[0];
     if (url === undefined || reported) return;
     reported = true;
     ports.onAuthorizeUrl?.({ url });

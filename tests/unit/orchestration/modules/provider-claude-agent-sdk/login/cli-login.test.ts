@@ -63,11 +63,11 @@ interface FakeCliRun {
 }
 
 /**
- * A launcher that plays the CLI's `auth login`: it prints the manual URL, waits for a pasted `code#state` line on
- * stdin, then writes `onCode`'s login into the global config of the directory it was started on and exits 0, or
- * prints a failure to stderr and exits 1 when `onCode` returns a failure. Like CLI 2.1.295, it reads every line of
- * its piped stdin, and a line that is not `code#state` gets "Invalid code" on stderr while the CLI waits on for
- * another line. `auth logout` exits with `logoutCode`.
+ * A launcher that plays the CLI's `auth login`: like CLI 2.1.332, it prints the manual URL on its own line after
+ * "visit:", waits for a pasted `code#state` line on stdin, then writes `onCode`'s login into the global config of the
+ * directory it was started on and exits 0, or prints a failure to stderr and exits 1 when `onCode` returns a failure.
+ * Like CLI 2.1.295, it reads every line of its piped stdin, and a line that is not `code#state` gets "Invalid code" on
+ * stderr while the CLI waits on for another line. `auth logout` exits with `logoutCode`.
  */
 function fakeCli(account: OsAccount, onCode: (code: string) => { readonly oauthAccount: unknown } | { readonly failure: string }, logoutCode = 0) {
   const runs: FakeCliRun[] = [];
@@ -115,7 +115,8 @@ function fakeCli(account: OsAccount, onCode: (code: string) => { readonly oauthA
       if (command[2] === "logout") queueMicrotask(() => finish(logoutCode));
       else {
         stdout.write("Opening browser to sign in…\n");
-        stdout.write(`If the browser didn't open, visit: \u001B[1m${AUTHORIZE_URL}\u001B[22m\n`);
+        stdout.write("If the browser didn't open, visit:\n");
+        stdout.write(`\u001B[1m${AUTHORIZE_URL}\u001B[22m\n`);
         stdout.write("Paste code here if prompted > ");
       }
       const owned: OwnedProcess = {
