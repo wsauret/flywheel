@@ -27,7 +27,7 @@ import {
 import { commandIndexRecord, createBackgroundProcessTable, type BackgroundOutputRequest, type BackgroundProcessRecord, type BackgroundWorkOutput, type LiveProcessTask } from "./background-work-processes.js";
 import type { ManagedCommand } from "../../../agent-runtime/tools/bash/execution/managed-command.js";
 import type { BackgroundWorkProgress, WorkReference } from "./background-work-progress.js";
-import { backgroundHandoffBlock, awaitedWork as awaits, type HandoffBlock } from "./background-work-readiness.js";
+import { backgroundHandoffBlock, ownedWork, type HandoffBlock } from "./background-work-readiness.js";
 import { backgroundWorkOutcome } from "./background-work-outcome.js";
 import type { BackgroundKillSource, BackgroundWorkMeta, BackgroundWorkResult, ChildInterruption, ToolCallIdentity } from "./background-work-types.js";
 
@@ -106,6 +106,13 @@ interface TrackArgs {
    *  command: no live command list shows it, and its result is its own
    *  notice, with no notice for an empty result. */
   wait?: true;
+  /** The task is standing work, which runs until it is stopped and wakes the
+   *  session with its notices, such as a comment watch. It owes no result:
+   *  no wait parks on it and it holds no turn open, so a chat stops for the
+   *  person while it runs. It still blocks a handoff, so an agent stops it
+   *  before it hands off (ARCH-SESSIONS-023, PI-AGENT-026). Its process
+   *  record, its stop, and its notices are those of any other task. */
+  standing?: true;
   /** The managed command a background command task is: its log, its hard
    *  deadline, and, while it runs and this host owns it, what a planned
    *  replacement's close hands to the next build. Its process record keeps
@@ -213,6 +220,7 @@ interface ActiveEntry extends LiveProcessTask {
   stopObservingInterruption: (() => void) | undefined;
   hostClose: "detach" | undefined;
   wait: boolean;
+  standing: boolean;
   /** Who asked for the stop that is under way, or undefined while none is.
    *  `requestStop` is its one writer. It names a stopped command's outcome,
    *  and the task's process record reads it as `stopping`. */
@@ -315,12 +323,15 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
     return { live, pending: pending.filter(({ id }) => !liveIds.has(id)) };
   };
 
+  // Standing work owes no result, so no wait parks on it (ARCH-SESSIONS-023).
+  const awaited = (entry: ActiveEntry): boolean => !entry.standing && ownedWork(entry);
+
   const activeSubagentCount = (): number => parentWork().filter((entry) => entry.meta.type === "subagent").length;
 
   const liveWorkReferences = (): WorkReference[] => {
     const work = outstanding();
     return [
-    ...work.live.filter((entry) => !entry.wait && awaits(entry)).map(({ meta }): WorkReference => {
+    ...work.live.filter((entry) => !entry.wait && awaited(entry)).map(({ meta }): WorkReference => {
       if (meta.type === "subagent" && meta.roleSessionId) return { kind: "session", sessionId: meta.roleSessionId };
       return meta.type === "workflow" ? { kind: "workflow", workflowId: meta.id } : { kind: "command", processId: meta.id };
     }),
@@ -355,6 +366,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
       startedAtMs: args.startedAtMs ?? Date.now(),
       hostClose: args.hostClose,
       wait: args.wait === true,
+      standing: args.standing === true,
       stopRequestedBy: undefined,
       suppressNotification: false,
       stallTimer: null,
@@ -658,7 +670,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
     }
     if (entry.meta.type !== "subagent") {
       const completed = { meta: entry.meta, result };
-      if (entry.wait && !result.content) return;
+      if ((entry.wait || entry.meta.watch) && !result.content) return;
       enqueueNotification(entry.wait ? result.content : commandCompletionText(completed.meta, result), entry.meta.notificationKey, [entry.meta], entry.wait === true && result.runtimeNotice === true);
       return;
     }
@@ -683,7 +695,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
   const lifecycle: TaskLifecycle = {
     activeSubagentCount,
     activeTaskCount: () => { const work = outstanding(); return work.live.length + work.pending.length; },
-    awaitedTaskCount: () => { const work = outstanding(); return work.live.filter(awaits).length + work.pending.length; },
+    awaitedTaskCount: () => { const work = outstanding(); return work.live.filter(awaited).length + work.pending.length; },
     pendingDeliveryCount: () => outstanding().pending.length,
     liveWorkReferences,
     observeWorkChanges: (listener) => { workListeners.add(listener); return () => { workListeners.delete(listener); }; },
@@ -708,7 +720,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
     handoverCandidates: () => [...active.values()].flatMap(({ command }) => command === undefined ? [] : [command]),
     deliverWatchEvent: (meta, event) => {
       if (!admitting || active.get(meta.id)?.meta !== meta || opts.holdsWatchEvents?.() === true) return false;
-      void enqueueNotification(formatWatchEvent({ processId: meta.id, description: meta.description, text: event.text, dropped: event.dropped }), watchEventKey(meta.id, event.position), [meta]);
+      void enqueueNotification(formatWatchEvent({ processId: meta.id, description: meta.description, ...(meta.summary === undefined ? {} : { commandSummary: meta.summary }), text: event.text, dropped: event.dropped }), watchEventKey(meta.id, event.position), [meta]);
       return true;
     },
     holdsWatchEvents: () => opts.holdsWatchEvents?.() === true,

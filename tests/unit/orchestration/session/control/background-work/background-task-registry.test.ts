@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 
 import { createBackgroundWorkRegistry } from "../../../../../../src/orchestration/session/control/background-work/background-work.js";
-import type { BackgroundWorkResult } from "../../../../../../src/orchestration/session/control/background-work/background-work-types.js";
+import type { BackgroundWorkMeta, BackgroundWorkResult } from "../../../../../../src/orchestration/session/control/background-work/background-work-types.js";
 import type { PausedBy } from "../../../../../../src/infra/substrate/events/output-blocks.js";
 
 function deferred<T>() {
@@ -610,6 +610,27 @@ describe("createBackgroundWorkRegistry (workflow)", () => {
 
     expect(registry.assertHandoffReady()).toEqual({ active: 2, pending: 0, activeDescriptions: ["python3 server.py", "tail -f ci.log"], pendingDescriptions: [] });
     expect(registry.awaitedTaskCount()).toBe(2);
+  });
+
+  it("keeps standing work out of every wait but in handoff readiness, and delivers its notices and its end on a stop", async () => {
+    const notes: string[] = [];
+    const registry = createBackgroundWorkRegistry({ kind: "workflow", enqueueNotification: (text) => { notes.push(text); } });
+    const done = deferred<BackgroundWorkResult>();
+    const meta: BackgroundWorkMeta = { id: "watch-1", type: "artifact_watch", description: "artifact comments", toolUseId: "tool-watch", watch: true };
+    registry.track({ done: done.promise, meta, standing: true, kill: { run: () => { done.resolve({ status: "completed", content: "The watch ended." }); } } });
+
+    expect([registry.awaitedTaskCount(), registry.liveWorkReferences()]).toEqual([0, []]);
+    expect(registry.assertHandoffReady()).toEqual({ active: 1, pending: 0, activeDescriptions: ["artifact comments"], pendingDescriptions: [] });
+    expect(registry.processRecords()).toMatchObject([{ id: "watch-1", status: "running" }]);
+    expect(registry.deliverWatchEvent(meta, { text: "1 new comment", position: 1, dropped: 0 })).toBe(true);
+
+    expect(registry.terminateProcess("watch-1", "agent")).toBe("requested");
+    await delay(5);
+    expect(notes).toHaveLength(2);
+    expect(notes[0]).toContain("1 new comment");
+    expect(notes[1]).toContain("The watch ended.");
+    expect(registry.processRecords()).toMatchObject([{ id: "watch-1", status: "cancelled" }]);
+    expect(registry.assertHandoffReady()).toBeNull();
   });
 
   it("formats a synthesized subagent failure as an XML subagent batch", async () => {

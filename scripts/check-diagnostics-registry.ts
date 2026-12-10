@@ -224,6 +224,16 @@ const PRODUCERS: readonly Producer[] = [
     pattern: /DebugLog\.record\(\{\s*type:\s*"([^"]+)"/g,
   },
   {
+    file: "src/orchestration/modules/provider-claude-agent-sdk/artifact/artifact-engine.ts",
+    what: "one record per artifact engine stop",
+    pattern: /DebugLog\.record\(\{\s*type:\s*"([^"]+)"/g,
+  },
+  {
+    file: "src/orchestration/modules/provider-claude-agent-sdk/artifact/artifact-tool.ts",
+    what: "one record per artifact action, and the start and the end of an artifact comment watch",
+    pattern: /DebugLog\.record\(\{\s*type:\s*"([^"]+)"/g,
+  },
+  {
     file: "src/orchestration/modules/provider-claude-agent-sdk/login-observations.ts",
     what: "external account login condition decisions",
     pattern: /DebugLog\.record\(\{\s*type:\s*"([^"]+)"/g,

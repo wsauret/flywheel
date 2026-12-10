@@ -237,7 +237,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   };
   // An open wait with no awaited work left has nothing to wake it: an
   // interrupt of the agent's own child, for one, ends that work without a
-  // notification (`awaitedWork`). It ends here instead of parking.
+  // notification (`awaitedTaskCount`). It ends here instead of parking.
   const closeSpentWait = (): void => {
     if (state.wait && !hasLiveBackgroundWork(options.background?.tasks)) state = loopTransition.waitClosed(state);
   };

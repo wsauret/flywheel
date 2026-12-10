@@ -173,6 +173,26 @@ export function planUsageEnvironment(config: CliEnvironmentConfig, settingsDir: 
   return { ...environment, CLAUDE_SECURESTORAGE_CONFIG_DIR: config.configDir };
 }
 
+/**
+ * The environment of an artifact engine (ARCH-PROVIDERS-094), which serves one artifact action of the artifact tool. It
+ * runs like the usage engine (`planUsageEnvironment`), on the private copy of the login's settings in `settingsDir`,
+ * because engine 2.1.332 offers its artifact tools only while it may send nonessential traffic. The two artifact
+ * switches turn on the `Artifact` tool and the `ArtifactComments` tool beside it, and the versions switch adds the
+ * tool's list of an artifact's versions and its read of one version, which the version check of a publish runs.
+ * Flywheel owns comment handling, so the comment auto-reply and live-watch switches are off: they keep a later engine
+ * from arming its own replies to comments or its own watch. The claude.ai connectors stay off, as in every query.
+ */
+export function artifactEnvironment(config: CliEnvironmentConfig, settingsDir: string) {
+  return {
+    ...planUsageEnvironment(config, settingsDir),
+    CLAUDE_CODE_ARTIFACT: "1",
+    CLAUDE_CODE_ARTIFACT_TOOLSET: "1",
+    CLAUDE_CODE_ARTIFACT_VERSIONS: "1",
+    CLAUDE_CODE_ARTIFACT_COMMENTS_AUTOREACT: "0",
+    CLAUDE_CODE_ARTIFACT_LIVE_WATCH: "0",
+  };
+}
+
 /** What the native request leaves out, which the engine would otherwise add to every request of its query. */
 interface RequestControls {
   /** The request carries a cache mark. */

@@ -235,6 +235,12 @@ const DIAGNOSTICS: ReadonlyMap<string, DiagnosticDeclaration> = new Map([
   ["provider.antigravity.request.refused", { tier: "notable" }],
   // One per access probe of an audit; only a probe engine that did not stop cleanly reaches the default level.
   ["provider.claude_sdk.access_probe.stopped", { tier: "notable" }],
+  // One per action of the artifact tool, at the default level only when it did not succeed or ran slow; one per artifact
+  // engine when it stopped, at the default level only when it did not stop cleanly; one when an artifact comment watch
+  // starts and one when it ends, with how it ended.
+  ["provider.claude_sdk.artifact.ran", { tier: "notable" }],
+  ["provider.claude_sdk.artifact.stopped", { tier: "notable" }],
+  ["provider.claude_sdk.artifact.watch", { tier: "info" }],
   ["provider.claude_sdk.request.hidden", { tier: "info" }],
   ["provider.claude_sdk.step.refused", { tier: "info" }],
   // Per request that the gate cannot read; the stop that the gate decides carries the count at INFO.

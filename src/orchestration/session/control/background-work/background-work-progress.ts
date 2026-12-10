@@ -13,7 +13,7 @@ export interface BackgroundWorkProgress {
   /** Tasks whose completion notification has not been published. */
   activeTaskCount(): number;
   /** Work a run waits for: every tracked task and pending result except
-   *  children that the agent or the runtime interrupted. */
+   *  standing work and children that the agent or the runtime interrupted. */
   awaitedTaskCount(): number;
   /** Awaited work other than reply waits, including pending result delivery. */
   liveWorkReferences(): WorkReference[];

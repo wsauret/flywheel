@@ -110,7 +110,7 @@ Not: A parallel deduplication table or delivery receipt for completions.
 
 ## ARCH-SESSIONS-023: One outstanding-work set governs waits and handoff
 
-A session's background registry holds its running work and its owed results as one outstanding-work set, which waits, automatic completion, and handoff readiness all read. A child that its parent or the runtime interrupted leaves that set, so no wait parks on it and it blocks no handoff, while a child that a person interrupted stays in it. No interrupted child blocks a replacement. ARCH-TOOLS-031 states how background commands enter the set.
+A session's background registry holds its running work and its owed results as one outstanding-work set, which waits, automatic completion, and handoff readiness all read. Standing work, such as a comment watch, runs until it is stopped and wakes the session with notices. It owes no result, so no wait parks on it and it holds no turn open, but it blocks a handoff until the agent stops it. A child that its parent or the runtime interrupted leaves the set, while a child that a person interrupted stays in it. ARCH-TOOLS-031 states how background commands enter the set.
 
 ## ARCH-SESSIONS-024: Handoff admission is one verdict at stream start
 
@@ -222,7 +222,7 @@ Not: Reordering entries when a request is built, or settling the question when o
 
 ## ARCH-SESSIONS-051: A chat records its stop for the person and its next start
 
-A root chat's runner records one fact when its turn ends with nothing running and nothing awaited, and one when a turn starts. The stop names the final message or the failure. The loop's own park decision produces it. Recovery records the stop for a chat whose owner died after the final message and before the fact.
+A root chat's runner records one fact when its turn ends with nothing awaited, while standing work can still run (ARCH-SESSIONS-023), and one when a turn starts. The stop names the final message or the failure. The loop's own park decision produces it. Recovery records the stop for a chat whose owner died after the final message and before the fact.
 Because: The conversation's tail reads the same while work that the chat started still runs.
 Not: A stop inferred from the conversation's tail, or a turn state on session metadata.
 

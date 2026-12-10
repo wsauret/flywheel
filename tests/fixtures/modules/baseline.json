@@ -388,7 +388,7 @@
           "tool": {
             "name": "process",
             "action": "ui_meta",
-            "description": "Manage the work that you started: your managed commands and your children. Sessions that you did not start are in list_sessions. list returns the ids of your work; never guess an id from a log suffix. status shows one process, with a child's state and progress, or lists all without process_id. wait parks after the turn's other tool calls until the next process completes or soft_timeout expires; it waits on every process, but never on a child that you or the runtime interrupted. interrupt pauses a running child, and its work stays where it stopped until a resume or a message continues it. Interrupt is the default way to stop a child. stop cancels a child for good: a canceled child is final and never resumes. Cancel a child only when nobody will continue its work, such as a child that you replaced with a new launch, work that you finished another way, or work that you were told to drop. Do not cancel to pause, to free capacity, or because a child failed or stalled: interrupt a stalled child, resume a failed one, or report the blocker. For a managed command, stop ends the command. resume continues your interrupted child, or starts a new attempt of a child whose run failed or ended partial, unless a person made its latest interrupt; a completed or canceled child is final. read_output reads a command's retained output. The person sees each interrupt, resume, and stop of a child.",
+            "description": "Manage the work that you started: your managed commands and your children. Sessions that you did not start are in list_sessions. list returns the ids of your work; never guess an id from a log suffix. status shows one process, with a child's state and progress, or lists all without process_id. wait parks after the turn's other tool calls until the next process completes or soft_timeout expires; it waits on every process, but never on a child that you or the runtime interrupted, and never on standing work such as a comment watch, which wakes you with a notice instead. interrupt pauses a running child, and its work stays where it stopped until a resume or a message continues it. Interrupt is the default way to stop a child. stop cancels a child for good: a canceled child is final and never resumes. Cancel a child only when nobody will continue its work, such as a child that you replaced with a new launch, work that you finished another way, or work that you were told to drop. Do not cancel to pause, to free capacity, or because a child failed or stalled: interrupt a stalled child, resume a failed one, or report the blocker. For a managed command, stop ends the command. resume continues your interrupted child, or starts a new attempt of a child whose run failed or ended partial, unless a person made its latest interrupt; a completed or canceled child is final. read_output reads a command's retained output. The person sees each interrupt, resume, and stop of a child.",
             "promptGuidelines": [
               "When everything left depends on managed work, call process with action='wait' and soft_timeout from your estimate of all remaining managed work; never poll, sleep, or stop or restart a command to wait. Completion or expiry wakes you once without stopping the work. After a wake or a status check, if nothing needs action or a reply, wait again with a fresh estimate and no visible text; do not send status chatter."
             ],
@@ -887,6 +887,23 @@
             "validatesOwnInput": false,
             "unboundedDuration": false
           }
+        }
+      },
+      {
+        "name": "artifact",
+        "tool": "artifact",
+        "policy": {
+          "action": "shell_exec",
+          "personaBaseline": false
+        },
+        "category": "opt-in",
+        "capabilities": [],
+        "cloneInheritance": "inherit",
+        "learningReviewExecutable": false,
+        "semanticBundle": null,
+        "creation": {
+          "kind": "omitted",
+          "reason": "this runner holds no launch authority for the Claude engine"
         }
       },
       {

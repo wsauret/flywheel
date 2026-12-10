@@ -17,6 +17,7 @@ import { isRecord } from "../../../guards/record.js";
 import { isHandoffPath } from "../../../platform/files/paths.js";
 import { buildDisplay, defaultDetailFromInput } from "./build-display.js";
 import { strField, type ToolInput } from "./detail-helpers.js";
+import { artifactDisplay } from "./displays/artifact.js";
 import { askUserDisplay } from "./displays/ask-user.js";
 import { bashDisplay } from "./displays/bash.js";
 import { changeDirectoryDisplay } from "./displays/change-directory.js";
@@ -61,6 +62,7 @@ const BUILT_IN: readonly ToolDisplay[] = [
   ...experimentDisplays,
   definitionOverridesDisplay,
   iosSimulatorDisplay,
+  artifactDisplay,
   searchDisplay,
   recallDisplay,
   mcpSearchDisplay,
@@ -142,8 +144,11 @@ export function targetSessionField(toolName: string, input: unknown): { readonly
  *  input names no operation yet still gets the neutral family name, so every
  *  placed row has one. */
 function resolveToolPresentation(toolName: string, input: unknown, executionCwd: string, context?: ToolPresentationContext): ToolPresentation {
-  const resolved = resolvePresentationIfReady(toolName, input, executionCwd, context);
-  return resolved ?? { name: sanitizePresentationText(getToolDisplayName(toolName, isRecord(input) ? input : {})), detail: "" };
+  const record = isRecord(input) ? input : {};
+  const resolved = resolvePresentationIfReady(toolName, input, executionCwd, context)
+    ?? { name: sanitizePresentationText(getToolDisplayName(toolName, record)), detail: "" };
+  const summary = getToolDisplay(toolName).summary?.(record);
+  return summary === undefined ? resolved : { ...resolved, summary };
 }
 
 /** Derive a transcript row and its workflow sentence from the same invocation. */

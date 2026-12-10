@@ -120,11 +120,12 @@ const rules: BoundaryRule[] = [
   },
   {
     id: "agent-sdk-values-are-quarantined",
-    description: "Only the Agent SDK bridge's query launcher and the MCP engine's session launcher import a value from @anthropic-ai/claude-agent-sdk (bridge rule 10). lint:owned-processes cannot see a launch inside the SDK package, and both launchers always pass the owned spawn seam; other files import its types only.",
+    description: "Only the named Claude engine launchers import a value from @anthropic-ai/claude-agent-sdk (bridge rule 10), and this list is the enforced list of engine exceptions of ARCH-PROVIDERS-006: the Agent SDK bridge's query launcher (the chat engine, the shared host, and the idle engines of a login), the MCP engine's session launcher (claude.ai connectors), and the artifact engine (ARCH-PROVIDERS-094, one artifact action of the artifact tool). lint:owned-processes cannot see a launch inside the SDK package, and every launcher always passes the owned spawn seam; other files import its types only.",
     matches(importRef): boolean {
       if (importRef.isTypeOnly) return false;
       if (importRef.sourcePath === "src/orchestration/modules/provider-claude-agent-sdk/engine/query-launcher.ts") return false;
       if (importRef.sourcePath === "src/orchestration/modules/mcp/claude-engine/claude-engine-session.ts") return false;
+      if (importRef.sourcePath === "src/orchestration/modules/provider-claude-agent-sdk/artifact/artifact-engine.ts") return false;
       return importRef.specifier === "@anthropic-ai/claude-agent-sdk" || importRef.specifier.startsWith("@anthropic-ai/claude-agent-sdk/");
     },
   },

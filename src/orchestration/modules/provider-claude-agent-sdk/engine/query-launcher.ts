@@ -566,25 +566,44 @@ function idleEngine(config: CliEnvironmentConfig, purpose: IdleCliPurpose, probe
   if (purpose === "models" || purpose === "access-probe") {
     return { env: cliEnvironment(config, { ...(probeModel === undefined ? {} : { model: probeModel }), tools: [], extraBody: {} }), projectConfigRoot: projectConfigRoot(config), dispose: () => ({}) };
   }
-  const settingsDir = mkdtempSync(join(config.temporaryDirectory, "usage-"));
+  const settings = privateLoginSettings(config, "usage-");
+  return {
+    env: planUsageEnvironment(config, settings.dir),
+    projectConfigRoot: projectConfigRoot({ configDir: settings.dir }),
+    dispose: () => ({ settingsRemoved: settings.remove() }),
+  };
+}
+
+/** A private folder in Flywheel's engine temporary directory whose `dir` holds a copy of the login's settings, and
+ *  the removal of the whole folder. */
+export interface PrivateLoginSettings {
+  readonly dir: string;
+  /** Removes the folder, and answers whether it is gone. */
+  remove(): boolean;
+}
+
+/** Copies the CLI's global config of the login in `config.configDir`, which holds the login's account details and
+ *  never its token, into a new folder whose name starts with `prefix`. A login without that file gets an empty
+ *  folder. Throws when the folder cannot be made or the file cannot be copied, and then leaves no folder. */
+export function privateLoginSettings(config: Pick<CliEnvironmentConfig, "configDir" | "temporaryDirectory">, prefix: string): PrivateLoginSettings {
+  const dir = mkdtempSync(join(config.temporaryDirectory, prefix));
   try {
-    copyFileSync(globalConfigPath(config.configDir), globalConfigPath(settingsDir));
+    copyFileSync(globalConfigPath(config.configDir), globalConfigPath(dir));
   } catch (error) {
     if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
-      rmSync(settingsDir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true });
       throw error;
     }
   }
   return {
-    env: planUsageEnvironment(config, settingsDir),
-    projectConfigRoot: projectConfigRoot({ configDir: settingsDir }),
-    dispose: () => {
+    dir,
+    remove: () => {
       try {
-        rmSync(settingsDir, { recursive: true, force: true, maxRetries: 3 });
-        return { settingsRemoved: true };
+        rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+        return true;
       } catch {
         // The copy holds no token, so a copy that stays leaves nothing secret in this user's private directory.
-        return { settingsRemoved: false };
+        return false;
       }
     },
   };

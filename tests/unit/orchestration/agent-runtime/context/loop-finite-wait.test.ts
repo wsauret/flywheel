@@ -348,16 +348,18 @@ async function openWaitRun(input: {
   readonly seed?: ConversationMessage;
   readonly contextLimit?: number;
   readonly expire?: readonly number[];
+  /** The command already running is standing work, such as a comment watch. */
+  readonly standing?: true;
 }) {
   const mailbox = new ChatTurnMailbox();
   const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: (text, key) => mailbox.enqueueBackgroundNotification({ text, ...(key ? { key } : {}) }) });
   const commands: PromiseWithResolvers<BackgroundWorkResult>[] = [];
-  const track = () => {
+  const track = (standing?: true) => {
     const command = Promise.withResolvers<BackgroundWorkResult>();
-    registry.track({ done: command.promise, kill: { run: () => { command.resolve({ status: "completed", content: "stopped" }); } }, meta: { id: `bash-bg-${commands.length}`, type: "background_command", description: "watch", notificationKey: `command:bash-bg-${commands.length}` } });
+    registry.track({ done: command.promise, ...(standing ? { standing } : {}), kill: { run: () => { command.resolve({ status: "completed", content: "stopped" }); } }, meta: { id: `bash-bg-${commands.length}`, type: "background_command", description: "watch", notificationKey: `command:bash-bg-${commands.length}` } });
     commands.push(command);
   };
-  track();
+  track(input.standing);
   const reply = Promise.withResolvers<BackgroundWorkResult>();
   const launch: RuntimeTool = {
     name: "launch", action: "shell_exec", description: "launch", inputSchema: { type: "object" }, isConcurrencySafe: true,
@@ -421,6 +423,24 @@ describe("a running background command keeps the session working", () => {
     expect(r.parks[0]).toMatchObject({ ...WAITING, active: 1, afterRequest: 2 });
     expect(r.expiries).toHaveLength(1);
     expect(r.expiries[0]).toBeCloseTo(DEFAULT_WAIT_SECONDS, 0);
+  });
+});
+
+describe("standing work holds no turn open", () => {
+  test("a text-only turn end over standing work parks idle with no pending-work reminder and no wait, and the work's end notice starts the next turn", async () => {
+    const r = await openWaitRun({ standing: true, responses: [said("Watching the comments.")], atParks: [(world) => { world.finish(0); }] });
+    expect(r.parks[0]).toMatchObject({ park: "idle", waitRequested: false, active: 0, afterRequest: 1 });
+    expect(r.requests[1]).not.toContain("Managed work is still pending");
+    expect(r.requests[1]).toContain("exit 0");
+    expect(r.parks[1]).toMatchObject({ park: "idle", active: 0, afterRequest: 2 });
+    expect(r.expiries).toEqual([]);
+  });
+
+  test("a process wait over standing work alone parks on nothing and is answered with the nothing-pending notice", async () => {
+    const r = await openWaitRun({ standing: true, responses: [WAIT, said("Nothing to wait for.")], atParks: [] });
+    expect(r.requests[1]).toContain("settled with nothing to wait for");
+    expect(r.parks[0]).toMatchObject({ park: "idle", waitRequested: false, active: 0, afterRequest: 2 });
+    expect(r.expiries).toEqual([]);
   });
 });
 

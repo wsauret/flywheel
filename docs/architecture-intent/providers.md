@@ -45,6 +45,12 @@ A Claude engine that the MCP module runs as an MCP client carries only MCP tool 
 Because: The engine reaches servers that accept Claude, while Flywheel stays the one owner of tool admission and records.
 Not: An MCP engine that runs a tool that a model requested, or that sends a model request.
 
+## ARCH-PROVIDERS-094: A Claude engine as artifact client runs only artifact tools
+
+A Claude engine that the artifact tool runs holds the profile's Claude login, serves one artifact action, and stops. Its model may call only the engine's artifact tools and its file reader, on one page in a private folder that Flywheel gives it, with a prompt that Flywheel writes. Flywheel reads the action's result from the engine's tool result, never from the model's prose. It takes ids and state from the structured part, and comment text and saved-page paths from the text, which Flywheel checks strictly against the structured part.
+Because: Only the engine's own artifact tools reach claude.ai artifacts, and Flywheel never holds the Claude sign-in token.
+Not: A Flywheel client that calls claude.ai artifact endpoints with the Claude sign-in token.
+
 ## ARCH-PROVIDERS-075: Degenerate repetition is resampled in place
 
 The stream attempt detects degenerate repetition in reasoning deltas and fails the attempt with its own failure kind. The admitted request resamples that kind in place on the same candidate within its own budget, without backoff, failover, outage marks, or continuation messages, and runs the final attempt with reasoning off and detection off. The adapter decides how a model turns reasoning off; a model that cannot reasons as before.

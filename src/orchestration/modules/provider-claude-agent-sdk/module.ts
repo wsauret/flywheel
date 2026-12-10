@@ -1,6 +1,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { privateTemporaryRoot } from "../../../infra/platform/files/private-temporary-root.js";
 import type { ClaudeLoginEngines } from "../../../infra/providers/claude-engine.js";
 import type { AccessProviderDefinition, ExternalLoginPorts } from "../../../infra/providers/llm/access/access-provider.js";
@@ -9,6 +10,7 @@ import { moduleServiceHandle } from "../../../infra/definitions/modules/module-s
 import type { ModuleServiceInstance, PortableModuleServices } from "../../app-service/executor/execution/module-service-host.js";
 import type { FirstPartyModule } from "../../module-contract/module-catalog.js";
 import { SEVEN_DAY_METRIC } from "./account-usage.js";
+import { artifactPromptFragment, artifactRuntime, artifactToolDeclaration, createArtifactRuntime } from "./artifact/artifact-module.js";
 import { historicalEngineFraming } from "./agent-host/engine-text.js";
 import { claudeSdkDynamicCatalog } from "./catalog.js";
 import { cliLaunch, engineHost, observationsOf, type ClaudeAgentSdkSeams } from "./cli-launch.js";
@@ -164,8 +166,13 @@ export function createClaudeAgentSdkModule(seams: ClaudeAgentSdkSeams = {}) {
     id: CLAUDE_AGENT_SDK_MODULE_ID,
     dependencies: [],
     service: { handle: claudeAgentSdkService, portable: true, create: (services: PortableModuleServices) => createClaudeAgentSdkService(services, seams) },
+    runtime: { handle: artifactRuntime, create: (services) => createArtifactRuntime(services.launcher) },
     contributions: [
       { domain: "providers", id: definition.id, value: { definition, createClient, usageReader: claudeUsageReader(seams) } },
+      // The claude.ai artifact tool (PI-CAP-024), its chat guidance while the tool is exposed, and its skill.
+      { domain: "tools", id: "artifact", value: { kind: "tool", name: "artifact", declaration: artifactToolDeclaration(seams) } },
+      { domain: "promptFragments", id: "artifact", value: { order: 3, render: ({ tools }) => tools.has("artifact") ? artifactPromptFragment(tools.has("skill")) : undefined } },
+      { domain: "definitions", id: CLAUDE_AGENT_SDK_MODULE_ID, value: { kind: "bundle", root: fileURLToPath(new URL("definitions", import.meta.url)) } },
       { domain: "health", id: CLAUDE_AGENT_SDK_MODULE_ID, value: {
         title: definition.displayName,
         check: (host) => claudeLoginHealth(host.authDirectory(), definition.auth.accounts, host.runOwnedCommand, seams),

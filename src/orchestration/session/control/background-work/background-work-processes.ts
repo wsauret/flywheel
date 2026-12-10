@@ -14,8 +14,9 @@ import type { ManagedCommand } from "../../../agent-runtime/tools/bash/execution
 const SETTLED_PROCESS_HISTORY_LIMIT = 100;
 
 /** The kinds of work a session process record names. A reply wait
- *  (ARCH-SESSIONS-032) is one, so a stop of the process can end it. */
-const PROCESS_KINDS = ["background_command", "subagent", "workflow", "benchmark", "reply_wait"] as const;
+ *  (ARCH-SESSIONS-032) and an artifact comment watch are ones, so a stop of
+ *  the process can end them. */
+const PROCESS_KINDS = ["background_command", "subagent", "workflow", "benchmark", "reply_wait", "artifact_watch"] as const;
 type BackgroundProcessKind = (typeof PROCESS_KINDS)[number];
 
 function isProcessKind(type: string): type is BackgroundProcessKind {
@@ -48,6 +49,7 @@ export function commandIndexRecord(meta: BackgroundWorkMeta, startedAtMs: number
     toolUseId: meta.toolUseId,
     processId: meta.id,
     description: meta.description,
+    ...(meta.summary === undefined ? {} : { summary: meta.summary }),
     startedAtMs,
     ...(meta.modelRequestId ? { modelRequestId: meta.modelRequestId } : {}),
     ...(meta.parentToolUseId ? { parentToolUseId: meta.parentToolUseId } : {}),

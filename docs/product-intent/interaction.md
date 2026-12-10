@@ -24,7 +24,11 @@ Ask User options can require text. Every text entry starts immediately after its
 
 ## PI-INTERACTION-005: Tool work appears as it happens
 
-Flywheel shows each transcript-visible tool call with its available input, output, and mutation evidence as soon as it can do so accurately, without waiting for sibling calls or the turn's end. A shell command appears once its text arrives and streams output on every client as it runs, in the foreground or background and across turns. A settled command shows its settled output. A mutating command without mutation evidence adds one bounded landing report, plus applicable recovery instructions. The output area stays empty until output or a landing report arrives. It never shows transfer notices or other process-management instructions.
+Flywheel shows each transcript-visible tool call with its available input, output, and mutation evidence as soon as it can do so accurately, without waiting for sibling calls or the turn's end. A shell command appears once its summary or command arrives and streams output on every client as it runs, in the foreground or background, across turns. A settled command shows its settled output. A mutating command without mutation evidence adds one bounded landing report, plus applicable recovery instructions. The output area stays empty until output or a landing report arrives. It never shows transfer notices or other process-management instructions.
+
+## PI-INTERACTION-198: A shell command shows as its summary
+
+On every client, a shell command's row shows the command's summary in place of the command text, and the summary appears while the agent writes it. Opening the row shows the command. The background list and the activity line of a subagent or workflow name the command by the same summary. A command without a summary shows its command text.
 
 ## PI-INTERACTION-139: A running command can be detached or stopped
 
@@ -616,7 +620,7 @@ The terminal client reports one status to the terminal program that hosts it, fo
 
 ## PI-INTERACTION-186: A chat that stops for the person says so
 
-A chat stops for the person when its agent ends a turn with nothing still running and nothing awaited, with a final message or on an error. Until the person reads it, every client lists the chat under Needs you. Its row shows the first line of the final message, or the error, and how long ago the chat stopped. A chat whose turn the person interrupted, also by closing the chat, is not listed.
+A chat stops for the person when its agent ends a turn with nothing awaited, with a final message or on an error. Standing work, such as a comment watch, can still run, and a notice from it starts a new turn. Until the person reads it, every client lists the chat under Needs you. Its row shows the first line of the final message, or the error, and how long ago the chat stopped. A chat whose turn the person interrupted, also by closing the chat, is not listed.
 
 ## PI-INTERACTION-187: A chat is read when the person is at it
 

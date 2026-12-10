@@ -28,6 +28,7 @@ const revision: SkillRegistryRevision = publishSkillRevision(1, bundled, bundled
 // The method packages. A workflow step is workflow content, not a package, so
 // no step id appears here.
 const EXPECTED_IDS = [
+  "claude-artifact",
   "code-review",
   "code-review-method",
   "codebase-orientation",
