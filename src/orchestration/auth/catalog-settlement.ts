@@ -4,7 +4,8 @@ import type { LauncherScope } from "../../infra/process-supervisor.js"
 import type { AuthCatalogSettlement } from "./auth-actions.js"
 import { resolveProviderModelCatalog } from "../config/models/model-assignment-providers.js"
 import { type FirstPartyModuleSnapshot, credentialSlotClassifier } from "../module-contract/module-catalog.js"
-import { webAuthProviderDefinitions, installedCredentialProviderIds } from "../module-contract/module-composition.js"
+import { installedCredentialProviderIds } from "../module-contract/module-composition.js"
+import { isWebProviderId } from "../../infra/providers/auth/web-providers.js"
 import type { AccessProviderDefinition } from "../../infra/providers/llm/access/access-provider.js"
 
 import { accessProviderRegistry } from "../config/models/access-provider-registry.js"
@@ -47,8 +48,9 @@ function accountAuth(auth: AuthContext, definition: AccessProviderDefinition, ac
  *  accounts it did not list. */
 export function createCatalogSettlement(options: CatalogSettlementOptions): AuthCatalogSettlement {
   return async (account, authDirectory) => {
+    // A web-search credential serves no model, so it has no model catalog to settle.
+    if (isWebProviderId(account.providerId)) return
     const modules = options.moduleSelection()
-    if (webAuthProviderDefinitions(modules).some((provider) => provider.id === account.providerId)) return
     const definition = accessProviderRegistry(modules).selection.definitions.find((provider) => provider.id === account.providerId)
     if (!definition) throw new Error(`No enabled model provider exists for ${account.providerId}`)
     const auth = await (options.resolveAuth ?? resolveAuthContext)({ authDir: authDirectory, resolveKey: options.resolveKey, credentialProviderIds: installedCredentialProviderIds(), credentialSlotClassifier: credentialSlotClassifier(modules), definitions: [definition] })

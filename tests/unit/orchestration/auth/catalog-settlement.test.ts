@@ -37,6 +37,18 @@ describe("catalog settlement", () => {
     await expect(settle(account, "/scratch/auth")).resolves.toBeUndefined()
   })
 
+  test("settles a web-search credential without listing a model catalog", async () => {
+    const settle = createCatalogSettlement({
+      userDataRoot: "/scratch/catalog-settlement",
+      resolveKey: async () => Redacted.make("key"),
+      moduleSelection: composeFirstPartyModules,
+      resolveAuth: async () => { throw new Error("a web-search login resolves no model auth") },
+      resolveCatalog: async () => { throw new Error("a web-search login lists no model catalog") },
+    })
+
+    await expect(settle({ kind: "singleton", providerId: "exa" }, "/scratch/auth")).resolves.toBeUndefined()
+  })
+
   test("requires the canonical exact account to be configured, current, and catalog-available", async () => {
     const settle = createCatalogSettlement({
       userDataRoot: "/scratch/catalog-settlement",

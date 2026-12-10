@@ -20,7 +20,8 @@ import { createAuthPublicationBaseline, createAuthStatusPublisher, createProvide
 import { createAuthStatusProjection, type AuthStatusProjection } from "./auth-status-projection.js"
 import { createAuthAttentionPublisher } from "./publication/auth-attention-publisher.js"
 import type { AuthOperationNotice, RuntimeAuthStatusScope } from "../../../protocol/auth/auth-status-protocol-types.js"
-import { authProfileEligibilityInputRevision, createEligibilityPreparation, requireLoginCatalog } from "./models/eligibility-preparation.js"
+import { authProfileEligibilityInputRevision, createEligibilityPreparation } from "./models/eligibility-preparation.js"
+import { createLoginSettlement } from "./models/login-settlement.js"
 import { createProviderModelPreferenceService, type ProfileBoundProviderModelPreferenceService } from "./models/provider-model-preference-service.js"
 import { providerModelPreferencePersistence } from "./models/provider-model-preference-persistence.js"
 import type { RuntimeUiBus } from "../projections/runtime-ui-bus.js"
@@ -482,22 +483,15 @@ export async function createAuthRuntime(options: AuthRuntimeOptions): Promise<Au
     },
     publish: (scopes, notice) => publishAuthStatus(scopes, notice),
   })
-  const settleCatalog = async (account: AccessProviderAccountIdentity, authDirectory: string, signal?: AbortSignal, composition?: FirstPartyModuleComposition): Promise<void> => {
-    const profile = resolveLoginProfile(authDirectory)
-    if (profile === undefined) throw new Error("Auth settlement profile is no longer available")
-    const state = await prepareEligibility(profile, { mode: "fresh", signal, composition })
-    signal?.throwIfAborted()
-    requireLoginCatalog(state, account, composition ?? options.moduleSelection())
-    sessionAuthAdmission.invalidate(profile.id)
-    // Usage captures its accounts per generation, so a credential stored after
-    // startup is polled only by a new one. Usage is an observation: its failure
-    // must not roll back the login that this settlement confirms.
-    await subscriptionUsagePool.refresh().catch((err: unknown) => {
-      log.warn("subscription usage generation refresh failed", { providerId: account.providerId, error: errorMessage(err) })
-    })
-    await refreshAllDeps()
-    await publishAuthStatus(await scopesForProfile(profile))
-  }
+  const settleCatalog = createLoginSettlement({
+    resolveLoginProfile, prepareEligibility, moduleSelection: options.moduleSelection,
+    refreshUsage: () => subscriptionUsagePool.refresh(),
+    admitCredentials: async (profile) => {
+      sessionAuthAdmission.invalidate(profile.id)
+      await refreshAllDeps()
+      await publishAuthStatus(await scopesForProfile(profile))
+    },
+  })
   const mutateSubscriptionSpendConsent = async (mutation: SubscriptionSpendConsentMutation): Promise<SubscriptionSpendConsentMutationResult> => {
     const profile = resolveOwnedProfile(mutation.profileId)
     if (!profile) return { kind: "stale" }

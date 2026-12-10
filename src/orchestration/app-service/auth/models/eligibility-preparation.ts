@@ -671,18 +671,6 @@ function sameMarks(left: ReadonlyMap<string, IdleFreePlanMark>, right: ReadonlyM
   return left.size === right.size && [...left].every(([key, mark]) => right.has(key) && right.get(key)?.identity === mark.identity)
 }
 
-/** A completed login must leave its exact account with a usable catalog before requests resume. */
-export function requireLoginCatalog(state: ProviderModelEligibilityState, account: AccessProviderAccountIdentity, composition: FirstPartyModuleComposition): void {
-  const candidate = state.inventoryCandidates.get(accessProviderAccountKey(account))
-  if (candidate?.configured === true
-    && candidate.currentConnection
-    && (candidate.catalog.kind !== "unavailable" || candidate.catalog.reason === "discovery-pending")
-    && candidate.inventoryOfferings !== null
-    && candidate.inventoryOfferings.size > 0) return
-  const displayName = accessProviderRegistry(composition).selection.displayName(account.providerId)
-  throw new Error(`No usable model catalog is available for ${displayName}`)
-}
-
 const ELIGIBILITY_INPUT_REVISION = heldDirectoryDerivation<EligibilityInputRevision>([AUTH_STORE_FILE, PROVIDER_MODEL_PREFERENCES_FILE])
 
 /** Every capture compares this revision twice, so it is held while the profile's watch delivers. */
