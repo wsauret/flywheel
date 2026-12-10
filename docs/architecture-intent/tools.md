@@ -276,4 +276,9 @@ Not: a first call that always returns the contract.
 
 ## ARCH-TOOLS-060: The runtime reminds an agent of each worktree it left
 
-The command analyzer records each Git worktree that a session's commands create. When that session ends its turn or hands off while such a worktree still exists, the runtime gives the agent one reminder that names each one. A worktree that contains the session's current execution directory is in use, so the reminder names it only after the session moves out of it. The owner then removes it or states why it stays.
+The command analyzer records each Git worktree that a session's commands create. When that session ends its turn or hands off while such a worktree still exists, the runtime names it once. It names the worktree once more when it becomes published: clean, with every commit on a remote branch. A worktree that contains the session's execution directory is named only once it is published, and that reminder directs the agent to move out first. The owner then removes it or states why it stays.
+
+## ARCH-TOOLS-062: The runtime reminds an agent of large scratch it left
+
+When a session ends its turn or hands off, the runtime names once each top-level entry of the session's scratch folder that the turn wrote and that holds more than 100 MB. It measures only those entries and stops counting at the threshold. It never names an entry that the runtime itself manages. The agent then deletes each named entry or states why it stays.
+Because: The scratch prompt alone did not stop sessions from leaving gigabytes behind, while the worktree reminder made agents act.

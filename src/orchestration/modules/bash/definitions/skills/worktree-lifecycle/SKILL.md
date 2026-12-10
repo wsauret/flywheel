@@ -5,7 +5,7 @@ related: ship
 
 # Worktree Lifecycle
 
-A worktree is temporary isolation, not disposable work. Preserve ownership, destination, and every diff until integration is proved.
+A worktree is temporary isolation, not disposable work. Preserve ownership, destination, and every diff until it is on a remote branch, and, when the work integrates, until integration is proved.
 
 ## Input and ownership
 
@@ -30,12 +30,12 @@ A check-only worktree is detached at one commit and exists only to run gates, fo
 {{end}}
 6. Consume fresh verification evidence. Run only lifecycle-specific clean-state and destination-containment proofs here.
 7. Prove ancestry where applicable with `git merge-base --is-ancestor <commit> <destination>`.
-8. Remove only the owned worktree after integration proof and a clean safety check, using `git worktree remove <path>` without force. A check-only worktree is integrated when every path that `git status --porcelain` lists in it is byte-identical to the published commit or to the shared checkout; remove that worktree only with `git worktree remove --force <path>`.
+8. Remove the owned worktree once it holds no unpublished work: `git status --porcelain --untracked-files=all` lists nothing in it, and `git rev-list --count HEAD --not --remotes` prints 0, so every commit is on a remote branch and `git worktree add <path> <branch>` restores it. When its job is to integrate, remove it only after integration proof. Before you remove it, check its ignored files: dependency installs, caches, and build output can go, and you move out any other ignored file that you still need. Use `git worktree remove <path>` without force. A check-only worktree is integrated when every path that `git status --porcelain` lists in it is byte-identical to the published commit or to the shared checkout; remove that worktree only with `git worktree remove --force <path>`.
 
 ## Stop and result
 
-Remove every worktree you created before you hand off or report. Never pass one to a parent or the person. Keep a worktree only when it holds unpublished work, and then state in the report why it stays. Report the full absolute path, branch, owner, destination, publication or handoff state, integration proof, cleanup state, and remaining action.
+Remove every worktree you created before you hand off or report. Never pass one to a parent or the person. Keep a worktree only when it holds unpublished work, which is an uncommitted or untracked change or a commit on no remote branch, and then state in the report why it stays. Report the full absolute path, branch, owner, destination, publication or handoff state, integration proof, cleanup state, and remaining action.
 
 ## Failure and recovery
 
-Missing Bash or Git blocks before mutation. Any uncommitted work, uncertain owner, publication failure, or missing integration proof preserves the worktree and branch. Never reset, stash, clean, or use checkout-based recovery, and never force removal of a worktree other than an integrated check-only one. After restart, rediscover the path, branch, and commit, then resume the first incomplete lifecycle step.
+Missing Bash or Git blocks before mutation. Any uncommitted or untracked change, commit on no remote branch, uncertain owner, publication failure, or missing integration proof of work whose job is to integrate preserves the worktree and branch. Never reset, stash, clean, or use checkout-based recovery, and never force removal of a worktree other than an integrated check-only one. After restart, rediscover the path, branch, and commit, then resume the first incomplete lifecycle step.

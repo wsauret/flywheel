@@ -1,5 +1,5 @@
 import { dirname, join } from "node:path";
-import { sessionScratchDir } from "../../../infra/platform/files/paths.js";
+import { SCRATCH_NOTES_DIR, sessionScratchDir } from "../../../infra/platform/files/paths.js";
 
 /** Disposable scratch and the legacy note location used only for checkpoint conversion. */
 export interface ConversationResources {
@@ -20,5 +20,5 @@ export function resolveConversationResources(
   const notesKey = reviewRunId ?? imported?.conversationId ?? conversationId;
   if (!notesKey) return { scratchDir };
   const identity = Buffer.from(notesKey, "utf8").toString("hex");
-  return { scratchDir, notesDirectory: join(scratchDir, "notes", identity) };
+  return { scratchDir, notesDirectory: join(scratchDir, SCRATCH_NOTES_DIR, identity) };
 }

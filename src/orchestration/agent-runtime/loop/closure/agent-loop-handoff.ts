@@ -52,7 +52,7 @@ interface HandoffTracker {
 
 export function createHandoffTracker(options?: {
   background?: Pick<BackgroundWorkRegistry, "assertHandoffReady" | "stopAdmission">;
-  /** A reminder that refuses this handoff, such as the worktree reminder, which names each worktree once; undefined admits it. */
+  /** A reminder that refuses this handoff, such as the cleanup reminder, which does not name a worktree or a scratch entry again for the same reason; undefined admits it. */
   reminder?(): string | undefined;
   onStarted?(): void;
 }): HandoffTracker {
@@ -66,7 +66,7 @@ export function createHandoffTracker(options?: {
     get isHandingOff() { return isHandingOff(); },
     request() {
       const calls = new Map<string, ToolResult | null>();
-      // A reminder names each worktree once, so it refuses every handoff of
+      // A reminder does not name what it named again, so it refuses every handoff of
       // the request it reached: the model must read it before a handoff runs.
       let reminded: ToolResult | undefined;
       const key = (call: Pick<ToolCall, "id" | "modelRequestId">) => JSON.stringify([call.modelRequestId, call.id]);

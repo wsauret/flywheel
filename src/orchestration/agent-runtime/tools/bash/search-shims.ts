@@ -21,9 +21,8 @@ import {
   type ShellSearchProgram,
 } from "../search/search-rules.js";
 import type { BashOperations } from "../types.js";
+import { SCRATCH_SEARCH_SHIMS_DIR } from "../../../../infra/platform/files/paths.js";
 
-/** The folder under a session scratchpad that holds one folder of shims per rendered set. */
-const SEARCH_SHIMS_DIR = "search-shims";
 
 /** The status a shell reports for a child that SIGXCPU ended: 128 + 24 on macOS and Linux. */
 const CPU_LIMIT_STATUS = 152;
@@ -417,7 +416,7 @@ export async function installSearchShims(operations: Pick<BashOperations, "ensur
   if (shims.length === 0) return undefined;
   const hash = createHash("sha256");
   for (const { program, text } of shims) hash.update(`${program}\0${text}\0`);
-  const directory = join(scratchDir, SEARCH_SHIMS_DIR, hash.digest("hex").slice(0, 16));
+  const directory = join(scratchDir, SCRATCH_SEARCH_SHIMS_DIR, hash.digest("hex").slice(0, 16));
   operations.ensureDir(directory);
   for (const { program, text } of shims) {
     const path = join(directory, program);

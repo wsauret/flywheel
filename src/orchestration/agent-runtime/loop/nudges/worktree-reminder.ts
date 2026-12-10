@@ -1,24 +1,36 @@
 /**
  * The reminder for Git worktrees that the agent's own commands created and
  * that still exist when its turn ends or it starts its handoff
- * (ARCH-TOOLS-060, ARCH-DIRECTORIES-016). Each worktree is named once, so an
- * agent that keeps one and says why is not asked again; the agent then
- * removes it or states why it stays. A worktree that contains the chat's
- * current execution directory is in use and is not named until the chat
- * moves out of it.
+ * (ARCH-TOOLS-060, ARCH-DIRECTORIES-016, PI-AGENT-157). A worktree is named
+ * once while it holds unpublished work, so an agent that keeps one and says
+ * why is not asked again, and once more when it becomes published, because
+ * then the remote branch restores it. The agent then removes it or states why
+ * it stays. A worktree that contains the chat's current execution directory is
+ * in use: it is named only once it is published, or as unpublished once the
+ * chat moves out of it.
  */
 import { Log } from "../../../../infra/diagnostics/log.js";
 import type { CreatedWorktrees } from "../../tools/bash/git/created-worktrees.js";
 
 const log = Log.create({ service: "agent-loop" });
 
-/** Answers the reminder for created worktrees that no earlier reminder named
- *  and that do not contain `executionCwd`, the agent's current directory, or
- *  undefined when there are none. */
+/** Answers the reminder for the created worktrees that are due one by the
+ *  record's last refresh (`CreatedWorktrees.remind`), or undefined when there
+ *  are none. `executionCwd` is the agent's current directory. */
 export function worktreeReminder(worktrees: CreatedWorktrees | undefined, executionCwd: string, providerSessionKey: string): string | undefined {
-  const paths = worktrees?.unreminded(executionCwd) ?? [];
-  if (paths.length === 0) return undefined;
-  log.info("worktrees that this session created still exist; reminding the agent", { worktrees: paths, providerSessionKey });
-  const list = paths.map((path) => `- ${path}`).join("\n");
-  return `[worktree reminder] These Git worktrees, which your commands created, still exist:\n${list}\nRemove each one before you hand off or report. Keep one only when it holds unpublished work, and then say in your report why it stays.`;
+  const due = worktrees?.remind(executionCwd);
+  if (!due || (due.unpublished.length === 0 && due.published.length === 0)) return undefined;
+  log.info("worktrees that this session created still exist; reminding the agent", { unpublished: due.unpublished, published: due.published, providerSessionKey });
+  const parts: string[] = [];
+  if (due.unpublished.length > 0) {
+    parts.push(`[worktree reminder] These Git worktrees, which your commands created, still exist:\n${list(due.unpublished)}\nRemove each one before you hand off or report. Keep one only when it holds unpublished work, which is an uncommitted or untracked change or a commit on no remote branch, and then say in your report why it stays.`);
+  }
+  if (due.published.length > 0) {
+    parts.push(`[worktree reminder] These Git worktrees, which your commands created, are clean, and every commit in them is on a remote branch:\n${list(due.published)}\nRemove each one with \`git worktree remove <path>\`. You can bring one back later with \`git worktree add <path> <branch>\`. Removal can lose ignored dependency installs, caches, and build output; first move out any other ignored file that you still need. When you work inside one, move back to the project root first. Keep one only when you still need it, and then say in your report why it stays.`);
+  }
+  return parts.join("\n\n");
+}
+
+function list(paths: readonly string[]): string {
+  return paths.map((path) => `- ${path}`).join("\n");
 }

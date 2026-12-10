@@ -20,6 +20,7 @@ import type { PrivateCopy } from "../../../../../src/orchestration/agent-runtime
 import { temporaryDirectories } from "../../../../helpers/directories"
 import { fakeContainer, HANDOFF, handedOverRow, handoverAuthority, USER_DATA_ROOT, type AdoptionAnswer } from "../_command-handover-fixtures"
 import { makeMockOps } from "../tools/bash/_bash-fixtures"
+import type { OwnedCommandRunner } from "../../../../../src/infra/owned-command"
 
 /** The production launch shape: the dispatch owns its external Promise, so the
  *  owner's close awaits that Promise and not merely the fiber that started it. */
@@ -674,9 +675,39 @@ describe("BackgroundExecutionOwner command handover", () => {
     await successor.adoptHandedOver()
 
     expect(fixture.store.readInFlight(SESSION, CREATED_WORKTREES_IN_FLIGHT_KIND)).toEqual([])
-    expect(successor.shell.worktrees.unreminded(project)).toEqual([worktree])
-    expect(successor.shell.worktrees.unreminded(project)).toEqual([])
+    expect(successor.shell.worktrees.remind(project).unpublished).toEqual([worktree])
+    expect(successor.shell.worktrees.remind(project).unpublished).toEqual([])
     await successor.close()
+    fixture.store.close()
+  })
+
+  it("adopts a created-worktree record of a build before the published reminder, so a worktree that build named is named once more when published", async () => {
+    const fixture = handoverOwner()
+    const base = realpathSync(fixture.dir)
+    const project = join(base, "project")
+    const register = (name: string): string => {
+      const metadata = join(project, ".git", "worktrees", name)
+      const worktree = join(base, name)
+      mkdirSync(metadata, { recursive: true })
+      mkdirSync(worktree)
+      writeFileSync(join(metadata, "gitdir"), join(worktree, ".git"))
+      writeFileSync(join(metadata, "commondir"), "../..")
+      writeFileSync(join(worktree, ".git"), `gitdir: ${metadata}\n`)
+      return worktree
+    }
+    const unnamed = register("unnamed")
+    const named = register("named")
+    fixture.store.putInFlight(SESSION, CREATED_WORKTREES_IN_FLIGHT_KIND, CONVERSATION, { version: 1, conversationId: CONVERSATION, worktrees: [{ path: unnamed, reminded: false }, { path: named, reminded: true }] })
+
+    await fixture.owner.adoptHandedOver()
+
+    expect(fixture.store.readInFlight(SESSION, CREATED_WORKTREES_IN_FLIGHT_KIND)).toEqual([])
+    const { worktrees } = fixture.owner.shell
+    expect(worktrees.remind(project)).toEqual({ unpublished: [unnamed], published: [] })
+    const published: OwnedCommandRunner = async (command) => ({ exitCode: 0, stdoutBytes: new Uint8Array(), stdout: command.includes("rev-list") ? "0\n" : "", stderr: "", timedOut: false })
+    await worktrees.refresh(published)
+    expect(worktrees.remind(project)).toEqual({ unpublished: [], published: [unnamed, named] })
+    await fixture.owner.close()
     fixture.store.close()
   })
 })

@@ -14,7 +14,7 @@
 import { errorMessage } from "../../../infra/diagnostics/error-message.js";
 import { isRecord } from "../../../infra/guards/record.js";
 import { Log } from "../../../infra/diagnostics/log.js";
-import type { CreatedWorktree } from "../tools/bash/git/created-worktrees.js";
+import type { CreatedWorktree, WorktreeReminderStage } from "../tools/bash/git/created-worktrees.js";
 import type { CommandHandoverHost, CommandHandoverScope } from "./command-handover.js";
 
 const log = Log.create({ service: "command-handover" });
@@ -27,7 +27,7 @@ export const CREATED_WORKTREES_IN_FLIGHT_KIND = "session.created_worktrees";
 export async function handOverCreatedWorktrees(host: CommandHandoverScope, worktrees: readonly CreatedWorktree[]): Promise<void> {
   if (worktrees.length === 0 || host.authority.handoffId() === undefined) return;
   try {
-    await host.authority.writer.putInFlight(host.sessionId, CREATED_WORKTREES_IN_FLIGHT_KIND, host.conversationId, { version: 1, conversationId: host.conversationId, worktrees });
+    await host.authority.writer.putInFlight(host.sessionId, CREATED_WORKTREES_IN_FLIGHT_KIND, host.conversationId, { version: 2, conversationId: host.conversationId, worktrees });
     log.info("handed the created-worktree record to the next build", { sessionId: host.sessionId, conversationId: host.conversationId, count: worktrees.length });
   } catch (err) {
     log.warn("the created-worktree record could not be handed to the next build", { sessionId: host.sessionId, error: errorMessage(err) });
@@ -56,17 +56,32 @@ export async function adoptCreatedWorktrees(host: CommandHandoverHost, adopt: (w
   }
 }
 
-/** Reads one row strictly as version 1, or answers undefined. */
+const REMINDER_STAGES: ReadonlySet<unknown> = new Set<WorktreeReminderStage>(["none", "unpublished", "published"]);
+
+/** Reads one row strictly as version 2, or as version 1, which a build before
+ *  the published reminder wrote with a boolean `reminded`: a worktree that it
+ *  named can still be named once as published. Remove the version 1 read after
+ *  2027-06-09. Answers undefined for any other shape. */
 function decodeWorktrees(payload: { readonly [key: string]: unknown }, conversationId: string): readonly CreatedWorktree[] | undefined {
   const { version, worktrees } = payload;
-  if (version !== 1 || payload.conversationId !== conversationId || !Array.isArray(worktrees) || Object.keys(payload).length !== 3) return undefined;
+  if ((version !== 1 && version !== 2) || payload.conversationId !== conversationId || !Array.isArray(worktrees) || Object.keys(payload).length !== 3) return undefined;
   const decoded: CreatedWorktree[] = [];
   const entries: readonly unknown[] = worktrees;
   for (const entry of entries) {
     if (!isRecord(entry)) return undefined;
-    const { path, reminded } = entry;
-    if (typeof path !== "string" || path.length === 0 || typeof reminded !== "boolean") return undefined;
+    const { path } = entry;
+    const reminded = version === 1 ? versionOneStage(entry.reminded) : entry.reminded;
+    if (typeof path !== "string" || path.length === 0 || !isReminderStage(reminded)) return undefined;
     decoded.push({ path, reminded });
   }
   return decoded;
+}
+
+function versionOneStage(reminded: unknown): WorktreeReminderStage | undefined {
+  if (typeof reminded !== "boolean") return undefined;
+  return reminded ? "unpublished" : "none";
+}
+
+function isReminderStage(value: unknown): value is WorktreeReminderStage {
+  return REMINDER_STAGES.has(value);
 }

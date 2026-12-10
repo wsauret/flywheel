@@ -597,7 +597,7 @@ describe("planned agent-loop compaction", () => {
       { events: [text("Ready.", "text-0"), done("end_turn")] },
       { events: [{ kind: "tool_use", toolCall: { id: "save", name: "checkpoint_replace", input: { section: "currentState", value: "saved" } } }, done("tool_use")] },
       { events: [text("Second.", "text-2"), done("end_turn")] },
-    ], { onRequest: (options) => advertised.push(options.tools.map((tool) => tool.name)) });
+    ], { onRequest: (options) => { advertised.push(options.tools.map((tool) => tool.name)); } });
     const waits: Array<() => AgentLoopInput> = [
       () => { selected = withRecall.tools; return compactInput(); },
       () => { selected = withoutRecall.tools; return messageInput("second"); },

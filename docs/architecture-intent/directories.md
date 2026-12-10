@@ -86,7 +86,7 @@ A benchmark trial maps both the project root and the execution directory to the 
 
 ## ARCH-DIRECTORIES-016: The agent that makes a worktree owns its lifecycle
 
-A Git worktree changes execution placement only and never changes the directory authorities. The agent that creates or adopts a worktree owns its verification, durable publication, integration proof, and cleanup, and a child given the worktree owns only its assigned edits and verification. The owner removes the worktree before it hands off or reports, and never passes it to a parent or the person. Only a worktree that holds unpublished work stays, and the report says why. A worktree whose every change matches a published commit or the shared checkout is integrated.
+A Git worktree changes only execution placement, never directory authorities. The agent that creates or adopts a worktree owns its verification, durable publication, integration proof, and cleanup, and a child given the worktree owns only its assigned edits and verification. The owner removes the worktree before it hands off or reports, and never passes it to a parent or the person. Only a worktree with unpublished work stays, and the report says why: an uncommitted or untracked change, or a commit on no remote branch. A worktree whose every change matches a published commit or the shared checkout is integrated.
 
 Because: No lost diffs is stronger than unconditional removal.
 

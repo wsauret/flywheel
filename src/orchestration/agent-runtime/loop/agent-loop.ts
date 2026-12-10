@@ -33,7 +33,7 @@ import type { AgentLoopOptions, AgentLoopTerminal } from "../agent-loop-types.js
 import { createReplyNudge, SILENT_REPLY_NUDGE } from "./reply-nudge.js";
 import { createTurnContext } from "../request/prompt/agent-loop-turn-context.js";
 import { createRunEndProcessNotice } from "./nudges/run-end-process-notice.js";
-import { worktreeReminder } from "./nudges/worktree-reminder.js";
+import { createCleanupReminders } from "./nudges/cleanup-reminders.js";
 import { createContextAdmission } from "../compaction/compaction-policy.js";
 import type { ToolCall } from "../llm/types.js";
 import { planRefusalSubstitution } from "../llm/history/content-substitution.js";
@@ -102,7 +102,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   let startPrefixHold = options.promptPrefixHold;
   const handoffRequired = handoff !== undefined;
   const turnBudget = createLoopTurnBudget(options.maxLLMCalls, handoffRequired, options.turnBudgetOverride);
-  const handoffTracker = createHandoffTracker({ background: options.background?.tasks, reminder: () => worktreeReminder(options.background?.shell.worktrees, liveExecutionCwd(options), options.providerSessionKey), onStarted: lifecycle?.onHandoffStarted });
+  const cleanupReminders = createCleanupReminders(options, handoffRequired);
+  const handoffTracker = createHandoffTracker({ background: options.background?.tasks, reminder: cleanupReminders.atHandoff, onStarted: lifecycle?.onHandoffStarted });
   const contentFilter = createContentFilterRecovery({ providerSessionKey: options.providerSessionKey, pushUser, onSystemMessage: options.onSystemMessage });
   const pendingWorkNudge = createPendingWorkNudge({ providerSessionKey: options.providerSessionKey, pushUser });
   const runEndProcessNotice = createRunEndProcessNotice();
@@ -309,8 +310,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     closeSpentWait();
     // Like the reply nudge, the reminded request settles the same input, so it runs inside the logical turn.
     // A turn that waits on its own work has not ended.
-    const worktrees = turnSignal.aborted || state.wait ? undefined : worktreeReminder(options.background?.shell.worktrees, liveExecutionCwd(options), options.providerSessionKey);
-    if (worktrees) { await pushUser(worktrees); return "continue"; }
+    const cleanup = turnSignal.aborted || state.wait ? undefined : await cleanupReminders.atTurnEnd();
+    if (cleanup) { await pushUser(cleanup); return "continue"; }
     if (!state.wait || closureMode !== "handoff") await endCompletedTurn(contentRefused);
     return resolveTurnEnd(turnSignal);
   };
@@ -517,7 +518,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       appendEntries: appendRequestEntries,
       // oxlint-disable-next-line no-loop-func -- boundary: admitted.run serializes preparation and execution before advancing the loop.
       prepare: async (candidateAttempt) => {
-      await appendRequestEntries(turnContext.takeStallNotices());
+      cleanupReminders.beforeRequest(); await appendRequestEntries(turnContext.takeStallNotices());
       const { input: attemptInput, snapshot: sentRequestSnapshot } = await prepareTurnInput(candidateAttempt);
       return {
         input: attemptInput,
@@ -742,7 +743,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     }
   }
   } finally {
-    Object.assign(tally, { turns: state.turn, requests: state.llmCalls - priorLLMCalls });
+    Object.assign(tally, { turns: state.turn, requests: state.llmCalls - priorLLMCalls }); await cleanupReminders.close();
   }
   return terminal;
 }

@@ -1,16 +1,34 @@
 import { existsSync, realpathSync } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
+import { errorMessage } from "../../../../../infra/diagnostics/error-message.js";
+import { Log } from "../../../../../infra/diagnostics/log.js";
+import type { OwnedCommandRunner } from "../../../../../infra/owned-command.js";
 import { registeredWorktreeRoots } from "../policy/bash-write-roots.js";
+
+const log = Log.create({ service: "created-worktrees" });
 
 /** A command that can create a worktree, as plain text, so that variables,
  *  redirects, pipes, and `bash -c` all count. Only such a command pays for the
  *  registry reads of `track`. */
 const WORKTREE_ADD = /\bworktree\s+add\b/;
 
-/** One recorded worktree, and whether a reminder named it. */
+const GIT_TIMEOUT_MS = 30_000;
+
+/** How far the reminders of one recorded worktree went (ARCH-TOOLS-060): none
+ *  named it yet, one named it while it held unpublished work, or one named it
+ *  as published, after which no reminder names it again. */
+export type WorktreeReminderStage = "none" | "unpublished" | "published";
+
+/** One recorded worktree, and how far its reminders went. */
 export interface CreatedWorktree {
   readonly path: string;
-  readonly reminded: boolean;
+  readonly reminded: WorktreeReminderStage;
+}
+
+/** The worktrees that one reminder names, by what it tells the agent. */
+interface DueWorktrees {
+  readonly unpublished: readonly string[];
+  readonly published: readonly string[];
 }
 
 /** The Git worktrees that a session's commands created, for the runtime's
@@ -22,21 +40,32 @@ export interface CreatedWorktrees {
    *  when the command exits, records each worktree that the registry gained.
    *  A command that cannot add a worktree is not watched. */
   track(command: string, cwd: string): (() => void) | undefined;
-  /** The recorded worktrees that Git still registers, that no earlier call
-   *  named, and that do not contain `executionCwd`, the directory the chat
-   *  works in now: that worktree is in use, and a later call names it once
-   *  the chat moved out. Each one returned is not returned again; a removed
-   *  one is forgotten. Reads nothing while every recorded worktree was named. */
-  unreminded(executionCwd: string): readonly string[];
+  /** Asks Git, in each recorded worktree that a reminder can still name,
+   *  whether it is published: no uncommitted or untracked change, and every
+   *  commit on a remote branch (ARCH-DIRECTORIES-016). The checks of several
+   *  worktrees run in parallel, and no Git runs while no recorded worktree
+   *  awaits a reminder. A removed worktree is forgotten. Never rejects: a
+   *  check that fails counts as unpublished. */
+  refresh(runGit: OwnedCommandRunner): Promise<void>;
+  /** The recorded worktrees that Git still registers and that a reminder
+   *  names now, by the published state of the last `refresh`: an unpublished
+   *  one that no reminder named and that does not contain `executionCwd`, the
+   *  directory the chat works in, and a published one that no reminder named
+   *  as published, wherever the chat works. So a worktree is named at most
+   *  twice, and once only when it is published at its first naming. Each one
+   *  returned is marked named; a removed one is forgotten. */
+  remind(executionCwd: string): DueWorktrees;
   /** The record, for a planned replacement to hand over. */
   entries(): readonly CreatedWorktree[];
   /** Takes over the record that a previous build handed over. */
   adopt(entries: readonly CreatedWorktree[]): void;
 }
 
+const STAGE_ORDER: readonly WorktreeReminderStage[] = ["none", "unpublished", "published"];
+
 export function createCreatedWorktrees(): CreatedWorktrees {
-  // Each recorded path, and whether a reminder named it.
-  const recorded = new Map<string, boolean>();
+  // Each recorded path, how far its reminders went, and whether the last refresh found it published.
+  const recorded = new Map<string, { reminded: WorktreeReminderStage; published: boolean }>();
   return {
     track(command, cwd) {
       if (!WORKTREE_ADD.test(command)) return undefined;
@@ -46,26 +75,59 @@ export function createCreatedWorktrees(): CreatedWorktrees {
       // while this command runs also counts, which costs one extra reminder.
       const before = new Set(registeredRoots(cwd));
       return () => {
-        for (const root of registeredRoots(cwd)) if (!before.has(root)) recorded.set(root, false);
+        for (const root of registeredRoots(cwd)) if (!before.has(root)) recorded.set(root, { reminded: "none", published: false });
       };
     },
-    unreminded(executionCwd) {
-      const named: string[] = [];
-      for (const [path, reminded] of recorded) {
-        if (reminded || contains(path, executionCwd)) continue;
-        if (!isRegisteredWorktree(path)) recorded.delete(path);
-        else {
-          named.push(path);
-          recorded.set(path, true);
-        }
-      }
-      return named;
+    async refresh(runGit) {
+      const awaiting = [...recorded].filter(([path, entry]) => {
+        if (entry.reminded === "published") return false;
+        if (isRegisteredWorktree(path)) return true;
+        recorded.delete(path);
+        return false;
+      });
+      await Promise.all(awaiting.map(async ([path, entry]) => { entry.published = await isPublished(path, runGit); }));
     },
-    entries: () => [...recorded].map(([path, reminded]) => ({ path, reminded })),
+    remind(executionCwd) {
+      const unpublished: string[] = [];
+      const published: string[] = [];
+      for (const [path, entry] of recorded) {
+        if (entry.reminded === "published") continue;
+        if (!entry.published && (entry.reminded === "unpublished" || contains(path, executionCwd))) continue;
+        if (!isRegisteredWorktree(path)) {
+          recorded.delete(path);
+          continue;
+        }
+        if (entry.published) published.push(path);
+        else unpublished.push(path);
+        entry.reminded = entry.published ? "published" : "unpublished";
+      }
+      return { unpublished, published };
+    },
+    entries: () => [...recorded].map(([path, { reminded }]) => ({ path, reminded })),
     adopt(entries) {
-      for (const { path, reminded } of entries) recorded.set(path, reminded || recorded.get(path) === true);
+      for (const { path, reminded } of entries) {
+        const held = recorded.get(path)?.reminded ?? "none";
+        recorded.set(path, { reminded: STAGE_ORDER.indexOf(held) > STAGE_ORDER.indexOf(reminded) ? held : reminded, published: false });
+      }
     },
   };
+}
+
+/** Whether the worktree at `path` holds no unpublished work: Git lists no
+ *  tracked or untracked change in it, ignored files aside, and no commit of
+ *  its `HEAD` is missing from every remote branch. The status takes no
+ *  optional index lock, so it never makes a command of the agent's fail. */
+async function isPublished(path: string, runGit: OwnedCommandRunner): Promise<boolean> {
+  try {
+    const [status, unpushed] = await Promise.all([
+      runGit(["git", "--no-optional-locks", "-C", path, "status", "--porcelain", "--untracked-files=all"], { timeoutMs: GIT_TIMEOUT_MS }),
+      runGit(["git", "-C", path, "rev-list", "--count", "HEAD", "--not", "--remotes"], { timeoutMs: GIT_TIMEOUT_MS }),
+    ]);
+    return status.exitCode === 0 && status.stdout === "" && unpushed.exitCode === 0 && unpushed.stdout.trim() === "0";
+  } catch (err) {
+    log.debug("the published check of a created worktree failed", { error: errorMessage(err) });
+    return false;
+  }
 }
 
 /** The resolved roots that the worktree registry of the repository of

@@ -4,6 +4,8 @@ import { join } from "node:path";
 
 import { runAgentLoop } from "../../../../../src/orchestration/agent-runtime/loop/agent-loop.js";
 import { worktreeReminder } from "../../../../../src/orchestration/agent-runtime/loop/nudges/worktree-reminder.js";
+import { createCreatedWorktrees } from "../../../../../src/orchestration/agent-runtime/tools/bash/git/created-worktrees.js";
+import type { OwnedCommandRunner } from "../../../../../src/infra/owned-command.js";
 import { createBackgroundExecutionOwner } from "../../../../../src/orchestration/agent-runtime/background-execution/background-execution-owner.js";
 import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work.js";
 import type { RuntimeTool } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
@@ -89,4 +91,71 @@ test("no reminder names the worktree that the chat runs in, and one names it onc
   expect(inside.requests).toBe(2);
   expect(inside.reminders).toEqual([]);
   expect(worktreeReminder(inside.worktrees, inside.project, "worktree-reminder")).toContain(`- ${inside.worktree}`);
+});
+
+/** Git that answers the published check by `published`, and records each command it runs. */
+function fakeGit(published: () => boolean) {
+  const commands: string[] = [];
+  const runGit: OwnedCommandRunner = async (command) => {
+    commands.push(command.join(" "));
+    const stdout = command.includes("rev-list") ? (published() ? "0\n" : "1\n") : (published() ? "" : "?? new.txt\n");
+    return { exitCode: 0, stdoutBytes: new Uint8Array(), stdout, stderr: "", timedOut: false };
+  };
+  return { runGit, commands };
+}
+
+/** A record of one created worktree, with Git that finds it published while `state.published` holds. */
+function recordedWorktree() {
+  const { project, worktree, add } = repositoryWithWorktree();
+  const worktrees = createCreatedWorktrees();
+  const exited = worktrees.track("git worktree add ../wt", project);
+  add();
+  exited?.();
+  const state = { published: false };
+  const git = fakeGit(() => state.published);
+  const remind = async (executionCwd: string) => {
+    await worktrees.refresh(git.runGit);
+    return worktreeReminder(worktrees, executionCwd, "worktree-reminder");
+  };
+  return { project, worktree, state, git, remind };
+}
+
+test("a worktree named while unpublished is named once more when it becomes published, and Git stops running after that", async () => {
+  const { project, worktree, state, git, remind } = recordedWorktree();
+  const first = await remind(project);
+  expect(first).toContain(`- ${worktree}`);
+  expect(first).toContain("a commit on no remote branch");
+  expect(await remind(project)).toBeUndefined();
+
+  state.published = true;
+  const second = await remind(project);
+  expect(second).toContain(`- ${worktree}`);
+  expect(second).toContain("git worktree add <path> <branch>");
+  const checks = git.commands.length;
+  expect(await remind(project)).toBeUndefined();
+  expect(git.commands.length).toBe(checks);
+});
+
+test("the worktree that the chat works in is named only once it is published", async () => {
+  const { worktree, state, remind } = recordedWorktree();
+  const inside = join(worktree, "src");
+  expect(await remind(inside)).toBeUndefined();
+
+  state.published = true;
+  const reminder = await remind(inside);
+  expect(reminder).toContain(`- ${worktree}`);
+  expect(reminder).toContain("move back to the project root first");
+  expect(await remind(inside)).toBeUndefined();
+});
+
+test("a worktree that is published at its first reminder is named once", async () => {
+  const { project, worktree, state, remind } = recordedWorktree();
+  state.published = true;
+  const reminder = await remind(project);
+  expect(reminder).toContain(`- ${worktree}`);
+  expect(reminder).not.toContain("still exist");
+  state.published = false;
+  expect(await remind(project)).toBeUndefined();
+  state.published = true;
+  expect(await remind(project)).toBeUndefined();
 });

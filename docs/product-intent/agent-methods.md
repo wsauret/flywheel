@@ -554,6 +554,10 @@ Subagents can dispatch their own subagents, at most three deep below the chat or
 
 Each session's scratch folder is disposable. Flywheel removes a top-level scratch entry larger than 100 MB after three days without a write, and removes a linked Git worktree there through its repository, so the repository no longer lists it.
 
+## PI-AGENT-157: Agents free disk space as they go
+
+An agent deletes each large scratch entry that it made as soon as its work no longer needs it. It removes each Git worktree that it made once the worktree has no uncommitted or untracked change and every commit is on a remote branch. At the end of a turn, Flywheel reminds the agent of each such entry and worktree that is still there. An agent never removes uncommitted or unpushed work.
+
 ## PI-AGENT-046: Agents work without per-call approval
 
 The only tool call or command that Flywheel asks the person to approve is a workflow launch while Workflows is Ask. Flywheel's command guards prevent ordinary mistakes but do not confine the programs that an agent runs (PI-AGENT-068). A person who needs confinement runs Flywheel inside a boundary such as a virtual machine, a container, a low-privilege account, or a disposable checkout.

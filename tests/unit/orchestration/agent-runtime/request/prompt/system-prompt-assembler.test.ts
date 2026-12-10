@@ -114,7 +114,7 @@ describe("buildSystemPrompt -- chat", () => {
     });
     expect(withScratch).toContain("# Scratchpad Directory");
     expect(withScratch).toContain("`/proj/.flywheel/sessions/s1/scratch`");
-    expect(withScratch).toContain("Scratch is disposable and goes away with the session");
+    expect(withScratch).toContain("Flywheel deletes a large entry only after three days without a write");
 
     expect(build()).not.toContain("# Scratchpad Directory");
 

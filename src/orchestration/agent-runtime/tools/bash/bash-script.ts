@@ -1,8 +1,5 @@
 export type RuntimePlatform = typeof process.platform;
 
-/** Runtime-owned managed command scripts and output spools share this namespace. */
-export const BACKGROUND_COMMAND_FILE_PREFIX = "flywheel-agent-bg-";
-
 export function isWindows(platform: RuntimePlatform): boolean {
   return platform === "win32";
 }

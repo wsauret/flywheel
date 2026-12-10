@@ -71,7 +71,7 @@ This session's scratchpad for temporary files:
 
 Put scratch scripts, intermediate data, and working files of an analysis, an experiment, or a verification here. Use \`/tmp\` or another system temp directory only when the user asks. A file or change that the request asks for belongs at its requested path: build it there, or copy each verified version there at once, and never keep it only in the scratchpad.
 
-Scratch is disposable and goes away with the session, so nothing durable may depend on it. Create, overwrite, and delete files there freely, and delete large things such as repository clones, project copies, build outputs, and sandbox homes when you finish with them.`;
+Scratch is disposable, so nothing durable may depend on it. Create, overwrite, and delete files there freely. Flywheel deletes a large entry only after three days without a write, so the space stays used until then. Delete each large thing that you made, such as a repository clone, a project or store copy, a dependency install, a build output, or a sandbox home, as soon as the step that needed it is done, and before you end your turn.`;
 }
 
 // ── Defaults ──────────────────────────────────────────────────────

@@ -66,7 +66,7 @@ export function makeFakeLLMClient(
 
 export function makeCaptureClient(
   responses: Array<{ events: StreamEvent[] }>,
-  overrides: { contextLimit?: number; onRequest?: (options: StreamOptions) => void } = {},
+  overrides: { contextLimit?: number; onRequest?: (options: StreamOptions) => void | Promise<void> } = {},
 ) {
   let callIndex = 0;
   const capturedMessages: ConversationMessage[][] = [];
@@ -81,7 +81,7 @@ export function makeCaptureClient(
     toolPresentation: FUNCTION_TOOL_PRESENTATION,
     async *streamWithTools(options: StreamOptions): AsyncGenerator<StreamEvent> {
       capturedMessages.push([...options.messages]);
-      overrides.onRequest?.(options);
+      await overrides.onRequest?.(options);
       const response = responses[callIndex++];
       if (!response) throw new Error("No more mock responses");
       for (const event of response.events) yield event;

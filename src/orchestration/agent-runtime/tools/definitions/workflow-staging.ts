@@ -5,14 +5,14 @@ import { openContainedDirectory } from "../../../../infra/platform/files/descrip
 import { DebugLog } from "../../../../infra/diagnostics/debug-log.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { errnoCode } from "../../../../infra/platform/files/system-error.js"
-import { sessionScratchDir } from "../../../../infra/platform/files/paths.js"
+import { SCRATCH_WORKFLOWS_DIR, sessionScratchDir } from "../../../../infra/platform/files/paths.js"
 import { WORKFLOW_FILE_EXTENSION, workflowContentFileName, type WorkflowCallSource } from "../../../../infra/substrate/output/tools/workflow-call-source.js"
 import { WORKFLOW_FILE_MAX_BYTES } from "../../../../infra/parsing/yaml/workflow-yaml.js"
 import { resolveToolPath } from "../files/tool-paths.js"
 
 /** The one directory a session's workflow files launch from. */
 export function sessionWorkflowsDir(sessionDir: string): string {
-  return join(sessionScratchDir(sessionDir), "workflows")
+  return join(sessionScratchDir(sessionDir), SCRATCH_WORKFLOWS_DIR)
 }
 
 /** Save the content of a workflow file that a `workflow` call or an

@@ -300,13 +300,41 @@ export const PRIVATE_COPY_RECORD = "copy.json";
 /** The scratch child that holds one Git shim folder per runtime that ran a bash `mutates` command. */
 export const SCRATCH_MUTATION_GIT_DIR = "mutation-git";
 
+/** The name `SCRATCH_MUTATIONS_DIR` had before its rename. Private copies created before the rename remain under it.
+ *  Remove this name after 2027-04-15. */
+export const LEGACY_SCRATCH_MUTATIONS_DIR = "edits";
+
+/** The scratch child that holds the session-lifetime notes, which outlive compaction. */
+export const SCRATCH_NOTES_DIR = "notes";
+
+/** The scratch child that holds the workflow files that a chat agent writes and launches by path. */
+export const SCRATCH_WORKFLOWS_DIR = "workflows";
+
+/** The scratch child that holds the Bun shims that the shell puts on its PATH. */
+export const SCRATCH_BIN_DIR = "bin";
+
+/** The scratch child that holds the search shims that the shell puts on its PATH. */
+export const SCRATCH_SEARCH_SHIMS_DIR = "search-shims";
+
+/** Runtime-owned managed command scripts and output spools in scratch share this namespace. */
+export const BACKGROUND_COMMAND_FILE_PREFIX = "flywheel-agent-bg-";
+
+const RUNTIME_SCRATCH_DIRS: ReadonlySet<string> = new Set([
+  SCRATCH_MUTATIONS_DIR, LEGACY_SCRATCH_MUTATIONS_DIR, SCRATCH_MUTATION_GIT_DIR, SCRATCH_NOTES_DIR, SCRATCH_WORKFLOWS_DIR, SCRATCH_BIN_DIR, SCRATCH_SEARCH_SHIMS_DIR,
+]);
+
+/** Whether the top-level scratch entry `name` is one that the runtime writes and manages, not one that an agent
+ *  made. The scratch reminder never names such an entry (ARCH-TOOLS-062). */
+export function isRuntimeScratchEntry(name: string): boolean {
+  return RUNTIME_SCRATCH_DIRS.has(name) || name.startsWith(BACKGROUND_COMMAND_FILE_PREFIX);
+}
+
 const SCRATCH_DIR_NAME = "scratch";
 
 /** The scratch directory of one session directory: disposable staging that
  *  the session's agents and workers write, deleted with the session; large
- *  idle entries go sooner (`sweepIdleScratch`). The
- *  `notes` subtree outlives compaction, and `workflows` holds the workflow
- *  files that a chat agent writes and launches by path. Every reader joins
+ *  idle entries go sooner (`sweepIdleScratch`). The children that the
+ *  runtime writes are named above (`isRuntimeScratchEntry`). Every reader joins
  *  the scratch directory here, so they all name the same directory. */
 export function sessionScratchDir(sessionDir: string): string {
   return path.join(sessionDir, SCRATCH_DIR_NAME);

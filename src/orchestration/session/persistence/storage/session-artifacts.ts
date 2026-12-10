@@ -28,7 +28,7 @@ import { openExistingContainedDirectory } from "../../../../infra/platform/files
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import type { OwnedCommandRunner } from "../../../../infra/owned-command.js"
-import { AGENT_OUTPUTS_DIR, PRIVATE_COPY_RECORD, requireSessionIdComponent, SCRATCH_MUTATION_GIT_DIR, SCRATCH_MUTATIONS_DIR, SESSIONS_DIR, sessionRelativeDir, workflowRelativeDir } from "../../../../infra/platform/files/paths.js"
+import { AGENT_OUTPUTS_DIR, LEGACY_SCRATCH_MUTATIONS_DIR, PRIVATE_COPY_RECORD, requireSessionIdComponent, SCRATCH_MUTATION_GIT_DIR, SCRATCH_MUTATIONS_DIR, SCRATCH_NOTES_DIR, SESSIONS_DIR, sessionRelativeDir, workflowRelativeDir } from "../../../../infra/platform/files/paths.js"
 import { directoryComponents, removeTreeUnder, writeFileUnder } from "../../../../infra/platform/files/write-file-under.js"
 
 const log = Log.create({ service: "session-artifacts" })
@@ -183,15 +183,15 @@ export function createBreadcrumbMaintenance(projectRoot: string): BreadcrumbMain
 }
 
 /** A scratch entry larger than this that nobody wrote to for
- *  `SCRATCH_IDLE_DAYS` is removed. Agents copy whole projects, clone
+ *  `SCRATCH_IDLE_DAYS` is removed, and the scratch reminder names one that a
+ *  turn wrote (ARCH-TOOLS-062). Agents copy whole projects, clone
  *  repositories, and build sandbox homes in scratch and leave them; the small
  *  scripts and evidence an audit keeps stay under the limit. */
-const SCRATCH_ENTRY_LIMIT_BYTES = 100 * 1024 * 1024
+export const SCRATCH_ENTRY_LIMIT_BYTES = 100 * 1024 * 1024
 
 /** Long enough that a session resumed after a weekend still finds its clones. */
 const SCRATCH_IDLE_DAYS = 3
 
-const SCRATCH_NOTES_NAME = "notes"
 const GIT_TIMEOUT_MS = 30_000
 
 /** When one scratch entry is removed: once nobody wrote to it for `idleMs`,
@@ -295,13 +295,12 @@ export async function sweepIdleScratch(input: { readonly projectRoot: string; re
     if (!scratch) return
     try {
       for (const name of scratch.entryNames()) {
-        if (name === SCRATCH_NOTES_NAME) continue
+        if (name === SCRATCH_NOTES_DIR) continue
         if (name === SCRATCH_MUTATION_GIT_DIR) {
           await sweepMutationGit(sessionId, scratch)
           continue
         }
-        // Private copies created before the rename remain here. Remove this read after 2027-04-15.
-        if (name !== SCRATCH_MUTATIONS_DIR && name !== "edits") {
+        if (name !== SCRATCH_MUTATIONS_DIR && name !== LEGACY_SCRATCH_MUTATIONS_DIR) {
           await sweepOne(sessionId, scratch, name, name, IDLE_ENTRY)
           continue
         }
