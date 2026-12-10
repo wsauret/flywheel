@@ -59,11 +59,12 @@ function ProcessStopControl(props: { onPress: () => void }) {
   )
 }
 
-/** The Active or All choice: the shown one reads as the primary control. */
+/** The Active, Agents, or All choice: the shown one reads as the primary control. */
 function FilterToggle(props: { filter: BackgroundIndexFilter; onFilter: (filter: BackgroundIndexFilter) => void }) {
   return (
     <box flexDirection="row" gap={1} flexShrink={0}>
       <Button label="Active" muted={props.filter !== "active"} onPress={() => props.onFilter("active")} />
+      <Button label="Agents" hotkey="g" muted={props.filter !== "agents"} onPress={() => props.onFilter("agents")} />
       <Button label="All" hotkey="a" muted={props.filter !== "all"} onPress={() => props.onFilter("all")} />
     </box>
   )

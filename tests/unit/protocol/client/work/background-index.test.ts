@@ -53,6 +53,22 @@ describe("background index rows", () => {
     ])
   })
 
+  test("Agents keeps active subagents and workflows with their parent rows, dimmed when they do not run, and no command at any depth", () => {
+    const rows = [
+      row({ id: "server", status: "running", startedAtMs: 100 }),
+      row({ id: "reviewer", kind: "subagent", status: "running", startedAtMs: 200 }),
+      row({ id: "build", status: "running", startedAtMs: 250, parentRowId: "reviewer" }),
+      row({ id: "plan", kind: "workflow", status: "completed", startedAtMs: 300 }),
+      row({ id: "implementer", kind: "subagent", status: "running", startedAtMs: 350, parentRowId: "plan" }),
+      row({ id: "explorer", kind: "subagent", status: "completed", startedAtMs: 400 }),
+    ]
+    expect(backgroundIndexEntries(rows, "agents").map((entry) => [entry.row.id, entry.depth, entry.dimmed])).toEqual([
+      ["reviewer", 0, false],
+      ["plan", 0, true],
+      ["implementer", 1, false],
+    ])
+  })
+
   test("rows that start together order by id, and a row whose parent row is missing is a top-level row", () => {
     const rows = [
       row({ id: "b", status: "running", startedAtMs: 10 }),

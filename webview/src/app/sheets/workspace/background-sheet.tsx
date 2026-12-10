@@ -38,11 +38,12 @@ function backgroundStopWord(row: Pick<BackgroundWorkRow, "kind">): "Stop" | "Can
 const TAIL_LINES = 6
 const FILTER_KEY = "flywheel.background.filter"
 
-/** The Active or All choice of this browser. A host with no storage, or
- *  one that denies it, keeps the choice for the life of the page. */
+/** The Active, Agents, or All choice of this browser. A host with no
+ *  storage, or one that denies it, keeps the choice for the life of the page. */
 function readFilter(): BackgroundIndexFilter {
   try {
-    return localStorage.getItem(FILTER_KEY) === "all" ? "all" : "active"
+    const stored = localStorage.getItem(FILTER_KEY)
+    return stored === "agents" || stored === "all" ? stored : "active"
   } catch {
     return "active"
   }
@@ -113,7 +114,8 @@ export function BackgroundSheet(props: { readonly docked?: boolean; readonly onC
   const empty = () => {
     const current = index()
     if (current?.status === "error") return `Flywheel could not read the background work: ${current.error}`
-    return rows().length === 0 ? "No background work in this chat." : "No active background work. Choose All to see work that is not running."
+    if (rows().length === 0) return "No background work in this chat."
+    return filter() === "agents" ? "No active agents. Choose All to see work that is not running." : "No active background work. Choose All to see work that is not running."
   }
   const renderEntry = (entry: Accessor<BackgroundIndexEntry>) => (
     <div class="background-row" classList={{ "background-row-done": entry().dimmed }} style={{ "--background-depth": entry().depth }}>
@@ -134,6 +136,7 @@ export function BackgroundSheet(props: { readonly docked?: boolean; readonly onC
     <WorkspaceSurface title={KERNEL_COMMAND_NAMES.bg} docked={props.docked} onClose={props.onClose ?? client.closeSheet} tools={
       <div class="background-filter" role="group" aria-label="Show">
         <button class="ghost-text" aria-pressed={filter() === "active"} onClick={() => choose("active")}>Active</button>
+        <button class="ghost-text" aria-pressed={filter() === "agents"} onClick={() => choose("agents")}>Agents</button>
         <button class="ghost-text" aria-pressed={filter() === "all"} onClick={() => choose("all")}>All</button>
       </div>
     } contentRef={(parent) => keyedRows(parent, entries, entry => entry.row.id, renderEntry)}>

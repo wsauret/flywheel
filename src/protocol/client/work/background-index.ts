@@ -16,8 +16,8 @@ import { createSessionReadingFamily, type SessionReadingFamily, type SessionView
 import { workflowProgressCount } from "./workflow/workflow-progress.js"
 import { WAITING_ON_PARENT } from "./session-controls.js"
 
-/** Active work only, or every row the chat ever started. */
-export type BackgroundIndexFilter = "active" | "all"
+/** Active work only, active subagents and workflows only, or every row the chat ever started. */
+export type BackgroundIndexFilter = "active" | "agents" | "all"
 
 /** The background index of one followed session. Loading lasts only until
  *  the first read of the session answers; after that the client holds rows,
@@ -68,15 +68,21 @@ function orderBackgroundRows(rows: readonly BackgroundWorkRow[]): readonly (read
   return ordered
 }
 
+function shownByFilter(row: BackgroundWorkRow, filter: BackgroundIndexFilter): boolean {
+  if (filter === "all") return true
+  return isActiveBackgroundRow(row) && (filter === "active" || row.kind !== "command")
+}
+
 /** The rows a filter shows, in the index's order, from rows in any order.
- *  Active keeps the running rows and the rows that wait on their parent, and
- *  keeps the parent row of each such nested row in view, dimmed when it
- *  does not run. */
+ *  Active keeps the running rows and the rows that wait on their parent.
+ *  Agents keeps only the subagents and workflows among them, so no command
+ *  shows at any depth. Both keep the parent row of each kept nested row in
+ *  view, dimmed when it does not run. */
 export function backgroundIndexEntries(rows: readonly BackgroundWorkRow[], filter: BackgroundIndexFilter): readonly BackgroundIndexEntry[] {
   const byId = new Map(rows.map((row) => [row.id, row]))
   const shown = new Set<string>()
   for (const row of rows) {
-    if (filter === "all" || isActiveBackgroundRow(row)) {
+    if (shownByFilter(row, filter)) {
       for (let current: BackgroundWorkRow | undefined = row; current !== undefined && !shown.has(current.id); current = current.parentRowId === undefined ? undefined : byId.get(current.parentRowId)) {
         shown.add(current.id)
       }

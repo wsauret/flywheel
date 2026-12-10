@@ -263,10 +263,11 @@ describe("BackgroundModal", () => {
     }
   })
 
-  it("shows the empty state it is given, with the Active and All toggle", async () => {
+  it("shows the empty state it is given, with the Active, Agents, and All toggle", async () => {
     const rendered = await frame([])
     expect(rendered).toContain("No active background work · a shows all")
     expect(rendered).toContain("Active")
+    expect(rendered).toContain("Agents g")
     expect(rendered).toContain("All")
   })
 
@@ -318,7 +319,7 @@ describe("BackgroundModal", () => {
     try {
       await rendered.renderOnce()
       const screen = rendered.captureCharFrame()
-      for (const shown of ["╭", "╰", "space output", "enter open", "x end", "a all", "↑↓ navigate", "esc close"]) expect(screen).toContain(shown)
+      for (const shown of ["╭", "╰", "space output", "enter open", "x end", "g agents", "a all", "↑↓ navigate", "esc close"]) expect(screen).toContain(shown)
     } finally {
       rendered.renderer.destroy()
     }

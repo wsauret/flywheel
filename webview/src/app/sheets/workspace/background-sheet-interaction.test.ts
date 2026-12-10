@@ -148,3 +148,24 @@ test("All shows finished work with its outcome and no Stop, and the choice is th
     second.dispose()
   }
 })
+
+test("Agents shows only active agents and no command, and the choice is the next sheet's", async () => {
+  const stored: { [key: string]: string } = {}
+  const first = await mountBackgroundSheet(ROWS, stored)
+  try {
+    await first.ready()
+    first.click("Agents")
+    assert.match(first.text(), /Reviewer/)
+    assert.doesNotMatch(first.text(), /bun run dev|bun test/)
+  } finally {
+    first.dispose()
+  }
+  const second = await mountBackgroundSheet(ROWS.filter((row) => row.kind === "command"), stored)
+  try {
+    await second.ready()
+    assert.doesNotMatch(second.text(), /bun run dev/)
+    assert.match(second.text(), /No active agents/)
+  } finally {
+    second.dispose()
+  }
+})

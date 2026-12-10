@@ -107,7 +107,7 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
     const state = indexState()
     if (state?.status === "error") return `Could not read background work: ${state.error}`
     if (allRows().length === 0) return state?.status === "loading" ? "Reading background work…" : "No background work in this session"
-    return "No active background work · a shows all"
+    return filter() === "agents" ? "No active agents · a shows all" : "No active background work · a shows all"
   })
 
   const selection = createKeyedListSelection(() => result().rows.map((row) => row.kind === "option" ? row.option.id : undefined))
@@ -197,7 +197,12 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
       }
       if (event.name === "a") {
         event.preventDefault?.()
-        setBackgroundFilter(filter() === "active" ? "all" : "active")
+        setBackgroundFilter(filter() === "all" ? "active" : "all")
+        return true
+      }
+      if (event.name === "g") {
+        event.preventDefault?.()
+        setBackgroundFilter(filter() === "agents" ? "active" : "agents")
         return true
       }
       if (event.name !== "space") return false

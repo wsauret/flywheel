@@ -124,6 +124,14 @@ describe("useBackgroundModal", () => {
       expect(fixture.modal.backgroundModalResult().rows[4]).toMatchObject({ kind: "option", option: { rightDetail: "Completed · exit 0 · 2.0s", value: { dimmed: true } } })
       fixture.press("a")
       expect(fixture.ids()).toEqual(["tool-a", "workflow", "tool-b"])
+      fixture.press("g")
+      expect(fixture.modal.backgroundModalFilter()).toBe("agents")
+      expect(fixture.ids()).toEqual(["workflow"])
+      fixture.press("a")
+      expect(fixture.modal.backgroundModalFilter()).toBe("all")
+      fixture.press("g")
+      fixture.press("g")
+      expect(fixture.modal.backgroundModalFilter()).toBe("active")
       fixture.press("down")
       fixture.setState({ status: "ready", rows: [row({ id: "new", status: "running" }), ...ROWS.map((entry) => ({ ...entry }))] })
       expect(fixture.modal.backgroundModalResult().rows[fixture.modal.backgroundModalCursor()]?.id).toBe("workflow")
@@ -220,10 +228,15 @@ describe("useBackgroundModal", () => {
     })
   })
 
-  it("names the toggle when no work is active", () => {
+  it("names the toggle when no work is active, and when no agent is active", () => {
     createRoot((dispose) => {
-      const fixture = createModal({ rows: [ROWS[4]!] })
+      const fixture = createModal({ rows: [ROWS[0]!, ROWS[4]!] })
       fixture.modal.openBackgroundModal()
+      fixture.press("g")
+      expect(fixture.ids()).toEqual([])
+      expect(fixture.modal.backgroundModalEmpty()).toBe("No active agents · a shows all")
+      fixture.setState({ status: "ready", rows: [ROWS[4]!] })
+      fixture.press("g")
       expect(fixture.ids()).toEqual([])
       expect(fixture.modal.backgroundModalEmpty()).toBe("No active background work · a shows all")
       dispose()

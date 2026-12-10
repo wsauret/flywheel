@@ -362,7 +362,7 @@ Each chat has one background list, which shows the background commands that the 
 
 ## PI-INTERACTION-092: The background list opens on active work
 
-The background command opens the background list, and the web command menu offers it while background work runs. In the terminal, the background count in the prompt bar also opens the list and counts only active work. The list opens on active work: commands that run, and subagents and workflows that run or wait on their parent. One control, a button in the list or a key, shows all work instead, and each client remembers the last choice for the person who uses it.
+The background command opens the background list, and the web command menu offers it while background work runs. In the terminal, the background count in the prompt bar also opens the list and counts only active work. The list opens on active work: commands that run, and subagents and workflows that run or wait on their parent. One control shows only those subagents and workflows, and another shows all work. Each control is a button in the list or a key. Each client remembers the last choice for the person who uses it.
 
 ## PI-INTERACTION-093: Background rows show progress and outcome
 
