@@ -102,7 +102,7 @@ describe("generated user documentation", () => {
 
   test("a placeholder in a description renders as code, not HTML", async () => {
     expect(renderCommandReference()).toContain("| Run an experiment loop: design `<goal>`, start, off, clear, finalize, override, or dashboard |");
-    expect(await renderCliReference()).toContain("'flywheel remote machines add `<link>`'.");
+    expect(await renderCliReference()).toContain("| Add an MCP server: --url `<url>` for remote servers");
   });
 
   test("rejects missing metadata", () => {

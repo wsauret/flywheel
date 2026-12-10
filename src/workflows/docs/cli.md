@@ -20,7 +20,7 @@ Running flywheel with no arguments starts the interactive TUI. An explicit --pro
 | `-h, --help` | Show this help and exit. |
 | `-v, --version` | Print the Flywheel version and exit. |
 | `--project-root <dir>` | Directory that owns durable project state. Overrides FLYWHEEL_PROJECT_ROOT, established .flywheel discovery, and interactive or silent fallback selection. |
-| `--remote` | Choose a project on a machine this terminal is paired with, and open it through the relay. Pair a machine with 'flywheel remote machines add `<link>`'. |
+| `--remote` | Choose a project on a machine this terminal is paired with, and open it through the relay. Set up a machine with 'flywheel remote machines setup'. |
 | `--print-logs` | Mirror structured logs to stderr. While the TUI draws on the terminal, only a redirected stderr gets them. |
 | `--headless` | Run without the TUI for CI/automation: `flywheel --headless [--acp] [--unattended] [--disable-tool <name>]... [--auth-profile <profile>] [--auth-snapshot <absolute-path>]` (Agent Client Protocol v1 Chat) or `flywheel --headless --task <text> [--system-prompt <text>] [--model <id\|tier>] [--effort <level>] [--disable-tool <name>]... [--auth-profile <profile>] [--auth-snapshot <absolute-path>] [--deadline-seconds <seconds>] [--jsonl]` (Direct Task) |
 | `--task <text>` | Run one direct headless task through the shared production runner. |
@@ -150,7 +150,8 @@ Run `flywheel <subcommand> --help` for the details of one subcommand.
 | `flywheel remote devices [revoke <id>]` | List paired devices, or revoke one. |
 | `flywheel remote projects [forget <root>]` | List projects a paired device can open, or forget one. |
 | `flywheel remote status` | Show relay, paired device, and process initiation status. |
-| `flywheel remote machines [setup\|add\|forget]` | Set up, list, pair with, or forget the machines this terminal opens projects on. |
+| `flywheel remote machines [add <link>\|forget <machine>]` | List, pair with, or forget the machines this terminal opens projects on. |
+| `flywheel remote machines setup [options] [ssh <ssh arguments>]` | Set up another machine from this computer: install Flywheel there over SSH, pair, clone a repository (--repository `<repo>`), and send an auth profile (--profile `<profile>`). --no-open leaves the project closed. |
 | `flywheel remote profile send <profile> [--to <machine>] [--project <n\|name>]` | Send an auth profile to a paired machine and make it the default profile there. |
 
 ### `flywheel workflow`

@@ -37,7 +37,7 @@ const ROOT_OPTIONS: readonly RootOption[] = [
   { flags: "-h, --help", description: "Show this help and exit." },
   { flags: "-v, --version", description: "Print the Flywheel version and exit." },
   { flags: "--project-root <dir>", description: "Directory that owns durable project state. Overrides FLYWHEEL_PROJECT_ROOT, established .flywheel discovery, and interactive or silent fallback selection." },
-  { flags: "--remote", description: "Choose a project on a machine this terminal is paired with, and open it through the relay. Pair a machine with 'flywheel remote machines add <link>'." },
+  { flags: "--remote", description: "Choose a project on a machine this terminal is paired with, and open it through the relay. Set up a machine with 'flywheel remote machines setup'." },
   { flags: "--print-logs", description: "Mirror structured logs to stderr. While the TUI draws on the terminal, only a redirected stderr gets them." },
   {
     flags: "--headless",
@@ -87,7 +87,7 @@ export async function rootHelp(modules?: readonly FirstPartyModule[]): Promise<R
     synopsis: ROOT_SYNOPSIS,
     summary: ROOT_SUMMARY,
     kernel: Object.entries(SUBCOMMANDS).map(([noun, { verbs }]) => ({ noun, verbs })),
-    contributed: [...installedCliNouns(modules)].map(([noun, { verbs }]) => ({ noun, verbs: Object.values(verbs) })),
+    contributed: [...installedCliNouns(modules)].map(([noun, { verbs }]) => ({ noun, verbs: Object.values(verbs).flatMap((verb) => [verb, ...verb.forms ?? []]) })),
     options: ROOT_OPTIONS,
     examples: ROOT_EXAMPLES,
   }

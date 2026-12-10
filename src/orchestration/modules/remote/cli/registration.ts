@@ -18,8 +18,13 @@ export const remoteNoun = {
     // This terminal is the device here, which this machine's own remote
     // access setting does not govern.
     machines: {
-      syntax: "machines [setup|add|forget]",
-      description: "Set up, list, pair with, or forget the machines this terminal opens projects on.",
+      syntax: "machines [add <link>|forget <machine>]",
+      description: "List, pair with, or forget the machines this terminal opens projects on.",
+      forms: [{
+        // The root help keeps every row within 80 columns, so the flags are in the description.
+        syntax: "machines setup [options] [ssh <ssh arguments>]",
+        description: "Set up another machine from this computer: install Flywheel there over SSH, pair, clone a repository (--repository <repo>), and send an auth profile (--profile <profile>). --no-open leaves the project closed.",
+      }],
       runsWhileOff: true,
       run: async (args, context) => args[0] === "setup"
         ? (await import("./machine-setup.js")).runMachineSetupCommand(args.slice(1), context)

@@ -52,6 +52,10 @@ export interface CliVerb extends CliVerbSummary {
    *  runs while the project turns the module off. Every other verb of a
    *  module that is off is refused. */
   readonly runsWhileOff?: true
+  /** Invocations of the verb that the root help and the generated CLI
+   *  reference list as rows of their own, after the verb's row, such as a
+   *  sub-verb with flags of its own. */
+  readonly forms?: readonly CliVerbSummary[]
   readonly run: (args: readonly string[], context: CliCommandContext) => void | Promise<void>
 }
 

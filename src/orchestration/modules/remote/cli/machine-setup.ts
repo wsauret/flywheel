@@ -19,7 +19,7 @@ import { openTerminalRelayClient } from "../terminal/terminal-device-store.js"
 import { createProjectFrom, pairedMachineAwake, presenceSettled } from "../terminal/terminal-remote.js"
 import { clonesFromGitHub, signInToGitHub } from "./machine-github-sign-in.js"
 import { authProfiles, namedProfile, profileSendDependencies, sendNamedProfile, type NamedProfile } from "./profile-send.js"
-import { REMOTE_USAGE } from "./usage.js"
+import { MACHINE_SETUP_USAGE } from "./usage.js"
 
 /** The relay client as setup uses it: the machine picker, which it ends. */
 export type SetupClient = MachinePicker & { close(): void }
@@ -111,15 +111,20 @@ interface SetUpProject {
  *  send an auth profile, and opens the project. Each question has an
  *  example, Enter keeps what a step already has, and a flag answers its
  *  question without asking. With no terminal, setup asks nothing and never
- *  opens the project (PI-REMOTE-040). Answers the exit status: 0 when setup
- *  reached its end, or the status of the opened project's terminal; 1 when a
- *  step failed and setup stopped, or the profile send failed; 2 for a usage
- *  error; and the prompt's status when the person ended a question, 130 for
- *  Ctrl+C. */
+ *  opens the project (PI-REMOTE-040). `--help` or `-h` before the SSH
+ *  command prints the setup help. Answers the exit status: 0 when setup
+ *  reached its end or printed its help, or the status of the opened
+ *  project's terminal; 1 when a step failed and setup stopped, or the
+ *  profile send failed; 2 for a usage error; and the prompt's status when
+ *  the person ended a question, 130 for Ctrl+C. */
 export async function runMachineSetup<Client extends SetupClient>(args: readonly string[], deps: MachineSetupDependencies<Client>): Promise<number> {
   const request = parseSetupArguments(args)
+  if (request === "help") {
+    deps.print(MACHINE_SETUP_USAGE)
+    return 0
+  }
   if (request === undefined) {
-    deps.error(`Setup takes --repository <owner/repo or git address>, --profile <profile name or id>, and --no-open, and then the SSH command you use to connect to the machine, for example ${SSH_EXAMPLE}.\n\n${REMOTE_USAGE}`)
+    deps.error(`Setup takes --repository <owner/repo or git address>, --profile <profile name or id>, and --no-open, and then the SSH command you use to connect to the machine, for example ${SSH_EXAMPLE}.\n\n${MACHINE_SETUP_USAGE}`)
     return 2
   }
   let named: NamedProfile | undefined
@@ -170,9 +175,10 @@ export async function runMachineSetup<Client extends SetupClient>(args: readonly
   return await deps.open(`${project.selection.runtimeId}.${project.selection.placementId}`)
 }
 
-/** Reads the flags, and every word from `ssh` on as the SSH command.
- *  Answers undefined for a usage error. */
-function parseSetupArguments(args: readonly string[]): SetupRequest | undefined {
+/** Reads the flags, and every word from `ssh` on as the SSH command, whose
+ *  `-h` is SSH's. Answers "help" for a help flag before it, and undefined
+ *  for a usage error. */
+function parseSetupArguments(args: readonly string[]): SetupRequest | "help" | undefined {
   let repository: string | undefined
   let profile: string | undefined
   let open = true
@@ -183,6 +189,7 @@ function parseSetupArguments(args: readonly string[]): SetupRequest | undefined 
       if (words.length < 2) return undefined
       return { ssh: { words, env: {} }, open, ...(repository === undefined ? {} : { repository }), ...(profile === undefined ? {} : { profile }) }
     }
+    if (word === "--help" || word === "-h") return "help"
     if (word === "--no-open" && open) {
       open = false
       continue

@@ -354,6 +354,19 @@ describe("flywheel remote machines setup", () => {
     expect(run.asked).toEqual([])
   })
 
+  test("--help and -h print the setup help and exit 0 without asking or connecting", async () => {
+    for (const flag of ["--help", "-h"]) {
+      const ssh = fakeSsh()
+      const run = setup(fakeClient(), ssh, [])
+      expect(await runMachineSetup(["--repository", "me/private", flag], run.deps)).toBe(0)
+      expect(run.printed).toHaveLength(1)
+      expect(run.printed[0]).toStartWith("Usage: flywheel remote machines setup ")
+      expect(run.errors).toEqual([])
+      expect(run.asked).toEqual([])
+      expect(ssh.runs).toEqual([])
+    }
+  })
+
   test("Ctrl+C at a question stops setup with exit status 130", async () => {
     const client = fakeClient()
     const run = setup(client, fakeSsh(), [CTRL_C])

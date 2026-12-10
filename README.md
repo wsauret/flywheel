@@ -87,6 +87,22 @@ Every client attaches to the same live session. Start a job in the terminal, fol
 - `flywheel --remote` drives your main machine from a terminal on another computer.
 - The VS Code extension installs Flywheel for you, also on every SSH host that you open.
 
+## Run Flywheel on another machine
+
+Let your agents work on a cloud server or a desktop at home, and drive them from your own computer.
+
+1. Have a machine that you can reach with SSH.
+2. On your own computer, run `flywheel remote machines setup`.
+3. Paste the SSH command that you use to connect, such as `ssh ubuntu@203.0.113.7`.
+
+Setup installs Flywheel on the machine and pairs it with your computer. The machine clones a repository, and setup offers to sign the machine in to GitHub when the repository is private. Setup offers to send one of your profiles, such as Work, and then opens the project. Without SSH, setup asks for the link that `flywheel remote pair` shows on the machine. Later, `flywheel --remote` opens the project again.
+
+An agent or a script gives every answer on one line. With no terminal, setup asks nothing.
+
+```bash
+flywheel remote machines setup --repository owner/repo --profile Work --no-open ssh -i ~/keys/new.pem ubuntu@203.0.113.7
+```
+
 ## It does what you asked, and no more
 
 Coding agents tend to do more than you asked. Flywheel does not.
