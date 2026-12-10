@@ -367,6 +367,13 @@ describe("flywheel remote machines setup", () => {
     }
   })
 
+  test("a help flag after the ssh word goes to SSH, so setup connects instead of printing its help", async () => {
+    const ssh = fakeSsh(PAIRING)
+    const run = setup(fakeClient({ paired: [box()] }), ssh, [], { interactive: false })
+    expect(await runMachineSetup(["--repository", "octocat/Spoon-Knife", "ssh", "-h", "ubuntu@203.0.113.7"], run.deps)).toBe(0)
+    expect(ssh.runs[0]?.command.slice(0, 3)).toEqual(["ssh", "-h", "ubuntu@203.0.113.7"])
+  })
+
   test("Ctrl+C at a question stops setup with exit status 130", async () => {
     const client = fakeClient()
     const run = setup(client, fakeSsh(), [CTRL_C])

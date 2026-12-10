@@ -32,6 +32,7 @@ interface CliOptions {
 export const cacheReportVerb: CliVerb = {
   syntax: "cache-report --session <id>",
   description: "Report prompt-cache read-back per request for one session.",
+  answersHelp: true,
   run: (args, { directories }) => {
     const parsed = parseArgs(args)
     if (!parsed.ok) {

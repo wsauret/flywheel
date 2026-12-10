@@ -171,6 +171,10 @@ export async function runAuth(args: string[], directories: ProjectDirectories, d
     const providers = credentialProviders(composition, customIds)
     const turnedOff = turnedOffFlags(composition)
     if (!command) { deps.log(usage(providers)); return }
+    if (command === "help" || args.some((arg) => arg === "--help" || arg === "-h")) {
+      deps.log(command === "add-local" ? ADD_LOCAL_USAGE : command === "remove-local" ? REMOVE_LOCAL_USAGE : usage(providers))
+      return
+    }
     if (command === "add-local" || command === "remove-local") { await localProviderCommand(command, args.slice(1), deps.localProviderSetup(runtimeConfig), deps); return }
     const manager = new AuthProfileManager({ ...directories, config: () => config })
     const profile = await manager.resolve()

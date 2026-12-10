@@ -52,6 +52,12 @@ export interface CliVerb extends CliVerbSummary {
    *  runs while the project turns the module off. Every other verb of a
    *  module that is off is refused. */
   readonly runsWhileOff?: true
+  /** The verb prints help of its own for `--help` and `-h`, such as a usage
+   *  that names its options, or a help flag that belongs to a command it
+   *  passes its arguments to. Dispatch then runs it for a help flag, while
+   *  the module is on or the verb runs while off. For every other verb,
+   *  dispatch prints the noun's usage and does not run the verb. */
+  readonly answersHelp?: true
   /** Invocations of the verb that the root help and the generated CLI
    *  reference list as rows of their own, after the verb's row, such as a
    *  sub-verb with flags of its own. */
@@ -62,7 +68,8 @@ export interface CliVerb extends CliVerbSummary {
 /** One `flywheel <noun>` a module contributes; the contribution id is the
  *  noun. Composition rejects two modules that claim one noun. */
 export interface CliNounContribution {
-  /** The noun's usage: help prints it to stdout, and a missing or unknown verb prints it to stderr. */
+  /** The noun's usage: help prints it to stdout, also the help of a verb that does not answer help itself, and a
+   *  missing or unknown verb prints it to stderr. */
   readonly usage: string
   /** Flags without a value that every verb accepts, which a person can also give before the verb. Dispatch hands
    *  them to the verb with its other arguments. */

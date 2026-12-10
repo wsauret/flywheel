@@ -20,22 +20,40 @@ import type { StartupDirectories } from "../infra/platform/files/directory-autho
 import type { LauncherContext } from "../infra/process-supervisor.js"
 import type { ProjectStateStandby } from "../orchestration/app-service/project-state/project-state-standby.js"
 import type { FirstPartyModule, FirstPartyModuleComposition, InstalledCliNoun } from "../orchestration/module-contract/module-catalog.js"
-import type { CliCommandContext, CliVerbSummary, CommandProcessResources } from "../orchestration/module-contract/cli-contribution.js"
+import type { CliCommandContext, CliVerb, CliVerbSummary, CommandProcessResources } from "../orchestration/module-contract/cli-contribution.js"
 import type { AccountModuleAnswerHandler, AccountModuleRequest } from "../protocol/runtime/account-attach.js"
 
 export type SubcommandDispatch = (args: readonly string[], directories: StartupDirectories, launcher: LauncherContext, resources: CommandProcessResources) => void | Promise<void>
 
-interface Subcommands {
-  [name: string]: SubcommandDispatch
+/** One verb of a kernel noun that `nounDispatch` selects. `answersHelp` means what it means on a module's `CliVerb`. */
+interface KernelVerb {
+  readonly answersHelp?: true
+  readonly run: SubcommandDispatch
 }
 
+interface KernelVerbs {
+  readonly [verb: string]: KernelVerb
+}
 
 const HELP_VERBS = new Set(["help", "--help", "-h"])
+const HELP_FLAGS = new Set(["--help", "-h"])
+
+/** Prints `usage` and answers true when `args` asks for help. A noun that does
+ *  work before its command runs, such as opening a log, asks this first, so
+ *  help does none of that work. */
+async function printedHelp(args: readonly string[], usage: () => Promise<string>): Promise<boolean> {
+  if (!args.some((arg) => HELP_FLAGS.has(arg))) return false
+  console.log(await usage())
+  return true
+}
 
 /** The verb of `flywheel <noun> <args>` and the arguments it receives, or what the dispatcher answers instead: help
  *  prints `usage` to stdout with exit code 0, and a missing or unknown verb prints a reason and `usage` to stderr with
- *  exit code 2. The flags of `leadingOptions` can come before the verb; the verb receives them first. */
-function selectVerb<V>(noun: string, args: readonly string[], verbs: { readonly [verb: string]: V }, usage: string, leadingOptions: readonly string[] = []): { readonly verb: V; readonly args: readonly string[] } | undefined {
+ *  exit code 2. A help flag among the verb's arguments is help too, unless `answersHelp` says that the verb answers it
+ *  itself, so asking for help never runs a verb that does not. A flag after `--` belongs to the command that the
+ *  verb passes those arguments to, and is not help. The flags of `leadingOptions` can come before the verb; the verb
+ *  receives them first. */
+function selectVerb<V>(noun: string, args: readonly string[], verbs: { readonly [verb: string]: V }, usage: string, answersHelp: (verb: V) => boolean, leadingOptions: readonly string[] = []): { readonly verb: V; readonly args: readonly string[] } | undefined {
   const leading = args.findIndex((arg) => !leadingOptions.includes(arg))
   const verb = leading < 0 ? undefined : args[leading]
   if (verb !== undefined && HELP_VERBS.has(verb)) {
@@ -49,36 +67,54 @@ function selectVerb<V>(noun: string, args: readonly string[], verbs: { readonly 
     process.exitCode = 2
     return undefined
   }
-  return { verb: selected, args: [...args.slice(0, leading), ...args.slice(leading + 1)] }
+  const verbArgs = [...args.slice(0, leading), ...args.slice(leading + 1)]
+  const terminator = verbArgs.indexOf("--")
+  if (!answersHelp(selected) && verbArgs.slice(0, terminator < 0 ? verbArgs.length : terminator).some((arg) => HELP_FLAGS.has(arg))) {
+    console.log(usage)
+    return undefined
+  }
+  return { verb: selected, args: verbArgs }
 }
 
-function nounDispatch(noun: string, usage: string, verbs: Readonly<Subcommands>): SubcommandDispatch {
+function nounDispatch(noun: string, usage: string, verbs: KernelVerbs): SubcommandDispatch {
   return async (args, directories, launcher, resources) => {
-    const selected = selectVerb(noun, args, verbs, usage)
-    if (selected) await selected.verb(selected.args, directories, launcher, resources)
+    const selected = selectVerb(noun, args, verbs, usage, (verb) => verb.answersHelp === true)
+    if (selected) await selected.verb.run(selected.args, directories, launcher, resources)
   }
 }
 
-const EVENT_VERBS: Readonly<Subcommands> = {
-  evidence: async (args, directories) => {
-    const { runEventEvidence } = await import("./events/event-evidence.js")
-    await runEventEvidence(args, directories.projectRoot)
+const EVENT_VERBS: KernelVerbs = {
+  evidence: {
+    answersHelp: true,
+    run: async (args, directories) => {
+      const { runEventEvidence } = await import("./events/event-evidence.js")
+      await runEventEvidence(args, directories.projectRoot)
+    },
   },
-  search: async (args, directories) => {
-    const { runEventSearch } = await import("./events/event-search.js")
-    await runEventSearch(args, directories.projectRoot)
+  search: {
+    answersHelp: true,
+    run: async (args, directories) => {
+      const { runEventSearch } = await import("./events/event-search.js")
+      await runEventSearch(args, directories.projectRoot)
+    },
   },
-  maintain: async (args, directories) => {
-    const { runMaintain } = await importComposing(() => import("./events/event-maintain.js"))
-    await runMaintain(args, directories.projectRoot)
+  maintain: {
+    answersHelp: true,
+    run: async (args, directories) => {
+      const { runMaintain } = await importComposing(() => import("./events/event-maintain.js"))
+      await runMaintain(args, directories.projectRoot)
+    },
   },
 }
 
-const HEADLESS_VERBS: Readonly<Subcommands> = {
-  "snapshot-auth": async (args, directories, launcher) => {
-    const { createKeyResolver, createOwnedCredentialCommandRunner } = await import("../infra/providers/auth/resolve-key.js")
-    const { runHeadlessSnapshotAuth, snapshotAuthProviders } = await importComposing(() => import("./commands/headless-snapshot-auth.js"))
-    await runHeadlessSnapshotAuth(args, directories, createKeyResolver(createOwnedCredentialCommandRunner(launcher.scope)), await snapshotAuthProviders(directories))
+const HEADLESS_VERBS: KernelVerbs = {
+  "snapshot-auth": {
+    answersHelp: true,
+    run: async (args, directories, launcher) => {
+      const { createKeyResolver, createOwnedCredentialCommandRunner } = await import("../infra/providers/auth/resolve-key.js")
+      const { runHeadlessSnapshotAuth, snapshotAuthProviders } = await importComposing(() => import("./commands/headless-snapshot-auth.js"))
+      await runHeadlessSnapshotAuth(args, directories, createKeyResolver(createOwnedCredentialCommandRunner(launcher.scope)), await snapshotAuthProviders(directories))
+    },
   },
 }
 
@@ -180,6 +216,7 @@ export const SUBCOMMANDS: KernelNouns = {
   web: {
     verbs: [{ syntax: "", description: "Open this project's sessions in the local browser." }],
     dispatch: async (args, directories, launcher, resources) => {
+      if (await printedHelp(args, async () => (await import("./commands/web.js")).WEB_USAGE)) return
       const { Log } = await import("../infra/diagnostics/log.js")
       // Diagnostics go to the project's debug log the way every attach does;
       // the terminal shows the link and nothing else.
@@ -194,6 +231,7 @@ export const SUBCOMMANDS: KernelNouns = {
   kill: {
     verbs: [{ syntax: "[--dry-run]", description: "Stop every Flywheel process on this machine. The hard reset, for a runtime nothing else will end." }],
     dispatch: async (args, directories) => {
+      if (await printedHelp(args, async () => (await import("./commands/kill.js")).KILL_USAGE)) return
       const { Log } = await import("../infra/diagnostics/log.js")
       // The account log, where the services this command ends write theirs.
       await Log.init({ dir: directories.accountHome })
@@ -256,13 +294,15 @@ async function projectModuleSelection(directories: StartupDirectories, modules: 
 /** `flywheel <noun>` for a module noun of the catalog `catalog`: help and
  *  usage errors answer first, then the project's selection decides once per
  *  invocation whether the owner is on, then the verb runs with the command
- *  context. */
+ *  context. A verb that the project's selection would refuse never answers
+ *  help itself, so help answers also while the module is off. */
 function moduleNounDispatch(name: string, noun: InstalledCliNoun, catalog: readonly FirstPartyModule[] | undefined): SubcommandDispatch {
   return async (args, directories, launcher, resources) => {
     const modules = await projectModuleSelection(directories, catalog)
-    const selected = selectVerb(name, args, noun.verbs, noun.usage, noun.leadingOptions)
+    const runs = (verb: CliVerb) => modules.enabledModuleIds.includes(noun.module) || verb.runsWhileOff === true
+    const selected = selectVerb(name, args, noun.verbs, noun.usage, (verb) => verb.answersHelp === true && runs(verb), noun.leadingOptions)
     if (!selected) return
-    if (!modules.enabledModuleIds.includes(noun.module) && selected.verb.runsWhileOff !== true) {
+    if (!runs(selected.verb)) {
       console.error(`The ${noun.module} module is off for this project.`)
       process.exitCode = 2
       return

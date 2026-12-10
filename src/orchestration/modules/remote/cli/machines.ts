@@ -24,7 +24,7 @@ const NOT_PAIRED = "This terminal is not paired with a machine. To set one up, r
  *  then opens one of their projects. */
 export async function runMachines(args: readonly string[], directories: StartupDirectories, io: MachinesIo = defaultIo): Promise<void> {
   const [verb, argument, ...rest] = args
-  if (verb === "--help" || verb === "-h") {
+  if (args.some((arg) => arg === "--help" || arg === "-h")) {
     io.log(REMOTE_USAGE)
     return
   }

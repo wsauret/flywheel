@@ -20,6 +20,10 @@ Commands:
 
 export async function runFont(args: string[], directories: AccountDirectories, launcher: LauncherScope): Promise<void> {
   const command = args[0] ?? "status";
+  if (command === "help" || args.some((arg) => arg === "--help" || arg === "-h")) {
+    console.log(USAGE);
+    return;
+  }
 
   switch (command) {
     case "status":

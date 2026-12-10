@@ -7,7 +7,7 @@ import { accountHubOrigin } from "../../infra/platform/files/paths.js"
 import { releaseHarnessHub } from "../account-service/release-harness.js"
 import type { AccountRuntimeAttach } from "../account-service/runtime-attach.js"
 
-const USAGE = `Usage: flywheel web
+export const WEB_USAGE = `Usage: flywheel web
 
 Open this account's projects in the local browser.
 
@@ -41,13 +41,9 @@ export async function runWeb(
   openBrowser: ExternalUrlOpener,
   dependencies: WebCommandDependencies = defaultDependencies,
 ): Promise<void> {
-  if (args.includes("--help") || args.includes("-h")) {
-    dependencies.log(USAGE)
-    return
-  }
   const unexpected = args[0]
   if (unexpected !== undefined) {
-    dependencies.error(`Unknown web argument: ${unexpected}\n\n${USAGE}`)
+    dependencies.error(`Unknown web argument: ${unexpected}\n\n${WEB_USAGE}`)
     process.exitCode = 1
     return
   }

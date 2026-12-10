@@ -29,6 +29,7 @@ interface CliOptions {
 export const efficiencyVerb: CliVerb = {
   syntax: "efficiency [steps|interval] --session <id>",
   description: "Report per-agent model, tool, and cost efficiency for one session.",
+  answersHelp: true,
   run: (args, { directories }) => {
     const parsed = parseArgs(args)
     if (!parsed.ok) {

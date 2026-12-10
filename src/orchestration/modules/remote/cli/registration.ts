@@ -26,6 +26,8 @@ export const remoteNoun = {
         description: "Set up another machine from this computer: install Flywheel there over SSH, pair, clone a repository (--repository <repo>), and send an auth profile (--profile <profile>). --no-open leaves the project closed.",
       }],
       runsWhileOff: true,
+      // Setup has its own help, and a help flag after its `ssh` word is SSH's.
+      answersHelp: true,
       run: async (args, context) => args[0] === "setup"
         ? (await import("./machine-setup.js")).runMachineSetupCommand(args.slice(1), context)
         : (await import("./machines.js")).runMachines(args, context.directories),

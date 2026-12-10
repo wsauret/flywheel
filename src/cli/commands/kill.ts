@@ -34,7 +34,7 @@ const log = Log.create({ service: "kill" })
  *  write. This command, the shell that runs it, and the helpers it started
  *  are the only Flywheel processes left standing. */
 
-const USAGE = [
+export const KILL_USAGE = [
   "Usage: flywheel kill [all] [installed|dev] [--dry-run]",
   "",
   "Stop every Flywheel process of this account home: project runtimes,",
@@ -343,11 +343,8 @@ export async function runKill(args: readonly string[], directories: AccountDirec
     if (arg === "--dry-run") dryRun = true
     else if (arg === MACHINE_SCOPE_WORD) scope = { kind: "machine" }
     else if (isServeLane(arg)) selected.add(arg)
-    else if (arg === "--help" || arg === "-h") {
-      deps.print(USAGE)
-      return 0
-    } else {
-      deps.print(USAGE)
+    else {
+      deps.print(KILL_USAGE)
       return 2
     }
   }

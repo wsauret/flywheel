@@ -4,6 +4,7 @@ import { REASONING_EFFORTS, type ReasoningEffort } from "../../../../infra/provi
 import type { CliVerb } from "../../../module-contract/cli-contribution.js"
 
 const SYNTAX = "minimal-agent --project <dir> (--message <text> | --message-file <file>) --model <id> --session-dir <dir> [--effort <level>] [--no-agents-md] [--max-cost-usd <n>]"
+const USAGE = `Usage: flywheel dev ${SYNTAX}\n--effort is one of ${REASONING_EFFORTS.join(", ")} (default high).`
 
 const isEffort = (value: string): value is ReasoningEffort => REASONING_EFFORTS.some((effort) => effort === value)
 
@@ -13,7 +14,12 @@ const isEffort = (value: string): value is ReasoningEffort => REASONING_EFFORTS.
 export const minimalAgentVerb: CliVerb = {
   syntax: SYNTAX,
   description: "Run the minimal agent once, headless, and write transcript.json and result.json to the session directory",
+  answersHelp: true,
   run: async (args, context) => {
+    if (args.some((arg) => arg === "--help" || arg === "-h")) {
+      console.log(USAGE)
+      return
+    }
     const { values } = parseArgs({ args: [...args], options: {
       project: { type: "string" }, message: { type: "string" }, "message-file": { type: "string" }, model: { type: "string" },
       effort: { type: "string" }, "session-dir": { type: "string" }, "no-agents-md": { type: "boolean" }, "max-cost-usd": { type: "string" },
@@ -22,7 +28,7 @@ export const minimalAgentVerb: CliVerb = {
     const maxCostUsd = values["max-cost-usd"] === undefined ? undefined : Number(values["max-cost-usd"])
     const messageSources = [values.message, values["message-file"]].filter((source) => source !== undefined)
     if (values.project === undefined || values.model === undefined || values["session-dir"] === undefined || messageSources.length !== 1 || !isEffort(effort) || (maxCostUsd !== undefined && !(maxCostUsd > 0))) {
-      console.error(`Usage: flywheel dev ${SYNTAX}\n--effort is one of ${REASONING_EFFORTS.join(", ")} (default high).`)
+      console.error(USAGE)
       process.exitCode = 2
       return
     }

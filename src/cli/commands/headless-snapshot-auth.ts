@@ -34,6 +34,10 @@ export async function snapshotAuthProviders(directories: StartupDirectories): Pr
 
 /** Exports one resolved auth profile for transfer to a headless runtime. */
 export async function runHeadlessSnapshotAuth(args: readonly string[], directories: StartupDirectories, resolveKey: KeyResolver, providers: readonly AccessProviderDefinition[]): Promise<void> {
+  if (args.some((arg) => arg === "--help" || arg === "-h")) {
+    console.log(USAGE)
+    return
+  }
   const flags = readFlags(args)
   const selector = flags?.get("--auth-profile")?.[0]
   const output = flags?.get("--output")?.[0]

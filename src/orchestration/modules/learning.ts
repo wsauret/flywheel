@@ -135,7 +135,7 @@ const skillsNoun = {
     why: skillsVerb("why <name>", "Trace a skill's loads and writes to sessions and requests.", (skills, args, { directories }) => skills.runSkillsWhy(args, directories)),
     restore: skillsVerb("restore <name>", "Restore an archived learned skill.", (skills, args, { directories }) => skills.runSkillsRestore(args, directories)),
     prune: skillsVerb("prune [--dry-run]", "Archive learned skills with no activity in the window.", (skills, args, { directories }) => skills.runSkillsPrune(args, directories)),
-    cleanup: skillsVerb("cleanup --force", "Run forced learned-skill corpus cleanup.", (skills, args, { directories, launcher }) => skills.runSkillsCleanup(args, directories, launcher.scope)),
+    cleanup: { ...skillsVerb("cleanup --force", "Run forced learned-skill corpus cleanup.", (skills, args, { directories, launcher }) => skills.runSkillsCleanup(args, directories, launcher.scope)), answersHelp: true },
     maintain: skillsVerb("maintain", "Survey or apply learned-skill maintenance.", (skills, args, { directories, launcher }) => skills.runSkillsMaintain(args, directories, launcher.scope)),
     doctor: skillsVerb("doctor", "Inspect learned skills and repair moved paths.", (skills, args, { directories }) => skills.runSkillsDoctor(args, directories)),
   },

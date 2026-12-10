@@ -132,6 +132,29 @@ describe("a synthetic module noun", () => {
     expect(invocations).toEqual([])
   })
 
+  it("answers a help flag after the verb with the noun's usage, unless the flag follows -- or the verb answers help itself while it can run", async () => {
+    const explain = { syntax: "explain", description: "Print help of its own.", answersHelp: true, run: (args: readonly string[], context: CliCommandContext) => { invocations.push({ args, context }) } } as const
+    const helpModule = { ...probeModule, contributions: [{ domain: "cli", id: "probe", value: { ...probeModule.contributions[0].value, verbs: { ...probeModule.contributions[0].value.verbs, explain } } }] } as const satisfies FirstPartyModule
+    const dispatch = await subcommandDispatch("probe", [helpModule]) ?? expect.unreachable("the catalog declares the probe noun")
+    const printed: string[] = []
+    const originalLog = console.log
+    console.log = (...args: unknown[]) => { printed.push(args.map(String).join(" ")) }
+    try {
+      await dispatch(["ping", "x", "--help"], projectDisabling(), launcher, resources)
+      await dispatch(["ping", "-h"], projectDisabling(), launcher, resources)
+      await dispatch(["explain", "--help"], projectDisabling(PROBE_ID), launcher, resources)
+      await dispatch(["ping", "--", "tool", "--help"], projectDisabling(), launcher, resources)
+      await dispatch(["explain", "-h"], projectDisabling(), launcher, resources)
+    } finally {
+      console.log = originalLog
+    }
+
+    expect(printed).toEqual(["Usage: flywheel probe ping [args]", "Usage: flywheel probe ping [args]", "Usage: flywheel probe ping [args]"])
+    expect(errors).toEqual([])
+    expect(process.exitCode).toBe(originalExitCode)
+    expect(invocations.map(({ args }) => args)).toEqual([["--", "tool", "--help"], ["-h"]])
+  })
+
   it("hands a leading option the noun declares to the verb that follows it", async () => {
     await (await subcommandDispatch("probe", [{ ...probeModule, contributions: [{ domain: "cli", id: "probe", value: { ...probeModule.contributions[0].value, leadingOptions: ["--local"] } }] }]))?.(["--local", "ping", "x"], projectDisabling(), launcher, resources)
 

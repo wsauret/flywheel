@@ -6,7 +6,7 @@ const USAGE = "Usage: flywheel events evidence --session <id> [--project-root <d
 /** Emits JSON v1 for one durable session tree. The root argument parser owns
  * --project-root. Invalid arguments or unavailable evidence set exit code 1. */
 export async function runEventEvidence(args: readonly string[], projectRoot: string): Promise<void> {
-  if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) {
+  if (args.some((arg) => arg === "--help" || arg === "-h")) {
     console.log(USAGE);
     return;
   }

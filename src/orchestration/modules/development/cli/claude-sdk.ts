@@ -84,7 +84,12 @@ const setupVerb: CliVerb = {
 const scenarioVerb: CliVerb = {
   syntax: `scenario <${SCENARIO_NAMES.join("|")}> --home <dir>`,
   description: "Run one scenario through production composition, in an isolated project, on the Claude login of the claude-sdk profile of a home that setup --login prepared",
+  answersHelp: true,
   run: async (args, context) => {
+    if (args.some((arg) => arg === "--help" || arg === "-h")) {
+      console.log(`Usage: flywheel claude-sdk ${scenarioVerb.syntax}`);
+      return;
+    }
     const { positionals, values } = parseArgs({ args: [...args], allowPositionals: true, options: { home: { type: "string" } } });
     const name = SCENARIO_NAMES.find((candidate) => candidate === positionals[0]);
     if (name === undefined || values.home === undefined) {
