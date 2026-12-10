@@ -82,7 +82,7 @@ This calls wrangler directly because `deploy:worker` and `probe:worker` probe th
 
 Dashboard settings are operational infrastructure rather than repository code, and these two are load-bearing:
 
-- The zone's bot protection and managed challenges must not apply to `relay.flywl.sh`. A challenge breaks every WebSocket client, so the relay hostname carries an explicit WAF skip rule for all requests.
+- The zone's bot protection and managed challenges must not apply to `relay.flywl.sh`. A challenge breaks every WebSocket client, and a machine in a cloud network, such as an EC2 instance, is the first to get one. Bot Fight Mode is therefore off for the zone: it does not run on the Ruleset Engine, so no WAF skip rule exempts a hostname from it, and only an IP Access rule for each address does. While it was on, it answered every relay request from an AWS address with a managed challenge. Super Bot Fight Mode, on a paid plan, does follow skip rules; turning it on needs a skip rule for `relay.flywl.sh` and `relay-dev.flywl.sh` first. To check from a machine in a cloud network, run `curl -sI https://relay.flywl.sh/`: the relay's own 404 is correct, and a 403 with a `cf-mitigated: challenge` header is the challenge.
 - `remote.flywl.sh` is a separate origin from `flywl.sh` on purpose: nothing the marketing site ever adds can read the device key the phone keeps in browser storage.
 
 ## Hibernation
