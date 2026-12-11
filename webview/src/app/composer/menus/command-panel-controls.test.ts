@@ -121,7 +121,9 @@ test("a bare slash lists the top commands, every in-place setting in catalog ord
     // A capability group's own rows show with that group's modules, and this runtime has none.
     const groupRows = new Set(MODULE_SETTING_GROUPS.flatMap((group) => settingGroupHead(group).map((row) => row.id)))
     // Each module's switch sits at its module's place: an ungrouped one under Agent capabilities, after every catalog row outside a group.
-    const catalogRows = inPlaceSettingCatalogRows().filter((row) => shownOn(row, "browser") && !groupRows.has(row.id)).map((row) => row.label)
+    // A row that does not apply to every project names what it applies to after its name.
+    const mark = { account: "", project: " · This project", profile: " · Default" } as const
+    const catalogRows = inPlaceSettingCatalogRows().filter((row) => shownOn(row, "browser") && !groupRows.has(row.id)).map((row) => `${row.label}${mark[row.scope]}`)
     assert.deepEqual(outline[1]?.rows, [...catalogRows, "Subagents"])
     assert.deepEqual(outline[2]?.rows.slice(0, 2), ["New chat", "Compact conversation"])
     assert.deepEqual(outline[3]?.rows, ["Commands"])

@@ -1,5 +1,5 @@
 import { type Accessor, createEffect, createMemo, createSignal, type JSX, untrack } from "solid-js"
-import { formatAutoDeleteSessionDays, formatTokens, parseAutoDeleteSessionDays } from "../../../../../protocol/client/format.js"
+import { formatAutoDeleteSessionDays, formatTokens, parseAutoDeleteSessionDays, settingScopeMark } from "../../../../../protocol/client/format.js"
 import type { AccountDirectories } from "../../../../../infra/platform/files/directory-authorities.js"
 import { ownedCommandRunner } from "../../../../../infra/owned-command.js"
 import type { LauncherScope } from "../../../../../infra/process-supervisor.js"
@@ -11,7 +11,7 @@ import type { RuntimeAuthProfileDeletionPreview } from "../../../../../protocol/
 import type { GitAiAttributionStatus } from "../../../../../protocol/git/git-ai-attribution-protocol-types.js"
 import type { SettingsOperations, SettingsStore } from "../../../state/create-settings-store.js"
 import { MIN_PROACTIVE_COMPACTION_THRESHOLD, presentedSettingRow, SIMPLE_SETTING_DEFINITIONS } from "../../../../../orchestration/config/schema/setting-definitions.js"
-import { renderSettingEntries, SETTING_SECTIONS, settingCatalogRow, settingGroupHead, type SettingRenderers, type SettingRowId } from "../../../../../protocol/settings/setting-catalog.js"
+import { renderSettingEntries, SETTING_SECTIONS, settingCatalogRow, settingGroupHead, type SettingRenderers, type SettingRowId, type SettingScope } from "../../../../../protocol/settings/setting-catalog.js"
 import type { ModalContext } from "../../../../components/modal-stack.js"
 import { createSettingsModalController } from "./settings-modal-controller.js"
 import { AUTH_PROFILE_PENDING } from "../profile/auth-profile-selection.js"
@@ -260,6 +260,8 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
       })
   }
 
+  /** Why a row that reads the published configuration cannot act yet. */
+  const configPendingReason = (): string => { const publication = settings.publication(); return publication.kind === "error" ? publication.message : "Configuration is still loading" }
   const refusals = createWriteRefusals(() => { const publication = settings.publication(); return publication.kind === "ready" ? publication.view.revision : undefined })
   function reportRefusal(rowId: string, label: string, message: string): void {
     refusals.record(rowId, message)
@@ -298,11 +300,25 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     update: settings.updateProfileProviderSetting,
     showNotice: (message) => deps.showToast({ message, variant: "warning" }),
   })))
-  const named = <Id extends SettingRowId>(id: Id) => { const row = settingCatalogRow(id); return { id: row.id, label: row.label, description: row.description } }
+  const activeProfileName = () => {
+    const profile = deps.auth()?.profile
+    return profile?.source === "environment" ? `${profile.displayName} (environment)` : profile?.displayName
+  }
+  /** The mark of what a row applies to (PI-INTERACTION-199), from the catalog's one declaration of its scope.
+   *  It names the profile as every client does; how the profile was chosen belongs to the Auth profile row. */
+  const scopeMark = (scope: SettingScope) => () => settingScopeMark(scope, deps.auth()?.profile?.displayName)
+  const named = <Id extends SettingRowId>(id: Id) => { const row = settingCatalogRow(id); return { id: row.id, label: row.label, description: row.description, scopeMark: scopeMark(row.scope) } }
+  /** A family row of a slot, of the slot's scope. A catalog row inside it,
+   *  such as a group head, already carries the mark of its own scope. */
+  const inSlot = (scope: SettingScope) => (row: SettingsRow): SettingsRow => {
+    if (row.kind === "separator") return row
+    if (row.kind === "group" || row.kind === "disclosure") return { ...row, rows: () => row.rows().map(inSlot(scope)) }
+    return row.scopeMark === undefined ? { ...row, scopeMark: scopeMark(scope) } : row
+  }
   const annotate = (row: SettingsRow): SettingsRow => refusals.annotate(annotateConfigDiagnostic(row, settings.diagnostics(), settings.status()))
   const simpleRow = (id: keyof typeof SIMPLE_SETTING_DEFINITIONS): SettingsRow => {
     const row = presentedSettingRow(id)
-    return annotate(simpleSettingRow(SIMPLE_SETTING_DEFINITIONS[id], row, {
+    return annotate(simpleSettingRow(SIMPLE_SETTING_DEFINITIONS[id], { ...row, scopeMark: scopeMark(row.scope) }, {
       read: (definition) => settings.presentation.read(definition.id),
       write: (definition, value) => {
         void settings.presentation.update(definition.id, value).then((result) => {
@@ -332,15 +348,10 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
   ]
 
   const activeProfileId = () => deps.auth()?.profile.id
-  const activeProfileName = () => {
-    const profile = deps.auth()?.profile
-    return profile?.source === "environment" ? `${profile.displayName} (environment)` : profile?.displayName
-  }
   const gitAiAttributionEnabled = () => { const profileId = activeProfileId(); return profileId === undefined ? undefined : settings.profileBoolean(profileId, "gitAiAttribution") }
   const gitAiAttributionRow = createGitAiAttributionRow({
     row: named("git-ai-attribution"),
     profileId: activeProfileId,
-    profileName: activeProfileName,
     enabled: gitAiAttributionEnabled,
     status: gitAiAttributionStatus,
     profilePendingReason: AUTH_PROFILE_PENDING,
@@ -411,39 +422,40 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
         )
       },
     }],
-    "show-build": () => [{
+    "show-build": () => [annotate({
       kind: "cycle", ...named("show-build"),
       value: () => {
-        const enabled = settings.showBuild()
+        const enabled = settings.projectSetting("showBuild")
         return enabled === undefined ? "N/A" : enabled ? "On" : "Off"
       },
-      unavailableReason: () => { const publication = settings.publication(); return settings.showBuild() !== undefined ? undefined : publication.kind === "error" ? publication.message : "Configuration is still loading" },
+      unavailableReason: () => settings.projectSetting("showBuild") === undefined ? configPendingReason() : undefined,
       // oxlint-disable-next-line solid/reactivity -- boundary: callback becomes a keyboard event handler.
       ...cycleRowActions(() => {
-        const current = settings.showBuild()
+        const current = settings.projectSetting("showBuild")
         if (current === undefined) return
         const next = !current
         void saveRuntimePolicy({
           save: async () => {
-            const result = await settings.updateShowBuild(next)
+            const result = await settings.updateProjectSetting({ id: "showBuild", value: next })
             return result.ok ? { ok: true } : { ok: false, error: { message: result.error.message } }
           },
           label: "Show build",
           success: `Show build ${next ? "enabled" : "disabled"} for this project`,
         })
       }),
-    }],
+    })],
     "git-ai-attribution": () => [gitAiAttributionRow],
     models: () => [{ kind: "navigation", ...named("models"), onActivate: () => { void deps.openSettingsDestination({ kind: "models" }) } }],
     authentication: () => [{ kind: "navigation", ...named("authentication"), onActivate: () => { void deps.openSettingsDestination({ kind: "auth" }) } }],
     "allow-training-routes": () => [allowTrainingRoutesRow],
-    "provider-settings": () => providerSettingRows(),
+    "provider-settings": (entry) => providerSettingRows().map(inSlot(entry.scope)),
     status: () => [{ kind: "navigation", ...named("status"), onActivate: deps.openStatusModal }],
-    "client-modules": () => deps.moduleRows().map((row) => ({
+    "client-modules": (entry) => deps.moduleRows().map((row) => ({
       kind: "navigation",
       id: `module:${row.id}`,
       label: row.label,
       ...(row.hint === undefined ? {} : { description: row.hint }),
+      scopeMark: scopeMark(entry.scope),
       onActivate: () => { if (row.action !== undefined) deps.activateModuleRow(row.action) },
     })),
     appearance: (entry, children) => [annotateConfigDiagnosticGroup({ kind: "disclosure", id: entry.id, label: entry.label, description: entry.description, rows: children }, settings.diagnostics())],
@@ -501,18 +513,20 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     "idle-compaction": () => [simpleRow("idleCompaction")],
     "auto-delete-session-days": () => {
       const row = named("auto-delete-session-days")
+      const days = () => settings.projectSetting("autoDeleteSessionDays")
       return [annotate({
         kind: "edit", ...row,
-        value: () => formatAutoDeleteSessionDays(settings.values.autoDeleteSessionDays),
+        value: () => { const current = days(); return current === undefined ? "N/A" : formatAutoDeleteSessionDays(current) },
+        unavailableReason: () => days() === undefined ? configPendingReason() : undefined,
         edit: {
           hint: "Deletion is permanent. Enter whole days, or Off.",
-          current: () => String(settings.values.autoDeleteSessionDays),
-          initialDraft: () => String(settings.values.autoDeleteSessionDays),
+          current: () => String(days() ?? ""),
+          initialDraft: () => String(days() ?? ""),
           submit: (text) => {
             const parsed = parseAutoDeleteSessionDays(text)
             if ("problem" in parsed) return { ok: false, error: parsed.problem }
-            if (parsed.value === settings.values.autoDeleteSessionDays) return { ok: true }
-            return settings.update("autoDeleteSessionDays", parsed.value).then((result): SettingsEditResult => {
+            if (parsed.value === days()) return { ok: true }
+            return settings.updateProjectSetting({ id: "autoDeleteSessionDays", value: parsed.value }).then((result): SettingsEditResult => {
               if (!result.ok) {
                 refusals.record(row.id, result.error.message)
                 return { ok: false, error: `${row.label} update failed: ${result.error.message}` }
@@ -524,11 +538,11 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
         },
       })]
     },
-    "capability-preset": () => { const preset = capabilities().preset; return preset === undefined ? [] : [preset] },
-    "workflow-mode": () => { const mode = capabilities().workflowMode; return mode === undefined ? [] : [mode] },
+    "capability-preset": (entry) => { const preset = capabilities().preset; return preset === undefined ? [] : [{ ...preset, scopeMark: scopeMark(entry.scope) }] },
+    "workflow-mode": (entry) => { const mode = capabilities().workflowMode; return mode === undefined ? [] : [{ ...mode, scopeMark: scopeMark(entry.scope) }] },
     // Its rows are the ungrouped module switches, which wait for the runtime's capabilities like the preset above.
     "agent-capabilities": (entry, children) => children().length === 0 ? [] : [annotateConfigDiagnosticGroup({ kind: "disclosure", id: `capability-group:${entry.label}`, label: entry.label, description: entry.description, rows: children }, settings.diagnostics())],
-    "agent-capability-modules": () => capabilities().ungrouped,
+    "agent-capability-modules": (entry) => capabilities().ungrouped.map(inSlot(entry.scope)),
     "allow-persistent-processes": () => [annotate({
       kind: "cycle", ...named("allow-persistent-processes"),
       value: () => {
@@ -550,7 +564,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     })],
     "shell-write-guard": () => [simpleRow("shellWriteGuard")],
     "web-search-provider": () => [simpleRow("webSearchProvider")],
-    "capability-groups": () => capabilities().groups.map((group) => annotateConfigDiagnosticGroup(group, settings.diagnostics())),
+    "capability-groups": (entry) => capabilities().groups.map((group) => annotateConfigDiagnosticGroup(inSlot(entry.scope)(group), settings.diagnostics())),
     sessions: () => [{ kind: "navigation", ...named("sessions"), onActivate: deps.openSessionsModal }],
     "auth-profiles": () => [{ kind: "navigation", ...named("auth-profiles"), onActivate: deps.openAuthProfiles }],
     "reset-defaults": () => [{ kind: "confirmation", ...named("reset-defaults"), message: "Reset shared settings, capabilities, and updates? Project preferences, auth, and model choices stay unchanged.", actionLabel: "Reset", onConfirm: () => { void resetToDefaults() } }],

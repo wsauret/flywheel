@@ -1,7 +1,7 @@
 import { dirname } from "node:path";
 import { AuthProfileStore, findLogicalAuthProfile } from "../../infra/providers/auth/store/auth-profile-store.js";
 import { Log } from "../../infra/diagnostics/log.js";
-import { removeSemanticSubtree, upsertSemanticAssignment } from "./config-assignment.js";
+import { configLines, findFieldIndex, keyPattern, removeAssignment, removeSemanticSubtree, rootEndIndex, upsertSemanticAssignment } from "./config-assignment.js";
 import type { ConfigFileLocation, ConfigOwnership, ConfigReadResult } from "./config-file.js";
 import { canonicalRoleId } from "./retired-config-names.js";
 import { configRoleRetention, parentRoleId } from "./roles.js";
@@ -39,6 +39,34 @@ export function retireConfigTables(ownership: ConfigOwnership, validate: (text: 
     });
   }
   return ownership.read();
+}
+
+const RETIRED_AUTO_DELETE_KEY = "auto_delete_session_days";
+
+// Remove after 2027-06-10, when the account-wide automatic deletion of unused chats leaves the compatibility window.
+/** `source` without the retired account-wide `auto_delete_session_days`,
+ *  which made the sweep of every project delete. Every project is then off
+ *  until the person turns it on in that project (PI-INTERACTION-065); no
+ *  project value is written. The decoder ignores the key until it is gone, so
+ *  no reader acts on it meanwhile. Only the root assignment goes: a key of the
+ *  same name in another table stays. `days` is what the removed value turned
+ *  on, 0 for a value that turned nothing on. Undefined when `source` states no
+ *  such key or does not parse. */
+export function withoutAccountAutoDelete(source: string): { readonly days: number; readonly text: string } | undefined {
+  let parsed: unknown;
+  try {
+    parsed = Bun.TOML.parse(source);
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(parsed) || !Object.hasOwn(parsed, RETIRED_AUTO_DELETE_KEY)) return undefined;
+  const value = parsed[RETIRED_AUTO_DELETE_KEY];
+  const lines = configLines(source);
+  // A root key precedes every table header, so its first assignment is the root one.
+  const index = findFieldIndex(lines, 0, rootEndIndex(lines), keyPattern(RETIRED_AUTO_DELETE_KEY));
+  if (index < 0) return undefined;
+  removeAssignment(lines, index);
+  return { days: typeof value === "number" && Number.isInteger(value) && value > 0 ? value : 0, text: lines.join("\n") };
 }
 
 function moveRootRoles(source: string, stripped: string, location: ConfigFileLocation): string {

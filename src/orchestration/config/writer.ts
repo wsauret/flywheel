@@ -478,10 +478,9 @@ export function patchProfileBoolean(
   return lines.join("\n");
 }
 
-/** Persist one project's `show_build` under `projects.<canonical root>`. */
-export function patchProjectShowBuild(source: string, projectRoot: string, value: boolean): string {
-  return patchSemanticAssignment(source, ["projects", projectRoot, "show_build"], tomlLiteral(value))
-    ?? patchSectionField(source, `projects.${quoteTomlKey(projectRoot)}`, "show_build", value);
+/** Persist one project setting under `projects.<canonical root>`. */
+export function patchProjectSetting(source: string, projectRoot: string, key: string, value: boolean | number): string {
+  return upsertSemanticAssignment(source, ["projects", projectRoot, key], tomlLiteral(value));
 }
 
 /** Persist one provider-scoped numeric setting under

@@ -55,11 +55,17 @@ export function SettingsModal(props: SettingsModalProps) {
     const rows = visibleItems().filter((row): row is SettingsValueRow => row.kind !== "separator")
     // A nested row's label starts `depth * 2` columns further right, so its
     // indent counts toward the width the column must clear.
-    const widestLabel = Math.max(0, ...rows.map((row) => row.depth * 2 + displayWidth(row.label) + (row.warning === undefined ? 0 : 4)))
+    const widestLabel = Math.max(0, ...rows.map((row) => row.depth * 2 + displayWidth(row.label) + displayWidth(scopeMarkText(row)) + (row.warning === undefined ? 0 : 4)))
     const widestValue = Math.max(0, ...rows.map((row) => displayWidth(displayValue(row))))
     // A value states the setting, so labels give up columns first; they keep
-    // at least half the row, and only a value wider than that is cut.
-    return Math.max(4, Math.min(widestLabel + 4, Math.max(rowContentWidth() - widestValue, Math.floor(rowContentWidth() / 2))))
+    // at least half the row, and only a value wider than that is cut. A value
+    // that is cut anyway also gives up the columns that a whole scope mark
+    // beside a short name needs (PI-INTERACTION-199), down to a recognizable value.
+    const half = Math.floor(rowContentWidth() / 2)
+    const wholeValueColumn = rowContentWidth() - widestValue
+    const widestMarkedLabel = Math.max(0, ...rows.filter((row) => row.scopeMark?.() !== undefined).map((row) => row.depth * 2 + Math.min(displayWidth(row.label), MIN_RECOGNIZABLE_WIDTH) + displayWidth(scopeMarkText(row)) + (row.warning === undefined ? 0 : 4)))
+    const labelColumn = wholeValueColumn >= half ? wholeValueColumn : Math.max(half, Math.min(widestMarkedLabel + 4, rowContentWidth() - MIN_RECOGNIZABLE_WIDTH))
+    return Math.max(4, Math.min(widestLabel + 4, labelColumn))
   })
   const title = createMemo(() => props.view.label === undefined ? KERNEL_COMMAND_NAMES.settings : `${KERNEL_COMMAND_NAMES.settings} › ${props.view.label}`)
   const footerDescription = createMemo(() => {
@@ -219,8 +225,12 @@ function rowChunks(row: SettingsVisibleRow, active: boolean, theme: ReturnType<t
 
   const marker = stFg(active ? theme.primary : theme.textMuted)(active ? ">" : " ")
   const warning = row.warning === undefined ? "" : "[!] "
-  const label = truncateToWidth(row.label, Math.max(0, valueColumn - 4 - displayWidth(warning)))
-  const gap = " ".repeat(Math.max(2, valueColumn - 2 - displayWidth(warning) - displayWidth(label)))
+  const labelWidth = Math.max(0, valueColumn - 4 - displayWidth(warning))
+  // The mark takes its columns before the name does, so a narrow terminal or
+  // a long value shortens the name and never hides what the row applies to.
+  const mark = fittedScopeMark(row, labelWidth - Math.min(displayWidth(row.label), MIN_RECOGNIZABLE_WIDTH))
+  const label = truncateToWidth(row.label, labelWidth - displayWidth(mark))
+  const gap = " ".repeat(Math.max(2, valueColumn - 2 - displayWidth(warning) - displayWidth(label) - displayWidth(mark)))
   const value = rowValue(row)
 
   return [
@@ -228,12 +238,30 @@ function rowChunks(row: SettingsVisibleRow, active: boolean, theme: ReturnType<t
     stFg(theme.text)(" "),
     ...(warning === "" ? [] : [stFg(theme.warning)(warning)]),
     settingsLabelChunk(label, active, theme),
+    ...(mark === "" ? [] : [stFg(theme.textMuted)(mark)]),
     stFg(theme.text)(gap),
     stFg(valueColor(value, active, theme))(displayValue(row)),
   ]
 }
 
 type SettingsValueRow = Exclude<SettingsVisibleRow, { kind: "separator" }>
+
+const SCOPE_MARK_SEPARATOR = " · "
+/** The columns a cut name or a cut value keeps, enough to recognize it. */
+const MIN_RECOGNIZABLE_WIDTH = 10
+
+/** The scope mark as it follows the row's name (PI-INTERACTION-199), or "" for a row that applies to every project. */
+function scopeMarkText(row: SettingsValueRow): string {
+  const mark = row.scopeMark?.()
+  return mark === undefined ? "" : `${SCOPE_MARK_SEPARATOR}${mark}`
+}
+
+/** The scope mark when it fits whole in `room` columns, else "": a cut mark
+ *  reads as a different word, so it shows whole or not at all. */
+function fittedScopeMark(row: SettingsValueRow, room: number): string {
+  const mark = scopeMarkText(row)
+  return displayWidth(mark) <= room ? mark : ""
+}
 
 function rowValue(row: SettingsValueRow): string {
   if (row.unavailableReason?.()) return "N/A"

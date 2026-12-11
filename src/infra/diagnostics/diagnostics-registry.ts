@@ -205,6 +205,8 @@ const DIAGNOSTICS: ReadonlyMap<string, DiagnosticDeclaration> = new Map([
   ["session.auto_delete.deleted", { tier: "info" }],
   ["session.auto_delete.swept", { tier: "debug" }],
   ["session.auto_delete.failed", { tier: "notable" }],
+  // One record when the retired account-wide value is converted, once per account.
+  ["session.auto_delete.retired", { tier: "info" }],
   // The Claude Agent SDK bridge. One record per query start and
   // stop, with the trigger or the reason and the stop procedure's outcome; one
   // per in-place rotation; one per CLI version's in-place decision; one

@@ -286,7 +286,7 @@ export async function applyInlineSetting(connection: RuntimeConnection, action: 
       return settingOutcome(await connection.dispatch({ type: "config.reset", profileId: current.profileId }))
     case "set-auto-delete-session-days":
       if (action.days === current.autoDeleteSessionDays) return { kind: "applied" }
-      return writeSetting(connection, { id: "autoDeleteSessionDays", expected: { kind: "value", value: current.autoDeleteSessionDays }, desired: action.days })
+      return writeProjectSetting(connection, { id: "autoDeleteSessionDays", expected: { kind: "value", value: current.autoDeleteSessionDays }, desired: action.days })
     case "set-compaction-threshold":
       if (action.tokens === current.compactionThreshold) return { kind: "applied" }
       return writeSetting(connection, {

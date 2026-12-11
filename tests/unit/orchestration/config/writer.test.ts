@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { ConfigStaleWriteError, updateDefinedSetting, updateModelAssignments } from "../../../../src/orchestration/config/writer.js";
+import { ConfigStaleWriteError, patchProjectSetting, updateDefinedSetting, updateModelAssignments } from "../../../../src/orchestration/config/writer.js";
 import { createRuntimeConfigOwner } from "../../../../src/orchestration/config/runtime-config-owner.js";
 import { roleSlot } from "../../../../src/orchestration/config/models/role-selection.js";
 import { AuthProfileManager } from "../../../../src/orchestration/auth/auth-profile-manager.js";
@@ -94,6 +94,19 @@ describe("compare-and-swap model assignment and project binding writes", () => {
         expect(result.ok ? undefined : result.error).toBeInstanceOf(ConfigStaleWriteError);
       }
       expect(await readFile(configPath, "utf8")).toBe(changed);
+    });
+  });
+});
+
+describe("project setting writes", () => {
+  test.each([
+    ["a commented header of another project", '[projects."/scratch/a"]\nshow_build = true\n\n[projects."/scratch/b"] # kept\nauto_delete_session_days = 90\n'],
+    ["a commented header of the project", '[projects."/scratch/a"] # mine\nshow_build = true\n\n[projects."/scratch/b"]\nauto_delete_session_days = 90\n'],
+    ["an inline projects table", 'projects = { "/scratch/a" = { show_build = true }, "/scratch/b" = { auto_delete_session_days = 90 } }\n'],
+    ["dotted project keys", '[projects]\n"/scratch/a".show_build = true\n"/scratch/b".auto_delete_session_days = 90\n'],
+  ])("writes into that project only, with %s", (_authoredAs, text) => {
+    expect(Bun.TOML.parse(patchProjectSetting(text, "/scratch/a", "auto_delete_session_days", 1))).toEqual({
+      projects: { "/scratch/a": { show_build: true, auto_delete_session_days: 1 }, "/scratch/b": { auto_delete_session_days: 90 } },
     });
   });
 });

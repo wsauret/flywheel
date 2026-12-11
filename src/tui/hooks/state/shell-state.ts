@@ -413,7 +413,7 @@ export function createShellState(deps: {
     return state.kind === "ready" ? state.view.values : undefined
   }
   const display: ShellDisplay = {
-    get showBuild() { return settings.showBuild() ?? false },
+    get showBuild() { return settings.projectSetting("showBuild") ?? false },
     get fontTipDismissed() { return publishedValues()?.fontTipDismissed ?? false },
     get showThinking() { return settings.values.showThinking },
     get diffColors() { return settings.values.diffColors },

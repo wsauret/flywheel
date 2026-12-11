@@ -12,6 +12,8 @@ import {
   valueOf,
 } from "./_settings-modal-fixtures.js"
 import { MODULE_IDS } from "../../../../../src/protocol/runtime/module-ids.js"
+import { shownOn } from "../../../../../src/protocol/settings/setting-catalog.js"
+import { settingCatalogRows } from "../../../../helpers/setting-catalog-rows.js"
 
 describe("useSettingsModal controls", () => {
   it("uses Right and Enter to advance value controls", () => {
@@ -108,7 +110,7 @@ describe("useSettingsModal controls", () => {
       modals.paste("14")
       expect(configDispatch).not.toHaveBeenCalled()
       modals.input({ name: "escape" })
-      expect(configDispatch).toHaveBeenLastCalledWith({ type: "config.mutate", setting: { id: "autoDeleteSessionDays", expected: { kind: "value", value: 0 }, desired: 14 } })
+      expect(configDispatch).toHaveBeenLastCalledWith({ type: "config.mutate", target: { kind: "project" }, setting: { id: "autoDeleteSessionDays", expected: { kind: "value", value: 0 }, desired: 14 } })
       expect(valueOf(modal, "auto-delete-session-days")).toBe("14 days")
       await flush()
       activate(modal, "auto-delete-session-days")
@@ -120,7 +122,7 @@ describe("useSettingsModal controls", () => {
       modals.paste("0")
       modals.input({ name: "return" })
       await flush()
-      expect(configDispatch).toHaveBeenLastCalledWith({ type: "config.mutate", setting: { id: "autoDeleteSessionDays", expected: { kind: "value", value: 1 }, desired: 0 } })
+      expect(configDispatch).toHaveBeenLastCalledWith({ type: "config.mutate", target: { kind: "project" }, setting: { id: "autoDeleteSessionDays", expected: { kind: "value", value: 1 }, desired: 0 } })
       expect(valueOf(modal, "auto-delete-session-days")).toBe("Off")
       const writes = configDispatch.mock.calls.length
       for (const draft of ["-1", "1.5"]) {
@@ -380,7 +382,7 @@ describe("useSettingsModal controls", () => {
   })
 
 
-  it("names the active environment profile on the Git AI attribution row", () => {
+  it("marks every row with the scope its catalog entry declares: the active profile by name, also when the environment chose it, this project, or nothing", () => {
     clearMocks()
     createRoot((dispose) => {
       const { modal } = createModal({ authView: {
@@ -391,7 +393,14 @@ describe("useSettingsModal controls", () => {
       const row = rowOf(modal, "git-ai-attribution")
 
       expect(row.kind).toBe("cycle")
-      expect(row.kind === "cycle" ? row.value() : "").toBe("Off · Work (environment)")
+      expect(row.kind === "cycle" ? row.value() : "").toBe("Off")
+      expect(row.kind === "cycle" ? row.scopeMark?.() : "").toBe("Work")
+      const expected = { account: undefined, project: "This project", profile: "Work" } as const
+      for (const catalog of settingCatalogRows().filter((entry) => shownOn(entry, "terminal"))) {
+        expect([catalog.id, rowOf(modal, catalog.id).scopeMark?.()]).toEqual([catalog.id, expected[catalog.scope]])
+      }
+      // A provider's own setting takes the scope of the slot it fills.
+      expect(rowOf(modal, COPILOT_CAP_ROW_ID).scopeMark?.()).toBe(expected.profile)
       dispose()
     })
   })

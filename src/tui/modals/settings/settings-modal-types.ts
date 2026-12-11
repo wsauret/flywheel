@@ -62,6 +62,10 @@ interface InteractiveRow {
   /** One-line meaning of this setting, shown in the footer while the row is
    *  selected. */
   description?: string
+  /** What the row's value applies to, shown beside its name: This project,
+   *  or the name of the profile the row edits. Undefined for a row that
+   *  applies to every project (PI-INTERACTION-199). */
+  scopeMark?: Accessor<string | undefined>
   /** Why the authored value could not be applied as written. The row is
    *  marked [!], and the footer states this reason while the row is
    *  selected. */
@@ -153,10 +157,10 @@ interface SimpleSettingRowAdapter {
   showFeedback: (feedback: { message: string; variant: "success" | "error" }) => void
 }
 
-/** A plain cycle row for a simple setting: the catalog row's id, name, and
- *  description, stepping through the definition's values. Its feedback names
- *  the row as the catalog does. */
-export function simpleSettingRow(definition: SimpleDefinition, row: { readonly id: string; readonly label: string; readonly description: string }, adapter: SimpleSettingRowAdapter): SettingsRow {
+/** A plain cycle row for a simple setting: the catalog row's id, name,
+ *  description, and scope mark, stepping through the definition's values. Its
+ *  feedback names the row as the catalog does. */
+export function simpleSettingRow(definition: SimpleDefinition, row: Pick<InteractiveRow, "id" | "label" | "scopeMark"> & { readonly description: string }, adapter: SimpleSettingRowAdapter): SettingsRow {
   const presentation = definition.presentation
   const formatEnumValue = (current: string): string => presentation.kind === "simple-enum"
     ? presentation.valueLabels?.[current] ?? current.replace(/^./, (character) => character.toUpperCase())
@@ -183,5 +187,5 @@ export function simpleSettingRow(definition: SimpleDefinition, row: { readonly i
       : `${row.label} set to ${formatEnumValue(typeof next === "string" ? next : "")}`
     adapter.showFeedback({ message, variant: "success" })
   }
-  return { kind: "cycle", id: row.id, label: row.label, description: row.description, value, ...cycleRowActions(step) }
+  return { kind: "cycle", id: row.id, label: row.label, description: row.description, ...(row.scopeMark === undefined ? {} : { scopeMark: row.scopeMark }), value, ...cycleRowActions(step) }
 }

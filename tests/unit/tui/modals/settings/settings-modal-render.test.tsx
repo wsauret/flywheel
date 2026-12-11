@@ -11,6 +11,7 @@ import flywheelTheme from "../../../../../src/tui/context/theme/flywheel.json" w
 import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
 import { createModalStack } from "../../../../../src/tui/components/modal-stack.js"
 import { createSettingsModalController } from "../../../../../src/tui/hooks/overlays/modals/settings/settings-modal-controller.js"
+import { settingCatalogRow } from "../../../../../src/protocol/settings/setting-catalog.js"
 
 const [{ testRender }, { ThemeProvider }, { SettingsModal }, { createComponent }] = await Promise.all([
   import("@opentui/solid"),
@@ -292,6 +293,67 @@ describe("SettingsModal list rendering", () => {
       expect(frame).not.toContain("Thinking Visibility")
     } finally {
       result.renderer.destroy()
+    }
+  })
+
+  it("marks a row's scope after its name in muted text, inside the label column", async () => {
+    const rows: SettingsVisibleRow[] = [
+      { kind: "cycle", id: "show-build", label: "Show build", scopeMark: () => "This project", value: () => "Off", onActivate: noOp, onStep: noOp, depth: 0 },
+      { kind: "cycle", id: "attribution", label: "Git AI attribution", scopeMark: () => "Personal", value: () => "On", onActivate: noOp, onStep: noOp, depth: 0 },
+      { kind: "cycle", id: "thinking", label: "Show thinking", value: () => "NO", onActivate: noOp, onStep: noOp, depth: 0 },
+    ]
+    const result = await renderSettings([], { width: 96, cursor: 2, view: { kind: "list", presentation: presentation(""), rows } })
+    try {
+      await result.renderOnce()
+      const frame = result.captureCharFrame()
+      expect(lineContaining(frame, "Show build")).toContain("Show build · This project")
+      expect(lineContaining(frame, "Git AI attribution")).toContain("Git AI attribution · Personal")
+      expect(lineContaining(frame, "Show thinking")).not.toContain("·")
+      const columns = ["‹ Off ›", "‹ On ›", "‹ NO ›"].map((value) => valueColumn(lineContaining(frame, value), value))
+      expect(new Set(columns).size).toBe(1)
+      const mark = result.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes("This project"))
+      expect(mark?.fg.equals(resolveTheme(flywheelTheme, "dark").textMuted)).toBe(true)
+    } finally {
+      result.renderer.destroy()
+    }
+  })
+
+  it("keeps a whole scope mark by shortening the name or a value that is cut anyway, and never shows a cut separator", async () => {
+    const autoDeleteRow = settingCatalogRow("auto-delete-session-days")
+    const rows = (profileValue: string): SettingsVisibleRow[] => [
+      { kind: "single-select", id: "auth-profile", label: "Auth profile", value: () => profileValue, options: () => [], currentId: () => undefined, onSelect: noOp, depth: 0 },
+      { kind: "disclosure", id: "maintenance", label: "Maintenance", rows: () => [], depth: 0, disclosure: { id: "maintenance", expanded: true, interaction: "disclosure-only" } },
+      { kind: "cycle", id: "idle", label: "Idle compaction", value: () => "YES", onActivate: noOp, onStep: noOp, depth: 1 },
+      { kind: "edit", id: autoDeleteRow.id, label: autoDeleteRow.label, scopeMark: () => "This project", value: () => "Off", edit: { hint: "hint", current: () => "0", initialDraft: () => "", submit: () => ({ ok: true }) }, depth: 1 },
+    ]
+    const lines = async (width: number, profileValue: string, cursor = 0): Promise<{ autoDelete: string; profile: string }> => {
+      const result = await renderSettings([], { width, cursor, view: { kind: "list", presentation: presentation(""), rows: rows(profileValue) } })
+      try {
+        await result.renderOnce()
+        const frame = result.captureCharFrame()
+        return { autoDelete: lineContaining(frame, "Off"), profile: lineContaining(frame, "Auth profile") }
+      } finally {
+        result.renderer.destroy()
+      }
+    }
+    const longProfile = "Customer Support Testing (environment)"
+    // A narrow terminal shortens the name, not the mark, and a short value stays whole.
+    expect((await lines(50, "Personal")).autoDelete).toContain("... · This project  Off")
+    expect((await lines(50, "Personal")).profile).toContain("Personal")
+    // A value too long for its half of the row is cut anyway, so it also gives up the columns the whole mark needs.
+    for (const width of [50, 55, 60, 65, 70, 72, 96]) {
+      const { autoDelete, profile } = await lines(width, longProfile)
+      expect(autoDelete).toContain("... · This project  Off")
+      expect(profile).toContain("Customer S")
+    }
+    // Where even a short name leaves no room beside a whole value, the mark is left out whole.
+    const squeezed = (await lines(40, "Personal")).autoDelete
+    expect(squeezed).toContain("Auto-de")
+    expect(squeezed).not.toContain("·")
+    // A cut mark reads as a different word, so at every width the selected row shows the mark whole or not at all.
+    for (let width = 40; width <= 60; width++) {
+      const { autoDelete } = await lines(width, "Personal", 3)
+      if (autoDelete.includes("·")) expect(autoDelete).toContain(" · This project ")
     }
   })
 

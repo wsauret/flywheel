@@ -311,6 +311,12 @@ export function mountModuleSheetIdentity(sheet: "settings" | "status", modules: 
       text: () => textContent(root),
       /** Every row's name, in the order the sheet shows them. */
       rowLabels: () => nodes(root).flatMap((node) => String(node.properties.class ?? "").split(" ").includes("sheet-row-label") ? [textContent(node)] : []),
+      /** Every row's name with the scope mark beside it, if any. */
+      rowMarks: () => new Map(nodes(root).filter((node) => node.properties.class === "sheet-row-name").map((name) => {
+        const part = (className: string) => nodes(name).find((node) => String(node.properties.class ?? "").split(" ").includes(className))
+        const mark = part("sheet-row-mark")
+        return [textContent(part("sheet-row-label") ?? name), mark === undefined ? undefined : textContent(mark)] as const
+      })),
       writes: () => writes,
       providerInput: () => nodes(root).find(node => node.tag === "input" && node.properties["aria-label"] === "Copilot limit"),
       providerField: () => nodes(root).find(node => String(node.properties["aria-label"]).startsWith("Copilot limit:")),
@@ -320,6 +326,11 @@ export function mountModuleSheetIdentity(sheet: "settings" | "status", modules: 
         if (typeof click === "function") click()
       },
       providerValue: (value: number, profileId = "default") => publishSettings({ ...settings, profileId, providerSettings: settings.providerSettings.map(setting => ({ ...setting, value })) }),
+      /** A rename of the active profile, which keeps its id. */
+      renameProfile: async (displayName: string) => {
+        publishSettings({ ...settings, profile: { ...settings.profile, displayName } })
+        await tick()
+      },
       group: () => nodes(root).find((node) => node.properties.class === "sheet-subsection" && textContent(node) === "Tools"),
       ready: tick,
       edit: async () => {

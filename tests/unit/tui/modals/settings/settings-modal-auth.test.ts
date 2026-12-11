@@ -17,13 +17,14 @@ describe("useSettingsModal auth profiles", () => {
       const row = rowOf(modal, "allow-training-routes")
       expect(row.label).toBe("Allow training routes")
       expect(row.description).toBe("Let providers train on requests sent through contributor routes.")
-      expect(valueOf(modal, "allow-training-routes")).toBe("Off · Default")
+      expect(valueOf(modal, "allow-training-routes")).toBe("Off")
+      expect(row.scopeMark?.()).toBe("Default")
 
       activate(modal, "allow-training-routes")
       await flush()
 
       expect(configDispatch).toHaveBeenCalledWith({ type: "config.mutate", target: { kind: "profile", profileId: "default" }, setting: { id: "allowTrainingRoutes", expected: { kind: "value", value: false }, desired: true } })
-      expect(valueOf(modal, "allow-training-routes")).toBe("On · Default")
+      expect(valueOf(modal, "allow-training-routes")).toBe("On")
       dispose()
     })
   })

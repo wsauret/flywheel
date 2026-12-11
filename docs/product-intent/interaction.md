@@ -28,7 +28,7 @@ Flywheel shows each transcript-visible tool call with its available input, outpu
 
 ## PI-INTERACTION-198: A shell command shows as its summary
 
-On every client, a shell command's row shows the command's summary in place of the command text, and the summary appears while the agent writes it. Opening the row shows the command. The background list and the activity line of a subagent or workflow name the command by the same summary. A command without a summary shows its command text.
+On every client, a shell command's row shows the command's summary in place of the command text, and the row appears with its summary once the agent starts writing the command. Opening the row shows the command. The background list and the activity line of a subagent or workflow name the command by the same summary. A command without a summary shows its command text.
 
 ## PI-INTERACTION-139: A running command can be detached or stopped
 
@@ -680,7 +680,7 @@ An automatic report holds the error name and stack frames with file names only, 
 
 ## PI-INTERACTION-065: Unused chats can delete themselves
 
-Settings offers automatic deletion of unused chats, off by default. When a person sets it to a whole number of days, Flywheel deletes each chat that no one has used and has done no work for that many days. This deletion is the same as a person's delete, including the workflows and child sessions it removes. A chat that is open in a tab, working, or owning running work is never deleted this way. Flywheel deletes in a project when the project opens, once a day while it stays open, and when the setting changes.
+Automatic deletion of unused chats is a setting of each project, off by default. When a person sets it to a whole number of days, Flywheel deletes each chat of that project that no one has used and has done no work for that many days. This deletion is the same as a person's delete, including the workflows and child sessions it removes. A chat that is open in a tab, working, or owning running work is never deleted this way. Flywheel deletes when the project opens, once a day while it stays open, and when its setting changes.
 
 ## PI-INTERACTION-066: An activity turns red only for a real stall
 
@@ -693,6 +693,10 @@ On every client, a change to a setting is saved as soon as the person makes it, 
 ## PI-INTERACTION-100: Settings controls show the saved value
 
 Each settings control shows the saved value, and while a change is being saved the control says so. A change that cannot be saved returns the control to the saved value with a notice that says why. A typed value that is not valid is not saved, and the field says why.
+
+## PI-INTERACTION-199: Settings show what each setting applies to
+
+Each setting applies to all of the person's projects, to the current project only, or to one auth profile. Settings on every client marks each setting that applies to the current project or to one profile, and names that profile. A setting without a mark applies to all projects. Changing a setting changes only what it applies to.
 
 ## PI-INTERACTION-068: A launch opens the nearest established project
 

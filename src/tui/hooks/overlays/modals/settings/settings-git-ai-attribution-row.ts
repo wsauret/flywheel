@@ -8,9 +8,8 @@ const GIT_AI_ATTRIBUTION_PENDING = "Git AI attribution availability is still loa
 
 export function createGitAiAttributionRow(input: {
   /** The catalog row this row presents. */
-  readonly row: Pick<SettingCatalogRow, "id" | "label" | "description">
+  readonly row: Pick<SettingCatalogRow, "id" | "label" | "description"> & { readonly scopeMark: Accessor<string | undefined> }
   readonly profileId: Accessor<string | undefined>
-  readonly profileName: Accessor<string | undefined>
   readonly enabled: Accessor<boolean | undefined>
   readonly status: Accessor<GitAiAttributionStatus | undefined>
   readonly profilePendingReason: string
@@ -23,12 +22,11 @@ export function createGitAiAttributionRow(input: {
     id: input.row.id,
     label: input.row.label,
     description: input.row.description,
+    scopeMark: input.row.scopeMark,
     value: () => {
-      const profile = input.profileName()
-      const suffix = profile === undefined ? "" : ` · ${profile}`
-      if (input.enabled() !== true) return `Off${suffix}`
+      if (input.enabled() !== true) return "Off"
       const reading = gitAiAttributionReading(input.status())
-      return reading === undefined ? `On${suffix}` : `On (${reading})${suffix}`
+      return reading === undefined ? "On" : `On (${reading})`
     },
     unavailableReason: () => {
       if (input.profileId() === undefined) return input.profilePendingReason

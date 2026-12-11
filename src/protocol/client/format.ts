@@ -4,6 +4,18 @@
  */
 
 import type { FrontendActivity } from "../runtime/app-service-types.js"
+import type { SettingScope } from "../settings/setting-catalog.js"
+
+/** The mark every client shows beside a settings row (PI-INTERACTION-199):
+ *  `This project` for a project row, the name of the profile a profile row
+ *  edits, and nothing for an account row or while that profile is unknown. */
+export function settingScopeMark(scope: SettingScope, profileName: string | undefined): string | undefined {
+  switch (scope) {
+    case "account": return undefined
+    case "project": return "This project"
+    case "profile": return profileName
+  }
+}
 
 /** Reads the automatic deletion threshold: zero disables deletion. */
 export function formatAutoDeleteSessionDays(days: number): string {

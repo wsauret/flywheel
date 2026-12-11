@@ -46,21 +46,6 @@ Auth profiles keyed by canonical project root.
 "/workspace/project" = "example"
 ```
 
-## `auto_delete_session_days`
-
-### `auto_delete_session_days`
-
-- Type: `number`
-- Constraints: integer, at least 0
-- Default: `0`
-- Application: `live`. Applies to the running interface immediately.
-
-Permanently delete chats after N inactive days. 0 turns it off.
-
-```toml
-auto_delete_session_days = 0
-```
-
 ## `budget`
 
 ### `budget.max_invocations`
@@ -2316,6 +2301,21 @@ zdr = true
 
 ## `projects`
 
+### `projects."*".auto_delete_session_days`
+
+- Type: `number`
+- Constraints: integer, at least 0
+- Default: `0`
+- Application: `live`. Applies to the running interface immediately.
+
+Permanently delete this project's chats that no one has used for this many days. 0 turns it off.
+
+```toml
+[projects."/workspace/project"]
+show_build = false
+auto_delete_session_days = 0
+```
+
 ### `projects."*".show_build`
 
 - Type: `boolean`
@@ -2326,6 +2326,7 @@ Show the build on this project's cards.
 
 ```toml
 [projects."/workspace/project"]
+auto_delete_session_days = 0
 show_build = true
 ```
 

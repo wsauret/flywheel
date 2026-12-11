@@ -202,7 +202,7 @@ effort = "low"
     } finally { await owner.dispose(); }
   });
 
-  it("defaults maintenance settings for previous files and persists live changes", async () => {
+  it("defaults idle compaction for previous files and persists live changes", async () => {
     const test = fixture();
     const previous = 'show_thinking = true\n[profiles.personal.roles.chat]\nmodel = "old-model"\n';
     writeFileSync(test.configPath, previous);
@@ -211,13 +211,6 @@ effort = "low"
     const unsubscribe = owner.subscribe("idleCompaction", () => { changes++; });
     try {
       expect(owner.snapshot().config.idle_compaction).toBe(true);
-      expect(owner.snapshot().config.auto_delete_session_days).toBe(0);
-      expect((await owner.mutate("autoDeleteSessionDays", 0, 14)).ok).toBe(true);
-      expect(owner.snapshot().config.auto_delete_session_days).toBe(14);
-      expect(readFileSync(test.configPath, "utf8")).toContain("auto_delete_session_days = 14");
-      expect((await owner.mutate("autoDeleteSessionDays", 14, 1.5)).ok).toBe(false);
-      expect((await owner.mutate("autoDeleteSessionDays", 14, -1)).ok).toBe(false);
-      expect((await owner.mutate("autoDeleteSessionDays", 14, 0)).ok).toBe(true);
       expect((await owner.mutate("idleCompaction", true, false)).ok).toBe(true);
       expect(changes).toBe(1);
       expect(owner.snapshot().config.idle_compaction).toBe(false);
@@ -385,7 +378,7 @@ effort = "low"
     }
   });
 
-  it("keeps Show build per project: a config without the section reads off, writes persist across reopen and never touch other projects or settings", async () => {
+  it("keeps project settings per project: a config without the section reads defaults, writes persist across reopen and never touch other projects or settings", async () => {
     const test = fixture();
     writeFileSync(test.configPath, "show_thinking = true\n");
     const first = await createRuntimeConfigOwner({ configPath: test.configPath, watch: false });
@@ -394,13 +387,17 @@ effort = "low"
       expect(first.snapshot().config.projects).toEqual({});
       expect(first.snapshot().config.show_thinking).toBe(true);
 
-      expect((await first.mutateProjectShowBuild("/scratch/a", false, true)).ok).toBe(true);
-      const stale = await first.mutateProjectShowBuild("/scratch/a", false, true);
+      expect((await first.mutateProjectSetting("showBuild", "/scratch/a", false, true)).ok).toBe(true);
+      const stale = await first.mutateProjectSetting("showBuild", "/scratch/a", false, true);
       expect(stale.ok).toBe(false);
       if (stale.ok) throw new Error("stale project mutation unexpectedly committed");
       expect(stale.kind).toBe("stale");
-      expect((await first.mutateProjectShowBuild("/scratch/b", false, true)).ok).toBe(true);
-      expect((await first.mutateProjectShowBuild("/scratch/b", true, false)).ok).toBe(true);
+      expect((await first.mutateProjectSetting("showBuild", "/scratch/b", false, true)).ok).toBe(true);
+      expect((await first.mutateProjectSetting("showBuild", "/scratch/b", true, false)).ok).toBe(true);
+      expect((await first.mutateProjectSetting("autoDeleteSessionDays", "/scratch/a", 0, 14)).ok).toBe(true);
+      expect((await first.mutateProjectSetting("autoDeleteSessionDays", "/scratch/a", 14, 1.5)).ok).toBe(false);
+      expect((await first.mutateProjectSetting("autoDeleteSessionDays", "/scratch/a", 14, -1)).ok).toBe(false);
+      expect(first.snapshot().config.projects["/scratch/b"]?.auto_delete_session_days).toBe(0);
     } finally {
       await first.dispose();
     }
@@ -412,11 +409,12 @@ effort = "low"
       expect(config.projects["/scratch/a"]?.show_build).toBe(true);
       expect(config.projects["/scratch/b"]?.show_build ?? false).toBe(false);
       expect(config.show_thinking).toBe(true);
-      expect((await reopened.mutateProjectShowBuild("/scratch/a", true, false)).ok).toBe(true);
+      expect(config.projects["/scratch/a"]?.auto_delete_session_days).toBe(14);
+      expect((await reopened.mutateProjectSetting("showBuild", "/scratch/a", true, false)).ok).toBe(true);
       expect(reopened.snapshot().config.projects["/scratch/a"]?.show_build).toBe(false);
-      expect(Bun.TOML.parse(readFileSync(test.configPath, "utf8"))).toMatchObject({
+      expect(Bun.TOML.parse(readFileSync(test.configPath, "utf8"))).toEqual({
         show_thinking: true,
-        projects: { "/scratch/a": { show_build: false }, "/scratch/b": { show_build: false } },
+        projects: { "/scratch/a": { show_build: false, auto_delete_session_days: 14 }, "/scratch/b": { show_build: false } },
       });
     } finally {
       await reopened.dispose();

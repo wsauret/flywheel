@@ -74,6 +74,8 @@ export function Sheet(props: {
  *  sheet and a setting in the panel look like the same kind of thing. */
 export function SheetRow(props: {
   readonly label: JSX.Element
+  /** What a settings row applies to, after its name, when that is not every project. */
+  readonly mark?: string | undefined
   readonly value?: JSX.Element
   readonly detail?: JSX.Element
   /** Marks the visible detail as incomplete without changing layout. */
@@ -97,7 +99,7 @@ export function SheetRow(props: {
   const body = (
     <>
       <span class="sheet-row-main">
-        <span class="sheet-row-label" classList={{ [`tone-${props.tone ?? "plain"}`]: true }}>{props.label}</span>
+        <span class="sheet-row-name"><span class="sheet-row-label" classList={{ [`tone-${props.tone ?? "plain"}`]: true }}>{props.label}</span><ScopeMark mark={props.mark} /></span>
         <Show when={props.detail}><span class="sheet-row-detail" aria-busy={props.detailBusy || undefined}>{props.detail}</span></Show>
       </span>
       <Show when={props.value}><span class="sheet-row-value" aria-busy={props.valueBusy || undefined}>{props.value}</span></Show>
@@ -126,11 +128,17 @@ export function SheetRow(props: {
 /** One module row as a sheet row, in Status or Settings: the hint is the
  *  detail under the label, a warning tone colours the label, and an action
  *  makes the row a button. */
-export function ModuleRowView(props: { readonly row: ModuleRow; readonly onAction: (action: ModuleRowAction) => void }): JSX.Element {
+export function ModuleRowView(props: {
+  readonly row: ModuleRow
+  /** What the row applies to in Settings, when that is not every project. */
+  readonly mark?: string | undefined
+  readonly onAction: (action: ModuleRowAction) => void
+}): JSX.Element {
   const action = () => props.row.action
   return (
     <SheetRow
       label={props.row.label}
+      mark={props.mark}
       value={props.row.value}
       tone={props.row.tone === "warning" ? "warn" : undefined}
       detail={props.row.hint}
@@ -145,4 +153,10 @@ export function SheetEmpty(props: { readonly children: JSX.Element }) {
 
 export function SheetLoading() {
   return <div class="sheet-empty" aria-busy="true">Reading…</div>
+}
+
+/** What a settings row applies to, after its name (PI-INTERACTION-199): This
+ *  project, or a profile's name. A row that applies to every project has none. */
+export function ScopeMark(props: { readonly mark: string | undefined }) {
+  return <Show when={props.mark}>{(mark) => <span class="sheet-row-mark">{mark()}</span>}</Show>
 }

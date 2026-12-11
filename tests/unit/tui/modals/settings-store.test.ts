@@ -96,25 +96,28 @@ describe("createSettingsStore", () => {
       dispose()
     })
   })
-  it("writes Show build to the connected project scope and reads the resolved value", async () => {
+  it("writes project settings to the connected project scope and reads the resolved values", async () => {
     clearMocks()
     await createRoot(async (dispose) => {
       const { settings, configDispatch, publishConfig } = createModal()
-      publishConfig({ revision: 2, values: configValues({ showBuild: false }), status: { kind: "valid" }, warnings: [], diagnostics: [] })
+      publishConfig({ revision: 2, values: configValues({ showBuild: false, autoDeleteSessionDays: 0 }), status: { kind: "valid" }, warnings: [], diagnostics: [] })
       const committed = Promise.withResolvers<{ kind: "committed"; revision: number }>()
       configDispatch.mockImplementationOnce(() => committed.promise)
 
-      const update = settings.updateShowBuild(true)
+      const update = settings.updateProjectSetting({ id: "showBuild", value: true })
       await Promise.resolve()
 
       expect(configDispatch).toHaveBeenCalledWith({ type: "config.mutate", target: { kind: "project" }, setting: { id: "showBuild", expected: { kind: "value", value: false }, desired: true } })
-      expect(settings.showBuild()).toBe(false)
+      expect(settings.projectSetting("showBuild")).toBe(false)
       publishConfig({ revision: 3, values: configValues({ showBuild: true }), status: { kind: "valid" }, warnings: [], diagnostics: [] })
       committed.resolve({ kind: "committed", revision: 3 })
       expect(await update).toEqual({ ok: true })
-      expect(settings.showBuild()).toBe(true)
+      expect(settings.projectSetting("showBuild")).toBe(true)
+
+      configDispatch.mockImplementationOnce(async () => ({ kind: "committed", revision: 4 }))
+      await settings.updateProjectSetting({ id: "autoDeleteSessionDays", value: 14 })
+      expect(configDispatch).toHaveBeenLastCalledWith({ type: "config.mutate", target: { kind: "project" }, setting: { id: "autoDeleteSessionDays", expected: { kind: "value", value: 0 }, desired: 14 } })
       dispose()
     })
   })
-
 })

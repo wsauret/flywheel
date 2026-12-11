@@ -130,6 +130,22 @@
 .sheet-row-label.tone-warn { color: var(--fw-warning); }
 .sheet-row-label.tone-error { color: var(--fw-error); }
 .sheet-row-label.tone-ok { color: var(--fw-success); }
+/* The name's line: the name, then the scope mark (PI-INTERACTION-199), which
+   no value change moves. A mark that does not fit wraps to the start of the
+   next line, and a mark wider than the row is cut. */
+.sheet-row-name { min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--fw-s2); }
+.sheet-row-mark {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 0.4em;
+  border: 1px solid var(--fw-hairline);
+  border-radius: var(--fw-radius-sm);
+  color: var(--fw-fg-muted);
+  font-size: var(--fw-text-xs);
+  font-weight: 400;
+  white-space: nowrap;
+}
 .sheet-row-detail {
   color: var(--fw-fg-muted);
   font-size: var(--fw-text-xs);

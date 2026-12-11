@@ -1,5 +1,5 @@
 import { CONFIG_VALUE_ABSENT, type ConfigMutationResult, type RuntimeConfigOwner, type RuntimeConfigSnapshot } from "../../config/runtime-config-owner.js"
-import { PROJECT_SHOW_BUILD_DEFAULT, isPresentedSettingId } from "../../config/schema/setting-definitions.js"
+import { isPresentedSettingId, projectSettingDefinition } from "../../config/schema/setting-definitions.js"
 import { installedProviderSettings } from "../../module-contract/module-catalog.js"
 import { installedModuleConfigSettings } from "../../config/schema/config-section.js"
 import { Schema } from "effect"
@@ -7,7 +7,7 @@ import type { ModuleConfigNumberListControl, ModuleConfigSectionBooleanControl, 
 import { Log } from "../../../infra/diagnostics/log.js"
 import type { FlywheelConfig } from "../../config/schema/schema.js"
 import type { RuntimeUiPatchInput } from "../../../protocol/runtime/runtime-ui-protocol-types.js"
-import { runtimeConfigCursor, type RuntimeConfigDiagnostic, type RuntimeConfigMutation, type RuntimeConfigMutationResult, type RuntimeConfigStatusView, type RuntimeConfigView, type RuntimeConfigValues } from "../../../protocol/settings/runtime-config-protocol-types.js"
+import { runtimeConfigCursor, type RuntimeConfigDiagnostic, type RuntimeConfigExpected, type RuntimeConfigMutation, type RuntimeConfigMutationResult, type RuntimeConfigStatusView, type RuntimeConfigView, type RuntimeConfigValues } from "../../../protocol/settings/runtime-config-protocol-types.js"
 import type { NotificationEpisodeInput } from "../../../infra/substrate/events/notification-episode.js"
 
 const NORMALIZED_WARNING = { code: "config-normalized", message: "Some configuration values were ignored or normalized." } as const
@@ -21,9 +21,13 @@ function configWarning(status: RuntimeConfigStatusView): Extract<NotificationEpi
   return status.kind === "malformed" ? { ...CONFIG_WARNING, message: `${status.message} ${CONFIG_WARNING.message}` } : CONFIG_WARNING
 }
 
-function projectDiagnostic(diagnostic: RuntimeConfigSnapshot["diagnostics"][number]): RuntimeConfigDiagnostic | undefined {
-  if (diagnostic.kind !== "setting" || !isPresentedSettingId(diagnostic.settingId)) return undefined
-  return { kind: "setting", settingId: diagnostic.settingId, reason: diagnostic.reason }
+/** The diagnostic as the attached project's Settings shows it: another project's problem is not this project's. */
+function projectDiagnostic(diagnostic: RuntimeConfigSnapshot["diagnostics"][number], projectRoot: string): RuntimeConfigDiagnostic | undefined {
+  switch (diagnostic.kind) {
+    case "setting": return isPresentedSettingId(diagnostic.settingId) ? { kind: "setting", settingId: diagnostic.settingId, reason: diagnostic.reason } : undefined
+    case "project-setting": return diagnostic.projectRoot === projectRoot ? { kind: "setting", settingId: diagnostic.settingId, reason: diagnostic.reason } : undefined
+    case "document": return undefined
+  }
 }
 /** The profile's provider tables with every declared key present: the
  *  authored value, or the declared default the runtime applies in its place. */
@@ -78,8 +82,8 @@ function projectRuntimeConfig(snapshot: RuntimeConfigSnapshot, projectRoot: stri
     tabsHintDismissed: config.tabs_hint_dismissed,
     ...(config.acknowledged_release_version === undefined ? {} : { acknowledgedReleaseVersion: config.acknowledged_release_version }),
     proactiveCompactionThreshold: config.proactive_compaction_threshold,
-    autoDeleteSessionDays: config.auto_delete_session_days,
-    showBuild: config.projects[projectRoot]?.show_build ?? PROJECT_SHOW_BUILD_DEFAULT,
+    showBuild: config.projects[projectRoot]?.show_build ?? projectSettingDefinition("showBuild").defaultValue,
+    autoDeleteSessionDays: config.projects[projectRoot]?.auto_delete_session_days ?? projectSettingDefinition("autoDeleteSessionDays").defaultValue,
     moduleSections: projectModuleSettings(config),
     autoInstall: config.updates.auto_install,
     notificationsDesktop: config.notifications.desktop,
@@ -99,7 +103,7 @@ function projectRuntimeConfig(snapshot: RuntimeConfigSnapshot, projectRoot: stri
     status: statusView(snapshot),
     warnings: snapshot.warnings.length === 0 ? [] : [NORMALIZED_WARNING],
     diagnostics: snapshot.diagnostics.flatMap((diagnostic) => {
-      const projected = projectDiagnostic(diagnostic)
+      const projected = projectDiagnostic(diagnostic, projectRoot)
       return projected === undefined ? [] : [projected]
     }),
   }
@@ -158,14 +162,13 @@ export function createRuntimeConfigProjection(options: {
       let result: ConfigMutationResult
       if (command.type === "config.reset") {
         result = await options.owner.resetSettings(command.profileId)
+      } else if (isProjectMutation(command)) {
+        result = await mutateProjectSetting(options.owner, options.projectRoot, command.setting)
       } else if (command.setting.id === "module") {
         const { section: sectionKey, key, expected, desired } = command.setting
         const declared = installedModuleConfigSettings().find(({ moduleId, setting }) => view.values.moduleSelection.includes(moduleId) && setting.section === sectionKey && setting.key === key)
         if (!declared || !validModuleSetting(desired, declared.setting)) return { kind: "parse-or-decode-failed", message: "The configuration is invalid and was not changed." }
         result = await options.owner.mutateModuleSetting(declared.section, key, expected.kind === "absent" ? declared.setting.defaultValue : expected.value, desired, declared.setting.defaultValue)
-      } else if (command.setting.id === "showBuild") {
-        const { expected, desired } = command.setting
-        result = await options.owner.mutateProjectShowBuild(options.projectRoot, expected.kind === "absent" ? PROJECT_SHOW_BUILD_DEFAULT : expected.value, desired)
       } else if (command.setting.id === "gitAiAttribution" || command.setting.id === "allowTrainingRoutes") {
         if (command.target?.kind !== "profile") return { kind: "parse-or-decode-failed", message: "The configuration is invalid and was not changed." }
         const { expected, desired } = command.setting
@@ -198,6 +201,21 @@ export function createRuntimeConfigProjection(options: {
         : { kind: "committed-with-durability-warning", revision: result.snapshot.revision, warning: "The configuration was saved, but publication verification or durability could not be confirmed." }
     },
     dispose: unsubscribe,
+  }
+}
+
+type ProjectMutation = Extract<RuntimeConfigMutation, { readonly target: { readonly kind: "project" } }>
+
+function isProjectMutation(command: RuntimeConfigMutation): command is ProjectMutation {
+  return command.type === "config.mutate" && command.target?.kind === "project"
+}
+
+/** Writes one setting of the attached project; the client never names the project. */
+function mutateProjectSetting(owner: RuntimeConfigOwner, projectRoot: string, setting: ProjectMutation["setting"]): Promise<ConfigMutationResult> {
+  const expected = <T,>(value: RuntimeConfigExpected<T>, defaultValue: T): T => value.kind === "absent" ? defaultValue : value.value
+  switch (setting.id) {
+    case "showBuild": return owner.mutateProjectSetting(setting.id, projectRoot, expected(setting.expected, projectSettingDefinition(setting.id).defaultValue), setting.desired)
+    case "autoDeleteSessionDays": return owner.mutateProjectSetting(setting.id, projectRoot, expected(setting.expected, projectSettingDefinition(setting.id).defaultValue), setting.desired)
   }
 }
 

@@ -16,6 +16,12 @@
  *  one value in place; `screen` opens another surface; `action` runs once. */
 type SettingControl = "switch" | "choice" | "number" | "screen" | "action"
 
+/** What a row's value applies to (ARCH-RUNTIME-086): every project of the
+ *  account, the attached project only, or the auth profile the row edits. A
+ *  row that edits no single value, such as a screen or an action, is
+ *  `account`, which no client marks. */
+export type SettingScope = "account" | "project" | "profile"
+
 /** The client host whose own behavior a row describes. */
 export type SettingHost = "terminal" | "browser"
 
@@ -23,6 +29,7 @@ interface CatalogRowDeclaration {
   readonly label: string
   readonly description: string
   readonly control: SettingControl
+  readonly scope: SettingScope
   /** The only host that shows this row. Absent means every host. */
   readonly host?: SettingHost
   /** The persisted setting the row presents, by its definition id. */
@@ -30,32 +37,32 @@ interface CatalogRowDeclaration {
 }
 
 const ROWS = {
-  "auth-profile": { label: "Auth profile", description: "Choose the auth profile whose credentials Flywheel uses.", control: "choice" },
-  "project-profile": { label: "Project profile", description: "Bind this project to an auth profile, or follow the selection.", control: "choice" },
-  "show-build": { label: "Show build (this project)", description: "Show the backend build id on the welcome card of this project.", control: "switch" },
-  "git-ai-attribution": { label: "Git AI attribution", description: "Mark commits made under the active profile as AI-assisted.", control: "switch" },
-  models: { label: "Models", description: "Choose each role's model and effort, for a chat or the defaults.", control: "screen" },
-  authentication: { label: "Authentication", description: "Sign in to a model provider, add an API key, or review paid use.", control: "screen" },
-  "auth-profiles": { label: "Auth profiles", description: "Create, rename, bind, or delete credential profiles.", control: "screen" },
-  "allow-training-routes": { label: "Allow training routes", description: "Let providers train on requests sent through contributor routes.", control: "switch" },
-  status: { label: "Status", description: "Version, model, account, and connection health.", control: "screen" },
-  theme: { label: "Theme", description: "Choose the interface color theme.", control: "screen", host: "terminal", setting: "theme" },
-  "show-thinking": { label: "Show thinking", description: "Show the model's thinking as text in the transcript.", control: "switch", setting: "showThinking" },
-  "write-syntax-theme": { label: "Write syntax theme", description: "Write tool colors only. Chat Markdown keeps the interface theme.", control: "choice", setting: "writeSyntaxTheme" },
-  "diff-colors": { label: "Diff colours", description: "Theme tints, or the standard green and red every diff tool uses.", control: "choice", setting: "diffColors" },
-  "compatible-rendering": { label: "Compatible rendering", description: "Connect borders in Terminal.app; Auto detects the terminal.", control: "choice", host: "terminal", setting: "compatibleRendering" },
-  font: { label: "Font", description: "Install the bundled Monaspace Argon terminal font.", control: "action", host: "terminal" },
-  "auto-install": { label: "Automatic updates", description: "Install new Flywheel releases automatically.", control: "switch", setting: "autoInstall" },
-  "proactive-compaction-threshold": { label: "Auto compact at", description: "Compact after this many context tokens. 0 turns it off.", control: "number", setting: "proactiveCompactionThreshold" },
-  "idle-compaction": { label: "Idle compaction", description: "Save notes and reset large idle chats before cache expiry.", control: "switch", setting: "idleCompaction" },
-  "auto-delete-session-days": { label: "Auto-delete unused chats", description: "Permanently delete chats after N inactive days. 0 turns it off.", control: "number", setting: "autoDeleteSessionDays" },
-  "capability-preset": { label: "Capabilities preset", description: "Minimal turns every module off. Full turns the defaults on.", control: "choice" },
-  "workflow-mode": { label: "Workflow mode", description: "Whether agents may launch workflows, and whether they ask first.", control: "choice" },
-  "allow-persistent-processes": { label: "Allow persistent processes", description: "Let selected processes outlive Flywheel; you must stop them.", control: "switch", setting: "allowPersistentProcesses" },
-  "shell-write-guard": { label: "Restrict Bash writes", description: "Refuse Bash commands that write outside the project.", control: "switch", setting: "shellWriteGuard" },
-  "web-search-provider": { label: "Web search provider", description: "The first web retrieval provider Flywheel tries.", control: "choice", setting: "webSearchProvider" },
-  sessions: { label: "Sessions", description: "Browse, resume, and delete chats and workflows.", control: "screen" },
-  "reset-defaults": { label: "Reset to defaults", description: "Return shared settings to their defaults.", control: "action" },
+  "auth-profile": { label: "Auth profile", description: "Choose the auth profile whose credentials Flywheel uses.", control: "choice", scope: "account" },
+  "project-profile": { label: "Project profile", description: "Bind this project to an auth profile, or follow the selection.", control: "choice", scope: "project" },
+  "show-build": { label: "Show build", description: "Show the backend build id on the welcome card of this project.", control: "switch", scope: "project" },
+  "git-ai-attribution": { label: "Git AI attribution", description: "Mark commits made under the active profile as AI-assisted.", control: "switch", scope: "profile" },
+  models: { label: "Models", description: "Choose each role's model and effort, for a chat or the defaults.", control: "screen", scope: "profile" },
+  authentication: { label: "Authentication", description: "Sign in to a model provider, add an API key, or review paid use.", control: "screen", scope: "account" },
+  "auth-profiles": { label: "Auth profiles", description: "Create, rename, bind, or delete credential profiles.", control: "screen", scope: "account" },
+  "allow-training-routes": { label: "Allow training routes", description: "Let providers train on requests sent through contributor routes.", control: "switch", scope: "profile" },
+  status: { label: "Status", description: "Version, model, account, and connection health.", control: "screen", scope: "account" },
+  theme: { label: "Theme", description: "Choose the interface color theme.", control: "screen", scope: "account", host: "terminal", setting: "theme" },
+  "show-thinking": { label: "Show thinking", description: "Show the model's thinking as text in the transcript.", control: "switch", scope: "account", setting: "showThinking" },
+  "write-syntax-theme": { label: "Write syntax theme", description: "Write tool colors only. Chat Markdown keeps the interface theme.", control: "choice", scope: "account", setting: "writeSyntaxTheme" },
+  "diff-colors": { label: "Diff colours", description: "Theme tints, or the standard green and red every diff tool uses.", control: "choice", scope: "account", setting: "diffColors" },
+  "compatible-rendering": { label: "Compatible rendering", description: "Connect borders in Terminal.app; Auto detects the terminal.", control: "choice", scope: "account", host: "terminal", setting: "compatibleRendering" },
+  font: { label: "Font", description: "Install the bundled Monaspace Argon terminal font.", control: "action", scope: "account", host: "terminal" },
+  "auto-install": { label: "Automatic updates", description: "Install new Flywheel releases automatically.", control: "switch", scope: "account", setting: "autoInstall" },
+  "proactive-compaction-threshold": { label: "Auto compact at", description: "Compact after this many context tokens. 0 turns it off.", control: "number", scope: "account", setting: "proactiveCompactionThreshold" },
+  "idle-compaction": { label: "Idle compaction", description: "Save notes and reset large idle chats before cache expiry.", control: "switch", scope: "account", setting: "idleCompaction" },
+  "auto-delete-session-days": { label: "Auto-delete unused chats", description: "Permanently delete chats after N inactive days. 0 turns it off.", control: "number", scope: "project" },
+  "capability-preset": { label: "Capabilities preset", description: "Minimal turns every module off. Full turns the defaults on.", control: "choice", scope: "account" },
+  "workflow-mode": { label: "Workflow mode", description: "Whether agents may launch workflows, and whether they ask first.", control: "choice", scope: "account" },
+  "allow-persistent-processes": { label: "Allow persistent processes", description: "Let selected processes outlive Flywheel; you must stop them.", control: "switch", scope: "account", setting: "allowPersistentProcesses" },
+  "shell-write-guard": { label: "Restrict Bash writes", description: "Refuse Bash commands that write outside the project.", control: "switch", scope: "account", setting: "shellWriteGuard" },
+  "web-search-provider": { label: "Web search provider", description: "The first web retrieval provider Flywheel tries.", control: "choice", scope: "account", setting: "webSearchProvider" },
+  sessions: { label: "Sessions", description: "Browse, resume, and delete chats and workflows.", control: "screen", scope: "account" },
+  "reset-defaults": { label: "Reset to defaults", description: "Return shared settings to their defaults.", control: "action", scope: "account" },
 } as const satisfies { readonly [id: string]: CatalogRowDeclaration }
 
 type Rows = typeof ROWS
@@ -78,15 +85,17 @@ export type SettingSlotId =
 export interface SettingCatalogSlot<Id extends SettingSlotId = SettingSlotId> {
   readonly kind: "slot"
   readonly id: Id
+  /** What every row of the family applies to. */
+  readonly scope: SettingScope
 }
 
 /** A named group of rows inside a section. */
-export interface SettingCatalogSubsection<Id extends string = string> {
+export interface SettingCatalogSubsection<Id extends string = string, Entry extends SettingCatalogRow | SettingCatalogSlot = SettingCatalogRow | SettingCatalogSlot> {
   readonly kind: "subsection"
   readonly id: Id
   readonly label: string
   readonly description: string
-  readonly entries: readonly (SettingCatalogRow | SettingCatalogSlot)[]
+  readonly entries: readonly Entry[]
 }
 
 export type SettingCatalogEntry = SettingCatalogRow | SettingCatalogSlot | SettingCatalogSubsection
@@ -102,9 +111,9 @@ function row<Id extends SettingRowId>(id: Id): SettingCatalogRow<Id> {
   return { ...ROWS[id], kind: "row", id } as SettingCatalogRow<Id>
 }
 
-const slot = <Id extends SettingSlotId>(id: Id): SettingCatalogSlot<Id> => ({ kind: "slot", id })
+const slot = <Id extends SettingSlotId>(id: Id, scope: SettingScope): SettingCatalogSlot<Id> => ({ kind: "slot", id, scope })
 
-const subsection = <Id extends string>(id: Id, label: string, description: string, entries: SettingCatalogSubsection["entries"]): SettingCatalogSubsection<Id> => ({ kind: "subsection", id, label, description, entries })
+const subsection = <Id extends string, Entry extends SettingCatalogRow | SettingCatalogSlot>(id: Id, label: string, description: string, entries: readonly Entry[]): SettingCatalogSubsection<Id, Entry> => ({ kind: "subsection", id, label, description, entries })
 
 /** The rows a module group starts with, ahead of its modules' rows. */
 const SETTING_GROUP_HEADS = {
@@ -119,18 +128,18 @@ export function settingGroupHead(group: string): readonly SettingCatalogRow[] {
 
 export const SETTING_SECTIONS = [
   { title: "Session", entries: [row("auth-profile"), row("project-profile"), row("show-build"), row("git-ai-attribution")] },
-  { title: "Models and auth", entries: [row("models"), row("authentication"), row("auth-profiles"), row("allow-training-routes"), slot("provider-settings")] },
+  { title: "Models and auth", entries: [row("models"), row("authentication"), row("auth-profiles"), row("allow-training-routes"), slot("provider-settings", "profile")] },
   { title: "Application", entries: [
     row("status"),
-    slot("client-modules"),
+    slot("client-modules", "account"),
     subsection("appearance", "Appearance", "Configure interface appearance and transcript display.", [row("show-thinking"), row("write-syntax-theme"), row("diff-colors"), row("theme"), row("compatible-rendering"), row("font")]),
     subsection("maintenance", "Maintenance", "Configure updates, context compaction, and chat cleanup.", [row("auto-install"), row("proactive-compaction-threshold"), row("idle-compaction"), row("auto-delete-session-days")]),
   ] },
   { title: "Autonomy", entries: [
     row("capability-preset"),
     row("workflow-mode"),
-    subsection("agent-capabilities", "Agent capabilities", "Configure background work, learning, skills, and subagents.", [slot("agent-capability-modules")]),
-    slot("capability-groups"),
+    subsection("agent-capabilities", "Agent capabilities", "Configure background work, learning, skills, and subagents.", [slot("agent-capability-modules", "account")]),
+    slot("capability-groups", "account"),
   ] },
   { title: "Manage", entries: [row("sessions"), row("reset-defaults")] },
 ] as const satisfies readonly SettingCatalogSection[]

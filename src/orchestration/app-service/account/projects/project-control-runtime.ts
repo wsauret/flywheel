@@ -503,7 +503,8 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
     }), (owner) => owner.close())
     endStage()
     const autoDelete = scope.own("session-auto-delete", createSessionAutoDelete({
-      config, sessions: state.sessions,
+      config, projectRoot: directories.projectRoot, projectId,
+      sessions: state.sessions, notify: accountNotify.notify,
       deleteSession: async (sessionId, inactiveBefore) => {
         const result = await dispatch({ type: "session.delete", sessionId, inactiveBefore })
         if (!result.ok) throw new Error("Automatic session deletion failed")

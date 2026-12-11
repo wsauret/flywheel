@@ -193,6 +193,7 @@ test("automatic chat deletion accepts the displayed singular days and Off throug
     await mounted.ready()
     assert.deepEqual(mounted.mutations, [{
       type: "config.mutate",
+      target: { kind: "project" },
       setting: { id: "autoDeleteSessionDays", expected: { kind: "value", value: 0 }, desired: 1 },
     }])
     mounted.publishSettings({ autoDeleteSessionDays: 1 })
@@ -201,6 +202,7 @@ test("automatic chat deletion accepts the displayed singular days and Off throug
     await mounted.ready()
     assert.deepEqual(mounted.mutations.at(-1), {
       type: "config.mutate",
+      target: { kind: "project" },
       setting: { id: "autoDeleteSessionDays", expected: { kind: "value", value: 1 }, desired: 0 },
     })
   } finally { mounted.dispose() }

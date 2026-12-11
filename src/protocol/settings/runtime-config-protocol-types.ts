@@ -34,10 +34,12 @@ export interface RuntimeConfigValues {
   readonly tabsHintDismissed: boolean
   readonly acknowledgedReleaseVersion?: string
   readonly proactiveCompactionThreshold: number
-  readonly autoDeleteSessionDays: number
-  /** Whether cards in the attached project show their build. Resolved for that
-   *  project only; the runtime never sends other projects' settings. */
+  /** Whether cards in the attached project show their build. Each project
+   *  setting is resolved for the attached project only; the runtime never
+   *  sends other projects' settings (ARCH-RUNTIME-086). */
   readonly showBuild: boolean
+  /** Days after which the attached project's unused chats are deleted; 0 is off (PI-INTERACTION-065). */
+  readonly autoDeleteSessionDays: number
   /** Only declared numeric-list keys from UI-safe module sections. */
   readonly moduleSections: RuntimeConfigDictionary<RuntimeConfigDictionary<boolean | readonly number[]>>
   readonly autoInstall: boolean
@@ -65,8 +67,8 @@ type RuntimeConfigSettingId =
   | "theme" | "moduleSelection" | "allowPersistentProcesses" | "shellWriteGuard" | "foregroundBashHoldSeconds"
   | "showThinking" | "idleCompaction" | "writeSyntaxTheme" | "requireWorkflowConfirmation" | "diffColors" | "compatibleRendering"
   | "webSearchProvider" | "fontTipDismissed" | "tabsHintDismissed" | "acknowledgedReleaseVersion"
-  | "proactiveCompactionThreshold" | "autoDeleteSessionDays" | "gitAiAttribution" | "allowTrainingRoutes"
-  | "autoInstall" | "notificationsDesktop"
+  | "proactiveCompactionThreshold" | "gitAiAttribution" | "allowTrainingRoutes"
+  | "autoInstall" | "notificationsDesktop" | "showBuild" | "autoDeleteSessionDays"
 
 export type RuntimeConfigDiagnostic = {
   readonly kind: "setting"
@@ -117,7 +119,6 @@ type RuntimeConfigWorkspaceSetting =
   | RuntimeConfigSettingMutation<"tabsHintDismissed", boolean>
   | RuntimeConfigSettingMutation<"acknowledgedReleaseVersion", string>
   | RuntimeConfigSettingMutation<"proactiveCompactionThreshold", number>
-  | RuntimeConfigSettingMutation<"autoDeleteSessionDays", number>
   | (RuntimeConfigSettingMutation<"module", boolean | readonly number[]> & { readonly section: string; readonly key: string })
   | RuntimeConfigSettingMutation<"autoInstall", boolean>
   | RuntimeConfigSettingMutation<"notificationsDesktop", boolean>
@@ -131,11 +132,15 @@ type RuntimeConfigProfileSetting =
   | RuntimeConfigSettingMutation<"allowTrainingRoutes", boolean>
   | RuntimeConfigProviderSetting
 
+type RuntimeConfigProjectSetting =
+  | RuntimeConfigSettingMutation<"showBuild", boolean>
+  | RuntimeConfigSettingMutation<"autoDeleteSessionDays", number>
+
 export type RuntimeConfigMutation =
   | { readonly type: "config.mutate"; readonly target?: { readonly kind: "workspace" }; readonly setting: RuntimeConfigWorkspaceSetting }
   | { readonly type: "config.mutate"; readonly target: { readonly kind: "profile"; readonly profileId: string }; readonly setting: RuntimeConfigProfileSetting }
   /** The runtime derives the project from the connection's project, so a client never names one. */
-  | { readonly type: "config.mutate"; readonly target: { readonly kind: "project" }; readonly setting: RuntimeConfigSettingMutation<"showBuild", boolean> }
+  | { readonly type: "config.mutate"; readonly target: { readonly kind: "project" }; readonly setting: RuntimeConfigProjectSetting }
   /** Puts every user-facing setting back to its default, including the named
    *  profile's provider-scoped settings. The runtime owns the defaults, so a
    *  client never restates them. */

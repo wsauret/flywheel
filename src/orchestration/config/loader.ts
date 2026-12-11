@@ -15,12 +15,14 @@ import { configRoleRetention } from "./roles.js";
 import { canonicalRoleId, retiredBriefSeatWorkflow } from "./retired-config-names.js";
 import { hasRetiredConfigTables, retireConfigTables } from "./retired-config-tables.js";
 import { type FlywheelConfig, installedConfigSchema } from "./schema/schema.js";
-import { isPersistedSettingId, PERSISTED_SETTING_DEFINITIONS, type PersistedSettingId } from "./schema/setting-definitions.js";
+import { isPersistedSettingId, PERSISTED_SETTING_DEFINITIONS, projectSettingIdOfKey, type PersistedSettingId, type ProjectSettingId } from "./schema/setting-definitions.js";
 
 type ConfigErrorCode = "FILE_NOT_FOUND" | "FILE_READ_ERROR" | "PARSE_ERROR" | "VALIDATION";
 
 export type ConfigDiagnostic =
   | { readonly kind: "setting"; readonly settingId: PersistedSettingId; readonly path: readonly string[]; readonly reason: "invalid-value" | "normalized-value" }
+  /** A project setting's problem belongs to that project's Settings only (ARCH-RUNTIME-086). */
+  | { readonly kind: "project-setting"; readonly settingId: ProjectSettingId; readonly projectRoot: string; readonly reason: "invalid-value" }
   | { readonly kind: "document"; readonly reason: "toml-syntax" | "unreadable" | "unmapped-setting"; readonly line?: number };
 
 type Environment = { [K in string]: string | undefined };
@@ -124,6 +126,7 @@ export function decodeConfigObject(raw: UnknownObject, warnings: string[], guide
   stripLegacyRoleProviderKeys(raw, warnings);
   stripRetiredOpenAIIdentity(raw);
   stripRetiredIntroHintsVersion(raw);
+  stripRetiredAccountAutoDelete(raw);
   const ownerIssues = [...sectionOwnerIssues(raw), ...cacheRetentionIssues(raw)];
   const moduleError = normalizeCapabilityModules(raw, warnings);
   normalizeRetiredWorkflowSection(raw);
@@ -230,6 +233,13 @@ function stripRetiredOpenAIIdentity(raw: UnknownObject): void {
  *  Remove the conversion after 2027-01-01. */
 function stripRetiredIntroHintsVersion(raw: UnknownObject): void {
   delete raw["intro_hints_seen_version"]; // retired spelling
+}
+
+/** The account-wide `auto_delete_session_days` made every project's sweep
+ *  delete; each project now states its own value. It grants nothing while it
+ *  waits for `retireAccountAutoDelete` to remove it. Remove after 2027-06-10. */
+function stripRetiredAccountAutoDelete(raw: UnknownObject): void {
+  delete raw["auto_delete_session_days"]; // retired setting
 }
 
 /** summarize_compaction chose between summary and reset compaction; reset is
@@ -371,22 +381,33 @@ function diagnosticsForIssues(issues: readonly ConfigIssue[]): ConfigDiagnostic[
       candidate.presentation.kind !== "none"
       && candidate.path.length === issue.path.length
       && candidate.path.every((segment, index) => segment === issue.path[index]));
-    const diagnostic: ConfigDiagnostic = definition === undefined || !isPersistedSettingId(definition.id)
-      ? { kind: "document", reason: "unmapped-setting" }
-      : { kind: "setting", settingId: definition.id, path: definition.path, reason: "invalid-value" };
-    diagnostics.set(diagnostic.kind === "setting" ? diagnostic.settingId : diagnostic.reason, diagnostic);
+    const diagnostic: ConfigDiagnostic = definition !== undefined && isPersistedSettingId(definition.id)
+      ? { kind: "setting", settingId: definition.id, path: definition.path, reason: "invalid-value" }
+      : projectSettingDiagnostic(issue.path) ?? { kind: "document", reason: "unmapped-setting" };
+    diagnostics.set(diagnosticKey(diagnostic), diagnostic);
   }
   return [...diagnostics.values()];
 }
 
+/** The diagnostic of an issue at `projects.<root>.<key>`, when the key is a project setting. */
+function projectSettingDiagnostic(path: readonly string[]): ConfigDiagnostic | undefined {
+  const [section, projectRoot, key, ...rest] = path;
+  if (section !== "projects" || projectRoot === undefined || key === undefined || rest.length > 0) return undefined;
+  const settingId = projectSettingIdOfKey(key);
+  return settingId === undefined ? undefined : { kind: "project-setting", settingId, projectRoot, reason: "invalid-value" };
+}
+
+function diagnosticKey(diagnostic: ConfigDiagnostic): string {
+  switch (diagnostic.kind) {
+    case "setting": return `${diagnostic.kind}:${diagnostic.settingId}:${diagnostic.reason}`;
+    case "project-setting": return `${diagnostic.kind}:${diagnostic.projectRoot}:${diagnostic.settingId}:${diagnostic.reason}`;
+    case "document": return `${diagnostic.kind}:${diagnostic.reason}`;
+  }
+}
+
 function mergeDiagnostics(...groups: readonly (readonly ConfigDiagnostic[])[]): ConfigDiagnostic[] {
   const merged = new Map<string, ConfigDiagnostic>();
-  for (const diagnostic of groups.flat()) {
-    const key = diagnostic.kind === "setting"
-      ? `${diagnostic.kind}:${diagnostic.settingId}:${diagnostic.reason}`
-      : `${diagnostic.kind}:${diagnostic.reason}`;
-    merged.set(key, diagnostic);
-  }
+  for (const diagnostic of groups.flat()) merged.set(diagnosticKey(diagnostic), diagnostic);
   return [...merged.values()];
 }
 

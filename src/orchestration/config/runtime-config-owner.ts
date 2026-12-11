@@ -9,9 +9,10 @@ import { ConfigLoadError, decodeCanonicalConfigText, type ConfigDiagnostic } fro
 import { type ModuleConfigSection, configSection, installedModuleConfigSettings } from "./schema/config-section.js";
 import type { Schema } from "effect";
 import { installedProviderSettings } from "../module-contract/module-catalog.js";
-import { PERSISTED_SETTING_DEFINITIONS, PROJECT_SHOW_BUILD_DEFAULT, profileBooleanSettingDefinition, settingDefinitions, type ApplicationMode, type PersistedSettingDefinition, type ProfileBooleanSettingId, type SettingApplication, type SettingDefinition, type SettingDefinitionId } from "./schema/setting-definitions.js";
-import { ConfigWriteError, patchDefinedSetting, patchProfileBoolean, patchProfileProviderSetting, patchProjectShowBuild } from "./writer.js";
-import { hasRetiredConfigTables, retireConfigTables } from "./retired-config-tables.js";
+import { PERSISTED_SETTING_DEFINITIONS, profileBooleanSettingDefinition, projectSettingDefinition, settingDefinitions, type ApplicationMode, type PersistedSettingDefinition, type ProfileBooleanSettingId, type ProjectSettingId, type SettingApplication, type SettingDefinition, type SettingDefinitionId } from "./schema/setting-definitions.js";
+import { ConfigWriteError, patchDefinedSetting, patchProfileBoolean, patchProfileProviderSetting, patchProjectSetting } from "./writer.js";
+import type { RuntimeConfigValues } from "../../protocol/settings/runtime-config-protocol-types.js";
+import { hasRetiredConfigTables, retireConfigTables, withoutAccountAutoDelete } from "./retired-config-tables.js";
 
 export const CONFIG_VALUE_ABSENT = Symbol("config-value-absent");
 const log = Log.create({ service: "runtime-config" });
@@ -88,9 +89,18 @@ export interface RuntimeConfigOwner {
    *  such as a free id, is made against the bytes that the write replaces. It returns the next text, or undefined to
    *  write and publish nothing; then the result is ok with the current snapshot. */
   mutateProviderTables(edit: (source: string, tables: Pick<FlywheelConfig, "custom_providers" | "local_providers">) => string | undefined): Promise<ConfigMutationResult>;
-  /** Writes one project's Show build flag, keyed by canonical project root.
-   *  An unauthored flag is compared as off. */
-  mutateProjectShowBuild(projectRoot: string, expected: boolean, value: boolean): Promise<ConfigMutationResult>;
+  /** Writes one setting of one project, keyed by canonical project root
+   *  (ARCH-RUNTIME-086). An unauthored value is compared as the setting's
+   *  default, and no other project's value is read or written. */
+  mutateProjectSetting<Id extends ProjectSettingId>(settingId: Id, projectRoot: string, expected: RuntimeConfigValues[Id], value: RuntimeConfigValues[Id]): Promise<ConfigMutationResult>;
+  /** Removes the retired account-wide automatic deletion of unused chats in
+   *  one validated commit, so every project is off until the person turns it
+   *  on there (PI-INTERACTION-065). Resolves with the days the removed value
+   *  turned on, 0 for a value that turned nothing on, or undefined when the
+   *  file states none. Of concurrent callers, only the first removes it. A
+   *  refused commit, such as for a file that does not decode, keeps every
+   *  byte and rejects with its `ConfigWriteError`. */
+  retireAccountAutoDelete(): Promise<number | undefined>;
   /** Writes one provider-scoped numeric setting. `defaultValue` is what an
    *  unauthored key is compared as, so a caller's expectation states the
    *  value in force rather than the file's silence. */
@@ -376,14 +386,31 @@ export async function createRuntimeConfigOwner(options: RuntimeConfigOwnerOption
         return edit(source, { custom_providers: config.custom_providers, local_providers: config.local_providers });
       },
     ),
-    mutateProjectShowBuild: async (projectRoot, expected, value) => mutateConfig(
-      expected,
-      (source) => {
-        const authored = valueAt(parseTable(source), ["projects", projectRoot, "show_build"]);
-        return authored === CONFIG_VALUE_ABSENT ? PROJECT_SHOW_BUILD_DEFAULT : authored;
-      },
-      (source) => patchProjectShowBuild(source, projectRoot, value),
-    ),
+    mutateProjectSetting: async (settingId, projectRoot, expected, value) => {
+      const definition = projectSettingDefinition(settingId);
+      return mutateConfig(
+        expected,
+        (source) => {
+          const authored = valueAt(parseTable(source), ["projects", projectRoot, definition.key]);
+          return authored === CONFIG_VALUE_ABSENT ? definition.defaultValue : authored;
+        },
+        (source) => patchProjectSetting(source, projectRoot, definition.key, value),
+      );
+    },
+    retireAccountAutoDelete: async () => {
+      // The unlocked read keeps the common case, a file without the key, free
+      // of the lock; the commit decides again under it.
+      const read = readConfigAt(options);
+      if (read.kind !== "text" || withoutAccountAutoDelete(read.text) === undefined) return undefined;
+      let days: number | undefined;
+      const result = await mutateConfig(null, () => null, (source) => {
+        const retired = withoutAccountAutoDelete(source);
+        days = retired?.days;
+        return retired?.text;
+      });
+      if (!result.ok) throw result.error;
+      return days;
+    },
     mutateProfileProviderSetting: async (profileId, providerId, key, expected, value, defaultValue) => mutateConfig(
       expected,
       (source) => {

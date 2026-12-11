@@ -39,6 +39,8 @@ import "../../../styles/command-panel.css"
 export interface PanelRow {
   readonly id: string
   readonly label: string
+  /** What a setting row applies to, after its name, when that is not every project (PI-INTERACTION-199). */
+  readonly mark?: string | undefined
   /** Hover tooltip and search text. Never rendered in the list. */
   readonly description?: string
   /** Current value, right-aligned in a secondary colour. */
@@ -87,7 +89,7 @@ interface PanelDeps {
 function settingRow({ id, model }: InPlaceSettingRow, openSettings: () => void): PanelRow {
   const shown = model.read()
   // The problem leads the hover text, because it says why the value may not be in force.
-  const row = { id: `setting:${id}`, label: shown.label, description: [shown.problem, shown.detail].filter(Boolean).join(" · "), working: shown.working }
+  const row = { id: `setting:${id}`, label: shown.label, mark: shown.mark, description: [shown.problem, shown.detail].filter(Boolean).join(" · "), working: shown.working }
   switch (model.kind) {
     case "switch": {
       const { on: switchedOn, disabled, set } = model.read()
@@ -419,7 +421,7 @@ export function createCommandPanel(deps: PanelDeps) {
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => pick(row())}
                 >
-                  <span class="panel-label">{row().label}</span>
+                  <span class="panel-label">{row().label}<Show when={row().mark}>{(mark) => <span class="panel-label-suffix"> · {mark()}</span>}</Show></span>
                   {/* One virtual column for whatever a row shows on the
                       right, so values and toggles line up down the panel
                       instead of each ending at its own width. */}

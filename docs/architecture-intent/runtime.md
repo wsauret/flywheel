@@ -333,6 +333,12 @@ Role settings, attribution policy, training-route permission, and the provider s
 
 Not: An account-wide role or provider-setting layer that profiles fall back to.
 
+## ARCH-RUNTIME-086: Each setting declares one scope
+
+Every setting declares exactly one scope: the account, one project, or one auth profile, and every client reads the scope from that one declaration. A project setting lives in the account configuration keyed by the canonical project root, never in project-local configuration. No account-wide layer sits under a project setting, and no project falls back to another project's value.
+
+Not: An account-wide default that each project overrides, which lets a change made for one project act on every other project.
+
 ## ARCH-RUNTIME-062: Every setting declares one application mode
 
 The setting catalog assigns every authored setting exactly one application mode: live, next request, replace resource, use-time revalidation, or next use. A mutation is acknowledged only after live and replace-resource subscribers settle, and a replaced resource is disposed only after its replacement is published. A subscriber owns its own domain effect and resource lifecycle, never config authority: its failure returns committed-but-degraded and never rewrites config or rolls back a revision.

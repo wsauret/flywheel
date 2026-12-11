@@ -1,12 +1,12 @@
 import type { Accessor } from "solid-js"
 import { Schema } from "effect"
-import { MODAL_SETTINGS_DEFAULTS, type ProfileBooleanSettingId } from "../../../orchestration/config/schema/setting-definitions.js"
+import { MODAL_SETTINGS_DEFAULTS, type ProfileBooleanSettingId, type ProjectSettingId } from "../../../orchestration/config/schema/setting-definitions.js"
 import type { ModuleConfigBooleanSettingId, ModuleConfigNumberListControl, ModuleConfigSettingControl, ModuleProviderSetting } from "../../../protocol/runtime/module-protocol-types.js"
 import type { CompatibleRenderingMode, DiffColorMode, WebSearchProvider } from "../../../orchestration/config/schema/schema.js"
 import { WriteSyntaxThemeIdSchema, type WriteSyntaxThemeId } from "../../../protocol/settings/write-syntax-theme.js"
 import type { getFontStatus, fontInstallSummary, installBundledFont } from "../../terminal/font-installer.js"
 import type { RuntimeClient } from "../../../protocol/runtime/app-service-types.js"
-import type { RuntimeConfigMutation, RuntimeConfigMutationResult, RuntimeConfigStatusView, RuntimeConfigView } from "../../../protocol/settings/runtime-config-protocol-types.js"
+import type { RuntimeConfigMutation, RuntimeConfigMutationResult, RuntimeConfigStatusView, RuntimeConfigValues, RuntimeConfigView } from "../../../protocol/settings/runtime-config-protocol-types.js"
 import type { RuntimeConfigCache } from "./runtime/create-runtime-config-cache.js"
 
 type SectionBooleanControl = Extract<ModuleConfigSettingControl, { readonly section: string; readonly control: "config-boolean" }>
@@ -31,6 +31,10 @@ function isLocalSettingsKey(key: string): key is LocalSettingsKey {
   return key in MODAL_SETTINGS_DEFAULTS
 }
 
+type ProjectSettingWrite =
+  | { readonly id: "showBuild"; readonly value: boolean }
+  | { readonly id: "autoDeleteSessionDays"; readonly value: number }
+
 type SettingsPublication =
   | { readonly kind: "pending" }
   | { readonly kind: "ready"; readonly view: RuntimeConfigView }
@@ -50,9 +54,10 @@ export interface SettingsStore {
   /** The value in force for one provider-scoped numeric setting, or undefined before the view is published. */
   profileProviderSetting(profileId: string, setting: ModuleProviderSetting): number | undefined
   updateProfileBoolean(profileId: string, key: ProfileBooleanSettingId, value: boolean): Promise<SettingsMutationResult>
-  /** This project's Show build setting, or undefined before the view is published. */
-  showBuild(): boolean | undefined
-  updateShowBuild(value: boolean): Promise<SettingsMutationResult>
+  /** The attached project's value of a project setting (ARCH-RUNTIME-086), or undefined before the view is published. */
+  projectSetting<Id extends ProjectSettingId>(id: Id): RuntimeConfigValues[Id] | undefined
+  /** Writes a setting of the attached project only; the runtime names the project. */
+  updateProjectSetting(write: ProjectSettingWrite): Promise<SettingsMutationResult>
   updateProfileProviderSetting(profileId: string, setting: ModuleProviderSetting, value: number): Promise<SettingsMutationResult>
   update(key: LocalSettingsKey, value: SettingsValues[LocalSettingsKey]): Promise<SettingsMutationResult>
   /** A boolean setting a module owns the row for, or undefined before the view is published. */
@@ -116,7 +121,6 @@ export function createSettingsStore(config: RuntimeConfigCache, appService: Pick
     get showThinking() { return readyValues()?.showThinking ?? MODAL_SETTINGS_DEFAULTS.showThinking },
     get idleCompaction() { return readyValues()?.idleCompaction ?? MODAL_SETTINGS_DEFAULTS.idleCompaction },
     get shellWriteGuard() { return readyValues()?.shellWriteGuard ?? MODAL_SETTINGS_DEFAULTS.shellWriteGuard },
-    get autoDeleteSessionDays() { return readyValues()?.autoDeleteSessionDays ?? MODAL_SETTINGS_DEFAULTS.autoDeleteSessionDays },
     get writeSyntaxTheme() { return readyValues()?.writeSyntaxTheme ?? MODAL_SETTINGS_DEFAULTS.writeSyntaxTheme },
     get diffColors() { return readyValues()?.diffColors ?? MODAL_SETTINGS_DEFAULTS.diffColors },
     get compatibleRendering() { return readyValues()?.compatibleRendering ?? MODAL_SETTINGS_DEFAULTS.compatibleRendering },
@@ -130,7 +134,6 @@ export function createSettingsStore(config: RuntimeConfigCache, appService: Pick
       case "showThinking": return resultOf(await mutateRuntimeConfig(config, appService, { type: "config.mutate", setting: { id: "showThinking", expected: { kind: "value", value: state.view.values.showThinking }, desired: Boolean(value) } }))
       case "idleCompaction": return resultOf(await mutateRuntimeConfig(config, appService, { type: "config.mutate", setting: { id: "idleCompaction", expected: { kind: "value", value: state.view.values.idleCompaction }, desired: Boolean(value) } }))
       case "shellWriteGuard": return resultOf(await mutateRuntimeConfig(config, appService, { type: "config.mutate", setting: { id: "shellWriteGuard", expected: { kind: "value", value: state.view.values.shellWriteGuard }, desired: Boolean(value) } }))
-      case "autoDeleteSessionDays": return resultOf(await mutateRuntimeConfig(config, appService, { type: "config.mutate", setting: { id: "autoDeleteSessionDays", expected: { kind: "value", value: state.view.values.autoDeleteSessionDays }, desired: typeof value === "number" ? value : 0 } }))
       case "writeSyntaxTheme":
         if (!Schema.is(WriteSyntaxThemeIdSchema)(value)) return { ok: false, error: new Error(`Invalid setting value: ${key}`) }
         return resultOf(await mutateRuntimeConfig(config, appService, { type: "config.mutate", setting: { id: "writeSyntaxTheme", expected: { kind: "value", value: state.view.values.writeSyntaxTheme }, desired: value } }))
@@ -206,11 +209,15 @@ export function createSettingsStore(config: RuntimeConfigCache, appService: Pick
       ? resultOf(result)
       : { ok: false, error: new Error("Configuration updates are unavailable.") }
   }
-  const showBuild = (): boolean | undefined => readyValues()?.showBuild
-  const updateShowBuild = async (value: boolean): Promise<SettingsMutationResult> => {
+  const projectSetting = <Id extends ProjectSettingId>(id: Id): RuntimeConfigValues[Id] | undefined => readyValues()?.[id]
+  const updateProjectSetting = async (write: ProjectSettingWrite): Promise<SettingsMutationResult> => {
     const state = publication()
     if (state.kind !== "ready") return { ok: false, error: new Error(state.kind === "pending" ? "Configuration is still loading" : state.message) }
-    return resultOf(await mutateRuntimeConfig(config, appService, { type: "config.mutate", target: { kind: "project" }, setting: { id: "showBuild", expected: { kind: "value", value: state.view.values.showBuild }, desired: value } }))
+    const current = state.view.values
+    const setting = write.id === "showBuild"
+      ? { id: write.id, expected: { kind: "value", value: current.showBuild }, desired: write.value } as const
+      : { id: write.id, expected: { kind: "value", value: current.autoDeleteSessionDays }, desired: write.value } as const
+    return resultOf(await mutateRuntimeConfig(config, appService, { type: "config.mutate", target: { kind: "project" }, setting }))
   }
   return {
     publication,
@@ -225,8 +232,8 @@ export function createSettingsStore(config: RuntimeConfigCache, appService: Pick
     },
     profileBoolean,
     updateProfileBoolean,
-    showBuild,
-    updateShowBuild,
+    projectSetting,
+    updateProjectSetting,
     profileProviderSetting,
     updateProfileProviderSetting,
     update,

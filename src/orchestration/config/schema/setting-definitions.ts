@@ -100,11 +100,10 @@ const fontTipDismissed = { kind: "runtime-owned", ownership: "runtime-owned", id
 const tabsHintDismissed = { kind: "runtime-owned", ownership: "runtime-owned", id: "tabsHintDismissed", path: ["tabs_hint_dismissed"], applications: [{ mode: "live", path: [] }], protocolExposure: "ui-safe", schema: Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(false)), Schema.annotate({ description: "Flywheel writes whether the tabs hint was dismissed. Users must not set this key." })), presentation: { kind: "none" } } as const satisfies PersistedSettingDefinition;
 const acknowledgedReleaseVersion = { kind: "runtime-owned", ownership: "runtime-owned", id: "acknowledgedReleaseVersion", path: ["acknowledged_release_version"], applications: [{ mode: "live", path: [] }], protocolExposure: "ui-safe", schema: Schema.optionalKey(described(Schema.String.check(Schema.makeFilter((value) => parseReleaseVersion(value)?.precedence !== undefined || "expected a release version")), "Flywheel writes the release last dismissed in the welcome notice. Users must not set this key.")), presentation: { kind: "none" } } as const satisfies PersistedSettingDefinition;
 const proactiveCompactionThreshold = { kind: "root-scalar", ownership: "generated-writer", id: "proactiveCompactionThreshold", path: ["proactive_compaction_threshold"], applications: [{ mode: "next-request", path: [] }], protocolExposure: "ui-safe", schema: Schema.Union([Schema.Literal(0), Schema.Int.check(Schema.isGreaterThanOrEqualTo(MIN_PROACTIVE_COMPACTION_THRESHOLD))]).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(DEFAULT_PROACTIVE_COMPACTION_THRESHOLD))), presentation: { kind: "validated-edit" }, reset: DEFAULT_PROACTIVE_COMPACTION_THRESHOLD } as const satisfies PersistedSettingDefinition;
-const autoDeleteSessionDays = { kind: "root-scalar", ownership: "generated-writer", id: "autoDeleteSessionDays", path: ["auto_delete_session_days"], applications: [{ mode: "live", path: [] }], protocolExposure: "ui-safe", schema: NonNegativeInt.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(0))), presentation: { kind: "validated-edit" }, reset: 0 } as const satisfies PersistedSettingDefinition;
 const notificationsDesktop = { kind: "nested-scalar", ownership: "generated-writer", id: "notificationsDesktop", path: ["notifications", "desktop"], applications: [{ mode: "live", path: [] }], protocolExposure: "ui-safe", schema: Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(true)), Schema.annotate({ description: "Notify on the desktop when a session asks a question or stops." })), presentation: { kind: "none" }, reset: true } as const satisfies PersistedSettingDefinition;
 const autoInstall = { kind: "nested-scalar", ownership: "generated-writer", id: "autoInstall", path: ["updates", "auto_install"], applications: [{ mode: "live", path: [] }, { mode: "use-time-revalidate", path: [] }], protocolExposure: "ui-safe", schema: Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(true))), presentation: { kind: "custom-row" }, seed: true } as const satisfies PersistedSettingDefinition;
 
-const persistedSettingDefinitions = [theme, moduleSelection, enabledModuleSelection, allowPersistentProcesses, shellWriteGuard, foregroundBashHoldSeconds, showThinking, idleCompaction, writeSyntaxTheme, requireWorkflowConfirmation, diffColors, compatibleRendering, webSearchProvider, fontTipDismissed, tabsHintDismissed, acknowledgedReleaseVersion, proactiveCompactionThreshold, autoDeleteSessionDays, autoInstall, notificationsDesktop ] as const satisfies readonly PersistedSettingDefinition[];
+const persistedSettingDefinitions = [theme, moduleSelection, enabledModuleSelection, allowPersistentProcesses, shellWriteGuard, foregroundBashHoldSeconds, showThinking, idleCompaction, writeSyntaxTheme, requireWorkflowConfirmation, diffColors, compatibleRendering, webSearchProvider, fontTipDismissed, tabsHintDismissed, acknowledgedReleaseVersion, proactiveCompactionThreshold, autoInstall, notificationsDesktop] as const satisfies readonly PersistedSettingDefinition[];
 export const PERSISTED_SETTING_DEFINITIONS: readonly PersistedSettingDefinition[] = persistedSettingDefinitions;
 export type PersistedSettingId = (typeof persistedSettingDefinitions)[number]["id"];
 
@@ -159,7 +158,6 @@ export const DEFINITION_OWNED_SCHEMA_FIELDS = {
   tabs_hint_dismissed: tabsHintDismissed.schema,
   acknowledged_release_version: acknowledgedReleaseVersion.schema,
   proactive_compaction_threshold: proactiveCompactionThreshold.schema,
-  auto_delete_session_days: autoDeleteSessionDays.schema,
   [autoInstallPath[0]]: Schema.Struct({ [autoInstallPath[1]]: autoInstall.schema }).pipe(Schema.withDecodingDefaultType(Effect.succeed({ [autoInstallPath[1]]: true }))),
   [webSearchProviderPath[0]]: Schema.Struct({ [webSearchProviderPath[1]]: webSearchProvider.schema }).pipe(Schema.withDecodingDefaultType(Effect.succeed({ [webSearchProviderPath[1]]: "chatgpt" as const }))),
   [notificationsDesktopPath[0]]: Schema.Struct({ [notificationsDesktopPath[1]]: notificationsDesktop.schema }).pipe(Schema.withDecodingDefaultType(Effect.succeed({ [notificationsDesktopPath[1]]: true }))),
@@ -170,7 +168,28 @@ const PROFILE_BOOLEAN_SETTING_DEFINITIONS = {
   gitAiAttribution: { key: "git_ai_attribution", defaultValue: false },
   allowTrainingRoutes: { key: "allow_training_routes", defaultValue: false },
 } as const;
-export const PROJECT_SHOW_BUILD_DEFAULT = false;
+/** The settings of one project (ARCH-RUNTIME-086), stored in the account
+ *  config under `projects.<canonical project root>`. A project that states no
+ *  value has the default; no account-wide value sits under it. */
+const PROJECT_SETTING_DEFINITIONS = {
+  showBuild: { key: "show_build", defaultValue: false },
+  autoDeleteSessionDays: { key: "auto_delete_session_days", defaultValue: 0 },
+} as const;
+export type ProjectSettingId = keyof typeof PROJECT_SETTING_DEFINITIONS;
+type ProjectSettingKey = (typeof PROJECT_SETTING_DEFINITIONS)[ProjectSettingId]["key"];
+
+export function projectSettingDefinition<Id extends ProjectSettingId>(id: Id): (typeof PROJECT_SETTING_DEFINITIONS)[Id] {
+  return PROJECT_SETTING_DEFINITIONS[id];
+}
+
+/** The project setting stored under `key` in a project's table, if any. */
+export function projectSettingIdOfKey(key: string): ProjectSettingId | undefined {
+  return Object.keys(PROJECT_SETTING_DEFINITIONS).filter(isProjectSettingId).find((id) => PROJECT_SETTING_DEFINITIONS[id].key === key);
+}
+
+function isProjectSettingId(id: string): id is ProjectSettingId {
+  return Object.hasOwn(PROJECT_SETTING_DEFINITIONS, id);
+}
 export type ProfileBooleanSettingId = keyof typeof PROFILE_BOOLEAN_SETTING_DEFINITIONS;
 export type ProfileBooleanSettingDefinition = (typeof PROFILE_BOOLEAN_SETTING_DEFINITIONS)[ProfileBooleanSettingId];
 
@@ -196,7 +215,7 @@ const RETAINED_CONFIG_SECTIONS = {
   budget: retained("budget", BudgetConfigSchema, "workflow budget", [{ mode: "next-request", path: [] }], "ui-safe"),
   workflow: retained("workflow", Schema.Struct({ max_attempts: described(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 })).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(50))), "The most attempts that one workflow run can make, when its file declares no guardrails.max_attempts.") }).pipe(Schema.withDecodingDefaultType(Effect.succeed({ max_attempts: 50 }))), "workflow", [{ mode: "next-request", path: [] }], "ui-safe"),
   auth: retained("auth", Schema.Struct({ project_profiles: described(Schema.Record(Schema.String, AuthProfileNameSchema).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "/workspace/project" })), "Auth profiles keyed by canonical project root.") }).pipe(Schema.withDecodingDefaultType(Effect.succeed({ project_profiles: {} }))), "auth project bindings", [{ mode: "replace-resource", path: [] }], "secret"),
-  projects: retained("projects", described(Schema.Record(Schema.String, Schema.Struct({ show_build: described(Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(PROJECT_SHOW_BUILD_DEFAULT))), "Show the build on this project's cards.") })).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "/workspace/project" })), "Project settings keyed by canonical project root."), "project settings", [{ mode: "live", path: [] }], "ui-safe"),
+  projects: retained("projects", described(Schema.Record(Schema.String, Schema.Struct({ show_build: described(Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(PROJECT_SETTING_DEFINITIONS.showBuild.defaultValue))), "Show the build on this project's cards."), auto_delete_session_days: described(NonNegativeInt.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(PROJECT_SETTING_DEFINITIONS.autoDeleteSessionDays.defaultValue))), "Permanently delete this project's chats that no one has used for this many days. 0 turns it off.") } satisfies { readonly [K in ProjectSettingKey]: SettingSchema })).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "/workspace/project" })), "Project settings keyed by canonical project root."), "project settings", [{ mode: "live", path: [] }], "ui-safe"),
   custom_providers: retained("custom_providers", described(Schema.Record(Schema.String, configProviderEntrySchema("custom provider")).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "acme" })), "Custom providers keyed by user-defined provider id."), "custom model providers", [{ mode: "replace-resource", path: [] }], "secret"),
   local_providers: retained("local_providers", described(Schema.Record(Schema.String, configProviderEntrySchema("local provider")).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({})), Schema.annotate({ exampleKey: "ollama" })), "Self-hosted OpenAI-compatible servers that take no API key, keyed by user-defined provider id."), "local model providers", [{ mode: "replace-resource", path: [] }], "secret"),
 } as const;
@@ -246,5 +265,4 @@ export const MODAL_SETTINGS_DEFAULTS = {
   compatibleRendering: compatibleRendering.reset,
   webSearchProvider: webSearchProvider.reset,
   proactiveCompactionThreshold: proactiveCompactionThreshold.reset,
-  autoDeleteSessionDays: autoDeleteSessionDays.reset,
 } as const;

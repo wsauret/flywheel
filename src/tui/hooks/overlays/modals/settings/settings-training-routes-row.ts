@@ -5,7 +5,7 @@ import { cycleRowActions, type SettingsRow } from "../../../../modals/settings/s
 
 interface TrainingRoutesRowInput {
   /** The catalog row this row presents. */
-  readonly row: Pick<SettingCatalogRow, "id" | "label" | "description">
+  readonly row: Pick<SettingCatalogRow, "id" | "label" | "description"> & { readonly scopeMark: Accessor<string | undefined> }
   readonly profileId: Accessor<string | undefined>
   readonly profileName: Accessor<string | undefined>
   readonly profilePendingReason: string
@@ -28,10 +28,10 @@ export function createTrainingRoutesRow(input: TrainingRoutesRowInput): Settings
     id: input.row.id,
     label: input.row.label,
     description: input.row.description,
+    scopeMark: input.row.scopeMark,
     value: () => {
       const current = enabled()
-      const profile = input.profileName()
-      return current === undefined || profile === undefined ? "N/A" : `${current ? "On" : "Off"} · ${profile}`
+      return current === undefined ? "N/A" : current ? "On" : "Off"
     },
     unavailableReason: () => {
       if (input.profileId() === undefined) return input.profilePendingReason

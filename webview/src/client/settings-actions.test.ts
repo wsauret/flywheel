@@ -175,7 +175,7 @@ function settingsActionsFixture(
 test("automatic deletion writes whole days with the published value as its expectation", async () => {
   const fixture = settingsActionsFixture({ kind: "committed", revision: 2 }, { ...nordSettings, autoDeleteSessionDays: 14 })
   assert.deepEqual(await fixture.actions.applySetting({ kind: "set-auto-delete-session-days", days: 14 }), { kind: "applied" })
-  assert.deepEqual(fixture.mutations, [{ type: "config.mutate", setting: { id: "autoDeleteSessionDays", expected: { kind: "value", value: 0 }, desired: 14 } }])
+  assert.deepEqual(fixture.mutations, [{ type: "config.mutate", target: { kind: "project" }, setting: { id: "autoDeleteSessionDays", expected: { kind: "value", value: 0 }, desired: 14 } }])
   assert.equal(fixture.settings().autoDeleteSessionDays, 14)
   assert.deepEqual(await fixture.actions.applySetting({ kind: "set-auto-delete-session-days", days: 14 }), { kind: "applied" })
   assert.equal(fixture.mutations.length, 1)

@@ -25,17 +25,18 @@ const snapshot = (overrides: Partial<RuntimeConfigSnapshot> = {}): RuntimeConfig
   ...overrides,
 })
 
-type RuntimeConfigOwnerInput = Omit<RuntimeConfigOwner, "revalidateUseTime" | "useTimeObserver" | "mutateProfileBoolean" | "mutateProjectShowBuild" | "mutateProfileProviderSetting" | "mutateModuleSetting" | "mutateSection" | "resetSettings" | "mutateProviderTables">
-  & Partial<Pick<RuntimeConfigOwner, "mutateProfileBoolean" | "mutateProjectShowBuild" | "mutateProfileProviderSetting" | "mutateModuleSetting">>
+type RuntimeConfigOwnerInput = Omit<RuntimeConfigOwner, "revalidateUseTime" | "useTimeObserver" | "mutateProfileBoolean" | "mutateProjectSetting" | "mutateProfileProviderSetting" | "mutateModuleSetting" | "mutateSection" | "resetSettings" | "mutateProviderTables" | "retireAccountAutoDelete">
+  & Partial<Pick<RuntimeConfigOwner, "mutateProfileBoolean" | "mutateProjectSetting" | "mutateProfileProviderSetting" | "mutateModuleSetting">>
 
 const completeOwner = (owner: RuntimeConfigOwnerInput): RuntimeConfigOwner => ({
   resetSettings: async () => { throw new Error("unused") },
   mutateModuleSetting: async () => { throw new Error("unused") },
   mutateSection: async () => { throw new Error("unused") },
   mutateProfileBoolean: async () => { throw new Error("unused") },
-  mutateProjectShowBuild: async () => { throw new Error("unused") },
+  mutateProjectSetting: async () => { throw new Error("unused") },
   mutateProfileProviderSetting: async () => { throw new Error("unused") },
   mutateProviderTables: async () => { throw new Error("unused") },
+  retireAccountAutoDelete: async () => { throw new Error("unused") },
   ...owner,
   revalidateUseTime: async () => { throw new Error("unused") },
   useTimeObserver: () => async () => { throw new Error("unused") },
@@ -46,7 +47,6 @@ describe("runtime config projection", () => {
     const config: FlywheelConfig = {
       ...structuredClone(CONFIG_DEFAULTS),
       theme: "midnight",
-      auto_delete_session_days: 14,
       auth: { project_profiles: { "/secret/project": "private-profile" } },
       custom_providers: { private: { base_url: "https://secret.example", models: ["private-model"] } },
       profiles: {
@@ -59,7 +59,6 @@ describe("runtime config projection", () => {
 
     expect(view.revision).toBe(4)
     expect(view.values.theme).toBe("midnight")
-    expect(view.values.autoDeleteSessionDays).toBe(14)
     const serialized = JSON.stringify(view)
     for (const sentinel of ["secret-source-identity", "/secret/project", "private-profile", "https://secret.example", "private-model", "nested-role-secret", "nested-profile-secret"]) {
       expect(serialized).not.toContain(sentinel)
@@ -244,8 +243,8 @@ describe("runtime config projection", () => {
     expect(calls).toEqual([["allowTrainingRoutes", "work", false, true]])
   })
 
-  test("resolves Show build for the attached project only and mutates only that project", async () => {
-    const other = { show_build: true }
+  test("resolves project settings for the attached project only and mutates only that project", async () => {
+    const other = { show_build: true, auto_delete_session_days: 7 }
     let current = snapshot({ config: { ...structuredClone(CONFIG_DEFAULTS), projects: { "/scratch/other": other } } })
     const calls: unknown[] = []
     const owner = completeOwner({
@@ -254,22 +253,48 @@ describe("runtime config projection", () => {
       subscribe: () => async () => {},
       subscribeAll: () => async () => {},
       mutate: async () => { throw new Error("workspace mutation must not run") },
-      mutateProjectShowBuild: async (...args): Promise<ConfigMutationResult> => {
+      mutateProjectSetting: async (...args): Promise<ConfigMutationResult> => {
         calls.push(args)
-        current = snapshot({ revision: 5, config: { ...current.config, projects: { ...current.config.projects, [args[0]]: { show_build: args[2] } } } })
+        const [settingId, projectRoot, , desired] = args
+        const attached = current.config.projects[projectRoot] ?? { show_build: false, auto_delete_session_days: 0 }
+        const next = settingId === "showBuild" ? { ...attached, show_build: Boolean(desired) } : { ...attached, auto_delete_session_days: Number(desired) }
+        current = snapshot({ revision: current.revision + 1, config: { ...current.config, projects: { ...current.config.projects, [projectRoot]: next } } })
         return { ok: true, snapshot: current, subscriberOutcome: { kind: "settled" } }
       },
       dispose: async () => {},
     })
     const patches: unknown[] = []
     const projection = createRuntimeConfigProjection({ owner, projectRoot: PROJECT, publish: (patch) => { patches.push(patch) } })
-    expect(projection.view().values.showBuild).toBe(false)
+    expect(projection.view().values).toMatchObject({ showBuild: false, autoDeleteSessionDays: 0 })
     const result = await projection.mutate({ type: "config.mutate", target: { kind: "project" }, setting: { id: "showBuild", expected: { kind: "absent" }, desired: true } })
     expect(result).toEqual({ kind: "committed", revision: 5 })
-    expect(calls).toEqual([[PROJECT, false, true]])
-    expect(patches).toHaveLength(1)
-    expect(patches[0]).toMatchObject({ payload: { kind: "config.changed", config: { revision: 5, values: { showBuild: true } } } })
-    expect(JSON.stringify(patches[0])).not.toContain("/scratch/other")
+    const days = await projection.mutate({ type: "config.mutate", target: { kind: "project" }, setting: { id: "autoDeleteSessionDays", expected: { kind: "absent" }, desired: 14 } })
+    expect(days).toEqual({ kind: "committed", revision: 6 })
+    expect(calls).toEqual([["showBuild", PROJECT, false, true], ["autoDeleteSessionDays", PROJECT, 0, 14]])
+    expect(patches).toHaveLength(2)
+    expect(patches[1]).toMatchObject({ payload: { kind: "config.changed", config: { revision: 6, values: { showBuild: true, autoDeleteSessionDays: 14 } } } })
+    expect(JSON.stringify(patches)).not.toContain("/scratch/other")
+  })
+
+  test("reports an invalid project value on that project's row only, while its last valid value stays in force", async () => {
+    const configPath = join(temporaryDirectory("config-project-diagnostic-"), "flywheel.toml")
+    const table = (days: number) => `[projects.${JSON.stringify(PROJECT)}]\nauto_delete_session_days = ${days}\n`
+    writeFileSync(configPath, table(1))
+    const owner = await createRuntimeConfigOwner({ configPath, watch: false, env: {} })
+    const noop = () => {}
+    const attached = createRuntimeConfigProjection({ owner, projectRoot: PROJECT, publish: noop })
+    const other = createRuntimeConfigProjection({ owner, projectRoot: "/scratch/other", publish: noop })
+    try {
+      writeFileSync(configPath, table(-1))
+      const view = await attached.refresh()
+      expect(view.values.autoDeleteSessionDays).toBe(1)
+      expect(view.diagnostics).toEqual([{ kind: "setting", settingId: "autoDeleteSessionDays", reason: "invalid-value" }])
+      expect(other.view().diagnostics).toEqual([])
+    } finally {
+      await attached.dispose()
+      await other.dispose()
+      await owner.dispose()
+    }
   })
 
   test("config.reset persists common defaults in one publication and preserves unrelated settings", async () => {
