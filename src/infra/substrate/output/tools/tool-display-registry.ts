@@ -12,7 +12,7 @@
 
 import { canonicalize } from "../../../providers/canonical-name.js";
 import type { ToolAction } from "../../../definitions/workflow/workflow-types.js";
-import { sanitizePresentationText } from "../control-characters.js";
+import { sanitizePresentationBody, sanitizePresentationText } from "../control-characters.js";
 import { isRecord } from "../../../guards/record.js";
 import { isHandoffPath } from "../../../platform/files/paths.js";
 import { buildDisplay, defaultDetailFromInput } from "./build-display.js";
@@ -145,10 +145,8 @@ export function targetSessionField(toolName: string, input: unknown): { readonly
  *  placed row has one. */
 function resolveToolPresentation(toolName: string, input: unknown, executionCwd: string, context?: ToolPresentationContext): ToolPresentation {
   const record = isRecord(input) ? input : {};
-  const resolved = resolvePresentationIfReady(toolName, input, executionCwd, context)
+  return resolvePresentationIfReady(toolName, input, executionCwd, context)
     ?? { name: sanitizePresentationText(getToolDisplayName(toolName, record)), detail: "" };
-  const summary = getToolDisplay(toolName).summary?.(record);
-  return summary === undefined ? resolved : { ...resolved, summary };
 }
 
 /** Derive a transcript row and its workflow sentence from the same invocation. */
@@ -173,8 +171,13 @@ function resolvePresentationIfReady(toolName: string, input: unknown, executionC
   return detail ? sanitizePresentation({ name: getToolDisplayName(toolName, record), detail }) : null;
 }
 
-function sanitizePresentation(presentation: ToolPresentation): ToolPresentation {
-  return { name: sanitizePresentationText(presentation.name), detail: sanitizePresentationText(presentation.detail) };
+/** A detail under a summary is what opening the row shows (PI-INTERACTION-198),
+ *  so it keeps its line breaks and indentation; a detail that heads its row
+ *  reads as one line. */
+function sanitizePresentation({ name, detail, summary }: ToolPresentation): ToolPresentation {
+  return summary === undefined
+    ? { name: sanitizePresentationText(name), detail: sanitizePresentationText(detail) }
+    : { name: sanitizePresentationText(name), detail: sanitizePresentationBody(detail), summary: sanitizePresentationText(summary) };
 }
 
 /** An unregistered tool by its server and tool name, such as `linear.get_issue`. */

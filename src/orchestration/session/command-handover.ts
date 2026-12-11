@@ -41,6 +41,10 @@ export type CommandHandoverRow = {
   readonly parentToolUseId?: string
   readonly modelRequestId?: string
   readonly description: string
+  /** The summary its agent wrote for the command (PI-AGENT-158), which the
+   *  successor keeps for its rows. A row written before summaries existed has
+   *  no key, and its command is named by its text, so it needs no conversion. */
+  readonly summary?: string
   readonly privateCopyHome?: string
   readonly logPath: string
   readonly recordPath: string
@@ -67,7 +71,7 @@ export interface StoredCommandHandover {
 }
 
 const REQUIRED_TEXT = ["handoffId", "sessionId", "conversationId", "processId", "description", "logPath", "recordPath", "channel", "token"] as const
-const OPTIONAL_TEXT = ["toolUseId", "parentToolUseId", "modelRequestId", "privateCopyHome"] as const
+const OPTIONAL_TEXT = ["toolUseId", "parentToolUseId", "modelRequestId", "summary", "privateCopyHome"] as const
 const KNOWN_KEYS: ReadonlySet<string> = new Set(["version", ...REQUIRED_TEXT, ...OPTIONAL_TEXT, "pid", "startedAtMs", "deadlineAtMs", "kept", "watch"])
 
 /** Records that the command the row names is being handed to the next build,
@@ -221,6 +225,7 @@ export function decodeCommandHandover(record: InFlightRecord, sessionId: string)
   const toolUseId = text("toolUseId")
   const parentToolUseId = text("parentToolUseId")
   const modelRequestId = text("modelRequestId")
+  const summary = text("summary")
   const privateCopyHome = text("privateCopyHome")
   return {
     version: 1,
@@ -232,6 +237,7 @@ export function decodeCommandHandover(record: InFlightRecord, sessionId: string)
     ...(parentToolUseId === undefined ? {} : { parentToolUseId }),
     ...(modelRequestId === undefined ? {} : { modelRequestId }),
     description,
+    ...(summary === undefined ? {} : { summary }),
     ...(privateCopyHome === undefined ? {} : { privateCopyHome }),
     logPath,
     recordPath,

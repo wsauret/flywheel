@@ -43,12 +43,13 @@ function requiredInputs(schema: RuntimeTool["inputSchema"]): string {
 }
 
 /** `tool` in its short form with `summary` as its one line. Its guidelines and examples leave the system prompt and
- *  render only in its contract. */
+ *  render only in its contract. The line and the contract state the advertised schema, which can require more than
+ *  validation does, as the shell's summary is (ARCH-TOOLS-063); dispatch validates against the accepting schema. */
 export function shortFormTool<Tool extends AdvertisedTool>(tool: Tool, summary: string): Tool {
   const schema = tool.inputValidationSchema ?? tool.inputSchema;
   return {
     ...tool,
-    description: `${summary}${requiredInputs(schema)} ${CONTRACT_HINT}`,
+    description: `${summary}${requiredInputs(tool.inputSchema)} ${CONTRACT_HINT}`,
     promptGuidelines: undefined,
     livePromptGuidelines: undefined,
     promptExamples: undefined,
@@ -56,6 +57,6 @@ export function shortFormTool<Tool extends AdvertisedTool>(tool: Tool, summary: 
     inputSchema: SHORT_FORM_SCHEMA,
     inputValidationSchema: schema,
     shortForm: true,
-    contract: () => renderContract(tool, schema),
+    contract: () => renderContract(tool, tool.inputSchema),
   };
 }

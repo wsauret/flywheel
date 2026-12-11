@@ -55,8 +55,8 @@ const EMPTY: TranscriptWindowProjection = {
 
 /** The composable unit: fold and present ONE contiguous slice of the window.
  *  `sliceStart` is the slice's offset inside the window's block list; the
- *  predecessor block and row seed the shared fold exactly as a whole-window
- *  pass would have seen them, so a prefix projection
+ *  predecessor row seeds the shared fold exactly as a whole-window pass would
+ *  have seen it, so a prefix projection
  *  concatenated with a suffix projection equals the whole-window projection
  *  whenever the seam never splits a stretch of tool work. */
 interface SliceProjection {
@@ -75,10 +75,9 @@ function projectSlice(
   sliceEnd: number,
   windowStart: number,
   showThinking: boolean | undefined,
-  predecessorBlock: FrontendOutputBlock | null,
   predecessorRow: TranscriptRow | null,
 ): SliceProjection {
-  const terminal = terminalTranscript(blocks.slice(sliceStart, sliceEnd), showThinking, { startBlockIndex: windowStart + sliceStart, predecessorBlock, predecessorRow })
+  const terminal = terminalTranscript(blocks.slice(sliceStart, sliceEnd), showThinking, { startBlockIndex: windowStart + sliceStart, predecessorRow })
   const { model } = terminal
   return {
     timelineBlocks: [...terminal.timelineBlocks],
@@ -150,12 +149,12 @@ export function createTranscriptWindowProjector(): (snapshot: TranscriptSnapshot
           windowStart,
           seedEpoch: snapshot.seedEpoch,
           prefixBlocks: blocks.slice(0, boundary),
-          prefix: projectSlice(blocks, 0, boundary, windowStart, showThinking, null, null),
+          prefix: projectSlice(blocks, 0, boundary, windowStart, showThinking, null),
         }
         : null
     } else if (cached && boundary > cached.prefixBlocks.length) {
       const from = cached.prefixBlocks.length
-      const extension = projectSlice(blocks, from, boundary, windowStart, showThinking, blocks[from - 1] ?? null, cached.prefix.lastRow)
+      const extension = projectSlice(blocks, from, boundary, windowStart, showThinking, cached.prefix.lastRow)
       cached.prefix.timelineBlocks.push(...extension.timelineBlocks)
       cached.prefix.hasBoundaryBefore.push(...extension.hasBoundaryBefore)
       cached.prefix.timelineBlockIndices.push(...extension.timelineBlockIndices)
@@ -167,7 +166,7 @@ export function createTranscriptWindowProjector(): (snapshot: TranscriptSnapshot
 
     const prefix = cached?.prefix
     const from = cached?.prefixBlocks.length ?? 0
-    const suffix = projectSlice(blocks, from, blocks.length, windowStart, showThinking, blocks[from - 1] ?? null, prefix?.lastRow ?? null)
+    const suffix = projectSlice(blocks, from, blocks.length, windowStart, showThinking, prefix?.lastRow ?? null)
     const previous = last !== null && last.prefixEpoch === prefixEpoch && last.prefixLength === from ? last : null
     const field = <K extends keyof TranscriptWindowProjection>(key: K): TranscriptWindowProjection[K] => {
       if (previous && sameItems(previous.suffix[key], suffix[key])) return previous.result[key]

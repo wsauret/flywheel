@@ -200,7 +200,7 @@ When a conversation continues with a model that has a different tool contract, F
 
 ## PI-AGENT-017: Shell changes remain inspectable
 
-When an agent declares that a shell command mutates files, Flywheel shows its changes as file tool changes. A created file reads as a write, and a changed or deleted file reads as an edit. While the command's input arrives and while it runs, its row reads as an edit with one line saying a bash command is running, without the command text. When it settles without landed changes, its row reads as the shell command it ran. Changes of a shell command not declared as mutating never show as file writes or edits, and never join the session's changes.
+When an agent declares that a shell command mutates files, Flywheel shows its changes as file tool changes. A created file reads as a write, and a changed or deleted file reads as an edit. While its input arrives and it runs, its row reads as an edit and shows its summary, or that a bash command is running, never the command text. When it settles without landed changes, its row reads as the shell command it ran. Changes of a shell command not declared as mutating never show as file writes or edits, and never join the session's changes.
 
 ## PI-AGENT-065: A mutating command captures only its own changes
 
@@ -320,7 +320,15 @@ Every agent wait on managed work, including background commands, subagents, and 
 
 ## PI-AGENT-136: A watch delivers a command's output while it runs
 
-An agent can start a background command as a watch. Each line it writes reaches the agent while it runs and wakes the agent as a completion does. Lines written close together arrive as one event, and oversized ones are cut. A source that writes too fast loses events and is then stopped. A watch ends after five minutes, or up to one hour when the agent says so. While its chat is interrupted or waits on the person or on capacity, it holds its lines and delivers them afterwards. The transcript shows each event and how the watch ended.
+An agent can start a background command as a watch. Each line it writes reaches the agent while it runs and wakes the agent as a completion does. Lines written close together arrive as one event, and oversized ones are cut. A source that writes too fast loses events and is then stopped. A watch ends after five minutes, or up to one hour when the agent says so. While its chat is interrupted or waits on the person or on capacity, it holds its lines and delivers them afterwards.
+
+## PI-AGENT-159: The transcript shows a watch by its summary
+
+The transcript names each watch by its command's summary. Each event shows as one line with the count of its new lines, and opening it shows those lines. A last row shows how the watch ended. A watch without a summary is named by its command.
+
+## PI-AGENT-158: An agent says what each shell command is for
+
+Every shell command carries a short summary that its agent writes before the command. The summary says what the command is for, in a few words that start with a verb. Flywheel never refuses a command because its summary is missing.
 
 ## PI-AGENT-081: A parent reads its child's progress without waking it
 

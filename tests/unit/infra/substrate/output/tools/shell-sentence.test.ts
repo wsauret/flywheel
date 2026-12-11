@@ -2,6 +2,8 @@ import { expect, it } from "bun:test"
 import { ShellDetailStream } from "../../../../../../src/infra/substrate/output/tools/detail-helpers.js"
 import { bashDisplay } from "../../../../../../src/infra/substrate/output/tools/displays/bash.js"
 import { ShellSentenceFold } from "../../../../../../src/infra/substrate/output/tools/shell-sentence.js"
+import { resolveToolRowPresentation } from "../../../../../../src/infra/substrate/output/tools/tool-display-registry.js"
+import { newestCall } from "../../../../../../src/infra/substrate/output/newest-call.js"
 
 const CWD = "/workspace"
 
@@ -138,4 +140,16 @@ it.each([
   for (const char of command) fold.add(stream.advance(char).complete)
   fold.add(stream.finish().complete)
   expect(fold.sentence()).toEqual(shellSentence(command))
+})
+
+// PI-INTERACTION-198: the activity line of a subagent or workflow card names a summarized command by its summary,
+// and landed files of a mutating command still name it.
+it("names a summarized command's activity by its summary, and a mutation's landed files over it", () => {
+  const row = resolveToolRowPresentation("bash", { summary: "Check CI status for PR 5576", command: "gh pr checks 5576" }, CWD)
+  expect(row.sentence).toEqual({ name: "Check", detail: "CI status for PR 5576" })
+  expect(resolveToolRowPresentation("bash", { summary: "Rebuild", command: "make" }, CWD).sentence).toEqual({ name: "Rebuild", detail: "" })
+  const block = { kind: "tool" as const, id: "call", name: "bash", status: "completed" as const, timestamp: 1, ...row }
+  expect(newestCall([block])).toEqual({ name: "Check", detail: "CI status for PR 5576" })
+  const evidence = { version: 2 as const, manifest: { version: 1 as const, root: "a".repeat(64), bytes: 1, entries: 1 }, applied: 1, retainedFiles: 1, omissions: 0, notApplied: 0, added: 0, modified: 1, removed: 0, addedLines: 1, removedLines: 1, conflictMarkers: 0, samples: [{ kind: "applied" as const, path: "src/a.ts" }] }
+  expect(newestCall([{ ...block, declaresMutation: true, mutationEvidence: evidence }])).toEqual({ name: "Edited", detail: "a.ts" })
 })

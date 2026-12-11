@@ -149,6 +149,7 @@ async function handOverCommand(host: CommandHandoverScope, handoffId: string, co
         ...(command.meta.parentToolUseId === undefined ? {} : { parentToolUseId: command.meta.parentToolUseId }),
         ...(command.meta.modelRequestId === undefined ? {} : { modelRequestId: command.meta.modelRequestId }),
         description: command.meta.description,
+        ...(command.meta.summary === undefined ? {} : { summary: command.meta.summary }),
         ...(privateCopyHome === undefined ? {} : { privateCopyHome }),
         logPath: command.logPath,
         recordPath: handover.recordPath,
@@ -339,6 +340,7 @@ export function handedOverCommandInput(host: CommandHandoverScope, row: CommandH
   return {
     processId: row.processId,
     description: row.description,
+    ...(row.summary === undefined ? {} : { summary: row.summary }),
     logPath: row.logPath,
     startedAtMs: row.startedAtMs,
     ...(row.deadlineAtMs === undefined ? {} : { deadlineAtMs: row.deadlineAtMs }),

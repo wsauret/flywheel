@@ -23,6 +23,7 @@ import { DEFAULT_EXECUTION_OUTPUT_THROTTLE_MS, POST_EXIT_DRAIN_GRACE_MS } from "
 import { createToolEnvironmentFactory, refuseBackgroundCommand, runPersistentCommand } from "./shell-environment.js";
 import { runInPrivateCopy, type MutationExecution } from "./private-copy/bash-project-mutation.js";
 import { WATCH_DEFAULT_DEADLINE_SEC } from "./execution/watch-stream.js";
+import { normalizeShellSummary } from "../../../../infra/substrate/output/tools/shell-summary.js";
 
 
 
@@ -231,7 +232,7 @@ export function createBashDefinition(options: BashAdvertisement & {
   // input object to `executionPolicy` and then to `execute`, and an entry lives only as long as that object.
   const resolvedCommands = new WeakMap<Readonly<RuntimeToolInput>, ResolvedShellCommands>();
 
-  async function runCommandInner(command: string, background: boolean, persistence: "required" | "when-admitted" | false, context: ToolContext, timeoutSec: number | undefined, raw: boolean, mutates: boolean, resolved: ResolvedShellCommands | undefined, watch = false): Promise<ToolResult> {
+  async function runCommandInner(command: string, summary: string | undefined, background: boolean, persistence: "required" | "when-admitted" | false, context: ToolContext, timeoutSec: number | undefined, raw: boolean, mutates: boolean, resolved: ResolvedShellCommands | undefined, watch = false): Promise<ToolResult> {
     if (context.signal?.aborted) {
       return { content: "The bash invocation was aborted before it started. The signal was already triggered; likely the user interrupted the previous turn. Wait for the user's next instruction before retrying.", outcome: "interrupted" };
     }
@@ -283,6 +284,7 @@ export function createBashDefinition(options: BashAdvertisement & {
     const env = await toolEnvironment(context);
     const execution = {
       command,
+      ...(summary === undefined ? {} : { summary }),
       context,
       spawnOwned,
       env,
@@ -320,7 +322,7 @@ export function createBashDefinition(options: BashAdvertisement & {
     ...advertisedBashTool(options),
     async execute(input: BashInput, context: ToolContext) {
       if (typeof input.command !== "string" || input.command.trim().length === 0) {
-        return { content: "bash was called without a 'command' string. Provide the shell command you want to run as the 'command' parameter, e.g. { command: \"bun run test\" }.", outcome: "error" };
+        return { content: "bash was called without a 'command' string. Provide the shell command you want to run as the 'command' parameter, after a 'summary' of what it is for, e.g. { summary: \"Run the unit tests\", command: \"bun run test\" }.", outcome: "error" };
       }
       const mutates = input.mutates === true;
       if (mutates && readOnly) return { content: "Error: this agent is read-only and may not change project files, so it cannot run a command with 'mutates=true'.", outcome: "error" };
@@ -338,7 +340,8 @@ export function createBashDefinition(options: BashAdvertisement & {
       if (persistent && !persistentProcesses) return unavailableInput("persist_after_exit");
       if (background && backgroundRefusal !== undefined) return unavailableInput(watch ? "watch" : "background", backgroundRefusal);
       const effectiveContext = { ...context, executionCwd: bashCommandCwd(input, context.executionCwd) };
-      return runCommandInner(input.command, background, persistent ? "required" : false, effectiveContext, watch ? timeout ?? WATCH_DEFAULT_DEADLINE_SEC : timeout, input.raw_output === true, mutates, resolvedCommands.get(input), watch);
+      // The summary is never a reason to refuse a call (PI-AGENT-158): a call without a usable one runs as written.
+      return runCommandInner(input.command, normalizeShellSummary(input.summary), background, persistent ? "required" : false, effectiveContext, watch ? timeout ?? WATCH_DEFAULT_DEADLINE_SEC : timeout, input.raw_output === true, mutates, resolvedCommands.get(input), watch);
     },
     async executionPolicy(input, context) {
       const shellCommand = bashShellCommand(input, context.executionCwd);

@@ -5,6 +5,7 @@ import { isAgentInFlight, type AnyBlock } from "../../../../infra/substrate/even
 import { terminateWorker } from "../../../../infra/process/workers/worker-termination.js"
 import { blockIdentity } from "../../../../protocol/transcript/block-identity.js"
 import { compileFind, TRANSCRIPT_FIND_LIMIT } from "../../../../protocol/transcript/transcript-find.js"
+import { watchRowView } from "../../../../protocol/client/chat/transcript/transcript-model.js"
 import type { TranscriptFindMatch, TranscriptFindRequest, TranscriptFindResult } from "../../../../protocol/transcript/transcript-protocol-types.js"
 import type { IndexedBlockReader } from "../../../session/conversation/transcript/branch-history-builder.js"
 
@@ -136,16 +137,21 @@ function isSettled(block: AnyBlock): boolean {
 
 /** The words a reader sees in one block, one field per line so that no match
  *  spans two fields. A queued message is not sent yet, and the operations of
- *  an agent card belong to the agent's own transcript. */
+ *  an agent card belong to the agent's own transcript. A watch row is found
+ *  by its label, as every client shows it, and by all of its lines. */
 function searchableText(block: AnyBlock, includeThinking: boolean): string {
   switch (block.kind) {
     case "text": return block.content
     case "thinking": return includeThinking ? block.content : ""
     case "userMessage": return block.pending ? "" : joinFields([block.content, block.from?.personWords])
-    case "tool": return joinFields([block.presentation.name, block.presentation.detail, block.invocationBody?.content, block.content, block.diff])
+    case "tool": return joinFields([block.presentation.name, block.presentation.summary, block.presentation.detail, block.invocationBody?.content, block.content, block.diff])
     case "agentGroup": return joinFields([block.label, block.description])
     case "question": return joinFields(block.questions.flatMap((entry) => [entry.header, entry.question, ...entry.choices.map((choice) => choice.label)]).concat(Object.values(block.answers ?? {})))
-    case "system": return block.message
+    case "system": {
+      if (block.watch === undefined) return block.message
+      const view = watchRowView({ watch: block.watch, message: block.message }, true)
+      return joinFields([view.label, view.counts, view.ending, ...view.lines])
+    }
     case "divider": return block.label
     case "degraded": return block.notice
   }

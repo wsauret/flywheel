@@ -196,8 +196,9 @@ export function shellCommandDisplay(command: string, executionCwd: string): Shel
 
 export function shellDetail(input: ToolInput, executionCwd: string): string | null {
   const cmd = strField(input, "command");
-  // Multiline commands (heredoc scripts, inline python) keep their linebreaks;
-  // the row renderer hard-breaks on them with a hanging indent.
+  // Multiline commands (heredoc scripts, inline python) keep their linebreaks
+  // here. The presentation keeps them only under a summary, where an opened
+  // row shows the command as a body; a detail that heads its row reads as one line.
   return cmd ? shellCommandDisplay(cmd, executionCwd).detail || null : null;
 }
 

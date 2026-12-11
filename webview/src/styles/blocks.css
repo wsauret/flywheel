@@ -171,6 +171,18 @@
 .block.system.watch .watch-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .block.system.watch .watch-text { font-family: var(--fw-font-mono); color: var(--fw-fg); white-space: pre-wrap; overflow-wrap: anywhere; }
 .block.system.watch .watch-summary { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* A summarized watch row heads with one disclosure line, as a tool row does:
+   its chevron or dot stands on the marker rail in place of the block's dot,
+   its summary alone shortens, and its counts never do. Event and end rows
+   share this one rule. */
+.block.system.watch:has(> .watch-head)::before { content: none; }
+.block.system.watch .watch-head {
+  margin-left: calc(-1 * var(--fw-gutter));
+  width: calc(100% + var(--fw-gutter));
+  color: var(--fw-fg-muted);
+}
+.block.system.watch .watch-head-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.block.system.watch .watch-counts { flex: 0 0 auto; white-space: pre; margin-left: calc(-1 * var(--fw-s2)); }
 .block.assistant::before,
 .block.system::before {
   content: "";
@@ -298,6 +310,10 @@
   white-space: nowrap;
   min-width: 0;
 }
+/* A shell row's summary is prose that stands in for its command (PI-INTERACTION-198). */
+.tool-detail.tool-summary { font-family: var(--fw-font); }
+/* The command that an opened row shows above its output keeps its lines and wraps inside the row. */
+pre.code.tool-command { white-space: pre-wrap; overflow-wrap: anywhere; }
 .exit-code { color: var(--fw-error); font-size: var(--fw-text-xs); margin-left: auto; flex: 0 0 auto; }
 /* Tight children reserve their metadata slot so reveal never shifts a detail. */
 .tool.compact .disclosure { align-items: flex-start; }

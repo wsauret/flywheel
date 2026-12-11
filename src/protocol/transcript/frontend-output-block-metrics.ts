@@ -19,7 +19,7 @@ export function frontendOutputBlockBytes(block: FrontendOutputBlock): number {
     case "degraded":
       return frontendUtf8Bytes(block.notice) + frontendUtf8Bytes(block.eventType) + 64
     case "tool":
-      return frontendUtf8Bytes(block.name) + frontendUtf8Bytes(block.presentation.name) + frontendUtf8Bytes(block.presentation.detail) + (block.invocationBody ? frontendUtf8Bytes(block.invocationBody.content) : 0) + (block.content ? frontendUtf8Bytes(block.content) : 0) + (block.diff ? frontendUtf8Bytes(block.diff) : 0) + 128
+      return frontendUtf8Bytes(block.name) + frontendUtf8Bytes(block.presentation.name) + frontendUtf8Bytes(block.presentation.detail) + (block.presentation.summary ? frontendUtf8Bytes(block.presentation.summary) : 0) + (block.invocationBody ? frontendUtf8Bytes(block.invocationBody.content) : 0) + (block.content ? frontendUtf8Bytes(block.content) : 0) + (block.diff ? frontendUtf8Bytes(block.diff) : 0) + 128
     case "agentGroup":
       return block.label.length + block.description.length + (block.status === "error" ? block.failure.title.length + block.failure.message.length + block.failure.guidance.length + (block.failure.detail?.length ?? 0) : 0) + block.children.reduce((sum, child) => sum + frontendOutputBlockBytes(child), 128)
     case "question":

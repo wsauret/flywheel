@@ -23,7 +23,7 @@ import { chunkDisplayWidth, wrapToolRowChunks } from "./tool-row-wrap.js"
 import { processControlChunks, processorWaitChunks, rowProcessControl, rowWaitsForProcessor, type RowProcessControl, type RowProcessControls } from "../stop-affordance.js"
 import { LIVE_EXECUTION_OUTPUT_TAIL_LIMIT, tailExecutionOutputLines, type ToolRenderEntry } from "../tool-entry-helpers.js"
 import { syntaxBodyStyledText } from "@tui/components/syntax-code.js"
-import { fileChangeDetail, isShellMutationRunning, rowPresentation } from "../../../../protocol/client/chat/transcript/file-change-body.js"
+import { disclosedCommand, fileChangeDetail, isShellMutationRunning, rowPresentation } from "../../../../protocol/client/chat/transcript/file-change-body.js"
 import { splitLines } from "../markdown/format-token.js"
 
 const BULLET = "•"
@@ -82,6 +82,8 @@ export function ToolRow(props: ToolRowProps) {
   const active = () => props.live === true || activeProcessControl() !== undefined
   const presentation = createMemo(() => rowPresentation(props.tool, active()))
   const runningLine = () => isShellMutationRunning(props.tool, active())
+  // A row that shows its call's summary shows the command it hides when it opens (PI-INTERACTION-198).
+  const command = createMemo(() => props.hideOutput ? undefined : disclosedCommand(props.tool))
   const liveExecutionOutput = createMemo(() => {
     if (props.tool.status === "streaming") return undefined
     return props.streamingToolText?.[props.tool.id]?.content
@@ -101,7 +103,7 @@ export function ToolRow(props: ToolRowProps) {
   const hasDisclosureInvocationBody = () => props.tool.invocationBody?.presentation === "disclosure"
     || (props.tool.name === "message_session" && remoteInvocationOmitted() > 0)
   const hasInlineInvocationBody = () => hasInvocationBody() && !hasDisclosureInvocationBody()
-  const hasExpandableOutput = createMemo(() => !props.hideOutput && (hasDisclosureInvocationBody() || ((action() === "shell_exec" || props.tool.runCategoryOverride === "execute") && (outputDisplay().lines.length > 0 || remoteContentOmitted() > 0))))
+  const hasExpandableOutput = createMemo(() => !props.hideOutput && (hasDisclosureInvocationBody() || command() !== undefined || ((action() === "shell_exec" || props.tool.runCategoryOverride === "execute") && (outputDisplay().lines.length > 0 || remoteContentOmitted() > 0))))
   // Disclosure lives in the transcript-scoped store (see block-disclosure.ts):
   // virtualization unmounts far rows, and a remounted row must restore the
   // output the user left disclosed.
@@ -248,19 +250,28 @@ export function ToolRow(props: ToolRowProps) {
   // One renderable for the whole expanded body: per-line elements would be
   // torn down and rebuilt on every live update (the tail window slides, so
   // every line changes), which saturates layout at streaming rates.
+  /** Each logical body line wrapped under the output rail. The prefix is
+   *  cloned per line: one TextChunk instance must not repeat in a
+   *  StyledText, and wrapToolRowChunks spreads the prefix uncloned. */
+  const wrapBodyLines = (lines: readonly TextChunk[][]): TextChunk[][] => {
+    const avail = Math.max(0, props.availWidth - (props.padLeft ?? 1))
+    return lines.map((line) => wrapToolRowChunks(outputPrefixChunks().map((chunk) => ({ ...chunk })), line, avail, continuationChunks()))
+  }
+  // The command a summary stands in for formats only while the row is open
+  // and when the command changes, never on an update of the output tail.
+  const commandLines = createMemo(() => {
+    const shown = command()
+    return shown === undefined || !outputExpanded() ? [] : wrapBodyLines(splitLines(toolDetailChunks({ ...props.tool, presentation: { name: "", detail: shown } }, theme, undefined, undefined)))
+  })
   const outputContent = createMemo(() => {
     const disclosedInvocation = hasDisclosureInvocationBody() ? props.tool.invocationBody : undefined
     const lines = disclosedInvocation
-      ? splitLines(syntaxBodyStyledText({ content: disclosedInvocation.content, filetype: disclosedInvocation.filetype, theme, colors: isWrite() ? themeCtx.writeSyntaxColors : undefined }).chunks)
-      : outputDisplay().lines.map(line => line ? [stFg(theme.textMuted)(line)] : [])
-    const avail = Math.max(0, props.availWidth - (props.padLeft ?? 1))
+      ? wrapBodyLines(splitLines(syntaxBodyStyledText({ content: disclosedInvocation.content, filetype: disclosedInvocation.filetype, theme, colors: isWrite() ? themeCtx.writeSyntaxColors : undefined }).chunks))
+      : [...commandLines(), ...wrapBodyLines(outputDisplay().lines.map(line => line ? [stFg(theme.textMuted)(line)] : []))]
     const chunks: TextChunk[] = []
     for (const line of lines) {
       if (chunks.length > 0) chunks.push({ __isChunk: true, text: "\n" })
-      // Clone the prefix per line: one TextChunk instance must not repeat in
-      // a StyledText, and wrapToolRowChunks spreads the prefix uncloned.
-      const prefix = outputPrefixChunks().map((chunk) => ({ ...chunk }))
-      chunks.push(...wrapToolRowChunks(prefix, line, avail, continuationChunks()))
+      chunks.push(...line)
     }
     return new StyledText(chunks)
   })
@@ -357,8 +368,10 @@ function toolBodyChunks(
   state: { interrupted: boolean; runningLine: boolean; expandable: boolean; expanded: boolean; hovered: boolean; linkUri: string | undefined },
   detailFallback: string | undefined,
 ) {
-  // A running shell mutation's detail is a status line, not a command to highlight.
-  const detail = state.runningLine ? [stFg(theme.text)(tool.presentation.detail)] : toolDetailChunks(tool, theme, state.linkUri, detailFallback)
+  // A running shell mutation's detail is a status line, and a summary shown in
+  // place of a command is plain words: neither is a command to highlight.
+  const plain = tool.presentation.summary ?? (state.runningLine ? tool.presentation.detail : undefined)
+  const detail = plain !== undefined ? [stFg(theme.text)(plain)] : toolDetailChunks(tool, theme, state.linkUri, detailFallback)
   const status: TextChunk[] = []
   appendToolExitAndError(status, tool, theme)
   const suffix = state.interrupted ? interruptedToolChunks(status, theme, state) : disclosureToolChunks(status, theme, state)

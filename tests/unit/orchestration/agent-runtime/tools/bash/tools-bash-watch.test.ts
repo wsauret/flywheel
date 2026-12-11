@@ -43,7 +43,7 @@ interface Delivered { readonly text: string; readonly key: string | undefined }
 
 /** One watch launched through the bash tool, with a log the test writes and a
  *  container the test ends. */
-async function launchWatch(input: { readonly timeout?: number; readonly holds?: () => boolean; readonly command?: string } = {}) {
+async function launchWatch(input: { readonly timeout?: number; readonly holds?: () => boolean; readonly command?: string; readonly summary?: unknown } = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "agent-tools-watch-"));
   directories.push(directory);
   const delivered: Delivered[] = [];
@@ -79,7 +79,7 @@ async function launchWatch(input: { readonly timeout?: number; readonly holds?: 
     },
   }));
   const result = await def.execute(
-    { command: input.command ?? "tail -f app.log | grep --line-buffered ERROR", watch: true, ...(input.timeout === undefined ? {} : { timeout: input.timeout }) },
+    { ...(input.summary === undefined ? {} : { summary: input.summary }), command: input.command ?? "tail -f app.log | grep --line-buffered ERROR", watch: true, ...(input.timeout === undefined ? {} : { timeout: input.timeout }) },
     makeContext({ capabilityAccess: capabilityAccessHolding(["background-commands"]), executionCwd: directory, toolUseId: "toolu_watch", spawnOwned: spawn.spawnOwned }),
   );
   const processId = registry.processRecords()[0]?.id ?? "";
@@ -102,7 +102,7 @@ describe("bash watch", () => {
     expect(first.key).toBe(`watch:${watch.processId}:26`);
     expect(first.text).toContain("<watch_event>");
     expect(first.text).toContain("ERROR one &lt;tag&gt;");
-    expect(watchNoticeRow([first.key!], first.text)?.text).toBe("ERROR one <tag>\nERROR two");
+    expect(watchNoticeRow([first.key!], first.text)).toEqual({ watch: { processId: watch.processId, description: "tail -f app.log | grep --line-buffered ERROR", kind: "event" }, text: "ERROR one <tag>\nERROR two" });
 
     watch.write("ERROR three\nunfinished");
     await waitUntil(() => watch.events().length === 2);
@@ -204,6 +204,37 @@ describe("bash watch", () => {
       expect(result.outcome).toBe("error");
       expect(result.content).toContain("watch=true");
     }
+  });
+});
+
+describe("watch summary", () => {
+  // PI-AGENT-159: the agent reads its own name for the watch in the launch result and every notice, and the rows,
+  // the background index, and the end notice carry it.
+  it("names a watch by its summary in the launch result, every notice, its rows, and its index record", async () => {
+    const watch = await launchWatch({ summary: "  Watch app\nerrors  " });
+    expect(watch.result.content).toContain(`Running in background as watch ${watch.processId}, shown to the person as "Watch app errors".`);
+    expect(watch.records[0]).toMatchObject({ state: "running", watch: true, summary: "Watch app errors" });
+    watch.write("ERROR one\n");
+    await waitUntil(() => watch.events().length === 1);
+    const event = watch.events()[0]!;
+    expect(event.text).toContain("<command_summary>Watch app errors</command_summary>");
+    expect(watchNoticeRow([event.key!], event.text)?.watch).toEqual({ processId: watch.processId, description: "tail -f app.log | grep --line-buffered ERROR", summary: "Watch app errors", kind: "event" });
+    watch.exit.resolve({ code: 0, signal: null, statusOf: "payload", ownership: "surrendered" });
+    await waitUntil(() => watch.delivered.some(({ key }) => key === `watch:${watch.processId}:end`));
+    const end = watch.delivered.find(({ key }) => key === `watch:${watch.processId}:end`)!;
+    expect(end.text).toContain("Start it again with bash watch=true and the same summary if you still need it.");
+    expect(end.text).toContain("<command_summary>Watch app errors</command_summary>");
+    const row = watchNoticeRow([end.key!], end.text);
+    expect(row?.watch.summary).toBe("Watch app errors");
+    expect(row?.text).toMatch(/^The watched command exited with code 0 after /);
+  });
+
+  it("runs a watch whose summary is not text, and names it by its command", async () => {
+    const watch = await launchWatch({ summary: 42 });
+    expect([watch.result.outcome, watch.result.content]).toEqual(["ok", expect.stringContaining(`Running in background as watch ${watch.processId}. Each line`)]);
+    expect(watch.records[0]).not.toHaveProperty("summary");
+    watch.registry.terminate("toolu_watch");
+    await waitUntil(() => watch.delivered.some(({ key }) => key?.endsWith(":end") === true));
   });
 });
 
@@ -316,6 +347,8 @@ describe("watch guidance", () => {
       /A watch is the exception: its redirects and filtering pipes choose its events/,
       // One notice means an ordinary background run; many mean a watch.
       /Choose a watch when you need to hear about each occurrence/,
+      // The person sees a watch by its summary, which says what the watch follows (PI-AGENT-159).
+      /The person sees the watch and each of its events by its summary, so say in the summary what the watch follows, for example \{ summary: "Watch CI checks for PR 5576", command: "gh pr checks 5576 --watch", watch: true \}/,
       /When one notice is enough, .* run the command in the background without watch/,
       // Flush each pipe stage per line.
       /Each stage of a pipe must pass each line on as soon as it has it/,

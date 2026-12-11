@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { Schema } from "effect"
-import { ToolStreamingTextSchema, type ProvisionalDiff } from "../../../../../../src/infra/substrate/events/output-blocks.js"
-import { conflictMarkersNotice, notAppliedNotice, fileDiffFiles, rowPresentation, rowWritePolicy, selectFileChangeBody, showsShellMutationOutput } from "../../../../../../src/protocol/client/chat/transcript/file-change-body.js"
+import { ToolStreamingTextSchema, type ProvisionalDiff, type ToolPresentation } from "../../../../../../src/infra/substrate/events/output-blocks.js"
+import { conflictMarkersNotice, disclosedCommand, notAppliedNotice, fileDiffFiles, rowHeadline, rowPresentation, rowWritePolicy, selectFileChangeBody, showsShellMutationOutput } from "../../../../../../src/protocol/client/chat/transcript/file-change-body.js"
 import { buildMutationEvidence, buildMutationFileEvidence, type MutationEvidence, type MutationFileEvidence } from "../../../../../../src/infra/substrate/file-mutations/mutation-evidence.js"
 import type { FrontendToolEntry } from "../../../../../../src/protocol/runtime/app-service-types.js"
 import { createRuntimeEvent } from "../../../../../../src/infra/substrate/runtime-facts/runtime-event-factory.js"
@@ -114,6 +114,13 @@ describe("file change body protocol", () => {
     expect(notAppliedNotice({ ...evidence, notApplied: 5000, samples: [0, 1, 2].map(index => ({ kind: "not_applied", path: `${index}.ts`, reason: "changed" })) })).toBe("Not applied, because the project also changed these files: 0.ts (changed), 1.ts (changed), 2.ts (changed), and 4997 more not-applied files (expand this result)")
     expect(conflictMarkersNotice({ ...evidence, conflictMarkers: 5000, samples: [0, 1, 2].map(index => ({ kind: "applied", path: `${index}.ts`, conflictMarkers: true })) })).toBe("Flywheel added conflict markers where the project changed the same lines as the command: 0.ts, 1.ts, 2.ts, and 4997 more files")
   })
+  // PI-INTERACTION-198: the header shows the summary in place of the detail, and opening shows the detail.
+  it("heads a row with its summary and discloses its command, and heads any other row with its detail", () => {
+    const headed = (presentation: ToolPresentation) => ({ text: rowHeadline(presentation), command: disclosedCommand({ presentation }) })
+    expect(headed({ name: "Bash", detail: "gh pr checks 1", summary: "Check CI" })).toEqual({ text: "Check CI", command: "gh pr checks 1" })
+    expect(headed({ name: "Bash", detail: "", summary: "Check CI" })).toEqual({ text: "Check CI", command: undefined })
+    expect(headed({ name: "Bash", detail: "gh pr checks 1" })).toEqual({ text: "gh pr checks 1", command: undefined })
+  })
   it("names a running shell mutation Edit without its command, landed files Write or Edit, and a settled mutation that landed nothing by its command", async () => {
     const declared = { declaresMutation: true as const, status: "completed" as const, presentation: { name: "Bash", detail: "bun generate.ts" } }
     const added = { path: "src/new.ts", change: "added" as const, unifiedDiff: "--- /dev/null\n+++ b/src/new.ts\n@@ -0,0 +1 @@\n+const created = true\n" }
@@ -128,6 +135,13 @@ describe("file change body protocol", () => {
     try {
       expect(rowPresentation({ ...declared, mutationEvidence: single.evidence }, true)).toEqual({ name: "Write", detail: "src/new.ts" })
       expect(rowPresentation({ ...declared, mutationEvidence: mixed.evidence })).toEqual({ name: "Edit", detail: "src/new.ts, src/old.ts" })
+      // A summarized mutation shows its summary while it runs, and landed files still name the row (PI-AGENT-017).
+      const summarized = { ...declared, presentation: { ...declared.presentation, summary: "Generate the client" } }
+      expect(rowPresentation({ ...summarized, status: "streaming" }, false)).toEqual({ ...running, summary: "Generate the client" })
+      expect(rowPresentation(summarized, false)).toEqual(summarized.presentation)
+      expect(rowPresentation({ ...summarized, mutationEvidence: mixed.evidence })).toEqual({ name: "Edit", detail: "src/new.ts, src/old.ts" })
+      // Opening the row shows its command while it runs and after its files land.
+      for (const row of [{ ...summarized, status: "pending" as const }, { ...summarized, mutationEvidence: mixed.evidence }]) expect(disclosedCommand(row)).toBe("bun generate.ts")
     } finally { single.reader.dispose(); mixed.reader.dispose() }
     const diff: MutationDiff = { version: 1, files: [added, modified, { ...modified, path: "src/removed.ts", change: "removed" }], omissions: [] }
     expect((await diffModels(diff, false, rowWritePolicy(declared))).map((file) => file.presentation)).toEqual(["write", "edit", "edit"])

@@ -126,16 +126,36 @@ export function isShellMutationRunning(tool: Omit<ShellMutationRow, "presentatio
   return isShellMutationEntry(tool) && !landed && (active || tool.status === "pending" || tool.status === "streaming")
 }
 
-/** Names a running shell mutation as an Edit without its command, landed shell
- *  files as Write when all were added and otherwise Edit, and a shell mutation
- *  that settled with nothing landed as the plain command it ran. */
+/** Names a running shell mutation as an Edit headed by its summary or else
+ *  the running line, never its command (PI-AGENT-017), landed shell files as
+ *  Write when all were added and otherwise Edit, and a shell mutation that
+ *  settled with nothing landed as the plain command it ran. */
 export function rowPresentation(tool: ShellMutationRow, active: boolean = false): ToolPresentation {
   if (!isShellMutationEntry(tool)) return tool.presentation
-  if (isShellMutationRunning(tool, active)) return { name: "Edit", detail: SHELL_MUTATION_RUNNING }
+  if (isShellMutationRunning(tool, active)) {
+    const { summary } = tool.presentation
+    return { name: "Edit", detail: SHELL_MUTATION_RUNNING, ...(summary === undefined ? {} : { summary }) }
+  }
   const evidence = tool.mutationEvidence
   if (evidence === undefined) return tool.presentation
   const writesOnly = evidence.added > 0 && evidence.modified === 0 && evidence.removed === 0 && evidence.retainedFiles > 0
   return { name: writesOnly ? "Write" : "Edit", detail: shellMutationFiles(tool) ?? tool.presentation.detail }
+}
+
+/** What a row's header shows after its name: the summary of a call that
+ *  states one, in place of its detail (PI-INTERACTION-198), else the detail. */
+export function rowHeadline(presentation: ToolPresentation): string {
+  return presentation.summary ?? presentation.detail
+}
+
+/** The command that opening a row shows above its output: the command of a
+ *  call whose row shows its summary in place of it (PI-INTERACTION-198),
+ *  absent until the command arrives. It reads the call's own presentation,
+ *  not the row's, so a shell mutation discloses its command also while it
+ *  runs and after its files land, when its row names an edit. */
+export function disclosedCommand(tool: Pick<FrontendToolEntry, "presentation">): string | undefined {
+  const { summary, detail } = tool.presentation
+  return summary === undefined || detail === "" ? undefined : detail
 }
 
 export type FileWritePolicy = "all" | "added" | "none"

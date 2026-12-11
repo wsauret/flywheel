@@ -110,27 +110,27 @@ describe("base tool getDetail", () => {
   });
 
   it("bash: shortened command", () => {
-    expect(getToolDisplay("bash").getDetail?.({ command: "ls /home/user/project/src" }, executionCwd)).toBe("ls src");
+    expect(resolveToolRowPresentation("bash", { command: "ls /home/user/project/src" }, executionCwd).presentation.detail).toBe("ls src");
   });
 
   it("bash: displays direct shell scripts through bash", () => {
-    expect(getToolDisplay("bash").getDetail?.({ command: "tests/e2e/tui-chat.sh" }, executionCwd)).toBe("bash tests/e2e/tui-chat.sh");
+    expect(resolveToolRowPresentation("bash", { command: "tests/e2e/tui-chat.sh" }, executionCwd).presentation.detail).toBe("bash tests/e2e/tui-chat.sh");
   });
 
   it("bash: preserves explicit bash script commands", () => {
-    expect(getToolDisplay("bash").getDetail?.({ command: "bash tests/e2e/tui-chat.sh" }, executionCwd)).toBe("bash tests/e2e/tui-chat.sh");
+    expect(resolveToolRowPresentation("bash", { command: "bash tests/e2e/tui-chat.sh" }, executionCwd).presentation.detail).toBe("bash tests/e2e/tui-chat.sh");
   });
 
   it("bash: inserts bash after env assignments", () => {
-    expect(getToolDisplay("bash").getDetail?.({ command: "CI=1 tests/e2e/tui-chat.sh --fast" }, executionCwd)).toBe("CI=1 bash tests/e2e/tui-chat.sh --fast");
+    expect(resolveToolRowPresentation("bash", { command: "CI=1 tests/e2e/tui-chat.sh --fast" }, executionCwd).presentation.detail).toBe("CI=1 bash tests/e2e/tui-chat.sh --fast");
   });
 
   it("bash: handles quoted shell script paths", () => {
-    expect(getToolDisplay("bash").getDetail?.({ command: "'tests/e2e/tui-chat.sh' --fast" }, executionCwd)).toBe("bash 'tests/e2e/tui-chat.sh' --fast");
+    expect(resolveToolRowPresentation("bash", { command: "'tests/e2e/tui-chat.sh' --fast" }, executionCwd).presentation.detail).toBe("bash 'tests/e2e/tui-chat.sh' --fast");
   });
 
   it("bash: inserts bash after command separators", () => {
-    expect(getToolDisplay("bash").getDetail?.({ command: "echo ready && tests/e2e/tui-chat.sh" }, executionCwd)).toBe("echo ready && bash tests/e2e/tui-chat.sh");
+    expect(resolveToolRowPresentation("bash", { command: "echo ready && tests/e2e/tui-chat.sh" }, executionCwd).presentation.detail).toBe("echo ready && bash tests/e2e/tui-chat.sh");
   });
 
   it("search: pattern and directory", () => {

@@ -44,6 +44,19 @@ describe("findInTranscript", () => {
     expect((await find(blocks, { pattern: "plan" })).matches.map((match) => match.blockId)).toEqual(["tool:c1"])
   })
 
+  // PI-INTERACTION-179: a closed watch row is found by the label it shows, and by its hidden lines, each once.
+  it("finds a watch row by its label and its lines", async () => {
+    const watch = { processId: "bash-bg-1", description: "bun test --watch", summary: "Watch parser CI" }
+    const blocks: AnyBlock[] = [
+      { kind: "system", id: "watch:bash-bg-1:42", message: "check a passed\ncheck b passed", timestamp: 1, watch: { ...watch, kind: "event" } },
+      { kind: "system", id: "watch:bash-bg-1:end", message: "The watched command exited with code 0 after 2m.", timestamp: 1, watch: { ...watch, kind: "end" } },
+    ]
+    expect((await find(blocks, { pattern: "Watch parser CI" })).matches).toHaveLength(2)
+    expect((await find(blocks, { pattern: "2 new lines" })).matches).toHaveLength(1)
+    expect((await find(blocks, { pattern: "check a passed" })).matches).toHaveLength(1)
+    expect((await find(blocks, { pattern: "exited with code 0" })).matches).toHaveLength(1)
+  })
+
   it("stops at the limit and says that more matches exist", async () => {
     const result = await find([text("a1", "x ".repeat(800)), text("a2", "x ".repeat(800))], { pattern: "x" })
     expect(result.matches).toHaveLength(1000)

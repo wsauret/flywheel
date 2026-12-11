@@ -1,95 +1,16 @@
-import { describe, expect, it, mock } from "bun:test"
+import { describe, expect, it, mock, spyOn } from "bun:test"
 import { TextAttributes, type CapturedFrame } from "@opentui/core"
 import { testRender } from "@opentui/solid"
 import { createComponent } from "solid-js/web"
-import type { ToolEntry, ToolStreamingText } from "../../../../../../src/infra/substrate/events/output-blocks.js"
+import * as toolDetailHighlight from "../../../../../../src/tui/adapters/tool-detail-highlight.js"
+import type { ToolEntry } from "../../../../../../src/infra/substrate/events/output-blocks.js"
 import { resolveToolRowPresentation } from "../../../../../../src/infra/substrate/output/tools/tool-display-registry.js"
 import flywheelThemeJson from "../../../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../../src/tui/context/theme/resolve.js"
 import { terminalTranscript } from "../../../../../../src/tui/transcript/output-blocks/visible-output-blocks.js"
-import { processStatus } from "../../../../../helpers/runtime-views.js"
+import { bashPresentation, CWD, renderBashRow } from "./_bash-row-render.js"
 
 const theme = resolveTheme(flywheelThemeJson, "dark")
-const CWD = "/workspace"
-
-/** Presentation always comes from the resolver, so a row fixture cannot claim a
- *  presentation the projectors would not produce. */
-const bashPresentation = (command: string) => resolveToolRowPresentation("bash", { command }, CWD).presentation
-
-interface StreamingToolTextById {
-  readonly [toolUseId: string]: ToolStreamingText
-}
-
-interface RenderBashRowOptions {
-  streamingToolText?: Readonly<StreamingToolTextById>
-  height?: number
-  width?: number
-  managed?: () => ReadonlySet<string>
-  held?: () => ReadonlySet<string>
-  processorHeld?: () => ReadonlySet<string>
-  onStop?: (toolUseId: string) => void
-  onDetach?: (toolUseId: string) => void
-  onHydrateBody?: (blockId: string) => void
-  hideVerb?: boolean
-  hideOutput?: boolean
-}
-
-async function renderBashRow(
-  tool: ToolEntry | (() => ToolEntry) = {
-    kind: "tool",
-    id: "bash-row",
-    name: "bash",
-    presentation: bashPresentation("bun run test"),
-    status: "completed",
-    content: "line one\nline two",
-    timestamp: Date.now(),
-  },
-  opts?: RenderBashRowOptions,
-) {
-  const [{ ToolRow }, { ThemeProvider }, { ScrollPreserveProvider }, { BlockDisclosureProvider, createBlockDisclosureChannel }] = await Promise.all([
-    import("../../../../../../src/tui/transcript/output-blocks/tools/tool-row.js"),
-    import("../../../../../../src/tui/context/theme.js"),
-    import("../../../../../../src/tui/context/transcript/scroll-preserve.js"),
-    import("../../../../../../src/tui/context/transcript/block-disclosure.js"),
-  ])
-
-  return testRender(
-    // A fresh disclosure channel per render: disclosure is keyed by durable
-    // block identity, so tests reusing block ids must not share state.
-    () => createComponent(BlockDisclosureProvider, {
-      value: createBlockDisclosureChannel(),
-      get children() {
-        return createComponent(ScrollPreserveProvider, {
-          value: (fn: () => void) => fn(),
-          get children() {
-            return createComponent(ThemeProvider, {
-              mode: "dark",
-              get children() {
-                return createComponent(ToolRow, {
-                  get tool() { return typeof tool === "function" ? tool() : tool },
-                  streamingToolText: opts?.streamingToolText,
-                  rowControls: {
-                    status: () => processStatus({ held: opts?.held?.(), managed: opts?.managed?.(), processorHeld: opts?.processorHeld?.() }),
-                    onDetach: opts?.onDetach ?? (() => {}),
-                    onStop: opts?.onStop ?? (() => {}),
-                  },
-                  onHydrateBody: opts?.onHydrateBody,
-                  hideStatusIcon: true,
-                  hideVerb: opts?.hideVerb ?? true,
-                  hideOutput: opts?.hideOutput,
-                  padLeft: 0,
-                  connector: "└ ",
-                  availWidth: opts?.width ?? 80,
-                })
-              },
-            })
-          },
-        })
-      },
-    }),
-    { width: opts?.width ?? 80, height: opts?.height ?? 8 },
-  )
-}
 
 async function renderBashBlock(tool: ToolEntry = {
   kind: "tool",
@@ -350,6 +271,56 @@ describe("bash output rows", () => {
       expect(expanded).not.toContain("more lines")
       expect(expanded).not.toContain("click to expand")
     } finally {
+      result.renderer.destroy()
+    }
+  })
+
+  // PI-INTERACTION-198: a closed row shows the summary in plain words where the command was, and opening it shows
+  // the command, highlighted, above its output.
+  it("shows a summarized command as its summary and opens to the command above its output", async () => {
+    const presentation = resolveToolRowPresentation("bash", { summary: "Run the unit tests", command: "bun run test &&\n  bun run lint" }, CWD).presentation
+    const result = await renderBashRow({ kind: "tool", id: "bash-summary", name: "bash", presentation, status: "completed", content: "line one", timestamp: Date.now() })
+    // The command stays one step away also while the call runs and has written nothing.
+    const pending = await renderBashRow({ kind: "tool", id: "bash-summary-pending", name: "bash", presentation, status: "pending", timestamp: Date.now() })
+    try {
+      await Promise.all([result.renderOnce(), pending.renderOnce()])
+      for (const row of [result, pending]) expect(row.captureCharFrame()).toContain("└ Run the unit tests ▸")
+      expect(result.captureCharFrame()).not.toContain("bun run test")
+      expect(spanContaining(result.captureSpans(), "Run the unit tests")?.fg.equals(theme.text)).toBe(true)
+      await result.mockMouse.click(1, 0)
+      await result.mockMouse.moveTo(79, 7)
+      await result.renderOnce()
+      // The command keeps its line breaks and indentation.
+      expect(result.captureCharFrame().split("\n").slice(0, 4).map((line) => line.trimEnd())).toEqual(["└ Run the unit tests ▾", "  bun run test &&", "    bun run lint", "  line one"])
+      expect(spanContaining(result.captureSpans(), "line one")?.fg.equals(theme.textMuted)).toBe(true)
+    } finally {
+      result.renderer.destroy()
+      pending.renderer.destroy()
+    }
+  })
+
+  // A work count: the hidden command formats when the row opens, never on an update of its live output.
+  it("formats a summarized command only when the row opens, never per update of its live output", async () => {
+    const { createSignal } = await import("solid-js")
+    const [output, setOutput] = createSignal("line 0")
+    const presentation = resolveToolRowPresentation("bash", { summary: "Run the tool", command: "python3 tool.py --verbose" }, CWD).presentation
+    const result = await renderBashRow({ kind: "tool", id: "bash-live-summary", name: "bash", presentation, status: "pending", timestamp: Date.now() }, { streamingToolText: () => ({ "bash-live-summary": { content: output() } }), height: 40 })
+    const highlight = spyOn(toolDetailHighlight, "highlightToolDetail")
+    const updateOutput = async () => {
+      highlight.mockClear()
+      for (let line = 1; line <= 20; line += 1) setOutput((previous) => `${previous}\nline ${line}`)
+      await result.renderOnce()
+      return highlight.mock.calls.length
+    }
+    try {
+      await result.renderOnce()
+      expect(await updateOutput()).toBe(0)
+      await result.mockMouse.click(1, 0)
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("python3 tool.py --verbose")
+      expect(await updateOutput()).toBe(0)
+    } finally {
+      highlight.mockRestore()
       result.renderer.destroy()
     }
   })

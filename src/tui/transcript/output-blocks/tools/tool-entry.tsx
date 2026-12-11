@@ -3,7 +3,7 @@
 import { TOOL_PREVIEW_LINE_LIMIT, type ToolEntry as ToolEntryType, type ToolStreamingText, type UserMessageImage } from "@infra/substrate/events/output-blocks"
 import { blockIdentity } from "../../../../protocol/transcript/block-identity.js"
 import { toolActivity, toolProcess } from "../../../../protocol/client/chat/transcript/transcript-model.js"
-import { isShellMutationEntry, isShellMutationRunning, mutationEvidenceNotices, presentsAsFileChange, rowPresentation, rowWritePolicy, selectFileChangeBody, shellMutationFiles, showsShellMutationOutput } from "../../../../protocol/client/chat/transcript/file-change-body.js"
+import { disclosedCommand, isShellMutationEntry, isShellMutationRunning, mutationEvidenceNotices, presentsAsFileChange, rowHeadline, rowPresentation, rowWritePolicy, selectFileChangeBody, shellMutationFiles, showsShellMutationOutput } from "../../../../protocol/client/chat/transcript/file-change-body.js"
 import { totalDiffOmittedLines } from "../../../../protocol/transcript/diff-omission.js"
 import { getToolDisplay } from "@infra/substrate/output/tools/tool-display-registry.js"
 import { StyledText, bold as stBold, fg as stFg, type MouseEvent, type TextChunk, type TextRenderable } from "@opentui/core"
@@ -157,7 +157,17 @@ export function ToolEntry(props: ToolEntryProps) {
   const remoteDiffOmitted = () => presentsDiff() && !suppressesFileBody() ? totalDiffOmittedLines(props.block.diffOmission) : 0
   const remoteContentOmitted = () => suppressesFileBody() || (isShellMutation() && !showsSettledShellOutput()) || hidesMessageOutput() ? 0 : props.block.contentOmittedLines ?? 0
   const hasRemoteBody = () => remoteDiffOmitted() > 0 || remoteContentOmitted() > 0 || (props.block.invocationBodyOmittedBytes ?? 0) > 0
-  const hasExpandable = () => hasDiff() || hasContent() || hasStreamingContent() || hasExecutionOutput() || hasRemoteBody() || disclosedInvocation() || hasOutcome()
+  const activeRowPresentation = createMemo(() => rowPresentation(props.block, activeProcessControl() !== undefined))
+  // A row that shows its call's summary shows the command it hides in its body (PI-INTERACTION-198).
+  const headline = createMemo(() => rowHeadline(activeRowPresentation()))
+  // Keyed by the command's text, so an update of the row's output never highlights it again.
+  const command = createMemo(() => disclosedCommand(props.block))
+  const commandChunks = createMemo(() => {
+    const text = command()
+    return text === undefined ? undefined : highlightToolDetail(toolAction(), text, theme)
+  })
+  const commandContent = createMemo(() => new StyledText(commandChunks() ?? []))
+  const hasExpandable = () => hasDiff() || hasContent() || hasStreamingContent() || hasExecutionOutput() || hasRemoteBody() || disclosedInvocation() || hasOutcome() || commandChunks() !== undefined
   const isInterrupted = () => props.block.status === "interrupted" || (props.interrupted === true && props.block.status !== "completed" && props.block.status !== "error" && props.block.status !== "blocked")
 
   createEffect(() => {
@@ -325,10 +335,11 @@ export function ToolEntry(props: ToolEntryProps) {
     const hovered = toggle.hovered()
     const headerText = hovered ? theme.textBright : theme.text
     const active = activeProcessControl() !== undefined
-    const presentation = rowPresentation(props.block, active)
+    const presentation = activeRowPresentation()
     // A shell mutation's detail names its files once they land, so it highlights
-    // as a file tool's does; while it runs it is a plain status line.
-    const runningLine = isShellMutationRunning(props.block, active)
+    // as a file tool's does; while it runs it is a plain status line, as a
+    // summary shown in place of the command is.
+    const plainLine = isShellMutationRunning(props.block, active) || presentation.summary !== undefined
     const detailAction = isShellMutation() && shellMutationFiles(props.block) !== undefined ? getToolDisplay("edit").action : toolAction()
     const label = presentation.name
     const prefix: TextChunk[] = []
@@ -338,13 +349,13 @@ export function ToolEntry(props: ToolEntryProps) {
     }
 
     const chunks: TextChunk[] = []
-    const detail = presentation.detail
+    const detail = headline()
     if (detail) {
       if (prefix.length > 0) prefix.push(stFg(theme.text)(" "))
       const uri = navigableLinkUri()
       // Nested Code Mode rows carry `[key=value, ...]` input summaries, not a
       // command line; route them by the row, not the (fallback) action.
-      const highlighted = runningLine
+      const highlighted = plainLine
         ? [stFg(theme.text)(detail)]
         : props.block.runCategoryOverride === "execute" && !isShellMutation()
           ? highlightExecuteInputs(detail.replace(/\s+/g, " "), theme)
@@ -466,6 +477,9 @@ export function ToolEntry(props: ToolEntryProps) {
         >
           <Show when={disclosedInvocation() && props.block.invocationBody !== undefined}>
             <text ref={bindSelectableStyledTextContent(invocationBodyContent)} wrapMode="word" />
+          </Show>
+          <Show when={commandChunks() !== undefined}>
+            <text ref={bindSelectableStyledTextContent(commandContent)} wrapMode="word" />
           </Show>
           <MessageImages images={props.images} />
           <Show when={messageOutcome() && props.block.status === "error" ? props.block.errorMessage : undefined}>

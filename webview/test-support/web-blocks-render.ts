@@ -54,6 +54,8 @@ interface RenderBlockOptions {
   /** The status every linked child session reports. */
   readonly childStatus?: StatusView
   readonly collapsed?: boolean
+  /** Opens a watch row, which renders closed otherwise. */
+  readonly openWatch?: boolean
   readonly canOpenFiles?: boolean
   readonly now?: number
   readonly end?: number
@@ -88,6 +90,7 @@ function blockComponent(block: FrontendOutputBlock, options: RenderBlockOptions 
       disclosure.setOpen("session-1", key, true)
     }
   }
+  if (block.kind === "system" && options.openWatch === true) disclosure.setOpen("session-1", `watch:${block.id}`, true)
   return createComponent(Block, {
     block: presentedBlock(block),
     inlineTime: options.inlineTime,

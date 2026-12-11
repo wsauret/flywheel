@@ -10,7 +10,7 @@ import { isReturnedInputNotice } from "../../../../../src/protocol/transcript/co
 import { actionKey } from "../../../client/action-key.js"
 import type { FrontendOutputBlock, FrontendToolEntry, FrontendToolStreamingText } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { totalDiffOmittedLines } from "../../../../../src/protocol/transcript/diff-omission.js"
-import { fileChangeDetail, isShellMutationEntry, mutationEvidenceNotices, rowPresentation, rowWritePolicy, selectFileChangeBody, showsShellMutationOutput, type FileChangeBody } from "../../../../../src/protocol/client/chat/transcript/file-change-body.js"
+import { disclosedCommand, fileChangeDetail, isShellMutationEntry, mutationEvidenceNotices, rowPresentation, rowWritePolicy, selectFileChangeBody, showsShellMutationOutput, type FileChangeBody } from "../../../../../src/protocol/client/chat/transcript/file-change-body.js"
 import type { WriteSyntaxThemeId } from "../../../../../src/protocol/settings/write-syntax-theme.js"
 
 import type { HydratedOutputBlockBody } from "../../../../../src/protocol/transcript/transcript-protocol-types.js"
@@ -256,16 +256,33 @@ function summarise(content: string): string {
 
 
 /** A watch row: a muted label line, for an end how the watch ended in
- *  notice style, then the command's lines, as `watchRowView` selects them. */
+ *  notice style, then the command's lines, as `watchRowView` selects them.
+ *  The label of a summarized watch heads the row as a tool row's header does
+ *  (PI-AGENT-159): its chevron, or its dot when it has no lines to open,
+ *  takes the marker's place, and only its summary shortens to fit one line.
+ *  A row keeps one label element, since its summary and its lines never
+ *  change. */
 function WatchRowBody(props: { watch: SystemWatch; message: string; sessionId: string; disclosure: BlockDisclosure; disclosureId: string }) {
   const open = () => props.disclosure.state(props.sessionId, props.disclosureId)().open
+  const toggle = () => props.disclosure.setOpen(props.sessionId, props.disclosureId, !open())
   const view = createMemo(() => watchRowView(props, open()))
+  const head = () => <>
+    <span class="chevron">
+      <Show when={view().expandable} fallback={<span class="marker-dot" />}>{open() ? "\u25be" : "\u25b8"}</Show>
+    </span>
+    <span class="watch-head-label">{view().label}</span>
+    <Show when={view().counts}>{(counts) => <span class="watch-counts">{` · ${counts()}`}</span>}</Show>
+  </>
   return <>
-    <div class="watch-label">{view().label}</div>
-    <Show when={view().summary}>{(text) => <div class="watch-summary">{text()}</div>}</Show>
-    <Show when={view().lines.join("\n")}>{(text) => <div class="watch-text">{text()}</div>}</Show>
-    <Show when={view().expandable}>
-      <button class="disclosure watch-more" aria-expanded={open()} onClick={() => props.disclosure.setOpen(props.sessionId, props.disclosureId, !open())}>
+    <Show when={view().labelDiscloses} fallback={<div class="watch-label">{view().label}</div>}>
+      <Show when={view().expandable} fallback={<div class="disclosure watch-head static">{head()}</div>}>
+        <button class="disclosure watch-head" aria-expanded={open()} onClick={toggle}>{head()}</button>
+      </Show>
+    </Show>
+    <Show when={view().ending}>{(text) => <div class="watch-summary">{text()}</div>}</Show>
+    <Show when={view().lines.length > 0}><div class="watch-text">{view().lines.join("\n") || " "}</div></Show>
+    <Show when={view().expandable && !view().labelDiscloses}>
+      <button class="disclosure watch-more" aria-expanded={open()} onClick={toggle}>
         <span class="chevron">{open() ? "\u25be" : "\u25b8"}</span>
         <span class="tool-detail">{open() ? "Show fewer lines" : `${view().hidden} more lines`}</span>
       </button>
@@ -361,12 +378,16 @@ export function createToolPresentation(props: ToolProps) {
   const disclosure = () => props.disclosure.state(props.sessionId, disclosureKey())()
   const open = () => disclosure().open
   const title = () => rowPresentation(props.entry, activity().active).name
+  // The command a summary stands in for, which the open row shows above its output (PI-INTERACTION-198).
+  const command = () => disclosedCommand(props.entry)
   const linkedSession = () => parseSessionLink(props.entry.linkUri)?.sessionId
   // A file tool's presentation carries no detail; its paths sit in the diff,
   // which every row here keeps folded. So the row names the files itself, the
   // way a subagent's compact rows do in the terminal, and a three-file patch
   // reads as more than a bare "Edit".
   const detail = () => toolRowDetail(props.entry, activity().active) || fileChangeDetail(fileChangeBody())
+  // A summary is prose, so it reads in the body face; a command, a path, or a running line keeps the code face.
+  const summarized = () => rowPresentation(props.entry, activity().active).summary !== undefined
   // The disclosure entry of a session message carries the number of its images (`messageDisclosureEntry`).
   const imageCount = () => "imageCount" in props.entry && typeof props.entry.imageCount === "number" ? props.entry.imageCount : 0
   const hidesMessageOutput = () => props.entry.name === "message_session"
@@ -403,6 +424,7 @@ export function createToolPresentation(props: ToolProps) {
     fileBodyMode().bodyAvailable
     && (
       Boolean(props.entry.diff ?? output() ?? props.entry.invocationBody)
+      || command() !== undefined
       || anyOmitted()
       || hydrated() !== undefined
       || fileChangeBody().kind !== "unavailable"
@@ -471,7 +493,7 @@ export function createToolPresentation(props: ToolProps) {
     },
     get label() { return <>
       <span class="tool-title">{title()}</span>
-      <Show when={detail()}><span class="tool-detail">{detail()}</span></Show>
+      <Show when={detail()}><span class={summarized() ? "tool-detail tool-summary" : "tool-detail"}>{detail()}</span></Show>
       <Show when={props.entry.exitCode !== undefined && props.entry.exitCode !== 0}>
         <span class="exit-code">exit {props.entry.exitCode}</span>
       </Show>
@@ -532,6 +554,9 @@ export function createToolPresentation(props: ToolProps) {
           </Show>
           <Show when={props.entry.name === "message_session" && props.entry.status === "blocked"}>
             <div class="tool-notice">{"statusMessage" in props.entry ? props.entry.statusMessage : ""}</div>
+          </Show>
+          <Show when={command()}>
+            {(text) => <pre class="code tool-command">{text()}</pre>}
           </Show>
           <Show when={invocationBody()}>
             {(body) => {

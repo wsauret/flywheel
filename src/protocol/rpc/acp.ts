@@ -256,7 +256,8 @@ export function acpBlockUpdates(block: FrontendOutputBlock, streamed: AcpStreame
     return { updates: [{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: block.message } }], streamed: "sent" }
   }
   if (block.kind !== "tool") return { updates: [], streamed }
-  const title = `${block.presentation.name} ${block.presentation.detail}`.trim()
+  // A call's summary names it in place of its command (PI-INTERACTION-198), so the title holds still while the command streams.
+  const title = block.presentation.summary ?? `${block.presentation.name} ${block.presentation.detail}`.trim()
   const sent = typeof streamed === "object" ? streamed : undefined
   if (sent?.status === block.status && sent.title === title) return { updates: [], streamed }
   const content = toolResultText(block)

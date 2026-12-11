@@ -1,6 +1,7 @@
-import { createPresentationTextSanitizer, sanitizePresentationText } from "../../control-characters.js";
+import { createPresentationTextSanitizer, sanitizePresentationBody, sanitizePresentationText } from "../../control-characters.js";
 import { shellCommandDisplay, shellDetail, ShellDetailStream, strField, type ShellDetailStep, type ToolInput } from "../detail-helpers.js";
 import { ShellSentenceFold } from "../shell-sentence.js";
+import { normalizeShellSummary, streamingShellSummary, summarySentence } from "../shell-summary.js";
 import type { StreamingRowDerivation, ToolDisplay } from "../types.js";
 import type { ToolPresentation } from "../../../events/output-blocks.js";
 
@@ -27,9 +28,17 @@ function mutationSentence(sentence: ToolPresentation): ToolPresentation {
  *  the script's start reads as it does in the settled command. The sentence
  *  changes only when a command is read: it folds the complete commands, and
  *  the commands that wait for their heredoc bodies stand in until those
- *  arrive. After the last delta the row equals `resolveToolRowPresentation`
- *  of the whole input. */
+ *  arrive. The summary, which the schema puts first (ARCH-TOOLS-063), is the
+ *  closed row's headline, so the command text never streams into a closed row
+ *  (PI-INTERACTION-198). The row withholds the summary until the call's shape
+ *  is known: its `mutates` field has a value or its command has begun. Until
+ *  then the row is as empty as a call with no input, which a client does not
+ *  show, so a mutating call never shows first as a plain command and then
+ *  turns into an edit. Under a summary the command keeps its line breaks and
+ *  indentation, since an opened row shows it as a body. After the last delta
+ *  the row equals `resolveToolRowPresentation` of the whole input. */
 function streamingShellRow(executionCwd: string): StreamingRowDerivation {
+  const summary = streamingShellSummary();
   const stream = new ShellDetailStream(executionCwd);
   let sanitizer = createPresentationTextSanitizer();
   /** The sanitizer's state and the detail's length at the scanner's floor. */
@@ -41,6 +50,9 @@ function streamingShellRow(executionCwd: string): StreamingRowDerivation {
   let waiting = 0;
   let composed: ToolPresentation | undefined;
   let shown: { readonly from: ToolPresentation | undefined; readonly mutates: boolean; readonly sentence: ToolPresentation } | undefined;
+  let begun = false;
+  /** Whether the detail keeps its layout, which a summary decides. */
+  let form = false;
   let ended = false;
 
   /** Sanitizes the shortened command between two offsets, with the runner
@@ -85,7 +97,17 @@ function streamingShellRow(executionCwd: string): StreamingRowDerivation {
 
   return {
     advance: (additions, fields) => {
+      if (additions.summary !== undefined) summary.push(additions.summary);
+      if (fields.summary !== undefined) summary.settle(fields.summary);
+      const stated = summary.current();
+      const layout = stated !== undefined;
       const text = additions.command;
+      if (!begun && (text !== undefined || fields.command !== undefined)) {
+        begun = true;
+        form = layout;
+        sanitizer = createPresentationTextSanitizer({ layout });
+        floor = { ...floor, state: sanitizer.state() };
+      }
       if (text !== undefined) apply(stream.advance(text));
       // The closing quote ends the command, which completes its last line.
       if (!ended && fields.command !== undefined) {
@@ -94,13 +116,22 @@ function streamingShellRow(executionCwd: string): StreamingRowDerivation {
         // A line with no command presents as itself, which only the whole line can show.
         composed ??= { name: "Ran", detail };
       }
+      // A summary that follows its command arrives only once the command
+      // ended, so the command's detail is derived once more in the summary's form.
+      if (ended && layout !== form) {
+        form = layout;
+        const whole = shellDetail(fields, executionCwd) ?? "";
+        detail = layout ? sanitizePresentationBody(whole) : sanitizePresentationText(whole);
+      }
       const mutates = declaresMutation(fields);
       if (shown === undefined || shown.from !== composed || shown.mutates !== mutates) {
         const sentence = composed ?? { name: "Ran", detail: "" };
-        const stated = mutates ? mutationSentence(sentence) : sentence;
-        shown = { from: composed, mutates, sentence: { name: sanitizePresentationText(stated.name), detail: sanitizePresentationText(stated.detail) } };
+        const named = mutates ? mutationSentence(sentence) : sentence;
+        shown = { from: composed, mutates, sentence: { name: sanitizePresentationText(named.name), detail: sanitizePresentationText(named.detail) } };
       }
-      return { presentation: { name: bashDisplay.displayName, detail }, sentence: shown.sentence };
+      return stated === undefined || !(begun || fields.mutates !== undefined)
+        ? { presentation: { name: bashDisplay.displayName, detail }, sentence: shown.sentence }
+        : { presentation: { name: bashDisplay.displayName, detail, summary: stated }, sentence: summarySentence(stated) };
     },
   };
 }
@@ -115,16 +146,26 @@ export const bashDisplay: ToolDisplay = {
   resultContentFromExecutionOutput: true,
   streamingInput: {
     bodyFields: {},
-    presentationFields: ["mutates", "command"],
+    presentationFields: ["summary", "mutates", "command"],
     row: streamingShellRow,
   },
   declaresMutation,
-  getDetail: shellDetail,
-  /** Presents a shell command as what it does: its reads, searches, edits,
-   *  and the programs it runs. A command that none of those describe
-   *  presents as itself, without its directory changes, environment
-   *  wrappers, and output shaping. */
-  getSentence: (input, cwd) => {
+  /** Names a call by its command, and by the summary its agent wrote beside
+   *  it (PI-INTERACTION-198). A call with a summary and no command yet
+   *  presents already, so its closed row shows the summary first. */
+  getPresentation: (input, cwd) => {
+    const detail = shellDetail(input, cwd);
+    const summary = normalizeShellSummary(input.summary);
+    if (detail === null && summary === undefined) return "input_not_ready";
+    return { name: bashDisplay.displayName, detail: detail ?? "", ...(summary === undefined ? {} : { summary }) };
+  },
+  /** Presents a shell command as what it does: the summary its agent wrote
+   *  (PI-INTERACTION-198), or else its reads, searches, edits, and the
+   *  programs it runs. A command that none of those describe presents as
+   *  itself, without its directory changes, environment wrappers, and output
+   *  shaping. */
+  getSentence: (input, cwd, presentation) => {
+    if (presentation.summary !== undefined) return summarySentence(presentation.summary);
     const { detail, commands } = shellCommandDisplay(strField(input, "command") ?? "", cwd);
     const fold = new ShellSentenceFold();
     fold.add(commands);

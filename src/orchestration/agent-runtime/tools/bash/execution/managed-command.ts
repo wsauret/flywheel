@@ -53,6 +53,9 @@ interface ManagedCommandInput {
   readonly processId: string;
   /** The command text, as the notification states it. */
   readonly description: string;
+  /** What the command is for, as its agent wrote it (PI-AGENT-158). The
+   *  background list and a watch's rows name the command by it. */
+  readonly summary?: string;
   readonly logPath: string;
   readonly startedAtMs: number;
   /** The hard deadline as epoch milliseconds. A deadline already past ends an
@@ -112,6 +115,7 @@ export interface ManagedCommand {
     readonly id: string;
     readonly type: "background_command";
     readonly description: string;
+    readonly summary?: string;
     readonly toolUseId?: string;
     readonly parentToolUseId?: string;
     readonly modelRequestId?: string;
@@ -451,6 +455,7 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
     return formatWatchEnded({
       processId,
       description,
+      ...(input.summary === undefined ? {} : { commandSummary: input.summary }),
       summary: `${summary.text}${undelivered}`,
       logPath,
       dropped: watch.pendingDropped(),
@@ -502,6 +507,7 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
     id: processId,
     type: "background_command",
     description,
+    ...(input.summary === undefined ? {} : { summary: input.summary }),
     ...input.identity,
     // One key per command, so a repeat of its completion, from this build or
     // the next, commits once. A watch's last notice has a key of the watch

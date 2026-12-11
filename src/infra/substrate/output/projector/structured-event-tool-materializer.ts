@@ -242,6 +242,7 @@ export function refineStreamingTool(
   const unchanged = current?.kind === "tool"
     && current.presentation.name === presentation.name
     && current.presentation.detail === presentation.detail
+    && current.presentation.summary === presentation.summary
     && current.sentence?.name === fields.sentence?.name
     && current.sentence?.detail === fields.sentence?.detail
     && current.linkUri === linkUri

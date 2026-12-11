@@ -5,6 +5,7 @@
  * ticks it with the time, so a test drives it with a clock of its own.
  */
 import { sanitizeExternalText } from "../../../../../infra/substrate/output/control-characters.js";
+import { WATCH_TRUNCATED as TRUNCATED } from "../../../../../infra/substrate/events/output-blocks.js";
 
 /** The limits of one watch, as the approved design states them. */
 export const WATCH_LIMITS = {
@@ -25,7 +26,6 @@ export const WATCH_LIMITS = {
 /** The deadline of a watch whose agent gives none, in seconds. */
 export const WATCH_DEFAULT_DEADLINE_SEC = 300;
 
-const TRUNCATED = "...(truncated)";
 const NEWLINE = 0x0a;
 /** The bytes of an unfinished line that the stream keeps: enough for the
  *  first `lineChars` characters of any UTF-8 text, so a line with no end

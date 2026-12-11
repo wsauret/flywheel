@@ -165,6 +165,12 @@ A watch is an owed tracked background command (ARCH-TOOLS-031) with a deadline, 
 Because: A position in the output is a key that a repeated delivery cannot change.
 Not: A separate watch tool, a filter language, a second process registry, a listener that outlives its chat, or tool limits by turn origin.
 
+## ARCH-TOOLS-063: The shell tool's summary leads its input
+
+The summary is the first field of the shell tool's schema and is advertised as required, so a model writes it before the command and a row can show it while the command streams. Validation accepts a call without it. The row presentation carries the summary beside the command detail, and every surface that names a command reads that one value.
+Because: A model writes fields in schema order only when the field is required.
+Not: A refusal for a missing summary, a summary derived from the command, or a per-client rule on which text a row shows.
+
 ## ARCH-TOOLS-033: An explicit timeout is a hard deadline across every transfer
 
 A command's explicit timeout is bounded and starts at launch. It counts only the time that its container is not held for processor time (ARCH-TOOLS-051). It stays the hard deadline after a registry transfer and across a build handover. At expiry it ends the container and publishes only after settlement. Without an explicit timeout, a transfer adds no deadline.

@@ -4,6 +4,7 @@ import { renderSystemPrompt } from "../../../../../../src/orchestration/agent-ru
 import { detectModelFamily } from "../../../../../../src/infra/providers/llm/models/model-family.js";
 import { testBaseTools } from "../../../../../helpers/request-tool-surface.js";
 import { bashToolSurface } from "../../../../../../src/orchestration/agent-runtime/tools/bash/bash-guidance.js";
+import { asRecord } from "../../../../../../src/infra/guards/record.js";
 import { GLOBAL_GUIDELINE_ID, renderGlobalGuidelines } from "../../../../../../src/orchestration/agent-runtime/request/prompt/global-guidelines.js";
 import { loadSystemPrompt } from "../../../../../../src/infra/definitions/agent-assets/system-prompt.js";
 import { testDirectories } from "../../../../../helpers/directories.js";
@@ -111,7 +112,7 @@ describe("buildSystemPrompt — per-tool guidance composition", () => {
     expect(prompt).not.toContain("instead of shell commands");
     // Scripting is licensed, not banned.
     expect(bash.description).toContain("Scratch scripts are a normal way to work");
-    const mutationGuidance = (fileEditTool: string) => `Git commands that change the repository are refused inside mutates: true; run them as a separate call without mutates. Commands that only read Git, including scripts that only read Git, are allowed. Set mutates: true only when the command's purpose is to change the project files you are working on, so that its changes are recorded like changes from the ${fileEditTool} and write tools. Examples: heredoc and cat > writes, sed -i, Python or Bun scripts that rewrite files, formatters, code generators, and plain mv and rm. Leave it unset when the writes are side effects of running something: installing dependencies or binaries, builds, tests, caches, and servers. Write this field first, before command. Use relative project paths: the command runs in a private copy, and only its changes to file contents land when it exits. Processes it starts can end when it exits, so start servers and watchers in a separate call without mutates. Create files to run, such as scratch scripts, with the write tool; bash only runs them.`;
+    const mutationGuidance = (fileEditTool: string) => `Git commands that change the repository are refused inside mutates: true; run them as a separate call without mutates. Commands that only read Git, including scripts that only read Git, are allowed. Set mutates: true only when the command's purpose is to change the project files you are working on, so that its changes are recorded like changes from the ${fileEditTool} and write tools. Examples: heredoc and cat > writes, sed -i, Python or Bun scripts that rewrite files, formatters, code generators, and plain mv and rm. Leave it unset when the writes are side effects of running something: installing dependencies or binaries, builds, tests, caches, and servers. Write this field right after summary, before command. Use relative project paths: the command runs in a private copy, and only its changes to file contents land when it exits. Processes it starts can end when it exits, so start servers and watchers in a separate call without mutates. Create files to run, such as scratch scripts, with the write tool; bash only runs them.`;
     for (const fileEditTool of ["edit", "apply_patch"] as const) {
       const { description, inputSchema } = bashToolSurface({ fileEditTool });
       expect(description).not.toContain("Git commands that change the repository");
@@ -126,6 +127,22 @@ describe("buildSystemPrompt — per-tool guidance composition", () => {
     // The prompt keeps only the behavior contract the description does not state.
     expect(prompt).toContain("Preserve live command output:");
     expect(prompt).not.toContain("Scratch scripts are a normal way to work");
+  });
+
+  // PI-AGENT-158, ARCH-TOOLS-063: the summary leads every variant and is advertised as required, before mutates and
+  // the command, so a model writes it first; validation accepts a call without it.
+  test("every bash schema variant leads with a required summary, then mutates, then the command", () => {
+    const variants = [{}, { mutatingDeclaration: false }, { background: false }, { persistence: false }, { has: () => false }, { platform: "win32" as const }];
+    for (const options of variants) {
+      const { inputSchema, inputValidationSchema } = bashToolSurface(options);
+      const keys = Object.keys(inputSchema.properties ?? {});
+      expect(keys.slice(0, options.mutatingDeclaration === false ? 2 : 3)).toEqual(options.mutatingDeclaration === false ? ["summary", "command"] : ["summary", "mutates", "command"]);
+      expect(inputSchema.required).toEqual(["summary", "command"]);
+      expect(inputValidationSchema?.required).toEqual(["command"]);
+      expect(Object.keys(inputValidationSchema?.properties ?? {})).toEqual(keys);
+    }
+    const summary = asRecord(asRecord(bashToolSurface().inputSchema.properties)?.summary);
+    expect(summary).toEqual({ type: "string", description: "Say first what this command is for, in a short phrase of at most 8 words that starts with a verb, such as \"Check CI status for PR 5576\" or \"Run the unit tests for the parser\". The person sees this phrase in place of the command. Required." });
   });
 
   test("a headless shell offers no mutating declaration, and a guard that is off names no write roots", () => {

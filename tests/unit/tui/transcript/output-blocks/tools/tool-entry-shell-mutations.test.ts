@@ -223,6 +223,38 @@ describe("shell mutation card", () => {
     }
   })
 
+  // PI-AGENT-017, PI-INTERACTION-198: a summarized mutation reads as an edit with its summary while it runs, as its
+  // summary once it settles with no change landed, and opens to its command.
+  it("reads as a running edit with its summary, then as its summary that opens to the command when no change lands", async () => {
+    const command = "python3 - <<'PY'\nfor row in rows:\n    reshape(row)\nPY"
+    const presentation = resolveToolRowPresentation("bash", { summary: "Reshape the fixtures", mutates: true, command }, "/workspace").presentation
+    const running = await renderToolEntry(bash(command, { presentation, status: "pending", mutationEvidence: undefined, content: undefined }), { width: 100, height: 24 })
+    try {
+      const lines = await frameLines(running)
+      expect(lines.some((line) => line.includes("Edit Reshape the fixtures"))).toBe(true)
+      expect(lines.some((line) => line.includes(SHELL_MUTATION_RUNNING) || line.includes("python3"))).toBe(false)
+    } finally {
+      running.renderer.destroy()
+    }
+    const settled = await renderToolEntry(bash(command, { presentation, mutationEvidence: undefined, content: undefined }), { width: 100, height: 24 })
+    try {
+      const lines = await frameLines(settled)
+      const header = lines.findIndex((line) => line.includes("Bash Reshape the fixtures ▸"))
+      expect(header).toBeGreaterThanOrEqual(0)
+      expect(spanColor(settled, "Reshape the fixtures")?.equals(theme.text)).toBe(true)
+      expect(lines.some((line) => line.includes("python3"))).toBe(false)
+      await settled.mockMouse.click(4, header)
+      // The opened command keeps its line breaks and indentation.
+      const opened = (await frameLines(settled)).map((line) => line.trimEnd())
+      const first = opened.findIndex((line) => line.endsWith("python3 - <<'PY'"))
+      expect(first).toBeGreaterThan(header)
+      const column = opened[first]!.indexOf("python3")
+      expect(opened.slice(first + 1, first + 4).map((line) => line.slice(column))).toEqual(["for row in rows:", "    reshape(row)", "PY"])
+    } finally {
+      settled.renderer.destroy()
+    }
+  })
+
   it("lights one rail at a time on hover: the card's for a lone file, each file's own beside others", async () => {
     for (const fixture of [single, multiple]) {
       const result = await renderToolEntry(bash("reshape", { mutationEvidence: fixture.evidence }), { width: 100, height: 60 })

@@ -23,6 +23,7 @@ import { composeFirstPartyModules } from "../../../../../../src/orchestration/mo
 import type { ModuleId } from "../../../../../../src/orchestration/module-contract/module-catalog.js";
 import { executeDispatchedTool } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.js";
 import { shortFormTool } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/short-form.js";
+import { validateToolInput } from "../../../../../../src/orchestration/agent-runtime/tools/input/validate-input.js";
 import type { ToolConcurrencyGate } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-concurrency-gate.js";
 
 const bashDefinition = createBashDefinition(bashExecution());
@@ -254,6 +255,13 @@ describe("tool dispatch", () => {
 
     expect(await runTool(toolCall("probe", { value: "2" }), makeContext(), tools)).toEqual({ content: "Note: the text value of `value` was read as a number.\nran", outcome: "ok" });
     expect(received).toEqual([{ value: 2 }]);
+
+    // A field that the advertised schema requires and validation accepts without, such as the shell's summary
+    // (ARCH-TOOLS-063), stays required in the one line and the contract, and a call without it still runs.
+    const lenient = shortFormTool({ ...full, name: "lenient", inputSchema: { type: "object", properties: { label: { type: "string" }, value: { type: "number" } }, required: ["label", "value"] }, inputValidationSchema: { type: "object", properties: { label: {}, value: { type: "number" } }, required: ["value"] } }, "Probe leniently.");
+    expect(lenient.description).toBe("Probe leniently. Required inputs: label, value. Call with {} to read its full contract first.");
+    expect(lenient.contract?.()).toContain('"required":["label","value"]');
+    expect(await runTool(toolCall("lenient", { value: 3 }), makeContext(), new Map([[lenient.name, lenient]]))).toEqual({ content: "ran", outcome: "ok" });
   });
 
   it("reports missing required parameters before executing the tool", async () => {
@@ -598,6 +606,27 @@ describe("slim ToolDefinition with execute", () => {
     expect(result.content).toContain("read");
     // The system prompt lists no tools, so the error names them itself.
     expect(result.content).not.toContain("system prompt");
+  });
+
+  // PI-AGENT-158, ARCH-TOOLS-063: the schema advertises the summary as required, and dispatch never refuses a call
+  // for a missing, empty, or malformed one, a watch included.
+  it("validates a bash call without a usable summary, a watch included, and runs it", async () => {
+    const tools = new Map([[bashDefinition.name, bashDefinition]]);
+    const inputs = [
+      { command: "echo a" },
+      { summary: "", command: "echo a" },
+      { summary: 42, command: "echo a" },
+      { command: "tail -f app.log", watch: true },
+      { summary: null, mutates: false, command: "tail -f app.log", watch: true, timeout: 60 },
+    ];
+    expect(validateToolInput({ command: "echo a" }, bashDefinition.inputSchema)).toEqual(["The required parameter `summary` is missing"]);
+    for (const input of inputs) {
+      const prepared = prepareToolCall(toolCall("bash", input), tools, admitEveryTool);
+      await preparedToolAdmission(prepared, makeContext({ executionCwd: tmpDir }));
+      expect([input, prepared.validationResult]).toEqual([input, undefined]);
+    }
+    const ran = await runTool(toolCall("bash", { summary: 7, command: "echo unsummarized" }), makeContext({ executionCwd: tmpDir }), testBaseTools());
+    expect([ran.outcome, String(ran.content).includes("unsummarized")]).toEqual(["ok", true]);
   });
 
   it("bash execute validates input.command is a string", async () => {

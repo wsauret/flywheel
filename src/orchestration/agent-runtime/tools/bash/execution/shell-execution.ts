@@ -109,6 +109,7 @@ export async function runManagedShell(options: ManagedShellExecutionOptions & Ex
     source: { owned },
     processId,
     description: stripped,
+    ...(options.summary === undefined ? {} : { summary: options.summary }),
     logPath,
     startedAtMs,
     ...(timeoutSec === undefined ? {} : { deadlineAtMs: startedAtMs + Math.round(timeoutSec * 1000) }),
@@ -184,7 +185,7 @@ export async function runManagedShell(options: ManagedShellExecutionOptions & Ex
       releaseReason
         ? `Command is still running and transferred to managed process ${processId} ${TRANSFER_REASONS[releaseReason]}.`
         : options.watch
-          ? `Running in background as watch ${processId}. Each line it writes arrives as a watch_event notification while it runs, and a watch_ended notification says how it ended.`
+          ? `Running in background as watch ${processId}${options.summary === undefined ? "" : `, shown to the person as "${options.summary}"`}. Each line it writes arrives as a watch_event notification while it runs, and a watch_ended notification says how it ended.`
           : `Running in background as managed process ${processId}.`,
       // The cap passed because the command waits its turn, not because it is
       // slow, so the agent learns how long the wait can be (PI-AGENT-052).

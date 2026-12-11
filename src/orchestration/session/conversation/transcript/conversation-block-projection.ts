@@ -343,8 +343,8 @@ export class TreeBlockProjection {
       }
       return;
     }
-    // A watch notice is a row of the command's text under the notice's key,
-    // as the live display paints it (PI-AGENT-136). A held notice commits
+    // A watch notice is a row named by the command's summary or text under
+    // the notice's key, as the live display paints it (PI-AGENT-159). A held notice commits
     // under its one key as the entry id, so the id is the key.
     const watch = message.origin === "system" ? watchNoticeRow([id], contentText(message.content)) : undefined;
     if (watch) {

@@ -150,13 +150,18 @@ export function createStreamingSanitizer(emit: (text: string) => void): Streamin
  *  Other `Cf` characters stay: a zero-width joiner is part of an emoji. */
 const BIDI_CONTROL = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/u;
 const PRESENTATION_BLANK = /[\p{Cc}\p{Zl}\p{Zp}\s]/u;
+const CONTROL = /\p{Cc}/u;
 
 /** Where a presentation sanitizer stands in its input: the escape sequence
- *  that is open, and whether a blank run waits for the character after it. */
+ *  that is open, and the blank run that waits for the character after it, as
+ *  that character's text will show it. */
 export interface PresentationSanitizerState {
+  /** Whether the text keeps its line breaks and indentation, as a row shows a
+   *  body, rather than reading as one line, as a row's headline does. */
+  readonly layout: boolean;
   readonly sequence: SequenceConsumerState;
   readonly started: boolean;
-  readonly blank: boolean;
+  readonly held: string;
 }
 
 /** The sanitizer of `sanitizePresentationText` for text that arrives in
@@ -170,21 +175,28 @@ export interface PresentationTextSanitizer {
   state(): PresentationSanitizerState;
 }
 
-export function createPresentationTextSanitizer(from?: PresentationSanitizerState): PresentationTextSanitizer {
-  let started = from?.started ?? false;
-  let blank = from?.blank ?? false;
+/** Starts a sanitizer, or resumes one from the state of another. With
+ *  `layout`, a blank run keeps its line breaks (line and paragraph separators
+ *  among them), tabs, and spaces, and only its other controls go; without it,
+ *  every blank run folds to one space. Either way the ends are trimmed. */
+export function createPresentationTextSanitizer(from: PresentationSanitizerState | { readonly layout: boolean } = { layout: false }): PresentationTextSanitizer {
+  const { layout } = from;
+  let started = "started" in from && from.started;
+  let held = "held" in from ? from.held : "";
   const added: string[] = [];
   const consumer = createSequenceConsumer((char) => {
     if (BIDI_CONTROL.test(char)) return;
     if (PRESENTATION_BLANK.test(char)) {
-      blank = true;
+      if (!layout) held = " ";
+      else if (char === "\n" || char === "\u2028" || char === "\u2029") held += "\n";
+      else if (!CONTROL.test(char) || char === "\t") held += char;
       return;
     }
-    if (blank && started) added.push(" ");
-    blank = false;
+    if (started) added.push(held);
+    held = "";
     started = true;
     added.push(char);
-  }, from?.sequence);
+  }, "sequence" in from ? from.sequence : undefined);
   return {
     push: (raw) => {
       consumer.push(raw);
@@ -192,7 +204,7 @@ export function createPresentationTextSanitizer(from?: PresentationSanitizerStat
       added.length = 0;
       return text;
     },
-    state: () => ({ sequence: consumer.state(), started, blank }),
+    state: () => ({ layout, sequence: consumer.state(), started, held }),
   };
 }
 
@@ -204,6 +216,13 @@ export function createPresentationTextSanitizer(from?: PresentationSanitizerStat
  *  search-style detail still reads exactly as written. */
 export function sanitizePresentationText(raw: string): string {
   return createPresentationTextSanitizer().push(raw);
+}
+
+/** Reduce one presentation string that a row shows as a body, such as the
+ *  command that opening a shell row discloses, as `sanitizePresentationText`
+ *  does, but keep its line breaks, tabs, and spaces. */
+export function sanitizePresentationBody(raw: string): string {
+  return createPresentationTextSanitizer({ layout: true }).push(raw);
 }
 
 /** Normalize text crossing an external boundary (subprocess output, file bytes

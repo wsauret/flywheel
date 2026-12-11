@@ -27,6 +27,41 @@ test("a watch row shows a label naming the command above the command's lines, an
   assert.match(end, /<div class="watch-label">watch ended · tail -f app.log<\/div><div class="watch-summary">The watch reached its 300s deadline\. It delivered 2 events\.<\/div><div class="watch-text">partial<\/div>/)
 })
 
+// PI-AGENT-159: a summarized watch event is one closed line that counts its new lines and opens to them, and its end
+// row names the summary and says how the watch ended on a line that wraps.
+test("a summarized watch row is one closed label that counts its lines, and its end row says how it ended", () => {
+  const watch = { processId: "bash-bg-1", description: "gh pr checks 5576 --watch", summary: "Watch CI checks for PR 5576" }
+  const event = { kind: "system", id: "watch:bash-bg-1:42", message: "build pass\nlint pending\n...(truncated)", timestamp: 0, watch: { ...watch, kind: "event" } } as const
+  const html = renderBlock(event)
+  // The marker of a cut event is not a line of the command's output.
+  assert.match(html, /<button class="disclosure watch-head ?" aria-expanded="false"><span class="chevron">\u25b8<\/span><span class="watch-head-label">Watch CI checks for PR 5576<\/span><span class="watch-counts"> · 2 new lines<\/span><\/button>/)
+  assert.doesNotMatch(html, /build pass|gh pr checks|watch-more/)
+  assert.match(renderBlock(event, { openWatch: true }), /<div class="watch-text">build pass\nlint pending\n\.\.\.\(truncated\)<\/div>/)
+  // A batch of one blank line opens to that line.
+  assert.match(renderBlock({ ...event, message: "" }, { openWatch: true }), /<span class="watch-counts"> · 1 new line<\/span>[\s\S]*<div class="watch-text"> <\/div>/)
+  const end = renderBlock({ kind: "system", id: "watch:bash-bg-1:end", message: "The watched command exited with code 0 after 2m. It delivered 4 events.", timestamp: 0, watch: { ...watch, kind: "end" } })
+  assert.match(end, /<div class="disclosure watch-head static"><span class="chevron"><span class="marker-dot"><\/span><\/span><span class="watch-head-label">Watch CI checks for PR 5576<\/span>(<!--!\$-->)?<\/div>(<!--!\$-->)?<div class="watch-summary">The watched command exited with code 0 after 2m\. It delivered 4 events\.<\/div>/)
+})
+
+// PI-INTERACTION-198: a summarized shell row heads with its summary, set as prose, and its open body shows the command above the output.
+test("a summarized shell row shows its summary in place of the command, and its open body shows the command above its output", () => {
+  const entry = tool({ id: "bash-summary", name: "bash", action: "shell_exec", fileChangeKind: undefined, presentation: { name: "Bash", detail: "bun run test", summary: "Run the unit tests" }, content: "4 pass" })
+  const collapsed = renderBlock(entry, { collapsed: true })
+  assert.match(collapsed, /<span class="tool-detail tool-summary">Run the unit tests<\/span>/)
+  assert.doesNotMatch(collapsed, /bun run test/)
+  const open = renderBlock(entry)
+  assert.match(open, /<span class="tool-detail tool-summary">Run the unit tests<\/span>/)
+  assert.match(open, /<pre class="code tool-command">bun run test<\/pre>[\s\S]*4 pass/)
+  assert.match(renderCompactRow(entry), /<span class="tool-detail\s+tool-summary\s*">Run the unit tests<\/span>/)
+  // A running mutation is headed by its summary as prose too.
+  const running = renderBlock({ ...entry, status: "pending", declaresMutation: true }, { collapsed: true })
+  assert.match(running, /<span class="tool-title">Edit<\/span><span class="tool-detail tool-summary">Run the unit tests<\/span>/)
+  // A row without a summary is unchanged: its command heads it in the code face and its body holds no command line.
+  const plain = renderBlock({ ...entry, presentation: { name: "Bash", detail: "bun run test" } })
+  assert.match(plain, /<span class="tool-detail\s*">bun run test<\/span>/)
+  assert.doesNotMatch(plain, /tool-command|tool-summary/)
+})
+
 test("a long watch row shows its first lines and a disclosure that counts the rest", () => {
   const message = Array.from({ length: 50 }, (_, index) => `line ${index}`).join("\n")
   const html = renderBlock({ kind: "system", id: "watch:bash-bg-1:900", message, timestamp: 0, watch: { processId: "bash-bg-1", description: "tail -f app.log", kind: "event" } })
@@ -362,13 +397,13 @@ describe("running work reads as running", () => {
 describe("compact read rows", () => {
   test("an unmerged read names its file by basename, as the merged row and the terminal do", () => {
     const html = renderCompactRow(tool({ id: "read-1", name: "read", action: "file_read", presentation: { name: "Read", detail: "../backend/Services/PropertyRecord/Api.cs" }, linkUri: "file:///repo/backend/Services/PropertyRecord/Api.cs", status: "completed", fileChangeKind: undefined }))
-    assert.match(html, /class="tool-detail ?">Api\.cs</)
+    assert.match(html, /class="tool-detail\s*">Api\.cs</)
     assert.doesNotMatch(html, /PropertyRecord\/Api/)
   })
 
   test("a read that names a resource rather than a file keeps its identifier whole", () => {
     const html = renderCompactRow(tool({ id: "skill-1", name: "skill", action: "file_read", presentation: { name: "Load Skill", detail: "ship/SKILL.md" }, status: "completed", fileChangeKind: undefined }))
-    assert.match(html, /class="tool-detail ?">ship\/SKILL\.md</)
+    assert.match(html, /class="tool-detail\s*">ship\/SKILL\.md</)
     assert.match(html, /tabindex="0"[^>]*aria-label="Load Skill ship\/SKILL\.md"/)
     assert.doesNotMatch(html, /<time[^>]*tabindex/)
   })

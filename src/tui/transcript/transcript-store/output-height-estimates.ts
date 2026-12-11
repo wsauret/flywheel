@@ -25,7 +25,7 @@ const TOOL_BODY_CHROME_ROWS = 3
 
 function watchRowRows(watch: NonNullable<Extract<FrontendOutputBlock, { kind: "system" }>["watch"]>, message: string): number {
   const view = watchRowView({ watch, message }, false)
-  return 1 + (view.summary === undefined ? 0 : 1) + view.lines.length + (view.hidden > 0 ? 1 : 0)
+  return 1 + (view.ending === undefined ? 0 : 1) + view.lines.length + (view.hidden > 0 ? 1 : 0)
 }
 
 const estimatedRowsByBlock = new WeakMap<FrontendOutputBlock, { readonly text: string; readonly lineBreaks: number; readonly rows: number }>()
@@ -41,8 +41,8 @@ export function estimateFrontendOutputBlockRows(block: FrontendOutputBlock, tool
     case "tool":
       return estimateToolEntryRows(block, toolContentVisible)
     case "system":
-      // A watch row shows a label line, its summary, its first lines, and a
-      // count of the hidden ones, closed as it first renders.
+      // A watch row shows a label line, how an end row ended, its first
+      // lines, and a count of the hidden ones, closed as it first renders.
       return block.watch ? Math.max(METADATA_ESTIMATE, watchRowRows(block.watch, block.message)) : METADATA_ESTIMATE
     case "degraded":
       return METADATA_ESTIMATE

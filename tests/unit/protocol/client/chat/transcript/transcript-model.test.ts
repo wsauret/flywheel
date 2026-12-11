@@ -1,8 +1,10 @@
 import { describe, expect, it } from "bun:test"
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../../../src/protocol/runtime/app-service-types.js"
 import type { ToolAction } from "../../../../../../src/infra/definitions/workflow/workflow-types.js"
-import { foldReadRuns } from "../../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
+import { foldReadRuns, toolRunCategoryFor } from "../../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
 import { closesToolStretch, foldTranscript, runEnd, toolActivity, waitsForProcessor, type TranscriptModel } from "../../../../../../src/protocol/client/chat/transcript/transcript-model.js"
+import { rowHeadline, rowPresentation } from "../../../../../../src/protocol/client/chat/transcript/file-change-body.js"
+import { OutputProjector } from "../../../../../../src/infra/substrate/output/projector/output-projector.js"
 
 type Status = FrontendToolEntry["status"]
 
@@ -97,17 +99,66 @@ describe("foldTranscript: stretches of tool work", () => {
     expect(listing(foldTranscript([thinking("th", 1), read("r1", 2)], true))).toEqual(["thinking:th", "stretch[r1]"])
   })
 
-  it("shows a shell call once its command text arrives, unless it continues a run of shell calls", () => {
+  it("shows a shell call once its command text or summary arrives, also when it continues a run of shell calls", () => {
     const waiting = foldTranscript([bash("b1", 1, "streaming", "")], false)
     expect(waiting.rows).toEqual([])
     expect(waiting.zeroHeightBlockIndices).toEqual([0])
     expect(listing(foldTranscript([bash("b1", 1, "streaming", "bun run test")], false))).toEqual(["stretch[b1]"])
-    expect(listing(foldTranscript([bash("b1", 1), bash("b2", 2, "streaming", "")], false))).toEqual(["stretch[b1,b2]"])
+    const afterShell = foldTranscript([bash("b1", 1), bash("b2", 2, "streaming", "")], false)
+    expect(listing(afterShell)).toEqual(["stretch[b1]"])
+    expect(afterShell.zeroHeightBlockIndices).toEqual([1])
     const afterRead = foldTranscript([read("r1", 1), bash("b2", 2, "streaming", "")], false)
     expect(listing(afterRead)).toEqual(["stretch[r1]"])
     expect(afterRead.zeroHeightBlockIndices).toEqual([1])
-    const continued = foldTranscript([bash("b2", 2, "streaming", "")], false, { startBlockIndex: 1, predecessorBlock: bash("b1", 1), predecessorRow: null })
-    expect(listing(continued)).toEqual(["stretch[b2]"])
+    const prefix = foldTranscript([bash("b1", 1)], false)
+    const acrossSeam = foldTranscript([bash("b2", 2, "streaming", "")], false, { startBlockIndex: 1, predecessorRow: prefix.rows.at(-1) ?? null })
+    expect(acrossSeam.rows).toEqual([])
+    expect(acrossSeam.zeroHeightBlockIndices).toEqual([1])
+    expect(listing(foldTranscript([bash("b1", 1), bash("b2", 2, "streaming", "bun run test")], false))).toEqual(["stretch[b1,b2]"])
+    const summarized = bash("b2", 2, "streaming", "")
+    expect(listing(foldTranscript([bash("b1", 1), { ...summarized, presentation: { ...summarized.presentation, summary: "Run the unit tests" } }], false))).toEqual(["stretch[b1,b2]"])
+  })
+
+  /** Streams a bash call's JSON input a few units at a time after the settled
+   *  calls `before`, and returns, after each delta, the streaming call as the
+   *  fold shows it, or undefined while it defers it. */
+  function streamedShellRows(input: { readonly [key: string]: unknown }, before: readonly FrontendToolEntry[] = []): (FrontendToolEntry | undefined)[] {
+    const projector = new OutputProjector({ executionCwd: "/workspace" })
+    projector.apply({ type: "tool-use", toolUseId: "b1", name: "bash", input: {}, timestamp: 1 })
+    const json = JSON.stringify(input)
+    const shown: (FrontendToolEntry | undefined)[] = []
+    for (let at = 0; at < json.length; at += 3) {
+      projector.apply({ type: "tool-input-delta", toolUseId: "b1", partialJson: json.slice(at, at + 3) })
+      const members = foldTranscript([...before, ...projector.getBlocks()], false).rows.flatMap((row) => row.kind === "toolStretch" ? row.members : [])
+      shown.push(members.find((member): member is FrontendToolEntry => member.kind === "tool" && member.id === "b1"))
+    }
+    return shown
+  }
+
+  // PI-INTERACTION-062, PI-INTERACTION-198: a row appears in its final shape, headed by its summary, never its command.
+  it("defers a streaming shell call until its shape is known, so a mutating call never shows as a plain command", () => {
+    const summary = "Wait and append three Central sales rows"
+    const input = { summary, mutates: true, command: "sleep 2\nprintf 'Central,1\\n' >> sales.csv" }
+    // After a settled shell call, too: the streaming call never joins its Ran run first.
+    for (const before of [[], [bash("b0", 0)]]) {
+      const shown = streamedShellRows(input, before)
+      expect(shown[0]).toBeUndefined()
+      expect(shown.every((row) => row === undefined || (row.declaresMutation === true && toolRunCategoryFor(row) === null))).toBe(true)
+      const visible = shown.filter((row) => row !== undefined)
+      expect(visible.length).toBeGreaterThan(0)
+      expect(visible.every((row) => rowPresentation(row).name === "Edit" && rowHeadline(rowPresentation(row)) === summary)).toBe(true)
+    }
+  })
+
+  it("shows a summarized shell call without `mutates` as a shell row headed by its summary once its command begins", () => {
+    const summary = "Check CI status for PR 5576"
+    const command = "gh pr checks 5576"
+    const json = JSON.stringify({ summary, command })
+    const shown = streamedShellRows({ summary, command })
+    const firstShown = shown.findIndex((row) => row !== undefined)
+    // The delta that shows the row is the first one that reaches into the command's value.
+    expect(Math.ceil((json.indexOf(command) + 1) / 3) - 1).toBe(firstShown)
+    expect(shown.slice(firstShown).every((row) => row !== undefined && row.declaresMutation !== true && rowPresentation(row).name === "Bash" && rowHeadline(rowPresentation(row)) === summary)).toBe(true)
   })
 
   it("lists queued messages apart from the rows and lets tool work continue past them", () => {
@@ -118,7 +169,7 @@ describe("foldTranscript: stretches of tool work", () => {
   })
 
   it("reports absolute source indices from the window origin", () => {
-    const model = foldTranscript([read("r1", 1), search("s1", 2), thinking("th", 3), text("t1", 4)], false, { startBlockIndex: 20, predecessorBlock: null, predecessorRow: null })
+    const model = foldTranscript([read("r1", 1), search("s1", 2), thinking("th", 3), text("t1", 4)], false, { startBlockIndex: 20, predecessorRow: null })
     expect(model.sourceBlockIndices).toEqual([20, 23])
     expect(model.rows[0]?.kind === "toolStretch" ? model.rows[0].memberBlockIndices : []).toEqual([20, 21])
     expect(model.zeroHeightBlockIndices).toEqual([22])
@@ -131,7 +182,7 @@ describe("foldTranscript: stretches of tool work", () => {
       if (!closesToolStretch(block)) continue
       const seam = index + 1
       const prefix = foldTranscript(blocks.slice(0, seam), true)
-      const suffix = foldTranscript(blocks.slice(seam), true, { startBlockIndex: seam, predecessorBlock: block, predecessorRow: prefix.rows.at(-1) ?? null })
+      const suffix = foldTranscript(blocks.slice(seam), true, { startBlockIndex: seam, predecessorRow: prefix.rows.at(-1) ?? null })
       expect([...listing(prefix), ...listing(suffix)]).toEqual(listing(whole))
       expect([...prefix.boundaryBefore, ...suffix.boundaryBefore]).toEqual([...whole.boundaryBefore])
       expect([...prefix.sourceBlockIndices, ...suffix.sourceBlockIndices]).toEqual([...whole.sourceBlockIndices])

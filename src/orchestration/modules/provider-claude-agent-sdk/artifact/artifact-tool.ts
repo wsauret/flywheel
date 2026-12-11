@@ -7,6 +7,7 @@ import { isRecord } from "../../../../infra/guards/record.js";
 import { toolCallIdentity, type RuntimeTool, type RuntimeToolInput, type ToolContext, type ToolResult } from "../../../agent-runtime/tools/types.js";
 import type { BackgroundKillSource, BackgroundWorkMeta, BackgroundWorkResult } from "../../../session/control/background-work/background-work-types.js";
 import { escapeXml, formatRuntimeNotification } from "../../../session/control/background-work/runtime-notifications.js";
+import { WATCH_ENDED_TAG, WATCH_SUMMARY_ELEMENT, watchEndKey } from "../../../../infra/substrate/events/watch-notices.js";
 import type { QueryLauncherConfig } from "../engine/query-launcher.js";
 import type { ArtifactAction } from "./artifact-engine.js";
 import { ArtifactLoginHeld, ArtifactRefusal, commentRead, liveVersion, notFoundRun, publishedArtifact, replyOutcomes, type ArtifactReply, type ArtifactToolCall, type CommentRead, type PublishedArtifact } from "./artifact-results.js";
@@ -40,6 +41,9 @@ export interface ArtifactToolDeps {
 const SLOW_ACTION_MS = 60_000;
 
 const WATCH_TYPE = "artifact_watch";
+/** The watch has no shell command for an agent to summarize, so it names
+ *  itself, and its rows read as a shell watch's do (PI-AGENT-159). */
+const WATCH_SUMMARY = "Watch the artifact for new comments";
 
 const ARTIFACT_INPUT_SCHEMA = {
   type: "object",
@@ -293,23 +297,24 @@ function watchProcessPrefix(url: string): string {
   return `${WATCH_TYPE}:${urlId(url)}:`;
 }
 
-/** The last notice of a watch, which the chat reads as the watch's completion. A watch that the chat stopped itself
- *  ends with no notice (an empty one), so the stop wakes nothing. */
-function watchEndNotice(processId: string, url: string, outcome: WatchOutcome, stoppedBy: BackgroundKillSource | undefined): string {
+/** The last notice of a watch, which the chat reads as the watch's completion and the transcript shows as the
+ *  watch's last row, which says how it ended. A watch that the chat stopped itself ends with no notice (an empty one),
+ *  so the stop wakes nothing. */
+function watchEndNotice(meta: BackgroundWorkMeta, url: string, outcome: WatchOutcome, stoppedBy: BackgroundKillSource | undefined): string {
   if (outcome.end === "stopped" && stoppedBy === "agent") return "";
   const byItself = outcome.end === "deadline" || outcome.end === "failures";
-  const reasons = {
-    stopped: "it was stopped",
-    closed: "its session closed",
-    deadline: `it reached its limit of ${WATCH_DEADLINE_MS / 3_600_000} hours`,
-    failures: `three reads of the comments in a row failed, the last with: ${outcome.failure ?? "an unknown error"}`,
+  const endings = {
+    stopped: "The comment watch was stopped.",
+    closed: "The comment watch ended because its session closed.",
+    deadline: `The comment watch reached its limit of ${WATCH_DEADLINE_MS / 3_600_000} hours.`,
+    failures: `The comment watch ended because three reads of the comments in a row failed, the last with: ${outcome.failure ?? "an unknown error"}`,
   } satisfies { readonly [End in WatchOutcome["end"]]: string };
   return formatRuntimeNotification({
-    tag: "artifact_watch_ended",
+    tag: WATCH_ENDED_TAG,
     handling: byItself
       ? "The comment watch of this artifact ended by itself and wakes this chat no more. Tell the person that comment watching stopped, and offer to start it again with the artifact tool's watch action."
       : "The comment watch of this artifact ended and wakes this chat no more. Start it again with the artifact tool's watch action when the person still iterates on the page.",
-    fields: [["process_id", processId], ["url", url], ["reason", reasons[outcome.end]], ["polls", String(outcome.polls)]],
+    fields: [["process_id", meta.id], ["description", meta.description], [WATCH_SUMMARY_ELEMENT, WATCH_SUMMARY], ["summary", endings[outcome.end]], ["url", url], ["polls", String(outcome.polls)]],
   });
 }
 
@@ -329,9 +334,9 @@ function startWatch(deps: ArtifactToolDeps, url: string, context: ToolContext): 
     id: processId,
     type: WATCH_TYPE,
     description: `artifact comments ${url}`,
-    // The watch has no shell command for an agent to summarize, so it names itself (PI-AGENT-159).
-    summary: "Watch the artifact for new comments",
+    summary: WATCH_SUMMARY,
     watch: true,
+    notificationKey: watchEndKey(processId),
     ...(context.toolUseId ? { toolUseId: context.toolUseId } : {}),
     ...toolCallIdentity(context),
   };
@@ -366,7 +371,7 @@ function startWatch(deps: ArtifactToolDeps, url: string, context: ToolContext): 
   }).then((outcome) => {
     context.backgroundSignal?.removeEventListener("abort", closed);
     DebugLog.record({ type: "provider.claude_sdk.artifact.watch", payload: { event: "ended", watch: id, processId, end: outcome.end, polls: outcome.polls, wakes: outcome.wakes, durationMs: Math.round(performance.now() - startedAt) } });
-    done.resolve({ status: outcome.end === "failures" ? "failed" : "completed", content: watchEndNotice(processId, url, outcome, stoppedBy) });
+    done.resolve({ status: outcome.end === "failures" ? "failed" : "completed", content: watchEndNotice(meta, url, outcome, stoppedBy) });
   });
   return {
     content: `Watching the comments of ${url} as process ${processId}: a read every ${WATCH_POLL_MS / 60_000} minutes for up to ${WATCH_DEADLINE_MS / 3_600_000} hours, and a new viewer comment wakes this chat. End the turn so a wake can arrive; a pending question to the person holds the wakes back. Stop it with watch on false, or with process stop.`,

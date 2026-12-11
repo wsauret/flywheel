@@ -60,6 +60,13 @@ const TextBlockSchema = Schema.Struct({
 export const ToolPresentationSchema = Schema.Struct({
   name: Schema.String,
   detail: Schema.String,
+  /** Set only on the row presentation of a call whose agent stated what it is
+   *  for, such as a shell command's summary (PI-INTERACTION-198). A closed
+   *  row shows it in place of the detail, and opening the row shows the
+   *  detail, which then keeps its line breaks and indentation. A call
+   *  without one shows its detail, so older rows need no conversion
+   *  (ARCH-TOOLS-063). */
+  summary: Schema.optionalKey(Schema.String),
 })
 
 const ToolCallBodySchema = Schema.Struct({
@@ -382,14 +389,22 @@ const AgentGroupBlockSchema = Schema.Union([
   })),
 ])
 
+/** The text that marks a cut in a watch row's lines: it ends a line that
+ *  was cut, and it is the last line of an event whose lines were cut, which
+ *  is not a line of the command's output. */
+export const WATCH_TRUNCATED = "...(truncated)"
+
 /** The watch whose notice a system row shows (ARCH-TOOLS-059): its process,
- *  a label of its command, whether the row is an event or the end of the
- *  watch, and the events dropped before it. The row's id is the notice's
- *  key and its message is the notice's text without the envelope: an
- *  event's lines, or how the watch ended followed by its unfinished line. */
+ *  a label of its command, the summary its agent wrote for it, whether the
+ *  row is an event or the end of the watch, and the events dropped before it.
+ *  The row's id is the notice's key and its message is the notice's text
+ *  without the envelope: an event's lines, or how the watch ended followed by
+ *  its unfinished line. A notice committed before summaries existed has no
+ *  summary and its row shows the command (PI-AGENT-159). */
 export const SystemWatchSchema = Schema.Struct({
   processId: Schema.String,
   description: Schema.String,
+  summary: Schema.optionalKey(Schema.String),
   kind: Schema.Literals(["event", "end"]),
   dropped: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
 })

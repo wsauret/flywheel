@@ -12,7 +12,7 @@ import { MutationEvidencePreview } from "./tools/diff-preview.js"
 import { useTheme } from "@tui/context/theme"
 import { useBlockDisclosure } from "@tui/context/transcript/block-disclosure.js"
 import { allowSelectionStart } from "@tui/terminal/selection.js"
-import { type Accessor, createEffect, createMemo, For } from "solid-js"
+import { type Accessor, createEffect, createMemo, For, Show } from "solid-js"
 import type { DiffColorMode } from "../../../orchestration/config/schema/schema.js"
 
 interface SystemBlockProps {
@@ -31,14 +31,17 @@ export function SystemBlock(props: SystemBlockProps) {
   const key = () => `${blockIdentity(props.block)}#notice-diff`
   const bodyExpanded = () => disclosure.disclosure(key()) ?? false
 
-  // A watch row names its command on a muted label line and shows the
-  // command's own lines below it as body text, never as a person's message.
-  // The first line of an end row says how the watch ended, in notice style.
-  // A long row shows its first lines until it is disclosed (`watchRowView`).
+  // A watch row names its summary or its command on a muted label line and
+  // shows the command's own lines below it as body text, never as a person's
+  // message. An end row says how the watch ended on its own line, in notice
+  // style. A row shows the lines that `watchRowView` selects until it is
+  // disclosed. A summarized row's label is one line whose chevron ends it,
+  // open or closed: only its summary shortens to fit (PI-AGENT-159).
   const watch = createMemo(() => {
     const row = props.block.watch
     return row ? watchRowView({ watch: row, message: props.block.message }, bodyExpanded()) : undefined
   })
+  const summaryHead = createMemo(() => watch()?.labelDiscloses === true ? watch() : undefined)
   const chevron = createMemo(() => hasDiff() || watch()?.expandable === true ? (bodyExpanded() ? "▾" : "▸") : null)
 
   const toggleDiff = (): void => { disclosure.setDisclosure(key(), !bodyExpanded()) }
@@ -47,14 +50,14 @@ export function SystemBlock(props: SystemBlockProps) {
   // Returned person input and watch output are literal text, not the notice
   // author's code spans.
   const isLiteral = () => isReturnedInput() || watch() !== undefined
-  /** Each line with whether it is muted: a watch row's label, its summary,
+  /** Each line with whether it is muted: a watch row's label, how it ended,
    *  and its count of hidden lines are; its command's lines are not. */
   const messageLines = createMemo((): readonly { readonly text: string; readonly muted: boolean }[] => {
     const view = watch()
     if (view === undefined) return props.block.message.split("\n").map((text) => ({ text, muted: false }))
     return [
-      { text: view.label, muted: true },
-      ...(view.summary === undefined ? [] : [{ text: view.summary, muted: true }]),
+      ...(view.labelDiscloses ? [] : [{ text: view.label, muted: true }]),
+      ...(view.ending === undefined ? [] : [{ text: view.ending, muted: true }]),
       ...view.lines.map((text) => ({ text, muted: false })),
       ...(view.hidden > 0 ? [{ text: `${view.hidden} more lines`, muted: true }] : []),
     ]
@@ -64,16 +67,19 @@ export function SystemBlock(props: SystemBlockProps) {
     if (hasCode) return theme.secondary
     return isError() ? theme.error : theme.textMuted
   }
+  const markerChunks = (marker: string | null): TextChunk[] => marker === null ? []
+    : [stFg(theme.text)(" "), toggle.hovered() ? stBold(stFg(theme.primaryBright)(marker)) : stFg(theme.primary)(marker)]
   const styledLine = ({ text: line, muted }: { readonly text: string; readonly muted: boolean }, index: number): StyledText => {
     const hasCode = !isLiteral() && line.includes("`")
     const fg = watch() !== undefined ? (muted ? theme.textMuted : theme.text) : noticeLineColor(index, hasCode)
-    const chunks: TextChunk[] = [stFg(fg)(hasCode ? line.replace(/`/g, "") : (line || " "))]
-    const marker = index === messageLines().length - 1 ? chevron() : null
-    if (marker) {
-      chunks.push(stFg(theme.text)(" "), toggle.hovered() ? stBold(stFg(theme.primaryBright)(marker)) : stFg(theme.primary)(marker))
-    }
-    return new StyledText(chunks)
+    const last = summaryHead() === undefined && index === messageLines().length - 1
+    return new StyledText([stFg(fg)(hasCode ? line.replace(/`/g, "") : (line || " ")), ...markerChunks(last ? chevron() : null)])
   }
+  /** What follows a summarized label on its line, kept whole: its counts and its chevron. */
+  const headTail = createMemo(() => {
+    const counts = summaryHead()?.counts
+    return new StyledText([...(counts === undefined ? [] : [stFg(theme.textMuted)(` · ${counts}`)]), ...markerChunks(chevron())])
+  })
 
   return (
     <BlockFrame>
@@ -82,6 +88,14 @@ export function SystemBlock(props: SystemBlockProps) {
         {...toggle.handlers}
       >
         <box flexDirection="column" selectable={false}>
+          <Show when={summaryHead()}>
+            {(head) => (
+              <box flexDirection="row">
+                <text fg={theme.textMuted} wrapMode="none" truncate flexShrink={1}>{head().label}</text>
+                <text flexShrink={0} wrapMode="none" ref={(el: TextRenderable) => { createEffect(() => { el.content = headTail() }) }} />
+              </box>
+            )}
+          </Show>
           <For each={messageLines()}>
             {(line, index) => (
               <text

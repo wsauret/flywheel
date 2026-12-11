@@ -9,6 +9,7 @@ const theme = resolveTheme(flywheelThemeJson, "dark")
 
 interface RenderSystemBlockOptions {
   height?: number
+  width?: number
   onHydrateBody?: (blockId: string) => void
   evidenceReader?: MutationEvidenceReader
 }
@@ -40,7 +41,7 @@ async function renderSystemBlock(block: SystemBlockType, opts?: RenderSystemBloc
         })
       },
     }),
-    { width: 80, height: opts?.height ?? 4 },
+    { width: opts?.width ?? 80, height: opts?.height ?? 4 },
   )
 }
 
@@ -189,6 +190,41 @@ describe("system block", () => {
       expect(lines[21]).toBe("  30 more lines ▸")
     } finally {
       long.renderer.destroy()
+    }
+  })
+
+  // PI-AGENT-159: a watch with a summary is one closed line that counts its new lines and opens to them; its end
+  // row says how it ended and opens to the unfinished line.
+  it("renders a summarized watch event as one closed line that opens to its lines, and its end row with how it ended", async () => {
+    const watch = { processId: "bash-bg-1", description: "gh pr checks 5576 --watch", summary: "Watch CI checks for PR 5576" }
+    const event = await renderSystemBlock({ kind: "system", id: "watch:bash-bg-1:42", message: "build pass\nlint pending\ntest fail", timestamp: 0, watch: { ...watch, kind: "event", dropped: 2 } }, { height: 8 })
+    try {
+      expect(await restingFrameLines(event, 8)).toEqual(["• Watch CI checks for PR 5576 · 3 new lines · 2 dropped ▸"])
+      await event.mockMouse.click(2, 0)
+      expect(await restingFrameLines(event, 8)).toEqual(["• Watch CI checks for PR 5576 · 3 new lines · 2 dropped ▾", "  build pass", "  lint pending", "  test fail"])
+    } finally {
+      event.renderer.destroy()
+    }
+    // In a narrow pane only the summary shortens: the label stays one line and keeps its count and chevron.
+    const narrow = await renderSystemBlock({ kind: "system", id: "watch:bash-bg-1:44", message: "build pass\nlint pending\ntest fail", timestamp: 0, watch: { ...watch, summary: "Monitor deployment pipeline status for staging environment rollout", kind: "event" } }, { height: 4, width: 45 })
+    try {
+      const [line, ...rest] = await restingFrameLines(narrow, 4)
+      expect(rest).toEqual([])
+      expect(line).toMatch(/^• Monitor depl.*\.\.\..* · 3 new lines ▸$/)
+    } finally {
+      narrow.renderer.destroy()
+    }
+    const single = await renderSystemBlock({ kind: "system", id: "watch:bash-bg-1:50", message: "build pass", timestamp: 0, watch: { ...watch, kind: "event" } }, { height: 4 })
+    try {
+      expect(await restingFrameLines(single, 4)).toEqual(["• Watch CI checks for PR 5576 · 1 new line ▸"])
+    } finally {
+      single.renderer.destroy()
+    }
+    const end = await renderSystemBlock({ kind: "system", id: "watch:bash-bg-1:end", message: "The watched command exited with code 0 after 2m. It delivered 4 events.", timestamp: 0, watch: { ...watch, kind: "end" } }, { height: 4 })
+    try {
+      expect(await restingFrameLines(end, 4)).toEqual(["• Watch CI checks for PR 5576", "  The watched command exited with code 0 after 2m. It delivered 4 events."])
+    } finally {
+      end.renderer.destroy()
     }
   })
 

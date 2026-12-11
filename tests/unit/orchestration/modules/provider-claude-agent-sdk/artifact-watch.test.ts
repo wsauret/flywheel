@@ -6,6 +6,7 @@ import type { ArtifactToolCall } from "../../../../../src/orchestration/modules/
 import { createArtifactTool } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/artifact/artifact-tool.js";
 import { watchComments, WATCH_DEADLINE_MS, type WatchClock } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/artifact/artifact-watch.js";
 import { makeContext } from "../../agent-runtime/tools/_fixtures.js";
+import { watchNoticeRow } from "../../../../../src/infra/substrate/events/watch-notices.js";
 import { launcherConfig } from "./_launcher-harness.js";
 import fixtures from "../../../../fixtures/claude-artifact/engine-results.json";
 
@@ -183,18 +184,25 @@ describe("the comment watch", () => {
     await tasks.terminateAll();
   });
 
-  test("a watch that reaches its deadline gives the chat its last notice with the reason", async () => {
-    const notices: string[] = [];
-    const tasks = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: (text) => { notices.push(text); } });
+  // PI-AGENT-159: the watch names its rows by its own summary, and its last row says how it ended.
+  test("a watch names each event and its end by its summary, and its end at the deadline gives the reason", async () => {
+    const notices: { readonly text: string; readonly key: string | undefined }[] = [];
+    const tasks = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: (text, key) => { notices.push({ text, key }); } });
     const { clock, advance } = manualClock();
-    const tool = createArtifactTool({ logins: [{ accountId: "a", config: launcherConfig() }], owners: new Map(), run: async () => [call("ArtifactComments", { action: "read" }, fixtures.readEmpty)], clock });
+    let reads = 0;
+    const comments = () => reads++ === 0 ? fixtures.readEmpty : fixtures.commentsRead.result;
+    const tool = createArtifactTool({ logins: [{ accountId: "a", config: launcherConfig() }], owners: new Map(), run: async () => [call("ArtifactComments", { action: "read" }, comments())], clock });
     await tool.execute({ action: "watch", url: URL_A, on: true }, makeContext({ backgroundTasks: tasks, toolUseId: "use-3" }));
     for (let elapsed = 0; elapsed <= WATCH_DEADLINE_MS; elapsed += 120_000) await advance(120_000);
 
     expect(await watchEnds(1)).toMatchObject([{ event: "started" }, { event: "ended", end: "deadline" }]);
-    for (let tick = 0; tick < 20 && notices.length === 0; tick += 1) await Bun.sleep(1);
-    expect(notices.join("\n")).toContain("<artifact_watch_ended>");
-    expect(notices.join("\n")).toContain("it reached its limit of 2 hours");
+    for (let tick = 0; tick < 20 && notices.length < 2; tick += 1) await Bun.sleep(1);
+    const rows = notices.map((notice) => watchNoticeRow(notice.key === undefined ? undefined : [notice.key], notice.text));
+    const summary = "Watch the artifact for new comments";
+    expect(notices[0]?.text).toContain(`<command_summary>${summary}</command_summary>`);
+    expect(rows[0]).toMatchObject({ watch: { summary, kind: "event" } });
+    expect(rows.at(-1)).toMatchObject({ watch: { summary, kind: "end" }, text: "The comment watch reached its limit of 2 hours." });
+    expect(notices.at(-1)?.text).toContain("Tell the person that comment watching stopped");
     await tasks.terminateAll();
   });
 
@@ -208,7 +216,7 @@ describe("the comment watch", () => {
 
     expect(await watchEnds(1)).toMatchObject([{ event: "started" }, { event: "ended", end: "failures", polls: 3 }]);
     for (let tick = 0; tick < 20 && notices.length === 0; tick += 1) await Bun.sleep(1);
-    expect(notices.join("\n")).toContain("<artifact_watch_ended>");
+    expect(notices.join("\n")).toContain("<watch_ended>");
     expect(notices.join("\n")).toContain("three reads of the comments in a row failed, the last with: The read of the comments was incomplete.");
     expect(notices.join("\n")).toContain("Tell the person that comment watching stopped, and offer to start it again");
     await tasks.terminateAll();

@@ -10,14 +10,23 @@ const WATCH_OUTPUT_EXCEPTION = "A watch is the exception: its redirects and filt
 
 const mutationGuidance = (recordedLike: string, has: CapabilityCheck): string => {
   const scripts = has("write") ? " Create files to run, such as scratch scripts, with the write tool; bash only runs them." : "";
-  return `Git commands that change the repository are refused inside mutates: true; run them as a separate call without mutates. Commands that only read Git, including scripts that only read Git, are allowed. Set mutates: true only when the command's purpose is to change the project files you are working on, so that its changes are recorded like ${recordedLike}. Examples: heredoc and cat > writes, sed -i, Python or Bun scripts that rewrite files, formatters, code generators, and plain mv and rm. Leave it unset when the writes are side effects of running something: installing dependencies or binaries, builds, tests, caches, and servers. Write this field first, before command. Use relative project paths: the command runs in a private copy, and only its changes to file contents land when it exits. Processes it starts can end when it exits, so start servers and watchers in a separate call without mutates.${scripts}`;
+  return `Git commands that change the repository are refused inside mutates: true; run them as a separate call without mutates. Commands that only read Git, including scripts that only read Git, are allowed. Set mutates: true only when the command's purpose is to change the project files you are working on, so that its changes are recorded like ${recordedLike}. Examples: heredoc and cat > writes, sed -i, Python or Bun scripts that rewrite files, formatters, code generators, and plain mv and rm. Leave it unset when the writes are side effects of running something: installing dependencies or binaries, builds, tests, caches, and servers. Write this field right after summary, before command. Use relative project paths: the command runs in a private copy, and only its changes to file contents land when it exits. Processes it starts can end when it exits, so start servers and watchers in a separate call without mutates.${scripts}`;
 };
 
 const timeoutGuidance = (background: boolean): string => `Optional hard deadline in seconds, at most 3600. Set it only when the command must stop by then. ${background ? "It also binds a background command, stays active after a transfer to managed execution, and ends the process group." : "It stays active after a transfer to managed execution and ends the process group."}`;
 
+/** What a shell call is for, in the agent's own words (PI-AGENT-158). It is the
+ *  first field and the schema lists it as required, so a model writes it before
+ *  the command and a row can show it while the command streams; execution
+ *  accepts a call without it (ARCH-TOOLS-063). */
+const SUMMARY_GUIDANCE = "Say first what this command is for, in a short phrase of at most 8 words that starts with a verb, such as \"Check CI status for PR 5576\" or \"Run the unit tests for the parser\". The person sees this phrase in place of the command. Required.";
+
 /** The rules of a watch (PI-AGENT-136), on the one field that starts one.
- *  The numbers are the limits of `WATCH_LIMITS` and the default deadline. */
+ *  The numbers are the limits of `WATCH_LIMITS` and the default deadline. The
+ *  person sees a watch by its summary (PI-AGENT-159), so the text says what a
+ *  watch's summary names and shows one whole call. */
 const WATCH_GUIDANCE = "Run this command in the background as a watch: while it runs, every line it writes reaches you as a watch_event notification and wakes you as a completion does. "
+  + "The person sees the watch and each of its events by its summary, so say in the summary what the watch follows, for example { summary: \"Watch CI checks for PR 5576\", command: \"gh pr checks 5576 --watch\", watch: true }. "
   + "Every output line is an event, from stdout and stderr alike, so the command itself decides what you hear: filter its output in the command, and redirect a stream you do not need, such as chatty stderr, to a file. "
   + "Choose a watch when you need to hear about each occurrence, for example every test file that fails during a long run or every job a queue receives. When one notice is enough, for example the end of a migration, run the command in the background without watch and let it exit when the condition holds. "
   + "Each stage of a pipe must pass each line on as soon as it has it: use the stage's line-buffered mode, such as sed -u, stdbuf -oL, or python3 -u; a stage that buffers holds its lines back, and you hear nothing. "
@@ -118,25 +127,32 @@ function fileWorkGuidance(fileEditTool: FileEditToolName, has: CapabilityCheck):
 }
 
 /** The shell tool's description carries the mechanics of running a command
- *  that no single field owns. `mutates` leads the schema so a call that
- *  mutates declares it before its command streams, and its row shows as an
- *  edit from the first bytes. A read-only agent sees `mutates`, and an agent
+ *  that no single field owns. `summary` leads the schema, so a row shows what
+ *  the command is for before its command streams (ARCH-TOOLS-063). `mutates`
+ *  follows it, so a call that mutates declares it before its command streams,
+ *  and its row shows as an edit from the first bytes. A read-only agent sees `mutates`, and an agent
  *  whose own selection lacks what the tree advertises sees its fields;
  *  execution refuses each input the agent cannot use. The system prompt keeps only the
  *  output-preservation rule, which is a behavior contract rather than a
  *  description of the tool. */
-export function bashToolSurface({ fileEditTool = "edit", mutatingDeclaration = true, writeGuard = true, background = true, persistence = true, has = EVERY_CAPABILITY, unattendedChat = false, platform = process.platform }: BashSurfaceOptions = {}): Pick<RuntimeTool, "description" | "promptGuidelines" | "inputSchema"> {
+export function bashToolSurface({ fileEditTool = "edit", mutatingDeclaration = true, writeGuard = true, background = true, persistence = true, has = EVERY_CAPABILITY, unattendedChat = false, platform = process.platform }: BashSurfaceOptions = {}): Pick<RuntimeTool, "description" | "promptGuidelines" | "inputSchema" | "inputValidationSchema"> {
   const persists = background && persistence;
   const fields = commandProperties(background, persists, mutatingDeclaration);
+  const declared = mutatingDeclaration ? { mutates: { type: "boolean", description: mutatesDescription(fileEditTool, has) }, ...fields } : fields;
   const searchRules = platform !== "win32" ? [SEARCH] : has("search") ? [WINDOWS_SEARCH] : [];
   return {
     description: [head(platform, background, unattendedChat), background ? backgroundGuidance(unattendedChat) : foregroundOnly(unattendedChat), VENV, SCRATCH, ...(writeGuard ? [WRITE_ROOTS] : []), ...searchRules].join(" "),
     promptGuidelines: [background ? `${SHELL_OUTPUT_GUIDANCE} ${WATCH_OUTPUT_EXCEPTION}` : SHELL_OUTPUT_GUIDANCE, ...[fileWorkGuidance(fileEditTool, has)].filter((line) => line !== undefined)],
     inputSchema: {
       type: "object",
-      properties: mutatingDeclaration
-        ? { mutates: { type: "boolean", description: mutatesDescription(fileEditTool, has) }, ...fields }
-        : fields,
+      properties: { summary: { type: "string", description: SUMMARY_GUIDANCE }, ...declared },
+      required: ["summary", "command"],
+    },
+    // A missing, empty, or malformed summary never refuses a call: a refusal
+    // made a model resend the call and drop the watch it meant (PI-AGENT-158).
+    inputValidationSchema: {
+      type: "object",
+      properties: { summary: {}, ...declared },
       required: ["command"],
     },
   };

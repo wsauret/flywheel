@@ -25,7 +25,7 @@ const streaming = (name: string, timestamp: number, id: string, detail: string):
 const text = (content: string, timestamp: number): FrontendOutputBlock => ({ kind: "text", id: `text:${timestamp}`, content, timestamp })
 const thinking = (content: string, timestamp: number): FrontendOutputBlock => ({ kind: "thinking", id: `thinking:${timestamp}`, content, status: "completed", timestamp })
 
-const window = (startBlockIndex: number, predecessorBlock: FrontendOutputBlock | null = null): TranscriptWindow => ({ startBlockIndex, predecessorBlock, predecessorRow: null })
+const window = (startBlockIndex: number): TranscriptWindow => ({ startBlockIndex, predecessorRow: null })
 const rows = (blocks: readonly FrontendOutputBlock[], showThinking = false, at?: TranscriptWindow) => terminalTranscript(blocks, showThinking, at).timelineBlocks
 function run(row: VisibleBlock | undefined): ToolRun {
   if (row?.kind !== "toolRun") throw new Error("expected a tool run")
@@ -55,10 +55,10 @@ describe("terminal presentation: runs by category", () => {
     const blocks = [tool("read", 10), tool("search", 11), text("done one", 20), tool("bash", 30), tool("bash", 31), text("done two", 40)]
     const full = rows(blocks)
     const fullExec = full.find((row) => row.kind === "toolRun" && row.category === "exec")
-    const windowed = rows(blocks.slice(3, 6), false, window(3, blocks[2] ?? null))
+    const windowed = rows(blocks.slice(3, 6), false, window(3))
     expect(windowed.map((row) => row.kind)).toEqual(["toolRun", "text"])
     expect(run(windowed[0]).id).toBe(run(fullExec).id)
-    const rebased = rows(blocks.slice(3, 6), false, window(50, blocks[2] ?? null))
+    const rebased = rows(blocks.slice(3, 6), false, window(50))
     expect(run(rebased[0]).id).toBe(run(fullExec).id)
   })
 
@@ -68,13 +68,7 @@ describe("terminal presentation: runs by category", () => {
     expect(a.id).not.toBe(b.id)
   })
 
-  it("continues a run that opens before the window through the predecessor", () => {
-    const windowed = rows([tool("search", 6), tool("list", 7), text("done", 10)], false, window(1, tool("read", 5)))
-    expect(windowed.map((row) => row.kind)).toEqual(["toolRun", "text"])
-    expect(run(windowed[0]).children.map((child) => child.name)).toEqual(["search", "list"])
-  })
-
-  it("waits to show an exec run until its first command is renderable, and keeps a visible run active while its next command starts", () => {
+  it("waits to show an exec command until it is renderable, also when it continues a visible run", () => {
     const waiting = terminalTranscript([streaming("bash", 1, "bash-1", "")], false)
     expect(waiting.timelineBlocks).toEqual([])
     expect(waiting.zeroHeightBlockIndices).toEqual([0])
@@ -82,7 +76,8 @@ describe("terminal presentation: runs by category", () => {
     expect(ready.timelineBlocks).toMatchObject([{ kind: "toolRun", category: "exec", children: [{ id: "bash-1" }] }])
     expect(ready.zeroHeightBlockIndices).toEqual([])
     const continued = terminalTranscript([tool("bash", 1, { id: "bash-1", presentation: { name: "Bash", detail: "bun run test" } }), streaming("bash", 2, "bash-2", "")], false)
-    expect(continued.timelineBlocks).toMatchObject([{ kind: "toolRun", category: "exec", status: "active", children: [{ id: "bash-1" }, { id: "bash-2" }] }])
+    expect(continued.timelineBlocks).toMatchObject([{ kind: "toolRun", category: "exec", children: [{ id: "bash-1" }] }])
+    expect(run(continued.timelineBlocks[0]).children).toHaveLength(1)
     expect(continued.zeroHeightBlockIndices).toEqual([1])
   })
 

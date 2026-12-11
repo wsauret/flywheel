@@ -5,6 +5,7 @@ import type { ChatSettlementOutcome } from "../../../../../src/protocol/session/
 import type { PendingQuestionView } from "../../../../../src/protocol/session/question-protocol-types.js"
 import type { AgentToolInput } from "../../../../../src/orchestration/agent-runtime/types.js"
 import { createChatInvocationCompletion } from "../../../../../src/orchestration/chat/runner-completion.js"
+import { acpBlockUpdates } from "../../../../../src/protocol/rpc/acp.js"
 import { CHAT, COMPACT_DESCRIPTION, CWD, acpFixture, prompt, question } from "./_acp-fixture.js"
 /** The update that advertises the one slash command a prompt runs. */
 const ADVERTISED = { sessionUpdate: "available_commands_update", availableCommands: [{ name: "compact", description: COMPACT_DESCRIPTION }] } as const
@@ -55,6 +56,13 @@ describe("headless chat over ACP", () => {
     ])
     const answered = fixture.messages.findIndex((message) => message.id === 2)
     expect(fixture.messages.slice(0, answered).at(-1)?.params?.update).toEqual({ sessionUpdate: "usage_update", used: 1000, size: 10_000, cost: { amount: 0.25, currency: "USD" } })
+  })
+
+  it("titles a summarized call by its summary, which holds still while its command streams", () => {
+    const row = (detail: string): FrontendOutputBlock => ({ kind: "tool", id: "call-1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail, summary: "Watch CI for this PR" }, status: "streaming", timestamp: 0 })
+    const opened = acpBlockUpdates(row(""), undefined)
+    expect(opened.updates).toMatchObject([{ sessionUpdate: "tool_call", title: "Watch CI for this PR" }])
+    expect(acpBlockUpdates(row("cd /x && python3 watch_many.py"), opened.streamed).updates).toEqual([])
   })
 
   it("states the usage of a turn's last request before it answers the prompt", async () => {

@@ -5,7 +5,8 @@
  * runs. Each event commits as its own conversation entry under a key that
  * names the output position where its lines end, and the watch's last notice
  * commits under the key that names its end. The transcript shows each one as
- * a row with the command's text, never the envelope around it (PI-AGENT-136).
+ * a row named by the command's summary, or by its text for a watch without
+ * one, never the envelope around it (PI-AGENT-159).
  */
 import type { SystemWatch } from "./output-blocks.js"
 
@@ -13,6 +14,10 @@ import type { SystemWatch } from "./output-blocks.js"
 export const WATCH_EVENT_TAG = "watch_event"
 /** The envelope element of the notice that ends a watch. */
 export const WATCH_ENDED_TAG = "watch_ended"
+/** The element of both envelopes that holds the summary the agent wrote for
+ *  the watched command. `summary` already names how a watch ended. A notice
+ *  written before summaries existed has none, and its row shows the command. */
+export const WATCH_SUMMARY_ELEMENT = "command_summary"
 
 const KEY_PREFIX = "watch:"
 const END = "end"
@@ -79,7 +84,8 @@ export function watchNoticeRow(notificationKeys: readonly string[] | undefined, 
   const output = /<output>\n([\s\S]*)\n<\/output>/.exec(content)?.[1]
   const lines = output === undefined ? undefined : unescapeXml(output)
   const dropped = Number(element(content, "dropped_events") ?? 0)
-  const watch: SystemWatch = { processId, description: watchLabel(description), kind, ...(dropped > 0 ? { dropped } : {}) }
+  const commandSummary = element(content, WATCH_SUMMARY_ELEMENT)
+  const watch: SystemWatch = { processId, description: watchLabel(description), ...(commandSummary ? { summary: commandSummary } : {}), kind, ...(dropped > 0 ? { dropped } : {}) }
   if (kind === "event") return lines === undefined ? undefined : { watch, text: lines }
   const summary = element(content, "summary")
   if (summary === undefined) return undefined

@@ -25,6 +25,9 @@ type ShellCommandHold =
 
 export type ManagedShellExecutionOptions = ShellCommandHold & {
   command: string;
+  /** What the command is for, as its agent wrote it and normalized
+   *  (PI-AGENT-158); absent when the call states none. */
+  summary?: string;
   context: ToolContext;
   spawnOwned: OwnedSpawn;
   env: ShellEnvironment;

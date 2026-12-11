@@ -598,6 +598,11 @@ const BackgroundCommandFields = {
   toolUseId: Schema.NonEmptyString,
   processId: Schema.NonEmptyString,
   description: Schema.String,
+  /** The summary its agent wrote for the command, which titles its row in
+   *  the background list (PI-INTERACTION-198). A record written before
+   *  summaries existed has no key and its row is titled by the command, so it
+   *  needs no conversion. */
+  summary: Schema.optionalKey(Schema.String),
   startedAtMs: NonNegativeInt,
   modelRequestId: Schema.optionalKey(Schema.String),
   parentToolUseId: Schema.optionalKey(Schema.String),

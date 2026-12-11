@@ -2,7 +2,7 @@ import { createMemo, Show, useContext } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
 import type { FrontendToolEntry } from "../../../../../src/protocol/runtime/app-service-types.js"
-import { rowPresentation } from "../../../../../src/protocol/client/chat/transcript/file-change-body.js"
+import { rowHeadline, rowPresentation } from "../../../../../src/protocol/client/chat/transcript/file-change-body.js"
 import { readRowLabel, readRowPath, type RunRow } from "../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
 import { RowTime, TranscriptClock } from "../reading/row-time.js"
 import { blockIdentity } from "../../../../../src/protocol/transcript/block-identity.js"
@@ -11,9 +11,10 @@ import { blockIdentity } from "../../../../../src/protocol/transcript/block-iden
  *  every row it can appear in, alone with a disclosure, compact inside a
  *  group, or merged with its neighbours, the same rule the terminal applies;
  *  a row that changed how it named a file as calls arrived would read as a
- *  different call. Every other tool shows its presentation's detail. */
+ *  different call. A call with a summary shows it in place of its command
+ *  (PI-INTERACTION-198). Every other tool shows its presentation's detail. */
 export function toolRowDetail(tool: FrontendToolEntry, active: boolean): string {
-  const { detail } = rowPresentation(tool, active)
+  const detail = rowHeadline(rowPresentation(tool, active))
   if (tool.runCategoryOverride === "execute") return detail.replace(/\s+/g, " ")
   return tool.action === "file_read" ? readRowLabel(tool) : detail
 }
@@ -52,7 +53,7 @@ export function CompactToolRow(props: { row: RunRow; onOpenFile?: ((path: string
         <span class="chevron"><span class="marker-dot" classList={{ live: running() }} /></span>
         <span class="tool-title">{name()}</span>
         <Show when={detail()}>
-          <span class="tool-detail" classList={{ "tool-detail-error": props.row.status === "error" }}>
+          <span class="tool-detail" classList={{ "tool-detail-error": props.row.status === "error", "tool-summary": props.row.kind === "tool" && rowPresentation(props.row, running()).summary !== undefined }}>
             <Show when={linkedFiles()} fallback={detail()}>
               {(files) => <Key each={files()} by="id">{(file, index) => <>
                 {index() > 0 ? ", " : ""}

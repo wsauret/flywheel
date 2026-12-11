@@ -37,8 +37,8 @@ export function toolRunCategoryFor(tool: {
   // A lookup explores whatever its tool is, so a read of the code tool's
   // contract folds under Explored, not Executed (PI-AGENT-131).
   if (tool.action === "file_read" || tool.action === "list" || tool.action === "search") return "explore"
-  // The code tool folds as an execute carrier in every path, including the
-  // window-predecessor seed, which passes the raw block without an override.
+  // The code tool folds as an execute carrier in every path, including one
+  // that passes the raw block without an override.
   if (tool.name === "code") return "execute"
   // A shell command that declares mutations is an edit from the moment that
   // declaration streams, and edits stand alone: it never joins a run.

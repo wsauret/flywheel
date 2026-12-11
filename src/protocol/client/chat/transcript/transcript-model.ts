@@ -1,4 +1,4 @@
-import { isAgentInFlight, TOOL_PREVIEW_LINE_LIMIT, type SystemWatch } from "../../../../infra/substrate/events/output-blocks.js"
+import { isAgentInFlight, TOOL_PREVIEW_LINE_LIMIT, WATCH_TRUNCATED, type SystemWatch } from "../../../../infra/substrate/events/output-blocks.js"
 import type { FrontendMessageSender, FrontendOutputBlock, FrontendToolEntry } from "../../../runtime/app-service-types.js"
 import { blockIdentity } from "../../../transcript/block-identity.js"
 import type { StatusView } from "../../../session/status-protocol-types.js"
@@ -16,24 +16,45 @@ import { toolRunCategoryFor } from "./tool-run-category.js"
 type FrontendThinkingBlock = Extract<FrontendOutputBlock, { kind: "thinking" }>
 type FrontendUserMessageBlock = Extract<FrontendOutputBlock, { kind: "userMessage" }>
 
-/** What every client shows of a watch row (PI-AGENT-136): a label line
- *  that says whether the row is an event or the end of the watch, names the
- *  command, and counts the events dropped before it; for an end, how the
- *  watch ended; and the command's lines, at most TOOL_PREVIEW_LINE_LIMIT of
- *  them until the person opens the rest, as a command's output shows.
- *  `hidden` counts the lines left out, and `expandable` says whether a
+/** What every client shows of a watch row (PI-AGENT-159). Every row has a
+ *  label line, and an end row says how the watch ended as `ending`, on a line
+ *  of its own.
+ *
+ *  A watch with a summary heads its row with the summary as `label` and
+ *  `counts` after it: for an event, its count of new lines, without the
+ *  marker of a cut. A client keeps `counts` whole on the label line and
+ *  shortens only the summary, so the label stays one line. The lines show
+ *  only when the person opens the label, which `labelDiscloses` says.
+ *
+ *  A watch without one, as every notice committed before summaries existed,
+ *  has a label that says whether the row is an event or the end of the
+ *  watch and names the command, and shows the command's lines, at most
+ *  TOOL_PREVIEW_LINE_LIMIT of them until the person opens the rest, as a
+ *  command's output shows.
+ *
+ *  Both count the events dropped before the row. `hidden` counts the lines
+ *  left out behind a "more lines" disclosure, and `expandable` says whether a
  *  disclosure exists. */
 export function watchRowView(row: { readonly watch: SystemWatch; readonly message: string }, open: boolean) {
   const { watch } = row
   const all = row.message.split("\n")
   const lines = watch.kind === "end" ? all.slice(1) : all
+  const ending = watch.kind === "end" ? all[0] : undefined
+  const dropped = watch.dropped ? `${watch.dropped} dropped` : undefined
+  if (watch.summary !== undefined) {
+    const count = lines.at(-1) === WATCH_TRUNCATED ? lines.length - 1 : lines.length
+    const counts = [watch.kind === "event" ? `${count} new ${count === 1 ? "line" : "lines"}` : undefined, dropped].filter((part) => part !== undefined)
+    return { label: watch.summary, counts: counts.length > 0 ? counts.join(" · ") : undefined, ending, lines: open ? lines : [], hidden: 0, expandable: lines.length > 0, labelDiscloses: true }
+  }
   const shown = open ? lines : lines.slice(0, TOOL_PREVIEW_LINE_LIMIT)
   return {
-    label: `${watch.kind === "end" ? "watch ended" : "watch"} · ${watch.description}${watch.dropped ? ` · ${watch.dropped} dropped` : ""}`,
-    summary: watch.kind === "end" ? all[0] : undefined,
+    label: `${watch.kind === "end" ? "watch ended" : "watch"} · ${watch.description}${dropped === undefined ? "" : ` · ${dropped}`}`,
+    counts: undefined,
+    ending,
     lines: shown,
     hidden: lines.length - shown.length,
     expandable: lines.length > TOOL_PREVIEW_LINE_LIMIT,
+    labelDiscloses: false,
   }
 }
 
@@ -125,16 +146,15 @@ export interface ToolStretch {
 export type TranscriptRow = Exclude<FrontendOutputBlock, FrontendToolEntry> | ToolStretch
 
 /** Where a window sits inside the absolute transcript. A slice hands in the
- *  block and the row just before it, so a prefix fold followed by a suffix
- *  fold equals one fold of the whole, as long as the seam sits after a block
- *  that closes a stretch. */
+ *  row just before it, so a prefix fold followed by a suffix fold equals one
+ *  fold of the whole, as long as the seam sits after a block that closes a
+ *  stretch. */
 export interface TranscriptWindow {
   readonly startBlockIndex: number
-  readonly predecessorBlock: FrontendOutputBlock | null
   readonly predecessorRow: TranscriptRow | null
 }
 
-const WHOLE_TRANSCRIPT: TranscriptWindow = { startBlockIndex: 0, predecessorBlock: null, predecessorRow: null }
+const WHOLE_TRANSCRIPT: TranscriptWindow = { startBlockIndex: 0, predecessorRow: null }
 
 export interface TranscriptModel {
   readonly rows: readonly TranscriptRow[]
@@ -182,11 +202,13 @@ function stretchStatus(members: readonly StretchMember[]): ToolStretch["status"]
   return interrupted ? "interrupted" : "completed"
 }
 
-/** A shell call shows once its command text has arrived, unless it continues
- *  a run of shell calls, where the row it grows into already exists. */
-function awaitsCommandText(block: FrontendToolEntry, previousCall: FrontendToolEntry | null): boolean {
-  return block.action === "shell_exec" && block.status === "streaming" && block.presentation.detail === ""
-    && toolRunCategoryFor(block) === "exec" && previousCall?.action !== "shell_exec"
+/** A shell call shows once its summary or its command text has arrived, also
+ *  when it continues a run of shell calls. A streaming row carries its summary
+ *  only once the call's shape is known, so a row first shows in the shape it
+ *  keeps: a call that turns out to mutate never joins a Ran run and leaves it. */
+function awaitsCommandText(block: FrontendToolEntry): boolean {
+  return block.action === "shell_exec" && block.status === "streaming" && block.presentation.detail === "" && block.presentation.summary === undefined
+    && toolRunCategoryFor(block) === "exec"
 }
 
 interface OpenStretch {
@@ -211,29 +233,15 @@ export function foldTranscript(blocks: readonly FrontendOutputBlock[], showThink
     prior = row
   }
 
-  // A run of shell calls that opened before the window continues into it, so
-  // the seed is the predecessor until the window itself opens or closes one.
-  let seedCall: FrontendToolEntry | null = window.predecessorBlock?.kind === "tool" ? window.predecessorBlock : null
   // Assigned inside the helpers below, so the loop reads it through one too:
   // a direct read would be narrowed to the initial null.
   let open: OpenStretch | null = null
   const current = (): OpenStretch | null => open
-  const lastCall = (): FrontendToolEntry | null => {
-    const stretch = current()
-    if (stretch === null) return seedCall
-    for (let i = stretch.members.length - 1; i >= 0; i -= 1) {
-      const member = stretch.members[i]
-      if (member?.kind === "tool") return member
-    }
-    return seedCall
-  }
   const openStretch = (anchor: FrontendOutputBlock): OpenStretch => {
-    seedCall = null
     open ??= { id: blockIdentity(anchor), members: [], scriptIds: [], indices: [] }
     return open
   }
   const closeStretch = (endTimestamp: number | undefined): void => {
-    seedCall = null
     if (open === null) return
     const { id, members, scriptIds, indices } = open
     open = null
@@ -280,7 +288,7 @@ export function foldTranscript(blocks: readonly FrontendOutputBlock[], showThink
       // A thought before any call is its own row; one inside tool work rides
       // with the stretch, since only what the agent says or is told ends it.
       const stretch = current()
-      if (stretch === null) { pushRow(block, index); seedCall = null; continue }
+      if (stretch === null) { pushRow(block, index); continue }
       stretch.members.push(block)
       stretch.indices.push(index)
       continue
@@ -300,7 +308,7 @@ export function foldTranscript(blocks: readonly FrontendOutputBlock[], showThink
         else zeroHeightBlockIndices.push(index)
         continue
       }
-      if (awaitsCommandText(block, lastCall())) { zeroHeightBlockIndices.push(index); continue }
+      if (awaitsCommandText(block)) { zeroHeightBlockIndices.push(index); continue }
       const stretch = openStretch(block)
       stretch.members.push(block)
       stretch.indices.push(index)
