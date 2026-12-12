@@ -3,6 +3,7 @@ import type { FrontendMessageSender, FrontendOutputBlock, FrontendToolEntry } fr
 import { blockIdentity } from "../../../transcript/block-identity.js"
 import type { StatusView } from "../../../session/status-protocol-types.js"
 import { toolRunCategoryFor } from "./tool-run-category.js"
+import { isReviewNotice, type ReviewNoticeBlock } from "../../../transcript/review-notice.js"
 
 /** The transcript model every viewer shows. One fold over a window of blocks
  *  decides what is a row, in what order, which blocks render on no client,
@@ -118,11 +119,13 @@ export function runEnd(members: readonly StretchMember[], closedAt: number | und
 
 type CommandMessage = FrontendUserMessageBlock & { readonly from: FrontendMessageSender }
 
-/** A call, a session message, or a visible thought inside command activity. */
-export type StretchMember = FrontendToolEntry | FrontendThinkingBlock | CommandMessage
+/** A call, a session message, a visible thought, or a learning review's
+ *  notice inside command activity. */
+export type StretchMember = FrontendToolEntry | FrontendThinkingBlock | CommandMessage | ReviewNoticeBlock
 
 /** Consecutive tool work between two things the agent said or was told. A
- *  visible thought between calls rides inside the stretch; an assistant
+ *  visible thought or a learning review's notice between calls rides inside
+ *  the stretch; any other notice, an assistant
  *  message, a subagent, a question, or a delivered human or parent message ends it and
  *  stamps `endTimestamp`. A script the agent ran through the code tool is
  *  never a member: its calls are, and an interrupted script trails them as a
@@ -170,11 +173,12 @@ export interface TranscriptModel {
   readonly pendingBlocks: readonly FrontendUserMessageBlock[]
 }
 
-/** A block that closes an open stretch. Thoughts never do: a visible one rides
- *  inside the stretch and a hidden one is not there; the seam between two
- *  slices must therefore fall after one of these. */
+/** A block that closes an open stretch. Thoughts and review notices never do:
+ *  a visible thought and a notice ride inside the stretch and a hidden thought
+ *  is not there; the seam between two slices must therefore fall after one of
+ *  these. */
 export function closesToolStretch(block: FrontendOutputBlock): boolean {
-  if (block.kind === "tool" || block.kind === "thinking") return false
+  if (block.kind === "tool" || block.kind === "thinking" || isReviewNotice(block)) return false
   if (block.kind === "userMessage" && (block.pending || isCommandMessage(block))) return false
   return true
 }
@@ -184,11 +188,11 @@ function isCommandMessage(block: FrontendOutputBlock): block is CommandMessage {
 }
 
 /** Finalized tool work that narration can resume after: a settled stretch
- *  whose last non-message member is a call, or a settled subagent. A
- *  stretch that ends in a visible thought is not, so the narration that
- *  follows the thought starts no new step. */
+ *  whose last member other than a message or a notice is a call, or a
+ *  settled subagent. A stretch that ends in a visible thought is not, so the
+ *  narration that follows the thought starts no new step. */
 function narrationResumesAfter(row: TranscriptRow): boolean {
-  if (row.kind === "toolStretch") return row.status !== "active" && row.members.findLast(member => member.kind !== "userMessage")?.kind === "tool"
+  if (row.kind === "toolStretch") return row.status !== "active" && row.members.findLast(member => member.kind !== "userMessage" && member.kind !== "system")?.kind === "tool"
   if (row.kind === "agentGroup") return !isAgentInFlight(row.status)
   return false
 }
@@ -283,11 +287,12 @@ export function foldTranscript(blocks: readonly FrontendOutputBlock[], showThink
       zeroHeightBlockIndices.push(index)
       continue
     }
-    if (block.kind === "thinking") {
-      if (!showThinking) { zeroHeightBlockIndices.push(index); continue }
+    if (block.kind === "thinking" && !showThinking) { zeroHeightBlockIndices.push(index); continue }
+    if (block.kind === "thinking" || isReviewNotice(block)) {
       flushCarrier()
-      // A thought before any call is its own row; one inside tool work rides
-      // with the stretch, since only what the agent says or is told ends it.
+      // A thought or a review notice before any call is its own row; one inside
+      // tool work rides with the stretch, since only what the agent says or is
+      // told ends it.
       const stretch = current()
       if (stretch === null) { pushRow(block, index); continue }
       stretch.members.push(block)

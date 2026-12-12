@@ -4,6 +4,7 @@ import { blockIdentity } from "../../../protocol/transcript/block-identity.js"
 import { toolRunCategoryFor } from "../../../protocol/client/chat/transcript/tool-run-category.js"
 import { foldTranscript, runEnd, type ToolStretch, type TranscriptModel, type TranscriptWindow } from "../../../protocol/client/chat/transcript/transcript-model.js"
 import { messageDisclosureEntry } from "../../../protocol/client/chat/message-sender.js"
+import { reviewNoticeEntry } from "../../../protocol/transcript/review-notice.js"
 import type { ToolRenderEntry } from "./tool-entry-helpers.js"
 
 /** The terminal's presentation of the shared transcript model. The model
@@ -11,8 +12,9 @@ import type { ToolRenderEntry } from "./tool-entry-helpers.js"
  *  only how the terminal groups it: consecutive calls that join a run form one
  *  run under one counting heading, a call that joins no run (an edit, Ask
  *  User) is a row of its own, a visible thought inside the stretch is a row
- *  between runs, and queued messages are pinned under the timeline instead of
- *  drawn in it. */
+ *  between runs, a review notice is an uncounted row of the run it lands in
+ *  or, with no run open, a row of its own, and queued messages are pinned
+ *  under the timeline instead of drawn in it. */
 
 /** Rows mounted and acquired on either side of the viewport before they
  *  enter it: the transcript window mounts its rows by this margin, and a
@@ -77,7 +79,7 @@ function toolRunStatus(children: readonly FrontendToolEntry[]): ToolRunStatus {
 // identity changes with the run, and field checks invalidate real content or
 // status changes. A run lives only as long as that child block.
 const toolRunCache = new WeakMap<FrontendToolEntry, ToolRun>()
-const messageEntryCache = new WeakMap<FrontendOutputBlock, ToolRenderEntry>()
+const adapterEntryCache = new WeakMap<FrontendOutputBlock, ToolRenderEntry>()
 
 function sameChildren(a: readonly FrontendToolEntry[], b: readonly FrontendToolEntry[]): boolean {
   if (a.length !== b.length) return false
@@ -144,15 +146,22 @@ function presentTerminalTranscript(model: TranscriptModel): TerminalTranscript {
         push(member, index, false)
         continue
       }
+      if (member.kind === "system" && run === null) {
+        push(member, index, false)
+        continue
+      }
       let child: ToolRenderEntry
-      if (member.kind === "userMessage") {
+      if (member.kind === "system") {
+        child = adapterEntryCache.get(member) ?? { ...reviewNoticeEntry(member), disclosureId: blockIdentity(member) }
+        adapterEntryCache.set(member, child)
+      } else if (member.kind === "userMessage") {
         // The client hydrates the images of a message onto its row (`presentBlock`), which the wire type does not name.
         const { images }: Pick<UserMessageBlock, "id" | "images"> = member
-        child = messageEntryCache.get(member) ?? {
+        child = adapterEntryCache.get(member) ?? {
           ...messageDisclosureEntry(member, member.from), disclosureId: blockIdentity(member),
           ...(images === undefined ? {} : { images }),
         }
-        messageEntryCache.set(member, child)
+        adapterEntryCache.set(member, child)
       } else {
         child = carrierOf(member)
       }

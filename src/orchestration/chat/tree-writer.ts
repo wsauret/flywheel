@@ -57,11 +57,14 @@ interface CompactionRecordResult {
 }
 
 /** A transcript-only notice with a bounded evidence root. `displayOnly` excludes
- * the message from rebuilt model context, recall, and FTS. */
+ * the message from rebuilt model context, recall, and FTS. `id` is the entry
+ * id a producer gives the notice so every client can tell its kind; absent,
+ * the conversation allocates one. */
 interface SystemMessageInput {
   content: string
   mutationEvidence?: MutationEvidence
   displayOnly?: boolean
+  id?: string
 }
 
 /**
@@ -421,8 +424,8 @@ export function createConversationTreeWriterController(
 
   async function commitSystemMessage(message: string | SystemMessageInput): Promise<string | null> {
     const { writer } = await ensureResolved()
-    const input = typeof message === "string" ? { content: message } : message
-    return writer.commitUserTurn({ kind: "system", ...input })
+    const { id, ...input } = typeof message === "string" ? { content: message } : message
+    return writer.commitUserTurn({ kind: "system", ...input }, id)
   }
 
   async function commitTurnEnd(by: TurnInterruption): Promise<ConversationMessage> {

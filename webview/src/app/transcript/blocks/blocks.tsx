@@ -33,6 +33,8 @@ import "../../../styles/blocks.css"
 import "../../../styles/markdown.css"
 import "../../../styles/write-syntax.css"
 import { messageDisclosureEntry } from "../../../../../src/protocol/client/chat/message-sender.js"
+import { isReviewNotice, reviewNoticeEntry } from "../../../../../src/protocol/transcript/review-notice.js"
+import { blockIdentity } from "../../../../../src/protocol/transcript/block-identity.js"
 import { AgentGroup } from "./agents/agent-group.js"
 import { BlockTime } from "../reading/row-time.js"
 
@@ -170,6 +172,16 @@ function OrdinaryBlock(props: BlockProps) {
 
       <Match when={props.block.kind === "question" ? props.block : undefined}>
         {(block) => <QuestionRecord block={block()} sessionId={props.sessionId} />}
+      </Match>
+
+      {/* Only a group passes inlineTime: there a review notice is one row of
+          the group, and on its own it stays a notice. */}
+      <Match when={props.inlineTime && isReviewNotice(props.block) ? props.block : undefined}>
+        {(notice) => <Tool entry={reviewNoticeEntry(notice())} disclosureId={blockIdentity(notice())}
+          sessionId={props.sessionId} disclosure={props.disclosure} mutationEvidence={props.mutationEvidence}
+          canOpenFiles={props.canOpenFiles} onOpenFile={props.onOpenFile} onSelectSession={props.onSelectSession}
+          onHydrate={props.onHydrate} onTerminateBackground={props.onTerminateBackground}
+          onDetachBash={props.onDetachBash} working={props.working} writeSyntaxTheme={props.writeSyntaxTheme} />}
       </Match>
 
       <Match when={props.block.kind === "system" ? props.block : undefined}>

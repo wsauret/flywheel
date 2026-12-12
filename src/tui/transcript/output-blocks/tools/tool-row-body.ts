@@ -2,6 +2,7 @@ import type { ToolStreamingText } from "@infra/substrate/events/output-blocks"
 import { getToolDisplay } from "@infra/substrate/output/tools/tool-display-registry.js"
 import { blockIdentity } from "../../../../protocol/transcript/block-identity.js"
 import { disclosedCommand } from "../../../../protocol/client/chat/transcript/file-change-body.js"
+import { isReviewNoticeEntry } from "../../../../protocol/transcript/review-notice.js"
 import type { ToolRenderEntry } from "../tool-entry-helpers.js"
 
 interface ToolRowBodyOptions {
@@ -25,6 +26,8 @@ export interface ToolRowBody {
   readonly disclosesInvocation: boolean
   /** The invocation body (a code script) is part of the row and always shows. */
   readonly inline: boolean
+  /** The row opens to show the files a review notice reports it wrote. */
+  readonly disclosesEvidence: boolean
 }
 
 /** The output a running call streams. A call whose arguments still stream
@@ -44,7 +47,11 @@ export function toolRowBody(tool: ToolRenderEntry, options: ToolRowBodyOptions):
   // so the affordance keys off either the inline content or that count.
   const hasOutput = Boolean(liveExecutionOutput(tool, options.streamingToolText) ?? tool.content) || (tool.contentOmittedLines ?? 0) > 0
   const runsCommand = getToolDisplay(tool.name).action === "shell_exec" || tool.runCategoryOverride === "execute"
-  const expandable = !hideOutput && (disclosesInvocation || disclosedCommand(tool) !== undefined || (runsCommand && hasOutput))
+  const evidence = tool.mutationEvidence
+  const disclosesEvidence = !hideOutput && isReviewNoticeEntry(tool) && evidence !== undefined && (evidence.applied > 0 || evidence.omissions > 0)
+  const expandable = !hideOutput && (disclosesInvocation || disclosesEvidence || disclosedCommand(tool) !== undefined || (runsCommand && hasOutput))
   const identity = tool.disclosureId ?? blockIdentity(tool)
-  return { identity, key: `${identity}${disclosesInvocation ? "#body" : "#output"}`, expandable, disclosesInvocation, inline }
+  // A notice's evidence keeps the key of the notice's own row (system-block.tsx),
+  // so the disclosure survives a fold that moves the notice into or out of a run.
+  return { identity, key: `${identity}${disclosesInvocation ? "#body" : disclosesEvidence ? "#notice-diff" : "#output"}`, expandable, disclosesInvocation, inline, disclosesEvidence }
 }

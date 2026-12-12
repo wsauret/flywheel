@@ -2,6 +2,8 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { rendered } from "../blocks-render-loader-fixture.js"
 import { mountToolGroup } from "../../render-ownership-loader-fixture.js"
+import { reviewNoticeId } from "../../../../../../src/protocol/transcript/review-notice.js"
+import { mutationEvidenceFixture } from "../../../../../../tests/fixtures/mutation-evidence-fixture.js"
 
 const { renderGroup, tool } = rendered
 const textOf = (html: string) => html.replace(/<!--[\s\S]*?-->|<[^>]*>/g, "")
@@ -49,6 +51,30 @@ describe("tool groups", () => {
     const alone = renderGroup([incoming], { collapsed: true })
     assert.match(alone, /Message from/)
     assert.doesNotMatch(alone, /tool-group-head/)
+  })
+
+  test("a learning review notice renders as an uncounted row of its group, in its place, that discloses the skill files it wrote", async () => {
+    const fixture = await mutationEvidenceFixture({ version: 1, files: [
+      { path: ".flywheel/skills/provider-quirks/SKILL.md", change: "modified", unifiedDiff: "@@ -1 +1 @@\n+quirk 0" },
+    ], omissions: [] })
+    try {
+      const id = reviewNoticeId("run-1")
+      await fixture.reader.open(id, fixture.evidence.manifest, { previews: true }).loadFiles()
+      const notice = { kind: "system" as const, id, message: "Created skill: `provider-quirks`.", mutationEvidence: fixture.evidence, timestamp: 2 }
+      const children = [bash("before"), notice, bash("after")]
+      const closed = renderGroup(children)
+      assert.match(closed, />Ran 2 commands</)
+      assert.doesNotMatch(closed, /Skill review/)
+      const rowClosed = renderGroup(children, { reopened: true, collapsed: true, mutationEvidence: fixture.reader })
+      assert.match(rowClosed, /aria-expanded="false"[^>]*><span class="chevron">▸<\/span><span class="tool-title">Skill review<\/span><span class="tool-detail">Created provider-quirks</)
+      assert.doesNotMatch(rowClosed, /block system|class="file-diff"/)
+      const open = renderGroup(children, { reopened: true, mutationEvidence: fixture.reader })
+      assert.ok(open.indexOf("before --flag") < open.indexOf("Skill review"), open)
+      assert.ok(open.indexOf("Skill review") < open.indexOf("after --flag"), open)
+      const row = open.slice(open.indexOf("Skill review"), open.indexOf("after --flag"))
+      assert.match(row, /class="file-diff"/)
+      assert.match(row, /SKILL\.md/)
+    } finally { fixture.reader.dispose() }
   })
 
   test("a stretch of one call renders that call's own row, with no group header", () => {

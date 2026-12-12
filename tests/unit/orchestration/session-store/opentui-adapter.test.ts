@@ -236,7 +236,7 @@ describe("SessionEventAdapter", () => {
     }, "review", async () => {})
     emit("agent.system_message.recorded", {
       sessionId: "s1",
-      data: { message: "Updated skill: `provider-quirks`. Created skill: `new-package`.", mutationEvidence },
+      data: { id: "review-notice:run-1", message: "Updated skill: `provider-quirks`. Created skill: `new-package`.", mutationEvidence },
     })
     await Promise.resolve()
 
@@ -245,6 +245,7 @@ describe("SessionEventAdapter", () => {
     expect(systemBlock).toBeDefined()
     expect(systemBlock!.message).toBe("Updated skill: `provider-quirks`. Created skill: `new-package`.")
     expect(systemBlock!.mutationEvidence).toEqual(mutationEvidence)
+    expect(systemBlock!.id).toBe("review-notice:run-1")
   })
 
   it("leaves review mutations absent on an ordinary system message and keeps its level", async () => {

@@ -6,6 +6,7 @@ import type { HydratedOutputBlockBody } from "../../../transcript/transcript-pro
 import type { MutationFilesEntry } from "../../../session/mutation-evidence-protocol-types.js"
 import { formatBytes } from "../attachments.js"
 import type { MutationFilesView, MutationPatchView } from "./mutation-evidence.js"
+import { isReviewNoticeEntry } from "../../../transcript/review-notice.js"
 
 export type FileChangeBody =
   | { readonly kind: "actual"; readonly mutationEvidence: MutationEvidence; readonly pendingProposal?: Extract<FileChangeBody, { kind: "proposed" }> }
@@ -57,7 +58,8 @@ export const OMISSION_REASON_TEXT = {
 } as const satisfies { readonly [reason in OmissionReason]: string }
 
 /** Selects actual metadata without reading patches. A pendingProposal remains explicitly
- * proposed until the caller has actual bytes to show; it is never an applied diff. */
+ * proposed until the caller has actual bytes to show; it is never an applied diff.
+ * A review notice shown as a row discloses the skill files the review wrote. */
 export function selectFileChangeBody(
   tool: FrontendToolEntry,
   streaming: FrontendToolStreamingText | undefined,
@@ -65,7 +67,7 @@ export function selectFileChangeBody(
 ): FileChangeBody {
   const body = hydrated?.blockId === `tool:${tool.id}` ? hydrated : undefined
   const mutationEvidence = body?.mutationEvidence ?? tool.mutationEvidence
-  if (mutationEvidence !== undefined && presentsAsFileChange(tool)) {
+  if (mutationEvidence !== undefined && (presentsAsFileChange(tool) || isReviewNoticeEntry(tool))) {
     const proposedDiff = streaming !== undefined && "proposedDiff" in streaming
       ? streaming.proposedDiff : tool.proposedDiff ?? body?.proposedDiff
     return {

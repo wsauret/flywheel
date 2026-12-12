@@ -6,6 +6,7 @@ import { renderSkillRecommendationNotification } from "./reconciliation.js"
 import { createReviewUsageAccounting, resolveReviewRoute, reviewReplay, type ReviewRunSpec, type SpawnedReview } from "./learning-review.js"
 import { createLearningReviewExecution } from "./learning-review-runner.js"
 import { reviewForkInstruction } from "../skills/skill-load-stats.js"
+import { reviewNoticeId } from "../../../../protocol/transcript/review-notice.js"
 
 /** Builds the one-shot learning review fork for a chat session. */
 export function createLearningReviewSpawner(input: ChatModuleHostInput): (spec: ReviewRunSpec) => Promise<SpawnedReview | undefined> {
@@ -114,9 +115,12 @@ export function createLearningReviewSpawner(input: ChatModuleHostInput): (spec: 
         // the conversation again (ARCH-SESSIONS-050). A running turn queues
         // the notice behind itself and lands it without another event, so
         // its row shows now.
+        // The notice's id names it a review notice on every client, live and
+        // reloaded, so it joins the tool work it lands in.
         const atRest = !hasActiveTurn()
-        if (await deps.treeWriter.commitSystemMessage(notice) === null && atRest) return
-        emit("agent.system_message.recorded", { sessionId, data: { message: notice.content, ...(notice.mutationEvidence ? { mutationEvidence: notice.mutationEvidence } : {}) } })
+        const id = reviewNoticeId(spec.reviewRunId)
+        if (await deps.treeWriter.commitSystemMessage({ ...notice, id }) === null && atRest) return
+        emit("agent.system_message.recorded", { sessionId, data: { id, message: notice.content, ...(notice.mutationEvidence ? { mutationEvidence: notice.mutationEvidence } : {}) } })
       },
     }
   }

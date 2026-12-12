@@ -4,6 +4,7 @@ import type { FrontendToolEntry } from "../../../runtime/app-service-types.js"
 import { blockIdentity } from "../../../transcript/block-identity.js"
 import { isShellMutationEntry, presentsAsFileChange } from "./file-change-body.js"
 import type { MutationFilesView } from "./mutation-evidence.js"
+import { isReviewNoticeEntry } from "../../../transcript/review-notice.js"
 
 /** The one rule for which tool calls fold into a run, which reads merge into
  *  one row, and how a run is counted in its heading, so the terminal and the
@@ -143,8 +144,10 @@ function count(n: number, one: string, many: string): string {
   return n === 1 ? one : `${n} ${many}`
 }
 
-/** Counts displayed calls and unique project file mutations, not child work. */
-export function toolWorkCounts(children: readonly FrontendToolEntry[], metadata: ReadonlyMap<string, MutationFilesView> = new Map()) {
+/** Counts displayed calls and unique project file mutations, not child work
+ *  and not a learning review's notice, which is no call of the agent. */
+export function toolWorkCounts(rows: readonly FrontendToolEntry[], metadata: ReadonlyMap<string, MutationFilesView> = new Map()) {
+  const children = rows.filter((row) => !isReviewNoticeEntry(row))
   const commands = children.filter((child) => child.action === "shell_exec" && !isShellMutationEntry(child)).length
   const tools = children.length - commands
   const failed = children.filter((child) => child.status === "error" || (child.exitCode !== undefined && child.exitCode !== 0)).length

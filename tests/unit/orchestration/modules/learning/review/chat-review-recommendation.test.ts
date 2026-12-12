@@ -17,6 +17,7 @@ import { roleCapture } from "../../../../../helpers/role-capture.js"
 import { inMemoryEventReader } from "../../../../../helpers/in-memory-event-reader.js"
 import { asAsyncEventReadSurface, type StoredFact } from "../../../../../../src/infra/substrate/store/event-store-types.js"
 import { memoryCurationProposedFact } from "../../../../../../src/workflows/learning/memory/memory-fact-writers.js"
+import { isReviewNoticeId } from "../../../../../../src/protocol/transcript/review-notice.js"
 
 const RECOMMENDATION: SkillRecommendation = {
   recommendationId: "c0ffee".padEnd(64, "0"),
@@ -232,9 +233,11 @@ describe("chat runner lifecycle recommendation delivery", () => {
   // or one it queues behind a running turn.
   for (const [state, rows] of [["a chat at rest", 0], ["a running turn", 1]] as const) {
     it(`shows ${rows} row${rows === 1 ? "" : "s"} for a review notice that the writer of ${state} did not append`, async () => {
-      const { lifecycle, runners, eventBus, chatStarted, reviewStarted } = makeLifecycle(undefined, { ...makeMemoryTreeWriter(), commitSystemMessage: async () => null })
+      const committedIds: (string | undefined)[] = []
+      const { lifecycle, runners, eventBus, chatStarted, reviewStarted } = makeLifecycle(undefined, { ...makeMemoryTreeWriter(), commitSystemMessage: async (message) => { committedIds.push(typeof message === "string" ? undefined : message.id); return null } })
       const shown: string[] = []
-      eventBus.subscribeToType("agent.system_message.recorded", (event) => { shown.push(event.data.message) }, { delivery: "direct", deliveryClass: "critical", label: "review-notice-rows" })
+      const shownIds: (string | undefined)[] = []
+      eventBus.subscribeToType("agent.system_message.recorded", (event) => { shown.push(event.data.message); shownIds.push("id" in event.data ? event.data.id : undefined) }, { delivery: "direct", deliveryClass: "critical", label: "review-notice-rows" })
       const parked = state === "a running turn" ? await startAndParkChatTurn(lifecycle, runners, chatStarted) : undefined
       expect(lifecycle.learn()).toBe(true)
       await (parked ? reviewStarted : chatStarted)
@@ -244,6 +247,10 @@ describe("chat runner lifecycle recommendation delivery", () => {
       review.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "completed" } })
       await flushMicrotasks()
       expect(shown).toHaveLength(rows)
+      // The entry and the live row carry the one id that names a review notice.
+      expect(committedIds).toHaveLength(1)
+      expect(isReviewNoticeId(committedIds[0] ?? "")).toBe(true)
+      expect(shownIds).toEqual(rows === 1 ? committedIds : [])
       parked?.abort.abort()
       await parked?.parked
     })

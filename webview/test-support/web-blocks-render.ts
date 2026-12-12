@@ -11,6 +11,7 @@ import { foldWebTurns } from "../src/client/session/residents/turn-folds.js"
 import { CompactToolRow } from "../src/app/transcript/blocks/compact-tool-row.js"
 import type { RunRow } from "../../src/protocol/client/chat/transcript/tool-run-category.js"
 import { foldTranscript } from "../../src/protocol/client/chat/transcript/transcript-model.js"
+import { isReviewNotice } from "../../src/protocol/transcript/review-notice.js"
 import { blockEndTimes, presentWebTranscript } from "../src/client/session/residents/tool-runs.js"
 import { presentedBlock } from "../src/client/session/residents/presented-block-fixture.js"
 import { fakeClient, fakeWebModuleHost } from "../src/app/client-context-fixture.js"
@@ -82,7 +83,7 @@ export function renderBlock(block: FrontendOutputBlock, options: RenderBlockOpti
 
 function blockComponent(block: FrontendOutputBlock, options: RenderBlockOptions = {}) {
   const disclosure = createBlockDisclosure()
-  if ((block.kind === "tool" || (block.kind === "userMessage" && block.from?.relation !== "parent")) && !options.collapsed) {
+  if ((block.kind === "tool" || isReviewNotice(block) || (block.kind === "userMessage" && block.from?.relation !== "parent")) && !options.collapsed) {
     const key = `${block.kind}:${block.id}`
     disclosure.setOpen("session-1", key, true)
     if (options.reopened === true) {

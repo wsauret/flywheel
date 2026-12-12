@@ -118,7 +118,8 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
                 return previous !== undefined && (showsBody(previous) || showsBody(child()))
               }
               return (
-                <FindBlockScope value={() => blockIdentity(child())}>
+                // A message or a notice shown as a row keeps its native identity, which a find landing names.
+                <FindBlockScope value={() => child().disclosureId ?? blockIdentity(child())}>
                   <Show when={spacedFromPrevious()}>
                     <text fg={theme.textMuted} overflow="hidden" wrapMode="none">│</text>
                   </Show>

@@ -5,6 +5,7 @@ import { foldReadRuns, toolRunCategoryFor } from "../../../../../../src/protocol
 import { closesToolStretch, foldTranscript, runEnd, toolActivity, waitsForProcessor, type TranscriptModel } from "../../../../../../src/protocol/client/chat/transcript/transcript-model.js"
 import { rowHeadline, rowPresentation } from "../../../../../../src/protocol/client/chat/transcript/file-change-body.js"
 import { OutputProjector } from "../../../../../../src/infra/substrate/output/projector/output-projector.js"
+import { reviewNoticeId } from "../../../../../../src/protocol/transcript/review-notice.js"
 
 type Status = FrontendToolEntry["status"]
 
@@ -88,6 +89,22 @@ describe("foldTranscript: stretches of tool work", () => {
       expect(closesToolStretch(control)).toBe(true)
     }
   })
+  it("keeps a learning review notice inside the open stretch and lets every other notice close it", () => {
+    const notice: FrontendOutputBlock = { kind: "system", id: reviewNoticeId("run-1"), message: "Created skill: `x`.", timestamp: 2 }
+    const folded = foldTranscript([read("r1", 1), notice, bash("b1", 3), text("t1", 4)], false)
+    expect(listing(folded)).toEqual(["stretch[r1,~review-notice:run-1,b1]", "text:t1"])
+    expect(folded.rows[0]?.kind === "toolStretch" ? folded.rows[0].memberBlockIndices : []).toEqual([0, 1, 2])
+    expect(closesToolStretch(notice)).toBe(false)
+    // Narration after the stretch resumes after a call, not after the notice.
+    expect(dividers(foldTranscript([read("r1", 1), notice, text("t1", 4)], false))).toEqual([1])
+    // With no stretch open, the notice stays its own row.
+    expect(listing(foldTranscript([text("t0", 1), notice, read("r1", 3)], false))).toEqual(["text:t0", "system:review-notice:run-1", "stretch[r1]"])
+    for (const other of [{ ...notice, id: "n1" }, { ...notice, id: "n2", level: "error" as const }, { kind: "system" as const, id: "w1", message: "line", watch: { processId: "p", description: "tail", kind: "event" as const }, timestamp: 2 }]) {
+      expect(listing(foldTranscript([read("r1", 1), other, bash("b1", 3)], false))).toEqual(["stretch[r1]", `system:${other.id}`, "stretch[b1]"])
+      expect(closesToolStretch(other)).toBe(true)
+    }
+  })
+
   it("keeps a hidden thought out of the transcript without splitting the stretch around it", () => {
     const model = foldTranscript([read("r1", 1), thinking("th", 2), search("s1", 3)], false)
     expect(listing(model)).toEqual(["stretch[r1,s1]"])

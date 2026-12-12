@@ -25,6 +25,8 @@ import { syntaxBodyStyledText } from "@tui/components/syntax-code.js"
 import { disclosedCommand, fileChangeDetail, isShellMutationRunning, rowPresentation } from "../../../../protocol/client/chat/transcript/file-change-body.js"
 import { splitLines } from "../markdown/format-token.js"
 import { liveExecutionOutput, toolRowBody } from "./tool-row-body.js"
+import { MutationEvidencePreview } from "./diff-preview.js"
+import { BlankVerticalBarBorder, TreeRailBorder } from "../border.js"
 
 const BULLET = "•"
 
@@ -343,7 +345,15 @@ export function ToolRow(props: ToolRowProps) {
       </Show>
       <Show when={hasExpandableOutput() && outputExpanded()}>
         <box ref={toggle.body} paddingLeft={props.padLeft ?? 1} flexDirection="column">
-          <text ref={bindStyledTextContent(outputContent)} wrapMode="word" />
+          <Show when={rowBody().disclosesEvidence ? props.tool.mutationEvidence : undefined} fallback={<text ref={bindStyledTextContent(outputContent)} wrapMode="word" />}>
+            {(evidence) => (
+              // The rail runs on beside the evidence to the next row of the run.
+              <box paddingLeft={1} flexShrink={0} border={["left"]} borderColor={theme.textMuted}
+                customBorderChars={props.continuationConnector ? TreeRailBorder : BlankVerticalBarBorder}>
+                <MutationEvidencePreview ownerId={identity()} evidence={evidence()} expanded />
+              </box>
+            )}
+          </Show>
           <MessageImages images={props.tool.images} />
         </box>
       </Show>

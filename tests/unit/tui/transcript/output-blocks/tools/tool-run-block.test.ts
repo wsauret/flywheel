@@ -9,6 +9,9 @@ import { getToolDisplay, resolveToolRowPresentation } from "../../../../../../sr
 import type { ToolRun, ToolRunStatus } from "../../../../../../src/tui/transcript/output-blocks/visible-output-blocks.js"
 import { terminalTranscript, toolRunDisclosureKey } from "../../../../../../src/tui/transcript/output-blocks/visible-output-blocks.js"
 import { toolRowBody } from "../../../../../../src/tui/transcript/output-blocks/tools/tool-row-body.js"
+import { reviewNoticeId } from "../../../../../../src/protocol/transcript/review-notice.js"
+import type { MutationEvidenceReader } from "../../../../../../src/protocol/client/chat/transcript/mutation-evidence.js"
+import { mutationEvidenceFixture } from "../../../../../fixtures/mutation-evidence-fixture.js"
 import flywheelThemeJson from "../../../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../../src/tui/context/theme/resolve.js"
 
@@ -77,13 +80,16 @@ function spanContaining(frame: CapturedFrame, text: string) {
   return frame.lines.flatMap((line) => line.spans).find((span) => span.text.includes(text))
 }
 
-/** `disclosed` seeds the transcript disclosure store before the first frame. */
-async function renderToolRun(block: ToolRun, expandAtY?: number, width = 100, onHydrateBody?: (id: string) => void, onSpans?: (frame: CapturedFrame) => void, disclosed: { readonly [key: string]: boolean } = {}): Promise<string> {
-  const [{ ToolRunBlock }, { ThemeProvider }, { TickPoolProvider }, { BlockDisclosureProvider, createBlockDisclosureChannel }] = await Promise.all([
+/** `disclosed` seeds the transcript disclosure store before the first frame.
+ *  `evidence` serves the retained change evidence that a row discloses, and
+ *  each frame after the click waits for its reads. */
+async function renderToolRun(block: ToolRun, expandAtY?: number, width = 100, onHydrateBody?: (id: string) => void, onSpans?: (frame: CapturedFrame) => void, disclosed: { readonly [key: string]: boolean } = {}, evidence?: { readonly reader: MutationEvidenceReader; readonly settle: () => Promise<void> }): Promise<string> {
+  const [{ ToolRunBlock }, { ThemeProvider }, { TickPoolProvider }, { BlockDisclosureProvider, createBlockDisclosureChannel }, { MutationEvidenceProvider }] = await Promise.all([
     import("../../../../../../src/tui/transcript/output-blocks/tools/tool-run-block.js"),
     import("../../../../../../src/tui/context/theme.js"),
     import("../../../../../../src/tui/context/tick-pool-context.js"),
     import("../../../../../../src/tui/context/transcript/block-disclosure.js"),
+    import("../../../../../../src/tui/context/mutation-evidence.js"),
   ])
 
   const channel = createBlockDisclosureChannel()
@@ -98,7 +104,12 @@ async function renderToolRun(block: ToolRun, expandAtY?: number, width = 100, on
               return createComponent(ThemeProvider, {
                 mode: "dark",
                 get children() {
-                  return createComponent(ToolRunBlock, { block, onHydrateBody })
+                  return createComponent(MutationEvidenceProvider, {
+                    reader: () => evidence?.reader,
+                    get children() {
+                      return createComponent(ToolRunBlock, { block, onHydrateBody })
+                    },
+                  })
                 },
               })
             },
@@ -116,8 +127,7 @@ async function renderToolRun(block: ToolRun, expandAtY?: number, width = 100, on
     if (expandAtY !== undefined) {
       await result.mockMouse.click(8, expandAtY)
       await result.mockMouse.moveTo(99, 13)
-      await result.renderOnce()
-      await result.renderOnce()
+      for (let frame = 0; frame < (evidence ? 4 : 2); frame++) { await result.renderOnce(); await evidence?.settle() }
     }
     onSpans?.(result.captureSpans())
     return result.captureCharFrame()
@@ -148,6 +158,36 @@ describe("ToolRunBlock", () => {
     expect(open).toContain("Keep tests green")
     expect(open.indexOf("echo before")).toBeLessThan(open.indexOf("Use main.ts"))
     expect(open.indexOf("Use main.ts")).toBeLessThan(open.indexOf("echo after"))
+  })
+  it("shows a learning review notice as an uncounted row of its run that discloses the skill files it wrote", async () => {
+    const fixture = await mutationEvidenceFixture({ version: 1, files: [
+      { path: ".flywheel/skills/provider-quirks/SKILL.md", change: "modified", unifiedDiff: "--- a/.flywheel/skills/provider-quirks/SKILL.md\n+++ b/.flywheel/skills/provider-quirks/SKILL.md\n@@ -1,1 +1,1 @@\n+quirk 0" },
+    ], omissions: [] })
+    try {
+      const transcript = terminalTranscript([
+        exec("echo before", { timestamp: 0 }),
+        { kind: "system", id: reviewNoticeId("run-1"), message: "Created skill: `provider-quirks`.", mutationEvidence: fixture.evidence, timestamp: 500 },
+        exec("echo after", { timestamp: 1000 }),
+        { kind: "text", id: "reply", content: "Done.", timestamp: 2000 },
+      ], false)
+      expect(transcript.timelineBlocks.map((block) => block.kind)).toEqual(["toolRun", "text"])
+      const block = transcript.timelineBlocks[0]
+      if (block?.kind !== "toolRun") throw new Error("expected a tool run")
+      const closed = await renderToolRun(block, undefined, 100, undefined, undefined, {}, fixture)
+      // One-line rows stay compact, and the heading counts only the calls.
+      expect(closed.split("\n").slice(0, 4).map((line) => line.trim())).toEqual([
+        "• Ran 2 commands · 2.0s ▾",
+        "├ Bash echo before",
+        "├ Skill review Created provider-quirks ▸",
+        "└ Bash echo after",
+      ])
+      const open = await renderToolRun(block, 2, 100, undefined, undefined, {}, fixture)
+      const lines = open.split("\n").map((line) => line.trimEnd())
+      expect(lines.slice(0, 3).map((line) => line.trim())).toEqual(["• Ran 2 commands · 2.0s ▾", "├ Bash echo before", "│"])
+      expect(lines[3]?.trim()).toBe("├ Skill review Created provider-quirks ▾")
+      expect(lines.findIndex((line) => line.includes(".flywheel/skills/provider-quirks/SKILL.md"))).toBeGreaterThan(3)
+      expect(lines.findIndex((line) => line.includes("+quirk 0"))).toBeLessThan(lines.findIndex((line) => line.includes("echo after")))
+    } finally { fixture.reader.dispose() }
   })
   it("keeps the direction on wait-only sends and hydrates omitted sent text on expansion", async () => {
     const wait = row("message_session", { to: "parent", wait: true })

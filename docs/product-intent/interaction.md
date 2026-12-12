@@ -118,6 +118,10 @@ On every client, a click on the counting heading of a tool group collapses the g
 
 In a terminal tool group, rows that show only one line sit directly under each other. One blank line sets apart each row that shows lines below its own, such as opened command output, a script, or a diff.
 
+## PI-INTERACTION-202: Skill review notices join tool groups
+
+On every client, a skill review notice that arrives during tool work shows as a row of that tool group, in time order. The group heading does not count it. Opening the row shows the skill files that the review wrote. A notice that arrives with no open group shows as its own line.
+
 ## PI-INTERACTION-158: Dividers mark narration after tool work
 
 On every client, a divider falls only before narration that resumes after finalized tool work. A visible thought between the tool work and the narration removes that divider. On the web client, a folded turn (PI-INTERACTION-053) shows its dividers once it is opened.

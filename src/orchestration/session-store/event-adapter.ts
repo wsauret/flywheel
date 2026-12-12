@@ -83,6 +83,7 @@ export class SessionEventAdapter {
         break
       case "agent.system_message.recorded":
         output.pushSystemMessage(event.data.message, event.timestamp, {
+          ...("id" in event.data ? { id: event.data.id } : {}),
           level: event.data.level,
           ...("mutationEvidence" in event.data ? { mutationEvidence: event.data.mutationEvidence } : {}),
         })

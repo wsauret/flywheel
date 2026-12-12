@@ -143,8 +143,11 @@ const AgentSystemMessage = defineEvent({
   data: AgentSystemMessageV1DataSchema,
 });
 
-/** Current review notices carry one ordered evidence manifest. */
+/** Current review notices carry one ordered evidence manifest, and the id
+ *  their conversation entry has, so the live row has the identity a reload
+ *  gives it. */
 export const AgentSystemMessageV2DataSchema = Schema.Struct({
+  id: OptionalString,
   message: Schema.String,
   level: Schema.optionalKey(Schema.Union([Schema.Literal("info"), Schema.Literal("error")])),
   ...ReferenceReviewNoticeFields,
