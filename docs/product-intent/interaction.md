@@ -4,7 +4,7 @@ This document states the current intended experience for text entry, keyboard co
 
 ## PI-INTERACTION-001: Text editing is consistent and contextual
 
-Flywheel text fields provide consistent, discoverable terminal editing controls while allowing the active surface to reserve keys for its own navigation and actions. The chat prompt and Ask User text inputs use the same editing behavior. In the terminal chat prompt, Up moves to the start of a single displayed line of text. With multiple lines, Up moves one displayed line up in the same column where possible. Only an empty prompt allows Up to recall input or open history. Hotkey help is compact and groups the keys relevant to the active control. The Usage view presents its navigation vertically.
+Flywheel text fields provide consistent, discoverable terminal editing controls while allowing the active surface to reserve keys for its own navigation and actions. The chat prompt and Ask User text inputs use the same editing behavior. In the terminal chat prompt, Up opens history only from column one of any displayed line. Elsewhere, Up moves straight up or, on the first line, to column one. Empty prompts recall pending input before history. Hotkey help is compact and groups the keys relevant to the active control. The Usage view presents its navigation vertically.
 
 ## PI-INTERACTION-097: Terminal slash popup keys complete or execute
 

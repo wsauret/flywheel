@@ -11,7 +11,7 @@ These are the default keys of the terminal interface. The `/shortcuts` command s
 | `alt+enter / enter` | Send prompt |
 | `shift+enter / ctrl+enter` | Insert new line |
 | `esc` | Close/cancel/interrupt |
-| `up arrow (empty prompt)` | Open prompt history |
+| `up arrow (column 1)` | Open prompt history |
 | `up/down arrows · enter · esc` | Navigate prompt lists |
 | `tab` | Complete slash command |
 | `right arrow` | Accept ghost text |

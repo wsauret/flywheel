@@ -2,8 +2,8 @@ import type { TextareaRenderable } from "@opentui/core"
 import type { ChatInputLike } from "../../../infra/substrate/events/chat-input.js"
 import type { TextEntryKeyEvent } from "../../terminal/keymap/text-entry.js"
 
-/** Returns false for native editor movement. Local pending input precedes runtime
- * recall; only the main composer supplies a history fallback. */
+/** Returns false for native editor movement. At column one the main composer
+ * opens history, after pending input gets priority in an empty prompt. */
 export function handleComposerUp(prompt: TextareaRenderable, key: TextEntryKeyEvent, input: {
   readonly ready: boolean
   readonly active: boolean
@@ -13,17 +13,23 @@ export function handleComposerUp(prompt: TextareaRenderable, key: TextEntryKeyEv
   readonly settle: (input: ChatInputLike | null | Promise<ChatInputLike | null>) => void
   readonly history?: () => void
 }): boolean {
-  if (prompt.plainText.length > 0) {
-    if (key.ctrl || key.meta || key.super || key.shift || prompt.virtualLineCount !== 1) return false
+  const empty = prompt.plainText.length === 0
+  if (!empty && (key.ctrl || key.meta || key.super || key.shift)) return false
+  const { visualCol, visualRow } = prompt.visualCursor
+  if (visualCol !== 0) {
+    if (visualRow !== 0 || prompt.editorView.getViewport().offsetY !== 0) return false
     prompt.cursorOffset = 0
     return true
   }
-  if (!input.ready) return false
-  const local = input.local?.()
-  if (local?.kind === "input") { input.restore(local.input); return true }
-  if (local?.kind === "waiting") return true
-  const queued = input.active ? input.queued?.() : null
-  if (queued) { input.settle(queued); return true }
-  input.history?.()
+  if (empty) {
+    if (!input.ready) return false
+    const local = input.local?.()
+    if (local?.kind === "input") { input.restore(local.input); return true }
+    if (local?.kind === "waiting") return true
+    const queued = input.active ? input.queued?.() : null
+    if (queued) { input.settle(queued); return true }
+  }
+  if (!input.history) return false
+  input.history()
   return true
 }

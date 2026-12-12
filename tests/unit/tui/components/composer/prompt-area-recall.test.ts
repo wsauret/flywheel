@@ -10,15 +10,14 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
-/** Up in an empty prompt: a message this terminal holds, the queued
- *  message the runtime gives back, or history, in that order. */
 describe("Composer recall on Up", () => {
   it.each([
     ["one line", "first. second", 0, 1],
     ["spaces", "   ", 0, 1],
     ["a wrapped line", `${"a".repeat(65)} ${"b".repeat(30)}`, 30, 1],
     ["a shorter preceding line", "abc\ndefgh", 3, 1],
-    ["the top row", "abc\nde", 2, 2],
+    ["the second row", "abc\nde", 2, 1],
+    ["the top row", "abc\nde", 0, 2],
   ])("keeps Up in the draft on %s", async (_, text, offset, presses) => {
     const draftCache = createDraftCache()
     const result = await mountPrompt({
@@ -37,6 +36,34 @@ describe("Composer recall on Up", () => {
       result.mockInput.pressArrow("right")
       await result.renderOnce()
       expect(draftCache.get("chat-1").text).toBe(`${text.slice(0, offset)}x${text.slice(offset)}`)
+    } finally { result.renderer.destroy() }
+  })
+
+  it.each([
+    ["the top line after two moves", "abc\nde", 0, 3],
+    ["a later line", "abc\nde", 2, 1],
+    ["a wrapped line", `${"a".repeat(65)} ${"b".repeat(30)}`, 30, 1],
+  ])("opens history without recall from column one of %s", async (_, text, left, up) => {
+    const draftCache = createDraftCache()
+    const recalls: string[] = []
+    const result = await mountPrompt({
+      draftCache,
+      foregroundId: () => "chat-1",
+      agentState: () => "active",
+      history: createHistory(["earlier history entry"]),
+      onRecallLocal: () => { recalls.push("local"); return null },
+      onRecallQueued: () => { recalls.push("queued"); return null },
+    })
+    try {
+      await result.renderOnce()
+      await result.mockInput.pasteBracketedText(text)
+      await result.renderOnce()
+      for (let i = 0; i < left; i++) result.mockInput.pressArrow("left")
+      for (let i = 0; i < up; i++) result.mockInput.pressArrow("up")
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("earlier history entry")
+      expect(draftCache.get("chat-1").text).toBe(text)
+      expect(recalls).toEqual([])
     } finally { result.renderer.destroy() }
   })
 
