@@ -1,0 +1,46 @@
+bench/prompt/native.ts
+  h_4b47e9e4a8b456 1-201
+bench/prompt/optimize.py
+  h_4b47e9e4a8b456 1-280
+bench/prompt/tasks/bun-task.ts
+  h_4b47e9e4a8b456 1-39
+bench/prompt/tasks/preserve-terms/adapter.ts
+  h_4b47e9e4a8b456 1-3
+bench/prompt/tasks/preserve-terms/candidate.ts
+  h_4b47e9e4a8b456 1-9
+bench/prompt/tasks/preserve-terms/checks.json
+  h_4b47e9e4a8b456 1-6
+bench/prompt/tasks/preserve-terms/hidden.ts
+  h_4b47e9e4a8b456 1-24
+bench/prompt/tasks/preserve-terms/instruction.txt
+  h_4b47e9e4a8b456 1
+bench/prompt/tasks/preserve-terms/task.json
+  h_4b47e9e4a8b456 1-10
+bench/prompt/tasks/retain-measurements/adapter.ts
+  h_4b47e9e4a8b456 1-3
+bench/prompt/tasks/retain-measurements/candidate.ts
+  h_4b47e9e4a8b456 1-13
+bench/prompt/tasks/retain-measurements/checks.json
+  h_4b47e9e4a8b456 1-6
+bench/prompt/tasks/retain-measurements/hidden.ts
+  h_4b47e9e4a8b456 1-32
+bench/prompt/tasks/retain-measurements/instruction.txt
+  h_4b47e9e4a8b456 1
+bench/prompt/tasks/retain-measurements/task.json
+  h_4b47e9e4a8b456 1-10
+bench/prompt/test_optimize.py
+  h_4b47e9e4a8b456 1-156
+tests/unit/bench/prompt-native.test.ts
+  h_4b47e9e4a8b456 1-89
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "080fa9b90f2da301744b8481dbf7e930bb649790",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
