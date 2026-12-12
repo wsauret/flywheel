@@ -6,6 +6,9 @@ import { openContainedDirectory, openExistingContainedDirectory } from "../../..
 import { Log } from "../../../../infra/diagnostics/log.js";
 import { osAccount } from "../../../../infra/platform/os-account.js";
 import type { ExternalLoginPorts } from "../../../../infra/providers/llm/access/access-provider.js";
+import { watchBrowserHandoff, type BrowserHandoff } from "../../../../infra/platform/browser-handoff.js";
+import { BROWSER_HANDOFF_VARIABLE } from "../../../../infra/platform/executable-roles.js";
+import type { ExternalUrlOpener } from "../../../../infra/substrate/output/notify/open-external-url.js";
 import { runOwnedCommand } from "../../../../infra/owned-command.js";
 import { isAuthProfileName } from "../../../../infra/platform/files/paths.js";
 import type { LauncherScope } from "../../../../infra/process-supervisor.js";
@@ -284,22 +287,55 @@ function codeLine(pasted: string, url: string): string | Error {
  * same value. */
 const NO_BROWSER = { BROWSER: "true" } as const;
 
+/** How the login's page reaches a browser on this machine: the CLI's own opener, or the relay, in which the CLI runs
+ *  the packaged Flywheel executable as its `BROWSER`, that helper writes the URL to `handoffPath`
+ *  (`writeBrowserHandoff`), and this process opens it with `openBrowser`. */
+type LoginBrowser = { readonly kind: "cli" } | { readonly kind: "relay"; readonly executable: string; readonly handoffPath: string; readonly openBrowser: ExternalUrlOpener };
+
+/**
+ * The relay on Windows, the CLI's own opener elsewhere. On Windows the CLI opens the page with `rundll32` in its own
+ * environment, whose `USERPROFILE` and `LOCALAPPDATA` name the engine's home (`separatedEngineEnvironment`), and starts
+ * it hidden: the browser then starts as a new hidden instance with an empty profile in that home, also when the
+ * person's browser is open. `openBrowser` runs in the person's own environment. A source run has no executable that
+ * can be the helper (`EngineHost.flywheelExecutable`), so its CLI keeps its own opener.
+ */
+function loginBrowser(host: EngineHost, openBrowser: ExternalUrlOpener): LoginBrowser {
+  if (host.platform !== "win32" || host.flywheelExecutable === undefined) return { kind: "cli" };
+  return { kind: "relay", executable: host.flywheelExecutable, handoffPath: join(host.temporaryDirectory, `browser-${crypto.randomUUID()}.url`), openBrowser };
+}
+
+/** Opens the page that the relay's helper handed off, once, and records the outcome without the URL. The CLI prints
+ *  the page's URL whatever its `BROWSER` does, so a refused handoff or a failed open leaves the person the link. */
+function openHandoff(handoff: BrowserHandoff, openBrowser: ExternalUrlOpener): void {
+  const record = (outcome: "opened" | "refused" | "open_failed"): void => {
+    DebugLog.record({ type: "provider.claude_sdk.login.browser_relay", payload: { outcome } });
+  };
+  if (handoff.kind === "refused") return record("refused");
+  void openBrowser(handoff.url).then((opened) => record(opened ? "opened" : "open_failed"), () => record("open_failed"));
+}
+
 /**
  * Runs `claude auth login` for one config directory, through the launcher. With `ports.openBrowser`, the person is at
- * this machine, and the CLI opens the browser and receives the callback itself. Without it, the login came from a
- * client that can be on another machine, such as the phone, so the CLI opens no page here and that client opens the
- * printed URL. The URL it prints goes to `onAuthorizeUrl`, and a code that the person pastes goes to the
+ * this machine and the CLI receives the callback itself; the CLI opens the browser, or on Windows the relay opens it
+ * (`loginBrowser`). Without it, the login came from a client that can be on another machine, such as the phone, so
+ * the CLI opens no page here and that client opens the printed URL. The URL it prints goes to `onAuthorizeUrl`, and a
+ * code that the person pastes goes to the
  * CLI's standard input as `codeLine` writes it: the code is useless without the PKCE verifier that only this CLI
  * holds. Flywheel never sees the token. The person is asked once, so a pasted code that Flywheel or the CLI refuses
  * ends the CLI with the reason, and the CLI never waits for a line that does not come. Resolves when the CLI exits
  * after a login, and rejects when it fails, refuses the code, or the signal ends it.
  */
 async function runCliLogin(configDir: string, host: EngineHost, ports: ExternalLoginPorts): Promise<void> {
-  const env = { ...cliLoginEnvironment({ ...host, configDir }), ...(ports.openBrowser === undefined ? NO_BROWSER : {}) };
+  const browser = ports.openBrowser === undefined ? undefined : loginBrowser(host, ports.openBrowser);
+  const env = {
+    ...cliLoginEnvironment({ ...host, configDir }),
+    ...(browser === undefined ? NO_BROWSER : browser.kind === "relay" ? { BROWSER: browser.executable, [BROWSER_HANDOFF_VARIABLE]: browser.handoffPath } : {}),
+  };
   const command = [host.enginePath, "auth", "login", "--claudeai", ...(ports.loginHint === undefined ? [] : ["--email", ports.loginHint])];
   ports.signal?.throwIfAborted();
   // The private temporary directory holds no project, so the engine reads no project's `claude` settings.
   const owned = await ports.launcher.spawnOwned(command, { env, cwd: host.temporaryDirectory });
+  const stopRelay = browser?.kind === "relay" ? watchBrowserHandoff(browser.handoffPath, (handoff) => openHandoff(handoff, browser.openBrowser)) : undefined;
   const end = (): void => { void owned.terminate(); };
   let refusal: string | undefined;
   const refuse = (reason: string): void => {
@@ -334,6 +370,7 @@ async function runCliLogin(configDir: string, host: EngineHost, ports: ExternalL
     if (refusal !== undefined) throw new Error(refusal);
     if (exit.code !== 0) throw new Error(`The Claude CLI login did not complete${failureReason(stderr)}`);
   } finally {
+    stopRelay?.();
     ports.signal?.removeEventListener("abort", end);
     void owned.stdin?.end();
   }

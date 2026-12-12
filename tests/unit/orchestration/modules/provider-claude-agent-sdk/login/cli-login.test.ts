@@ -1,7 +1,9 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import type { FileSink } from "bun";
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { writeBrowserHandoff } from "../../../../../../src/infra/platform/browser-handoff.js";
+import { BROWSER_HANDOFF_VARIABLE } from "../../../../../../src/infra/platform/executable-roles.js";
 import type { ExternalLoginPorts } from "../../../../../../src/infra/providers/llm/access/access-provider.js";
 import type { OsAccount } from "../../../../../../src/infra/platform/os-account.js";
 import type { OwnedProcess, OwnedProcessExit } from "../../../../../../src/infra/supervision/launch/owned-subprocess.js";
@@ -18,6 +20,7 @@ const temporaryDirectory = temporaryDirectories();
 const CLI = "/scratch/bin/claude";
 const STATE = "abc";
 const AUTHORIZE_URL = `https://claude.com/cai/oauth/authorize?code=true&state=${STATE}`;
+const FLYWHEEL_EXECUTABLE = "C:\\Flywheel\\flywheel.exe";
 
 /** The engine host of one test: the fake engine, the test's account, no host variables, and a private directory
  *  that the login and logout commands run in. */
@@ -67,7 +70,9 @@ interface FakeCliRun {
  * "visit:", waits for a pasted `code#state` line on stdin, then writes `onCode`'s login into the global config of the
  * directory it was started on and exits 0, or prints a failure to stderr and exits 1 when `onCode` returns a failure.
  * Like CLI 2.1.295, it reads every line of its piped stdin, and a line that is not `code#state` gets "Invalid code" on
- * stderr while the CLI waits on for another line. `auth logout` exits with `logoutCode`.
+ * stderr while the CLI waits on for another line. Like CLI 2.1.332, a login runs a `BROWSER` path with the URL as its
+ * one argument and the CLI's environment; Flywheel's executable as `BROWSER` is the browser handoff helper. `auth
+ * logout` exits with `logoutCode`.
  */
 function fakeCli(account: OsAccount, onCode: (code: string) => { readonly oauthAccount: unknown } | { readonly failure: string }, logoutCode = 0) {
   const runs: FakeCliRun[] = [];
@@ -114,6 +119,7 @@ function fakeCli(account: OsAccount, onCode: (code: string) => { readonly oauthA
       };
       if (command[2] === "logout") queueMicrotask(() => finish(logoutCode));
       else {
+        if (env.BROWSER === FLYWHEEL_EXECUTABLE) writeBrowserHandoff([env.BROWSER, AUTHORIZE_URL], env);
         stdout.write("Opening browser to sign in…\n");
         stdout.write("If the browser didn't open, visit:\n");
         stdout.write(`\u001B[1m${AUTHORIZE_URL}\u001B[22m\n`);
@@ -281,18 +287,66 @@ describe("the Claude CLI's logins", () => {
     expect(profileClaudeAccounts(authDir)).toEqual([login]);
   });
 
-  test("a login that a client off this machine started opens no browser here, and a terminal login lets the CLI open one", async () => {
+  test("a login that a client off this machine started opens no browser here, and a terminal login lets the CLI open one unless the Windows relay opens it", async () => {
     const { account, authDir } = place();
     const cli = fakeCli(account, () => ({ oauthAccount: { accountUuid: "uuid-phone", emailAddress: "phone@example.com" } }));
     const { loginPorts, urls } = ports(cli.launcher);
     const { openBrowser: _terminalBrowser, ...remotePorts } = loginPorts;
+    const on = (platform: NodeJS.Platform, flywheelExecutable?: string): ClaudeProfile => ({
+      ...profile(authDir, account), host: { ...engineHost(account), platform, ...(flywheelExecutable === undefined ? {} : { flywheelExecutable }) },
+    });
 
     await loginClaudeAccount(profile(authDir, account), remotePorts);
-    await loginClaudeAccount(profile(authDir, account), loginPorts, cliLoginAccount(cli.runs[0]?.env.CLAUDE_CONFIG_DIR ?? ""));
+    const login = cliLoginAccount(cli.runs[0]?.env.CLAUDE_CONFIG_DIR ?? "");
+    await loginClaudeAccount(profile(authDir, account), loginPorts, login);
+    // A source run on Windows, and a packaged build elsewhere, keep the CLI's own opener.
+    await loginClaudeAccount(on("win32"), loginPorts, login);
+    await loginClaudeAccount(on("linux", FLYWHEEL_EXECUTABLE), loginPorts, login);
+    await loginClaudeAccount(on("win32", FLYWHEEL_EXECUTABLE), remotePorts, login);
 
     // The CLI runs BROWSER with its URL, so `true` opens nothing; the client that started the login opens the URL.
-    expect(cli.runs.map(({ env }) => env.BROWSER)).toEqual(["true", undefined]);
-    expect(urls).toEqual([AUTHORIZE_URL, AUTHORIZE_URL]);
+    expect(cli.runs.map(({ env }) => [env.BROWSER, env[BROWSER_HANDOFF_VARIABLE]])).toEqual([
+      ["true", undefined], [undefined, undefined], [undefined, undefined], [undefined, undefined], ["true", undefined],
+    ]);
+    expect(urls).toEqual(Array.from({ length: 5 }, () => AUTHORIZE_URL));
+  });
+
+  test("a terminal login of a packaged build on Windows relays the CLI's page to this process's browser once, records the outcome without the URL, and leaves no handoff file", async () => {
+    for (const [opens, outcome] of [[true, "opened"], [false, "open_failed"]] as const) {
+      const { account, authDir } = place();
+      const cli = fakeCli(account, () => ({ oauthAccount: { accountUuid: "uuid-person", emailAddress: "person@example.com" } }));
+      const host: EngineHost = { ...engineHost(account), platform: "win32", flywheelExecutable: FLYWHEEL_EXECUTABLE };
+      const opened: string[] = [];
+      const browserOpened = Promise.withResolvers<void>();
+      const records = spyOn(DebugLog, "record");
+      try {
+        await loginClaudeAccount({ ...profile(authDir, account), host }, {
+          launcher: cli.launcher,
+          openBrowser: async (url) => {
+            opened.push(url);
+            browserOpened.resolve();
+            return opens;
+          },
+          // The person pastes the code from the page that the browser opened.
+          onManualCodeInput: async () => {
+            await browserOpened.promise;
+            return `pasted-code#${STATE}`;
+          },
+        });
+
+        const env = cli.runs[0]?.env ?? {};
+        const handoffPath = env[BROWSER_HANDOFF_VARIABLE] ?? "";
+        expect(env.BROWSER).toBe(FLYWHEEL_EXECUTABLE);
+        expect(dirname(handoffPath)).toBe(host.temporaryDirectory);
+        expect(existsSync(handoffPath)).toBe(false);
+        expect(opened).toEqual([AUTHORIZE_URL]);
+        expect(records.mock.calls.map(([record]) => record).filter(({ type }) => type === "provider.claude_sdk.login.browser_relay")).toEqual([
+          { type: "provider.claude_sdk.login.browser_relay", payload: { outcome } },
+        ]);
+      } finally {
+        records.mockRestore();
+      }
+    }
   });
 
   test("adds a second account in a new directory of the profile, and logs in again in an account's own directory", async () => {

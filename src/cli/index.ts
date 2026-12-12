@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 
 import { importComposing } from "./composition/module-registries.js"
-import { EXECUTABLE_ROLES, internalExecutableRole, type ExecutableRole } from "../infra/platform/executable-roles.js"
+import { EXECUTABLE_ROLES, executableEntry, type ExecutableRole } from "../infra/platform/executable-roles.js"
 
 const internalRoles = {
   [EXECUTABLE_ROLES.mutationGit]: async () => {
@@ -32,13 +32,18 @@ const internalRoles = {
 
 /** Selects this executable's role before loading application composition.
  * Source launchers call this entry on their own thread; packaged builds enter
- * it directly. Internal roles bypass user command parsing. Every import but
+ * it directly. Internal roles bypass user command parsing, and so does the
+ * browser handoff helper, which its environment selects. Every import but
  * the role table is dynamic: a static import here loads into each guardian
  * and executor process, which then idles with modules it never runs. */
 export async function runFlywheelCli(): Promise<void> {
   try {
-    const role = internalExecutableRole(process.argv)
-    if (role) return await internalRoles[role]()
+    const entry = executableEntry(process.argv, process.env)
+    if (entry === "browser-handoff") {
+      const { writeBrowserHandoff } = await import("../infra/platform/browser-handoff.js")
+      process.exit(writeBrowserHandoff(process.argv, process.env))
+    }
+    if (entry !== undefined) return await internalRoles[entry]()
     // Read first: the service and the terminal both name the build they run
     // by this one read of the build directory they started from.
     const { processRunningBuild } = await import("../infra/update/distribution/running-build.js")

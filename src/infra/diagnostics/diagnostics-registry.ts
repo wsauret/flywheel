@@ -75,6 +75,9 @@ const DIAGNOSTICS: ReadonlyMap<string, DiagnosticDeclaration> = new Map([
   // same account: the kind of the retired location, the entry names of both locations, and whether it ended or
   // failed and stays.
   ["provider.claude_sdk.login.retired", { tier: "info" }],
+  // One record per page that a Windows login's browser relay received from its helper: whether this process opened
+  // it, refused text that is not an http(s) URL, or failed to open it. At most one per login; no URL.
+  ["provider.claude_sdk.login.browser_relay", { tier: "info" }],
   ["render.tool_result.phase", { tier: "debug" }],
   ["render.frame.summary", { tier: "debug" }],
   // Transcript scroll states that must not happen: the reading position moving

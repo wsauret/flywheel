@@ -126,8 +126,9 @@ function accountSpendModes(account: { readonly billing?: "metered" }, paidModes:
 }
 
 /** The ports an external login draws on: a browser flow's, and the launch
- *  authority that runs the program. The program opens the browser itself
- *  when `openBrowser` is present and opens none when it is absent, so
+ *  authority that runs the program. When `openBrowser` is present, the
+ *  program opens the browser, itself or through `openBrowser`, and when it
+ *  is absent nothing opens one on this machine, so
  *  `onAuthorizeUrl` reports the URL that the program prints, and
  *  `onManualCodeInput` supplies a code the person pastes. */
 export interface ExternalLoginPorts extends BrowserLoginPorts {

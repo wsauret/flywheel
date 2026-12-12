@@ -78,6 +78,9 @@ export interface EngineHost {
   /** Variables added after the allowlist. Only fake-host scripts and tests set
    *  it, to point the engine at a local host with a dummy key. */
   readonly cliEnvironment?: { readonly [name: string]: string };
+  /** The packaged Flywheel executable that this process runs, which a login on Windows runs as the engine's
+   *  `BROWSER` helper (`writeBrowserHandoff`). Absent in a source run, whose executable is Bun. */
+  readonly flywheelExecutable?: string;
 }
 
 /** This process's engine host on `account`: the bundled engine (`enginePath`), this process's environment for the
@@ -92,6 +95,7 @@ export function processEngineHost(account: OsAccount, overrides: Partial<Pick<En
     timeZone: localDateZone(),
     temporaryDirectory: privateTemporaryRoot(tmpdir(), "fw-claude"),
     ...(overrides.cliEnvironment === undefined ? {} : { cliEnvironment: overrides.cliEnvironment }),
+    ...(runsThroughBun(process.execPath) ? {} : { flywheelExecutable: process.execPath }),
   };
 }
 
