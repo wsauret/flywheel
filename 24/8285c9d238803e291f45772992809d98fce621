@@ -1,0 +1,70 @@
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 148-163
+src/cli/account-service/terminal-handoff.ts
+  h_4b47e9e4a8b456 7
+src/cli/readline-prompt.ts
+  h_4b47e9e4a8b456 34-40,56-57,132-133
+src/cli/startup/startup.ts
+  h_4b47e9e4a8b456 15,26
+src/cli/subcommands.ts
+  h_4b47e9e4a8b456 280-284
+src/orchestration/app-service/account/account-project-clone.ts
+  h_4b47e9e4a8b456 9,170
+src/orchestration/module-contract/cli-contribution.ts
+  h_4b47e9e4a8b456 31-40
+src/orchestration/module-contract/terminal-remote.ts
+  h_4b47e9e4a8b456 29-37
+src/orchestration/modules/remote/cli/machine-github-sign-in.ts
+  h_4b47e9e4a8b456 1-153
+src/orchestration/modules/remote/cli/machine-setup.ts
+  h_4b47e9e4a8b456 1-620
+src/orchestration/modules/remote/cli/machines.ts
+  h_4b47e9e4a8b456 17
+src/orchestration/modules/remote/cli/profile-send.ts
+  h_4b47e9e4a8b456 7,37-40,53-104,107,218,246-260,263
+src/orchestration/modules/remote/cli/registration.ts
+  h_4b47e9e4a8b456 21-22,24-26
+src/orchestration/modules/remote/cli/usage.ts
+  h_4b47e9e4a8b456 18-30
+src/orchestration/modules/remote/terminal/profile-send.ts
+  h_4b47e9e4a8b456 60-63,77-78,82-85,90-94,107,111,118-119,145-152,165,172-174,190-193,209,216-220
+src/orchestration/modules/remote/terminal/ssh-run.ts
+  h_4b47e9e4a8b456 1-222
+src/orchestration/modules/remote/terminal/terminal-remote.ts
+  h_4b47e9e4a8b456 3,211,229-240,243,250,253,259-264,272,277
+src/protocol/git/repository-reference.ts
+  h_4b47e9e4a8b456 65-81
+src/protocol/installation.ts
+  h_4b47e9e4a8b456 18-23
+src/protocol/modules/remote/relay-pairing.ts
+  h_4b47e9e4a8b456 6,25
+src/protocol/modules/remote/relay-protocol.ts
+  h_4b47e9e4a8b456 413-418
+src/workflows/docs/cli.md
+  h_4b47e9e4a8b456 153
+tests/unit/cli/account-service/terminal-handoff.test.ts
+  h_4b47e9e4a8b456 6-7
+tests/unit/cli/module-nouns.test.ts
+  h_4b47e9e4a8b456 99
+tests/unit/cli/readline-prompt.test.ts
+  h_4b47e9e4a8b456 150-159
+tests/unit/cli/startup/startup.test.ts
+  h_4b47e9e4a8b456 13,15
+tests/unit/orchestration/modules/remote/machine-setup.test.ts
+  h_4b47e9e4a8b456 1-374
+tests/unit/orchestration/modules/remote/profile-send.test.ts
+  h_4b47e9e4a8b456 19,36,71-79,98,103,175-211
+tests/unit/orchestration/modules/remote/ssh-run.test.ts
+  h_4b47e9e4a8b456 1-67
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "248285c9d238803e291f45772992809d98fce621",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
