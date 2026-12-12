@@ -1,0 +1,16 @@
+src/orchestration/agent-runtime/request/prompt/global-guidelines.ts
+  h_4b47e9e4a8b456 17-20,22
+tests/unit/orchestration/agent-runtime/request/prompt/system-prompt-assembler.test.ts
+  h_4b47e9e4a8b456 393,446-452
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "1e7a5af2178c072613a6921590ee1d5171ab8e85",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
