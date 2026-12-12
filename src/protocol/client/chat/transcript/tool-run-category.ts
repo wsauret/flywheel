@@ -26,8 +26,9 @@ type ToolRunCategory = "explore" | "exec" | "execute"
  *
  *  Consecutive calls with a group form one run under one counting heading
  *  (`toolGroupSummaryParts`); a call with no group is a row of its own. The
- *  terminal keeps explore rows compact and spaces the rows of the other
- *  groups apart, because a command or a script call can carry output.
+ *  group decides only membership and the heading, not spacing: the terminal
+ *  keeps every row of a run compact and spaces apart only a row that shows a
+ *  body, such as disclosed output, an inline script, or a diff.
  *
  *  Any other action is an edit, a write, a handoff, Ask User, a benchmark,
  *  or a subagent steer or resume. A subagent dispatch and a workflow call

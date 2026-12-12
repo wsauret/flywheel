@@ -7,7 +7,8 @@ import type { ToolEntry } from "../../../../../../src/infra/substrate/events/out
 import { FrontendOutputBlockSchema } from "../../../../../../src/protocol/transcript/transcript-protocol-schemas.js"
 import { getToolDisplay, resolveToolRowPresentation } from "../../../../../../src/infra/substrate/output/tools/tool-display-registry.js"
 import type { ToolRun, ToolRunStatus } from "../../../../../../src/tui/transcript/output-blocks/visible-output-blocks.js"
-import { terminalTranscript } from "../../../../../../src/tui/transcript/output-blocks/visible-output-blocks.js"
+import { terminalTranscript, toolRunDisclosureKey } from "../../../../../../src/tui/transcript/output-blocks/visible-output-blocks.js"
+import { toolRowBody } from "../../../../../../src/tui/transcript/output-blocks/tools/tool-row-body.js"
 import flywheelThemeJson from "../../../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../../src/tui/context/theme/resolve.js"
 
@@ -76,7 +77,8 @@ function spanContaining(frame: CapturedFrame, text: string) {
   return frame.lines.flatMap((line) => line.spans).find((span) => span.text.includes(text))
 }
 
-async function renderToolRun(block: ToolRun, expandAtY?: number, width = 100, onHydrateBody?: (id: string) => void, onSpans?: (frame: CapturedFrame) => void): Promise<string> {
+/** `disclosed` seeds the transcript disclosure store before the first frame. */
+async function renderToolRun(block: ToolRun, expandAtY?: number, width = 100, onHydrateBody?: (id: string) => void, onSpans?: (frame: CapturedFrame) => void, disclosed: { readonly [key: string]: boolean } = {}): Promise<string> {
   const [{ ToolRunBlock }, { ThemeProvider }, { TickPoolProvider }, { BlockDisclosureProvider, createBlockDisclosureChannel }] = await Promise.all([
     import("../../../../../../src/tui/transcript/output-blocks/tools/tool-run-block.js"),
     import("../../../../../../src/tui/context/theme.js"),
@@ -84,10 +86,12 @@ async function renderToolRun(block: ToolRun, expandAtY?: number, width = 100, on
     import("../../../../../../src/tui/context/transcript/block-disclosure.js"),
   ])
 
+  const channel = createBlockDisclosureChannel()
+  for (const [key, open] of Object.entries(disclosed)) channel.setDisclosure(key, open)
   const result = await testRender(
     () =>
       createComponent(BlockDisclosureProvider, {
-        value: createBlockDisclosureChannel(),
+        value: channel,
         get children() {
           return createComponent(TickPoolProvider, {
             get children() {
@@ -188,14 +192,54 @@ describe("ToolRunBlock", () => {
       exec("bun run build", { timestamp: 1000 }),
       { kind: "text", id: "reply", content: "Built.", timestamp: 2000 },
     ]))
-    // Two reads stay compact; a rail-only line sets the command apart.
+    // One-line rows of every kind stay compact, with no spacer line between them.
     expect(frame.split("\n").slice(0, 5).map((line) => line.trim())).toEqual([
-      "• Ran a command, used 2 tools · 2.0s",
+      "• Ran a command, used 2 tools · 2.0s ▾",
       "├ Read a.ts",
       "├ Search \"a\" in src",
-      "│",
       "└ Bash bun run build",
+      "",
     ])
+  })
+
+  it("sets a row with disclosed output apart from its neighbours by one spacer line on each side", async () => {
+    const opened = exec("echo two", { content: "two out" })
+    const block = toolRun([exec("echo one"), opened, exec("echo three")], "completed", 1000)
+    const frame = await renderToolRun(block, undefined, 100, undefined, undefined, { [toolRowBody(opened, {}).key]: true })
+    expect(frame.split("\n").slice(0, 8).map((line) => line.trim())).toEqual([
+      "• Ran 3 commands · 1.0s ▾",
+      "├ Bash echo one",
+      "│",
+      "├ Bash echo two ▾",
+      "│ two out",
+      "│",
+      "└ Bash echo three",
+      "",
+    ])
+  })
+
+  it("puts one spacer line between two adjacent rows with disclosed output", async () => {
+    const first = exec("echo one", { content: "one out" })
+    const second = exec("echo two", { content: "two out" })
+    const block = toolRun([first, second], "completed", 1000)
+    const frame = await renderToolRun(block, undefined, 100, undefined, undefined, { [toolRowBody(first, {}).key]: true, [toolRowBody(second, {}).key]: true })
+    expect(frame.split("\n").slice(0, 7).map((line) => line.trim())).toEqual([
+      "• Ran 2 commands · 1.0s ▾",
+      "├ Bash echo one ▾",
+      "│ one out",
+      "│",
+      "└ Bash echo two ▾",
+      "two out",
+      "",
+    ])
+  })
+
+  it("collapses to its heading from the stored state or a click on the heading", async () => {
+    const block = toolRun([exec("echo one"), read("src/a.ts")], "completed", 1000)
+    const closed = ["• Ran a command, used a tool · 1.0s ▸"]
+    const shown = (frame: string) => frame.split("\n").map((line) => line.trim()).filter((line) => line !== "")
+    expect(shown(await renderToolRun(block, undefined, 100, undefined, undefined, { [toolRunDisclosureKey(block)]: false }))).toEqual(closed)
+    expect(shown(await renderToolRun(block, 0))).toEqual(closed)
   })
 
   it("counts the raw calls of merged read rows", async () => {

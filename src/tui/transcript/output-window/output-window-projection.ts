@@ -30,19 +30,21 @@ export interface TranscriptWindowProjection {
 }
 
 /** Resolve an entry (a chat entry or a tool use) to the first mounted row that
- * it produced, by the shared entry rule of `blockEntryKeys`. Tool-run children
- * share their grouped row's absolute source index. */
-export function targetTimelineBlockIndex(
+ * it produced, by the shared entry rule of `blockEntryKeys`, and that row's
+ * absolute source index. Tool-run children resolve to their run. */
+export function targetTimelineRow(
   projection: TranscriptWindowProjection,
   entryId: string,
-): number | undefined {
+): { readonly row: PresentedTerminalRow; readonly blockIndex: number } | undefined {
   const holds = (block: FrontendOutputBlock) => blockEntryKeys(blockIdentity(block)).includes(entryId)
   const rowIndex = projection.timelineBlocks.findIndex((block) => {
     if (block.kind === "toolRun") return block.children.some(holds)
     if (block.kind === "agentGroup" && block.toolUseId === entryId) return true
     return holds(block)
   })
-  return rowIndex < 0 ? undefined : projection.timelineBlockIndices[rowIndex]
+  const row = projection.timelineBlocks[rowIndex]
+  const blockIndex = projection.timelineBlockIndices[rowIndex]
+  return row === undefined || blockIndex === undefined ? undefined : { row, blockIndex }
 }
 
 const EMPTY: TranscriptWindowProjection = {

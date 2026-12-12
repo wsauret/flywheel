@@ -15,6 +15,11 @@ describe("tailExecutionOutputLines", () => {
     expect(lines.at(-1)).toBe("line-1250")
   })
 
+  it("draws no empty line for the newline that ends the output", () => {
+    expect(tailExecutionOutputLines("one\ntwo\n")).toEqual(["one", "two"])
+    expect(tailExecutionOutputLines("one\n\n")).toEqual(["one", ""])
+  })
+
   it("returns no lines for missing content", () => {
     expect(tailExecutionOutputLines(undefined)).toEqual([])
     expect(tailExecutionOutputLines("")).toEqual([])

@@ -108,7 +108,15 @@ Every client shows the same messages, calls, results, watch events, subagents, a
 
 ## PI-INTERACTION-157: Tool calls gather under headings
 
-In the terminal, consecutive reads, listings, searches, shell commands, and bookkeeping calls gather under one heading that counts them, such as "Ran 2 commands, used 3 tools". It shows the settled elapsed time, including background work. Each row names its tool. On the web client, the calls between one message and the next gather under one counting heading, such as "Ran 2 commands, used 2 tools (1 failed)". Only an assistant message, a subagent, or an Ask User question ends that stretch. The group arrives collapsed, and a settled stretch of one call shows as that call's own row.
+In the terminal, consecutive reads, listings, searches, shell commands, and bookkeeping calls gather under one heading that counts them, such as "Ran 2 commands, used 3 tools". It shows the settled elapsed time, including background work. Each row names its tool. On the web client, the calls between one message and the next gather under one counting heading, such as "Ran 2 commands, used 2 tools (1 failed)". Only an assistant message, a subagent, or an Ask User question ends that stretch. A settled stretch of one call shows as that call's own row.
+
+## PI-INTERACTION-200: Tool groups collapse from their heading
+
+On every client, a click on the counting heading of a tool group collapses the group to that heading, and a second click opens it again. In the terminal, a group arrives open. On the web client, a group arrives collapsed. A search match inside a collapsed terminal group opens that group.
+
+## PI-INTERACTION-201: Terminal tool rows stay compact
+
+In a terminal tool group, rows that show only one line sit directly under each other. One blank line sets apart each row that shows lines below its own, such as opened command output, a script, or a diff.
 
 ## PI-INTERACTION-158: Dividers mark narration after tool work
 

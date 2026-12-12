@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../../src/protocol/runtime/app-service-types.js"
 import type { TranscriptSnapshot } from "../../../../../src/tui/transcript/transcript-store/output-transcript-cache-types.js"
-import { createTranscriptWindowProjector, targetTimelineBlockIndex } from "../../../../../src/tui/transcript/output-window/output-window-projection.js"
+import { createTranscriptWindowProjector, targetTimelineRow } from "../../../../../src/tui/transcript/output-window/output-window-projection.js"
 
 function text(id: string, content: string, timestamp = 1): FrontendOutputBlock {
   return { kind: "text", id, content, timestamp }
@@ -64,7 +64,7 @@ describe("createTranscriptWindowProjector (transcript prefix cache)", () => {
     const snapshot = snapshotOf(blocks, 1, 20)
     const projection = createTranscriptWindowProjector()(snapshot, false)
 
-    expect(targetTimelineBlockIndex(projection, "command-b")).toBe(20)
+    expect(targetTimelineRow(projection, "command-b")?.blockIndex).toBe(20)
   })
   // A message search hit names the chat entry, and an assistant entry can
   // produce several text blocks (`E:1`, `E:2`): the entry lands on its first.
@@ -76,8 +76,8 @@ describe("createTranscriptWindowProjector (transcript prefix cache)", () => {
     ]
     const projection = createTranscriptWindowProjector()(snapshotOf(blocks, 1, 10), false)
 
-    expect(targetTimelineBlockIndex(projection, "user-entry")).toBe(10)
-    expect(targetTimelineBlockIndex(projection, "reply-entry")).toBe(11)
+    expect(targetTimelineRow(projection, "user-entry")?.blockIndex).toBe(10)
+    expect(targetTimelineRow(projection, "reply-entry")?.blockIndex).toBe(11)
   })
   it("equals the whole-window projection for a mixed window", () => {
     const project = createTranscriptWindowProjector()

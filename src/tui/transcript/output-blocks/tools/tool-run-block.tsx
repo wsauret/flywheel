@@ -4,19 +4,22 @@ import type { ToolStreamingText } from "@infra/substrate/events/output-blocks"
 import { formatDuration } from "../../../../protocol/client/format.js"
 import { presentsAsFileChange } from "../../../../protocol/client/chat/transcript/file-change-body.js"
 import { toolActivity, toolProcess } from "../../../../protocol/client/chat/transcript/transcript-model.js"
-import { toolGroupSummaryParts, toolRunCategoryFor } from "../../../../protocol/client/chat/transcript/tool-run-category.js"
+import { toolGroupSummaryParts } from "../../../../protocol/client/chat/transcript/tool-run-category.js"
 import { StyledText, bold as stBold, fg as stFg, type TextChunk } from "@opentui/core"
 import { useTheme } from "@tui/context/theme"
 import { createMeasuredWidth } from "@tui/components/layout/create-measured-width.js"
 import { bindStyledTextContent } from "@tui/context/find/reactive-text.js"
 import { useRowWidth } from "@tui/context/transcript/row-width.js"
+import { useBlockDisclosure } from "@tui/context/transcript/block-disclosure.js"
 import { createMemo, Index, Show } from "solid-js"
 import { BlockFrame, BLOCK_GUTTER_WIDTH } from "../block-frame.js"
+import { useHeaderToggle } from "../use-body-toggle.js"
 import { mergeExploreReadRuns, type ToolRenderEntry } from "../tool-entry-helpers.js"
 import { ToolRow } from "./tool-row.js"
+import { toolRowBody } from "./tool-row-body.js"
 import { ToolEntry } from "./tool-entry.js"
 import type { RowProcessControls } from "../stop-affordance.js"
-import type { ToolRun } from "../visible-output-blocks.js"
+import { toolRunDisclosureKey, type ToolRun } from "../visible-output-blocks.js"
 import { FindBlockScope } from "@tui/context/find/find-highlight.js"
 import { blockIdentity } from "../../../../protocol/transcript/block-identity.js"
 
@@ -24,8 +27,9 @@ import { blockIdentity } from "../../../../protocol/transcript/block-identity.js
 // (reads, searches, commands, bookkeeping, script calls), synthesized per
 // frame by visible-output-blocks. Unlike an agent group it has no lifecycle of
 // its own: status derives from its children (active/paused/completed, never
-// pending/error), it carries no link, and it never collapses. The header is
-// the counting heading the web client shows; each row names its tool and owns
+// pending/error) and it carries no link. A click on its header collapses it
+// to that one line or opens it again; it starts open (PI-INTERACTION-200). The header is the
+// counting heading the web client shows; each row names its tool and owns
 // its own expand/contract affordance.
 interface StreamingToolTextById { readonly [toolUseId: string]: ToolStreamingText }
 
@@ -37,13 +41,17 @@ interface ToolRunBlockProps {
   processControls?: RowProcessControls
 }
 
-/** Reads, listings, and searches render as compact one-line rows. */
-function compact(row: ToolRenderEntry | undefined): boolean {
-  return row !== undefined && toolRunCategoryFor(row) === "explore"
-}
-
 export function ToolRunBlock(props: ToolRunBlockProps) {
   const { theme } = useTheme()
+  const disclosure = useBlockDisclosure()
+  // A row shows a body when it draws lines below its header line: a diff, a
+  // script it carries inline, or output the person disclosed. A detail that
+  // only wraps is not a body.
+  const showsBody = (row: ToolRenderEntry): boolean => {
+    if (presentsAsFileChange(row)) return true
+    const body = toolRowBody(row, { streamingToolText: props.streamingToolText })
+    return body.inline || (body.expandable && disclosure.disclosure(body.key) === true)
+  }
   const visibleTools = createMemo(() => mergeExploreReadRuns(props.block.children))
   const isPaused = () => props.block.status === "paused"
   const isActive = () => {
@@ -52,9 +60,15 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
     return props.block.children.some((entry) => toolActivity(entry, toolProcess(status, entry.id)).active)
   }
 
-  // Bold counting heading, no chevron, then the failed and interrupted counts
-  // as the web client shows them. The gutter dot is the only run marker;
-  // elapsed time trails when finished as the completeness marker.
+  // The open state lives in the transcript-scoped store, so a run that
+  // virtualization remounts keeps the state the person left it in.
+  const open = () => disclosure.disclosure(toolRunDisclosureKey(props.block)) ?? true
+  const headerToggle = useHeaderToggle(() => true, () => disclosure.setDisclosure(toolRunDisclosureKey(props.block), !open()))
+
+  // Bold counting heading, then the failed and interrupted counts as the web
+  // client shows them. The gutter dot is the only run marker; elapsed time
+  // trails when finished as the completeness marker, and the disclosure
+  // chevron comes last.
   const headerContent = createMemo(() => {
     const { heading, failed, interrupted } = toolGroupSummaryParts(props.block.children)
     const chunks: TextChunk[] = [stBold(stFg(theme.text)(heading))]
@@ -68,6 +82,7 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
     if (!isActive() && props.block.duration != null) {
       chunks.push(stFg(theme.textSubtle)(` · ${formatDuration(props.block.duration)}`))
     }
+    chunks.push(stFg(theme.textMuted)(` ${open() ? "▾" : "▸"}`))
     return new StyledText(chunks)
   })
 
@@ -80,53 +95,63 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
   return (
     <BlockFrame active={isActive}>
       <box flexDirection="column" ref={measured.ref}>
-        <box>
+        <box
+          selectable={false}
+          {...headerToggle.handlers}
+          backgroundColor={headerToggle.background()}
+        >
           <text
             ref={bindStyledTextContent(headerContent)}
             overflow="hidden"
             wrapMode="none"
           />
         </box>
-        <Index each={visibleTools()}>
-          {(child, i) => {
-            const isLast = () => i === visibleTools().length - 1
-            return (
-              <FindBlockScope value={() => blockIdentity(child())}>
-                {/* A command or a script call is often multi-line (command
-                  * and output), so it gets a rail-only spacer line from its
-                  * neighbours. Two adjacent reads stay compact one-liners. */}
-                <Show when={i > 0 && !(compact(child()) && compact(visibleTools()[i - 1]))}>
-                  <text fg={theme.textMuted} overflow="hidden" wrapMode="none">│</text>
-                </Show>
-                {presentsAsFileChange(child())
-                  ? (
-                      <ToolEntry
-                        block={child()}
-                        streamingToolText={props.streamingToolText}
-                        interrupted={isPaused()}
-                        onHydrateBody={props.onHydrateBody}
-                        rowControls={props.processControls}
-                        embedded
-                      />
-                    )
-                  : (
-                      <ToolRow
-                        tool={child()}
-                        streamingToolText={props.streamingToolText}
-                        onHydrateBody={props.onHydrateBody}
-                        rowControls={props.processControls}
-                        availWidth={measured.width()}
-                        interrupted={isPaused()}
-                        hideStatusIcon
-                        padLeft={0}
-                        connector={isLast() ? "└ " : "├ "}
-                        continuationConnector={isLast() ? undefined : "│"}
-                      />
-                    )}
-              </FindBlockScope>
-            )
-          }}
-        </Index>
+        <Show when={open()}>
+          <Index each={visibleTools()}>
+            {(child, i) => {
+              const isLast = () => i === visibleTools().length - 1
+              // Rows stay compact. A rail-only spacer line sets a row that shows
+              // a body apart from its neighbours; two such rows share one spacer
+              // (PI-INTERACTION-201).
+              const spacedFromPrevious = () => {
+                const previous = visibleTools()[i - 1]
+                return previous !== undefined && (showsBody(previous) || showsBody(child()))
+              }
+              return (
+                <FindBlockScope value={() => blockIdentity(child())}>
+                  <Show when={spacedFromPrevious()}>
+                    <text fg={theme.textMuted} overflow="hidden" wrapMode="none">│</text>
+                  </Show>
+                  {presentsAsFileChange(child())
+                    ? (
+                        <ToolEntry
+                          block={child()}
+                          streamingToolText={props.streamingToolText}
+                          interrupted={isPaused()}
+                          onHydrateBody={props.onHydrateBody}
+                          rowControls={props.processControls}
+                          embedded
+                        />
+                      )
+                    : (
+                        <ToolRow
+                          tool={child()}
+                          streamingToolText={props.streamingToolText}
+                          onHydrateBody={props.onHydrateBody}
+                          rowControls={props.processControls}
+                          availWidth={measured.width()}
+                          interrupted={isPaused()}
+                          hideStatusIcon
+                          padLeft={0}
+                          connector={isLast() ? "└ " : "├ "}
+                          continuationConnector={isLast() ? undefined : "│"}
+                        />
+                      )}
+                </FindBlockScope>
+              )
+            }}
+          </Index>
+        </Show>
       </box>
     </BlockFrame>
   )

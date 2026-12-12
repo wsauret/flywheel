@@ -28,8 +28,9 @@ import type { OutputTranscriptView, TranscriptSnapshot } from "../transcript-sto
 import { snapshotSeeded } from "../transcript-store/output-transcript-cache-types.js"
 import { BlockRenderer } from "../output-blocks/block-renderer.js"
 import type { RowProcessControls } from "../output-blocks/stop-affordance.js"
+import { toolRunDisclosureKey } from "../output-blocks/visible-output-blocks.js"
 import { createOutputWindowRenderDiagnostics } from "./output-window-diagnostics.js"
-import { createTranscriptWindowProjector, targetTimelineBlockIndex, type TranscriptWindowProjection } from "./output-window-projection.js"
+import { createTranscriptWindowProjector, targetTimelineRow, type TranscriptWindowProjection } from "./output-window-projection.js"
 import { TranscriptViewport } from "./output-window-viewport.js"
 import { createMountedRowRegistry, createSlotSignal, type EdgeDirection, type TranscriptLayoutSlot } from "./output-window-scroll.js"
 import { SessionIntroBlock, type SessionIntroProps } from "../welcome-notice.js"
@@ -240,6 +241,13 @@ export function OutputWindow(props: OutputWindowProps) {
     const within = mountedRows.rowWithin(blockIndex, spot.el)
     return within === undefined ? undefined : within + spot.line
   }
+  /** The absolute index of the row that shows `entryId`. A row inside a
+   *  collapsed tool run shows only once the run opens, so this opens it. */
+  function revealTimelineRow(entryId: string): number | undefined {
+    const target = untrack(() => targetTimelineRow(projection(), entryId))
+    if (target?.row.kind === "toolRun") transcript.setDisclosure(toolRunDisclosureKey(target.row), true)
+    return target?.blockIndex
+  }
   function landOnMatch(landing: FindLanding): void {
     const kind = landing.blockId.slice(0, landing.blockId.indexOf(":"))
     for (const facet of FIND_DISCLOSURE_FACETS.get(kind) ?? []) transcript.setDisclosure(`${landing.blockId}#${facet}`, true)
@@ -248,7 +256,7 @@ export function OutputWindow(props: OutputWindowProps) {
       // A landing that a close, a new pattern, or a later move replaced
       // while its page loaded no longer moves the transcript.
       if (untrack(() => props.find?.landing()?.id) !== landing.id) return
-      const blockIndex = untrack(() => targetTimelineBlockIndex(projection(), entryId))
+      const blockIndex = revealTimelineRow(entryId)
       if (blockIndex === undefined) return
       findBlockIndex = blockIndex
       scroll.toBlock(blockIndex, () => {
@@ -274,7 +282,7 @@ export function OutputWindow(props: OutputWindowProps) {
       case "bottom": return scroll.toBottom()
       case "block":
         void transcript.loadAround(command.entryId).then(() => {
-          const blockIndex = untrack(() => targetTimelineBlockIndex(projection(), command.entryId))
+          const blockIndex = revealTimelineRow(command.entryId)
           if (blockIndex === undefined) return
           scroll.toBlock(blockIndex)
           highlightLanding(command.entryId)

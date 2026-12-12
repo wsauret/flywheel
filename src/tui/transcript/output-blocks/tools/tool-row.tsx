@@ -2,7 +2,6 @@
 
 import { MessageImages } from "../message-images.js"
 import type { ToolStreamingText } from "@infra/substrate/events/output-blocks"
-import { blockIdentity } from "../../../../protocol/transcript/block-identity.js"
 import { getToolDisplay } from "@infra/substrate/output/tools/tool-display-registry.js"
 import { StyledText, bold as stBold, fg as stFg, type MouseEvent, type TextChunk, type TextRenderable } from "@opentui/core"
 import { displayWidth } from "@tui/terminal/text.js"
@@ -25,6 +24,7 @@ import { LIVE_EXECUTION_OUTPUT_TAIL_LIMIT, tailExecutionOutputLines, type ToolRe
 import { syntaxBodyStyledText } from "@tui/components/syntax-code.js"
 import { disclosedCommand, fileChangeDetail, isShellMutationRunning, rowPresentation } from "../../../../protocol/client/chat/transcript/file-change-body.js"
 import { splitLines } from "../markdown/format-token.js"
+import { liveExecutionOutput, toolRowBody } from "./tool-row-body.js"
 
 const BULLET = "•"
 
@@ -81,33 +81,28 @@ export function ToolRow(props: ToolRowProps) {
   const runningLine = () => isShellMutationRunning(props.tool, active())
   // A row that shows its call's summary shows the command it hides when it opens (PI-INTERACTION-198).
   const command = createMemo(() => props.hideOutput ? undefined : disclosedCommand(props.tool))
-  const liveExecutionOutput = createMemo(() => {
-    if (props.tool.status === "streaming") return undefined
-    return props.streamingToolText?.[props.tool.id]?.content
-  })
+  const liveOutput = createMemo(() => liveExecutionOutput(props.tool, props.streamingToolText))
   const outputDisplay = createMemo<ToolRowOutput>(() => {
-    const liveContent = liveExecutionOutput()
+    const liveContent = liveOutput()
     const content = liveContent ?? props.tool.content
     const live = liveContent !== undefined
     return { lines: tailExecutionOutputLines(content, live ? LIVE_EXECUTION_OUTPUT_TAIL_LIMIT : undefined), live }
   })
-  // Historical rows arrive without content: the derived wire edge strips
-  // collapsed-by-default exec output and ships only its omitted-line count,
-  // so the affordance keys off either the inline content or that count.
   const remoteContentOmitted = () => props.tool.contentOmittedLines ?? 0
   const remoteInvocationOmitted = () => props.tool.invocationBodyOmittedBytes ?? 0
-  const hasInvocationBody = () => !props.hideOutput && props.tool.invocationBody !== undefined
-  const hasDisclosureInvocationBody = () => props.tool.invocationBody?.presentation === "disclosure"
-    || (props.tool.name === "message_session" && remoteInvocationOmitted() > 0)
-  const hasInlineInvocationBody = () => hasInvocationBody() && !hasDisclosureInvocationBody()
-  const hasExpandableOutput = createMemo(() => !props.hideOutput && (hasDisclosureInvocationBody() || command() !== undefined || ((action() === "shell_exec" || props.tool.runCategoryOverride === "execute") && (outputDisplay().lines.length > 0 || remoteContentOmitted() > 0))))
+  // The body changes with every streamed chunk; the primitive memos below stop
+  // that churn, so formatting reruns only when what it reads changes.
+  const rowBody = createMemo(() => toolRowBody(props.tool, { hideOutput: props.hideOutput, streamingToolText: props.streamingToolText }))
+  const hasDisclosureInvocationBody = createMemo(() => rowBody().disclosesInvocation)
+  const hasInlineInvocationBody = createMemo(() => rowBody().inline)
+  const hasExpandableOutput = createMemo(() => rowBody().expandable)
+  const identity = createMemo(() => rowBody().identity)
+  const outputKey = createMemo(() => rowBody().key)
   // Disclosure lives in the transcript-scoped store (see block-disclosure.ts):
   // virtualization unmounts far rows, and a remounted row must restore the
   // output the user left disclosed.
   const disclosure = useBlockDisclosure()
   const landingBackground = useLandingBackground(() => [props.tool.id])
-  const identity = () => props.tool.disclosureId ?? blockIdentity(props.tool)
-  const outputKey = () => `${identity()}${hasDisclosureInvocationBody() ? "#body" : "#output"}`
   const outputExpanded = () => disclosure.disclosure(outputKey()) === true
 
   // Hydration keys off the disclosed state, not the expanding click: a repave

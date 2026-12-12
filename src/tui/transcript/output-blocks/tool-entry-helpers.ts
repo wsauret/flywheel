@@ -48,8 +48,11 @@ const EXECUTION_OUTPUT_TAIL_LIMIT = 1000
 export const LIVE_EXECUTION_OUTPUT_TAIL_LIMIT = 100
 
 export function tailExecutionOutputLines(content: string | undefined, limit = EXECUTION_OUTPUT_TAIL_LIMIT): string[] {
-  if (!content) return []
-  const lines = content.split("\n")
+  // Command output usually ends with a newline. It ends the last line, so it
+  // draws no empty line of its own under the output.
+  const text = content?.endsWith("\n") ? content.slice(0, -1) : content
+  if (!text) return []
+  const lines = text.split("\n")
   return lines.length > limit ? lines.slice(-limit) : lines
 }
 

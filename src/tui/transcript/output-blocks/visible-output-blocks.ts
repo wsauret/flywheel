@@ -34,6 +34,12 @@ export interface ToolRun {
 
 export type ToolRunStatus = "active" | "paused" | "completed"
 
+/** The block-disclosure key of whether a run shows its rows. A run grows as
+ *  calls land, so it keys on its id, which names its first call. */
+export function toolRunDisclosureKey(run: ToolRun): string {
+  return `${run.id}#run`
+}
+
 /** The renderer's row vocabulary: every durable block plus the display fold. */
 export type VisibleBlock = FrontendOutputBlock | ToolRun
 

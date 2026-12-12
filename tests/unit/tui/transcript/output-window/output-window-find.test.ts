@@ -7,6 +7,7 @@ import { compileFind, type FindMatcher } from "../../../../../src/protocol/trans
 import type { FindLanding } from "../../../../../src/tui/transcript/output-window/create-find-bar.js"
 import { createMountedRowRegistry, type TranscriptLayoutSlot } from "../../../../../src/tui/transcript/output-window/output-window-scroll.js"
 import type { TranscriptSnapshot } from "../../../../../src/tui/transcript/transcript-store/output-transcript-cache-types.js"
+import { terminalTranscript, toolRunDisclosureKey } from "../../../../../src/tui/transcript/output-blocks/visible-output-blocks.js"
 import { asScrollBox, fakeScrollBox, mountController, snapshotFor } from "../../../../fixtures/output-scroll-harness.js"
 import { makeView, snapshot, textBlock, windowOf } from "./_output-window-transcript.js"
 
@@ -66,6 +67,19 @@ describe("OutputWindow find landing", () => {
       land("tool:t1", 0)
       for (let frame = 0; frame < 2; frame += 1) await result.renderOnce()
       expect(expandedToggles).toEqual(["tool:t1#body", "tool:t1#content", "tool:t1#output"])
+    } finally { result.renderer.destroy() }
+  })
+
+  it("opens the tool run that holds the landed call", async () => {
+    const readOf = (id: string): FrontendOutputBlock => ({ kind: "tool", id, name: "read", action: "file_read", presentation: { name: "Read", detail: `${id} needle` }, status: "completed", timestamp: 1 })
+    const blocks = [textBlock("b0", "intro"), readOf("r1"), readOf("r2"), textBlock("b3", "outro")]
+    const run = terminalTranscript(blocks, false).timelineBlocks[1]
+    if (run?.kind !== "toolRun") throw new Error("expected a tool run")
+    const { result, expandedToggles, land } = await renderFind(blocks, 12)
+    try {
+      land("tool:r2", 0)
+      for (let frame = 0; frame < 2; frame += 1) await result.renderOnce()
+      expect(expandedToggles).toContain(toolRunDisclosureKey(run))
     } finally { result.renderer.destroy() }
   })
 
