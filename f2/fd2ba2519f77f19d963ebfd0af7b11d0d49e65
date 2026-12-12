@@ -1,0 +1,16 @@
+src/orchestration/modules/provider-claude-agent-sdk/login/cli-login.ts
+  h_4b47e9e4a8b456 236-240,312
+tests/unit/orchestration/modules/provider-claude-agent-sdk/login/cli-login.test.ts
+  h_4b47e9e4a8b456 66-70,118-119
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "f2fd2ba2519f77f19d963ebfd0af7b11d0d49e65",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
