@@ -1,0 +1,36 @@
+bench/prompt/optimize.py
+  h_4b47e9e4a8b456 5,9,12,14-16,21-22,25-28,32
+bench/prompt/test_optimize.py
+  h_4b47e9e4a8b456 129-135,138,154-155
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 165-168
+src/orchestration/modules/experiments/definitions/skills/prompt-optimization/SKILL.md
+  h_4b47e9e4a8b456 1-28
+src/orchestration/modules/experiments/definitions/skills/prompt-optimization/optimize.py
+  h_4b47e9e4a8b456 1-276
+src/orchestration/modules/experiments/definitions/skills/prompt-optimization/references/adapter.md
+  h_4b47e9e4a8b456 1-51
+src/orchestration/modules/experiments/finalize-child-run.ts
+  h_4b47e9e4a8b456 2,4,16-17,147-148,165,167-175,181,195,219,440-444,447-449,451,454,457,460
+src/orchestration/modules/experiments/runtime.ts
+  h_4b47e9e4a8b456 43
+tests/unit/orchestration/agent-runtime/request/unattended-chat-prompt.test.ts
+  h_4b47e9e4a8b456 281-283
+tests/unit/orchestration/modules/experiments/experiment-skills.test.ts
+  h_4b47e9e4a8b456 2-4,165,179-224
+tests/unit/orchestration/modules/experiments/finalize-grant-exposure.test.ts
+  h_4b47e9e4a8b456 2-3,19-22,98,101,109
+tests/unit/workflows/built-in-skills.test.ts
+  h_4b47e9e4a8b456 49
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b01e7ad163d035013ba8e4472975ccca04c77755",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
