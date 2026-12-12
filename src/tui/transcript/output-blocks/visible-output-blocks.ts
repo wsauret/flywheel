@@ -4,7 +4,7 @@ import { blockIdentity } from "../../../protocol/transcript/block-identity.js"
 import { toolRunCategoryFor } from "../../../protocol/client/chat/transcript/tool-run-category.js"
 import { foldTranscript, runEnd, type ToolStretch, type TranscriptModel, type TranscriptWindow } from "../../../protocol/client/chat/transcript/transcript-model.js"
 import { messageDisclosureEntry } from "../../../protocol/client/chat/message-sender.js"
-import { reviewNoticeEntry } from "../../../protocol/transcript/review-notice.js"
+import { stretchNoticeEntry } from "../../../protocol/transcript/notice-rows.js"
 import type { ToolRenderEntry } from "./tool-entry-helpers.js"
 
 /** The terminal's presentation of the shared transcript model. The model
@@ -12,7 +12,7 @@ import type { ToolRenderEntry } from "./tool-entry-helpers.js"
  *  only how the terminal groups it: consecutive calls that join a run form one
  *  run under one counting heading, a call that joins no run (an edit, Ask
  *  User) is a row of its own, a visible thought inside the stretch is a row
- *  between runs, a review notice is an uncounted row of the run it lands in
+ *  between runs, a stretch notice is an uncounted row of the run it lands in
  *  or, with no run open, a row of its own, and queued messages are pinned
  *  under the timeline instead of drawn in it. */
 
@@ -152,7 +152,7 @@ function presentTerminalTranscript(model: TranscriptModel): TerminalTranscript {
       }
       let child: ToolRenderEntry
       if (member.kind === "system") {
-        child = adapterEntryCache.get(member) ?? { ...reviewNoticeEntry(member), disclosureId: blockIdentity(member) }
+        child = adapterEntryCache.get(member) ?? { ...stretchNoticeEntry(member), disclosureId: blockIdentity(member) }
         adapterEntryCache.set(member, child)
       } else if (member.kind === "userMessage") {
         // The client hydrates the images of a message onto its row (`presentBlock`), which the wire type does not name.

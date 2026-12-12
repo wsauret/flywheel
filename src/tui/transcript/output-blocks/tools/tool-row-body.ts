@@ -1,8 +1,9 @@
 import type { ToolStreamingText } from "@infra/substrate/events/output-blocks"
 import { getToolDisplay } from "@infra/substrate/output/tools/tool-display-registry.js"
+import type { ToolAction } from "@infra/definitions/workflow/workflow-types.js"
 import { blockIdentity } from "../../../../protocol/transcript/block-identity.js"
 import { disclosedCommand } from "../../../../protocol/client/chat/transcript/file-change-body.js"
-import { isReviewNoticeEntry } from "../../../../protocol/transcript/review-notice.js"
+import { isReviewNoticeEntry, isStretchNoticeEntry } from "../../../../protocol/transcript/notice-rows.js"
 import type { ToolRenderEntry } from "../tool-entry-helpers.js"
 
 interface ToolRowBodyOptions {
@@ -10,6 +11,10 @@ interface ToolRowBodyOptions {
   readonly hideOutput?: boolean | undefined
   readonly streamingToolText?: { readonly [toolUseId: string]: ToolStreamingText } | undefined
 }
+
+/** The actions whose output is the row's body: a command's output, a
+ *  benchmark's progress, and the handoff the agent wrote. */
+const OUTPUT_ACTIONS: ReadonlySet<ToolAction> = new Set(["shell_exec", "benchmark_run", "handoff_write"])
 
 /** What a tool row can show below its header line. ToolRow renders by it,
  *  and a tool run reads it to space a row that shows a body apart from its
@@ -46,12 +51,12 @@ export function toolRowBody(tool: ToolRenderEntry, options: ToolRowBodyOptions):
   // collapsed-by-default exec output and ships only its omitted-line count,
   // so the affordance keys off either the inline content or that count.
   const hasOutput = Boolean(liveExecutionOutput(tool, options.streamingToolText) ?? tool.content) || (tool.contentOmittedLines ?? 0) > 0
-  const runsCommand = getToolDisplay(tool.name).action === "shell_exec" || tool.runCategoryOverride === "execute"
+  const outputIsBody = OUTPUT_ACTIONS.has(getToolDisplay(tool.name).action) || tool.runCategoryOverride === "execute" || isStretchNoticeEntry(tool)
   const evidence = tool.mutationEvidence
   const disclosesEvidence = !hideOutput && isReviewNoticeEntry(tool) && evidence !== undefined && (evidence.applied > 0 || evidence.omissions > 0)
-  const expandable = !hideOutput && (disclosesInvocation || disclosesEvidence || disclosedCommand(tool) !== undefined || (runsCommand && hasOutput))
+  const expandable = !hideOutput && (disclosesInvocation || disclosesEvidence || disclosedCommand(tool) !== undefined || (outputIsBody && hasOutput))
   const identity = tool.disclosureId ?? blockIdentity(tool)
-  // A notice's evidence keeps the key of the notice's own row (system-block.tsx),
+  // A notice's body keeps the key of the notice's own row (system-block.tsx),
   // so the disclosure survives a fold that moves the notice into or out of a run.
-  return { identity, key: `${identity}${disclosesInvocation ? "#body" : disclosesEvidence ? "#notice-diff" : "#output"}`, expandable, disclosesInvocation, inline, disclosesEvidence }
+  return { identity, key: `${identity}${disclosesInvocation ? "#body" : isStretchNoticeEntry(tool) ? "#notice-diff" : "#output"}`, expandable, disclosesInvocation, inline, disclosesEvidence }
 }

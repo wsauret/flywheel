@@ -77,6 +77,19 @@ describe("tool groups", () => {
     } finally { fixture.reader.dispose() }
   })
 
+  test("a watch notice renders as an uncounted watch row of its group, in its place", () => {
+    const notice = { kind: "system" as const, id: "watch:bash-bg-1:42", message: "ERROR one", timestamp: 2,
+      watch: { processId: "bash-bg-1", description: "tail -f app.log", summary: "Follow the app log", kind: "event" as const } }
+    const children = [bash("before"), notice, bash("after")]
+    const closed = renderGroup(children)
+    assert.match(closed, />Ran 2 commands</)
+    assert.doesNotMatch(closed, /Follow the app log/)
+    const open = renderGroup(children, { reopened: true })
+    assert.ok(open.indexOf("before --flag") < open.indexOf("Follow the app log"), open)
+    assert.ok(open.indexOf("Follow the app log") < open.indexOf("after --flag"), open)
+    assert.match(open.slice(open.indexOf("before --flag"), open.indexOf("after --flag")), /class="disclosure watch-head"/)
+  })
+
   test("a stretch of one call renders that call's own row, with no group header", () => {
     const html = renderGroup([bash("bun-test")])
     assert.doesNotMatch(html, /tool-group-head/)

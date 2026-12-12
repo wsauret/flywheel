@@ -5,7 +5,7 @@ import { isAgentInFlight, type AnyBlock } from "../../../../infra/substrate/even
 import { terminateWorker } from "../../../../infra/process/workers/worker-termination.js"
 import { blockIdentity } from "../../../../protocol/transcript/block-identity.js"
 import { compileFind, TRANSCRIPT_FIND_LIMIT } from "../../../../protocol/transcript/transcript-find.js"
-import { watchRowView } from "../../../../protocol/client/chat/transcript/transcript-model.js"
+import { watchRowView } from "../../../../protocol/transcript/notice-rows.js"
 import type { TranscriptFindMatch, TranscriptFindRequest, TranscriptFindResult } from "../../../../protocol/transcript/transcript-protocol-types.js"
 import type { IndexedBlockReader } from "../../../session/conversation/transcript/branch-history-builder.js"
 

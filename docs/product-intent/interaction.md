@@ -108,7 +108,7 @@ Every client shows the same messages, calls, results, watch events, subagents, a
 
 ## PI-INTERACTION-157: Tool calls gather under headings
 
-In the terminal, consecutive reads, listings, searches, shell commands, and bookkeeping calls gather under one heading that counts them, such as "Ran 2 commands, used 3 tools". It shows the settled elapsed time, including background work. Each row names its tool. On the web client, the calls between one message and the next gather under one counting heading, such as "Ran 2 commands, used 2 tools (1 failed)". Only an assistant message, a subagent, or an Ask User question ends that stretch. A settled stretch of one call shows as that call's own row.
+In the terminal, consecutive reads, listings, searches, shell commands, benchmarks, handoffs, and bookkeeping calls gather under one heading that counts them, such as "Ran 2 commands, used 3 tools". It shows the settled elapsed time, including background work. Each row names its tool. On the web client, the calls between one message and the next gather under one counting heading, such as "Ran 2 commands, used 2 tools (1 failed)". Only an assistant message, a subagent, or an Ask User question ends that stretch. A settled stretch of one call shows as that call's own row.
 
 ## PI-INTERACTION-200: Tool groups collapse from their heading
 
@@ -121,6 +121,10 @@ In a terminal tool group, rows that show only one line sit directly under each o
 ## PI-INTERACTION-202: Skill review notices join tool groups
 
 On every client, a skill review notice that arrives during tool work shows as a row of that tool group, in time order. The group heading does not count it. Opening the row shows the skill files that the review wrote. A notice that arrives with no open group shows as its own line.
+
+## PI-INTERACTION-203: Watch notices, benchmarks, and handoffs stay in tool groups
+
+On every client, a watch notice that arrives during tool work shows as a row of that tool group, in time order. The group heading does not count it. A watch notice that arrives with no open group shows as its own line. A benchmark call and a handoff call are rows of their tool group, and the heading counts each of them as a tool.
 
 ## PI-INTERACTION-158: Dividers mark narration after tool work
 

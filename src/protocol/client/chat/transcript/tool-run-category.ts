@@ -4,7 +4,7 @@ import type { FrontendToolEntry } from "../../../runtime/app-service-types.js"
 import { blockIdentity } from "../../../transcript/block-identity.js"
 import { isShellMutationEntry, presentsAsFileChange } from "./file-change-body.js"
 import type { MutationFilesView } from "./mutation-evidence.js"
-import { isReviewNoticeEntry } from "../../../transcript/review-notice.js"
+import { isStretchNoticeEntry } from "../../../transcript/notice-rows.js"
 
 /** The one rule for which tool calls fold into a run, which reads merge into
  *  one row, and how a run is counted in its heading, so the terminal and the
@@ -21,7 +21,8 @@ type ToolRunCategory = "explore" | "exec" | "execute"
  *  |-------------------------------------------|---------|
  *  | inside a `code` script, or `code` itself  | execute |
  *  | shell call that declares mutations        | none    |
- *  | `shell_exec`, `ui_meta` (bookkeeping)     | exec    |
+ *  | `shell_exec`, `ui_meta` (bookkeeping),    | exec    |
+ *  | `benchmark_run`, `handoff_write`          |         |
  *  | `file_read`, `list`, `search`             | explore |
  *  | any other action                          | none    |
  *
@@ -31,8 +32,8 @@ type ToolRunCategory = "explore" | "exec" | "execute"
  *  keeps every row of a run compact and spaces apart only a row that shows a
  *  body, such as disclosed output, an inline script, or a diff.
  *
- *  Any other action is an edit, a write, a handoff, Ask User, a benchmark,
- *  or a subagent steer or resume. A subagent dispatch and a workflow call
+ *  Any other action is an edit, a write, Ask User, or a subagent steer or
+ *  resume. A subagent dispatch and a workflow call
  *  never reach here: they project as agent blocks first. A row with no
  *  action, from a runtime older than its client, is a row of its own. */
 export function toolRunCategoryFor(tool: {
@@ -51,7 +52,7 @@ export function toolRunCategoryFor(tool: {
   // A shell command that declares mutations is an edit from the moment that
   // declaration streams, and edits stand alone: it never joins a run.
   if (isShellMutationEntry(tool)) return null
-  if (tool.action === "shell_exec" || tool.action === "ui_meta") return "exec"
+  if (tool.action === "shell_exec" || tool.action === "ui_meta" || tool.action === "benchmark_run" || tool.action === "handoff_write") return "exec"
   return null
 }
 
@@ -145,9 +146,9 @@ function count(n: number, one: string, many: string): string {
 }
 
 /** Counts displayed calls and unique project file mutations, not child work
- *  and not a learning review's notice, which is no call of the agent. */
+ *  and not a stretch notice's row, which is no call of the agent. */
 export function toolWorkCounts(rows: readonly FrontendToolEntry[], metadata: ReadonlyMap<string, MutationFilesView> = new Map()) {
-  const children = rows.filter((row) => !isReviewNoticeEntry(row))
+  const children = rows.filter((row) => !isStretchNoticeEntry(row))
   const commands = children.filter((child) => child.action === "shell_exec" && !isShellMutationEntry(child)).length
   const tools = children.length - commands
   const failed = children.filter((child) => child.status === "error" || (child.exitCode !== undefined && child.exitCode !== 0)).length

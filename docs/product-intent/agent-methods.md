@@ -332,7 +332,7 @@ An agent can start a background command as a watch. Each line it writes reaches 
 
 ## PI-AGENT-159: The transcript shows a watch by its summary
 
-The transcript names each watch by its command's summary. Each event shows as one line with the count of its new lines, and opening it shows those lines. A last row shows how the watch ended. A watch without a summary is named by its command.
+The transcript names each watch by its command's summary. Each event shows as one line with the count of its new lines, and opening it shows those lines. A last row shows how the watch ended; in a terminal tool group, the row says that the watch ended, and opening it shows how (PI-INTERACTION-203). A watch without a summary is named by its command.
 
 ## PI-AGENT-158: An agent says what each shell command is for
 

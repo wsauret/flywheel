@@ -6,6 +6,7 @@ import { getToolDisplay } from "@infra/substrate/output/tools/tool-display-regis
 import { StyledText, bold as stBold, fg as stFg, type MouseEvent, type TextChunk, type TextRenderable } from "@opentui/core"
 import { displayWidth } from "@tui/terminal/text.js"
 import { highlightExecuteInputs, highlightToolDetail, linkifyChunks } from "@tui/adapters/tool-detail-highlight.js"
+import { isStretchNoticeEntry } from "../../../../protocol/transcript/notice-rows.js"
 import { useNavigateUri } from "@tui/context/navigation.js"
 import { useTheme } from "@tui/context/theme"
 import type { TuiTheme } from "@tui/context/theme/tui-theme.js"
@@ -389,11 +390,12 @@ function toolDetailChunks(tool: ToolRenderEntry, theme: TuiTheme, linkUri: strin
   }
   const detail = tool.presentation.detail || detailFallback
   if (!detail) return []
-  // Nested Code Mode rows carry `[key=value, ...]` input summaries, not a
-  // command line; route them by the row, not the (fallback) action.
+  // Nested Code Mode rows carry `[key=value, ...]` input summaries, and a
+  // notice's row carries prose, not a command line: route both by the row,
+  // not by the registry's fallback action for a name it does not know.
   const styled = tool.runCategoryOverride === "execute"
     ? highlightExecuteInputs(detail.replace(/\s+/g, " "), theme)
-    : highlightToolDetail(getToolDisplay(tool.name).action, detail, theme, tool.linkUri)
+    : highlightToolDetail(isStretchNoticeEntry(tool) ? "ui_meta" : getToolDisplay(tool.name).action, detail, theme, tool.linkUri)
   return linkUri ? linkifyChunks(styled, linkUri) : styled
 }
 

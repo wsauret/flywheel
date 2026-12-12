@@ -89,17 +89,20 @@ describe("foldTranscript: stretches of tool work", () => {
       expect(closesToolStretch(control)).toBe(true)
     }
   })
-  it("keeps a learning review notice inside the open stretch and lets every other notice close it", () => {
-    const notice: FrontendOutputBlock = { kind: "system", id: reviewNoticeId("run-1"), message: "Created skill: `x`.", timestamp: 2 }
-    const folded = foldTranscript([read("r1", 1), notice, bash("b1", 3), text("t1", 4)], false)
-    expect(listing(folded)).toEqual(["stretch[r1,~review-notice:run-1,b1]", "text:t1"])
-    expect(folded.rows[0]?.kind === "toolStretch" ? folded.rows[0].memberBlockIndices : []).toEqual([0, 1, 2])
-    expect(closesToolStretch(notice)).toBe(false)
-    // Narration after the stretch resumes after a call, not after the notice.
-    expect(dividers(foldTranscript([read("r1", 1), notice, text("t1", 4)], false))).toEqual([1])
-    // With no stretch open, the notice stays its own row.
-    expect(listing(foldTranscript([text("t0", 1), notice, read("r1", 3)], false))).toEqual(["text:t0", "system:review-notice:run-1", "stretch[r1]"])
-    for (const other of [{ ...notice, id: "n1" }, { ...notice, id: "n2", level: "error" as const }, { kind: "system" as const, id: "w1", message: "line", watch: { processId: "p", description: "tail", kind: "event" as const }, timestamp: 2 }]) {
+  it("keeps a learning review notice and a watch notice inside the open stretch and lets every other notice close it", () => {
+    const review: FrontendOutputBlock = { kind: "system", id: reviewNoticeId("run-1"), message: "Created skill: `x`.", timestamp: 2 }
+    const watch: FrontendOutputBlock = { kind: "system", id: "watch:p:42", message: "line", watch: { processId: "p", description: "tail", kind: "event" }, timestamp: 2 }
+    for (const notice of [review, watch]) {
+      const folded = foldTranscript([read("r1", 1), notice, bash("b1", 3), text("t1", 4)], false)
+      expect(listing(folded)).toEqual([`stretch[r1,~${notice.id},b1]`, "text:t1"])
+      expect(folded.rows[0]?.kind === "toolStretch" ? folded.rows[0].memberBlockIndices : []).toEqual([0, 1, 2])
+      expect(closesToolStretch(notice)).toBe(false)
+      // Narration after the stretch resumes after a call, not after the notice.
+      expect(dividers(foldTranscript([read("r1", 1), notice, text("t1", 4)], false))).toEqual([1])
+      // With no stretch open, the notice stays its own row.
+      expect(listing(foldTranscript([text("t0", 1), notice, read("r1", 3)], false))).toEqual(["text:t0", `system:${notice.id}`, "stretch[r1]"])
+    }
+    for (const other of [{ ...review, id: "n1" }, { ...review, id: "n2", level: "error" as const }]) {
       expect(listing(foldTranscript([read("r1", 1), other, bash("b1", 3)], false))).toEqual(["stretch[r1]", `system:${other.id}`, "stretch[b1]"])
       expect(closesToolStretch(other)).toBe(true)
     }

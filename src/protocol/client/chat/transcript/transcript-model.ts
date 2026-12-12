@@ -1,9 +1,9 @@
-import { isAgentInFlight, TOOL_PREVIEW_LINE_LIMIT, WATCH_TRUNCATED, type SystemWatch } from "../../../../infra/substrate/events/output-blocks.js"
+import { isAgentInFlight } from "../../../../infra/substrate/events/output-blocks.js"
 import type { FrontendMessageSender, FrontendOutputBlock, FrontendToolEntry } from "../../../runtime/app-service-types.js"
 import { blockIdentity } from "../../../transcript/block-identity.js"
 import type { StatusView } from "../../../session/status-protocol-types.js"
 import { toolRunCategoryFor } from "./tool-run-category.js"
-import { isReviewNotice, type ReviewNoticeBlock } from "../../../transcript/review-notice.js"
+import { isStretchNotice, type StretchNotice } from "../../../transcript/notice-rows.js"
 
 /** The transcript model every viewer shows. One fold over a window of blocks
  *  decides what is a row, in what order, which blocks render on no client,
@@ -17,48 +17,6 @@ import { isReviewNotice, type ReviewNoticeBlock } from "../../../transcript/revi
 
 type FrontendThinkingBlock = Extract<FrontendOutputBlock, { kind: "thinking" }>
 type FrontendUserMessageBlock = Extract<FrontendOutputBlock, { kind: "userMessage" }>
-
-/** What every client shows of a watch row (PI-AGENT-159). Every row has a
- *  label line, and an end row says how the watch ended as `ending`, on a line
- *  of its own.
- *
- *  A watch with a summary heads its row with the summary as `label` and
- *  `counts` after it: for an event, its count of new lines, without the
- *  marker of a cut. A client keeps `counts` whole on the label line and
- *  shortens only the summary, so the label stays one line. The lines show
- *  only when the person opens the label, which `labelDiscloses` says.
- *
- *  A watch without one, as every notice committed before summaries existed,
- *  has a label that says whether the row is an event or the end of the
- *  watch and names the command, and shows the command's lines, at most
- *  TOOL_PREVIEW_LINE_LIMIT of them until the person opens the rest, as a
- *  command's output shows.
- *
- *  Both count the events dropped before the row. `hidden` counts the lines
- *  left out behind a "more lines" disclosure, and `expandable` says whether a
- *  disclosure exists. */
-export function watchRowView(row: { readonly watch: SystemWatch; readonly message: string }, open: boolean) {
-  const { watch } = row
-  const all = row.message.split("\n")
-  const lines = watch.kind === "end" ? all.slice(1) : all
-  const ending = watch.kind === "end" ? all[0] : undefined
-  const dropped = watch.dropped ? `${watch.dropped} dropped` : undefined
-  if (watch.summary !== undefined) {
-    const count = lines.at(-1) === WATCH_TRUNCATED ? lines.length - 1 : lines.length
-    const counts = [watch.kind === "event" ? `${count} new ${count === 1 ? "line" : "lines"}` : undefined, dropped].filter((part) => part !== undefined)
-    return { label: watch.summary, counts: counts.length > 0 ? counts.join(" · ") : undefined, ending, lines: open ? lines : [], hidden: 0, expandable: lines.length > 0, labelDiscloses: true }
-  }
-  const shown = open ? lines : lines.slice(0, TOOL_PREVIEW_LINE_LIMIT)
-  return {
-    label: `${watch.kind === "end" ? "watch ended" : "watch"} · ${watch.description}${dropped === undefined ? "" : ` · ${dropped}`}`,
-    counts: undefined,
-    ending,
-    lines: shown,
-    hidden: lines.length - shown.length,
-    expandable: lines.length > TOOL_PREVIEW_LINE_LIMIT,
-    labelDiscloses: false,
-  }
-}
 
 /** Visual activity includes managed work after its launching call completes.
  * Process membership comes from live status, never the saved background flag.
@@ -119,14 +77,14 @@ export function runEnd(members: readonly StretchMember[], closedAt: number | und
 
 type CommandMessage = FrontendUserMessageBlock & { readonly from: FrontendMessageSender }
 
-/** A call, a session message, a visible thought, or a learning review's
- *  notice inside command activity. */
-export type StretchMember = FrontendToolEntry | FrontendThinkingBlock | CommandMessage | ReviewNoticeBlock
+/** A call, a session message, a visible thought, or a stretch notice inside
+ *  command activity. */
+export type StretchMember = FrontendToolEntry | FrontendThinkingBlock | CommandMessage | StretchNotice
 
 /** Consecutive tool work between two things the agent said or was told. A
- *  visible thought or a learning review's notice between calls rides inside
- *  the stretch; any other notice, an assistant
- *  message, a subagent, a question, or a delivered human or parent message ends it and
+ *  visible thought or a stretch notice (`isStretchNotice`) between calls
+ *  rides inside the stretch; any other notice, an assistant message, a
+ *  subagent, a question, or a delivered human or parent message ends it and
  *  stamps `endTimestamp`. A script the agent ran through the code tool is
  *  never a member: its calls are, and an interrupted script trails them as a
  *  carrier so the run reads as interrupted. */
@@ -173,12 +131,12 @@ export interface TranscriptModel {
   readonly pendingBlocks: readonly FrontendUserMessageBlock[]
 }
 
-/** A block that closes an open stretch. Thoughts and review notices never do:
- *  a visible thought and a notice ride inside the stretch and a hidden thought
- *  is not there; the seam between two slices must therefore fall after one of
- *  these. */
+/** A block that closes an open stretch. Thoughts and stretch notices never
+ *  do: a visible thought and a stretch notice ride inside the stretch and a
+ *  hidden thought is not there; the seam between two slices must therefore
+ *  fall after one of these. */
 export function closesToolStretch(block: FrontendOutputBlock): boolean {
-  if (block.kind === "tool" || block.kind === "thinking" || isReviewNotice(block)) return false
+  if (block.kind === "tool" || block.kind === "thinking" || isStretchNotice(block)) return false
   if (block.kind === "userMessage" && (block.pending || isCommandMessage(block))) return false
   return true
 }
@@ -288,11 +246,11 @@ export function foldTranscript(blocks: readonly FrontendOutputBlock[], showThink
       continue
     }
     if (block.kind === "thinking" && !showThinking) { zeroHeightBlockIndices.push(index); continue }
-    if (block.kind === "thinking" || isReviewNotice(block)) {
+    if (block.kind === "thinking" || isStretchNotice(block)) {
       flushCarrier()
-      // A thought or a review notice before any call is its own row; one inside
-      // tool work rides with the stretch, since only what the agent says or is
-      // told ends it.
+      // A thought or a stretch notice before any call is its own row; one
+      // inside tool work rides with the stretch, since only what the agent
+      // says or is told ends it.
       const stretch = current()
       if (stretch === null) { pushRow(block, index); continue }
       stretch.members.push(block)

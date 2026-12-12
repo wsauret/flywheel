@@ -6,7 +6,7 @@ import type { HydratedOutputBlockBody } from "../../../transcript/transcript-pro
 import type { MutationFilesEntry } from "../../../session/mutation-evidence-protocol-types.js"
 import { formatBytes } from "../attachments.js"
 import type { MutationFilesView, MutationPatchView } from "./mutation-evidence.js"
-import { isReviewNoticeEntry } from "../../../transcript/review-notice.js"
+import { isReviewNoticeEntry } from "../../../transcript/notice-rows.js"
 
 export type FileChangeBody =
   | { readonly kind: "actual"; readonly mutationEvidence: MutationEvidence; readonly pendingProposal?: Extract<FileChangeBody, { kind: "proposed" }> }

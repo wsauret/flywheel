@@ -97,6 +97,24 @@ describe("terminal presentation: runs", () => {
     expect(projected.zeroHeightBlockIndices).toEqual([1])
   })
 
+  it("keeps a watch notice in the run it lands in, as a Watch row that opens to its lines, and as its own row where no run is open", () => {
+    const event: FrontendOutputBlock = { kind: "system", id: "watch:p:42", message: "ERROR one", timestamp: 2, watch: { processId: "p", description: "tail -f app.log", kind: "event" } }
+    const ended: FrontendOutputBlock = { kind: "system", id: "watch:p:end", message: "The watched command exited with code 0 after 2m. It delivered 4 events.\npartial", timestamp: 3,
+      watch: { processId: "p", description: "tail -f app.log", summary: "Follow the app log", kind: "end" } }
+    const result = terminalTranscript([tool("bash", 1), event, ended, tool("bash", 4)], false)
+    expect(result.timelineBlocks).toHaveLength(1)
+    expect(run(result.timelineBlocks[0]).children).toMatchObject([
+      { id: "bash-1" },
+      { disclosureId: "system:watch:p:42", presentation: { name: "Watch", detail: "tail -f app.log" }, content: "ERROR one" },
+      { disclosureId: "system:watch:p:end", presentation: { name: "Watch", detail: "Follow the app log · ended" }, content: "The watched command exited with code 0 after 2m. It delivered 4 events.\npartial" },
+      { id: "bash-4" },
+    ])
+    expect(result.zeroHeightBlockIndices).toEqual([1, 2, 3])
+    const kinds = (blocks: readonly FrontendOutputBlock[]) => rows(blocks).map((row) => row.kind)
+    expect(kinds([tool("Edit", 1), event, tool("bash", 3)])).toEqual(["tool", "system", "toolRun"])
+    expect(kinds([text("started", 1), event, tool("bash", 3)])).toEqual(["text", "system", "toolRun"])
+  })
+
   it("groups a papercut row with the shell calls around it", () => {
     const papercut = tool("papercut_log", 2, { presentation: { name: "Papercut", detail: "The compact observation" }, invocationBody: { content: "The compact observation", filetype: "text", presentation: "disclosure" } })
     expect(rows([tool("bash", 1), papercut, tool("bash", 3)], undefined)).toMatchObject([{ kind: "toolRun", children: [{ id: "bash-1" }, papercut, { id: "bash-3" }] }])

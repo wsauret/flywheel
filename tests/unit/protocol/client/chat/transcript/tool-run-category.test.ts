@@ -3,12 +3,12 @@ import { getToolDisplay } from "../../../../../../src/infra/substrate/output/too
 import { mergeableRead, readRowPath, toolRunCategoryFor } from "../../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
 
 describe("toolRunCategoryFor", () => {
-  it("folds reads, listings, and searches into explore and shell and bookkeeping calls into exec", () => {
+  it("folds reads, listings, and searches into explore and shell, bookkeeping, benchmark, and handoff calls into exec", () => {
     expect(toolRunCategoryFor({ name: "read", action: "file_read" })).toBe("explore")
     expect(toolRunCategoryFor({ name: "list", action: "list" })).toBe("explore")
     expect(toolRunCategoryFor({ name: "search", action: "search" })).toBe("explore")
     expect(toolRunCategoryFor({ name: "bash", action: "shell_exec" })).toBe("exec")
-    for (const name of ["message_session", "note_write", "memory", "skill_manage", "papercut_log", "process"]) {
+    for (const name of ["message_session", "note_write", "memory", "skill_manage", "papercut_log", "process", "benchmark", "handoff"]) {
       expect(toolRunCategoryFor({ name, action: getToolDisplay(name).action })).toBe("exec")
     }
   })
