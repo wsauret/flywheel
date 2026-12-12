@@ -1,0 +1,32 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 365
+src/protocol/client/work/background-index.ts
+  h_4b47e9e4a8b456 19-20,71-75,77-80,85
+src/tui/components/modal/modal-copy.ts
+  h_4b47e9e4a8b456 43
+src/tui/hooks/overlays/modals/use-background-modal.ts
+  h_4b47e9e4a8b456 110,200-205
+src/tui/modals/background-modal.tsx
+  h_4b47e9e4a8b456 62,67
+tests/unit/protocol/client/work/background-index.test.ts
+  h_4b47e9e4a8b456 56-71
+tests/unit/tui/hooks/overlays/modals/background-modal.test.ts
+  h_4b47e9e4a8b456 127-134,231,233,235-239
+tests/unit/tui/modals/background-modal.test.tsx
+  h_4b47e9e4a8b456 266,270,322
+webview/src/app/sheets/workspace/background-sheet-interaction.test.ts
+  h_4b47e9e4a8b456 151-171
+webview/src/app/sheets/workspace/background-sheet.tsx
+  h_4b47e9e4a8b456 41-42,45-46,117-118,139
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "5f531dd2dbed169ab8a40b640168c2bb0bbbcbc9",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
