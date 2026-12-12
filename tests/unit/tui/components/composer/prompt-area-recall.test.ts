@@ -13,6 +13,33 @@ function deferred<T>() {
 /** Up in an empty prompt: a message this terminal holds, the queued
  *  message the runtime gives back, or history, in that order. */
 describe("Composer recall on Up", () => {
+  it.each([
+    ["one line", "first. second", 0, 1],
+    ["spaces", "   ", 0, 1],
+    ["a wrapped line", `${"a".repeat(65)} ${"b".repeat(30)}`, 30, 1],
+    ["a shorter preceding line", "abc\ndefgh", 3, 1],
+    ["the top row", "abc\nde", 2, 2],
+  ])("keeps Up in the draft on %s", async (_, text, offset, presses) => {
+    const draftCache = createDraftCache()
+    const result = await mountPrompt({
+      draftCache,
+      foregroundId: () => "chat-1",
+      history: createHistory(["earlier history entry"]),
+    })
+    try {
+      await result.renderOnce()
+      await result.mockInput.pasteBracketedText(text)
+      await result.renderOnce()
+      for (let i = 0; i < presses; i++) result.mockInput.pressArrow("up")
+      await result.renderOnce()
+      expect(result.captureCharFrame()).not.toContain("earlier history entry")
+      result.mockInput.pressKey("x")
+      result.mockInput.pressArrow("right")
+      await result.renderOnce()
+      expect(draftCache.get("chat-1").text).toBe(`${text.slice(0, offset)}x${text.slice(offset)}`)
+    } finally { result.renderer.destroy() }
+  })
+
   it("recalls a queued message into the prompt on Up while active", async () => {
     const [foregroundId] = createSignal<string | undefined>("chat-1")
     const draftCache = createDraftCache()

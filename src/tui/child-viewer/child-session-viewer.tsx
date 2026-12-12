@@ -16,7 +16,7 @@ import { ModalFrame, MODAL_FRAME_HORIZONTAL_INSET, sessionViewerBodyHeight, sess
 import { bindStyledTextContent } from "../context/find/reactive-text.js"
 import { ChildSessionBody, type ChildMessaging, type ChildSessionBodyInput, type ChildSessionBodyProps } from "./child-session-body.js"
 import { normalizeChatInput, type ChatInput } from "../../infra/substrate/events/chat-input.js"
-import { recallOnUp } from "../components/composer/composer-recall.js"
+import { handleComposerUp } from "../components/composer/composer-recall.js"
 import type { ChatSubmissions } from "../../protocol/client/chat/chat-submissions.js"
 import { createPromptAttachments } from "../components/composer/attachments/composer-attachments.js"
 import type { ComposerAttachSlot } from "../components/composer/attachments/create-composer-attach-slot.js"
@@ -192,8 +192,8 @@ export function createChildSessionViewerInput(deps: ViewerComposerHost & {
         void attachments.pasteFromClipboard(undefined).then((pasted) => { if (pasted) edited() })
         return
       }
-      if (event.name === "up" && prompt && recallOnUp({
-        ready: messaging.ready?.() ?? true, row: prompt.editorView.getCursor().row, text: prompt.plainText, active: true,
+      if (event.name === "up" && prompt && handleComposerUp(prompt, event, {
+        ready: messaging.ready?.() ?? true, active: true,
         queued: () => {
           const owner = messaging
           const sessionId = owner.sessionId?.()

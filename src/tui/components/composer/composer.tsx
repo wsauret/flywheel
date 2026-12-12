@@ -28,7 +28,7 @@ import { ComposerHistoryPopup } from "./suggestions/composer-history-popup.js"
 import { PROMPT_POPUP_MAX_VISIBLE_ROWS } from "./suggestions/composer-popup-list.js"
 import { createPromptBorderChunks } from "./frame/composer-border-labels.js"
 import type { ComposerProps } from "./composer-types.js"
-import { recallOnUp } from "./composer-recall.js"
+import { handleComposerUp } from "./composer-recall.js"
 
 
 
@@ -415,18 +415,6 @@ export function Composer(props: ComposerProps) {
     if (draftOwnerId() === originSessionId) loadDraftIntoPrompt(originSessionId)
   }
 
-  function handleHistoryUp(key: { preventDefault?: () => void }): void {
-    const prompt = promptRef.current()
-    if (!prompt) return
-    recallOnUp({
-      ready: true, row: prompt.editorView.getCursor().row, text: prompt.plainText ?? "",
-      active: props.agentState() === "active", preventDefault: () => key.preventDefault?.(),
-      local: props.onRecallLocal, queued: props.onRecallQueued, restore: restoreInput,
-      settle: (recalled) => { void restoreRecalledInput(recalled, draftOwnerId(), promptRevision) },
-      history: () => historyPopup.open(),
-    })
-  }
-
   /** Non-destructive activation: the selected entry's original exact text is
    *  inserted (replacing and persisting the draft) but never submitted. The
    *  single path for both Enter and row clicks. */
@@ -526,7 +514,12 @@ export function Composer(props: ComposerProps) {
       void promptAttachments.pasteFromClipboard(owner).then((pasted) => { if (pasted) syncComposerText() })
       return
     }
-    if (key.name === "up") { handleHistoryUp(key); return }
+    if (key.name === "up" && handleComposerUp(prompt, key, {
+      ready: true, active: props.agentState() === "active",
+      local: props.onRecallLocal, queued: props.onRecallQueued, restore: restoreInput,
+      settle: (recalled) => { void restoreRecalledInput(recalled, draftOwnerId(), promptRevision) },
+      history: () => historyPopup.open(),
+    })) key.preventDefault?.()
     if (key.name === "right" && !key.ctrl && !key.meta && !key.shift) handleGhostAccept(key)
   }
 
