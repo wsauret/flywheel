@@ -1,0 +1,100 @@
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 336-341
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 31,683,697-700
+src/infra/diagnostics/diagnostics-registry.ts
+  h_4b47e9e4a8b456 208-209
+src/orchestration/app-service/account/projects/project-control-runtime.ts
+  h_4b47e9e4a8b456 506-507
+src/orchestration/app-service/account/projects/session-auto-delete.ts
+  h_4b47e9e4a8b456 2-4,9-17,19-23,27-28,32-36,42-43,50,56,61,63,68-70,72,77,95,100-120,125,136
+src/orchestration/app-service/projections/runtime-config-projection.ts
+  h_4b47e9e4a8b456 2,10,24-30,85-86,106,165-166,207-221
+src/orchestration/config/loader.ts
+  h_4b47e9e4a8b456 18,24-25,129,238-244,384-387,392-407,410
+src/orchestration/config/retired-config-tables.ts
+  h_4b47e9e4a8b456 4,44-71
+src/orchestration/config/runtime-config-owner.ts
+  h_4b47e9e4a8b456 12-15,92-103,389-413
+src/orchestration/config/schema/setting-definitions.ts
+  h_4b47e9e4a8b456 106,171-192,218
+src/orchestration/config/writer.ts
+  h_4b47e9e4a8b456 481-483
+src/protocol/client/format.ts
+  h_4b47e9e4a8b456 7-18
+src/protocol/settings/runtime-config-protocol-schemas.ts
+  h_4b47e9e4a8b456 33-34,65
+src/protocol/settings/runtime-config-protocol-types.ts
+  h_4b47e9e4a8b456 37-39,41-42,70-71,135-138,143
+src/protocol/settings/setting-catalog.ts
+  h_4b47e9e4a8b456 19-24,32,40-65,88-89,93,98,114,116,131,134,141-142
+src/tui/hooks/overlays/modals/settings/settings-git-ai-attribution-row.ts
+  h_4b47e9e4a8b456 11,25,27,29
+src/tui/hooks/overlays/modals/settings/settings-training-routes-row.ts
+  h_4b47e9e4a8b456 8,31,34
+src/tui/hooks/overlays/modals/settings/use-settings-modal.ts
+  h_4b47e9e4a8b456 2,14,263-264,303-317,321,425,428,431,434,439,446,451,453,458,516,519-520,523-524,528-529,541-542,545,567
+src/tui/hooks/state/create-settings-store.ts
+  h_4b47e9e4a8b456 3,9,34-37,57-60,212-213,216-220,235-236
+src/tui/hooks/state/shell-state.ts
+  h_4b47e9e4a8b456 416
+src/tui/modals/settings/settings-modal-types.ts
+  h_4b47e9e4a8b456 65-68,160-163,190
+src/tui/modals/settings/settings-modal.tsx
+  h_4b47e9e4a8b456 58,61-68,228-233,241,249-265
+src/workflows/docs/configuration.md
+  h_4b47e9e4a8b456 2304-2318,2329
+tests/helpers/runtime-config-view.ts
+  h_4b47e9e4a8b456 20,23
+tests/unit/orchestration/app-service/account/projects/session-auto-delete.test.ts
+  h_4b47e9e4a8b456 2,4,21-25,56,58-59,84,88,91-95,98,105-106,119-120,127-129,134,144,146-147,150-151,153,158-161,171,179-231
+tests/unit/orchestration/app-service/projections/runtime-config-projection.test.ts
+  h_4b47e9e4a8b456 28-29,36,39,246-247,256,258-261,268,271-297
+tests/unit/orchestration/config/config-application-modes.test.ts
+  h_4b47e9e4a8b456 40
+tests/unit/orchestration/config/runtime-config-owner.test.ts
+  h_4b47e9e4a8b456 205,381,390-391,395-400,412-413,415,417
+tests/unit/orchestration/config/writer.test.ts
+  h_4b47e9e4a8b456 5,100-112
+tests/unit/tui/modals/settings-store.test.ts
+  h_4b47e9e4a8b456 99,103,107,111,115-119
+tests/unit/tui/modals/settings/settings-modal-auth.test.ts
+  h_4b47e9e4a8b456 20-21,27
+tests/unit/tui/modals/settings/settings-modal-controls.test.ts
+  h_4b47e9e4a8b456 15-16,113,125,385,396-403
+tests/unit/tui/modals/settings/settings-modal-render.test.tsx
+  h_4b47e9e4a8b456 14,299-359
+webview/src/app/composer/menus/command-panel-controls.test.ts
+  h_4b47e9e4a8b456 124-126
+webview/src/app/composer/menus/command-panel.tsx
+  h_4b47e9e4a8b456 42-43,92,424
+webview/src/app/sheets/controls.tsx
+  h_4b47e9e4a8b456 4,167,171
+webview/src/app/sheets/settings/capability-preset-interaction.test.ts
+  h_4b47e9e4a8b456 196,205
+webview/src/app/sheets/settings/setting-rows.tsx
+  h_4b47e9e4a8b456 6,12,99-100,178,184,194,212-219,240-241,244,251,283,285,289-290,304-305,307-308,316,385-387,389-390,392-393,395,398,412,416,422,427,429,432,443,474,476-477,485,487-488
+webview/src/app/sheets/settings/settings-sheet.test.ts
+  h_4b47e9e4a8b456 3,17-31
+webview/src/app/sheets/sheet.tsx
+  h_4b47e9e4a8b456 77-78,102,131-136,141,157-162
+webview/src/client/settings-actions.test.ts
+  h_4b47e9e4a8b456 178
+webview/src/client/settings-actions.ts
+  h_4b47e9e4a8b456 289
+webview/src/modules/workflows/stability-fixture.tsx
+  h_4b47e9e4a8b456 314-319,329-333
+webview/src/styles/sheets.css
+  h_4b47e9e4a8b456 133-148
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "955184306cbd907ff1e6383532935b1ecb81536a",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
