@@ -1,0 +1,38 @@
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 144-147
+src/cli/subcommands.ts
+  h_4b47e9e4a8b456 23,280-281
+src/orchestration/module-contract/cli-contribution.ts
+  h_4b47e9e4a8b456 30-34
+src/orchestration/modules/remote/cli/machines.ts
+  h_4b47e9e4a8b456 59
+src/orchestration/modules/remote/cli/profile-send.ts
+  h_4b47e9e4a8b456 1-204
+src/orchestration/modules/remote/cli/registration.ts
+  h_4b47e9e4a8b456 26-32
+src/orchestration/modules/remote/cli/usage.ts
+  h_4b47e9e4a8b456 3,24-30
+src/orchestration/modules/remote/terminal/profile-send.ts
+  h_4b47e9e4a8b456 1-338
+src/orchestration/modules/remote/terminal/terminal-remote.ts
+  h_4b47e9e4a8b456 50-59
+src/workflows/docs/cli.md
+  h_4b47e9e4a8b456 154
+tests/unit/cli/module-nouns.test.ts
+  h_4b47e9e4a8b456 99
+tests/unit/orchestration/modules/remote/profile-send.test.ts
+  h_4b47e9e4a8b456 1-221
+tests/unit/orchestration/modules/remote/terminal/terminal-remote.test.ts
+  h_4b47e9e4a8b456 106-107
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "792053854eeb4d158260e8198dce6e73fe7f965b",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
