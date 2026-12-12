@@ -1,0 +1,114 @@
+oxlint.config.ts
+  h_4b47e9e4a8b456 229-242
+src/infra/diagnostics/log.ts
+  h_4b47e9e4a8b456 6,159-166,169,172-220
+src/tui/child-viewer/child-session-viewer.tsx
+  h_4b47e9e4a8b456 3,261
+src/tui/components/chrome/context-control.tsx
+  h_4b47e9e4a8b456 4,24
+src/tui/components/modal/image-viewer.tsx
+  h_4b47e9e4a8b456 5,21
+src/tui/components/modal/modal.tsx
+  h_4b47e9e4a8b456 3-4,33
+src/tui/components/modal/use-modal-dimensions.ts
+  h_4b47e9e4a8b456 1,33-35
+src/tui/components/notices/toast-display.tsx
+  h_4b47e9e4a8b456 5-6,30
+src/tui/context/terminal-size.tsx
+  h_4b47e9e4a8b456 1-14
+src/tui/context/transcript/transcript-viewport.ts
+  h_4b47e9e4a8b456 2,11-13
+src/tui/modules/workflows/agent-viewer.tsx
+  h_4b47e9e4a8b456 3,85
+src/tui/modules/workflows/card-viewer.tsx
+  h_4b47e9e4a8b456 3,88
+src/tui/shell/app.tsx
+  h_4b47e9e4a8b456 10,131,158
+src/tui/shell/shell-composer.tsx
+  h_4b47e9e4a8b456 2-3,133
+src/tui/shell/shell-header.tsx
+  h_4b47e9e4a8b456 2,18
+src/tui/shell/shell.tsx
+  h_4b47e9e4a8b456 6-7,98
+tests/helpers/tui-render.tsx
+  h_4b47e9e4a8b456 1-14
+tests/unit/infra/diagnostics/log-terminal-hold.test.ts
+  h_4b47e9e4a8b456 3,46-107
+tests/unit/tui/child-viewer/child-session-viewer-background.test.tsx
+  h_4b47e9e4a8b456 3
+tests/unit/tui/child-viewer/child-session-viewer-input.test.tsx
+  h_4b47e9e4a8b456 7-8
+tests/unit/tui/child-viewer/child-session-viewer.test.tsx
+  h_4b47e9e4a8b456 5
+tests/unit/tui/components/chrome/context-control.test.tsx
+  h_4b47e9e4a8b456 5-7
+tests/unit/tui/components/modal/help/modal-help.test.ts
+  h_4b47e9e4a8b456 3
+tests/unit/tui/components/modal/modal.test.tsx
+  h_4b47e9e4a8b456 10,147-168
+tests/unit/tui/components/workflow-agent-viewer.test.tsx
+  h_4b47e9e4a8b456 4,262-266
+tests/unit/tui/components/workflow-card-viewer.test.tsx
+  h_4b47e9e4a8b456 4,273-277
+tests/unit/tui/modals/auth/auth-modal-capability-render.test.tsx
+  h_4b47e9e4a8b456 8
+tests/unit/tui/modals/auth/auth-modal-disconnect-render.test.tsx
+  h_4b47e9e4a8b456 8
+tests/unit/tui/modals/auth/auth-modal-login-question.test.ts
+  h_4b47e9e4a8b456 298
+tests/unit/tui/modals/auth/auth-modal-login-render.test.tsx
+  h_4b47e9e4a8b456 6
+tests/unit/tui/modals/auth/auth-modal-models-render.test.tsx
+  h_4b47e9e4a8b456 10
+tests/unit/tui/modals/auth/auth-modal-render.test.tsx
+  h_4b47e9e4a8b456 11
+tests/unit/tui/modals/background-modal.test.tsx
+  h_4b47e9e4a8b456 11
+tests/unit/tui/modals/child-cancel-confirmation.test.tsx
+  h_4b47e9e4a8b456 4
+tests/unit/tui/modals/model/model-modal-regression-rendering.test.ts
+  h_4b47e9e4a8b456 15,161
+tests/unit/tui/modals/session-picker/session-picker-text-entry.test.tsx
+  h_4b47e9e4a8b456 3
+tests/unit/tui/modals/session-picker/session-preview-pane.test.tsx
+  h_4b47e9e4a8b456 6
+tests/unit/tui/modals/settings/settings-modal-render.test.tsx
+  h_4b47e9e4a8b456 17
+tests/unit/tui/modals/status-modal.test.tsx
+  h_4b47e9e4a8b456 4
+tests/unit/tui/modals/theme-modal-layout.test.tsx
+  h_4b47e9e4a8b456 3
+tests/unit/tui/modules/experiments.test.tsx
+  h_4b47e9e4a8b456 4
+tests/unit/tui/modules/mcp/modal.test.tsx
+  h_4b47e9e4a8b456 3
+tests/unit/tui/modules/project-notifications/modal.test.tsx
+  h_4b47e9e4a8b456 12
+tests/unit/tui/modules/reclaim-storage/surface.test.tsx
+  h_4b47e9e4a8b456 9
+tests/unit/tui/modules/remote/modal.test.tsx
+  h_4b47e9e4a8b456 12
+tests/unit/tui/modules/side-question/modal.test.tsx
+  h_4b47e9e4a8b456 11
+tests/unit/tui/modules/subscription-usage/modal.test.tsx
+  h_4b47e9e4a8b456 6
+tests/unit/tui/modules/subscription-usage/stats-surface.test.tsx
+  h_4b47e9e4a8b456 7
+tests/unit/tui/shell/question-dock-images.test.tsx
+  h_4b47e9e4a8b456 4
+tests/unit/tui/transcript/output-blocks/messages/user-message-block.test.tsx
+  h_4b47e9e4a8b456 9
+tests/unit/tui/transcript/output-blocks/tools/question-history-block.test.ts
+  h_4b47e9e4a8b456 2
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b662ce34aca6b9d06dfde25670c002095686ab59",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
