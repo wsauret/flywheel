@@ -128,7 +128,7 @@
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.332",
     "@anthropic-ai/sdk": "1.8.0",
-    "@google/genai": "2.32.0",
+    "@google/genai": "3.6.1",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@opentui/core": "0.9.0",
     "@opentui/solid": "0.9.0",
