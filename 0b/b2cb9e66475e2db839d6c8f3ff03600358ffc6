@@ -1,0 +1,32 @@
+README.md
+  h_4b47e9e4a8b456 90-105
+src/cli/root-help.ts
+  h_4b47e9e4a8b456 40,90
+src/orchestration/module-contract/cli-contribution.ts
+  h_4b47e9e4a8b456 55-58
+src/orchestration/modules/remote/cli/machine-setup.ts
+  h_4b47e9e4a8b456 22,114-119,122-125,127,178-181,192
+src/orchestration/modules/remote/cli/machines.ts
+  h_4b47e9e4a8b456 27-30
+src/orchestration/modules/remote/cli/registration.ts
+  h_4b47e9e4a8b456 21-27
+src/orchestration/modules/remote/cli/usage.ts
+  h_4b47e9e4a8b456 19-24,39-90
+src/workflows/docs/cli.md
+  h_4b47e9e4a8b456 23,153-154
+tests/unit/orchestration/modules/remote/machine-setup.test.ts
+  h_4b47e9e4a8b456 357-369
+tests/unit/scripts/generate-docs.test.ts
+  h_4b47e9e4a8b456 105
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "0bb2cb9e66475e2db839d6c8f3ff03600358ffc6",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
