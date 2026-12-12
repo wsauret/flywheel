@@ -1,0 +1,144 @@
+THIRD-PARTY-NOTICES.md
+  h_4b47e9e4a8b456 47-48
+bench/chat-ab/workflow-authorship/patches/root-workflow-only.patch
+  h_4b47e9e4a8b456 4-6
+docs/architecture-intent/tools.md
+  h_4b47e9e4a8b456 47-54
+docs/product-intent/capabilities.md
+  h_4b47e9e4a8b456 69-72
+src/infra/substrate/output/projector/execute-presentation.ts
+  h_4b47e9e4a8b456 7-10
+src/infra/substrate/output/tools/displays/code.ts
+  h_4b47e9e4a8b456 4,14-15,17
+src/orchestration/agent-runtime/llm/conversions/openai-responses.ts
+  h_4b47e9e4a8b456 127-131
+src/orchestration/agent-runtime/loop/tool-calls/agent-loop-tools.ts
+  h_4b47e9e4a8b456 513-514
+src/orchestration/agent-runtime/tools/bash/bash.ts
+  h_4b47e9e4a8b456 18,164-195,207-209
+src/orchestration/agent-runtime/tools/bash/execution/bash-output-tail.ts
+  h_4b47e9e4a8b456 437-438,440,443
+src/orchestration/agent-runtime/tools/bash/execution/shell-execution.ts
+  h_4b47e9e4a8b456 50
+src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.ts
+  h_4b47e9e4a8b456 9,25,244-245,249,258,296-327,363-364,374-381
+src/orchestration/agent-runtime/tools/dispatch/tool-dispatch.ts
+  h_4b47e9e4a8b456 30,190-191,193,433-435
+src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.ts
+  h_4b47e9e4a8b456 256-261
+src/orchestration/agent-runtime/tools/edit/apply-patch.ts
+  h_4b47e9e4a8b456 11,95-96
+src/orchestration/agent-runtime/tools/edit/edit.ts
+  h_4b47e9e4a8b456 9,63-64
+src/orchestration/agent-runtime/tools/edit/file-edit-tool-adapter.ts
+  h_4b47e9e4a8b456 202-203
+src/orchestration/agent-runtime/tools/edit/write.ts
+  h_4b47e9e4a8b456 15,58-59
+src/orchestration/agent-runtime/tools/read/read.ts
+  h_4b47e9e4a8b456 29,644-645
+src/orchestration/agent-runtime/tools/search/list.ts
+  h_4b47e9e4a8b456 13,80-81
+src/orchestration/agent-runtime/tools/search/search.ts
+  h_4b47e9e4a8b456 33,98-99
+src/orchestration/agent-runtime/tools/types.ts
+  h_4b47e9e4a8b456 151-155,158,172-182,212-214,217-219,259-262,307-310
+src/orchestration/modules/code-mode/catalog.ts
+  h_4b47e9e4a8b456 16,24-25,32-37,46-48
+src/orchestration/modules/code-mode/descriptors.ts
+  h_4b47e9e4a8b456 23-25,42-45,79,85-87,92-94,102-105
+src/orchestration/modules/code-mode/invocation-guest.ts
+  h_4b47e9e4a8b456 7-8,34-36,38-45,51-56,64-65,71,103-104,139,144,150-151,160-161,182,184,206,211
+src/orchestration/modules/code-mode/invocation-protocol.ts
+  h_4b47e9e4a8b456 17,24,31,33-35,68-77,79-84,86-87
+src/orchestration/modules/code-mode/invocation-runner.ts
+  h_4b47e9e4a8b456 10,12,37,42-43,47-107,118-120,124-125,133,139,161-168,212-216,218,234,238,244-253,261,264,287-290,303-307,324,330-332,334,337,342,345,356-358,360,362-366,368,370,373,375
+src/orchestration/modules/code-mode/limits.ts
+  h_4b47e9e4a8b456 7,14-15,18-24,34-36,39-46
+src/orchestration/modules/code-mode/module.ts
+  h_4b47e9e4a8b456 30,36-37,47
+src/orchestration/modules/code-mode/result-format.ts
+  h_4b47e9e4a8b456 6-7,12,20,25-67,74,78-96
+src/orchestration/modules/code-mode/runtime.ts
+  h_4b47e9e4a8b456 10-14,16,26-27,29
+src/orchestration/modules/code-mode/script/runtime.ts
+  h_4b47e9e4a8b456 6,10-13,21-23,25-26,39-40,42-44,63-64,66-67,71,73,75,79,98-99,101-112,197,254-255,257-266,272,275-276
+src/orchestration/modules/code-mode/script/source.ts
+  h_4b47e9e4a8b456 1-116
+src/orchestration/modules/code-mode/script/tool-catalog.ts
+  h_4b47e9e4a8b456 64-66,75
+src/orchestration/modules/code-mode/script/upstream-text.json
+  h_4b47e9e4a8b456 1-15
+src/orchestration/modules/code-mode/tool-text.ts
+  h_4b47e9e4a8b456 1-114
+src/orchestration/modules/code-mode/tool.ts
+  h_4b47e9e4a8b456 5,7-9,12,19-21,23-25,29-31,34-40,45-47,53-55
+src/orchestration/session/conversation/transcript/tool-child-presentation.ts
+  h_4b47e9e4a8b456 33,36-37,54,65,70-79
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 43-44,79-80,118-119,154-155,190-191,226-227,262-263
+tests/fixtures/upstream/code-mode/LICENSE.txt
+  h_4b47e9e4a8b456 1-21
+tests/helpers/code-mode-worker.ts
+  h_4b47e9e4a8b456 150-152
+tests/integration/local/code-mode-worker.test.ts
+  h_4b47e9e4a8b456 19,103-107,336-364
+tests/integration/local/compiled-worker-entry.test.ts
+  h_4b47e9e4a8b456 43,149
+tests/unit/infra/substrate/output/projector/builder-agent.test.ts
+  h_4b47e9e4a8b456 220
+tests/unit/infra/substrate/output/projector/output-projection.test.ts
+  h_4b47e9e4a8b456 644,654,669
+tests/unit/infra/substrate/output/tools/tool-contracts-registry.test.ts
+  h_4b47e9e4a8b456 65,67
+tests/unit/orchestration/agent-runtime/context/truncation.test.ts
+  h_4b47e9e4a8b456 45,47,49-50
+tests/unit/orchestration/agent-runtime/llm/adapters/openai/openai-custom-tools.test.ts
+  h_4b47e9e4a8b456 163-176
+tests/unit/orchestration/agent-runtime/tools/bash/private-copy/tools-bash-mutations.test.ts
+  h_4b47e9e4a8b456 15,298-301
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash-auto-yield.test.ts
+  h_4b47e9e4a8b456 432-436
+tests/unit/orchestration/agent-runtime/tools/dispatch/_nested-tool-dispatch-fixtures.ts
+  h_4b47e9e4a8b456 2,4-5,10-63,82
+tests/unit/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.test.ts
+  h_4b47e9e4a8b456 5,7,14,28,31-32,48,55,59,77,84-85,102,110,113,128,135,137,165,169,179,183-184,194,200,214,226,229,259,270,273,293,300,303,315,321,341-359,363,366,400,411,453,458,472,505,527,558,560
+tests/unit/orchestration/agent-runtime/tools/dispatch/nested-tool-script-calls.test.ts
+  h_4b47e9e4a8b456 1-162
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-exposure-code-mode.test.ts
+  h_4b47e9e4a8b456 1-109
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-name-repair.test.ts
+  h_4b47e9e4a8b456 58-65
+tests/unit/orchestration/modules/code-mode/_code-tool-fixtures.ts
+  h_4b47e9e4a8b456 1-58
+tests/unit/orchestration/modules/code-mode/catalog.test.ts
+  h_4b47e9e4a8b456 24-25,27-28,37-39,87,106-119
+tests/unit/orchestration/modules/code-mode/code-interruption.test.ts
+  h_4b47e9e4a8b456 172,256,262-263
+tests/unit/orchestration/modules/code-mode/code-logs.test.ts
+  h_4b47e9e4a8b456 1-284
+tests/unit/orchestration/modules/code-mode/code-mcp.test.ts
+  h_4b47e9e4a8b456 40-42,61-65,81-82,87-94,118
+tests/unit/orchestration/modules/code-mode/code.test.ts
+  h_4b47e9e4a8b456 1-3,5,7-9,12-16,18-19,37-53,63,65,68-70,73-81,84-104,107-115,117-124,126-134,137-148,151-179,182-190,238-244,312,388,421
+tests/unit/orchestration/modules/code-mode/descriptors.test.ts
+  h_4b47e9e4a8b456 30-33,35-45,49-59,74
+tests/unit/orchestration/modules/code-mode/script/runtime.test.ts
+  h_4b47e9e4a8b456 9,20,215,237-248
+tests/unit/orchestration/modules/code-mode/service.test.ts
+  h_4b47e9e4a8b456 16
+tests/unit/orchestration/modules/code-mode/tool-text.test.ts
+  h_4b47e9e4a8b456 1-89
+tests/unit/orchestration/session/transcript-projection-child-index.test.ts
+  h_4b47e9e4a8b456 552
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "43cd477a5cfd23db7c2e33afed2459893bc90bc5",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
