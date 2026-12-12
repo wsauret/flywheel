@@ -1,0 +1,68 @@
+docs/architecture-intent/directories.md
+  h_4b47e9e4a8b456 89
+docs/architecture-intent/tools.md
+  h_4b47e9e4a8b456 279-284
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 557-560
+src/infra/platform/files/paths.ts
+  h_4b47e9e4a8b456 303-331,336-337
+src/orchestration/agent-runtime/background-execution/worktree-handover.ts
+  h_4b47e9e4a8b456 17,30,59-64,67,72-74,79-87
+src/orchestration/agent-runtime/loop/agent-loop.ts
+  h_4b47e9e4a8b456 36,105-106,313-314,521,746
+src/orchestration/agent-runtime/loop/closure/agent-loop-handoff.ts
+  h_4b47e9e4a8b456 55,69
+src/orchestration/agent-runtime/loop/nudges/cleanup-reminders.ts
+  h_4b47e9e4a8b456 1-74
+src/orchestration/agent-runtime/loop/nudges/scratch-reminder.ts
+  h_4b47e9e4a8b456 1-110
+src/orchestration/agent-runtime/loop/nudges/worktree-reminder.ts
+  h_4b47e9e4a8b456 4-10,17-19,21-35
+src/orchestration/agent-runtime/request/prompt/system-prompt.ts
+  h_4b47e9e4a8b456 74
+src/orchestration/agent-runtime/tools/bash/execution/shell-execution.ts
+  h_4b47e9e4a8b456 17-18
+src/orchestration/agent-runtime/tools/bash/git/created-worktrees.ts
+  h_4b47e9e4a8b456 3-5,8-9,15-22,25-31,43-57,64-65,67-68,78,81-98,100-102,104,106,108-111,116-132
+src/orchestration/agent-runtime/tools/bash/private-copy/bash-session-observation.ts
+  h_4b47e9e4a8b456 4
+src/orchestration/agent-runtime/tools/bash/search-shims.ts
+  h_4b47e9e4a8b456 24,419
+src/orchestration/agent-runtime/tools/bash/shell-environment.ts
+  h_4b47e9e4a8b456 6,55
+src/orchestration/agent-runtime/tools/definitions/workflow-staging.ts
+  h_4b47e9e4a8b456 8,15
+src/orchestration/modules/bash/definitions/skills/worktree-lifecycle/SKILL.md
+  h_4b47e9e4a8b456 8,33,37,41
+src/orchestration/session/conversation-records/conversation-resources.ts
+  h_4b47e9e4a8b456 2,23
+src/orchestration/session/persistence/storage/session-artifacts.ts
+  h_4b47e9e4a8b456 31,186-187,190,298,303
+tests/unit/orchestration/agent-runtime/background-execution/background-execution-owner.test.ts
+  h_4b47e9e4a8b456 23,678-679,683-712
+tests/unit/orchestration/agent-runtime/context/_loop-fixtures.ts
+  h_4b47e9e4a8b456 69,84
+tests/unit/orchestration/agent-runtime/context/loop-person-turn-surface.test.ts
+  h_4b47e9e4a8b456 32
+tests/unit/orchestration/agent-runtime/context/loop-planned-compaction.test.ts
+  h_4b47e9e4a8b456 600
+tests/unit/orchestration/agent-runtime/context/scratch-reminder.test.ts
+  h_4b47e9e4a8b456 1-140
+tests/unit/orchestration/agent-runtime/context/worktree-reminder.test.ts
+  h_4b47e9e4a8b456 7-8,95-161
+tests/unit/orchestration/agent-runtime/request/prompt/system-prompt-assembler.test.ts
+  h_4b47e9e4a8b456 117
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash.test.ts
+  h_4b47e9e4a8b456 307-308,316
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "5a5e8848bcb4b2f9bd462aefadd45fa0314836e8",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
