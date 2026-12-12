@@ -1,0 +1,86 @@
+docs/architecture-intent/providers.md
+  h_4b47e9e4a8b456 48-53
+docs/architecture-intent/sessions.md
+  h_4b47e9e4a8b456 113,225
+docs/product-intent/capabilities.md
+  h_4b47e9e4a8b456 57-60
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 27-31,623
+scripts/capability-terms.ts
+  h_4b47e9e4a8b456 85
+scripts/check-boundaries.ts
+  h_4b47e9e4a8b456 123,128
+scripts/check-diagnostics-registry.ts
+  h_4b47e9e4a8b456 226-235
+src/infra/diagnostics/diagnostics-registry.ts
+  h_4b47e9e4a8b456 238-243
+src/infra/substrate/output/tools/displays/artifact.ts
+  h_4b47e9e4a8b456 1-13
+src/infra/substrate/output/tools/tool-display-registry.ts
+  h_4b47e9e4a8b456 20,65,147-151
+src/orchestration/agent-runtime/loop/agent-loop.ts
+  h_4b47e9e4a8b456 240
+src/orchestration/agent-runtime/tools/sessions/process.ts
+  h_4b47e9e4a8b456 233,411
+src/orchestration/modules/provider-claude-agent-sdk/artifact/artifact-comment-text.ts
+  h_4b47e9e4a8b456 1-168
+src/orchestration/modules/provider-claude-agent-sdk/artifact/artifact-engine.ts
+  h_4b47e9e4a8b456 1-375
+src/orchestration/modules/provider-claude-agent-sdk/artifact/artifact-module.ts
+  h_4b47e9e4a8b456 1-82
+src/orchestration/modules/provider-claude-agent-sdk/artifact/artifact-results.ts
+  h_4b47e9e4a8b456 1-329
+src/orchestration/modules/provider-claude-agent-sdk/artifact/artifact-tool.ts
+  h_4b47e9e4a8b456 1-471
+src/orchestration/modules/provider-claude-agent-sdk/artifact/artifact-usage.ts
+  h_4b47e9e4a8b456 1-43
+src/orchestration/modules/provider-claude-agent-sdk/artifact/artifact-watch.ts
+  h_4b47e9e4a8b456 1-119
+src/orchestration/modules/provider-claude-agent-sdk/definitions/skills/claude-artifact/SKILL.md
+  h_4b47e9e4a8b456 1-41
+src/orchestration/modules/provider-claude-agent-sdk/definitions/skills/claude-artifact/references/page-design.md
+  h_4b47e9e4a8b456 1-828
+src/orchestration/modules/provider-claude-agent-sdk/engine/cli-environment.ts
+  h_4b47e9e4a8b456 176-195
+src/orchestration/modules/provider-claude-agent-sdk/engine/query-launcher.ts
+  h_4b47e9e4a8b456 569-589,591,594,599-600,602-603,606
+src/orchestration/modules/provider-claude-agent-sdk/module.ts
+  h_4b47e9e4a8b456 4,13,169,172-175
+src/orchestration/session/control/background-work/background-work-processes.ts
+  h_4b47e9e4a8b456 17-19,52
+src/orchestration/session/control/background-work/background-work-progress.ts
+  h_4b47e9e4a8b456 16
+src/orchestration/session/control/background-work/background-work-readiness.ts
+  h_4b47e9e4a8b456 4,16-19,26-29
+src/orchestration/session/control/background-work/background-work-types.ts
+  h_4b47e9e4a8b456 79-82,87-88
+src/orchestration/session/control/background-work/background-work.ts
+  h_4b47e9e4a8b456 30,109-115,223,326-328,334,369,673,698,723
+tests/fixtures/claude-artifact/engine-results.json
+  h_4b47e9e4a8b456 1-144
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 391,892-908
+tests/unit/orchestration/agent-runtime/context/loop-finite-wait.test.ts
+  h_4b47e9e4a8b456 351-352,357,359,362,429-446
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-exposure-contract.test.ts
+  h_4b47e9e4a8b456 33,58,106,122
+tests/unit/orchestration/modules/provider-claude-agent-sdk/artifact-watch.test.ts
+  h_4b47e9e4a8b456 1-216
+tests/unit/orchestration/modules/provider-claude-agent-sdk/artifact.test.ts
+  h_4b47e9e4a8b456 1-656
+tests/unit/orchestration/session/control/background-work/background-task-registry.test.ts
+  h_4b47e9e4a8b456 4,615-635
+tests/unit/workflows/built-in-skills.test.ts
+  h_4b47e9e4a8b456 31
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7e7311626138051c8a771cde03b6f5ed332cc05d",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
