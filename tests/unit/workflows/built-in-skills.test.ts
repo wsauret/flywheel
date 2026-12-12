@@ -46,6 +46,7 @@ const EXPECTED_IDS = [
   "mechanism-verification",
   "performance-review-principles",
   "plan-review",
+  "prompt-optimization",
   "research",
   "root-cause-analysis",
   "security-review-principles",

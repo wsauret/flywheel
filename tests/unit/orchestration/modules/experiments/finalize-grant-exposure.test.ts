@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test"
+import { join } from "node:path"
+import { shippedDefinitionBundles } from "../../../../../src/orchestration/module-contract/module-catalog.js"
 import { composeModuleRuntimes } from "../../../../../src/infra/definitions/modules/module-runtime.js"
 import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work.js"
 import type { ExternalSkillChildGrant } from "../../../../../src/orchestration/agent-runtime/tools/definitions/skill.js"
@@ -14,7 +16,10 @@ import { BUNDLED_SKILL_DIR } from "../../../../../src/workflows/skills/skill-sou
 import { loadSkillDefinitions } from "../../../../../src/workflows/skills/skills.js"
 import { testDirectories } from "../../../../helpers/directories.js"
 
-const SKILL_ROOTS = [{ authority: "bundled" as const, dir: BUNDLED_SKILL_DIR, reach: "global" as const, sourceKind: "agent" as const }]
+const SKILL_ROOTS = [
+  { authority: "bundled" as const, dir: BUNDLED_SKILL_DIR, reach: "global" as const, sourceKind: "agent" as const },
+  ...shippedDefinitionBundles().map(({ id, root }) => ({ authority: "bundled" as const, dir: join(root, "skills"), reach: "global" as const, sourceKind: "module" as const, bundle: id })),
+]
 const load = loadSkillDefinitions({ roots: SKILL_ROOTS })
 const revision = publishSkillRevision(1, load.skills, load.bundledCorpus)
 const { userDataRoot } = testDirectories(process.cwd())
@@ -90,10 +95,10 @@ describe("experiment finalizer child grant exposure", () => {
     expect(new Set(tools.map(advertised)).size).toBe(1)
   })
 
-  test("a chat runtime with the experiment surface grants experiment-finalize over the admitted revision", async () => {
+  test("a chat runtime grants the finalizer and optimizer over the admitted revision", async () => {
     const seen: SkillRegistryRevision[] = []
     const refused = await childRun(await skillTool({ experiments: chatExperimentsRuntime(seen) }), "ship")
-    expect(refused).toEqual({ outcome: "error", content: 'Child skill "ship" is not granted. Granted child skills: experiment-finalize.' })
+    expect(refused).toEqual({ outcome: "error", content: 'Child skill "ship" is not granted. Granted child skills: experiment-finalize, prompt-optimization.' })
     expect(seen).toEqual([revision])
   })
 
@@ -101,6 +106,7 @@ describe("experiment finalizer child grant exposure", () => {
     const seen: SkillRegistryRevision[] = []
     const tool = await skillTool({ experiments: chatExperimentsRuntime(seen), externalSkillChildGrant: workflowGrant })
     expect(await childRun(tool, "experiment-finalize")).toEqual({ outcome: "error", content: 'Child skill "experiment-finalize" is not granted. Granted child skills: captured-external-skill.' })
+    expect(await childRun(tool, "prompt-optimization")).toEqual({ outcome: "error", content: 'Child skill "prompt-optimization" is not granted. Granted child skills: captured-external-skill.' })
     expect(await childRun(tool, "captured-external-skill")).toEqual({ outcome: "error", content: "not launched in this test" })
     expect(seen).toEqual([])
   })

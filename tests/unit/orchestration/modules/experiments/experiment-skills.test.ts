@@ -1,6 +1,7 @@
 import { beforeAll, beforeEach, describe, expect, test } from "bun:test"
-import { readFileSync } from "node:fs"
-import { join } from "node:path"
+import { readFileSync, readdirSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { collectSkillPackageFiles } from "../../../../../scripts/build-manifest.js"
 import type { OwnedCommandResult, OwnedCommandRunner } from "../../../../../src/infra/owned-command.js"
 import type { ChildSessionRun } from "../../../../../src/orchestration/module-contract/module-seams.js"
 import { createSkillTool } from "../../../../../src/orchestration/agent-runtime/tools/definitions/skill.js"
@@ -161,7 +162,7 @@ describe("createFinalizeChildGrant", () => {
   /** A grant whose final tree already passed its audit, unless a test passes its own audits. */
   function grantWith(skill: SkillDefinition | undefined, run: OwnedCommandRunner, audits: ExperimentAudits = new Map([[HASH_B, { findings: [], overridden: [] }]]), snapshot?: ExperimentSnapshot, auditors: readonly ChildSessionRun[] = [], place: { readonly workDir?: string; readonly finalizations?: ExperimentFinalizations } = {}) {
     return createFinalizeChildGrant({
-      resolveSkill: (id) => (id === "experiment-finalize" ? skill : undefined),
+      resolveSkill: (id) => (id === skill?.id ? skill : undefined),
       scratchDir,
       workDir: place.workDir ?? "/work/tree",
       projectRoot: "/repo",
@@ -174,6 +175,52 @@ describe("createFinalizeChildGrant", () => {
       readChildRuns: async () => auditors,
     })
   }
+
+  const prepare = { skillId: "prompt-optimization", script: "prepare", input: {} }
+  const neverLaunch: OwnedCommandRunner = async () => { throw new Error("prepare must not execute a command") }
+
+  test("prepare stages a fresh, exact optimizer from both source and the release manifest", async () => {
+    const files = await collectSkillPackageFiles(EXPERIMENT_SKILLS)
+    const compiled = loadSkillDefinitions({ roots: [{
+      authority: "bundled", dir: scratchDir, reach: "global", sourceKind: "module",
+      bundle: "experiments", manifest: Object.entries(files),
+    }] })
+    const original = readFileSync(join(EXPERIMENT_SKILLS, prepare.skillId, "optimize.py"))
+    const paths = new Set<string>()
+    for (const catalog of [load, compiled]) {
+      const skill = catalog.skills.get(prepare.skillId)
+      const grant = grantWith(skill, neverLaunch)
+      expect(grant.skillIds).toContain(prepare.skillId)
+      const { output } = await grant.run(prepare)
+      if (!output || typeof output !== "object" || !("path" in output) || typeof output.path !== "string") throw new Error("Missing driver path")
+      expect(dirname(dirname(output.path))).toBe(scratchDir)
+      expect(readFileSync(output.path)).toEqual(original)
+      paths.add(output.path)
+    }
+    expect(paths.size).toBe(2)
+  })
+
+  test("prepare refuses another script, nonempty or invalid inputs and untrusted or missing bytes before writing", async () => {
+    const skill = load.skills.get(prepare.skillId)!
+    const grant = grantWith(skill, neverLaunch)
+    await expect(grant.run({ ...prepare, script: "optimize.py" })).rejects.toThrow("prepare")
+    for (const input of [{ path: "custom" }, null, [], ""]) {
+      await expect(grant.run({ ...prepare, input })).rejects.toThrow("empty object")
+    }
+    if (skill.source.kind !== "filesystem") throw new Error("Expected the development package")
+    const external = { ...skill, source: { ...skill.source, authority: "external" as const } }
+    for (const unavailable of [undefined, external, { ...skill, modelInvocable: false }]) {
+      const denied = grantWith(unavailable, neverLaunch)
+      expect(denied.skillIds).not.toContain(prepare.skillId)
+      await expect(denied.run(prepare)).rejects.toThrow("not installed")
+    }
+    const manifest = manifestSourced(skill)
+    if (manifest.source.kind !== "manifest") throw new Error("Expected the release package")
+    const files = new Map(manifest.source.files).set("optimize.py", "changed")
+    const tampered = { ...manifest, source: { ...manifest.source, files } }
+    await expect(grantWith(tampered, neverLaunch).run(prepare)).rejects.toThrow("changed after admission")
+    expect(readdirSync(scratchDir)).toEqual([])
+  })
 
   async function expectMaterializedRun(skill: SkillDefinition) {
     const calls: Array<{ command: readonly string[]; options: Parameters<OwnedCommandRunner>[1] }> = []

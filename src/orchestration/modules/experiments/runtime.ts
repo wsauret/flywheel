@@ -40,7 +40,7 @@ export interface ExperimentsRuntime {
   }
   readonly operation: ExperimentOperation
   /** The grant is a factory over the request's admitted skill revision so the
-   *  finalizer script bytes come from the same revision the skill tool loads
+   *  finalizer and optimizer bytes come from the same revision the skill tool loads
    *  from. It is the fallback child grant: an attempt-bounded workflow grant
    *  takes precedence when the request carries one. */
   readonly finalizeGrant: (revision: SkillRegistryRevision) => ExternalSkillChildGrant

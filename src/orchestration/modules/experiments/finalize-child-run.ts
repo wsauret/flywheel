@@ -1,6 +1,7 @@
 import { Schema } from "effect"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { isRecord } from "../../../infra/guards/record.js"
 import type { OwnedCommandResult, OwnedCommandRunner } from "../../../infra/owned-command.js"
 import { readManifestPackage, readSkillPackageFiles } from "../../../workflows/skills/skill-context.js"
 import type { SkillDefinition } from "../../../workflows/skills/skill-schema.js"
@@ -12,6 +13,8 @@ import type { ExperimentSnapshot } from "./state/projection.js"
 import { CHARTER_SECTIONS, EXPERIMENT_CHARTER_PATH, parseCharterApproval, type CharterApproval } from "./charter.js"
 
 const FINALIZE_SKILL_ID = "experiment-finalize"
+const OPTIMIZER_SKILL_ID = "prompt-optimization"
+const OPTIMIZER_SCRIPT = "optimize.py"
 const FINALIZE_SCRIPT = "finalize.sh"
 /** Host-run, not a package file: Flywheel itself reruns the recorded commands,
  *  so no agent supplies the command or reports its result. */
@@ -141,7 +144,8 @@ export interface FinalizeChildRunDeps {
   readonly readChildRuns: () => Promise<readonly ChildSessionRun[]>
 }
 
-/** The bundled child-run grant of `experiment-finalize`. `auditor-brief`
+/** The experiments grant also stages the admitted optimizer in fresh session
+ *  scratch. Only the finalizer can run commands. Its `auditor-brief`
  *  takes the newest kept commit and answers the exact brief of its auditor.
  *  `audit` takes the same commit, reads the findings of every completed
  *  read-only review that this session dispatched with that brief, refuses
@@ -158,13 +162,23 @@ export interface FinalizeChildRunDeps {
  *  exit or a timeout is reported as an error that carries the script's own
  *  output. */
 export function createFinalizeChildGrant(deps: FinalizeChildRunDeps): ExternalSkillChildGrant {
+  const canPrepare = bundledSkill(deps, OPTIMIZER_SKILL_ID) !== undefined
   const run = async (request: ExternalSkillChildRunInput, progress?: (text: string) => void): Promise<ExternalSkillChildRunResult> => {
+    if (request.skillId === OPTIMIZER_SKILL_ID) {
+      if (request.script !== "prepare") throw new Error(`Child skill "${OPTIMIZER_SKILL_ID}" grants only "prepare"`)
+      if (!isRecord(request.input) || Object.keys(request.input).length) throw new Error("prepare expects an empty object")
+      const script = admittedPackageFile(deps, OPTIMIZER_SKILL_ID, OPTIMIZER_SCRIPT)
+      mkdirSync(deps.scratchDir, { recursive: true })
+      const path = join(mkdtempSync(join(deps.scratchDir, `${OPTIMIZER_SKILL_ID}-`)), OPTIMIZER_SCRIPT)
+      writeFileSync(path, script, { mode: 0o600, flag: "wx" })
+      return { skillId: request.skillId, output: { path } }
+    }
     if (request.skillId !== FINALIZE_SKILL_ID) throw new Error(`Child skill "${request.skillId}" is not granted`)
     const report = progressReport(progress)
     if (request.script === BRIEF_SCRIPT || request.script === AUDIT_SCRIPT) {
       const { final_commit: commit } = decodeAudit(request.input)
       const experiment = await newestKept(deps, commit)
-      const brief = auditorBrief(admittedPackageFile(deps.resolveSkill(FINALIZE_SKILL_ID), GAMING_AUDIT), commit, experiment.worktree?.baseCommit ?? null, await committedApproval(deps, commit))
+      const brief = auditorBrief(admittedPackageFile(deps, FINALIZE_SKILL_ID, GAMING_AUDIT), commit, experiment.worktree?.baseCommit ?? null, await committedApproval(deps, commit))
       if (request.script === BRIEF_SCRIPT) return { skillId: FINALIZE_SKILL_ID, output: { final_commit: commit, brief } }
       return runAudit(deps, experiment, commit, await reviewFindings(deps, brief), report)
     }
@@ -178,7 +192,7 @@ export function createFinalizeChildGrant(deps: FinalizeChildRunDeps): ExternalSk
       throw new Error(`No branch is created while an audit finding stands. Show the person each finding; only the person can override them, with /experiment override.\n${standing.map((finding) => `- ${finding}`).join("\n")}`)
     }
     await report("Checking that the groups rebuild the audited tree", () => requireUnionMatches(deps, groups))
-    const script = admittedPackageFile(deps.resolveSkill(FINALIZE_SKILL_ID), FINALIZE_SCRIPT)
+    const script = admittedPackageFile(deps, FINALIZE_SKILL_ID, FINALIZE_SCRIPT)
 
     const dir = join(deps.scratchDir, FINALIZE_SKILL_ID)
     mkdirSync(dir, { recursive: true })
@@ -202,7 +216,7 @@ export function createFinalizeChildGrant(deps: FinalizeChildRunDeps): ExternalSk
     }
     return { skillId: FINALIZE_SKILL_ID, output: { exitCode: 0, stdout: result.stdout, stderr: result.stderr } }
   }
-  return { skillIds: Object.freeze([FINALIZE_SKILL_ID]), run }
+  return { skillIds: Object.freeze(canPrepare ? [FINALIZE_SKILL_ID, OPTIMIZER_SKILL_ID] : [FINALIZE_SKILL_ID]), run }
 }
 
 type Report = <T>(step: string, work: () => Promise<T>) => Promise<T>
@@ -423,20 +437,26 @@ function reviewText(result: string): string {
   return result
 }
 
+function bundledSkill(deps: FinalizeChildRunDeps, id: string): SkillDefinition | undefined {
+  const skill = deps.resolveSkill(id)
+  return skill?.modelInvocable && skill.source.authority === "bundled" ? skill : undefined
+}
+
 /** Exact file text from the bundled package, identity-verified against the
  *  revision so a package edited after admission cannot execute or brief. */
-function admittedPackageFile(skill: SkillDefinition | undefined, path: string): string {
-  if (!skill || skill.source.authority !== "bundled") throw new Error(`Bundled skill "${FINALIZE_SKILL_ID}" is not installed`)
+function admittedPackageFile(deps: FinalizeChildRunDeps, id: string, path: string): string {
+  const skill = bundledSkill(deps, id)
+  if (!skill) throw new Error(`Bundled skill "${id}" is not installed`)
   if (!skill.resources.some((resource) => resource.path === path)) {
-    throw new Error(`Bundled skill "${FINALIZE_SKILL_ID}" does not declare "${path}"`)
+    throw new Error(`Bundled skill "${id}" does not declare "${path}"`)
   }
   const files = skill.source.kind === "manifest" ? skill.source.files : readSkillPackageFiles(skill.source, "bundled")
-  if (!files) throw new Error(`Bundled skill "${FINALIZE_SKILL_ID}" is missing from its package directory`)
+  if (!files) throw new Error(`Bundled skill "${id}" is missing from its package directory`)
   const identity = readManifestPackage(files).identity
   if (identity.sha256 !== skill.packageIdentity.sha256 || identity.bytes !== skill.packageIdentity.bytes) {
-    throw new Error(`Bundled skill "${FINALIZE_SKILL_ID}" changed after admission`)
+    throw new Error(`Bundled skill "${id}" changed after admission`)
   }
   const file = files.get(path)
-  if (file === undefined) throw new Error(`Bundled skill "${FINALIZE_SKILL_ID}" is missing "${path}"`)
+  if (file === undefined) throw new Error(`Bundled skill "${id}" is missing "${path}"`)
   return file
 }

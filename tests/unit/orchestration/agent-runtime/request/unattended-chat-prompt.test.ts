@@ -278,8 +278,9 @@ describe("system prompt of an unattended chat", () => {
 
     expect(unattended.tools).toContain("skill");
     for (const id of ["test-driven-development", "systematic-debugging", "root-cause-analysis", "verification", "implementation"]) expect(unattendedSkills).toContain(id);
-    for (const id of ["design", "experiment-charter", "experiment-finalize", "ship"]) expect(unattendedSkills).not.toContain(id);
-    expect(chatSkills.filter((id) => !unattendedSkills.includes(id))).toEqual(["design", "experiment-charter", "experiment-finalize"]);
+    const attended = ["design", "experiment-charter", "experiment-finalize", "prompt-optimization"];
+    for (const id of [...attended, "ship"]) expect(unattendedSkills).not.toContain(id);
+    expect(chatSkills.filter((id) => !unattendedSkills.includes(id))).toEqual(attended);
     expect(chatSkills).not.toContain("ship");
   });
 

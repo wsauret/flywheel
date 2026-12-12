@@ -162,6 +162,10 @@ A subagent, reviewer, or workflow agent that starts while its parent's design in
 
 Flywheel uses limited memory selectively for durable cross-session understanding of the user and their working context. Session working notes remain separate. Agents maintain shared repository guidance in applicable project instructions rather than duplicating it in memory.
 
+## PI-AGENT-163: Prompt optimization starts from a goal in chat
+
+When a person asks to optimize prompts, Flywheel prepares a reusable runner and scorer for their project. It checks the setup without model spend and asks for approval of the evaluation, data use, and budget before a live search. It compares the best candidate with the original on reserved examples, reports quality, cost, latency, and repeat variation separately, and leaves the prompt unchanged for review.
+
 ## PI-AGENT-012: Experiment loops start from an approved charter
 
 The experiment design command takes a goal in one sentence, and the transcript shows the goal as the first user message after the command's divider. The agent drafts the whole charter, with the goal word for word: objective, metrics, hard gates, anti-gaming rules, scope, protected and sealed paths, commands, baseline, and search strategy. It writes the measure and checks scripts and proves that the measure command emits the declared metrics. The charter and its scripts are user-owned repository files. An experiment loop cannot start without a complete charter whose primary metric has been produced at least once.

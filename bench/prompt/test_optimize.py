@@ -124,12 +124,18 @@ class SearchTest(unittest.TestCase):
         self.assertFalse(self.calls)
 
 
-@unittest.skipIf(os.name == 'nt', 'Uses a POSIX executable script')
 class ExternalTest(unittest.TestCase):
     def test_standalone_adapter(self):
+        self.check_adapter('offline adapter.py')
+
+    @unittest.skipIf(os.name == 'nt', 'Uses a POSIX executable script')
+    def test_executable_adapter(self):
+        self.check_adapter('offline adapter')
+
+    def check_adapter(self, filename):
         with tempfile.TemporaryDirectory() as directory:
             project = Path(directory).resolve()
-            adapter = project / 'offline adapter'
+            adapter = project / filename
             adapter.write_text(f'#!{sys.executable}\n' + """
 import json, os, sys
 from pathlib import Path
@@ -145,7 +151,8 @@ else:
     response.update(score=int(request['candidate']['extract'] == 'new'), feedback='missing field')
 Path(sys.argv[2]).write_text(json.dumps(response))
 """, encoding='utf-8')
-            adapter.chmod(0o700)
+            if not adapter.suffix:
+                adapter.chmod(0o700)
             with chdir(project), patch.dict(os.environ, FLYWHEEL_AUTH_PROFILE='offline'):
                 args = ['run', '--adapter', adapter.name, '--results', 'private samples', '--search-calls', '13']
                 with self.assertRaises(SystemExit):
