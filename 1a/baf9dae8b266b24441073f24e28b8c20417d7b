@@ -1,0 +1,32 @@
+src/cli/index.ts
+  h_4b47e9e4a8b456 4,35-36,41-46
+src/infra/diagnostics/diagnostics-registry.ts
+  h_4b47e9e4a8b456 78-80
+src/infra/platform/browser-handoff.ts
+  h_4b47e9e4a8b456 1-71
+src/infra/platform/executable-roles.ts
+  h_4b47e9e4a8b456 14-28,30,33-41
+src/infra/providers/claude-engine.ts
+  h_4b47e9e4a8b456 81-83,98
+src/infra/providers/llm/access/access-provider.ts
+  h_4b47e9e4a8b456 129-131
+src/orchestration/modules/provider-claude-agent-sdk/login/cli-login.ts
+  h_4b47e9e4a8b456 9-11,290-316,319-322,329-333,338,373
+tests/unit/infra/platform/browser-handoff.test.ts
+  h_4b47e9e4a8b456 1-63
+tests/unit/infra/platform/executable-roles.test.ts
+  h_4b47e9e4a8b456 2,14-20
+tests/unit/orchestration/modules/provider-claude-agent-sdk/login/cli-login.test.ts
+  h_4b47e9e4a8b456 4-6,23,73-75,122,290,295-297,300-305,308-349
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "1abaf9dae8b266b24441073f24e28b8c20417d7b",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
