@@ -1,0 +1,48 @@
+src/cli/commands/auth.ts
+  h_4b47e9e4a8b456 174-177
+src/cli/commands/font.ts
+  h_4b47e9e4a8b456 23-26
+src/cli/commands/headless-snapshot-auth.ts
+  h_4b47e9e4a8b456 37-40
+src/cli/commands/kill.ts
+  h_4b47e9e4a8b456 37,346-347
+src/cli/commands/web.ts
+  h_4b47e9e4a8b456 10,46
+src/cli/events/event-evidence.ts
+  h_4b47e9e4a8b456 9
+src/cli/subcommands.ts
+  h_4b47e9e4a8b456 23,28-31,34-36,39-48,52-56,70-76,79,81-82,86-92,94-99,101-106,110-117,219,234,297-298,302-303,305
+src/orchestration/module-contract/cli-contribution.ts
+  h_4b47e9e4a8b456 55-60,71-72
+src/orchestration/modules/development/cli/cache-report.ts
+  h_4b47e9e4a8b456 35
+src/orchestration/modules/development/cli/claude-sdk.ts
+  h_4b47e9e4a8b456 87,89-92
+src/orchestration/modules/development/cli/efficiency.ts
+  h_4b47e9e4a8b456 32
+src/orchestration/modules/development/cli/minimal-agent.ts
+  h_4b47e9e4a8b456 7,17,19-22,31
+src/orchestration/modules/learning.ts
+  h_4b47e9e4a8b456 138
+src/orchestration/modules/remote/cli/machines.ts
+  h_4b47e9e4a8b456 27
+src/orchestration/modules/remote/cli/registration.ts
+  h_4b47e9e4a8b456 29-30
+tests/unit/cli/module-nouns.test.ts
+  h_4b47e9e4a8b456 135-157
+tests/unit/cli/subcommand-help.test.ts
+  h_4b47e9e4a8b456 1-155
+tests/unit/orchestration/modules/remote/machine-setup.test.ts
+  h_4b47e9e4a8b456 370-376
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "c2a42a03400a38b5b7c4919a6507bc5bf47be62c",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
