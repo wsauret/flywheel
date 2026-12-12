@@ -1,0 +1,1 @@
+Our bisection report drops cost and latency when I narrow it to a revision. Fix report in index.ts. Return one row per matching trial, in input order, with task, quality, costUsd and latencyMs. Keep each measurement separate and unchanged. Use null for missing measurements, not for zero. Keep the existing revision filter and omit revision from the rows.

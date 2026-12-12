@@ -1,0 +1,10 @@
+{
+  "kind": "native",
+  "id": "preserve-terms",
+  "stratum": "small",
+  "family": "copy-editing",
+  "split": "evaluation",
+  "timeoutMinutes": 15,
+  "instruction": "instruction.txt",
+  "native": { "command": ["bun", "adapter.ts"], "timeoutMs": 60000 }
+}

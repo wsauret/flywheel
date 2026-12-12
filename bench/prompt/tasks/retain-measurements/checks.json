@@ -1,0 +1,6 @@
+{
+  "hidden.test.ts > retain separate measurements": "core",
+  "hidden.test.ts > keep zeros": "serious",
+  "hidden.test.ts > distinguish missing measurements independently": "serious",
+  "hidden.test.ts > filter before reporting repeated trials in order": "core"
+}

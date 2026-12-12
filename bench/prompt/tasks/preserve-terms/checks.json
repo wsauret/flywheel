@@ -1,0 +1,6 @@
+{
+  "hidden.test.ts > keep every protected word": "core",
+  "hidden.test.ts > keep phrases but simplify outside them": "core",
+  "hidden.test.ts > respect case and whole word boundaries": "serious",
+  "hidden.test.ts > protect overlapping expressions": "serious"
+}
