@@ -1,0 +1,144 @@
+.gitignore
+  h_4b47e9e4a8b456 91
+THIRD-PARTY-LICENSES.txt
+  h_4b47e9e4a8b456 10808-56443
+THIRD-PARTY-NOTICES.md
+  h_4b47e9e4a8b456 45,91-99
+docs/privacy.md
+  h_4b47e9e4a8b456 65-66
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 581-584
+docs/product-intent/capabilities.md
+  h_4b47e9e4a8b456 61-68
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 95
+package.json
+  h_4b47e9e4a8b456 106
+scripts/automation-assets.ts
+  h_4b47e9e4a8b456 1-118
+scripts/automation-pin.json
+  h_4b47e9e4a8b456 1-210
+scripts/build-agent-desktop-linux.ts
+  h_4b47e9e4a8b456 1-70
+scripts/build-binary.ts
+  h_4b47e9e4a8b456 32,272-273,301
+scripts/capability-terms.ts
+  h_4b47e9e4a8b456 74
+scripts/generate-third-party-licenses.ts
+  h_4b47e9e4a8b456 390-410,450-454
+src/infra/platform/native-assets.ts
+  h_4b47e9e4a8b456 1,3-4,92-118
+src/infra/substrate/output/tools/displays/computer.ts
+  h_4b47e9e4a8b456 1-12
+src/infra/substrate/output/tools/tool-display-registry.ts
+  h_4b47e9e4a8b456 25,61
+src/infra/update/distribution/automation-pin.ts
+  h_4b47e9e4a8b456 1-83
+src/infra/update/distribution/source-snapshot-content.ts
+  h_4b47e9e4a8b456 12,17,43,110,114-115,119-128,130,136-167,197,204,224,243-244,289,292,295
+src/infra/update/distribution/source-snapshot.ts
+  h_4b47e9e4a8b456 487
+src/orchestration/agent-runtime/loop/tool-calls/agent-loop-tools.ts
+  h_4b47e9e4a8b456 27
+src/orchestration/agent-runtime/tools/bash/shell-environment.ts
+  h_4b47e9e4a8b456 7,29-30,93
+src/orchestration/agent-runtime/tools/dispatch/short-form.ts
+  h_4b47e9e4a8b456 26-27,35,61
+src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.ts
+  h_4b47e9e4a8b456 314-316
+src/orchestration/agent-runtime/tools/read/image-resize.ts
+  h_4b47e9e4a8b456 136-140,144,146,170,187,206,209,213
+src/orchestration/agent-runtime/tools/results/truncation.ts
+  h_4b47e9e4a8b456 33-35
+src/orchestration/modules.ts
+  h_4b47e9e4a8b456 12,37,58
+src/orchestration/modules/bash/definitions/skills/agent-browser/SKILL.md
+  h_4b47e9e4a8b456 1-65
+src/orchestration/modules/computer-use/actions.ts
+  h_4b47e9e4a8b456 1-158
+src/orchestration/modules/computer-use/desktop.ts
+  h_4b47e9e4a8b456 1-63
+src/orchestration/modules/computer-use/module.ts
+  h_4b47e9e4a8b456 1-43
+src/orchestration/modules/computer-use/output.ts
+  h_4b47e9e4a8b456 1-199
+src/orchestration/modules/computer-use/tool.ts
+  h_4b47e9e4a8b456 1-44
+src/orchestration/modules/development/definitions/skills/webview-uat/SKILL.md
+  h_4b47e9e4a8b456 17,19-23
+src/protocol/runtime/module-ids.ts
+  h_4b47e9e4a8b456 31
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 945-983,1232,1278
+tests/unit/infra/substrate/output/tools/tool-contracts-registry.test.ts
+  h_4b47e9e4a8b456 240-247
+tests/unit/orchestration/agent-runtime/request/request-tool-surface.test.ts
+  h_4b47e9e4a8b456 630
+tests/unit/orchestration/agent-runtime/request/shared-tree.test.ts
+  h_4b47e9e4a8b456 251-252
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash-environment.test.ts
+  h_4b47e9e4a8b456 8,13,147-149,152-158,202,219-221,225-230,232-233,236,244,271
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash.test.ts
+  h_4b47e9e4a8b456 18,618,629
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-exposure-contract.test.ts
+  h_4b47e9e4a8b456 33,59,108,125
+tests/unit/orchestration/app-service/headless/headless-host-registration.test.ts
+  h_4b47e9e4a8b456 26
+tests/unit/orchestration/config/config-module-settings-persistence.test.ts
+  h_4b47e9e4a8b456 122,126,321,325,361-362,396,475
+tests/unit/orchestration/config/policy/module-policy.test.ts
+  h_4b47e9e4a8b456 289
+tests/unit/orchestration/module-contract/module-complete-off.test.ts
+  h_4b47e9e4a8b456 75
+tests/unit/orchestration/modules/computer-use/actions.test.ts
+  h_4b47e9e4a8b456 1-86
+tests/unit/orchestration/modules/computer-use/desktop.test.ts
+  h_4b47e9e4a8b456 1-241
+tests/unit/orchestration/modules/computer-use/module.test.ts
+  h_4b47e9e4a8b456 1-99
+tests/unit/scripts/automation-assets.test.ts
+  h_4b47e9e4a8b456 1-145
+tests/unit/scripts/legal-payload.test.ts
+  h_4b47e9e4a8b456 3,7,13,191-202
+tests/unit/tui/modals/modal-copy-budgets.test.ts
+  h_4b47e9e4a8b456 63
+tests/unit/tui/modals/settings/settings-modal-render.test.tsx
+  h_4b47e9e4a8b456 15,27,145,147-152,154-165
+tests/unit/workflows/built-in-skills.test.ts
+  h_4b47e9e4a8b456 4,10,16,33,115-138
+third-party/agent-desktop/linux.json
+  h_4b47e9e4a8b456 1-22
+third-party/reviewed/runtime/agent-browser-0.45.0/BROWSER-NOTICES.txt
+  h_4b47e9e4a8b456 1-507
+third-party/reviewed/runtime/agent-browser-0.45.0/Cargo.lock
+  h_4b47e9e4a8b456 1-3209
+third-party/reviewed/runtime/agent-browser-0.45.0/DASHBOARD-LICENSES.txt
+  h_4b47e9e4a8b456 1-10374
+third-party/reviewed/runtime/agent-browser-0.45.0/LICENSE
+  h_4b47e9e4a8b456 1-201
+third-party/reviewed/runtime/agent-browser-0.45.0/RUST-NOTICES.txt
+  h_4b47e9e4a8b456 1-5509
+third-party/reviewed/runtime/agent-browser-0.45.0/THIRD-PARTY-LICENSES.txt
+  h_4b47e9e4a8b456 1-18034
+third-party/reviewed/runtime/agent-desktop-1.4.1/Cargo.lock
+  h_4b47e9e4a8b456 1-1757
+third-party/reviewed/runtime/agent-desktop-1.4.1/LICENSE
+  h_4b47e9e4a8b456 1-202
+third-party/reviewed/runtime/agent-desktop-1.4.1/RUST-NOTICES.txt
+  h_4b47e9e4a8b456 1-1976
+third-party/reviewed/runtime/agent-desktop-1.4.1/THIRD-PARTY-LICENSES.txt
+  h_4b47e9e4a8b456 1-8607
+third-party/reviewed/runtime/musl-COPYRIGHT
+  h_4b47e9e4a8b456 1-193
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d9dbf6fc17cab60e9551724e919bf2bf873a2635",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
