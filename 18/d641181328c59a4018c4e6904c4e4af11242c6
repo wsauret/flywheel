@@ -1,0 +1,20 @@
+src/orchestration/app-service/account/installation/account-service-installation.ts
+  h_4b47e9e4a8b456 113,121,123-124,126,155-171
+src/orchestration/app-service/account/installation/account-service-systemd.ts
+  h_4b47e9e4a8b456 11-13,30,115-123,125-126,135-141,150-151,155,160-161,178-181,185,195-216
+tests/unit/orchestration/app-service/account-service-linger.test.ts
+  h_4b47e9e4a8b456 4-5,117-139
+tests/unit/orchestration/app-service/account/installation/account-service-installation.test.ts
+  h_4b47e9e4a8b456 3,258-272,440
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "18d641181328c59a4018c4e6904c4e4af11242c6",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
