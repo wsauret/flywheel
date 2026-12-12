@@ -3,6 +3,7 @@ import { LlmToolOutputPartSchema } from "../../../infra/providers/llm/tool-outpu
 import { MutationEvidenceResultDetailsSchema } from "../../../infra/substrate/runtime-facts/runtime-mutation-evidence.js";
 import { TOOL_OUTCOME_VALUES } from "../../../infra/substrate/runtime-facts/tool-outcome.js";
 import { StoredImagePartSchema } from "../../../infra/substrate/stored-images.js";
+import { ToolStateReferenceSchema } from "../../../infra/substrate/session-content-schema.js";
 
 /** Inline mutation evidence written before 2026-10-16 is normalized at the family recovery boundary. Remove this conversion after 2027-04-16. */
 export const UnversionedFinalizedToolResultCheckpointSchema = Schema.Struct({
@@ -45,6 +46,8 @@ export const FinalizedToolResultCheckpointSchema = Schema.Struct({
   /** The directory that the call moved its chat to (ARCH-DIRECTORIES-027), so that recovery records the move with
    *  the result. Absent for every other call and in cells written before 2026-12-04. */
   executionDirectory: Schema.optionalKey(Schema.NonEmptyString),
+  /** Absent for a result with no private change, including all earlier cells. */
+  toolState: Schema.optionalKey(ToolStateReferenceSchema),
 });
 
 /** Version 3 holds each image as a reference to its bytes in the session

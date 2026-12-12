@@ -1,17 +1,20 @@
 import { describe, expect, it } from "bun:test";
 import { composeModuleRuntimes, NO_MODULE_RUNTIMES } from "../../../../../src/infra/definitions/modules/module-runtime.js";
+import type { ModuleId } from "../../../../../src/protocol/runtime/module-ids.js";
 import { createRequestToolSurface } from "../../../../../src/orchestration/agent-runtime/request/request-tool-surface.js";
 import { createNestedToolDispatchBatch } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.js";
 import { createToolConcurrencyGate } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-concurrency-gate.js";
-import { planToolExposure } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.js";
+import { callerToolGrant, planToolExposure } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.js";
+import { composeFirstPartyModules } from "../../../../../src/orchestration/module-contract/module-composition.js";
 import type { McpToolHit } from "../../../../../src/orchestration/modules/mcp/connection.js";
 import type { McpPorts } from "../../../../../src/orchestration/modules/mcp/manager-types.js";
-import { codeModeRuntimeOver, codeModeServices } from "../../../../helpers/code-mode-worker.js";
+import { codeModeRuntimeOver, InProcessInvocationWorker, workerLog } from "../../../../helpers/code-mode-worker.js";
 import { mcpRuntimeOver } from "../../../../helpers/mcp.js";
 import { testCapabilityModules, testKernelToolDeps, testRuntimeConfigCapture, plannedRequest } from "../../../../helpers/request-tool-surface.js";
 import { dispatchedToolContext } from "../../../../helpers/dispatched-tool-context.js";
+import { codeToolFixtures } from "./_code-tool-fixtures.js";
 
-const codeModeService = codeModeServices();
+const { codeModeService, fixture } = codeToolFixtures();
 const hit: McpToolHit = { server: "work", name: "lookup", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } };
 
 /** Ports whose server is in one state: ready answers the call, the others refuse the way the manager does. */
@@ -103,9 +106,42 @@ describe("code namespaced MCP", () => {
     expect(planned.eligibleTools.get("work.lookup")?.isConcurrencySafe).toBe(true);
   });
 
-  it("Plans at one MCP tools generation prepare the catalog once, and a new generation names its new namespace", async () => {
-    // Catalog preparation renders each tool's input properties, so the reads
-    // of one tool's properties count the plans that prepared it.
+  it("reuses a guest across tree grants without showing refused paths or changing the provider's tools", async () => {
+    const guests = workerLog(() => new InProcessInvocationWorker());
+    const service = codeModeService({ openWorker: guests.openWorker });
+    const { context } = fixture([], {}, service);
+    const modules = composeModuleRuntimes([["mcp", mcpRuntimeOver(ports())], ["code-mode", codeModeRuntimeOver(service)]]);
+    const kernel = testKernelToolDeps({ treeHosted: true, unattendedTree: true, fileEditContract: "apply_patch" });
+    const selected = new Set(["code", "edit", "search"]);
+    const discover = async (grants: string[], disabled: ModuleId[] = []) => {
+      const planned = await planToolExposure({ kernel, modules, selected, granted: callerToolGrant(grants), live: composeFirstPartyModules(undefined, disabled) });
+      const code = planned.tools.get("code");
+      if (!code) throw new Error("missing code tool");
+      const result = await code.execute({ input: `
+        const items = searchCatalog({ includeNative: true }).items;
+        return { names: Object.keys(tools).sort(), paths: items.map(item => item.path), search: items.find(item => item.path === "tools.search")?.signature };
+      ` }, context);
+      expect(result.outcome).toBe("ok");
+      return { wire: [code.description, code.wire], found: JSON.parse(String(result.content)) };
+    };
+    const full = await discover([...selected]);
+    expect(full.found).toEqual({
+      names: ["apply_patch", "edit", "search", "work"],
+      paths: ["tools.apply_patch", "tools.edit", "tools.search", "tools.work.lookup"],
+      search: expect.stringContaining("pattern: string; path?: string;"),
+    });
+    const limited = await discover(["code"]);
+    expect(limited.wire).toEqual(full.wire);
+    expect(limited.found).toEqual({ names: ["work"], paths: ["tools.work.lookup"] });
+    expect(await discover(["code"])).toEqual(limited);
+    expect(await discover(["code"], ["mcp"])).toEqual({ wire: full.wire, found: { names: [], paths: [] } });
+    expect(await discover([...selected])).toEqual(full);
+    expect(guests.opened).toHaveLength(1);
+    const starts = guests.opened[0]?.hostMessages.filter(message => message.type === "start");
+    expect(starts?.map(message => message.descriptors !== undefined)).toEqual([true, true, false, true, true]);
+  });
+
+  it("planning names each generation's namespaces without reading individual tool fields", async () => {
     let reads = 0;
     const counted: McpToolHit = { ...hit, inputSchema: { type: "object", get properties() { reads++; return {}; } } };
     let hits = [counted];
@@ -113,19 +149,16 @@ describe("code namespaced MCP", () => {
     const mcp = mcpRuntimeOver({ ...ports(), servers: () => [...new Set(hits.map((entry) => entry.server))], tools: () => hits, toolsGeneration: () => generation });
     const code = codeModeRuntimeOver(codeModeService());
     const contract = async () => {
-      const before = reads;
       const planned = await planToolExposure({ kernel: testKernelToolDeps({ userDataRoot: process.cwd() }), modules: composeModuleRuntimes([["mcp", mcp], ["code-mode", code]]) });
-      return { text: planned.tools.get("code")?.description, reads: reads - before };
+      return planned.tools.get("code")?.description;
     };
     const first = await contract();
-    const held = await contract();
-    expect(held.text).toBe(first.text);
-    expect(held.reads).toBeLessThan(first.reads);
+    expect(first).toEndWith("## Namespaces\n\n- work");
+    expect(await contract()).toBe(first);
     hits = [counted, { ...hit, server: "other" }];
     generation = 1;
-    const next = await contract();
-    expect(next.reads).toBe(first.reads);
-    expect(next.text).toContain("## Namespaces\n\n- other\n- work");
+    expect(await contract()).toEndWith("## Namespaces\n\n- other\n- work");
+    expect(reads).toBe(0);
   });
 
   it("returns stable authentication and failed-server values without credentials", async () => {

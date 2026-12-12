@@ -75,15 +75,15 @@ export function callerToolGrant(tools: readonly string[], withheld?: readonly st
 }
 
 export interface ToolExposurePlan {
-  /** Provider-visible name to its exact registration id. */
+  /** Eligible name, including script-only names, to its exact registration id. */
   registrationIds: ReadonlyMap<string, string>;
-  /** Provider-visible name to the tool its registration serves. */
+  /** Eligible name to the tool its registration serves, with direct names before their siblings. */
   registrationIdentities: ReadonlyMap<string, string>;
   /** Canonical post-capability and post-allowlist set for this request. */
   eligibleTools: ReadonlyMap<string, RuntimeTool>;
-  /** Provider-visible projection. Exclusive code-mode entries are absent. */
+  /** Provider-visible projection. Script-only registrations and external tools are absent. */
   tools: ReadonlyMap<string, RuntimeTool>;
-  /** Tools rejected before either provider or code-mode projection. */
+  /** Reasons for omissions from the provider surface or a named script path. */
   omitted: ReadonlyArray<{ name: string; reason: string }>;
   /** Provider-visible names of `tools` whose call this agent may make: every
    *  planned tool that is neither ungranted nor unusable. The one source of
@@ -143,6 +143,7 @@ export async function planToolExposure(input: ToolExposureInput): Promise<ToolEx
   const registrationIds = new Map<string, string>();
   const registrationIdentities = new Map<string, string>();
   const refinements: Refinement[] = [];
+  const scriptSiblings: { direct: string; registrationId: string; refusal: string | undefined }[] = [];
   // A registration outside the request's file edit contract explains an absence
   // only when no registration inside it provides the same provider-visible name.
   const contractMismatches = new Set<string>();
@@ -188,6 +189,7 @@ export async function planToolExposure(input: ToolExposureInput): Promise<ToolEx
       tools.set(tool.name, tool);
       registrationIds.set(tool.name, registrationId);
       registrationIdentities.set(tool.name, identity);
+      if (registration.scriptSibling) scriptSiblings.push({ direct: tool.name, registrationId: registration.scriptSibling, refusal: advertisedUnusable?.reason });
       if (built.refine) refinements.push({ name: tool.name, refine: built.refine, form, ...(advertisedUnusable ? { unusable: advertisedUnusable.reason } : {}) });
     }
     if (built.reason) omitted.push({ name: exposedName, reason: built.reason });
@@ -223,36 +225,64 @@ export async function planToolExposure(input: ToolExposureInput): Promise<ToolEx
     if (tool) tools.set(name, ungrantedTool(tool));
   }
 
-  let namespaces: ReadonlySet<string> = new Set();
-  if (deferred) {
+  // Close the direct projection before adding either kind of script-only tool.
+  const eligibleTools = tools;
+  const providerTools = new Map([...eligibleTools].filter(([, tool]) => tool.codeMode !== "exclusive"));
+  if (deferred) addScriptSurface(deferred);
+  const usable = new Set([...providerTools.keys()].filter((name) => !ungranted.has(name) && !unusable.has(name)));
+  return {
+    eligibleTools, tools: providerTools, omitted, usable, turnedOff: canonicalModuleIds([...turnedOff]),
+    registrationIds, registrationIdentities, ...(skillRegistry ? { skillRegistry } : {}),
+  };
+
+  function addScriptSurface(surface: Deferred): void {
     const codeOnly = codeOnlyTools(input);
-    namespaces = codeOnly.namespaces;
     for (const { tool, turnedOff: module } of codeOnly.entries) {
       if (module !== undefined) {
         unusable.add(tool.name);
         turnedOff.add(module);
       }
-      tools.set(tool.name, tool);
+      eligibleTools.set(tool.name, tool);
       // A module's code-only tools execute only through the deferred tool,
       // so its registration is their capability authority for dispatch-time admission.
-      registrationIdentities.set(tool.name, deferred.identity);
-      registrationIds.set(tool.name, deferred.registrationId);
+      registrationIdentities.set(tool.name, surface.identity);
+      registrationIds.set(tool.name, surface.registrationId);
     }
-  }
-  const eligibleTools = tools;
-  const providerTools = new Map([...eligibleTools].filter(([, tool]) => tool.codeMode !== "exclusive"));
-  if (deferred) {
-    const built = deferred.create(eligibleTools, namespaces);
+
+    const admit = (tool: RuntimeTool, granted: boolean, refusal: string | undefined): RuntimeTool => {
+      if (!granted) {
+        ungranted.add(tool.name);
+        return ungrantedTool(tool);
+      }
+      if (refusal === undefined) return tool;
+      unusable.add(tool.name);
+      return unusableTool(tool, refusal);
+    };
+
+    // A sibling inherits its settled direct tool's grant and refusal.
+    for (const { direct, registrationId, refusal } of scriptSiblings) {
+      if (providerTools.get(direct)?.codeMode !== "shared") continue;
+      const sibling = registry.get(registrationId);
+      if (!sibling || sibling.tool !== registrationIdentities.get(direct)) throw new Error(`Script registration '${registrationId}' must serve the same tool as '${direct}'`);
+      const admission = moduleAdmission(kernel, liveRegistry, registrationId, sibling);
+      if ("omitted" in admission) continue;
+      const alternate = sibling.create({ kernel, modules }).tool;
+      if (alternate?.codeMode !== "shared") continue;
+      const reason = refusal ?? (admission.turnedOff && moduleDisabledReason(admission.turnedOff));
+      for (const id of admission.turnedOff ?? []) turnedOff.add(id);
+      const tool = admit(alternate, !ungranted.has(direct), reason);
+      eligibleTools.set(tool.name, tool);
+      registrationIds.set(tool.name, registrationId);
+      registrationIdentities.set(tool.name, sibling.tool);
+    }
+    const built = surface.create(eligibleTools, codeOnly.namespaces, new Set([...ungranted, ...unusable]));
     omitted.push(...built.omissions);
-    const formedTool = deferred.form(built.tool);
-    const tool = !deferred.granted ? ungrantedTool(formedTool) : deferred.unusable === undefined ? formedTool : unusableTool(formedTool, deferred.unusable);
-    if (!deferred.granted) ungranted.add(tool.name);
-    if (deferred.unusable !== undefined) unusable.add(tool.name);
-    for (const id of deferred.turnedOff ?? []) turnedOff.add(id);
+    const tool = admit(surface.form(built.tool), surface.granted, surface.unusable);
+    for (const id of surface.turnedOff ?? []) turnedOff.add(id);
     eligibleTools.set(tool.name, tool);
     providerTools.set(tool.name, tool);
-    registrationIdentities.set(tool.name, deferred.identity);
-    registrationIds.set(tool.name, deferred.registrationId);
+    registrationIdentities.set(tool.name, surface.identity);
+    registrationIds.set(tool.name, surface.registrationId);
     // A shared tool with an output type says what a script call resolves to. It says so whether or not this agent
     // may call the code tool, so every agent of a tree advertises the same bytes for the tool.
     for (const [name, shared] of providerTools) {
@@ -260,11 +290,6 @@ export async function planToolExposure(input: ToolExposureInput): Promise<ToolEx
       providerTools.set(name, { ...shared, description: `${shared.description.trim()}\n\n${tool.name}: \`tools.${name}(args)\` resolves to ${shared.codeModeResolves}.` });
     }
   }
-  const usable = new Set([...providerTools.keys()].filter((name) => !ungranted.has(name) && !unusable.has(name)));
-  return {
-    eligibleTools, tools: providerTools, omitted, usable, turnedOff: canonicalModuleIds([...turnedOff]),
-    registrationIds, registrationIdentities, ...(skillRegistry ? { skillRegistry } : {}),
-  };
 }
 
 /** Whether the grant lets the agent call this registration's tool. */
@@ -283,6 +308,7 @@ function refusedTool(tool: AdvertisedTool, refusal: string): RuntimeTool {
     ...advertised,
     ...tool.shortForm ? { inputValidationSchema: undefined } : {},
     isConcurrencySafe: true,
+    executionPolicy: async () => refusal,
     execute: async () => ({ content: refusal, outcome: "error" }),
   };
 }

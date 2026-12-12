@@ -169,7 +169,7 @@ export function runGuest(port: GuestPort): () => void {
     // Worker's start or from the last reset, which collected every earlier
     // invocation's garbage first, so growth past it is this program's alone.
     const baseline = baselineHeapBytes
-    const execution = prepare(start).execute(start.source)
+    const execution = prepare(start).execute(start.source, start.snapshot)
       .pipe(Effect.map((result) => ({ result, ending: "returned" as const })))
     const heapWatchdog = Effect.gen(function* () {
       while (true) {
@@ -181,7 +181,10 @@ export function runGuest(port: GuestPort): () => void {
     current.logs.flush()
     current.texts.flush()
     current.ended = true
-    port.postMessage({ type: "result", outcome: result.ok ? "ok" : "error", sections: codeModeSections(result), ending })
+    port.postMessage({
+      type: "result", outcome: result.ok ? "ok" : "error", sections: codeModeSections(result), ending,
+      ...(result.ok && result.writes ? { writes: result.writes } : {}),
+    })
   }
 
   const reset = (): void => {

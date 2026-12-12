@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
+import { toTextParts } from "../../../../infra/providers/llm/tool-output-part-schema.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
 import { extractToolContentFact } from "../../../../infra/substrate/runtime-facts/tool-content-extraction.js";
 import { hydrateToolContentFact } from "../../../../infra/substrate/store/tool-content-hydration.js";
@@ -16,6 +16,7 @@ import {
 import { toolResultMessages } from "../turn/agent-state.js";
 import type { ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
 import type { ConversationTree } from "../../../session/conversation/tree/conversation-tree.js";
+import { currentToolState } from "../../../session/conversation/conversation-projection.js";
 import { parseSessionRuntimeFact, type SessionRuntimeFact } from "../../../session/runtime-facts/session-runtime-event-types.js";
 import { prepareSessionFactAppend, type SessionFactWriter } from "../../../session/persistence/session-fact-writer.js";
 import { enforceTurnBudget } from "../../tools/results/truncation.js";
@@ -23,12 +24,50 @@ import { turnBudgetChars } from "../../compaction/compaction-policy.js";
 import { openToolExchangeSuffix } from "../../../session/conversation/tree/conversation-tree-context.js";
 import { recoveredToolResultEntryId } from "../../../session/conversation/tree/interrupted-turn-summary.js";
 import { decodeLegacyFinalizedToolResultCheckpoint, decodeRecoverableCheckpoint, FINALIZED_TOOL_RESULT_IN_FLIGHT_KIND, FinalizedToolResultCheckpointSchema, StoredImageFinalizedToolResultCheckpointSchema, type FinalizedToolResultCheckpoint, type RecoverableCheckpoint } from "../../../session/history/finalized-tool-result-checkpoint-schema.js";
-import { planStoredImages, readStoredImages } from "../../../../infra/substrate/stored-images.js";
-import { stageSessionContentBatches, type SessionContentNodeRow } from "../../../../infra/substrate/session-content.js";
+import { planStoredImages, readStoredContent, readStoredImages } from "../../../../infra/substrate/stored-images.js";
+import { buildSessionContent, stageSessionContentBatches, type SessionContentNodeRow } from "../../../../infra/substrate/session-content.js";
+import type { ToolStateReference } from "../../../../infra/substrate/session-content-schema.js";
+import type { AgentLoopPersistence } from "../../agent-loop-types.js";
+import type { ToolContext, ToolResult, ToolStateBatch } from "../../tools/types.js";
 
 const decodeCheckpoint = Schema.decodeUnknownSync(FinalizedToolResultCheckpointSchema, { onExcessProperty: "error" });
 const decodeStoredImageCheckpoint = Schema.decodeUnknownSync(StoredImageFinalizedToolResultCheckpointSchema, { onExcessProperty: "error" });
 const log = Log.create({ service: "finalized-tool-result-checkpoint" });
+
+/** One snapshot and policy per logical tool per dispatcher. Do not give a tool
+ *  the tree, the branch selector, or a way to read another tool's values. */
+export function createToolStateAccess(committedTree: AgentLoopPersistence["committedTree"], context: ToolContext) {
+  if (!committedTree || !context.sessionEventWriter) return undefined;
+  const batches = new Map<string, Promise<ToolStateBatch>>();
+  return (name: string): NonNullable<ToolContext["openToolState"]> => (initialize) => {
+    const owner = context.toolNames?.logical(name) ?? name;
+    const opened = batches.get(owner);
+    if (opened) return opened;
+    const batch = committedTree().then(async (tree): Promise<ToolStateBatch> => {
+      const snapshot = await currentToolState(tree, owner);
+      const reserve = initialize(snapshot);
+      return { snapshot, reserve: (changes) => reserve(changes) ? { owner, changes } : undefined };
+    });
+    batches.set(owner, batch);
+    return batch;
+  };
+}
+
+/** Reserve synchronously in completion order, before staging can yield to a
+ *  sibling. Only the reference survives into the checkpoint and history. */
+export async function stageToolState(result: ToolResult, writer: SessionFactWriter | undefined): Promise<{ result: ToolResult; toolState?: ToolStateReference }> {
+  const { reserveToolState, ...output } = result;
+  if (!reserveToolState || output.outcome !== "ok" || output.deferCompletion) return { result: output };
+  const decision = reserveToolState();
+  if ("refusal" in decision) {
+    const notice = `${decision.refusal}\n\n`;
+    const content = typeof output.content === "string" ? notice + output.content : [...toTextParts(notice), ...output.content];
+    return { result: { ...output, outcome: "error", content, ...(output.fullContent === undefined ? {} : { fullContent: notice + output.fullContent }) } };
+  }
+  if (!writer) throw new Error("Tool state requires a session writer");
+  const content = await buildSessionContent(JSON.stringify(decision.changes), nodes => writer.stageSessionContentNodes(nodes));
+  return { result: output, toolState: { type: "tool_state_reference", owner: decision.owner, content } };
+}
 
 export interface FinalizedToolResultCheckpointToken {
   readonly key: string;
@@ -140,8 +179,8 @@ async function readCheckpoints(store: AsyncEventStateReadSurface, sessionId: str
     try {
       checkpoint = await hydrateCheckpoint(store, sessionId, decodeRecoverableCheckpoint(row.payload));
     } catch (error) {
-      log.warn("finalized tool result checkpoint is in a shape this release cannot finish; leaving it in place", {
-        sessionId, key: row.key, error: errorMessage(error),
+      log.warn("finalized tool result checkpoint is unreadable; leaving it in place", {
+        sessionId, key: row.key, kind: error instanceof Error ? error.name : "unknown",
       });
       continue;
     }
@@ -150,9 +189,11 @@ async function readCheckpoints(store: AsyncEventStateReadSurface, sessionId: str
   return checkpoints.sort((left, right) => left.checkpoint.registrationOrdinal - right.checkpoint.registrationOrdinal);
 }
 
-/** The checkpoint with the images of a version 3 cell resolved to their bytes. */
+/** Prove each cell's content before a damaged reference can abort the shared append. */
 async function hydrateCheckpoint(store: AsyncEventStateReadSurface, sessionId: string, checkpoint: ReturnType<typeof decodeRecoverableCheckpoint>): Promise<RecoverableCheckpoint> {
-  if (!("version" in checkpoint) || checkpoint.version !== 3) return checkpoint;
+  if (!("version" in checkpoint)) return checkpoint;
+  if (checkpoint.toolState) await readStoredContent(store, sessionId, checkpoint.toolState.content);
+  if (checkpoint.version !== 3) return checkpoint;
   return { ...checkpoint, content: await readStoredImages(store, sessionId, checkpoint.content) };
 }
 

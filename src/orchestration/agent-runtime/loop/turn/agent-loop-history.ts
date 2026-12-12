@@ -25,7 +25,10 @@ export function createLoopMessageWriters(input: {
 }) {
   const pushMessage = async (raw: ConversationMessage, humanTyped = false, entryId?: string): Promise<ConversationMessage> => {
     const message = redactMessage(raw, humanTyped);
-    input.messages().push(message);
+    if (message.kind === "toolResult" && message.toolState) {
+      const { toolState: _private, ...visible } = message;
+      input.messages().push(visible);
+    } else input.messages().push(message);
     await input.history.append(message, entryId);
     if (message.kind === "system") input.onSystemMessage?.(message.content);
     return message;

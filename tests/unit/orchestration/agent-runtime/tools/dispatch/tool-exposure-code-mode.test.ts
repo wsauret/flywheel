@@ -2,6 +2,8 @@ import { describe, expect, it } from "bun:test";
 import { callerToolGrant } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.js";
 import { renderSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import { buildSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/request/prompt/system-prompt.js";
+import { composeFirstPartyModules } from "../../../../../../src/orchestration/module-contract/module-composition.js";
+import type { DeferredToolFactory } from "../../../../../../src/orchestration/module-contract/module-seams.js";
 import { codeModeRuntimeOver } from "../../../../../helpers/code-mode-worker.js";
 import { mcpPortsOver, mcpRuntimeOver } from "../../../../../helpers/mcp.js";
 import { promptOptions } from "../../../../../helpers/prompt-capabilities.js";
@@ -9,6 +11,54 @@ import { makeContext } from "../_fixtures.js";
 import { plan } from "./_planner-fixtures.js";
 
 describe("planToolExposure with Code mode", () => {
+  it("keeps the structured sibling inside the patch and script exposure gates", async () => {
+    const kernel = { fileEditContract: "apply_patch" } as const;
+    const runtimes = [["code-mode", codeModeRuntimeOver()]] as const;
+    const noFiles = composeFirstPartyModules(undefined, ["file-tools"]);
+    const excluded = await plan(kernel, runtimes, { selected: new Set(["code", "read"]) });
+    const vetoed = await plan(kernel, runtimes, { exposureGate: () => new Map([["edit", "closed"]]) });
+    const off = await plan({ ...kernel, moduleSnapshot: noFiles }, runtimes);
+    const noScript = await plan(kernel, runtimes, { selected: new Set(["edit"]) });
+    const unwired = await plan(kernel);
+    for (const planned of [excluded, vetoed, off, noScript, unwired]) {
+      expect(planned.eligibleTools.has("edit")).toBe(false);
+      expect(planned.registrationIds.has("edit")).toBe(false);
+    }
+    expect(noScript.tools.has("apply_patch")).toBe(true);
+    expect(noScript.tools.get("apply_patch")).toBe(unwired.tools.get("apply_patch"));
+  });
+
+  it("refuses both edits and marks denied script paths without changing the tree's provider definitions", async () => {
+    const kernel = { treeHosted: true, fileEditContract: "apply_patch" } as const;
+    const hit = { server: "edit", name: "lookup", inputSchema: { type: "object" } };
+    const runtime = codeModeRuntimeOver();
+    const denied: ReadonlySet<string>[] = [];
+    const createTool = (revision: string | undefined): DeferredToolFactory => (eligible, namespaces, refused) => {
+      denied.push(refused ?? new Set());
+      return runtime.createTool(revision)(eligible, namespaces, refused);
+    };
+    const runtimes = [["code-mode", { createTool }], ["mcp", mcpRuntimeOver(mcpPortsOver([hit]))]] as const;
+    const granted = await plan(kernel, runtimes);
+    const withheld = await plan(kernel, runtimes, { granted: callerToolGrant(["code"]) });
+    const live = composeFirstPartyModules(undefined, ["file-tools", "mcp"]);
+    const narrowed = await plan(kernel, runtimes, { live });
+    const noCode = await plan(kernel, runtimes, { granted: callerToolGrant(["edit"]) });
+    const [allowedPaths, withheldPaths, narrowedPaths] = denied;
+    const bytes = (planned: typeof granted) => JSON.stringify([...planned.tools.values()].map(({ name, description, inputSchema, wire }) => ({ name, description, inputSchema, wire })));
+    for (const planned of [withheld, narrowed, noCode]) expect(bytes(planned)).toBe(bytes(granted));
+    expect((await noCode.tools.get("code")?.execute({ input: "return 1" }, makeContext()))?.content).toContain("not granted");
+    for (const name of ["apply_patch", "edit"]) {
+      expect((await withheld.eligibleTools.get(name)?.execute({}, makeContext()))?.content).toContain("not granted");
+      expect((await narrowed.eligibleTools.get(name)?.execute({}, makeContext()))?.content).toContain("unavailable");
+      expect(allowedPaths?.has(name)).toBe(false);
+      expect(withheldPaths?.has(name)).toBe(true);
+      expect(narrowedPaths?.has(name)).toBe(true);
+    }
+    expect(granted.registrationIdentities.get("edit.lookup")).toBe("code");
+    expect(withheldPaths?.has("edit.lookup")).toBe(false);
+    expect(narrowedPaths?.has("edit.lookup")).toBe(true);
+  });
+
   it("never exposes retired MCP meta-tools", async () => {
     const mcp = ["mcp", mcpRuntimeOver(mcpPortsOver([]))] as const;
     const wired = await plan({}, [mcp, ["code-mode", codeModeRuntimeOver()]], { selected: new Set(["read", "code"]) });

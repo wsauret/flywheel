@@ -91,18 +91,21 @@ function* completeLeaves(link: Link, tree: "text" | "records", read: ReadSession
  *  that `stage` admits, children before their index, as the writer requires.
  *  A copy of a fact that references content into another session needs it
  *  there, because each session proves only its own content (a fork). `record`
- *  sees each record of a records tree.
+ *  sees each record of a records tree. A fork can share `staged` across
+ *  text trees in one destination. A record visitor always walks every node.
  *  @throws {Error} When a node is missing or corrupt. */
-export async function copySessionContentTree(root: string, read: ReadSessionContentNode, stage: StageSessionContentNodes, record?: (value: string) => void): Promise<void> {
+export async function copySessionContentTree(root: string, read: ReadSessionContentNode, stage: StageSessionContentNodes, record?: (value: string) => void, staged?: Set<string>): Promise<void> {
+  if (!record && staged?.has(root)) return
   const raw = await read(root)
   if (raw === null) throw new Unavailable("missing")
   const row = parseSessionContentNodeRow({ sha256: root, node: raw })
   if (row.node.kind === "index") {
-    for (const child of row.node.children) await copySessionContentTree(child.sha256, read, stage, record)
+    for (const child of row.node.children) await copySessionContentTree(child.sha256, read, stage, record, staged)
   } else if (row.node.kind === "records" && record) {
     for (const value of row.node.records) record(value)
   }
   await stage([row])
+  staged?.add(root)
 }
 
 /** Admit an index only after its measured children have been staged. */

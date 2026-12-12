@@ -68,7 +68,15 @@ The Computer use setting explains that agents can control apps across projects a
 
 ## PI-CAP-027: Code mode includes native tools
 
-With Code mode on, an agent can use its permitted file and shell tools directly or from a script. Turning Code mode off leaves direct use unchanged.
+With Code mode on, an agent can use its permitted file and shell tools directly or from a script. An agent permitted to apply patches can also make structured replacements from scripts. Turning Code mode off leaves direct use unchanged.
+
+## PI-CAP-028: Code mode remembers small values on a branch
+
+Successful scripts can save, load and delete small JSON values on the current branch. Values survive compaction and resume. A chat fork inherits the values at its fork point and changes them independently. Other sessions start empty. Parallel scripts see the same starting values and their own changes. The last accepted call in call order wins for each key. A refused save reports the failure.
+
+## PI-CAP-029: Scripts can inspect callable tools
+
+A script can inspect the input and result types of every tool it can call. Discovery lists only tools available to that agent.
 
 ## PI-CAP-004: Headless runs reach the same MCP servers
 

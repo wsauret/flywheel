@@ -1,7 +1,7 @@
 import { createEventProjection, type EventProjection } from "../../../infra/substrate/projection/event-projection.js"
 import { heldProjection, pinHeldProjection, releaseHeldProjectionWhenUnpinned } from "../../../infra/substrate/projection/projection-registry.js"
 import type { DegradedBlock } from "../../../infra/substrate/events/output-blocks.js"
-import { CorruptEventRowError, type AsyncEventReadSurface, type EventStoreReadSurface, type StoredFact } from "../../../infra/substrate/store/event-store-types.js"
+import { asAsyncEventReadSurface, CorruptEventRowError, type AsyncEventReadSurface, type EventStoreReadSurface, type StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import { resolveToolContentReference, type ContentResolver } from "../../../infra/substrate/runtime-facts/tool-content.js"
 import { hydrateStoredImage } from "../../../infra/substrate/stored-images.js"
 import { runToCompletion } from "../../../infra/process/task-scheduling.js"
@@ -9,9 +9,10 @@ import type { StoredConversationEntry } from "./conversation-entry-schemas.js"
 import type { ConversationEntry, MessageEntry } from "./conversation-entry-types.js"
 import { TURN_END_ID_PREFIX } from "./turn-end-record.js"
 import { admitEntries, chatTreeViolation, entryLink, type AdmissionFrontier, type EntryLink } from "./conversation-entry-admission.js"
-import { salvageConversationTreeFact, type ConversationTreeFact, type DegradedEntrySource, type ConversationTreeSalvageResult, type InlineConversationTreeFact, type SalvagedConversationEntry } from "./conversation-facts.js"
+import { canChangeToolState, salvageConversationTreeFact, type ConversationTreeFact, type DegradedEntrySource, type ConversationTreeSalvageResult, type InlineConversationTreeFact, type SalvagedConversationEntry } from "./conversation-facts.js"
 import { sessionMessageSources, sessionMessageSourcesSync, recoverSessionMessageProducer, type SessionMessageSources } from "../metadata/session-message-sources.js"
-import { ConversationContextIdentities } from "./conversation-context-identities.js"
+import { ConversationContextIdentities } from "./indexes/context-identities.js"
+import { ConversationToolState } from "./indexes/tool-state.js"
 import { subagentCompletionRunIds } from "./queued-background-notifications.js"
 
 // `type` (not `interface`) so the shape carries the implicit index signature
@@ -62,7 +63,9 @@ interface ConversationEntrySource {
 }
 
 /** The part of a durable conversation tree that the agent loop reads at start. */
-export type CommittedTree = Pick<ConversationTreeProjectionState, "leafId" | "entriesById">;
+export type CommittedTree = Pick<ConversationTreeProjectionState, "leafId" | "entriesById"> & {
+  readonly toolState?: Pick<ConversationToolState, "snapshot">
+}
 
 export type ConversationTreeProjectionState = {
   created: boolean
@@ -75,6 +78,7 @@ export type ConversationTreeProjectionState = {
    * Shares the append-only lifetime and commit boundary of entriesById. */
   readonly entrySourcesById: Readonly<StringMap<ConversationEntrySource>>
   readonly contextIdentities: ConversationContextIdentities
+  readonly toolState: ConversationToolState
   /** Run coverage from accepted durable completion entries, across all branches. */
   readonly completedNotificationRunIds: Set<string>
   leafId: string | null
@@ -115,6 +119,11 @@ export function currentContextIdentities(state: ConversationTreeProjectionState)
   return state.contextIdentities.at(state.leafId)
 }
 
+/** A tool's values at this committed selection. A tree without private state starts empty. */
+export async function currentToolState(tree: CommittedTree, owner: string) {
+  return tree.toolState?.snapshot(tree.leafId, owner) ?? []
+}
+
 /** The prefix length is required because projection revisions share the
  * sequence: a later revision appends records that this capture must exclude.
  * Projection replay appends facts by position and each fact's records by entry
@@ -149,7 +158,9 @@ export function* branchVisibleTranscriptWork(
 // the whole compatibility story: the fold selects by type, so an unlisted type
 // is never read and an old conversation opens as the committed turns it
 // always was.
-export const CHAT_TREE_FACT_TYPES = ["chat.tree.created", "chat.entries.appended", "chat.reasoning.reported", "chat.reasoning_effort.recorded", "chat.execution_directory.moved", "chat.entries.corrected"] as const
+export const CHAT_TOPOLOGY_FACT_TYPES = ["chat.tree.created", "chat.entries.appended", "chat.reasoning.reported", "chat.reasoning_effort.recorded", "chat.execution_directory.moved", "chat.entries.corrected"] as const
+// Only the full tree needs to hydrate private content. It cannot change an entry link.
+const CHAT_TREE_FACT_TYPES = [...CHAT_TOPOLOGY_FACT_TYPES, "chat.tool_state.changed"] as const
 
 function conversationTreeKey(conversationId: string): string {
   return `conversation-tree:${conversationId}`
@@ -166,7 +177,7 @@ export function createConversationTreeProjection(
       factTypes: CHAT_TREE_FACT_TYPES,
       readsToolContent: true,
       seed: async () => { sources = await sessionMessageSources(reader).replay(); return undefined },
-      initialState,
+      initialState: () => initialState(reader),
       reduce: (state, event, content) => reduceConversationTreeEvent(state, event, content, sources),
       reduceCorruptRow: (state, corrupt) => {
         appendDegraded(state, corruptEventEnvelope(corrupt), { ordinal: 0 }, state.leafId, "decode_failure")
@@ -193,15 +204,19 @@ export function releaseConversationTreeProjection(reader: AsyncEventReadSurface,
   releaseHeldProjectionWhenUnpinned(reader, conversationTreeKey(conversationId))
 }
 
-function initialState(): ConversationTreeProjectionState {
-  return { created: false, entriesById: {}, entrySourcesById: {}, contextIdentities: new ConversationContextIdentities(), completedNotificationRunIds: new Set(), leafId: null, createdPosition: -1, assistantWatermark: -1, degraded: new DegradedTranscriptSequence(), corrections: 0 }
+function initialState(reader: AsyncEventReadSurface): ConversationTreeProjectionState {
+  return {
+    created: false, entriesById: {}, entrySourcesById: {}, contextIdentities: new ConversationContextIdentities(),
+    toolState: new ConversationToolState(reader), completedNotificationRunIds: new Set(), leafId: null,
+    createdPosition: -1, assistantWatermark: -1, degraded: new DegradedTranscriptSequence(), corrections: 0,
+  }
 }
 
 /** Synchronous startup recovery uses the same historical fold before async owners exist.
  * The sender sources read every session creation, so a caller that folds many
  * conversations keeps one `sessionMessageSourcesSync` read and passes its result in. */
 export function readConversationSnapshotSync(reader: EventStoreReadSurface, conversationId: string, sources: SessionMessageSources = sessionMessageSourcesSync(reader)()): ConversationTreeProjectionState {
-  let state = initialState()
+  let state = initialState(asAsyncEventReadSurface(reader))
   for (const fact of reader.readTolerant({ aggregateId: `conversation:${conversationId}`, types: CHAT_TREE_FACT_TYPES })) {
     if (fact instanceof CorruptEventRowError) {
       appendDegraded(state, corruptEventEnvelope(fact), { ordinal: 0 }, state.leafId, "decode_failure")
@@ -217,7 +232,7 @@ export async function readConversationSnapshot(
   conversationId: string,
   upperPosition: number,
 ): Promise<ConversationTreeProjectionState> {
-  let state = initialState()
+  let state = initialState(reader)
   const sources = await sessionMessageSources(reader).replay()
   let afterPosition = 0
   while (true) {
@@ -327,6 +342,12 @@ function reduceConversationTreeEvent(
       Object.assign(state.entriesById, moved)
       return { ...state }
     }
+    case "chat.tool_state.changed": {
+      const updates = state.toolState.annotate(event, fact.payload.changes, toolContent, (ordinal) =>
+        appendDegraded(state, event, { ordinal, raw: fact.payload.changes[ordinal] }, state.leafId, "decode_failure"))
+      for (const entry of updates) Object.assign(state.entriesById, { [entry.id]: entry })
+      return { ...state }
+    }
     case "chat.entries.corrected":
       return applyCorrection(state, event, fact.payload.entries)
   }
@@ -361,18 +382,21 @@ function applyCorrection(
       Object.assign(state.entrySourcesById, { [corrected.id]: Object.freeze({ position: event.position, eventId: event.id, entryOrdinal: ordinal }) })
     }
   }
-  for (const restated of descendantsInOrder(entriesById, new Set(entries.map((entry) => entry.id)))) state.contextIdentities.append(restated, entriesById)
-  return { ...state, entriesById, corrections: state.corrections + 1 }
+  const descendants = descendantsInOrder(entriesById, new Set(entries.map((entry) => entry.id)))
+  for (const restated of descendants) state.contextIdentities.append(restated, entriesById)
+  return { ...state, entriesById, toolState: state.toolState.corrected(descendants, state.leafId), corrections: state.corrections + 1 }
 }
 
 /** The annotations that their own facts folded into the entry a correction
  *  restates, which the correction does not carry: an assistant entry's
- *  reasoning count and effort, and a tool result's move. */
+ *  reasoning count and effort, and a tool result's move and private state. */
 function withFoldedAnnotations(corrected: ConversationEntry, folded: ConversationEntry | undefined): ConversationEntry {
   if (corrected.kind !== "message" || folded?.kind !== "message") return corrected
   if (corrected.message.kind === "toolResult" && folded.message.kind === "toolResult") {
-    const { executionDirectory } = folded.message
-    return executionDirectory === undefined ? corrected : { ...corrected, message: { ...corrected.message, executionDirectory } }
+    const { executionDirectory, toolState, toolUseId } = folded.message
+    const message = corrected.message
+    const keepState = toolState && message.toolUseId === toolUseId && canChangeToolState(corrected)
+    return { ...corrected, message: { ...message, ...(executionDirectory === undefined ? {} : { executionDirectory }), ...(keepState ? { toolState } : {}) } }
   }
   if (corrected.message.kind !== "assistant" || folded.message.kind !== "assistant") return corrected
   const { reasoningTokens, reasoningEffort } = folded.message
@@ -459,6 +483,7 @@ function appendEntries(
   }
   Object.assign(state.entriesById, entriesById)
   Object.assign(state.entrySourcesById, entrySourcesById)
+  state.toolState.append(event.seq, contextUpdates.filter(update => update.kind !== "degraded"))
   for (const update of contextUpdates) {
     if (update.kind === "degraded") state.contextIdentities.appendGap(update.anchorLeafId, JSON.stringify(update.raw))
     else {
@@ -485,7 +510,7 @@ export function newConversationTopology(): ConversationTopology {
   return { links: new Map(), frontier: { leafId: null, unreadable: false }, created: false }
 }
 
-/** Advances `topology` by one row of `CHAT_TREE_FACT_TYPES` as the tree fold
+/** Advances `topology` by one row of `CHAT_TOPOLOGY_FACT_TYPES` as the tree fold
  *  reads it, and returns the links of the entries that the conversation
  *  accepted from it. `toolContent` must resolve the row's references: a
  *  batch whose referenced text does not verify is one gap, as in the tree.
@@ -531,7 +556,7 @@ function appendDegraded(
 ): void {
   const record = degradedRecord(event, source, anchorLeafId, failureClass)
   state.degraded.append(record)
-  state.contextIdentities.appendGap(anchorLeafId, JSON.stringify(record.raw))
+  if (event.type !== "chat.tool_state.changed") state.contextIdentities.appendGap(anchorLeafId, JSON.stringify(record.raw))
 }
 
 function degradedRecord(

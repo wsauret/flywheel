@@ -1,23 +1,31 @@
 import { describe, expect, it, spyOn } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { asRecord } from "../../../../../../src/infra/guards/record.js";
 import type { EventPayload } from "../../../../../../src/infra/substrate/store/event-store-types.js";
 import type { GitAiAttributionService } from "../../../../../../src/orchestration/agent-runtime/git-ai-attribution-service.js";
+import { FUNCTION_TOOL_PRESENTATION } from "../../../../../../src/orchestration/agent-runtime/llm/types.js";
+import { stableSystemPrompt } from "../../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
+import { resolveModelInteractionProfile } from "../../../../../../src/orchestration/agent-runtime/request/prompt/model-interaction-profile.js";
+import { createRequestToolSurface } from "../../../../../../src/orchestration/agent-runtime/request/request-tool-surface.js";
 import { advertisedBashTool } from "../../../../../../src/orchestration/agent-runtime/tools/bash/bash.js";
 import { createNestedToolDispatchBatch, createNestedToolFactPublisher } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.js";
 import { createToolConcurrencyGate } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-concurrency-gate.js";
+import { callerToolGrant } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.js";
 import type { ExecutionWhitelist } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-policy.js";
 import { settleFileMutationArtifact } from "../../../../../../src/orchestration/agent-runtime/tools/edit/file-mutation-artifact.js";
 import { textCodeModeOutput, type RuntimeTool, type ToolAttributionIdentity, type ToolResult } from "../../../../../../src/orchestration/agent-runtime/tools/types.js";
 import * as sessionArtifacts from "../../../../../../src/orchestration/session/persistence/storage/session-artifacts.js";
 import { temporaryDirectories } from "../../../../../helpers/directories.js";
-import { RequestToolMap } from "../../../../../helpers/request-tool-surface.js";
+import { codeModeRuntimeOver, codeModeServices } from "../../../../../helpers/code-mode-worker.js";
+import { plannedRequest, RequestToolMap, testCapabilityModules, testKernelToolDeps, testRuntimeConfigCapture } from "../../../../../helpers/request-tool-surface.js";
 import { eventPublisher, factRecordingWriter, nestedContext, nestedTool } from "./_nested-tool-dispatch-fixtures.js";
+import { plan } from "./_planner-fixtures.js";
 
 describe("script calls of direct tools", () => {
   const directory = temporaryDirectories();
+  const codeService = codeModeServices();
 
   /** A bash whose execution returns `result`, with the shipped script transport. */
   function bashReturning(result: ToolResult, policy?: RuntimeTool["executionPolicy"]): RuntimeTool {
@@ -129,6 +137,45 @@ describe("script calls of direct tools", () => {
     expect(await scriptValue(ok, root)).toEqual({ kind: "text", text: "1|line" });
     const missing: RuntimeTool = { ...ok, execute: async () => ({ content: "File not found: a.ts", outcome: "error" }) };
     expect(await scriptValue(missing, root)).toEqual({ kind: "reject", text: "File not found: a.ts" });
+  });
+
+  it("admits a structured edit to the nested path gate but never stamps or advertises it as a direct patch-profile call", async () => {
+    const model = "gpt-6.3-astra";
+    const profile = resolveModelInteractionProfile(model, "openai");
+    const kernel = testKernelToolDeps({ fileEditContract: profile.fileEditContract });
+    const planned = await plan(kernel, [["code-mode", codeModeRuntimeOver(codeService())]]);
+    const owner = await createRequestToolSurface(() => plannedRequest(planned, kernel), testCapabilityModules, testRuntimeConfigCapture);
+    const surface = await owner.resolve();
+    await surface.prepareStablePrompt(() => stableSystemPrompt("prompt"), profile);
+    const attempt = surface.prepareAttempt({ model, toolPresentation: FUNCTION_TOOL_PRESENTATION });
+    const audited = attempt.auditTools.map((tool) => tool.registrationId);
+    expect(audited).toContain("apply_patch");
+    expect(audited).not.toContain("edit");
+    expect(surface.registrationIds.has("edit")).toBe(false);
+    expect(surface.historicalRegistrationId("edit", model, "openai")).toBeUndefined();
+    expect(surface.usableToolNames.has("edit")).toBe(true);
+    const root = realpathSync.native(directory("nested-edit-"));
+    const context = { ...nestedContext(), projectRoot: root, executionCwd: root };
+    const calls: string[] = [];
+    context.createNestedToolDispatchBatch = (options) => createNestedToolDispatchBatch({
+      ...options, context, gate: createToolConcurrencyGate(1), publisher: eventPublisher(calls), executionAdmission: surface.executionAdmission,
+      toolExecutionGate: ({ tool, preparedReservedPaths }) => ({ kind: "veto", reason: `Veto: ${tool} on ${preparedReservedPaths.join(", ")}` }),
+    });
+    const input = { input: 'return await tools.edit({path: "a.ts", edits: [{old_string: "a", new_string: "b"}]})' };
+    const result = await surface.tools.get("code")?.execute(input, context);
+    expect(result?.outcome).toBe("error");
+    expect(result?.content).toContain(`Veto: edit on ${join(root, "a.ts")}`);
+    expect(calls).toEqual([`input:${context.toolUseId}#1`, `result:${context.toolUseId}#1:error`]);
+
+    const denied = await plan({ ...kernel, treeHosted: true }, [["code-mode", codeModeRuntimeOver(codeService())]], { granted: callerToolGrant(["code", "read"]) });
+    const restricted = await (await createRequestToolSurface(() => plannedRequest(denied, kernel), testCapabilityModules, testRuntimeConfigCapture)).resolve();
+    const gated: string[] = [];
+    context.createNestedToolDispatchBatch = (options) => createNestedToolDispatchBatch({
+      ...options, context, gate: createToolConcurrencyGate(1), publisher: eventPublisher([]), executionAdmission: restricted.executionAdmission,
+      toolExecutionGate: ({ tool }) => { gated.push(tool); return { kind: "allow" }; },
+    });
+    expect((await restricted.tools.get("code")?.execute(input, context))?.content).toContain("not granted");
+    expect(gated).toEqual([]);
   });
 
   it("offers a script's file edit to Git AI attribution once, under the nested call", async () => {

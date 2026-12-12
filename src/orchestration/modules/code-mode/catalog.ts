@@ -3,6 +3,8 @@ import { prepareToolCatalog, searchSignature, type ToolDescription } from "./scr
 
 const DESCRIPTION_LIMIT = 120;
 
+type CatalogSurface = Pick<CodeModeToolSet, "revision" | "descriptors">;
+
 function firstLine(description: string): string {
   const line = description.split("\n", 1)[0]?.trim() ?? "";
   return line.length > DESCRIPTION_LIMIT ? `${line.slice(0, DESCRIPTION_LIMIT - 3)}...` : line;
@@ -22,7 +24,7 @@ Search with specific keywords. To browse a namespace, omit \`query\`; use \`next
 - ${searchSignature}`;
 
 /** The catalog text of the code-only tools, or undefined when there is no such tool and no namespace. */
-function renderCatalog({ descriptors }: CodeModeToolSet, declared: Iterable<string>): string | undefined {
+function renderCatalog({ descriptors }: CatalogSurface, declared: Iterable<string>): string | undefined {
   const catalog = prepareToolCatalog(descriptors).tools;
   const namespaces = [...new Set([
     ...declared,
@@ -44,7 +46,7 @@ function renderCatalog({ descriptors }: CodeModeToolSet, declared: Iterable<stri
  *  namespace whose tools have not arrived yet reads the same as after they
  *  arrive, so a server that connects after the first request leaves the
  *  `code` tool's description unchanged. */
-export function createCatalogRenderer(): (tools: CodeModeToolSet, declared: Iterable<string>) => string | undefined {
+export function createCatalogRenderer(): (tools: CatalogSurface, declared: Iterable<string>) => string | undefined {
   let held: { readonly revision: string; readonly text: string | undefined } | undefined;
   return (tools, declared) => {
     if (tools.revision !== undefined && held?.revision === tools.revision) return held.text;

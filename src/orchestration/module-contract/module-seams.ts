@@ -767,9 +767,10 @@ type RefinedTool =
 
 /** Builds a tool over the request's final eligible set, after every other
  *  registration and every module's code-only tools are planned, with the
- *  namespaces the modules declare before their tools arrive. It reports
- *  the eligible tools it cannot carry as named omissions. */
-export type DeferredToolFactory = (eligible: ReadonlyMap<string, RuntimeTool>, namespaces: ReadonlySet<string>) => {
+ *  namespaces the modules declare before their tools arrive. `denied` names
+ *  refusal wrappers to exclude from this agent's discovery, not from the
+ *  shared advertisement. It reports tools it cannot carry as named omissions. */
+export type DeferredToolFactory = (eligible: ReadonlyMap<string, RuntimeTool>, namespaces: ReadonlySet<string>, denied?: ReadonlySet<string>) => {
   readonly tool: RuntimeTool
   readonly omissions: readonly { readonly name: string; readonly reason: string }[]
 }
@@ -821,8 +822,10 @@ export interface ToolPolicy {
  *  conversation history and the request audit record, so it never changes. */
 export interface ToolRegistration<Capability extends string = string> {
   readonly capabilities: readonly Capability[]
-  /** Planned only when the serving model selects this presentation contract. */
+  /** Offered directly only when the serving model selects this presentation contract. */
   readonly interactionContract?: ToolInteractionContract
+  /** Another registration id of this tool to offer only to scripts when this one is selected. */
+  readonly scriptSibling?: string
   /** Provider-visible name when it differs from the registration id. */
   readonly exposedName?: string
   /** A shell registration's command and the absolute directory it runs in,

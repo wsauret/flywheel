@@ -165,7 +165,7 @@ interface RequestToolSurface extends RequestCapture {
    * the vocabulary of grants and nested authorization. Provider adapters can
    * expose a different name and schema without changing this vocabulary. */
   readonly usableToolNames: ReadonlySet<string>;
-  /** Provider-visible tool name to its logical registration id. */
+  /** Direct and nested tool names to their logical identities. */
   readonly registrationIdentities: ReadonlyMap<string, string>;
   /** The kernel that this request was planned under. The request's prompt and turn reminders read the same kernel. */
   readonly kernel: KernelToolDeps;
@@ -306,6 +306,12 @@ function pin(
   held: HeldPreparation,
 ): RequestToolSurface {
   const tools = plan.tools;
+  // Only provider calls get a history stamp. Nested admission below reads the full plan.
+  const registrationIds = new Map<string, string>();
+  for (const name of tools.keys()) {
+    const id = plan.registrationIds.get(name);
+    if (id !== undefined) registrationIds.set(name, id);
+  }
   const enabledModuleIds = new Set(moduleSnapshot.enabledModuleIds);
   const requestRegistry = toolRegistryFromComposition(moduleSnapshot);
   const usableToolNames = usableIdentities(plan);
@@ -314,7 +320,7 @@ function pin(
   let admittedProviderRequest: Promise<AdmittedModelRequest> | undefined;
   return {
     tools,
-    registrationIds: plan.registrationIds,
+    registrationIds,
     usableToolNames,
     registrationIdentities: plan.registrationIdentities,
     kernel: plan.kernel,

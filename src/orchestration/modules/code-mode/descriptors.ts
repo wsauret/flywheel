@@ -2,7 +2,7 @@ import { Schema } from "effect"
 import type { BoundedStringCodeModeOutput, RuntimeTool } from "../../agent-runtime/tools/types.js"
 import type { JsonSchema } from "./script/tool-schema.js"
 
-/** What a script sees from every bridged call. */
+/** What a script sees from a call with the default transport. */
 export const CodeToolResultSchema = Schema.Struct({
   outcome: Schema.Literals(["ok", "error", "interrupted"]),
   // A key annotation: Effect's JSON Schema of `Schema.Unknown` is `{}` and
@@ -20,9 +20,14 @@ export interface CodeModeToolDescriptor {
   readonly path: readonly string[]
   readonly description: string
   readonly inputSchema: JsonSchema
-  /** The model is also offered the tool directly, so it knows the tool and
-   *  the Code Mode catalog does not list it. Absent for a code-only tool. */
+  /** A native registration, including a script variant of a direct tool. */
   readonly direct?: true
+  /** Keep the host refusal callable but omit this path from discovery. */
+  readonly refused?: true
+  /** A short-form tool shows its input fields without the full contract. */
+  readonly compact?: true
+  /** The encoder's TypeScript result type, absent for the default envelope. */
+  readonly returns?: string
 }
 
 interface CodeModeOmission {
@@ -37,12 +42,9 @@ type CallableCodeModeTool = RuntimeTool & { readonly codeModeOutput: BoundedStri
  *  `tools` from, the exact map the host dispatches against, and why each
  *  other script-eligible tool is absent. */
 export interface CodeModeToolSet {
-  /** Names the descriptors: two surfaces of one composition with the same
-   *  revision have equal descriptors, so the catalog and the guest's prepared
-   *  runtime of that revision serve both. The code-only tools' sources name
-   *  theirs with their generations, and a digest names the direct tools'.
-   *  Absent while a code-only tool source states no generation, so nothing is
-   *  held across requests. */
+  /** Names the guest's prepared runtime. Source generations name the external
+   *  tools. A digest adds the native tools and the agent's refusals. Without
+   *  a generation for each source, nothing is held across requests. */
   readonly revision: string | undefined
   readonly descriptors: readonly CodeModeToolDescriptor[]
   readonly callable: ReadonlyMap<string, CallableCodeModeTool>
@@ -71,12 +73,21 @@ function candidate(name: string, tool: RuntimeTool): Candidate | undefined {
   if (tool.codeMode === undefined) return undefined
   const path = `tools.${name}`
   if (!hasScriptTransport(tool)) return { kind: "omitted", omission: { path, reason: "incomplete code-mode transport contract" } }
-  if (!isJsonSchema(tool.inputSchema)) return { kind: "omitted", omission: { path, reason: "unsupported input schema" } }
+  const inputSchema = tool.shortForm ? tool.inputValidationSchema ?? tool.inputSchema : tool.inputSchema
+  if (!isJsonSchema(inputSchema)) return { kind: "omitted", omission: { path, reason: "unsupported input schema" } }
   const segments = name.split(".")
   if (segments.some((segment) => UNSAFE_SEGMENTS.has(segment))) return { kind: "omitted", omission: { path, reason: "unsupported executable path" } }
+  const description = tool.codeModeDescription ?? tool.wire?.functionDescription ?? tool.description
+  const { signature } = tool.codeModeOutput
   return {
     kind: "described",
-    descriptor: { name, path: segments, description: tool.description, inputSchema: tool.inputSchema, ...tool.codeMode === "exclusive" ? {} : { direct: true as const } },
+    descriptor: {
+      name, path: segments, inputSchema,
+      description: signature ? `${description} ${signature.failure}` : description,
+      ...signature ? { returns: signature.returns } : {},
+      ...tool.codeMode === "shared" ? { direct: true as const } : {},
+      ...tool.shortForm ? { compact: true as const } : {},
+    },
     tool,
   }
 }
@@ -84,8 +95,9 @@ function candidate(name: string, tool: RuntimeTool): Candidate | undefined {
 /** Describes the script surface of one request-pinned eligible map without
  *  making a second exposure decision. A tool path may continue past another
  *  tool's path, such as an external server named like a direct tool: the
- *  script calls `tools.read(input)` and `tools.read.lookup(input)` alike. */
-export function describeCodeModeTools(eligible: ReadonlyMap<string, RuntimeTool>, revision: string | undefined): CodeModeToolSet {
+ *  script calls `tools.read(input)` and `tools.read.lookup(input)` alike.
+ *  `denied` names the planner's refusal wrappers, not omitted tools. */
+export function describeCodeModeTools(eligible: ReadonlyMap<string, RuntimeTool>, revision: string | undefined, denied?: ReadonlySet<string>): CodeModeToolSet {
   const descriptors: CodeModeToolDescriptor[] = []
   const callable = new Map<string, CallableCodeModeTool>()
   const omissions: CodeModeOmission[] = []
@@ -96,11 +108,15 @@ export function describeCodeModeTools(eligible: ReadonlyMap<string, RuntimeTool>
       omissions.push(entry.omission)
       continue
     }
-    descriptors.push(entry.descriptor)
+    descriptors.push(denied?.has(name) ? { ...entry.descriptor, refused: true } : entry.descriptor)
     callable.set(name, entry.tool)
   }
+  // Source generations name external definitions, not the agent's refusals
+  // or native definitions. Only those differences need a guest cache key.
   const direct = descriptors.filter((descriptor) => descriptor.direct)
-  // A direct tool's descriptor comes from its definition, which no code-only source generation names.
-  const named = revision === undefined || direct.length === 0 ? revision : `${revision} direct:${Bun.hash(JSON.stringify(direct)).toString(36)}`
+  const hidden = descriptors.filter((descriptor) => !descriptor.direct && descriptor.refused).map(({ name }) => name)
+  const named = revision === undefined || (direct.length === 0 && hidden.length === 0)
+    ? revision
+    : `${revision} direct:${Bun.hash(JSON.stringify([direct, hidden])).toString(36)}`
   return { revision: named, descriptors, callable, omissions }
 }

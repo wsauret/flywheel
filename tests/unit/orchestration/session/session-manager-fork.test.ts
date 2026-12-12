@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from "bun:test"
 import { mkdirSync, realpathSync, rmSync } from "node:fs"
 import { join } from "node:path"
+import { planSessionContent } from "../../../../src/infra/substrate/session-content"
+import { ConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventWriter, type LocalSqliteEventStore, type GuardedEventStoreAppend } from "../../../../src/infra/substrate/store/event-store-types"
 import { createSessionManager, SessionForkRefusal } from "../../../../src/orchestration/session/manager"
 import { ConversationTreeStorage } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-storage"
@@ -11,6 +13,7 @@ import { createConversationCheckpointOwner, readConversationCheckpoint } from ".
 import { createSessionFactWriter } from "../../../../src/orchestration/session/persistence/session-fact-writer"
 import { conversationPromptBaselines, promptContextOpening, readConversationPromptBaseline } from "../../../../src/orchestration/session/conversation-records/conversation-prompt-baseline"
 import { cleanupTmpRoot, makeDepsWithStore, makeTmpDir, publishTestWorkflow, startTestWorkflowMember } from "./_session-manager-fixtures"
+import { countStateRequests } from "../../../helpers/state-requests"
 
 function message(id: string, parentId: string | null, kind: "user" | "assistant", content: string) {
   return {
@@ -93,6 +96,80 @@ function appendSourceTelemetry(store: LocalSqliteEventStore, sourceSessionId: st
 afterEach(cleanupTmpRoot)
 
 describe("SessionManager.forkChat", () => {
+  it("copies private tool data across a reset, but not the open exchange or a context-only seed", async () => {
+    const { deps, store } = makeDepsWithStore(makeTmpDir())
+    const counter = countStateRequests(deps.projectionReader)
+    const staged: string[] = []
+    const manager = createSessionManager({
+      ...deps, projectionReader: counter.reader,
+      writer: {
+        ...asAsyncEventWriter(store),
+        async stageSessionContentNodes(sessionId, nodes) {
+          staged.push(...nodes.map(node => node.sha256))
+          store.stageSessionContentNodes(sessionId, nodes)
+        },
+      },
+    })
+    const { sourceSessionId, source } = await seedChat(manager, store)
+    const reader = asAsyncEventReadSurface(store)
+    const open = async (sessionId: string) => {
+      const session = await manager.read(sessionId)
+      if (session?.kind !== "chat") throw new Error("expected chat")
+      return new ConversationTree(await ConversationTreeStorage.open({
+        conversationId: session.conversationId, sessionId, store: { ...reader }, writer: asAsyncEventWriter(store),
+      }))
+    }
+    const write = (sessionId: string, call: string, json: string) => {
+      const { reference, nodes } = planSessionContent(JSON.stringify([["key", json]]))
+      store.stageSessionContentNodes(sessionId, nodes)
+      return { kind: "toolResult" as const, toolUseId: call, content: [{ type: "text" as const, text: "ok" }], toolState: { type: "tool_state_reference" as const, owner: "sample", content: reference } }
+    }
+    const read = async (tree: ConversationTree) => {
+      const state = await tree.getState()
+      return state.toolState.snapshot(state.leafId, "sample")
+    }
+    const calls = (...ids: string[]) => ({ kind: "assistant" as const, content: ids.map(id => ({ type: "tool_use" as const, name: "sample", id, input: {} })) })
+    const tree = await open(sourceSessionId)
+    const data = JSON.stringify("x".repeat(250000))
+    const saved = write(sourceSessionId, "second", data)
+    try {
+      const outcome = await tree.appendMessages([
+        { kind: "user", content: "save" }, calls("first", "second", "third"),
+        write(sourceSessionId, "first", "1"), saved, write(sourceSessionId, "third", data),
+      ])
+      if (outcome.kind !== "committed") throw outcome.cause
+      expect((await tree.getBranch()).at(-1)).toMatchObject({ message: { toolState: saved.toolState } })
+      const captured = await tree.buildContext()
+      const context = await open(await manager.createChatFromContext(sourceSessionId, captured.messages))
+      try { expect(await read(context)).toEqual([]) } finally { context.dispose() }
+      const sourceLeafId = await tree.appendMessage({ kind: "assistant", content: "saved" })
+      await tree.appendCompaction({ sourceLeafId, tokensBefore: 500, tokensAfter: 10, opening: [{ message: { kind: "user", content: "new opening" } }] })
+      expect((await tree.buildContext()).messages.map(item => item.content)).toEqual(["new opening"])
+      expect(await read(tree)).toEqual([["key", data]])
+      expect((await tree.appendMessages([calls("pending", "late"), write(sourceSessionId, "pending", "3")])).kind).toBe("committed")
+      counter.take()
+      staged.length = 0
+      const forkId = await manager.forkChat(sourceSessionId)
+      const reads = counter.take().filter(request => request.method === "readSessionContentNode").map(request => request.args[1])
+      expect(reads.length).toBeGreaterThan(1)
+      expect(reads).toHaveLength(new Set(reads).size)
+      expect(reads.toSorted()).toEqual(staged.toSorted())
+      expect(await read(tree)).toEqual([["key", "3"]])
+      expect(await reader.readSessionContentText?.(forkId, saved.toolState.content)).toEqual(JSON.stringify([["key", data]]))
+      tree.dispose()
+      const plan = await manager.admitDeletion(sourceSessionId)
+      for (const target of plan.targets) await manager.finalizeDeletionTarget(target)
+      expect(await reader.readSessionContentText?.(sourceSessionId, saved.toolState.content)).toBeNull()
+      const fork = await open(forkId)
+      try {
+        expect(await read(fork)).toEqual([["key", data]])
+        expect((await fork.appendMessages([calls("fork"), write(forkId, "fork", "4")])).kind).toBe("committed")
+        expect(await read(fork)).toEqual([["key", "4"]])
+      } finally { fork.dispose() }
+      expect(JSON.stringify(store.read({ aggregateId: `conversation:${source.conversationId}` }))).not.toContain(data)
+    } finally { tree.dispose() }
+  })
+
   it("publishes captured context as an independent chat without copying later source changes", async () => {
     const { deps, store } = makeDepsWithStore(makeTmpDir())
     const manager = createSessionManager(deps)

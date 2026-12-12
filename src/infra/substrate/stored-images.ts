@@ -1,5 +1,5 @@
 import { Result, Schema } from "effect"
-import { SessionContentReferenceSchema } from "./session-content-schema.js"
+import { SessionContentReferenceSchema, ToolStateReferenceSchema } from "./session-content-schema.js"
 import { planSessionContent, stageSessionContentBatches, type SessionContentNodeRow, type SessionContentReference } from "./session-content.js"
 import type { ChatAttachment } from "./events/chat-input.js"
 import { isRecord } from "../guards/record.js"
@@ -101,7 +101,7 @@ export interface SessionContentTextReader {
 /** The proven text of `reference` in `sessionId`, for the async readers of
  *  cells and commands, which hold no fact identity.
  *  @throws {Error} When the tree is missing, or the reader cannot read content. */
-async function readStoredContent(reader: SessionContentTextReader, sessionId: string, reference: SessionContentReference): Promise<string> {
+export async function readStoredContent(reader: SessionContentTextReader, sessionId: string, reference: SessionContentReference): Promise<string> {
   const text = await reader.readSessionContentText?.(sessionId, reference)
   if (typeof text !== "string") throw new Error(`Session ${sessionId} holds no stored content ${reference.root}`)
   return text
@@ -146,6 +146,7 @@ export async function stageStoredAttachments(
 }
 
 const decodeStoredImage = Schema.decodeUnknownResult(StoredImagePartSchema, { onExcessProperty: "error" })
+const decodeToolState = Schema.decodeUnknownResult(ToolStateReferenceSchema, { onExcessProperty: "error" })
 const decodeStoredAttachment = Schema.decodeUnknownResult(StoredAttachmentSchema, { onExcessProperty: "error" })
 
 /** True for a value of the stored attachment shape, the one predicate that
@@ -153,12 +154,22 @@ const decodeStoredAttachment = Schema.decodeUnknownResult(StoredAttachmentSchema
 export const isStoredAttachment = (value: unknown): value is StoredAttachment => Result.isSuccess(decodeStoredAttachment(value))
 
 /** Every session content reference that `payload` holds at a stored
- *  position: an `image_reference` part or a stored attachment. This is the
+ *  position: a stored image, tool state, or attachment. This is the
  *  one finder of such references: the writer proves them, and a remote
  *  reader fetches their trees. A model's `tool_use` input is never a stored
  *  position, so a value there of the reference shape is never found. */
 export function sessionContentReferencesIn(payload: unknown): SessionContentReference[] {
   const found: SessionContentReference[] = []
+  // Tool state occurs only on a finalized result cell or a change in its
+  // conversation fact. Never treat arbitrary nested input or details as state.
+  if (isRecord(payload) && typeof payload.conversationId === "string") {
+    const results = Array.isArray(payload.changes) ? payload.changes : [payload]
+    for (const result of results) {
+      if (!isRecord(result) || typeof result.toolUseId !== "string" || !result.toolState) continue
+      const state = decodeToolState(result.toolState)
+      if (Result.isSuccess(state)) found.push(state.success.content)
+    }
+  }
   const walk = (value: unknown): void => {
     if (Array.isArray(value)) {
       for (const item of value) walk(item)

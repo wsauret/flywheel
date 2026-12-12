@@ -22,7 +22,7 @@ import type { MemoryCurationHandling } from "../curation/memory-curation.js";
 import { ownedSkillStoreDirs } from "../../../../workflows/skills/skills.js";
 import { escapeXml, formatRuntimeNotification } from "../../../session/control/background-work/runtime-notifications.js";
 import { createConversationTreeProjection, currentContextIdentities } from "../../../session/conversation/conversation-projection.js";
-import type { ContextContentIdentities } from "../../../session/conversation/conversation-context-identities.js";
+import type { ContextContentIdentities } from "../../../session/conversation/indexes/context-identities.js";
 import { reconcilePendingAudits } from "../skills/learning-journal.js";
 import { createMemoryStoreConfig, memoryStorePath } from "../memory-store.js";
 import type { CapabilityAccess } from "../../../agent-runtime/tools/types.js";

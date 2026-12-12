@@ -8,6 +8,7 @@ import { boundedStringCodeModeOutput, type CreateNestedToolDispatchBatch, type T
 import type { CodeModeToolSet } from "./descriptors.js"
 import { GuestMessageSchema, type CallReply, type GuestMessage, type HostMessage } from "./invocation-protocol.js"
 import { parseCodemodeSource } from "./script/source.js"
+import { makeStorageReservation } from "./script/storage.js"
 import type { CodeModeLimits } from "./limits.js"
 import { codeModeSections, diagnosticText, sectionsText, type CodeModeResult, type CodeModeSections } from "./result-format.js"
 import type { InvocationWorker, InvocationWorkerPool, RetireReason } from "./worker-pool.js"
@@ -34,7 +35,7 @@ const heldRevisions = new WeakMap<InvocationWorker, string>()
 
 type ImagePart = Extract<LlmToolOutputPart, { type: "image" }>
 type Ended =
-  | { readonly kind: "result"; readonly outcome: "ok" | "error"; readonly sections: CodeModeSections; readonly ending: Extract<GuestMessage, { type: "result" }>["ending"] }
+  | ({ readonly kind: "result" } & Omit<Extract<GuestMessage, { type: "result" }>, "type">)
   | { readonly kind: "failed"; readonly message: string }
   | { readonly kind: "timeout" }
   | { readonly kind: "interrupted" }
@@ -261,7 +262,8 @@ function attachBridge(worker: InvocationWorker, signal: AbortSignal | undefined,
     if (message.type === "text") return logs.receiveTexts(message.lines, message.dropped)
     if (message.type === "call") return call(message.id, message.name, message.input)
     if (message.type === "ready") return end({ kind: "failed", message: "Code runtime failed: it reported a reset that no one requested." })
-    end({ kind: "result", outcome: message.outcome, sections: message.sections, ending: message.ending })
+    const { type: _type, ...result } = message
+    end({ kind: "result", ...result })
   }
   const onError = (event: ErrorEvent): void => end({ kind: "failed", message: `Code runtime failed: ${event.message || "it reported no cause"}` })
   const onClose = (): void => end({ kind: "failed", message: "Code runtime failed: its Worker ended before it answered." })
@@ -306,6 +308,8 @@ export function runInvocation(invocation: CodeModeInvocation, context: ToolConte
     return Effect.succeed<ToolResult>({ outcome: "error", content: text, ...recovery })
   }
   return Effect.scoped(Effect.gen(function* () {
+    const { openToolState } = context
+    const state = openToolState ? yield* Effect.promise(() => openToolState(makeStorageReservation)) : undefined
     const logs = yield* Effect.acquireRelease(Effect.sync(() => createLogMirror(context, limits)), (mirror) => Effect.sync(() => mirror.close()))
     const batch = yield* Effect.acquireRelease(Effect.sync(() => invocation.createBatch({
       tools: invocation.tools.callable,
@@ -340,6 +344,7 @@ export function runInvocation(invocation: CodeModeInvocation, context: ToolConte
     const start: HostMessage = {
       type: "start",
       source: options.code,
+      ...(state?.snapshot.length ? { snapshot: state.snapshot } : {}),
       ...(revision === undefined ? {} : { revision }),
       ...(held ? {} : { descriptors }),
       limits: { maxToolCalls, maxLogBytes, maxTextBytes, maxHeapDeltaBytes, heapSampleMs },
@@ -369,9 +374,22 @@ export function runInvocation(invocation: CodeModeInvocation, context: ToolConte
         : failure("ExecutionFailure", ended.kind === "interrupted" ? "Execution was interrupted by the user." : ended.message, logs)
     const { text, ...recovery } = resultText(sections, finish, outcome, { outputTokens: options.outputTokens, diagnosticTokens: limits.maxDiagnosticTokens })
     const images = bridge.images()
+    const writes = ended.kind === "result" && ended.ending === "returned" && ended.outcome === "ok" ? ended.writes : undefined
+    const reserveToolState = writes && (() => {
+      const accepted = state?.reserve(writes)
+      if (accepted) return accepted
+      const reason = state
+        ? "store() changes were not saved: parallel scripts would exceed the storage limit. Retry with less data."
+        : "store() changes were not saved: this call has no durable conversation."
+      const { text: refusal } = resultText({ failure: reason }, { running: [], settled: finish.settled }, "error", {
+        outputTokens: 0, diagnosticTokens: limits.maxDiagnosticTokens,
+      })
+      return { refusal }
+    })
     return {
       outcome,
       content: images.length === 0 ? text : [{ type: "text", text }, ...images],
+      ...(reserveToolState ? { reserveToolState } : {}),
       ...recovery,
     } satisfies ToolResult
   }))

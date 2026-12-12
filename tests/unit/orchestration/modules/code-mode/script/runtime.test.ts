@@ -153,6 +153,23 @@ describe("Code Mode tool paths", () => {
   })
 })
 
+test("each execution reads its own snapshot and only a success returns private changes", async () => {
+  const script = runtime([])
+  const execute = (source: string) => Effect.runPromise(script.execute(source, [["base", "3"]]))
+  expect(await execute(`store("n", load("base") + 1); store("base", undefined); return load("n")`))
+    .toEqual({ ok: true, value: 4, writes: [["n", "4"], ["base"]] })
+  expect(await execute(`return [typeof load("n"), load("base")]`)).toEqual({ ok: true, value: ["undefined", 3] })
+  expect(await execute(`
+    const save = store
+    const parsed = JSON.parse('{"list":[{"__proto__":42,"other":true}]}')
+    try { save("base", parsed) } catch (error) { return [error.name, load("base")] }
+    return load("base")
+  `)).toEqual({ ok: true, value: ["TypeError", 3] })
+  const failed = await execute(`store("base", 7); text("before"); throw new Error("discard")`)
+  expect(failed).toMatchObject({ ok: false, texts: ["before"] })
+  expect(failed).not.toHaveProperty("writes")
+})
+
 describe("Code Mode tool-call budget and searchCatalog", () => {
   test("every call, searchCatalog included, spends the per-run budget, and a new run starts with a full one", async () => {
     const script = runtime(["host.echo"], { maxToolCalls: 2 })
@@ -169,8 +186,31 @@ describe("Code Mode tool-call budget and searchCatalog", () => {
     expect(await value(`return searchCatalog({ query: undefined }).items.length`, ["host.echo"])).toBe(1)
   })
 
+  test("only renders signatures on the requested page and reuses them across runs", async () => {
+    const reads: string[] = []
+    const descriptors = ["read", "read.look-up"].map((name) => ({
+      ...tool(name),
+      ...(name === "read" ? { direct: true as const } : {}),
+      inputSchema: { type: "object", get properties() { reads.push(name); return { field: { type: "string" } } } },
+    }))
+    const script = runtime([], { descriptors })
+    const execute = (source: string) => Effect.runPromise(script.execute(source))
+    expect(await execute("return Object.keys(tools)")).toEqual({ ok: true, value: ["read"] })
+    expect(reads).toEqual([])
+    const first = "return searchCatalog({ includeNative: true, limit: 1 })"
+    expect(await execute(first)).toMatchObject({ ok: true, value: { items: [{ path: "tools.read" }], remaining: 1, next: { offset: 1 } } })
+    expect(new Set(reads)).toEqual(new Set(["read"]))
+    reads.length = 0
+    await execute(first)
+    expect(reads).toEqual([])
+    expect(await execute("return searchCatalog({ includeNative: true, offset: 1 })")).toMatchObject({
+      ok: true, value: { items: [{ path: 'tools.read["look-up"]' }], remaining: 0, next: null },
+    })
+    expect(new Set(reads)).toEqual(new Set(["read.look-up"]))
+  })
+
   test("rejects invalid search input as InvalidToolInput", async () => {
-    for (const input of [`{ limit: 0.5 }`, `{ offset: -1 }`, `{ offset: 0.5 }`, `{ offset: ${Number.MAX_SAFE_INTEGER + 1} }`, `{ offset: "1" }`, `{ namespace: 7 }`]) {
+    for (const input of [`{ limit: 0.5 }`, `{ offset: -1 }`, `{ offset: 0.5 }`, `{ offset: ${Number.MAX_SAFE_INTEGER + 1} }`, `{ offset: "1" }`, `{ namespace: 7 }`, `{ includeNative: "true" }`]) {
       const error = await failure(`return searchCatalog(${input})`, ["orders.lookup"])
       expect(error.kind).toBe("InvalidToolInput")
       expect(error.message).toStartWith("Invalid input for tool 'searchCatalog': ")

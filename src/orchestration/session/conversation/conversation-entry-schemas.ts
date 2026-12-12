@@ -3,6 +3,7 @@ import { Effect, Schema, SchemaGetter, SchemaIssue, SchemaTransformation } from 
 import { LlmToolOutputPartSchema } from "../../../infra/providers/llm/tool-output-part-schema.js";
 import { ToolContentReferencePartSchema } from "../../../infra/substrate/runtime-facts/tool-content.js";
 import { StoredImagePartSchema } from "../../../infra/substrate/stored-images.js";
+import { ToolStateReferenceSchema } from "../../../infra/substrate/session-content-schema.js";
 import { AccessProviderIdSchema } from "../../../infra/providers/llm/access/access-provider.js";
 import { ContentSubstitutionSchema } from "../../../infra/providers/llm/content-substitution.js";
 import { SessionRelationSchema } from "../../../infra/substrate/events/chat-input-schema.js";
@@ -277,13 +278,12 @@ const storedToolResultFields = {
   blocked: Schema.optionalKey(Schema.Boolean),
 };
 
-/** The toolResult message as the fold hands it on. It also holds the
- *  directory that the call moved its chat to, folded in from
- *  `chat.execution_directory.moved`: no stored entry holds it, so every build
- *  reads every entries fact in full. */
+/** The fold reads the directory move and private state change from sibling
+ *  facts, so every build reads every entries fact in full. */
 const ToolResultMessageSchema = Schema.Struct({
   ...storedToolResultFields,
   executionDirectory: Schema.optionalKey(Schema.NonEmptyString),
+  toolState: Schema.optionalKey(ToolStateReferenceSchema),
 });
 
 /** Stored toolResult message: content parts may be
@@ -537,6 +537,7 @@ const ConversationEntryV3Schema = Schema.Union([v3.RecoveredMessageEntrySchema, 
 export type StoredConversationEntry = typeof StoredConversationEntrySchema.Type;
 
 function hasHistoricalProvenance(entry: StoredConversationEntry): boolean {
+  if (entry.kind === "message" && entry.message.kind === "toolResult") return !("toolState" in entry.message);
   if (entry.kind === "message" && entry.message.kind === "user") return entry.message.origin !== "human";
   if (entry.kind === "compaction") return entry.mode !== "reset" && entry.retainedMessages.every((message) => message.origin === undefined);
   return true;

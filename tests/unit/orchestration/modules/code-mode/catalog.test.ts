@@ -23,8 +23,8 @@ const render = (tools: ReadonlyMap<string, RuntimeTool>, declared: Iterable<stri
 
 /** The catalog text that the `code` tool of one request carries after its description, whose upstream text has no
  *  blank line. */
-function catalogOf(runtime: ReturnType<typeof codeModeRuntimeOver>, revision: string | undefined, tools: ReadonlyMap<string, RuntimeTool>, namespaces: Iterable<string> = []): string | undefined {
-  const { description } = runtime.createTool(revision)(tools, new Set(namespaces)).tool;
+function catalogOf(runtime: ReturnType<typeof codeModeRuntimeOver>, revision: string | undefined, tools: ReadonlyMap<string, RuntimeTool>, namespaces: Iterable<string> = [], denied?: ReadonlySet<string>): string | undefined {
+  const { description } = runtime.createTool(revision)(tools, new Set(namespaces), denied).tool;
   return description.includes("\n\n") ? description.slice(description.indexOf("\n\n") + 2) : undefined;
 }
 
@@ -129,25 +129,35 @@ describe("createCatalogRenderer", () => {
   });
 
   it("Ten hops at one MCP generation with 300 tools prepare the catalog once; a new generation prepares it once more", () => {
-    // Preparation renders every tool's input properties into its signature and
-    // search text, so the reads of one tool's properties count preparations.
+    // Only top-level tools need signatures in the provider catalog.
     let preparedReads = 0;
-    const counted = tool("server0.counted", "Counted", {
+    const counted = tool("counted", "Counted", {
       type: "object",
       get properties() {
         preparedReads++;
         return { id: { type: "string" } };
       },
     });
-    const tools = eligible(counted, ...Array.from({ length: 299 }, (_, index) => tool(`server${index % 5}.tool_${index}`, `Tool ${index}`, { type: "object", properties: { id: { type: "string" } } })));
+    let nestedReads = 0;
+    const tools = eligible(counted, ...Array.from({ length: 299 }, (_, index) => tool(`server${index % 5}.tool_${index}`, `Tool ${index}`, {
+      type: "object",
+      get properties() {
+        nestedReads++;
+        return { id: { type: "string" } };
+      },
+    })));
     const runtime = codeModeRuntimeOver();
     const first = catalogOf(runtime, "mcp:1", tools);
     const perPreparation = preparedReads;
     expect(perPreparation).toBeGreaterThan(0);
-    for (let hop = 2; hop <= 10; hop++) expect(catalogOf(runtime, "mcp:1", tools)).toBe(first);
+    for (let hop = 2; hop <= 10; hop++) {
+      const denied = new Set(hop % 2 === 0 ? ["counted"] : []);
+      expect(catalogOf(runtime, "mcp:1", tools, [], denied)).toBe(first);
+    }
     expect(preparedReads).toBe(perPreparation);
     catalogOf(runtime, "mcp:2", tools);
     expect(preparedReads).toBe(2 * perPreparation);
+    expect(nestedReads).toBe(0);
   });
 
   it("A surface without a revision renders each request's own tools", () => {

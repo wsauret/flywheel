@@ -14,12 +14,19 @@ export interface ToolDescription {
 const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0))
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
-/** The input of the `searchCatalog` global. */
-export const SearchInput = Schema.Struct({
+// The provider catalog describes external tools only. Its signature stays
+// the same across agents, regardless of the native tools they can call.
+const ExternalSearchInput = Schema.Struct({
   query: Schema.optionalKey(Schema.String),
   namespace: Schema.optionalKey(Schema.String),
   limit: Schema.optionalKey(PositiveInt),
   offset: Schema.optionalKey(NonNegativeInt),
+})
+
+/** The input of the `searchCatalog` global. A namespace scopes the search to external tools. */
+export const SearchInput = Schema.Struct({
+  ...ExternalSearchInput.fields,
+  includeNative: Schema.optionalKey(Schema.Boolean),
 })
 type SearchRequest = typeof SearchInput.Type
 
@@ -30,12 +37,12 @@ const SearchResultSchema = Schema.Struct({
 })
 type SearchResult = typeof SearchResultSchema.Type
 
-/** The exact callable signature of `searchCatalog`, for the catalog prompt. */
-export const searchSignature = `searchCatalog(input: ${inputTypeScript({ input: SearchInput }, true)}): ${outputTypeScript({ input: SearchInput, output: SearchResultSchema }, true)}`
+/** The external lookup signature for the catalog prompt. */
+export const searchSignature = `searchCatalog(input: ${inputTypeScript({ input: ExternalSearchInput }, true)}): ${outputTypeScript({ input: ExternalSearchInput, output: SearchResultSchema }, true)}`
 
 const DEFAULT_SEARCH_LIMIT = 10
 
-// Every bridged call resolves to the same result shape, so one rendering serves every signature.
+// Only encoders that replace the default envelope supply their own return type.
 const RESULT_TYPE = outputTypeScript({ input: {}, output: CodeToolResultSchema }, true)
 
 const compareText = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0)
@@ -55,46 +62,59 @@ const termForms = (term: string): Array<string> => {
 }
 
 interface SearchEntry {
+  readonly descriptor: CodeModeToolDescriptor
   readonly description: ToolDescription
   readonly path: string
   readonly text: string
 }
 
-/** The discovery side of one set of descriptors: the catalog that the prompt
- *  lists, and the ranked search that the `searchCatalog` global runs. Both
- *  hold the code-only tools: the model already knows the tools it is offered
- *  directly. */
+/** The provider catalog is tree-wide. The script searches only this agent's tools. */
 export interface ToolCatalog {
-  /** Every tool, ordered by its dotted name, so equal descriptors in any order render the same bytes. */
+  /** External tools ordered by dotted name, including those that refuse this agent's calls. */
   readonly tools: ReadonlyArray<ToolDescription>
   readonly search: (request: SearchRequest) => SearchResult
 }
 
-export function prepareToolCatalog(descriptors: readonly CodeModeToolDescriptor[]): ToolCatalog {
-  const entries: SearchEntry[] = descriptors
-    .filter((descriptor) => descriptor.direct !== true)
-    .map((descriptor): SearchEntry => ({
-      path: descriptor.name.toLowerCase(),
-      description: {
-        path: descriptor.name,
-        description: descriptor.description,
-        signature: `${toolExpression(descriptor.name)}(input: ${jsonSchemaToTypeScript(descriptor.inputSchema, true)}): Promise<${RESULT_TYPE}>`,
+// Browse and exact lookups need no field index, and only the result page
+// needs signatures. Keep both renderings with this revision, not the caller.
+function searchEntry(descriptor: CodeModeToolDescriptor): SearchEntry {
+  let signature: string | undefined
+  let text: string | undefined
+  return {
+    descriptor,
+    path: descriptor.name.toLowerCase(),
+    description: {
+      path: descriptor.name,
+      description: descriptor.description,
+      get signature() {
+        signature ??= `${toolExpression(descriptor.name)}(input: ${jsonSchemaToTypeScript(descriptor.inputSchema, !descriptor.compact)}): Promise<${descriptor.returns ?? RESULT_TYPE}>`
+        return signature
       },
-      text: [
+    },
+    get text() {
+      text ??= [
         descriptor.name,
         descriptor.description,
         ...inputProperties({ input: descriptor.inputSchema }).flatMap(({ name, description }) => description === undefined ? [name] : [name, description]),
-      ].join("\n").toLowerCase(),
-    }))
+      ].join("\n").toLowerCase()
+      return text
+    },
+  }
+}
+
+export function prepareToolCatalog(descriptors: readonly CodeModeToolDescriptor[]): ToolCatalog {
+  const entries = descriptors.map(searchEntry)
     .toSorted((left, right) => compareText(left.description.path, right.description.path))
 
   const search = (request: SearchRequest): SearchResult => {
     const query = request.query ?? ""
     const offset = request.offset ?? 0
     const { namespace } = request
-    const scoped = namespace === undefined
-      ? entries
-      : entries.filter(({ description }) => description.path === namespace || description.path.startsWith(`${namespace}.`))
+    const scoped = entries.filter(({ descriptor }) => {
+      if (descriptor.refused) return false
+      if (descriptor.direct) return namespace === undefined && request.includeNative === true
+      return namespace === undefined || descriptor.name === namespace || descriptor.name.startsWith(`${namespace}.`)
+    })
     const trimmed = query.trim()
     const pathQuery = trimmed.startsWith("tools.") ? trimmed.slice("tools.".length) : trimmed
     const exact = pathQuery === ""
@@ -124,5 +144,5 @@ export function prepareToolCatalog(descriptors: readonly CodeModeToolDescriptor[
     return { items, remaining, next: remaining > 0 ? { offset: offset + items.length } : null }
   }
 
-  return { tools: entries.map(({ description }) => description), search }
+  return { tools: entries.filter(({ descriptor }) => !descriptor.direct).map(({ description }) => description), search }
 }

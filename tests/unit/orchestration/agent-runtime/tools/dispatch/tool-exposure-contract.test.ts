@@ -170,6 +170,13 @@ describe("runtime tool exposure contract", () => {
       expect([...planned.tools.keys()].filter((name): name is "edit" | "apply_patch" | "write" => name === "edit" || name === "apply_patch" || name === "write").sort())
         .toEqual(expectedTools.sort());
       expect(planned.registrationIdentities.get(fileEditContract)).toBe("edit");
+      const scripted = await plan({ fileEditContract }, [["code-mode", codeModeRuntimeOver()]], { selected: new Set(["code", "edit"]) });
+      expect([...scripted.tools.keys()].filter((name) => scripted.registrationIdentities.get(name) === "edit")).toEqual([fileEditContract]);
+      expect(scripted.eligibleTools.has("edit")).toBe(true);
+      expect(scripted.eligibleTools.has("apply_patch")).toBe(fileEditContract === "apply_patch");
+      expect(scripted.registrationIdentities.get("edit")).toBe("edit");
+      expect(scripted.registrationIds.get("edit")).toBe("edit");
+      expect(planned.eligibleTools.has("edit")).toBe(fileEditContract === "edit");
     }
   });
 

@@ -7,6 +7,7 @@
 import type { ToolCall } from "../../llm/types.js";
 import type { ContentBlock, ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
 import type { LlmToolOutputPart } from "../../../../infra/providers/llm/tool-output-part-schema.js";
+import type { ToolStateReference } from "../../../../infra/substrate/session-content-schema.js";
 import { toolOutcomeToProviderIsError, type ToolOutcome } from "../../../../infra/substrate/runtime-facts/tool-outcome.js";
 
 export interface ToolResultEntry {
@@ -15,6 +16,7 @@ export interface ToolResultEntry {
   outcome: ToolOutcome;
   /** `ToolResult.executionDirectory`. */
   executionDirectory?: string;
+  toolState?: ToolStateReference;
 }
 
 export function toolResultMessages(results: ReadonlyArray<ToolResultEntry>): Extract<ConversationMessage, { kind: "toolResult" }>[] {
@@ -29,6 +31,7 @@ export function toolResultMessages(results: ReadonlyArray<ToolResultEntry>): Ext
     // on the provider wire).
     ...(r.outcome === "blocked" ? { blocked: true } : {}),
     ...(r.executionDirectory ? { executionDirectory: r.executionDirectory } : {}),
+    ...(r.toolState ? { toolState: r.toolState } : {}),
   }));
 }
 

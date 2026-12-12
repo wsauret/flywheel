@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util"
 
 import type { AsyncEventAppender, AsyncEventStateReadSurface, AsyncEventWriter } from "../../../../infra/substrate/store/event-store-types.js"
 import { copyMutationEvidence } from "../../../../infra/substrate/file-mutations/mutation-evidence.js"
+import { copySessionContentTree, type StageSessionContentNodes } from "../../../../infra/substrate/session-content.js"
 import type { ConversationEntry } from "../conversation-entry-types.js"
 import { runInTaskSlices } from "../../../../infra/process/task-scheduling.js"
 import { validateRawForkBranchWork, withoutOpenToolExchangeWork } from "./conversation-tree-context.js"
@@ -12,7 +13,7 @@ import {
 
 export interface ForkConversationTreeOptions {
   readonly source: CommittedActiveBranchCapture
-  /** The session whose content the source's mutation evidence references. */
+  /** The session whose content the source's evidence and tool state reference. */
   readonly sourceSessionId: string
   readonly destinationConversationId: string
   readonly destinationSessionId: string
@@ -48,7 +49,7 @@ export async function forkConversationTree(options: ForkConversationTreeOptions)
     ...(options.writer ? { writer: options.writer } : {}),
     ...(options.now ? { now: options.now } : {}),
   }
-  if (options.writer) await copyEvidence(entries, options, options.writer)
+  if (options.writer) await copyReferencedContent(entries, options, options.writer)
   const destination = await ConversationTreeStorage.create(destinationOptions)
   try {
     const outcome = await destination.appendEntries(entries)
@@ -85,17 +86,19 @@ export async function forkConversationTree(options: ForkConversationTreeOptions)
   }
 }
 
-/** Copies the content that the entries' mutation evidence references into
- *  the destination session, which proves each such entry on append. */
-async function copyEvidence(entries: readonly ConversationEntry[], options: ForkConversationTreeOptions, writer: Pick<AsyncEventWriter, "stageSessionContentNodes">): Promise<void> {
-  const readNode = options.store.readSessionContentNode
+/** The destination session must prove the references in its own content tree. */
+async function copyReferencedContent(entries: readonly ConversationEntry[], options: ForkConversationTreeOptions, writer: Pick<AsyncEventWriter, "stageSessionContentNodes">): Promise<void> {
+  const read = (sha256: string) => {
+    if (!options.store.readSessionContentNode) throw new Error("This store cannot read the content that the fork copies")
+    return options.store.readSessionContentNode(options.sourceSessionId, sha256)
+  }
+  const stage: StageSessionContentNodes = (nodes) => writer.stageSessionContentNodes(options.destinationSessionId, nodes)
+  const staged = new Set<string>()
   for (const entry of entries) {
-    const evidence = entry.kind === "message" && "mutationEvidence" in entry.message ? entry.message.mutationEvidence : undefined
-    if (evidence === undefined) continue
-    if (!readNode) throw new Error("This store cannot read the change evidence that the fork copies")
-    await copyMutationEvidence(evidence,
-      (sha256) => readNode.call(options.store, options.sourceSessionId, sha256),
-      (nodes) => writer.stageSessionContentNodes(options.destinationSessionId, nodes))
+    if (entry.kind !== "message") continue
+    const { message } = entry
+    if (message.kind === "toolResult" && message.toolState) await copySessionContentTree(message.toolState.content.root, read, stage, undefined, staged)
+    if ("mutationEvidence" in message && message.mutationEvidence) await copyMutationEvidence(message.mutationEvidence, read, stage)
   }
 }
 

@@ -11,6 +11,7 @@ import { buildMutationDiff } from "../../../../src/infra/substrate/file-mutation
 import { retireRecordedFinalizedToolResultCheckpointPage } from "../../../../src/orchestration/workspace-state/migrations/finalized-tool-result-checkpoints";
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths";
 import { planStoredImage } from "../../../../src/infra/substrate/stored-images";
+import { planSessionContent } from "../../../../src/infra/substrate/session-content";
 import {
   assistantToolUseMessage,
   createSavePointContext,
@@ -44,6 +45,57 @@ async function attachingProcess(): Promise<ConversationTree> {
 }
 
 describe("finalized tool result checkpoint recovery", () => {
+  it("recovers only the completed subset of private changes in call order once, including a budgeted image result", async () => {
+    const writer = createConversationTreeWriter({ tree });
+    await writer.commitUserTurn(userMessage("go"));
+    writer.beginTurn();
+    const ids = ["first", "missing", "damaged-text", "damaged-image", "last"];
+    await writer.enqueueMessage(assistantToolUseMessage(...ids));
+    await writer.flushSavePoint(new Set(ids));
+    const image = planStoredImage({ type: "image", mediaType: "image/png", data: "eA==" });
+    ctx.store.stageSessionContentNodes(ctx.sessionId, image.nodes);
+    for (const id of ["last", "first", "stale", "damaged-text", "damaged-image"]) {
+      const withImage = id === "last" || id === "damaged-image";
+      const { reference, nodes } = planSessionContent(JSON.stringify([["key", id], [id, "1"]]));
+      ctx.store.stageSessionContentNodes(ctx.sessionId, nodes);
+      ctx.store.putInFlight(ctx.sessionId, "finalized-tool-result", `${ctx.conversationId}:${id}`, {
+        version: withImage ? 3 : 2, conversationId: ctx.conversationId, toolUseId: id, toolName: "search",
+        budgetExempt: false, turnBudgetChars: 16000, registrationOrdinal: id === "stale" ? ids.length : ids.indexOf(id),
+        content: [{ type: "text", text: "v".repeat(18000) }, ...withImage ? [image.stored] : []], outcome: "ok",
+        toolState: { type: "tool_state_reference", owner: "search", content: reference },
+      });
+      if (id.startsWith("damaged-")) {
+        const db = new Database(resolveEventStoreDbFile(ctx.baseDir));
+        try {
+          const damage = withImage ? "content = '{}'" : "session_content_node = 0";
+          expect(db.query(`UPDATE tool_content SET ${damage} WHERE session_id = ? AND sha256 = ?`).run(ctx.sessionId, reference.root).changes).toBe(1);
+        } finally { db.close(); }
+      }
+    }
+    const held = () => ctx.store.readInFlight(ctx.sessionId, "finalized-tool-result");
+    const damaged = held().filter(row => row.key.includes(":damaged-"));
+    expect(damaged).toHaveLength(2);
+    const resumed = await attachingProcess();
+    try {
+      const recover = () => recoverFinalizedToolResultCheckpoints({
+        conversationId: ctx.conversationId, sessionId: ctx.sessionId, projectRoot: ctx.baseDir,
+        store: asAsyncEventReadSurface(ctx.store), writer: asAsyncEventWriter(ctx.store), tree: resumed,
+      });
+      const messages = await recover();
+      expect(messages).toHaveLength(2);
+      expect(JSON.stringify(messages)).toContain("<persisted-output>");
+      expect(await recover()).toEqual([]);
+      const state = await resumed.getState();
+      expect(Object.fromEntries(await state.toolState.snapshot(state.leafId, "search"))).toEqual({ key: "last", first: "1", last: "1" });
+      const idle = createConversationTreeWriter({ tree: resumed, recoverFinalizedToolResults: async () => { await recover(); } });
+      await idle.commitUserTurn(userMessage("continue"));
+      expect((await resumed.getBranch()).at(-1)).toMatchObject({ message: { kind: "user", content: "continue" } });
+      expect(held()).toEqual(damaged);
+    } finally {
+      resumed.dispose();
+    }
+  });
+
   it("preserves recorded results that still owe a canonical conversation result", async () => {
     const writer = createConversationTreeWriter({ tree });
     await writer.commitUserTurn(userMessage("read"));

@@ -1,5 +1,6 @@
 import { Schema } from "effect"
 import { defineFact } from "../../../infra/substrate/facts/event-registry.js"
+import { ToolStateReferenceSchema, type ToolStateReference } from "../../../infra/substrate/session-content-schema.js"
 import { REASONING_EFFORTS } from "../../../infra/providers/llm/models/models.js"
 import { ChatExecutionDirectoryMovedFactSchema } from "../metadata/session-metadata-facts.js"
 import { ConversationEntrySchema, HistoricalConversationEntrySchema, HistoricalStoredConversationEntrySchema, StoredConversationEntryV3Schema, StoredConversationEntryV4Schema, StoredConversationEntryV5Schema, StoredConversationEntryV6Schema, StoredConversationEntryV7Schema, StoredConversationEntryV8Schema, StoredConversationEntryV9Schema, type StoredConversationEntry } from "./conversation-entry-schemas.js"
@@ -176,6 +177,22 @@ const ChatReasoningEffortRecordedFactSchema = defineFact({
   }),
 })
 
+/** Immediately follows the entries it annotates, in the same transaction.
+ * Earlier readers still see every tool result in its original format. */
+const ChatToolStateChangedFactSchema = defineFact({
+  type: "chat.tool_state.changed",
+  version: 1,
+  actor: Schema.Literal("flywheel"),
+  payload: Schema.Struct({
+    conversationId: Schema.NonEmptyString,
+    changes: Schema.Array(Schema.Struct({
+      entryId: Schema.NonEmptyString,
+      toolUseId: Schema.NonEmptyString,
+      toolState: ToolStateReferenceSchema,
+    })).check(Schema.isNonEmpty()),
+  }),
+})
+
 /** What a correction of stored damage repairs. A cause names the damage, not
  *  the reader: every reader reads the corrected fold. */
 export const CONVERSATION_CORRECTION_CAUSES = [
@@ -236,6 +253,7 @@ export const ConversationTreeFactSchemas = [
   ChatReasoningReportedFactSchema,
   ChatReasoningEffortRecordedFactSchema,
   ChatExecutionDirectoryMovedFactSchema,
+  ChatToolStateChangedFactSchema,
   ChatEntriesCorrectedFactSchema,
   ChatEntriesCorrectedV2FactSchema,
 ] as const
@@ -266,6 +284,14 @@ export type InlineConversationTreeFact = Exclude<ConversationTreeFact, { type: "
 
 type ConversationEntry = typeof ConversationEntrySchema.Type
 
+/** Only an accepted, successful result can carry an annotation, on write,
+ *  replay or correction. A display-only result is historical evidence. */
+export function canChangeToolState(entry: ConversationEntry): boolean {
+  if (entry.kind !== "message" || entry.displayOnly || entry.message.kind !== "toolResult") return false
+  const { isError, interrupted, blocked } = entry.message
+  return !isError && !interrupted && !blocked
+}
+
 /** The entry as a stored fact holds it: without the annotations that their own
  *  facts hold, which the fold puts back (`chatEntriesFacts`). */
 export function storedConversationEntry(entry: ConversationEntry): StoredConversationEntry {
@@ -275,7 +301,7 @@ export function storedConversationEntry(entry: ConversationEntry): StoredConvers
     return { ...entry, message }
   }
   if (entry.message.kind === "toolResult") {
-    const { executionDirectory: _directory, ...message } = entry.message
+    const { executionDirectory: _directory, toolState: _state, ...message } = entry.message
     return { ...entry, message }
   }
   return entry
@@ -291,9 +317,8 @@ const CHAT_ENTRIES_FACT_BYTES = 256 * 1024
  *  `CHAT_ENTRIES_FACT_BYTES` of stored entries, or of one larger entry, so a
  *  long history, such as a fork's copy of a whole branch, never becomes one
  *  fact that no read can take (ARCH-SUBSTRATE-049). Each batch's facts are, in
- *  this order: its entries, then the reasoning counts and the reasoning
- *  efforts that their assistant messages carry, and the moves that their
- *  tool results made, which no entries fact stores. */
+ *  this order: its entries, then private tool changes, reasoning counts,
+ *  reasoning efforts, and directory moves, which no entries fact stores. */
 export function chatEntriesFacts(conversationId: string, entries: readonly ConversationEntry[]): readonly [ConversationTreeFact, ...ConversationTreeFact[]] {
   const [first, ...rest] = entryBatches(entries).flatMap((batch) => batchFacts(conversationId, batch))
   // SAFETY: entryBatches returns at least one batch, and each batch starts with its entries fact.
@@ -332,12 +357,17 @@ function entryBatches(entries: readonly ConversationEntry[]): readonly (readonly
 }
 
 function batchFacts(conversationId: string, batch: readonly StoredBatchEntry[]): ConversationTreeFact[] {
+  const changes: { entryId: string; toolUseId: string; toolState: ToolStateReference }[] = []
   const counts: { entryId: string; reasoningTokens: number }[] = []
   const efforts: { entryId: string; reasoningEffort: (typeof REASONING_EFFORTS)[number] }[] = []
   const moves: { entryId: string; directory: string }[] = []
   for (const { entry } of batch) {
     if (entry.kind !== "message") continue
     const { message } = entry
+    if (message.kind === "toolResult" && message.toolState) {
+      if (!canChangeToolState(entry)) throw new Error("Only a successful tool result may change tool state")
+      changes.push({ entryId: entry.id, toolUseId: message.toolUseId, toolState: message.toolState })
+    }
     if (message.kind === "assistant" && message.reasoningTokens !== undefined) counts.push({ entryId: entry.id, reasoningTokens: message.reasoningTokens })
     if (message.kind === "assistant" && message.reasoningEffort !== undefined) efforts.push({ entryId: entry.id, reasoningEffort: message.reasoningEffort })
     if (message.kind === "toolResult" && message.executionDirectory !== undefined) moves.push({ entryId: entry.id, directory: message.executionDirectory })
@@ -346,6 +376,7 @@ function batchFacts(conversationId: string, batch: readonly StoredBatchEntry[]):
   const appended = parseConversationTreeFact({ type: "chat.entries.appended", version: chatEntriesAppendedVersion(stored), actor: "flywheel", payload: { conversationId, entries: stored } })
   return [
     appended,
+    ...(changes.length === 0 ? [] : [{ type: "chat.tool_state.changed", version: 1, actor: "flywheel", payload: { conversationId, changes } } as const]),
     ...(counts.length === 0 ? [] : [{ type: "chat.reasoning.reported", version: 1, actor: "flywheel", payload: { conversationId, counts } } as const]),
     ...(efforts.length === 0 ? [] : [{ type: "chat.reasoning_effort.recorded", version: 1, actor: "flywheel", payload: { conversationId, efforts } } as const]),
     ...(moves.length === 0 ? [] : [{ type: "chat.execution_directory.moved", version: 1, actor: "flywheel", payload: { conversationId, moves } } as const]),

@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test"
 import fixture from "../../../../../src/orchestration/modules/code-mode/script/upstream-text.json" with { type: "json" }
 import { OPENAI_RESPONSES_TOOL_PRESENTATION } from "../../../../../src/orchestration/agent-runtime/llm/provider-description.js"
 import { FUNCTION_TOOL_PRESENTATION } from "../../../../../src/orchestration/agent-runtime/llm/types.js"
+import { applyPatchDefinition } from "../../../../../src/orchestration/agent-runtime/tools/edit/apply-patch.js"
+import { editDefinition } from "../../../../../src/orchestration/agent-runtime/tools/edit/edit.js"
 import type { RuntimeTool } from "../../../../../src/orchestration/agent-runtime/tools/types.js"
 import { TEXT_LEDGER, UPSTREAM, type DescriptionVariant } from "../../../../../src/orchestration/modules/code-mode/tool-text.js"
 import { codeToolOver } from "../../../../helpers/code-mode-worker.js"
@@ -10,7 +12,7 @@ const sha256 = (text: string) => new Bun.CryptoHasher("sha256").update(text).dig
 const occurrences = (text: string, part: string) => text.split(part).length - 1
 
 /** The fixture text with the ledger's replacements for `variant`, applied here independently of the tool. */
-function expectedText(text: "description" | "guideline", variant: DescriptionVariant): string {
+function expectedText(text: "description" | "guideline" | "editGuidelines", variant: DescriptionVariant): string {
   return TEXT_LEDGER
     .filter((entry) => entry.text === text && (entry.when?.form ?? variant.form) === variant.form && (entry.when?.catalog ?? variant.catalog) === variant.catalog)
     .reduce<string>((result, entry) => result.split(entry.find).join(entry.replace), fixture.texts[text])
@@ -23,9 +25,10 @@ const CATALOG_SUFFIX = "\n\nThe Code Mode catalog below"
 const upstreamPart = (description: string | undefined) => description?.split("\n\n")[0]
 
 /** The `code` tool of a request with or without a catalog of code-only tools. */
-function codeTool(catalog: boolean): RuntimeTool {
+function codeTool(catalog: boolean, native: RuntimeTool[] = []): RuntimeTool {
   const external: RuntimeTool = { name: "work.lookup", action: "shell_exec", description: "Look up", inputSchema: { type: "object" }, codeMode: "exclusive", codeModeOutput: { kind: "bounded-string", encode: (result) => ({ outcome: result.outcome, content: "" }) }, isConcurrencySafe: true, execute: async () => ({ outcome: "ok", content: "" }) }
-  return codeToolOver(new Map(catalog ? [[external.name, external]] : []))
+  const tools = catalog ? [...native, external] : native
+  return codeToolOver(new Map(tools.map(tool => [tool.name, tool])))
 }
 
 describe("code tool text drift", () => {
@@ -35,11 +38,13 @@ describe("code tool text drift", () => {
       sourceGrammar: sha256(fixture.texts.sourceGrammar),
       guideline: sha256(fixture.texts.guideline),
       inputDescription: sha256(fixture.texts.inputDescription),
+      editGuidelines: sha256(fixture.texts.editGuidelines),
     }).toEqual({
       description: "c496544bc8e455cc3d5e26704114f47c3e622e4cec28183af305d09a4b7b22cd",
       sourceGrammar: "c9c974d537396a68413b8e340792600fdb328282c13451dcadb64a472357e8ca",
       guideline: "24638ec8300690a28691f1a0aac17a5d12c4262ffa3e7bb69163fc5803cc13e4",
       inputDescription: "13e271c77a6f3d8bb9ac38e375e41e7cd436cf997b39f1d066c1f4675e84ac07",
+      editGuidelines: "bf61af1fcdffc86b590f77260405a382cb7624ff0136ae1fa819d67e60a1c3c6",
     })
   })
 
@@ -62,8 +67,9 @@ describe("code tool text drift", () => {
 
   test("a request without code-only tools reads the file and shell tool description", () => {
     expect(codeTool(false).description).toBe([
-      "Run JavaScript in a confined interpreter: the input is the raw body of an async function (not JSON, no code fence). Tools are `await tools.<name>(args)`: the file and shell tools you are offered. Calls resolve to JSON values, or text for tools without an output type, and reject on failure, unless a tool with an output type resolves with a value reporting it (check its fields). Only what you `return` or `text()` comes back, so filter, join and count inside the script.",
-      'Also: `console.log()`, an optional first line `// @options: {"max_output_tokens": 10000, "timeout_ms": 60000}`.',
+      "Run JavaScript in a confined interpreter: the input is the raw body of an async function (not JSON, no code fence). Tools are `await tools.<name>(args)`: your permitted file and shell tools. Calls resolve to JSON values, or text for tools without an output type, and reject on failure, unless a tool with an output type resolves with a value reporting it (check its fields). Only what you `return` or `text()` comes back, so filter, join and count inside the script.",
+      'Before first use, `return searchCatalog({ includeNative: true, query: "name or keywords" })` shows exact paths, descriptions and signatures for all tools you can call. Omit `query` to browse.',
+      'Also: `console.log()`, `store(key, value)`/`load(key)` across calls, an optional first line `// @options: {"max_output_tokens": 10000, "timeout_ms": 60000}`.',
     ].join("\n"))
     expect(codeTool(false).promptGuidelines).toEqual(["Use code to batch independent tool calls (Promise.allSettled), chain them, or filter large output, instead of many separate calls."])
   })
@@ -71,6 +77,25 @@ describe("code tool text drift", () => {
 
 describe("code tool provider input", () => {
   const definition = (tool: RuntimeTool) => ({ name: tool.name, description: tool.description, input_schema: tool.inputSchema, ...tool.wire ? { wire: tool.wire } : {} })
+
+  test("both wire forms teach repeated replacements only when the tree offers both script registrations", () => {
+    for (const catalog of [false, true]) {
+      for (const presentation of [OPENAI_RESPONSES_TOOL_PRESENTATION, FUNCTION_TOOL_PRESENTATION]) {
+        const present = (...tools: RuntimeTool[]) => presentation.present(definition(codeTool(catalog, tools)))
+        const { kind: form, description } = present(applyPatchDefinition, editDefinition)
+        const plain = present().description
+        expect(present(editDefinition).description).toBe(plain)
+        expect(present(applyPatchDefinition).description).toBe(plain)
+        expect(plain).not.toContain("tools.edit")
+        expect(plain).toContain("searchCatalog({ includeNative: true")
+        expect(plain).toContain("`store(key, value)`/`load(key)` across calls")
+        const guidance = expectedText("editGuidelines", { form, catalog })
+        expect(description).toBe(catalog ? plain.replace(CATALOG_SUFFIX, `\n\n${guidance}${CATALOG_SUFFIX}`) : `${plain}\n\n${guidance}`)
+        expect(description).toContain("`await tools.edit({path, edits: [{old_string, new_string}]})`")
+        expect(description).toContain("For repeated file updates, compute the replacements from your reads and await tools.edit in the same script.")
+      }
+    }
+  })
 
   test("a provider with grammar-constrained custom tools receives the raw-script form, and every other provider the JSON form", () => {
     const tool = codeTool(true)

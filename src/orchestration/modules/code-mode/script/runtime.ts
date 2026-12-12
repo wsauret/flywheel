@@ -3,8 +3,10 @@ import { Cause, Effect, Exit, Schema } from "effect"
 import { formatLocation, Host, HostFailure, Runtime, type Diagnostic } from "psychoscript/effect"
 import { isRecord } from "../../../../infra/guards/record.js"
 import type { CodeModeToolDescriptor } from "../descriptors.js"
+import type { ToolStateSnapshot } from "../../../../infra/substrate/session-content-schema.js"
 import { valueText, type CodeModeResult } from "../result-format.js"
-import { prepareToolCatalog, SearchInput } from "./tool-catalog.js"
+import { makeScriptStorage } from "./storage.js"
+import { prepareToolCatalog, SearchInput, type ToolCatalog } from "./tool-catalog.js"
 
 // The Flywheel layer over psychoscript: the `tools` namespace and the
 // `searchCatalog` and `text` globals, the per-run tool-call budget, the
@@ -47,9 +49,9 @@ export interface ScriptRuntimeOptions {
 /** Runs programs over one prepared tool surface. Each run starts from fresh
  *  globals, budgets, and console, so no run sees another's state. */
 export interface ScriptRuntime {
-  /** Runs one TypeScript or JavaScript program body to its result. A program
-   *  failure is a result; only an interruption fails the Effect. */
-  readonly execute: (source: string) => Effect.Effect<CodeModeResult>
+  /** Runs one program against the supplied snapshot. Only a success returns
+   *  private changes. A program failure is a result; only an interruption fails the Effect. */
+  readonly execute: (source: string, snapshot?: ToolStateSnapshot) => Effect.Effect<CodeModeResult>
 }
 
 /** The diagnostic for a name that resolves to no tool. It names no other
@@ -135,15 +137,18 @@ function stripTypes(source: string): { readonly ok: true; readonly code: string 
 interface TrieNode {
   readonly children: Map<string, TrieNode>
   callable: boolean
+  visible: boolean
 }
 
 function toolTrie(descriptors: readonly CodeModeToolDescriptor[]): TrieNode {
-  const root: TrieNode = { children: new Map(), callable: false }
-  for (const { path } of descriptors) {
+  const root: TrieNode = { children: new Map(), callable: false, visible: true }
+  for (const { path, refused } of descriptors) {
     let node = root
     for (const segment of path) {
-      const child = node.children.get(segment) ?? { children: new Map(), callable: false }
+      const child = node.children.get(segment) ?? { children: new Map(), callable: false, visible: false }
       node.children.set(segment, child)
+      // A refused tool can still be the namespace of a permitted one.
+      if (!refused) child.visible = true
       node = child
     }
     node.callable = true
@@ -196,7 +201,7 @@ function invalidDataValue(error: Diagnostic): Diagnostic {
 export function makeScriptRuntime(options: ScriptRuntimeOptions): ScriptRuntime {
   const { maxToolCalls, maxLogBytes, maxTextBytes } = options
   const root = toolTrie(options.descriptors)
-  const catalog = prepareToolCatalog(options.descriptors)
+  let catalog: ToolCatalog | undefined
 
   const globals = () => {
     let calls = 0
@@ -229,8 +234,8 @@ export function makeScriptRuntime(options: ScriptRuntimeOptions): ScriptRuntime 
         keys: (path) => {
           const segments = canonical(path)
           const node = lookup(root, segments)
-          if (node === undefined) throw Host.fail("UnknownTool", `Unknown tool namespace '${segments.join(".")}'.`)
-          return [...node.children.keys()]
+          if (!node?.visible) throw Host.fail("UnknownTool", `Unknown tool namespace '${segments.join(".")}'.`)
+          return [...node.children].filter(([, child]) => child.visible).map(([name]) => name)
         },
         // A name the catalog does not hold still goes to the host, which may
         // hold a tool that arrived after the catalog, and answers UnknownTool otherwise.
@@ -243,19 +248,25 @@ export function makeScriptRuntime(options: ScriptRuntimeOptions): ScriptRuntime 
         },
       }),
       // Synchronous, so a script may use its result without `await`, as the catalog prompt's signature states.
-      searchCatalog: Host.fn((args) => admit("searchCatalog", args, Schema.decodeUnknownSync(SearchInput), (request) => Effect.sync(() => catalog.search(request)))),
+      searchCatalog: Host.fn((args) => admit("searchCatalog", args, Schema.decodeUnknownSync(SearchInput), (request) => Effect.sync(() => {
+        catalog ??= prepareToolCatalog(options.descriptors)
+        return catalog.search(request)
+      }))),
     }
   }
 
   return {
-    execute: (source) => Effect.suspend(() => {
+    execute: (source, snapshot = []) => Effect.suspend(() => {
       const stripped = stripTypes(source)
       if (!stripped.ok) return Effect.succeed<CodeModeResult>({ ok: false, error: stripped.error })
       const logs = new RetainedPrefix(maxLogBytes, "console lines")
       const texts = new RetainedPrefix(maxTextBytes, "text() items")
+      const storage = makeScriptStorage(snapshot)
       const runtime = Runtime.make({
         globals: () => ({
           ...globals(),
+          store: Host.fn(([key, value]) => storage.store(key, value)),
+          load: Host.fn(([key]) => storage.load(key)),
           // One output item: a string as is, any other value as compact JSON.
           text: Host.fn((args) => {
             const text = valueText(args[0])
@@ -271,9 +282,16 @@ export function makeScriptRuntime(options: ScriptRuntimeOptions): ScriptRuntime 
       })
       const written = (): Pick<CodeModeResult, "texts"> => texts.view.retainedLineCount > 0 || texts.truncated ? { texts: texts.entries() } : {}
       // The patched console holds no line, so the engine result carries no logs; the retention view supplies them.
-      return runtime.execute(stripped.code).pipe(Effect.map((result): CodeModeResult => result.ok
-        ? { ok: true, value: result.value, ...written(), ...(result.warnings === undefined ? {} : { warnings: result.warnings }), ...retainedConsole(logs) }
-        : { ok: false, error: invalidDataValue(result.error), ...written(), ...retainedConsole(logs) }))
+      return runtime.execute(stripped.code).pipe(Effect.map((result): CodeModeResult => {
+        const output = { ...written(), ...retainedConsole(logs) }
+        if (!result.ok) return { ok: false, error: invalidDataValue(result.error), ...output }
+        const writes = storage.writes()
+        return {
+          ok: true, value: result.value, ...output,
+          ...(result.warnings === undefined ? {} : { warnings: result.warnings }),
+          ...(writes.length ? { writes } : {}),
+        }
+      }))
     }),
   }
 }

@@ -14,15 +14,19 @@ import { fixedTurnOutputBound } from "../../../../../src/orchestration/agent-run
 import { settleTurn } from "../../../../../src/orchestration/agent-runtime/loop/tool-calls/agent-turn-settlement.js"
 import type { StreamEvent, ToolCall } from "../../../../../src/orchestration/agent-runtime/llm/types.js"
 import type { RuntimeTool, ToolContext, ToolResult } from "../../../../../src/orchestration/agent-runtime/tools/types.js"
-import type { SessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
+import { createSessionFactWriter, type SessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
 import { RequestToolMap } from "../../../../helpers/request-tool-surface.js"
-import { PersistenceWriteRefused } from "../../../../../src/infra/substrate/store/event-store-types.js"
+import { asAsyncEventWriter, PersistenceWriteRefused } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { runAgentLoop } from "../../../../../src/orchestration/agent-runtime/loop/agent-loop.js"
 import { stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js"
 import { makeCaptureClient } from "../context/_loop-fixtures.js"
 import { blockedFailureRecord, describeAgentFailure } from "../../../../../src/orchestration/agent-runtime/runner/failure-message.js"
 import { discardingSessionFactWriter } from "../../../../helpers/event-writer-doubles.js"
+import { codeModeServices, codeToolOver } from "../../../../helpers/code-mode-worker.js"
+import { createSavePointContext, disposeSavePointContext } from "../../session/_save-point-fixtures.js"
+import { createConversationTreeWriter } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree-writer.js"
+import { runtimeTool } from "../../modules/code-mode/_code-tool-fixtures.js"
 
 async function mutationSummary(stage: StageSessionContentNodes = async () => {}) {
   const file = await buildMutationFileEvidence({
@@ -49,6 +53,7 @@ function makeTool(execute: RuntimeTool["execute"], name = "waiter"): RuntimeTool
 // Finalization spills large results under the project root's `.flywheel`
 // directory, so each context gets its own project root that the test removes.
 const temporaryDirectory = temporaryDirectories()
+const codeService = codeModeServices()
 
 function makeContext(): ToolContext {
   const root = canonicalDirectory(temporaryDirectory("flywheel-tool-finalization-"), "test project root")
@@ -106,6 +111,69 @@ function harness(tools: RuntimeTool | readonly RuntimeTool[], toolContext = make
 }
 
 describe("tool result finalization", () => {
+  it("shares one snapshot per batch and commits private changes only for successful calls, even with a budget cut", async () => {
+    const ctx = await createSavePointContext()
+    const writer = createSessionFactWriter({ sessionId: ctx.sessionId, writer: asAsyncEventWriter(ctx.store) })
+    const history = createConversationTreeWriter({ tree: ctx.tree })
+    const nested = runtimeTool("effect", async () => ({ content: "done", outcome: "ok" }))
+    const code = codeToolOver(new Map([[nested.name, nested]]), codeService(), "one")
+    const run = (id: string, input: string) => ({ kind: "tool_use" as const, toolCall: { id, name: code.name, modelRequestId: "request", input: { input } } })
+    const done = { kind: "done" as const, stopReason: "tool_use" as const }
+    const { client, capturedMessages } = makeCaptureClient([
+      { events: [
+        run("seed", `store("key", 1); for (const k of ["a","b","c"]) store(k,"z".repeat(250000)); return "v".repeat(40000)`),
+        done,
+      ] },
+      { events: [
+        run("first", `store("key", 2); return "first"`),
+        run("second", `const n = load("key"); store("key", 3); return n`),
+        run("overridden", `store("key", 4)`),
+        ...["left", "right"].map(id => run(id, `await tools.effect({}); store("${id}", "p".repeat(200000)); return "x".repeat(40000)`)),
+        done,
+      ] },
+      { events: [run("check", `return [load("key"), load("a").length, Number(!!load("left")) + Number(!!load("right"))]`), done] },
+      { events: [{ kind: "text_delta", text: "finished", blockKey: "text" }, { kind: "done", stopReason: "end_turn" }] },
+    ], { contextLimit: 30_000 })
+    let reads = 0
+    const events: StreamEvent[] = []
+    try {
+      history.beginTurn()
+      await runAgentLoop({
+        client, tools: new RequestToolMap([[code.name, code], [nested.name, nested]]), systemPrompt: stableSystemPrompt("test"), instruction: "go",
+        userDataRoot: ctx.baseDir, projectRoot: ctx.baseDir, executionCwd: ctx.baseDir,
+        providerSessionKey: ctx.sessionId, promptCacheKey: ctx.sessionId, artifactScopeId: ctx.sessionId, retrievalSessionId: ctx.sessionId,
+        sessionId: ctx.sessionId, conversationId: ctx.conversationId, sessionEventWriter: writer,
+        persistence: {
+          history: { append: history.enqueueMessage },
+          committedTree: () => { reads++; return ctx.tree.getState() },
+        },
+        seed: { kind: "fresh" }, completeOnIdle: {}, flushCanonicalMessages: history.flushSavePoint,
+        afterToolCall: (call, result) => call.id === "overridden" ? { ...result, outcome: "error" } : result,
+        onEvent: event => { events.push(event) },
+      })
+      await history.endTurn()
+      const messages = capturedMessages.at(-1) ?? []
+      const results = messages.filter(m => m.kind === "toolResult")
+      const text = (id: string) => results.find(m => m.toolUseId === id)?.content.map(part => part.type === "text" ? part.text : "").join("")
+      expect(text("second")).toBe("1")
+      expect(text("seed")).toContain("<persisted-output>")
+      expect(JSON.parse(text("check") ?? "null")).toEqual([3, 250000, 1])
+      const refused = results.filter(m => (m.toolUseId === "left" || m.toolUseId === "right") && m.isError)
+      expect(refused).toHaveLength(1)
+      expect(JSON.stringify(refused)).toContain("not saved")
+      expect(JSON.stringify(refused)).toContain("effect (ok)")
+      expect(reads).toBe(3)
+      expect(ctx.store.readInFlight(ctx.sessionId, "finalized-tool-result")).toEqual([])
+      for (const view of [messages, events, (await ctx.tree.buildContext({ allowAssistantTail: true })).messages]) {
+        expect(JSON.stringify(view)).not.toContain("tool_state_reference")
+        expect(JSON.stringify(view)).not.toContain("z".repeat(100))
+      }
+    } finally {
+      writer.dispose()
+      await disposeSavePointContext(ctx)
+    }
+  })
+
   it("does not publish an available result when its settled-file checkpoint is refused", async () => {
     const error = new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 129, limitBytes: 128 })
     const mutationEvidence = await mutationSummary()

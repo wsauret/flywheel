@@ -10,7 +10,7 @@ import type { ConversationEntry } from "../../../../src/orchestration/session/co
 import { ConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree"
 import { createConversationTreeProjection } from "../../../../src/orchestration/session/conversation/conversation-projection"
 import { SessionTranscriptProjection } from "../../../../src/orchestration/session/conversation/transcript/transcript-projection"
-import { ContextContentIdentities } from "../../../../src/orchestration/session/conversation/conversation-context-identities"
+import { ContextContentIdentities } from "../../../../src/orchestration/session/conversation/indexes/context-identities"
 import { countStateRequests, factsRead } from "../../../helpers/state-requests"
 import { createProjectExecutionState } from "../../../../src/orchestration/app-service/project-state/project-execution-state"
 import { closeFixtures, fixture } from "../app-service/_project-state-worker-fixture"

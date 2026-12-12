@@ -9,6 +9,7 @@ import type { ContentBlock } from "../../../../../../src/infra/providers/llm/con
 import { resolveEventStoreDbFile } from "../../../../../../src/infra/platform/files/paths.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type LocalSqliteEventStore } from "../../../../../../src/infra/substrate/store/event-store-types.js"
 import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js"
+import { planSessionContent } from "../../../../../../src/infra/substrate/session-content.js"
 import type { ConversationEntry, MessageEntry } from "../../../../../../src/orchestration/session/conversation/conversation-entry-types.js"
 import { conversationCorrectionFact } from "../../../../../../src/orchestration/session/conversation/tree/conversation-history-correction.js"
 import { createHistoryCorrection, HISTORY_CORRECTION_PASS_ID, historyCorrected, runHistoryCorrectionScan, startHistoryCorrectionPass } from "../../../../../../src/orchestration/session/conversation/tree/conversation-history-correction-pass.js"
@@ -48,9 +49,11 @@ function calls(...uses: readonly (readonly [id: string, name: string])[]): Messa
   return { kind: "assistant", content: uses.map(([id, name]): ContentBlock => ({ type: "tool_use", id, name, input: {} })) }
 }
 
-function result(toolUseId: string, text: string, extra: { isError?: true; interrupted?: true } = {}): MessageEntry["message"] {
+function result(toolUseId: string, text: string, extra: { isError?: true; interrupted?: true } = {}): ToolResult {
   return { kind: "toolResult", toolUseId, content: [{ type: "text", text }], ...extra }
 }
+
+type ToolResult = Extract<MessageEntry["message"], { kind: "toolResult" }>
 
 /** The gap that writers before 2026-11-30 stored when they lowered results that no longer followed their call. */
 function loweredGap(results: readonly MessageEntry["message"][]): MessageEntry["message"] {
@@ -108,6 +111,30 @@ describe("chat.entries.corrected fold", () => {
 })
 
 describe("conversation history correction", () => {
+  test("keeps a saved change with its successful call when a correction inserts a missing result before it", async () => {
+    const { reference, nodes } = planSessionContent('[["key","1"]]')
+    store.stageSessionContentNodes(SESSION_ID, nodes)
+    const toolState = { type: "tool_state_reference" as const, owner: "sample", content: reference }
+    const storage = await damaged("saved", [
+      entry("ask", null, { kind: "user", content: "run both" }),
+      entry("calls", "ask", calls(["missing", "read"], ["actual", "sample"])),
+      entry("first", "calls", { ...result("actual", "saved"), toolState }),
+      entry("next", "first", { kind: "user", content: "go on" }),
+    ])
+    try {
+      expect((await storage.correctHistory()).kind).toBe("correct")
+      const branch = await storage.getActiveBranch()
+      expect(branch[2]).toMatchObject({ message: { toolUseId: "missing", interrupted: true } })
+      expect(branch[2]).not.toHaveProperty("message.toolState")
+      expect(branch[3]).toMatchObject({ id: "first", message: { toolUseId: "actual", toolState } })
+      const current = await storage.getState()
+      expect(await current.toolState.snapshot(branch[2]?.id ?? null, "sample")).toEqual([])
+      expect(await current.toolState.snapshot(current.leafId, "sample")).toEqual([["key", "1"]])
+    } finally {
+      storage.dispose()
+    }
+  })
+
   test("puts the real results of a false interrupted result and a lowered gap back after their calls", async () => {
     const storage = await damaged("tombstone", falseTombstoneThenLoweredGap())
     const plan = await storage.correctHistory()

@@ -81,6 +81,7 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     "chat.reasoning_effort.recorded": HISTORY,
     // Each move of a chat gives the paths of the calls after it their meaning (ARCH-DIRECTORIES-027).
     "chat.execution_directory.moved": HISTORY,
+    "chat.tool_state.changed": HISTORY,
     // A correction of stored damage restates entries; the originals stay (ARCH-SUBSTRATE-048).
     "chat.entries.corrected": HISTORY,
     // Earlier intent and decisions remain inspectable after every revision.

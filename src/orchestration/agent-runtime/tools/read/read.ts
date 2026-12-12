@@ -636,6 +636,7 @@ function createReadDefinition(options?: ReadDefinitionOptions): RuntimeTool {
     name: "read",
     action: "file_read",
     description: [READ_DESCRIPTION_HEAD, DEFAULT_READ_DESCRIPTION, READ_DESCRIPTION_TAIL].join(" "),
+    codeModeDescription: [READ_DESCRIPTION_HEAD, DEFAULT_READ_DESCRIPTION].join(" "),
     inputSchema: READ_INPUT_SCHEMA,
     inputValidationSchema: { anyOf: [
       { ...READ_INPUT_SCHEMA, properties: { ...READ_INPUT_SCHEMA.properties, path: { anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] } } },

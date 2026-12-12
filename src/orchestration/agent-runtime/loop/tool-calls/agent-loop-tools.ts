@@ -24,6 +24,7 @@ import { shouldTerminateToolBatch } from "../../tools/dispatch/tool-batch-termin
 import { createToolConcurrencyGate } from "../../tools/dispatch/tool-concurrency-gate.js";
 import type { ExecutionWhitelist } from "../../tools/dispatch/tool-policy.js";
 import type { ToolResultEntry } from "../turn/agent-state.js";
+import type { AgentLoopPersistence } from "../../agent-loop-types.js";
 import { enforceTurnBudget, limitOutput, MAX_FINALIZED_IMAGE_BYTES, textChars, type TurnBudgetEntry } from "../../tools/results/truncation.js";
 import type { TurnOutputBound } from "../../compaction/compaction-policy.js";
 import { createToolOutputRecovery, measureOriginalContent, type ToolOutputRecovery } from "../turn/tool-output-recovery.js";
@@ -44,6 +45,8 @@ import { MutationEvidenceSchema } from "../../../../infra/substrate/file-mutatio
 import { asRecord } from "../../../../infra/guards/record.js";
 import {
   checkpointFinalizedToolResult,
+  createToolStateAccess,
+  stageToolState,
 } from "./finalized-tool-result-checkpoint.js";
 
 const log = Log.create({ service: "agent-loop" });
@@ -66,6 +69,7 @@ interface TurnDispatcherDeps {
   tools: ReadonlyMap<string, RuntimeTool>;
   executionAdmission: ExecutionAdmission;
   toolContext: ToolContext;
+  committedTree?: AgentLoopPersistence["committedTree"];
   /** Turn-scoped signal: aborts on turn interrupt or run disposal. Governs
    *  foreground tools, which live and die within the turn. */
   signal: AbortSignal | undefined;
@@ -114,6 +118,7 @@ export interface SettledToolCall {
   readonly executionOutputTail?: string;
   /** `ToolResult.executionDirectory` of a call that succeeded. */
   readonly executionDirectory?: string;
+  readonly toolState?: ToolResultEntry["toolState"];
   readonly checkpoint?: { readonly key: string; readonly raw: string };
 }
 
@@ -197,6 +202,7 @@ interface FinalizeContext {
 // ── Dispatcher ──────────────────────────────────────────────────
 
 export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
+  const toolStateAccess = createToolStateAccess(deps.committedTree, deps.toolContext);
   const finalizeCtx: FinalizeContext = {
     tools: deps.tools,
     executionCwd: deps.toolContext.executionCwd,
@@ -244,6 +250,7 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
   function callContext(call: ToolCall, signal: AbortSignal | undefined, attributionIdentity?: ToolAttributionIdentity): ToolDispatchContext {
     const context: ToolDispatchContext = {
       ...deps.toolContext,
+      openToolState: toolStateAccess?.(call.name),
       signal,
       ...(deps.toolResultWireBytes === undefined ? {} : { toolResultWireBytes: deps.toolResultWireBytes }),
       servedImages,
@@ -544,6 +551,8 @@ function finalizeEntryOnce(entry: ToolEntry, ctx: FinalizeContext): Promise<Exit
 }
 
 async function finalizeAndCheckpoint(entry: ToolEntry, ctx: FinalizeContext): Promise<void> {
+  const staged = entry.result?.reserveToolState ? await stageToolState(entry.result, ctx.toolContext.sessionEventWriter) : undefined;
+  if (staged) entry.result = staged.result;
   await finalizeEntry(entry, ctx);
   const content = boundFinalizedContent(finalizedContent(entry));
   const outcome = entry.outcome ?? "error";
@@ -565,6 +574,7 @@ async function finalizeAndCheckpoint(entry: ToolEntry, ctx: FinalizeContext): Pr
     ...(entry.outputRecovery ? { recovery: entry.outputRecovery } : {}),
     ...(executionOutputTail !== undefined ? { executionOutputTail } : {}),
     ...(executionDirectory !== undefined ? { executionDirectory } : {}),
+    ...(staged?.toolState ? { toolState: staged.toolState } : {}),
   };
   if (finalized.deferCompletion) {
     entry.finalized = finalized;
@@ -590,6 +600,7 @@ async function finalizeAndCheckpoint(entry: ToolEntry, ctx: FinalizeContext): Pr
     ...finalized.recovery,
     ...(finalized.executionOutputTail !== undefined ? { executionOutputTail: finalized.executionOutputTail } : {}),
     ...(finalized.executionDirectory !== undefined ? { executionDirectory: finalized.executionDirectory } : {}),
+    ...(finalized.toolState ? { toolState: finalized.toolState } : {}),
   };
   const checkpointed = await checkpointFinalizedToolResult(ctx.toolContext.sessionEventWriter, checkpoint).catch((error: unknown) => {
     if (error instanceof PersistenceWriteRefused && asRecord(finalized.details)?.mutationEvidence) error.stage = "final-result";
@@ -715,7 +726,11 @@ async function collectSettledBatch(
     const finalization = await finalizeEntryOnce(entry, ctx);
     if (Exit.isFailure(finalization)) throw Cause.squash(finalization.cause);
     const finalized = finalizedCall(entry);
-    results.push({ toolUseId: tc.id, content: finalized.content, outcome: finalized.outcome, ...(finalized.executionDirectory !== undefined ? { executionDirectory: finalized.executionDirectory } : {}) });
+    results.push({
+      toolUseId: tc.id, content: finalized.content, outcome: finalized.outcome,
+      ...(finalized.executionDirectory !== undefined ? { executionDirectory: finalized.executionDirectory } : {}),
+      ...(finalized.toolState ? { toolState: finalized.toolState } : {}),
+    });
     published.push(finalized);
   }
 

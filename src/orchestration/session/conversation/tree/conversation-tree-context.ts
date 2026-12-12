@@ -174,6 +174,8 @@ export function* walkBranchWork(
 
 function entryToMessage(entry: ConversationEntry | DegradedTranscriptRecord): ConversationMessage | undefined {
   if (entry.kind === "degraded") {
+    // A private annotation is not a provider message, even when unreadable.
+    if (entry.event.type === "chat.tool_state.changed") return undefined;
     return {
       kind: "user",
       origin: "system",

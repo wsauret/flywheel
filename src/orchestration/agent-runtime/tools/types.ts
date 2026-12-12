@@ -3,6 +3,7 @@ import type { LauncherScope } from "../../../infra/process-supervisor.js";
 import type { ToolAction } from "../../../infra/definitions/workflow/workflow-types.js";
 import type { SessionFactWriter } from "../../session/persistence/session-fact-writer.js";
 import type { ToolOutcome } from "../../../infra/substrate/runtime-facts/tool-outcome.js";
+import type { ToolStateChanges, ToolStateSnapshot } from "../../../infra/substrate/session-content-schema.js";
 import type { BackgroundWorkRegistry } from "../../session/control/background-work/background-work.js";
 import type { ToolCallIdentity } from "../../session/control/background-work/background-work-types.js";
 import type { LlmToolOutputPart } from "../../../infra/providers/llm/tool-output-part-schema.js";
@@ -155,6 +156,8 @@ type ScriptResolution = "text" | "json" | "reject";
 
 export interface BoundedStringCodeModeOutput {
   readonly kind: "bounded-string";
+  /** TypeScript result and failure behavior when the encoder replaces the default script envelope. */
+  readonly signature?: { readonly returns: string; readonly failure: string };
   encode(result: ToolResult): { readonly outcome: ToolOutcome; readonly content: string; readonly script?: ScriptResolution };
 }
 
@@ -175,6 +178,7 @@ export const boundedStringCodeModeOutput: BoundedStringCodeModeOutput = Object.f
  *  that the script did not select. */
 export const textCodeModeOutput: BoundedStringCodeModeOutput = Object.freeze({
   kind: "bounded-string",
+  signature: { returns: "string", failure: "Rejects on failure or an image result." },
   encode: (result: ToolResult) => typeof result.content !== "string" && result.content.some((part) => part.type === "image")
     ? { outcome: result.outcome, content: "The result is an image, which a script cannot receive. Call the tool directly to see it.", script: "reject" as const }
     : { ...boundedStringCodeModeOutput.encode(result), script: result.outcome === "ok" ? "text" as const : "reject" as const },
@@ -212,6 +216,8 @@ export interface RuntimeTool {
   /** Script exposure. `exclusive`: a module's code-only tool, such as an external tool server's, which only scripts
    *  call. `shared`: a direct tool that scripts also call, such as read or bash. Absence means provider-native only. */
   codeMode?: "exclusive" | "shared";
+  /** Script-specific guidance when the function description promises a result the script cannot receive. */
+  codeModeDescription?: string;
   /** JSON-compatible transport required by every script-eligible tool. */
   codeModeOutput?: BoundedStringCodeModeOutput;
   /** The fields that a script call of a shared tool with an output type resolves to, such as "`{ output, exit_code }`".
@@ -288,6 +294,18 @@ export interface RetainedFullContent {
   readonly sha256: string;
 }
 
+interface ReservedToolState {
+  readonly owner: string;
+  readonly changes: ToolStateChanges;
+}
+
+/** One tool's shared starting values and reservation policy for a single batch. */
+export interface ToolStateBatch {
+  readonly snapshot: ToolStateSnapshot;
+  /** A refused change reserves nothing. */
+  reserve(changes: ToolStateChanges): ReservedToolState | undefined;
+}
+
 export interface ToolResult {
   // Convenience union; normalized to LlmToolOutputPart[] once at the producer boundary in agent-loop-tools.collectResults.
   content: string | LlmToolOutputPart[];
@@ -320,6 +338,9 @@ export interface ToolResult {
   /** The canonical directory that this call moves its chat to (ARCH-DIRECTORIES-027). The conversation records it
    *  with the result, and the calls of the next message run there. */
   executionDirectory?: string;
+  /** Private change proposed by this call. Finalization asks once, only after
+   *  a successful result. A refusal precedes the output and fails the call. */
+  reserveToolState?: () => ReservedToolState | { readonly refusal: string };
   /** Content inserted as one user message after this tool batch settles and before the next model request. */
   nextUserContent?: LlmToolOutputPart[];
   /** When true, the agent loop emits `tool_result_ack` instead of
@@ -456,6 +477,9 @@ export interface ToolContext {
   sessionId?: string;
   /** Durable conversation-tree identity. */
   conversationId?: string;
+  /** Open this tool's branch snapshot lazily. Parallel calls share the policy
+   *  initialized from it. Absent outside a durable result batch. */
+  openToolState?: (initialize: (snapshot: ToolStateSnapshot) => (changes: ToolStateChanges) => boolean) => Promise<ToolStateBatch>;
   /** Commits all canonical messages pushed so far to the conversation tree. */
   flushCanonicalMessages?: (protectedToolUseIds?: ReadonlySet<string>) => Promise<void>;
   /** Background-task registry for deferring tools such as subagent. The

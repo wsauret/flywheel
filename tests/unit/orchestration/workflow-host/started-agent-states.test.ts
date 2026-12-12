@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventStateReadSurface } from "../../../../src/infra/substrate/store/event-store-types.js"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store.js"
+import { planSessionContent } from "../../../../src/infra/substrate/session-content.js"
 import { factRowsChanged } from "../../../../src/infra/substrate/store/sqlite-event-store-core.js"
 import { createBackgroundWorkRegistry } from "../../../../src/orchestration/session/control/background-work/background-work.js"
 import { createConversationTreeProjection, releaseConversationTreeProjection } from "../../../../src/orchestration/session/conversation/conversation-projection.js"
@@ -12,7 +13,7 @@ import { openReplyWait, suspendReplyWaits } from "../../../../src/orchestration/
 import { workflowMembershipReader } from "../../../../src/orchestration/session/metadata/workflow-membership.js"
 import { conversationToolUseIds, createStartedAgentStates, readStartedAgentsLive } from "../../../../src/orchestration/workflow-host/started-agent-states.js"
 import { temporaryDirectories } from "../../../helpers/directories.js"
-import { countStateRequests } from "../../../helpers/state-requests.js"
+import { countStateRequests, factsRead } from "../../../helpers/state-requests.js"
 import { publishWorkerAttempt } from "./_workflow-host-fixtures.js"
 
 const temporary = temporaryDirectories()
@@ -67,9 +68,14 @@ async function startedAgents(agents: number, turns: number) {
     if (!tree) throw new Error(`Expected agent ${attemptId}`)
     return tree
   }))
-  const call = async (tree: (typeof trees)[number], id: string) => {
+  const call = async (tree: (typeof trees)[number], id: string, sessionId?: string) => {
     const assistant = await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id, name: "read", input: {} }] })
-    await tree.appendMessage({ kind: "toolResult", toolUseId: id, content: [{ type: "text", text: "Read." }] })
+    const saved = sessionId ? planSessionContent(JSON.stringify([["key", id]])) : undefined
+    if (sessionId && saved) store.stageSessionContentNodes(sessionId, saved.nodes)
+    await tree.appendMessage({
+      kind: "toolResult", toolUseId: id, content: [{ type: "text", text: "Read." }],
+      ...(saved ? { toolState: { type: "tool_state_reference", owner: "read", content: saved.reference } } : {}),
+    })
     return assistant
   }
   for (const [index, tree] of trees.entries()) for (let turn = 0; turn < turns; turn++) await call(tree, `call-${index}-${turn}`)
@@ -107,12 +113,16 @@ describe("started agent states", () => {
         const costs: string[][] = []
         for (let change = 0; change < 3; change++) {
           const index = (change * 7) % agents
-          await f.call(f.trees[index]!, `new-${change}`)
+          const agent = await workflowMembershipReader(f.reader).attempt("wf", `a${index}`)
+          if (!agent) throw new Error("Expected a started agent")
+          await f.call(f.trees[index]!, `new-${change}`, agent.sessionId)
           f.counter.take()
           expect((await f.operations()).get(`conv-${index}`)).toBe(turns + 1 + Math.floor(change / agents))
           const requests = f.counter.take()
-          // The count reads one page, after the position of the last count.
-          for (const request of requests.filter(({ method }) => method === "readPage")) expect(request.args[2]).toBeGreaterThan(0)
+          // Only the two entry batches, not the private value tree attached to the result.
+          const pages = requests.filter(({ method }) => method === "readPage")
+          expect(factsRead(pages)).toBe(2)
+          for (const request of pages) expect(request.args[2]).toBeGreaterThan(0)
           costs.push(requests.map(({ method, aggregateId }) => `${method} ${aggregateId}`))
         }
         return costs

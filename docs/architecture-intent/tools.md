@@ -52,6 +52,10 @@ The request plan offers eligible native tools directly and to scripts. Each nest
 
 The model receives one script result with selected output and diagnostics, not separate messages for nested calls.
 
+## ARCH-TOOLS-066: Script data follows committed results
+
+Code Mode owns script data semantics. The conversation records each accepted change with its successful tool result and derives the active values by branch ancestry in call order. The Worker receives only the invocation snapshot. Saved values never enter model context automatically.
+
 ## ARCH-TOOLS-010: The shell write-target guard catches mistakes and contains nothing
 
 In every execution mode, every tool that runs arbitrary commands applies the tree-safety, forbidden-Git, write-target, and read-only rules through one analyzer that enforces the allowance of PI-AGENT-068. The analyzer places write and delete targets statically before any process starts, loads lazily, and never decides tool availability. When analysis cannot load or complete, the command runs, the failure records once, and independent command restrictions still apply. A module rule that protects paths adds no command patterns and applies its own admission to the analyzer's placed targets. The shell's own rule refuses a target that the analyzer cannot place.
@@ -242,7 +246,7 @@ Interaction profile resolution is serving-model policy, shared by chat, workflow
 
 ## ARCH-TOOLS-045: Tool contributions settle against the planned set
 
-A tool factory answers the tool, an omission reason, named sub-omissions, or a refinement that settles the tool against the planned set. A registration declares its interaction contract (the file edit grammar it presents), provider-visible name, allowlist identity, and capabilities, so the planner names no module. Tools that exist only inside the code projection arrive through a code-tools contribution that the planner folds under the code registration, so neither the planner nor the code module names a tool server.
+A tool factory answers the tool, an omission reason, named sub-omissions, or a refinement that settles the tool against the planned set. A registration declares its interaction contract, provider-visible name, allowlist identity, and capabilities. External script tools arrive through code-tools contributions. A native tool can offer a second registration to scripts under the same logical identity and gates. The planner names no module and the code module names no tool server.
 
 ## ARCH-TOOLS-046: One module owns the runtime-invocation tool
 

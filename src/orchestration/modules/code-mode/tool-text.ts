@@ -11,6 +11,7 @@
  * because a custom tool call enters Flywheel as `{ input: <raw text> }` and both wire forms then read one field.
  */
 
+import type { CodeModeToolSet } from "./descriptors.js"
 import upstream from "./script/upstream-text.json" with { type: "json" }
 
 export const UPSTREAM = upstream.texts
@@ -34,6 +35,9 @@ interface TextReplacement {
 
 const DISCOVERY_LINE = `Before first use, \`return await api(...)\` shows APIs: a namespace (signatures, or its tool names when it is large), tools by name (with their whole documentation), or \`{ query: "what you want to do", namespace? }\` to search. Ask for everything you need in one call; "…" marks text cut short.\n`
 
+const PATCH_TOOL = "apply_patch"
+const STRUCTURED_TOOL = "edit"
+
 /** Every narrow edit of the copied text. Each `find` occurs exactly once in its upstream text. */
 export const TEXT_LEDGER: readonly TextReplacement[] = [
   {
@@ -52,8 +56,8 @@ export const TEXT_LEDGER: readonly TextReplacement[] = [
   {
     text: "description",
     find: "the tools you are offered",
-    replace: "the file and shell tools you are offered",
-    reason: "scripts call only the offered file and shell tools, not every offered tool",
+    replace: "your permitted file and shell tools",
+    reason: "the tree advertises tools that an individual agent cannot call",
   },
   {
     text: "description",
@@ -72,22 +76,32 @@ export const TEXT_LEDGER: readonly TextReplacement[] = [
   {
     text: "description",
     find: DISCOVERY_LINE,
-    replace: "Before first use, `return searchCatalog({ namespace, query })` shows the catalog's tools with exact paths and signatures, by namespace or by query; they resolve to `{ outcome, content }`. Ask for everything you need in one call.\n",
-    when: { catalog: true },
-    reason: "the global `searchCatalog` discovers code-only tools in place of `api()`, and their calls resolve to the result envelope",
+    replace: 'Before first use, `return searchCatalog({ includeNative: true, query: "name or keywords" })` shows exact paths, descriptions and signatures for all tools you can call. Omit `query` to browse.\n',
+    reason: "the synchronous searchCatalog global can include native tools, even with no external catalog",
   },
   {
     text: "description",
-    find: DISCOVERY_LINE,
+    find: "`image(dataUrlOrImageBlock)`, `exit()`, ",
     replace: "",
-    when: { catalog: false },
-    reason: "a request without code-only tools has nothing to discover",
+    reason: "scripts have no image or exit helper",
   },
   {
-    text: "description",
-    find: "`image(dataUrlOrImageBlock)`, `exit()`, `store(key, value)`/`load(key)` across calls, ",
-    replace: "",
-    reason: "scripts have no image, exit, or cross-call storage helpers",
+    text: "editGuidelines",
+    find: "Use edit",
+    replace: `When you may use ${PATCH_TOOL}, scripts can also call \`await tools.${STRUCTURED_TOOL}({path, edits: [{old_string, new_string}]})\`. Use edit`,
+    reason: "on patch profiles, only scripts can use the structured registration and the same grant covers both",
+  },
+  {
+    text: "editGuidelines",
+    find: "edits[].oldText",
+    replace: "edits[].old_string",
+    reason: "the structured edit schema uses old_string",
+  },
+  {
+    text: "editGuidelines",
+    find: "unchanged regions.",
+    replace: "unchanged regions. Returns diff text or rejects. For repeated file updates, compute the replacements from your reads and await tools.edit in the same script.",
+    reason: "state the script result and teach the read-to-edit loop for repeated changes",
   },
   {
     text: "guideline",
@@ -112,3 +126,10 @@ export function codeToolDescription(variant: DescriptionVariant): string {
 
 /** The prompt guideline, which the system prompt states with the other tool guidelines. */
 export const CODE_TOOL_GUIDELINE = ledgered("guideline", { form: "custom", catalog: false })
+
+const CODE_EDIT_GUIDANCE = ledgered("editGuidelines", { form: "custom", catalog: false })
+
+/** The tree shares this paragraph, so check the planned names, including refusal wrappers (ARCH-CONTEXT-018). */
+export function codeEditGuidance(callable: CodeModeToolSet["callable"]): string | undefined {
+  return callable.has(PATCH_TOOL) && callable.has(STRUCTURED_TOOL) ? CODE_EDIT_GUIDANCE : undefined
+}

@@ -1,5 +1,6 @@
 // Adapted from opencode `packages/core/src/codemode/tool.ts` (MIT); credited in THIRD-PARTY-NOTICES.md.
 import type { Diagnostic } from "psychoscript/effect"
+import type { ToolStateChanges } from "../../../infra/substrate/session-content-schema.js"
 import { redactSecrets } from "../../../infra/redact-secrets.js"
 
 /** The end of one Code Mode program: its value or the diagnostic it failed
@@ -9,6 +10,8 @@ export type CodeModeResult =
   | {
     readonly ok: true
     readonly value: unknown
+    /** Private changes, never a result section. */
+    readonly writes?: ToolStateChanges
     readonly texts?: ReadonlyArray<string>
     readonly warnings?: ReadonlyArray<Diagnostic>
     readonly logs?: ReadonlyArray<string>

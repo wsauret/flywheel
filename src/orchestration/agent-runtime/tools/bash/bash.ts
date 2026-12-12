@@ -171,6 +171,10 @@ interface BashAdvertisement {
  *  `retainedFullContent` then names the file, and a `fullContent` that is still present was not saved. */
 const bashCodeModeOutput: BoundedStringCodeModeOutput = Object.freeze({
   kind: "bounded-string",
+  signature: {
+    returns: "{ output: string; truncated: boolean; full_output_path?: string; full_output_error?: string; exit_code?: number; wall_time_seconds?: number; background?: true; mutation_report?: string }",
+    failure: "A nonzero exit resolves. Check exit_code or background. Rejects if no command ran.",
+  },
   encode: (result: ToolResult) => {
     const { content, outcome } = boundedStringCodeModeOutput.encode(result);
     let details: HistoricalBashResultDetails;

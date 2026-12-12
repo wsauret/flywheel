@@ -534,7 +534,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       toolContext.refuseAfterHandoff = handoffAdmission.refuse;
       const dispatcher = createTurnDispatcher({
         tools: requestSurface.tools, executionAdmission: requestSurface.executionAdmission, toolContext, signal: turnSignal, background: options.background,
-        turnScope: executionScope, afterToolCall: options.afterToolCall, onEvent,
+        turnScope: executionScope, committedTree: persistence.committedTree, afterToolCall: options.afterToolCall, onEvent,
         // The request is prepared, so the estimate measures its input.
         artifactScopeId: options.artifactScopeId, outputBound: contextAdmission.openRequest(),
         ...(executionWhitelist ? { executionWhitelist } : {}),

@@ -5,6 +5,7 @@ import type { ModelFamily } from "../models/model-family.js";
 import type { ReasoningEffort } from "../models/models.js";
 import type { LlmToolOutputPart } from "../tool-output-part-schema.js";
 import type { MutationEvidence } from "../../../substrate/file-mutations/mutation-evidence.js";
+import type { ToolStateReference } from "../../../substrate/session-content-schema.js";
 import type { LlmApi, LlmStopReason } from "./messages.js";
 
 /**
@@ -122,6 +123,8 @@ export type ConversationMessage =
        *  message run there. The fold reads it from `chat.execution_directory.moved`, never from the stored entry, and
        *  no provider request carries it. */
       executionDirectory?: string;
+      /** History sink only. Neither the live nor the reconstructed provider context carries this annotation. */
+      toolState?: ToolStateReference;
     };
 
 /** Provider role alternation: tool results travel as user-role payloads. */

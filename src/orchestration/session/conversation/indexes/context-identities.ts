@@ -1,5 +1,5 @@
 import { HashSet } from "effect"
-import type { ConversationEntry } from "./conversation-entry-types.js"
+import type { ConversationEntry } from "../conversation-entry-types.js"
 
 interface IdentityChanges {
   readonly added: readonly string[]

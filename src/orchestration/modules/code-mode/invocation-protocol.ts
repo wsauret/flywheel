@@ -1,5 +1,6 @@
 import { Schema } from "effect"
 import { TOOL_OUTCOME_VALUES } from "../../../infra/substrate/runtime-facts/tool-outcome.js"
+import { ToolStateChangesSchema, ToolStateSnapshotSchema } from "../../../infra/substrate/session-content-schema.js"
 import { isJsonSchema } from "./descriptors.js"
 
 // The messages between the executor (host) and one pooled invocation Worker
@@ -15,6 +16,9 @@ const Descriptor = Schema.Struct({
   description: Schema.String,
   inputSchema: Schema.declare(isJsonSchema),
   direct: Schema.optionalKey(Schema.Literal(true)),
+  refused: Schema.optionalKey(Schema.Literal(true)),
+  compact: Schema.optionalKey(Schema.Literal(true)),
+  returns: Schema.optionalKey(Schema.String),
 })
 
 /** The bounds the guest enforces itself. Time is the host's alone. */
@@ -48,6 +52,8 @@ export const HostMessageSchema = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("start"),
     source: Schema.String,
+    /** An omitted snapshot starts empty, also on a reused Worker. */
+    snapshot: Schema.optionalKey(ToolStateSnapshotSchema),
     revision: Schema.optionalKey(Schema.String),
     descriptors: Schema.optionalKey(Schema.Array(Descriptor)),
     limits: GuestLimits,
@@ -84,7 +90,10 @@ export const GuestMessageSchema = Schema.Union([
   retained("text"),
   Schema.Struct({ type: Schema.Literal("call"), id: Schema.Number, name: Schema.String, input: Schema.Unknown }),
   /** The program's redacted result sections, which the host assembles into the model text within the output budget. */
-  Schema.Struct({ type: Schema.Literal("result"), outcome: Schema.Literals(["ok", "error"]), sections: Sections, ending: Ending }),
+  Schema.Struct({
+    type: Schema.Literal("result"), outcome: Schema.Literals(["ok", "error"]), sections: Sections, ending: Ending,
+    writes: Schema.optionalKey(ToolStateChangesSchema),
+  }),
   /** The reset finished. `heapBytes` is the collected heap that is now the
    *  baseline of the Worker's next invocation. */
   Schema.Struct({ type: Schema.Literal("ready"), heapBytes: Schema.Number }),

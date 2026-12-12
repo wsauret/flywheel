@@ -2,7 +2,7 @@ import { Schema } from "effect"
 import type { RuntimeTool, ToolResult } from "../../agent-runtime/tools/types.js"
 import type { CodeModeToolSet } from "./descriptors.js"
 import type { CodeModeService } from "./service.js"
-import { CODE_TOOL_GUIDELINE, codeToolDescription, UPSTREAM, type DescriptionVariant } from "./tool-text.js"
+import { codeEditGuidance, CODE_TOOL_GUIDELINE, codeToolDescription, UPSTREAM, type DescriptionVariant } from "./tool-text.js"
 
 /** `input` is the script. `source` is the field that calls recorded before the script moved to `input`, which a
  *  conversation's history still holds. */
@@ -20,9 +20,8 @@ export interface CodeToolOptions {
  *  provider with grammar-constrained custom tools receives the raw script;
  *  every other provider receives it as the `input` string of a JSON call. */
 export function createCodeTool(options: CodeToolOptions): RuntimeTool {
-  const catalog = options.catalog !== undefined
-  // The catalog is about this tool alone, so it follows the description (ARCH-CONTEXT-035).
-  const described = (form: DescriptionVariant["form"]) => [codeToolDescription({ form, catalog }), ...options.catalog === undefined ? [] : [options.catalog]].join("\n\n")
+  const extras = [codeEditGuidance(options.tools.callable), options.catalog].filter(text => text !== undefined)
+  const described = (form: DescriptionVariant["form"]) => [codeToolDescription({ form, catalog: options.catalog !== undefined }), ...extras].join("\n\n")
   return {
     name: "code",
     action: "shell_exec",

@@ -214,6 +214,7 @@ function visibleNeighbor(branch: readonly ConversationEntry[], index: number, st
  *  result otherwise, which says that none was recorded. A gap that holds a
  *  whole exchange reads again as its assistant message. The stored result
  *  and gap entries of the exchange are reused in order for those results,
+ *  except that a result with private state keeps its slot,
  *  new entries are inserted when there are more calls than entries, and the
  *  extra entries fall off the branch when there are fewer. The entry after
  *  the exchange is restated onto the new chain. The corrected branch must
@@ -381,13 +382,17 @@ function correctExchange(
   entriesById: EntryIndex,
   minted: Set<string>,
 ): ConversationEntry[] {
-  const slots: ConversationEntry[] = [...exchange.results, ...exchange.gaps.map(({ entry }) => entry)]
+  // The state fact names the successful result entry. Do not reassign that
+  // slot to a different call when inserting a missing result before it.
+  const reserved = new Map(exchange.results.filter(({ message }) => message.toolState).map(entry => [entry.message.toolUseId, entry]))
+  const slots: ConversationEntry[] = [...exchange.results.filter(({ message }) => !message.toolState), ...exchange.gaps.map(({ entry }) => entry)]
+  let nextSlot = 0
   const corrected: ConversationEntry[] = []
   let parentId = caller.id
-  for (const [ordinal, use] of uses.entries()) {
+  for (const use of uses) {
     const candidates = evidence.filter((result) => result.toolUseId === use.id)
     const result = candidates.find((candidate) => candidate.interrupted !== true) ?? candidates[0] ?? missing(use)
-    const slot = slots[ordinal]
+    const slot = reserved.get(use.id) ?? slots[nextSlot++]
     const id = slot?.id ?? freeId(`corrected-result:${use.id}`, entriesById, minted)
     corrected.push(createConversationMessageEntry(result, id, parentId, slot?.timestamp ?? caller.timestamp))
     parentId = id

@@ -9,8 +9,8 @@ import { createCodeTool } from "./tool.js"
 /** What one runner holds of Code Mode: the deferred `code` factory over the
  *  process service, with this runner's own catalog renderer. The factory takes
  *  the revision of the code-only tools and namespaces that the tree's capture
- *  contributes (`CodeModeToolSet.revision`), so every agent of one tree
- *  advertises the same bytes (ARCH-CONTEXT-018). A process without the service
+ *  contributes, so every agent of one tree advertises the same bytes
+ *  (ARCH-CONTEXT-018). A process without the service
  *  has no runtime, so its runners plan no `code` tool. */
 export interface CodeModeRuntime {
   readonly createTool: (revision: string | undefined) => DeferredToolFactory
@@ -23,10 +23,12 @@ export function createCodeModeRuntime(services: Pick<ModuleRuntimeServices, "mod
   if (!service) return undefined
   const renderCatalog = createCatalogRenderer()
   return {
-    createTool: (revision) => (eligible, namespaces) => {
-      const tools = describeCodeModeTools(eligible, revision)
+    createTool: (revision) => (eligible, namespaces, denied) => {
+      const tools = describeCodeModeTools(eligible, revision, denied)
+      // Only the guest's revision includes the agent's grant. The provider catalog depends on the external generation.
+      const catalog = renderCatalog({ descriptors: tools.descriptors, revision }, namespaces)
       return {
-        tool: createCodeTool({ catalog: renderCatalog(tools, namespaces), tools, service }),
+        tool: createCodeTool({ catalog, tools, service }),
         omissions: tools.omissions.map(({ path, reason }) => ({ name: path, reason })),
       }
     },

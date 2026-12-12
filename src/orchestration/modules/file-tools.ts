@@ -29,7 +29,12 @@ const edit = {
   ...policy(editDefinition, 1),
   registrations: {
     [editDefinition.name]: { capabilities: [], interactionContract: "file-edit:edit", create: () => ({ tool: editDefinition }) },
-    [applyPatchDefinition.name]: { capabilities: [], interactionContract: "file-edit:apply_patch", create: () => ({ tool: applyPatchDefinition }) },
+    [applyPatchDefinition.name]: {
+      capabilities: [],
+      interactionContract: "file-edit:apply_patch",
+      scriptSibling: editDefinition.name,
+      create: () => ({ tool: applyPatchDefinition }),
+    },
   },
 } satisfies ToolDeclaration
 

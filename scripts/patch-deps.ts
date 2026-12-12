@@ -161,6 +161,19 @@ const patches: Patch[] = [{
     readonly onLog?: ((line: string) => void) | undefined;
     /** Budgets every run gets; none by default. */`,
   expectedOccurrences: 1,
+}, {
+  // The host copy deliberately omits __proto__. Refuse that lossy copy for
+  // store's value before it reaches the host. The crossing carries the same
+  // argument label through every nested value, even for an aliased call.
+  name: "psychoscript: refuse lossy script storage",
+  glob: "node_modules/psychoscript/dist/runtime/extensions.js",
+  find: `        seen.add(value);
+        const next = (item) => {`,
+  replace: `        seen.add(value);
+        if (label === "Argument 2 to store" && value.props.get("__proto__")?.enumerable)
+            throw typeError("store() cannot copy an object with an own __proto__ field.");
+        const next = (item) => {`,
+  expectedOccurrences: 1,
 }];
 
 let exitCode = 0;
