@@ -116,7 +116,7 @@ On every client, a click on the counting heading of a tool group collapses the g
 
 ## PI-INTERACTION-201: Terminal tool rows stay compact
 
-In a terminal tool group, rows that show only one line sit directly under each other. One blank line sets apart each row that shows lines below its own, such as opened command output, a script, or a diff.
+In a terminal tool group, single-line rows sit directly under each other. Opening Bash output keeps the header in place and adds one blank line between the output and the next row. Other rows with a body, such as a script or a diff, have one blank line between them and each neighbour. Adjacent bodies share one blank line.
 
 ## PI-INTERACTION-202: Skill review notices join tool groups
 

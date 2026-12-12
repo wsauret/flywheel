@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import type { ToolStreamingText } from "@infra/substrate/events/output-blocks"
+import { getToolDisplay } from "@infra/substrate/output/tools/tool-display-registry.js"
 import { formatDuration } from "../../../../protocol/client/format.js"
 import { presentsAsFileChange } from "../../../../protocol/client/chat/transcript/file-change-body.js"
 import { toolActivity, toolProcess } from "../../../../protocol/client/chat/transcript/transcript-model.js"
@@ -44,11 +45,11 @@ interface ToolRunBlockProps {
 export function ToolRunBlock(props: ToolRunBlockProps) {
   const { theme } = useTheme()
   const disclosure = useBlockDisclosure()
-  // A row shows a body when it draws lines below its header line: a diff, a
-  // script it carries inline, or output the person disclosed. A detail that
-  // only wraps is not a body.
-  const showsBody = (row: ToolRenderEntry): boolean => {
+  // File changes keep both spacers. Opening Bash output adds space only
+  // below it so the header stays under the pointer (PI-INTERACTION-201).
+  const needsSpacer = (row: ToolRenderEntry, side: "above" | "below"): boolean => {
     if (presentsAsFileChange(row)) return true
+    if (side === "above" && getToolDisplay(row.name).name === "bash") return false
     const body = toolRowBody(row, { streamingToolText: props.streamingToolText })
     return body.inline || (body.expandable && disclosure.disclosure(body.key) === true)
   }
@@ -110,12 +111,9 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
           <Index each={visibleTools()}>
             {(child, i) => {
               const isLast = () => i === visibleTools().length - 1
-              // Rows stay compact. A rail-only spacer line sets a row that shows
-              // a body apart from its neighbours; two such rows share one spacer
-              // (PI-INTERACTION-201).
               const spacedFromPrevious = () => {
                 const previous = visibleTools()[i - 1]
-                return previous !== undefined && (showsBody(previous) || showsBody(child()))
+                return previous !== undefined && (needsSpacer(previous, "below") || needsSpacer(child(), "above"))
               }
               return (
                 // A message or a notice shown as a row keeps its native identity, which a find landing names.

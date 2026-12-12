@@ -282,14 +282,14 @@ describe("ToolRunBlock", () => {
     ])
   })
 
-  it("sets a row with disclosed output apart from its neighbours by one spacer line on each side", async () => {
-    const opened = exec("echo two", { content: "two out" })
-    const block = toolRun([exec("echo one"), opened, exec("echo three")], "completed", 1000)
-    const frame = await renderToolRun(block, undefined, 100, undefined, undefined, { [toolRowBody(opened, {}).key]: true })
-    expect(frame.split("\n").slice(0, 8).map((line) => line.trim())).toEqual([
+  it("keeps the Bash header in place and adds one spacer below its disclosed output", async () => {
+    const block = toolRun([exec("echo one"), exec("echo two", { content: "two out" }), exec("echo three")], "completed", 1000)
+    const closed = (await renderToolRun(block)).split("\n")
+    expect(closed[2]?.trim()).toBe("├ Bash echo two ▸")
+    const frame = await renderToolRun(block, 2)
+    expect(frame.split("\n").slice(0, 7).map((line) => line.trim())).toEqual([
       "• Ran 3 commands · 1.0s ▾",
       "├ Bash echo one",
-      "│",
       "├ Bash echo two ▾",
       "│ two out",
       "│",
