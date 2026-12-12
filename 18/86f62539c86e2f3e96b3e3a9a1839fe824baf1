@@ -1,0 +1,38 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 111-119
+src/protocol/client/chat/transcript/tool-run-category.ts
+  h_4b47e9e4a8b456 29-31
+src/tui/transcript/output-blocks/tool-entry-helpers.ts
+  h_4b47e9e4a8b456 51-55
+src/tui/transcript/output-blocks/tools/tool-row-body.ts
+  h_4b47e9e4a8b456 1-50
+src/tui/transcript/output-blocks/tools/tool-row.tsx
+  h_4b47e9e4a8b456 27,84,86,93-100
+src/tui/transcript/output-blocks/tools/tool-run-block.tsx
+  h_4b47e9e4a8b456 7,13,16,19,22,30-32,46-54,63-71,85,98-102,109-154
+src/tui/transcript/output-blocks/visible-output-blocks.ts
+  h_4b47e9e4a8b456 37-42
+src/tui/transcript/output-window/output-window-projection.ts
+  h_4b47e9e4a8b456 33-35,38,45-47
+src/tui/transcript/output-window/output-window.tsx
+  h_4b47e9e4a8b456 31,33,244-250,259,285
+tests/unit/tui/transcript/output-blocks/tail-execution-output.test.ts
+  h_4b47e9e4a8b456 18-22
+tests/unit/tui/transcript/output-blocks/tools/tool-run-block.test.ts
+  h_4b47e9e4a8b456 10-11,80-81,89-90,94,195,197,201-217,221-244
+tests/unit/tui/transcript/output-window/output-window-find.test.ts
+  h_4b47e9e4a8b456 10,73-85
+tests/unit/tui/transcript/output-window/output-window-projection.test.ts
+  h_4b47e9e4a8b456 4,67,79-80
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "1886f62539c86e2f3e96b3e3a9a1839fe824baf1",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
