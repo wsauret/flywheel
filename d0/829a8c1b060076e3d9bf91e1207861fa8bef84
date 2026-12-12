@@ -1,0 +1,30 @@
+src/infra/providers/llm/access/access-provider.ts
+  h_4b47e9e4a8b456 7,9
+src/infra/providers/llm/catalog/provider-model-info.ts
+  h_4b47e9e4a8b456 2,58
+src/infra/providers/llm/models/model-family.ts
+  h_4b47e9e4a8b456 4,60,81-94
+src/infra/providers/llm/models/models.ts
+  h_4b47e9e4a8b456 32-33,106,384,403,487
+src/orchestration/config/models/model-assignment-providers.ts
+  h_4b47e9e4a8b456 6,10
+src/orchestration/config/models/model-assignments.ts
+  h_4b47e9e4a8b456 5
+src/orchestration/config/models/session-role-resolver.ts
+  h_4b47e9e4a8b456 6
+tests/unit/infra/providers/llm/access/model-listing-persistence.test.ts
+  h_4b47e9e4a8b456 10,126-128,159-160,162,195-234
+tests/unit/orchestration/config/model-listing-client.test.ts
+  h_4b47e9e4a8b456 12
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d0829a8c1b060076e3d9bf91e1207861fa8bef84",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
