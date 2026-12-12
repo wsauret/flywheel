@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import { useTerminalDimensions } from "@opentui/solid"
+import { useTerminalSize } from "@tui/context/terminal-size.js"
 import { createMemo, Show } from "solid-js"
 import { useTheme } from "@tui/context/theme"
 import { bindStyledTextContent } from "@tui/context/find/reactive-text"
@@ -15,7 +15,7 @@ import type { ShellPlaces } from "./shell-places.js"
 export function ShellHeader(props: { readonly places: ShellPlaces; readonly chat: Pick<ChatModeHook, "compactConversation"> }) {
   const { signals } = useShellState()
   const { theme } = useTheme()
-  const dimensions = useTerminalDimensions()
+  const dimensions = useTerminalSize()
   const { headerStats, contextCopy } = createHeaderDisplay({
     signals,
     dimensions,

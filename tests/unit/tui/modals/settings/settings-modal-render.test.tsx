@@ -14,7 +14,7 @@ import { createSettingsModalController } from "../../../../../src/tui/hooks/over
 import { settingCatalogRow } from "../../../../../src/protocol/settings/setting-catalog.js"
 
 const [{ testRender }, { ThemeProvider }, { SettingsModal }, { createComponent }] = await Promise.all([
-  import("@opentui/solid"),
+  import("../../../../helpers/tui-render.js"),
   import("../../../../../src/tui/context/theme.js"),
   import("../../../../../src/tui/modals/settings/settings-modal.js"),
   import("solid-js/web"),

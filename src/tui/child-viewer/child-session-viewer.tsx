@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 
-import { useTerminalDimensions } from "@opentui/solid"
+import { useTerminalSize } from "@tui/context/terminal-size.js"
 import { KeyEvent as NativeKeyEvent, RenderableEvents, StyledText, fg as stFg, type PasteEvent, type TextareaRenderable } from "@opentui/core"
 import { createEffect, createMemo, createSignal, untrack, type Accessor } from "solid-js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
@@ -258,7 +258,7 @@ export interface ChildSessionViewerProps extends Omit<ChildSessionBodyProps,
  * is specialized: child links push another viewer and Close pops this one.
  * A workflow opens as its full-size card instead. */
 export function ChildSessionViewer(props: ChildSessionViewerProps) {
-  const dimensions = useTerminalDimensions()
+  const dimensions = useTerminalSize()
   const { theme } = useTheme()
   const surface = untrack(() => props.createSurface(() => props.sessionId))
   const width = createMemo(() => sessionViewerWidth(dimensions().width))

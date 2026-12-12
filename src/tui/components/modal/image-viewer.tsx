@@ -2,7 +2,7 @@
 
 import type { UserMessageImage } from "@infra/substrate/events/output-blocks"
 import type { ScrollBoxRenderable } from "@opentui/core"
-import { useTerminalDimensions } from "@opentui/solid"
+import { useTerminalSize } from "@tui/context/terminal-size.js"
 import { createSignal } from "solid-js"
 import { useTheme } from "@tui/context/theme.js"
 import { AttachmentImage } from "../image/attachment-image.js"
@@ -18,7 +18,7 @@ export function openImageViewer(viewer: ViewerContext, image: UserMessageImage, 
   const increase = () => setZoom((value) => Math.min(16, value * 2))
   const decrease = () => setZoom((value) => Math.max(0.25, value / 2))
   const handle = viewer.push(() => {
-    const dimensions = useTerminalDimensions()
+    const dimensions = useTerminalSize()
     const { theme } = useTheme()
     const width = () => Math.max(MODAL_FRAME_HORIZONTAL_INSET + 1, dimensions().width - 4)
     const height = () => Math.max(1, dimensions().height - 10)

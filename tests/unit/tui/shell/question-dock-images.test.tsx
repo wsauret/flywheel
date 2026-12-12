@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import { describe, expect, it } from "bun:test"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../helpers/tui-render.js"
 import { ImageRenderable, type BaseRenderable } from "@opentui/core"
 
 import type { QuestionBlock } from "../../../../src/infra/substrate/events/output-blocks.js"

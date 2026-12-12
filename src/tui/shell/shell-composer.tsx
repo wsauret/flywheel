@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/solid */
-import { useKeyboard, useTerminalDimensions } from "@opentui/solid"
+import { useKeyboard } from "@opentui/solid"
+import { useTerminalSize } from "@tui/context/terminal-size.js"
 import { createMemo, Show, type Accessor } from "solid-js"
 import { useOverlay } from "@tui/components/modal/modal"
 import { useQuestionInput } from "@tui/components/modal/question-input"
@@ -129,7 +130,7 @@ export function ShellComposer(props: {
   const { modals, slots } = overlays
   const { signals, services } = useShellState()
   const { keymap } = useKeymap()
-  const dimensions = useTerminalDimensions()
+  const dimensions = useTerminalSize()
   const lineWidth = createMemo(() => Math.max(dimensions().width, 40))
   const inChat = createMemo(() => signals.sessionKind() === "chat")
   // eslint-disable-next-line solid/reactivity -- onceWhen evaluates this condition inside its createEffect scope

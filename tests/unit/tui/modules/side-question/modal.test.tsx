@@ -8,7 +8,7 @@ import type { FrontendMutation } from "../../../../../src/protocol/runtime/app-s
 import type { TuiControllerHost } from "../../../../../src/tui/tui-module.js"
 import type { Renderable, TextareaRenderable, ScrollBoxRenderable as ScrollBox } from "@opentui/core"
 const { createSignal, createRoot } = await import("solid-js")
-const { testRender } = await import("@opentui/solid")
+const { testRender } = await import("../../../../helpers/tui-render.js")
 const { ThemeProvider, useTheme } = await import("../../../../../src/tui/context/theme.js")
 const { SideQuestionModal } = await import("../../../../../src/tui/modules/side-question/modal.js")
 const { createSideQuestionModel } = await import("../../../../../src/tui/modules/side-question/model.js")

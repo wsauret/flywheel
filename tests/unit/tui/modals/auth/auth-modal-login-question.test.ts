@@ -295,7 +295,7 @@ test("owner removal is silent across equivalent reactive publications and dispos
 
 test.each(["dark", "light"] as const)("renders account, profile and project consequences with the login action focused in %s", async (mode) => {
   const [{ testRender }, { createComponent }, { ThemeProvider }, { AuthModal }, { resolveTheme }, { default: flywheelTheme }] = await Promise.all([
-    import("@opentui/solid"), import("solid-js/web"), import("../../../../../src/tui/context/theme.js"),
+    import("../../../../helpers/tui-render.js"), import("solid-js/web"), import("../../../../../src/tui/context/theme.js"),
     import("../../../../../src/tui/modals/auth/auth-modal.js"), import("../../../../../src/tui/context/theme/resolve.js"),
     import("../../../../../src/tui/context/theme/flywheel.json"),
   ])

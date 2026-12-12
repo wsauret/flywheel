@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 
-import { useTerminalDimensions } from "@opentui/solid"
+import { useTerminalSize } from "@tui/context/terminal-size.js"
 import { StyledText, bold as stBold, fg as stFg, type TextChunk } from "@opentui/core"
 import { createEffect, createMemo, createSignal, Show, untrack, type Accessor } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
@@ -82,7 +82,7 @@ export interface WorkflowAgentViewerProps {
  *  its phase. Left on an empty composer and Escape go back, and Close
  *  returns to the chat. */
 export function WorkflowAgentViewer(props: WorkflowAgentViewerProps) {
-  const dimensions = useTerminalDimensions()
+  const dimensions = useTerminalSize()
   const { theme } = useTheme()
   const workflowId = untrack(() => props.workflowId)
   const workflow = untrack(() => props.inspectWorkflow(() => workflowId))

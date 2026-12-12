@@ -9,7 +9,7 @@ import { projectNotificationsTui } from "../../../../../src/tui/modules/project-
 import { notificationCursor, resetNotificationCursor, selectNotificationRow } from "../../../../../src/tui/modules/project-notifications/list.js"
 
 const [{ testRender }, { createComponent }, { ThemeProvider }, { NotificationsModal }] = await Promise.all([
-  import("@opentui/solid"),
+  import("../../../../helpers/tui-render.js"),
   import("solid-js/web"),
   import("../../../../../src/tui/context/theme.js"),
   import("../../../../../src/tui/modules/project-notifications/modal.js"),

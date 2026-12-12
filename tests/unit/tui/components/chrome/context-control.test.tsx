@@ -2,7 +2,9 @@
 import { describe, expect, it, mock } from "bun:test"
 import { TextRenderable, type Renderable } from "@opentui/core"
 
-const { testRender, useKeyboard } = await import("@opentui/solid")
+const { useKeyboard } = await import("@opentui/solid")
+
+const { testRender } = await import("../../../../helpers/tui-render.js")
 const { ContextControl } = await import("../../../../../src/tui/components/chrome/context-control.js")
 const { ModalProvider, OverlayHost, useModal } = await import("../../../../../src/tui/components/modal/modal.js")
 const { QuestionInputProvider } = await import("../../../../../src/tui/components/modal/question-input.js")

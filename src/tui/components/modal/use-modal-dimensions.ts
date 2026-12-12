@@ -1,4 +1,4 @@
-import { useTerminalDimensions } from "@opentui/solid"
+import { useTerminalSize } from "@tui/context/terminal-size.js"
 import { type Accessor, createMemo } from "solid-js"
 import { wrapHintRows } from "../../terminal/hint-lines.js"
 import { MODAL_FRAME_HORIZONTAL_INSET } from "./modal-frame.js"
@@ -30,9 +30,9 @@ interface ModalHeightLayout {
 
 /** The width of a modal at most `maxWidth` columns wide and the height of its list. */
 export function useModalDimensions(maxWidth: number, { reservedRows = 9, maxHeight = 18, footerRows = () => [], footerVariants = () => [] }: ModalHeightLayout = {}): ModalDimensions {
-  const dimensions = useTerminalDimensions()
-  const termWidth = createMemo(() => dimensions()?.width ?? 80)
-  const termHeight = createMemo(() => dimensions()?.height ?? 24)
+  const dimensions = useTerminalSize()
+  const termWidth = createMemo(() => dimensions().width)
+  const termHeight = createMemo(() => dimensions().height)
   const modalWidth = createMemo(() => computeModalWidth(termWidth(), maxWidth))
   const footerLines = createMemo(() => Math.max(...[footerRows(), ...footerVariants()].map((rows) => wrapHintRows(rows, modalWidth() - MODAL_FRAME_HORIZONTAL_INSET).length)))
   const listMaxHeight = createMemo(() => computeModalListHeight(termHeight(), reservedRows + footerLines(), maxHeight))

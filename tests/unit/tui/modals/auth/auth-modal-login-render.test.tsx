@@ -3,7 +3,7 @@
 import { describe, expect, it } from "bun:test"
 
 const [{ testRender }, { createComponent }, { ThemeProvider }, { AuthModal }] = await Promise.all([
-  import("@opentui/solid"),
+  import("../../../../helpers/tui-render.js"),
   import("solid-js/web"),
   import("../../../../../src/tui/context/theme.js"),
   import("../../../../../src/tui/modals/auth/auth-modal.js"),

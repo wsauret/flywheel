@@ -7,7 +7,7 @@ const copy = mock(async (_text: string) => {})
 // injects a fake with the same surface.
 const clipboard = { copy, readImage: async () => null }
 
-const { testRender } = await import("@opentui/solid")
+const { testRender } = await import("../../../../helpers/tui-render.js")
 const { createSignal, onCleanup, onMount } = await import("solid-js")
 const { createComponent } = await import("solid-js/web")
 const { ModalProvider, OverlayHost, useModal, useOverlay } = await import("../../../../../src/tui/components/modal/modal.js")
@@ -141,6 +141,28 @@ describe("ModalProvider", () => {
       await result.renderOnce()
       expect(result.captureCharFrame()).toContain("Viewer body")
       expect(mountedBodies).toBe(1)
+    } finally { result.renderer.destroy() }
+  })
+
+  it("holds one renderer resize listener however many dialogs and viewers are open, and every backdrop follows a resize", async () => {
+    const result = await renderModal({ autoOpen: false })
+    try {
+      openHarnessViewer()
+      pushHarnessModal()
+      pushHarnessModal()
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("Model picker")
+      expect(result.renderer.listenerCount("resize")).toBe(1)
+      const title = () => {
+        const rows = result.captureCharFrame().split("\n")
+        const row = rows.findIndex((line) => line.includes("Models"))
+        return { row, column: rows[row]?.indexOf("Models") }
+      }
+      const before = title()
+      result.resize(60, 16)
+      await result.renderOnce()
+      // The centered dialog moves by half of what the terminal grew.
+      expect(title()).toEqual({ row: before.row + 2, column: (before.column ?? 0) + 10 })
     } finally { result.renderer.destroy() }
   })
 

@@ -8,7 +8,7 @@ import { flattenWithCategories } from "../../../../src/tui/components/modal/sele
 import { contrastRatio } from "../../../../src/tui/context/theme/color-contrast.js"
 
 const [{ testRender }, { createComponent }, { ThemeProvider, useTheme }, { BackgroundModal }, { BOLD }] = await Promise.all([
-  import("@opentui/solid"),
+  import("../../../helpers/tui-render.js"),
   import("solid-js/web"),
   import("../../../../src/tui/context/theme.js"),
   import("../../../../src/tui/modals/background-modal.js"),

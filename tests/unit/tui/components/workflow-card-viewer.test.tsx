@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import { afterEach, describe, expect, it, spyOn } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../helpers/tui-render.js"
 import { createWorkflowCardViewerInput, WorkflowCardViewer, type WorkflowCardViewerProps } from "../../../../src/tui/modules/workflows/card-viewer.js"
 import { ThemeProvider } from "../../../../src/tui/context/theme.js"
 import { TickPoolProvider } from "../../../../src/tui/context/tick-pool-context.js"
@@ -268,6 +268,11 @@ describe("workflow full-size card", () => {
     const text = frame().split("\n").map((row) => row.replace(/^[│\s]+|[│\s]+$/g, "")).join(" ").replace(/\s+/g, " ")
     expect(text).toContain("The implement workflow cannot continue because its definition changed after it started. These parts changed: the order of its phases; persona reviewer. Restore them, then press Resume, or start a new workflow.")
     expect(frame()).toMatch(/Cannot continue[^\n]*Resume/)
+  })
+
+  it("reads the terminal size from the one renderer resize listener the app holds", async () => {
+    const { render } = await renderCard(mapRun())
+    expect(render.renderer.listenerCount("resize")).toBe(1)
   })
 
   it("lays its lines across the whole frame, so a wide terminal leaves no empty columns at the right of a line", async () => {

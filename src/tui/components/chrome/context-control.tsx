@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import type { BoxRenderable, RGBA } from "@opentui/core"
-import { useTerminalDimensions } from "@opentui/solid"
+import { useTerminalSize } from "@tui/context/terminal-size.js"
 import { onCleanup, Show } from "solid-js"
 import type { ContextGaugeCopy } from "../../../protocol/client/chat/context-compaction.js"
 import { useTheme } from "../../context/theme.js"
@@ -21,7 +21,7 @@ export function ContextControl(props: {
   overlayLeft?: number
 }) {
   const { theme } = useTheme()
-  const dimensions = useTerminalDimensions()
+  const dimensions = useTerminalSize()
   const modal = useModal()
   let anchor: BoxRenderable | undefined
   let handle: ModalHandle | undefined

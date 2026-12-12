@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
-import { usePaste, useRenderer, useTerminalDimensions } from "@opentui/solid"
+import { usePaste, useRenderer } from "@opentui/solid"
+import { useTerminalSize } from "@tui/context/terminal-size.js"
 import { createContext, createEffect, For, Show, type JSX, type ParentProps, untrack, useContext } from "solid-js"
 import { createOverlayLayers, type ModalContext, type OverlayLayers } from "../modal-stack.js"
 import { useQuestionInput } from "./question-input.js"
@@ -29,7 +30,7 @@ export function useOverlay(): OverlayLayers {
  *  Centered dialogs require explicit dismissal; anchored popovers also close
  *  on an outside click. */
 function Backdrop(props: ParentProps<{ clipboard: Clipboard; anchor: (() => { left: number; top: number }) | undefined; onDismiss: () => void }>) {
-  const dimensions = useTerminalDimensions()
+  const dimensions = useTerminalSize()
   const copySelection = useCopySelection(untrack(() => props.clipboard))
 
   return (

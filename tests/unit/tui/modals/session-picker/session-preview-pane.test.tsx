@@ -3,7 +3,7 @@
 import { describe, expect, it } from "bun:test"
 import { ScrollBoxRenderable, TextRenderable, type Renderable } from "@opentui/core"
 import { createSignal } from "solid-js"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../../helpers/tui-render.js"
 import { createComponent } from "solid-js/web"
 import type { SessionPreviewState } from "../../../../../src/tui/modals/session-picker/use-session-preview.js"
 import type { HydratedOutputRange, OutputRangeRequest } from "../../../../../src/protocol/transcript/transcript-protocol-types.js"

@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 
-import { useTerminalDimensions } from "@opentui/solid"
+import { useTerminalSize } from "@tui/context/terminal-size.js"
 import { StyledText, type MouseEvent, type ScrollBoxRenderable } from "@opentui/core"
 import { createMemo, createSignal, For, Show, untrack, type Accessor } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
@@ -85,7 +85,7 @@ export interface WorkflowCardViewerProps extends WorkflowRoleReadings {
  *  opens an agent or expands or folds a phase, Right expands, Left folds or
  *  moves from an agent to its phase, and Escape goes back to the chat. */
 export function WorkflowCardViewer(props: WorkflowCardViewerProps) {
-  const dimensions = useTerminalDimensions()
+  const dimensions = useTerminalSize()
   const { theme } = useTheme()
   const workflowId = untrack(() => props.workflowId)
   const surface = untrack(() => props.inspectWorkflow(() => workflowId))

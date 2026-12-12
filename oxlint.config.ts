@@ -227,6 +227,20 @@ export default defineConfig({
       rules: solidRecommendedRules,
     },
     {
+      // Each renderer resize listener counts toward the renderer's limit, so
+      // the terminal size has one subscription that every surface shares.
+      files: ["src/tui/**/*.{ts,tsx}"],
+      rules: {
+        "no-restricted-imports": ["error", {
+          paths: [{
+            name: "@opentui/solid",
+            importNames: ["useTerminalDimensions", "onResize"],
+            message: "Read the terminal size with useTerminalSize from src/tui/context/terminal-size.tsx, which holds the renderer's one resize listener.",
+          }],
+        }],
+      },
+    },
+    {
       files: ["src/infra/**/*.ts", "src/workflows/**/*.ts", "src/orchestration/**/*.ts"],
       rules: flywheelEffectRules,
     },

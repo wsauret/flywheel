@@ -2,7 +2,8 @@
 // Single consumer (shell.tsx), but kept separate to avoid pushing shell.tsx past 400 lines.
 
 import { BoxRenderable, StyledText, bold as stBold, fg as stFg, type RGBA, type TextChunk, type TextRenderable } from "@opentui/core"
-import { Portal, useTerminalDimensions } from "@opentui/solid"
+import { Portal } from "@opentui/solid"
+import { useTerminalSize } from "@tui/context/terminal-size.js"
 import { useTheme } from "@tui/context/theme"
 import { OpaqueBox } from "@tui/components/layout/opaque-box"
 import { useToast } from "@tui/context/toast"
@@ -26,7 +27,7 @@ const VARIANT_PREFIX: ToastVariantPrefixes = {
 export function ToastDisplay(props: { headerHeight: number }) {
   const { theme } = useTheme()
   const toast = useToast()
-  const dimensions = useTerminalDimensions()
+  const dimensions = useTerminalSize()
 
   const variantColor = (): RGBA => {
     switch (toast.current?.variant) {

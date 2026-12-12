@@ -3,6 +3,7 @@ import { DebugLog, formatDebugLogLine, type DebugLogRecordInput } from "./debug-
 import { environmentAccountHome } from "../platform/files/directory-authorities.js"
 import { errorDetail, errorMessage } from "./error-message.js"
 import { redactSecrets } from "../redact-secrets.js"
+import { coalesceRepeats } from "./repeat-coalescer.js"
 
 // Namespace singleton is intentional: logging is a cross-cutting infrastructure
 // concern whose destination (file, stderr) and level are process-global by
@@ -155,12 +156,68 @@ export namespace Log {
 
   /** A diagnostic line that reaches the terminal the full-screen TUI draws on
    *  overwrites the drawn screen, and a redraw does not remove it. So while
-   *  the TUI holds the terminal, a line for a terminal stderr is dropped. A
-   *  stderr redirected to a file or a pipe still gets every line. */
+   *  the TUI holds the terminal, a line for a terminal stderr is dropped, and
+   *  a process warning, which the runtime's own listeners print on stderr,
+   *  becomes a log record instead: the listeners present at the hold are
+   *  removed until the release puts them back. A listener added during the
+   *  hold, such as the renderer's own, stays. A stderr redirected to a file
+   *  or a pipe still gets every line and every warning.
+   *
+   *  Returns the release, which a caller runs once. */
   export const holdTerminal = (): (() => void) => {
     terminalDrawn = true
+    const releaseWarnings = process.stderr.isTTY ? recordWarnings() : undefined
     return () => {
       terminalDrawn = false
+      releaseWarnings?.()
+    }
+  }
+
+  /** What a record of a process warning holds. A warning's message can carry
+   *  any text a dependency puts in it, so it is not kept: only the name and
+   *  the code, and for a listener-count warning the emitter's class, the
+   *  event, and the number of listeners. */
+  type RuntimeWarning = {
+    readonly name: string
+    readonly code?: string
+    readonly emitter?: string
+    readonly event?: string
+    readonly listeners?: number
+  }
+
+  const runtimeWarning = (warning: Error): RuntimeWarning => ({
+    name: warning.name,
+    code: "code" in warning && typeof warning.code === "string" ? warning.code : undefined,
+    emitter: "emitter" in warning && typeof warning.emitter === "object" && warning.emitter !== null ? warning.emitter.constructor.name : undefined,
+    event: "type" in warning && typeof warning.type === "string" ? warning.type : undefined,
+    listeners: "count" in warning && typeof warning.count === "number" ? warning.count : undefined,
+  })
+
+  const warningLog = create({ service: "runtime-warning" })
+
+  // A warning that a render loop raises again and again is one record and a
+  // count per window.
+  const runtimeWarnings = coalesceRepeats<RuntimeWarning>({
+    windowMs: 60_000,
+    first: (_key, warning) => { warningLog.warn("the runtime raised a warning", { ...warning }) },
+    repeated: (_key, repeats) => { warningLog.warn("the runtime raised the warning again", { ...repeats.events[0], count: repeats.count, windowMs: repeats.windowMs }) },
+  })
+
+  const recordWarning = (warning: Error): void => {
+    const fields = runtimeWarning(warning)
+    runtimeWarnings.observe(JSON.stringify([fields.name, fields.code, fields.emitter, fields.event]), fields)
+  }
+
+  /** Replaces the process warning listeners present now with one that
+   *  records, and returns what puts them back. */
+  const recordWarnings = (): (() => void) => {
+    const runtimeListeners = process.listeners("warning")
+    for (const listener of runtimeListeners) process.off("warning", listener)
+    process.on("warning", recordWarning)
+    return () => {
+      process.off("warning", recordWarning)
+      for (const listener of runtimeListeners) process.on("warning", listener)
+      runtimeWarnings.end()
     }
   }
 

@@ -12,7 +12,7 @@ import type { ModelModalState } from "../../../../../src/tui/modals/model/model-
 
 test("catalog publication keeps model renderables and the top visible model after insertion", async () => {
   const [{ testRender }, { createComponent }, { ThemeProvider }, { ModelModal }] = await Promise.all([
-    import("@opentui/solid"), import("solid-js/web"),
+    import("../../../../helpers/tui-render.js"), import("solid-js/web"),
     import("../../../../../src/tui/context/theme.js"), import("../../../../../src/tui/modals/model/model-modal.js"),
   ]);
   const options: ModelOptionRow[] = Array.from({ length: 284 }, (_, index) => ({
@@ -158,7 +158,7 @@ test("catalog publication keeps model renderables and the top visible model afte
 });
 test("the picker says it is loading, then opens with the current row in view", async () => {
   const [{ testRender }, { createComponent }, { ThemeProvider }, { ModelModal }] = await Promise.all([
-    import("@opentui/solid"), import("solid-js/web"),
+    import("../../../../helpers/tui-render.js"), import("solid-js/web"),
     import("../../../../../src/tui/context/theme.js"), import("../../../../../src/tui/modals/model/model-modal.js"),
   ]);
   const options: ModelOptionRow[] = Array.from({ length: 160 }, (_, index) => ({

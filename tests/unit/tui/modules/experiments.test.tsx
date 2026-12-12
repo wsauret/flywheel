@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import { describe, expect, it } from "bun:test"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../helpers/tui-render.js"
 import { TextRenderable, type Renderable } from "@opentui/core"
 import { createRoot, createSignal } from "solid-js"
 import { displayWidth } from "../../../../src/tui/terminal/text.js"

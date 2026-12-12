@@ -8,7 +8,7 @@ import { createSignal } from "solid-js"
 import type { AuthView } from "../../../../../src/tui/modals/auth/auth-modal-options.js"
 
 const [{ testRender }, { createComponent }, { ThemeProvider }, { AuthModal }, { buildAuthRows }] = await Promise.all([
-  import("@opentui/solid"),
+  import("../../../../helpers/tui-render.js"),
   import("solid-js/web"),
   import("../../../../../src/tui/context/theme.js"),
   import("../../../../../src/tui/modals/auth/auth-modal.js"),

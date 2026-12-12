@@ -7,6 +7,7 @@ import { ModalProvider } from "@tui/components/modal/modal"
 import { QuestionInputProvider } from "@tui/components/modal/question-input"
 import { KeymapProvider } from "@tui/context/keymap"
 import { ThemeProvider } from "@tui/context/theme"
+import { TerminalSizeProvider } from "@tui/context/terminal-size"
 import { TickPoolProvider } from "@tui/context/tick-pool-context"
 import { ToastProvider } from "@tui/context/toast"
 import type { ParentProps } from "solid-js"
@@ -127,6 +128,7 @@ export async function startTUI(options: TUIOptions): Promise<void> {
         const settingsOperations = { getFontStatus, installBundledFont, fontInstallSummary }
         return (
         <ExitProvider onExit={onExit} onFirstFrame={onFirstFrame} output={output}>
+          <TerminalSizeProvider>
           <ToastProvider>
             <TickPoolProvider>
               <ThemeProvider mode={options.mode} config={runtimeConfig.view} renderer={useRenderer()}>
@@ -153,6 +155,7 @@ export async function startTUI(options: TUIOptions): Promise<void> {
               </ThemeProvider>
             </TickPoolProvider>
           </ToastProvider>
+          </TerminalSizeProvider>
         </ExitProvider>
         )
       },

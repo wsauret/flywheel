@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../../../helpers/tui-render.js"
 import { createComponent } from "solid-js/web"
 import type { QuestionBlock } from "../../../../../../src/infra/substrate/events/output-blocks.js"
 import { questionImageReads, type QuestionImageAddress, type QuestionImageReads } from "../../../../../../src/protocol/client/chat/questions/question-images.js"

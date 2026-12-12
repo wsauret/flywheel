@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import { afterEach, expect, it } from "bun:test"
 import { Show } from "solid-js"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../helpers/tui-render.js"
 import { ThemeProvider, useTheme } from "../../../../src/tui/context/theme.js"
 import { BOLD } from "../../../../src/tui/terminal/text-attributes.js"
 import { createModalStack } from "../../../../src/tui/components/modal-stack.js"

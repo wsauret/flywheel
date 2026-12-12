@@ -3,7 +3,8 @@ import { faultReach, type TerminalAttach } from "../terminal-attach.js"
 import { cardProfileName } from "../../protocol/client/chat/new-chat-card.js"
 import { runtimeFaultCopy, type ReleaseInstall } from "../../protocol/client/runtime/copy/runtime-fault-copy.js"
 import { providerSetup } from "../../protocol/client/providers/provider-setup.js"
-import { usePaste, useRenderer, useTerminalDimensions } from "@opentui/solid"
+import { usePaste, useRenderer } from "@opentui/solid"
+import { useTerminalSize } from "@tui/context/terminal-size.js"
 import { OverlayHost, useOverlay } from "@tui/components/modal/modal"
 import { ToastDisplay } from "@tui/components/notices/toast-display"
 import { NavigationProvider } from "@tui/context/navigation.js"
@@ -94,7 +95,7 @@ function ShellLayout(props: FlywheelShellProps) {
   const { signals, services } = useShellState()
   const themeContext = useTheme()
   const renderer = useRenderer()
-  const dimensions = useTerminalDimensions()
+  const dimensions = useTerminalSize()
   const overlay = useOverlay()
   const toast = useToast()
   /* eslint-disable solid/reactivity -- shell props are static for the session lifetime, set once from composition root */

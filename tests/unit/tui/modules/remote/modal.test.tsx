@@ -9,7 +9,7 @@ import { createModalStack } from "../../../../../src/tui/components/modal-stack.
 import { useRemoteModal } from "../../../../../src/tui/modules/remote/use-remote-modal.js"
 
 const [{ testRender }, { createComponent }, { TextRenderable, TextAttributes, getLinkId }, { ThemeProvider }, { RemoteModal }, { resolveTheme }, { default: flywheelTheme }] = await Promise.all([
-  import("@opentui/solid"),
+  import("../../../../helpers/tui-render.js"),
   import("solid-js/web"),
   import("@opentui/core"),
   import("../../../../../src/tui/context/theme.js"),

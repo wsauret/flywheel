@@ -4,7 +4,7 @@ import { TextRenderable, type Renderable } from "@opentui/core"
 import { runtimeDispatch, runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
 import type { UsageSessionStats } from "../../../../../src/protocol/modules/subscription-usage.js"
 const [{ testRender }, { createComponent }, { ThemeProvider }, { createStatsSurface }, { createModalStack }] = await Promise.all([
-  import("@opentui/solid"), import("solid-js/web"), import("../../../../../src/tui/context/theme.js"),
+  import("../../../../helpers/tui-render.js"), import("solid-js/web"), import("../../../../../src/tui/context/theme.js"),
   import("../../../../../src/tui/modules/subscription-usage/stats-surface.js"), import("../../../../../src/tui/components/modal-stack.js"),
 ])
 

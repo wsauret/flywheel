@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import { afterEach, describe, expect, it } from "bun:test"
 import { createSignal } from "solid-js"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../helpers/tui-render.js"
 import { TextAttributes, TextRenderable, type Renderable } from "@opentui/core"
 import { WorkflowAgentViewer, type WorkflowAgentViewerProps } from "../../../../src/tui/modules/workflows/agent-viewer.js"
 import { createChildSessionViewerInput } from "../../../../src/tui/child-viewer/child-session-viewer.js"
@@ -257,6 +257,11 @@ describe("workflow agent viewer", () => {
 
     const fromCard = await renderAgent({ target: { kind: "agent", agentNodeId: stage(2, 1) }, origin: "card" }, mapRun)
     expect(fromCard.frame()).toMatch(/‹ All agents {2}⚙ Probe each surface/)
+  })
+
+  it("reads the terminal size from the one renderer resize listener the app holds", async () => {
+    const { render } = await renderAgent({ target: { kind: "agent", agentNodeId: stage(1, 1) } }, mapRun)
+    expect(render.renderer.listenerCount("resize")).toBe(1)
   })
 
   it("wraps its navigation buttons whole onto more lines in a 40 column terminal (PI-INTERACTION-192)", async () => {

@@ -6,7 +6,7 @@ import { ManualClock } from "@opentui/core/testing"
 import { captureNativeOutput } from "../../../_native-output.js"
 import { ImageClipBottomProvider } from "../../../../../../src/tui/context/attachment-images.js"
 
-const { testRender } = await import("@opentui/solid")
+const { testRender } = await import("../../../../../helpers/tui-render.js")
 const { createSignal } = await import("solid-js")
 const { UserMessageBlock } = await import("../../../../../../src/tui/transcript/output-blocks/messages/user-message-block.js")
 const { ThemeProvider, useTheme } = await import("../../../../../../src/tui/context/theme.js")

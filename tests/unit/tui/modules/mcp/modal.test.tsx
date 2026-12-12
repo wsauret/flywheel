@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { describe, expect, test } from "bun:test"
-const { testRender } = await import("@opentui/solid")
+const { testRender } = await import("../../../../helpers/tui-render.js")
 const { createSignal, createRoot } = await import("solid-js")
 const { ThemeProvider, useTheme } = await import("../../../../../src/tui/context/theme.js")
 const { McpModal } = await import("../../../../../src/tui/modules/mcp/modal.js")

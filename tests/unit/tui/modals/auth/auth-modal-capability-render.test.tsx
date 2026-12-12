@@ -5,7 +5,7 @@ import flywheelTheme from "../../../../../src/tui/context/theme/flywheel.json" w
 import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
 
 const [{ testRender }, { createComponent }, { createSignal }, { ThemeProvider }, { AuthModal }] = await Promise.all([
-  import("@opentui/solid"),
+  import("../../../../helpers/tui-render.js"),
   import("solid-js/web"),
   import("solid-js"),
   import("../../../../../src/tui/context/theme.js"),

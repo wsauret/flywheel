@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { TextRenderable, type Renderable } from "@opentui/core"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../../../helpers/tui-render.js"
 import { createComponent, createSignal } from "solid-js"
 import { configView } from "../../../../../helpers/runtime-views.js"
 import { ThemeProvider } from "../../../../../../src/tui/context/theme.js"

@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../../helpers/tui-render.js"
 import { describe, expect, it } from "bun:test"
 import { createRoot } from "solid-js"
 import type { TextEditorPresentation } from "../../../../../src/tui/terminal/keymap/text-entry.js"
