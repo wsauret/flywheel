@@ -1,0 +1,20 @@
+src/orchestration/module-contract/terminal-remote.ts
+  h_4b47e9e4a8b456 83-87,94,104,111,115
+src/orchestration/modules/remote/terminal/terminal-remote.ts
+  h_4b47e9e4a8b456 78-80
+tests/unit/orchestration/module-contract/terminal-remote.test.ts
+  h_4b47e9e4a8b456 20,26,31,38
+tests/unit/orchestration/modules/remote/terminal/terminal-remote.test.ts
+  h_4b47e9e4a8b456 186-211
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "0a18a9862d05fabe48b5f39d744899d279509ba1",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
