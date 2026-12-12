@@ -14,8 +14,12 @@ export type GlobalGuidelineId = typeof GLOBAL_GUIDELINE_ID[keyof typeof GLOBAL_G
 /** Each guideline's text for the capabilities `has` of the request, or undefined when it applies to none of them. */
 type GlobalGuidelineText = { readonly [Id in GlobalGuidelineId]: (has: CapabilityCheck) => string | undefined };
 
+const CONCURRENT_CALLS = "Calls in one turn run concurrently. Batch the calls you need that are independent: none of them can change state that another one reads. Put a call in a later turn when it needs an earlier result or reads state that an earlier call can change, such as a database that a client rewrites when it opens it.";
+const SCRIPTED_CALLS = "When a task takes several predictable steps, start one code script with the first lookup. Use each result to compute the next calls inside that script. Return only the answer or what you need to decide next. For tools unavailable through code, issue independent calls together in one response. Only parallelize calls when none can change state that another reads.";
+const CALL_REPEATS_AND_PROGRESS = "Never send the same call twice in a turn; repeat a call only when a failure, a state change, or a verification needs a fresh result. Put a progress update first in the same turn as its calls.";
+
 const GLOBAL_GUIDELINES: GlobalGuidelineText = Object.freeze({
-  [GLOBAL_GUIDELINE_ID.batchIndependentToolCalls]: () => "Calls in one turn run concurrently. Batch the calls you need that are independent: none of them can change state that another one reads. Put a call in a later turn when it needs an earlier result or reads state that an earlier call can change, such as a database that a client rewrites when it opens it. Never send the same call twice in a turn; repeat a call only when a failure, a state change, or a verification needs a fresh result. Put a progress update first in the same turn as its calls.",
+  [GLOBAL_GUIDELINE_ID.batchIndependentToolCalls]: (has) => `${has("code") ? SCRIPTED_CALLS : CONCURRENT_CALLS} ${CALL_REPEATS_AND_PROGRESS}`,
   [GLOBAL_GUIDELINE_ID.savedOutputRecovery]: (has) => {
     const recovery = has("read") || has("bash") ? "read or search that file" : has("search") ? "search that file" : undefined;
     return recovery && `When a tool names a saved-output file, ${recovery} for the part you need instead of re-running the call.`;

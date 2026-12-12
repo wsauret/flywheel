@@ -390,7 +390,7 @@ describe("tool context", () => {
   });
 
   it("deduplicates identical guidelines across tools and the global guidelines", () => {
-    const [batching] = renderGlobalGuidelines([GLOBAL_GUIDELINE_ID.batchIndependentToolCalls], () => true);
+    const [batching] = renderGlobalGuidelines([GLOBAL_GUIDELINE_ID.batchIndependentToolCalls], promptCapabilities(TOOLS));
     const result = toolContextOf(
       [
         spec("bash", { description: "x", promptGuidelines: ["Be concise.", batching!] }),
@@ -443,6 +443,13 @@ describe("cross-tool batching guideline", () => {
     expect(result).toContain("repeat a call only when a failure, a state change, or a verification needs a fresh result");
     expect(result).toContain("Put a progress update first in the same turn as its calls.");
     expect(result).toContain("Use a tool only when the task needs it.");
+    expect(result).not.toContain("code script");
+  });
+
+  it("directs predictable steps into one code script when the tree has the code tool, keeping the repeat and progress rules", () => {
+    const result = buildSystemPrompt(promptOptions({ corePrompt, tools: [...TOOLS, spec("code")], envBlock: undefined, promptKind: "chat", chatHost: { communication: true } }));
+    expect(result).toContain("- When a task takes several predictable steps, start one code script with the first lookup. Use each result to compute the next calls inside that script. Return only the answer or what you need to decide next. For tools unavailable through code, issue independent calls together in one response. Only parallelize calls when none can change state that another reads. Never send the same call twice in a turn; repeat a call only when a failure, a state change, or a verification needs a fresh result. Put a progress update first in the same turn as its calls.\n");
+    expect(result).not.toContain(BATCHING);
   });
 
 });
