@@ -73,12 +73,6 @@ export interface ShellDetailStep {
   /** Offsets in the shortened command where a script starts that the row
    *  shows through `bash`: each one gets `bash ` inserted before it. */
   readonly scripts: readonly number[];
-  /** The commands this step completed, each script among them run through
-   *  `bash` as the row shows it. */
-  readonly complete: readonly ShellCommand[];
-  /** The commands whose words ended and which wait for a heredoc body, shown
-   *  the same way. */
-  readonly waiting: readonly ShellCommand[];
   /** The offset that `slice` reads from until the next step; see `ShellScanStep.floor`. */
   readonly floor: number;
 }
@@ -109,7 +103,7 @@ export class ShellDetailStream {
     const shortened = this.shortenDirectory.push(this.shortenPaths.push("", true), true);
     const scanned = this.scanner.advance(shortened);
     const finished = this.scanner.finish();
-    return this.step(shortened, { ...finished, parsed: [...scanned.parsed, ...finished.parsed], complete: [...scanned.complete, ...finished.complete] });
+    return this.step(shortened, { ...finished, parsed: [...scanned.parsed, ...finished.parsed] });
   }
 
   /** Shortened command text between two offsets at or after the floor of the last step. */
@@ -125,17 +119,10 @@ export class ShellDetailStream {
   private step(text: string, scanned: ShellScanStep): ShellDetailStep {
     return {
       text,
-      scripts: scanned.parsed.flatMap((command) => command.start !== undefined && isScript(command) ? [command.start] : []),
-      complete: scanned.complete.map(shownCommand),
-      waiting: scanned.waiting.map(shownCommand),
+      scripts: scanned.parsed.flatMap((command) => isScript(command) ? [command.start] : []),
       floor: scanned.floor,
     };
   }
-}
-
-/** A command as the row shows it: a script runs through `bash`. */
-function shownCommand(command: ShellCommand): ShellCommand {
-  return isScript(command) ? { ...command, words: ["bash", ...command.words], shown: ["bash", ...command.shown] } : command;
 }
 
 /** `replaceAll` for text that arrives in pieces: a tail that can still grow
@@ -170,17 +157,16 @@ class StreamingReplacement {
 }
 
 function isScript(command: ShellCommand): boolean {
-  return command.shown[0]?.endsWith(".sh") === true;
+  return command.words[0]?.endsWith(".sh") === true;
 }
 
-/** A whole shell command as its row shows it, and its commands as the row's
- *  sentence reads them. */
-interface ShellCommandDisplay {
-  readonly detail: string;
-  readonly commands: readonly ShellCommand[];
-}
-
-export function shellCommandDisplay(command: string, executionCwd: string): ShellCommandDisplay {
+/** A whole shell command as its row shows it. Multiline commands (heredoc
+ *  scripts, inline python) keep their linebreaks here. The presentation keeps
+ *  them only under a summary, where an opened row shows the command as a
+ *  body; a detail that heads its row reads as one line. */
+export function shellDetail(input: ToolInput, executionCwd: string): string | null {
+  const command = strField(input, "command");
+  if (!command) return null;
   const stream = new ShellDetailStream(executionCwd);
   const steps = [stream.advance(command), stream.finish()];
   const shortened = steps.map((step) => step.text).join("");
@@ -191,15 +177,7 @@ export function shellCommandDisplay(command: string, executionCwd: string): Shel
     detail += `${shortened.slice(copied, start)}bash `;
     copied = start;
   }
-  return { detail: (detail + shortened.slice(copied)).trim(), commands: steps.flatMap((step) => step.complete) };
-}
-
-export function shellDetail(input: ToolInput, executionCwd: string): string | null {
-  const cmd = strField(input, "command");
-  // Multiline commands (heredoc scripts, inline python) keep their linebreaks
-  // here. The presentation keeps them only under a summary, where an opened
-  // row shows the command as a body; a detail that heads its row reads as one line.
-  return cmd ? shellCommandDisplay(cmd, executionCwd).detail || null : null;
+  return (detail + shortened.slice(copied)).trim() || null;
 }
 
 /** Display label for a subagent tool call. The general agent renders as

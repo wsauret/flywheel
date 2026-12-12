@@ -14,7 +14,7 @@ test("derives compact activity from the member's ordinary transcript without pub
     output.dispatchRuntimeEvent(createRuntimeEvent("tool.input.completed", {
       type: "tool.input.completed", tool_use: { id: "bash", name: "bash", input: { command: "git diff --name-only" } },
     }))
-    expect(agentLive("member", "attempt", 1, output.getBlocks(), "executing_tools", { duration: 0 })).toMatchObject({ activity: { name: "Diffed", detail: "working tree" } })
+    expect(agentLive("member", "attempt", 1, output.getBlocks(), "executing_tools", { duration: 0 })).toMatchObject({ activity: { name: "Ran", detail: "git diff --name-only" } })
     output.dispatchRuntimeEvent(createRuntimeEvent("tool.input.completed", {
       type: "tool.input.completed", tool_use: { id: "read", name: "read", input: { path: "parser.ts" } },
     }))
@@ -39,7 +39,7 @@ test("keeps the previous call while the next call's input streams, then moves to
     expect(activity()).toEqual(previous)
   }
   projector.apply({ type: "tool-input-complete", toolUseId: "search", name: "bash", input: { command: "rg -n \"agentLive\" src" }, timestamp: 4 })
-  expect(activity()).toEqual({ name: "Searched", detail: "agentLive in src" })
+  expect(activity()).toEqual({ name: "Ran", detail: "rg -n \"agentLive\" src" })
 })
 
 test("moves compact conversation revision when the ordinary transcript gains a committed block", () => {
@@ -69,7 +69,7 @@ test("names the files a mutating command changed once its changes land, and what
   const activity = () => agentLive("member", "attempt", 1, projector.getBlocks(), "executing_tools", { duration: 0 }).activity
 
   projector.apply({ type: "tool-use", toolUseId: "rewrite", name: "bash", input: { mutates: true, command: "python3 scripts/rewrite.py" }, timestamp: 1 })
-  expect(activity()).toEqual({ name: "Edited", detail: "files with rewrite.py" })
+  expect(activity()).toEqual({ name: "Edited", detail: "files with python3 scripts/rewrite.py" })
   runtime.dispatch({ type: "tool.execution_output.recorded", data: { tool_use_id: "rewrite", output: "", mutationEvidence: await evidence("rewrite", [change("src/a.ts", "modified"), change("src/b.ts", "modified")]) } })
   projector.apply({ type: "tool-result", toolUseId: "rewrite", outcome: "ok", content: [{ type: "text", text: "done" }], timestamp: 2 })
   expect(activity()).toEqual({ name: "Edited", detail: "a.ts, b.ts" })

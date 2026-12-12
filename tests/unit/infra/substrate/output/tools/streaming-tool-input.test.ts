@@ -7,7 +7,6 @@ import { createRuntimeEvent } from "../../../../../../src/infra/substrate/runtim
 import type { RuntimeEvent } from "../../../../../../src/infra/substrate/runtime-facts/runtime-event-types.js";
 import { StreamingToolInputs, type StreamingInputUpdate } from "../../../../../../src/infra/substrate/output/streaming/streaming-tool-inputs.js";
 import { resolveToolRowPresentation } from "../../../../../../src/infra/substrate/output/tools/tool-display-registry.js";
-import { parseShell, ShellScanner } from "../../../../../../src/infra/substrate/output/tools/shell-words.js";
 
 // ---------------------------------------------------------------------------
 // StructuredOutputBuilder new methods
@@ -677,18 +676,7 @@ describe("StreamingToolInputs row derivation", () => {
     }
   });
 
-  test("a streamed bash sentence changes only when a command is read, and a heredoc body never shows in it", () => {
-    const command = `cat > notes.md <<'EOF'\n${Array.from({ length: 20 }, (_, line) => `line ${line}`).join("\n")}\nEOF\nrg TODO src`;
-    const sentences = streamRows("bash", { command }).map((row) => row.sentence)
-      .filter((sentence, index, all) => index === 0 || JSON.stringify(sentence) !== JSON.stringify(all[index - 1]));
-    expect(sentences).toEqual([
-      { name: "Ran", detail: "" },
-      { name: "Wrote", detail: "notes.md" },
-      { name: "Wrote", detail: "notes.md; Searched TODO in src" },
-    ]);
-  });
-
-  test("over a long heredoc streamed one character per delta, no delta reads the command streamed before it, in the decoder or the transcript row, and each command completes once", () => {
+  test("over a long heredoc streamed one character per delta, no delta reads the command streamed before it, in the decoder or the transcript row", () => {
     const body = Array.from({ length: 160 }, (_, line) => `line ${line} ${"x".repeat(30)}`).join("\n");
     const command = `cat > out.txt <<'EOF'\n${body}\nEOF\n./publish.sh out.txt`;
     expect(command.length).toBeGreaterThan(INPUT_PER_BOUND * DELTA_READ_BOUND);
@@ -698,11 +686,6 @@ describe("StreamingToolInputs row derivation", () => {
       expect(most).toBeLessThan(DELTA_READ_BOUND);
       expect(rows.at(-1)).toEqual(resolveToolRowPresentation("bash", { command }, "/workspace"));
     }
-
-    const scanner = new ShellScanner();
-    const completed = [...command].flatMap((char) => scanner.advance(char).complete);
-    completed.push(...scanner.finish().complete);
-    expect(completed).toEqual([...parseShell(command)]);
   });
 
   test.each(["decoder", "transcript"] as const)("over a long V4A patch streamed one character per delta, no delta reads the patch streamed before it, through the %s", (through) => {

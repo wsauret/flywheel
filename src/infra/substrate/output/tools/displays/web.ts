@@ -1,7 +1,10 @@
 import type { ToolInput } from "../detail-helpers.js";
 import type { ToolDisplay } from "../types.js";
 import { isRecord } from "../../../../guards/record.js";
-import { displayUrl } from "../shell-programs.js";
+
+/** A URL without its scheme or query, as a person names a page. */
+const displayUrl = (url: string): string =>
+  url.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").replace(/[?#].*$/, "").replace(/\/$/, "");
 
 /** The row detail names the first operation the call carries, in the
  *  precedence a reader would ask about: what was searched, else what was

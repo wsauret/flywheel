@@ -1,23 +1,21 @@
 import { createPresentationTextSanitizer, sanitizePresentationBody, sanitizePresentationText } from "../../control-characters.js";
-import { shellCommandDisplay, shellDetail, ShellDetailStream, strField, type ShellDetailStep, type ToolInput } from "../detail-helpers.js";
-import { ShellSentenceFold } from "../shell-sentence.js";
+import { shellDetail, ShellDetailStream, type ShellDetailStep, type ToolInput } from "../detail-helpers.js";
 import { normalizeShellSummary, streamingShellSummary, summarySentence } from "../shell-summary.js";
 import type { StreamingRowDerivation, ToolDisplay } from "../types.js";
 import type { ToolPresentation } from "../../../events/output-blocks.js";
 
-const FILE_CHANGE_VERBS = new Set(["Edited", "Wrote", "Formatted", "Moved", "Removed", "Copied", "Created"]);
 const SCRIPT_RUNNER = "bash ";
 
 // Recorded tool inputs used `edits` before the mutation contract. Remove this conversion after 2027-04-15.
 const declaresMutation = (input: ToolInput): boolean => (input.mutates ?? input.edits) === true;
 
-/** A command declared to change project files is an edit, whatever runs it.
- *  The sentence names the files the command itself names; once the changes
- *  land, workflow activity names the files they changed instead. */
-function mutationSentence(sentence: ToolPresentation): ToolPresentation {
-  if (FILE_CHANGE_VERBS.has(sentence.name)) return sentence;
-  const ran = sentence.name === "Ran" ? sentence.detail : `${sentence.name} ${sentence.detail}`;
-  return { name: "Edited", detail: ran === "" ? "files" : `files with ${ran}` };
+/** The sentence of a call without a summary: the command it ran, as its row
+ *  shows it (PI-INTERACTION-198). A command declared to change project files
+ *  is an edit, whatever runs it; once the changes land, workflow activity
+ *  names the files they changed instead. */
+function commandSentence(detail: string, mutates: boolean): ToolPresentation {
+  if (!mutates) return { name: "Ran", detail };
+  return { name: "Edited", detail: detail === "" ? "files" : `files with ${detail}` };
 }
 
 /** The row of a streaming command. Only the text that a delta adds is
@@ -25,18 +23,17 @@ function mutationSentence(sentence: ToolPresentation): ToolPresentation {
  *  delta. A script gains its `bash ` once the command that runs it is read:
  *  the row then sanitizes again from the start of the top-level command,
  *  where it holds the sanitizer's state, so an escape sequence open across
- *  the script's start reads as it does in the settled command. The sentence
- *  changes only when a command is read: it folds the complete commands, and
- *  the commands that wait for their heredoc bodies stand in until those
- *  arrive. The summary, which the schema puts first (ARCH-TOOLS-063), is the
- *  closed row's headline, so the command text never streams into a closed row
- *  (PI-INTERACTION-198). The row withholds the summary until the call's shape
- *  is known: its `mutates` field has a value or its command has begun. Until
- *  then the row is as empty as a call with no input, which a client does not
- *  show, so a mutating call never shows first as a plain command and then
- *  turns into an edit. Under a summary the command keeps its line breaks and
- *  indentation, since an opened row shows it as a body. After the last delta
- *  the row equals `resolveToolRowPresentation` of the whole input. */
+ *  the script's start reads as it does in the settled command. Without a
+ *  summary the sentence is the growing command. The summary, which the schema
+ *  puts first (ARCH-TOOLS-063), is the closed row's headline, so the command
+ *  text never streams into a closed row (PI-INTERACTION-198). The row
+ *  withholds the summary until the call's shape is known: its `mutates` field
+ *  has a value or its command has begun. Until then the row is as empty as a
+ *  call with no input, which a client does not show, so a mutating call never
+ *  shows first as a plain command and then turns into an edit. Under a
+ *  summary the command keeps its line breaks and indentation, since an opened
+ *  row shows it as a body. After the last delta the row equals
+ *  `resolveToolRowPresentation` of the whole input. */
 function streamingShellRow(executionCwd: string): StreamingRowDerivation {
   const summary = streamingShellSummary();
   const stream = new ShellDetailStream(executionCwd);
@@ -46,10 +43,6 @@ function streamingShellRow(executionCwd: string): StreamingRowDerivation {
   /** Where the scripts at or after the floor start, in order. */
   let scripts: number[] = [];
   let detail = "";
-  const fold = new ShellSentenceFold();
-  let waiting = 0;
-  let composed: ToolPresentation | undefined;
-  let shown: { readonly from: ToolPresentation | undefined; readonly mutates: boolean; readonly sentence: ToolPresentation } | undefined;
   let begun = false;
   /** Whether the detail keeps its layout, which a summary decides. */
   let form = false;
@@ -83,16 +76,6 @@ function streamingShellRow(executionCwd: string): StreamingRowDerivation {
       from = step.floor;
     }
     feed(from, end);
-    fold.add(step.complete);
-    if (step.complete.length > 0 || step.waiting.length !== waiting) {
-      waiting = step.waiting.length;
-      if (waiting === 0) composed = fold.sentence();
-      else {
-        const provisional = fold.fork();
-        provisional.add(step.waiting);
-        composed = provisional.sentence();
-      }
-    }
   };
 
   return {
@@ -113,8 +96,6 @@ function streamingShellRow(executionCwd: string): StreamingRowDerivation {
       if (!ended && fields.command !== undefined) {
         ended = true;
         apply(stream.finish());
-        // A line with no command presents as itself, which only the whole line can show.
-        composed ??= { name: "Ran", detail };
       }
       // A summary that follows its command arrives only once the command
       // ended, so the command's detail is derived once more in the summary's form.
@@ -123,14 +104,9 @@ function streamingShellRow(executionCwd: string): StreamingRowDerivation {
         const whole = shellDetail(fields, executionCwd) ?? "";
         detail = layout ? sanitizePresentationBody(whole) : sanitizePresentationText(whole);
       }
-      const mutates = declaresMutation(fields);
-      if (shown === undefined || shown.from !== composed || shown.mutates !== mutates) {
-        const sentence = composed ?? { name: "Ran", detail: "" };
-        const named = mutates ? mutationSentence(sentence) : sentence;
-        shown = { from: composed, mutates, sentence: { name: sanitizePresentationText(named.name), detail: sanitizePresentationText(named.detail) } };
-      }
+      // Without a summary the detail is already one sanitized line, as the sentence reads it.
       return stated === undefined || !(begun || fields.mutates !== undefined)
-        ? { presentation: { name: bashDisplay.displayName, detail }, sentence: shown.sentence }
+        ? { presentation: { name: bashDisplay.displayName, detail }, sentence: commandSentence(detail, declaresMutation(fields)) }
         : { presentation: { name: bashDisplay.displayName, detail, summary: stated }, sentence: summarySentence(stated) };
     },
   };
@@ -159,17 +135,8 @@ export const bashDisplay: ToolDisplay = {
     if (detail === null && summary === undefined) return "input_not_ready";
     return { name: bashDisplay.displayName, detail: detail ?? "", ...(summary === undefined ? {} : { summary }) };
   },
-  /** Presents a shell command as what it does: the summary its agent wrote
-   *  (PI-INTERACTION-198), or else its reads, searches, edits, and the
-   *  programs it runs. A command that none of those describe presents as
-   *  itself, without its directory changes, environment wrappers, and output
-   *  shaping. */
-  getSentence: (input, cwd, presentation) => {
-    if (presentation.summary !== undefined) return summarySentence(presentation.summary);
-    const { detail, commands } = shellCommandDisplay(strField(input, "command") ?? "", cwd);
-    const fold = new ShellSentenceFold();
-    fold.add(commands);
-    const sentence = fold.sentence() ?? { name: "Ran", detail };
-    return declaresMutation(input) ? mutationSentence(sentence) : sentence;
-  },
+  /** Presents a shell command by the summary its agent wrote, or else by the
+   *  command its row shows (PI-INTERACTION-198). */
+  getSentence: (input, _executionCwd, presentation) =>
+    presentation.summary === undefined ? commandSentence(presentation.detail, declaresMutation(input)) : summarySentence(presentation.summary),
 };

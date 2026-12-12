@@ -480,7 +480,7 @@ An agent's status column reads its newest call while it runs, what it waits for 
 
 ## PI-INTERACTION-165: A running call reads as one short sentence of what it does
 
-A running call reads as one short sentence of a verb and its subject, such as "Read" and a file name. A shell command reads as what it does, with what it changes or runs first, and leaves out directory changes, environment wrappers, and output filters. A command that Flywheel does not recognize reads as the command it ran, and a call to an unknown tool reads as "Called" with the tool's name and subject. A command declared to change project files reads as "Edited" or "Wrote" and names the files that it changed once its changes land.
+A running call reads as one short sentence of a verb and its subject, such as "Read" and a file name. A shell command reads as its summary, or without a summary as "Ran" and the command text. A call to an unknown tool reads as "Called" with the tool's name and subject. A command declared to change project files reads as "Edited" or "Wrote" and names the files that it changed once its changes land.
 
 ## PI-INTERACTION-166: The inline workflow card stays compact
 
