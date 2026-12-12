@@ -47,6 +47,7 @@ function withLanding(result: ToolResult, landing: ProjectMutationLanding | undef
   return {
     ...result,
     content: `${result.content}\n\n${landing.report}`,
+    ...(result.commandOutput ? { commandOutput: { ...result.commandOutput, landingReport: landing.report } } : {}),
     ...(executionOutputTail ? { executionOutputTail } : {}),
     ...(Object.keys(evidence).length > 0 ? { details: { ...(typeof result.details === "object" && result.details !== null ? result.details : {}), ...evidence } } : {}),
   };

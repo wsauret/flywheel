@@ -199,8 +199,8 @@ async function changedBy(context: ToolContext, canonicalPath: string, sincePosit
     if ("kind" in origin && origin.kind === "user_undo") return " (reverted by the user)"
     const toolUseId = "toolUseId" in origin && typeof origin.toolUseId === "string" ? origin.toolUseId : undefined
     const parent = "parentToolUseId" in origin && typeof origin.parentToolUseId === "string" ? origin.parentToolUseId : undefined
-    if (parent) return ` (written by a subagent under tool call ${parent})`
-    if (toolUseId) return ` (written by tool call ${toolUseId})`
+    // A nested call, such as one of a subagent or a script, names the tool call it ran under.
+    if (toolUseId) return parent ? ` (written by tool call ${toolUseId} under tool call ${parent})` : ` (written by tool call ${toolUseId})`
   }
   return ""
 }

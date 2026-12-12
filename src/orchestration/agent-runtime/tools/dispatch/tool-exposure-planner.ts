@@ -253,6 +253,12 @@ export async function planToolExposure(input: ToolExposureInput): Promise<ToolEx
     providerTools.set(tool.name, tool);
     registrationIdentities.set(tool.name, deferred.identity);
     registrationIds.set(tool.name, deferred.registrationId);
+    // A shared tool with an output type says what a script call resolves to. It says so whether or not this agent
+    // may call the code tool, so every agent of a tree advertises the same bytes for the tool.
+    for (const [name, shared] of providerTools) {
+      if (shared.codeMode !== "shared" || shared.codeModeResolves === undefined) continue;
+      providerTools.set(name, { ...shared, description: `${shared.description.trim()}\n\n${tool.name}: \`tools.${name}(args)\` resolves to ${shared.codeModeResolves}.` });
+    }
   }
   const usable = new Set([...providerTools.keys()].filter((name) => !ungranted.has(name) && !unusable.has(name)));
   return {

@@ -38,7 +38,6 @@ import { runtimeToolExecution, type RuntimeTool, type ToolAttributionIdentity, t
 import { writeToolLifecycleDiagnostic } from "../../tools/dispatch/tool-lifecycle-diagnostics.js";
 import { assertNever } from "../../../../infra/guards/assert-never.js";
 import type { ToolOutcome } from "../../../../infra/substrate/runtime-facts/tool-outcome.js";
-import { publishFileMutationAttribution } from "../../tools/edit/file-mutation-artifact.js";
 import { redactDeep, redactSecrets } from "../../../../infra/redact-secrets.js";
 import { truncateUtf8Prefix } from "../../../../infra/substrate/output/text/truncate-output.js";
 import { MutationEvidenceSchema } from "../../../../infra/substrate/file-mutations/mutation-evidence-schema.js";
@@ -295,7 +294,6 @@ export function createTurnDispatcher(deps: TurnDispatcherDeps): TurnDispatcher {
   function settle(entry: ToolEntry, result: ToolResult): void {
     if (entry.result || entry.error || withdrawn.has(entry)) return;
     gated.delete(entry);
-    if (entry.context) publishFileMutationAttribution(entry.context);
     let finalResult = result;
     if (deps.afterToolCall) {
       try { finalResult = deps.afterToolCall(entry.tc, result, entry.context ?? deps.toolContext); }
@@ -512,7 +510,8 @@ async function finalizeEntry(entry: ToolEntry, ctx: FinalizeContext): Promise<vo
     }
     textInput = textChunks.join("\n");
   }
-  const uncapped = ctx.tools.get(entry.tc.name)?.uncappedOutput === true;
+  const tool = ctx.tools.get(entry.tc.name);
+  const uncapped = tool?.uncappedOutput === true || tool?.boundsOwnOutput === true;
   const limited = await limitOutput({
     content: textInput,
     fullContent: entry.result.fullContent,

@@ -61,7 +61,9 @@ interface SearchEntry {
 }
 
 /** The discovery side of one set of descriptors: the catalog that the prompt
- *  lists, and the ranked search that the `searchCatalog` global runs. */
+ *  lists, and the ranked search that the `searchCatalog` global runs. Both
+ *  hold the code-only tools: the model already knows the tools it is offered
+ *  directly. */
 export interface ToolCatalog {
   /** Every tool, ordered by its dotted name, so equal descriptors in any order render the same bytes. */
   readonly tools: ReadonlyArray<ToolDescription>
@@ -70,6 +72,7 @@ export interface ToolCatalog {
 
 export function prepareToolCatalog(descriptors: readonly CodeModeToolDescriptor[]): ToolCatalog {
   const entries: SearchEntry[] = descriptors
+    .filter((descriptor) => descriptor.direct !== true)
     .map((descriptor): SearchEntry => ({
       path: descriptor.name.toLowerCase(),
       description: {

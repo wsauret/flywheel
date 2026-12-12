@@ -42,10 +42,12 @@ describe("limitOutput", () => {
       }),
     });
     expect(typeof result.content).toBe("string");
+    // The code tool bounds its own result, so the boundary applies no byte cap and saves the whole text.
     const limited = await limitOutput({
-      content: String(result.content), executionCwd: testDir, projectRoot: testDir, artifactScopeId: "code-full", toolName: "code",
+      content: String(result.content), fullContent: result.fullContent, maxBytes: Number.POSITIVE_INFINITY, executionCwd: testDir, projectRoot: testDir, artifactScopeId: "code-full", toolName: "code",
     });
-    expect(limited.byteTruncated).toBe(true);
+    expect(limited.semanticTruncated).toBe(true);
+    expect(limited.byteTruncated).toBe(false);
     expect(limited.text).toContain("Full output saved to");
     const directory = join(testDir, ".flywheel", "agent-outputs", "code-full");
     const files = readdirSync(directory);

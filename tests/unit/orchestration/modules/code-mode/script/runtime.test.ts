@@ -6,7 +6,7 @@ import {
   makeScriptRuntime,
   toolFailure,
   unknownTool,
-  type ConsoleLogView,
+  type RetainedView,
   type ScriptRuntimeOptions,
 } from "../../../../../../src/orchestration/modules/code-mode/script/runtime.js"
 
@@ -17,6 +17,7 @@ const runtime = (names: readonly string[], options: Partial<ScriptRuntimeOptions
   call: (name) => Effect.succeed(name),
   maxToolCalls: 50,
   maxLogBytes: 50 * 1024,
+  maxTextBytes: 50 * 1024,
   ...options,
 })
 
@@ -211,7 +212,7 @@ describe("Code Mode console retention", () => {
 
   test("streams each line while the program runs, before the call that follows it, with the run's own view", async () => {
     const events: string[] = []
-    const views: ConsoleLogView[] = []
+    const views: RetainedView[] = []
     const script = runtime(["host.call"], {
       maxLogBytes: 4,
       onLog: (line, view) => {
@@ -231,6 +232,18 @@ describe("Code Mode console retention", () => {
     expect(views[0]).toBe(views[2])
     expect(views[0]).not.toBe(views[3])
     expect(Object.isFrozen(views[0])).toBe(true)
+  })
+
+  test("text() keeps a whole-item prefix, strings as is and other values as compact JSON, and streams each item", async () => {
+    const streamed: string[] = []
+    const result = await run(`text("first"); text({ a: [1, "x"] }); text("x".repeat(20)); text("late"); return 1`, [], {
+      maxTextBytes: 20,
+      onText: (item) => streamed.push(item),
+    })
+    expect(streamed).toEqual(["first", '{"a":[1,"x"]}', "x".repeat(20), "late"])
+    expect(result).toStrictEqual({ ok: true, value: 1, texts: ["first", '{"a":[1,"x"]}', "[2 more text() items dropped after the 20-byte retention budget]"] })
+    // A failed run keeps the items it wrote before the failure.
+    expect(await run(`text("partial"); throw new Error("boom")`)).toMatchObject({ ok: false, texts: ["partial"] })
   })
 
   test("formats console values with the interpreter's own formatting", async () => {

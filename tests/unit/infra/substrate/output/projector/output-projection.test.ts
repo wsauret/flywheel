@@ -641,7 +641,7 @@ describe("code tool projection", () => {
     ]);
   });
 
-  it("materializes a nested first-class tool with execute metadata instead of its standalone display path", () => {
+  it("keeps the native tool label and execute metadata for nested calls", () => {
     // Tools like list/read have standalone handlers; a nested-in-code call
     // must bypass the top-level path so the execute override is preserved.
     const projector = new OutputProjector({ executionCwd: "/workspace" });
@@ -651,7 +651,7 @@ describe("code tool projection", () => {
     projector.apply({ type: "tool-result", toolUseId: "code-1", outcome: "ok", content: [{ type: "text", text: "{ count: 3 }" }], source: "render", timestamp: 4 });
     expect(projector.getBlocks()).toMatchObject([
       { kind: "tool", name: "code", status: "completed" },
-      { kind: "tool", name: "list", presentation: { name: "list", detail: "[path=., limit=3]" }, runCategoryOverride: "execute", content: "3 entries", status: "completed" },
+      { kind: "tool", name: "list", presentation: { name: "List", detail: "." }, runCategoryOverride: "execute", content: "3 entries", status: "completed" },
     ]);
   });
 
@@ -666,7 +666,7 @@ describe("code tool projection", () => {
     projector.apply({ type: "tool-result", toolUseId: "code-1", outcome: "ok", content: [{ type: "text", text: "1" }], source: "render", timestamp: 5 });
     expect(projector.getBlocks()).toMatchObject([
       { kind: "tool", name: "code", status: "completed" },
-      { kind: "tool", name: "list", runCategoryOverride: "execute", presentation: { name: "list", detail: "[path=.]" }, content: "3 entries", status: "completed" },
+      { kind: "tool", name: "list", runCategoryOverride: "execute", presentation: { name: "List", detail: "." }, content: "3 entries", status: "completed" },
     ]);
   });
 

@@ -124,7 +124,11 @@ function convertToolUseBlock(
 ): OpenAIResponseInputItem {
   const itemId = replayNativeIds && isDifferentModel ? undefined : ids.itemId;
   if (ids.wireKind === "custom") {
-    const input = typeof block.input.input === "string" ? block.input.input : JSON.stringify(block.input);
+    // A `code` call recorded before 2026-12-12 took its script as `{ source }`; it replays as that raw source, so the
+    // model does not see its own earlier call as JSON text that the custom grammar would accept. Remove after 2027-06-12.
+    const input = typeof block.input.input === "string" ? block.input.input
+      : typeof block.input.source === "string" ? block.input.source
+      : JSON.stringify(block.input);
     return { type: "custom_tool_call", id: itemId, call_id: ids.callId, name: block.name, input: sanitizeSurrogates(input) };
   }
   return { type: "function_call", id: itemId, call_id: ids.callId, name: block.name, arguments: JSON.stringify(block.input) };

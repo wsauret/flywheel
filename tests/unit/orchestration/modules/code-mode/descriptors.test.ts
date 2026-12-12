@@ -27,15 +27,34 @@ describe("describeCodeModeTools", () => {
     expect(described.omissions).toEqual([]);
   });
 
-  it("omits the tool under a colliding root tool whichever order the eligible map holds them in", () => {
-    const expected = {
-      names: ["github"],
-      omissions: [{ path: "tools.github.issue_get", reason: "namespace 'github' collides with a root tool" }],
-    };
-    for (const order of [[tool("github"), tool("github.issue_get")], [tool("github.issue_get"), tool("github")]]) {
+  it("keeps a direct tool and an external server's tools under the same name callable, each to its own tool, in any order", async () => {
+    const read: RuntimeTool = { ...tool("read"), codeMode: "shared" };
+    const lookup = tool("read.lookup");
+    for (const order of [[read, lookup], [lookup, read]]) {
       const described = describeTools(...order);
-      expect({ names: [...described.callable.keys()], omissions: described.omissions }).toEqual(expected);
+      expect(described.omissions).toEqual([]);
+      expect(described.callable.get("read") === read && described.callable.get("read.lookup") === lookup).toBe(true);
+      const runtime = makeScriptRuntime({ descriptors: described.descriptors, call: (name, input) => Effect.succeed({ name, input }), maxToolCalls: 5, maxLogBytes: 1024, maxTextBytes: 1024 });
+      const result = await Effect.runPromise(runtime.execute("return [await tools.read({ path: 'a' }), await tools.read.lookup({ q: 1 }), await tools['read.lookup']({ q: 2 }), Object.keys(tools.read), searchCatalog({ namespace: 'read' }).items.map((item) => item.path)]"));
+      expect(result).toEqual({ ok: true, value: [
+        { name: "read", input: { path: "a" } },
+        { name: "read.lookup", input: { q: 1 } },
+        { name: "read.lookup", input: { q: 2 } },
+        ["lookup"],
+        ["tools.read.lookup"],
+      ] });
     }
+  });
+
+  it("marks a tool the model is also offered directly, and names its descriptor in the revision", () => {
+    const read: RuntimeTool = { ...tool("read"), codeMode: "shared" };
+    const described = describeCodeModeTools(new Map([["read", read], ["github.issue_get", tool("github.issue_get")]]), "mcp:1");
+    expect(described.descriptors.map(({ name, direct }) => ({ name, direct }))).toEqual([{ name: "read", direct: true }, { name: "github.issue_get", direct: undefined }]);
+    expect(described.revision).toStartWith("mcp:1 direct:");
+    const edited = describeCodeModeTools(new Map([["read", { ...read, description: "changed" }]]), "mcp:1");
+    expect(edited.revision).not.toBe(described.revision);
+    expect(describeTools(tool("github.issue_get")).revision).toBeUndefined();
+    expect(describeCodeModeTools(new Map([["github.issue_get", tool("github.issue_get")]]), "mcp:1").revision).toBe("mcp:1");
   });
 
   it("omits unsupported paths, schemas, and transports with stable reasons", () => {
@@ -52,7 +71,7 @@ describe("describeCodeModeTools", () => {
   it("allows an MCP namespace named searchCatalog because the discovery global is a separate binding", async () => {
     const described = describeTools(tool("searchCatalog.remote"));
     expect(described.omissions).toEqual([]);
-    const runtime = makeScriptRuntime({ descriptors: described.descriptors, call: (name) => Effect.succeed(name), maxToolCalls: 5, maxLogBytes: 1024 });
+    const runtime = makeScriptRuntime({ descriptors: described.descriptors, call: (name) => Effect.succeed(name), maxToolCalls: 5, maxLogBytes: 1024, maxTextBytes: 1024 });
     const result = await Effect.runPromise(runtime.execute("return [Object.keys(tools), await tools.searchCatalog.remote({}), searchCatalog({}).items.map((item) => item.path)]"));
     expect(result).toEqual({ ok: true, value: [["searchCatalog"], "searchCatalog.remote", ["tools.searchCatalog.remote"]] });
   });

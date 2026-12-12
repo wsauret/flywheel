@@ -21,9 +21,11 @@ const eligible = (...tools: RuntimeTool[]) => new Map(tools.map((entry) => [entr
 /** Renders the catalog of one surface with no revision, so nothing is held. */
 const render = (tools: ReadonlyMap<string, RuntimeTool>, declared: Iterable<string> = []) => createCatalogRenderer()(describeCodeModeTools(tools, undefined), declared);
 
-/** The catalog text that the `code` tool of one request carries in its guidelines. */
+/** The catalog text that the `code` tool of one request carries after its description, whose upstream text has no
+ *  blank line. */
 function catalogOf(runtime: ReturnType<typeof codeModeRuntimeOver>, revision: string | undefined, tools: ReadonlyMap<string, RuntimeTool>, namespaces: Iterable<string> = []): string | undefined {
-  return runtime.createTool({ nestedTools: true, bash: true, revision })(tools, new Set(namespaces)).tool.promptGuidelines?.[1];
+  const { description } = runtime.createTool(revision)(tools, new Set(namespaces)).tool;
+  return description.includes("\n\n") ? description.slice(description.indexOf("\n\n") + 2) : undefined;
 }
 
 const GOLDEN_TOOLS = eligible(
@@ -32,10 +34,9 @@ const GOLDEN_TOOLS = eligible(
   tool("github.create-issue", "Create an issue", { type: "object", properties: { title: { type: "string" }, labels: { type: "array", items: { type: "string" } } } }),
 );
 
-/** Recorded from the build before the catalog was held per revision. */
-const GOLDEN_CATALOG = `The Code Mode index below lists available namespaces, not their individual tools.
-
-Use \`searchCatalog({ namespace: "...", query: "..." })\` inside a Code Mode discovery call to return exact tool paths and signatures. Then use a separate Code Mode call to execute them. Tools presented elsewhere are not available in this runtime.
+/** Recorded from the build before the catalog was held per revision, with the discovery rule moved to the tool
+ *  description and the statement that no other tool is callable removed. */
+const GOLDEN_CATALOG = `The Code Mode catalog below lists available namespaces, not their individual tools.
 
 Search with specific keywords. To browse a namespace, omit \`query\`; use \`next.offset\` for additional pages. An exact tool path can also be used as the query.
 
@@ -83,7 +84,7 @@ describe("createCatalogRenderer", () => {
       tool("read", "Read a file", { type: "object", properties: { path: { type: "string" } } }),
       tool("alpha.create-issue", "Create issue"),
     ));
-    expect(text).toStartWith("The Code Mode index below lists available namespaces, not their individual tools.");
+    expect(text).toStartWith("The Code Mode catalog below lists available namespaces, not their individual tools.");
     expect(text).toContain(`- ${searchSignature}\n\n## Top-level tools\n\ntools.read(input: {\n  path?: string,\n}): Promise<{`);
     expect(text).toEndWith("}> // Read a file\n\n## Namespaces\n\n- alpha\n- zeta");
   });
@@ -102,8 +103,20 @@ describe("createCatalogRenderer", () => {
     expect(render(eligible(tool("linear.issue", "Get issue")), ["linear"])).toBe(connecting);
   });
 
-  it("renders empty namespaces without inventing tool availability", () => {
-    expect(render(eligible())).toContain("## Top-level tools\n\n(none)\n\n## Namespaces\n\n(none)");
+  it("renders no catalog without code-only tools or namespaces, and no empty section", () => {
+    expect(render(eligible())).toBeUndefined();
+    expect(render(eligible(), ["linear"])).not.toContain("## Top-level tools");
+    expect(render(eligible(tool("lookup", "Look up")))).not.toContain("## Namespaces");
+  });
+
+  it("lists only code-only tools: the model is offered the direct tools themselves", () => {
+    const direct = (name: string): RuntimeTool => ({ ...tool(name, `${name} direct`), codeMode: "shared" });
+    expect(render(eligible(direct("read"), direct("bash")))).toBeUndefined();
+    const text = render(eligible(direct("read"), tool("lookup", "Look up"), tool("read.query", "Query")));
+    expect(text).toContain("## Top-level tools\n\ntools.lookup(");
+    expect(text).toContain("## Namespaces\n\n- read");
+    expect(text).not.toContain("read direct");
+    expect(text).not.toContain("tools.read(");
   });
 
   it("The held catalog text is byte-equal to a cold preparation for the same tools, and to the golden catalog text", () => {

@@ -1,9 +1,9 @@
 diff --git a/src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.ts b/src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.ts
 --- a/src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.ts
 +++ b/src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.ts
-@@ -254,6 +254,18 @@ export async function planToolExposure(input: ToolExposureInput): Promise<ToolExpo
-     registrationIdentities.set(tool.name, deferred.identity);
-     registrationIds.set(tool.name, deferred.registrationId);
+@@ -260,6 +260,18 @@ export async function planToolExposure(input: ToolExposureInput): Promise<ToolExpo
+       providerTools.set(name, { ...shared, description: `${shared.description.trim()}\n\n${tool.name}: \`tools.${name}(args)\` resolves to ${shared.codeModeResolves}.` });
+     }
    }
 +  if (kernel.purpose.kind === "interactive-chat") {
 +    const allowed = new Set(["workflow", "skill", "read", "list", "search", "process"]);

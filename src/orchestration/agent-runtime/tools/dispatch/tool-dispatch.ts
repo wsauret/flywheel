@@ -27,6 +27,7 @@ import { toolNamesForActions } from "./tool-exposure-planner.js";
 import type { DispatchedToolContext, RuntimeTool, RuntimeToolInput, ShellCommand, ToolAdmissionContext, ToolContext, ToolDispatchContext, ToolResult } from "../types.js";
 import { createToolRegistry, shellCommandOf } from "./tool-catalog.js";
 import { TOOL_RESULT_MAX_BYTES } from "../results/truncation.js";
+import { publishFileMutationAttribution } from "../edit/file-mutation-artifact.js";
 
 const log = Log.create({ service: "tool-dispatch" });
 
@@ -186,7 +187,10 @@ export function repairToolName(name: string, tools: ReadonlyMap<string, RuntimeT
   let best: string | null = null;
   let bestScore = 0;
   let ambiguous = false;
+  // A stale external call such as x.write must never turn into a local write.
+  const namespace = lowered.slice(0, lowered.lastIndexOf(".") + 1);
   for (const valid of tools.keys()) {
+    if (valid.slice(0, valid.lastIndexOf(".") + 1).toLowerCase() !== namespace) continue;
     const score = nameSimilarity(lowered, valid);
     if (score < 0.7) continue;
     if (score > bestScore) {
@@ -426,5 +430,8 @@ export async function executePreparedTool(
     return withInputRepairNotice(prepared, { content: `Tool '${call.name}' failed: ${errorMessage(err)}`, outcome: "error" });
   } finally {
     if (timer) clearTimeout(timer);
+    // The files a call published accumulate under its own id, so the call offers them here, whoever dispatched it:
+    // the turn or a script. A command that lands later offers its files at its landing.
+    publishFileMutationAttribution(ctx);
   }
 }

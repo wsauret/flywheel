@@ -217,7 +217,7 @@ describe("StructuredOutputBuilder — agent lifecycle", () => {
 
       const blocks = projector.getBlocks();
       expect(blocks).toHaveLength(1);
-      expect(blocks[0]).toMatchObject({ kind: "tool", id: "nested", name: "read", runCategoryOverride: "execute", status: "completed" });
+      expect(blocks[0]).toMatchObject({ kind: "tool", id: "nested", name: "read", presentation: { name: "Read", detail: "a.ts" }, runCategoryOverride: "execute", status: "completed" });
     });
   });
 });

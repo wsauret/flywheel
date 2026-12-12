@@ -1,93 +1,22 @@
-import { describe, expect, it, spyOn } from "bun:test";
-import { Effect } from "effect";
-import { createNestedToolDispatchBatch } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.js";
-import { createToolConcurrencyGate } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-concurrency-gate.js";
-import { boundedStringCodeModeOutput, type RuntimeTool, type ToolResult } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
-import { createCatalogRenderer } from "../../../../../src/orchestration/modules/code-mode/catalog.js";
-import { describeCodeModeTools } from "../../../../../src/orchestration/modules/code-mode/descriptors.js";
-import type { CodeModeLimits } from "../../../../../src/orchestration/modules/code-mode/limits.js";
-import { codeModeRuntimeOver, codeModeServices, codeToolOver, InProcessInvocationWorker, scriptedWorker, workerLog } from "../../../../helpers/code-mode-worker.js";
-import { composeModuleRuntimes } from "../../../../../src/infra/definitions/modules/module-runtime.js";
-import { composeFirstPartyModules } from "../../../../../src/orchestration/module-contract/module-composition.js";
-import { planToolExposure } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.js";
-import { testKernelToolDeps } from "../../../../helpers/request-tool-surface.js";
-import { dispatchedToolContext } from "../../../../helpers/dispatched-tool-context.js";
+import { describe, expect, it } from "bun:test";
+import { boundedStringCodeModeOutput, textCodeModeOutput, type BoundedStringCodeModeOutput, type RuntimeTool, type ToolResult } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
+import { codeModeRuntimeOver, codeToolOver, InProcessInvocationWorker, scriptedWorker, workerLog } from "../../../../helpers/code-mode-worker.js";
 import { turnDispatchHarnesses } from "../../agent-runtime/_turn-dispatch.js";
+import { codeToolFixtures, runtimeTool } from "./_code-tool-fixtures.js";
 
-function runtimeTool(name: string, execute: RuntimeTool["execute"], inputSchema: RuntimeTool["inputSchema"] = { type: "object", properties: {}, additionalProperties: false }): RuntimeTool {
-  return {
-    name,
-    action: "file_read",
-    description: `${name} fixture`,
-    inputSchema,
-    codeMode: "exclusive",
-    codeModeOutput: boundedStringCodeModeOutput,
-    isConcurrencySafe: true,
-    execute,
-  };
+/** A direct tool that scripts also call, which resolves to its value and rejects on failure. */
+function sharedTool(name: string, execute: RuntimeTool["execute"], codeModeOutput: BoundedStringCodeModeOutput = textCodeModeOutput): RuntimeTool {
+  return { ...runtimeTool(name, execute), codeMode: "shared", codeModeOutput };
 }
 
-const TEXT_INPUT: RuntimeTool["inputSchema"] = { type: "object", properties: { text: { type: "string" } }, required: ["text"] };
-const codeModeService = codeModeServices();
+/** A shared tool's output type: the call resolves to the JSON document in its text, also when it failed. */
+const jsonOutput: BoundedStringCodeModeOutput = {
+  kind: "bounded-string",
+  encode: (result) => ({ ...boundedStringCodeModeOutput.encode(result), script: "json" }),
+};
+
+const { codeModeService, fixture } = codeToolFixtures();
 const { harness: turnHarness } = turnDispatchHarnesses();
-
-function fixture(tools: RuntimeTool[], limits: Partial<CodeModeLimits> = {}, service = codeModeService({ limits })) {
-  const eligibleTools = new Map(tools.map((tool) => [tool.name, tool]));
-  const facts: string[] = [];
-  const outputs: string[] = [];
-  const base = dispatchedToolContext({
-    executionCwd: process.cwd(),
-    userDataRoot: "/scratch/test-account", projectRoot: process.cwd(),
-    artifactScopeId: "session",
-    retrievalSessionId: "session",
-    sessionId: "session",
-    toolUseId: "outer",
-    onExecutionOutput: (output) => outputs.push(output),
-  });
-  base.createNestedToolDispatchBatch = (options) => createNestedToolDispatchBatch({
-    ...options,
-    executionAdmission: () => ({ ok: true }),
-    context: base,
-    gate: createToolConcurrencyGate(10),
-    publisher: {
-      input: (call) => { facts.push(`input:${call.id}`); },
-      validation: (call) => { facts.push(`validation:${call.id}`); },
-      output: (call) => { facts.push(`output:${call.id}`); },
-      result: (call, result) => { facts.push(`result:${call.id}:${result.outcome}`); },
-    },
-  });
-  return { tool: codeToolOver(eligibleTools, service), context: base, facts, outputs };
-}
-
-function captureLogTimers() {
-  const callbacks = new Map<Parameters<typeof clearTimeout>[0], () => void>();
-  const originalClear = globalThis.clearTimeout;
-  const originalTimeout = globalThis.setTimeout;
-  const timeout = spyOn(globalThis, "setTimeout").mockImplementation(new Proxy(originalTimeout, {
-    apply(target, _receiver, args: Parameters<typeof setTimeout>) {
-      if (args[1] !== 50) return target(...args);
-      const handle = target(() => {}, 0);
-      originalClear(handle);
-      callbacks.set(handle, () => { args[0](...args.slice(2)); });
-      return handle;
-    },
-  }));
-  const clear = spyOn(globalThis, "clearTimeout").mockImplementation(new Proxy(originalClear, {
-    apply(target, _receiver, args: Parameters<typeof clearTimeout>) {
-      callbacks.delete(args[0]);
-      target(...args);
-    },
-  }));
-  return {
-    callbacks,
-    tick() {
-      const current = [...callbacks.values()];
-      callbacks.clear();
-      for (const flush of current) flush();
-    },
-    restore() { timeout.mockRestore(); clear.mockRestore(); },
-  };
-}
 
 describe("code tool", () => {
   it("A code tool call dispatched by the loop runs nested calls through the batch that the dispatch seam built", async () => {
@@ -105,47 +34,23 @@ describe("code tool", () => {
     expect(nestedIds).toEqual(["call-code#1"]);
   });
 
-  it("uses the mirrored Code Mode description and guidelines", () => {
-    const { tool } = fixture([]);
-    const description = [
-      "Run JavaScript in a confined Code Mode runtime to orchestrate tool calls and compose their results.",
-      "Imports, direct filesystem access, and timers are unavailable. Do not use `fetch`; all external access goes through `tools`.",
-      "Within `{ source }`, only tools listed in the Code Mode catalog or returned by `searchCatalog` are callable. Call first-class tools directly, never through code.",
-      "`searchCatalog` is a global function, never a member of `tools`. Call `searchCatalog(input)`, not `tools.searchCatalog(input)`.",
-      'Call tools through `tools` using only exact paths and signatures from the catalog. Do not infer or normalize tool names; preserve bracket notation such as `tools.<namespace>["tool-name"](input)`.',
-      "For discovery, run one script that makes all independent `searchCatalog` calls concurrently with `Promise.all`. Then run one separate real-work script with the discovered exact tool paths and signatures.",
-      "Prefer an explicit `return`; if omitted, the final top-level expression becomes the result.",
-      "Await every call whose completion matters; pending calls are interrupted when execution ends. Run independent calls concurrently with `Promise.all`.",
-      "Tool results are `{ outcome, content }`. `content` arrives parsed when the tool's text output is a JSON object or array; otherwise it is a string.",
-      "Post-process results in the same script, the way shell commands pipe into filters: never return a raw result. Map it to only the fields the task needs and return that projection.",
-      "Discover an unknown shape inside the script, not in your context: probe with a small limit, log `Object.keys(...)` or one sample item with `console.log`, then project defensively with optional chaining.",
-      "A large return value does not fail: the runtime truncates it for the model and saves the full result to a breadcrumb file. Treat that as a missed projection; re-run the script with a tighter projection instead of post-processing the breadcrumb.",
-    ];
-    expect(tool.description).toBe(description.join("\n"));
-    expect(tool.uncappedOutput).toBeUndefined();
-    // The description is the one home of the script rules (ARCH-CONTEXT-035); the guidelines add only what it lacks.
-    expect(tool.promptGuidelines).toEqual([
-      "Heavy computation and gigabyte-scale data belong in Bash; exceeding the heap growth budget terminates the program. Program intermediates never enter model context.",
-      createCatalogRenderer()(describeCodeModeTools(new Map(), undefined), []),
-    ]);
-  });
-  it("describes a script runtime with no tool calls, catalog, or Bash advice when the capture holds neither code-only tools nor bash", async () => {
-    const planned = await planToolExposure({
-      kernel: testKernelToolDeps({ moduleSnapshot: composeFirstPartyModules(undefined, ["mcp", "bash"]) }),
-      modules: composeModuleRuntimes([["code-mode", codeModeRuntimeOver(codeModeService())]]),
-    });
-    // Every tree offers code in short form, so its contract carries its description and guidelines (ARCH-CONTEXT-038).
-    const text = planned.tools.get("code")?.contract?.() ?? "";
-    expect(text).toContain([
-      "Run JavaScript in a confined Code Mode runtime to compute and compose results.",
-      "Imports, direct filesystem access, timers, and `fetch` are unavailable.",
-      "Prefer an explicit `return`; if omitted, the final top-level expression becomes the result.",
-      "A large return value does not fail: the runtime truncates it for the model and saves the full result to a breadcrumb file. Treat that as a missed projection; re-run the script with a tighter projection instead of post-processing the breadcrumb.",
-    ].join("\n"));
-    expect(text).not.toContain("searchCatalog");
-    expect(text).not.toContain("## Namespaces");
-    expect(text).not.toContain("Bash");
-    expect(text).toContain("Exceeding the heap growth budget terminates the program.");
+  it("gives the model a result cut to its own budget once, saves the whole text, and keeps the turn budget", async () => {
+    const code = codeToolOver(new Map(), codeModeService());
+    const tools = new Map([[code.name, code]]);
+    const call = { id: "call-code", name: "code", input: { input: `return "${"a".repeat(32 * 1024)}${"z".repeat(32 * 1024)}"` } };
+    const turn = turnHarness({ tools });
+    turn.onToolUse(call);
+    const [result] = (await turn.settle([call])).toolResults;
+    const text = result?.content[0]?.type === "text" ? result.content[0].text : "";
+    // Above the 30,000-byte per-result cap, which would cut the budgeted text a second time.
+    const budgeted = `Warning: truncated output (original token count: 16384)\nTotal output lines: 1\n\n${"a".repeat(20_000)}…6384 tokens truncated…${"z".repeat(20_000)}\n[Full output saved to `;
+    expect(text.startsWith(budgeted)).toBe(true);
+    expect(text.slice(budgeted.length)).toMatch(/^\.flywheel\/agent-outputs\/test-session\/code_[^\]]+\.txt\]$/);
+
+    const bounded = turnHarness({ tools, outputBound: { chars: 16_000, readsExempt: false, admit: () => {} } });
+    bounded.onToolUse(call);
+    const [replaced] = (await bounded.settle([call])).toolResults;
+    expect(replaced?.content[0]?.type === "text" ? replaced.content[0].text : "").toStartWith("<persisted-output>");
   });
   it("formats successful string and structured values for the model", async () => {
     const run = fixture([]);
@@ -155,108 +60,134 @@ describe("code tool", () => {
     expect(text.content).toBe("plain value");
     expect(structured.content).toBe('{\n  "answer": 42,\n  "nested": [\n    true\n  ]\n}');
   });
-  it("returns a 64 KiB result byte-identically: Code carries no private output cap", async () => {
+  it("keeps a result within 10,000 estimated tokens by default and hands the whole text to the output boundary", async () => {
     const run = fixture([]);
-    const expected = "x".repeat(64 * 1024);
+    const expected = `${"a".repeat(32 * 1024)}${"z".repeat(32 * 1024)}`;
     const result = await run.tool.execute({ source: `return "${expected}"` }, run.context);
 
-    expect(result.content).toBe(expected);
+    expect(result.outcome).toBe("ok");
+    expect(result.content).toBe(`Warning: truncated output (original token count: 16384)\nTotal output lines: 1\n\n${"a".repeat(20_000)}…6384 tokens truncated…${"z".repeat(20_000)}`);
+    expect(result.fullContent).toBe(expected);
   });
 
-  it("bounds default logs without truncating the return or retaining later small lines", async () => {
-    const run = fixture([]);
-    const expected = "r".repeat(64 * 1024);
+  it("lets the first line set the output budget up to the host ceiling", async () => {
+    const run = fixture([], { maxOutputTokens: 10 });
+    const expected = "x".repeat(64 * 1024);
+    const raised = fixture([]);
+    expect(await raised.tool.execute({ source: `// @options: {"max_output_tokens": 20000}\nreturn "${expected}"` }, raised.context)).toEqual({ outcome: "ok", content: expected });
+    // Above the ceiling, the ceiling applies.
+    const capped = await run.tool.execute({ source: `// @options: {"max_output_tokens": 20000}\nreturn "${expected}"` }, run.context);
+    expect(capped.content).toBe(`Warning: truncated output (original token count: 16384)\nTotal output lines: 1\n\n${"x".repeat(20)}…16374 tokens truncated…${"x".repeat(20)}`);
+    expect(capped.fullContent).toBe(expected);
+  });
+
+  it("refuses a malformed options line before any batch or Worker exists", async () => {
+    const guests = workerLog(() => new InProcessInvocationWorker());
+    const run = fixture([], {}, codeModeService({ openWorker: guests.openWorker }));
+    let batches = 0;
+    const inner = run.context.createNestedToolDispatchBatch;
+    run.context.createNestedToolDispatchBatch = (options) => { batches++; return inner(options); };
+    expect(await run.tool.execute({ source: '// @options: {"retries": 2}\nreturn 1' }, run.context)).toEqual({
+      outcome: "error",
+      content: "@options only supports `max_output_tokens` and `timeout_ms`; got `retries`\n\nThe script did not start.",
+    });
+    expect(await run.tool.execute({ source: "return 1\n// @options: {}" }, run.context)).toEqual({
+      outcome: "error",
+      content: "The // @options: line must be the first line of the input; found one on line 2\n\nThe script did not start.",
+    });
+    // A refusal that echoes a long key keeps within the diagnostic bound of 2,000 estimated tokens.
+    const long = await run.tool.execute({ source: `// @options: {"${"k".repeat(20_000)}": 1}\nreturn 1` }, run.context);
+    expect(String(long.content).length).toBeLessThan(8_200);
+    expect(long.content).toEndWith("\n\nThe script did not start.");
+    expect(long.fullContent).toContain("k".repeat(20_000));
+    expect(guests.opened).toHaveLength(0);
+    expect(batches).toBe(0);
+  });
+
+  it("resolves a shared tool's call to its value, rejects on its failure, and keeps the envelope of a code-only tool", async () => {
+    const secret = ["Bearer", "fixturevalue123"].join(" ");
+    const read = sharedTool("read", async (input) => input.fail === true
+      ? { outcome: "error", content: `File not found: missing.txt, auth ${secret}` }
+      : { outcome: "ok", content: "1|first line" });
+    read.inputSchema = { type: "object", properties: { fail: { type: "boolean" } }, additionalProperties: false };
+    const shell = sharedTool("bash", async () => ({ outcome: "error", content: '{"output":"oops","exit_code":2}' }), jsonOutput);
+    const external = runtimeTool("server.lookup", async () => ({ outcome: "ok", content: '{"id":7}' }));
+    const run = fixture([read, shell, external]);
     const result = await run.tool.execute({
-      source: `console.log("prefix"); console.log("x".repeat(50 * 1024)); console.log("later"); return "${expected}"`,
+      source: [
+        "const text = await tools.read({})",
+        // An encoding of the message would pass the result's own redaction, so the rejection is redacted before it.
+        "const failed = await tools.read({ fail: true }).then(() => 'resolved', (error) => btoa(error.message))",
+        "const command = await tools.bash({})",
+        "const envelope = await tools.server.lookup({})",
+        "return { text, failed, exit: command.exit_code, envelope }",
+      ].join("\n"),
     }, run.context);
-    const [returned, logs] = String(result.content).split("\n\nLogs:\n");
-    expect(returned).toBe(expected);
-    expect(logs?.length).toBeLessThan(200);
-    expect(logs).toBe("prefix\n[2 more console lines dropped after the 51200-byte retention budget]");
-    expect(run.outputs.at(-1)).toBe("prefix\n[2 more console lines dropped after the 51200-byte retention budget]");
+    expect(result.outcome).toBe("ok");
+    expect(JSON.parse(String(result.content))).toEqual({
+      text: "1|first line",
+      failed: btoa("File not found: missing.txt, auth [redacted secret]"),
+      exit: 2,
+      envelope: { outcome: "ok", content: { id: 7 } },
+    });
+    // Every nested call keeps its ordinary child evidence.
+    expect(run.facts.filter((fact) => fact.startsWith("result:"))).toEqual(["result:outer#1:ok", "result:outer#2:error", "result:outer#3:error", "result:outer#4:ok"]);
   });
 
-  it("redacts a retained private-key prefix whose END line is cut without consuming the return", async () => {
-    const begin = `-----BEGIN ${"RSA PRIVATE KEY"}-----`;
-    const end = `-----END ${"RSA PRIVATE KEY"}-----`;
-    const body = "private-body";
-    const run = fixture([], { maxLogBytes: Buffer.byteLength(`${begin}\n${body}\n`) });
-    const result = await run.tool.execute({
-      source: `console.log(${JSON.stringify(begin)}); console.log(${JSON.stringify(body)}); console.log(${JSON.stringify(end)}); console.log("later"); return "full-return"`,
-    }, run.context);
-    expect(result.content).toBe("full-return\n\nLogs:\n[redacted secret]");
-    expect(run.outputs.at(-1)).toBe("[redacted secret]\n\n");
-    expect(JSON.stringify(result)).not.toContain(body);
+  it("returns text() items and the returned value as labelled items, and a failure after output with the calls it completed", async () => {
+    const read = sharedTool("read", async () => ({ outcome: "ok", content: "contents" }));
+    const run = fixture([read]);
+    expect(await run.tool.execute({ source: 'text("alone")' }, run.context)).toEqual({ outcome: "ok", content: "alone" });
+    expect(await run.tool.execute({ source: 'text("first"); text({ b: [1] }); return { c: 2 }' }, run.context)).toEqual({
+      outcome: "ok",
+      content: '==> text 1/3 <==\nfirst\n==> text 2/3 <==\n{"b":[1]}\n==> text 3/3 <==\n{\n  "c": 2\n}',
+    });
+    const failed = await run.tool.execute({ source: 'text(await tools.read({})); await tools.read({}); throw new Error("boom")' }, run.context);
+    expect(failed.outcome).toBe("error");
+    expect(failed.content).toStartWith("contents\n\nScript error:\nError: boom");
+    expect(failed.content).toEndWith("\n\nTool calls made before the failure (they are not undone): read (ok), read (ok)");
   });
 
-  it("keeps complete-mode redaction for untruncated logs and returned values", async () => {
-    const incomplete = `-----BEGIN ${"PRIVATE KEY"}-----\nordinary-incomplete-body`;
-    const run = fixture([], { maxLogBytes: 1 });
-    const result = await run.tool.execute({
-      source: `console.log("dropped"); return ${JSON.stringify(incomplete)}`,
-    }, run.context);
-    expect(String(result.content).startsWith(incomplete)).toBe(true);
-    const untruncated = fixture([]);
-    const logs = await untruncated.tool.execute({ source: `console.log(${JSON.stringify(incomplete)}); return "done"` }, untruncated.context);
-    expect(logs.content).toBe(`done\n\nLogs:\n${incomplete}`);
+  it("ends at a shortened deadline with the output and completed calls so far, and names the call still running", async () => {
+    const run = fixture([
+      sharedTool("read", async () => ({ outcome: "ok", content: "done" })),
+      sharedTool("bash", async (_input, context) => {
+        const pending = Promise.withResolvers<void>();
+        context.signal?.addEventListener("abort", () => pending.resolve(), { once: true });
+        await pending.promise;
+        return { outcome: "interrupted", content: "stopped" };
+      }),
+    ], { timeoutMs: 10_000 });
+    const started = performance.now();
+    const result = await run.tool.execute({ source: '// @options: {"timeout_ms": 30}\ntext(await tools.read({})); await tools.bash({})' }, run.context);
+    expect(performance.now() - started).toBeLessThan(5_000);
+    expect(result).toEqual({
+      outcome: "error",
+      content: "done\n\nScript error:\nExecution timed out after 30ms.\n\nTool calls made before the failure (they are not undone): read (ok)\nCalls still running when the program ended, whose effects may have completed: bash. Check their effects before you run them again.",
+    });
+    // An output budget smaller than the diagnostics cuts only the output, and the diagnostics stay whole.
+    const diagnostics = "Script error:\nExecution timed out after 30ms.\n\nTool calls made before the failure (they are not undone): read (ok)\nCalls still running when the program ended, whose effects may have completed: bash. Check their effects before you run them again.";
+    const whole = `${"x".repeat(400)}\n\n${diagnostics}`;
+    const small = await run.tool.execute({ source: '// @options: {"timeout_ms": 30, "max_output_tokens": 8}\ntext("x".repeat(400)); await tools.read({}); await tools.bash({})' }, run.context);
+    expect(small).toEqual({
+      outcome: "error",
+      content: `Warning: truncated output (original token count: ${Math.ceil(whole.length / 4)})\nTotal output lines: 7\n\n${"x".repeat(16)}…92 tokens truncated…${"x".repeat(16)}\n\n${diagnostics}`,
+      fullContent: whole,
+    });
+    // The deadline can only shorten: a longer option keeps the host's.
+    const capped = fixture([], { timeoutMs: 1 });
+    expect((await capped.tool.execute({ source: '// @options: {"timeout_ms": 60000}\nwhile (true) {}' }, capped.context)).content).toBe("Execution timed out after 1ms.");
   });
 
-  it("does not let a nested END expose a truncated console private-key body at any flush", async () => {
-    const begin = `-----BEGIN ${"RSA PRIVATE KEY"}-----`;
-    const end = `-----END ${"RSA PRIVATE KEY"}-----`;
-    const body = "console-private-body";
-    const nested = runtimeTool("read", async () => ({ content: "ok", outcome: "ok" }), TEXT_INPUT);
-    const run = fixture([nested], { maxLogBytes: Buffer.byteLength(`${begin}\n${body}\n`) });
-    const timers = captureLogTimers();
-    try {
-      const result = await run.tool.execute({
-        source: `console.log(${JSON.stringify(begin)}); await tools.read({text: ${JSON.stringify(end)}}); console.log(${JSON.stringify(body)}); console.log(${JSON.stringify(end)}); return "full-return"`,
-      }, run.context);
-      for (const output of run.outputs) expect(output).not.toContain(body);
-      const row = `-> tools.read ${JSON.stringify({ text: end })}`;
-      expect(run.outputs).toEqual([
-        `${begin}\n${row}`,
-        `[redacted secret]\n${row}\n\n`,
-      ]);
-      expect(result.content).toBe("full-return\n\nLogs:\n[redacted secret]");
-      expect(timers.callbacks.size).toBe(0);
-      timers.tick();
-      expect(run.outputs).toHaveLength(2);
-    } finally {
-      timers.restore();
-    }
-  });
-
-  it("keeps incomplete untruncated console text when only nested previews overflow", async () => {
-    const incomplete = `-----BEGIN ${"PRIVATE KEY"}-----\nordinary-incomplete-body`;
-    const nested = runtimeTool("read", async () => ({ content: "ok", outcome: "ok" }), TEXT_INPUT);
-    const run = fixture([nested]);
-    const result = await run.tool.execute({
-      source: `console.log(${JSON.stringify(incomplete)}); await tools.read({text: "x".repeat(50 * 1024)}); console.log("tail"); return "done"`,
-    }, run.context);
-    const notice = "[1 additional nested input previews omitted]";
-    expect(run.outputs).toEqual([`${incomplete}\n${notice}`, `${incomplete}\ntail\n${notice}`]);
-    expect(result.content).toBe(`done\n\nLogs:\n${incomplete}\ntail`);
-  });
-
-  it("keeps nested rows between original multiline and empty console entries after redaction", async () => {
-    const begin = `-----BEGIN ${"PRIVATE KEY"}-----`;
-    const end = `-----END ${"PRIVATE KEY"}-----`;
-    const first = `before\n${begin}\nprivate-first\n`;
-    const last = `private-last\n${end}\nafter\n`;
-    const run = fixture([runtimeTool("read", async () => ({ content: "ok", outcome: "ok" }))]);
-    const result = await run.tool.execute({
-      source: `console.log(${JSON.stringify(first)}); await tools.read({}); console.log(""); await tools.read({}); console.log(${JSON.stringify(last)}); console.log(""); return "done"`,
-    }, run.context);
-    expect(run.outputs.at(-1)).toBe([
-      "before\n[redacted secret]\n\n",
-      "-> tools.read {}",
-      "",
-      "-> tools.read {}",
-      "\n\nafter\n",
-      "",
-    ].join("\n"));
-    expect(result.content).toBe("done\n\nLogs:\nbefore\n[redacted secret]\nafter\n\n");
+  it("runs five concurrent scripts with nested shared calls, the fifth after a Worker frees", async () => {
+    const guests = workerLog(() => new InProcessInvocationWorker());
+    let calls = 0;
+    const run = fixture([sharedTool("read", async () => ({ outcome: "ok", content: `value-${++calls}` }))], {}, codeModeService({ openWorker: guests.openWorker }));
+    const results = await Promise.all(Array.from({ length: 5 }, (_, index) =>
+      run.tool.execute({ source: `const values = await Promise.all([tools.read({}), tools.read({})]); return "${index}:" + values.length` }, { ...run.context, toolUseId: `outer-${index}` })));
+    expect(results).toEqual(Array.from({ length: 5 }, (_, index) => ({ outcome: "ok", content: `${index}:2` })));
+    expect(calls).toBe(10);
+    expect(guests.opened).toHaveLength(4);
   });
 
   it("answers a name that does not resolve with the interpreter's UnknownTool diagnostic, which names no callable tool", async () => {
@@ -270,14 +201,6 @@ describe("code tool", () => {
 
     const caught = await run.tool.execute({ source: "try { await tools.nope({}) } catch (error) { return error.message }" }, run.context);
     expect(caught).toEqual({ outcome: "ok", content: "Unknown tool 'nope'." });
-  });
-
-  it("appends warnings and logs as labelled sections", async () => {
-    const run = fixture([]);
-    const result = await run.tool.execute({ source: 'console.log("observed"); Promise.reject(new Error("boom")); return "done"' }, run.context);
-
-    expect(result.content).toBe("done\n\nWarnings:\n- [ExecutionFailure] Unhandled rejection from an un-awaited promise: Error: boom\n\nLogs:\nobserved");
-    expect(result.details).toBeUndefined();
   });
 
   it("executes sequential and parallel nested calls with ordinary child evidence", async () => {
@@ -298,72 +221,6 @@ describe("code tool", () => {
     expect(parallel.facts.filter((fact) => fact.startsWith("result:"))).toHaveLength(2);
   });
 
-  it("streams deeply redacted nested-start breadcrumbs only through cumulative parent output", async () => {
-    const nested = runtimeTool("context7.resolve-library-id", async () => ({ content: "done", outcome: "ok" }), { type: "object", properties: { nested: { type: "object" } }, required: ["nested"] });
-    const run = fixture([nested]);
-    const secret = ["Bearer", "fixturevalue123"].join(" ");
-    await run.tool.execute({ source: `return await Promise.all([tools.context7["resolve-library-id"]({ nested: { token: "${secret}" } }), tools.context7["resolve-library-id"]({ nested: { token: "safe" } })])` }, run.context);
-
-    expect(run.outputs).toHaveLength(2);
-    expect(run.outputs[0]).toBe('-> tools.context7["resolve-library-id"] {"nested":{"token":"[redacted secret]"}}');
-    expect(run.outputs[1]).toBe('-> tools.context7["resolve-library-id"] {"nested":{"token":"[redacted secret]"}}\n-> tools.context7["resolve-library-id"] {"nested":{"token":"safe"}}');
-    expect(run.outputs.join("\n")).not.toContain(secret);
-    expect(run.facts.some((fact) => fact.startsWith("output:"))).toBe(false);
-  });
-
-  it("interleaves small nested rows at retained console positions and keeps terminal logs console-only", async () => {
-    const run = fixture([runtimeTool("read", async () => ({ content: "ok", outcome: "ok" }))]);
-    const result = await run.tool.execute({ source: `console.log("before"); await tools.read({}); console.log("between"); await tools.read({}); console.log("after"); return "done"` }, run.context);
-    expect(run.outputs).toEqual([
-      "before\n-> tools.read {}",
-      "before\n-> tools.read {}\nbetween\n-> tools.read {}",
-      "before\n-> tools.read {}\nbetween\n-> tools.read {}\nafter",
-    ]);
-    expect(result.content).toBe("done\n\nLogs:\nbefore\nbetween\nafter");
-
-    // A call starts where the program makes it, also when the program awaits it later.
-    await run.tool.execute({ source: `console.log("before"); const both = Promise.all([tools.read({}), (console.log("between"), tools.read({}))]); console.log("after"); await both` }, run.context);
-    expect(run.outputs.at(-1)).toBe("before\n-> tools.read {}\nbetween\n-> tools.read {}\nafter");
-  });
-
-  it("publishes count-only feedback immediately on every nested start after prefix saturation", async () => {
-    let started = 0;
-    const atStart: string[] = [];
-    const nested = runtimeTool("read", async () => {
-      started++;
-      atStart.push(run.outputs.at(-1)!);
-      return { content: "ok", outcome: "ok" };
-    }, TEXT_INPUT);
-    const run = fixture([nested]);
-    const result = await run.tool.execute({
-      source: `await tools.read({text: "a".repeat(30_000)}); await tools.read({text: "b".repeat(30_000)}); await tools.read({text: "later-small"}); await tools.read({text: "last"}); return "done"`,
-    }, run.context);
-    expect(started).toBe(4);
-    expect(run.outputs).toEqual(atStart);
-    for (let index = 1; index < 4; index++) expect(atStart[index]).toContain(`[${index} additional nested input previews omitted]`);
-    expect(result.content).toBe("done");
-    expect(run.outputs[0]).toBe(`-> tools.read {"text":"${"a".repeat(30_000)}"}`);
-    for (const output of run.outputs) {
-      expect(Buffer.byteLength(output)).toBeLessThan(50 * 1024 + 100);
-      expect(output).not.toContain("later-small");
-      expect(output).not.toContain('"last"');
-      expect(output).not.toContain("bbb");
-    }
-  });
-
-  it("redacts each complete incoming nested row before applying the whole-row budget", async () => {
-    const run = fixture([runtimeTool("read", async () => ({ content: "ok", outcome: "ok" }))]);
-    const begin = `-----BEGIN ${"PRIVATE KEY"}-----`;
-    const end = `-----END ${"PRIVATE KEY"}-----`;
-    const inner = run.context.createNestedToolDispatchBatch;
-    run.context.createNestedToolDispatchBatch = (options) => inner({
-      ...options,
-      onNestedStart: () => options.onNestedStart?.(`-> fixture ${begin}\n${"private-body".repeat(6_000)}\n${end}`),
-    });
-    await run.tool.execute({ source: "await tools.read({}); await tools.read({}); return 1" }, run.context);
-    expect(run.outputs).toEqual(["-> fixture [redacted secret]", "-> fixture [redacted secret]\n-> fixture [redacted secret]"]);
-  });
-
   it("relays a nested image on the outer result", async () => {
     const image = runtimeTool("image", async () => ({
       outcome: "ok",
@@ -376,6 +233,13 @@ describe("code tool", () => {
       { type: "text", text: '{\n  "outcome": "ok",\n  "content": "caption"\n}' },
       { type: "image", mediaType: "image/png", data: "aGk=" },
     ]);
+  });
+
+  it("rejects a shared tool's image in the script and puts no image on the outer result", async () => {
+    const read = sharedTool("read", async () => ({ outcome: "ok", content: [{ type: "image", mediaType: "image/png", data: "aGk=" }, { type: "text", text: "(1x1)" }] }));
+    const run = fixture([read]);
+    const result = await run.tool.execute({ source: "return await tools.read({}).then(() => 'resolved', (error) => error.message)" }, run.context);
+    expect(result).toEqual({ outcome: "ok", content: "The result is an image, which a script cannot receive. Call the tool directly to see it." });
   });
 
   it("relays concurrent nested images in invocation order", async () => {
@@ -445,7 +309,7 @@ describe("code tool", () => {
       }
       if (message.type !== "call-result") return;
       replies.push(message.reply);
-      if (replies.length === 2) worker.send({ type: "result", outcome: "ok", text: "done", ending: "returned" });
+      if (replies.length === 2) worker.send({ type: "result", outcome: "ok", sections: { output: "done" }, ending: "returned" });
     });
     const service = codeModeService({ openWorker: guest });
     const own = runtimeTool("own", async () => { dispatched++; return { outcome: "ok", content: "unused" }; });
@@ -521,7 +385,7 @@ describe("code tool", () => {
     const run = fixture([
       runtimeTool("done", async () => ({ content: "ok", outcome: "ok" })),
       runtimeTool("demo.pending", async (_input, context) => {
-        guest.send({ type: "result", outcome: "ok", text: "returned", ending: "returned" });
+        guest.send({ type: "result", outcome: "ok", sections: { output: "returned" }, ending: "returned" });
         await new Promise((resolve) => context.signal?.addEventListener("abort", resolve, { once: true }));
         return { content: "stopped", outcome: "interrupted" };
       }),
@@ -541,52 +405,6 @@ describe("code tool", () => {
     expect(JSON.parse(String(result.content))).toEqual([2, 4, 6]);
   });
 
-  it("publishes cumulative log snapshots and flushes the final tail once", async () => {
-    const run = fixture([]);
-    const source = `${Array.from({ length: 65 }, (_, index) => `console.log("line-${index}")`).join(";")}; return "done"`;
-    const result = await run.tool.execute({ source }, run.context);
-    expect(result.outcome).toBe("ok");
-    expect(run.outputs).toHaveLength(1);
-    expect(run.outputs[0]?.split("\n")).toHaveLength(65);
-    expect(run.outputs[0]).toContain("line-64");
-  });
-
-  it("coalesces logs on the trailing timer and cancels the final timer with no after-close output", async () => {
-    const timers = captureLogTimers();
-    const started = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    const run = fixture([runtimeTool("pause", async () => {
-      started.resolve();
-      await release.promise;
-      return { content: "ok", outcome: "ok" };
-    })]);
-    const inner = run.context.createNestedToolDispatchBatch;
-    run.context.createNestedToolDispatchBatch = (options) => inner({ ...options, onNestedStart: () => {} });
-    try {
-      const execution = run.tool.execute({
-        source: `const pending = tools.pause({}); for (let i = 0; i < 65; i++) console.log("line", i); await pending; console.log("tail"); return "done"`,
-      }, run.context);
-      await started.promise;
-      // Let the guest reach its explicit await without advancing the captured timer.
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      expect(run.outputs).toEqual([]);
-      expect(timers.callbacks.size).toBe(1);
-      timers.tick();
-      expect(run.outputs).toHaveLength(1);
-      expect(run.outputs[0]).toContain("line 64");
-      release.resolve();
-      await execution;
-      expect(run.outputs).toHaveLength(2);
-      expect(run.outputs[1]).toEndWith("tail");
-      expect(timers.callbacks.size).toBe(0);
-      timers.tick();
-      expect(run.outputs).toHaveLength(2);
-    } finally {
-      release.resolve();
-      timers.restore();
-    }
-  });
-
   it("uses fresh interpreter state for each call", async () => {
     const run = fixture([]);
     const first = await run.tool.execute({ source: "globalCounter = 1; return globalCounter" }, run.context);
@@ -600,7 +418,7 @@ describe("code tool", () => {
     const service = codeModeService({ openWorker: guests.openWorker });
     const { context } = fixture([], {}, service);
     const runtime = codeModeRuntimeOver(service);
-    const codeAt = (revision: string, tool: RuntimeTool) => runtime.createTool({ nestedTools: true, bash: true, revision })(new Map([[tool.name, tool]]), new Set()).tool;
+    const codeAt = (revision: string, tool: RuntimeTool) => runtime.createTool(revision)(new Map([[tool.name, tool]]), new Set()).tool;
     const read = runtimeTool("read", async () => ({ content: "read result", outcome: "ok" }));
     const write = runtimeTool("write", async () => ({ content: "write result", outcome: "ok" }));
 
@@ -627,34 +445,5 @@ describe("code tool", () => {
     expect(result.outcome).toBe("ok");
     expect(run.facts.filter((fact) => fact.startsWith("result:"))).toHaveLength(50);
     expect(Number.isFinite(peakDelta)).toBe(true);
-  });
-
-  it("redacts outer source, logs, result values, and details", async () => {
-    const run = fixture([]);
-    const secret = ["Bearer", "fixturevalue123"].join(" ");
-    const result = await run.tool.execute({ source: `console.log("${secret}"); return "${secret}"` }, run.context);
-    expect(JSON.stringify(result)).not.toContain(secret);
-    expect(run.outputs.join("\n")).not.toContain(secret);
-    expect(JSON.stringify(result)).toContain("[redacted secret]");
-  });
-
-  it("closes the log publisher even when the nested batch close rejects", async () => {
-    const timers = captureLogTimers();
-    const run = fixture([]);
-    const inner = run.context.createNestedToolDispatchBatch;
-    run.context.createNestedToolDispatchBatch = (options) => {
-      const batch = inner(options);
-      return { ...batch, close: () => Effect.die(new Error("terminal publication failed")) };
-    };
-
-    try {
-      await expect(run.tool.execute({ source: 'console.log("buffered"); return 1' }, run.context)).rejects.toThrow("terminal publication failed");
-      expect(run.outputs).toEqual(["buffered"]);
-      expect(timers.callbacks.size).toBe(0);
-      timers.tick();
-      expect(run.outputs).toEqual(["buffered"]);
-    } finally {
-      timers.restore();
-    }
   });
 });

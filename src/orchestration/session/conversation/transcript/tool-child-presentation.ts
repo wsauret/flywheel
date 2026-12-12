@@ -30,9 +30,11 @@ export function projectHistoricalExecuteChild(tool: ToolExecutionEntry, executio
       ? `${tool.contentPreview}\n${LEGACY_RESULT_TRUNCATION_MARKER}` : undefined),
     meta?.executionOutput, meta?.background)
   const content = rawContent !== undefined ? sanitizeExternalText(rawContent) : undefined
+  const external = nestedExecutePresentation(name, input)
   const base = {
     kind: "tool" as const, id: tool.toolUseId, name,
-    presentation: nestedExecutePresentation(name, input), runCategoryOverride: "execute" as const,
+    ...(external ? { presentation: external } : nativeChildFields(tool, name, executionCwd, meta)),
+    runCategoryOverride: "execute" as const,
     timestamp: tool.calledAt ?? tool.validationFailedAt ?? tool.completedAt ?? 0,
     ...(content !== undefined ? { content } : {}),
     ...(meta?.endedAt !== undefined ? { endedAt: meta.endedAt } : {}),
@@ -49,9 +51,7 @@ export function projectHistoricalExecuteChild(tool: ToolExecutionEntry, executio
   }
 }
 
-/** Projects one decoded subagent operation with execution-relative paths, without its result body. */
-export function projectHistoricalContainerChild(tool: ToolExecutionEntry, executionCwd: string, meta: ToolResultDisplayMeta | undefined): ToolEntry {
-  const name = canonicalize(tool.toolName)
+function nativeChildFields(tool: ToolExecutionEntry, name: string, executionCwd: string, meta: ToolResultDisplayMeta | undefined) {
   const input = tool.input ?? {}
   const rawPath = extractFilePath(input)
   const contract = getToolDisplay(name)
@@ -62,12 +62,20 @@ export function projectHistoricalContainerChild(tool: ToolExecutionEntry, execut
         diffInput.complete(input)
         return { fileChangeKind, proposedDiff: diffInput.snapshot() }
       })() : {}
-  const base = {
-    kind: "tool" as const, id: tool.toolUseId, name,
+  return {
     // The call carries only a session id; its result names the session, as the live row shows it.
     ...resolveToolRowPresentation(name, input, executionCwd, { targetDescription: meta?.targetName }),
-    timestamp: tool.calledAt ?? tool.validationFailedAt ?? tool.completedAt ?? 0,
     ...(rawPath ? { linkUri: toFileUri(rawPath, executionCwd) } : {}), ...proposal, ...declaredMutationField(name, input), ...targetSessionField(name, input),
+  }
+}
+
+/** Projects one decoded subagent operation with execution-relative paths, without its result body. */
+export function projectHistoricalContainerChild(tool: ToolExecutionEntry, executionCwd: string, meta: ToolResultDisplayMeta | undefined): ToolEntry {
+  const name = canonicalize(tool.toolName)
+  const base = {
+    kind: "tool" as const, id: tool.toolUseId, name,
+    ...nativeChildFields(tool, name, executionCwd, meta),
+    timestamp: tool.calledAt ?? tool.validationFailedAt ?? tool.completedAt ?? 0,
   }
   if (tool.status === "validation_failed") return { ...base, status: "error", errorMessage: launderToolError(tool.validationReason ?? "Tool validation failed") }
   // Acknowledgement overwrites execution status, but cannot change the recorded outcome.

@@ -44,6 +44,14 @@ Not: Treating the gate as an approval step or as containment.
 
 Code Mode's outer invocation holds no concurrency permit, and each nested call enters the ordinary safe, reserved-path, or exclusive admission independently. Nested calls resolve only against the exact callable map of their request, so a program can neither widen the tool map nor bypass the shared boundary. The interpreter grants the program no ambient filesystem, network, process, import, timer, or evaluation capability, and its Worker isolates the executor's event loop without being a sandbox. Code Mode admission has its own bound, separate from processor admission of shell containers.
 
+## ARCH-TOOLS-064: Native script calls share the direct tool boundary
+
+The request plan offers eligible native tools directly and to scripts. Each nested call keeps its direct permissions, publication rules and transcript evidence.
+
+## ARCH-TOOLS-065: A script returns one result to the model
+
+The model receives one script result with selected output and diagnostics, not separate messages for nested calls.
+
 ## ARCH-TOOLS-010: The shell write-target guard catches mistakes and contains nothing
 
 In every execution mode, every tool that runs arbitrary commands applies the tree-safety, forbidden-Git, write-target, and read-only rules through one analyzer that enforces the allowance of PI-AGENT-068. The analyzer places write and delete targets statically before any process starts, loads lazily, and never decides tool availability. When analysis cannot load or complete, the command runs, the failure records once, and independent command restrictions still apply. A module rule that protects paths adds no command patterns and applies its own admission to the analyzer's placed targets. The shell's own rule refuses a target that the analyzer cannot place.

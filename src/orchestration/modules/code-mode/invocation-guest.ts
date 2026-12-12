@@ -4,8 +4,8 @@ import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { redactDeep, redactSecrets } from "../../../infra/redact-secrets.js"
 import { CodeToolResultSchema, type CodeToolResult } from "./descriptors.js"
 import { HostMessageSchema, type CallReply, type GuestMessage, type HostMessage } from "./invocation-protocol.js"
-import { formatCodeModeResult, type CodeModeResult } from "./result-format.js"
-import { makeScriptRuntime, toolFailure, unknownTool, type ConsoleLogView, type ScriptRuntime } from "./script/runtime.js"
+import { codeModeSections, type CodeModeResult } from "./result-format.js"
+import { makeScriptRuntime, toolFailure, unknownTool, type RetainedView, type ScriptRuntime } from "./script/runtime.js"
 
 /** The guest's side of its Worker's channel: the Worker global scope, or a
  *  message port when a test hosts the guest on its own thread. */
@@ -31,20 +31,29 @@ function parseJsonDocument(content: string): string | JsonDocument {
   }
 }
 
-function replyEffect(name: string, reply: CallReply): Effect.Effect<CodeToolResult, HostFailure> {
-  if (reply.kind === "refused") return Effect.fail(toolFailure(reply.message))
+function replyEffect(name: string, reply: CallReply): Effect.Effect<CodeToolResult | JsonValue, HostFailure> {
+  // A failed tool's text can quote a credential, and the script can transform it past the final redaction.
+  if (reply.kind === "refused") return Effect.fail(toolFailure(redactSecrets(reply.message)))
   if (reply.kind === "unresolved") return Effect.fail(unknownTool(name))
+  // The host encoded a JSON value with JSON.stringify. Parse before redacting, as below.
+  if (reply.kind === "value") {
+    return Effect.sync((): JsonValue => {
+      if (!reply.json) return redactSecrets(reply.content)
+      const value: JsonValue = JSON.parse(reply.content)
+      return redactDeep(value)
+    })
+  }
   // Parse before redacting: JSON escapes can hide a credential from the text
   // redactor and re-materialize it after JSON.parse.
   return Effect.sync(() => Schema.decodeUnknownSync(CodeToolResultSchema)({ outcome: reply.outcome, content: redactDeep(parseJsonDocument(reply.content)) }))
 }
 
-/** Streams newly retained console lines to the host. Lines leave in a
- *  microtask and before every call or result, so a nested row the host
- *  records always lands after the console lines that preceded its call. The
- *  drop marker is read once per flush, never once per dropped line. */
-function createLogStream(port: GuestPort) {
-  let view: ConsoleLogView | undefined
+/** Streams newly retained console lines or `text()` items to the host.
+ *  They leave in a microtask and before every call or result, so a nested row
+ *  the host records always lands after the console lines that preceded its
+ *  call. The drop marker is read once per flush, never once per dropped entry. */
+function createRetainedStream(port: GuestPort, type: "log" | "text") {
+  let view: RetainedView | undefined
   let sentLines = 0
   let lines: string[] = []
   let droppedSinceFlush = false
@@ -52,14 +61,14 @@ function createLogStream(port: GuestPort) {
   const flush = (): void => {
     scheduled = false
     if (lines.length === 0 && !droppedSinceFlush) return
-    const dropped = droppedSinceFlush ? view?.snapshot().logs?.at(-1) : undefined
-    port.postMessage({ type: "log", lines, ...(dropped === undefined ? {} : { dropped }) })
+    const dropped = droppedSinceFlush ? view?.entries().at(-1) : undefined
+    port.postMessage({ type, lines, ...(dropped === undefined ? {} : { dropped }) })
     lines = []
     droppedSinceFlush = false
   }
   return {
     flush,
-    onLog: (line: string, latest: ConsoleLogView): void => {
+    append: (line: string, latest: RetainedView): void => {
       view = latest
       if (latest.retainedLineCount > sentLines) {
         sentLines = latest.retainedLineCount
@@ -91,7 +100,8 @@ type Resume = (reply: CallReply) => void
 interface Invocation {
   /** The bridge calls that wait for a host reply, by call id. */
   readonly pending: Map<number, Resume>
-  readonly logs: ReturnType<typeof createLogStream>
+  readonly logs: ReturnType<typeof createRetainedStream>
+  readonly texts: ReturnType<typeof createRetainedStream>
   /** Whether the program ended and its result was posted. */
   ended: boolean
 }
@@ -126,17 +136,19 @@ export function runGuest(port: GuestPort): () => void {
     return invocation
   }
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: the argument that model-written Code Mode code passes to a tool, which the nested tool dispatch decodes
-  const call = (name: string, input: unknown) => Effect.callback<CodeToolResult, HostFailure>((resume) => {
+  const call = (name: string, input: unknown) => Effect.callback<CodeToolResult | JsonValue, HostFailure>((resume) => {
     const current = running()
     const id = nextCallId++
     current.pending.set(id, (reply) => resume(replyEffect(name, reply)))
     current.logs.flush()
+    current.texts.flush()
     port.postMessage({ type: "call", id, name, input })
     // An interrupted call is dropped here; the host's nested batch owns
     // the dispatched work and closes it.
     return Effect.sync(() => { current.pending.delete(id) })
   })
-  const onLog = (line: string, view: ConsoleLogView): void => running().logs.onLog(line, view)
+  const onLog = (line: string, view: RetainedView): void => running().logs.append(line, view)
+  const onText = (text: string, view: RetainedView): void => running().texts.append(text, view)
 
   // A Worker serves one pool, whose limits do not change, so a held runtime
   // keeps the limits of the start that prepared it.
@@ -145,8 +157,8 @@ export function runGuest(port: GuestPort): () => void {
       if (held === undefined || held.revision !== start.revision) throw new Error(`Code runtime does not hold the prepared tools of revision '${start.revision}'.`)
       return held.runtime
     }
-    const { maxToolCalls, maxLogBytes } = start.limits
-    const runtime = makeScriptRuntime({ descriptors: start.descriptors, call, maxToolCalls, maxLogBytes, onLog })
+    const { maxToolCalls, maxLogBytes, maxTextBytes } = start.limits
+    const runtime = makeScriptRuntime({ descriptors: start.descriptors, call, maxToolCalls, maxLogBytes, maxTextBytes, onLog, onText })
     if (start.revision !== undefined) held = { revision: start.revision, runtime }
     return runtime
   }
@@ -167,8 +179,9 @@ export function runGuest(port: GuestPort): () => void {
     })
     const { result, ending } = await Effect.runPromise(Effect.raceFirst(execution, heapWatchdog), { signal: stopped.signal })
     current.logs.flush()
+    current.texts.flush()
     current.ended = true
-    port.postMessage({ type: "result", outcome: result.ok ? "ok" : "error", text: formatCodeModeResult(result), ending })
+    port.postMessage({ type: "result", outcome: result.ok ? "ok" : "error", sections: codeModeSections(result), ending })
   }
 
   const reset = (): void => {
@@ -190,12 +203,12 @@ export function runGuest(port: GuestPort): () => void {
     }
     if (message.type === "reset") return reset()
     if (invocation !== undefined) throw new Error("Code runtime received a program before the previous one was reset.")
-    const current: Invocation = { pending: new Map(), logs: createLogStream(port), ended: false }
+    const current: Invocation = { pending: new Map(), logs: createRetainedStream(port, "log"), texts: createRetainedStream(port, "text"), ended: false }
     invocation = current
     run(message, current).catch((error: unknown) => {
       if (stopped.signal.aborted) return
       current.ended = true
-      port.postMessage({ type: "result", outcome: "error", text: redactSecrets(`Code runtime failed: ${errorMessage(error)}`), ending: "crashed" })
+      port.postMessage({ type: "result", outcome: "error", sections: { failure: redactSecrets(`Code runtime failed: ${errorMessage(error)}`) }, ending: "crashed" })
     })
   })
   return () => stopped.abort()

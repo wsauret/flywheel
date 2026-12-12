@@ -15,7 +15,7 @@ import { hasShellBackgroundJob } from "./policy/bash-parser.js";
 import { bashToolSurface, type BashSurfaceOptions, type FileEditToolName } from "./bash-guidance.js";
 import { resolveToolPath, sessionPathInput } from "../files/tool-paths.js";
 import { checkNumericRange } from "../input/numeric-input.js";
-import type { AdvertisedTool, BashOperations, RuntimeTool, RuntimeToolInput, ShellCommand, ToolAdmissionContext, ToolContext, ToolResult } from "../types.js";
+import { boundedStringCodeModeOutput, type AdvertisedTool, type BashOperations, type BoundedStringCodeModeOutput, type RuntimeTool, type RuntimeToolInput, type ShellCommand, type ToolAdmissionContext, type ToolContext, type ToolResult } from "../types.js";
 import type { RuntimePlatform } from "./bash-script.js";
 import type { ForegroundBashHoldController } from "../../../session/control/background-work/foreground-bash-hold.js";
 import type { ShellRuntimeClient } from "./execution/shell-runtime-types.js";
@@ -161,6 +161,38 @@ interface BashAdvertisement {
   advertised?: Pick<BashSurfaceOptions, "background" | "persistence" | "has" | "unattendedChat">;
 }
 
+/** A script receives a command that ran as data, also on a nonzero exit or a deadline: its output without the exit
+ *  line, whether that output was cut, the file with the full output or why none was saved, the exit code, the wall
+ *  time, and the report of a mutating command's landing. A command that moved to managed work or started in the
+ *  background has no exit code yet and carries `background: true` with the text that says so. A call that ran no
+ *  command, such as a policy refusal, rejects with its text.
+ *
+ *  A cut result reaches the script after the tool-output boundary (`limitOutput`) saved its full output:
+ *  `retainedFullContent` then names the file, and a `fullContent` that is still present was not saved. */
+const bashCodeModeOutput: BoundedStringCodeModeOutput = Object.freeze({
+  kind: "bounded-string",
+  encode: (result: ToolResult) => {
+    const { content, outcome } = boundedStringCodeModeOutput.encode(result);
+    let details: HistoricalBashResultDetails;
+    try { details = parseBashResultDetails(result.details ?? {}); } catch { return { outcome, content, script: "reject" } as const; }
+    if (details.exitCode === undefined && details.background !== true) return { outcome, content, script: "reject" } as const;
+    const truncated = result.retainedFullContent !== undefined || result.fullContent !== undefined;
+    return {
+      outcome,
+      script: "json",
+      content: JSON.stringify({
+        output: result.commandOutput?.output ?? content,
+        truncated,
+        ...(result.retainedFullContent ? { full_output_path: result.retainedFullContent.path } : {}),
+        ...(truncated && !result.retainedFullContent ? { full_output_error: "The full output could not be saved to disk." } : {}),
+        ...(details.exitCode === undefined ? { background: true } : { exit_code: details.exitCode }),
+        ...(details.durationMs === undefined ? {} : { wall_time_seconds: Math.round(details.durationMs / 100) / 10 }),
+        ...(result.commandOutput?.landingReport === undefined ? {} : { mutation_report: result.commandOutput.landingReport }),
+      }),
+    } as const;
+  },
+});
+
 /** The bash tool without its execution, for an agent that has no session
  *  shell runtime to run it in. */
 export function advertisedBashTool(options: BashAdvertisement = {}): AdvertisedTool {
@@ -172,6 +204,9 @@ export function advertisedBashTool(options: BashAdvertisement = {}): AdvertisedT
     // dispatcher's generic watchdog would either race that mechanism or
     // fire first on a legitimately long (up to 3600s) foreground command.
     unboundedDuration: true,
+    codeMode: "shared",
+    codeModeOutput: bashCodeModeOutput,
+    codeModeResolves: "`{ output, truncated, full_output_path?, full_output_error?, exit_code?, wall_time_seconds?, background?, mutation_report? }`",
     // Each call is a fresh isolated owned process with no shared session
     // state; same-batch commands are self-selected independent by the model,
     // and residual conflicts fail loudly in the command's own output.

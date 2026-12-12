@@ -6,7 +6,7 @@ import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
 import { coalesceRepeats } from "../../../../infra/diagnostics/repeat-coalescer.js";
 import { createRuntimeEvent } from "../../../../infra/substrate/runtime-facts/runtime-event-factory.js";
-import { toTextParts } from "../../../../infra/providers/llm/tool-output-part-schema.js";
+import { toTextParts, type LlmToolOutputPart } from "../../../../infra/providers/llm/tool-output-part-schema.js";
 import { redactDeep, redactSecrets, redactSecretsWork } from "../../../../infra/redact-secrets.js";
 import { contentEvidenceWork } from "../../../../infra/substrate/runtime-facts/content-evidence.js";
 import { mapRuntimeEventToSessionRuntimeFacts } from "../../../../infra/substrate/runtime-facts/runtime-fact-mapper.js";
@@ -22,6 +22,7 @@ import type { ToolConcurrencyGate } from "./tool-concurrency-gate.js";
 import type { RuntimeTool, RuntimeToolInput, ToolContext, ToolDispatchContext, ToolResult } from "../types.js";
 import type { ToolCall } from "../../llm/types.js";
 import { writeToolLifecycleDiagnostic } from "./tool-lifecycle-diagnostics.js";
+import { limitOutput } from "../results/truncation.js";
 
 interface NestedToolFactMeta {
   readonly parentToolUseId: string;
@@ -240,10 +241,12 @@ export function createNestedToolDispatchBatch(options: {
         ...options.context,
         signal: mergeAbortSignals(options.context.signal, abort.signal),
         toolUseId: prepared.call.id,
+        // The facts that the call writes itself, such as a command's live output, echo the identity of its input fact.
+        parentToolUseId: meta.parentToolUseId,
         ...(options.modelRequestId ? { modelRequestId: options.modelRequestId } : {}),
         onExecutionOutput: (output) => { options.publisher.output(prepared.call, output, meta); },
       };
-      const result = yield* executeDispatchedTool({
+      const executed = yield* executeDispatchedTool({
         prepared,
         context,
         gate: options.gate,
@@ -252,6 +255,7 @@ export function createNestedToolDispatchBatch(options: {
         ...(options.executionWhitelist ? { executionWhitelist: options.executionWhitelist } : {}),
         ...(options.toolExecutionGate ? { toolExecutionGate: options.toolExecutionGate } : {}),
       });
+      const result = yield* Effect.promise(() => recoverDroppedOutput(prepared.call.name, executed, options.context));
       yield* publishTerminal(entry, result);
       return result;
     });
@@ -289,6 +293,38 @@ export function createNestedToolDispatchBatch(options: {
   };
 }
 
+/** A nested result whose tool dropped part of its output passes the same tool-output boundary as a direct call's
+ *  (`limitOutput`): the full output is saved, and the text that the script and the transcript row read ends with the
+ *  boundary's recovery notice. The boundary adds no byte cap here, because a script exists to filter large output and
+ *  the code tool bounds what it returns. The saved file becomes `retainedFullContent`; a `fullContent` that stays
+ *  on the result was not saved. A result with no dropped output is returned unchanged. */
+async function recoverDroppedOutput(toolName: string, result: ToolResult, context: ToolDispatchContext): Promise<ToolResult> {
+  const { fullContent, retainedFullContent } = result;
+  if (fullContent === undefined && retainedFullContent === undefined) return result;
+  const parts: readonly LlmToolOutputPart[] = typeof result.content === "string" ? toTextParts(result.content) : result.content;
+  const limited = await limitOutput({
+    content: parts.flatMap((part) => part.type === "text" ? [part.text] : []).join("\n"),
+    ...(fullContent === undefined ? {} : { fullContent }),
+    ...(retainedFullContent === undefined ? {} : { retainedFullContent }),
+    maxBytes: Number.POSITIVE_INFINITY,
+    executionCwd: context.executionCwd,
+    projectRoot: context.projectRoot,
+    artifactScopeId: context.artifactScopeId,
+    toolName,
+    ...(context.capabilities ? { capabilities: context.capabilities } : {}),
+  });
+  const { fullContent: _dropped, retainedFullContent: _retained, ...rest } = result;
+  const content = [{ type: "text" as const, text: limited.text }, ...parts.filter((part) => part.type === "image")];
+  const path = limited.fullContentPath;
+  let saved = retainedFullContent;
+  if (saved === undefined && path !== undefined && fullContent !== undefined) {
+    // The full output of a command can be several megabytes, so its hash does not hold one host task.
+    const { bytes, sha256 } = await runInTaskSlices("nested-output:evidence", contentEvidenceWork(fullContent));
+    saved = { path, bytes, sha256 };
+  }
+  return { ...rest, content, ...(saved !== undefined ? { retainedFullContent: saved } : fullContent !== undefined ? { fullContent } : {}) };
+}
+
 type NestedRuntimeEvent = Parameters<typeof mapRuntimeEventToSessionRuntimeFacts>[0];
 
 const log = Log.create({ service: "nested-tool-dispatch" });
@@ -324,6 +360,8 @@ function* resultFactsWork(call: ToolCall, result: ToolResult, meta: NestedToolFa
   const content = texts.join("\n");
   // The whole result is hashed here in bounded units, so the fact mapping does not hash it in one.
   const evidence = yield* contentEvidenceWork(content);
+  // The recovery evidence of a cut result, as a direct call's result records it.
+  const original = result.retainedFullContent ?? (result.fullContent === undefined ? undefined : yield* contentEvidenceWork(result.fullContent));
   return yield* durableFactsWork(createRuntimeEvent("tool.result.recorded", {
     tool_use_id: call.id,
     content: toTextParts(content),
@@ -333,6 +371,14 @@ function* resultFactsWork(call: ToolCall, result: ToolResult, meta: NestedToolFa
     is_error: result.outcome !== "ok",
     ...(result.outcome === "interrupted" ? { interrupted: true } : {}),
     ...(result.details != null ? { details: redactDeep(result.details) } : {}),
+    ...(original === undefined ? {} : {
+      content_truncated: true,
+      original_content_bytes: original.bytes,
+      original_content_sha256: original.sha256,
+      semantic_output_truncated: true,
+      byte_output_truncated: false,
+      ...(result.retainedFullContent ? { full_content_path: result.retainedFullContent.path } : {}),
+    }),
     parent_tool_use_id: meta.parentToolUseId,
     ...(meta.modelRequestId ? { model_request_id: meta.modelRequestId } : {}),
   }));

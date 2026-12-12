@@ -12,7 +12,6 @@ const code = {
   personaBaseline: true,
   personaOrder: 11,
   registryOrder: 16,
-  shortForm: { trees: "always", summary: "Run JavaScript that calls external tools and composes their results." },
   registrations: {
     code: {
       capabilities: [],
@@ -28,14 +27,14 @@ const code = {
           return generation === undefined ? undefined : `${contribution.module}:${generation}`
         })
         const revision = parts.every((part) => part !== undefined) ? parts.join(" ") : undefined
-        return { deferred: runtime.createTool({ nestedTools: codeTools.length > 0, bash: kernel.treeCapabilities("bash"), revision }) }
+        return { deferred: runtime.createTool(revision) }
       },
     },
   },
 } as const satisfies ToolDeclaration<never>
 
-/** Scripts that orchestrate external tools: the `code` tool over each
- *  request's code-only tools, run one invocation at a time on each Worker of
+/** Scripts that orchestrate tools: the `code` tool over each request's file,
+ *  shell, and code-only tools, run one invocation at a time on each Worker of
  *  a pool of reusable Workers behind the executor's four-invocation
  *  admission (ARCH-TOOLS-042, ARCH-TOOLS-009). */
 export const codeModeModule = {
@@ -45,6 +44,6 @@ export const codeModeModule = {
   runtime: { handle: codeModeRuntime, create: createCodeModeRuntime },
   contributions: [
     { domain: "tools", id: "code", value: { kind: "tool", name: "code", declaration: code } },
-    { domain: "settings", id: "code-mode", value: { control: "binary", group: "Tools", label: "Code mode", description: "Run supported external tools through JavaScript." } },
+    { domain: "settings", id: "code-mode", value: { control: "binary", group: "Tools", label: "Code mode", description: "Run file, shell, and external tools through JavaScript." } },
   ],
 } as const satisfies FirstPartyModule

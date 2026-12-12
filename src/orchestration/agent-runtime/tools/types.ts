@@ -148,9 +148,14 @@ export function toolCallIdentity(context: ToolContext): ToolCallIdentity {
  * classification.
  */
 
+/** How a script receives a call's result. Absent: the `{ outcome, content }` envelope of a code-only tool. `text`:
+ *  the call resolves to `content` as a string. `json`: it resolves to `content` parsed as JSON. `reject`: the call
+ *  rejects with `content` as the error text. */
+type ScriptResolution = "text" | "json" | "reject";
+
 export interface BoundedStringCodeModeOutput {
   readonly kind: "bounded-string";
-  encode(result: ToolResult): { readonly outcome: ToolOutcome; readonly content: string };
+  encode(result: ToolResult): { readonly outcome: ToolOutcome; readonly content: string; readonly script?: ScriptResolution };
 }
 
 /** Code-mode transport keeps text script-visible. The adapter relays image parts on the outer result. */
@@ -162,6 +167,17 @@ export const boundedStringCodeModeOutput: BoundedStringCodeModeOutput = Object.f
       ? result.content
       : result.content.flatMap((part) => part.type === "text" ? [part.text] : []).join("\n"),
   }),
+});
+
+/** The transport of a direct tool that scripts also call and that has no output type: a call resolves to the text
+ *  the model would read, recovery notice included, and rejects with that text when the call did not succeed. A
+ *  result that holds an image rejects, because a script receives text only and the code result carries no output
+ *  that the script did not select. */
+export const textCodeModeOutput: BoundedStringCodeModeOutput = Object.freeze({
+  kind: "bounded-string",
+  encode: (result: ToolResult) => typeof result.content !== "string" && result.content.some((part) => part.type === "image")
+    ? { outcome: result.outcome, content: "The result is an image, which a script cannot receive. Call the tool directly to see it.", script: "reject" as const }
+    : { ...boundedStringCodeModeOutput.encode(result), script: result.outcome === "ok" ? "text" as const : "reject" as const },
 });
 
 export interface RuntimeTool {
@@ -193,10 +209,14 @@ export interface RuntimeTool {
   contract?: () => string;
   /** Provider wire presentation when the tool is more than a JSON function, such as a grammar-constrained custom tool. */
   wire?: ToolWirePresentation;
-  /** Script exposure is exclusive to a module's code-only tools, such as an external tool server's. Absence means provider-native only. */
-  codeMode?: "exclusive";
+  /** Script exposure. `exclusive`: a module's code-only tool, such as an external tool server's, which only scripts
+   *  call. `shared`: a direct tool that scripts also call, such as read or bash. Absence means provider-native only. */
+  codeMode?: "exclusive" | "shared";
   /** JSON-compatible transport required by every script-eligible tool. */
   codeModeOutput?: BoundedStringCodeModeOutput;
+  /** The fields that a script call of a shared tool with an output type resolves to, such as "`{ output, exit_code }`".
+   *  The tool's direct description states them while the request offers the code tool. */
+  codeModeResolves?: string;
   /** Outer tools can bypass child admission because they own a nested batch. */
   gateAdmission?: "none";
   execution?: RuntimeToolExecution;
@@ -236,6 +256,10 @@ export interface RuntimeTool {
    *  (e.g. briefs), where head+tail truncation would corrupt the
    *  content rather than trim noise. Unbounded-output tools stay capped. */
   uncappedOutput?: boolean;
+  /** The tool bounds its own result text and sets `fullContent` when it cuts it, such as the code tool's output
+   *  budget, so the per-result byte cap does not cut it a second time. Unlike `uncappedOutput`, the result stays
+   *  under the turn's aggregate tool-output budget. */
+  boundsOwnOutput?: true;
   /** Tool owns its full model-visible input-validation conversation; the
    *  dispatcher skips central structural validation. Handoff needs this
    *  because collapsed-payload recovery must run before any schema check
@@ -280,6 +304,10 @@ export interface ToolResult {
   retainedFullContent?: RetainedFullContent;
   /** Sanitized bounded subprocess output captured only for durable UI replay. */
   executionOutputTail?: string;
+  /** What a settled shell command's text holds for a script call that reads it as data, in memory only: the output
+   *  before the exit line, and the report of a mutating command's landing. The notes that the model reads after
+   *  them, such as a handoff citation or a recovery notice, are not part of it. */
+  commandOutput?: { readonly output: string; readonly landingReport?: string };
   /** Tool signals the agent loop should exit cleanly after this batch.
    *  The loop honors handoff as final on success; other terminating
    *  tools still require batch unanimity. A pending injected input

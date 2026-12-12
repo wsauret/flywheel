@@ -12,7 +12,7 @@ import { MutationEvidenceSchema } from "../../../../../../../src/infra/substrate
 import { readSessionContentRange, type ReadSessionContentNode } from "../../../../../../../src/infra/substrate/session-content.js";
 import type { OwnedProcess } from "../../../../../../../src/infra/supervision/launch/owned-subprocess.js";
 import { asRecord } from "../../../../../../../src/infra/guards/record.js";
-import { parseBashResultDetails } from "../../../../../../../src/orchestration/agent-runtime/tools/bash/bash.js";
+import { advertisedBashTool, parseBashResultDetails } from "../../../../../../../src/orchestration/agent-runtime/tools/bash/bash.js";
 import { loadBashParser } from "../../../../../../../src/orchestration/agent-runtime/tools/bash/policy/bash-parser.js";
 import type { ToolAttributionIdentity } from "../../../../../../../src/orchestration/agent-runtime/tools/types.js";
 import type { GitAiAttributionService } from "../../../../../../../src/orchestration/agent-runtime/git-ai-attribution-service.js";
@@ -295,6 +295,10 @@ describe("bash tool: mutation commands", () => {
       expect(result.content.split(report)).toHaveLength(2);
       expect(result.executionOutputTail).toBe(report);
       expect(result.details).toEqual({ background: false, exitCode: 0, durationMs: expect.any(Number) });
+      // A script reads the report as its own field, never inside the command output.
+      const encoded = advertisedBashTool().codeModeOutput!.encode(result); // SAFETY: the advertised bash carries its script transport.
+      expect(JSON.parse(encoded.content)).toMatchObject({ exit_code: 0, mutation_report: report });
+      expect(JSON.parse(encoded.content).output).not.toContain(report);
     }
     expect(store.facts).toEqual([]);
   });

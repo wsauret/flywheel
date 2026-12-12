@@ -6,25 +6,14 @@ import { describeCodeModeTools } from "./descriptors.js"
 import { codeModeService } from "./service.js"
 import { createCodeTool } from "./tool.js"
 
-/** What the `code` tool's text may name. Every answer comes from the tree's
- *  capture, so every agent of one tree advertises the same bytes
- *  (ARCH-CONTEXT-018). */
-interface CodeToolSurface {
-  /** Whether the capture contributes code-only tools, which scripts call
-   *  through `tools` and the catalog lists. */
-  readonly nestedTools: boolean
-  /** Whether the tree check holds `bash`. */
-  readonly bash: boolean
-  /** The revision of the code-only tools and namespaces that the capture's
-   *  contributions give (`CodeModeToolSet.revision`). */
-  readonly revision: string | undefined
-}
-
 /** What one runner holds of Code Mode: the deferred `code` factory over the
- *  process service, with this runner's own catalog renderer. A process
- *  without the service has no runtime, so its runners plan no `code` tool. */
+ *  process service, with this runner's own catalog renderer. The factory takes
+ *  the revision of the code-only tools and namespaces that the tree's capture
+ *  contributes (`CodeModeToolSet.revision`), so every agent of one tree
+ *  advertises the same bytes (ARCH-CONTEXT-018). A process without the service
+ *  has no runtime, so its runners plan no `code` tool. */
 export interface CodeModeRuntime {
-  readonly createTool: (surface: CodeToolSurface) => DeferredToolFactory
+  readonly createTool: (revision: string | undefined) => DeferredToolFactory
 }
 
 export const codeModeRuntime = moduleRuntimeHandle<CodeModeRuntime>("code-mode")
@@ -34,11 +23,10 @@ export function createCodeModeRuntime(services: Pick<ModuleRuntimeServices, "mod
   if (!service) return undefined
   const renderCatalog = createCatalogRenderer()
   return {
-    createTool: (surface) => (eligible, namespaces) => {
-      const tools = describeCodeModeTools(eligible, surface.revision)
-      const catalog = surface.nestedTools ? renderCatalog(tools, namespaces) : undefined
+    createTool: (revision) => (eligible, namespaces) => {
+      const tools = describeCodeModeTools(eligible, revision)
       return {
-        tool: createCodeTool({ catalog, tools, service, bash: surface.bash }),
+        tool: createCodeTool({ catalog: renderCatalog(tools, namespaces), tools, service }),
         omissions: tools.omissions.map(({ path, reason }) => ({ name: path, reason })),
       }
     },

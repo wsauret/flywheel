@@ -549,7 +549,7 @@ describe("SessionTranscriptProjection child indexes", () => {
       const suffixed = await cache.children(sessionId, "parent", { ...context, idSuffix: "#entry" })
       expect(await suffixed.readBlock(64)).toMatchObject({ id: "child-64#entry", linkUri: selected.linkUri })
       const executed = await cache.children(sessionId, "parent", { ...context, presentation: "execute" })
-      expect(await executed.readBlock(64)).toMatchObject({ id: "child-64", runCategoryOverride: "execute" })
+      expect(await executed.readBlock(64)).toMatchObject({ id: "child-64", runCategoryOverride: "execute", presentation: selected.presentation, linkUri: selected.linkUri })
       expect(selected.runCategoryOverride).toBeUndefined()
       appendSessionFact(sessionId, { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "child-65", outcome: "error", contentPreview: "failed" } })
       const updated = await cache.read(sessionId, conversationId, baseDir)

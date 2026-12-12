@@ -66,6 +66,10 @@ From any client, an agent with Computer use can inspect and operate open apps on
 
 The Computer use setting explains that agents can control apps across projects and send app content and unmasked screenshots to model providers. Chat history can retain this content.
 
+## PI-CAP-027: Code mode includes native tools
+
+With Code mode on, an agent can use its permitted file and shell tools directly or from a script. Turning Code mode off leaves direct use unchanged.
+
 ## PI-CAP-004: Headless runs reach the same MCP servers
 
 A headless chat, the agents of its workflows, its subagents, and a direct headless task can use the project's enabled MCP servers, as an interactive session can. Each run waits for the servers to connect before its first request, but never longer than the connection deadline. A server that needs a sign-in or fails to connect does not stop the run, which names that server on standard error with the command that repairs it. The servers the run starts stop when the run ends.

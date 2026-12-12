@@ -160,6 +160,20 @@ describe("OpenAI Responses custom tools", () => {
     expect(state.lastResponsesCreateParams?.input).toContainEqual({ type: "custom_tool_call_output", call_id: "call_historical", output: "Done" });
   });
 
+  it("replays a code call recorded with the earlier `source` input as its raw source on the custom wire", async () => {
+    state.streamEvents = [{ type: "response.completed", response: { id: "resp_legacy", status: "completed", output: [] } }];
+    const client = await createOpenAIAdapter(API_KEY_AUTH, "gpt-5.4", REASONING_INFO);
+    const code = { ...APPLY_PATCH, name: "code" };
+    const messages = [
+      { kind: "assistant" as const, provider: "anthropic" as const, api: "anthropic-messages" as const, model: "claude-x", content: [{ type: "tool_use" as const, id: "toolu_legacy", name: "code", input: { source: "return 1 + 1" } }] },
+      { kind: "toolResult" as const, toolUseId: "toolu_legacy", content: [{ type: "text" as const, text: "2" }] },
+    ];
+
+    for await (const _event of client.streamWithTools({ messages, tools: [code], systemPrompt: stableSystemPrompt("") })) { /* consume */ }
+
+    expect(state.lastResponsesCreateParams?.input).toContainEqual(expect.objectContaining({ type: "custom_tool_call", name: "code", input: "return 1 + 1" }));
+  });
+
   it("emits an interrupted custom call with its accumulated canonical input", async () => {
     const controller = new AbortController();
     const cancellation = new Error("cancelled by caller");

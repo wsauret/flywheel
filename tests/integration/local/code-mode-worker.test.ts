@@ -16,7 +16,7 @@ import { createSqliteEventStore } from "../../../src/infra/substrate/store/sqlit
 import { installedModules } from "../../../src/orchestration/module-contract/module-catalog.js";
 import { createNestedToolDispatchBatch, createNestedToolFactPublisher } from "../../../src/orchestration/agent-runtime/tools/dispatch/nested-tool-dispatch.js";
 import { createToolConcurrencyGate } from "../../../src/orchestration/agent-runtime/tools/dispatch/tool-concurrency-gate.js";
-import { boundedStringCodeModeOutput, type DispatchedToolContext, type RuntimeTool, type ToolResult } from "../../../src/orchestration/agent-runtime/tools/types.js";
+import { boundedStringCodeModeOutput, textCodeModeOutput, type DispatchedToolContext, type RuntimeTool, type ToolResult } from "../../../src/orchestration/agent-runtime/tools/types.js";
 import { spawnInvocationWorker } from "../../../src/orchestration/modules/code-mode/worker-pool.js";
 import type { CodeModeLimits } from "../../../src/orchestration/modules/code-mode/limits.js";
 import { createCodeModeService, type CodeModeService } from "../../../src/orchestration/modules/code-mode/service.js";
@@ -98,6 +98,11 @@ function hostTool(name: string, execute: RuntimeTool["execute"]): RuntimeTool {
     isConcurrencySafe: true,
     execute,
   };
+}
+
+/** A direct tool a script can also call: it resolves to its text and rejects on failure. */
+function sharedHostTool(name: string, execute: RuntimeTool["execute"]): RuntimeTool {
+  return { ...hostTool(name, execute), codeMode: "shared", codeModeOutput: textCodeModeOutput };
 }
 
 async function liveFixture(options: { readonly limits?: Partial<CodeModeLimits>; readonly hostTools?: readonly RuntimeTool[] } = {}): Promise<LiveFixture> {
@@ -326,6 +331,35 @@ describe("Code Mode invocation Worker", () => {
     expect(String(allocating.content)).toContain(`Execution exceeded the ${TEST_HEAP_BUDGET_BYTES}-byte heap growth budget.`);
     expect(sibling).toEqual({ outcome: "ok", content: "outlasted" });
     expect(fixture.terminals.map(({ name }) => name).toSorted()).toEqual(["hold", "outlast"]);
+  }, 30_000);
+
+  it("resolves direct tool values and rejections, returns text() items, and ends five concurrent scripts at a shortened deadline with nested work", async () => {
+    const read = sharedHostTool("read", async () => ({ outcome: "ok", content: "read reply" }));
+    const fail = sharedHostTool("fail", async () => ({ outcome: "error", content: "File not found: missing.txt" }));
+    const hold = sharedHostTool("hold", async (_input, context) => {
+      await holdUnlessAborted(20_000, context.signal);
+      return { outcome: "interrupted", content: "stopped" };
+    });
+    const fixture = await liveFixture({ hostTools: [read, fail, hold] });
+    // The script moved from `source` to `input`; both carry it.
+    expect(await fixture.code.execute({ input: "text(await tools.read({})); return await tools.fail({}).catch((error) => error.message)" }, fixture.context("values"))).toEqual({
+      outcome: "ok",
+      content: "==> text 1/2 <==\nread reply\n==> text 2/2 <==\nFile not found: missing.txt",
+    });
+    const source = '// @options: {"timeout_ms": 500}\ntext(await tools.read({})); await tools.hold({})';
+    const started = performance.now();
+    const results = await Promise.all(Array.from({ length: 5 }, (_, index) => fixture.code.execute({ source }, fixture.context(`deadline-${index}`))));
+    // Four run at once and the fifth after a Worker frees, each at its own shortened deadline, far below the host's.
+    expect(performance.now() - started).toBeLessThan(10_000);
+    expect(results).toEqual(Array.from({ length: 5 }, () => ({
+      outcome: "error",
+      content: "read reply\n\nScript error:\nExecution timed out after 500ms.\n\nTool calls made before the failure (they are not undone): read (ok)\nCalls still running when the program ended, whose effects may have completed: hold. Check their effects before you run them again.",
+    })));
+    expect(fixture.maxOpenWorkers()).toBe(4);
+    const outcomes = fixture.terminals.map(({ name, outcome }) => `${name}:${outcome}`);
+    expect(outcomes.filter((entry) => entry === "read:ok")).toHaveLength(6);
+    expect(outcomes.filter((entry) => entry === "fail:error")).toHaveLength(1);
+    expect(outcomes.filter((entry) => entry === "hold:interrupted")).toHaveLength(5);
   }, 30_000);
 
   it("interrupts a computing guest within the ceiling, through Worker close and service idle", async () => {

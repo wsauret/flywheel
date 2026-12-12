@@ -434,11 +434,13 @@ export function settledForegroundResult(input: {
   else if (!timedOut) parts.push("(no output)");
   const stderrNote = silentFailureStderr(exitCode, text, input.stderrTail);
   if (stderrNote) parts.push(stderrNote);
-  parts.push(durationMs >= DURATION_SUFFIX_THRESHOLD_MS ? `[exit code: ${exitCode} in ${formatDuration(durationMs)}]` : `[exit code: ${exitCode}]`);
+  const commandOutput = parts.join("\n");
+  const exitLine = durationMs >= DURATION_SUFFIX_THRESHOLD_MS ? `[exit code: ${exitCode} in ${formatDuration(durationMs)}]` : `[exit code: ${exitCode}]`;
   return {
-    content: parts.join("\n"),
+    content: commandOutput === "" ? exitLine : `${commandOutput}\n${exitLine}`,
     outcome: timedOut ? "error" : "ok",
     details: { background: false, exitCode, durationMs },
+    commandOutput: { output: commandOutput },
     ...recovery,
     ...(output.executionOutputTail ? { executionOutputTail: output.executionOutputTail } : {}),
   };

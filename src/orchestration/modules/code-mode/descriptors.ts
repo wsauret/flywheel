@@ -20,6 +20,9 @@ export interface CodeModeToolDescriptor {
   readonly path: readonly string[]
   readonly description: string
   readonly inputSchema: JsonSchema
+  /** The model is also offered the tool directly, so it knows the tool and
+   *  the Code Mode catalog does not list it. Absent for a code-only tool. */
+  readonly direct?: true
 }
 
 interface CodeModeOmission {
@@ -36,8 +39,10 @@ type CallableCodeModeTool = RuntimeTool & { readonly codeModeOutput: BoundedStri
 export interface CodeModeToolSet {
   /** Names the descriptors: two surfaces of one composition with the same
    *  revision have equal descriptors, so the catalog and the guest's prepared
-   *  runtime of that revision serve both. Absent while a code-only tool source
-   *  states no generation, so nothing is held across requests. */
+   *  runtime of that revision serve both. The code-only tools' sources name
+   *  theirs with their generations, and a digest names the direct tools'.
+   *  Absent while a code-only tool source states no generation, so nothing is
+   *  held across requests. */
   readonly revision: string | undefined
   readonly descriptors: readonly CodeModeToolDescriptor[]
   readonly callable: ReadonlyMap<string, CallableCodeModeTool>
@@ -71,34 +76,31 @@ function candidate(name: string, tool: RuntimeTool): Candidate | undefined {
   if (segments.some((segment) => UNSAFE_SEGMENTS.has(segment))) return { kind: "omitted", omission: { path, reason: "unsupported executable path" } }
   return {
     kind: "described",
-    descriptor: { name, path: segments, description: tool.description, inputSchema: tool.inputSchema },
+    descriptor: { name, path: segments, description: tool.description, inputSchema: tool.inputSchema, ...tool.codeMode === "exclusive" ? {} : { direct: true as const } },
     tool,
   }
 }
 
 /** Describes the script surface of one request-pinned eligible map without
- *  making a second exposure decision. A tool whose path continues past
- *  another tool's path is omitted, whatever order the map holds them in, so
- *  the shorter tool stays callable and the omission is always reported. */
+ *  making a second exposure decision. A tool path may continue past another
+ *  tool's path, such as an external server named like a direct tool: the
+ *  script calls `tools.read(input)` and `tools.read.lookup(input)` alike. */
 export function describeCodeModeTools(eligible: ReadonlyMap<string, RuntimeTool>, revision: string | undefined): CodeModeToolSet {
-  const candidates = [...eligible].flatMap(([name, tool]) => candidate(name, tool) ?? [])
-  const toolPaths = new Set(candidates.flatMap((entry) => entry.kind === "described" ? [entry.descriptor.name] : []))
   const descriptors: CodeModeToolDescriptor[] = []
   const callable = new Map<string, CallableCodeModeTool>()
   const omissions: CodeModeOmission[] = []
-  for (const entry of candidates) {
+  for (const [name, tool] of eligible) {
+    const entry = candidate(name, tool)
+    if (entry === undefined) continue
     if (entry.kind === "omitted") {
       omissions.push(entry.omission)
-      continue
-    }
-    const { path, name } = entry.descriptor
-    const depth = path.findIndex((_, index) => index > 0 && toolPaths.has(path.slice(0, index).join(".")))
-    if (depth > 0) {
-      omissions.push({ path: `tools.${name}`, reason: `namespace '${path[depth - 1]}' collides with a root tool` })
       continue
     }
     descriptors.push(entry.descriptor)
     callable.set(name, entry.tool)
   }
-  return { revision, descriptors, callable, omissions }
+  const direct = descriptors.filter((descriptor) => descriptor.direct)
+  // A direct tool's descriptor comes from its definition, which no code-only source generation names.
+  const named = revision === undefined || direct.length === 0 ? revision : `${revision} direct:${Bun.hash(JSON.stringify(direct)).toString(36)}`
+  return { revision: named, descriptors, callable, omissions }
 }

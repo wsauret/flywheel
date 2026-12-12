@@ -429,6 +429,11 @@ describe("bash automatic yield", () => {
     expect(result.content).toContain("[exit code: 0]");
     expect(result.content).toContain("[toolUseId: toolu_quick]");
     expect(result.details).not.toMatchObject({ background: true });
+    // A script reads the command's output without the exit line or the citation, which follow it.
+    const value = JSON.parse(def.codeModeOutput!.encode(result).content); // SAFETY: bash carries its script transport.
+    expect(value).toMatchObject({ exit_code: 0, truncated: false });
+    expect(value.output).not.toContain("[exit code:");
+    expect(value.output).not.toContain("[toolUseId:");
     expect(registry.activeTaskCount()).toBe(0);
   });
 

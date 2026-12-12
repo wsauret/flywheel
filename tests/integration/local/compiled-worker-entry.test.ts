@@ -40,7 +40,7 @@ const CODE_MODE_START: HostMessage = {
   type: "start",
   source: "const typed: number = 6 * 7; return typed",
   descriptors: [],
-  limits: { maxToolCalls: 1, maxLogBytes: 1024, maxHeapDeltaBytes: CODE_MODE_LIMITS.maxHeapDeltaBytes, heapSampleMs: CODE_MODE_LIMITS.heapSampleMs },
+  limits: { maxToolCalls: 1, maxLogBytes: 1024, maxTextBytes: 1024, maxHeapDeltaBytes: CODE_MODE_LIMITS.maxHeapDeltaBytes, heapSampleMs: CODE_MODE_LIMITS.heapSampleMs },
   bash: true,
 }
 
@@ -146,7 +146,7 @@ function codeModeProbeSource(entry: string): string {
     `      return worker.postMessage(${JSON.stringify(CODE_MODE_START)})`,
     `    }`,
     `    if (event.data.type !== "result") return`,
-    `    seen.push(\`\${event.data.outcome}: \${event.data.text}\`)`,
+    `    seen.push(\`\${event.data.outcome}: \${event.data.sections.output}\`)`,
     `    if (seen.length === 1) return worker.postMessage({ type: "reset" })`,
     `    clearTimeout(timer)`,
     `    resolve(seen.join(", "))`,

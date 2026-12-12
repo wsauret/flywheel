@@ -4,12 +4,10 @@ interface NestedExecuteInput {
   readonly [key: string]: unknown;
 }
 
-/** Presentation for a nested Code Mode call on the Executed rail: the tool
- *  name as called, plus a `[key=value, ...]` summary of primitive input fields
- *  only. Objects and arrays are omitted; an input with no primitive fields
- *  yields an empty detail. Shared by the live projector and the historical
- *  reconstruction so the two paths cannot drift. */
-export function nestedExecutePresentation(name: string, input: NestedExecuteInput | undefined): ToolEntry["presentation"] {
+/** Only namespaced external tools need a generic input summary. Native calls
+ *  keep their normal file paths, edit details and shell summaries. */
+export function nestedExecutePresentation(name: string, input: NestedExecuteInput | undefined): ToolEntry["presentation"] | undefined {
+  if (!name.includes(".")) return undefined;
   const details = input
     ? Object.entries(input)
       .filter((entry): entry is [string, string | number | boolean] => {

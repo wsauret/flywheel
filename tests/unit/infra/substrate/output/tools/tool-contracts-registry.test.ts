@@ -62,7 +62,9 @@ describe("workflow call sentences", () => {
     ["process", { action: "read_output", process_id: "bash-bg-1" }, "Read", "output of bash-bg-1"],
     ["web", { search_query: [{ q: "dbt unit tests" }] }, "Searched", "dbt unit tests"],
     ["web", { open: [{ ref_id: "https://docs.example.com/guide?x=1" }] }, "Opened", "docs.example.com/guide"],
+    // A call recorded before the script moved to `input`.
     ["code", { source: "const issue = await tools.linear.get_issue({ id: 'PD-1' })" }, "Ran", "code calling linear.get_issue"],
+    ["code", { input: "const [file, listing] = await Promise.all([tools.read({ path: 'a' }), tools.bash({ command: 'ls' })]); await tools.linear.get_issue({ id: file })" }, "Ran", "code calling read, bash, linear.get_issue"],
     ["mcp__example__lookup", {}, "Called", "example.lookup"],
     ["linear.get_issue", { id: "PD-463" }, "Called", "linear.get_issue PD-463"],
     ["groundcover.query_logs", { tenant_uuid: "cb2c482a-2e2e-473e-afb3-5491fd9aa264", query: "service:zones" }, "Called", "groundcover.query_logs service:zones"],

@@ -26,7 +26,7 @@ import { decodeTextSnapshot, readTextWindows } from "./read-text-windows.js";
 import { formatFileMap, generateFileMap, lookupSymbol } from "./structural-map.js";
 import { renderStructuralSummary, summarizeStructure } from "./structural-summary.js";
 import { detectTreeSitterLanguage } from "./tree-sitter-code.js";
-import type { DispatchedToolContext, RuntimeTool, RuntimeToolInput, ToolContext, ToolResult } from "../types.js";
+import { textCodeModeOutput, type DispatchedToolContext, type RuntimeTool, type RuntimeToolInput, type ToolContext, type ToolResult } from "../types.js";
 import type { CapabilityCheck } from "../../../../infra/definitions/capability-text.js";
 
 const log = Log.create({ service: "agent-read" });
@@ -641,6 +641,8 @@ function createReadDefinition(options?: ReadDefinitionOptions): RuntimeTool {
       { ...READ_INPUT_SCHEMA, properties: { ...READ_INPUT_SCHEMA.properties, path: { anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] } } },
       { ...searchDefinition.inputSchema, required: ["path", "pattern"] },
     ] },
+    codeMode: "shared",
+    codeModeOutput: textCodeModeOutput,
     isConcurrencySafe: true,
     async prepareAdmission(input, context, signal) {
       signal?.throwIfAborted();

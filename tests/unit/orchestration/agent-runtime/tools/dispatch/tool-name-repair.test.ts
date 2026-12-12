@@ -55,6 +55,14 @@ describe("repairToolName", () => {
     expect(repairToolName("wrte_file", tools)).toBe("write_file");
   });
 
+  it("never repairs a missing external tool into a local file change or the reverse", () => {
+    const mixed = toolMap("write", "apply_patch", "x.search");
+    expect(repairToolName("x.write", mixed)).toBeNull();
+    expect(repairToolName("db.apply_patch", mixed)).toBeNull();
+    expect(repairToolName("search", mixed)).toBeNull();
+    expect(repairToolName("x.serch", mixed)).toBe("x.search");
+  });
+
   it("rejects ambiguous fuzzy matches and distant names", () => {
     // Equidistant between two valid names: must NOT pick one arbitrarily.
     const ambiguous = toolMap("tool_ab", "tool_ba");

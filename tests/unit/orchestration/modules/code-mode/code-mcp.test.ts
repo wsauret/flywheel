@@ -37,7 +37,9 @@ function plan(mcp: McpPorts | undefined) {
   });
 }
 
-async function execute(mcp: McpPorts) {
+/** The planned `code` tool of one request over `mcp`, with the request's real admission and a context that records
+ *  nested output. */
+async function codeRequest(mcp: McpPorts) {
   const planned = await plan(mcp);
   const code = planned.tools.get("code");
   if (code === undefined) throw new Error("missing code tool");
@@ -56,6 +58,11 @@ async function execute(mcp: McpPorts) {
     executionAdmission: surface.executionAdmission,
     publisher: { input: () => {}, validation: () => {}, output: (_call, value) => output.push(value), result: () => {} },
   });
+  return { planned, code, context, output };
+}
+
+async function execute(mcp: McpPorts) {
+  const { planned, code, context, output } = await codeRequest(mcp);
   const discovery = await code.execute({ source: 'return searchCatalog({ namespace: "work", query: "lookup" })' }, context);
   const discovered: { items: { path: string; signature: string }[] } = JSON.parse(String(discovery.content));
   expect(discovered.items).toHaveLength(1);
@@ -71,10 +78,18 @@ describe("code namespaced MCP", () => {
     expect(planned.tools.has("code")).toBe(true);
     expect(planned.registrationIdentities.get("work.lookup")).toBe("code");
     expect(planned.eligibleTools.get("work.lookup")?.isConcurrencySafe).toBe(true);
-    expect(planned.tools.get("code")?.contract?.()).toContain("## Namespaces\n\n- work");
-    expect(planned.tools.get("code")?.contract?.()).not.toContain("tools.work.lookup");
+    expect(planned.tools.get("code")?.description).toEndWith("## Namespaces\n\n- work");
+    expect(planned.tools.get("code")?.description).not.toContain("tools.work.lookup");
     expect(JSON.parse(String(result.content))).toEqual({ outcome: "ok", content: "mcp-result" });
     expect(output).toContain("1/2 working");
+  });
+
+  it("calls a direct tool and a server named like it from one script, each reaching its own tool", async () => {
+    const named: McpPorts = { ...ports(), servers: () => ["read"], tools: () => [{ ...hit, server: "read" }] };
+    const { planned, code, context } = await codeRequest(named);
+    expect(planned.omitted.filter(({ name }) => name.startsWith("tools.read"))).toEqual([]);
+    const result = await code.execute({ input: 'const own = await tools.read({ path: "package.json" }); const external = await tools.read.lookup({}); return { own: own.includes(\'"name"\'), external, found: searchCatalog({ namespace: "read" }).items.map((item) => item.path) }' }, context);
+    expect(JSON.parse(String(result.content))).toEqual({ own: true, external: { outcome: "ok", content: "mcp-result" }, found: ["tools.read.lookup"] });
   });
 
   it("exposes server tools only while the MCP runtime is present", async () => {
@@ -100,7 +115,7 @@ describe("code namespaced MCP", () => {
     const contract = async () => {
       const before = reads;
       const planned = await planToolExposure({ kernel: testKernelToolDeps({ userDataRoot: process.cwd() }), modules: composeModuleRuntimes([["mcp", mcp], ["code-mode", code]]) });
-      return { text: planned.tools.get("code")?.contract?.(), reads: reads - before };
+      return { text: planned.tools.get("code")?.description, reads: reads - before };
     };
     const first = await contract();
     const held = await contract();

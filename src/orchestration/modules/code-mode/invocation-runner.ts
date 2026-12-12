@@ -7,8 +7,9 @@ import type { NestedToolDispatchBatch } from "../../agent-runtime/tools/dispatch
 import { boundedStringCodeModeOutput, type CreateNestedToolDispatchBatch, type ToolContext, type ToolResult } from "../../agent-runtime/tools/types.js"
 import type { CodeModeToolSet } from "./descriptors.js"
 import { GuestMessageSchema, type CallReply, type GuestMessage, type HostMessage } from "./invocation-protocol.js"
+import { parseCodemodeSource } from "./script/source.js"
 import type { CodeModeLimits } from "./limits.js"
-import { formatCodeModeResult, type CodeModeResult } from "./result-format.js"
+import { codeModeSections, diagnosticText, sectionsText, type CodeModeResult, type CodeModeSections } from "./result-format.js"
 import type { InvocationWorker, InvocationWorkerPool, RetireReason } from "./worker-pool.js"
 
 /** One admitted call of the `code` tool, pinned to its request. */
@@ -33,15 +34,77 @@ const heldRevisions = new WeakMap<InvocationWorker, string>()
 
 type ImagePart = Extract<LlmToolOutputPart, { type: "image" }>
 type Ended =
-  | { readonly kind: "result"; readonly outcome: "ok" | "error"; readonly text: string; readonly ending: Extract<GuestMessage, { type: "result" }>["ending"] }
+  | { readonly kind: "result"; readonly outcome: "ok" | "error"; readonly sections: CodeModeSections; readonly ending: Extract<GuestMessage, { type: "result" }>["ending"] }
   | { readonly kind: "failed"; readonly message: string }
   | { readonly kind: "timeout" }
   | { readonly kind: "interrupted" }
 
-/** How an invocation ended, with the nested calls that still ran at that moment. */
+/** How an invocation ended, with the nested calls that still ran and the
+ *  ones that had settled, as `name (outcome)`, at that moment. */
 interface Ending {
   readonly ended: Ended
   readonly running: ReadonlyArray<string>
+  readonly settled: ReadonlyArray<string>
+}
+
+/** A script's options apply within the host's own bounds: the deadline can
+ *  only shorten, and the output budget has a ceiling. A malformed options
+ *  line is the model's text for a script that did not start. */
+function scriptOptions(source: string, limits: CodeModeLimits): { readonly code: string; readonly timeoutMs: number; readonly outputTokens: number } | { readonly refusal: string } {
+  try {
+    const { code, options } = parseCodemodeSource(source)
+    return {
+      code,
+      timeoutMs: Math.min(options.timeoutMs ?? limits.timeoutMs, limits.timeoutMs),
+      outputTokens: Math.min(options.maxOutputTokens ?? limits.defaultOutputTokens, limits.maxOutputTokens),
+    }
+  } catch (error) {
+    return { refusal: `${errorMessage(error)}\n\nThe script did not start.` }
+  }
+}
+
+const CHARS_PER_TOKEN = 4
+
+/** The start and the end of `text` within `maxChars`, around a mark that
+ *  counts what it left out, or `text` itself when it fits. */
+function cutMiddle(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text
+  // A cut never splits a surrogate pair.
+  let headEnd = Math.floor(maxChars / 2)
+  if (/[\uD800-\uDBFF]/.test(text[headEnd - 1] ?? "")) headEnd--
+  let tailStart = text.length - (maxChars - Math.floor(maxChars / 2))
+  if (/[\uDC00-\uDFFF]/.test(text[tailStart] ?? "")) tailStart++
+  return `${text.slice(0, headEnd)}…${Math.ceil((tailStart - headEnd) / CHARS_PER_TOKEN)} tokens truncated…${text.slice(tailStart)}`
+}
+
+/** The model text of one ending. A failed program keeps the effects of the
+ *  calls it completed, so the text names them before the model decides what
+ *  to run again, and it names every call still running, whose request may
+ *  already have reached its server (ARCH-TOOLS-050). The program's selected
+ *  output, its output items and logs, stays within its output budget, and the
+ *  diagnostics (the error, the warnings, and those calls) within their own
+ *  bound, so a small budget never hides them. While both fit, the text reads
+ *  output, error, warnings, logs, calls; otherwise the cut output comes first
+ *  under the truncation header, and the whole text is the payload that the
+ *  tool-output boundary saves and names. */
+function resultText(sections: CodeModeSections, calls: Pick<Ending, "running" | "settled">, outcome: ToolResult["outcome"], budget: { readonly outputTokens: number; readonly diagnosticTokens: number }): Pick<ToolResult, "fullContent"> & { readonly text: string } {
+  const completed = outcome !== "ok" && calls.settled.length > 0 ? `Tool calls made before the failure (they are not undone): ${calls.settled.join(", ")}` : undefined
+  const running = calls.running.length > 0 ? `Calls still running when the program ended, whose effects may have completed: ${calls.running.join(", ")}. Check their effects before you run them again.` : undefined
+  const withCalls = (text: string): string => {
+    const reported = completed === undefined ? text : text === "" ? completed : `${text}\n\n${completed}`
+    return running === undefined ? reported : reported === "" ? running : `${reported}\n${running}`
+  }
+  const whole = withCalls(sectionsText(sections))
+  const selected = [sections.output, sections.logs].filter((part) => part !== undefined).join("\n\n")
+  const diagnostics = withCalls(diagnosticText(sections))
+  const outputChars = budget.outputTokens * CHARS_PER_TOKEN
+  const diagnosticChars = budget.diagnosticTokens * CHARS_PER_TOKEN
+  if (selected.length <= outputChars && diagnostics.length <= diagnosticChars) return { text: whole }
+  const kept = [cutMiddle(selected, outputChars), cutMiddle(diagnostics, diagnosticChars)].filter((part) => part !== "").join("\n\n")
+  return {
+    text: `Warning: truncated output (original token count: ${Math.ceil(whole.length / CHARS_PER_TOKEN)})\nTotal output lines: ${whole.split("\n").length}\n\n${kept}`,
+    fullContent: whole,
+  }
 }
 
 /** What happens to the Worker of an invocation that ended this way. Only a
@@ -52,10 +115,14 @@ function verdictOf(ended: Ended): "reuse" | RetireReason {
 }
 
 /** Mirrors the guest's retained console and publishes it with the nested
- *  input previews the host's batch reports, on one trailing timer. */
+ *  input previews the host's batch reports, on one trailing timer. It also
+ *  keeps the guest's retained `text()` items, which it never publishes, for
+ *  an ending the host reports itself. */
 function createLogMirror(context: ToolContext, limits: CodeModeLimits) {
   const consoleLines: string[] = []
   let dropped: string | undefined
+  const texts: string[] = []
+  let droppedTexts: string | undefined
   const nestedRows: { readonly consolePosition: number; readonly text: string }[] = []
   let nestedBytes = 0
   let omittedNestedRows = 0
@@ -63,13 +130,13 @@ function createLogMirror(context: ToolContext, limits: CodeModeLimits) {
   let closed = false
   let timer: ReturnType<typeof setTimeout> | undefined
 
-  const snapshot = (): Pick<CodeModeResult, "logs" | "truncated"> => dropped !== undefined
+  const consoleSnapshot = (): Pick<CodeModeResult, "logs" | "truncated"> => dropped !== undefined
     ? { logs: [...consoleLines, dropped], truncated: true }
     : consoleLines.length > 0 ? { logs: [...consoleLines] } : {}
   const flush = (): void => {
     if (!dirty) return
     dirty = false
-    const current = snapshot()
+    const current = consoleSnapshot()
     // Nested delimiters must never complete a console key or change its cut boundary.
     const redacted = redactSecretEntries(current.logs ?? [], current.truncated ? "prefix" : "complete")
     const lines: string[] = []
@@ -91,7 +158,14 @@ function createLogMirror(context: ToolContext, limits: CodeModeLimits) {
     timer = undefined
   }
   return {
-    snapshot,
+    snapshot: (): Pick<CodeModeResult, "texts" | "logs" | "truncated"> => ({
+      ...texts.length > 0 || droppedTexts !== undefined ? { texts: droppedTexts === undefined ? [...texts] : [...texts, droppedTexts] } : {},
+      ...consoleSnapshot(),
+    }),
+    receiveTexts(lines: readonly string[], marker: string | undefined): void {
+      texts.push(...lines)
+      droppedTexts = marker ?? droppedTexts
+    },
     receive(lines: readonly string[], marker: string | undefined): void {
       if (closed) return
       consoleLines.push(...lines)
@@ -135,10 +209,13 @@ type LogMirror = ReturnType<typeof createLogMirror>
 /** Answers the guest's calls through the nested batch and accounts their
  *  results. The bridge encodes what the batch's dispatcher resolved and never
  *  resolves a name itself: a name that resolved to no tool of this
- *  invocation's callable map is `unresolved`. An abort of `signal` ends the
- *  invocation like any other ending, so the result still names the nested
+ *  invocation's callable map is `unresolved`. A tool whose encoding states how
+ *  the script receives it resolves to its value or rejects; any other tool
+ *  resolves to the `{ outcome, content }` envelope, and only such a tool's
+ *  images reach the code result, which is the one way it shows them. An abort of `signal` ends
+ *  the invocation like any other ending, so the result still names the nested
  *  calls that it leaves running. */
-function attachBridge(worker: InvocationWorker, signal: AbortSignal | undefined, batch: NestedToolDispatchBatch, logs: LogMirror, limits: CodeModeLimits, end: (ended: Ended) => void) {
+function attachBridge(worker: InvocationWorker, signal: AbortSignal | undefined, batch: NestedToolDispatchBatch, logs: LogMirror, limits: CodeModeLimits, settled: string[], end: (ended: Ended) => void) {
   let closed = false
   let callIndex = 0
   let acceptedBytes = 0
@@ -154,18 +231,26 @@ function attachBridge(worker: InvocationWorker, signal: AbortSignal | undefined,
   const call = (id: number, name: string, input: unknown): void => {
     const index = callIndex++
     void Effect.runPromise(batch.execute(name, input)).then(({ result, tool }) => {
+      if (tool !== undefined) settled.push(`${tool.name} (${result.outcome})`)
       if (closed) return
       if (tool === undefined) return reply(id, { kind: "unresolved" })
       const encoded = (tool.codeModeOutput ?? boundedStringCodeModeOutput).encode(result)
-      const images = typeof result.content === "string" ? [] : result.content.flatMap((part) => part.type === "image" ? [part] : [])
+      const images = encoded.script !== undefined || typeof result.content === "string" ? [] : result.content.flatMap((part) => part.type === "image" ? [part] : [])
       const bytes = Buffer.byteLength(encoded.content, "utf8") + images.reduce((total, image) => total + Buffer.byteLength(image.data, "utf8"), 0)
       if (acceptedBytes + bytes > limits.maxAggregateResultBytes) {
         return reply(id, { kind: "refused", message: `Nested tool results exceeded the ${limits.maxAggregateResultBytes}-byte aggregate limit. Process fewer or smaller results.` })
       }
       acceptedBytes += bytes
-      if (images.length > 0) collected.push({ index, images })
-      reply(id, { kind: "ok", outcome: encoded.outcome, content: encoded.content })
-    }, (error: unknown) => reply(id, { kind: "refused", message: `Tool '${name}' failed: ${errorMessage(error)}` }))
+      if (encoded.script === undefined) {
+        if (images.length > 0) collected.push({ index, images })
+        return reply(id, { kind: "ok", outcome: encoded.outcome, content: encoded.content })
+      }
+      if (encoded.script === "reject") return reply(id, { kind: "refused", message: encoded.content || `Tool '${tool.name}' failed.` })
+      reply(id, { kind: "value", content: encoded.content, json: encoded.script === "json" })
+    }, (error: unknown) => {
+      settled.push(`${name} (error)`)
+      reply(id, { kind: "refused", message: `Tool '${name}' failed: ${errorMessage(error)}` })
+    })
   }
   const onMessage = (event: MessageEvent): void => {
     if (closed) return
@@ -173,9 +258,10 @@ function attachBridge(worker: InvocationWorker, signal: AbortSignal | undefined,
     if (Exit.isFailure(decoded)) return end({ kind: "failed", message: "Code runtime failed: it sent a malformed message." })
     const message = decoded.value
     if (message.type === "log") return logs.receive(message.lines, message.dropped)
+    if (message.type === "text") return logs.receiveTexts(message.lines, message.dropped)
     if (message.type === "call") return call(message.id, message.name, message.input)
     if (message.type === "ready") return end({ kind: "failed", message: "Code runtime failed: it reported a reset that no one requested." })
-    end({ kind: "result", outcome: message.outcome, text: message.text, ending: message.ending })
+    end({ kind: "result", outcome: message.outcome, sections: message.sections, ending: message.ending })
   }
   const onError = (event: ErrorEvent): void => end({ kind: "failed", message: `Code runtime failed: ${event.message || "it reported no cause"}` })
   const onClose = (): void => end({ kind: "failed", message: "Code runtime failed: its Worker ended before it answered." })
@@ -198,8 +284,10 @@ function attachBridge(worker: InvocationWorker, signal: AbortSignal | undefined,
   }
 }
 
-function failure(kind: "ExecutionFailure" | "TimeoutExceeded", message: string, logs: LogMirror): string {
-  return formatCodeModeResult({ ok: false, error: { kind, message }, ...logs.snapshot() })
+/** The sections of an ending that the host reports itself: the program's output and logs as the host retained them,
+ *  and the failure. */
+function failure(kind: "ExecutionFailure" | "TimeoutExceeded", message: string, logs: LogMirror): CodeModeSections {
+  return codeModeSections({ ok: false, error: { kind, message }, ...logs.snapshot() })
 }
 
 /** Runs one admitted invocation on a leased pool Worker. The scope acquires
@@ -212,6 +300,11 @@ function failure(kind: "ExecutionFailure" | "TimeoutExceeded", message: string, 
  *  owner, so no exit path can settle before its join. */
 export function runInvocation(invocation: CodeModeInvocation, context: ToolContext, owner: InvocationOwner): Effect.Effect<ToolResult> {
   const { limits } = owner
+  const options = scriptOptions(invocation.source, limits)
+  if ("refusal" in options) {
+    const { text, ...recovery } = resultText({ failure: redactSecrets(options.refusal) }, { running: [], settled: [] }, "error", { outputTokens: limits.defaultOutputTokens, diagnosticTokens: limits.maxDiagnosticTokens })
+    return Effect.succeed<ToolResult>({ outcome: "error", content: text, ...recovery })
+  }
   return Effect.scoped(Effect.gen(function* () {
     const logs = yield* Effect.acquireRelease(Effect.sync(() => createLogMirror(context, limits)), (mirror) => Effect.sync(() => mirror.close()))
     const batch = yield* Effect.acquireRelease(Effect.sync(() => invocation.createBatch({
@@ -228,26 +321,28 @@ export function runInvocation(invocation: CodeModeInvocation, context: ToolConte
       (lease, exit) => Effect.promise(() => lease.release(Exit.isSuccess(exit) ? verdict : Exit.hasInterrupts(exit) ? "interrupted" : "failed")),
     ))
     if (Exit.isFailure(leased)) {
-      return { outcome: "error", content: failure("ExecutionFailure", `Code runtime could not start: ${errorMessage(Cause.squash(leased.cause))}`, logs) }
+      return { outcome: "error", content: sectionsText(failure("ExecutionFailure", `Code runtime could not start: ${errorMessage(Cause.squash(leased.cause))}`, logs)) }
     }
     const { worker } = leased.value
     // The first ending wins. Each records the calls still running as it
     // happens, before the abort that ends them can settle them.
     const finished = Promise.withResolvers<Ending>()
-    const end = (ended: Ended): void => finished.resolve({ ended, running: batch.unsettled() })
+    const settled: string[] = []
+    const endingOf = (ended: Ended): Ending => ({ ended, running: batch.unsettled(), settled: [...settled] })
+    const end = (ended: Ended): void => finished.resolve(endingOf(ended))
     const bridge = yield* Effect.acquireRelease(
-      Effect.sync(() => attachBridge(worker, context.signal, batch, logs, limits, end)),
+      Effect.sync(() => attachBridge(worker, context.signal, batch, logs, limits, settled, end)),
       (attached) => Effect.sync(() => attached.detach()),
     )
-    const { maxToolCalls, maxLogBytes, maxHeapDeltaBytes, heapSampleMs } = limits
+    const { maxToolCalls, maxLogBytes, maxTextBytes, maxHeapDeltaBytes, heapSampleMs } = limits
     const { revision, descriptors } = invocation.tools
     const held = revision !== undefined && heldRevisions.get(worker) === revision
     const start: HostMessage = {
       type: "start",
-      source: invocation.source,
+      source: options.code,
       ...(revision === undefined ? {} : { revision }),
       ...(held ? {} : { descriptors }),
-      limits: { maxToolCalls, maxLogBytes, maxHeapDeltaBytes, heapSampleMs },
+      limits: { maxToolCalls, maxLogBytes, maxTextBytes, maxHeapDeltaBytes, heapSampleMs },
       bash: context.capabilities?.("bash") === true,
     }
     // A descriptor schema that cannot be cloned fails this invocation only.
@@ -258,25 +353,26 @@ export function runInvocation(invocation: CodeModeInvocation, context: ToolConte
     else if (revision !== undefined && !held) heldRevisions.set(worker, revision)
     // The one deadline starts once the program is handed over, so queued time
     // never counts and a Worker that never starts is still bounded.
-    const { ended, running } = yield* Effect.promise(() => finished.promise).pipe(Effect.timeoutOrElse({
-      duration: limits.timeoutMs,
-      orElse: () => Effect.sync((): Ending => ({ ended: { kind: "timeout" }, running: batch.unsettled() })),
+    const finish = yield* Effect.promise(() => finished.promise).pipe(Effect.timeoutOrElse({
+      duration: options.timeoutMs,
+      orElse: () => Effect.sync(() => endingOf({ kind: "timeout" })),
     }))
+    const { ended } = finish
     verdict = verdictOf(ended)
-    const ending = ended.kind === "result"
-      ? ended.text
+    const outcome = ended.kind === "result" ? ended.outcome : ended.kind === "interrupted" ? "interrupted" : "error"
+    // A program that the heap watchdog stopped, or whose runtime crashed, has
+    // no result of its own, so its output and logs are what the host retained.
+    const sections = ended.kind === "result"
+      ? ended.ending === "returned" ? ended.sections : failure("ExecutionFailure", ended.sections.failure ?? "", logs)
       : ended.kind === "timeout"
-        ? failure("TimeoutExceeded", `Execution timed out after ${limits.timeoutMs}ms.`, logs)
+        ? failure("TimeoutExceeded", `Execution timed out after ${options.timeoutMs}ms.`, logs)
         : failure("ExecutionFailure", ended.kind === "interrupted" ? "Execution was interrupted by the user." : ended.message, logs)
-    // The scope release interrupts these calls, but a request may already
-    // have reached its server, so every ending names them (ARCH-TOOLS-050).
-    const text = running.length === 0
-      ? ending
-      : `${ending}\nCalls still running when the program ended, whose effects may have completed: ${running.join(", ")}. Check their effects before you run them again.`
+    const { text, ...recovery } = resultText(sections, finish, outcome, { outputTokens: options.outputTokens, diagnosticTokens: limits.maxDiagnosticTokens })
     const images = bridge.images()
     return {
-      outcome: ended.kind === "result" ? ended.outcome : ended.kind === "interrupted" ? "interrupted" : "error",
+      outcome,
       content: images.length === 0 ? text : [{ type: "text", text }, ...images],
+      ...recovery,
     } satisfies ToolResult
   }))
 }

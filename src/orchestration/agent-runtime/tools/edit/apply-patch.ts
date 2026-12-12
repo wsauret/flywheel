@@ -8,7 +8,7 @@ import { boundedMutationReport, publishToolFileEdits } from "./file-edit-tool-ad
 import { lineRangeOfByteSpans } from "../files/file-read-ledger.js";
 import { MAX_FILE_EDIT_BYTES, RetainedFileEditAuthority } from "../file-edits/retained-file-edit-host.js";
 import { resolveToolPath, sessionPathInput } from "../files/tool-paths.js";
-import type { RuntimeTool, RuntimeToolInput, ToolContext, ToolResult } from "../types.js";
+import { textCodeModeOutput, type RuntimeTool, type RuntimeToolInput, type ToolContext, type ToolResult } from "../types.js";
 
 /** The Codex V4A envelope, in the Lark form OpenAI custom tools constrain generation with. */
 const APPLY_PATCH_LARK_GRAMMAR = `start: begin_patch hunk+ end_patch
@@ -92,6 +92,8 @@ export const applyPatchDefinition: RuntimeTool = {
     functionDescription: "The `apply_patch` tool can be used to edit files. Put the whole patch envelope, from *** Begin Patch through *** End Patch, in the `input` string. The result carries the diff hunks that landed; do not re-read a file after a successful patch.",
   },
   validatesOwnInput: true,
+  codeMode: "shared",
+  codeModeOutput: textCodeModeOutput,
   isConcurrencySafe: false,
   prepareAdmission: async (input, context) => {
     const { executionCwd } = context;

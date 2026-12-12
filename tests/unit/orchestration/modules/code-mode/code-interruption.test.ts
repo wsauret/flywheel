@@ -169,7 +169,7 @@ describe("code tool interruption", () => {
       timeout: { openWorker: () => scriptedWorker(), limits: { timeoutMs: 5 } },
       "guest failure": {
         openWorker: () => scriptedWorker((message, worker) => {
-          if (message.type === "start") worker.send({ type: "result", outcome: "error", text: "Execution exceeded the 8-byte heap growth budget.", ending: "heap-limit" });
+          if (message.type === "start") worker.send({ type: "result", outcome: "error", sections: { failure: "Execution exceeded the 8-byte heap growth budget." }, ending: "heap-limit" });
         }),
         limits: {},
       },
@@ -253,13 +253,14 @@ describe("code tool interruption", () => {
     // execution timeout sits far beyond them: this test measures the watchdog,
     // never the timeout.
     const outer = run.tool.execute({
-      source: `const child = tools.slow({}); await Promise.resolve(); const held = []; for (let index = 0; index < 6; index++) { held.push(JSON.stringify("x".repeat(10 * 1024 * 1024))); await Promise.resolve(); } await child; return held.length`,
+      source: `text("kept item"); console.log("kept line"); const child = tools.slow({}); await Promise.resolve(); const held = []; for (let index = 0; index < 6; index++) { held.push(JSON.stringify("x".repeat(10 * 1024 * 1024))); await Promise.resolve(); } await child; return held.length`,
     }, run.context);
     await started.promise;
     const result = await outer;
     await observedAbort.promise;
     expect(result.outcome).toBe("error");
-    expect(result.content).toBe(`Execution exceeded the 8388608-byte heap growth budget. ${advice}\nCalls still running when the program ended, whose effects may have completed: slow. Check their effects before you run them again.`);
+    // The output and logs written before the overrun are the ones the host retained.
+    expect(result.content).toBe(`kept item\n\nScript error:\nExecution exceeded the 8388608-byte heap growth budget. ${advice}\n\nLogs:\nkept line\nCalls still running when the program ended, whose effects may have completed: slow. Check their effects before you run them again.`);
     expect(run.terminals).toEqual(["interrupted"]);
   });
 

@@ -14,19 +14,25 @@ const Descriptor = Schema.Struct({
   path: Schema.Array(Schema.String),
   description: Schema.String,
   inputSchema: Schema.declare(isJsonSchema),
+  direct: Schema.optionalKey(Schema.Literal(true)),
 })
 
 /** The bounds the guest enforces itself. Time is the host's alone. */
 const GuestLimits = Schema.Struct({
   maxToolCalls: Schema.Number,
   maxLogBytes: Schema.Number,
+  maxTextBytes: Schema.Number,
   maxHeapDeltaBytes: Schema.Number,
   heapSampleMs: Schema.Number,
 })
 
 const CallReplySchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("ok"), outcome: Schema.Literals(TOOL_OUTCOME_VALUES), content: Schema.String }),
+  /** The call rejects in the script with `message` as its error text. */
   Schema.Struct({ kind: Schema.Literal("refused"), message: Schema.String }),
+  /** A direct tool's call resolves to its value itself, not to the `{ outcome, content }` envelope of a code-only
+   *  tool: its text, or the JSON document in `content` when `json`. */
+  Schema.Struct({ kind: Schema.Literal("value"), content: Schema.String, json: Schema.Boolean }),
   /** The dispatcher resolved the name to no tool of the callable map, so the
    *  guest answers with its interpreter's own UnknownTool diagnostic. */
   Schema.Struct({ kind: Schema.Literal("unresolved") }),
@@ -59,13 +65,26 @@ export type HostMessage = typeof HostMessageSchema.Type
  *  heap watchdog stopped it, and `crashed` means the guest runtime failed. */
 const Ending = Schema.Literals(["returned", "heap-limit", "crashed"])
 
+const Sections = Schema.Struct({
+  output: Schema.optionalKey(Schema.String),
+  failure: Schema.optionalKey(Schema.String),
+  warnings: Schema.optionalKey(Schema.String),
+  logs: Schema.optionalKey(Schema.String),
+})
+
+const retained = <Type extends "log" | "text">(type: Type) =>
+  Schema.Struct({ type: Schema.Literal(type), lines: Schema.Array(Schema.String), dropped: Schema.optionalKey(Schema.String) })
+
 export const GuestMessageSchema = Schema.Union([
-  /** Console lines the guest newly retained, in order, and the current
-   *  drop marker once the retention budget has dropped a line. */
-  Schema.Struct({ type: Schema.Literal("log"), lines: Schema.Array(Schema.String), dropped: Schema.optionalKey(Schema.String) }),
+  /** Console lines (`log`) or `text()` items (`text`) the guest newly
+   *  retained, in order, and the current drop marker once the retention
+   *  budget has dropped one. The host keeps both for an ending it reports
+   *  itself, such as a timeout. */
+  retained("log"),
+  retained("text"),
   Schema.Struct({ type: Schema.Literal("call"), id: Schema.Number, name: Schema.String, input: Schema.Unknown }),
-  /** The final model text, already formatted and redacted. */
-  Schema.Struct({ type: Schema.Literal("result"), outcome: Schema.Literals(["ok", "error"]), text: Schema.String, ending: Ending }),
+  /** The program's redacted result sections, which the host assembles into the model text within the output budget. */
+  Schema.Struct({ type: Schema.Literal("result"), outcome: Schema.Literals(["ok", "error"]), sections: Sections, ending: Ending }),
   /** The reset finished. `heapBytes` is the collected heap that is now the
    *  baseline of the Worker's next invocation. */
   Schema.Struct({ type: Schema.Literal("ready"), heapBytes: Schema.Number }),

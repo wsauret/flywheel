@@ -40,8 +40,8 @@
               "For reading, searching, and changing files, the shell and the file tools are equal routes. Use the simpler one. Use `edit` or `write` when a shell edit is fragile: an exact or multi-line replacement, text that needs heavy quoting, or `sed` options that behave differently on macOS and Linux."
             ],
             "promptExamples": null,
-            "codeMode": null,
-            "codeModeOutput": null,
+            "codeMode": "shared",
+            "codeModeOutput": "bounded-string",
             "gateAdmission": null,
             "execution": {
               "mode": "foreground",
@@ -76,8 +76,8 @@
             "description": "Replace exact text in one existing file. Each edits[] entry's old_string must identify one match in the file as it was before this call, unless its replace_all is true; entries must not overlap. All entries apply together or none do.",
             "promptGuidelines": [],
             "promptExamples": null,
-            "codeMode": null,
-            "codeModeOutput": null,
+            "codeMode": "shared",
+            "codeModeOutput": "bounded-string",
             "gateAdmission": null,
             "execution": {
               "mode": "foreground",
@@ -115,8 +115,8 @@
               "Do not re-read files after a successful apply_patch; the call fails loudly when it did not apply."
             ],
             "promptExamples": "The whole input is one patch envelope. Each file is one hunk: Add File with every line prefixed by +, Delete File alone, or Update File with an optional Move to and one or more changes. A change starts at @@ (optionally followed by a nearby line for context), keeps unchanged lines prefixed by a space, removes lines with - and adds lines with +.\n\n*** Begin Patch\n*** Update File: src/example.py\n@@ def example():\n-    pass\n+    return 123\n*** Add File: docs/note.txt\n+first line\n+second line\n*** Delete File: old/stale.txt\n*** End Patch",
-            "codeMode": null,
-            "codeModeOutput": null,
+            "codeMode": "shared",
+            "codeModeOutput": "bounded-string",
             "gateAdmission": null,
             "execution": {
               "mode": "foreground",
@@ -151,8 +151,8 @@
             "description": "List file and directory paths, relative to cwd; directories end in '/'. Without pattern, lists one level. With pattern, finds matching paths recursively; narrow path and pattern first. Artifact and ignored directories are listed but not entered unless path names one. Use search for file contents.",
             "promptGuidelines": [],
             "promptExamples": null,
-            "codeMode": null,
-            "codeModeOutput": null,
+            "codeMode": "shared",
+            "codeModeOutput": "bounded-string",
             "gateAdmission": null,
             "execution": {
               "mode": "foreground",
@@ -187,8 +187,8 @@
             "description": "Read a file's contents; given a directory, read returns its entries. Each text line starts with its 1-based number and |, as in 42|const x = 1. Path suffixes select lines (path:5-16, path:50+20 for 20 lines from 50, path:5-16,960-973) or verbatim text without line numbers (path:raw); they combine, as in path:5-16:raw. Without a suffix or option, a read returns up to 2000 lines or one result's size limit from line 1, or a large code file as a structural summary that names the elided line ranges to re-read. Images (PNG, JPG, GIF, WebP) are returned as images.",
             "promptGuidelines": [],
             "promptExamples": null,
-            "codeMode": null,
-            "codeModeOutput": null,
+            "codeMode": "shared",
+            "codeModeOutput": "bounded-string",
             "gateAdmission": null,
             "execution": {
               "mode": "foreground",
@@ -223,8 +223,8 @@
             "description": "Search file contents with a regex. It searches ignored files, but a directory search does not enter artifact directories (.git, node_modules, dist, build, out, target, and similar), the runtime state directory, or directories that .gitignore excludes, unless path names one. A search stops with an error after 30 seconds of processing time or 120 seconds of waiting on file reads.",
             "promptGuidelines": [],
             "promptExamples": null,
-            "codeMode": null,
-            "codeModeOutput": null,
+            "codeMode": "shared",
+            "codeModeOutput": "bounded-string",
             "gateAdmission": null,
             "execution": {
               "mode": "foreground",
@@ -259,8 +259,8 @@
             "description": "Create a file or replace a whole existing file, including any parent directories. Replacement needs the file's current version, shown whole by the read tool or a shell command's output, or written by a file edit in this run; a search result or a partial view does not count. Use the file-editing tool to change part of a file. Never create documentation or README files unless asked.",
             "promptGuidelines": [],
             "promptExamples": null,
-            "codeMode": null,
-            "codeModeOutput": null,
+            "codeMode": "shared",
+            "codeModeOutput": "bounded-string",
             "gateAdmission": null,
             "execution": {
               "mode": "foreground",

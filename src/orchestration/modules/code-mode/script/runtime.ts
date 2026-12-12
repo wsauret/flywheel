@@ -3,13 +3,14 @@ import { Cause, Effect, Exit, Schema } from "effect"
 import { formatLocation, Host, HostFailure, Runtime, type Diagnostic } from "psychoscript/effect"
 import { isRecord } from "../../../../infra/guards/record.js"
 import type { CodeModeToolDescriptor } from "../descriptors.js"
-import type { CodeModeResult } from "../result-format.js"
+import { valueText, type CodeModeResult } from "../result-format.js"
 import { prepareToolCatalog, SearchInput } from "./tool-catalog.js"
 
 // The Flywheel layer over psychoscript: the `tools` namespace and the
-// `searchCatalog` global, the per-run tool-call budget, the failure kinds a
-// script sees, TypeScript input, and console retention. The interpreter owns
-// the language, its values, and console formatting.
+// `searchCatalog` and `text` globals, the per-run tool-call budget, the
+// failure kinds a script sees, TypeScript input, and console and `text()`
+// retention. The interpreter owns the language, its values, and console
+// formatting.
 
 /** The console lines that a run keeps, with the drop marker last once a line was dropped. */
 interface RetainedConsole {
@@ -17,11 +18,12 @@ interface RetainedConsole {
   readonly truncated?: true
 }
 
-/** The retained console of one run, as the stream sees it after each line. */
-export interface ConsoleLogView {
-  /** Lines kept so far, not counting the drop marker. */
+/** The retained console lines or `text()` items of one run, as the stream sees them after each one. */
+export interface RetainedView {
+  /** Entries kept so far, not counting the drop marker. */
   readonly retainedLineCount: number
-  readonly snapshot: () => RetainedConsole
+  /** What the run kept, with the drop marker last once an entry was dropped. */
+  readonly entries: () => ReadonlyArray<string>
 }
 
 export interface ScriptRuntimeOptions {
@@ -34,8 +36,12 @@ export interface ScriptRuntimeOptions {
   readonly maxToolCalls: number
   /** UTF-8 bytes of whole console lines kept for the result, one byte per line included. */
   readonly maxLogBytes: number
+  /** UTF-8 bytes of whole `text()` items kept for the result, one byte per item included. */
+  readonly maxTextBytes: number
   /** Sees every console line as the program writes it, also a dropped one, after the view counts it. */
-  readonly onLog?: (line: string, view: ConsoleLogView) => void
+  readonly onLog?: (line: string, view: RetainedView) => void
+  /** Sees every `text()` item as the program writes it, also a dropped one, after the view counts it. */
+  readonly onText?: (text: string, view: RetainedView) => void
 }
 
 /** Runs programs over one prepared tool surface. Each run starts from fresh
@@ -54,19 +60,23 @@ export const unknownTool = (name: string): HostFailure =>
 /** A tool call that the host refused, with the message the script sees. */
 export const toolFailure = (message: string): HostFailure => Host.fail("ToolFailure", message)
 
-class RetainedLogs {
+/** A whole-entry prefix of what a run writes, within a byte budget. */
+class RetainedPrefix {
   readonly #maxBytes: number
+  /** What a dropped entry is, such as "console lines", for the drop marker. */
+  readonly #noun: string
   readonly #lines: string[] = []
   #retainedBytes = 0
   #droppedLines = 0
-  readonly view: ConsoleLogView
+  readonly view: RetainedView
 
-  constructor(maxBytes: number) {
+  constructor(maxBytes: number, noun: string) {
     this.#maxBytes = maxBytes
+    this.#noun = noun
     const lines = this.#lines
     this.view = Object.freeze({
       get retainedLineCount() { return lines.length },
-      snapshot: () => this.snapshot(),
+      entries: () => this.entries(),
     })
   }
 
@@ -85,15 +95,21 @@ class RetainedLogs {
     this.#lines.push(line)
   }
 
-  snapshot(): RetainedConsole {
-    if (this.#droppedLines > 0) {
-      return {
-        logs: [...this.#lines, `[${this.#droppedLines} more console lines dropped after the ${this.#maxBytes}-byte retention budget]`],
-        truncated: true,
-      }
-    }
-    return this.#lines.length > 0 ? { logs: [...this.#lines] } : {}
+  get truncated(): boolean {
+    return this.#droppedLines > 0
   }
+
+  entries(): string[] {
+    return this.#droppedLines > 0
+      ? [...this.#lines, `[${this.#droppedLines} more ${this.#noun} dropped after the ${this.#maxBytes}-byte retention budget]`]
+      : [...this.#lines]
+  }
+}
+
+function retainedConsole(logs: RetainedPrefix): RetainedConsole {
+  if (logs.truncated) return { logs: logs.entries(), truncated: true }
+  const lines = logs.entries()
+  return lines.length > 0 ? { logs: lines } : {}
 }
 
 // The interpreter parses JavaScript. amaro strips TypeScript in place, so
@@ -178,7 +194,7 @@ function invalidDataValue(error: Diagnostic): Diagnostic {
 }
 
 export function makeScriptRuntime(options: ScriptRuntimeOptions): ScriptRuntime {
-  const { maxToolCalls, maxLogBytes } = options
+  const { maxToolCalls, maxLogBytes, maxTextBytes } = options
   const root = toolTrie(options.descriptors)
   const catalog = prepareToolCatalog(options.descriptors)
 
@@ -235,18 +251,29 @@ export function makeScriptRuntime(options: ScriptRuntimeOptions): ScriptRuntime 
     execute: (source) => Effect.suspend(() => {
       const stripped = stripTypes(source)
       if (!stripped.ok) return Effect.succeed<CodeModeResult>({ ok: false, error: stripped.error })
-      const logs = new RetainedLogs(maxLogBytes)
+      const logs = new RetainedPrefix(maxLogBytes, "console lines")
+      const texts = new RetainedPrefix(maxTextBytes, "text() items")
       const runtime = Runtime.make({
-        globals,
+        globals: () => ({
+          ...globals(),
+          // One output item: a string as is, any other value as compact JSON.
+          text: Host.fn((args) => {
+            const text = valueText(args[0])
+            texts.append(text)
+            options.onText?.(text, texts.view)
+            return undefined
+          }),
+        }),
         onLog: (line) => {
           logs.append(line)
           options.onLog?.(line, logs.view)
         },
       })
+      const written = (): Pick<CodeModeResult, "texts"> => texts.view.retainedLineCount > 0 || texts.truncated ? { texts: texts.entries() } : {}
       // The patched console holds no line, so the engine result carries no logs; the retention view supplies them.
       return runtime.execute(stripped.code).pipe(Effect.map((result): CodeModeResult => result.ok
-        ? { ok: true, value: result.value, ...(result.warnings === undefined ? {} : { warnings: result.warnings }), ...logs.snapshot() }
-        : { ok: false, error: invalidDataValue(result.error), ...logs.snapshot() }))
+        ? { ok: true, value: result.value, ...written(), ...(result.warnings === undefined ? {} : { warnings: result.warnings }), ...retainedConsole(logs) }
+        : { ok: false, error: invalidDataValue(result.error), ...written(), ...retainedConsole(logs) }))
     }),
   }
 }
