@@ -399,11 +399,13 @@ describe("a terminal paired with another machine", () => {
       installRelease: async (_account, version) => { order.push(`install ${version}`); return { command: ["/account/bin/flywheel-0.3.0"], env: {} } },
       handoffSeams: {
         env: { PATH: "/usr/bin" },
-        leaveTerminal: async () => ({ state: undefined, resume: async () => {}, destroy: async () => {} }),
+        leaveTerminal: async () => ({ state: undefined, resume: async () => {}, destroy: async () => {}, cede: () => () => {} }),
+        // Replacement and exit never return; the test ends the follow by throwing.
         replace: (command, successorEnv) => {
           order.push(`become ${command.join(" ")} with ${successorEnv[REMOTE_HANDOFF_ENV]}`)
           throw new Error("replaced")
         },
+        exit: () => { throw new Error("replaced") },
       },
     }
   }
@@ -413,10 +415,12 @@ describe("a terminal paired with another machine", () => {
     const home = accountHome()
     const boundaries = remoteBoundaries(order, {}, home, { kind: "install", version: "0.3.0", machine: "box", handoff: "runtime-1.placement-1" })
     const write = spyOn(process.stdout, "write").mockImplementation(() => true)
+    const writeError = spyOn(process.stderr, "write").mockImplementation(() => true)
     try {
       await expect(prepareCliStartup({ kind: "run", args: [], remote: true }, boundaries)).rejects.toThrow("replaced")
     } finally {
       write.mockRestore()
+      writeError.mockRestore()
     }
     expect(order).toEqual([`live build registered ${join(home, ".flywheel")}`, "install 0.3.0", "live build withdrawn", "become /account/bin/flywheel-0.3.0 --remote with runtime-1.placement-1"])
   })

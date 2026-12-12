@@ -16,6 +16,7 @@ import { REMOTE_HANDOFF_ENV, type RemoteAttach, type TerminalRemoteChoice, type 
 import { RUNTIME_PROTOCOL_VERSION } from "../../protocol/runtime-liveness.js"
 import { hasHeadlessFlag, isHeadlessChat, needsHeadlessUsage } from "../headless-args.js"
 import { installAccountCrashPolicy } from "./fatal-exit.js"
+import { leaveHandoffScreen } from "../../tui/terminal/handoff-screen.js"
 import { chooseStartupDirectory, PromptCancelled, promptCancelledExitCode, promptFromReadline } from "../readline-prompt.js"
 import type { RootCliAction } from "../root-args.js"
 import type { AccountRuntimeAttach, AccountRuntimeAttachOptions } from "../account-service/runtime-attach.js"
@@ -83,6 +84,14 @@ export interface StartupBoundaries {
   readonly handoffSeams?: TerminalHandoffSeams
 }
 
+/** Names why this run ends before it starts. A successor still on the blank
+ *  screen its predecessor left gives the normal screen back first, so the
+ *  message stays visible after the exit. */
+function sayWhyStartupEnds(message: string): void {
+  leaveHandoffScreen()
+  process.stderr.write(`${message}\n`)
+}
+
 /** Counts the paired machines only when the terminal ever paired as a
  *  device: one existence check first, so a terminal that never paired loads
  *  nothing of the remote module. A store this build cannot read offers no
@@ -142,7 +151,7 @@ export async function prepareCliStartup(rootAction: Exclude<RootCliAction, { kin
   const output = jsonlMode ? (await import("../../orchestration/app-service/headless/headless-output.js")).createHeadlessOutputObserver(process.stdout) : undefined
   if (rootAction.kind === "error") {
     const { rootUsage } = await import("../root-help.js")
-    process.stderr.write(`${rootAction.message}\n\n${await rootUsage()}\n`)
+    sayWhyStartupEnds(`${rootAction.message}\n\n${await rootUsage()}`)
     if (output) await publishFailedHeadlessTerminal(output, process.cwd(), "usage_error")
     process.exit(1)
   }
@@ -152,11 +161,11 @@ export async function prepareCliStartup(rootAction: Exclude<RootCliAction, { kin
     selected = await boundaries.selectDirectories(rootAction)
   } catch (err) {
     if (err instanceof PromptCancelled) {
-      process.stderr.write("Project selection cancelled. Run flywheel again to choose a project root.\n")
+      sayWhyStartupEnds("Project selection cancelled. Run flywheel again to choose a project root.")
       process.exit(promptCancelledExitCode(err))
     }
     const message = err instanceof AccountHomeRefusal ? err.message : `Invalid project directory: ${errorMessage(err)}`
-    process.stderr.write(`${message}\n`)
+    sayWhyStartupEnds(message)
     if (output) await publishFailedHeadlessTerminal(output, process.cwd(), "project_error")
     process.exit(1)
   }
@@ -275,15 +284,15 @@ async function prepareRemoteStartup(action: RunCliAction, account: AccountDirect
   } catch (error) {
     withdrawLiveBuild()
     if (error instanceof PromptCancelled) {
-      process.stderr.write("Project selection cancelled. Run flywheel --remote again to choose a project.\n")
+      sayWhyStartupEnds("Project selection cancelled. Run flywheel --remote again to choose a project.")
       process.exit(promptCancelledExitCode(error))
     }
-    process.stderr.write(`${errorMessage(error)}\n`)
+    sayWhyStartupEnds(errorMessage(error))
     process.exit(1)
   }
   if (choice.kind === "cancelled") {
     withdrawLiveBuild()
-    process.stderr.write("Project selection cancelled. Run flywheel --remote again to choose a project.\n")
+    sayWhyStartupEnds("Project selection cancelled. Run flywheel --remote again to choose a project.")
     process.exit(1)
   }
   if (choice.kind === "install") {
@@ -291,7 +300,7 @@ async function prepareRemoteStartup(action: RunCliAction, account: AccountDirect
     const successor = await boundaries.installRelease(account, choice.version)
     if (typeof successor === "string") {
       withdrawLiveBuild()
-      process.stderr.write(`${successor}\n`)
+      sayWhyStartupEnds(successor)
       process.exit(1)
     }
     const handoff = createTerminalHandoff({ lane, userDataRoot: account.userDataRoot, projectRoot: account.userDataRoot, remote: choice.handoff, allowPersistentProcesses, printLogs, incoming: undefined }, boundaries.handoffSeams)

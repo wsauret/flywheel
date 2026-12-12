@@ -329,9 +329,9 @@ describe("the terminal's place", () => {
       setForeground("b")
       setRoute({ kind: "theme" })
       disclosed.set("a", { "tool:t9": false, "tool:t8#diff:id:file-0": true, "tool:t8#diff:path:src/a.ts": true })
-      setRendererHandoff({ suspend: async () => { events.push("suspend") }, resume: async () => {}, destroy: async () => {} })
+      setRendererHandoff({ suspend: async () => { events.push("suspend") }, resume: async () => {}, destroy: async () => {}, discard: () => {} })
 
-      const left = await leaveTerminal()
+      const left = await leaveTerminal({ blank: false })
 
       expect(events).toEqual(["persist draft", "suspend"])
       expect(left.state).toEqual({

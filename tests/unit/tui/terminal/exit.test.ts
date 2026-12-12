@@ -53,9 +53,9 @@ it("captures the place before it suspends the renderer, keeps exits off the hand
   setExitHandler(exited)
   setLaunchStateCapture(() => { events.push("capture"); return place })
   const resumed = Promise.withResolvers<void>()
-  setRendererHandoff({ suspend: async () => { events.push("suspend") }, resume: async () => { await resumed.promise; events.push("resume") }, destroy: async () => { throw new Error("a resumed handoff must not destroy the renderer") } })
+  setRendererHandoff({ suspend: async () => { events.push("suspend") }, resume: async () => { await resumed.promise; events.push("resume") }, destroy: async () => { throw new Error("a resumed handoff must not destroy the renderer") }, discard: () => { throw new Error("a resumed handoff must not discard the renderer") } })
 
-  const left = await leaveTerminal()
+  const left = await leaveTerminal({ blank: false })
   expect(left.state).toBe(place)
   expect(events).toEqual(["capture", "suspend"])
 

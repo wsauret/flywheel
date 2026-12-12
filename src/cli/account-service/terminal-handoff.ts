@@ -1,11 +1,13 @@
 import { rmSync } from "node:fs"
 
+import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import type { ServeLane } from "../../infra/platform/cli-subprocess.js"
 import type { LaunchState } from "../../infra/update/distribution/launch-state.js"
 import { accountServeDir } from "../../infra/platform/files/paths.js"
 import { shutdownSignals } from "../../infra/process/shutdown-signals.js"
 import { REMOTE_HANDOFF_ENV } from "../../orchestration/module-contract/terminal-remote.js"
 import type { LeftTerminal } from "../../tui/terminal/exit.js"
+import { HANDOFF_SCREEN_ENV } from "../../tui/terminal/handoff-screen.js"
 
 type Environment = { readonly [name: string]: string | undefined }
 
@@ -43,7 +45,7 @@ export interface TerminalHandoffOptions {
 
 export interface TerminalHandoffSeams {
   readonly env?: Environment
-  readonly leaveTerminal?: () => Promise<LeftTerminal>
+  readonly leaveTerminal?: (options: { readonly blank: boolean }) => Promise<LeftTerminal>
   readonly platform?: NodeJS.Platform
   /** Replaces this process image. Absent where the platform cannot, which is
    *  Windows; the successor then runs as this terminal's child. */
@@ -56,7 +58,10 @@ export interface TerminalHandoffSeams {
 export interface TerminalHandoff {
   /** Hands the person's place to the successor and becomes it, keeping the
    *  pid, the shell's foreground job, and the tty. Never settles once the
-   *  successor runs; rejects when it cannot start, after the terminal is back. */
+   *  successor runs; rejects when it cannot start, after the terminal is back.
+   *  An exec that fails after this terminal gave up its renderer cannot give
+   *  the terminal back, so it names the failure and ends the process with
+   *  status 1 instead. */
   follow(target: TerminalSuccessor): Promise<never>
   /** Adds one release of something this process image owns, run in order
    *  just before the image is replaced, or after a successor that ran as
@@ -86,9 +91,12 @@ export function createTerminalHandoff(options: TerminalHandoffOptions, seams: Te
     // suspended and resumed the renderer on every attempt would be noise.
     if (failure !== undefined) throw new Error(failure.message, { cause: failure })
     const leaveTerminal = seams.leaveTerminal ?? (await import("../../tui/terminal/exit.js")).leaveTerminal
-    const left = await leaveTerminal()
+    // Only a successor that replaces this image gets a blank screen; a
+    // Windows child draws on the console this process leaves it.
+    const left = await leaveTerminal({ blank: replace !== undefined })
     let statePath: string | undefined
-    let successorExitCode: number
+    let exec: (() => never) | undefined
+    let successorExitCode = 0
     let restoreSignals = (): void => {}
     try {
       const state = left.state ?? options.incoming
@@ -109,17 +117,18 @@ export function createTerminalHandoff(options: TerminalHandoffOptions, seams: Te
         ...target.env,
         ...(statePath === undefined ? {} : { [LAUNCH_STATE_ENV]: statePath }),
         ...(options.remote === undefined ? {} : { [REMOTE_HANDOFF_ENV]: options.remote }),
+        ...(replace === undefined ? {} : { [HANDOFF_SCREEN_ENV]: "blank" }),
       }
-      if (replace !== undefined) {
-        for (const step of releases) await step()
-        return replace(command, env)
+      if (replace === undefined) {
+        // The successor now owns the terminal, and the signals a terminal
+        // sends reach it as well; this process only waits to hand its status
+        // back, and releases what it owns once the successor has ended.
+        restoreSignals = holdShutdownSignals()
+        const { runForegroundSuccessor } = await import("../../infra/update/distribution/foreground-successor.js")
+        successorExitCode = await (seams.runSuccessor ?? runForegroundSuccessor)(command, env)
+      } else {
+        exec = () => replace(command, env)
       }
-      // The successor now owns the terminal, and the signals a terminal sends
-      // reach it as well; this process only waits to hand its status back,
-      // and releases what it owns once the successor has ended.
-      restoreSignals = holdShutdownSignals()
-      const { runForegroundSuccessor } = await import("../../infra/update/distribution/foreground-successor.js")
-      successorExitCode = await (seams.runSuccessor ?? runForegroundSuccessor)(command, env)
       for (const step of releases) await step()
     } catch (error) {
       restoreSignals()
@@ -129,6 +138,20 @@ export function createTerminalHandoff(options: TerminalHandoffOptions, seams: Te
       failure = failed
       throw failed
     }
+    const exit = seams.exit ?? process.exit
+    if (exec !== undefined) {
+      // No await from here to the exec: a settled renderer close would end
+      // the TUI, and the CLI's own exit would race the exec.
+      const restoreScreen = left.cede()
+      try {
+        return exec()
+      } catch (error) {
+        restoreScreen()
+        if (statePath !== undefined) rmSync(statePath, { force: true })
+        process.stderr.write(`flywheel: the terminal could not become the serving build: ${errorMessage(error)}\n`)
+        return exit(1)
+      }
+    }
     // A suspended renderer needs no terminal restoration bytes. Close its
     // native owner before the exit handler tries to restore the Windows sink.
     try {
@@ -136,7 +159,7 @@ export function createTerminalHandoff(options: TerminalHandoffOptions, seams: Te
     } finally {
       restoreSignals()
     }
-    return (seams.exit ?? process.exit)(successorExitCode)
+    return exit(successorExitCode)
   }
 
   return {

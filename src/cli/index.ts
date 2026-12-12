@@ -48,7 +48,8 @@ export async function runFlywheelCli(): Promise<void> {
     // by this one read of the build directory they started from.
     const { processRunningBuild } = await import("../infra/update/distribution/running-build.js")
     processRunningBuild()
-    const [{ startupTrace }, { rootCliAction }] = await Promise.all([import("../infra/diagnostics/startup-trace.js"), import("./root-args.js")])
+    const [{ startupTrace }, { rootCliAction }, { holdHandoffScreen }] = await Promise.all([import("../infra/diagnostics/startup-trace.js"), import("./root-args.js"), import("../tui/terminal/handoff-screen.js")])
+    holdHandoffScreen(process.env)
     startupTrace("cli main")
     const action = await rootCliAction(process.argv.slice(2))
     if (action.kind === "help") {

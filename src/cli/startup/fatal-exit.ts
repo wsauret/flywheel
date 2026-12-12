@@ -2,6 +2,7 @@ import { importComposing } from "../composition/module-registries.js"
 import { installCrashPolicy, type UncaughtKind } from "../../infra/process/crash-policy.js"
 import { errorDetail, errorMessage } from "../../infra/diagnostics/error-message.js"
 import { Log } from "../../infra/diagnostics/log.js"
+import { leaveHandoffScreen } from "../../tui/terminal/handoff-screen.js"
 
 /** The entry's one fatal path (ARCH-RUNTIME-030). A failure thrown to the entry's
  *  catch, and an uncaught failure of the account service's thread that its
@@ -32,6 +33,9 @@ async function exitNow(): Promise<void> {
  *  process's end, so it only waits for that code through `exitNow`. */
 export async function exitFatally(failure: unknown, kind: FatalKind): Promise<void> {
   if (decision !== undefined) return exitNow()
+  // A successor that fails before its first frame names the failure on the
+  // normal screen; on the blank one, its exit would discard the message.
+  leaveHandoffScreen()
   decision = fatalExitCode(failure, kind).catch(() => 1)
   const code = await decision
   await Log.closeGlobal().finally(() => { process.exit(code) })

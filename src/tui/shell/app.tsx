@@ -25,6 +25,7 @@ import type { RuntimeIdentity } from "../../protocol/client/runtime/runtime-iden
 import { ErrorComponent } from "../components/error-boundary.js"
 import { createTuiErrorReports } from "../modules.js"
 import { setExitHandler, setRendererHandoff } from "../terminal/exit.js"
+import { releaseHandoffScreen } from "../terminal/handoff-screen.js"
 import { ownedCommandRunner } from "../../infra/owned-command.js"
 import type { LauncherScope } from "../../infra/process-supervisor.js"
 import { createClipboard } from "../terminal/clipboard.js"
@@ -192,6 +193,7 @@ export async function startTUI(options: TUIOptions): Promise<void> {
 
 function ExitProvider(props: ParentProps<{ onExit: () => void; onFirstFrame: () => void; output: TerminalOutput }>) {
   const renderer = useRenderer()
+  releaseHandoffScreen()
   // eslint-disable-next-line solid/reactivity -- output is a static value from the composition root, never changes
   const output = props.output
   onCleanup(output.attach(renderer))
@@ -241,8 +243,9 @@ function ExitProvider(props: ParentProps<{ onExit: () => void; onFirstFrame: () 
   // frame in flight finished and every mode restored, and takes it back if
   // the successor cannot start (ARCH-RUNTIME-036).
   setRendererHandoff({
-    suspend: async () => {
+    suspend: async (beforeRestore) => {
       await renderer.idle()
+      beforeRestore?.()
       await renderer.suspend()
     },
     resume: async () => { await renderer.resume() },
@@ -250,6 +253,7 @@ function ExitProvider(props: ParentProps<{ onExit: () => void; onFirstFrame: () 
       renderer.destroy()
       await renderer.closed
     },
+    discard: () => { renderer.destroy() },
   })
   onCleanup(() => { setRendererHandoff(null) })
 
