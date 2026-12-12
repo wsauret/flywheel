@@ -1,0 +1,22 @@
+src/orchestration/app-service/auth/auth-runtime.ts
+  h_4b47e9e4a8b456 23-24,486-494
+src/orchestration/app-service/auth/models/login-settlement.ts
+  h_4b47e9e4a8b456 1-55
+src/orchestration/auth/catalog-settlement.ts
+  h_4b47e9e4a8b456 7-8,51-52
+tests/unit/orchestration/app-service/auth/models/login-settlement.test.ts
+  h_4b47e9e4a8b456 1-57
+tests/unit/orchestration/auth/catalog-settlement.test.ts
+  h_4b47e9e4a8b456 40-51
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "54ed711096a956c9b80f86ac98adbd2d09ee797b",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
