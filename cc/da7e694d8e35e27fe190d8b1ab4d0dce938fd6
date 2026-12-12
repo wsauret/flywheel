@@ -1,0 +1,52 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 121-124
+src/infra/substrate/events/events.ts
+  h_4b47e9e4a8b456 146-148,150
+src/orchestration/chat/tree-writer.ts
+  h_4b47e9e4a8b456 60-62,67,427-428
+src/orchestration/modules/learning/review/chat-review-spawn.ts
+  h_4b47e9e4a8b456 9,118-119,121-123
+src/orchestration/session-store/event-adapter.ts
+  h_4b47e9e4a8b456 86
+src/protocol/client/chat/transcript/file-change-body.ts
+  h_4b47e9e4a8b456 9,61-62,70
+src/protocol/client/chat/transcript/tool-run-category.ts
+  h_4b47e9e4a8b456 7,147-150
+src/protocol/client/chat/transcript/transcript-model.ts
+  h_4b47e9e4a8b456 6,122-124,127-128,176-179,181,191-193,195,290-291,293-295
+src/protocol/transcript/review-notice.ts
+  h_4b47e9e4a8b456 1-45
+src/tui/transcript/output-blocks/tools/tool-row-body.ts
+  h_4b47e9e4a8b456 5,29-30,50-52,54-56
+src/tui/transcript/output-blocks/tools/tool-row.tsx
+  h_4b47e9e4a8b456 28-29,348-356
+src/tui/transcript/output-blocks/tools/tool-run-block.tsx
+  h_4b47e9e4a8b456 121-122
+src/tui/transcript/output-blocks/visible-output-blocks.ts
+  h_4b47e9e4a8b456 7,15-17,82,149-152,154-157,160,164
+tests/unit/orchestration/modules/learning/review/chat-review-recommendation.test.ts
+  h_4b47e9e4a8b456 20,236-237,239-240,250-253
+tests/unit/orchestration/session-store/opentui-adapter.test.ts
+  h_4b47e9e4a8b456 239,248
+tests/unit/protocol/client/chat/transcript/transcript-model.test.ts
+  h_4b47e9e4a8b456 8,92-107
+tests/unit/tui/transcript/output-blocks/tools/tool-run-block.test.ts
+  h_4b47e9e4a8b456 12-14,83-87,92,107-112,130,162-191
+webview/src/app/transcript/blocks/blocks.tsx
+  h_4b47e9e4a8b456 36-37,177-186
+webview/src/app/transcript/blocks/tools/tool-group-render.test.ts
+  h_4b47e9e4a8b456 5-6,56-79
+webview/test-support/web-blocks-render.ts
+  h_4b47e9e4a8b456 14,86
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ccda7e694d8e35e27fe190d8b1ab4d0dce938fd6",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
