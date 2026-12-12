@@ -88,6 +88,7 @@ target/
 Cargo.lock
 !crates/tokenizer/Cargo.lock
 !crates/ripgrep/Cargo.lock
+!third-party/reviewed/runtime/agent-*/Cargo.lock
 
 # LLM-related
 .flywheel/

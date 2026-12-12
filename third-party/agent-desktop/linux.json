@@ -1,0 +1,22 @@
+{
+  "linux-arm64": {
+    "agent-desktop": {
+      "sha256": "063d4b90acead7674759ba3dab553aa85e41b7abfcd0210246a801f57958919d",
+      "size": 6844808
+    },
+    "agent-desktop-linux-clipboard-owner": {
+      "sha256": "91b6f27c371a5ac78ac33cdbc77fb1d6f41512800217bbbf4ea88bf93fc9182b",
+      "size": 1681896
+    }
+  },
+  "linux-x64": {
+    "agent-desktop": {
+      "sha256": "3876771ed47edd307f2acf90ae9206dcd0260fb9cccd6879bcb94851c4e1104f",
+      "size": 8875912
+    },
+    "agent-desktop-linux-clipboard-owner": {
+      "sha256": "50ee16873f845380d2d8933a3695fff8044d99698eee55b286cac1732b8c8917",
+      "size": 2071272
+    }
+  }
+}

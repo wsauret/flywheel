@@ -12,6 +12,7 @@ import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
 import { createModalStack } from "../../../../../src/tui/components/modal-stack.js"
 import { createSettingsModalController } from "../../../../../src/tui/hooks/overlays/modals/settings/settings-modal-controller.js"
 import { settingCatalogRow } from "../../../../../src/protocol/settings/setting-catalog.js"
+import { moduleProtocolRows } from "../../../../../src/orchestration/module-contract/module-catalog.js"
 
 const [{ testRender }, { ThemeProvider }, { SettingsModal }, { createComponent }] = await Promise.all([
   import("../../../../helpers/tui-render.js"),
@@ -23,7 +24,7 @@ const [{ testRender }, { ThemeProvider }, { SettingsModal }, { createComponent }
 const noOp = (): void => {}
 const presentation = (value: string) => ({ value, cursor: value.length, selection: null, preferredVisualColumn: null })
 
-function cycle(id: string, label: string, value: string, warning = false): SettingsRow {
+function cycle(id: string, label: string, value: string, warning = false): Extract<SettingsRow, { kind: "cycle" }> {
   return { kind: "cycle", id, label, value: () => value, ...(warning ? { warning: "This value is invalid, so the default is in force." } : {}), onActivate: noOp, onStep: noOp }
 }
 
@@ -141,19 +142,27 @@ describe("SettingsModal controlled input", () => {
       result.renderer.destroy()
     }
   })
+  async function fullListFrame(row: SettingsRow): Promise<string> {
+    const filler = Array.from({ length: 30 }, (_, index) => cycle(`row-${index}`, `Row ${index}`, "On"))
+    const result = await renderSettings([row, ...filler])
+    try {
+      await result.renderOnce()
+      return result.captureCharFrame()
+    } finally {
+      result.renderer.destroy()
+    }
+  }
+  it("shows the complete Computer use disclosure above the controls in a full list", async () => {
+    const setting = moduleProtocolRows(["computer-use"]).find(row => row.id === "computer-use")?.setting
+    if (!setting) throw new Error("Missing Computer use setting")
+    const frame = await fullListFrame({ ...cycle("computer-use", setting.label, "On"), description: setting.description })
+    expect(frame).toContain("Computer use")
+    for (const line of setting.description.split("\n")) expect(frame).toContain(line)
+    expect(frame).toContain("esc close")
+  })
   it("shows a locked row's value without step arrows and its whole reason in the footer", async () => {
     const reason = 'flywheel.toml disabled_modules contains unknown id "nope"; selection unchanged'
-    const filler = Array.from({ length: 30 }, (_, index) => cycle(`row-${index}`, `Row ${index}`, "On"))
-    const render = async (lockedReason: string): Promise<string> => {
-      const locked: SettingsRow = { kind: "cycle", id: "bash", label: "Bash", value: () => "On", lockedReason: () => lockedReason, onActivate: noOp, onStep: noOp }
-      const result = await renderSettings([locked, ...filler], { width: 80, height: 24 })
-      try {
-        await result.renderOnce()
-        return result.captureCharFrame()
-      } finally {
-        result.renderer.destroy()
-      }
-    }
+    const render = (lockedReason: string) => fullListFrame({ ...cycle("bash", "Bash", "On"), lockedReason: () => lockedReason })
     const frame = await render(reason)
     expect(lineContaining(frame, "Bash")).toContain("On")
     expect(lineContaining(frame, "Bash")).not.toContain("N/A")

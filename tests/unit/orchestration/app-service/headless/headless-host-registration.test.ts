@@ -23,6 +23,7 @@ describe("headless host registration", () => {
     const access = capabilityAccessFor(policy(), undefined, registration.HEADLESS_MODULE_CEILING);
     expect(access.available("background-commands")).toBe(true);
     expect(access.available("bash")).toBe(true);
+    expect(access.available("computer-use")).toBe(true);
     expect(access.available("subagents")).toBe(false);
     expect(access.available("workflows")).toBe(false);
     expect(await access.admit({ operation: "a subagent launch", required: ["subagents"] })).toMatchObject({ ok: false, missing: ["subagents"] });

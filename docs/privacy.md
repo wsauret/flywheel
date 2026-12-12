@@ -62,6 +62,8 @@ Flywheel makes these requests on its own. None of them sends your conversations 
 
 Requests to a model provider carry the prompts and files that you and your agents send to that provider. That traffic goes only to the providers that you connected, under their own privacy terms.
 
+**Computer use** is on by default for all projects. Agents can inspect and control open apps on the computer that runs the project, including when you connect from another device. They can send app content and unmasked window screenshots to model providers. Chat history can retain this content. Turn off **Computer use** in **Settings > Tools**, or add `"computer-use"` to `disabled_modules` in `~/.flywheel/flywheel.toml`. This stops new actions. An action already in progress can finish.
+
 Some traffic happens only when an agent uses a tool. The web search tools send the search query to ChatGPT or Exa. Exa also receives the domain filters and the date limit of a search, and the address of each page that an agent opens, follows, or searches in. Turn off **Web** in Settings to remove these tools. The `models` tool downloads public benchmark scores at most once a day, and sends no data about you. It requests two files from `benchlm.ai` and the public Terminal-Bench leaderboard from `ofhuhcpkvzjlejydnvyd.supabase.co`. MCP servers receive what their tools need, and Flywheel connects only to the servers that you configured.
 
 The bundled Claude engine runs with its own telemetry and automatic updates turned off.

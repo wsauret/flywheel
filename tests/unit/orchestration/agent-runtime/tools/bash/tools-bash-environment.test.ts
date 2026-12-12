@@ -5,10 +5,12 @@ import * as path from "node:path";
 import { AGENT_SESSION_ENV } from "../../../../../../src/infra/platform/cli-subprocess.js";
 
 import { createBashDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/bash/bash.js";
+import { shellPathKey } from "../../../../../../src/orchestration/agent-runtime/tools/bash/shell-environment.js";
 import { bashExecution, makeMockOps, ownedSpawnProbe } from "./_bash-fixtures.js";
 import { capabilityAccessHolding, makeContext } from "../_fixtures.js";
 import { prepareMutationGitEnvironment } from "../../../../../../src/orchestration/agent-runtime/tools/bash/git/bash-git-wrapper.js";
 import * as nativeAssets from "../../../../../../src/infra/platform/native-assets.js";
+import { agentBrowserBinDir } from "../../../../../../src/infra/platform/native-assets.js";
 import { temporaryDirectories } from "../../../../../helpers/directories.js";
 import type { BashOperations } from "../../../../../../src/orchestration/agent-runtime/tools/types.js";
 
@@ -142,12 +144,18 @@ describe("bash tool: launch environment", () => {
       return env ?? {};
     });
 
-  it("launches a foreground command with exactly the full process environment and the session that runs it", async () => {
+  it("adds the session and browser fallback to a copy of the full process environment", async () => {
+    const key = shellPathKey(process.env, process.platform);
+    const inherited = process.env[key];
     const env = await launchEnv("echo hi");
 
-    // The process environment unfiltered, plus the one marker that keeps a
-    // Flywheel client the command starts from replacing the account service.
-    expect(env).toEqual({ ...process.env, ...INHERITED, [AGENT_SESSION_ENV]: "s1" });
+    expect(process.env[key]).toBe(inherited);
+    expect(env).toEqual({
+      ...process.env,
+      ...INHERITED,
+      [AGENT_SESSION_ENV]: "s1",
+      [key]: inherited ? `${inherited}${path.delimiter}${agentBrowserBinDir()}` : agentBrowserBinDir(),
+    });
   });
 
   it("launches a background command with the full process environment", async () => {
@@ -191,7 +199,7 @@ describe("bash tool: launch environment", () => {
 
     expect(bunShim).toBe(path.join(scratchDir, "bin"));
     expect(path.dirname(searchShims)).toBe(path.join(scratchDir, "search-shims"));
-    expect(rest.join(path.delimiter)).toBe(loginShellPath);
+    expect(rest.join(path.delimiter)).toBe(`${loginShellPath}${path.delimiter}${agentBrowserBinDir()}`);
     expect(written.filter((file) => path.dirname(file) === searchShims).map((file) => path.basename(file)).sort()).toEqual(["find", "grep"]);
     expect(env.ANTHROPIC_API_KEY).toBe(INHERITED.ANTHROPIC_API_KEY);
   });
@@ -208,18 +216,24 @@ describe("bash tool: launch environment", () => {
       operations: makeMockOps({ writeExecutable: async (file) => { written.push(file); } }),
     });
 
-    expect(Object.entries(env).find(([name]) => name.toUpperCase() === "PATH")?.[1]).toBe(`${path.join(scratchDir, "bin")}${path.delimiter}${loginShellPath}`);
+    expect(Object.entries(env).find(([name]) => name.toUpperCase() === "PATH")?.[1]).toBe(
+      [path.join(scratchDir, "bin"), loginShellPath, agentBrowserBinDir()].join(path.delimiter),
+    );
     expect(written).toEqual([path.join(scratchDir, "bin", "bun.cmd"), path.join(scratchDir, "bin", "bunx.cmd")]);
   });
 
-  it("uses the login shell PATH in place of the process PATH when no shim is installed", async () => {
-    const loginShellPath = "/opt/homebrew/bin:/usr/bin:/bin";
-    const env = await launchEnv("gh --version", { loginShellPath, env: { PATH: "/usr/bin:/bin" } });
+  it("searches the login shell PATH instead of the process PATH, ahead of the bundled browser CLI", async () => {
+    const loginShellPath = createDirectory("browser-cli-");
+    const installed = path.join(loginShellPath, process.platform === "win32" ? "agent-browser.exe" : "agent-browser");
+    fs.writeFileSync(installed, "", { mode: 0o755 });
+    const env = await launchEnv("agent-browser --version", { loginShellPath, env: { PATH: "/usr/bin:/bin" } });
+    const searchPath = Object.entries(env).find(([name]) => name.toUpperCase() === "PATH")?.[1] ?? "";
 
-    expect(Object.entries(env).find(([name]) => name.toUpperCase() === "PATH")?.[1]).toBe(loginShellPath);
+    expect(Bun.which("agent-browser", { PATH: searchPath })).toBe(installed);
+    expect(searchPath.split(path.delimiter)).toEqual([loginShellPath, agentBrowserBinDir()]);
   });
 
-  it("uses the shim directory alone when the process has no PATH", async () => {
+  it("keeps the browser fallback after the shim directory when the process has no PATH", async () => {
     const scratchDir = "/proj/.flywheel/sessions/s1/scratch";
     const env = await launchEnv("bun scratch.ts", {
       scratchDir,
@@ -227,7 +241,7 @@ describe("bash tool: launch environment", () => {
       env: { PATH: undefined },
     });
 
-    expect(env.PATH).toBe(path.join(scratchDir, "bin"));
+    expect(env.PATH).toBe([path.join(scratchDir, "bin"), agentBrowserBinDir()].join(path.delimiter));
   });
 
   // The premise is a Windows-cased key on a POSIX host, where environment names
@@ -254,7 +268,7 @@ describe("bash tool: launch environment", () => {
       env: { PATH: undefined, Path: "C:\\bin" },
     });
 
-    expect(env.Path).toBe(`${path.join(scratchDir, "bin")}${path.delimiter}C:\\bin`);
+    expect(env.Path).toBe([path.join(scratchDir, "bin"), "C:\\bin", agentBrowserBinDir()].join(path.delimiter));
     expect(env.PATH).toBeUndefined();
   });
 });

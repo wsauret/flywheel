@@ -578,6 +578,10 @@ Agent commands that keep running after Flywheel exits are off by default. A pers
 
 On macOS and Linux, an agent's shell commands find the same programs as the person's login shell, including the search programs that Flywheel bounds, whether Flywheel started from a terminal or as a background service. Until Flywheel knows the login shell's PATH, or when it cannot read it, commands use Flywheel's own PATH. On Windows, commands use Flywheel's own PATH.
 
+## PI-AGENT-160: Agents have a browser automation command
+
+Flywheel includes agent-browser and its matching guides on every supported platform. An agent's shell uses the bundled command when the person has not installed one. Driving a web page requires a compatible browser on the host.
+
 ## PI-AGENT-053: Agent searches stop when they grow too broad
 
 An agent's search and list tool calls stop after 30 processor seconds, or 120 seconds waiting on reads, and tell the agent to narrow the search. On macOS and Linux, an agent's shell runs of grep, egrep, fgrep, rg, find, fd, and du get the same processor limit and advice, except find or fd running a per-result command. Searches other than du never report or delete anything inside artifact directories, such as installed dependencies, the Git folder, and Flywheel's state folder, or inside ignored directories, unless the call names one. Otherwise these programs keep their arguments, matching, and output.

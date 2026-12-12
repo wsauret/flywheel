@@ -237,6 +237,14 @@ describe("testBaseTools registry", () => {
 describe("resolveToolRowPresentation presentation", () => {
   const executionCwd = "/home/user/project";
 
+  it("names only the desktop action in the transcript and workflow, not app content or typed text", () => {
+    for (const input of [{ action: "windows", app: "Private app" }, { action: "fill", ref: "@e4", text: "Private value" }]) {
+      const row = resolveToolRowPresentation("computer", input, executionCwd);
+      expect(row.presentation).toEqual({ name: "Computer use", detail: input.action });
+      expect(row.sentence.detail).toBe(input.action);
+    }
+  });
+
   it("keeps the raw tool identifier separate from the canonical presentation name", () => {
     expect(getToolDisplay("skill").name).toBe("skill");
     expect(resolveToolRowPresentation("skill", { action: "list" }, executionCwd).presentation.name).toBe("List Skills");

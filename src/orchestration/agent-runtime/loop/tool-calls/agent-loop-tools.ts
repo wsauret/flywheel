@@ -24,7 +24,7 @@ import { shouldTerminateToolBatch } from "../../tools/dispatch/tool-batch-termin
 import { createToolConcurrencyGate } from "../../tools/dispatch/tool-concurrency-gate.js";
 import type { ExecutionWhitelist } from "../../tools/dispatch/tool-policy.js";
 import type { ToolResultEntry } from "../turn/agent-state.js";
-import { enforceTurnBudget, limitOutput, textChars, type TurnBudgetEntry } from "../../tools/results/truncation.js";
+import { enforceTurnBudget, limitOutput, MAX_FINALIZED_IMAGE_BYTES, textChars, type TurnBudgetEntry } from "../../tools/results/truncation.js";
 import type { TurnOutputBound } from "../../compaction/compaction-policy.js";
 import { createToolOutputRecovery, measureOriginalContent, type ToolOutputRecovery } from "../turn/tool-output-recovery.js";
 import type { StreamEvent, ToolCall } from "../../llm/types.js";
@@ -615,7 +615,6 @@ async function finalizeAndCheckpoint(entry: ToolEntry, ctx: FinalizeContext): Pr
 }
 
 const MAX_FINALIZED_DETAILS_BYTES = 30_000;
-const MAX_FINALIZED_IMAGE_BYTES = 900_000;
 
 interface TruncatedStructuredDisplay {
   readonly truncated: true;

@@ -58,6 +58,14 @@ When the person turns on claude.ai connectors, which are off by default, the con
 
 With a Claude sign-in, a person can ask Flywheel to build a claude.ai artifact. Flywheel's agent writes the page, publishes it privately to the person's account, and revises it at the same link from comments on the page or feedback in chat. It replies to and resolves the threads that the person sends to Claude. Flywheel offers an artifact when a design settles or a report finishes, and never publishes on its own.
 
+## PI-CAP-025: Computer use controls open apps
+
+From any client, an agent with Computer use can inspect and operate open apps on the computer serving the project. It works in the background unless the person explicitly requests foreground interaction. If an operation is unavailable, the agent explains why and what the person can do.
+
+## PI-CAP-026: Computer use explains desktop access
+
+The Computer use setting explains that agents can control apps across projects and send app content and unmasked screenshots to model providers. Chat history can retain this content.
+
 ## PI-CAP-004: Headless runs reach the same MCP servers
 
 A headless chat, the agents of its workflows, its subagents, and a direct headless task can use the project's enabled MCP servers, as an interactive session can. Each run waits for the servers to connect before its first request, but never longer than the connection deadline. A server that needs a sign-in or fails to connect does not stop the run, which names that server on standard error with the command that repairs it. The servers the run starts stop when the run ends.

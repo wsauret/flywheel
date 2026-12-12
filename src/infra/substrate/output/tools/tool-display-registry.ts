@@ -22,6 +22,7 @@ import { askUserDisplay } from "./displays/ask-user.js";
 import { bashDisplay } from "./displays/bash.js";
 import { changeDirectoryDisplay } from "./displays/change-directory.js";
 import { codeDisplay } from "./displays/code.js";
+import { computerDisplay } from "./displays/computer.js";
 import { papercutDisplay, papercutDisposeDisplay } from "./displays/papercut.js";
 import { experimentDisplays } from "./displays/experiment.js";
 import { definitionOverridesDisplay } from "./displays/definition-overrides.js";
@@ -57,6 +58,7 @@ const BUILT_IN: readonly ToolDisplay[] = [
   bashDisplay,
   changeDirectoryDisplay,
   codeDisplay,
+  computerDisplay,
   papercutDisplay,
   papercutDisposeDisplay,
   ...experimentDisplays,

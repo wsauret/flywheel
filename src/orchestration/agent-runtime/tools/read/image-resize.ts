@@ -47,7 +47,6 @@ export type ImageResizeResult = ResizedImage | UnreadableImage | { readonly kind
 /** Claude scales a longer edge down to about this size and other providers to the same or less,
  *  so more pixels cost storage and upload and give the model nothing. */
 const MAX_EDGE = ATTACHMENT_LIMITS.imageMaxEdge;
-const MAX_BYTES = ATTACHMENT_LIMITS.imageMaxBytes;
 const WEBP_QUALITY = 90;
 const QUALITY_STEPS = [85, 70, 55, 40] as const;
 const SCALE_STEPS = [0.75, 0.5, 0.35, 0.25] as const;
@@ -109,10 +108,6 @@ async function loadSharp(): Promise<SharpFactory | null> {
   return sharpFactoryPromise;
 }
 
-function fitsInBudget(buf: Buffer): boolean {
-  return Math.ceil(buf.byteLength / 3) * 4 <= MAX_BYTES;
-}
-
 /** The image formats every provider accepts, keyed by sharp's format name. */
 const PROVIDER_MEDIA_TYPES: ReadonlyMap<string, string> = new Map([
   ["png", "image/png"],
@@ -138,12 +133,17 @@ const PROVIDER_MEDIA_TYPES: ReadonlyMap<string, string> = new Map([
  * dimension, and `unavailable` when sharp cannot load.
  */
 export async function resizeImage(base64: string): Promise<ImageResizeResult> {
+  return resizeImageWithin(base64, ATTACHMENT_LIMITS.imageMaxBytes);
+}
+
+/** Decode bytes or base64 as for resizeImage, selecting the encoding for the caller's base64 byte budget. */
+export async function resizeImageWithin(input: string | Buffer, maxBytes: number): Promise<ImageResizeResult> {
   const sharp = await loadSharp();
   if (!sharp) return { kind: "unavailable" };
 
-  const inputBuf = Buffer.from(base64, "base64");
+  const inputBuf = typeof input === "string" ? Buffer.from(input, "base64") : input;
   try {
-    return await fitImage(sharp, inputBuf, base64);
+    return await fitImage(sharp, inputBuf, maxBytes, typeof input === "string" ? input : undefined);
   } catch (err) {
     // The decoder's text can quote the input bytes, so it goes to the tool output and never to the log.
     const reason = errorMessage(err).split("\n", 1)[0] ?? "";
@@ -167,7 +167,7 @@ export async function imageDimensions(base64: string): Promise<{ readonly width:
 
 interface Candidate { readonly data: Buffer; readonly mimeType: string; readonly width: number; readonly height: number }
 
-async function fitImage(sharp: SharpFactory, inputBuf: Buffer, base64: string): Promise<ResizedImage | UnreadableImage> {
+async function fitImage(sharp: SharpFactory, inputBuf: Buffer, maxBytes: number, base64?: string): Promise<ResizedImage | UnreadableImage> {
   const metadata = await sharp(inputBuf).metadata();
   // Upright dimensions: a phone photo stores landscape pixels with an EXIF orientation that turns them.
   const { width: origW, height: origH } = metadata.autoOrient;
@@ -184,7 +184,7 @@ async function fitImage(sharp: SharpFactory, inputBuf: Buffer, base64: string): 
   };
   const decoded = ({ data, mimeType, width, height }: Candidate): ResizedImage => ({
     kind: "decoded",
-    data: data === inputBuf ? base64 : data.toString("base64"),
+    data: data === inputBuf && base64 !== undefined ? base64 : data.toString("base64"),
     mimeType,
     originalWidth: origW,
     originalHeight: origH,
@@ -203,14 +203,12 @@ async function fitImage(sharp: SharpFactory, inputBuf: Buffer, base64: string): 
     : undefined;
   const lossless = original && (animated || original.data.byteLength <= png.data.byteLength) ? original : png;
   const chosen = animated && lossless === original ? original : webp.data.byteLength * 2 <= lossless.data.byteLength ? webp : lossless;
+  const fitsInBudget = (buf: Buffer) => Math.ceil(buf.byteLength / 3) * 4 <= maxBytes;
   if (fitsInBudget(chosen.data)) return decoded(chosen);
 
-  for (const { scale, quality } of JPEG_STEPS.slice(0, -1)) {
+  for (const { scale, quality } of JPEG_STEPS) {
     const jpeg = await encode(scale, "jpeg", quality);
     if (fitsInBudget(jpeg.data)) return decoded(jpeg);
   }
-  // SAFETY: JPEG_STEPS is a non-empty literal list. Its last step, a JPEG at quality 40 within 392x392 pixels,
-  // is far under the budget, so it ends the cascade without the check.
-  const last = JPEG_STEPS.at(-1)!;
-  return decoded(await encode(last.scale, "jpeg", last.quality));
+  return { kind: "unreadable", reason: "the image does not fit the byte limit" };
 }

@@ -23,7 +23,8 @@ export function isToolContractResult(name: string, text: string): boolean {
   return text.startsWith(contractHeading(name));
 }
 
-function renderContract(tool: AdvertisedTool, schema: RuntimeTool["inputSchema"]): string {
+/** Render the full definition for a contract read or a tool-specific input correction. */
+export function renderToolContract(tool: AdvertisedTool): string {
   const guidelines = [...tool.promptGuidelines ?? [], ...tool.livePromptGuidelines?.() ?? []];
   return [
     `${contractHeading(tool.name)} It holds for the rest of this context: call ${tool.name} again with arguments that match it.`,
@@ -31,7 +32,7 @@ function renderContract(tool: AdvertisedTool, schema: RuntimeTool["inputSchema"]
     ...guidelines.length > 0 ? [`Guidelines:\n${guidelines.map((guideline) => `- ${guideline}`).join("\n")}`] : [],
     ...tool.promptExamples ? [`Examples:\n${tool.promptExamples}`] : [],
     ...tool.contractReference ? [tool.contractReference()] : [],
-    `Input schema: ${JSON.stringify(schema)}`,
+    `Input schema: ${JSON.stringify(tool.inputSchema)}`,
   ].join("\n\n");
 }
 
@@ -57,6 +58,6 @@ export function shortFormTool<Tool extends AdvertisedTool>(tool: Tool, summary: 
     inputSchema: SHORT_FORM_SCHEMA,
     inputValidationSchema: schema,
     shortForm: true,
-    contract: () => renderContract(tool, tool.inputSchema),
+    contract: () => renderToolContract(tool),
   };
 }

@@ -311,7 +311,9 @@ function moduleAdmission(kernel: KernelToolDeps, liveRegistry: ToolRegistry | un
   if (missing.length > 0 && (!kernel.treeHosted || missing.some((capability) => !kernel.moduleSnapshot.enabledModuleIds.includes(capability)))) {
     return { omitted: moduleDisabledReason(missing) };
   }
-  const turnedOff = [...liveRegistry?.has(registrationId) === false ? toolOwners(kernel.moduleSnapshot, registration.tool) : [], ...missing];
+  const turnedOff = liveRegistry?.has(registrationId) === false
+    ? [...new Set([...toolOwners(kernel.moduleSnapshot, registration.tool), ...missing])]
+    : missing;
   return turnedOff.length === 0 ? {} : { turnedOff };
 }
 

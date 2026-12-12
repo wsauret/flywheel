@@ -30,6 +30,9 @@ import type { CapabilityCheck } from "../../../../infra/definitions/capability-t
  *  remains of it after its own notices, so a tool that pages its own output fits within it (ARCH-TOOLS-057). */
 export const TOOL_RESULT_MAX_BYTES = 30_000;
 
+/** Total base64 bytes the finalizer can retain across the image parts of one result. */
+export const MAX_FINALIZED_IMAGE_BYTES = 900_000;
+
 const UNAVAILABLE_REST = "The rest of the output is not available with your tools.";
 
 /** The ways that the reading agent's tools can retrieve a saved output file, most precise first

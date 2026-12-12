@@ -4,6 +4,7 @@ import process from "node:process";
 import { backgroundShellModuleRequirements } from "../../../module-contract/module-requirements.js";
 import { AGENT_SESSION_ENV, runsThroughBun } from "../../../../infra/platform/cli-subprocess.js";
 import { SCRATCH_BIN_DIR } from "../../../../infra/platform/files/paths.js";
+import { agentBrowserBinDir } from "../../../../infra/platform/native-assets.js";
 import { buildBunShims, isWindows, shellCommandInvocation, type RuntimePlatform } from "./bash-script.js";
 import { foregroundCommandLifetime } from "./bash-guidance.js";
 import { installSearchShims } from "./search-shims.js";
@@ -25,7 +26,8 @@ export function shellPathKey(env: ShellEnvironment, platform: RuntimePlatform): 
  *  (bash and exec): a full inherit of this process's environment. PATH is the
  *  login shell's PATH once this process knows it, else the process's own, with
  *  the scratchpad bin directory prefixed when the bun shim is installed and,
- *  on macOS and Linux, the search shims after it (`search-shims.ts`).
+ *  on macOS and Linux, the search shims after it (`search-shims.ts`). The
+ *  bundled browser CLI comes last so a personal installation wins.
  *  Containment is the user's job (ARCH-TOOLS-039); Flywheel does not strip the
  *  shell's environment. */
 export function createToolEnvironmentFactory(options: {
@@ -88,8 +90,7 @@ export function createToolEnvironmentFactory(options: {
     // The search rules reach Windows commands only through the search and
     // list tools (ARCH-TOOLS-052).
     const searchShims = context.scratchDir && base && !isWindows(platform) ? await prepareSearchShims(context.scratchDir, base) : undefined;
-    const path = [binDir, searchShims, base].filter(Boolean).join(delimiter);
-    if (path) env[pathKey] = path;
+    env[pathKey] = [binDir, searchShims, base, agentBrowserBinDir()].filter(Boolean).join(delimiter);
     return env;
   };
 }

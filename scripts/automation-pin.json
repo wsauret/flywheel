@@ -1,0 +1,210 @@
+{
+  "desktop": {
+    "version": "1.4.1",
+    "targets": {
+      "darwin-arm64": {
+        "name": "agent-desktop-v1.4.1-aarch64-apple-darwin.tar.gz",
+        "size": 2556171,
+        "sha256": "2954c39e95c9091092f3a7422be3c996cb272022dcc4e1bbe4ebb2263f61c038",
+        "files": {
+          "agent-desktop": {
+            "size": 4405136,
+            "sha256": "be27bc095b059e6214b17eb81f0caac1547ff6a523a805dd6c98117b273696ca"
+          },
+          "agent-desktop-macos-helper": {
+            "size": 547040,
+            "sha256": "e140f59473406a56dda02a81921171df4b8b7cd49bb1b983f38e95eeae32d30d"
+          }
+        }
+      },
+      "win32-arm64": {
+        "name": "agent-desktop-v1.4.1-aarch64-pc-windows-msvc.tar.gz",
+        "size": 1998095,
+        "sha256": "7e8962f55c58cd52e21363bd3b45cf41073bdc53f80df59ce340a3d8c6e6c1b2",
+        "files": {
+          "agent-desktop.exe": {
+            "size": 3905536,
+            "sha256": "20c929c511868b163767cc45fa8f7ba4a4bcf4ca5b30f0fcb985b304f1959c33"
+          }
+        }
+      },
+      "darwin-x64": {
+        "name": "agent-desktop-v1.4.1-x86_64-apple-darwin.tar.gz",
+        "size": 2703959,
+        "sha256": "d8d0b4705f353ac666c4ce775c72d2d196c16d63514aa75a36b6a903b9f77710",
+        "files": {
+          "agent-desktop": {
+            "size": 5218052,
+            "sha256": "76649153d05146e70ba6237b1ead598a94a8901b34b4ea5a140cd74d01a10ea8"
+          },
+          "agent-desktop-macos-helper": {
+            "size": 572084,
+            "sha256": "44179e85d401e902031bc316e0d11711ab7bc7273f4f8e3b63235d73e799c140"
+          }
+        }
+      },
+      "win32-x64": {
+        "name": "agent-desktop-v1.4.1-x86_64-pc-windows-msvc.tar.gz",
+        "size": 2068172,
+        "sha256": "6eedf935ad62b73bd8fe2ce029d870694455f9a0b26bc5a548d4e0eebf8a0f7d",
+        "files": {
+          "agent-desktop.exe": {
+            "size": 4483584,
+            "sha256": "48a53a92809ea506985ae67d3961327474670964899307e0657ca65ae811192c"
+          }
+        }
+      }
+    }
+  },
+  "browser": {
+    "version": "0.45.0",
+    "targets": {
+      "darwin-arm64": {
+        "name": "agent-browser-darwin-arm64",
+        "size": 20087232,
+        "sha256": "bdd665cddefcc61488e0ffe383d7aee33d47b7a6b5b36dc75ae10d1e827826f7"
+      },
+      "darwin-x64": {
+        "name": "agent-browser-darwin-x64",
+        "size": 22157960,
+        "sha256": "4696167af4c90394c1cd1da78d461f39bd074d3e0d686ac57cf67b29e28b2171"
+      },
+      "linux-arm64": {
+        "name": "agent-browser-linux-arm64",
+        "size": 20192928,
+        "sha256": "dcdab91ae7ce8ee3bd6a189e3e5ce41b8f713e4b07c25cb18506b984960cd224"
+      },
+      "linux-arm64-musl": {
+        "name": "agent-browser-linux-musl-arm64",
+        "size": 19941768,
+        "sha256": "d219949cf44801cc9146fd346849970d858458eec8f49bcfe53c475f7c392fb3"
+      },
+      "linux-x64-musl": {
+        "name": "agent-browser-linux-musl-x64",
+        "size": 22935512,
+        "sha256": "2f546d64dcf5faca94b8b98effa78233ffe25de1d7b78c8392ac444e6e9858b3"
+      },
+      "linux-x64": {
+        "name": "agent-browser-linux-x64",
+        "size": 23180784,
+        "sha256": "5eff2baaabb337ec728e4571ccfb228ad1fb6babce529fcaf7a6062fcdec6087"
+      },
+      "win32-x64": {
+        "name": "agent-browser-win32-x64.exe",
+        "size": 22651904,
+        "sha256": "191a4a04bed6fbecc0260eb0fe73f1ab3779a9595bb74e414606b4f57a0ff120"
+      }
+    },
+    "npmSha512": "lzdtbRwTthLy/2FyxYBWpiI7rg6CGojoVjym1UP59hWwdTYDGSO13XwzQiEvYaInvDstHmNC5UBW7rXp6vMXMA==",
+    "guides": {
+      "core/references/authentication.md": {
+        "size": 14876,
+        "sha256": "590d5b4b53e3088243cceca79ada5c4bebb36633d1e7b2f8baa3076269641a9f"
+      },
+      "core/references/commands.md": {
+        "size": 64861,
+        "sha256": "dbda959d8bd2a7f4aa1704238d8365acf90986bf1d7185c0acf3ade1e7117b13"
+      },
+      "dogfood/templates/dogfood-report-template.md": {
+        "size": 1470,
+        "sha256": "55eef9286e32e595dcfca30db76352e9f1d149a78b60b54644eb701072364f35"
+      },
+      "dogfood/references/issue-taxonomy.md": {
+        "size": 3626,
+        "sha256": "dee7e925f7fe001903de6cc14f9656bcda90d069bbf65a2273f22202efebba09"
+      },
+      "core/references/profiling.md": {
+        "size": 3391,
+        "sha256": "bfdbe03f0f1da1a20f79d6fcb1ce889bdb43836756934cbf59af4b94e7a80dee"
+      },
+      "core/references/proxy-support.md": {
+        "size": 8323,
+        "sha256": "71f6dd02c9e8d748f746e510ffe2eb431c6cf908c0c7b1fbc35559f34d9cc96e"
+      },
+      "core/references/session-management.md": {
+        "size": 17516,
+        "sha256": "a691c1b18fc19e9a5a87cee730d1488bc42cc2b9578fdf26271937a5303fee0b"
+      },
+      "agentcore/SKILL.md": {
+        "size": 4006,
+        "sha256": "f616b6dbce7cce388eb62701f254d87a78a3650a9c365db653fee1da3d7388a0"
+      },
+      "core/SKILL.md": {
+        "size": 18292,
+        "sha256": "e34ac3cb76ee5554370c7de5686f41bb8cc3eb2d6824aa9728c2b1260f095df2"
+      },
+      "derive-client/SKILL.md": {
+        "size": 5609,
+        "sha256": "f0d6bff1ed4d849e7852128aee3e57bbf5877c737c79e29dd80e7a8372caa51d"
+      },
+      "dogfood/SKILL.md": {
+        "size": 10845,
+        "sha256": "83afc0f6ce5598ae56ab06c7e18090d6769ec0a9a2abb3a12df240a81c77ed02"
+      },
+      "electron/SKILL.md": {
+        "size": 6727,
+        "sha256": "d97a2bc221b5044184ad0af51376b07bcb94f259622f2af254fb3701e6f01861"
+      },
+      "modern-web-guidance/SKILL.md": {
+        "size": 9977,
+        "sha256": "93234d8103db74fa91c7a532eb1f0f6b2b7fdb5b6b3c45f5cfe99b12a5ec7cb2"
+      },
+      "slack/SKILL.md": {
+        "size": 8425,
+        "sha256": "a0bc65db2788224f185fcbd42cf99a43b368fb569b48defdf88233013ecad47d"
+      },
+      "vercel-sandbox/SKILL.md": {
+        "size": 8649,
+        "sha256": "60efbb6cf778f4fe4929788e9cc3780a9161c9a77c293b9ebbf735050d0650cd"
+      },
+      "vercel/SKILL.md": {
+        "size": 11408,
+        "sha256": "43320c97b3817f2253990ef92576f65cf6f8208d4ec6b9b62b3402deda7d9bd9"
+      },
+      "webmcp-gen/SKILL.md": {
+        "size": 3007,
+        "sha256": "aca7fc9e74463aaa06e3a3ecb42d6780ecb0e4fd7bb10d190a05b09bae00829f"
+      },
+      "slack/templates/slack-report-template.md": {
+        "size": 3621,
+        "sha256": "9304f1570566e9650b3da3d4a68ee81eaa0eac6df0a4acf7ba99dc48884b7ac2"
+      },
+      "slack/references/slack-tasks.md": {
+        "size": 8942,
+        "sha256": "3ceb49a88b59c6785b8a44753e497042550f0d87e255699c23975c56f62535c2"
+      },
+      "core/references/snapshot-refs.md": {
+        "size": 7945,
+        "sha256": "796216c8282732a0abd0fa8d7f6cda0a76114bf0a06888f42e19f714d9762495"
+      },
+      "core/references/streaming.md": {
+        "size": 8006,
+        "sha256": "18437a7df4199102fa9af8cffa571303875c096900c8cd9d4bca66b30a3c2034"
+      },
+      "core/references/trust-boundaries.md": {
+        "size": 7673,
+        "sha256": "e13f8b5d9c79ebce807774b49d962e660da012496704269a64f08db87778ae9e"
+      },
+      "core/references/video-recording.md": {
+        "size": 7769,
+        "sha256": "ac9860e1bad6d9f96b4108c07ee03db75eb1ad179a9562016f39a8dfb8ed9429"
+      },
+      "core/references/webgpu.md": {
+        "size": 7036,
+        "sha256": "a712891500530fc852b902cb453177c34ead1a225715f6ed8261251d52706f3d"
+      },
+      "core/templates/authenticated-session.sh": {
+        "size": 4912,
+        "sha256": "3a44ce1ca1d6b8ff7b049e8456fb9cd383afa3e76f48532cc6dc836dc0f449e7"
+      },
+      "core/templates/capture-workflow.sh": {
+        "size": 1825,
+        "sha256": "caa5fa01b654cab0849d77c7fcb2e07a64b2ba3b7bff4718e9a19d3c8d793177"
+      },
+      "core/templates/form-automation.sh": {
+        "size": 2173,
+        "sha256": "f1b2ef8220d214287d68336512938adfe9bf6e9c2b85e2d66f3239bafc666a6a"
+      }
+    }
+  }
+}

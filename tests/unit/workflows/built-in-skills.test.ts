@@ -1,17 +1,19 @@
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import automationPin from "../../../scripts/automation-pin.json" with { type: "json" };
 import { isQualifiedSkillId } from "../../../src/infra/definitions/learning/skill-id.js";
 import type { AgentDefinition } from "../../../src/infra/definitions/agent-definition.js";
 import { loadStandalonePersonaRegistry } from "../../../src/workflows/agents/registry.js";
 import { createSkillTool } from "../../../src/orchestration/agent-runtime/tools/definitions/skill.js";
 import { resolveWorkflowAgents } from "../../../src/workflows/definitions/agent-resolution.js";
-import { fixtureDefinitions, FIXTURE_WORKFLOW_ID, repoDefinitions, workflowIn } from "../../helpers/project-definitions.js";
+import { fixedAvailability, fixtureDefinitions, FIXTURE_WORKFLOW_ID, repoDefinitions, workflowIn } from "../../helpers/project-definitions.js";
 import { loadSkillDefinitions } from "../../../src/workflows/skills/skills.js";
 import { DEVELOPMENT_MODULES } from "../../../src/orchestration/development-modules.js";
 import { installedDefinitionBundles } from "../../../src/orchestration/module-contract/module-catalog.js";
 import { renderSkillClosure } from "../../../src/workflows/skills/skill-render.js";
 import { skillClosureIds } from "../../../src/workflows/skills/skill-closure.js";
+import { hashContent } from "../../../src/workflows/provenance/definition-hash.js";
 import { publishSkillRevision, type SkillRegistryRevision } from "../../../src/workflows/skills/skill-schema.js";
 import { bodyFor, bundled, bundledLoad, bundleRoots, SKILL_ROOTS } from "./_bundled-skills.js";
 
@@ -28,6 +30,7 @@ const revision: SkillRegistryRevision = publishSkillRevision(1, bundled, bundled
 // The method packages. A workflow step is workflow content, not a package, so
 // no step id appears here.
 const EXPECTED_IDS = [
+  "agent-browser",
   "claude-artifact",
   "code-review",
   "code-review-method",
@@ -107,6 +110,30 @@ function renderedSkillCount(rendered: readonly string[], id: string): number {
 describe("bundled skill packages", () => {
   it("installs exactly the canonical set", () => {
     expect([...bundled.keys()].sort()).toEqual(EXPECTED_IDS);
+  });
+
+  it("offers the bundled browser guide only when Bash is on", () => {
+    const browser = (modules: string[]) => fixedAvailability({ skills: revision }, modules).skills.get("agent-browser");
+    expect(browser(["skills", "bash"])?.modelInvocable).toBe(true);
+    expect(browser(["skills"])?.modelInvocable).toBe(false);
+  });
+
+  // Replacement ledger for vercel-labs/agent-browser v0.45.0, skills/agent-browser/SKILL.md
+  // SHA-256 7d46deeb0101e84f8d70fd2e5cd18e3b6017edfb973607ff23e95e22c92ce73e.
+  // Upstream lines 3-5 become the change notice and trigger, 12 becomes the host instructions
+  // (including Unix socket path recovery, the Windows cold-start wait and managed shell lifetime),
+  // and 47 (the list of other agents) is omitted. Hash the remaining upstream lines
+  // separately so a host instruction change cannot hide unrelated drift.
+  it("keeps the browser discovery guide in sync with the pinned CLI and replacement ledger", () => {
+    expect(automationPin.browser.version).toBe("0.45.0");
+    const source = bundled.get("agent-browser")?.source;
+    if (source?.kind !== "filesystem") throw new Error("agent-browser loads from its bundle directory");
+    const guide = readFileSync(join(source.canonicalDir, "SKILL.md"), "utf8");
+    const lines = guide.split("\n");
+    lines.splice(10, 17); // Host instructions, lines 11-27.
+    lines.splice(2, 2); // Change notice and trigger, lines 3-4.
+    expect(hashContent(lines.join("\n")).sha256).toBe("9e71ab178fcdcaeb0ff921938459985714b5a04fd927c71a17392109ecd7a881");
+    expect(hashContent(guide).sha256).toBe("767fa70b18ba0cca984343180b83b80ecf0eaad8373f9a8ab616bcb759a70ad1");
   });
 
   it("advertises one unique trigger per package", () => {

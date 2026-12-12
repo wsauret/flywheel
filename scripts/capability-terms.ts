@@ -71,6 +71,7 @@ export const CAPABILITY_PHRASES: CapabilityPhraseTable = {
     sources: [`${TOOLS}/bash/bash.ts`, `${TOOLS}/bash/bash-guidance.ts`, `${TOOLS}/bash/policy/bash-command-policy.ts`, "src/workflows/output-contract/envelope.ts"],
   },
   "code-mode": { phrases: [/\bCode Mode\b/], sources: [`${TOOLS}/dispatch/nested-tool-dispatch.ts`] },
+  "computer-use": { phrases: [/\bcomputer use\b/i, /\bagent-desktop\b/] },
   "definition-overrides": { phrases: [], sources: [`${TOOLS}/definitions/definition-overrides.ts`] },
   development: { phrases: [], harnesses: ["src/orchestration/modules/development/benchmark", "src/orchestration/modules/development/claude-sdk"] },
   discovery: { phrases: [], sources: [`${TOOLS}/search/list.ts`, `${TOOLS}/search/search.ts`] },

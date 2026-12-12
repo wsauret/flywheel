@@ -9,11 +9,12 @@ import * as fs from "node:fs"
 import { dirname, join } from "node:path"
 
 import { holdsPinnedAntigravityBytes, pinnedAntigravityBytes, QUALIFIED_ANTIGRAVITY_VERSION, type AntigravityPinnedBytes } from "./antigravity-engine-pin.js"
+import { automationPin, type AutomationFile } from "./automation-pin.js"
 import { SOURCE_DIGEST_HEX_LENGTH } from "../../platform/cli-subprocess.js"
 import { errorMessage } from "../../diagnostics/error-message.js"
 import { errnoCode } from "../../platform/files/system-error.js"
 import { Log } from "../../diagnostics/log.js"
-import { buildPlatformArch, checkoutAntigravityEngine, checkoutClaudeEngine } from "../../platform/native-assets.js"
+import { buildPlatformArch, checkoutAntigravityEngine, checkoutAutomationDir, checkoutClaudeEngine } from "../../platform/native-assets.js"
 
 const log = Log.create({ service: "source-snapshot" })
 
@@ -39,6 +40,7 @@ export const SOURCE_FILE_SET = [
   "THIRD-PARTY-LICENSES.txt",
   "crates/tokenizer/tokenizer-prebuilt.json",
   "crates/tokenizer/flywheel-tokenizer.wasm.zst",
+  "third-party/agent-desktop/linux.json",
 ] as const
 
 /** The runtime writes lock files into `.locks` directories under `src`,
@@ -105,24 +107,64 @@ function antigravityCache(): string {
   return checkoutAntigravityEngine(QUALIFIED_ANTIGRAVITY_VERSION, buildPlatformArch())
 }
 
-/** A walk of the checkout: the files of the set, and the stats of the
- *  checkout's `agy`, which a snapshot pins beside its source. */
+/** A walk of the checkout and the prepared programs a snapshot pins beside its source. */
 interface SourceListing {
   readonly files: readonly SourceFile[]
   readonly antigravity: fs.BigIntStats | undefined
-  /** What an entry compares before it reads any file. Any write, rename, or
-   *  removal of a file of the set or of the `agy` changes it. */
+  readonly automation: readonly AutomationFile[]
+  /** A write, rename, or removal of a listed file changes this signature. */
   readonly signature: string
 }
 
+async function listedAutomation(checkout: string) {
+  const platform = buildPlatformArch()
+  const directory = join(checkout, checkoutAutomationDir(platform))
+  if (await statOrUndefined(directory) === undefined) return []
+  const groups = await automationPin(checkout, platform)
+  return Promise.all(groups.flatMap(({ files }) => files).map(async (file) => ({
+    file, stats: await statOrUndefined(join(directory, file.path)),
+  })))
+}
+
 export async function listSource(checkout: string): Promise<SourceListing> {
-  const [files, antigravity] = await Promise.all([listSourceFiles(checkout), statOrUndefined(join(checkout, antigravityCache()))])
+  const [files, antigravity, prepared] = await Promise.all([listSourceFiles(checkout), statOrUndefined(join(checkout, antigravityCache())), listedAutomation(checkout)])
   const hash = createHash("sha256")
   for (const { path, stats } of files) hash.update(`${path}\0${stats.size}\0${stats.mtimeNs}\0${stats.ctimeNs}\0${stats.ino}\n`)
   // Not the `agy`'s ctime: the snapshot's own hard link to it changes that.
   // A prepare renames a new file onto it, which changes its inode.
   if (antigravity !== undefined) hash.update(`${antigravityCache()}\0${antigravity.size}\0${antigravity.mtimeNs}\0${antigravity.ino}\n`)
-  return { files, antigravity, signature: hash.digest("hex") }
+  const automation: AutomationFile[] = []
+  for (const { file, stats } of prepared) {
+    if (!stats?.isFile() || stats.size !== BigInt(file.size)) continue
+    hash.update(`${file.path}\0${stats.mtimeNs}\0${stats.ctimeNs}\0${stats.ino}\n`)
+    automation.push(file)
+  }
+  return { files, antigravity, automation: automation.length === prepared.length ? automation : [], signature: hash.digest("hex") }
+}
+
+/** The source set includes both manifests, so one marker identifies a complete, verified set of these tools. Copy bytes instead of hard linking: the macOS helper refuses a file with multiple links. */
+async function verifiedAutomation(checkout: string, files: readonly AutomationFile[], target?: string): Promise<boolean> {
+  if (files.length === 0) return false
+  const directory = checkoutAutomationDir(buildPlatformArch())
+  const copies = await Promise.all(files.map(async (file) => {
+    const path = join(directory, file.path)
+    const bytes = await readListedFile(checkout, path)
+    if (bytes === undefined || createHash("sha256").update(bytes).digest("hex") !== file.sha256) return undefined
+    return { path, bytes, mode: file.executable ? 0o755 : 0o644 }
+  }))
+  const verified = copies.filter((copy) => copy !== undefined)
+  if (verified.length !== files.length) {
+    log.warn("the snapshot omits changed automation assets; bun run automation:prepare replaces them", { checkout, files: files.length, verified: verified.length })
+    return false
+  }
+  if (target !== undefined) {
+    for (const { path, bytes, mode } of verified) {
+      const destination = join(target, path)
+      await fs.promises.mkdir(dirname(destination), { recursive: true })
+      await fs.promises.writeFile(destination, bytes, { mode })
+    }
+  }
+  return true
 }
 
 /** The SHA-256 of the pinned `agy` when the file at `path` holds exactly its
@@ -152,13 +194,14 @@ async function readListedFile(checkout: string, path: string): Promise<Buffer | 
  *  copies fold the same way, so one source has one digest wherever it is
  *  read, and a snapshot that pins an `agy` is never the snapshot of the same
  *  source that pins none. */
-function digestOf(files: readonly SourceFile[], contents: readonly Uint8Array[], antigravity: string | undefined): string {
+function digestOf(files: readonly SourceFile[], contents: readonly Uint8Array[], antigravity: string | undefined, automation: boolean): string {
   const hash = createHash("sha256")
   for (const [index, { path }] of files.entries()) {
     const content = contents[index] ?? new Uint8Array()
     hash.update(`${path}\0${content.length}\0`).update(content)
   }
   if (antigravity !== undefined) hash.update(`${antigravityCache()}\0${antigravity}\0`)
+  if (automation) hash.update(`${checkoutAutomationDir(buildPlatformArch())}\0`)
   return hash.digest("hex").slice(0, SOURCE_DIGEST_HEX_LENGTH)
 }
 
@@ -178,7 +221,7 @@ interface SnapshotCopy {
  *  280 ms this way, and took 500 to 1200 ms with one synchronous copy at a
  *  time. Every copy settles before it answers, so the caller can remove
  *  `target` whatever the answer. */
-export async function copyAndDigest(checkout: string, files: readonly SourceFile[], target: string, antigravity: string | undefined): Promise<SnapshotCopy | undefined> {
+export async function copyAndDigest(checkout: string, files: readonly SourceFile[], target: string, antigravity: string | undefined, automation: readonly AutomationFile[] = []): Promise<SnapshotCopy | undefined> {
   const made = new Set<string>()
   for (const { path } of files) {
     const directory = dirname(join(target, path))
@@ -197,7 +240,8 @@ export async function copyAndDigest(checkout: string, files: readonly SourceFile
     if (copy.value === undefined) return undefined
     contents.push(copy.value)
   }
-  return { digest: digestOf(files, contents, antigravity), bytes: contents.reduce((sum, content) => sum + content.length, 0) }
+  const prepared = await verifiedAutomation(checkout, automation, target)
+  return { digest: digestOf(files, contents, antigravity, prepared), bytes: contents.reduce((sum, content) => sum + content.length, 0) }
 }
 
 /** Pins the checkout's engine file `path` into `target`. A package import loads once, but an engine loads at each launch. An install or a prepare removes or replaces the checkout's engine, so a hard link keeps the original one. Where a link fails, a copy keeps it instead. */
@@ -242,10 +286,11 @@ export async function linkClientPackages(checkout: string, target: string): Prom
  *  undefined when a listed file left the checkout during the read. It reads
  *  every file at once, off the thread, and only the hash runs on it. */
 export async function checkoutDigest(checkout: string, listing: SourceListing, pin: AntigravityPinnedBytes | undefined): Promise<string | undefined> {
-  const [contents, antigravity] = await Promise.all([
+  const [contents, antigravity, automation] = await Promise.all([
     Promise.all(listing.files.map(({ path }) => readListedFile(checkout, path))),
     listing.antigravity === undefined ? undefined : verifiedAntigravity(join(checkout, antigravityCache()), pin),
+    verifiedAutomation(checkout, listing.automation),
   ])
   const read = contents.filter((content) => content !== undefined)
-  return read.length === listing.files.length ? digestOf(listing.files, read, antigravity) : undefined
+  return read.length === listing.files.length ? digestOf(listing.files, read, antigravity, automation) : undefined
 }

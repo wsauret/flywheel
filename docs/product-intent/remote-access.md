@@ -92,7 +92,7 @@ A project appears once and offers all its sessions through one serving runtime. 
 
 ## PI-REMOTE-019: A planned replacement keeps shell commands running
 
-A planned replacement never cuts or reruns a running shell command, foreground or background. The new runtime takes the command over, Stop and the command's timeout still end it, and its result reaches the session that ran it. A foreground command still running at the handover continues in the background, as at its foreground time limit. Every other running tool call is interrupted with its turn and runs again when the turn resumes.
+A planned replacement never cuts or reruns a running shell command, foreground or background. The new runtime takes the command over, Stop and the command's timeout still end it, and its result reaches the session that ran it. A foreground command still running at the handover continues in the background, as at its foreground time limit. Other running calls are interrupted with the turn and run again on resume, except for desktop actions. The agent checks the app before deciding whether to repeat an interrupted desktop action.
 
 ## PI-REMOTE-020: A planned replacement waits for no work and asks nothing of the person
 

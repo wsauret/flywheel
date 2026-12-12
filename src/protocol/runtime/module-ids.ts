@@ -28,6 +28,7 @@ export const MODULE_IDS = [
   "bash",
   "bug-reports",
   "code-mode",
+  "computer-use",
   "definition-overrides",
   "development",
   "discovery",

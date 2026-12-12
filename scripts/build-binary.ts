@@ -29,6 +29,7 @@ import { BUILD_METADATA_FILE, buildExecutable, computeBuildId } from "../src/inf
 import { stageLegalPayload } from "./legal-payload.js";
 import { stageClaudeEngine, verifyClaudeEngine } from "./claude-engine-asset.js";
 import { stageAntigravityEngine, verifyAntigravityEngine } from "./antigravity-engine-asset.js";
+import { stageAutomationAssets, verifyAutomationAssets } from "./automation-assets.js";
 import { assertAntigravityRedistributionPermitted, assertEmbeddedBunRuntimeReviewed, checkThirdPartyLicenses } from "./generate-third-party-licenses.js";
 import { releaseBuildInputs } from "./release-contract.js";
 import { parseRepositoryIdentity } from "../src/infra/update/release-manifest.js";
@@ -268,6 +269,8 @@ console.log("Staging the Claude engine...");
 await stageClaudeEngine(ROOT, nativeStagingDir, platformArch);
 console.log("Staging the Antigravity CLI...");
 await stageAntigravityEngine(ROOT, nativeStagingDir, platformArch);
+console.log("Staging desktop and browser automation...");
+await stageAutomationAssets(ROOT, nativeStagingDir, platformArch);
 // Only a release build is distributed, so only it must embed the runtime that the license bundle documents and carry
 // an Antigravity CLI whose review permits redistribution.
 if (publisher !== undefined) {
@@ -295,6 +298,7 @@ console.log(`  ${shippedAssetCount} bundler asset(s) shipped, ${canonicalizedAss
 await verifyNativeAssets(nativeStagingDir, platformArch);
 await verifyClaudeEngine(ROOT, nativeStagingDir, platformArch);
 await verifyAntigravityEngine(ROOT, nativeStagingDir, platformArch);
+await verifyAutomationAssets(ROOT, nativeStagingDir, platformArch);
 
 // Step 4: Copy bundled font
 console.log("Copying bundled font...");

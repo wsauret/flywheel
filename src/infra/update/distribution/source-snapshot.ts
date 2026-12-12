@@ -484,7 +484,7 @@ export async function enterSourceSnapshot(checkout: string, seams: SourceEntrySe
       temporary = join(homePath, createdEntryName("tmp"))
       const antigravity = await pinAntigravityEngine(real, temporary, listing, seams.antigravityPin)
       seams.beforeRead?.()
-      const copy = await copyAndDigest(real, files, temporary, antigravity)
+      const copy = await copyAndDigest(real, files, temporary, antigravity, listing.automation)
       seams.afterCopy?.()
       if (copy === undefined || (await listSource(real)).signature !== signature) {
         await discardCopy(temporary)

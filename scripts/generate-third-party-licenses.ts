@@ -387,6 +387,27 @@ function appendDocument(document: LegalDocument): string {
   return `--- ${document.name} ---\n${text}${text.endsWith("\n") ? "" : "\n"}`;
 }
 
+// A prebuilt has no local Cargo workspace. Keep its release lockfile beside the reviewed notices so
+// the same coverage check as a locally compiled crate works offline, including on a different host.
+async function automationLicenseSections(root: string): Promise<string[]> {
+  const pin: unknown = JSON.parse(await readFile(join(root, "scripts", "automation-pin.json"), "utf8"));
+  const sections: string[] = [];
+  for (const tool of ["desktop", "browser"]) {
+    const entry = isRecord(pin) ? pin[tool] : undefined;
+    if (!isRecord(entry) || typeof entry.version !== "string") throw new Error(`Missing agent-${tool} version in automation-pin.json`);
+    const name = `agent-${tool}`;
+    const directory = `third-party/reviewed/runtime/${name}-${entry.version}`;
+    if (!(await cargoLicenseLedgerIsCurrent(join(root, directory)))) throw new Error(`${directory}/${OUTPUT} is missing, malformed, or stale`);
+    const files = ["LICENSE", OUTPUT, "RUST-NOTICES.txt"];
+    if (tool === "browser") files.push("BROWSER-NOTICES.txt", "DASHBOARD-LICENSES.txt");
+    sections.push(await reviewedComponentSection(root, `${name}@${entry.version}`, {
+      source: `https://github.com/vercel-labs/${name}/tree/v${entry.version}`,
+      files: files.map((file) => `${directory}/${file}`),
+    }));
+  }
+  return sections;
+}
+
 /** Generates the npm portion of the license bundle from a parsed lockfile. */
 export async function generateNpmLicenseSections(root: string, lock: unknown): Promise<string[]> {
   const { packages, keys } = productionNpmPackageKeys(lock);
@@ -426,6 +447,11 @@ export async function generateThirdPartyLicenses(root: string): Promise<string> 
     await reviewedComponentSection(root, `zig@${ZIG_TOOLCHAIN.version} compiler-rt and mingw-w64 runtime (statically linked into the Windows launchers)`, ZIG_TOOLCHAIN),
     await reviewedComponentSection(root, "models.dev catalog data (bundled as the model catalog snapshot)", MODELS_DEV_CATALOG),
     await antigravityCliSection(root),
+    ...await automationLicenseSections(root),
+    await reviewedComponentSection(root, "musl libc (agent-desktop on Linux and agent-browser on musl Linux)", {
+      source: "https://musl.libc.org/releases/musl-1.2.3.tar.gz and https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+      files: ["third-party/reviewed/runtime/musl-COPYRIGHT"],
+    }),
     ...await generateNpmLicenseSections(root, lock),
   ];
   const ripgrep = join(root, "crates", "ripgrep");

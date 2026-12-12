@@ -103,6 +103,7 @@
     "check:claude-engine": "bun run scripts/claude-engine-release.ts",
     "check:antigravity-engine": "bun run scripts/antigravity-engine-release.ts",
     "engine:antigravity:prepare": "bun run scripts/antigravity-engine-asset.ts prepare",
+    "automation:prepare": "bun run scripts/automation-assets.ts prepare",
     "engine:antigravity:pin": "bun run scripts/antigravity-engine-asset.ts pin",
     "test:ci": "bun run lint && bun run test && bun run check:boundaries && bun run check:architecture && bun run check:commits --upstream --head HEAD",
     "test:perf": "bun run scripts/perf-gate.ts",

@@ -60,7 +60,7 @@ const settingDescriptions: AuthoredCopy[] = [
 ]
 
 const moduleDescriptions: AuthoredCopy[] = [...SHIPPED_MODULES, ...DEVELOPMENT_MODULES].flatMap((module) => module.contributions.flatMap((contribution) =>
-  contribution.domain === "settings" ? [["settings", contribution.value.description] as const] : [],
+  contribution.domain === "settings" ? contribution.value.description.split("\n").map((line) => ["settings", line] as const) : [],
 ))
 
 const modelDescriptions: AuthoredCopy[] = [

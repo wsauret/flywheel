@@ -1,5 +1,7 @@
+import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { checkoutProgram, runsThroughBun } from "./cli-subprocess.js";
+import automation from "../../../scripts/automation-pin.json" with { type: "json" };
+import { checkoutProgram, runningSourceSnapshot, runsThroughBun, sourceCheckout, sourceSnapshotHome } from "./cli-subprocess.js";
 
 /** The release target this executable was built for, as its canonical
  *  `<platform>-<arch>` name, with `-musl` for a musl Linux build. It names the
@@ -85,6 +87,33 @@ export function antigravityEngineFile(platformArch: string): string {
  *  verified and placed. Nothing downloads it at run time, so a checkout that never ran that step has none. */
 export function checkoutAntigravityEngine(version: string, platformArch: string): string {
   return join("node_modules", ".cache", "antigravity-engine", version, platformArch, antigravityEngineFile(platformArch));
+}
+
+/** Relative to a checkout or a snapshot, populated only by `bun run automation:prepare` or a build. */
+export function checkoutAutomationDir(platformArch: string): string {
+  return join("node_modules", ".cache", "automation", `${automation.desktop.version}-${automation.browser.version}`, platformArch);
+}
+
+function automationDir(): string {
+  if (!runsThroughBun(process.execPath)) return nativeAssetDir();
+  // A snapshot that pinned nothing must not start a later checkout's copy.
+  const snapshot = runningSourceSnapshot();
+  const root = snapshot === undefined ? sourceCheckout() : join(sourceSnapshotHome(snapshot.checkout), snapshot.digest);
+  return join(root, checkoutAutomationDir(buildPlatformArch()));
+}
+
+/** Absolute path of the pinned desktop CLI. An unprepared checkout fails only when the tool is requested. */
+export function agentDesktopPath(): string {
+  const path = join(automationDir(), buildPlatformArch().startsWith("win32-") ? "agent-desktop.exe" : "agent-desktop");
+  if (runsThroughBun(process.execPath) && !existsSync(path)) {
+    throw new Error("This source tree has no verified agent-desktop. Run `bun run automation:prepare` in the checkout and start Flywheel again.");
+  }
+  return path;
+}
+
+/** The isolated fallback directory for agent shells. An unprepared checkout has no command there. */
+export function agentBrowserBinDir(): string {
+  return join(automationDir(), "browser", "bin");
 }
 
 export function nativeAssetDir(): string {

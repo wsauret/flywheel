@@ -15,6 +15,7 @@ import { createForegroundBashHoldController } from "../../../../../../src/orches
 import { loadBashParser } from "../../../../../../src/orchestration/agent-runtime/tools/bash/policy/bash-parser.js";
 import { FileReadLedger } from "../../../../../../src/orchestration/agent-runtime/tools/files/file-read-ledger.js";
 import { canonicalMutationPath } from "../../../../../../src/infra/process/locks/file-mutation-queue.js";
+import { agentBrowserBinDir } from "../../../../../../src/infra/platform/native-assets.js";
 import * as treeSitter from "../../../../../../src/infra/parsing/tree-sitter-parser.js";
 import { temporaryDirectories } from "../../../../../helpers/directories.js";
 import type { RuntimeToolInput } from "../../../../../../src/orchestration/agent-runtime/tools/types.js";
@@ -614,7 +615,7 @@ describe("bash tool: scratchpad and bun shim", () => {
     expect(shims).toHaveLength(0);
     // No shim, so PATH carries no scratchpad prefix. The full-environment
     // contract belongs to tools-bash-environment.test.ts.
-    expect(pathOf(launches[0]!.env!)).toBe(loginShellPath);
+    expect(pathOf(launches[0]!.env!)).toBe(`${loginShellPath}${path.delimiter}${agentBrowserBinDir()}`);
   });
 
   it("prepares no scratchpad when none is configured", async () => {
@@ -625,7 +626,7 @@ describe("bash tool: scratchpad and bun shim", () => {
     expect(result.outcome).toBe("ok");
     expect(dirs).toEqual([]);
     expect(shims).toHaveLength(0);
-    expect(pathOf(launches[0]!.env!)).toBe(loginShellPath);
+    expect(pathOf(launches[0]!.env!)).toBe(`${loginShellPath}${path.delimiter}${agentBrowserBinDir()}`);
   });
 });
 

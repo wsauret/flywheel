@@ -1,14 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import automationPin from "../../../scripts/automation-pin.json" with { type: "json" };
 import { cargoLicenseLedgerIsCurrent } from "../../../scripts/cargo-license-ledger.js";
 import {
   assertAntigravityRedistributionPermitted,
   checkThirdPartyLicenses,
   generateNpmLicenseSections,
+  generateThirdPartyLicenses,
   productionNpmPackages,
   productionNpmPackagesFromLock,
 } from "../../../scripts/generate-third-party-licenses.js";
@@ -183,6 +185,18 @@ describe("release legal payload", () => {
       expect(await generateNpmLicenseSections(root, lock)).toEqual(absent);
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("includes every reviewed notice for the pinned automation tools in the release bundle", async () => {
+    const bundle = await generateThirdPartyLicenses(ROOT);
+    for (const [tool, { version }] of Object.entries(automationPin)) {
+      const directory = join(ROOT, "third-party", "reviewed", "runtime", `agent-${tool}-${version}`);
+      for (const file of readdirSync(directory)) {
+        if (file === "Cargo.lock") continue;
+        const notice = readFileSync(join(directory, file), "utf8");
+        expect(bundle.includes(notice), `${tool} ${version}: ${file}`).toBe(true);
+      }
     }
   });
 
