@@ -22,8 +22,8 @@ import { makeCaptureClient, withSessionNotes } from "./_loop-fixtures.js";
 
 /** The characters-per-token ratio of every context budget. */
 const CHARS_PER_TOKEN = 4;
-/** The context that a planned save round keeps free: one full checkpoint read and one full rewrite of 24,576 bytes
- *  each, at the budget's ratio. */
+/** The context that a planned save round keeps free: one read of the 16,384-byte intent part and one read and one
+ *  rewrite of the 16,384-byte working part, at the budget's ratio. */
 const SAVE_ROUND_RESERVE_TOKENS = 12_288;
 
 function entry(id: string, chars: number, overrides: Partial<TurnBudgetEntry> = {}): TurnBudgetEntry {

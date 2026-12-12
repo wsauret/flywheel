@@ -74,5 +74,14 @@ describe("attempt progress", () => {
     expect(withoutSkills).toContain("# Next step\n\nFinish the migration.")
     expect(withoutSkills).not.toContain("# Relevant skills")
     expect(await memberConversationCheckpoint(reader, "workflow", "unknown", () => true)).toBeNull()
+
+    // The continuing agent's checkpoint tools reach its own new conversation, so every decision is in the brief, even
+    // past the intent limit, and nothing points to checkpoint_read.
+    const decisions = Array.from({ length: 80 }, (_, index) => ({ date: "2026-12-12", words: `[d${index}] ${"Keep the exact words. ".repeat(10)}`, replaces: null }))
+    append({ aggregateId: "session:member-1", sessionId: "member-1", type: "conversation.checkpoint.updated", version: 1, actor: "flywheel", payload: { conversationId: "earlier", checkpoint: { ...checkpoint, decisions } } })
+    const continued = await memberConversationCheckpoint(reader, "workflow", "earlier", () => true)
+    expect(Buffer.byteLength(continued ?? "", "utf8")).toBeGreaterThan(16_384)
+    for (const decision of decisions) expect(continued).toContain(decision.words)
+    expect(continued).not.toContain("checkpoint_read")
   })
 })

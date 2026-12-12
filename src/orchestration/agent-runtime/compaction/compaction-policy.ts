@@ -1,4 +1,4 @@
-import { CHECKPOINT_LIMIT_BYTES } from "../../session/conversation-records/conversation-checkpoint.js";
+import { CHECKPOINT_PART_LIMIT_BYTES } from "../../../infra/definitions/checkpoint-sections.js";
 
 /** Proactive compaction fires at the configured token count or at this share
  *  of the model's context window, whichever comes first. */
@@ -30,8 +30,10 @@ export function effectiveProactiveTrigger(contextLimit: number, configuredTokens
  *  output is denser, so a budget built on it is an estimate. */
 const CHARS_PER_TOKEN = 4;
 /** The context that a planned save round needs after the request that
- *  triggers it: one full checkpoint read and one full rewrite. */
-const SAVE_ROUND_RESERVE_TOKENS = (2 * CHECKPOINT_LIMIT_BYTES) / CHARS_PER_TOKEN;
+ *  triggers it: one read of the intent part, and one read and one rewrite of
+ *  the working part. Decisions are appended, never rewritten, so the intent
+ *  part counts once. */
+const SAVE_ROUND_RESERVE_TOKENS = (CHECKPOINT_PART_LIMIT_BYTES.intent + 2 * CHECKPOINT_PART_LIMIT_BYTES.working) / CHARS_PER_TOKEN;
 
 const DEFAULT_TURN_BUDGET_CHARS = 200_000;
 const MIN_TURN_BUDGET_CHARS = 16_000;

@@ -284,6 +284,8 @@ describe("planned agent-loop compaction", () => {
     ["reads twice, then saves", [[read], [read], [save]], [""], SAVED],
     ["has its write refused, then saves", [[refusedSave], [save]], ["Still not saved: currentState."], SAVED],
     ["saves one write beside a refused one of the same section, then saves", [[save, refusedSave], [save]], ["Still not saved: currentState."], SAVED],
+    // Decisions are append-only, so a replacement of them writes no section and leaves none unsaved.
+    ["saves beside a replacement of the decisions", [[{ id: "replace-decisions", name: "checkpoint_replace", input: { section: "decisions", value: [] } }, save]], [], SAVED],
     ["has three writes refused, saves another section, then resends them", [refusedTail, [decide], savedTail], [TAIL_UNSAVED, TAIL_UNSAVED], SAVED],
     ["has three writes refused and only saves another section", [refusedTail, [decide], [decide], [decide]], [TAIL_UNSAVED, TAIL_UNSAVED, TAIL_UNSAVED], UNSAVED],
     ["answers in text only, then saves", [[], [save]], [""], SAVED],

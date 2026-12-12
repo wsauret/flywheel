@@ -149,7 +149,7 @@ Request admission computes the request-stable prompt and the provider tool defin
 
 ## ARCH-CONTEXT-027: A compaction reset records its boundary and reopens context in one commit
 
-A compaction entry records its source leaf boundary and the replaced context size and never rewrites earlier messages. Reconstruction continues from it with the later branch entries. The reset opens fresh context in the same commit with one recorded opening message. That message holds the current checkpoint, the unattended brief when the run has one, the save state (saved, not saved, or empty), and recovery instructions. The transcript shows it as the compaction report. While a planned compaction waits for its save, only the checkpoint tools run. A missing or cross-branch source boundary is an invariant violation.
+A compaction entry records its source leaf boundary and the replaced context size and never rewrites earlier messages. Reconstruction continues from it with the later branch entries. The reset opens fresh context in the same commit with one recorded opening message. That message holds the current checkpoint as bounded text, the unattended brief when the run has one, the save state (saved, not saved, or empty), and recovery instructions. The transcript shows it as the compaction report. While a planned compaction waits for its save, only the checkpoint tools run. A missing or cross-branch source boundary is an invariant violation.
 
 ## ARCH-CONTEXT-028: Deliberation persists byte-exact and is never rendered
 

@@ -1,7 +1,7 @@
 import type { CapabilityCheck } from "../../../infra/definitions/capability-text.js"
 import { parseProjectionFact } from "../../../infra/substrate/projection/event-projection.js"
 import { CorruptEventRowError, type AsyncEventStateReadSurface } from "../../../infra/substrate/store/event-store-types.js"
-import { readConversationCheckpoint, renderConversationCheckpoint } from "../../session/conversation-records/conversation-checkpoint.js"
+import { readConversationCheckpoint, renderWholeConversationCheckpoint } from "../../session/conversation-records/conversation-checkpoint.js"
 import { parseConversationTreeFact } from "../../session/conversation/conversation-facts.js"
 import { workflowMembershipReader } from "../../session/metadata/workflow-membership.js"
 
@@ -31,10 +31,11 @@ export async function conversationsWithServedResponse(reader: AsyncEventStateRea
 /** The latest checkpoint of one conversation of a workflow agent, which the
  *  member session that ran the conversation owns, rendered for the check of
  *  the agent that reads it, or null when the conversation recorded none or
- *  its member session was deleted. */
+ *  its member session was deleted. The reader continues in a new
+ *  conversation whose checkpoint tools cannot page this one, so it is whole. */
 export async function memberConversationCheckpoint(reader: AsyncEventStateReadSurface, workflowId: string, conversationId: string, capabilities: CapabilityCheck): Promise<string | null> {
   const member = (await workflowMembershipReader(reader).list(workflowId)).find((candidate) => candidate.conversationId === conversationId)
   if (!member) return null
   const checkpoint = await readConversationCheckpoint(reader, { kind: "session", sessionId: member.sessionId }, conversationId)
-  return checkpoint ? renderConversationCheckpoint(checkpoint, capabilities) : null
+  return checkpoint ? renderWholeConversationCheckpoint(checkpoint, capabilities) : null
 }

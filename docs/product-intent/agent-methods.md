@@ -116,7 +116,15 @@ Flywheel agents keep runtime steering private and give users only task-relevant 
 
 ## PI-AGENT-010: Agents preserve session working context
 
-Each conversation has one checkpoint with named sections for the design intent, the user's decisions, the current state, open questions, the next step, relevant skills, references to recorded history, and working notes. Only the agent that owns the conversation reads and changes its checkpoint, through scoped tools and one section at a time. A change that would exceed the checkpoint's size limit is refused with the reason, never cut short. The checkpoint stays current when history is rewound, and every earlier version stays inspectable.
+Each conversation has one checkpoint with named sections for the design intent, the user's decisions, the current state, open questions, the next step, relevant skills, references to recorded history, and working notes. Only the agent that owns the conversation reads and changes its checkpoint, through scoped tools and one section at a time. The checkpoint stays current when history is rewound, and every earlier version stays inspectable.
+
+## PI-AGENT-161: Checkpoint size limits are visible to the agent
+
+The design intent with the user's decisions and the working state each have their own size limit, measured in the text the agent reads. A change that would put one of them over its limit is refused with the bytes to cut, never cut short. Each save and each overview states the size and the room left.
+
+## PI-AGENT-162: User decisions are never lost
+
+Recording a user decision always succeeds, and no change removes a recorded decision. When the decisions outgrow their limit, the agent sees the newest ones and reads the older ones on request.
 
 ## PI-AGENT-088: Agents keep intent, decisions, and skills current
 

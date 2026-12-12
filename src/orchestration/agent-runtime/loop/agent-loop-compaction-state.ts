@@ -19,7 +19,7 @@ import type { OutgoingContextSnapshot } from "../request/context-token-anchor.js
 import { Log } from "../../../infra/diagnostics/log.js";
 import { DebugLog } from "../../../infra/diagnostics/debug-log.js";
 import { effectiveProactiveTrigger, proactiveCompactionTriggers } from "../compaction/compaction-policy.js";
-import { renderConversationCheckpoint } from "../../session/conversation-records/conversation-checkpoint.js";
+import { renderConversationCheckpoint, REPLACEABLE_CHECKPOINT_SECTIONS } from "../../session/conversation-records/conversation-checkpoint.js";
 import { CHECKPOINT_SECTIONS, type CheckpointSection } from "../../../infra/definitions/checkpoint-sections.js";
 
 const log = Log.create({ service: "agent-loop" });
@@ -37,10 +37,11 @@ function saveRetryNotice(unsaved: readonly CheckpointSection[]): string {
   return `<context_window_reminder>\nThe checkpoint save is not complete: no \`checkpoint_replace\` or \`checkpoint_decide\` call succeeded, or a refused write was not sent again successfully.${sections} For each refused write, read its error, shrink the section it names if the checkpoint is over its limit, and send that write again. Save the sections that changed now. Do not continue the task or use other tools in this exhausted context.\n</context_window_reminder>`;
 }
 
-/** The checkpoint section that a write call targets. A replacement of an unknown section targets none. */
+/** The checkpoint section that a write call targets. A replacement of a section that it cannot write, such as the
+ *  append-only decisions, targets none. */
 function writtenSection(call: { readonly name: string; readonly input: UnknownFields }): CheckpointSection | undefined {
   if (call.name === "checkpoint_decide") return "decisions";
-  return CHECKPOINT_SECTIONS.find((section) => section === call.input.section);
+  return REPLACEABLE_CHECKPOINT_SECTIONS.find((section) => section === call.input.section);
 }
 
 const SAVE_ROUND_WHITELIST: ExecutionWhitelist = {

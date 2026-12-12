@@ -1,13 +1,29 @@
 import { Schema } from "effect";
 import { readJsonValue } from "../../../../infra/providers/llm/json-parse.js";
-import { CheckpointDecisionSchema, ConversationCheckpointSchema } from "../../../session/persistence/conversation-checkpoint-facts.js";
+import { CheckpointDecisionSchema, ConversationCheckpointSchema, type ConversationCheckpoint } from "../../../session/persistence/conversation-checkpoint-facts.js";
 import { CHECKPOINT_SECTIONS } from "../../../../infra/definitions/checkpoint-sections.js";
-import { checkpointSectionInputSchema, renderConversationCheckpoint, type ConversationCheckpointOwner } from "../../../session/conversation-records/conversation-checkpoint.js";
+import { checkpointSectionInputSchema, describeCheckpointSize, renderCheckpointDecisionEntries, renderConversationCheckpoint, REPLACEABLE_CHECKPOINT_SECTIONS, type ConversationCheckpointOwner } from "../../../session/conversation-records/conversation-checkpoint.js";
+import { TOOL_RESULT_MAX_BYTES } from "../results/truncation.js";
 import { coerceToolInput, describeInputRepair } from "../input/coerce-input.js";
 import type { ToolInputRepair } from "../../llm/types.js";
 import type { AdvertisedTool, RuntimeTool, RuntimeToolInput } from "../types.js";
 
 export type CheckpointToolKind = "read" | "replace" | "decide";
+
+/** One page of `text` from character `offset`: the most characters whose JSON page fits `budget` bytes, and at least
+ *  one, so every page advances. A route with a smaller output cap reads smaller pages, never cut ones. */
+function textPage(text: string, offset: number, budget: number): string {
+  const characters = Array.from(text);
+  const room = budget - Buffer.byteLength(JSON.stringify({ content: "", nextOffset: characters.length }), "utf8");
+  let end = offset;
+  let bytes = 0;
+  for (const character of characters.slice(offset)) {
+    bytes += Buffer.byteLength(JSON.stringify(character), "utf8") - 2;
+    if (end > offset && bytes > room) break;
+    end += 1;
+  }
+  return JSON.stringify({ content: characters.slice(offset, end).join(""), nextOffset: end < characters.length ? end : null });
+}
 
 /** The advertised form of one checkpoint tool. It names no checkpoint, so an
  *  agent without one advertises the same bytes as an agent that holds one. */
@@ -24,22 +40,21 @@ export function checkpointToolDefinition(kind: CheckpointToolKind): AdvertisedTo
       type: "object",
       properties: kind === "read" ? {
         section: { type: "string", enum: [...CHECKPOINT_SECTIONS] },
-        offset: { type: "integer", minimum: 0, description: "workingNotes only. Character offset of a 4,000-character page; omit for the first page, then pass nextOffset until it is null." },
+        offset: { type: "integer", minimum: 0, description: "workingNotes and decisions only: the character offset of a page of the section's text, which for decisions lists them oldest first. Omit for the first page, then pass nextOffset until it is null." },
       } : kind === "decide" ? {
         date: { type: "string", description: "YYYY-MM-DD." },
         words: { type: "string", description: "The user's exact words." },
         replaces: { anyOf: [{ type: "string" }, { type: "null" }], description: "The earlier decision this replaces, or null." },
       } : {
-        section: { type: "string", enum: [...CHECKPOINT_SECTIONS] },
+        section: { type: "string", enum: [...REPLACEABLE_CHECKPOINT_SECTIONS], description: "Decisions are append-only: add one with checkpoint_decide, and name a decision it changes in its replaces field." },
         value: {
-          description: "designIntent: {text, approved} or text alone; decisions: [{date, words, replaces}]; relevantSkills: [{id, reason}]; references: [entry id]; other sections: a string.",
+          description: "designIntent: {text, approved} or text alone; relevantSkills: [{id, reason}]; references: [entry id]; other sections: a string.",
           anyOf: [
             { type: "string" },
             { type: "object", properties: { text: { type: "string" }, approved: { type: "boolean", description: "True only after the person approved this design intent. Omitted means a draft." } }, required: ["text"], additionalProperties: false },
             { type: "array", items: { anyOf: [
               { type: "string" },
               { type: "object", properties: { id: { type: "string" }, reason: { type: "string" } }, required: ["id", "reason"], additionalProperties: false },
-              { type: "object", properties: { date: { type: "string" }, words: { type: "string" }, replaces: { anyOf: [{ type: "string" }, { type: "null" }] } }, required: ["date", "words", "replaces"], additionalProperties: false },
             ] } },
           ],
         },
@@ -63,27 +78,24 @@ export function createCheckpointTool(kind: CheckpointToolKind, owner: Conversati
           if (input.section !== undefined && !section) return { content: `section must be one of: ${CHECKPOINT_SECTIONS.join(", ")}.`, outcome: "error" };
           const offset = input.offset ?? 0;
           if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) return { content: "offset must be a non-negative safe integer.", outcome: "error" };
-          if (input.offset !== undefined && section !== "workingNotes") return { content: "offset is available only for section workingNotes.", outcome: "error" };
+          if (input.offset !== undefined && section !== "workingNotes" && section !== "decisions") return { content: "offset is available only for sections workingNotes and decisions.", outcome: "error" };
           const checkpoint = await owner.read();
           if (!checkpoint) return { content: "No checkpoint has been saved.", outcome: "ok" };
-          if (section === "workingNotes") {
-            const characters = Array.from(checkpoint.workingNotes);
-            // JSON escaping costs at most six bytes per character, keeping a page below the 30,000-byte tool cap.
-            const end = Math.min(offset + 4_000, characters.length);
-            return { content: JSON.stringify({ content: characters.slice(offset, end).join(""), nextOffset: end < characters.length ? end : null }), outcome: "ok" };
-          }
+          const budget = context.outputByteBudget ?? TOOL_RESULT_MAX_BYTES;
+          if (section === "workingNotes") return { content: textPage(checkpoint.workingNotes, offset, budget), outcome: "ok" };
+          // Decisions only grow, so their text pages oldest first, and a decision longer than a page continues on the next.
+          if (section === "decisions") return { content: textPage(renderCheckpointDecisionEntries(checkpoint.decisions), offset, budget), outcome: "ok" };
           if (section) return { content: JSON.stringify(checkpoint[section]), outcome: "ok" };
           // Every agent loop sets the agent check; only a context built without a request surface lacks it.
           if (!context.capabilities) throw new Error("the checkpoint renders only inside a request that carries the agent capability check");
-          return { content: renderConversationCheckpoint(checkpoint, context.capabilities), outcome: "ok" };
+          const size = `Size: ${describeCheckpointSize(checkpoint)}`;
+          return { content: `${renderConversationCheckpoint(checkpoint, context.capabilities, budget - Buffer.byteLength(`\n\n${size}`, "utf8"))}\n\n${size}`, outcome: "ok" };
         }
-        if (kind === "decide") await owner.decide(Schema.decodeUnknownSync(CheckpointDecisionSchema, { onExcessProperty: "error" })(input));
-        else {
-          const section = CHECKPOINT_SECTIONS.find((candidate) => candidate === input.section);
-          if (!section) return { content: `section must be one of: ${CHECKPOINT_SECTIONS.join(", ")}.`, outcome: "error" };
-          await owner.replace(section, input.value);
-        }
-        return { content: "Checkpoint saved.", outcome: "ok" };
+        const saved = (checkpoint: ConversationCheckpoint) => ({ content: `Checkpoint saved. ${describeCheckpointSize(checkpoint)}`, outcome: "ok" as const });
+        if (kind === "decide") return saved(await owner.decide(Schema.decodeUnknownSync(CheckpointDecisionSchema, { onExcessProperty: "error" })(input)));
+        const section = REPLACEABLE_CHECKPOINT_SECTIONS.find((candidate) => candidate === input.section);
+        if (!section) return { content: `section must be one of: ${REPLACEABLE_CHECKPOINT_SECTIONS.join(", ")}.`, outcome: "error" };
+        return saved(await owner.replace(section, input.value));
       } catch (error) {
         return { content: error instanceof Error ? error.message : String(error), outcome: "error" };
       }
@@ -95,7 +107,7 @@ export function createCheckpointTool(kind: CheckpointToolKind, owner: Conversati
  *  shape stay as written, so JSON-looking working notes never change. A design intent sent as JSON text is read
  *  as its object, not saved as draft text. */
 async function prepareSectionValue(input: Readonly<RuntimeToolInput>): Promise<{ readonly repair?: { readonly input: RuntimeToolInput; readonly notice: string } }> {
-  const section = CHECKPOINT_SECTIONS.find((candidate) => candidate === input.section);
+  const section = REPLACEABLE_CHECKPOINT_SECTIONS.find((candidate) => candidate === input.section);
   if (!section) return {};
   const sectionSchema: Schema.Schema<unknown> = ConversationCheckpointSchema.fields[section];
   if (Schema.is(sectionSchema)(input.value)) return {};

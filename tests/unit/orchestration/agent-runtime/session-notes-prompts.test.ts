@@ -26,7 +26,7 @@ const ModelSchema = Schema.Struct({
 
 const REPLACEMENTS = {
   guidance_message: [
-    ["use `notes` to maintain a concise checkpoint of the goal, decisions, progress, learnings and next steps.", "keep your working context across compaction with the checkpoint tools. {checkpoint_origin_guidance} The complete checkpoint is limited to 24,576 UTF-8 bytes; when a write is refused, curate it, and never discard intent to save tokens. {design_intent_guidance} Write working state, such as the current state, the next step, references, and working notes, only in the save round that the runtime asks for before a compaction, not while you work. {skill_checkpoint_guidance}"],
+    ["use `notes` to maintain a concise checkpoint of the goal, decisions, progress, learnings and next steps.", "keep your working context across compaction with the checkpoint tools. {checkpoint_origin_guidance} The design intent with the user's decisions is limited to 16,384 UTF-8 bytes of the text you read, and the working state to 16,384; each save reports the size of both. When a write is refused, curate the part it names, and never discard intent to save tokens. {design_intent_guidance} Write working state, such as the current state, the next step, references, and working notes, only in the save round that the runtime asks for before a compaction, not while you work. {skill_checkpoint_guidance}"],
     ["Include the window ID and item ID for every relevant user request you are currently solving as well as important actions/tool calls.", "{request_reference_guidance}"],
     [" You can use `history` tool to look up details with the references later.", ""],
     [" Note that every non-assistant item, such as user, developer, tool response, has an item id `[id: ...]` that is immediately after its item content.", ""],
@@ -124,7 +124,7 @@ describe("session notes prompt adaptations", () => {
       expect(guidance).toContain("only in the save round that the runtime asks for before a compaction, not while you work");
       expect(guidance).toContain("After a reset, recover details from the checkpoint, and durable conversation recall.");
       expect(guidance).not.toMatch(/incremental|keep your conversation's checkpoint current/i);
-      expect(guidance).toContain("The complete checkpoint is limited to 24,576 UTF-8 bytes");
+      expect(guidance).toContain("The design intent with the user's decisions is limited to 16,384 UTF-8 bytes of the text you read, and the working state to 16,384");
       expect(guidance).toContain('a short "Relevant skills" section');
       expect(guidance).toContain("References hold the durable recall entry IDs");
       expect(guidance).not.toMatch(/ {2}| \n/);
