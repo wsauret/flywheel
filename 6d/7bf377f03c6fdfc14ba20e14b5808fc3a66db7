@@ -1,0 +1,36 @@
+src/cli/account-service/terminal-handoff.ts
+  h_4b47e9e4a8b456 3,10,48,61-64,94-96,98-99,120,122-130,141-154,162
+src/cli/index.ts
+  h_4b47e9e4a8b456 51-52
+src/cli/startup/fatal-exit.ts
+  h_4b47e9e4a8b456 5,36-38
+src/cli/startup/startup.ts
+  h_4b47e9e4a8b456 19,87-94,154,164,168,287,290,295,303
+src/tui/shell/app.tsx
+  h_4b47e9e4a8b456 28,196,246,248,256
+src/tui/terminal/exit.ts
+  h_4b47e9e4a8b456 11,57-59,63-67,85-86,91-96,101-105,108-114,120,125-128
+src/tui/terminal/handoff-screen.ts
+  h_4b47e9e4a8b456 1-83
+tests/unit/cli/account-service/terminal-handoff.test.ts
+  h_4b47e9e4a8b456 1,11-12,15-26,43-50,52,58-71,76,79,86,93,97-129,135,138,140,143,152-153,160,179-180,188,195,199,209
+tests/unit/cli/startup/startup.test.ts
+  h_4b47e9e4a8b456 402-403,408,418,423
+tests/unit/infra/update/distribution/source-snapshot.test.ts
+  h_4b47e9e4a8b456 358
+tests/unit/tui/hooks/create-launch-state.test.ts
+  h_4b47e9e4a8b456 332,334
+tests/unit/tui/terminal/exit.test.ts
+  h_4b47e9e4a8b456 56,58
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "6d7bf377f03c6fdfc14ba20e14b5808fc3a66db7",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
