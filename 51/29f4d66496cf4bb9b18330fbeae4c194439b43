@@ -1,0 +1,24 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 7
+src/tui/components/composer/composer-recall.ts
+  h_4b47e9e4a8b456 5-6,16-20,24-33
+src/tui/components/modal/help/modal-help-shortcuts.ts
+  h_4b47e9e4a8b456 91
+src/workflows/docs/keys.md
+  h_4b47e9e4a8b456 14
+tests/unit/tui/components/composer/prompt-area-recall.test.ts
+  h_4b47e9e4a8b456 19-20,42-69
+tests/unit/tui/components/modal/help/modal-help.test.ts
+  h_4b47e9e4a8b456 51
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "5129f4d66496cf4bb9b18330fbeae4c194439b43",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
