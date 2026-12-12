@@ -1,0 +1,28 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 483
+src/infra/substrate/output/tools/detail-helpers.ts
+  h_4b47e9e4a8b456 106,122,160,163-169,180
+src/infra/substrate/output/tools/displays/bash.ts
+  h_4b47e9e4a8b456 2,12-18,26-36,107,109,138-141
+src/infra/substrate/output/tools/displays/web.ts
+  h_4b47e9e4a8b456 4-7
+src/infra/substrate/output/tools/shell-words.ts
+  h_4b47e9e4a8b456 5,7-8,12,14-15,21,23,25-27,40,46-47,96,128,130-132,155,160-162,175-176,180-181,184,189,198,206,217,224,240-241,249,257,259-261,268,270-272,276,279,281,286,297,300,303-306,308,311-322,325-327
+tests/unit/infra/substrate/output/tools/streaming-tool-input.test.ts
+  h_4b47e9e4a8b456 679
+tests/unit/infra/substrate/output/tools/tool-contracts-registry.test.ts
+  h_4b47e9e4a8b456 55,57-58
+tests/unit/orchestration/session-store/agent-live.test.ts
+  h_4b47e9e4a8b456 17,42,72
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3cb4bb366e7d1f39526fa09ac17322b758899a45",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
