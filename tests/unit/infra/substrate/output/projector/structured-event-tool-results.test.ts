@@ -88,7 +88,7 @@ describe("resolveTrackedToolResult", () => {
     };
     const read = { name: "Read", detail: "list tool contract" };
     expect(settle("list", "ok", { contractRead: true })).toMatchObject({ presentation: read, sentence: read, action: "search" });
-    // A bookkeeping tool's contract read is a lookup too, so it groups under Explored, not Ran.
+    // A bookkeeping tool's contract read is a lookup too, so it presents as a read, not a command.
     expect(settle("memory", "ok", { contractRead: true })).toMatchObject({ presentation: { name: "Read", detail: "memory tool contract" }, action: "search" });
     // A full-form call with no arguments, and a refused or invalid call, keep their own presentation.
     expect(settle("search", "error").presentation).toEqual({ name: "Neutral", detail: "" });

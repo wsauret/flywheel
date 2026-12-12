@@ -224,7 +224,7 @@ describe("OutputWindow", () => {
       for (let frame = 0; frame < 12; frame++) {
         await result.renderOnce()
         const lines = result.captureCharFrame().split("\n")
-        commandRows.push(lines.findIndex((line) => line.includes("└ bun run target")))
+        commandRows.push(lines.findIndex((line) => line.includes("└ Bash bun run target")))
         // The person asked to be at the card, so a land that reaches the end
         // does not resume following the live end.
         expect(lines.join("\n")).toContain("Latest ↓")

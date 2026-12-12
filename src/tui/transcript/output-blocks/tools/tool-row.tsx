@@ -52,9 +52,6 @@ interface ToolRowProps {
   padLeft?: number
   // Grouped children carry no success glyph; the heading owns the run status.
   hideStatusIcon?: boolean
-  // Exec-group children omit the verb (the "Ran" heading carries it) and show
-  // just the command.
-  hideVerb?: boolean
   // Never expandable: subagent-group children stay compact one-line rows, so
   // command output (live or final) is not disclosed.
   hideOutput?: boolean
@@ -184,7 +181,7 @@ export function ToolRow(props: ToolRowProps) {
     const showIcon = !props.hideStatusIcon
     const head: TextChunk[] = []
     if (showIcon) head.push(stFg(theme.warning)(BULLET))
-    if (!props.hideVerb && displayName) {
+    if (displayName) {
       const nameChunk = stFg(theme.chatCodeType)(displayName)
       head.push(isInterrupted() ? stStrike(nameChunk) : nameChunk)
     }
@@ -237,13 +234,10 @@ export function ToolRow(props: ToolRowProps) {
   // the rail stays unbroken through the output and survives in copied text.
   const outputPrefixChunks = createMemo<TextChunk[]>(() => {
     const rail = continuationChunks()
-    // Execute children show their full tool name in the prefix; hanging the
-    // output under that name pushes it far right for long names. Hang at the
-    // connector width instead, aligning output with the name's first column
-    // (the same column bash children use, whose prefix is just the connector).
-    const hangWidth = props.tool.runCategoryOverride === "execute" && props.connector
-      ? displayWidth(props.connector)
-      : prefixWidth()
+    // A row in a run hangs its output at the connector, under the first column
+    // of its tool name, so a long name never pushes the output to the right
+    // and every row of the run lines its output up in one column.
+    const hangWidth = props.connector ? displayWidth(props.connector) : prefixWidth()
     const pad = " ".repeat(Math.max(0, hangWidth - chunkDisplayWidth(rail)))
     return pad.length > 0 ? [...rail, stFg(theme.textMuted)(pad)] : [...rail]
   })

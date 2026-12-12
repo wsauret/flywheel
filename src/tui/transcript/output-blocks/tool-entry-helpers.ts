@@ -139,6 +139,7 @@ function readRunRenderEntry(members: readonly FrontendToolEntry[], status: ReadR
     kind: "tool" as const,
     id: first.id,
     name: first.name,
+    ...(first.action === undefined ? {} : { action: first.action }),
     presentation: { name: first.presentation.name, detail: detailSegments.map((segment) => segment.text).join("") },
     timestamp: first.timestamp,
     rawCount: members.length,

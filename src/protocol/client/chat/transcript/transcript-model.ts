@@ -8,10 +8,11 @@ import { toolRunCategoryFor } from "./tool-run-category.js"
  *  decides what is a row, in what order, which blocks render on no client,
  *  where a divider falls, and which messages are still queued. The
  *  terminal and the web client differ only in how they present a row: the
- *  terminal splits a stretch of tool work into Explored, Ran, and Executed
- *  runs and pins queued messages under the timeline; the web shows one counted
- *  heading per stretch and keeps queued messages in place. Neither client
- *  decides content, so a transcript reads the same wherever it is opened. */
+ *  terminal splits a stretch of tool work into counted runs at each edit,
+ *  Ask User, or visible thought and pins queued messages under the timeline;
+ *  the web shows one counted heading per stretch and keeps queued messages in
+ *  place. Neither client decides content, so a transcript reads the same
+ *  wherever it is opened. */
 
 type FrontendThinkingBlock = Extract<FrontendOutputBlock, { kind: "thinking" }>
 type FrontendUserMessageBlock = Extract<FrontendOutputBlock, { kind: "userMessage" }>
@@ -205,7 +206,7 @@ function stretchStatus(members: readonly StretchMember[]): ToolStretch["status"]
 /** A shell call shows once its summary or its command text has arrived, also
  *  when it continues a run of shell calls. A streaming row carries its summary
  *  only once the call's shape is known, so a row first shows in the shape it
- *  keeps: a call that turns out to mutate never joins a Ran run and leaves it. */
+ *  keeps: a call that turns out to mutate never joins a run and leaves it. */
 function awaitsCommandText(block: FrontendToolEntry): boolean {
   return block.action === "shell_exec" && block.status === "streaming" && block.presentation.detail === "" && block.presentation.summary === undefined
     && toolRunCategoryFor(block) === "exec"

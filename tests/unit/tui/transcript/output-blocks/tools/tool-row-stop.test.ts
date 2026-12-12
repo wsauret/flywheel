@@ -54,7 +54,7 @@ it.each(["standalone", "grouped"] as const)("keeps %s background Stop live throu
     await result.renderOnce()
     expect(result.captureCharFrame()).toContain("stop")
     expect(result.captureCharFrame()).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/m)
-    expect(result.captureCharFrame()).not.toContain("Ran · 1.2s")
+    expect(result.captureCharFrame()).not.toContain("Ran a command · 1.2s")
     const before = result.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes("stop"))!
     setHistorical(true)
     await result.renderOnce()
@@ -77,7 +77,7 @@ it.each(["standalone", "grouped"] as const)("keeps %s background Stop live throu
     await result.renderOnce()
     expect(result.captureCharFrame()).not.toContain("stop")
     expect(result.captureCharFrame()).toMatch(/^•/m)
-    if (kind === "grouped") expect(result.captureCharFrame()).toContain("Ran · 1.2s")
+    if (kind === "grouped") expect(result.captureCharFrame()).toContain("Ran a command · 1.2s")
   } finally {
     result.renderer.destroy()
   }
@@ -111,7 +111,6 @@ it("targets stop after an active grouped row wraps", async () => {
             return createComponent(ToolRow, {
               tool,
               availWidth: 24,
-              hideVerb: true,
               rowControls: {
                 status: () => processStatus({ managed: [tool.id] }),
                 onDetach: () => {},

@@ -24,7 +24,6 @@ interface RenderBashRowOptions {
   onStop?: (toolUseId: string) => void
   onDetach?: (toolUseId: string) => void
   onHydrateBody?: (blockId: string) => void
-  hideVerb?: boolean
   hideOutput?: boolean
 }
 
@@ -70,7 +69,6 @@ export async function renderBashRow(
                   },
                   onHydrateBody: opts?.onHydrateBody,
                   hideStatusIcon: true,
-                  hideVerb: opts?.hideVerb ?? true,
                   hideOutput: opts?.hideOutput,
                   padLeft: 0,
                   connector: "└ ",

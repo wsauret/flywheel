@@ -1,13 +1,11 @@
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { blockIdentity } from "../../../../../src/protocol/transcript/block-identity.js"
-import { isShellMutationEntry, presentsAsFileChange } from "../../../../../src/protocol/client/chat/transcript/file-change-body.js"
 import type { ReadRun } from "../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
 import type { StretchMember, ToolStretch, TranscriptModel } from "../../../../../src/protocol/client/chat/transcript/transcript-model.js"
 import type { StatusView } from "../../../../../src/protocol/session/status-protocol-types.js"
 import { foldTranscript, runEnd, toolActivity, toolProcess } from "../../../../../src/protocol/client/chat/transcript/transcript-model.js"
 import { agentGroupClockRuns } from "../../../../../src/protocol/client/work/agent-group-summary.js"
 import { messageDisclosureEntry } from "../../../../../src/protocol/client/chat/message-sender.js"
-import type { MutationFilesView } from "../../../../../src/protocol/client/chat/transcript/mutation-evidence.js"
 
 declare const presented: unique symbol
 
@@ -229,34 +227,5 @@ export function createWebTranscript() {
     keys = shownKeys
     return view
   }
-}
-
-function count(n: number, one: string, many: string): string {
-  return n === 1 ? one : `${n} ${many}`
-}
-
-/** Counts displayed calls and unique project file mutations, not child work. */
-export function toolWorkCounts(children: readonly FrontendToolEntry[], metadata: ReadonlyMap<string, MutationFilesView> = new Map()) {
-  const commands = children.filter((child) => child.action === "shell_exec" && !isShellMutationEntry(child)).length
-  const tools = children.length - commands
-  const failed = children.filter((child) => child.status === "error" || (child.exitCode !== undefined && child.exitCode !== 0)).length
-  const interrupted = children.filter((child) => child.status === "interrupted").length
-  const fileCalls = children.filter(presentsAsFileChange)
-  const complete = fileCalls.every(child => (child.mutationEvidence === undefined && !metadata.has(child.id))
-    || (metadata.get(child.id)?.status === "ready" && metadata.get(child.id)?.nextOffset === null))
-  const editedFiles = new Set(fileCalls.flatMap(child =>
-    metadata.get(child.id)?.files.flatMap(entry => entry.kind === "applied" || entry.kind === "display" ? [entry.file.path] : entry.kind === "omitted" ? [entry.path] : []) ?? [])).size
-  return { commands, tools, failed, interrupted, editedFiles, complete }
-}
-
-/** A shell mutation counts as a tool. Nonzero command exits count as failures;
- * blocked calls do not, since their own rows state why they wait. */
-export function toolGroupSummaryParts(children: readonly FrontendToolEntry[]) {
-  const { commands, tools, failed, interrupted } = toolWorkCounts(children)
-  const parts: string[] = []
-  if (commands > 0) parts.push(`ran ${count(commands, "a command", "commands")}`)
-  if (tools > 0) parts.push(`used ${count(tools, "a tool", "tools")}`)
-  const tally = parts.join(", ")
-  return { heading: tally.charAt(0).toUpperCase() + tally.slice(1), commands, tools, failed, interrupted }
 }
 

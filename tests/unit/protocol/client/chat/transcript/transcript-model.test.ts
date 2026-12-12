@@ -139,7 +139,7 @@ describe("foldTranscript: stretches of tool work", () => {
   it("defers a streaming shell call until its shape is known, so a mutating call never shows as a plain command", () => {
     const summary = "Wait and append three Central sales rows"
     const input = { summary, mutates: true, command: "sleep 2\nprintf 'Central,1\\n' >> sales.csv" }
-    // After a settled shell call, too: the streaming call never joins its Ran run first.
+    // After a settled shell call, too: the streaming call never joins its run first.
     for (const before of [[], [bash("b0", 0)]]) {
       const shown = streamedShellRows(input, before)
       expect(shown[0]).toBeUndefined()

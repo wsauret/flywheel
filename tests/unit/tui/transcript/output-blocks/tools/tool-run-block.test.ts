@@ -2,13 +2,17 @@ import { describe, expect, it } from "bun:test"
 import { testRender } from "@opentui/solid"
 import { createComponent } from "solid-js/web"
 import { Schema } from "effect"
+import type { CapturedFrame } from "@opentui/core"
 import type { ToolEntry } from "../../../../../../src/infra/substrate/events/output-blocks.js"
 import { FrontendOutputBlockSchema } from "../../../../../../src/protocol/transcript/transcript-protocol-schemas.js"
 import { getToolDisplay, resolveToolRowPresentation } from "../../../../../../src/infra/substrate/output/tools/tool-display-registry.js"
 import type { ToolRun, ToolRunStatus } from "../../../../../../src/tui/transcript/output-blocks/visible-output-blocks.js"
 import { terminalTranscript } from "../../../../../../src/tui/transcript/output-blocks/visible-output-blocks.js"
+import flywheelThemeJson from "../../../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
+import { resolveTheme } from "../../../../../../src/tui/context/theme/resolve.js"
 
 const CWD = "/workspace"
+const theme = resolveTheme(flywheelThemeJson, "dark")
 
 /** Rows are built the way the projectors build them: raw machine name plus the
  *  resolver's canonical presentation, so no expectation can drift from
@@ -52,11 +56,9 @@ const readResource = (skillId: string, path: string): ToolEntry =>
   row("skill", { action: "resource", skill_id: skillId, path })
 
 function toolRun(children: ToolEntry[], status: ToolRunStatus, duration?: number): ToolRun {
-  const category = children[0]?.runCategoryOverride ?? (children[0]?.name === "bash" ? "exec" : "explore")
   return {
     kind: "toolRun",
     id: "tools:run:0:0",
-    category,
     status,
     children,
     timestamp: 0,
@@ -64,7 +66,17 @@ function toolRun(children: ToolEntry[], status: ToolRunStatus, duration?: number
   }
 }
 
-async function renderToolRun(block: ToolRun, expandAtY?: number, width = 100, onHydrateBody?: (id: string) => void): Promise<string> {
+function toolRunOf(blocks: Parameters<typeof terminalTranscript>[0]): ToolRun {
+  const block = terminalTranscript(blocks, false).timelineBlocks[0]
+  if (block?.kind !== "toolRun") throw new Error("expected a tool run")
+  return block
+}
+
+function spanContaining(frame: CapturedFrame, text: string) {
+  return frame.lines.flatMap((line) => line.spans).find((span) => span.text.includes(text))
+}
+
+async function renderToolRun(block: ToolRun, expandAtY?: number, width = 100, onHydrateBody?: (id: string) => void, onSpans?: (frame: CapturedFrame) => void): Promise<string> {
   const [{ ToolRunBlock }, { ThemeProvider }, { TickPoolProvider }, { BlockDisclosureProvider, createBlockDisclosureChannel }] = await Promise.all([
     import("../../../../../../src/tui/transcript/output-blocks/tools/tool-run-block.js"),
     import("../../../../../../src/tui/context/theme.js"),
@@ -103,6 +115,7 @@ async function renderToolRun(block: ToolRun, expandAtY?: number, width = 100, on
       await result.renderOnce()
       await result.renderOnce()
     }
+    onSpans?.(result.captureSpans())
     return result.captureCharFrame()
   } finally {
     result.renderer.destroy()
@@ -110,7 +123,7 @@ async function renderToolRun(block: ToolRun, expandAtY?: number, width = 100, on
 }
 
 describe("ToolRunBlock", () => {
-  it("renders received message disclosures inside Ran with shell rows on both sides", async () => {
+  it("renders received message disclosures inside a run with shell rows on both sides", async () => {
     const transcript = terminalTranscript([
       exec("echo before"),
       { kind: "userMessage", id: "message", content: "Use main.ts", timestamp: 2, pending: false, injected: false,
@@ -119,9 +132,9 @@ describe("ToolRunBlock", () => {
     ], false)
     expect(transcript.timelineBlocks).toHaveLength(1)
     const block = transcript.timelineBlocks[0]
-    if (block?.kind !== "toolRun") throw new Error("expected a Ran group")
+    if (block?.kind !== "toolRun") throw new Error("expected a tool run")
     const closed = await renderToolRun(block)
-    expect(closed).toContain("Ran")
+    expect(closed).toContain("Ran 2 commands, used a tool")
     expect(closed).toContain("Message from Sender")
     expect(closed).not.toContain("Use main.ts")
     const messageY = closed.split("\n").findIndex(line => line.includes("Message from Sender"))
@@ -134,10 +147,10 @@ describe("ToolRunBlock", () => {
   })
   it("keeps the direction on wait-only sends and hydrates omitted sent text on expansion", async () => {
     const wait = row("message_session", { to: "parent", wait: true })
-    const closedWait = await renderToolRun({ ...toolRun([wait], "completed"), category: "exec" })
+    const closedWait = await renderToolRun(toolRun([wait], "completed"))
     expect(closedWait).toContain("Message to")
     const sent = { ...wait, id: "sent", invocationBodyOmittedBytes: 25 }
-    const block = { ...toolRun([sent], "completed"), category: "exec" as const }
+    const block = toolRun([sent], "completed")
     const closed = await renderToolRun(block)
     expect(closed).toContain("▸")
     const messageY = closed.split("\n").findIndex(line => line.includes("Message to"))
@@ -145,16 +158,17 @@ describe("ToolRunBlock", () => {
     await renderToolRun(block, messageY, 100, id => requests.push(id))
     expect(requests).toEqual(["tool:sent"])
   })
-  it("shows a Bash row as its command alone and names every other tool in Ran", async () => {
-    const block = { ...toolRun([exec("echo hi"), row("run_experiment", {}), row("ios_simulator", { workflow: "simulator", action: "list" })], "completed"), category: "exec" as const }
+  it("names every tool in a run, a Bash row with a summary included", async () => {
+    const summarized = row("bash", { summary: "Find the release commit", command: "git log --oneline" })
+    const block = toolRun([summarized, row("run_experiment", {}), row("ios_simulator", { workflow: "simulator", action: "list" })], "completed")
     const frame = await renderToolRun(block)
-    expect(frame).not.toContain("Bash")
+    expect(frame).toContain("├ Bash Find the release commit")
     expect(frame).toContain("Run Experiment")
     expect(frame).toContain("iOS Simulator simulator list")
   })
   it("names an override row by its relative path and discloses the diff it returned", async () => {
     const diff = row("definition_overrides", { action: "diff", path: `${CWD}/.flywheel/personas/reviewer.md` }, "completed", { content: "- old line\n+ new line" })
-    const block = { ...toolRun([exec("echo hi"), diff], "completed"), category: "exec" as const }
+    const block = toolRun([exec("echo hi"), diff], "completed")
     const closed = await renderToolRun(block)
     expect(closed).toContain("Definition Overrides diff .flywheel/personas/reviewer.md ▸")
     const open = await renderToolRun(block, closed.split("\n").findIndex(line => line.includes("Definition Overrides")))
@@ -163,14 +177,31 @@ describe("ToolRunBlock", () => {
   it("marks an unfinished run active without a settled duration", async () => {
     const frame = await renderToolRun(toolRun([exec("bun run build", { status: "pending" })], "active", 1200))
     expect(frame).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/)
-    expect(frame).toContain("Ran")
+    expect(frame).toContain("Ran a command")
     expect(frame).not.toContain("1.2s")
   })
 
-  it("renders explore runs with an Explored heading, duration, and merged read rows", async () => {
+  it("heads a run of reads, searches, and commands with one count of its calls and its duration", async () => {
+    const frame = await renderToolRun(toolRunOf([
+      row("read", { path: `${CWD}/src/a.ts` }, "completed", { linkUri: `file://${CWD}/src/a.ts`, timestamp: 0 }),
+      row("search", { pattern: "a", path: "src" }, "completed", { timestamp: 500 }),
+      exec("bun run build", { timestamp: 1000 }),
+      { kind: "text", id: "reply", content: "Built.", timestamp: 2000 },
+    ]))
+    // Two reads stay compact; a rail-only line sets the command apart.
+    expect(frame.split("\n").slice(0, 5).map((line) => line.trim())).toEqual([
+      "• Ran a command, used 2 tools · 2.0s",
+      "├ Read a.ts",
+      "├ Search \"a\" in src",
+      "│",
+      "└ Bash bun run build",
+    ])
+  })
+
+  it("counts the raw calls of merged read rows", async () => {
     const frame = await renderToolRun(toolRun([read("src/a.ts"), read("src/b.ts")], "completed", 2000))
 
-    expect(frame).toContain("Explored · 2.0s")
+    expect(frame).toContain("Used 2 tools · 2.0s")
     expect(frame).toContain("└ Read a.ts, b.ts")
   })
 
@@ -181,7 +212,7 @@ describe("ToolRunBlock", () => {
       loadSkill("solid-reactivity"),
     ], "completed"))
 
-    expect(frame).toContain("Explored")
+    expect(frame).toContain("Used 3 tools")
     expect(frame).toContain("└ Load Skill implementation, typescript-bun, solid-reactivity")
     expect(frame.match(/Load Skill/g)).toHaveLength(1)
   })
@@ -219,23 +250,22 @@ describe("ToolRunBlock", () => {
     expect(frame).toContain("└ Search \"b\" in src")
   })
 
-  it("renders exec runs with a Ran heading and verb-less command rows", async () => {
+  it("renders a command run with a counting heading and named command rows", async () => {
     const frame = await renderToolRun(toolRun([exec("seq 1 30")], "completed", 1000))
 
-    expect(frame).toContain("Ran · 1.0s")
-    expect(frame).toContain("└ seq 1 30")
-    expect(frame).not.toContain("Bash seq")
+    expect(frame).toContain("Ran a command · 1.0s")
+    expect(frame).toContain("└ Bash seq 1 30")
   })
 
-  it("states how long a background command ran under Ran, not how long its launch took", async () => {
+  it("states how long a background command ran, not how long its launch took", async () => {
     const transcript = terminalTranscript([
       exec("bun run test:perf", { timestamp: 1000, background: true, endedAt: 46_600 }),
       { kind: "text", id: "reply", content: "Started the perf run.", timestamp: 1865 },
     ], false)
     const block = transcript.timelineBlocks[0]
-    if (block?.kind !== "toolRun") throw new Error("expected a Ran group")
+    if (block?.kind !== "toolRun") throw new Error("expected a tool run")
     const frame = await renderToolRun(block)
-    expect(frame).toContain("Ran · 45.6s")
+    expect(frame).toContain("Ran a command · 45.6s")
     expect(frame).not.toContain("865ms")
   })
 
@@ -244,14 +274,14 @@ describe("ToolRunBlock", () => {
       execute("linear.get_issue", "[id=ENG-1, include=true]", "issue result"),
       execute("read", "[path=a.ts]", "file result"),
     ], "completed", 1000))
-    expect(frame).toContain("Executed · 1.0s")
+    expect(frame).toContain("Ran a command, used a tool · 1.0s")
     expect(frame).toContain("├ linear.get_issue [id=ENG-1, include=true] ▸")
     expect(frame).toContain("└ read [path=a.ts] ▸")
     expect(frame).not.toContain("issue result")
   })
 
   for (const width of [40, 100]) {
-    it(`caps Executed summaries at two displayed lines at width ${width}`, async () => {
+    it(`caps script call summaries at two displayed lines at width ${width}`, async () => {
       const detail = `[description=${"issue body\nwith more text ".repeat(100)}END]`
       const entry = execute("linear.save_issue", detail)
       const frame = await renderToolRun(toolRun([entry], "completed"), undefined, width)
@@ -264,7 +294,7 @@ describe("ToolRunBlock", () => {
     })
   }
 
-  it("folds newlines in short Executed input without adding an ellipsis", async () => {
+  it("folds newlines in short script call input without adding an ellipsis", async () => {
     const frame = await renderToolRun(toolRun([execute("linear.save_issue", "[description=one\n two]")], "completed"))
     expect(frame).toContain("[description=one two]")
     expect(frame).not.toContain("…")
@@ -287,7 +317,7 @@ describe("ToolRunBlock", () => {
       invocationBody: { content: observation, filetype: "text", presentation: "disclosure" },
     })
     const collapsed = await renderToolRun(toolRun([papercut], "completed"))
-    expect(collapsed).toContain("Executed")
+    expect(collapsed).toContain("Used a tool")
     expect(collapsed).toContain("└ Papercut Observed repeated spacing failure in the transcript. ▸")
     expect(collapsed.match(/Observed repeated spacing failure in the transcript\./g)).toHaveLength(1)
 
@@ -305,12 +335,12 @@ describe("ToolRunBlock", () => {
       exec("echo last"),
     ], "completed", 1000))
 
-    expect(frame).toContain("├ echo one")
-    expect(frame).toContain("├ echo start echo end")
+    expect(frame).toContain("├ Bash echo one")
+    expect(frame).toContain("├ Bash echo start echo end")
     expect(frame).not.toContain("│ echo end")
-    expect(frame).toContain("├ echo middle-argument")
-    expect(frame).toContain("│ middle-argument middle-argument middle-argument wrapped")
-    expect(frame).toContain("└ echo last")
+    expect(frame).toContain("├ Bash echo middle-argument")
+    expect(frame).toMatch(/│ +middle-argument middle-argument middle-argument wrapped/)
+    expect(frame).toContain("└ Bash echo last")
   })
 
   it("keeps the continuation rail when trailing output spaces wrap", async () => {
@@ -328,14 +358,16 @@ describe("ToolRunBlock", () => {
   it("keeps standalone exec rows expandable: bash output shows a disclosure chevron", async () => {
     const frame = await renderToolRun(toolRun([exec("echo hi", { content: "captured output line" })], "completed", 1000))
 
-    expect(frame).toContain("└ echo hi ▸")
+    expect(frame).toContain("└ Bash echo hi ▸")
     expect(frame).not.toContain("captured output line")
   })
 
-  it("labels paused runs Interrupted without a duration tail", async () => {
-    const frame = await renderToolRun(toolRun([read("src/a.ts", "interrupted")], "paused"))
+  it("keeps a paused run's count and adds its failed and interrupted calls", async () => {
+    let spans: CapturedFrame | undefined
+    const frame = await renderToolRun(toolRun([exec("false", { exitCode: 1 }), read("src/a.ts", "interrupted")], "paused"), undefined, 100, undefined, (captured) => { spans = captured })
 
-    expect(frame).toContain("Interrupted")
+    expect(frame).toContain("Ran a command, used a tool (1 failed, 1 interrupted)")
     expect(frame).not.toContain("·")
+    expect(spanContaining(spans!, "1 failed")?.fg.equals(theme.error)).toBe(true)
   })
 })

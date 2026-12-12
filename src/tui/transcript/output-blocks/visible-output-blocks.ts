@@ -1,31 +1,31 @@
 import type { UserMessageBlock } from "@infra/substrate/events/output-blocks"
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../protocol/runtime/app-service-types.js"
 import { blockIdentity } from "../../../protocol/transcript/block-identity.js"
-import { toolRunCategoryFor, type ToolRunCategory } from "../../../protocol/client/chat/transcript/tool-run-category.js"
+import { toolRunCategoryFor } from "../../../protocol/client/chat/transcript/tool-run-category.js"
 import { foldTranscript, runEnd, type ToolStretch, type TranscriptModel, type TranscriptWindow } from "../../../protocol/client/chat/transcript/transcript-model.js"
 import { messageDisclosureEntry } from "../../../protocol/client/chat/message-sender.js"
 import type { ToolRenderEntry } from "./tool-entry-helpers.js"
 
 /** The terminal's presentation of the shared transcript model. The model
  *  decides what the transcript contains (`foldTranscript`); this file decides
- *  only how the terminal groups it: a stretch of tool work splits into
- *  Explored, Ran, and Executed runs by category, a call with no category is a
- *  row of its own, a visible thought inside the stretch is a row between runs,
- *  and queued messages are pinned under the timeline instead of drawn in it. */
+ *  only how the terminal groups it: consecutive calls that join a run form one
+ *  run under one counting heading, a call that joins no run (an edit, Ask
+ *  User) is a row of its own, a visible thought inside the stretch is a row
+ *  between runs, and queued messages are pinned under the timeline instead of
+ *  drawn in it. */
 
 /** Rows mounted and acquired on either side of the viewport before they
  *  enter it: the transcript window mounts its rows by this margin, and a
  *  block that loads content on demand acquires it within the same margin. */
 export const OVERSCAN_ROWS = 120
 
-/** Display-only fold of consecutive same-category calls inside one stretch,
+/** Display-only fold of consecutive calls that join a run inside one stretch,
  *  synthesized per frame. TUI-local view vocabulary, not a block: it never
  *  travels the wire, has no durable identity, and its status derives from its
  *  children. Contrast with the agent group, the durable block for a subagent. */
 export interface ToolRun {
   readonly kind: "toolRun"
   readonly id: string
-  readonly category: ToolRunCategory
   readonly status: ToolRunStatus
   readonly children: readonly ToolRenderEntry[]
   readonly timestamp: number
@@ -79,11 +79,11 @@ function sameChildren(a: readonly FrontendToolEntry[], b: readonly FrontendToolE
   return true
 }
 
-function createToolRun(children: readonly ToolRenderEntry[], category: ToolRunCategory, closedAt: number | undefined): ToolRun {
+function createToolRun(children: readonly ToolRenderEntry[], closedAt: number | undefined): ToolRun {
   const first = children[0]
   if (!first) throw new Error("Cannot create an empty tool run")
   const status = toolRunStatus(children)
-  const id = `tools:${category}:${first.disclosureId ?? blockIdentity(first)}`
+  const id = `tools:${first.disclosureId ?? blockIdentity(first)}`
   const end = status === "active" ? undefined : runEnd(children, closedAt)
   const duration = end === undefined ? undefined : Math.max(0, end - first.timestamp)
   const cached = toolRunCache.get(first)
@@ -91,7 +91,6 @@ function createToolRun(children: readonly ToolRenderEntry[], category: ToolRunCa
   const run: ToolRun = {
     kind: "toolRun",
     id,
-    category,
     status,
     children,
     timestamp: first.timestamp,
@@ -122,12 +121,12 @@ function presentTerminalTranscript(model: TranscriptModel): TerminalTranscript {
   }
 
   const presentStretch = (stretch: ToolStretch): void => {
-    let run: { category: ToolRunCategory; children: ToolRenderEntry[]; indices: number[] } | null = null
+    let run: { children: ToolRenderEntry[]; indices: number[] } | null = null
     const flushRun = (closedAt: number | undefined): void => {
       if (run === null) return
       const firstIndex = run.indices[0]
       if (firstIndex === undefined) return
-      push(createToolRun(run.children, run.category, closedAt), firstIndex, false)
+      push(createToolRun(run.children, closedAt), firstIndex, false)
       zeroHeightBlockIndices.push(...run.indices.slice(1))
       run = null
     }
@@ -151,14 +150,12 @@ function presentTerminalTranscript(model: TranscriptModel): TerminalTranscript {
       } else {
         child = carrierOf(member)
       }
-      const category = toolRunCategoryFor(child)
-      if (category === null) {
+      if (toolRunCategoryFor(child) === null) {
         flushRun(child.timestamp)
         push(child, index, false)
         continue
       }
-      if (run !== null && run.category !== category) flushRun(child.timestamp)
-      run ??= { category, children: [], indices: [] }
+      run ??= { children: [], indices: [] }
       run.children.push(child)
       run.indices.push(index)
     }

@@ -96,7 +96,7 @@ const fallbacks = new Map<string, ToolDisplay>();
 
 /** How a call that read a short-form tool's contract presents (PI-AGENT-131). Its result decides this, never its
  *  input: the same empty input runs a full-form tool. The row takes a lookup action, not its tool's own, so every
- *  client groups it under Explored even when the tool itself runs commands or bookkeeping; a lookup is not a file
+ *  client groups it as a read even when the tool itself runs commands or bookkeeping; a lookup is not a file
  *  read, so it never merges into a neighbouring file-read row. */
 export function contractReadRow(toolName: string): ToolRowPresentation & { readonly action: ToolAction } {
   const read = { name: "Read", detail: `${canonicalize(toolName)} tool contract` };

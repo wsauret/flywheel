@@ -32,29 +32,30 @@ function run(row: VisibleBlock | undefined): ToolRun {
   return row
 }
 
-describe("terminal presentation: runs by category", () => {
-  it("groups sent and received messages between shell calls under Ran without losing disclosure identity or images", () => {
+describe("terminal presentation: runs", () => {
+  it("groups sent and received messages between shell calls in one run without losing disclosure identity or images", () => {
     const images = [{ mediaType: "image/png", data: "iVBORw0KGgo=" }]
     // The client hydrates the images of a message onto its row (`presentBlock`).
     const presented = { kind: "userMessage" as const, id: "received", content: "Use main.ts", timestamp: 2, pending: false, injected: false, imageCount: 1, from: { sessionId: "sender", name: "Sender", relation: "sibling" as const }, images }
     const incoming: FrontendOutputBlock = presented
     const result = terminalTranscript([tool("bash", 1), incoming, tool("message_session", 3), tool("bash", 4)], false)
     expect(result.timelineBlocks).toHaveLength(1)
-    expect(run(result.timelineBlocks[0]).category).toBe("exec")
     expect(run(result.timelineBlocks[0]).children.map(child => child.id)).toEqual(["bash-1", "received", "message_session-3", "bash-4"])
     expect(run(result.timelineBlocks[0]).children[1]).toMatchObject({ disclosureId: "userMessage:received", imageCount: 1, images })
     expect(result.hasBoundaryBefore).toEqual([false])
     expect(result.timelineBlockIndices).toEqual([0])
     expect(result.zeroHeightBlockIndices).toEqual([1, 2, 3])
   })
-  it("splits a stretch into Explored and Ran runs and leaves other calls as rows of their own", () => {
-    expect(rows([tool("read", 1), tool("search", 2), tool("Edit", 3), tool("bash", 4), tool("bash", 5)]).map((row) => row.kind === "toolRun" ? `${row.category}:${row.children.length}` : row.kind)).toEqual(["explore:2", "tool", "exec:2"])
+  it("folds reads, searches, and commands into one run and splits it at a call that joins no run", () => {
+    const runsOf = (blocks: readonly FrontendOutputBlock[]) => rows(blocks).map((row) => row.kind === "toolRun" ? `run:${row.children.map((child) => child.name).join(",")}` : row.kind)
+    expect(runsOf([tool("read", 1), tool("search", 2), tool("bash", 3), tool("Edit", 4), tool("bash", 5), tool("list", 6)])).toEqual(["run:read,search,bash", "tool", "run:bash,list"])
+    expect(runsOf([tool("read", 1), tool("code", 2), tool("mcp.call", 3, { runCategoryOverride: "execute" }), tool("bash", 4)])).toEqual(["run:read,mcp.call,bash"])
   })
 
   it("yields the same grouping and group ids on a window as on the sliced full transcript", () => {
     const blocks = [tool("read", 10), tool("search", 11), text("done one", 20), tool("bash", 30), tool("bash", 31), text("done two", 40)]
     const full = rows(blocks)
-    const fullExec = full.find((row) => row.kind === "toolRun" && row.category === "exec")
+    const fullExec = full.find((row) => row.kind === "toolRun" && row.children[0]?.name === "bash")
     const windowed = rows(blocks.slice(3, 6), false, window(3))
     expect(windowed.map((row) => row.kind)).toEqual(["toolRun", "text"])
     expect(run(windowed[0]).id).toBe(run(fullExec).id)
@@ -73,19 +74,18 @@ describe("terminal presentation: runs by category", () => {
     expect(waiting.timelineBlocks).toEqual([])
     expect(waiting.zeroHeightBlockIndices).toEqual([0])
     const ready = terminalTranscript([streaming("bash", 1, "bash-1", "bun run test")], false)
-    expect(ready.timelineBlocks).toMatchObject([{ kind: "toolRun", category: "exec", children: [{ id: "bash-1" }] }])
+    expect(ready.timelineBlocks).toMatchObject([{ kind: "toolRun", children: [{ id: "bash-1" }] }])
     expect(ready.zeroHeightBlockIndices).toEqual([])
     const continued = terminalTranscript([tool("bash", 1, { id: "bash-1", presentation: { name: "Bash", detail: "bun run test" } }), streaming("bash", 2, "bash-2", "")], false)
-    expect(continued.timelineBlocks).toMatchObject([{ kind: "toolRun", category: "exec", children: [{ id: "bash-1" }] }])
+    expect(continued.timelineBlocks).toMatchObject([{ kind: "toolRun", children: [{ id: "bash-1" }] }])
     expect(run(continued.timelineBlocks[0]).children).toHaveLength(1)
     expect(continued.zeroHeightBlockIndices).toEqual([1])
   })
 
-  it("hides code rows and folds their nested rows into one Executed run", () => {
+  it("hides code rows and folds their nested rows into one run", () => {
     const nested = tool("linear.get_issue", 2, { runCategoryOverride: "execute" })
     const projected = terminalTranscript([tool("code", 1), nested, tool("code", 3), tool("read", 4, { runCategoryOverride: "execute" })], false)
     expect(projected.timelineBlocks).toHaveLength(1)
-    expect(run(projected.timelineBlocks[0]).category).toBe("execute")
     expect(run(projected.timelineBlocks[0]).children.map((child) => child.name)).toEqual(["linear.get_issue", "read"])
     expect(projected.zeroHeightBlockIndices).toEqual([0, 2, 3])
   })
@@ -97,16 +97,16 @@ describe("terminal presentation: runs by category", () => {
     expect(projected.zeroHeightBlockIndices).toEqual([1])
   })
 
-  it("groups a papercut row under Ran with the shell calls around it", () => {
+  it("groups a papercut row with the shell calls around it", () => {
     const papercut = tool("papercut_log", 2, { presentation: { name: "Papercut", detail: "The compact observation" }, invocationBody: { content: "The compact observation", filetype: "text", presentation: "disclosure" } })
-    expect(rows([tool("bash", 1), papercut, tool("bash", 3)], undefined)).toMatchObject([{ kind: "toolRun", category: "exec", children: [{ id: "bash-1" }, papercut, { id: "bash-3" }] }])
+    expect(rows([tool("bash", 1), papercut, tool("bash", 3)], undefined)).toMatchObject([{ kind: "toolRun", children: [{ id: "bash-1" }, papercut, { id: "bash-3" }] }])
   })
 
-  it("trails an interrupted script's blank carrier after the nested rows it produced and reads the run as Interrupted", () => {
+  it("trails an interrupted script's blank carrier after the nested rows it produced and pauses the run", () => {
     const interrupted: FrontendToolEntry = { ...tool("code", 1), status: "interrupted" }
     const projected = rows([interrupted, tool("read", 2, { runCategoryOverride: "execute" })])
     expect(run(projected[0]).children.map((child) => [child.name, child.status, child.presentation.detail])).toEqual([["read", "completed", "read"], ["code", "interrupted", ""]])
-    expect(run(rows([interrupted])[0])).toMatchObject({ category: "execute", status: "paused" })
+    expect(run(rows([interrupted])[0])).toMatchObject({ status: "paused" })
   })
 
 })
@@ -128,8 +128,8 @@ describe("terminal presentation: thoughts", () => {
 
   it("times a run with a background command to when the command ended, and no other run of the stretch", () => {
     const background: FrontendToolEntry = { ...tool("bash", 10), background: true, endedAt: 100 }
-    expect(rows([background, tool("read", 20), text("started", 40)]).map((row) => row.kind === "toolRun" ? `${row.category}:${row.duration}` : row.kind))
-      .toEqual(["exec:90", "explore:20", "text"])
+    expect(rows([background, tool("Edit", 15), tool("read", 20), text("started", 40)]).map((row) => row.kind === "toolRun" ? `run:${row.duration}` : row.kind))
+      .toEqual(["run:90", "tool", "run:20", "text"])
     // A command whose end was never recorded keeps today's time.
     expect(rows([{ ...tool("bash", 10), background: true }, text("started", 40)])[0]).toMatchObject({ kind: "toolRun", duration: 30 })
   })

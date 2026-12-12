@@ -80,7 +80,7 @@ describe("bash output rows", () => {
         samples: [{ kind: "applied", path: "notes.md" }],
       },
     }
-    const result = await renderBashRow(row, { hideOutput: true, hideVerb: false, width: 100 })
+    const result = await renderBashRow(row, { hideOutput: true, width: 100 })
     try {
       await result.renderOnce()
       await result.renderOnce()
@@ -101,7 +101,7 @@ describe("bash output rows", () => {
       presentation: resolveToolRowPresentation("memory", { action: "replace", title: "Refine Bun runtime fact" }, CWD).presentation,
       status: "completed",
       timestamp: Date.now(),
-    }, { hideVerb: false });
+    });
     try {
       await result.renderOnce();
       const frame = result.captureCharFrame();
@@ -131,11 +131,11 @@ describe("bash output rows", () => {
       for (const word of ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel"]) {
         expect(frame).toContain(word)
       }
-      // Continuation rows hang under the body start: the prefix "└ run " is
-      // 6 wide, so soft-wrapped lines indent 6 columns and never sit at the
+      // Continuation rows hang under the body start: the prefix "└ Bash run " is
+      // 11 wide, so soft-wrapped lines indent 11 columns and never sit at the
       // rail column.
-      expect(frame).toMatch(/\n {6}delta echo/)
-      expect(frame).toMatch(/\n {6}hotel/)
+      expect(frame).toMatch(/\n {11}delta echo/)
+      expect(frame).toMatch(/\n {11}golf hotel/)
     } finally {
       result.renderer.destroy()
     }
@@ -147,7 +147,7 @@ describe("bash output rows", () => {
       await result.renderOnce()
       const collapsed = result.captureCharFrame()
 
-      expect(collapsed).toContain("└ bun run test ▸")
+      expect(collapsed).toContain("└ Bash bun run test ▸")
       expect(collapsed).not.toContain("line one")
       expect(collapsed).not.toContain("line two")
 
@@ -158,7 +158,7 @@ describe("bash output rows", () => {
       await result.renderOnce()
 
       const expanded = result.captureCharFrame()
-      expect(expanded).toContain("└ bun run test ▾")
+      expect(expanded).toContain("└ Bash bun run test ▾")
       expect(expanded).toMatch(/\n {2}line one/)
       expect(expanded).toMatch(/\n {2}line two/)
 
@@ -185,7 +185,7 @@ describe("bash output rows", () => {
       await result.mockMouse.click(40, 1)
       await result.mockMouse.moveTo(79, 7)
       await result.renderOnce()
-      expect(result.captureCharFrame()).toContain("└ bun run test ▸")
+      expect(result.captureCharFrame()).toContain("└ Bash bun run test ▸")
       expect(result.captureCharFrame()).not.toContain("line one")
     } finally {
       result.renderer.destroy()
@@ -201,7 +201,7 @@ describe("bash output rows", () => {
       await result.renderOnce()
       const collapsed = result.captureCharFrame()
 
-      expect(collapsed).toContain("└ bun run test ▸")
+      expect(collapsed).toContain("└ Bash bun run test ▸")
       expect(collapsed).not.toContain("live line one")
       expect(collapsed).not.toContain("live line two")
 
@@ -209,7 +209,7 @@ describe("bash output rows", () => {
       await result.mockMouse.moveTo(79, 7)
       await result.renderOnce()
       const expanded = result.captureCharFrame()
-      expect(expanded).toContain("└ bun run test ▾")
+      expect(expanded).toContain("└ Bash bun run test ▾")
       expect(expanded).toMatch(/\n {2}live line one/)
       expect(expanded).toMatch(/\n {2}live line two/)
       expect(expanded).not.toContain("1  live line one")
@@ -218,7 +218,7 @@ describe("bash output rows", () => {
       await result.mockMouse.moveTo(79, 7)
       await result.renderOnce()
       const collapsedAgain = result.captureCharFrame()
-      expect(collapsedAgain).toContain("└ bun run test ▸")
+      expect(collapsedAgain).toContain("└ Bash bun run test ▸")
       expect(collapsedAgain).not.toContain("live line one")
       expect(collapsedAgain).not.toContain("live line two")
     } finally {
@@ -284,14 +284,14 @@ describe("bash output rows", () => {
     const pending = await renderBashRow({ kind: "tool", id: "bash-summary-pending", name: "bash", presentation, status: "pending", timestamp: Date.now() })
     try {
       await Promise.all([result.renderOnce(), pending.renderOnce()])
-      for (const row of [result, pending]) expect(row.captureCharFrame()).toContain("└ Run the unit tests ▸")
+      for (const row of [result, pending]) expect(row.captureCharFrame()).toContain("└ Bash Run the unit tests ▸")
       expect(result.captureCharFrame()).not.toContain("bun run test")
       expect(spanContaining(result.captureSpans(), "Run the unit tests")?.fg.equals(theme.text)).toBe(true)
       await result.mockMouse.click(1, 0)
       await result.mockMouse.moveTo(79, 7)
       await result.renderOnce()
       // The command keeps its line breaks and indentation.
-      expect(result.captureCharFrame().split("\n").slice(0, 4).map((line) => line.trimEnd())).toEqual(["└ Run the unit tests ▾", "  bun run test &&", "    bun run lint", "  line one"])
+      expect(result.captureCharFrame().split("\n").slice(0, 4).map((line) => line.trimEnd())).toEqual(["└ Bash Run the unit tests ▾", "  bun run test &&", "    bun run lint", "  line one"])
       expect(spanContaining(result.captureSpans(), "line one")?.fg.equals(theme.textMuted)).toBe(true)
     } finally {
       result.renderer.destroy()
@@ -444,7 +444,7 @@ describe("bash output rows", () => {
       }
       expect(textRenderableCount).toBe(1)
 
-      await result.mockMouse.click(17, 0)
+      await result.mockMouse.click(22, 0)
       await result.renderOnce()
       expect(stop).toHaveBeenCalledTimes(1)
       expect(stop).toHaveBeenCalledWith(tool.id)
@@ -555,7 +555,7 @@ describe("bash output rows", () => {
     try {
       await result.renderOnce()
       const frame = result.captureCharFrame()
-      expect(frame).toContain("└ bun run test Interrupted")
+      expect(frame).toContain("└ Bash bun run test Interrupted")
       expect(frame).not.toContain("└ •")
       expect(frame).not.toContain("aborted")
 

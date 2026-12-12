@@ -2,26 +2,32 @@ import type { ToolEntry, ToolPresentation } from "../../../../infra/substrate/ev
 import type { ToolAction } from "../../../../infra/definitions/workflow/workflow-types.js"
 import type { FrontendToolEntry } from "../../../runtime/app-service-types.js"
 import { blockIdentity } from "../../../transcript/block-identity.js"
-import { isShellMutationEntry } from "./file-change-body.js"
+import { isShellMutationEntry, presentsAsFileChange } from "./file-change-body.js"
+import type { MutationFilesView } from "./mutation-evidence.js"
 
-/** The one rule for which tool calls fold into a run, and which reads merge
- *  into one row, so the terminal and the web client group a transcript the
- *  same way. The terminal reads a tool's action from the display registry it
- *  shares a process with; the web client reads the action the runtime put on
- *  the wire. Both hand it here. */
+/** The one rule for which tool calls fold into a run, which reads merge into
+ *  one row, and how a run is counted in its heading, so the terminal and the
+ *  web client group and head a transcript the same way. The terminal reads a
+ *  tool's action from the display registry it shares a process with; the web
+ *  client reads the action the runtime put on the wire. Both hand it here. */
 
-export type ToolRunCategory = "explore" | "exec" | "execute"
+type ToolRunCategory = "explore" | "exec" | "execute"
 
 /** The group of one call, decided by the display action on its row (each
  *  tool's `action` in the tool display registry), in this order:
  *
- *  | Row                                       | Group   | Heading  |
- *  |-------------------------------------------|---------|----------|
- *  | inside a `code` script, or `code` itself  | execute | Executed |
- *  | shell call that declares mutations            | none    | own row  |
- *  | `shell_exec`, `ui_meta` (bookkeeping)     | exec    | Ran      |
- *  | `file_read`, `list`, `search`             | explore | Explored |
- *  | any other action                          | none    | own row  |
+ *  | Row                                       | Group   |
+ *  |-------------------------------------------|---------|
+ *  | inside a `code` script, or `code` itself  | execute |
+ *  | shell call that declares mutations        | none    |
+ *  | `shell_exec`, `ui_meta` (bookkeeping)     | exec    |
+ *  | `file_read`, `list`, `search`             | explore |
+ *  | any other action                          | none    |
+ *
+ *  Consecutive calls with a group form one run under one counting heading
+ *  (`toolGroupSummaryParts`); a call with no group is a row of its own. The
+ *  terminal keeps explore rows compact and spaces the rows of the other
+ *  groups apart, because a command or a script call can carry output.
  *
  *  Any other action is an edit, a write, a handoff, Ask User, a benchmark,
  *  or a subagent steer or resume. A subagent dispatch and a workflow call
@@ -35,7 +41,7 @@ export function toolRunCategoryFor(tool: {
 }): ToolRunCategory | null {
   if (tool.runCategoryOverride) return tool.runCategoryOverride
   // A lookup explores whatever its tool is, so a read of the code tool's
-  // contract folds under Explored, not Executed (PI-AGENT-131).
+  // contract is a compact read, not a script call (PI-AGENT-131).
   if (tool.action === "file_read" || tool.action === "list" || tool.action === "search") return "explore"
   // The code tool folds as an execute carrier in every path, including one
   // that passes the raw block without an override.
@@ -130,4 +136,35 @@ export function foldReadRuns<Entry extends FrontendToolEntry>(children: readonly
     })
   }
   return rows
+}
+
+function count(n: number, one: string, many: string): string {
+  return n === 1 ? one : `${n} ${many}`
+}
+
+/** Counts displayed calls and unique project file mutations, not child work. */
+export function toolWorkCounts(children: readonly FrontendToolEntry[], metadata: ReadonlyMap<string, MutationFilesView> = new Map()) {
+  const commands = children.filter((child) => child.action === "shell_exec" && !isShellMutationEntry(child)).length
+  const tools = children.length - commands
+  const failed = children.filter((child) => child.status === "error" || (child.exitCode !== undefined && child.exitCode !== 0)).length
+  const interrupted = children.filter((child) => child.status === "interrupted").length
+  const fileCalls = children.filter(presentsAsFileChange)
+  const complete = fileCalls.every(child => (child.mutationEvidence === undefined && !metadata.has(child.id))
+    || (metadata.get(child.id)?.status === "ready" && metadata.get(child.id)?.nextOffset === null))
+  const editedFiles = new Set(fileCalls.flatMap(child =>
+    metadata.get(child.id)?.files.flatMap(entry => entry.kind === "applied" || entry.kind === "display" ? [entry.file.path] : entry.kind === "omitted" ? [entry.path] : []) ?? [])).size
+  return { commands, tools, failed, interrupted, editedFiles, complete }
+}
+
+/** The counting heading of a run, such as "Ran 2 commands, used 3 tools",
+ *  with the counts a client shows after it as "(1 failed, 1 interrupted)".
+ *  A shell mutation counts as a tool. Nonzero command exits count as
+ *  failures; blocked calls do not, since their own rows state why they wait. */
+export function toolGroupSummaryParts(children: readonly FrontendToolEntry[]) {
+  const { commands, tools, failed, interrupted } = toolWorkCounts(children)
+  const parts: string[] = []
+  if (commands > 0) parts.push(`ran ${count(commands, "a command", "commands")}`)
+  if (tools > 0) parts.push(`used ${count(tools, "a tool", "tools")}`)
+  const tally = parts.join(", ")
+  return { heading: tally.charAt(0).toUpperCase() + tally.slice(1), commands, tools, failed, interrupted }
 }

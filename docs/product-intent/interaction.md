@@ -74,9 +74,9 @@ Tool calls display typed filesystem paths relative to the execution directory an
 
 Tool failures show concise plain-text explanations of what happened, not serialized error envelopes. A failed subagent row shows one short error explanation, followed in a quieter style by the provider's detail when it has one. It never tells the person to retry by sending a message.
 
-## PI-INTERACTION-149: A code-tool script reads as one Executed group
+## PI-INTERACTION-149: A code-tool script reads as its tool calls
 
-A script the agent runs through the code tool has no row of its own, and on every client its tool calls appear under one Executed heading. The heading shows the run's elapsed time once the run has settled. Call summaries under Executed show at most two displayed lines, with an ellipsis for omitted input, a limit that ordinary shell command rows do not have.
+A script the agent runs through the code tool has no row of its own. On every client its tool calls appear as rows under the heading that gathers tool calls (PI-INTERACTION-157). Their call summaries show at most two displayed lines, with an ellipsis for omitted input, a limit that ordinary shell command rows do not have.
 
 ## PI-INTERACTION-150: A subagent reads as one compact row
 
@@ -108,7 +108,7 @@ Every client shows the same messages, calls, results, watch events, subagents, a
 
 ## PI-INTERACTION-157: Tool calls gather under headings
 
-In the terminal, consecutive reads, listings, and searches gather under one Explored heading, and consecutive shell commands and session bookkeeping calls under one Ran heading, each with its elapsed time once settled, including background work. On the web client, the calls between one message and the next gather under one heading that counts them, such as "Ran 2 commands, used 2 tools (1 failed)". Only an assistant message, a subagent, or an Ask User question ends that stretch. The group arrives collapsed, and a settled stretch of one call shows as that call's own row.
+In the terminal, consecutive reads, listings, searches, shell commands, and bookkeeping calls gather under one heading that counts them, such as "Ran 2 commands, used 3 tools". It shows the settled elapsed time, including background work. Each row names its tool. On the web client, the calls between one message and the next gather under one counting heading, such as "Ran 2 commands, used 2 tools (1 failed)". Only an assistant message, a subagent, or an Ask User question ends that stretch. The group arrives collapsed, and a settled stretch of one call shows as that call's own row.
 
 ## PI-INTERACTION-158: Dividers mark narration after tool work
 
