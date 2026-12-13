@@ -123,11 +123,12 @@ describe("ToolRunBlock", () => {
     expect(closed).not.toContain("Use main.ts")
     const messageY = closed.split("\n").findIndex(line => line.includes("Message from Sender"))
     const open = await renderToolRun(block, messageY)
-    expect(open).toContain("Use main.ts")
-    expect(open.split("\n").find(line => line.includes("Use main.ts"))?.trimStart()).toMatch(/^│ +Use main.ts/)
+    const lines = open.trimEnd().split("\n").map(line => line.trim())
+    expect(lines[messageY - 1]).toBe("├ Bash echo before")
+    expect(lines[messageY]).toContain("├ Message from Sender")
+    expect(lines[messageY + 1]).toMatch(/^│ +Use main.ts/)
     expect(open).toContain("Keep tests green")
-    expect(open.indexOf("echo before")).toBeLessThan(open.indexOf("Use main.ts"))
-    expect(open.indexOf("Use main.ts")).toBeLessThan(open.indexOf("echo after"))
+    expect(lines.slice(-2)).toEqual(["│", "└ Bash echo after"])
   })
   it("shows a learning review notice as an uncounted row of its run that discloses the skill files it wrote", async () => {
     const fixture = await mutationEvidenceFixture({ version: 1, files: [
@@ -152,11 +153,30 @@ describe("ToolRunBlock", () => {
       ])
       const open = await renderToolRun(block, 2, 100, undefined, undefined, {}, fixture)
       const lines = open.split("\n").map((line) => line.trimEnd())
-      expect(lines.slice(0, 3).map((line) => line.trim())).toEqual(["• Ran 2 commands ▾", "├ Bash echo before", "│"])
-      expect(lines[3]?.trim()).toBe("├ Skill review Created provider-quirks ▾")
-      expect(lines.findIndex((line) => line.includes(".flywheel/skills/provider-quirks/SKILL.md"))).toBeGreaterThan(3)
+      expect(lines.slice(0, 3).map((line) => line.trim())).toEqual(["• Ran 2 commands ▾", "├ Bash echo before", "├ Skill review Created provider-quirks ▾"])
+      expect(lines.findIndex((line) => line.includes(".flywheel/skills/provider-quirks/SKILL.md"))).toBeGreaterThan(2)
       expect(lines.findIndex((line) => line.includes("+quirk 0"))).toBeLessThan(lines.findIndex((line) => line.includes("echo after")))
     } finally { fixture.reader.dispose() }
+  })
+  it("counts only watch updates until a call joins the run and opens each update independently", async () => {
+    const event = { kind: "system", id: "watch:p:1", message: "one", timestamp: 1,
+      watch: { processId: "p", description: "tail -f app.log", summary: "Follow the app log", kind: "event" } } as const
+    const review = { kind: "system", id: reviewNoticeId("r"), message: "Created skill: `example`.", timestamp: 2 } as const
+    const next = { ...event, id: "watch:p:2", message: "two", timestamp: 3 }
+    const ended = { ...event, id: "watch:p:end", message: "The watch ended.", timestamp: 4, watch: { ...event.watch, kind: "end" } } as const
+    expect(await renderToolRun(toolRunOf([event, review]))).toContain("1 watch update ▾")
+    const updates = [event, next, ended]
+    const opened = await renderToolRun(toolRunOf(updates), 2)
+    expect(opened.trimEnd().split("\n").map(line => line.trim())).toEqual([
+      "• 3 watch updates ▾",
+      "├ Watch Follow the app log · 1 new line ▸",
+      "├ Watch Follow the app log · 1 new line ▾",
+      "│ two",
+      "│",
+      "└ Watch Follow the app log · ended ▸",
+    ])
+    expect(await renderToolRun(toolRunOf(updates), 3)).toContain("The watch ended.")
+    expect(await renderToolRun(toolRunOf([...updates, exec("echo after", { timestamp: 5 })]))).toContain("• Ran a command ▾")
   })
   it("shows a watch notice as an uncounted row of its run that opens to its lines, and counts benchmark and handoff calls as tools of the run", async () => {
     const transcript = terminalTranscript([
@@ -181,17 +201,16 @@ describe("ToolRunBlock", () => {
       "└ Handoff Shipped the fix ▸",
     ])
     expect(closed).not.toContain("ERROR one")
-    // An opened row shows a body, so a spacer line sets it apart (PI-INTERACTION-201).
     const watchOpen = (await renderToolRun(block, 2)).split("\n").map((line) => line.trim())
-    expect(watchOpen.slice(0, 6)).toEqual([
+    expect(watchOpen.slice(0, 7)).toEqual([
       "• Ran a command, used 2 tools ▾",
       "├ Bash echo before",
-      "│",
       "├ Watch Follow the app log · 2 new lines ▾",
       "│ ERROR one",
       "│ ERROR two",
+      "│",
+      "├ Benchmark implementer: m1 ▸",
     ])
-    expect(watchOpen[6]).toBe("│")
     const handoffOpen = await renderToolRun(block, 4)
     expect(handoffOpen).toContain("\"summary\": \"Shipped the fix\"")
     const benchmarkOpen = await renderToolRun(block, 3)
@@ -248,21 +267,26 @@ describe("ToolRunBlock", () => {
     ])
   })
 
-  it("keeps the Bash header in place and adds one spacer below its disclosed output", async () => {
-    const block = toolRun([exec("echo one"), exec("echo two", { content: "two out" }), exec("echo three")], "completed")
-    const closed = (await renderToolRun(block)).split("\n")
-    expect(closed[2]?.trim()).toBe("├ Bash echo two ▸")
-    const frame = await renderToolRun(block, 2)
-    expect(frame.split("\n").slice(0, 7).map((line) => line.trim())).toEqual([
-      "• Ran 3 commands ▾",
-      "├ Bash echo one",
-      "├ Bash echo two ▾",
-      "│ two out",
-      "│",
-      "└ Bash echo three",
-      "",
-    ])
-  })
+  for (const [header, entry] of [
+    ["Bash echo two", exec("echo two", { content: "two out" })],
+    ["Computer use apps", row("computer", { action: "apps" }, "completed", { content: "two out" })],
+  ] as const) {
+    it(`keeps the ${header} header in place and adds one spacer below its disclosed output`, async () => {
+      const block = toolRun([exec("echo one"), entry, exec("echo three")], "completed")
+      const closed = (await renderToolRun(block)).split("\n")
+      expect(closed[2]?.trim()).toBe(`├ ${header} ▸`)
+      const frame = await renderToolRun(block, 2)
+      expect(frame.split("\n").slice(0, 7).map((line) => line.trim())).toEqual([
+        "• Ran 3 commands ▾",
+        "├ Bash echo one",
+        `├ ${header} ▾`,
+        "│ two out",
+        "│",
+        "└ Bash echo three",
+        "",
+      ])
+    })
+  }
 
   it("puts one spacer line between two adjacent rows with disclosed output", async () => {
     const first = exec("echo one", { content: "one out" })

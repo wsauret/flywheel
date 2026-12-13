@@ -1,7 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 
 import type { ToolStreamingText } from "@infra/substrate/events/output-blocks"
-import { getToolDisplay } from "@infra/substrate/output/tools/tool-display-registry.js"
 import { presentsAsFileChange } from "../../../../protocol/client/chat/transcript/file-change-body.js"
 import { toolActivity, toolProcess } from "../../../../protocol/client/chat/transcript/transcript-model.js"
 import { toolGroupSummaryParts } from "../../../../protocol/client/chat/transcript/tool-run-category.js"
@@ -14,7 +13,7 @@ import { useBlockDisclosure } from "@tui/context/transcript/block-disclosure.js"
 import { createMemo, Index, Show } from "solid-js"
 import { BlockFrame, BLOCK_GUTTER_WIDTH } from "../block-frame.js"
 import { useHeaderToggle } from "../use-body-toggle.js"
-import { mergeExploreReadRuns, type ToolRenderEntry } from "../tool-entry-helpers.js"
+import { mergeExploreReadRuns } from "../tool-entry-helpers.js"
 import { ToolRow } from "./tool-row.js"
 import { toolRowBody } from "./tool-row-body.js"
 import { ToolEntry } from "./tool-entry.js"
@@ -22,6 +21,7 @@ import type { RowProcessControls } from "../stop-affordance.js"
 import { toolRunDisclosureKey, type ToolRun } from "../visible-output-blocks.js"
 import { FindBlockScope } from "@tui/context/find/find-highlight.js"
 import { blockIdentity } from "../../../../protocol/transcript/block-identity.js"
+import { isReviewNoticeEntry } from "../../../../protocol/transcript/notice-rows.js"
 
 // A tool run is a display-only fold of consecutive calls that join a run
 // (reads, searches, commands, bookkeeping, script calls), synthesized per
@@ -42,14 +42,6 @@ interface ToolRunBlockProps {
 export function ToolRunBlock(props: ToolRunBlockProps) {
   const { theme } = useTheme()
   const disclosure = useBlockDisclosure()
-  // File changes keep both spacers. Opening Bash output adds space only
-  // below it so the header stays under the pointer (PI-INTERACTION-201).
-  const needsSpacer = (row: ToolRenderEntry, side: "above" | "below"): boolean => {
-    if (presentsAsFileChange(row)) return true
-    if (side === "above" && getToolDisplay(row.name).name === "bash") return false
-    const body = toolRowBody(row, { streamingToolText: props.streamingToolText })
-    return body.inline || (body.expandable && disclosure.disclosure(body.key) === true)
-  }
   const visibleTools = createMemo(() => mergeExploreReadRuns(props.block.children))
   const isPaused = () => props.block.status === "paused"
   const isActive = () => {
@@ -64,7 +56,13 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
   const headerToggle = useHeaderToggle(() => true, () => disclosure.setDisclosure(toolRunDisclosureKey(props.block), !open()))
 
   const headerContent = createMemo(() => {
-    const { heading, failed, interrupted } = toolGroupSummaryParts(props.block.children)
+    const { heading: calls, failed, interrupted } = toolGroupSummaryParts(props.block.children)
+    let heading = calls
+    if (!heading) {
+      // Only watches can start a run without a call. Reviews can join it.
+      const updates = props.block.children.filter(child => !isReviewNoticeEntry(child)).length
+      heading = updates === 1 ? "1 watch update" : `${updates} watch updates`
+    }
     const chunks: TextChunk[] = [stBold(stFg(theme.text)(heading))]
     if (failed > 0 || interrupted > 0) {
       chunks.push(stFg(theme.text)(" ("))
@@ -101,14 +99,17 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
           <Index each={visibleTools()}>
             {(child, i) => {
               const isLast = () => i === visibleTools().length - 1
-              const spacedFromPrevious = () => {
+              const previousShowsBody = () => {
                 const previous = visibleTools()[i - 1]
-                return previous !== undefined && (needsSpacer(previous, "below") || needsSpacer(child(), "above"))
+                if (previous === undefined) return false
+                if (presentsAsFileChange(previous)) return true
+                const body = toolRowBody(previous, { streamingToolText: props.streamingToolText })
+                return body.inline || (body.expandable && disclosure.disclosure(body.key) === true)
               }
               return (
                 // A message or a notice shown as a row keeps its native identity, which a find landing names.
                 <FindBlockScope value={() => child().disclosureId ?? blockIdentity(child())}>
-                  <Show when={spacedFromPrevious()}>
+                  <Show when={previousShowsBody()}>
                     <text fg={theme.textMuted} overflow="hidden" wrapMode="none">│</text>
                   </Show>
                   {presentsAsFileChange(child())

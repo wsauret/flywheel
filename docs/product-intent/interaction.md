@@ -116,7 +116,7 @@ On every client, a click on the counting heading opens or collapses a tool group
 
 ## PI-INTERACTION-201: Terminal tool rows stay compact
 
-In a terminal tool group, single-line rows sit directly under each other. Opening Bash output keeps the header in place and adds one blank line between the output and the next row. Other rows with a body, such as a script or a diff, have one blank line between them and each neighbour. Adjacent bodies share one blank line.
+In a terminal tool group, single-line rows sit directly under each other. Opening any row keeps its header in place and adds no space above it. Exactly one blank line separates a visible body from the next row. The last row has no trailing blank line.
 
 ## PI-INTERACTION-202: Skill review notices join tool groups
 
@@ -124,7 +124,7 @@ On every client, a skill review notice that arrives during tool work shows as a 
 
 ## PI-INTERACTION-203: Watch notices, benchmarks, and handoffs stay in tool groups
 
-On every client, a watch notice that arrives during tool work shows as a row of that tool group, in time order. The group heading does not count it. A watch notice that arrives with no open group shows as its own line. A benchmark call and a handoff call are rows of their tool group, and the heading counts each of them as a tool.
+On every client, a watch notice that arrives during tool work joins that group in time order. In the terminal, a watch notice starts a group when none is open. The heading counts watch updates until the group contains a tool call, then counts only tool calls. On the web client, a watch notice outside a group shows as its own line and never counts toward a group heading. A benchmark call and a handoff call are rows of their tool group, and the heading counts each of them as a tool.
 
 ## PI-INTERACTION-158: Dividers mark narration after tool work
 
