@@ -4,12 +4,12 @@ import type { ClientSheetId } from "../../../../src/protocol/client/host/host-co
 /** Owns page-local workspace and modal destinations, independent of session selection. */
 export function createWorkspaceNavigation(canDock: Accessor<boolean>) {
   const [modal, setModal] = createSignal<ClientSheetId>()
-  const [workspace, setWorkspace] = createSignal<"changes" | "background" | "status">()
+  const [workspace, setWorkspace] = createSignal<"background" | "status">()
   return {
     sheet: () => modal() ?? (canDock() ? undefined : workspace()),
     panel: () => canDock() ? workspace() : undefined,
     open: (id: ClientSheetId) => batch(() => {
-      if (id === "changes" || id === "background" || id === "status") {
+      if (id === "background" || id === "status") {
         setWorkspace(id)
         setModal(undefined)
       } else {
