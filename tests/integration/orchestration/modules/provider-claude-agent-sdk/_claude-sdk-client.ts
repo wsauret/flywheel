@@ -15,6 +15,7 @@ import { providerModelInfo } from "../../../../../src/infra/providers/llm/catalo
 import { createLauncherScope, createProcessSupervisor, guardianCommand } from "../../../../../src/infra/process-supervisor.js";
 import { privateTemporaryRoot } from "../../../../../src/infra/platform/files/private-temporary-root.js";
 import type { AccessProviderBuild } from "../../../../../src/orchestration/agent-runtime/llm/routing/client-factory.js";
+import { createProviderAvailability } from "../../../../../src/orchestration/agent-runtime/llm/routing/provider-availability.js";
 import { handleStreamEvent, type AssistantTurnResult } from "../../../../../src/orchestration/agent-runtime/loop/turn/assistant-turn-result.js";
 import type { AdapterAdmission, Claim, ProviderStreamEvent, StagedProviderClient, StreamOptions } from "../../../../../src/orchestration/agent-runtime/llm/types.js";
 import type { ContentBlock, ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js";
@@ -24,7 +25,6 @@ import { holdSharedTree, type SharedTree } from "../../../../../src/orchestratio
 import { composeFirstPartyModules } from "../../../../../src/orchestration/module-contract/module-composition.js";
 import { inPlaceGate, runInPlaceSelfTest } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/query/in-place-check.js";
 import type { ClaudeAgentSdkSeams } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/cli-launch.js";
-import { fakeAvailability } from "../../../../unit/orchestration/agent-runtime/llm/_provider-chain-harness.js";
 import { FAKE_ACCOUNT, startFakeHost, writeFakeClaudeLogin, type FakeHost, type FakeReply, type RecordedRequest } from "./_fake-host.js";
 
 /** What one client runs on. */
@@ -98,6 +98,7 @@ const pricingOf = (model: string): ModelPricing | undefined => {
 };
 
 function sdkBuild(target: SdkClientTarget, launcher: AccessProviderBuild["launcher"], lifetime: Scope.Scope, sharedHost?: string): AccessProviderBuild {
+  const profileId = "default";
   const candidate = { kind: "subscription", providerId: "claude_agent_sdk", instanceId: target.accountId, spendMode: target.spendMode ?? "included" } as const;
   const credential = { type: "external", configDir: target.configDir } as const;
   const pricing = pricingOf(target.wireModelId);
@@ -108,11 +109,13 @@ function sdkBuild(target: SdkClientTarget, launcher: AccessProviderBuild["launch
     model: metadata.id, wireModelId: metadata.id, family: "anthropic",
     modelsClient: { async refresh() {}, getProviderCatalog: () => [], getTokenizerIdentity: () => undefined },
     connection: {
-      id: "qualification", profileId: "default", authDir: target.configDir, oauthPersistence: "memory-only",
+      id: "qualification", profileId, authDir: target.configDir, oauthPersistence: "memory-only",
       auth: { providers: new Map(), credentialLineages: {}, droppedCredentials: [] },
       subscriptionCredentials: new Map([[candidate.providerId, [{ instanceId: candidate.instanceId, identity: candidate.instanceId, lineageId: candidate.instanceId, credential }]]]),
     },
-    classifySlot: () => "subscription", availability: target.build?.availability ?? fakeAvailability({}).availability, projectRoot: target.projectRoot,
+    classifySlot: () => "subscription",
+    availability: target.build?.availability ?? createProviderAvailability().forCandidates(profileId, [candidate]),
+    projectRoot: target.projectRoot,
     attribution: { candidate, wireModelId: metadata.id, dataUse: "standard", resolvedModelMetadata: metadata },
     recordModelRefusal: target.build?.recordModelRefusal ?? (() => {}),
     launcher,

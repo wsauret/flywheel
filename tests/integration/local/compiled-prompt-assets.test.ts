@@ -63,8 +63,10 @@ async function resolveAsset(loader: string): Promise<string> {
 
 beforeEach(() => {
   tmp = mkdtempSync(join(tmpdir(), "flywheel-compiled-assets-"));
-  cpSync(join(REPO_ROOT, "src", "infra"), tmp, { recursive: true });
-  assetsDir = join(tmp, relative(join(REPO_ROOT, "src", "infra"), ASSETS_SRC));
+  cpSync(join(REPO_ROOT, "src", "infra"), join(tmp, "src", "infra"), { recursive: true });
+  mkdirSync(join(tmp, "scripts"));
+  copyFileSync(join(REPO_ROOT, "scripts", "automation-pin.json"), join(tmp, "scripts", "automation-pin.json"));
+  assetsDir = join(tmp, relative(REPO_ROOT, ASSETS_SRC));
   rmSync(assetsDir, { recursive: true, force: true });
   projectRoot = join(tmp, "project");
   userDataRoot = join(tmp, "home", ".flywheel");

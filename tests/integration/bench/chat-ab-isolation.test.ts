@@ -23,7 +23,7 @@ describe.if(process.platform === "darwin")("Chat campaign OS confinement", () =>
       { path: join(claude, "projects", currentProject, `${sessionId}.jsonl`), allowed: true },
       { path: join(claude, "settings.json"), allowed: true },
       { path: join(claude, "shell-snapshots", "snapshot-zsh.sh"), allowed: true },
-      { path: join(home, "Library", "Keychains", "login.keychain-db"), allowed: true },
+      { path: join(home, "Library", "Keychains", "login.keychain-db"), allowed: false },
       ...["file-history", "session-env", "tasks", "uploads"].flatMap((store) => [
         { path: join(claude, store, "prior-session", "entry"), allowed: false },
         { path: join(claude, store, sessionId, "entry"), allowed: true },

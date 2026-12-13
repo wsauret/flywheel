@@ -11,7 +11,7 @@ import { createProcessTemporaryDirectory, removeProcessTemporaryDirectory } from
 import { createAccountAttachResponseReader, encodeAccountAttach } from "../../../src/protocol/runtime/account-attach.js"
 import { defaultRoleSlots } from "../../../src/orchestration/config/models/role-selection.js"
 import { ROLE_MODEL_DEFAULTS } from "../../../src/orchestration/config/models/role-model-defaults.js"
-import { stopHarnessProcesses } from "../../helpers/real-process-fixture.js"
+import { harnessProcesses, stopHarnessProcesses } from "../../helpers/real-process-fixture.js"
 import { socketTemporaryRoot } from "../../helpers/directories.js"
 import { isSessionTitleRequest } from "./_session-title-request.js"
 
@@ -40,6 +40,7 @@ const STEP_MS = 60_000
 const REPLY_LINES = 60
 const ALT_SCREEN_ENTER = "\u001b[?1049h"
 const ALT_SCREEN_LEAVE = "\u001b[?1049l"
+const HANDOFF_BLANK = `${ALT_SCREEN_ENTER}\u001b[2J\u001b[?25l\u001b[?2026l`
 
 /** The copy runs the checkout's current source; only these trees are copied,
  *  because Bun resolves a linked source file to its real path and would load
@@ -303,6 +304,10 @@ if (process.platform !== "win32") tmux("start-server", ";", "set-option", "-g", 
 
 afterAll(async () => {
   spawnSync("tmux", ["-S", TMUX_SOCKET, "kill-server"], { windowsHide: true })
+  // An isolated service retires after its last client. Killing its guardian
+  // together with it can leave a lease in this test's private temp directory.
+  const deadline = Date.now() + 15_000
+  while (Date.now() < deadline && harnessProcesses(TMP).length > 0) await Bun.sleep(100)
   const remaining = stopHarnessProcesses([TMP])
   provider.stop(true)
   expect(remaining).toEqual([])
@@ -326,8 +331,10 @@ describe.skipIf(process.platform === "win32")("terminal re-execution at a protoc
     const [before] = terminalProcesses(project)
 
     await replaceService()
-    // The successor enters the alternate screen a second time.
-    await until("the terminal re-executes", () => occurrences(fs.readFileSync(pane.bytes, "latin1"), ALT_SCREEN_ENTER), (enters) => enters === 2)
+    // The predecessor blanks the alternate screen before exec. That write is
+    // not the successor's renderer taking the terminal.
+    const rendererBytes = () => fs.readFileSync(pane.bytes, "latin1").replaceAll(HANDOFF_BLANK, "")
+    await until("the terminal re-executes", () => occurrences(rendererBytes(), ALT_SCREEN_ENTER), (enters) => enters === 2)
     const restored = await expectSamePlace(pane, words, draft, firstRow)
 
     const after = terminalProcesses(project)
@@ -336,7 +343,13 @@ describe.skipIf(process.platform === "win32")("terminal re-execution at a protoc
     expect(fs.readdirSync(path.join(USER_DATA_ROOT, "serve-dev")).filter((name) => name.startsWith("launch-state-"))).toEqual([])
     // One handoff: this terminal entered the alternate screen and left it,
     // then its successor entered it, with nothing drawn between.
-    const bytes = fs.readFileSync(pane.bytes, "latin1")
+    const stream = fs.readFileSync(pane.bytes, "latin1")
+    expect(occurrences(stream, HANDOFF_BLANK)).toBe(1)
+    const blank = stream.indexOf(HANDOFF_BLANK)
+    expect(stream.indexOf(ALT_SCREEN_ENTER)).toBeLessThan(stream.indexOf(ALT_SCREEN_LEAVE))
+    expect(stream.indexOf(ALT_SCREEN_LEAVE)).toBeLessThan(blank)
+    expect(blank).toBeLessThan(stream.lastIndexOf(ALT_SCREEN_ENTER))
+    const bytes = stream.replaceAll(HANDOFF_BLANK, "")
     expect(occurrences(bytes, ALT_SCREEN_ENTER)).toBe(2)
     expect(occurrences(bytes, ALT_SCREEN_LEAVE)).toBe(1)
     expect(restored).not.toContain("PANE-EXIT")
