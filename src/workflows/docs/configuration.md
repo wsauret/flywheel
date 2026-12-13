@@ -2477,17 +2477,17 @@ disabled_types = []
 
 ## `subscription_usage`
 
-### `subscription_usage.alert_thresholds`
+### `subscription_usage.profiles."*".alert_thresholds`
 
 - Type: `array`
 - Constraints: list of integer, 1 to 100 values
 - Default: `[70,90,100]`
 - Application: `live`. Applies to the running interface immediately.
 
-Ascending usage percentages for alerts. Empty disables alerts.
+Ascending usage percentages for this auth profile. Empty disables alerts.
 
 ```toml
-[subscription_usage]
+[subscription_usage.profiles.work]
 alert_thresholds = [70, 90, 100]
 ```
 

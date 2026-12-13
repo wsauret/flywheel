@@ -178,7 +178,7 @@ export function settingCatalogRowFor(setting: SettingCatalogSettingId): SettingC
 
 type ModuleEntry = SettingLink & { readonly module: ModuleProtocolRow; readonly shortcutRank: number } & (
   | { readonly kind: "switch"; readonly scope: "account" }
-  | { readonly kind: "config"; readonly scope: "account"; readonly setting: ModuleConfigSettingControl }
+  | { readonly kind: "config"; readonly scope: "account" | "profile"; readonly setting: ModuleConfigSettingControl }
   | { readonly kind: "provider"; readonly scope: "profile"; readonly setting: ModuleProviderSetting }
 )
 
@@ -197,7 +197,8 @@ function moduleEntries(host: SettingHost, modules: readonly ModuleProtocolRow[])
     for (const setting of module.configSettings ?? []) {
       if (!shownOn(setting, host)) continue
       const key = "section" in setting ? `${setting.section}.${setting.key}` : setting.setting
-      entries.push({ kind: "config", id: `module-setting:${key}`, module, setting, scope: "account", label: setting.label, description: setting.description, topic: setting.topic, shortcutRank })
+      const scope = setting.control === "config-number-list" ? setting.scope ?? "account" : "account"
+      entries.push({ kind: "config", id: `module-setting:${key}`, module, setting, scope, label: setting.label, description: setting.description, topic: setting.topic, shortcutRank })
     }
     for (const setting of module.providerSettings ?? []) {
       entries.push({ kind: "provider", id: `provider-setting:${setting.providerId}:${setting.key}`, module, setting, scope: "profile", label: setting.label, description: setting.description, topic: setting.topic, shortcutRank: 60 })

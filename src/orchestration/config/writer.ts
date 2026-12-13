@@ -11,7 +11,7 @@ import { persistedDisabledModuleIds, persistedEnabledModuleIds } from "../../pro
 import { CONFIG_DEFAULTS, type FlywheelConfig } from "./schema/schema.js";
 import { PERSISTED_SETTING_DEFINITIONS, persistedSettingDefinition } from "./schema/setting-definitions.js";
 import { configLines, findFieldIndex, findSectionEnd, patchSemanticAssignment, removeAssignment, removeSection, escapeTomlString, quoteTomlKey, removeSemanticSubtree, replaceAssignment, rootEndIndex, sectionHasKeyLines, upsertSemanticAssignment } from "./config-assignment.js";
-import { installedConfigSections } from "./schema/config-section.js";
+import { profileModuleSectionKeys } from "./schema/config-section.js";
 import { decodeConfigObject } from "./loader.js";
 
 /** A runtime config write reaches us from a live TUI handler (theme, settings
@@ -97,24 +97,22 @@ export function removeAuthProjectProfile(projectRoot: string, expected: string |
 
 /** Transfer only bindings to the retired id and remove its complete settings subtree in one commit. */
 export function retireAuthProfileConfig(profile: string, successorId: string, options: UpdateModelSelectionOptions): ConfigWriteResult {
-  return updateConfigText((source) => removeSemanticSubtree(patchAuthProjectProfileBindings(source, profile, successorId), ["profiles", profile]), options);
+  return updateConfigText((source) => {
+    let next = removeSemanticSubtree(patchAuthProjectProfileBindings(source, profile, successorId), ["profiles", profile]);
+    for (const key of profileModuleSectionKeys()) next = removeSemanticSubtree(next, [key, "profiles", profile]);
+    return next;
+  }, options);
 }
 
-/** Materialize seeded defaults and migrate exact retired seed values. */
+/** Materialize seeded defaults. */
 export function seedConfigDefaults(options: UpdateModelSelectionOptions): ConfigWriteResult {
   return updateConfigText((source) => {
     const parsed: ParsedToml = source.length > 0 ? Bun.TOML.parse(source) : {};
-    const seededModules = installedConfigSections().reduce((next, section) => (section.seeds ?? []).reduce((text, seed) => {
-      const path = [section.key, seed.key];
-      const authored = configValueAtPath(parsed, path);
-      const retired = seed.replaces?.some((value) => JSON.stringify(value) === JSON.stringify(authored)) === true;
-      return authored === undefined || retired ? patchDefinedSetting(text, { path }, seed.value) : text;
-    }, next), source);
     return PERSISTED_SETTING_DEFINITIONS.reduce((next, definition) => {
       if (definition.seed !== true || hasConfigPath(parsed, definition.path)) return next;
       const value = configValueAtPath(CONFIG_DEFAULTS, definition.path);
       return isTomlValue(value) ? patchDefinedSetting(next, definition, value) : next;
-    }, seededModules);
+    }, source);
   }, options);
 }
 
@@ -264,6 +262,7 @@ export function updateDefinedSetting(id: string, value: TomlValue, options: Upda
 }
 
 export function patchDefinedSetting(source: string, definition: { readonly path: readonly string[] }, value: TomlValue): string {
+  if (definition.path[1] === "profiles") return upsertSemanticAssignment(source, definition.path, tomlLiteral(value));
   const existing = patchSemanticAssignment(source, definition.path, tomlLiteral(value));
   if (existing !== undefined) return existing;
   const [root, ...nested] = definition.path;

@@ -25,7 +25,11 @@ const RuntimeConfigValuesSchema = Schema.Struct({
   showThinking: Schema.Boolean, idleCompaction: Schema.Boolean, writeSyntaxTheme: WriteSyntaxThemeIdSchema, requireWorkflowConfirmation: Schema.Boolean, diffColors: Schema.Literals(["theme", "standard"]), compatibleRendering: Schema.Literals(["auto", "on", "off"]), webSearchProvider: Schema.Literals(["chatgpt", "exa"]),
   fontTipDismissed: Schema.Boolean, tabsHintDismissed: Schema.Boolean, proactiveCompactionThreshold: Schema.Int, autoDeleteSessionDays: NonNegativeInt, showBuild: Schema.Boolean, moduleSections: Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Union([Schema.Boolean, Schema.Array(Schema.Int)]))), autoInstall: Schema.Boolean, notificationsDesktop: Schema.Boolean,
   acknowledgedReleaseVersion: Schema.optionalKey(ReleaseVersionSchema),
-  profiles: Schema.Record(Schema.String, Schema.Struct({ gitAiAttribution: Schema.Boolean, allowTrainingRoutes: Schema.Boolean, roles: Schema.Record(Schema.String, TierConfigViewSchema), providers: Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Number)) })), keybindings: Schema.Record(Schema.String, Schema.String),
+  profiles: Schema.Record(Schema.String, Schema.Struct({
+    gitAiAttribution: Schema.Boolean, allowTrainingRoutes: Schema.Boolean, roles: Schema.Record(Schema.String, TierConfigViewSchema),
+    providers: Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Number)),
+    moduleSections: Schema.optionalKey(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Array(Schema.Int)))),
+  })), keybindings: Schema.Record(Schema.String, Schema.String),
   budget: Schema.Struct({ max_invocations: NonNegativeInt, max_tokens: NonNegativeInt, max_wall_clock_minutes: NonNegativeInt }), workflow: Schema.Struct({ max_attempts: NonNegativeInt }),
 })
 const RuntimeConfigSettingIdSchema = Schema.Literals([
@@ -47,15 +51,17 @@ const configExpectedSchema = <S extends Schema.Top>(value: S) => Schema.Union([
   Schema.Struct({ kind: Schema.Literal("value"), value }),
 ])
 const configSettingMutationSchema = <Id extends string, S extends Schema.Top>(id: Id, value: S) => Schema.Struct({ id: Schema.Literal(id), expected: configExpectedSchema(value), desired: value })
+const moduleSettingMutationSchema = Schema.Struct({ ...configSettingMutationSchema("module", Schema.Union([Schema.Boolean, Schema.Array(Schema.Number)])).fields, section: Schema.String, key: Schema.String })
 const workspaceSettingMutationSchema = Schema.Union([
   configSettingMutationSchema("theme", Schema.String), configSettingMutationSchema("moduleSelection", Schema.Array(Schema.String)), configSettingMutationSchema("allowPersistentProcesses", Schema.Boolean), configSettingMutationSchema("shellWriteGuard", Schema.Boolean),
   configSettingMutationSchema("foregroundBashHoldSeconds", Schema.Number), configSettingMutationSchema("showThinking", Schema.Boolean), configSettingMutationSchema("idleCompaction", Schema.Boolean), configSettingMutationSchema("writeSyntaxTheme", WriteSyntaxThemeIdSchema),
   configSettingMutationSchema("requireWorkflowConfirmation", Schema.Boolean), configSettingMutationSchema("diffColors", Schema.Literals(["theme", "standard"])), configSettingMutationSchema("compatibleRendering", Schema.Literals(["auto", "on", "off"])),
   configSettingMutationSchema("webSearchProvider", Schema.Literals(["chatgpt", "exa"])), configSettingMutationSchema("fontTipDismissed", Schema.Boolean), configSettingMutationSchema("tabsHintDismissed", Schema.Boolean),
   configSettingMutationSchema("acknowledgedReleaseVersion", ReleaseVersionSchema),
-  configSettingMutationSchema("proactiveCompactionThreshold", Schema.Number), Schema.Struct({ ...configSettingMutationSchema("module", Schema.Union([Schema.Boolean, Schema.Array(Schema.Number)])).fields, section: Schema.String, key: Schema.String }), configSettingMutationSchema("autoInstall", Schema.Boolean), configSettingMutationSchema("notificationsDesktop", Schema.Boolean),
+  configSettingMutationSchema("proactiveCompactionThreshold", Schema.Number), moduleSettingMutationSchema, configSettingMutationSchema("autoInstall", Schema.Boolean), configSettingMutationSchema("notificationsDesktop", Schema.Boolean),
 ])
 const profileSettingMutationSchema = Schema.Union([
+  moduleSettingMutationSchema,
   configSettingMutationSchema("gitAiAttribution", Schema.Boolean),
   configSettingMutationSchema("allowTrainingRoutes", Schema.Boolean),
   Schema.Struct({ id: Schema.Literal("provider"), providerId: Schema.NonEmptyString, key: Schema.NonEmptyString, expected: configExpectedSchema(Schema.Number), desired: Schema.Number }),

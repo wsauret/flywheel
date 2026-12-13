@@ -124,10 +124,13 @@ export function SheetField(props: {
   // Only a draft the person typed is a choice. Opening the field and leaving
   // it writes nothing, even while a write runs.
   const [typed, setTyped] = createSignal(false)
+  // A refresh can replace the save callback and its expected value mid-edit.
+  let save: typeof props.onCommit
   let resident = true
   const problem = () => editing() ? props.validate?.(draft()) : refusal()
   const begin = () => {
     if (props.disabled || props.working) return
+    save = props.onCommit
     setDraft(props.value)
     setRefusal(undefined)
     setTyped(false)
@@ -148,7 +151,7 @@ export function SheetField(props: {
       return
     }
     setTyped(false)
-    const pending = draft() !== props.value || props.working ? props.onCommit(draft()) : undefined
+    const pending = draft() !== props.value || props.working ? save(draft()) : undefined
     if (pending === undefined) setEditing(false)
     else void pending.then(() => { if (resident) setEditing(false) })
   }
@@ -163,7 +166,6 @@ export function SheetField(props: {
       return () => { client.report("warning", `${label}: ${invalid}`) }
     }
     if (!typed() || (value === props.value && !props.working)) return undefined
-    const save = props.onCommit
     return () => { void save(value) }
   }
   let settleOnClose: (() => void) | undefined

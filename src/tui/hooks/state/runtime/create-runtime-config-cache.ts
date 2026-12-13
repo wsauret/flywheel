@@ -21,7 +21,10 @@ function publishedMutation(view: RuntimeConfigView | undefined, command: Runtime
       : profile?.[command.setting.id]
     return JSON.stringify(actual) === JSON.stringify(command.setting.desired)
   }
-  if (command.setting.id === "module") return JSON.stringify(view.values.moduleSections[command.setting.section]?.[command.setting.key]) === JSON.stringify(command.setting.desired)
+  if (command.setting.id === "module") {
+    const owner = command.target?.kind === "profile" ? view.values.profiles[command.target.profileId] : view.values
+    return JSON.stringify(owner?.moduleSections?.[command.setting.section]?.[command.setting.key]) === JSON.stringify(command.setting.desired)
+  }
   return JSON.stringify(view.values[command.setting.id]) === JSON.stringify(command.setting.desired)
 }
 

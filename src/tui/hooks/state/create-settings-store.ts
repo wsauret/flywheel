@@ -60,9 +60,10 @@ export interface SettingsStore {
   updateProjectSetting(write: ProjectSettingWrite): Promise<SettingsMutationResult>
   updateProfileProviderSetting(profileId: string, setting: ModuleProviderSetting, value: number): Promise<SettingsMutationResult>
   update(key: LocalSettingsKey, value: SettingsValues[LocalSettingsKey]): Promise<SettingsMutationResult>
-  /** A boolean setting a module owns the row for, or undefined before the view is published. */
-  configNumberList(setting: ModuleConfigNumberListControl): readonly number[] | undefined
-  updateConfigNumberList(setting: ModuleConfigNumberListControl, value: readonly number[]): Promise<SettingsMutationResult>
+  /** Read the declared scope. A profile control waits for the profile and the configuration. */
+  configNumberList(setting: ModuleConfigNumberListControl, profileId?: string): readonly number[] | undefined
+  /** Submit against the value and profile that opened the editor. */
+  updateConfigNumberList(setting: ModuleConfigNumberListControl, value: readonly number[], profileId?: string, expected?: readonly number[]): Promise<SettingsMutationResult>
   configBoolean(setting: BooleanControl): boolean | undefined
   updateConfigBoolean(setting: BooleanControl, value: boolean): Promise<SettingsMutationResult>
   resetDefaults(profileId: string): Promise<SettingsMutationResult>
@@ -143,17 +144,26 @@ export function createSettingsStore(config: RuntimeConfigCache, appService: Pick
       case "proactiveCompactionThreshold": return resultOf(await mutateRuntimeConfig(config, appService, { type: "config.mutate", setting: { id: "proactiveCompactionThreshold", expected: { kind: "value", value: state.view.values.proactiveCompactionThreshold }, desired: typeof value === "number" ? value : 0 } }))
     }
   }
-  const configNumberList = (setting: ModuleConfigNumberListControl): readonly number[] | undefined => {
+  const configNumberList = (setting: ModuleConfigNumberListControl, profileId?: string): readonly number[] | undefined => {
     const published = readyValues()
     if (published === undefined) return undefined
+    if (setting.scope === "profile") {
+      if (profileId === undefined) return undefined
+      return published.profiles[profileId]?.moduleSections?.[setting.section]?.[setting.key] ?? setting.defaultValue
+    }
     const value = published.moduleSections[setting.section]?.[setting.key]
     return typeof value === "boolean" ? setting.defaultValue : value ?? setting.defaultValue
   }
-  const updateConfigNumberList = async (setting: ModuleConfigNumberListControl, value: readonly number[]): Promise<SettingsMutationResult> => {
+  const updateConfigNumberList: SettingsStore["updateConfigNumberList"] = async (setting, value, profileId, expected) => {
     const state = publication()
     if (state.kind !== "ready") return { ok: false, error: new Error(state.kind === "pending" ? "Configuration is still loading" : state.message) }
-    const expected = state.view.values.moduleSections[setting.section]?.[setting.key] ?? setting.defaultValue
-    return resultOf(await mutateRuntimeConfig(config, appService, { type: "config.mutate", setting: { id: "module", section: setting.section, key: setting.key, expected: { kind: "value", value: expected }, desired: [...value] } }))
+    const initial = expected ?? configNumberList(setting, profileId) ?? setting.defaultValue
+    const mutation = { id: "module", section: setting.section, key: setting.key, expected: { kind: "value", value: initial }, desired: value } as const
+    if (setting.scope === "profile") {
+      if (profileId === undefined) return { ok: false, error: new Error("Active profile is unavailable") }
+      return resultOf(await mutateRuntimeConfig(config, appService, { type: "config.mutate", target: { kind: "profile", profileId }, setting: mutation }))
+    }
+    return resultOf(await mutateRuntimeConfig(config, appService, { type: "config.mutate", setting: mutation }))
   }
   const configBoolean = (setting: BooleanControl): boolean | undefined => {
     const published = readyValues()

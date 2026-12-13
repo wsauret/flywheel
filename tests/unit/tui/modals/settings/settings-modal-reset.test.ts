@@ -10,7 +10,7 @@ describe("useSettingsModal reset", () => {
       modal.openSettingsModal()
       activate(modal, "reset-defaults")
 
-      expect(modal.settingsView()).toMatchObject({ kind: "confirmation", choice: "cancel" })
+      expect(modal.settingsView()).toMatchObject({ kind: "confirmation", choice: "cancel", message: expect.stringContaining("Default") })
       for (const key of ["left", "right", "tab"]) {
         modals.input({ name: key })
         expect(modal.settingsView()).toMatchObject({
@@ -47,7 +47,7 @@ describe("useSettingsModal reset", () => {
   it("dispatches one common reset and retains the TUI runtime-policy reset scope", async () => {
     clearMocks()
     await createRoot(async (dispose) => {
-      const { modal, modals, runtime, setUpdateAutoInstall, openAuthModal, openModelsModal, configDispatch, showToast } = createModal({
+      const { modal, modals, runtime, setUpdateAutoInstall, openAuthModal, openModelsModal, configDispatch, showToast, publishAuth } = createModal({
         initialProactiveCompactionThreshold: 500_000,
         initialCopilotMonthlyCreditCap: 12,
         siblingCopilotMonthlyCreditCap: 88,
@@ -58,6 +58,8 @@ describe("useSettingsModal reset", () => {
       const descriptorIdentity = runtime.capabilities.view()?.descriptorIdentity
       modal.openSettingsModal()
       activate(modal, "reset-defaults")
+      publishAuth({ providers: [], warnings: [], profile: { id: "work", displayName: "Work", source: "default", availableProfiles: [{ id: "default", displayName: "Default" }, { id: "work", displayName: "Work" }] }, subscriptionSpendConsent: { kind: "available", profileId: "work", usageGeneration: 0, authorityIncarnation: "test-authority", authorityRevision: 0, accounts: [] } })
+      expect(modal.settingsView()).toMatchObject({ kind: "confirmation", message: expect.stringContaining("Default") })
       modals.input({ name: "left" })
       modals.input({ name: "enter" })
       await flush()

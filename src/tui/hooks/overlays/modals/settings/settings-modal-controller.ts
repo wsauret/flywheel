@@ -48,7 +48,7 @@ type ActiveView =
   | { kind: "edit-action"; rowId: string; optionId: string }
   | { kind: "multiselect"; rowId: string }
   | { kind: "single-select"; rowId: string }
-  | { kind: "confirmation"; rowId?: string; label?: string; message?: string; actionLabel?: string; onConfirm?: () => void; details?: () => SettingsSelectionConfirmation; select?: (id: string) => void }
+  | { kind: "confirmation"; label?: string; message?: string; actionLabel?: string; onConfirm: () => void; details?: () => SettingsSelectionConfirmation; select?: (id: string) => void }
   | { kind: "edit-choice"; rowId: string; label: string; edit: SettingsEditSpec }
 
 const EMPTY_RESULT: FilteredResult<string> = { rows: [], totalMatches: 0, capped: false }
@@ -172,7 +172,8 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
 
   function beginEdit(row: Extract<SettingsRow, { kind: "edit" }>): void {
     beginEditTarget(row.edit)
-    setActive({ kind: "edit-row", row })
+    const profile = row.edit.profileId === undefined ? undefined : row.scopeMark?.()
+    setActive({ kind: "edit-row", row: profile === undefined ? row : { ...row, label: `${row.label} (${profile})` } })
   }
 
   function beginEditTarget(edit: Extract<SettingsRow, { kind: "edit" }>["edit"]): void {
@@ -200,7 +201,7 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
   }
   function beginConfirmation(row: Extract<SettingsRow, { kind: "confirmation" }>): void {
     setConfirmationChoice("cancel")
-    setActive({ kind: "confirmation", rowId: row.id })
+    setActive(row)
   }
   function confirmAction(label: string, message: string, actionLabel: string, onConfirm: () => void): void {
     if (interactionBlocked()) return
@@ -464,9 +465,7 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
     if (confirmationChoice() === "cancel") { returnToList(); return }
     const current = active()
     if (current.kind !== "confirmation") return
-    if (current.onConfirm !== undefined) { current.onConfirm(); return }
-    const row = current.rowId === undefined ? undefined : rowById(current.rowId)
-    if (row?.kind === "confirmation") row.onConfirm()
+    current.onConfirm()
   }
 
 
@@ -488,7 +487,7 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
         : current.kind === "edit-row" || current.kind === "edit-action" || current.kind === "edit-choice" ? draftEditor : undefined
     if (!editor) return
     const target = editTarget()
-    if (editor === draftEditor && target && completion.saving(target.id)) return
+    if (editor === draftEditor && target && completion.saving(target.id, target.edit.profileId)) return
     if (editor === draftEditor) completion.noteInput()
     const sanitized = editor === draftEditor ? editTarget()?.edit.sanitizePaste?.(text) ?? text : text
     if (!sanitized) return
@@ -525,7 +524,7 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
     return {
       kind: "list",
       presentation: listEditor.presentation(),
-      rows: visibleRows().map((row) => "value" in row && completion.saving(row.id) ? { ...row, value: () => "Saving..." } : row),
+      rows: visibleRows().map((row) => "value" in row && completion.saving(row.id, row.kind === "edit" ? row.edit.profileId : undefined) ? { ...row, value: () => "Saving..." } : row),
       ...(topic ? { label: topic.label, back: stepBackFromList } : {}),
     }
   }
@@ -546,7 +545,7 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
         cursor: mapOffset(raw.cursor),
         selection: raw.selection === null ? null : { start: mapOffset(raw.selection.start), end: mapOffset(raw.selection.end) },
       }
-      return { kind: "edit", label: target.label, hint: target.edit.hint, presentation, current: target.edit.current(), action: current.kind === "edit-action", saving: completion.saving(target.id), ...(error === undefined ? {} : { error }) }
+      return { kind: "edit", label: target.label, hint: target.edit.hint, presentation, current: target.edit.current(), action: current.kind === "edit-action", saving: completion.saving(target.id, target.edit.profileId), ...(error === undefined ? {} : { error }) }
     }
     if (current.kind === "multiselect") {
       const row = multiselectRow()
@@ -565,9 +564,6 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
     if (current.kind === "confirmation") {
       if (current.details) return { ...current.details(), choice: confirmationChoice() }
       if (current.message !== undefined && current.label !== undefined && current.actionLabel !== undefined) return { kind: "confirmation", label: current.label, message: current.message, actionLabel: current.actionLabel, choice: confirmationChoice() }
-      const row = current.rowId === undefined ? undefined : rowById(current.rowId)
-      if (row?.kind !== "confirmation") return listView()
-      return { kind: "confirmation", label: row.label, message: row.message, actionLabel: row.actionLabel, choice: confirmationChoice() }
     }
     return listView()
   })

@@ -7,6 +7,7 @@ export interface SubscriptionUsageServiceLease {
 }
 
 type SubscriptionUsagePublicationListener = (profile: SubscriptionUsageProfile, service: SubscriptionUsageService) => void
+type ThresholdPolicy = readonly number[] | ((profileId: string) => readonly number[])
 
 export interface SubscriptionUsageServicePool {
   acquire(profile: SubscriptionUsageProfile): Promise<SubscriptionUsageServiceLease>
@@ -14,7 +15,8 @@ export interface SubscriptionUsageServicePool {
   onPublished(listener: SubscriptionUsagePublicationListener): () => void
   closeProfile(profileId: string): Promise<() => void>
   refresh(): Promise<void>
-  replaceThresholds(thresholds: readonly number[]): Promise<void>
+  /** Apply one list or a profile lookup over a fixed snapshot to open and future leases. */
+  replaceThresholds(thresholds: ThresholdPolicy): Promise<void>
   start(): void
   pause(): void
   closeAdmission(): void
@@ -53,7 +55,8 @@ export function createSubscriptionUsageServicePool(options: SubscriptionUsageSer
   const entries = new Map<string, PoolEntry>()
   let closed = false
   let started = false
-  let thresholds = Object.freeze([...(options.thresholds ?? [])])
+  let policy: ThresholdPolicy = Object.freeze([...(options.thresholds ?? [])])
+  const thresholdsFor = (profileId: string) => typeof policy === "function" ? policy(profileId) : policy
   let shutdown: Promise<void> | undefined
   const profileClosures = new Map<string, ProfileClosure>()
   const publicationListeners = new Set<SubscriptionUsagePublicationListener>()
@@ -93,7 +96,7 @@ export function createSubscriptionUsageServicePool(options: SubscriptionUsageSer
     }
     if (entry === undefined) {
       const captured = Object.freeze({ ...profile })
-      const service = options.create(captured, thresholds)
+      const service = options.create(captured, thresholdsFor(captured.id))
       entry = {
         profile: captured,
         service,
@@ -180,8 +183,8 @@ export function createSubscriptionUsageServicePool(options: SubscriptionUsageSer
     closeProfile,
     refresh: async () => { await Promise.all([...entries.values()].filter((entry) => entry.closing === undefined).map((entry) => entry.service.refresh())); },
     replaceThresholds: async (next) => {
-      thresholds = Object.freeze([...next])
-      await Promise.all([...entries.values()].filter((entry) => entry.closing === undefined).map((entry) => entry.service.replaceThresholds(thresholds)))
+      policy = typeof next === "function" ? next : Object.freeze([...next])
+      await Promise.all([...entries.values()].filter((entry) => entry.closing === undefined).map((entry) => entry.service.replaceThresholds(thresholdsFor(entry.profile.id))))
     },
     start: () => {
       if (closed || started) return

@@ -1,35 +1,70 @@
 import { dirname } from "node:path";
+import { isRecord, type UnknownRecord } from "../../infra/guards/record.js";
 import { AuthProfileStore, findLogicalAuthProfile } from "../../infra/providers/auth/store/auth-profile-store.js";
 import { Log } from "../../infra/diagnostics/log.js";
-import { configLines, findFieldIndex, keyPattern, removeAssignment, removeSemanticSubtree, rootEndIndex, upsertSemanticAssignment } from "./config-assignment.js";
+import { configLines, findFieldIndex, keyPattern, quoteTomlKey, removeAssignment, removeSemanticSubtree, rewriteSemanticAssignmentKeys, rootEndIndex, upsertSemanticAssignment } from "./config-assignment.js";
+import { installedConfigSections } from "./schema/config-section.js";
 import type { ConfigFileLocation, ConfigOwnership, ConfigReadResult } from "./config-file.js";
 import { canonicalRoleId } from "./retired-config-names.js";
 import { configRoleRetention, parentRoleId } from "./roles.js";
 
-// Remove after 2027-10-16, when account-wide roles and model effort memory leave the compatibility window.
+/** Whether a file needs a conversion under config ownership before decoding. */
 export function hasRetiredConfigTables(source: string): boolean {
-  return retiredConfigTables(source).length > 0;
+  return retiredConfigTables(source) !== undefined;
 }
 
-function retiredConfigTables(source: string): readonly ("roles" | "model_efforts")[] {
+function retiredConfigTables(source: string) {
+  let parsed: unknown;
   try {
-    const parsed: unknown = Bun.TOML.parse(source);
-    return isRecord(parsed) ? (["roles", "model_efforts"] as const).filter((key) => Object.hasOwn(parsed, key)) : [];
+    parsed = Bun.TOML.parse(source);
   } catch {
-    return [];
+    return undefined;
   }
+  if (!isRecord(parsed)) return undefined;
+  // Remove after 2027-10-16, when account-wide roles and model effort memory leave the compatibility window.
+  const tables = (["roles", "model_efforts"] as const).filter((key) => Object.hasOwn(parsed, key));
+  const settings = installedConfigSections().flatMap(({ key, retiredAccountSetting }) => {
+    const section = parsed[key];
+    return retiredAccountSetting && isRecord(section) && Object.hasOwn(section, retiredAccountSetting.key)
+      ? [{ section, sectionKey: key, ...retiredAccountSetting }] : [];
+  });
+  return tables.length || settings.length ? { tables, settings, parsed } : undefined;
 }
 
 /** Convert under already-held ownership. Validation precedes publication; returned text is committed, never a candidate. */
 export function retireConfigTables(ownership: ConfigOwnership, validate: (text: string) => void, location: ConfigFileLocation): ConfigReadResult {
   const read = ownership.read();
   if (read.kind !== "text") return read;
-  const tables = retiredConfigTables(read.text);
-  if (tables.length === 0) return read;
+  const retired = retiredConfigTables(read.text);
+  if (!retired) return read;
+  const { tables, settings, parsed } = retired;
   let next = tables.reduce((text, key) => removeSemanticSubtree(text, [key]), read.text);
-  if (tables.includes("roles")) next = moveRootRoles(read.text, next, location);
+  const ids = tables.includes("roles") || settings.length ? existingProfileIds(location) : [];
+  if (tables.includes("roles")) next = moveRootRoles(parsed, next, ids);
+  for (const { section, sectionKey, key, toProfileValue } of settings) {
+    const value = toProfileValue(section[key]);
+    const profiles = section.profiles;
+    const path = [sectionKey, key];
+    // Keep the comment on a standalone assignment. An existing profiles table
+    // can be inline or explicit, so its editor must choose the insertion point.
+    const first = profiles === undefined ? ids[0] : undefined;
+    next = first === undefined
+      ? removeSemanticSubtree(next, path)
+      : rewriteSemanticAssignmentKeys(next, [{ path, replacement: `profiles.${quoteTomlKey(first)}.${quoteTomlKey(key)}` }]);
+    for (const id of ids) {
+      const profile = isRecord(profiles) ? profiles[id] : undefined;
+      if (isRecord(profile) && Object.hasOwn(profile, key)) continue;
+      if (id === first && value === section[key]) continue;
+      next = upsertSemanticAssignment(next, [sectionKey, "profiles", id, key], JSON.stringify(value));
+    }
+  }
   validate(next);
   const durability = ownership.write(next);
+  for (const { sectionKey, key } of settings) {
+    Log.create({ service: "config" }).info("Moved account setting to auth profiles.", {
+      sectionKey, key, profileCount: ids.length, ...(durability === undefined ? {} : { durability: "unconfirmed" }),
+    });
+  }
   for (const table of tables) {
     Log.create({ service: "config" }).warn(table === "roles"
       ? "Moved retired account-wide role settings into the auth profiles."
@@ -69,18 +104,21 @@ export function withoutAccountAutoDelete(source: string): { readonly days: numbe
   return { days: typeof value === "number" && Number.isInteger(value) && value > 0 ? value : 0, text: lines.join("\n") };
 }
 
-function moveRootRoles(source: string, stripped: string, location: ConfigFileLocation): string {
-  let next = stripped;
-  const parsed: unknown = Bun.TOML.parse(source);
-  if (!isRecord(parsed) || !isRecord(parsed.roles)) return next;
-  const rootRoles = parsed.roles;
+function existingProfileIds(location: ConfigFileLocation): readonly string[] {
   const userDataRoot = location.userDataRoot ?? (location.configPath === undefined ? undefined : dirname(location.configPath));
   if (userDataRoot === undefined) throw new Error("config retirement requires an account data root or config path");
   const inspection = new AuthProfileStore(userDataRoot).inspect();
   const profiles = [...inspection.profiles];
   const logicalDefault = findLogicalAuthProfile(profiles, inspection.retirements, "default");
   if (logicalDefault !== undefined && !profiles.some(({ id }) => id === logicalDefault.id)) profiles.push(logicalDefault);
-  for (const { id } of profiles) {
+  return profiles.map(({ id }) => id);
+}
+
+function moveRootRoles(parsed: UnknownRecord, stripped: string, ids: readonly string[]): string {
+  let next = stripped;
+  if (!isRecord(parsed.roles)) return next;
+  const rootRoles = parsed.roles;
+  for (const id of ids) {
     const profile = isRecord(parsed.profiles) ? parsed.profiles[id] : undefined;
     const overrides = new Set(isRecord(profile) && isRecord(profile.roles) ? Object.keys(profile.roles).map(canonicalRoleId) : []);
     for (const [roleId, role] of Object.entries(rootRoles)) {
@@ -99,6 +137,3 @@ function moveRootRoles(source: string, stripped: string, location: ConfigFileLoc
   return next;
 }
 
-function isRecord(value: unknown): value is { [key: string]: unknown } {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}

@@ -7,6 +7,7 @@ import { CONFIG_VALUE_ABSENT, createRuntimeConfigOwner, type ConfigMutationResul
 import { ConfigWriteError } from "../../../../../src/orchestration/config/writer.js"
 import { createRuntimeConfigProjection } from "../../../../../src/orchestration/app-service/projections/runtime-config-projection.js"
 import { runtimeQueryResultSchema } from "../../../../../src/protocol/rpc/runtime-protocol-schemas.js"
+import { RuntimeConfigMutationSchema, RuntimeConfigSnapshotResultSchema } from "../../../../../src/protocol/settings/runtime-config-protocol-schemas.js"
 import { decodeRuntimeUiPatch } from "../../../../helpers/runtime-ui-patch.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
 import { runtimeConfigView } from "../../../../helpers/runtime-config-view.js"
@@ -297,6 +298,31 @@ describe("runtime config projection", () => {
     }
   })
 
+  test("module edits require the declared scope and project a module-only profile with effective defaults", async () => {
+    const configPath = join(temporaryDirectory("config-module-profile-"), "flywheel.toml")
+    const owner = await createRuntimeConfigOwner({ configPath, watch: false, env: {} })
+    const projection = createRuntimeConfigProjection({ owner, projectRoot: PROJECT, publish: () => {} })
+    const setting = { id: "module", section: "subscription_usage", key: "alert_thresholds", expected: { kind: "absent" }, desired: [] } as const
+    const target = { kind: "profile", profileId: "work" } as const
+    try {
+      expect((await projection.mutate({ type: "config.mutate", setting })).kind).toBe("parse-or-decode-failed")
+      expect((await projection.mutate({ type: "config.mutate", target, setting: { id: "module", section: "remote", key: "keep_awake", expected: { kind: "absent" }, desired: false } })).kind).toBe("parse-or-decode-failed")
+      const command = Schema.decodeUnknownSync(RuntimeConfigMutationSchema)({ type: "config.mutate", target, setting })
+      expect((await projection.mutate(command)).kind).toBe("committed")
+      const { config } = Schema.decodeUnknownSync(RuntimeConfigSnapshotResultSchema, { onExcessProperty: "error" })({ snapshotPosition: 1, config: projection.view() })
+      expect(config.values.moduleSections).not.toHaveProperty("subscription_usage")
+      expect(config.values.profiles.work).toEqual({
+        gitAiAttribution: false, allowTrainingRoutes: false, roles: {},
+        providers: { github_copilot: { monthly_credit_cap: 3_900 } },
+        moduleSections: { subscription_usage: { alert_thresholds: [] } },
+      })
+      expect((await projection.mutate(command)).kind).toBe("stale")
+    } finally {
+      await projection.dispose()
+      await owner.dispose()
+    }
+  })
+
   test("config.reset persists common defaults in one publication and preserves unrelated settings", async () => {
     const configPath = join(temporaryDirectory("config-reset-"), "flywheel.toml")
     writeFileSync(configPath, `# retained
@@ -317,8 +343,10 @@ desktop = false
 provider = "exa"
 [remote]
 keep_awake = false
-[subscription_usage]
+[subscription_usage.profiles.work]
 alert_thresholds = [80, 95]
+[subscription_usage.profiles.personal]
+alert_thresholds = []
 [profiles.other.roles.chat]
 model = "test-model"
 [auth.project_profiles]
@@ -349,7 +377,7 @@ monthly_credit_cap = 200
         theme: "flywheel", show_thinking: false, write_syntax_theme: "nord", diff_colors: "theme",
         compatible_rendering: "auto", proactive_compaction_threshold: 500_000,
         notifications: { desktop: true }, web_search: { provider: "chatgpt" },
-        subscription_usage: { alert_thresholds: [70, 90, 100] },
+        subscription_usage: { profiles: { work: { alert_thresholds: [70, 90, 100] }, personal: { alert_thresholds: [] } } },
         disabled_modules: ["remote"], remote: { keep_awake: false },
         allow_persistent_processes: true, require_workflow_confirmation: false, updates: { auto_install: false },
         auth: { project_profiles: { [PROJECT]: "work" } },

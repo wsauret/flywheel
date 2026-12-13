@@ -1,7 +1,11 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, test } from "bun:test"
 import { isAbortError } from "../../../../../src/infra/timing/abort.js"
 import { createSubscriptionUsageServicePool } from "../../../../../src/orchestration/auth/provider-observations/subscription-usage-service-pool.js"
-import type { SubscriptionUsageProfile, SubscriptionUsageService } from "../../../../../src/orchestration/auth/provider-observations/subscription-usage-service.js"
+import { createSubscriptionUsageService, type SubscriptionUsageProfile, type SubscriptionUsageService } from "../../../../../src/orchestration/auth/provider-observations/subscription-usage-service.js"
+import { createProfileFixture, definition, registry, report, writeAccounts } from "./_service-fixtures.js"
+
+const profiles = createProfileFixture()
+afterEach(profiles.cleanup)
 
 function fakeService(profile: SubscriptionUsageProfile, closed: string[]): SubscriptionUsageService {
   let thresholds: readonly number[] = []
@@ -134,6 +138,55 @@ describe("subscription usage service pool", () => {
     expect(refreshed).toEqual(["a", "b"])
     expect(thresholds).toEqual([{ id: "a", values: [80, 95] }, { id: "b", values: [80, 95] }])
     await Promise.all([a.release(), b.release()])
+  })
+
+  test("current and future leases alert independently on the same usage observations", async () => {
+    const providers = [definition("subscription")]
+    let now = 10_000
+    let remaining = 4
+    const pool = createSubscriptionUsageServicePool({
+      create: (profile, thresholds) => createSubscriptionUsageService({
+        profile: () => profile, thresholds: () => thresholds, now: () => now,
+        registry: () => registry(providers, new Map([["subscription", async () => {
+          const sample = report("subscription", now)
+          return { kind: "success" as const, report: {
+            ...sample, metrics: sample.metrics.map((metric) => ({
+              ...metric, remaining: { ...metric.remaining, value: remaining }, usedFraction: 1 - remaining / 10,
+            })),
+          } }
+        }]])),
+      }),
+    })
+    const acquire = async (id: string) => {
+      const directory = profiles.profile(id)
+      writeAccounts(directory, providers)
+      return (await pool.acquire({ id, directory })).service
+    }
+    const alerts = (service: SubscriptionUsageService) => service.store()?.pendingAlerts({
+      providerId: "subscription", instanceId: "account", identity: "subscription-identity",
+    }, 10).map((alert) => alert.threshold)
+    try {
+      const a = await acquire("a")
+      await pool.replaceThresholds((id) => id === "a" ? [70, 100] : [90])
+      const b = await acquire("b")
+      const check = (requestsLeft: number) => {
+        now += 1
+        remaining = requestsLeft
+        return Promise.all([a, b].map((service) => service.check({ forceRefresh: true })))
+      }
+      await check(4)
+      await check(2)
+      expect(alerts(a)).toEqual([70])
+      expect(alerts(b)).toEqual([])
+      const unchanged = b.generation()
+      await pool.replaceThresholds((id) => id === "a" ? [] : [90])
+      expect(b.generation()).toBe(unchanged)
+      await check(0)
+      expect(alerts(a)).toEqual([70])
+      expect(alerts(b)).toEqual([90])
+    } finally {
+      await pool.settled()
+    }
   })
 
   test("fans out service publications with the captured profile", async () => {

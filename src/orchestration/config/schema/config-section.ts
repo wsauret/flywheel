@@ -29,8 +29,12 @@ export interface ModuleConfigSection<S extends Schema.Top = Schema.Top> {
   readonly owner: string;
   readonly applications: readonly [SettingApplication, ...SettingApplication[]];
   readonly protocolExposure: ProtocolExposure;
-  /** Defaults to author on first seed, with exact retired values the owner replaces. */
-  readonly seeds?: readonly { readonly key: string; readonly value: readonly number[]; readonly replaces?: readonly (readonly number[])[] }[];
+  /** Validate a retired account choice before moving it to existing profiles. Throw to leave invalid input untouched. */
+  readonly retiredAccountSetting?: {
+    readonly key: string;
+    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: the retired TOML value is not part of the current schema
+    readonly toProfileValue: (raw: unknown) => readonly number[];
+  };
   /** Explicit nonsensitive request evidence. Sections without this projection never enter a request snapshot. */
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: the decoded section crosses the module registry, which erases its type
   readonly requestCapture?: (value: unknown) => Schema.Json;
@@ -70,4 +74,10 @@ export function installedModuleConfigSettings(modules: readonly FirstPartyModule
     if (section?.domain !== "config" || section.value.protocolExposure !== "ui-safe") throw new Error(`Module ${module.id} must own UI-safe config section ${setting.section}`)
     return [{ moduleId: module.id, section: section.value, setting }]
   }))
+}
+
+/** Sections with profile overlays reserve their ids and retire with the profile. */
+export function profileModuleSectionKeys(): ReadonlySet<string> {
+  return new Set(installedModuleConfigSettings().flatMap(({ setting }) =>
+    setting.control === "config-number-list" && setting.scope === "profile" ? [setting.section] : []));
 }

@@ -68,9 +68,10 @@ export type ModuleConfigBooleanControl = KernelConfigBooleanControl | ModuleConf
 /** The boolean workspace settings a module may claim a row for. */
 export type ModuleConfigBooleanSettingId = "notificationsDesktop"
 
-/** A workspace list of increasing integers, validated against its module declaration. */
+/** An increasing integer list. Account-wide unless the module declares profile scope. */
 export interface ModuleConfigNumberListControl extends HostRestriction {
   readonly control: "config-number-list"
+  readonly scope?: "profile"
   readonly section: string
   readonly key: string
   readonly defaultValue: readonly number[]
@@ -101,7 +102,7 @@ export interface ModuleProtocolRow {
   /** The module's provider-scoped numeric settings; their values live in the
    *  config view under each profile's `providers`. */
   readonly providerSettings?: readonly ModuleProviderSetting[]
-  /** The module's boolean configuration rows; their values live in the config view. */
+  /** The module's configuration rows; their values live in the config view. */
   readonly configSettings?: readonly ModuleConfigSettingControl[]
 }
 

@@ -177,7 +177,7 @@ export function configValues(overrides: Partial<RuntimeConfigValues> = {}): Runt
     showThinking: true, idleCompaction: true, shellWriteGuard: true, autoDeleteSessionDays: 0, writeSyntaxTheme: "nord", requireWorkflowConfirmation: true,
     diffColors: "theme", compatibleRendering: "auto", webSearchProvider: "chatgpt",
     fontTipDismissed: false, tabsHintDismissed: false, proactiveCompactionThreshold: 500_000, showBuild: false,
-    moduleSections: { subscription_usage: { alert_thresholds: [] }, remote: { keep_awake: true } }, autoInstall: true,
+    moduleSections: { remote: { keep_awake: true } }, autoInstall: true,
     profiles: { default: profileConfig() }, keybindings: {}, budget: { max_invocations: 10, max_tokens: 10, max_wall_clock_minutes: 10 },
     workflow: { max_attempts: 10 }, notificationsDesktop: true,
     ...overrides,
@@ -265,10 +265,23 @@ export function createModal(options: {
       return { kind: "committed", revision: config().revision }
     }
     const values = config().values
-    const next = command.target?.kind === "profile"
-      ? { ...values, profiles: { ...values.profiles, [command.target.profileId]: { ...profileConfig(), ...values.profiles[command.target.profileId], providers: { github_copilot: { monthly_credit_cap: command.setting.id === "provider" ? command.setting.desired : values.profiles[command.target.profileId]?.providers.github_copilot?.monthly_credit_cap ?? 3_900 } }, ...(command.setting.id === "gitAiAttribution" || command.setting.id === "allowTrainingRoutes" ? { [command.setting.id]: command.setting.desired } : {}) } } }
-      : command.setting.id === "module" ? { ...values, moduleSections: { ...values.moduleSections, [command.setting.section]: { ...values.moduleSections[command.setting.section], [command.setting.key]: command.setting.desired } } }
-      : { ...values, [command.setting.id]: command.setting.desired }
+    const { setting } = command
+    let next: RuntimeConfigValues
+    if (command.target?.kind === "profile") {
+      const { profileId } = command.target
+      const profile = values.profiles[profileId]
+      const sections = profile?.moduleSections
+      const update = setting.id === "module" && typeof setting.desired !== "boolean"
+        ? { moduleSections: { ...sections, [setting.section]: { ...sections?.[setting.section], [setting.key]: setting.desired } } }
+        : setting.id === "provider"
+          ? { providers: { [setting.providerId]: { [setting.key]: setting.desired } } }
+          : { [setting.id]: setting.desired }
+      next = { ...values, profiles: { ...values.profiles, [profileId]: { ...profileConfig(), ...profile, ...update } } }
+    } else {
+      next = setting.id === "module"
+        ? { ...values, moduleSections: { ...values.moduleSections, [setting.section]: { ...values.moduleSections[setting.section], [setting.key]: setting.desired } } }
+        : { ...values, [setting.id]: setting.desired }
+    }
     publishConfig({ revision: config().revision + 1, values: next, status: { kind: "valid" }, warnings: [], diagnostics: [] })
     return { kind: "committed", revision: config().revision } as const
   })
@@ -277,6 +290,7 @@ export function createModal(options: {
     const setting = command.setting
     if (command.target?.kind === "profile") {
       const profile = values.profiles[command.target.profileId]
+      if (setting.id === "module") return JSON.stringify(profile?.moduleSections?.[setting.section]?.[setting.key]) === JSON.stringify(setting.desired)
       if (setting.id === "gitAiAttribution" || setting.id === "allowTrainingRoutes") return profile?.[setting.id] === setting.desired
       return setting.id === "provider" && profile?.providers[setting.providerId]?.[setting.key] === setting.desired
     }

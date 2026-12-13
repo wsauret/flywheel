@@ -566,7 +566,7 @@ export function createSubscriptionUsageService(deps: SubscriptionUsageServiceDep
     refresh,
     replaceThresholds: (nextThresholds) => transitions.run(() => {
       const generation = current
-      if (closed || generation === undefined) return generation?.descriptor
+      if (closed || generation === undefined || isDeepStrictEqual(thresholds, nextThresholds)) return generation?.descriptor
       const next = immutableThresholds(nextThresholds)
       if (published !== undefined) {
         for (const state of published.accounts) {

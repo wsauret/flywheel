@@ -363,6 +363,15 @@ describe("a queued write states the value in force when it runs", () => {
     const fixture = settingsActionsFixture({ kind: "committed", revision: 2 }, inForce, inForce)
     await fixture.actions.applySetting({ kind: "set-module-number-list", setting: numberList, value: [4] })
     assert.deepEqual(fixture.mutations, [{ type: "config.mutate", setting: { id: "module", section: "synthetic", key: "steps", expected: { kind: "value", value: [3] }, desired: [4] } }])
+
+    const original = { ...numberList, scope: "profile", profileId: "default" } as const
+    const other = { ...inForce, profileId: "other", moduleSettings: [{ ...original, profileId: "other", value: [3] }] }
+    const switched = settingsActionsFixture({ kind: "committed", revision: 3 }, other, other)
+    await switched.actions.applySetting({ kind: "set-module-number-list", setting: original, value: [] })
+    assert.deepEqual(switched.mutations, [{
+      type: "config.mutate", target: { kind: "profile", profileId: "default" },
+      setting: { id: "module", section: "synthetic", key: "steps", expected: { kind: "value", value: [1, 2] }, desired: [] },
+    }])
   })
 
   test("a module switch, which writes nothing when the value in force is already the choice", async () => {

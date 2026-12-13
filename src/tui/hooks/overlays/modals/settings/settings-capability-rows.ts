@@ -1,7 +1,9 @@
 import { formatModuleNumberList, parseModuleNumberList } from "../../../../../protocol/client/modules/module-number-list.js"
 import type { Accessor } from "solid-js"
 import type { RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
-import type { BinaryModule, ModuleConfigBooleanSettingId, ModuleConfigNumberListControl, ModuleConfigSettingControl, ModuleProtocolRow, RuntimeModulesView, WorkflowsMode } from "../../../../../protocol/runtime/module-protocol-types.js"
+import type { BinaryModule, ModuleConfigBooleanSettingId, ModuleConfigSettingControl, ModuleProtocolRow, RuntimeModulesView, WorkflowsMode } from "../../../../../protocol/runtime/module-protocol-types.js"
+import type { SettingsStore } from "../../../state/create-settings-store.js"
+import { AUTH_PROFILE_PENDING } from "../profile/auth-profile-selection.js"
 import { providerModuleValue } from "../../../../modals/auth/auth-status-presentation.js"
 import { CAPABILITY_PRESET_LABELS, capabilityPreset, moduleUnavailableReason, stepWorkflowsMode, WORKFLOWS_MODE_LABELS } from "../../../../../protocol/client/capabilities.js"
 import { settingCatalogRow } from "../../../../../protocol/settings/setting-catalog.js"
@@ -23,8 +25,8 @@ export interface CapabilityRowDeps {
   }
   readonly auth: Accessor<RuntimeAuthView | undefined>
   readonly config: {
-    numberList: (setting: ModuleConfigNumberListControl) => readonly number[] | undefined
-    updateNumberList: (setting: ModuleConfigNumberListControl, value: readonly number[]) => Promise<RuntimePolicyResult>
+    numberList: SettingsStore["configNumberList"]
+    updateNumberList: SettingsStore["updateConfigNumberList"]
     boolean: (setting: BooleanControl) => boolean | undefined
     updateBoolean: (setting: BooleanControl, value: boolean) => Promise<RuntimePolicyResult>
   }
@@ -38,20 +40,23 @@ function yesNo(value: boolean): string {
 
 function configRow(module: ModuleProtocolRow, control: ModuleConfigSettingControl, deps: CapabilityRowDeps): SettingsRow {
   if (control.control === "config-number-list") {
-    const current = (): readonly number[] | undefined => deps.config.numberList(control)
+    const profileId = control.scope === "profile" ? deps.auth()?.profile.id : undefined
+    const current = deps.config.numberList(control, profileId)
+    const textValue = () => current?.join(", ") ?? ""
     return {
       kind: "edit", id: `${module.id}:${control.section}:${control.key}`, label: control.label, description: control.description,
-      value: () => formatModuleNumberList(current() ?? [], control),
-      unavailableReason: () => current() === undefined ? "Configuration is still loading" : undefined,
+      value: () => formatModuleNumberList(current ?? [], control),
+      unavailableReason: () => control.scope === "profile" && profileId === undefined ? AUTH_PROFILE_PENDING : current === undefined ? "Configuration is still loading" : undefined,
       edit: {
-        hint: `Increasing whole numbers from ${control.min} to ${control.max}, comma separated. Empty turns this off.`,
-        current: () => current()?.join(", ") ?? "",
-        initialDraft: () => current()?.join(", ") ?? "",
+        ...(profileId === undefined ? {} : { profileId }),
+        hint: `Increasing whole numbers ${control.min} to ${control.max}, comma-separated. Empty is off.`,
+        current: textValue,
+        initialDraft: textValue,
         submit: (text) => {
           const values = parseModuleNumberList(text, control)
           if (values === undefined) return { ok: false, error: `Use increasing whole numbers from ${control.min} to ${control.max}.` }
-          if (values.join(",") === current()?.join(",")) return { ok: true }
-          return deps.config.updateNumberList(control, values).then((result): SettingsEditResult => result.ok ? { ok: true } : { ok: false, error: result.error.message })
+          if (values.join(",") === current?.join(",")) return { ok: true }
+          return deps.config.updateNumberList(control, values, profileId, current).then((result): SettingsEditResult => result.ok ? { ok: true } : { ok: false, error: result.error.message })
         },
       },
     }

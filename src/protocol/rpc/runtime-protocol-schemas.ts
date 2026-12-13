@@ -223,7 +223,7 @@ const SettingHostSchema = Schema.optionalKey(Schema.Literals(["terminal", "brows
 const ModuleConfigSettingSchema: Schema.Codec<ModuleConfigSettingControl> = Schema.Union([
   Schema.Struct({ ...settingFields, control: Schema.Literal("config-boolean"), section: Schema.String, key: Schema.String, defaultValue: Schema.Boolean, host: SettingHostSchema }),
   Schema.Struct({ ...settingFields, control: Schema.Literal("config-boolean"), setting: Schema.Literal("notificationsDesktop"), host: SettingHostSchema }),
-  Schema.Struct({ ...settingFields, control: Schema.Literal("config-number-list"), section: Schema.String, key: Schema.String, defaultValue: Schema.Array(Schema.Int), suffix: Schema.optionalKey(Schema.String), min: Schema.Number, max: Schema.Number, host: SettingHostSchema }),
+  Schema.Struct({ ...settingFields, control: Schema.Literal("config-number-list"), scope: Schema.optionalKey(Schema.Literal("profile")), section: Schema.String, key: Schema.String, defaultValue: Schema.Array(Schema.Int), suffix: Schema.optionalKey(Schema.String), min: Schema.Number, max: Schema.Number, host: SettingHostSchema }),
 ])
 const ModuleProviderSettingSchema = Schema.Struct({ ...settingFields, control: Schema.Literal("number"), key: Schema.NonEmptyString, min: Schema.Number, max: Schema.Number, off: Schema.Number, defaultValue: Schema.Number, providerId: Schema.NonEmptyString })
 const ModuleProtocolRowSchema = Schema.Struct({

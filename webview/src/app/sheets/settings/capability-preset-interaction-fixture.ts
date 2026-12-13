@@ -173,7 +173,7 @@ export function mountCapabilityPreset(sheet: "settings" | "capabilities") {
       release() { const waiting = held ?? []; held = undefined; for (const resolve of waiting) resolve() },
       cycleWorkflowMode() { void actions.applySetting({ kind: "cycle-workflow-mode", direction: 1 }) },
       /** Opens the in-place field that shows `value`, types `draft` when one is given, and ends the edit with Enter, Escape, or by leaving the field. A key that closes the field is followed by the blur its input's removal fires in a browser. */
-      edit(value: string, draft: string | undefined, end: "enter" | "escape" | "blur") {
+      edit(value: string, draft: string | undefined, end: "enter" | "escape" | "blur" | "leave-open") {
         const shownValue = nodes(root).find((node) => node.tag === "button" && node.properties.class === "sheet-field-value" && textContent(node) === value)
         const begin = shownValue?.properties.onClick
         if (typeof begin !== "function") throw new Error(`Missing field showing ${value}`)
@@ -182,6 +182,7 @@ export function mountCapabilityPreset(sheet: "settings" | "capabilities") {
         const { onInput, onKeyDown, onBlur } = input?.properties ?? {}
         if (typeof onInput !== "function" || typeof onKeyDown !== "function" || typeof onBlur !== "function") throw new Error("The field opened no input")
         if (draft !== undefined) onInput({ currentTarget: { value: draft } })
+        if (end === "leave-open") return
         if (end === "blur") {
           onBlur({})
           return

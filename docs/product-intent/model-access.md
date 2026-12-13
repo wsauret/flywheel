@@ -32,7 +32,7 @@ When unsafe account storage blocks model access, Flywheel identifies the affecte
 
 ## PI-MODEL-005: Subscription usage threshold crossings
 
-Flywheel notifies once on an observed crossing from below each configured subscription usage threshold. A first observation already at or above the threshold is silent. A threshold becomes eligible again only after observed usage falls below it. Notifications identify the subscription and relevant usage window, use whole-number percentages, and include days until reset when known.
+Each auth profile has its own subscription usage alert thresholds. Flywheel notifies once on an observed crossing from below each configured threshold. A first observation already at or above the threshold is silent. A threshold becomes eligible again only after observed usage falls below it. Notifications identify the subscription and relevant usage window, use whole-number percentages, and include days until reset when known.
 
 ## PI-MODEL-006: Banked subscription usage resets
 
@@ -96,7 +96,7 @@ Outside provider controls, only models checked for a current exact account enter
 
 ## PI-MODEL-065: Unconfirmed models are checked before they serve
 
-SuperGrok and Google Vertex accounts show usable coding models from models.dev at once as editable preferences, and so do Claude subscription accounts for models their login does not list. Background checks that never bill or enable paid use confirm what each account can serve. Pending models stay unchecked unless the person selects them, and the profile's auto-enable default applies only after a successful check. Only a successful check makes a model eligible for requests.
+SuperGrok and Google Vertex accounts show usable coding models from models.dev at once as editable preferences, and so do Claude subscription accounts for models their login does not list. Background checks that never bill or enable paid use confirm what each account can serve. Pending models stay unchecked unless the person selects them. The provider's setting in that profile applies only after a successful check. Only a successful check makes a model eligible for requests.
 
 ## PI-MODEL-092: A Google Vertex key reaches every global model
 
@@ -114,9 +114,9 @@ A provider's refusal of a model, or of only its extended context window, applies
 
 When a provider states that an account cannot use a model, the model leaves that account's model controls and request routing. When a provider refuses only the extended context window, the account offers the model at the standard window, and the next message uses that window and compacts the session first when it does not fit. When that refusal comes before any part of the response, Flywheel sends the same request once more at the standard window instead.
 
-## PI-MODEL-068: New provider models follow one enablement default
+## PI-MODEL-068: Each provider has its own default for new models
 
-Flywheel never maintains or curates which models a provider offers. New models default to enabled under one policy that covers the active auth profile and every provider account in it. Changing that policy keeps current selections and every explicit deselection on an account.
+Flywheel never maintains or curates which models a provider offers. Each provider in an auth profile has its own switch for enabling new models automatically. It starts on and applies to every account of that provider in the profile. Changing it keeps each account's current selections and deselections.
 
 ## PI-MODEL-010: Usage reads the same way on every client
 
@@ -148,7 +148,7 @@ The model picker shows each eligible model with its supported effort levels and 
 
 ## PI-MODEL-099: Adaptive effort is opt-in
 
-Adaptive is an experimental effort choice for OpenAI models on routes that support it. Flywheel never chooses it as a shipped default or ranks it on the fixed effort scale. When a route cannot serve Adaptive, it uses the closest supported effort to High without changing the saved choice. Adaptive does not turn on Persistent mode.
+Adaptive is an experimental effort choice for OpenAI models on routes that support it. The model picker lists it last, simply as Adaptive. The terminal shows it as the last block in the effort meter. Flywheel never chooses it as a shipped default or ranks it on the fixed effort scale. When a route cannot serve Adaptive, it uses the closest supported effort to High without changing the saved choice. Adaptive does not turn on Persistent mode.
 
 ## PI-MODEL-045: Confirming a model that cannot serve now keeps the choice
 

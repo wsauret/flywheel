@@ -4,6 +4,9 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { importBuiltModule } from "../../../test-support/import-built-module.js"
 import { loadSolidFixture } from "../../../test-support/solid-transform.js"
+import { readWorkspaceSettings } from "../../../client/session-settings.js"
+import { configView, modulesView } from "../../../../../tests/helpers/runtime-views.js"
+import { runtimeQuery } from "../../../../../tests/helpers/runtime-dispatch.js"
 
 const build = await Bun.build({
   entrypoints: [fileURLToPath(new URL("capability-preset-interaction-fixture.ts", import.meta.url))],
@@ -37,6 +40,62 @@ test("a scope search reads the profile name on changes, not on unrelated frames"
     mounted.publishSettings({ profile: { displayName: "Work", count: 1 } })
     assert.equal(mounted.switchNode("Git AI attribution"), undefined)
   } finally { mounted.dispose() }
+})
+
+test("a profile list keeps its field on rename and saves its own draft on a switch", async () => {
+  const steps = { control: "config-number-list", scope: "profile", section: "synthetic", key: "steps", min: 1, max: 9, defaultValue: [1], label: "Steps", description: "A list", topic: "Tools & permissions" } as const
+  const capabilities: RuntimeModulesView = { ...modulesView(), modules: [{
+    id: "bash", installed: true, effective: true, dependencies: [], configSettings: [steps],
+    setting: { control: "binary", topic: steps.topic, shortcutRank: 190, label: "Bash", description: "Shell" },
+  }] }
+  const config = configView({ profiles: {
+    personal: { roles: {}, providers: {}, gitAiAttribution: false, allowTrainingRoutes: false, moduleSections: { synthetic: { steps: [] } } },
+  } })
+  const workspace = await readWorkspaceSettings({ query: runtimeQuery({
+    moduleSnapshot: async () => ({ snapshotPosition: 1, capabilities }),
+    configSnapshot: async () => ({ snapshotPosition: 1, config }),
+  }) })
+  const mounted = mountCapabilityPreset("settings")
+  const show = (id: string, displayName: string) => mounted.publishSettings({
+    ...workspace, ...workspace.forProfile({ id, displayName, source: "default", availableProfiles: [] }),
+  })
+  try {
+    show("personal", "Personal")
+    mounted.search("Steps Personal")
+    const field = mounted.button("Off")
+    assert.ok(field)
+    mounted.search("Steps")
+    mounted.edit("Off", "3", "leave-open")
+    show("personal", "Home")
+    assert.equal(mounted.button("Off"), field)
+    mounted.publishSettings({ moduleSettings: [{ ...steps, profileId: "personal", value: [2] }] })
+    assert.equal(mounted.button("2"), field)
+    mounted.hold()
+    show("other", "Other")
+    await mounted.ready()
+    const otherField = mounted.button("1")
+    assert.ok(otherField)
+    mounted.edit("1", "3", "enter")
+    await mounted.ready()
+    assert.deepEqual(mounted.mutations, ["personal", "other"].map((profileId, index) => ({
+      type: "config.mutate", target: { kind: "profile", profileId },
+      setting: { id: "module", section: "synthetic", key: "steps", expected: { kind: "value", value: index ? [1] : [] }, desired: [3] },
+    })))
+    assert.equal(otherField.properties["aria-busy"], true)
+    mounted.release()
+    mounted.publishSettings({ moduleSettings: [{ ...steps, profileId: "other", value: [3] }] })
+    await mounted.ready()
+    assert.equal(mounted.button("3"), otherField)
+    assert.equal(otherField.properties["aria-busy"], undefined)
+    mounted.edit("3", "4", "leave-open")
+    mounted.publishSettings({ moduleSettings: [{ ...steps, profileId: "other", value: [2] }] })
+    mounted.search("missing")
+    await mounted.ready()
+    assert.deepEqual(mounted.mutations[2], {
+      type: "config.mutate", target: { kind: "profile", profileId: "other" },
+      setting: { id: "module", section: "synthetic", key: "steps", expected: { kind: "value", value: [3] }, desired: [4] },
+    })
+  } finally { mounted.release(); mounted.dispose() }
 })
 
 test("Settings cannot reset another profile after confirmation opens", async () => {

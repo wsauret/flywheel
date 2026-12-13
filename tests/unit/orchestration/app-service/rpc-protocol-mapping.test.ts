@@ -187,7 +187,7 @@ describe("Runtime protocol RPC mapping", () => {
     const commands = [
       { type: "config.mutate", setting: { id: "webSearchProvider", expected: { kind: "value", value: "chatgpt" }, desired: "exa" } },
       { type: "config.mutate", setting: { id: "theme", expected: { kind: "absent" }, desired: "midnight" } },
-      { type: "config.mutate", setting: { id: "module", section: "subscription_usage", key: "alert_thresholds", expected: { kind: "value", value: [75, 90] }, desired: [80, 95] } },
+      { type: "config.mutate", target: { kind: "profile", profileId: "work" }, setting: { id: "module", section: "subscription_usage", key: "alert_thresholds", expected: { kind: "value", value: [75, 90] }, desired: [80, 95] } },
     ] as const
     for (const command of commands) expect(Schema.decodeUnknownSync(dispatch.payloadSchema)(command)).toEqual(command)
     expect(() => Schema.decodeUnknownSync(dispatch.payloadSchema)({ type: "config.refresh" })).toThrow()

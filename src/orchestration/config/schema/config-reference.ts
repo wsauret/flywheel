@@ -111,7 +111,7 @@ function sample(ast: SchemaAST.AST, path: readonly string[]): ConfigValue {
   }
   if (SchemaAST.isBoolean(ast)) return true;
   if (SchemaAST.isNull(ast)) return null;
-  if (SchemaAST.isArrays(ast)) return [];
+  if (SchemaAST.isArrays(ast)) return SchemaAST.resolveAt<readonly ConfigValue[]>("exampleValue")(ast) ?? [];
   if (SchemaAST.isUnion(ast)) {
     const viable = ast.types.find((member) => !isNever(member));
     if (viable === undefined) throw new Error(`Never has no configuration example at ${displayPath(path)}`);

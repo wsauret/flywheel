@@ -10,6 +10,10 @@ interface EditTarget {
   readonly action?: boolean
 }
 
+function pendingKey(id: string, profileId?: string): string {
+  return profileId === undefined ? id : JSON.stringify([id, profileId])
+}
+
 /** Completes terminal settings edits. Synchronous refusals keep Enter in the
  * field; leaving reports the reason and restores the saved row. Promises own
  * the saving indicator until the durable write settles, even after blur. */
@@ -23,7 +27,7 @@ export function createTerminalSettingEdit(deps: {
   const [pending, setPending] = createSignal<ReadonlySet<string>>(new Set())
   let generation = 0
   let inputAttempted = false
-  const saving = (id: string): boolean => pending().has(id)
+  const saving = (id: string, profileId?: string): boolean => pending().has(pendingKey(id, profileId))
   function begin(): void {
     generation++
     inputAttempted = false
@@ -32,7 +36,7 @@ export function createTerminalSettingEdit(deps: {
   function finish(leaving = false): void {
     const target = deps.target()
     if (!target) return
-    if (saving(target.id)) {
+    if (saving(target.id, target.edit.profileId)) {
       if (leaving) deps.leave()
       return
     }
@@ -52,14 +56,15 @@ export function createTerminalSettingEdit(deps: {
     }
     const result = target.edit.submit(text)
     if (!(result instanceof Promise)) { report(result, false); return }
-    setPending((ids) => new Set([...ids, target.id]))
+    const key = pendingKey(target.id, target.edit.profileId)
+    setPending((ids) => new Set([...ids, key]))
     if (leaving) deps.leave()
     void result.then(
       (settled) => untrack(() => report(settled, true)),
       (error: unknown) => untrack(() => report({ ok: false, error: errorMessage(error) }, true)),
     ).finally(() => setPending((ids) => {
       const next = new Set(ids)
-      next.delete(target.id)
+      next.delete(key)
       return next
     }))
   }
@@ -73,7 +78,7 @@ export function createTerminalSettingEdit(deps: {
       else finish(true)
       return "leave"
     }
-    if (saving(target.id)) return "edit"
+    if (saving(target.id, target.edit.profileId)) return "edit"
     if (editor.handleKey(event) === "submit") finish()
     return "edit"
   }

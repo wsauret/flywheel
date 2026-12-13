@@ -3,7 +3,9 @@ import { AuthProfileStore, findLogicalAuthProfile, type AuthProfileAccess, type 
 import type { AuthProfileRetirements } from "../../infra/providers/auth/store/auth-profile-retirements.js";
 import { authDir, globalConfigFile, requireAuthProfileDisplayName, requireAuthProfileName } from "../../infra/platform/files/paths.js";
 import { readConfigFile } from "../config/config-file.js";
-import { loadConfig } from "../config/loader.js";
+import { loadConfig, readCanonicalConfigFile } from "../config/loader.js";
+import { profileModuleSectionKeys } from "../config/schema/config-section.js";
+import { isRecord } from "../../infra/guards/record.js";
 import { CONFIG_DEFAULTS, type FlywheelConfig } from "../config/schema/schema.js";
 import { migrateRootProviderSettings, removeAuthProjectProfile, retireAuthProfileConfig, setAuthProjectProfile, type ConfigWriteResult } from "../config/writer.js";
 
@@ -227,10 +229,11 @@ export class AuthProfileManager {
   }
 
   #reservedIds(operation: AuthProfileOperation): readonly string[] {
-    const config = readConfigFile(this.#configPath ?? globalConfigFile(this.#userDataRoot));
+    // Retire account-wide choices against the catalog before adding the new profile.
+    const config = readCanonicalConfigFile(this.#configPath ?? globalConfigFile(this.#userDataRoot), this.#userDataRoot);
     const parsed = config === undefined ? undefined : Bun.TOML.parse(config);
-    const configured = parsed !== null && typeof parsed === "object" && "profiles" in parsed ? parsed.profiles : undefined;
-    const configuredIds = configured !== null && typeof configured === "object" ? Object.keys(configured) : [];
+    const sections = isRecord(parsed) ? [parsed, ...Array.from(profileModuleSectionKeys(), (key) => parsed[key])] : [];
+    const configuredIds = sections.flatMap((section) => isRecord(section) && isRecord(section.profiles) ? Object.keys(section.profiles) : []);
     return [...operation.list().map((profile) => profile.id), ...Object.keys(operation.retirements()), ...configuredIds];
   }
 
@@ -273,11 +276,11 @@ export class AuthProfileManager {
   #config(): Pick<FlywheelConfig, "auth"> {
     if (this.#configSnapshot !== undefined) return this.#configSnapshot();
     const path = this.#configPath ?? globalConfigFile(this.#userDataRoot);
-    return readConfigFile(path) === undefined ? CONFIG_DEFAULTS : loadConfig(path, {}).config;
+    return readConfigFile(path) === undefined ? CONFIG_DEFAULTS : loadConfig(path, {}, this.#userDataRoot).config;
   }
 
-  #configLocation(): { readonly userDataRoot?: string; readonly configPath?: string } {
-    return this.#configPath === undefined ? { userDataRoot: this.#userDataRoot } : { configPath: this.#configPath };
+  #configLocation() {
+    return { userDataRoot: this.#userDataRoot, configPath: this.#configPath };
   }
 }
 

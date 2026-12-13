@@ -73,12 +73,12 @@ export interface RuntimeConfigOwner {
   /** Observe every publication, with the same removal contract as `subscribe`. */
   subscribeAll(subscriber: Subscriber): () => Promise<void>;
   mutate(settingId: string, expected: ConfigExpectedValue, value: string | number | boolean | readonly (string | number)[]): Promise<ConfigMutationResult>;
-  /** Reset common Settings and the selected profile's provider settings in one
+  /** Reset common Settings and the selected profile's provider and module settings in one
    *  validated commit. A changed reset target refuses the entire write.
    *  Disabled module sections and host-owned runtime policies remain untouched. */
   resetSettings(profileId: string): Promise<ConfigMutationResult>;
-  /** Writes one declared, UI-safe module setting in its retained section. */
-  mutateModuleSetting(section: ModuleConfigSection, key: string, expected: boolean | readonly number[], value: boolean | readonly number[], defaultValue: boolean | readonly number[]): Promise<ConfigMutationResult>;
+  /** Writes one declared, UI-safe module setting. Supply the profile ID only for a profile control. */
+  mutateModuleSetting(section: ModuleConfigSection, key: string, expected: boolean | readonly number[], value: boolean | readonly number[], defaultValue: boolean | readonly number[], profileId?: string): Promise<ConfigMutationResult>;
   /** Compare selected JSON-compatible semantics from a freshly decoded section under ownership.
    * Patch synchronously using that same section and source. Validate before publication and await section subscribers.
    * Stale or invalid edits publish nothing; publication and subscriber outcomes retain their normal mutation meanings. */
@@ -310,15 +310,15 @@ export async function createRuntimeConfigOwner(options: RuntimeConfigOwnerOption
     },
     resetSettings: async (profileId) => {
       const definitions = PERSISTED_SETTING_DEFINITIONS.flatMap((definition) => definition.reset === undefined ? [] : [{ ...definition, reset: definition.reset }]);
-      const moduleSettings = installedModuleConfigSettings().filter(({ moduleId }) => current.config.modules.includes(moduleId));
+      const moduleSettings = installedModuleConfigSettings().filter(({ moduleId }) => current.config.modules.includes(moduleId)).map(({ setting }) => ({
+        path: moduleSettingPath(setting.section, setting.key, setting.control === "config-number-list" && setting.scope === "profile" ? profileId : undefined),
+        defaultValue: setting.defaultValue,
+      }));
       const providerSettings = installedProviderSettings();
       const expectation = (config: Readonly<FlywheelConfig>): string => JSON.stringify({
         modules: config.modules,
         settings: definitions.map((definition) => valueAt(config, definition.path)),
-        moduleSettings: moduleSettings.map(({ setting }) => {
-          const value = valueAt(config, [setting.section, setting.key]);
-          return value === CONFIG_VALUE_ABSENT ? setting.defaultValue : value;
-        }),
+        moduleSettings: moduleSettings.map(({ path, defaultValue }) => moduleSettingValue(config, path, defaultValue)),
         providerSettings: providerSettings.map((setting) => config.profiles[profileId]?.providers[setting.providerId]?.[setting.key] ?? setting.defaultValue),
       });
       return mutateConfig(
@@ -327,7 +327,7 @@ export async function createRuntimeConfigOwner(options: RuntimeConfigOwnerOption
         (source) => {
           let next = source;
           for (const definition of definitions) next = patchDefinedSetting(next, definition, definition.reset);
-          for (const { setting } of moduleSettings) next = patchDefinedSetting(next, { path: [setting.section, setting.key] }, setting.defaultValue);
+          for (const setting of moduleSettings) next = patchDefinedSetting(next, setting, setting.defaultValue);
           for (const setting of providerSettings) next = patchProfileProviderSetting(next, profileId, setting.providerId, setting.key, setting.defaultValue);
           return next;
         },
@@ -348,14 +348,14 @@ export async function createRuntimeConfigOwner(options: RuntimeConfigOwnerOption
         (source) => patchDefinedSetting(source, definition, value),
       );
     },
-    mutateModuleSetting: async (section, key, expected, value, defaultValue) => mutateConfig(
-      expected,
-      (source) => {
-        const authored = valueAt(parseTable(source), [section.key, key]);
-        return authored === CONFIG_VALUE_ABSENT ? defaultValue : authored;
-      },
-      (source) => patchDefinedSetting(source, { path: [section.key, key] }, value),
-    ),
+    mutateModuleSetting: async (section, key, expected, value, defaultValue, profileId) => {
+      const path = moduleSettingPath(section.key, key, profileId);
+      return mutateConfig(
+        expected,
+        (source) => moduleSettingValue(decodeText(source, options).config, path, defaultValue),
+        (source) => patchDefinedSetting(source, { path }, value),
+      );
+    },
     mutateSection: async (section, expected, select, patch) => {
       let selected: ReturnType<typeof configSection<typeof section.schema>>;
       return mutateConfig(
@@ -526,6 +526,15 @@ function definitionForSubscription(id: string): SettingDefinition {
   const definition = settingDefinitions().find((candidate) => candidate.id === id);
   if (definition === undefined) throw new ConfigWriteError(`Unknown config setting: ${id}`);
   return definition;
+}
+
+function moduleSettingPath(section: string, key: string, profileId: string | undefined): readonly string[] {
+  return profileId === undefined ? [section, key] : [section, "profiles", profileId, key];
+}
+
+function moduleSettingValue(config: Readonly<FlywheelConfig>, path: readonly string[], defaultValue: boolean | readonly number[]): ConfigExpectedValue {
+  const value = valueAt(config, path);
+  return value === CONFIG_VALUE_ABSENT ? defaultValue : value;
 }
 
 function valueAt(root: unknown, path: readonly string[]): ConfigExpectedValue {

@@ -192,13 +192,11 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     if (result.notice !== undefined) deps.showToast({ message: result.notice, variant: "warning" })
   }
 
-  async function resetToDefaults(): Promise<void> {
+  async function resetToDefaults(profileId: string): Promise<void> {
     if (updatingRuntimePolicy()) return
     const owner = controller.handle()
     setUpdatingRuntimePolicy(true)
     try {
-      const profileId = deps.auth()?.profile.id
-      if (profileId === undefined) throw new Error("Active profile is unavailable")
       const local = await settings.resetDefaults(profileId)
       if (!local.ok) {
         deps.showToast({ message: `Reset failed: ${local.error.message}`, variant: "error" })
@@ -533,15 +531,22 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     "shell-write-guard": () => [simpleRow("shellWriteGuard")],
     "web-search-provider": () => [simpleRow("webSearchProvider")],
     sessions: () => [{ kind: "navigation", ...named("sessions"), onActivate: deps.openSessionsModal }],
-    "reset-defaults": () => [{ kind: "confirmation", ...named("reset-defaults"), message: "Reset shared settings, capabilities, and updates? Project preferences, auth, and model choices stay unchanged.", actionLabel: "Reset", onConfirm: () => { void resetToDefaults() } }],
+    "reset-defaults": () => {
+      const profile = deps.auth()?.profile
+      return [{
+        kind: "confirmation", ...named("reset-defaults"), unavailableReason: profilePending,
+        message: `Reset shared settings, capabilities, updates, and settings for ${profile?.displayName}? Project preferences, auth, and model choices stay unchanged.`,
+        actionLabel: "Reset", onConfirm: () => { if (profile) void resetToDefaults(profile.id) },
+      }]
+    },
   }
 
   const capabilities = createMemo(() => capabilityRows({
     capabilities: deps.capabilities,
     auth: deps.auth,
     config: {
-      numberList: (setting) => settings.configNumberList(setting),
-      updateNumberList: (setting, value) => settings.updateConfigNumberList(setting, value),
+      numberList: settings.configNumberList,
+      updateNumberList: settings.updateConfigNumberList,
       boolean: (setting) => settings.configBoolean(setting),
       updateBoolean: (setting, value) => settings.updateConfigBoolean(setting, value),
     },

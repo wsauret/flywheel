@@ -46,10 +46,13 @@ export interface PanelProviderSetting {
   readonly value: number
 }
 
-/** One boolean setting a module owns the row for, with the value in force. */
+/** A module row carries the value and target it showed, even during disposal. */
 export type PanelModuleSetting =
   | (ModuleConfigBooleanControl & { readonly value: boolean })
-  | (ModuleConfigNumberListControl & { readonly value: readonly number[] })
+  | (ModuleConfigNumberListControl & { readonly value: readonly number[] } & (
+    | { readonly scope: "profile"; readonly profileId: string }
+    | { readonly scope?: never }
+  ))
 
 /** The panel's settings rows that belong to the workspace, not to a session. */
 export interface WorkspaceSettings {
@@ -72,7 +75,7 @@ export interface WorkspaceSettings {
   readonly showBuild: boolean
   readonly writeSyntaxTheme: WriteSyntaxThemeId
   readonly diffColors: "theme" | "standard"
-  /** Every enabled module's boolean configuration rows, with the value in force. */
+  /** Shared module rows, plus profile rows once a profile is selected. */
   readonly moduleSettings: readonly PanelModuleSetting[]
   /** Settings the runtime could not accept as written, for the rows to annotate. */
   readonly problems: readonly SettingProblem[]
@@ -84,7 +87,7 @@ export interface WorkspaceSettings {
   readonly configProblems: readonly string[]
 }
 
-interface ProfileSettings {
+interface ProfileSettings extends Pick<WorkspaceSettings, "moduleSettings"> {
   readonly profileId: string
   readonly profile: { readonly displayName: string; readonly count: number }
   readonly providerSettings: readonly PanelProviderSetting[]
@@ -149,6 +152,24 @@ export async function readWorkspaceSettings(connection: Pick<RuntimeConnection, 
   const switchable = switchableModules(view)
   const values = config.config.values
   const providers = view.modules.flatMap((module) => module.effective ? module.providerSettings ?? [] : [])
+  const moduleSettings: PanelModuleSetting[] = []
+  const profileLists: ModuleConfigNumberListControl[] = []
+  for (const module of view.modules) {
+    if (!module.effective) continue
+    for (const control of module.configSettings ?? []) {
+      if (control.control === "config-number-list") {
+        const { scope, ...list } = control
+        if (scope === "profile") profileLists.push(control)
+        else {
+          const value = values.moduleSections[list.section]?.[list.key]
+          moduleSettings.push({ ...list, value: value === undefined || typeof value === "boolean" ? list.defaultValue : value })
+        }
+      } else if ("section" in control) {
+        const value = values.moduleSections[control.section]?.[control.key]
+        moduleSettings.push({ ...control, value: typeof value === "boolean" ? value : control.defaultValue })
+      } else moduleSettings.push({ ...control, value: values[control.setting] })
+    }
+  }
   return {
     capabilities: view,
     moduleIds: view.modules.filter((module) => module.effective).map((module) => module.id),
@@ -166,11 +187,16 @@ export async function readWorkspaceSettings(connection: Pick<RuntimeConnection, 
     showBuild: values.showBuild,
     writeSyntaxTheme: values.writeSyntaxTheme,
     diffColors: values.diffColors,
+    moduleSettings,
     forProfile({ id, displayName, availableProfiles }) {
       const profile = values.profiles[id]
       return {
         profileId: id,
         profile: { displayName, count: availableProfiles.length },
+        moduleSettings: moduleSettings.concat(profileLists.map((list): PanelModuleSetting => ({
+          ...list, scope: "profile", profileId: id,
+          value: profile?.moduleSections?.[list.section]?.[list.key] ?? list.defaultValue,
+        }))),
         providerSettings: providers.map((setting) => ({
           providerId: setting.providerId, key: setting.key, label: setting.label, description: setting.description, min: setting.min, max: setting.max, off: setting.off,
           value: profile?.providers[setting.providerId]?.[setting.key] ?? setting.defaultValue,
@@ -179,15 +205,6 @@ export async function readWorkspaceSettings(connection: Pick<RuntimeConnection, 
         allowTrainingRoutes: profile?.allowTrainingRoutes ?? false,
       }
     },
-    moduleSettings: view.modules.flatMap((module) => module.effective ? module.configSettings ?? [] : []).map((control): PanelModuleSetting => {
-      if (control.control === "config-boolean") {
-        if (!("section" in control)) return { ...control, value: values[control.setting] }
-        const value = values.moduleSections[control.section]?.[control.key]
-        return { ...control, value: typeof value === "boolean" ? value : control.defaultValue }
-      }
-      const value = values.moduleSections[control.section]?.[control.key]
-      return { ...control, value: value === undefined || typeof value === "boolean" ? control.defaultValue : value }
-    }),
     problems: config.config.diagnostics.map((diagnostic) => ({ settingId: diagnostic.settingId, message: configProblemText(diagnostic.reason, config.config.status) })),
     ...(config.config.status.kind === "valid" ? {} : { configStatus: config.config.status.message }),
     configProblems: view.warnings,

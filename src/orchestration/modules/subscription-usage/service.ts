@@ -1,5 +1,5 @@
 import { configSection } from "../../config/schema/config-section.js"
-import { subscriptionUsageConfigSection } from "./config.js"
+import { subscriptionUsageConfigSection, usageAlertThresholds } from "./config.js"
 import { moduleServiceHandle } from "../../../infra/definitions/modules/module-service.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../infra/diagnostics/log.js"
@@ -56,8 +56,10 @@ export function createSubscriptionUsageService(services: UsageServicePorts): Sub
     if (!enabled) pool.pause()
     return transitions.run(async () => {
       if (!accepting) return
-      await pool.replaceThresholds(enabled ? configSection(services.config.snapshot().config, subscriptionUsageConfigSection).alert_thresholds : [])
-      if (enabled && services.enabled() && accepting && services.interactive) pool.start()
+      if (!enabled) return pool.replaceThresholds([])
+      const section = configSection(services.config.snapshot().config, subscriptionUsageConfigSection)
+      await pool.replaceThresholds((profileId) => usageAlertThresholds(section, profileId))
+      if (services.enabled() && accepting && services.interactive) pool.start()
     })
   }
   return {

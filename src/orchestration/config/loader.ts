@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { Result, Schema } from "effect";
 import { errorMessage } from "../../infra/diagnostics/error-message.js";
 import { Log } from "../../infra/diagnostics/log.js";
@@ -55,11 +55,12 @@ interface LoadResult {
 }
 
 export function loadConfig(
-  configPath?: string,
+  configPath = "",
   env: Environment = process.env,
-  userDataRoot = resolve(homedir(), ".flywheel"),
+  userDataRoot = configPath ? dirname(resolve(configPath)) : resolve(homedir(), ".flywheel"),
 ): LoadResult {
-  const text = configPath ? readTomlFile(configPath, userDataRoot) : "";
+  const text = configPath ? readCanonicalConfigFile(configPath, userDataRoot) : "";
+  if (text === undefined) throw new ConfigLoadError(`Config file not found: ${resolve(configPath)}`, "FILE_NOT_FOUND");
   const result = decodeCanonicalConfigText(text, env, userDataRoot, configPath ? resolve(configPath) : undefined);
   publishWarnings(result.warnings);
   return result;
@@ -494,15 +495,15 @@ function safeType(value: unknown): string {
   return value === undefined ? "missing value" : typeof value;
 }
 
-function readTomlFile(filePath: string, userDataRoot: string): string {
+/** Read current TOML after locked retirement, or undefined for a missing file. Refused reads and invalid migrations throw. */
+export function readCanonicalConfigFile(filePath: string, userDataRoot: string): string | undefined {
   const absPath = resolve(filePath);
   try {
     const content = readConfigFile(absPath);
-    if (content === undefined) throw new ConfigLoadError(`Config file not found: ${absPath}`, "FILE_NOT_FOUND");
-    if (!hasRetiredConfigTables(content)) return content;
+    if (content === undefined || !hasRetiredConfigTables(content)) return content;
     return withConfigOwnershipBlocking({ configPath: absPath }, (ownership) => {
       const read = retireConfigTables(ownership, (candidate) => {
-        const decoded = decodeCanonicalConfigText(candidate, {}, undefined, absPath);
+        const decoded = decodeCanonicalConfigText(candidate, {}, userDataRoot, absPath);
         if (decoded.moduleError !== undefined) throw new ConfigLoadError(decoded.moduleError, "VALIDATION");
       }, { configPath: absPath, userDataRoot });
       if (read.kind === "failure") throw new ConfigLoadError(`Cannot read config file: ${absPath}`, "FILE_READ_ERROR");

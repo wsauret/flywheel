@@ -62,8 +62,14 @@ export function providerSettingId(setting: Pick<PanelProviderSetting, "providerI
   return `provider-setting:${setting.providerId}:${setting.key}`
 }
 
+/** The configuration name the runtime reports problems under, independent of the active editor. */
+export function moduleConfigId(setting: PanelModuleSetting): string {
+  return "section" in setting ? `${setting.section}.${setting.key}` : setting.setting
+}
+
 export function moduleSettingId(setting: PanelModuleSetting): SettingId {
-  return `module-setting:${"section" in setting ? `${setting.section}.${setting.key}` : setting.setting}`
+  const id = moduleConfigId(setting)
+  return "profileId" in setting ? `module-setting:${id}:${setting.profileId}` : `module-setting:${id}`
 }
 
 /** The key every control of the setting `id` reads working under, and that
@@ -210,6 +216,10 @@ export async function applyInlineSetting(connection: RuntimeConnection, action: 
     const value = (inForce ?? action.setting).value
     if (action.value === value) return { kind: "applied" }
     return writeProfileSetting(connection, action.profileId, { id: "provider", providerId: action.setting.providerId, key: action.setting.key, expected: { kind: "value", value }, desired: action.value })
+  }
+  if (action.kind === "set-module-number-list" && action.setting.scope === "profile") {
+    const setting = action.setting
+    return writeProfileSetting(connection, setting.profileId, { id: "module", section: setting.section, key: setting.key, expected: { kind: "value", value: setting.value }, desired: action.value })
   }
   if (current === undefined) return { kind: "notice", severity: "warning", message: "Flywheel did not change that setting: it has not read the settings yet. Try again in a moment." }
   switch (action.kind) {

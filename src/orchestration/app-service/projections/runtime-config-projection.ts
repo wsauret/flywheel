@@ -1,5 +1,5 @@
 import { CONFIG_VALUE_ABSENT, type ConfigMutationResult, type RuntimeConfigOwner, type RuntimeConfigSnapshot } from "../../config/runtime-config-owner.js"
-import { isPresentedSettingId, projectSettingDefinition } from "../../config/schema/setting-definitions.js"
+import { isPresentedSettingId, profileBooleanSettingDefinition, projectSettingDefinition } from "../../config/schema/setting-definitions.js"
 import { installedProviderSettings } from "../../module-contract/module-catalog.js"
 import { installedModuleConfigSettings } from "../../config/schema/config-section.js"
 import { Schema } from "effect"
@@ -47,24 +47,41 @@ function validModuleSetting(value: boolean | readonly number[], setting: ModuleC
   return value.every((number, index) => Number.isInteger(number) && number >= setting.min && number <= setting.max && (index === 0 || number > (value[index - 1] ?? 0)))
 }
 
-function projectModuleSettings(config: FlywheelConfig): RuntimeConfigValues["moduleSections"] {
+const moduleFields = Schema.Record(Schema.String, Schema.Unknown)
+const moduleList = Schema.Array(Schema.Int)
+
+function projectModuleSettings(config: FlywheelConfig) {
   const sections: { [section: string]: { [key: string]: boolean | readonly number[] } } = {}
+  const profiles = new Map<string, { [section: string]: { [key: string]: readonly number[] } }>()
   for (const { section, setting } of installedModuleConfigSettings()) {
     const values: { readonly [key: string]: unknown } = config
-    const fields = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))(values[section.key] ?? {})
+    const fields = Schema.decodeUnknownSync(moduleFields)(values[section.key] ?? {})
+    if (setting.control === "config-number-list" && setting.scope === "profile") {
+      const rows = Schema.decodeUnknownSync(Schema.Record(Schema.String, moduleFields))(fields.profiles ?? {})
+      for (const [profileId, row] of Object.entries(rows)) {
+        const profile = profiles.get(profileId) ?? {}
+        const sectionValues = profile[section.key] ?? {}
+        sectionValues[setting.key] = Schema.decodeUnknownSync(moduleList)(row[setting.key] ?? setting.defaultValue)
+        profile[section.key] = sectionValues
+        profiles.set(profileId, profile)
+      }
+      continue
+    }
     const value = setting.control === "config-boolean"
       ? Schema.decodeUnknownSync(Schema.Boolean)(fields[setting.key] ?? setting.defaultValue)
-      : Schema.decodeUnknownSync(Schema.Array(Schema.Int))(fields[setting.key] ?? setting.defaultValue)
+      : Schema.decodeUnknownSync(moduleList)(fields[setting.key] ?? setting.defaultValue)
     const sectionValues = sections[section.key] ?? {}
     sectionValues[setting.key] = value
     sections[section.key] = sectionValues
   }
-  return sections
+  return { sections, profiles }
 }
 
 function projectRuntimeConfig(snapshot: RuntimeConfigSnapshot, projectRoot: string): RuntimeConfigView {
   const config = snapshot.config
   const declaredProviderSettings = installedProviderSettings()
+  const modules = projectModuleSettings(config)
+  const profileIds = new Set([...Object.keys(config.profiles), ...modules.profiles.keys()])
   const values: RuntimeConfigValues = {
     ...(config.theme === undefined ? {} : { theme: config.theme }),
     moduleSelection: config.modules,
@@ -84,15 +101,20 @@ function projectRuntimeConfig(snapshot: RuntimeConfigSnapshot, projectRoot: stri
     proactiveCompactionThreshold: config.proactive_compaction_threshold,
     showBuild: config.projects[projectRoot]?.show_build ?? projectSettingDefinition("showBuild").defaultValue,
     autoDeleteSessionDays: config.projects[projectRoot]?.auto_delete_session_days ?? projectSettingDefinition("autoDeleteSessionDays").defaultValue,
-    moduleSections: projectModuleSettings(config),
+    moduleSections: modules.sections,
     autoInstall: config.updates.auto_install,
     notificationsDesktop: config.notifications.desktop,
-    profiles: Object.fromEntries(Object.entries(config.profiles).map(([id, profile]) => [id, {
-      gitAiAttribution: profile.git_ai_attribution,
-      allowTrainingRoutes: profile.allow_training_routes,
-      roles: projectRoles(profile.roles),
-      providers: projectProviderSettings(profile.providers, declaredProviderSettings),
-    }])),
+    profiles: Object.fromEntries(Array.from(profileIds, (id) => {
+      const profile = config.profiles[id]
+      const moduleSections = modules.profiles.get(id)
+      return [id, {
+        gitAiAttribution: profile?.git_ai_attribution ?? profileBooleanSettingDefinition("gitAiAttribution").defaultValue,
+        allowTrainingRoutes: profile?.allow_training_routes ?? profileBooleanSettingDefinition("allowTrainingRoutes").defaultValue,
+        roles: projectRoles(profile?.roles ?? {}),
+        providers: projectProviderSettings(profile?.providers ?? {}, declaredProviderSettings),
+        ...(moduleSections === undefined ? {} : { moduleSections }),
+      }]
+    })),
     keybindings: config.keybindings,
     budget: config.budget,
     workflow: config.workflow,
@@ -167,8 +189,10 @@ export function createRuntimeConfigProjection(options: {
       } else if (command.setting.id === "module") {
         const { section: sectionKey, key, expected, desired } = command.setting
         const declared = installedModuleConfigSettings().find(({ moduleId, setting }) => view.values.moduleSelection.includes(moduleId) && setting.section === sectionKey && setting.key === key)
-        if (!declared || !validModuleSetting(desired, declared.setting)) return { kind: "parse-or-decode-failed", message: "The configuration is invalid and was not changed." }
-        result = await options.owner.mutateModuleSetting(declared.section, key, expected.kind === "absent" ? declared.setting.defaultValue : expected.value, desired, declared.setting.defaultValue)
+        const profileId = command.target?.kind === "profile" ? command.target.profileId : undefined
+        const profileScoped = declared?.setting.control === "config-number-list" && declared.setting.scope === "profile"
+        if (!declared || profileScoped !== (profileId !== undefined) || !validModuleSetting(desired, declared.setting)) return { kind: "parse-or-decode-failed", message: "The configuration is invalid and was not changed." }
+        result = await options.owner.mutateModuleSetting(declared.section, key, expected.kind === "absent" ? declared.setting.defaultValue : expected.value, desired, declared.setting.defaultValue, profileId)
       } else if (command.setting.id === "gitAiAttribution" || command.setting.id === "allowTrainingRoutes") {
         if (command.target?.kind !== "profile") return { kind: "parse-or-decode-failed", message: "The configuration is invalid and was not changed." }
         const { expected, desired } = command.setting

@@ -11,6 +11,8 @@ interface RuntimeConfigProfile {
    *  key each provider module declares. Every declared key is present: the
    *  runtime fills the declared default where the profile authored none. */
   readonly providers: RuntimeConfigDictionary<RuntimeConfigDictionary<number>>
+  /** Unset profile keys use the module control's declared default. */
+  readonly moduleSections?: RuntimeConfigDictionary<RuntimeConfigDictionary<readonly number[]>>
 }
 type RuntimeConfigRole = {
   readonly model?: string
@@ -41,7 +43,7 @@ export interface RuntimeConfigValues {
   readonly showBuild: boolean
   /** Days after which the attached project's unused chats are deleted; 0 is off (PI-INTERACTION-065). */
   readonly autoDeleteSessionDays: number
-  /** Only declared numeric-list keys from UI-safe module sections. */
+  /** Only declared account keys from UI-safe module sections. */
   readonly moduleSections: RuntimeConfigDictionary<RuntimeConfigDictionary<boolean | readonly number[]>>
   readonly autoInstall: boolean
   /** Whether the terminal and the browser page the desktop when a session asks the person a question. */
@@ -103,6 +105,8 @@ type RuntimeConfigSettingMutation<Id extends string, Value> = {
   readonly desired: Value
 }
 
+type RuntimeConfigModuleSetting = RuntimeConfigSettingMutation<"module", boolean | readonly number[]> & { readonly section: string; readonly key: string }
+
 type RuntimeConfigWorkspaceSetting =
   | RuntimeConfigSettingMutation<"theme", string>
   | RuntimeConfigSettingMutation<"moduleSelection", readonly string[]>
@@ -120,7 +124,7 @@ type RuntimeConfigWorkspaceSetting =
   | RuntimeConfigSettingMutation<"tabsHintDismissed", boolean>
   | RuntimeConfigSettingMutation<"acknowledgedReleaseVersion", string>
   | RuntimeConfigSettingMutation<"proactiveCompactionThreshold", number>
-  | (RuntimeConfigSettingMutation<"module", boolean | readonly number[]> & { readonly section: string; readonly key: string })
+  | RuntimeConfigModuleSetting
   | RuntimeConfigSettingMutation<"autoInstall", boolean>
   | RuntimeConfigSettingMutation<"notificationsDesktop", boolean>
 
@@ -129,6 +133,7 @@ type RuntimeConfigWorkspaceSetting =
 type RuntimeConfigProviderSetting = RuntimeConfigSettingMutation<"provider", number> & { readonly providerId: string; readonly key: string }
 
 type RuntimeConfigProfileSetting =
+  | RuntimeConfigModuleSetting
   | RuntimeConfigSettingMutation<"gitAiAttribution", boolean>
   | RuntimeConfigSettingMutation<"allowTrainingRoutes", boolean>
   | RuntimeConfigProviderSetting
@@ -143,7 +148,7 @@ export type RuntimeConfigMutation =
   /** The runtime derives the project from the connection's project, so a client never names one. */
   | { readonly type: "config.mutate"; readonly target: { readonly kind: "project" }; readonly setting: RuntimeConfigProjectSetting }
   /** Puts every user-facing setting back to its default, including the named
-   *  profile's provider-scoped settings. The runtime owns the defaults, so a
+   *  profile's provider and module settings. The runtime owns the defaults, so a
    *  client never restates them. */
   | { readonly type: "config.reset"; readonly profileId: string }
 

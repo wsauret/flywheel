@@ -20,7 +20,7 @@ describe("configuration reference", () => {
     const normalized = configReference().entries.find(({ path }) => path === "modules");
     const providerSettings = configReference().entries.find(({ path }) => path === 'profiles."*".providers."*"."*"');
     const rootCap = configReference().entries.find(({ path }) => path === "providers.github_copilot.monthly_credit_cap");
-    const thresholds = configReference().entries.find(({ path }) => path === "subscription_usage.alert_thresholds");
+    const thresholds = configReference().entries.find(({ path }) => path === 'subscription_usage.profiles."*".alert_thresholds');
 
     expect(disabled?.authored).toBe(true);
     expect(disabled?.defaultValue).toEqual([]);

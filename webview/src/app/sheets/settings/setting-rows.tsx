@@ -18,7 +18,7 @@ import { moduleMenuRows } from "../commands/module-menu-rows.js"
 import type { WebMenuRows } from "../../../web-module.js"
 import type { PanelModuleSetting, PanelProviderSetting, PanelSettings } from "../../../client/session-settings.js"
 import { desktopPermissionDetail, desktopSwitchOn, isDesktopNotificationsSetting } from "../../../client/notifications/desktop-notifier.js"
-import { moduleSettingId, parseProviderSetting, providerSettingId, settingKeys, settingRowKey, settingTarget, validCompactionThreshold, type InlineSettingAction, type SettingId, type SettingOutcome } from "../../../client/settings-actions.js"
+import { moduleConfigId, moduleSettingId, parseProviderSetting, providerSettingId, settingKeys, settingRowKey, settingTarget, validCompactionThreshold, type InlineSettingAction, type SettingId, type SettingOutcome } from "../../../client/settings-actions.js"
 import type { ClientContextValue } from "../../client-context.js"
 import { applyCapabilityPreset, presetKeys, presetOptions, WORKFLOWS_MODE_OPTIONS } from "./capability-preset.js"
 import { SettingRow, SheetField, SheetSegment, SheetSwitch } from "../controls.js"
@@ -164,7 +164,7 @@ function inPlaceControl(row: Exclude<InPlaceRowModel, { kind: "picker" }>): JSX.
     }
     case "field": {
       const { read } = row
-      return <SheetField label={read().label} value={read().text} inputMode={read().numeric ? "numeric" : "text"} working={read().working} validate={(draft) => read().validate(draft)} onCommit={(draft) => read().commit(draft)} />
+      return <SheetField label={read().label} value={read().text} inputMode={read().numeric ? "numeric" : "text"} working={read().working} validate={(draft) => read().validate(draft)} onCommit={read().commit} />
     }
   }
 }
@@ -211,9 +211,6 @@ function moduleSwitchModel(client: ClientContextValue, view: () => RuntimeModule
   } }
 }
 
-/** The configuration's own name for a module setting, as the runtime reports problems under it. */
-const moduleConfigId = (setting: PanelModuleSetting) => ("section" in setting ? `${setting.section}.${setting.key}` : setting.setting)
-
 function settingConfigId(row: ReturnType<typeof settingCatalogRow>): string | undefined {
   return "setting" in row ? row.setting : undefined
 }
@@ -232,8 +229,8 @@ function bindSetting(entry: BrowserEntry, current: PanelSettings) {
         ? { ...entry, kind: "host" as const, link: entry.link }
         : { ...entry, kind: "protocol" as const, link: entry.link }
     case "config": {
-      const setting = current.moduleSettings.find((candidate) => moduleSettingId(candidate) === entry.id)
-      return setting && { ...entry, setting }
+      const setting = current.moduleSettings.find((candidate) => `module-setting:${moduleConfigId(candidate)}` === entry.id)
+      return setting && { ...entry, setting, id: moduleSettingId(setting) }
     }
     case "provider": {
       const setting = current.providerSettings.find((candidate) => providerSettingId(candidate) === entry.id)
@@ -284,18 +281,18 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
         }
       } }
     }
-    // Each read narrows the row's item signal afresh: a field that unmounts
-    // mid-edit commits after the row has left the list.
-    const list = () => { const entry = setting(); return entry.control === "config-number-list" ? entry : undefined }
-    const parse = (draft: string) => { const entry = list(); return entry && parseModuleNumberList(entry.suffix === undefined ? draft : draft.replaceAll(entry.suffix, ""), entry) }
-    const text = () => { const entry = list(); return entry === undefined ? "" : formatModuleNumberList(entry.value, entry) }
-    return { kind: "field", read: () => ({
-      ...shown(),
-      text: text(),
-      numeric: false,
-      validate: (draft) => { const entry = list(); return entry !== undefined && parse(draft) === undefined ? `Use increasing whole numbers from ${entry.min} to ${entry.max}.` : undefined },
-      commit: (draft) => { const entry = list(); const value = parse(draft); if (entry !== undefined && value !== undefined) return state.apply({ kind: "set-module-number-list", setting: entry, value }) },
-    }) }
+    return { kind: "field", read: () => {
+      const item = setting()
+      const entry = item.control === "config-number-list" ? item : undefined
+      const parse = (draft: string) => entry && parseModuleNumberList(entry.suffix === undefined ? draft : draft.replaceAll(entry.suffix, ""), entry)
+      return {
+        ...shown(),
+        text: entry === undefined ? "" : formatModuleNumberList(entry.value, entry),
+        numeric: false,
+        validate: (draft) => entry !== undefined && parse(draft) === undefined ? `Use increasing whole numbers from ${entry.min} to ${entry.max}.` : undefined,
+        commit: (draft) => { const value = parse(draft); if (entry !== undefined && value !== undefined) return state.apply({ kind: "set-module-number-list", setting: entry, value }) },
+      }
+    } }
   }
   /** One provider module's numeric setting, for the profile it was read for. */
   const providerSettingModel = (setting: () => PanelProviderSetting, scope: SettingScope, profileId: string): InPlaceRowModel => {
@@ -425,7 +422,7 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
         const { profileId, profile: owner } = current()
         void client.confirm({
           title: "Reset settings to their defaults?",
-          detail: `Theme, thinking, Write syntax theme, diff colours, terminal rendering, desktop notifications, the web provider, compaction, enabled module settings, and the ${owner.displayName} profile's provider settings return to their defaults. Capabilities, models, and accounts are not touched.`,
+          detail: `Theme, thinking, Write syntax theme, diff colours, terminal rendering, desktop notifications, the web provider, compaction, and shared settings for enabled modules return to their defaults. Profile-specific module and provider settings reset only for the ${owner.displayName} profile. Capabilities, models, and accounts are not touched.`,
           confirmLabel: "Reset",
           destructive: true,
         }).then((confirmed) => {

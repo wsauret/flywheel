@@ -13,9 +13,10 @@ function fixture(options: { readonly accountingUnavailable?: boolean } = {}) {
   let starts = 0
   let pauses = 0
   const received: Array<readonly number[]> = []
+  const other: Array<readonly number[]> = []
   const subscribers = new Map<string, Set<(snapshot: RuntimeConfigSnapshot) => void | Promise<void>>>()
   const selectionListeners = new Set<() => void | Promise<void>>()
-  const config = decodeCanonicalConfigText("[subscription_usage]\nalert_thresholds = [80, 95]\n", {}, "/scratch/usage-service-test").config
+  const config = decodeCanonicalConfigText("[subscription_usage.profiles.a]\nalert_thresholds = [80, 95]\n[subscription_usage.profiles.b]\nalert_thresholds = []\n", {}, "/scratch/usage-service-test").config
   const snapshot = (): RuntimeConfigSnapshot => ({ revision: 1, config, warnings: [], diagnostics: [], sourceIdentity: "test", status: { kind: "valid" } })
   const owner: Pick<RuntimeConfigOwner, "snapshot" | "subscribe" | "mutateSection"> = {
     snapshot,
@@ -43,7 +44,8 @@ function fixture(options: { readonly accountingUnavailable?: boolean } = {}) {
         subscribePublications: () => () => {},
         start: () => { starts += 1 }, pause: () => { pauses += 1 },
         replaceThresholds: async (thresholds) => {
-          received.push(thresholds)
+          received.push(typeof thresholds === "function" ? thresholds("a") : thresholds)
+          other.push(typeof thresholds === "function" ? thresholds("b") : thresholds)
           if (rejectNext) { rejectNext = false; throw new Error("observations unavailable") }
           await hold
         },
@@ -52,7 +54,7 @@ function fixture(options: { readonly accountingUnavailable?: boolean } = {}) {
   })
   async function publish(section: string = subscriptionUsageConfigSection.key): Promise<void> { await Promise.all([...subscribers.get(section) ?? []].map((subscriber) => subscriber(snapshot()))) }
   async function selectionChanged(): Promise<void> { await Promise.all([...selectionListeners].map((listener) => listener())) }
-  return { service, received, publish, subscribers, owner, selectionChanged, get starts() { return starts }, get pauses() { return pauses }, enable(value: boolean) { enabled = value }, fail() { rejectNext = true }, hold(value: Promise<void>) { hold = value } }
+  return { service, received, other, publish, subscribers, owner, selectionChanged, get starts() { return starts }, get pauses() { return pauses }, enable(value: boolean) { enabled = value }, fail() { rejectNext = true }, hold(value: Promise<void>) { hold = value } }
 }
 
 describe("Usage monitoring lifecycle", () => {
@@ -105,6 +107,7 @@ describe("Usage monitoring lifecycle", () => {
     await enabling
     expect(scope.starts).toBe(priorStarts + 1)
     expect(scope.received.at(-1)).toEqual([80, 95])
+    expect(scope.other.at(-1)).toEqual([])
     await stopRoot()
     await scope.service.dispose()
   })

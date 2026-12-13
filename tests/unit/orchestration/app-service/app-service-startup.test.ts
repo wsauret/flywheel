@@ -10,7 +10,7 @@ const configView = {
     moduleSelection: [], allowPersistentProcesses: false, foregroundBashHoldSeconds: 240, showThinking: true, idleCompaction: true, shellWriteGuard: true, autoDeleteSessionDays: 0,
     requireWorkflowConfirmation: true, writeSyntaxTheme: "nord" as const, diffColors: "theme" as const, compatibleRendering: "auto" as const, webSearchProvider: "exa" as const,
     fontTipDismissed: false, tabsHintDismissed: false, proactiveCompactionThreshold: 270_000, showBuild: false,
-    moduleSections: { subscription_usage: { alert_thresholds: [75, 90, 95, 100] } }, autoInstall: true, roles: {}, profiles: {}, keybindings: {},
+    moduleSections: {}, autoInstall: true, roles: {}, profiles: {}, keybindings: {},
     budget: { max_invocations: 100, max_tokens: 1_000_000, max_wall_clock_minutes: 60 }, workflow: { max_attempts: 100 },
     notificationsDesktop: false,
   },

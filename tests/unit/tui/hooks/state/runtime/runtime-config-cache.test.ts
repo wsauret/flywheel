@@ -4,7 +4,7 @@ import type { RuntimeClient } from "../../../../../../src/protocol/runtime/app-s
 import type { RuntimeConfigSnapshotResult } from "../../../../../../src/protocol/settings/runtime-config-protocol-types.js"
 import { createRuntimeConfigCache } from "../../../../../../src/tui/hooks/state/runtime/create-runtime-config-cache.js"
 import { mutateRuntimeConfig } from "../../../../../../src/tui/hooks/state/create-settings-store.js"
-import { configValues } from "../../../modals/settings/_settings-modal-fixtures.js"
+import { configValues, profileConfig } from "../../../modals/settings/_settings-modal-fixtures.js"
 import { fakeLanes, LANE_BREAK } from "../../../../../helpers/fake-lanes.js"
 import { runtimeDispatch, runtimeQuery, type DispatchAnswers, type QueryAnswers } from "../../../../../helpers/runtime-dispatch.js"
 
@@ -93,7 +93,10 @@ describe("runtime config cache mutation settlement", () => {
     await createRoot(async (dispose) => {
       const query = mock(async (): Promise<RuntimeConfigSnapshotResult> => ({
         snapshotPosition: 3,
-        config: { revision: 3, values: { ...configValues(), moduleSections: { synthetic: { levels: [10, 50] } } }, status: { kind: "valid" }, warnings: [], diagnostics: [] },
+        config: { revision: 3, values: configValues({
+          moduleSections: { synthetic: { levels: [10, 50] } },
+          profiles: { default: { ...profileConfig(), moduleSections: { synthetic: { levels: [] } } } },
+        }), status: { kind: "valid" }, warnings: [], diagnostics: [] },
       }))
       const subscribe: Pick<RuntimeClient, "subscribe">["subscribe"] = () => () => {}
       const cache = createRuntimeConfigCache({ appService: { ...configClient({ query }), subscribe } })
@@ -103,6 +106,10 @@ describe("runtime config cache mutation settlement", () => {
       })
       expect(result).toEqual({ kind: "committed", revision: 3 })
       expect(cache.view()?.values.moduleSections.synthetic?.levels).toEqual([10, 50])
+      expect(await cache.settlePublication({
+        type: "config.mutate", target: { kind: "profile", profileId: "default" },
+        setting: { id: "module", section: "synthetic", key: "levels", expected: { kind: "value", value: [10, 50] }, desired: [] },
+      }, 3)).toBe(true)
       dispose()
     })
   })
