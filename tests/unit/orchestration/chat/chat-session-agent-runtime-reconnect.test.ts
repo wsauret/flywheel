@@ -35,6 +35,7 @@ function withStoreCells(deps: ChatSessionDeps, store: LocalSqliteEventStore): Ch
 
 describe("chat session with agent runtime request-owned recovery", () => {
   let session: ChatRunner | null = null
+  const persistentReminder = { kind: "user", origin: "system", content: expect.stringContaining('<system-reminder mode="persistent" state="on">') } as const
 
   afterEach(async () => {
     await session?.dispose()
@@ -149,6 +150,7 @@ describe("chat session with agent runtime request-owned recovery", () => {
       expect(requests[0]?.durable).toEqual([
         ...prefix,
         { kind: "user", content: goal.text, invocation: goal.invocation, origin: "human" },
+        persistentReminder,
         recordedContext,
       ])
       expect(requests[0]?.messages.filter((message) => message.kind === "user" && message.invocation)).toHaveLength(1)
@@ -341,17 +343,21 @@ describe("chat session with agent runtime request-owned recovery", () => {
       expect(treeFailures).toEqual([])
       expect(requestMessages.length).toBeGreaterThanOrEqual(2)
       const retryMessages = requestMessages[1]!
-      expect(retryMessages.map((message) => message.kind)).toEqual(["user", "assistant", "toolResult"])
+      expect(retryMessages).toEqual([
+        expect.objectContaining({ kind: "user", content: "start" }),
+        persistentReminder,
+        expect.objectContaining({ kind: "assistant" }),
+        expect.objectContaining({ kind: "toolResult", toolUseId: "tool_a" }),
+      ])
       expect(JSON.stringify(retryMessages)).not.toContain("previous response")
       expect(JSON.stringify(retryMessages)).not.toContain("conversationHistoryGap")
-      const partial = retryMessages[1]
+      const partial = retryMessages[2]
       expect(partial?.kind).toBe("assistant")
       if (partial?.kind !== "assistant") throw new Error("expected partial assistant message")
       expect(partial.incomplete).toBe(true)
       expect(Array.isArray(partial.content)).toBe(true)
       if (!Array.isArray(partial.content)) throw new Error("expected partial assistant blocks")
       expect(partial.content.map((block) => block.type)).toEqual(["text", "tool_use"])
-      expect(retryMessages[2]).toMatchObject({ kind: "toolResult", toolUseId: "tool_a" })
     } finally {
       await session?.dispose()
       session = null

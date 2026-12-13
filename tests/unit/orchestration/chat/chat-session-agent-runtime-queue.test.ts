@@ -149,8 +149,12 @@ describe("chat session with agent runtime — queued message delivery", () => {
     // the original instruction (both before the tool results).
     const followUpMsg = calls[1]!.find(m => m.kind === "user" && m.content === "follow up")
     expect(followUpMsg).toBeDefined()
-    expect(calls[1]?.filter(message => message.kind === "user" && typeof message.content === "string").map(message => message.content))
-      .toEqual(["initial instruction", "follow up", "second follow up"])
+    expect(calls[1]?.filter(message => message.kind === "user" && typeof message.content === "string")).toEqual([
+      expect.objectContaining({ content: "initial instruction" }),
+      { kind: "user", origin: "system", content: expect.stringContaining('<system-reminder mode="persistent" state="on">') },
+      expect.objectContaining({ content: "follow up" }),
+      expect.objectContaining({ content: "second follow up" }),
+    ])
 
     const echoedUser = events.find((event) => {
       if (event.type !== "model.user_message.recorded") return false

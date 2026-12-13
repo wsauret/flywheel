@@ -1,4 +1,4 @@
-import type { RuntimeUiPatch, RuntimeUiPatchPayload } from "../../../src/protocol/runtime/runtime-ui-protocol-types.js"
+import type { RuntimeSessionCursorIdentity, RuntimeUiPatch, RuntimeUiPatchPayload } from "../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import { sideQuestionCursor, sideQuestionRequestCursor, type SideQuestionView } from "../../../src/protocol/modules/side-question.js"
 
 const sessionRow = {
@@ -45,7 +45,7 @@ const remote = {
 function workflowPatch<const P extends RuntimeUiPatchPayload>(payload: P, domain: "workflow_detail" | "workflow_view" | "workflow_live"): RuntimeUiPatch & { readonly payload: P } {
   return { cursor: { scope: "workflow", domain, workflowId: "workflow-1" }, position: 17, prevPosition: 11, payload }
 }
-function sessionPatch<const P extends RuntimeUiPatchPayload>(payload: P, domain: "session" | "session_detail" | "output" | "status" | "budget" | "question" | "roles" | "auth" | "background" | "experiment_view"): RuntimeUiPatch & { readonly payload: P } {
+function sessionPatch<const P extends RuntimeUiPatchPayload>(payload: P, domain: RuntimeSessionCursorIdentity["domain"]): RuntimeUiPatch & { readonly payload: P } {
   return { cursor: { scope: "session", domain, sessionId: "session-1" }, position: 17, prevPosition: 11, payload }
 }
 function workspacePatch<const P extends RuntimeUiPatchPayload>(payload: P, domain: "runtime" | "auth" | "commands" | "updates" | "modules" | "config" | "gitAiAttribution" | "git" | "commandUsage" | "waitingSessions" | "unreadChats" | "chat_default" | "executor" | "service" | "settlement" | "definitionStaleness" | "mcp" | "papercuts" | "project_notifications" | "remote" | "reclaim_storage"): RuntimeUiPatch & { readonly payload: P } {
@@ -93,6 +93,7 @@ export const RUNTIME_UI_PATCH_FIXTURES = {
   "experiment_view.removed": sessionPatch({ kind: "experiment_view.removed" }, "experiment_view"),
   "mcp.changed": workspacePatch({ kind: "mcp.changed", servers: [], claudeAiConnectors: false }, "mcp"),
   "papercuts.changed": workspacePatch({ kind: "papercuts.changed", papercuts: { undisposedCount: 0 } }, "papercuts"),
+  "persistent.changed": sessionPatch({ kind: "persistent.changed", mode: "on" }, "persistent-mode"),
   "project_notifications.raised": workspacePatch({ kind: "project_notifications.raised", episode: notification }, "project_notifications"),
   "project_notifications.resolved": workspacePatch({ kind: "project_notifications.resolved", sourceId: "fixture", episodeId: "episode-1", resolvedAt: 2 }, "project_notifications"),
   "project_notifications.dismissed": workspacePatch({ kind: "project_notifications.dismissed", sourceId: "fixture", episodeId: "episode-1", dismissedAt: 2 }, "project_notifications"),

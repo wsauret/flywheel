@@ -19,8 +19,7 @@ import type { TuiModule, TuiNavigation, TuiComponentSurface } from "../../../../
 import { fakeLanes } from "../../../../helpers/fake-lanes.js"
 import { runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
 
-/** A runtime that answers every registry snapshot empty; the slots under test
- *  need the intakes, not their views. */
+/** The runtime snapshots for the slots under test. */
 function fakeAppService() {
   const sequencer = createRuntimeUiPatchSequencer()
   const snapshotPosition = () => sequencer.snapshotPosition({ kind: "workspace", domains: ["output"] })
@@ -29,6 +28,7 @@ function fakeAppService() {
     definitionStalenessSnapshot: async () => ({ definitionStaleness: { overrides: [], diagnostics: [], reviewCount: 0 }, snapshotPosition: snapshotPosition() }),
     projectNotificationSnapshot: async () => ({ notifications: [], snapshotPosition: snapshotPosition() }),
     experimentViewSnapshot: async () => ({ experimentView: null, snapshotPosition: snapshotPosition() }),
+    persistentSnapshot: ({ sessionId }) => ({ mode: sessionId === "first" ? "on" : "off", snapshotPosition: snapshotPosition() }),
     sideQuestionSnapshot: async () => ({ view: { revision: 1, exchanges: [] }, snapshotPosition: snapshotPosition() }),
     sideQuestionRequestSnapshot: async () => ({ view: { current: { id: "admitted", question: "Question", answer: "", state: "running" } }, snapshotPosition: snapshotPosition() }),
   })
@@ -79,6 +79,31 @@ function harness(modules: readonly TuiModule[]) {
 }
 
 describe("createModuleSlots", () => {
+  it("shows the foreground chat's Persistent mode across switches and module changes", async () => {
+    const [foregroundId, switchChat] = createSignal("first")
+    const [enabled, setEnabled] = createSignal<readonly TuiModule["id"][]>(["persistent-mode"])
+    const built = createRoot((dispose) => {
+      const service = fakeAppService()
+      const intakes = createModuleDomainIntakes({ appService: service, hydration: service })
+      intakes["persistent-mode"].ensureMany(["first", "second"])
+      const slots = createModuleSlots({ ...HOST, answering: () => true, modules: [], intakes, foregroundId, enabled,
+        modal: createModalStack(), client: CLIENT, clipboard: CLIPBOARD, navigate: NAVIGATE, showToast: () => {} })
+      return { dispose, slots }
+    })
+    try {
+      expect(built.slots.composerStatus()).toEqual([])
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(built.slots.composerStatus()).toEqual([{ id: "persistent-mode", text: "Persistent: On" }])
+      switchChat("second")
+      expect(built.slots.composerStatus()).toEqual([{ id: "persistent-mode", text: "Persistent: Off" }])
+      setEnabled([])
+      expect(built.slots.composerStatus()).toEqual([])
+      switchChat("first")
+      setEnabled(["persistent-mode"])
+      expect(built.slots.composerStatus()).toEqual([{ id: "persistent-mode", text: "Persistent: On" }])
+    } finally { built.dispose() }
+  })
+
   it("renders a synthetic module's strip beside the composer and contains a strip that throws to one toast naming the module", async () => {
     const working = harness([syntheticModule((props) => <text>{`strip for ${props.sessionId}`}</text>)])
     const Strips = working.slots.Strips

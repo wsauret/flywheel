@@ -287,6 +287,11 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     "papercut.disposed": HISTORY,
   } },
 
+  { owner: "persistent-mode", families: {
+    // Earlier choices explain which mode applied to each request in the chat.
+    "persistent.mode.changed": HISTORY,
+  } },
+
   { owner: "project-notifications", families: {
     // Episodes keep their disposal record.
     "project.notification.raised": HISTORY,

@@ -97,7 +97,7 @@ describe("protocol package closure", () => {
   test("a module's protocol home reaches only the generic contract: its value closure is itself plus protocol-module", () => {
     // The view carries plain data derived from session facts. Its schemas
     // must not pull orchestration types or infra helpers behind the wire.
-    for (const id of ["experiments", "papercuts"]) {
+    for (const id of ["experiments", "papercuts", "persistent-mode"]) {
       const entry = `${PROTOCOL}/modules/${id}.ts`;
       expect(valueImportClosure([entry]).map((file) => relative(SRC, file).replaceAll("\\", "/")).toSorted()).toEqual([`protocol/modules/${id}.ts`, "protocol/protocol-module.ts"]);
     }

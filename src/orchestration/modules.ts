@@ -17,6 +17,7 @@ import { fileToolsModule } from "./modules/file-tools.js"
 import { learningModule } from "./modules/learning.js"
 import { mcpModule } from "./modules/mcp/module.js"
 import { papercutsModule } from "./modules/papercuts.js"
+import { persistentModule } from "./modules/persistent-mode/module.js"
 import { projectNotificationsModule } from "./modules/project-notifications/module.js"
 import { recallModule } from "./modules/recall.js"
 import { reclaimStorageModule } from "./modules/reclaim-storage/module.js"
@@ -34,7 +35,7 @@ import { workflowsModule } from "./modules/workflows.js"
  *  these. A source run adds the development catalog to this half through
  *  `installModuleCatalog`; nothing here names that catalog by value, so a
  *  release bundle never contains it. */
-export const SHIPPED_OTHER_MODULES = [askUserModule, backgroundCommandsModule, bashModule, bugReportsModule, codeModeModule, computerUseModule, definitionOverridesModule, discoveryModule, experimentsModule, fileToolsModule, learningModule, mcpModule, papercutsModule, projectNotificationsModule, recallModule, reclaimStorageModule, remoteModule, sideQuestionModule, skillsModule, subagentsModule, subscriptionUsageModule, webModule, webChatgptModule, workflowsModule] as const satisfies readonly FirstPartyModule[]
+export const SHIPPED_OTHER_MODULES = [askUserModule, backgroundCommandsModule, bashModule, bugReportsModule, codeModeModule, computerUseModule, definitionOverridesModule, discoveryModule, experimentsModule, fileToolsModule, learningModule, mcpModule, papercutsModule, persistentModule, projectNotificationsModule, recallModule, reclaimStorageModule, remoteModule, sideQuestionModule, skillsModule, subagentsModule, subscriptionUsageModule, webModule, webChatgptModule, workflowsModule] as const satisfies readonly FirstPartyModule[]
 publishShippedOtherModules(SHIPPED_OTHER_MODULES)
 
 // Retired module-id spellings mapped to their canonical ids; a selection
@@ -55,7 +56,7 @@ publishModuleSelectionVocabulary({
   // cannot state a decision about them, so migration and reads treat them as
   // enabled. A default-off module keeps its default and is not listed.
   enabledSinceModulesSnapshot: [
-    "computer-use", "definition-overrides", "experiments", "mcp", "papercuts", "project-notifications", "side-question", "reclaim-storage",
+    "computer-use", "definition-overrides", "experiments", "mcp", "papercuts", "persistent-mode", "project-notifications", "side-question", "reclaim-storage",
     "provider-anthropic-api", "provider-chatgpt", "provider-claude-agent-sdk", "provider-deepseek", "provider-github-copilot", "provider-google-api",
     "provider-google-vertex", "provider-openai-api", "provider-opencode-go", "provider-openrouter", "provider-supergrok",
   ],

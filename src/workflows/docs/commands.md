@@ -8,6 +8,7 @@ Type a command at the start of the prompt, or choose it in the command palette (
 | --- | --- | --- | --- |
 | `/attach` |  |  | Pick files or photos on this computer to send with your message |
 | `/auth` | `/login` |  | Sign in to a model provider, add an API key, or review paid use |
+| `/available` |  |  | Choose which models Flywheel can use from a provider account |
 | `/bg` | `/tasks` |  | Show the work this chat runs in the background |
 | `/btw` |  |  | Ask the question that follows the command on the side, without interrupting the main chat |
 | `/close` |  |  | End this chat's work now and close it; Resume can continue its turn |
@@ -27,7 +28,8 @@ Type a command at the start of the prompt, or choose it in the command palette (
 | `/new` |  | `ctrl+n` | Start a new chat session |
 | `/notifications` |  |  | View project notifications |
 | `/papercuts` |  |  | Drain project papercuts in the foreground chat, with any words that follow the command as direction |
-| `/profile` |  |  | Switch the auth profile, or name a profile to switch to it at once |
+| `/persistent` |  |  | Show or set how deeply this chat verifies its work: auto, on, or off |
+| `/profile` |  |  | Pick or name an auth profile for this chat, new chats or both |
 | `/reclaim-storage` | `/vacuum` |  | Show how much space this project's Flywheel store can give back, and reclaim it |
 | `/remote` | `/pair`, `/phone` |  | Pair a phone or a browser and manage remote access |
 | `/report` |  |  | Send a bug report with an optional note |

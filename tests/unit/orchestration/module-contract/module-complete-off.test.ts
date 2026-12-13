@@ -5,7 +5,8 @@ import { composeFirstPartyModules, webAuthProviderDefinitions } from "../../../.
 import { moduleProtocolRows, type FirstPartyModuleComposition } from "../../../../src/orchestration/module-contract/module-catalog.js";
 import { DEVELOPMENT_MODULES } from "../../../../src/orchestration/development-modules.js";
 import { MODULE_IDS, MODULE_PRESETS } from "../../../../src/protocol/runtime/module-ids.js";
-import { settingSections, settingShortcuts, type SettingTopic } from "../../../../src/protocol/settings/setting-catalog.js";
+import { searchSettings, settingSections, settingShortcuts, type SettingTopic } from "../../../../src/protocol/settings/setting-catalog.js";
+import { settingScopeMark } from "../../../../src/protocol/client/format.js";
 import { moduleRows } from "../../../../src/protocol/modules.js";
 import { moduleDomainReader } from "../../../../src/protocol/client/modules/module-domain.js";
 import { EMPTY_REMOTE_VIEW } from "../../../../src/protocol/modules/remote.js";
@@ -94,6 +95,7 @@ const COMPLETE_OFF_ROWS: CompleteOffTable = {
   },
   mcp: { contributions: { settings: ["mcp"], commands: ["mcp"] } },
   papercuts: { contributions: { tools: ["papercut_log", "papercut_dispose"], settings: ["papercuts"], commands: ["papercuts"] } },
+  "persistent-mode": { contributions: { promptFragments: ["persistent"], settings: ["persistent-mode"], commands: ["persistent"] } },
   "project-notifications": { contributions: { settings: ["project-notifications", "project-notifications-desktop"], commands: ["notifications"] }, observers: ["notify"] },
   "provider-anthropic-api": { contributions: { providers: ["anthropic_api"] } },
   "provider-chatgpt": { contributions: { providers: ["chatgpt"] } },
@@ -272,7 +274,29 @@ describe("catalog-exhaustive complete-off behavior", () => {
         }
         expect(entries.map((entry) => entry.label).sort()).toEqual(expected.sort());
         expect(new Set(entries.map((entry) => entry.id)).size).toBe(entries.length);
+        expect(entries.filter((entry) => entry.label === "Available models")).toEqual([
+          expect.objectContaining({ topic: "Accounts & models", scope: "profile" }),
+        ]);
       }
+    }
+  });
+
+  test("Settings finds actual destinations by slash token, alias, task, topic and displayed scope", () => {
+    const modules = moduleProtocolRows(MODULE_PRESETS.full.moduleIds, SHIPPED_MODULES);
+    const links = moduleRows("settings", moduleDomainReader((domain) => domain.domain === "remote" ? EMPTY_REMOTE_VIEW : undefined));
+    for (const host of ["terminal", "browser"] as const) {
+      const rows = settingSections(host, modules, links).flatMap(({ entries }) =>
+        entries.map((row) => ({ ...row, scopeMark: settingScopeMark(row.scope, "Home", "session") })));
+      const search = (query: string) => searchSettings(rows, query).map((row) => row.label);
+      for (const term of ["/Auth", " login ", "/LOGIN", "billing"]) expect(search(term)[0]).toBe("Authentication");
+      expect(["/profile", "/model", "effort", "/model-and-effort", "/available", "offered models", "/phone"].map((term) => search(term)[0])).toEqual([
+        "Active profile", "Models", "Models", "Models", "Available models", "Available models", "Remote access pairing",
+      ]);
+      expect(search("files")[0]).toBe("File tools");
+      expect(search("rename profile")[0]).toBe("Manage profiles");
+      expect(search("Home")).toContain("Available models");
+      expect(search("Accounts & models")).toContain("Manage profiles");
+      expect(search("/missing-command")).toEqual([]);
     }
   });
 
@@ -287,7 +311,7 @@ describe("catalog-exhaustive complete-off behavior", () => {
     ]);
     const rows = (topic: SettingTopic) => sections.find((section) => section.title === topic)!.entries;
     const labels = (topic: SettingTopic) => rows(topic).map((row) => row.label);
-    expect(labels("Accounts & models").slice(0, 5)).toEqual(["Authentication", "Manage profiles", "Models", "Active profile", "Profile for this project"]);
+    expect(labels("Accounts & models").slice(0, 6)).toEqual(["Authentication", "Manage profiles", "Models", "Available models", "Active profile", "Profile for this project"]);
     expect(rows("Accounts & models")).toContainEqual(expect.objectContaining({ label: "Copilot Subscription", scope: "account" }));
     expect(rows("Usage & costs")[0]).toMatchObject({ label: "Copilot monthly credit cap", scope: "profile" });
     expect(labels("Usage & costs").slice(1)).toEqual(["Usage", "Usage alert thresholds"]);

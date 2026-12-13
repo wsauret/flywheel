@@ -68,7 +68,11 @@ An evidence-backed finding that the requested behavior already holds, or that a 
 
 ## PI-AGENT-101: Verification is the smallest complete fresh proof
 
-Flywheel verifies each change, including a revised draft, with fresh proof of its intended benefit and preserved behavior. Work that a person reads uses the smallest complete proof and then stops; tests alone suffice when they establish correctness, and live acceptance testing runs only when needed. An unattended one-shot run instead checks every requirement that its request names. Every verification pass observes the current state and never accepts earlier results. After implementation, a claim about an external service, a dependency, or runtime behavior is checked again with a cheap probe against the real system when one is possible.
+Flywheel verifies each change, including a revised draft, with fresh proof of its intended benefit and preserved behavior. Ordinary checks stop at the smallest complete proof. Tests alone suffice when they establish correctness. When Persistent is active, and in unattended one-shot runs, Flywheel checks every named requirement and relevant combinations through normal entry points. Every verification pass observes the current state. After implementation, Flywheel checks claims about external services, dependencies, and runtime behavior again with a cheap probe against the real system when possible.
+
+## PI-AGENT-164: Persistent mode follows the task
+
+Each chat starts in Auto. The Persistent command reports the choice or sets Auto, On, or Off from the next model request. Clients show the choice. On requires deeper verification and pursuit of material improvements within scope. Off uses ordinary completion. Auto reassesses as work progresses. Interacting requirements, an alternative after failure, sustained monitoring, or a weakness in an open-ended result trigger deeper work. Auto names the gap in a progress update. The choice never changes model, effort, approvals, or interruption.
 
 ## PI-AGENT-102: Exhaustive QA observes every surface in every pass
 

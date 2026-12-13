@@ -289,6 +289,7 @@ describe("universal scoped notes assembly", () => {
     if (typeof assembled.systemPrompt !== "function") throw new Error("expected assembled prompt")
     const prompt = renderSystemPrompt(await assembled.systemPrompt(providerRuntime(surface).plannedAttempt, providerRuntime(surface).interactionProfile, []))
     expect(prompt).toContain("with the checkpoint tools")
+    expect(prompt.includes("Persistent: Auto")).toBe(purpose.kind === "interactive-chat")
     // The skill guidance follows the skill tool: chat and follow-up select no tools here, so they have none.
     expect(prompt.includes('a short "Relevant skills" section')).toBe(surface.tools.has("skill"))
   })

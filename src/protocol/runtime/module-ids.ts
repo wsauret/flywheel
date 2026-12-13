@@ -37,6 +37,7 @@ export const MODULE_IDS = [
   "learning",
   "mcp",
   "papercuts",
+  "persistent-mode",
   "project-notifications",
   "provider-anthropic-api",
   "provider-chatgpt",

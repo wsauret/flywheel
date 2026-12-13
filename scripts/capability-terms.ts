@@ -83,6 +83,7 @@ export const CAPABILITY_PHRASES: CapabilityPhraseTable = {
   learning: { phrases: [/\b(?:to|in) memory\b/] },
   mcp: { phrases: [/\bMCP\b/], sources: ["src/orchestration/agent-runtime/mcp/mcp-result.ts", "src/orchestration/agent-runtime/mcp/mcp-stdio-client-transport.ts"] },
   papercuts: { phrases: [] },
+  "persistent-mode": { phrases: [/\bPersistent(?: mode| instructions|: Auto|: On)\b/, /(?:^|[\s`(])\/persistent\b/] },
   "provider-claude-agent-sdk": { phrases: [] },
   recall: { phrases: [/\brecall ids?\b/i], guards: ["recallAvailable"], sources: [`${TOOLS}/sessions/recall.ts`] },
   skills: { phrases: [], sources: [`${TOOLS}/definitions/skill.ts`] },
