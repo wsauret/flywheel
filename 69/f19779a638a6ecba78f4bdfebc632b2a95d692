@@ -1,0 +1,22 @@
+src/tui/hooks/overlays/create-modals.tsx
+  h_4b47e9e4a8b456 294
+src/tui/hooks/overlays/modals/use-theme-modal.ts
+  h_4b47e9e4a8b456 44,64,75,96
+src/tui/modals/theme-modal.tsx
+  h_4b47e9e4a8b456 21,33
+tests/unit/tui/modals/theme-modal-layout.test.tsx
+  h_4b47e9e4a8b456 9-13,16,18,21-31,33-41
+tests/unit/tui/modals/theme-modal.test.ts
+  h_4b47e9e4a8b456 133-136
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "69f19779a638a6ecba78f4bdfebc632b2a95d692",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
