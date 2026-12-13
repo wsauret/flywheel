@@ -8,6 +8,7 @@ import { codedRolePreference, reachableRoleModelDefaults, roleModelDefault, sele
 import { resolveCapturedRole, resolveRoles } from "../../../../../src/orchestration/config/models/role-resolution.js";
 import { installedConfigSchema } from "../../../../../src/orchestration/config/schema/schema.js";
 import { tierOptions, withTempDir } from "../_config-models-fixtures.js";
+import { combinedModelsDevProviders, modelsDevDocument } from "../../../../helpers/model-catalog-fixtures.js";
 import { roleCapture } from "../../../../helpers/role-capture.js";
 
 const allProviders = new Map<ModelFamily, ReadonlySet<string>>([
@@ -87,20 +88,44 @@ describe("role model defaults", () => {
     const noCandidates = new Map<ModelFamily, ReadonlySet<string>>([
       ["openai", new Set(["gpt-5.5", "gpt-5.4", "gpt-5-mini"])],
     ]);
-    const roles = await resolveRoles(config, noCandidates, tierOptions);
-    expect(roles.get("explorer")).toMatchObject({ model: "gpt-5.4", effort: "medium" });
-    expect(roles.get("reviewer")).toMatchObject({ model: "gpt-5.4", effort: "high" });
-    // Quality stores the mid tier at xhigh; the fixture tier model supports at most high, so the effort clamps.
-    expect(roles.get("reviewer-quality")).toMatchObject({ model: "gpt-5.4", effort: "high" });
-    expect(roles.get("reviewer-elegance")).toMatchObject({ model: "gpt-5.4", effort: "medium" });
-    expect(roles.get("reviewer-mechanism")).toMatchObject({ model: "gpt-5.4", effort: "medium" });
-    expect(roles.get("implementer")).toMatchObject({ model: "gpt-5.4", effort: "high" });
-    expect(roles.get("ship")).toMatchObject({ model: "gpt-5.4", effort: "low" });
-    expect(roles.get("reviewer-design")).toMatchObject({ model: "gpt-5.5", effort: "medium" });
-    expect(roles.get("workflow-agent")).toMatchObject({ model: "gpt-5.5", effort: "medium" });
-    expect(roles.get("chat")).toMatchObject({ model: "gpt-5.5", effort: "medium" });
-    expect(roles.get("advisor")).toMatchObject({ model: "gpt-5.4", effort: "high" });
-    expect(roles.get("learning-review")).toMatchObject({ model: "gpt-5.4", effort: "high" });
+    await withTempDir(async (userDataRoot) => {
+      // tierOptions prices the reachable models. The account catalog prices each unavailable first preference.
+      const snapshot = combinedModelsDevProviders({
+        ...modelsDevDocument(),
+        openai: {
+          name: "OpenAI",
+          models: {
+            "gpt-6.3-astra": { id: "gpt-6.3-astra", cost: { input: 5, output: 30 } },
+            "gpt-6.2-sol": { id: "gpt-6.2-sol", cost: { input: 2, output: 10 } },
+            "gpt-6-luna": { id: "gpt-6-luna", cost: { input: 0.5, output: 2 } },
+          },
+        },
+        anthropic: {
+          name: "Anthropic",
+          models: { "claude-fable-5.2": { id: "claude-fable-5.2", cost: { input: 5, output: 25 } } },
+        },
+        google: {
+          name: "Google",
+          models: { "gemini-4-carbon": { id: "gemini-4-carbon", cost: { input: 2, output: 10 } } },
+        },
+      });
+      await Bun.write(modelsSnapshotFile(userDataRoot), JSON.stringify(snapshot));
+
+      const roles = await resolveRoles(config, noCandidates, { ...tierOptions, userDataRoot });
+      expect(roles.get("explorer")).toMatchObject({ model: "gpt-5.4", effort: "medium" });
+      expect(roles.get("reviewer")).toMatchObject({ model: "gpt-5.4", effort: "high" });
+      // Quality stores the mid tier at xhigh; the fixture tier model supports at most high, so the effort clamps.
+      expect(roles.get("reviewer-quality")).toMatchObject({ model: "gpt-5.4", effort: "high" });
+      expect(roles.get("reviewer-elegance")).toMatchObject({ model: "gpt-5.4", effort: "medium" });
+      expect(roles.get("reviewer-mechanism")).toMatchObject({ model: "gpt-5.4", effort: "medium" });
+      expect(roles.get("implementer")).toMatchObject({ model: "gpt-5.4", effort: "high" });
+      expect(roles.get("ship")).toMatchObject({ model: "gpt-5.4", effort: "low" });
+      expect(roles.get("reviewer-design")).toMatchObject({ model: "gpt-5.5", effort: "medium" });
+      expect(roles.get("workflow-agent")).toMatchObject({ model: "gpt-5.5", effort: "medium" });
+      expect(roles.get("chat")).toMatchObject({ model: "gpt-5.5", effort: "medium" });
+      expect(roles.get("advisor")).toMatchObject({ model: "gpt-5.4", effort: "high" });
+      expect(roles.get("learning-review")).toMatchObject({ model: "gpt-5.4", effort: "high" });
+    });
   });
 
   it("prices a coded model from the bundled document when the admitted archive has no row for it", async () => {
