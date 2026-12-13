@@ -1,0 +1,24 @@
+AGENTS.md
+  h_4b47e9e4a8b456 130-131
+package.json
+  h_4b47e9e4a8b456 105
+scripts/readiness.ts
+  h_4b47e9e4a8b456 299,336
+scripts/role-model-freshness.ts
+  h_4b47e9e4a8b456 1-64
+tests/unit/scripts/readiness.test.ts
+  h_4b47e9e4a8b456 163,197,314-326
+tests/unit/scripts/role-model-freshness.test.ts
+  h_4b47e9e4a8b456 1-41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "2c164676e66a970c10b9a8e84abc38f7e478221a",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
