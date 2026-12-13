@@ -1,0 +1,18 @@
+scripts/regenerate-output-seam-corpus.ts
+  h_4b47e9e4a8b456 327-328,330-332,438
+tests/fixtures/output-seam-corpus/corpus.json
+  h_4b47e9e4a8b456 3802,3817,3838,3853,3868,3888,3902,3922,3960,3980,6570,6584,6598,6618,6639,6654,6668,6682,6696,31414,31429,31444,31459,31534,31549,31564,31579,31594,31614
+tests/integration/output-seam-corpus.test.ts
+  h_4b47e9e4a8b456 77,277
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "1c6342941ac4176455f13cfe797abe01f0bd6211",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
