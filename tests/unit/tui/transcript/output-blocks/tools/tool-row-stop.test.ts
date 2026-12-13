@@ -73,7 +73,7 @@ it.each(["standalone", "grouped"] as const)("keeps %s background Stop live throu
     await result.renderOnce()
     expect(result.captureCharFrame()).not.toContain("stop")
     expect(result.captureCharFrame()).toMatch(/^•/m)
-    if (kind === "grouped") expect(result.captureCharFrame()).toContain("Ran a command ▾")
+    if (kind === "grouped") expect(result.captureCharFrame()).toContain("• Bash dbt build --target sandbox")
   } finally {
     result.renderer.destroy()
   }

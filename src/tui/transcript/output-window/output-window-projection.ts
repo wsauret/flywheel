@@ -1,32 +1,34 @@
 import type { FrontendOutputBlock } from "../../../protocol/runtime/app-service-types.js"
 import { blockEntryKeys, blockIdentity } from "../../../protocol/transcript/block-identity.js"
-import { closesToolStretch, type TranscriptRow } from "../../../protocol/client/chat/transcript/transcript-model.js"
+import { closesToolStretch } from "../../../protocol/client/chat/transcript/transcript-model.js"
+import { foldReadRuns, readRowLabel } from "../../../protocol/client/chat/transcript/tool-run-category.js"
+import type { FindMatcher } from "../../../protocol/transcript/transcript-find.js"
+import type { FindTarget } from "../../context/find/find-highlight.js"
 import type { TranscriptSnapshot } from "../transcript-store/output-transcript-cache-types.js"
 import { terminalTranscript, type PresentedTerminalRow, type TerminalTranscript } from "../output-blocks/visible-output-blocks.js"
 
-/** Every render transform OutputWindow needs, computed in one O(window) pass over
- *  the hydrated window's blocks: the shared transcript fold decides the rows and
- *  the terminal presentation splits each stretch of tool work into runs. The
- *  cache owns only navigation metadata, so grouping, pending, and divider
- *  derivation happens here, scoped to the window, and a slice is
- *  seeded with its predecessor so it projects identically to the full
- *  transcript. */
-export interface TranscriptWindowProjection {
-  /** The grouped, visible blocks of the window (tool runs collapsed, hidden
-   *  thinking filtered). The rows OutputWindow mounts. */
-  readonly timelineBlocks: readonly PresentedTerminalRow[]
-  /** Parallel boolean[] of implicit dividers before each timeline row,
-   *  precomputed once (O(window)) so <Index> children read flags[i] not a per-row
-   *  scan. */
-  readonly hasBoundaryBefore: readonly boolean[]
-  /** Absolute source block index for each mounted timeline row. Grouped tools and
-   *  hidden thinking mean this is not equivalent to window.start + rowIndex. */
-  readonly timelineBlockIndices: readonly number[]
-  /** Source blocks represented by no mounted row in this projection. The height
-   *  index records them as zero rows so spacer math tracks rendered output. */
-  readonly zeroHeightBlockIndices: readonly number[]
-  /** Pending (queued) user messages, pinned as an overlay below the timeline. */
-  readonly pendingBlocks: TerminalTranscript["pendingBlocks"]
+/** The shared projection already carries every index the viewport needs. */
+export type TranscriptWindowProjection = TerminalTranscript
+
+/** The runtime counts matches per call. A merged read has one tool name and
+ *  one mounted text, so a hit in a later file follows the earlier labels. */
+export function visibleFindTarget(row: PresentedTerminalRow, target: FindTarget, match: FindMatcher | undefined): FindTarget {
+  if (row.kind !== "toolRun" || !match) return target
+  for (const compact of foldReadRuns(row.children)) {
+    if (compact.kind !== "readRun") continue
+    let preceding = 0
+    for (const member of compact.members) {
+      const label = readRowLabel(member)
+      if (blockIdentity(member) === target.blockId) {
+        const names = match(compact.presentation.name).length
+        const occurrence = target.occurrence < names ? target.occurrence : target.occurrence + preceding
+        return { blockId: compact.id, occurrence }
+      }
+      preceding += match(label).length
+      if (member.status === "error") preceding += match(member.errorMessage).length
+    }
+  }
+  return target
 }
 
 /** Resolve an entry (a chat entry or a tool use) to the first mounted row that
@@ -49,27 +51,13 @@ export function targetTimelineRow(
 
 const EMPTY: TranscriptWindowProjection = {
   timelineBlocks: [],
-  hasBoundaryBefore: [],
   timelineBlockIndices: [],
   zeroHeightBlockIndices: [],
   pendingBlocks: [],
 }
 
-/** The composable unit: fold and present ONE contiguous slice of the window.
- *  `sliceStart` is the slice's offset inside the window's block list; the
- *  predecessor row seeds the shared fold exactly as a whole-window pass would
- *  have seen it, so a prefix projection
- *  concatenated with a suffix projection equals the whole-window projection
- *  whenever the seam never splits a stretch of tool work. */
-interface SliceProjection {
-  readonly timelineBlocks: PresentedTerminalRow[]
-  readonly hasBoundaryBefore: boolean[]
-  readonly timelineBlockIndices: number[]
-  readonly zeroHeightBlockIndices: number[]
-  readonly pendingBlocks: (PresentedTerminalRow & { kind: "userMessage" })[]
-  /** The last row the fold produced: the boundary predecessor of the next slice. */
-  lastRow: TranscriptRow | null
-}
+/** The cache appends to the settled prefix, so it owns mutable arrays. */
+type SliceProjection = { [K in keyof TerminalTranscript]: TerminalTranscript[K][number][] }
 
 function projectSlice(
   blocks: readonly FrontendOutputBlock[],
@@ -77,32 +65,28 @@ function projectSlice(
   sliceEnd: number,
   windowStart: number,
   showThinking: boolean | undefined,
-  predecessorRow: TranscriptRow | null,
+  keptKeys: ReadonlySet<string>,
 ): SliceProjection {
-  const terminal = terminalTranscript(blocks.slice(sliceStart, sliceEnd), showThinking, { startBlockIndex: windowStart + sliceStart, predecessorRow })
-  const { model } = terminal
+  const terminal = terminalTranscript(blocks.slice(sliceStart, sliceEnd), showThinking, { startBlockIndex: windowStart + sliceStart, keptKeys })
   return {
     timelineBlocks: [...terminal.timelineBlocks],
-    hasBoundaryBefore: [...terminal.hasBoundaryBefore],
     timelineBlockIndices: [...terminal.timelineBlockIndices],
     // Sorted per slice: slices cover disjoint ascending ranges, so slice-wise
     // concatenation stays globally sorted and prefix+suffix equals one pass.
     zeroHeightBlockIndices: [...terminal.zeroHeightBlockIndices],
     pendingBlocks: [...terminal.pendingBlocks],
-    lastRow: model.rows.at(-1) ?? predecessorRow,
   }
 }
 
 /** The settled prefix ends after the SECOND-to-last block that closes a stretch
  *  of tool work: the last one can still be a streaming block (its replacement
  *  would only invalidate the cache), and everything after it - the open stretch
- *  and the live tail - is volatile by definition. Thoughts never close a
- *  stretch, so the seam never falls on one. */
-function settledPrefixLength(blocks: readonly FrontendOutputBlock[]): number {
+ *  and the live tail - is volatile by definition. */
+function settledPrefixLength(blocks: readonly FrontendOutputBlock[], showThinking: boolean | undefined): number {
   let terminators = 0
   for (let i = blocks.length - 1; i >= 0; i -= 1) {
     // SAFETY: i ranges in [0, blocks.length).
-    if (!closesToolStretch(blocks[i]!)) continue
+    if (!closesToolStretch(blocks[i]!, showThinking)) continue
     terminators += 1
     if (terminators === 2) return i + 1
   }
@@ -141,9 +125,14 @@ export function createTranscriptWindowProjector(): (snapshot: TranscriptSnapshot
     if (!snapshot) { cached = null; last = null; return EMPTY }
     const blocks: readonly FrontendOutputBlock[] = snapshot.blocks
     const windowStart = snapshot.window.startBlockIndex ?? 0
-    const boundary = settledPrefixLength(blocks)
+    const boundary = settledPrefixLength(blocks, showThinking)
 
-    if (!prefixValid(blocks, windowStart, snapshot.seedEpoch, showThinking)) {
+    // Only a rebuilt prefix can change the membership of its groups. A
+    // streaming flush needs the keys of the previous volatile suffix alone.
+    const reuse = prefixValid(blocks, windowStart, snapshot.seedEpoch, showThinking)
+    const prior = reuse ? last?.suffix : last?.result
+    const keptKeys = new Set(prior?.timelineBlocks.flatMap(row => row.kind === "toolRun" ? [row.id] : []))
+    if (!reuse) {
       prefixEpoch += 1
       cached = boundary > 0
         ? {
@@ -151,24 +140,22 @@ export function createTranscriptWindowProjector(): (snapshot: TranscriptSnapshot
           windowStart,
           seedEpoch: snapshot.seedEpoch,
           prefixBlocks: blocks.slice(0, boundary),
-          prefix: projectSlice(blocks, 0, boundary, windowStart, showThinking, null),
+          prefix: projectSlice(blocks, 0, boundary, windowStart, showThinking, keptKeys),
         }
         : null
     } else if (cached && boundary > cached.prefixBlocks.length) {
       const from = cached.prefixBlocks.length
-      const extension = projectSlice(blocks, from, boundary, windowStart, showThinking, cached.prefix.lastRow)
+      const extension = projectSlice(blocks, from, boundary, windowStart, showThinking, keptKeys)
       cached.prefix.timelineBlocks.push(...extension.timelineBlocks)
-      cached.prefix.hasBoundaryBefore.push(...extension.hasBoundaryBefore)
       cached.prefix.timelineBlockIndices.push(...extension.timelineBlockIndices)
       cached.prefix.zeroHeightBlockIndices.push(...extension.zeroHeightBlockIndices)
       cached.prefix.pendingBlocks.push(...extension.pendingBlocks)
-      cached.prefix.lastRow = extension.lastRow
       cached.prefixBlocks.push(...blocks.slice(from, boundary))
     }
 
     const prefix = cached?.prefix
     const from = cached?.prefixBlocks.length ?? 0
-    const suffix = projectSlice(blocks, from, blocks.length, windowStart, showThinking, prefix?.lastRow ?? null)
+    const suffix = projectSlice(blocks, from, blocks.length, windowStart, showThinking, keptKeys)
     const previous = last !== null && last.prefixEpoch === prefixEpoch && last.prefixLength === from ? last : null
     const field = <K extends keyof TranscriptWindowProjection>(key: K): TranscriptWindowProjection[K] => {
       if (previous && sameItems(previous.suffix[key], suffix[key])) return previous.result[key]
@@ -178,7 +165,6 @@ export function createTranscriptWindowProjector(): (snapshot: TranscriptSnapshot
     }
     const result: TranscriptWindowProjection = {
       timelineBlocks: field("timelineBlocks"),
-      hasBoundaryBefore: field("hasBoundaryBefore"),
       timelineBlockIndices: field("timelineBlockIndices"),
       zeroHeightBlockIndices: field("zeroHeightBlockIndices"),
       pendingBlocks: field("pendingBlocks"),

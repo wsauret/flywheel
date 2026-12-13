@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test"
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../../src/protocol/runtime/app-service-types.js"
 import type { TranscriptSnapshot } from "../../../../../src/tui/transcript/transcript-store/output-transcript-cache-types.js"
 import { createTranscriptWindowProjector, targetTimelineRow } from "../../../../../src/tui/transcript/output-window/output-window-projection.js"
+import { toolRunDisclosureKey, visibleBlockIdentity } from "../../../../../src/tui/transcript/output-blocks/visible-output-blocks.js"
 
 function text(id: string, content: string, timestamp = 1): FrontendOutputBlock {
   return { kind: "text", id, content, timestamp }
@@ -114,11 +115,10 @@ describe("createTranscriptWindowProjector (transcript prefix cache)", () => {
     const streamed = [...blocks.slice(0, -1), text("t3", "streaming", 400)]
     const first = project(snapshotOf(streamed), false)
     const second = project(snapshotOf([...streamed.slice(0, -1), text("t3", "streaming more", 400)]), false)
-    // The live tail's text moved, so its row object differs, but every index,
-    // flag and pending list is the same instance the caches key on.
+    // The live tail's text moved, so its row object differs, but every index
+    // and pending list is the same instance the caches key on.
     expect(second.zeroHeightBlockIndices).toBe(first.zeroHeightBlockIndices)
     expect(second.timelineBlockIndices).toBe(first.timelineBlockIndices)
-    expect(second.hasBoundaryBefore).toBe(first.hasBoundaryBefore)
     expect(second.pendingBlocks).toBe(first.pendingBlocks)
     expect(second.timelineBlocks).not.toBe(first.timelineBlocks)
     expect(before.zeroHeightBlockIndices).not.toBe(first.zeroHeightBlockIndices)
@@ -134,7 +134,7 @@ describe("createTranscriptWindowProjector (transcript prefix cache)", () => {
     expect(second.pendingBlocks).toHaveLength(first.pendingBlocks.length + 1)
   })
 
-  it("keeps only narration dividers across cache growth and implementer dispatches", () => {
+  it("keeps the groups on either side of visible thoughts distinct across cache growth", () => {
     const project = createTranscriptWindowProjector()
     const initial = [
       agent("phase-1", "implementer"),
@@ -142,25 +142,20 @@ describe("createTranscriptWindowProjector (transcript prefix cache)", () => {
       agent("review", "reviewer-code-quality"),
       tool("parent-check", 100),
     ]
-    expect(project(snapshotOf(initial), false)).toEqual(createTranscriptWindowProjector()(snapshotOf(initial), false))
+    expect(project(snapshotOf(initial), true)).toEqual(createTranscriptWindowProjector()(snapshotOf(initial), true))
 
     const grown = [
       ...initial,
-      agent("phase-2", "implementer"),
+      { kind: "thinking", id: "th", status: "completed", timestamp: 150, content: "reasoning" } as const,
       tool("parent-review", 200),
       text("narration", "parent narration", 300),
       agent("phase-3", "implementer", "active"),
       text("tail", "tail", 400),
     ]
-    const incremental = project(snapshotOf(grown), false)
-    expect(incremental).toEqual(createTranscriptWindowProjector()(snapshotOf(grown), false))
-
-    const phaseTwoIndex = incremental.timelineBlocks.findIndex((block) => block.kind === "agentGroup" && block.id === "phase-2")
-    const narrationIndex = incremental.timelineBlocks.findIndex((block) => block.kind === "text" && block.id === "narration")
-    const phaseThreeIndex = incremental.timelineBlocks.findIndex((block) => block.kind === "agentGroup" && block.id === "phase-3")
-    expect(incremental.hasBoundaryBefore[phaseTwoIndex]).toBe(false)
-    expect(incremental.hasBoundaryBefore[narrationIndex]).toBe(true)
-    expect(incremental.hasBoundaryBefore[phaseThreeIndex]).toBe(false)
+    const incremental = project(snapshotOf(grown), true)
+    expect(incremental).toEqual(createTranscriptWindowProjector()(snapshotOf(grown), true))
+    expect(incremental.timelineBlocks.slice(3, 7).map(block => block.kind)).toEqual(["toolRun", "thinking", "toolRun", "text"])
+    expect(project(snapshotOf(grown), false).timelineBlocks.slice(3, 5).map(block => block.kind)).toEqual(["toolRun", "text"])
   })
 
   it("a replaced prefix block object drops the cache and re-projects correctly", () => {
@@ -196,7 +191,6 @@ describe("createTranscriptWindowProjector (transcript prefix cache)", () => {
     expect(after.pendingBlocks).toHaveLength(0)
     const deliveredIndex = after.timelineBlocks.findIndex((block) => block.kind === "userMessage" && block.id === "q1")
     expect(deliveredIndex).toBeGreaterThan(-1)
-    expect(after.hasBoundaryBefore[deliveredIndex]).toBe(false)
   })
 
   it("a window-origin change (older prepend) drops the cache", () => {
@@ -206,6 +200,24 @@ describe("createTranscriptWindowProjector (transcript prefix cache)", () => {
     const prepended = [text("p0", "older page", 50), ...blocks]
     const result = project(snapshotOf(prepended, 1, 9), false)
     expect(result).toEqual(createTranscriptWindowProjector()(snapshotOf(prepended, 1, 9), false))
+  })
+
+  it("keeps the open group's key when older scripts and calls join, even after it enters the settled prefix", () => {
+    const project = createTranscriptWindowProjector()
+    const calls = [tool("child", 3), tool("last", 4), text("answer", "Done", 5)]
+    const script = { ...tool("script", 2), name: "code", action: undefined }
+    const paged = [tool("older", 1), script, ...calls]
+    const keys = (blocks: FrontendOutputBlock[], start: number, index: number) => {
+      const view = project(snapshotOf(blocks, 1, start), false)
+      const row = view.timelineBlocks[0]
+      if (row?.kind !== "toolRun") throw new Error("expected the visible group")
+      expect(view.timelineBlockIndices[0]).toBe(index)
+      return [visibleBlockIdentity(row), toolRunDisclosureKey(row)]
+    }
+    const original = keys(calls, 2, 2)
+    expect(keys([script, ...calls], 1, 2)).toEqual(original)
+    expect(keys(paged, 0, 0)).toEqual(original)
+    expect(keys([...paged, text("next", "Next", 6)], 0, 0)).toEqual(original)
   })
 
   it("closes a tool run across the prefix seam", () => {

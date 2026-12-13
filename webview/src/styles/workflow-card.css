@@ -196,7 +196,6 @@ button:is(.workflow-card-phase, .workflow-card-agent):focus-visible { outline: 1
   .subagent-head > .disclosure { flex-basis: auto; overflow: hidden; }
   .subagent-head .subagent-header-wrap { flex-wrap: nowrap; }
   .subagent-head .subagent-header-goal { max-width: max(0px, calc(100% - var(--subagent-identity-width))); }
-  .subagent-head .subagent-header-model { flex-shrink: 1; }
   .agent-group-head:has(.card-actions-overlay) > .disclosure { padding-right: calc(var(--card-action-size) + var(--fw-s5)); }
   .workflow-head .workflow-summary { display: grid; grid-template-columns: minmax(5ch, 1fr) minmax(0, max-content); }
   .workflow-head .workflow-header-parts { display: flex; min-width: 0; white-space: nowrap; }

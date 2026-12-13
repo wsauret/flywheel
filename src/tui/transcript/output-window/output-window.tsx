@@ -9,7 +9,8 @@ import { ShimmerText } from "@tui/components/activity/shimmer-text"
 import { Spinner } from "@tui/components/activity/spinner"
 import { ScrollPreserveProvider } from "@tui/context/transcript/scroll-preserve.js"
 import { RowWidthProvider } from "@tui/context/transcript/row-width.js"
-import { TranscriptViewportHeightProvider, WatchVisibilityContext } from "@tui/context/transcript/transcript-viewport.js"
+import { TranscriptViewportHeightProvider, WatchFindContext, WatchVisibilityContext } from "@tui/context/transcript/transcript-viewport.js"
+import { watchRowView, type StretchNotice } from "../../../protocol/transcript/notice-rows.js"
 import { ImageClipBottomProvider } from "@tui/context/attachment-images.js"
 import { BlockDisclosureProvider } from "@tui/context/transcript/block-disclosure.js"
 import { LandingTargetProvider } from "@tui/context/transcript/landing-highlight.js"
@@ -31,7 +32,7 @@ import type { RowProcessControls } from "../output-blocks/stop-affordance.js"
 import { toolRunDisclosureKey } from "../output-blocks/visible-output-blocks.js"
 import { toolRowBody } from "../output-blocks/tools/tool-row-body.js"
 import { createOutputWindowRenderDiagnostics } from "./output-window-diagnostics.js"
-import { createTranscriptWindowProjector, targetTimelineRow, type TranscriptWindowProjection } from "./output-window-projection.js"
+import { createTranscriptWindowProjector, targetTimelineRow, visibleFindTarget, type TranscriptWindowProjection } from "./output-window-projection.js"
 import { TranscriptViewport } from "./output-window-viewport.js"
 import { createMountedRowRegistry, createSlotSignal, type EdgeDirection, type TranscriptLayoutSlot } from "./output-window-scroll.js"
 import { SessionIntroBlock, type SessionIntroProps } from "../welcome-notice.js"
@@ -112,7 +113,7 @@ export function OutputWindow(props: OutputWindowProps) {
   const snapshot = createMemo<TranscriptSnapshot | undefined>(() => transcript.visibleRange())
   const atTopOfHistory = () => atTranscriptHead(snapshot())
   const showIntro = () => atTopOfHistory() && props.sessionIntro.sessionKind() === "chat"
-  // Cache the settled prefix's classify/group/flag output; each streaming flush
+  // Cache the settled prefix's rows; each streaming flush
   // re-projects only the volatile suffix.
   const projectWindow = createTranscriptWindowProjector()
   const projection = createMemo<TranscriptWindowProjection>(() => {
@@ -258,21 +259,24 @@ export function OutputWindow(props: OutputWindowProps) {
     const target = untrack(() => targetTimelineRow(projection(), entryId))
     if (!target) return
     const { row, blockIndex } = target
+    const member = row.kind === "toolRun" ? row.children.find(child => child.id === entryId) : undefined
     if (row.kind === "toolRun") transcript.setDisclosure(toolRunDisclosureKey(row), true)
-    const tool = row.kind === "toolRun" ? row.children.find(child => child.id === entryId) : row.kind === "tool" ? row : undefined
-    if (!tool?.watchCommand) return { blockIndex }
-    transcript.setDisclosure(toolRowBody(tool, {}).key, true)
+    const tool = row.kind === "tool" ? row : member
+    // A compact message or notice keeps its native identity but discloses
+    // its content through the same row as a command.
+    if (tool && (tool.watchCommand || member?.disclosureId)) transcript.setDisclosure(toolRowBody(tool, {}).key, true)
     return {
-      blockIndex,
-      focus: () => {
+      ...target,
+      focus: tool?.watchCommand ? () => {
         const header = mainScrollbox?.content.findDescendantById(`watch-row:${tool.id}`)
         return header && mountedRows.rowWithin(blockIndex, header)
-      },
+      } : undefined,
     }
   }
   let disposed = false
   onCleanup(() => { disposed = true })
-  function landOnMatch(landing: FindLanding): void {
+  const [watchHit, setWatchHit] = createSignal<StretchNotice>()
+  function landOnMatch(landing: FindLanding, delivery?: StretchNotice): void {
     const kind = landing.blockId.slice(0, landing.blockId.indexOf(":"))
     for (const facet of FIND_DISCLOSURE_FACETS.get(kind) ?? []) transcript.setDisclosure(`${landing.blockId}#${facet}`, true)
     const entryId = landing.blockId.slice(landing.blockId.indexOf(":") + 1)
@@ -283,17 +287,29 @@ export function OutputWindow(props: OutputWindowProps) {
       if (kind === "system") {
         const notice = snapshot()?.blocks.find(block => blockIdentity(block) === landing.blockId)
         if (notice?.kind === "system" && notice.watch?.toolUseId !== undefined) {
-          landOnMatch({ ...landing, blockId: `tool:${notice.watch.toolUseId}` })
+          landOnMatch({ ...landing, blockId: `tool:${notice.watch.toolUseId}` }, notice)
           return
         }
       }
       const target = revealTimelineRow(entryId)
       if (!target) return
       const { blockIndex, focus } = target
+      const match = props.find?.matcher()
+      let visible = visibleFindTarget(target.row, landing, match)
+      if (delivery?.watch && match) {
+        // Find indexes the notice's header before its lines. Only the lines
+        // keep their own text scope inside the disclosed command.
+        const { label, counts, ending } = watchRowView({ watch: delivery.watch, message: delivery.message }, true)
+        const occurrence = landing.occurrence - match([label, counts, ending].filter(Boolean).join("\n")).length
+        if (occurrence >= 0) {
+          setWatchHit(delivery)
+          visible = { blockId: blockIdentity(delivery), occurrence }
+        }
+      }
       findBlockIndex = blockIndex
       scroll.toBlock(blockIndex, () => {
-        const spot = findHighlight.locate(landing)
-        setFindMark(spot === undefined ? entryId : undefined)
+        const spot = findHighlight.locate(visible)
+        setFindMark(spot === undefined ? visible.blockId.slice(visible.blockId.indexOf(":") + 1) : undefined)
         return spot === undefined ? focus?.() : findRow(blockIndex, spot)
       })
     }).catch(() => {})
@@ -301,6 +317,7 @@ export function OutputWindow(props: OutputWindowProps) {
   createEffect(on(() => props.find?.landing(), (landing) => {
     findBlockIndex = undefined
     setFindMark(undefined)
+    setWatchHit(undefined)
     if (landing === undefined) {
       findHighlight.clear()
       return
@@ -338,6 +355,7 @@ export function OutputWindow(props: OutputWindowProps) {
   const seeded = () => snapshotSeeded(snapshot())
   return (
     <BlockDisclosureProvider value={transcript}>
+    <WatchFindContext.Provider value={watchHit}>
     <WatchVisibilityContext.Provider value={paintedWatch}>
     <RowWidthProvider value={{ width: rowWidth, report: setRowWidth }}>
     <ScrollPreserveProvider value={scroll.preserveScroll}>
@@ -405,6 +423,7 @@ export function OutputWindow(props: OutputWindowProps) {
             <TranscriptViewport
               snapshot={snapshot}
               projection={projection}
+              tailCanGrow={props.running && !snapshot()?.window.hasAfter}
               heightIndexRecord={scroll.heightIndexRecord}
               viewport={scroll.viewport}
               transcript={transcript}
@@ -491,6 +510,7 @@ export function OutputWindow(props: OutputWindowProps) {
     </ScrollPreserveProvider>
     </RowWidthProvider>
     </WatchVisibilityContext.Provider>
+    </WatchFindContext.Provider>
     </BlockDisclosureProvider>
   )
 }

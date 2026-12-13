@@ -55,9 +55,10 @@ export function BlockFrame(props: BlockFrameProps) {
         {props.children}
       </box>
       {props.active?.() ? (
-        <Spinner color={theme.textSubtle} isActive={props.active} width={BLOCK_GUTTER_WIDTH} />
+        <Spinner color={theme.success} isActive={props.active} width={BLOCK_GUTTER_WIDTH} />
       ) : (
-        <text width={BLOCK_GUTTER_WIDTH} flexShrink={0} fg={theme.textSubtle} overflow="hidden" wrapMode="none" ref={(el: TextRenderable) => { allowSelectionStartWithoutContent(el) }}>{BLOCK_DOT}</text>
+        // A row mounted during a jump paints before OpenTUI composes text children.
+        <text content={BLOCK_DOT} width={BLOCK_GUTTER_WIDTH} flexShrink={0} fg={theme.textSubtle} overflow="hidden" wrapMode="none" ref={(el: TextRenderable) => { allowSelectionStartWithoutContent(el) }} />
       )}
     </box>
   )

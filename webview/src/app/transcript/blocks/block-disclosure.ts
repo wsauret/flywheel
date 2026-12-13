@@ -1,6 +1,8 @@
 import { type Accessor, createSignal } from "solid-js"
 
 import type { FileDiffFile } from "../../../../../src/protocol/client/chat/transcript/file-change-body.js"
+import { blockIdentity } from "../../../../../src/protocol/transcript/block-identity.js"
+import { toolGroupKeys, type TranscriptViewRow } from "../../../client/session/residents/tool-runs.js"
 
 interface BlockDisclosureState {
   readonly open: boolean
@@ -8,15 +10,8 @@ interface BlockDisclosureState {
   readonly chosen: boolean
 }
 
-/** Which rows and which files inside them a person has opened or closed. Only
- *  a person's choices land here, and each one is absolute: a row arrives
- *  collapsed and nothing in the client opens one on its own. The one arrival
- *  that is not collapsed is a finished turn whose work the window opened
- *  inside, which the reader has already seen; its fold arrives open, and a
- *  person's close holds against that arrival. The one carried choice is a
- *  command row the reader holds open when it becomes an edit card, whose
- *  output fold opens with it. A reload onto a new client build hands those
- *  choices back, and nothing else. */
+/** A reader's choices survive a reload. Without a choice a finished turn
+ *  starts open, a growing group previews its calls and a tool starts closed. */
 export interface BlockDisclosure {
   state(sessionId: string, blockId: string): Accessor<BlockDisclosureState>
   setOpen(sessionId: string, blockId: string, open: boolean): void
@@ -31,6 +26,19 @@ export interface BlockDisclosure {
 }
 
 const initialState: BlockDisclosureState = { open: false, chosen: false }
+
+/** Reveal a landing one enclosing row at a time. Watch output has its own
+ *  key even when the command currently occupies a group by itself. */
+export function revealBlock(disclosure: BlockDisclosure, session: string, row: TranscriptViewRow, blockId: string): void {
+  const open = (id: string) => {
+    if (!disclosure.state(session, id)().open) disclosure.setOpen(session, id, true)
+  }
+  if (row.kind === "turnFold") return open(row.id)
+  if (row.kind === "toolGroup") open(disclosure.chosenKey(session, toolGroupKeys(row)) ?? row.id)
+  const block = row.kind === "toolGroup" ? row.members.find(member => blockIdentity(member) === blockId) : row
+  if (block?.kind === "tool" && block.watchCommand) open(blockId)
+  if (block?.kind === "system" && block.watch) open(`watch:${block.id}`)
+}
 
 /** Owns row disclosure and file choice for the lifetime of one transcript. */
 export function createBlockDisclosure(): BlockDisclosure {

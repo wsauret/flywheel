@@ -153,7 +153,7 @@ test("a running child card shows its reply wait, and a settled card does not", (
   } finally { mounted.dispose() }
 })
 
-test("a narrow header drops operations while keeping the model, persona, controls, and row time", () => {
+test("a shrinking header drops operations and then model without replacing the goal or controls", () => {
   const card = { ...group, totalToolCount: 3, totalTokens: 900 }
   const mounted = mountAgentGroup(card)
   const part = (kind: string) => mounted.elements().find(node => String(node.properties.class).split(" ").includes(`subagent-header-${kind}`))
@@ -162,13 +162,17 @@ test("a narrow header drops operations while keeping the model, persona, control
     return typeof classes === "object" && classes !== null && "subagent-header-dropped" in classes && classes["subagent-header-dropped"] === true
   }
   try {
-    const header = mounted.elements().find(node => String(node.properties.class).includes("subagent-header-parts"))
+    const header = part("parts")
     assert.ok(header)
+    const goal = part("goal")
+    const model = part("model")
+    const open = mounted.elements().find(node => node.properties.class === "agent-open")
+    assert.ok(goal && model && open)
     assert.match(mounted.text(), /Explorer · Inspect files · test high · 3 operations/)
     assert.doesNotMatch(mounted.text(), /tokens/)
     assert.equal(part("tokens"), undefined)
     assert.equal(mounted.elements().some(node => node.properties.class === "workflow-card-time"), false)
-    assert.equal(header.properties["style:--subagent-identity-width"], "160px", "the natural persona and model widths reserve identity space before controls")
+    assert.equal(header.properties["style:--subagent-identity-width"], "64px", "only the persona reserves space before controls")
     header.clientWidth = 440
     mounted.setBlock({ ...card, totalToolCount: 4 })
     assert.equal(dropped("operations"), false)
@@ -177,8 +181,25 @@ test("a narrow header drops operations while keeping the model, persona, control
     assert.equal(dropped("operations"), true)
     assert.equal(dropped("persona"), false)
     assert.equal(dropped("model"), false)
+    mounted.setBlock({ ...card, model: "longer test medium" })
+    assert.equal(dropped("model"), true)
+    assert.equal(dropped("operations"), true)
+    header.clientWidth = 160
+    mounted.setBlock({ ...card, totalToolCount: 6 })
+    assert.equal(dropped("model"), true)
+    assert.equal(dropped("operations"), true)
+    assert.equal(dropped("goal"), false)
+    assert.equal(dropped("persona"), false)
     assert.match(mounted.text(), /OpenCancel/)
     assert.match(mounted.text(), /2s/)
+    header.clientWidth = 500
+    mounted.setBlock({ ...card, model: "longer test medium", totalToolCount: 7 })
+    assert.equal(dropped("operations"), false)
+    assert.equal(dropped("model"), false)
+    assert.match(mounted.text(), /Inspect files · longer test medium · 7 operations/)
+    assert.equal(part("goal"), goal)
+    assert.equal(part("model"), model)
+    assert.ok(mounted.elements().includes(open))
   } finally { mounted.dispose() }
 })
 

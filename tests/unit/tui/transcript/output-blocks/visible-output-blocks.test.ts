@@ -25,7 +25,7 @@ const streaming = (name: string, timestamp: number, id: string, detail: string):
 const text = (content: string, timestamp: number): FrontendOutputBlock => ({ kind: "text", id: `text:${timestamp}`, content, timestamp })
 const thinking = (content: string, timestamp: number): FrontendOutputBlock => ({ kind: "thinking", id: `thinking:${timestamp}`, content, status: "completed", timestamp })
 
-const window = (startBlockIndex: number): TranscriptWindow => ({ startBlockIndex, predecessorRow: null })
+const window = (startBlockIndex: number): TranscriptWindow => ({ startBlockIndex })
 const rows = (blocks: readonly FrontendOutputBlock[], showThinking = false, at?: TranscriptWindow) => terminalTranscript(blocks, showThinking, at).timelineBlocks
 function run(row: VisibleBlock | undefined): ToolRun {
   if (row?.kind !== "toolRun") throw new Error("expected a tool run")
@@ -42,7 +42,6 @@ describe("terminal presentation: runs", () => {
     expect(result.timelineBlocks).toHaveLength(1)
     expect(run(result.timelineBlocks[0]).children.map(child => child.id)).toEqual(["bash-1", "received", "message_session-3", "bash-4"])
     expect(run(result.timelineBlocks[0]).children[1]).toMatchObject({ disclosureId: "userMessage:received", imageCount: 1, images })
-    expect(result.hasBoundaryBefore).toEqual([false])
     expect(result.timelineBlockIndices).toEqual([0])
     expect(result.zeroHeightBlockIndices).toEqual([1, 2, 3])
   })
@@ -97,6 +96,23 @@ describe("terminal presentation: runs", () => {
     expect(projected.zeroHeightBlockIndices).toEqual([1])
   })
 
+  it("gives a linked watch notice zero height inside a run and after a message", () => {
+    const event = {
+      kind: "system" as const, id: "watch:p:1", message: "first", timestamp: 1,
+      watch: { kind: "event" as const, processId: "p", toolUseId: "call", description: "tail log" },
+    }
+    const end = { ...event, id: "watch:p:end", message: "Stopped", watch: { ...event.watch, kind: "end" as const } }
+    const transcript = terminalTranscript([
+      { ...tool("bash", 0, { id: "call" }), watchCommand: { processId: "p", lineCount: 1, outcome: "Stopped" } },
+      event,
+      text("After", 2),
+      end,
+    ], false)
+    expect(transcript.timelineBlocks.map(block => block.kind)).toEqual(["toolRun", "text"])
+    expect(transcript.zeroHeightBlockIndices).toEqual([1, 3])
+    expect(run(rows([tool("bash", 0), event])[0]).children).toHaveLength(1)
+  })
+
   it("keeps watch notices in order and starts a new run after an edit or message", () => {
     const event: FrontendOutputBlock = { kind: "system", id: "watch:p:42", message: "ERROR one", timestamp: 2, watch: { processId: "p", description: "tail -f app.log", kind: "event" } }
     const ended: FrontendOutputBlock = { kind: "system", id: "watch:p:end", message: "The watched command exited with code 0 after 2m. It delivered 4 events.\npartial", timestamp: 3,
@@ -130,11 +146,11 @@ describe("terminal presentation: runs", () => {
     expect(rows([tool("bash", 1), papercut, tool("bash", 3)], undefined)).toMatchObject([{ kind: "toolRun", children: [{ id: "bash-1" }, papercut, { id: "bash-3" }] }])
   })
 
-  it("trails an interrupted script's blank carrier after the nested rows it produced and pauses the run", () => {
+  it("retains the interruption without showing the script as a tool", () => {
     const interrupted: FrontendToolEntry = { ...tool("code", 1), status: "interrupted" }
     const projected = rows([interrupted, tool("read", 2, { runCategoryOverride: "execute" })])
-    expect(run(projected[0]).children.map((child) => [child.name, child.status, child.presentation.detail])).toEqual([["read", "completed", "read"], ["code", "interrupted", ""]])
-    expect(run(rows([interrupted])[0])).toMatchObject({ status: "paused" })
+    expect(run(projected[0]).children.map(child => child.name)).toEqual(["read"])
+    expect(run(rows([interrupted])[0])).toMatchObject({ status: "paused", children: [] })
   })
 
 })
@@ -207,16 +223,14 @@ describe("terminal presentation preserves the shared model", () => {
     agent("phase-2", "active"), script, tool("mcp.call", 16, { runCategoryOverride: "execute" }), text("done", 17), user("follow-up", 18), user("q", 19, true),
   ]
   for (const showThinking of [false, true]) {
-    it(`shows every row and call of the model in order, with the same dividers (thinking ${showThinking ? "shown" : "hidden"})`, () => {
+    it(`shows every row and call of the model in order, at the same source indices (thinking ${showThinking ? "shown" : "hidden"})`, () => {
       const terminal = terminalTranscript(blocks, showThinking)
       const model = terminal.model
       const modelContent = model.rows.flatMap((row) => row.kind === "toolStretch" ? row.members.map(blockIdentity) : [blockIdentity(row)])
       const terminalContent = terminal.timelineBlocks.flatMap((row) => row.kind === "toolRun" ? row.children.map(blockIdentity) : [visibleBlockIdentity(row)])
       expect(terminalContent).toEqual(modelContent)
-      const modelDividers = model.rows.filter((_, i) => model.boundaryBefore[i]).map((row) => (row.kind === "toolStretch" ? row.id : blockIdentity(row)))
-      const terminalDividers = terminal.timelineBlocks.filter((_, i) => terminal.hasBoundaryBefore[i]).map(visibleBlockIdentity)
-      expect(terminalDividers).toEqual(modelDividers)
-      expect(terminalDividers).toEqual(["text:text:10", "text:text:13", "text:text:17"])
+      expect(terminal.timelineBlockIndices).toEqual(model.sourceBlockIndices)
+      expect(terminal.zeroHeightBlockIndices).toEqual(model.zeroHeightBlockIndices)
       // Every block the model hid stays hidden, and every call a run absorbed is accounted for once.
       expect(terminal.zeroHeightBlockIndices.length + terminal.timelineBlocks.length).toBe(blocks.length)
     })

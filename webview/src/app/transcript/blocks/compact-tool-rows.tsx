@@ -6,13 +6,16 @@ import { foldTranscript } from "../../../../../src/protocol/client/chat/transcri
 import { rowIdentity, stretchCalls } from "../../../client/session/residents/tool-runs.js"
 import { CompactToolRow } from "./compact-tool-row.js"
 
-/** A card's operations as compact rows with no process controls: the calls of
- *  every tool stretch in order, with consecutive reads folded into one row. */
+/** A card's operations without process controls. Standalone changes keep
+ *  their place and separate the read runs on either side. */
 export function CompactToolRows(props: {
   blocks: readonly FrontendOutputBlock[]
   onOpenFile?: (path: string, executionCwd: string | undefined) => void
   endOf?: (id: string) => number | undefined
 }) {
-  const rows = createMemo(() => foldReadRuns(foldTranscript(props.blocks, false).rows.flatMap(row => row.kind === "toolStretch" ? stretchCalls(row) : [])))
+  const rows = createMemo(() => foldTranscript(props.blocks, false).rows.flatMap(row => {
+    if (row.kind === "toolStretch") return foldReadRuns(stretchCalls(row))
+    return row.kind === "tool" ? [row] : []
+  }))
   return <Key each={rows()} by={rowIdentity}>{row => <CompactToolRow row={row()} onOpenFile={props.onOpenFile} endOf={props.endOf} />}</Key>
 }

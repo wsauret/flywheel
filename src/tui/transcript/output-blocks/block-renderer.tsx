@@ -28,6 +28,8 @@ export interface BlockRendererProps {
   showThinking?: boolean
   diffColors?: Accessor<DiffColorMode>
   historical?: boolean
+  /** Only a live window at the end of a running turn can gain calls. */
+  tailCanGrow?: boolean
   /** Fetch omitted bodies through the transcript owner, using durable block identity.
    * Image-bearing messages request their body on mount; diff-bearing blocks request it on disclosure. */
   onHydrateBody?: (blockId: string) => void
@@ -80,7 +82,7 @@ export function BlockRenderer(props: BlockRendererProps) {
             )}
           </Match>
           <Match when={props.block.kind === "toolRun" ? props.block : undefined}>
-            {(block) => <ToolRunBlock block={block()} streamingToolText={props.streamingToolText} onHydrateBody={props.onHydrateBody} processControls={props.processControls} />}
+            {(block) => <ToolRunBlock block={block()} tailCanGrow={props.tailCanGrow === true} streamingToolText={props.streamingToolText} onHydrateBody={props.onHydrateBody} processControls={props.processControls} />}
           </Match>
           <Match when={props.block.kind === "system" ? props.block : undefined}>
             {(block) => <SystemBlock block={block()} diffColors={props.diffColors} />}

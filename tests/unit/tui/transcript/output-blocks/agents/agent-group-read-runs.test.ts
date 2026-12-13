@@ -160,7 +160,8 @@ describe("AgentGroupBlock read runs", () => {
 
     expect(renderedRows(frame)).toHaveLength(1)
     expect(renderedRows(frame)[0]).not.toContain("7s")
-    expect(frame.split("\n").find((line) => line.includes("Explorer"))).toContain("gpt-6-astra high · 7s")
+    expect(frame.split("\n").find((line) => line.includes("Explorer"))).toContain("Explorer · Trace rendering · 7s")
+    expect(frame).not.toContain("gpt-6-astra")
     expect(displayWidth(renderedRows(frame)[0]?.trimEnd() ?? "")).toBe(48)
     expect(frame).not.toContain("command-1")
     expect(frame).toContain("command-6")

@@ -157,6 +157,50 @@ export function detachedDelta(delta: OutputDelta, view: TranscriptView, index: R
 
 export type WatchLineListener = (toolUseId: string, lineCount: number, added: number) => void
 
+export interface UnreadWatch {
+  readonly toolUseId: string
+  readonly newLines: number
+}
+
+/** The prompt reads the oldest unread watch. A visible header acknowledges
+ *  only the cumulative line count it showed, not a newer delivery. */
+export interface WatchReading {
+  first(): UnreadWatch | undefined
+  seen(toolUseId: string, lineCount: number): void
+}
+
+/** Feed one resident's live deliveries into `receive` and publish the head
+ *  of its unread queue to the client's signal. The first event can follow a
+ *  long history. Count that delivery alone, then use cumulative positions
+ *  to ignore repeats and stale paints. */
+export function createUnreadWatches(publish: (first: UnreadWatch | undefined) => void) {
+  const delivered = new Map<string, number>()
+  const pending = new Map<string, UnreadWatch>()
+
+  function update(toolUseId: string, newLines: number): void {
+    if (newLines > 0) pending.set(toolUseId, { toolUseId, newLines })
+    else pending.delete(toolUseId)
+    publish(pending.values().next().value)
+  }
+
+  return {
+    /** Iterate only unread commands, including those behind the prompt's first. */
+    unread: () => pending.values(),
+    receive(toolUseId: string, count: number, added: number) {
+      const previous = delivered.get(toolUseId) ?? count - added
+      if (count <= previous) return
+      delivered.set(toolUseId, count)
+      update(toolUseId, (pending.get(toolUseId)?.newLines ?? 0) + count - previous)
+    },
+    seen(toolUseId: string, count: number) {
+      const unread = pending.get(toolUseId)
+      if (!unread) return
+      const remaining = (delivered.get(toolUseId) ?? count) - count
+      if (remaining < unread.newLines) update(toolUseId, remaining)
+    },
+  }
+}
+
 /** Report live notices before a detached window filters them. A resync
  *  can replay the entire old tail, so only an insert or a new tail slot
  *  adds a notice. */

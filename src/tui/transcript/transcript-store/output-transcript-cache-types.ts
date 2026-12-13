@@ -5,7 +5,7 @@ import type { SessionNotice } from "../../../infra/substrate/events/session-noti
 import type { RuntimeTranscriptWindow } from "../../../protocol/transcript/transcript-protocol-types.js"
 import type { OutputView } from "../../../protocol/transcript/output-protocol-types.js"
 import type { OutputHeightEstimate } from "./output-height-estimates.js"
-import type { UnreadWatch } from "./unread-watches.js"
+import type { UnreadWatch } from "../../../protocol/client/chat/transcript/transcript-store-paging.js"
 import type { BlockDisclosureChannel } from "../../context/transcript/block-disclosure.js"
 
 /** The resident-block budget: how many timeline blocks the TUI will hold

@@ -2,7 +2,7 @@ import { TOOL_PREVIEW_LINE_LIMIT } from "../../../infra/substrate/events/output-
 import { getToolDisplay } from "../../../infra/substrate/output/tools/tool-display-registry.js"
 import { toolRunCategoryFor } from "../../../protocol/client/chat/transcript/tool-run-category.js"
 import { isCommandMessage } from "../../../protocol/client/chat/transcript/transcript-model.js"
-import { watchRowView } from "../../../protocol/transcript/notice-rows.js"
+import { presentsAsFileChange } from "../../../protocol/client/chat/transcript/file-change-body.js"
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../protocol/runtime/app-service-types.js"
 
 export interface OutputHeightEstimate {
@@ -24,11 +24,6 @@ const METADATA_ESTIMATE = 3
 // Header row plus the CollapsibleBox's vertical padding around an open tool body.
 const TOOL_BODY_CHROME_ROWS = 3
 
-function watchRowRows(watch: NonNullable<Extract<FrontendOutputBlock, { kind: "system" }>["watch"]>, message: string): number {
-  const view = watchRowView({ watch, message }, false)
-  return 1 + (view.ending === undefined ? 0 : 1) + view.lines.length + (view.hidden > 0 ? 1 : 0)
-}
-
 const estimatedRowsByBlock = new WeakMap<FrontendOutputBlock, { readonly text: string; readonly lineBreaks: number; readonly rows: number }>()
 
 export function estimateFrontendOutputBlockRows(block: FrontendOutputBlock, toolContentVisible: boolean): number {
@@ -43,11 +38,7 @@ export function estimateFrontendOutputBlockRows(block: FrontendOutputBlock, tool
     case "tool":
       return estimateToolEntryRows(block, toolContentVisible)
     case "system":
-      // A watch row shows a label line, how an end row ended, its first
-      // lines, and a count of the hidden ones, closed as it first renders.
-      return block.watch ? Math.max(METADATA_ESTIMATE, watchRowRows(block.watch, block.message)) : METADATA_ESTIMATE
     case "degraded":
-      return METADATA_ESTIMATE
     case "divider":
     case "agentGroup":
       return METADATA_ESTIMATE
@@ -93,18 +84,18 @@ function textRows(byteLikeLength: number, lineBreaks: number): number {
 // Mirrors the visible projection and ToolEntry's collapsed rendering. Tools in
 // a run category (exec/explore) fold into a "Tools" group as one-line children
 // whose bodies mount only on user expand, so their content never counts.
-// Standalone entries keep a mounted body for normal file diff and content
-// previews. Mutation artifacts and handoffs mount only on user expansion.
+// File changes, mutation artifacts and handoffs mount only on user expansion.
 function estimateToolEntryRows(block: FrontendToolEntry, toolContentVisible: boolean): number {
   // Invocation bodies (code scripts) render inline: the first source line
   // shares the header row, so the body contributes its line count, not +1.
   const invocationRows = block.invocationBody ? countLines(block.invocationBody.content) : 0
   if (block.status === "error") return Math.max(TOOL_ESTIMATE, invocationRows)
   if (toolRunCategoryFor(block) !== null) return Math.max(TOOL_ESTIMATE, invocationRows)
-  if (block.mutationEvidence !== undefined) return TOOL_ESTIMATE
+  if (block.mutationEvidence !== undefined || presentsAsFileChange(block)) return TOOL_ESTIMATE
   const action = getToolDisplay(block.name).action
+  if (action === "file_edit" || action === "file_write") return TOOL_ESTIMATE
   const diffLines = block.diff ? previewLines(block.diff) : 0
-  const showsContent = action === "file_write" || (toolContentVisible && action !== "handoff_write")
+  const showsContent = toolContentVisible && action !== "handoff_write"
   const contentLines = showsContent && block.content ? previewLines(block.content) : 0
   const bodyLines = diffLines + contentLines
   return Math.max(invocationRows, 1, bodyLines === 0 ? TOOL_ESTIMATE : bodyLines + TOOL_BODY_CHROME_ROWS)

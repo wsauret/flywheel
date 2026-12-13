@@ -1,7 +1,8 @@
 import { describe, expect, it } from "bun:test"
 import type { ToolEntry } from "@infra/substrate/events/output-blocks"
 import { getToolDisplay, resolveToolRowPresentation } from "@infra/substrate/output/tools/tool-display-registry.js"
-import { mergeExploreReadRuns } from "@tui/transcript/output-blocks/tool-entry-helpers.js"
+import { toolRunRow } from "@tui/transcript/output-blocks/tool-entry-helpers.js"
+import { foldReadRuns } from "../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
 
 const CWD = "/workspace"
 const READ_ERROR = "No such file or directory"
@@ -44,7 +45,9 @@ const loadSkill = (skillId: string, status: FixtureStatus = "completed"): ToolEn
 const rows = (entries: readonly ToolEntry[]): string[] =>
   entries.map((row) => `${row.presentation.name}|${row.presentation.detail}`)
 
-describe("mergeExploreReadRuns", () => {
+const mergeExploreReadRuns = (entries: ToolEntry[]) => foldReadRuns(entries).map(toolRunRow)
+
+describe("terminal read rows", () => {
   it("merges a run of consecutive reads while preserving every basename and range", () => {
     const out = mergeExploreReadRuns([
       read("src/tui/components/composer.tsx:261-380"),

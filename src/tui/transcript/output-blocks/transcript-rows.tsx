@@ -1,10 +1,9 @@
 /** @jsxImportSource @opentui/solid */
 
 import { Key } from "@solid-primitives/keyed"
-import { createMemo, Show, type Accessor, type JSX } from "solid-js"
+import { createMemo, type Accessor, type JSX } from "solid-js"
 import type { FrontendOutputBlock } from "../../../protocol/runtime/app-service-types.js"
 import { BlockRenderer, type BlockRendererProps } from "./block-renderer.js"
-import { Divider } from "./system-block.js"
 import { terminalTranscript, visibleBlockIdentity, type PresentedTerminalRow } from "./visible-output-blocks.js"
 
 type FullRowsProps = Omit<BlockRendererProps, "block"> & {
@@ -17,19 +16,12 @@ export function TranscriptRows(props: FullRowsProps & {
   showThinking?: boolean
 }) {
   const transcript = createMemo(() => terminalTranscript(props.blocks, props.showThinking))
+  const render = (block: Accessor<PresentedTerminalRow>) => {
+    const row = <BlockRenderer {...props} block={block()} />
+    return props.frameRow?.(block, row) ?? row
+  }
   return <>
-      <Key each={transcript().timelineBlocks} by={visibleBlockIdentity}>{(block, index) => {
-        const row = <>
-        <Show when={transcript().hasBoundaryBefore[index()]}><Divider /></Show>
-        <BlockRenderer {...props} block={block()} />
-        </>
-        return props.frameRow?.(block, row) ?? row
-      }}</Key>
-      <Key each={transcript().pendingBlocks} by={visibleBlockIdentity}>
-        {block => {
-          const row = <BlockRenderer {...props} block={block()} />
-          return props.frameRow?.(block, row) ?? row
-        }}
-      </Key>
+    <Key each={transcript().timelineBlocks} by={visibleBlockIdentity}>{block => render(block)}</Key>
+    <Key each={transcript().pendingBlocks} by={visibleBlockIdentity}>{block => render(block)}</Key>
   </>
 }

@@ -5,6 +5,7 @@ import { TOOL_PREVIEW_LINE_LIMIT } from "../../../../../../src/infra/substrate/e
 import { mutationEvidenceFixture } from "../../../../../fixtures/mutation-evidence-fixture.js"
 import { renderToolEntries } from "./_tool-entry-render.js"
 import { buildMutationDiff } from "../../../../../../src/infra/substrate/file-mutations/mutation-diff.js"
+import { createBlockDisclosureChannel } from "../../../../../../src/tui/context/transcript/block-disclosure.js"
 
 /** A two-hunk patch of `hunkLines` rendered rows behind file and hunk headers. */
 function editDiff(hunkLines: number): string {
@@ -19,13 +20,20 @@ function editEntry(id: string, mutationEvidence: ToolEntryType["mutationEvidence
 
 type EvidenceFixture = Awaited<ReturnType<typeof mutationEvidenceFixture>>
 
+function openRows(...blocks: ToolEntryType[]) {
+  const disclosure = createBlockDisclosureChannel()
+  for (const block of blocks) disclosure.setDisclosure(`tool:${block.id}#body`, true)
+  return disclosure
+}
+
 /** Render one evidence row, expand it, then serve gated patch windows one at a time and
  * paint the first frame after each, until a painted frame asks for no further window. */
 async function observeExpandedArrival(fixture: EvidenceFixture) {
   let gate = Promise.withResolvers<void>()
   fixture.holdPatches(gate.promise)
   const marker: ToolEntryType = { kind: "tool", id: "marker", name: "bash", presentation: { name: "Bash", detail: "END-MARKER" }, status: "completed", timestamp: 1 }
-  const result = await renderToolEntries([editEntry("edit-1", fixture.evidence), marker], { height: 80, evidenceReader: fixture.reader })
+  const edit = editEntry("edit-1", fixture.evidence)
+  const result = await renderToolEntries([edit, marker], { height: 80, evidenceReader: fixture.reader, disclosure: openRows(edit) })
   const lines = () => result.captureCharFrame().split("\n")
   const held = () => fixture.reader.open("tool:edit-1", fixture.evidence.manifest)
   const settled = () => fixture.entries.every(entry => held().patch(entry)?.view.status === "ready")
@@ -38,7 +46,7 @@ async function observeExpandedArrival(fixture: EvidenceFixture) {
     await result.renderOnce()
     await held().loadFiles()
     await result.renderOnce()
-    await result.mockMouse.click(4, 0)
+    await result.mockMouse.click(8, 2)
     await result.renderOnce()
     const waiting = result.captureCharFrame()
     const frames: string[][] = []
@@ -61,7 +69,8 @@ async function observeExpandedArrival(fixture: EvidenceFixture) {
  * frames. The marker's row tells whether the preview above it changed height after metadata. */
 async function observeCollapsed(fixture: EvidenceFixture) {
   const marker: ToolEntryType = { kind: "tool", id: "marker", name: "bash", presentation: { name: "Bash", detail: "END-MARKER" }, status: "completed", timestamp: 1 }
-  const result = await renderToolEntries([editEntry("edit-1", fixture.evidence), marker], { height: 80, evidenceReader: fixture.reader })
+  const edit = editEntry("edit-1", fixture.evidence)
+  const result = await renderToolEntries([edit, marker], { height: 80, evidenceReader: fixture.reader, disclosure: openRows(edit) })
   const lines = () => result.captureCharFrame().split("\n")
   try {
     await result.renderOnce()
@@ -82,7 +91,7 @@ describe("tool entry evidence publications", () => {
   it("re-runs only the row whose evidence publishes, so work per publication does not grow with mounted rows", async () => {
     const fixture = await mutationEvidenceFixture([{ path: "src/first.ts", patch: editDiff(26), lines: 26 }])
     const blocks = Array.from({ length: 8 }, (_row, index) => editEntry(`edit-${index}`, fixture.evidence))
-    const result = await renderToolEntries(blocks, { height: 64, evidenceReader: fixture.reader })
+    const result = await renderToolEntries(blocks, { height: 64, evidenceReader: fixture.reader, disclosure: openRows(...blocks) })
     try {
       for (let frame = 0; frame < 4; frame++) { await result.renderOnce(); await fixture.settle() }
       expect(result.captureCharFrame()).toContain("const first = 1")
@@ -152,7 +161,7 @@ describe("tool entry evidence publications", () => {
       return wrapped
     }
     // Only an expanded file reads its patch, so every file starts expanded.
-    const disclosure = { disclosure: (key: string) => key.includes("#diff:") ? true : undefined, setDisclosure: () => {} }
+    const disclosure = { disclosure: (key: string) => key.endsWith("#body") || key.includes("#diff:"), setDisclosure: () => {} }
     const result = await renderToolEntries([editEntry("edit-many", fixture.evidence)], { height: 200, evidenceReader: fixture.reader, disclosure })
     try {
       for (let frame = 0; frame < 4; frame++) { await result.renderOnce(); await fixture.settle() }
@@ -173,7 +182,7 @@ describe("tool entry evidence publications", () => {
     // A frame callback that reads the row's expanded prop creates an unowned memo per read,
     // which stays subscribed to the row until a later update overruns Solid's queue.
     let reads = 0
-    const disclosure = { disclosure: (key: string) => { if (key.includes("#diff:")) reads += 1; return key.includes("#diff:") ? true : undefined }, setDisclosure: () => {} }
+    const disclosure = { disclosure: (key: string) => { if (key.includes("#diff:")) reads += 1; return key.endsWith("#body") || key.includes("#diff:") }, setDisclosure: () => {} }
     const result = await renderToolEntries([editEntry("edit-frames", fixture.evidence)], { height: 80, evidenceReader: fixture.reader, disclosure })
     try {
       for (let frame = 0; frame < 4; frame++) { await result.renderOnce(); await fixture.settle() }
@@ -215,7 +224,7 @@ describe("tool entry evidence publications", () => {
     expect(observed.rows.filter(row => row !== observed.rows[0])).toEqual([])
   })
 
-  it("offers the header chevron for a line the preview byte bound hides, and expands the file from it", async () => {
+  it("expands a line the preview byte bound hides from the file's expansion note", async () => {
     const patch = `--- a/src/example.ts\n+++ b/src/example.ts\n@@ -1,3 +1,3 @@\n+const shown1 = 1\n+const shown2 = 2\n+${"x".repeat(20_000)}`
     const fixture = await mutationEvidenceFixture([{ path: "src/example.ts", patch, lines: 3 }])
     const result = await renderToolEntries([editEntry("edit-1", fixture.evidence)], { height: 64, evidenceReader: fixture.reader })
@@ -224,12 +233,14 @@ describe("tool entry evidence publications", () => {
       return result.captureCharFrame().split("\n")
     }
     try {
+      await result.renderOnce()
+      await result.mockMouse.click(4, 0)
       const collapsed = await frame()
       expect(collapsed.join("\n")).toContain("const shown2 = 2")
       expect(collapsed.join("\n")).not.toContain("xxxx")
       expect(collapsed.join("\n")).toContain("... +1 lines (click to expand)")
-      expect(collapsed[0]).toContain("▸")
-      await result.mockMouse.click(4, 0)
+      expect(collapsed[0]).toContain("▾")
+      await result.mockMouse.click(8, collapsed.findIndex(line => line.includes("click to expand")))
       const expanded = await frame()
       expect(expanded[0]).toContain("▾")
       expect(expanded.join("\n")).toContain("xxxx")
@@ -272,12 +283,13 @@ describe("tool entry evidence publications", () => {
     const fixture = await mutationEvidenceFixture([{ path: "src/example.ts", patch, lines: 1, change: "added" }], { windowBytes: 32_768 })
     const gate = Promise.withResolvers<void>()
     fixture.holdPatches(gate.promise)
-    const result = await renderToolEntries([editEntry("edit-1", fixture.evidence, fileChangeKind)], { height: 80, width: 400, evidenceReader: fixture.reader })
+    const edit = editEntry("edit-1", fixture.evidence, fileChangeKind)
+    const result = await renderToolEntries([edit], { height: 80, width: 400, evidenceReader: fixture.reader, disclosure: openRows(edit) })
     try {
       await result.renderOnce()
       await fixture.reader.open("tool:edit-1", fixture.evidence.manifest).loadFiles()
       await result.renderOnce()
-      await result.mockMouse.click(4, 0)
+      await result.mockMouse.click(8, 2)
       await result.renderOnce()
       const waiting = result.captureCharFrame()
       expect(waiting).toContain("xxxx")
@@ -293,13 +305,14 @@ describe("tool entry evidence publications", () => {
 
   it.each([["error", "Could not load change evidence."], ["missing", "Change evidence is unavailable"]] as const)("shows a final %s read without the loading cue", async (failure, message) => {
     const fixture = await mutationEvidenceFixture([{ path: "src/example.ts", patch: editDiff(40), lines: 40 }], { windowBytes: 120 })
-    const result = await renderToolEntries([editEntry("edit-1", fixture.evidence)], { height: 80, evidenceReader: fixture.reader })
+    const edit = editEntry("edit-1", fixture.evidence)
+    const result = await renderToolEntries([edit], { height: 80, evidenceReader: fixture.reader, disclosure: openRows(edit) })
     try {
       await result.renderOnce()
       await fixture.reader.open("tool:edit-1", fixture.evidence.manifest).loadFiles()
       await result.renderOnce()
       fixture.failPatches(failure)
-      await result.mockMouse.click(4, 0)
+      await result.mockMouse.click(8, 2)
       for (let step = 0; step < 3; step++) { await result.renderOnce(); await fixture.settle() }
       const frame = result.captureCharFrame()
       expect(frame).toContain(message)

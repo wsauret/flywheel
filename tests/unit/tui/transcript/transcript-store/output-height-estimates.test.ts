@@ -1,4 +1,3 @@
-import { TOOL_PREVIEW_LINE_LIMIT } from "../../../../../src/infra/substrate/events/output-blocks.js"
 import { describe, expect, it } from "bun:test"
 import type { FrontendOutputBlock } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { DEFAULT_ESTIMATE, estimateFrontendOutputBlockRows } from "../../../../../src/tui/transcript/transcript-store/output-height-estimates.js"
@@ -49,12 +48,12 @@ describe("TUI output height estimates", () => {
     expect(estimateFrontendOutputBlockRows(withDiff, true)).toBe(8)
   })
 
-  it("always counts file-write artifact content and diff previews", () => {
+  it("does not reserve rows for the closed content and diff of a file change", () => {
     const write: FrontendOutputBlock = { kind: "tool", id: "tool-2", name: "write", presentation: { name: "Write", detail: "a.ts" }, status: "completed", timestamp: 1, content: "a\nb\nc" }
     const edit: FrontendOutputBlock = { kind: "tool", id: "tool-3", name: "edit", presentation: { name: "Edit", detail: "b.ts" }, status: "completed", timestamp: 1, diff: "@@ -1 +1 @@\n-a\n+b" }
 
-    expect(estimateFrontendOutputBlockRows(write, false)).toBe(6)
-    expect(estimateFrontendOutputBlockRows(edit, false)).toBe(6)
+    expect(estimateFrontendOutputBlockRows(write, false)).toBe(DEFAULT_ESTIMATE)
+    expect(estimateFrontendOutputBlockRows(edit, false)).toBe(DEFAULT_ESTIMATE)
   })
 
   it("keeps the single-row estimate for error and handoff entries", () => {
@@ -103,13 +102,12 @@ describe("TUI output height estimates", () => {
     expect(estimateFrontendOutputBlockRows(plain, false)).toBe(DEFAULT_ESTIMATE)
   })
 
-  it("counts a watch row's label line and each line it shows closed, up to the preview limit and a count of the rest", () => {
+  it("does not reserve a preview for the hidden lines of a compact watch notice", () => {
     const watch = { processId: "bash-bg-1", description: "tail -f app.log", kind: "event" } as const
     const lines = (count: number): FrontendOutputBlock => ({ kind: "system", id: `watch:bash-bg-1:${count}`, message: Array.from({ length: count }, (_, i) => `ERROR ${i}`).join("\n"), timestamp: 1, watch })
 
     expect(estimateFrontendOutputBlockRows(lines(1), false)).toBe(DEFAULT_ESTIMATE)
-    expect(estimateFrontendOutputBlockRows(lines(6), false)).toBe(7)
-    expect(estimateFrontendOutputBlockRows(lines(500), false)).toBe(TOOL_PREVIEW_LINE_LIMIT + 2)
+    expect(estimateFrontendOutputBlockRows(lines(500), false)).toBe(DEFAULT_ESTIMATE)
   })
 
   it("counts invocation-body source lines with the first line sharing the header row", () => {

@@ -6,7 +6,7 @@ import type { AgentGroupBlock as AgentGroupBlockModel } from "../../../../infra/
 import type { RoleAssignmentView } from "../../../../protocol/auth/role-protocol-types.js"
 import { agentGroupClockRuns, agentGroupInFlight } from "../../../../protocol/client/work/agent-group-summary.js"
 import { childCardFinal, dispatchInterrupt, resumeMutation, resumeNotice, subagentCardControls, type ChildCardStatus } from "../../../../protocol/client/work/session-controls.js"
-import { subagentCard, type SubagentHeaderPart } from "../../../../protocol/client/work/subagent-line.js"
+import { subagentCard, subagentHeaderDropRank } from "../../../../protocol/client/work/subagent-line.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { parseSessionLink } from "../../../../protocol/client/session/session-links.js"
 import { useClientExtensions } from "../../../context/agent-cards/client-extensions.js"
@@ -21,9 +21,10 @@ import { createMeasuredWidth } from "../../../components/layout/create-measured-
 import { hitsDrawnContent, hitsLabel } from "../../../terminal/content-hit.js"
 import { bindStyledTextContent } from "../../../context/find/reactive-text.js"
 import { hasSelectedCells } from "../../../terminal/selection.js"
+import { displayWidth, truncateToWidth } from "../../../terminal/text.js"
 import { BlockFrame, BLOCK_GUTTER_WIDTH } from "../block-frame.js"
 import { childProcessControl, processControlChunks, rowProcessControl, type RowProcessControls } from "../stop-affordance.js"
-import { chunkDisplayWidth, truncateChunks, wrapToolRowChunks } from "../tools/tool-row-wrap.js"
+import { chunkDisplayWidth, wrapToolRowChunks } from "../tools/tool-row-wrap.js"
 import { subagentLineChunks } from "./agent-line.js"
 
 export interface AgentGroupBlockProps {
@@ -93,20 +94,22 @@ function ChildActivityBlock(props: AgentGroupBlockProps) {
     const open = action.hovered() ? stBold(stFg(theme.primaryBright)("  ↗ Open")) : stFg(theme.primary)("  ↗ Open")
     const suffix = [...(canOpen() ? [open] : []), ...headerControls().flatMap(({ chunks }) => chunks)]
     const room = measured.width() - chunkDisplayWidth(suffix)
-    const parts = card().header
-    const chunksFor = (selected: readonly SubagentHeaderPart[]): TextChunk[] => selected.map((part, index) => part.kind === "persona"
-      ? stBold(stFg(action.hovered() ? theme.textBright : theme.text)(part.text))
-      : stFg(theme.textSubtle)(`${index === 0 ? "" : " · "}${part.text}`))
-    let shown = parts
-    if (chunkDisplayWidth(chunksFor(shown)) > room) shown = shown.filter((part) => part.kind !== "operations")
-    const goal = shown.find(({ kind }) => kind === "goal")
-    if (goal !== undefined && chunkDisplayWidth(chunksFor(shown)) > room) {
-      const fixed = shown.filter((part) => part.kind !== "goal")
-      const available = room - chunkDisplayWidth(chunksFor(fixed)) - 3
-      const goalText = truncateChunks([stFg(theme.textSubtle)(goal.text)], Math.max(0, available), stFg(theme.textMuted)("…")).map(({ text }) => text).join("")
-      shown = goalText === "" ? fixed : shown.map((part) => part.kind === "goal" ? { ...part, text: goalText } : part)
+    const separator = " · "
+    const parts = card().header.map(part => ({
+      ...part, width: displayWidth(part.text) + (part.kind === "persona" ? 0 : separator.length),
+    }))
+    const through = subagentHeaderDropRank(parts, room)
+    const shown = parts.filter(part => part.rank > through)
+    const goalRoom = room - shown.reduce((sum, part) => part.kind === "goal" ? sum : sum + part.width, 0) - separator.length
+    const chunks: TextChunk[] = []
+    for (const part of shown) {
+      if (part.kind === "persona") chunks.push(stBold(stFg(action.hovered() ? theme.textBright : theme.text)(part.text)))
+      else {
+        const text = part.kind === "goal" ? truncateToWidth(part.text, goalRoom, "…") : part.text
+        if (text) chunks.push(stFg(theme.textSubtle)(separator + text))
+      }
     }
-    return new StyledText(wrapToolRowChunks([], [...chunksFor(shown), ...suffix], measured.width()))
+    return new StyledText(wrapToolRowChunks([], [...chunks, ...suffix], measured.width()))
   })
   const lineContent = createMemo(() => new StyledText(subagentLineChunks(line(), measured.width(), theme)))
   const landingBackground = useLandingBackground(() => [props.block.id, props.block.toolUseId])

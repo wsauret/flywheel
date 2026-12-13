@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { jest } from "bun:test"
+import { createMemo, createRoot } from "solid-js"
 
 import type { ChildSessionRow, FrontendEvent, FrontendOutputBlock, RuntimeQuery, SessionCatalogRow } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { blockIdentity } from "../../../../../src/protocol/transcript/block-identity.js"
@@ -228,6 +229,50 @@ test("a hidden resident applies its output while hidden, so a return shows it wi
     assert.deepEqual(blockIds(session), ["chat-0-1", "chat-0-2"])
     await settle()
     assert.deepEqual(fake.readsSince(from).filter((read) => read.startsWith("outputWindow")), [])
+  } finally { session.dispose() }
+})
+
+test("a resident counts live watch lines until its own header shows them", async () => {
+  const fake = residentConnection(2)
+  const session = createRuntimeSession({ connection: fake.connection })
+  const watch = { kind: "event" as const, processId: "process", description: "watch logs" }
+  try {
+    await settle()
+    await session.select("chat-1")
+    await settle()
+    const hidden = session.memory("chat-0")?.watches
+    const shown = session.memory("chat-1")?.watches
+    const from = fake.reads.length
+    fake.append("chat-0", {
+      kind: "tool", id: "call", name: "bash", action: "shell_exec", status: "completed", timestamp: 0,
+      presentation: { name: "Bash", detail: "watch logs" }, watchCommand: { processId: "process", lineCount: 10 },
+    })
+    createRoot(dispose => {
+      try {
+        const first = createMemo(() => hidden?.first())
+        fake.append("chat-0", { kind: "system", id: "legacy", timestamp: 1, message: "older notice", watch })
+        assert.equal(first(), undefined)
+        fake.append("chat-0", { kind: "system", id: "lines", timestamp: 2, message: "a\nb", watch: { ...watch, toolUseId: "call", lineCount: 12 } })
+        assert.deepEqual(first(), { toolUseId: "call", newLines: 2 })
+        assert.equal(shown?.first(), undefined)
+        void session.select("chat-0")
+        assert.equal(session.memory("chat-0")?.watches, hidden)
+        assert.deepEqual(blockIds(session), ["chat-0-1", "call", "legacy", "lines"])
+        fake.append("chat-0", { kind: "system", id: "next", timestamp: 3, message: "c", watch: { ...watch, toolUseId: "call", lineCount: 13 } })
+        shown?.seen("call", 13)
+        assert.equal(first()?.newLines, 3)
+        hidden?.seen("call", 12)
+        assert.equal(first()?.newLines, 1)
+        hidden?.seen("call", 13)
+        assert.equal(first(), undefined)
+      } finally { dispose() }
+    })
+    await settle()
+    assert.equal(await session.openAround("chat-0", "lines"), "tool:call", "a linked search hit opens the command")
+    assert.equal(session.memory("chat-0")?.watchHit?.message, "a\nb")
+    assert.equal(await session.openAround("chat-0", "legacy"), "system:legacy", "an unlinked notice still has its own row")
+    assert.equal(session.memory("chat-0")?.watchHit, undefined)
+    assert.deepEqual(fake.readsSince(from), [])
   } finally { session.dispose() }
 })
 

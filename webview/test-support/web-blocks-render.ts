@@ -145,7 +145,14 @@ export function renderGroup(children: readonly FrontendOutputBlock[], options: R
   const ends = blockEndTimes(children)
   const timedGroup = { ...group, endTimestamp: options.end ?? group.endTimestamp }
   const disclosure = createBlockDisclosure()
-  if (options.reopened || (children.length === 1 && group.status !== "active" && !options.tailCanGrow && !options.collapsed)) disclosure.setOpen("session-1", group.id, true)
+  if (options.reopened) disclosure.setOpen("session-1", group.id, true)
+  if (!options.collapsed) {
+    for (const member of group.members) {
+      if (member.kind === "userMessage" || (member.kind === "tool" && group.children.length === 1 && group.status !== "active" && !options.tailCanGrow)) {
+        disclosure.setOpen("session-1", `${member.kind}:${member.id}`, true)
+      }
+    }
+  }
   const presentation: Parameters<typeof ToolGroupBlock>[0]["presentation"] = (entry, key) => createToolPresentation({
     get entry() { return entry() },
     get disclosureId() { return key() },

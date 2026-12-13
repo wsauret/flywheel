@@ -1,6 +1,6 @@
 import { TOOL_PREVIEW_LINE_LIMIT, type UserMessageImage } from "@infra/substrate/events/output-blocks"
 import type { FrontendToolEntry } from "../../../protocol/runtime/app-service-types.js"
-import { foldReadRuns, mergeableRead, readRowLabel, type ReadRun } from "../../../protocol/client/chat/transcript/tool-run-category.js"
+import { mergeableRead, readRowLabel, type ReadRun, type RunRow } from "../../../protocol/client/chat/transcript/tool-run-category.js"
 
 type ToolEntryDetailSegment = {
   text: string
@@ -119,14 +119,11 @@ export function getToolContentPreview(
 // shows each range and the row explains why the agent read it twice. A failed
 // read keeps its own error message inline (red), so later labels append after
 // it normally.
-export function mergeExploreReadRuns(children: readonly FrontendToolEntry[]): ToolRenderEntry[] {
-  return foldReadRuns(children).map((row) => {
-    if (row.kind === "readRun") return readRunRenderEntry(row.members, row.status, row.errorMessage)
-    // A lone failed read reads as concisely as a merged one: its label, then
-    // the failure, instead of the raw error after a path the row already shows.
-    if (row.status === "error" && mergeableRead(row)) return readRunRenderEntry([row], "error", row.errorMessage)
-    return row
-  })
+export function toolRunRow(row: RunRow): ToolRenderEntry {
+  if (row.kind === "readRun") return readRunRenderEntry(row.members, row.status, row.errorMessage)
+  // A lone failed read uses the same concise label and inline error.
+  if (row.status === "error" && mergeableRead(row)) return readRunRenderEntry([row], "error", row.errorMessage)
+  return row
 }
 
 function readRunRenderEntry(members: readonly FrontendToolEntry[], status: ReadRun["status"], errorMessage: string | undefined): ToolRenderEntry {

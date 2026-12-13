@@ -1,6 +1,10 @@
 import { type Accessor, createContext, useContext } from "solid-js"
 import { useTerminalSize } from "../terminal-size.js"
 import type { Renderable } from "@opentui/core"
+import type { StretchNotice } from "../../../protocol/transcript/notice-rows.js"
+
+/** A Find landing keeps its delivery while the window moves to the command. */
+export const WatchFindContext = createContext<Accessor<StretchNotice | undefined>>()
 
 /** Report the painted Watch header to its own transcript viewport. */
 export const WatchVisibilityContext = createContext<(toolUseId: string, lineCount: number, header: Renderable) => void>()

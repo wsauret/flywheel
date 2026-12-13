@@ -9,6 +9,10 @@ test("shows each refused file from the retained manifest, not only the summary s
   const fixture = await mutationEvidenceFixture([], { notApplied })
   const result = await renderToolEntry({ ...edit, mutationEvidence: fixture.evidence }, { evidenceReader: fixture.reader })
   try {
+    await result.renderOnce()
+    expect(result.captureCharFrame()).toContain("Not applied")
+    expect(result.captureCharFrame()).not.toContain("refused-3.ts not applied")
+    await result.mockMouse.click(4, 0)
     for (let index = 0; index < 4; index++) { await result.renderOnce(); await fixture.settle() }
     for (const file of notApplied) expect(result.captureCharFrame()).toContain(`${file.path} not applied`)
   } finally { result.renderer.destroy(); fixture.reader.dispose() }
@@ -19,7 +23,7 @@ test.each(["files", "patch"] as const)("retries a transient %s read only through
   if (phase === "files") fixture.failFiles(true)
   else fixture.failPatches("error")
   // Only an expanded file reads its patch bytes, so the patch phase starts with its file expanded.
-  const disclosure = { disclosure: (key: string) => phase === "patch" && key.includes("#diff:") ? true : undefined, setDisclosure: () => {} }
+  const disclosure = { disclosure: (key: string) => key.endsWith("#body") || (phase === "patch" && key.includes("#diff:")), setDisclosure: () => {} }
   const result = await renderToolEntry({ ...edit, mutationEvidence: fixture.evidence }, { evidenceReader: fixture.reader, disclosure })
   try {
     for (let frame = 0; frame < 4; frame++) { await result.renderOnce(); await fixture.settle() }

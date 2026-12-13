@@ -1,4 +1,4 @@
-import { batch, untrack } from "solid-js"
+import { batch, createSignal, untrack } from "solid-js"
 import { createStore, produce, reconcile, unwrap } from "solid-js/store"
 import type { BackoffOptions } from "../../../infra/timing/backoff.js"
 import { probe, probeGauge, probeToolRenderPhase } from "../../../infra/substrate/output/render-probe.js"
@@ -8,6 +8,7 @@ import { blockIdentity } from "../../../protocol/transcript/block-identity.js"
 import type { AttachedRuntimeClient, FrontendOutputBlock } from "../../../protocol/runtime/app-service-types.js"
 import type { OutputView } from "../../../protocol/transcript/output-protocol-types.js"
 import { createTranscriptStore, type TranscriptChange, type TranscriptStore } from "../../../protocol/client/chat/transcript/transcript-store.js"
+import { createUnreadWatches, type UnreadWatch, type WatchReading } from "../../../protocol/client/chat/transcript/transcript-store-paging.js"
 import { isNotableRejoin } from "../../../protocol/client/chat/transcript/transcript-window-read.js"
 import type { BlockReplacement, TranscriptView } from "../../../protocol/client/chat/transcript/transcript-view.js"
 import type { HydratedOutputBlockBody } from "../../../protocol/transcript/transcript-protocol-types.js"
@@ -17,7 +18,6 @@ import { transcriptIdentitySample } from "../../../protocol/client/chat/transcri
 import { adoptedBlocks, adoptionOf, type ChatAdoption, type ChatSubmissionWindow } from "../../../protocol/client/chat/chat-submissions.js"
 import { createResidency, type ResidentLanes } from "../../../protocol/client/session/residency.js"
 import { mountTranscript } from "./transcript-mount.js"
-import { createUnreadWatches } from "./unread-watches.js"
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
 type MutableSnapshot = Omit<Mutable<TranscriptSnapshot>, "blocks" | "window" | "status"> & { blocks: FrontendOutputBlock[]; window: Mutable<TranscriptSnapshot["window"]>; status: TranscriptStatus }
@@ -43,7 +43,7 @@ const FRAME_MS = 16
 /** A resident session: the shared store that holds its window and the
  *  presentation stamps this client derives from what the store reports. */
 interface Resident {
-  readonly watches: ReturnType<typeof createUnreadWatches>
+  readonly watches: WatchReading
   reader?: import("../../../protocol/client/chat/transcript/transcript-view.js").TranscriptReader
   readonly store: TranscriptStore
   unsubscribe: () => void
@@ -512,9 +512,10 @@ export function createOutputTranscriptCache(deps: {
 
   function createResident(id: string, knownEmpty: boolean, lanes: ResidentLanes): Resident {
     setCache(id, reconcile(blankEntry()))
-    const watches = createUnreadWatches()
+    const [first, setFirst] = createSignal<UnreadWatch>()
+    const { receive, seen } = createUnreadWatches(setFirst)
     const store = createTranscriptStore({
-      onWatchLines: watches.receive,
+      onWatchLines: receive,
       connection: { query: deps.appService.query, watchOutput: deps.appService.watchOutput, subscribe: lanes.subscribe, onLane: lanes.onLane },
       sessionId: id,
       reader: () => residents.get(id)?.reader,
@@ -542,7 +543,7 @@ export function createOutputTranscriptCache(deps: {
         if (typeof detail === "object" && detail !== null && "reason" in detail && detail.reason === "gap_unclosed") probe("output.gap")
       },
     })
-    const created: Resident = { store, watches, unsubscribe: () => {}, generation: ++generationCounter, replaced: [], hadDeltas: false, recovering: false, repave: knownEmpty, streamingChanged: false, statusChanged: false, adopted: [], estimateUpdates: new Map(), recentUpdates: [] }
+    const created: Resident = { store, watches: { first, seen }, unsubscribe: () => {}, generation: ++generationCounter, replaced: [], hadDeltas: false, recovering: false, repave: knownEmpty, streamingChanged: false, statusChanged: false, adopted: [], estimateUpdates: new Map(), recentUpdates: [] }
     created.unsubscribe = store.onChange((change) => onStoreChange(id, change))
     // A store born ready emits nothing, so its first window publishes here.
     if (knownEmpty) project(id, created)

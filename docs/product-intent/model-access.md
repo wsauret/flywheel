@@ -196,7 +196,7 @@ A new chat, and a workflow run that its launch did not name, shows a quick title
 
 ## PI-MODEL-020: Current subagent model visibility
 
-Linked subagent cards and child viewers show the child's model and reasoning effort, and update when either changes. A model or effort change in a child viewer applies only to that child, at its next request. An unsupported effort maps to the nearest supported effort. A model that cannot serve makes the child wait and never refuses a subagent dispatch.
+Child viewers and linked subagent cards with room beside the goal show the child's current model and reasoning effort, and update when either changes (PI-INTERACTION-151). A model or effort change in a child viewer applies only to that child, at its next request. An unsupported effort maps to the nearest supported effort. A model that cannot serve makes the child wait and never refuses a subagent dispatch.
 
 ## PI-MODEL-021: Model selection applies at each request
 

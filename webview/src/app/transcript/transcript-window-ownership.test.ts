@@ -18,6 +18,181 @@ describe("a window that opened inside a turn", () => {
   const rest = { activity: "idle", interruptible: false } as const
   const groupOf = (mounted: ReturnType<typeof mountToolGroup>) => mounted.rows().find(row => row.id.startsWith("toolGroup:"))
 
+  test("settlement keeps narration mounted and a search hit reopens both a closed turn and its group", () => {
+    const mounted = mountToolGroup(whole)
+    try {
+      const progress = mounted.rows().find(row => row.id === "text:narration")?.node
+      assert.ok(progress)
+      mounted.publish(rest)
+      assert.equal(mounted.foldOpen(), true)
+      assert.ok(mounted.elements().includes(progress))
+      assert.equal(mounted.elements().some(node => node.properties.class === "work-divider"), false)
+      mounted.toggleFold()
+      assert.equal(mounted.foldOpen(), false)
+      mounted.markBlock("tool:third")
+      mounted.mutate()
+      assert.equal(mounted.foldOpen(), true)
+      assert.equal(mounted.groupOpen(), true)
+      assert.match(mounted.text(), /third/)
+      mounted.toggle()
+      mounted.publish({ blocks: [...whole] })
+      assert.equal(mounted.groupOpen(), false, "an old mark is not an instruction to reopen")
+      mounted.markBlock("tool:third")
+      assert.equal(mounted.groupOpen(), true, "choosing the same hit again opens it")
+    } finally { mounted.dispose() }
+  })
+
+  test("jumps to a watched command in a folded group and acknowledges only visible, painted line counts", async () => {
+    const command = (id: string, lineCount: number) => ({
+      ...tool(id), content: `lines from ${id}`, watchCommand: { processId: id, lineCount, outcome: "Stopped" },
+    })
+    const history = (count: number) => [person, command("first", 7), command("second", count), narration, answer]
+    const mounted = mountToolGroup([answer], { sessionId: "render-ownership", following: true, open: [], closed: ["turnFold:text:answer"] })
+    try {
+      mounted.publish({ ...rest, startBlockIndex: 4 })
+      const viewport = mounted.viewport()
+      assert.ok(viewport)
+      viewport.properties.rectHeight = 400
+      const scroll = viewport.properties.onScroll
+      if (typeof scroll !== "function") throw new Error("Missing scroll handler")
+      mounted.receiveWatch("second", 12, 2)
+      const jump = mounted.watchJump()
+      assert.ok(jump)
+      assert.match(String(jump.properties["aria-label"]), /2 new lines/i)
+      mounted.receiveWatch("first", 7, 1)
+      const click = jump.properties.onClick
+      if (typeof click !== "function") throw new Error("Missing watch jump")
+      await click()
+      assert.deepEqual(mounted.watchRequests(), ["second"])
+      assert.equal(mounted.watchJump(), jump, "requesting a page does not read the lines")
+      mounted.publish({ blocks: history(11), startBlockIndex: 0 })
+      mounted.frame()
+      mounted.mutate()
+      assert.equal(mounted.foldOpen(), true)
+      assert.equal(mounted.groupOpen(), true)
+      assert.match(mounted.text(), /lines from second/)
+      const header = (id: string) => mounted.elements().find(node => node.properties["data-watch-tool"] === id)
+      const second = header("second")
+      assert.ok(second)
+      assert.deepEqual(second.properties.scrolledIntoView, { block: "center", behavior: "instant" })
+      second.properties.rectHeight = 20
+      second.properties.rectTop = 350
+      scroll()
+      assert.match(String(jump.properties["aria-label"]), /2 new lines/i, "the composer covers the heading")
+      second.properties.rectTop = 150
+      scroll()
+      assert.equal(mounted.watchJump(), jump)
+      assert.match(String(jump.properties["aria-label"]), /1 new line\b/i)
+      mounted.publish({ blocks: history(12) })
+      mounted.mutate()
+      assert.equal(header("second"), second)
+      assert.ok(mounted.watchJump(), "the other watch remains unread")
+      const first = header("first")
+      assert.ok(first)
+      await click()
+      assert.deepEqual(mounted.watchRequests(), ["second", "first"], "the same control now leads to the other watch")
+      assert.deepEqual(first.properties.scrolledIntoView, { block: "center", behavior: "instant" })
+      first.properties.rectHeight = 20
+      first.properties.rectTop = 50
+      scroll()
+      assert.equal(mounted.watchJump(), undefined)
+    } finally { mounted.dispose() }
+  })
+
+  for (const settled of [1, 32]) test(`only pending headings are measured beside ${settled} settled watches`, () => {
+    const history = Array.from({ length: settled + 1 }, (_, i) => [
+      { ...tool(`watch${i}`), watchCommand: { processId: `p${i}`, lineCount: 1, outcome: "Stopped" } },
+      { ...answer, id: `answer${i}` },
+    ]).flat()
+    const mounted = mountToolGroup(history)
+    try {
+      mounted.publish(rest)
+      const viewport = mounted.viewport()
+      assert.ok(viewport)
+      viewport.properties.rectHeight = 400
+      const headings = mounted.elements().filter(node => node.properties["data-watch-tool"] !== undefined)
+      assert.equal(headings.length, settled + 1)
+      const measured: string[] = []
+      for (const heading of headings) {
+        const measure = heading.getBoundingClientRect
+        heading.getBoundingClientRect = () => {
+          measured.push(String(heading.properties["data-watch-tool"]))
+          return measure()
+        }
+      }
+      mounted.receiveWatch(`watch${settled}`, 1, 1)
+      mounted.mutate()
+      assert.ok(mounted.watchJump())
+      assert.deepEqual(measured, [`watch${settled}`])
+      const pending = headings.at(-1)
+      const other = headings[0]
+      assert.ok(pending && other)
+      other.properties.rectHeight = 20
+      other.properties.rectTop = 50
+      mounted.receiveWatch("watch0", 1, 1)
+      mounted.mutate()
+      assert.equal(measured.length, 3, "the later visible delivery also counts while the oldest is offscreen")
+      pending.properties.rectHeight = 20
+      pending.properties.rectTop = 100
+      mounted.mutate()
+      assert.equal(measured.length, 4)
+      assert.equal(mounted.watchJump(), undefined)
+    } finally { mounted.dispose() }
+  })
+
+  test("removing inert from a containing pane acknowledges a visible watch without another transcript change", () => {
+    const watch = { ...tool("watch"), watchCommand: { processId: "p", lineCount: 1, outcome: "Stopped" } }
+    const mounted = mountToolGroup([watch, answer])
+    try {
+      const viewport = mounted.viewport()
+      const heading = mounted.elements().find(node => node.properties["data-watch-tool"] === "watch")
+      assert.ok(viewport && heading)
+      viewport.properties.rectHeight = 400
+      heading.properties.rectHeight = 20
+      heading.properties.rectTop = 50
+      mounted.setPaneInert(true)
+      mounted.receiveWatch("watch", 1, 1)
+      mounted.mutate()
+      assert.ok(mounted.watchJump())
+      mounted.setPaneInert(false)
+      assert.equal(mounted.watchJump(), undefined)
+    } finally { mounted.dispose() }
+  })
+
+  test("a close after a watch jump holds when an older call joins the group", () => {
+    const watch = { ...tool("watch"), content: "recorded line", watchCommand: { processId: "p", lineCount: 1, outcome: "Stopped" } }
+    const mounted = mountToolGroup([watch, answer])
+    try {
+      mounted.publish({ ...rest, startBlockIndex: 1 })
+      mounted.markBlock("tool:watch")
+      assert.match(mounted.text(), /recorded line/)
+      mounted.toggle()
+      assert.doesNotMatch(mounted.text(), /recorded line/)
+      mounted.publish({ blocks: [tool("earlier"), watch, answer], startBlockIndex: 0 })
+      mounted.frame()
+      mounted.toggle()
+      assert.equal(mounted.groupOpen(), true)
+      assert.doesNotMatch(mounted.text(), /recorded line/, "opening the group does not undo a manual close")
+    } finally { mounted.dispose() }
+  })
+
+  test("a watch jump reopens an explicitly closed command body and keeps it open as the group grows", () => {
+    const watch = { ...tool("watch"), content: "recorded line", watchCommand: { processId: "p", lineCount: 1 } }
+    const mounted = mountToolGroup([watch])
+    try {
+      const click = mounted.elements().find(node => node.properties["data-watch-tool"] === "watch")?.properties.onClick
+      if (typeof click !== "function") throw new Error("Missing watch disclosure")
+      click()
+      assert.match(mounted.text(), /recorded line/)
+      click()
+      assert.doesNotMatch(mounted.text(), /recorded line/)
+      mounted.markBlock("tool:watch")
+      assert.match(mounted.text(), /recorded line/)
+      mounted.publish({ blocks: [watch, tool("next")] })
+      assert.match(mounted.text(), /recorded line/)
+    } finally { mounted.dispose() }
+  })
+
   test("keeps its rows and inherited open fold through overlapping and disjoint coordinate recovery and a session return", () => {
     const mounted = mountToolGroup(opened)
     try {
@@ -45,6 +220,44 @@ describe("a window that opened inside a turn", () => {
       assert.equal(mounted.foldOpen(), true, "a session return keeps its inherited openness, not the other session's close")
       assert.equal(groupOf(mounted)?.id, group?.id, "the resident session keeps its group key")
     } finally { mounted.dispose() }
+  })
+
+  test("a reload keeps the open turn heading at the top of the viewport", async () => {
+    const blocks = [person, tool("work"), answer]
+    const mounted = mountToolGroup(blocks)
+    let reading
+    try {
+      mounted.publish({ ...rest, startBlockIndex: 0 })
+      const viewport = mounted.viewport()
+      assert.ok(viewport)
+      viewport.scrollHeight = 5000
+      viewport.clientHeight = 600
+      const scroll = viewport.properties.onScroll
+      if (typeof scroll !== "function") throw new Error("Missing scroll handler")
+      viewport.scrollTop = 4400
+      scroll()
+      viewport.scrollTop = 500
+      const fold = mounted.rows().find(row => row.id === "turnFold:text:answer")
+      const work = groupOf(mounted)
+      assert.ok(fold && work)
+      fold.node.properties.rectHeight = 40
+      work.node.properties.rectTop = 40
+      work.node.properties.rectHeight = 50
+      scroll()
+      reading = mounted.reading()
+      assert.equal(reading?.following, false)
+    } finally { mounted.dispose() }
+    const reloaded = mountToolGroup(blocks, reading)
+    try {
+      reloaded.publish({ ...rest, startBlockIndex: 0 })
+      const viewport = reloaded.viewport()
+      const work = groupOf(reloaded)
+      assert.ok(viewport && work)
+      viewport.scrollHeight = 5000
+      work.node.properties.rectTop = 540
+      for (let turn = 0; turn < 20; turn++) await Promise.resolve()
+      assert.equal(viewport.scrollTop, 500)
+    } finally { reloaded.dispose() }
   })
 
   test("holds the person's close as a choice through a replaced window and a reload", () => {
@@ -75,15 +288,16 @@ describe("a window that opened inside a turn", () => {
 
 describe("an opened tool stretch", () => {
   const thought: FrontendOutputBlock = { kind: "thinking", id: "thought", content: "Keep this thought", status: "completed", timestamp: 3500 }
-  const stretch = [tool("first"), tool("second"), thought, tool("third"), { kind: "text", id: "after", content: "After", timestamp: 9000 } satisfies FrontendOutputBlock]
+  const stretch = [tool("first"), tool("second"), tool("third"), thought, tool("fourth"), { kind: "text", id: "after", content: "After", timestamp: 9000 } satisfies FrontendOutputBlock]
   const groupOf = (mounted: ReturnType<typeof mountToolGroup>) => mounted.rows().find(row => row.id.startsWith("toolGroup:"))
 
-  test("keeps its group and nested Thought through anchored recovery, and restores its choice on reload", () => {
+  test("keeps its group and separate Thought through anchored recovery, and restores its choice on reload", () => {
     const mounted = mountToolGroup(stretch.slice(1), undefined, true)
     let reading
     try {
       mounted.publish({ startBlockIndex: 1, hasBefore: true })
       assert.equal(groupOf(mounted)?.id, "toolGroup:tool:second")
+      assert.ok(mounted.rows().some(row => row.id === "thinking:thought"))
       mounted.toggle()
       assert.equal(mounted.groupOpen(), true)
       const group = groupOf(mounted)
@@ -104,11 +318,11 @@ describe("an opened tool stretch", () => {
       mounted.publish({ windowGeneration: 1, blocks: [...stretch] })
       assert.equal(groupOf(mounted)?.id, group?.id, "overlapping recovery keeps the key")
       assert.equal(groupOf(mounted)?.node, group?.node)
-      assert.ok(mounted.elements().includes(thinking), "the nested Thought stays mounted")
+      assert.ok(mounted.elements().includes(thinking), "the Thought stays mounted")
       assert.equal(thoughtControl.properties["aria-expanded"], true)
       mounted.publish({ windowGeneration: 2, blocks: [...stretch], startBlockIndex: 100 })
       assert.equal(groupOf(mounted)?.node, group?.node, "disjoint coordinates keep the group node")
-      assert.ok(mounted.elements().includes(thinking), "disjoint coordinates keep the nested Thought")
+      assert.ok(mounted.elements().includes(thinking), "disjoint coordinates keep the Thought")
       assert.equal(thoughtControl.properties["aria-expanded"], true)
       assert.equal(mounted.groupOpen(), true)
     } finally { mounted.dispose() }

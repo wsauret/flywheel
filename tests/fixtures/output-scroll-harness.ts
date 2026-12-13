@@ -35,7 +35,6 @@ export function snapshotFor(generationKey: string, totalBlocks: number): Transcr
 
 export const emptyProjection: TranscriptWindowProjection = {
   timelineBlocks: [],
-  hasBoundaryBefore: [],
   timelineBlockIndices: [],
   zeroHeightBlockIndices: [],
   pendingBlocks: [],

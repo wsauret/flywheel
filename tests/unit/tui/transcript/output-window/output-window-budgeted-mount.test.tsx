@@ -316,7 +316,9 @@ describe("OutputWindow budgeted mounting", () => {
     const snap = snapshotOf(blocks, { startBlockIndex: 0, endBlockIndex: 2, hasBefore: false, hasAfter: false, estimatedRows: 3, contentBytes: 0 }, 3)
     const layoutSlot: TranscriptLayoutSlot = {}
     const [showThinking, setShowThinking] = createSignal(false)
-    const { scrollbox, result } = await renderWindow({ ...viewOf(snap), mutationEvidence: () => fixture.reader }, layoutSlot, showThinking)
+    const view = viewOf(snap)
+    view.setDisclosure("tool:edit-1#body", true)
+    const { scrollbox, result } = await renderWindow({ ...view, mutationEvidence: () => fixture.reader }, layoutSlot, showThinking)
     const tick = frameTicker(scrollbox, result)
     for (let i = 0; i < 6; i += 1) await tick()
     return { fixture, metadata, bytes, layoutSlot, result, tick, setShowThinking, dispose: () => {
@@ -383,7 +385,9 @@ describe("OutputWindow budgeted mounting", () => {
     const blocks = [textBlock(0), edit, ...Array.from({ length: 240 }, (_value, offset) => textBlock(offset + 2))]
     const snap = snapshotOf(blocks, { startBlockIndex: 0, endBlockIndex: blocks.length - 1, hasBefore: false, hasAfter: false, estimatedRows: blocks.length, contentBytes: 0 }, blocks.length)
     const layoutSlot: TranscriptLayoutSlot = {}
-    const { scrollbox, result } = await renderWindow({ ...viewOf(snap), mutationEvidence: () => fixture.reader }, layoutSlot)
+    const view = viewOf(snap)
+    view.setDisclosure("tool:edit-1#body", true)
+    const { scrollbox, result } = await renderWindow({ ...view, mutationEvidence: () => fixture.reader }, layoutSlot)
     const tick = frameTicker(scrollbox, result)
     // OpenTUI awaits the native presentation between a frame's layout and its "frame" event,
     // so a metadata reply can land inside that window. This frame lets it land there.
@@ -487,7 +491,9 @@ describe("OutputWindow growth at the followed tail", () => {
     const history = Array.from({ length: 20 }, (_, i) => ({ kind: "text", id: `h${i}`, content: `history ${i}`, timestamp: 1 }) satisfies FrontendOutputBlock)
     const blocks: FrontendOutputBlock[] = [...history, tool, { kind: "text", id: "ok", content: "ok", timestamp: 1 }]
     const clock = new ManualClock()
-    const { result, scrollbox, slot } = await renderScheduledWindow({ ...transcriptOf(blocks), ...createBlockDisclosureChannel(), mutationEvidence: () => fixture.reader }, 40, 160, "chat", false, clock)
+    const disclosure = createBlockDisclosureChannel()
+    disclosure.setDisclosure("tool:multi#body", true)
+    const { result, scrollbox, slot } = await renderScheduledWindow({ ...transcriptOf(blocks), ...disclosure, mutationEvidence: () => fixture.reader }, 40, 160, "chat", false, clock)
     const maxTop = () => Math.max(0, scrollbox.scrollHeight - scrollbox.viewport.height)
     const showsTheta = () => /theta \d+/.test(result.captureCharFrame())
     try {

@@ -6,6 +6,10 @@ import { renderToolEntry } from "./_tool-entry-render.js"
 import { writeEntry } from "./_write-entry-fixture.js"
 import { mutationEvidenceFixture } from "../../../../../fixtures/mutation-evidence-fixture.js"
 import { buildMutationDiff } from "../../../../../../src/infra/substrate/file-mutations/mutation-diff.js"
+import flywheelThemeJson from "../../../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
+import { resolveTheme } from "../../../../../../src/tui/context/theme/resolve.js"
+
+const theme = resolveTheme(flywheelThemeJson, "dark")
 
 function provisionalFileEntry(path?: string): ToolEntryType {
   return {
@@ -48,10 +52,13 @@ describe("tool entry proposed diff", () => {
     const result = await renderToolEntry(block, { height: 64, evidenceReader: fixture.reader })
     try {
       await result.renderOnce()
+      expect(result.captureCharFrame()).not.toContain("Proposed changes")
+      await result.mockMouse.click(4, 0)
+      await result.renderOnce()
       expect(result.captureCharFrame()).toContain("Proposed changes")
       expect(result.captureCharFrame()).toContain("... +2 lines (click to expand)")
 
-      await result.mockMouse.click(8, 0)
+      await result.mockMouse.click(8, 4)
       setBlock(provisionalFileEntry("src/created.ts"))
       await result.renderOnce()
       expect(result.captureCharFrame()).toContain("const value21 = 21")
@@ -70,7 +77,7 @@ describe("tool entry proposed diff", () => {
     }
   })
 
-  it("retires a wrapping proposal's header chevron when a short actual diff replaces it", async () => {
+  it("keeps the row open but drops the wrapping preview control when a short actual diff replaces it", async () => {
     const fixture = await mutationEvidenceFixture(buildMutationDiff([{
       path: "src/created.ts", before: { kind: "absent" }, after: { kind: "text", text: "const short = 1" },
     }]))
@@ -82,14 +89,18 @@ describe("tool entry proposed diff", () => {
     const result = await renderToolEntry(block, { height: 64, evidenceReader: fixture.reader })
     try {
       await result.renderOnce()
+      expect(result.captureCharFrame().split("\n")[0]).toContain("Write src/created.ts ▸")
+      await result.mockMouse.click(4, 0)
       await result.renderOnce()
-      expect(result.captureCharFrame().split("\n")[0]).toContain("▸")
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("click to expand")
       const completed = writeEntry("const short = 1", { path: "src/created.ts" })
       setBlock({ ...completed, id: "streaming-write", fileChangeKind: "create", mutationEvidence: fixture.evidence })
       for (let frame = 0; frame < 3; frame++) { await result.renderOnce(); await fixture.settle() }
       const lines = result.captureCharFrame().split("\n")
       expect(lines.join("\n")).toContain("const short = 1")
-      expect(lines[0]).not.toMatch(/[▸▾]/)
+      expect(lines[0]).toContain("Write src/created.ts ▾")
+      expect(lines.join("\n")).not.toContain("click to expand")
     } finally {
       result.renderer.destroy()
       fixture.reader.dispose()
@@ -107,6 +118,8 @@ describe("tool entry proposed diff", () => {
       await result.renderOnce()
       const frame = result.captureCharFrame()
       expect(frame).toContain("Write src/failed.ts write failed")
+      const error = result.captureSpans().lines[0]?.spans.find(span => span.text.includes("write failed"))
+      expect(error?.fg.equals(theme.error)).toBe(true)
       expect(frame).not.toContain("Proposed changes")
       expect(frame).not.toContain("const value0 = 0")
       expect(frame).not.toContain("const value21 = 21")
@@ -131,6 +144,8 @@ describe("tool entry proposed diff", () => {
       await result.renderOnce()
       const frame = result.captureCharFrame()
       expect(frame).toContain("Preview check: Expected a closing brace")
+      const warning = result.captureSpans().lines.flatMap(line => line.spans).find(span => span.text.includes("Preview check"))
+      expect(warning?.fg.equals(theme.warning)).toBe(true)
       expect(frame).not.toContain("Proposed changes")
       expect(frame).not.toContain("const value0 = 0")
       expect(frame).not.toContain("▸")

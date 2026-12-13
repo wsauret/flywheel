@@ -6,7 +6,7 @@ import { getToolDisplay, resolveToolRowPresentation } from "../../../../../../sr
 import flywheelThemeJson from "../../../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../../src/tui/context/theme/resolve.js"
 import { highlightShellCommand } from "../../../../../../src/tui/adapters/shell-command-highlight.js"
-import { renderToolEntry as renderEntry, type RenderToolEntryOptions } from "./_tool-entry-render.js"
+import { renderToolEntry as renderEntry, settledFrameLines, type RenderToolEntryOptions } from "./_tool-entry-render.js"
 import type { MutationDiff } from "../../../../../../src/infra/substrate/file-mutations/mutation-diff.js"
 import { RGBA } from "@opentui/core"
 import { getWriteSyntaxColors } from "../../../../../../src/protocol/settings/write-syntax-theme.js"
@@ -82,6 +82,12 @@ async function frameLines(result: Rendered): Promise<string[]> {
   return result.captureCharFrame().split("\n")
 }
 
+async function openMutation(result: Rendered) {
+  await result.renderOnce()
+  await result.mockMouse.click(4, 0)
+  await result.mockMouse.moveTo(79, 31)
+}
+
 function spanColor(result: Rendered, text: string) {
   return result.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes(text))?.fg
 }
@@ -90,6 +96,25 @@ function spanColor(result: Rendered, text: string) {
 const LIT_RAIL = "┃"
 
 describe("shell mutation card", () => {
+  it("opens a watched command's output and landed preview from its one Watch row", async () => {
+    const presentation = resolveToolRowPresentation("bash", { command: "generate", summary: "Generate files", mutates: true, watch: true }, "/workspace").presentation
+    const result = await renderToolEntry(bash("generate", {
+      presentation, watchCommand: { processId: "process-1", lineCount: 1, outcome: "Completed" },
+    }), { height: 48 })
+    try {
+      const closed = await frameLines(result)
+      expect(closed[0]).toContain("Watch Generate files")
+      expect(closed.join("\n")).not.toContain("+const a = 2")
+      await result.mockMouse.click(4, 0)
+      const opened = (await frameLines(result)).join("\n")
+      expect(opened).toContain("command output line")
+      expect(opened).toContain("src/a.ts (update)")
+      expect(opened).toContain("+const a = 2")
+      await result.mockMouse.click(4, 0)
+      expect(await frameLines(result)).toEqual(closed)
+    } finally { result.renderer.destroy() }
+  })
+
   it("reads added-file evidence with the Write syntax palette and suppresses shell output", async () => {
     const fixture = await mutationEvidenceFixture([{ path: "src/new.ts", change: "added", lines: 1,
       patch: "--- /dev/null\n+++ b/src/new.ts\n@@ -0,0 +1 @@\n+const generated = 3\n" }])
@@ -97,6 +122,7 @@ describe("shell mutation card", () => {
       height: 32, evidenceReader: fixture.reader,
     })
     try {
+      await openMutation(result)
       for (let frame = 0; frame < 3; frame++) { await result.renderOnce(); await fixture.settle() }
       expect(result.captureCharFrame()).toContain("Write src/new.ts")
       expect(result.captureCharFrame()).not.toContain("+const generated")
@@ -112,6 +138,7 @@ describe("shell mutation card", () => {
       const files = fixture === addition ? [added] : [mutation.files[0]!, added]
       const result = await renderToolEntry(bash("generate", { mutationEvidence: fixture.evidence }), { width: 100, height: 40 })
       try {
+        await openMutation(result)
         const lines = await frameLines(result)
         expect(lines.some((line) => line.includes(files.length === 1 ? "Write src/c.ts" : "Edit src/a.ts, src/c.ts"))).toBe(true)
         expect(lines.some((line) => line.includes("+const c"))).toBe(false)
@@ -130,7 +157,7 @@ describe("shell mutation card", () => {
         { kind: "applied", path: "src/a.ts", conflictMarkers: true },
         { kind: "not_applied", path: "src/c.bin", reason: "binary files are not merged" },
       ] },
-    }), { width: 100, height: 60 })
+    }), { width: 100, height: 64 })
     try {
       const folded = await frameLines(result)
       const header = folded.findIndex((line) => line.includes("Edit src/a.ts"))
@@ -144,11 +171,14 @@ describe("shell mutation card", () => {
       expect(joined(refused)).toContain("src/c.bin(binaryfilesarenotmerged)")
       expect(spanColor(result, "Flywheel added conflict markers")?.equals(theme.warning)).toBe(true)
       expect(spanColor(result, "Not applied")?.equals(theme.warning)).toBe(true)
-      expect(folded.some((line) => line.includes("+const a = 2"))).toBe(true)
+      expect(folded.some((line) => line.includes("+const a = 2"))).toBe(false)
 
-      // The header owns the lone file's disclosure, as an edit tool's does.
       await result.mockMouse.click(4, header)
-      const open = await frameLines(result)
+      const preview = await frameLines(result)
+      const changed = preview.findIndex(line => line.includes("+const a = 2"))
+      expect(changed).toBeGreaterThan(header)
+      await result.mockMouse.click(8, changed)
+      const open = await settledFrameLines(result, single)
       expect(open.some((line) => line.includes(`const line${TOOL_PREVIEW_LINE_LIMIT - 1} = `))).toBe(true)
       expect(open.some((line) => line.includes("command output line"))).toBe(false)
     } finally {
@@ -163,6 +193,7 @@ describe("shell mutation card", () => {
       { removedDirectories: [{ path: "scratch/dl", files: 2, bytes: 2048 }] })
     const result = await renderToolEntry(bash("rm -rf scratch/dl", { mutationEvidence: fixture.evidence }), { width: 100, height: 60, evidenceReader: fixture.reader })
     try {
+      await openMutation(result)
       for (let frame = 0; frame < 3; frame++) { await result.renderOnce(); await fixture.settle() }
       const folded = await frameLines(result)
       expect(folded.some((line) => line.includes("Edit scratch/dl/ (2 files), src/a.ts"))).toBe(true)
@@ -259,6 +290,7 @@ describe("shell mutation card", () => {
     for (const fixture of [single, multiple]) {
       const result = await renderToolEntry(bash("reshape", { mutationEvidence: fixture.evidence }), { width: 100, height: 60 })
       try {
+        await openMutation(result)
         const lines = await frameLines(result)
         const row = lines.findIndex((line) => line.includes("+const a = 2"))
         await result.mockMouse.moveTo(lines[row]!.indexOf("const"), row)
@@ -299,8 +331,10 @@ describe("shell mutation card", () => {
     try {
       const lines = await frameLines(result)
       expect(lines.some((line) => line.includes("Edit src/a.ts") && line.includes("(exit 124)") && line.includes("Command timed out after 5s"))).toBe(true)
-      expect(lines.some((line) => line.includes("+const a = 2"))).toBe(true)
+      expect(lines.some((line) => line.includes("+const a = 2"))).toBe(false)
       expect(spanColor(result, "Command timed out")?.equals(theme.error)).toBe(true)
+      await openMutation(result)
+      expect((await frameLines(result)).some(line => line.includes("+const a = 2"))).toBe(true)
     } finally {
       result.renderer.destroy()
     }

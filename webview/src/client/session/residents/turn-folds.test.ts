@@ -75,13 +75,15 @@ test("a turn's relative changed paths group by the directory that each call ran 
   assert.deepEqual(files.map(changed => changed.edits.map(edit => [edit.callId, edit.executionCwd])), [[["before", "/project"]], [["after", "/project/.worktrees/w"]]])
 })
 
-test("a settled turn folds its work, leaves its answer and restores every divider when opened", () => {
+test("a settled turn keeps progress visible until folded and restores its rows when opened", () => {
   const view = viewOf([person, narration, command, answer])
-  const folded = foldWebTurns(view, true)
+  const settled = foldWebTurns(view, true)
+  assert.deepEqual(settled.rows.map(row => row.kind), ["userMessage", "turnFold", "text", "toolGroup", "text"])
+  const folded = foldWebTurns(view, true, () => false)
   assert.deepEqual(folded.rows.map(row => row.kind), ["userMessage", "turnFold", "text"])
   const opened = foldWebTurns(view, true, () => true)
   assert.deepEqual(opened.rows.filter(row => row.kind !== "turnFold"), view.rows)
-  assert.deepEqual(opened.boundaryBefore.slice(2), view.boundaryBefore.slice(1))
+  assert.deepEqual(opened, settled)
   const fold = folded.rows[1]
   assert.ok(fold?.kind === "turnFold")
   assert.equal(turnFoldSummary(fold).label, "Worked 6m 12s · ran 1 command")
@@ -96,13 +98,13 @@ test("returned input stays after a closed fold and appears once when opened, and
   const watch: FrontendOutputBlock = { kind: "system", id: "watch:bash-bg-1:42", message: "ERROR one", timestamp: 4500, watch: { processId: "bash-bg-1", description: "tail -f app.log", kind: "event" } }
   const ordinary: FrontendOutputBlock = { kind: "system", id: "ordinary", message: "Updated skill.", timestamp: 5000 }
   const view = viewOf([person, narration, command, returned, watch, ordinary, answer])
-  const folded = foldWebTurns(view, true)
+  const folded = foldWebTurns(view, true, () => false)
   assert.deepEqual(folded.rows.map(row => row.kind), ["userMessage", "turnFold", "system", "text"])
   assert.equal(folded.rows[2], returned)
   const fold = folded.rows[1]
   assert.ok(fold?.kind === "turnFold")
   assert.ok(!fold.rows.includes(returned))
-  assert.ok(fold.rows.includes(watch))
+  assert.equal(rowHolding(fold.rows, "system:watch:bash-bg-1:42"), "toolGroup:system:watch:bash-bg-1:42")
   assert.ok(fold.rows.includes(ordinary))
   const opened = foldWebTurns(view, true, () => true)
   assert.deepEqual(opened.rows.filter(row => row.kind !== "turnFold"), view.rows)
@@ -160,10 +162,10 @@ test("turn changes sum parent edits per file and retain call order without child
 test("running, unanswered, direct answers and reported errors stay open, but failed calls can fold", () => {
   assert.deepEqual(kinds([person, narration, command, answer], false), ["userMessage", "text", "toolGroup", "text"])
   assert.deepEqual(kinds([person, narration, command]), ["userMessage", "text", "toolGroup"])
-  assert.deepEqual(kinds([person, command, narration, { kind: "question", toolUseId: "waiting", questions: [], timestamp: 4000 }]), ["userMessage", "toolGroup", "text", "question"])
+  assert.deepEqual(kinds([person, command, narration, { kind: "question", toolUseId: "waiting", questions: [], timestamp: 4000 }]), ["userMessage", "toolGroup", "text"])
   assert.deepEqual(kinds([person, answer]), ["userMessage", "text"])
   assert.deepEqual(kinds([person, command, { kind: "system", id: "error", message: "Failed", level: "error", timestamp: 4000 }, answer]), ["userMessage", "toolGroup", "system", "text"])
-  assert.deepEqual(kinds([person, { ...command, exitCode: 1 }, answer]), ["userMessage", "turnFold", "text"])
+  assert.deepEqual(kinds([person, { ...command, exitCode: 1 }, answer]), ["userMessage", "turnFold", "toolGroup", "text"])
   assert.deepEqual(kinds([person, narration, command, answer, { ...command, id: "later" }]), ["userMessage", "text", "toolGroup", "text", "toolGroup"])
 })
 
@@ -181,10 +183,10 @@ test("the line counts parent commands, unique edited files and delegated runs; s
     description: "Find it", status: "completed", children: [command], totalToolCount: 1, timestamp: 5000,
   }
   const question: FrontendOutputBlock = { kind: "question", toolUseId: "question", questions: [], answers: {}, timestamp: 6000 }
-  assert.deepEqual(kinds([person, question, answer]), ["userMessage", "turnFold", "text"])
+  assert.deepEqual(kinds([person, question, answer]), ["userMessage", "turnFold", "question", "text"])
   const workflow: FrontendOutputBlock = { ...agent, id: "workflow", containerKind: "workflow" }
   const view = viewOf([person, command, edit, { ...edit, id: "edit-again" }, agent, workflow, question, answer])
-  const folded = foldWebTurns(view, true)
+  const folded = foldWebTurns(view, true, () => false)
   // The workflow's card stays in view after the fold, before the answer, and
   // the line does not count it.
   assert.deepEqual(folded.rows.map(row => row.kind === "agentGroup" ? row.containerKind : row.kind), ["userMessage", "turnFold", "workflow", "text"])
@@ -204,14 +206,12 @@ test("the line counts parent commands, unique edited files and delegated runs; s
 test("a delivered mid-turn redirect does not settle narration, and partial spans stay open", () => {
   const redirected = foldWebTurns(viewOf([person, command, narration, { ...person, id: "redirect", timestamp: 4000 }]), false)
   assert.deepEqual(redirected.rows.map(row => row.kind), ["userMessage", "toolGroup", "text", "userMessage"])
-  assert.deepEqual(redirected.boundaryBefore, [false, false, true, false])
   assert.deepEqual(kinds([command, answer]), ["toolGroup", "text"])
   const settled = foldWebTurns(viewOf([person, command, answer]), true)
   const foldId = rowIdentity(settled.rows[1]!)
   const nextTurn = viewOf([person, command, answer, { ...person, id: "next" }, { ...command, id: "next-command" }, { ...narration, id: "next-narration" }, { ...person, id: "redirect" }])
-  const folded = foldWebTurns(nextTurn, false, undefined, new Set([foldId]))
+  const folded = foldWebTurns(nextTurn, false, () => false, new Set([foldId]))
   assert.deepEqual(folded.rows.map(row => row.kind), ["userMessage", "turnFold", "text", "userMessage", "toolGroup", "text", "userMessage"])
-  assert.deepEqual(folded.boundaryBefore, [false, false, false, false, false, true, false])
 })
 
 describe("a turn the window opened inside", () => {
@@ -237,7 +237,7 @@ describe("a turn the window opened inside", () => {
     assert.deepEqual(identities(paged), ["userMessage:person", fold.id, ...seen], "every row the reader saw keeps its key")
     assert.equal(folds(viewOf([person, command, narration, answer]), true, id => id === fold.id ? false : undefined).rows.find(row => row.kind === "turnFold")?.open, false, "the person's close holds against how it arrived")
     assert.deepEqual(folds(viewOf([person, command, narration, answer, { ...person, id: "next" }]), true, unchosen).rows.map(row => row.kind), ["userMessage", "turnFold", "toolGroup", "text", "text", "userMessage"], "later frames keep it open")
-    assert.deepEqual(createTurnFolds()(viewOf([person, command, narration, answer]), true, unchosen).rows.map(row => row.kind), ["userMessage", "turnFold", "text"], "a window that opens on the whole turn folds it")
+    assert.deepEqual(createTurnFolds()(viewOf([person, command, narration, answer]), true, unchosen).rows.map(row => row.kind), ["userMessage", "turnFold", "toolGroup", "text", "text"], "a whole turn opens with the same progress")
   })
 
   test("stays open through a running frame with no answer yet", () => {
@@ -256,14 +256,14 @@ describe("a turn the window opened inside", () => {
     assert.deepEqual(identities(settled), ["userMessage:person", openFold(settled).id, "toolGroup:tool:command", "text:narration", "text:answer"])
   })
 
-  test("keeps inherited openness through recovery independently of another session", () => {
+  test("keeps a manual close through recovery independently of another session", () => {
     const folds = createTurnFolds()
     folds(viewOf([command, narration, answer]), true, unchosen)
     const paged = viewOf([person, command, narration, answer])
     assert.equal(openFold(folds(paged, true, unchosen).rows).open, true, "recovery keeps rows the reader saw")
     const other = createTurnFolds()
-    assert.deepEqual(other(paged, true, unchosen).rows.map(row => row.kind), ["userMessage", "turnFold", "text"], "another session starts folded")
-    assert.equal(openFold(folds(paged, true, unchosen).rows).open, true, "the resident session still owns its inherited openness")
+    assert.equal(openFold(other(paged, true, unchosen).rows).open, true, "another session starts open")
+    assert.deepEqual(folds(paged, true, () => false).rows.map(row => row.kind), ["userMessage", "turnFold", "text"], "the resident session keeps the close")
   })
 })
 
@@ -281,7 +281,7 @@ test("search disclosure opens the fold before rowHolding lands on its original w
     })
     landing.land("tool:command")
     view = viewOf([person, command, answer])
-    const closed = foldWebTurns(view, true)
+    const closed = foldWebTurns(view, true, () => false)
     const foldId = rowHolding(closed.rows, "tool:command")
     assert.ok(foldId !== undefined && foldId.startsWith("turnFold:"))
     assert.equal(landing.reconcile(), true)

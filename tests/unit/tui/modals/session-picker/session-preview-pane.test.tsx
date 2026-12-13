@@ -65,9 +65,11 @@ describe("SessionPreviewPane", () => {
       { kind: "text", id: "intro", timestamp: 0, content: "earlier content" },
       { kind: "text", id: "reading", timestamp: 1, content: Array.from({ length: 100 }, (_, i) => `reading line ${i} ${"detail ".repeat(15)}`).join("\n") },
       { kind: "tool", id: "visible-tool", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "resident-tool" }, status: "completed", timestamp: 2, content: "disclosed tool output" },
+      { kind: "tool", id: "second-tool", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "second command" }, status: "completed", timestamp: 2 },
       { kind: "text", id: "separator", timestamp: 3, content: "before received message" },
       { kind: "userMessage", id: "received", content: "received message body", timestamp: 4, pending: false, injected: false,
         from: { sessionId: "sender", name: "Sender", relation: "sibling" } },
+      { kind: "tool", id: "lookup", name: "read", action: "file_read", presentation: { name: "Read", detail: "main.ts" }, status: "completed", timestamp: 5 },
     ]
     const range = (blocks: readonly AnyBlock[], request: OutputRangeRequest) => hydrateDerivedOutputRange({ ...indexOutputBlocks(blocks), consistencyToken: "v1" }, request)
     const presentation = { value: "", cursor: 0, selection: null, preferredVisualColumn: null }
@@ -114,7 +116,7 @@ describe("SessionPreviewPane", () => {
         await paint()
       }
       expect(rendered.captureCharFrame()).not.toContain("resident-tool")
-      await openGroup("Ran a command")
+      await openGroup("Ran 2 commands")
       const textNodes = descendants(preview).filter(node => node instanceof TextRenderable)
       const tool = textNodes.find(node => node.plainText.includes("resident-tool"))
       if (!tool) throw new Error("missing visible tool")
@@ -171,7 +173,7 @@ describe("SessionPreviewPane", () => {
       preview.scrollTo(201 + rebasedOffset)
       await paint()
       expect(rendered.captureCharFrame()).toContain("resident-tool ▾")
-      await openGroup("Used a tool")
+      await openGroup("Used 2 tools")
       const received = descendants(preview).find(node => node instanceof TextRenderable && node.plainText.includes("Message from"))
       if (!received) throw new Error("missing received message row")
       preview.scrollTo(preview.scrollTop + received.y - preview.viewport.y)
@@ -200,7 +202,7 @@ describe("SessionPreviewPane", () => {
       for (let i = 0; i < 6; i++) await Bun.sleep(30)
       const other = calls[4]
       if (!other) throw new Error("missing new subject acquisition")
-      other.resolve(await range(held.filter(block => block.kind === "tool"), other.request))
+      other.resolve(await range(held.filter(block => block.kind === "tool" && block.id === "visible-tool"), other.request))
       await Promise.resolve()
       await rendered.renderOnce()
       expect(rendered.captureCharFrame()).toContain("resident-tool ▸")
@@ -210,14 +212,14 @@ describe("SessionPreviewPane", () => {
     }
   })
 
-  it("groups consecutive shell calls in the preview", async () => {
+  it("starts a settled group of shell calls closed in the preview", async () => {
     const frame = await renderPreview({ status: "ready", streamingToolText: {}, blocks: [1, 2].map(n => ({
       kind: "tool", id: `bash-${n}`, name: "bash", action: "shell_exec", status: "completed", timestamp: n,
       presentation: { name: "Bash", detail: `echo preview-${n}` },
     })) })
-    expect(frame).toContain("Ran")
-    expect(frame).toContain("preview-1")
-    expect(frame).toContain("preview-2")
+    expect(frame).toContain("Ran 2 commands ▸")
+    expect(frame).not.toContain("preview-1")
+    expect(frame).not.toContain("preview-2")
   })
 
   it("does not show loading when no session is selected", async () => {

@@ -19,8 +19,8 @@ import { ToolGroupBlock } from "./blocks/tools/tool-group.js"
 import { IntroCard } from "./intro-card.js"
 import { OpeningStage } from "../screens/stages.js"
 import { ReturnToLatest } from "./reading/return-to-latest.js"
-import { createBlockDisclosure } from "./blocks/block-disclosure.js"
-import { captureReaderAnchor, createBlockLanding, createOlderPageScroll, createReadingRestore, firstVisibleReaderAnchor, followTranscriptLayout, nextReaderMode, settleReaderExpansionMutation, type PendingRestore, type ReaderAnchorRect, type ReaderDisclosureIntent, type ReaderEvent, type ReaderMode } from "./transcript-scroll.js"
+import { createBlockDisclosure, revealBlock } from "./blocks/block-disclosure.js"
+import { captureReaderAnchor, createBlockLanding, createOlderPageScroll, createReadingRestore, createWatchVisibility, firstVisibleReaderAnchor, followTranscriptLayout, nextReaderMode, settleReaderExpansionMutation, type PendingRestore, type ReaderAnchorRect, type ReaderDisclosureIntent, type ReaderEvent, type ReaderMode } from "./transcript-scroll.js"
 import { bindSelectionGrips } from "./reading/selection-grips.js"
 import "../../styles/transcript.css"
 import "../../styles/selection-grips.css"
@@ -77,7 +77,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean } = {}) {
     subscribe: state().subscribeStatus,
   }))
   const disclosure = createBlockDisclosure()
-  // One shared fold decides the rows, the dividers, and which blocks render
+  // One shared fold decides the rows and which blocks render
   // nowhere; this client only presents each stretch of tool work as a counted
   // group. Thinking is a transcript setting the runtime holds: the durable
   // record keeps the blocks, the fold shows them only when asked to.
@@ -97,13 +97,16 @@ export function Transcript(props: { readonly phoneSelection?: boolean } = {}) {
   const [clockRunning, setClockRunning] = createSignal(false)
   const [processStatus, setProcessStatus] = createSignal<ClientViewState["processStatus"]>()
   const timing = createTranscriptTiming(clockRunning)
+  const watches = createMemo(() => client.residents.memory(sessionId())?.watches)
+  const unreadWatch = createMemo(() => watches()?.first())
+  const readVisibleWatches = createWatchVisibility()
   const presentation = createMemo(() => {
     const memory = client.residents.memory(sessionId())
     if (memory === undefined) return undefined
     memory.presentation ??= { transcript: createWebTranscript(), turnFolds: createTurnFolds() }
     return memory.presentation
   })
-  const unfoldedView = createMemo(() => presentation()?.transcript(blocks(), showThinking()) ?? { rows: [], boundaryBefore: [] })
+  const unfoldedView = createMemo(() => presentation()?.transcript(blocks(), showThinking()) ?? { rows: [], pendingQuestion: false })
   const view = createMemo(() => {
     const session = sessionId()
     return presentation()?.turnFolds(unfoldedView(), atRest(), (id) => {
@@ -295,7 +298,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean } = {}) {
     const current = untrack(sessionId)
     if (!scroller || current === "") return undefined
     const viewportTop = scroller.getBoundingClientRect().top
-    const anchor = firstVisibleReaderAnchor(renderedRows(), viewportTop)
+    const anchor = firstVisibleReaderAnchor(renderedRows(), viewportTop, untrack(rows))
     const window = untrack(shown)
     const index = anchor === undefined ? undefined : rowIndex(untrack(rows), window.blocks, window.start, anchor.id)
     const { open, closed } = disclosure.choices(current)
@@ -441,7 +444,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean } = {}) {
   onMount(() => {
     if (!scroller) return
     const target = scroller
-    const observer = new MutationObserver(() => {
+    const reconcile = () => {
       if (landing.reconcile()) return
       if (untrack(mode).kind === "restoring") {
         void fontsReady.then(attemptRestore)
@@ -464,9 +467,16 @@ export function Transcript(props: { readonly phoneSelection?: boolean } = {}) {
       }
       if (untrack(following)) target.scrollTo({ top: target.scrollHeight, behavior: "instant" })
       rememberReaderAnchor()
+    }
+    const readWatches = () => readVisibleWatches(target, watches())
+    const observer = new MutationObserver(changes => {
+      reconcile()
+      readVisibleWatches(target, watches(), changes)
     })
-    observer.observe(target, { attributes: true, attributeFilter: ["aria-expanded", "data-expansion-pending"], childList: true, subtree: true, characterData: true })
-    onCleanup(followTranscriptLayout(target, content, () => !expansionPending && untrack(following), () => readerAnchor?.reconcile()))
+    observer.observe(target, { attributes: true, attributeFilter: ["aria-expanded", "data-expansion-pending", "data-watch-tool", "data-watch-lines", "inert"], childList: true, subtree: true, characterData: true })
+    for (let pane = target.parentElement; pane; pane = pane.parentElement) observer.observe(pane, { attributeFilter: ["inert"] })
+    target.ownerDocument.addEventListener("visibilitychange", readWatches)
+    onCleanup(followTranscriptLayout(target, content, () => !expansionPending && untrack(following), () => readerAnchor?.reconcile(), readWatches))
     const noteDisclosure = (event: Event) => {
       if (!(event.target instanceof Element)) return
       const control = event.target.closest<HTMLElement>("[aria-expanded]")
@@ -483,6 +493,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean } = {}) {
     target.addEventListener("click", noteDisclosure, { capture: true })
     onCleanup(() => {
       observer.disconnect()
+      target.ownerDocument.removeEventListener("visibilitychange", readWatches)
       target.removeEventListener("click", noteDisclosure, { capture: true })
     })
   })
@@ -502,6 +513,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean } = {}) {
     dispatch({ kind: "scrolled", expansionPending, nearTail: nearTail(), upward: top < lastScrollTop - 2 })
     lastScrollTop = top
     publishReader()
+    readVisibleWatches(scroller, watches())
     let measured: { readonly row: RenderedRow | undefined } | undefined
     const reader = () => (measured ??= { row: readerRow() }).row
     rememberReaderAnchor(reader)
@@ -521,6 +533,11 @@ export function Transcript(props: { readonly phoneSelection?: boolean } = {}) {
     dispatch({ kind: "jumpedToLatest" })
     client.actions.jumpToLatest()
     scroller?.scrollTo({ top: scroller.scrollHeight, behavior: "instant" })
+  }
+  const jumpToWatch = async (toolUseId: string) => {
+    const selected = sessionId()
+    const id = await client.actions.openAround(selected, toolUseId)
+    if (selected === sessionId() && scroller?.isConnected) client.markBlock(id)
   }
   let handledAttention = 0
   createEffect(on(() => [client.attention?.(), sessionId()] as const, ([attention, selected]) => {
@@ -602,16 +619,19 @@ export function Transcript(props: { readonly phoneSelection?: boolean } = {}) {
   // after the landing resolves, so the observer lands it after that render.
   const landing = createBlockLanding({
     rows: () => untrack(rows),
-    reveal: row => {
-      if (row.kind === "turnFold" && !row.open) disclosure.setOpen(untrack(sessionId), row.id, true)
-    },
-    center: (rowId) => {
+    reveal: (row, blockId) => revealBlock(disclosure, untrack(sessionId), row, blockId),
+    center: (rowId, blockId) => {
       const row = scroller?.querySelector<HTMLElement>(`.row[data-block="${CSS.escape(rowId)}"]`)
       if (!row) return false
+      const block = untrack(blocks).find(entry => blockIdentity(entry) === blockId)
+      const target = block?.kind === "tool" && block.watchCommand
+        ? [...row.querySelectorAll<HTMLElement>("[data-watch-tool]")].find(header => header.dataset.watchTool === block.id)
+        : row
+      if (!target) return false
       // The reader asked for this place, so neither a pending restore nor the
       // tail pin may move them off it.
       dispatch({ kind: "blockLanded" })
-      row.scrollIntoView({ block: "center", behavior: "instant" })
+      target.scrollIntoView({ block: "center", behavior: "instant" })
       rememberReaderAnchor()
       return true
     },
@@ -645,7 +665,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean } = {}) {
               collapse itself on the next token, and dragging to select text
               would be impossible while a turn streams. */}
           <Key each={rows()} by={rowIdentity}>
-            {(row, index) => {
+            {(row) => {
               // A row's kind is fixed by its key, so each branch below mounts
               // once for the row's life and never flips.
               const run = () => {
@@ -663,9 +683,6 @@ export function Transcript(props: { readonly phoneSelection?: boolean } = {}) {
               const identity = () => rowIdentity(row())
               return (
                 <>
-                  <Show when={view().boundaryBefore[index()] === true}>
-                    <div class="work-divider" />
-                  </Show>
                   <div class="row" data-block={identity()} classList={{ found: markedRow() === identity() }}>
                     <Show when={turn()}>{(fold) => (
                       <TurnFoldBlock fold={fold()} metadata={turnMetadata()} onToggle={() => disclosure.setOpen(sessionId(), fold().id, !fold().open)} />
@@ -720,13 +737,18 @@ export function Transcript(props: { readonly phoneSelection?: boolean } = {}) {
         )}
       </Show>
 
-      {/* Away from the tail, whether the reader scrolled up or paged far
-          enough back to detach the window from the live end, one control
-          shows the way back. Its absence is the reading that the transcript
-          is following. */}
-      <Show when={(!following() || !state().atTail) && state().blocks.length > 0 && state().opening === undefined}>
-        <ReturnToLatest unseen={unseenMessages()} onClick={jumpToLatest} />
-      </Show>
+      <div class="transcript-jumps">
+        <Show when={state().opening === undefined && unreadWatch()}>
+          {watch => {
+            const label = () => `${watch().newLines} new ${watch().newLines === 1 ? "line" : "lines"}`
+            return <button type="button" class="jump-watch" aria-label={`${label()}. Jump to watch output`}
+              onClick={() => jumpToWatch(watch().toolUseId)}>Watch · {label()}</button>
+          }}
+        </Show>
+        <Show when={(!following() || !state().atTail) && state().blocks.length > 0 && state().opening === undefined}>
+          <ReturnToLatest unseen={unseenMessages()} onClick={jumpToLatest} />
+        </Show>
+      </div>
     </div>
     </TranscriptClock.Provider>
   )

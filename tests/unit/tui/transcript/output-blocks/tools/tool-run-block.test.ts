@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test"
-import { createBlockDisclosureChannel } from "../../../../../../src/tui/context/transcript/block-disclosure.js"
 import { createSignal } from "solid-js"
-import { renderToolEntry, renderToolRun as mountToolRun } from "./_tool-entry-render.js"
+import { renderToolEntry, renderToolRun as mountToolRun, captureToolRun as renderToolRun } from "./_tool-entry-render.js"
 import { Schema } from "effect"
 import { TextAttributes, type CapturedFrame } from "@opentui/core"
 import type { ToolEntry } from "../../../../../../src/infra/substrate/events/output-blocks.js"
@@ -11,7 +10,6 @@ import type { ToolRun, ToolRunStatus } from "../../../../../../src/tui/transcrip
 import { terminalTranscript, toolRunDisclosureKey } from "../../../../../../src/tui/transcript/output-blocks/visible-output-blocks.js"
 import { toolRowBody } from "../../../../../../src/tui/transcript/output-blocks/tools/tool-row-body.js"
 import { reviewNoticeId } from "../../../../../../src/protocol/transcript/review-notice.js"
-import type { MutationEvidenceReader } from "../../../../../../src/protocol/client/chat/transcript/mutation-evidence.js"
 import { mutationEvidenceFixture } from "../../../../../fixtures/mutation-evidence-fixture.js"
 import flywheelThemeJson from "../../../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../../src/tui/context/theme/resolve.js"
@@ -81,49 +79,7 @@ function spanContaining(frame: CapturedFrame, text: string) {
   return frame.lines.flatMap((line) => line.spans).find((span) => span.text.includes(text))
 }
 
-/** `disclosed` seeds the transcript disclosure store before the first frame.
- *  `evidence` serves the retained change evidence that a row discloses, and
- *  each frame after the click waits for its reads. */
-async function renderToolRun(block: ToolRun, expandAtY?: number, width = 100, onHydrateBody?: (id: string) => void, onSpans?: (frame: CapturedFrame) => void, disclosed: { readonly [key: string]: boolean } = {}, evidence?: { readonly reader: MutationEvidenceReader; readonly settle: () => Promise<void> }): Promise<string> {
-  const channel = createBlockDisclosureChannel()
-  for (const [key, open] of Object.entries(disclosed)) channel.setDisclosure(key, open)
-  const result = await mountToolRun(block, { width, height: 14, disclosure: channel, onHydrateBody, evidenceReader: evidence?.reader })
-
-  try {
-    await result.renderOnce()
-    // Multi-line rows need a second pass: the first layout measures the list
-    // width, the second re-lays-out rows whose content grew taller.
-    await result.renderOnce()
-    if (expandAtY !== undefined) {
-      await result.mockMouse.click(8, expandAtY)
-      await result.mockMouse.moveTo(99, 13)
-      for (let frame = 0; frame < (evidence ? 4 : 2); frame++) { await result.renderOnce(); await evidence?.settle() }
-    }
-    onSpans?.(result.captureSpans())
-    return result.captureCharFrame()
-  } finally {
-    result.renderer.destroy()
-  }
-}
-
 describe("ToolRunBlock", () => {
-  it("gives a linked watch notice zero height inside a run and after a message", () => {
-    const event = {
-      kind: "system" as const, id: "watch:p:1", message: "first", timestamp: 1,
-      watch: { kind: "event" as const, processId: "p", toolUseId: "call", description: "tail log" },
-    }
-    const end = { ...event, id: "watch:p:end", message: "Stopped", watch: { ...event.watch, kind: "end" as const } }
-    const transcript = terminalTranscript([
-      { ...exec("tail log", { id: "call" }), watchCommand: { processId: "p", lineCount: 1, outcome: "Stopped" } },
-      event,
-      { kind: "text", id: "after", content: "After", timestamp: 2 },
-      end,
-    ], false)
-    expect(transcript.timelineBlocks.map(block => block.kind)).toEqual(["toolRun", "text"])
-    expect(transcript.zeroHeightBlockIndices).toEqual([1, 3])
-    expect(toolRunOf([exec("echo hello"), event]).children).toHaveLength(1)
-  })
-
   it("keeps a live Watch open across a group boundary, respects collapse and updates one disclosed row", async () => {
     const call = row("bash", { command: "tail log", summary: "Follow log", watch: true }, "completed", { id: "call" })
     const [ended, setEnded] = createSignal(false)
@@ -339,9 +295,75 @@ describe("ToolRunBlock", () => {
     expect(open).toContain("+ new line")
   })
   it("marks an unfinished run active", async () => {
-    const frame = await renderToolRun(toolRun([exec("bun run build", { status: "pending" })], "active"))
+    let spans: CapturedFrame | undefined
+    const frame = await renderToolRun(toolRun([exec("bun run build", { status: "pending" })], "active"), undefined, 100, undefined, captured => { spans = captured })
     expect(frame).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/)
-    expect(frame).toContain("Ran a command")
+    expect(spanContaining(spans!, frame[0]!)?.fg.equals(theme.success)).toBe(true)
+    expect(frame).toContain("● Bash bun run build")
+    expect(spanContaining(spans!, "Ran a command")?.fg.equals(theme.text)).toBe(true)
+    expect(spanContaining(spans!, "●")!.attributes & TextAttributes.BLINK).toBe(TextAttributes.BLINK)
+    for (const label of ["Ran a command", "Bash"]) {
+      expect(spanContaining(spans!, label)!.attributes & (TextAttributes.DIM | TextAttributes.BOLD)).toBe(0)
+    }
+  })
+
+  it("previews four compact rows, then reveals the earlier managed command and keeps the choice when it stops", async () => {
+    const first = exec("watch tests", { id: "watch", watchCommand: { processId: "p", lineCount: 0 } })
+    let labelReads = 0
+    const children = [first, exec("echo one"), ...["a.ts", "b.ts"].map(path => ({
+      ...read(path), get linkUri() { labelReads++; return `file://${CWD}/${path}` },
+    })), exec("echo two"), exec("echo three")]
+    const [processorHeld, setProcessorHeld] = createSignal(new Set<string>())
+    const [running, setRunning] = createSignal(true)
+    const [run, setRun] = createSignal(toolRun(children, "completed"))
+    const stopped: string[] = []
+    const result = await mountToolRun(run, {
+      managed: () => new Set(running() ? ["watch"] : []),
+      processorHeld,
+      onStop: id => stopped.push(id),
+    })
+    try {
+      await result.renderOnce()
+      const lines = () => result.captureCharFrame().trimEnd().split("\n").map(line => line.trim())
+      expect(lines().slice(1)).toEqual(["├ Bash echo one", "├ Read a.ts, b.ts", "├ Bash echo two", "└ Bash echo three"])
+      expect(lines()[0]).toContain("Ran 4 commands, used 2 tools ▸")
+      await result.mockMouse.click(8, 0)
+      await result.renderOnce()
+      labelReads = 0
+      setProcessorHeld(new Set(["watch"]))
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("Waiting for CPU")
+      expect(labelReads).toBe(0)
+      const stop = result.captureCharFrame().split("\n")[1]!.indexOf("stop")
+      expect(stop).toBeGreaterThan(0)
+      await result.mockMouse.click(stop, 1)
+      expect(stopped).toEqual(["watch"])
+      setRunning(false)
+      setRun({ ...run(), closed: true })
+      await result.renderOnce()
+      expect(lines()[0]).toBe("• Ran 4 commands, used 2 tools ▾")
+      expect(lines()[1]).toContain("Watch watch tests")
+      expect(lines()[1]).not.toContain("stop")
+      const count = spanContaining(result.captureSpans(), "Ran 4 commands")
+      expect(count?.fg.equals(theme.textMuted)).toBe(true)
+      expect(count!.attributes & (TextAttributes.DIM | TextAttributes.BOLD | TextAttributes.BLINK)).toBe(0)
+      await result.mockMouse.click(8, 0)
+      await result.renderOnce()
+      expect(lines()).toEqual(["• Ran 4 commands, used 2 tools ▸"])
+    } finally { result.renderer.destroy() }
+  })
+
+  it("replaces a settled single count with the command and its visible failure", async () => {
+    const failed = exec("false", { exitCode: 1, content: "failure output" })
+    const result = await mountToolRun(toolRun([failed], "completed"), { tailCanGrow: false })
+    try {
+      await result.renderOnce()
+      expect(result.captureCharFrame().trim()).toBe("• Bash false (exit 1) ▸")
+      expect(spanContaining(result.captureSpans(), "exit 1")?.fg.equals(theme.error)).toBe(true)
+      await result.mockMouse.click(8, 0)
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("failure output")
+    } finally { result.renderer.destroy() }
   })
 
   it("heads a run of reads, searches, and commands with one count of its calls", async () => {
@@ -479,17 +501,22 @@ describe("ToolRunBlock", () => {
     try {
       expect(await frame()).toContain("└ Bash echo first")
       setRun(toolRunOf([first, pending]))
-      expect(await frame()).toContain("└ Bash bun run test:perf")
+      const active = (await frame()).split("\n")[2]!
+      expect(active).toContain("● Bash bun run test:perf")
       await result.mockMouse.click(8, 0)
       expect(await frame()).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Ran 2 commands ▸$/)
       await result.mockMouse.click(8, 0)
-      expect(await frame()).toContain("└ Bash bun run test:perf")
+      expect(await frame()).toContain("● Bash bun run test:perf")
       setRun(toolRunOf([first, pending, reply]))
       expect(await frame()).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Ran 2 commands ▾/)
       setManaged(new Set([second.id]))
       setRun(toolRunOf([first, second, reply]))
       expect(await frame()).toContain("stop")
       setManaged(new Set<string>())
+      const settled = (await frame()).split("\n")[2]!
+      expect(settled).toContain("└ Bash bun run test:perf")
+      expect(settled.indexOf("Bash")).toBe(active.indexOf("Bash"))
+      await result.mockMouse.click(8, 0)
       expect(await frame()).toBe("• Ran 2 commands ▸")
       await result.mockMouse.click(8, 0)
       expect(await frame()).toContain("└ Bash bun run test:perf")
@@ -607,5 +634,14 @@ describe("ToolRunBlock", () => {
     expect(frame).toContain("Ran a command, used a tool (1 failed, 1 interrupted)")
     expect(frame).not.toContain("·")
     expect(spanContaining(spans!, "1 failed")?.fg.equals(theme.error)).toBe(true)
+  })
+
+  it("shows a script interruption without a phantom command or a script body", async () => {
+    const script = row("code", { script: "return 1" }, "interrupted", { invocationBody: { content: "return 1", filetype: "javascript" } })
+    expect((await renderToolRun(toolRunOf([script]))).trim()).toBe("• Interrupted")
+    const frame = await renderToolRun(toolRunOf([script, read("a.ts"), search("value", "src")]))
+    expect(frame).toContain("Used 2 tools Interrupted")
+    expect(frame).not.toContain("return 1")
+    expect(frame).toContain("└ Search")
   })
 })

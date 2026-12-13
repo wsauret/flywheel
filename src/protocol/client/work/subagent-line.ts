@@ -80,16 +80,29 @@ export interface SubagentHeaderPart extends WorkflowCardHeaderPart {
   readonly rank: number
 }
 
-/** Header order and shrink priority. Drop finite ranks lowest first, then
- *  cut the goal. Persona, model, optional elapsed time, and the caller's controls never drop. */
+/** Drop operations, then the model and effort, before shortening the goal.
+ *  The persona and optional elapsed time keep their width. */
 export function subagentHeaderParts(block: AgentGroupBlock, model: string | undefined = block.model, time?: string): readonly SubagentHeaderPart[] {
   const parts: SubagentHeaderPart[] = [{ kind: "persona", text: block.label, tone: "plain", rank: Infinity }]
   const goal = agentGroupInitializing(block) ? "Initializing..." : block.description !== block.label ? block.description : ""
-  if (goal) parts.push({ kind: "goal", text: goal, tone: "muted", rank: 2 })
-  if (model) parts.push({ kind: "model", text: model, tone: "muted", rank: Infinity })
+  if (goal) parts.push({ kind: "goal", text: goal, tone: "muted", rank: 3 })
+  if (model) parts.push({ kind: "model", text: model, tone: "muted", rank: 2 })
   if (time) parts.push({ kind: "time", text: time, tone: "muted", rank: Infinity })
   if (block.totalToolCount > 0) parts.push({ kind: "operations", text: `${block.totalToolCount} ${block.totalToolCount === 1 ? "operation" : "operations"}`, tone: "muted", rank: 1 })
   return parts
+}
+
+/** Each measured part includes its separator. After reserving the controls,
+ *  hide ranks up to and including the result. The goal can shrink but never drops. */
+export function subagentHeaderDropRank(parts: readonly (SubagentHeaderPart & { readonly width: number })[], room: number): number {
+  let total = parts.reduce((sum, part) => sum + part.width, 0)
+  let through = 0
+  for (const part of parts.toSorted((a, b) => a.rank - b.rank)) {
+    if (total <= room || part.kind === "goal" || !Number.isFinite(part.rank)) break
+    total -= part.width
+    through = part.rank
+  }
+  return through
 }
 
 /** What a subagent card shows: whether it still initializes, its agent line,

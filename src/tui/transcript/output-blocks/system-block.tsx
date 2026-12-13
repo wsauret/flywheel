@@ -11,7 +11,6 @@ import { BlockFrame } from "./block-frame.js"
 import { MutationEvidencePreview } from "./tools/diff-preview.js"
 import { useTheme } from "@tui/context/theme"
 import { useBlockDisclosure } from "@tui/context/transcript/block-disclosure.js"
-import { allowSelectionStart } from "@tui/terminal/selection.js"
 import { type Accessor, createEffect, createMemo, For, Show } from "solid-js"
 import type { DiffColorMode } from "../../../orchestration/config/schema/schema.js"
 
@@ -134,16 +133,6 @@ export function SystemBlock(props: SystemBlockProps) {
 
 interface DividerBlockProps {
   block: DividerBlockType
-}
-
-const SHOW_IMPLICIT_DIVIDERS = false
-
-/** BlockRenderer supplies the ordinary selectable gap even without a divider. */
-export function Divider() {
-  return <Show when={SHOW_IMPLICIT_DIVIDERS}>
-    <box height={1} width="100%" ref={allowSelectionStart} />
-    <DividerBlock block={{ kind: "divider", id: "boundary-before", label: "", timestamp: 0 }} />
-  </Show>
 }
 
 export function DividerBlock(props: DividerBlockProps) {

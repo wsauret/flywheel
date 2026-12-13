@@ -1,9 +1,10 @@
-import { createEffect, createMemo, createSignal, For, Match, Show, Switch, type JSX } from "solid-js"
+import { createEffect, createMemo, createSignal, For, Match, Show, Switch, useContext, type JSX } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
 import { useClientExtensions } from "../../client-extensions.js"
+import { ClientContext } from "../../client-context.js"
 import { PROCESSOR_WAIT_NOTE, toolActivity, toolProcess, waitsForProcessor, type ProcessStatus } from "../../../../../src/protocol/client/chat/transcript/transcript-model.js"
-import { reviewNoticeEntry, watchRowView } from "../../../../../src/protocol/transcript/notice-rows.js"
+import { reviewNoticeEntry, watchDeliveryWindow, watchRowView } from "../../../../../src/protocol/transcript/notice-rows.js"
 import type { StatusView } from "../../../../../src/protocol/session/status-protocol-types.js"
 import type { RoleAssignmentView } from "../../../../../src/protocol/auth/role-protocol-types.js"
 import { parseSessionLink } from "../../../../../src/protocol/client/session/session-links.js"
@@ -53,10 +54,7 @@ interface ToolFileBodyMode {
   readonly advisory?: string
 }
 
-function toolFileBodyMode(
-  entry: FrontendToolEntry,
-  body: FileChangeBody,
-): ToolFileBodyMode {
+function toolFileBodyMode(entry: FrontendToolEntry, body: FileChangeBody): ToolFileBodyMode {
   if (entry.fileChangeKind === undefined) return { bodyAvailable: true }
   if (body.kind === "actual" && body.mutationEvidence !== undefined) return { bodyAvailable: true }
   if (entry.status === "error") return { bodyAvailable: false }
@@ -366,17 +364,28 @@ export interface ToolProps {
 
 function Tool(props: ToolProps) {
   const tool = createToolPresentation(props)
+  return <ToolRow entry={props.entry} tool={tool} meta={props.meta} />
+}
+
+/** A singleton keeps its body here when its heading moves up to the group button. */
+export function ToolRow(props: {
+  entry: FrontendToolEntry
+  tool: ReturnType<typeof createToolPresentation>
+  meta?: JSX.Element
+  hideHead?: boolean
+}) {
   return (
-    <div class="block tool chain" classList={{ open: tool.open(), [`status-${props.entry.status}`]: true, "execute-summary": props.entry.runCategoryOverride === "execute" }}>
-      <div class="tool-head">
-        <button class="disclosure" classList={{ static: tool.static() }} aria-expanded={tool.expanded()} title={tool.hint()} onClick={tool.activate}>
-          {tool.marker}{tool.label}
+    <div class="block tool chain" classList={{ open: props.tool.open(), [`status-${props.entry.status}`]: true, "execute-summary": props.entry.runCategoryOverride === "execute" }}>
+      <Show when={!props.hideHead}><div class="tool-head">
+        <button class="disclosure" classList={{ static: props.tool.static() }} aria-expanded={props.tool.expanded()} title={props.tool.hint()} onClick={() => props.tool.activate()}
+          data-watch-tool={props.entry.watchCommand && props.entry.id} data-watch-lines={props.entry.watchCommand?.lineCount}>
+          {props.tool.marker}{props.tool.label}
         </button>
         {props.meta}
-        {tool.actions}
-      </div>
-      {tool.notices}
-      {tool.body}
+        {props.tool.actions}
+      </div></Show>
+      {props.tool.notices}
+      {props.tool.body}
     </div>
   )
 }
@@ -387,10 +396,12 @@ function Tool(props: ToolProps) {
  * header slots can mount separately as the stretch presentation changes. */
 export function createToolPresentation(props: ToolProps) {
   const extensions = useClientExtensions()
+  const client = useContext(ClientContext)
   const disclosureKey = () => props.disclosureId ?? `tool:${props.entry.id}`
   const disclosure = () => props.disclosure.state(props.sessionId, disclosureKey())()
   const open = () => disclosure().open
-  const title = () => rowPresentation(props.entry, activity().active).name
+  const watch = () => props.entry.watchCommand
+  const title = () => watch() ? "Watch" : rowPresentation(props.entry, activity().active).name
   // The command a summary stands in for, which the open row shows above its output (PI-INTERACTION-198).
   const command = () => disclosedCommand(props.entry)
   const linkedSession = () => parseSessionLink(props.entry.linkUri)?.sessionId
@@ -400,7 +411,7 @@ export function createToolPresentation(props: ToolProps) {
   // reads as more than a bare "Edit".
   const detail = () => toolRowDetail(props.entry, activity().active) || fileChangeDetail(fileChangeBody())
   // A summary is prose, so it reads in the body face; a command, a path, or a running line keeps the code face.
-  const summarized = () => rowPresentation(props.entry, activity().active).summary !== undefined
+  const summarized = () => (watch() ? props.entry.presentation : rowPresentation(props.entry, activity().active)).summary !== undefined
   // The disclosure entry of a session message carries the number of its images (`messageDisclosureEntry`).
   const imageCount = () => "imageCount" in props.entry && typeof props.entry.imageCount === "number" ? props.entry.imageCount : 0
   const hidesMessageOutput = () => props.entry.name === "message_session"
@@ -425,9 +436,11 @@ export function createToolPresentation(props: ToolProps) {
     const body = fileChangeBody()
     return body.kind === "actual" && body.mutationEvidence !== undefined
   }
+  // A watched edit has two independent bodies: file evidence and command output.
+  const needsBody = () => hydrated() === undefined && (!hasEvidenceReference() || (watch() !== undefined && omitted().contentLines > 0))
   const fileBodyMode = createMemo(() => toolFileBodyMode(props.entry, fileChangeBody()))
   const singleFileChange = () => props.entry.fileChangeKind === "create" || props.entry.fileChangeKind === "replace"
-  const suppressesShellOutput = () => isShellMutationEntry(props.entry)
+  const suppressesShellOutput = () => !watch() && isShellMutationEntry(props.entry)
     && !showsShellMutationOutput(props.entry, activity().active, hydrated())
 
   // A body the wire dropped entirely still has something to show, so the row
@@ -437,6 +450,7 @@ export function createToolPresentation(props: ToolProps) {
     fileBodyMode().bodyAvailable
     && (
       Boolean(props.entry.diff ?? output() ?? props.entry.invocationBody)
+      || (watch()?.lineCount ?? 0) > 0
       || command() !== undefined
       || anyOmitted()
       || hydrated() !== undefined
@@ -475,9 +489,6 @@ export function createToolPresentation(props: ToolProps) {
     setAwaitingHydration(true)
     setTimeout(() => setAwaitingHydration(false), 4000)
   }
-  createEffect(() => {
-    if (!hasEvidenceReference() && hasBody() && open() && (anyOmitted() || imageCount() > 0) && hydrated() === undefined && !hydrationRequested) requestHydration()
-  })
 
   const expand = () => {
     props.disclosure.setOpen(props.sessionId, disclosureKey(), true)
@@ -507,9 +518,13 @@ export function createToolPresentation(props: ToolProps) {
     get label() { return <>
       <span class="tool-title">{title()}</span>
       <Show when={detail()}><span class={summarized() ? "tool-detail tool-summary" : "tool-detail"}>{detail()}</span></Show>
-      <Show when={props.entry.exitCode !== undefined && props.entry.exitCode !== 0}>
+      <Show when={watch()}>{current =>
+        <span class="watch-counts">{` · ${current().lineCount} ${current().lineCount === 1 ? "line" : "lines"}`}</span>
+      }</Show>
+      <Show when={!watch()?.outcome && props.entry.exitCode !== undefined && props.entry.exitCode !== 0}>
         <span class="exit-code">exit {props.entry.exitCode}</span>
       </Show>
+      <Show when={props.entry.status === "interrupted" && !watch()?.outcome}><span>Interrupted</span></Show>
     </> },
     /* Controls sit beside the disclosure button, never inside it, and cover
        the command tail so that they do not add a second line. */
@@ -545,6 +560,10 @@ export function createToolPresentation(props: ToolProps) {
           </div>
         </Show> },
     get notices() { return <>
+      <Show when={watch()?.dropped}>{count => <div class="tool-notice">{count()} dropped</div>}</Show>
+      <Show when={watch()?.outcome}>{outcome =>
+        <div class="watch-outcome" classList={{ "tool-error": props.entry.status === "error" || (props.entry.exitCode ?? 0) !== 0 }}>{outcome()}</div>
+      }</Show>
       <Show when={props.entry.status === "error" && props.entry.name !== "message_session"}>
         <div class="tool-error">{"errorMessage" in props.entry ? props.entry.errorMessage : ""}</div>
       </Show>
@@ -560,7 +579,12 @@ export function createToolPresentation(props: ToolProps) {
         {(notice) => <div class="tool-notice">{notice}</div>}
       </For>
     </> },
-    get body() { return <Show when={open() && hasBody()}>
+    get body() {
+      // A growing singleton also mounts a heading, but only its body requests bytes.
+      createEffect(() => {
+        if (open() && hasBody() && needsBody() && (anyOmitted() || imageCount() > 0) && !hydrationRequested) requestHydration()
+      })
+      return <Show when={open() && hasBody()}>
         <div class="tool-body" classList={{ "write-syntax": writeSyntax().class !== undefined }} style={writeSyntax().style}>
           <Show when={props.entry.name === "message_session" && props.entry.status === "error"}>
             <div class="tool-error">{"errorMessage" in props.entry ? props.entry.errorMessage : ""}</div>
@@ -599,11 +623,7 @@ export function createToolPresentation(props: ToolProps) {
             {(diff) => {
               const source = createMemo(diff)
               const html = createMemo(() => renderDiff(source()))
-              return (
-                <div
-                  innerHTML={html()}
-                />
-              )
+              return <div innerHTML={html()} />
             }}
           </Show>
           {/* A read's file opens from the path above what it read, as a
@@ -611,7 +631,28 @@ export function createToolPresentation(props: ToolProps) {
           <Show when={props.canOpenFiles ? readRowPath(props.entry) : undefined}>
             {(path) => <button class="tool-file-path" title="Open this file in the editor" onClick={() => props.onOpenFile(path(), props.entry.executionCwd)}>{props.entry.presentation.detail}</button>}
           </Show>
-          <Show when={suppressesShellOutput() || hasEvidenceReference() ? undefined : contentBody()}>
+          <Show when={watch()}>{current => {
+            const selectedText = createMemo(() => {
+              if (!client || client.markedBlock() !== blockIdentity(props.entry)) return
+              const hit = client.residents.memory(props.sessionId)?.watchHit
+              if (hit?.watch?.toolUseId !== props.entry.id) return
+              const text = contentBody()
+              const tail = text ? text.replace(/\n$/, "").split("\n") : []
+              const window = watchDeliveryWindow(current().lineCount, tail, hit)
+              return window && [...window.before, ...window.delivery, ...window.after].join("\n")
+            })
+            const omittedLines = createMemo(() => {
+              if (selectedText() !== undefined) return 0
+              const text = contentBody()
+              if (!text && omitted().contentLines > 0 && !hydrated()) return 0
+              return current().lineCount - (text ? text.replace(/\n$/, "").split("\n").length : 0)
+            })
+            return <>
+              <Show when={omittedLines() > 0}><div class="omitted">{omittedLines()} {omittedLines() === 1 ? "line" : "lines"} omitted</div></Show>
+              <div class="watch-text">{selectedText() ?? contentBody()}</div>
+            </>
+          }}</Show>
+          <Show when={watch() || suppressesShellOutput() || hasEvidenceReference() ? undefined : contentBody()}>
             {(content) => {
               const source = createMemo(content)
               const language = createMemo(filetype)
@@ -621,7 +662,7 @@ export function createToolPresentation(props: ToolProps) {
           </Show>
           {/* What is missing is stated where the reader is looking, not left to
               be inferred from a body that simply stops. */}
-          <Show when={!hasEvidenceReference() && anyOmitted() && hydrated() === undefined && !awaitingHydration()}>
+          <Show when={needsBody() && anyOmitted() && !awaitingHydration()}>
             <div class="omitted">
               <Show when={omitted().diffLines > 0}><span>{omitted().diffLines} more diff lines</span></Show>
               <Show when={omitted().contentLines > 0}><span>{omitted().contentLines} more output lines</span></Show>
@@ -630,7 +671,8 @@ export function createToolPresentation(props: ToolProps) {
             </div>
           </Show>
         </div>
-      </Show> },
+      </Show>
+    },
   }
 }
 

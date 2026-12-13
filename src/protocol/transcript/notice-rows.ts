@@ -55,6 +55,36 @@ export function watchRowView(row: { readonly watch: SystemWatch; readonly messag
  *  that lands with no stretch open is a row of its own. */
 export type StretchNotice = Extract<FrontendOutputBlock, { kind: "system" }>
 
+/** Place a matched delivery in the command's bounded output. The cumulative
+ * count distinguishes identical deliveries. A cut can leave only the end of
+ * the delivery in the tail. Never remove lines that do not actually match. */
+export function watchDeliveryWindow(total: number, tail: readonly string[], hit: StretchNotice) {
+  const { watch, message } = hit
+  if (!watch || watch.lineCount === undefined) return
+  const { lines: delivery } = watchRowView({ watch, message }, true)
+  if (!delivery.length) return
+  const gap = (count: number) => count > 0 ? [`${count} ${count === 1 ? "line" : "lines"} omitted`] : []
+  // The last, unfinished line is part of the end notice but not the event count.
+  if (watch.kind === "end") {
+    const earlier = tail.at(-1) === delivery[0] ? tail.slice(0, -1) : tail
+    return { before: [...gap(total - earlier.length), ...earlier], delivery, after: [] }
+  }
+  const count = watchEventLineCount(delivery)
+  const start = watch.lineCount - count
+  const tailStart = total - tail.length
+  const from = Math.max(0, start - tailStart)
+  const to = Math.max(0, watch.lineCount - tailStart)
+  // Rate limits and character cuts can make the two windows disagree.
+  if (!tail.slice(from, to).every((line, i) => line === delivery[count - (to - from) + i])) {
+    return { before: [], delivery, after: [...gap(tailStart - count), ...tail] }
+  }
+  return {
+    before: [...gap(Math.min(start, tailStart)), ...tail.slice(0, from)],
+    delivery,
+    after: [...gap(tailStart - watch.lineCount), ...tail.slice(to)],
+  }
+}
+
 export function isStretchNotice(block: FrontendOutputBlock): block is StretchNotice {
   return block.kind === "system" && (block.watch !== undefined || isReviewNoticeId(block.id))
 }

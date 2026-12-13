@@ -75,28 +75,63 @@ describe("OutputWindow find landing", () => {
     const blocks = [textBlock("b0", "intro"), readOf("r1"), readOf("r2"), textBlock("b3", "outro")]
     const run = terminalTranscript(blocks, false).timelineBlocks[1]
     if (run?.kind !== "toolRun") throw new Error("expected a tool run")
-    const { result, expandedToggles, land } = await renderFind(blocks, 12)
+    const { result, theme, expandedToggles, land } = await renderFind(blocks, 12)
     try {
       expect(result.captureCharFrame()).not.toContain("r2 needle")
       land("tool:r2", 0)
       for (let frame = 0; frame < 2; frame += 1) await result.renderOnce()
       expect(expandedToggles).toContain(toolRunDisclosureKey(run))
       expect(result.captureCharFrame()).toContain("r2 needle")
+      const line = result.captureSpans().lines.find(row => row.spans.some(span => span.text.includes("r2")))
+      expect(line?.spans.filter(span => span.bg.equals(theme.warning)).map(span => span.text)).toEqual(["needle"])
+      const before = line?.spans.slice(0, line.spans.findIndex(span => span.bg.equals(theme.warning))).map(span => span.text).join("")
+      expect(before).toContain("r1 needle, r2 ")
     } finally { result.renderer.destroy() }
   })
 
   it("lands a hidden watch event match on its command's disclosed output", async () => {
-    const watch = { processId: "p", lineCount: 1 }
+    const watch = { processId: "p", lineCount: 1003 }
+    const delivery = (id: string, message: string, lineCount: number): FrontendOutputBlock => ({
+      kind: "system", id, timestamp: 2, message, watch: { ...watch, lineCount, description: "tests", toolUseId: "t", kind: "event" },
+    })
     const blocks: FrontendOutputBlock[] = [
-      { kind: "tool", id: "t", name: "bash", action: "shell_exec", status: "completed", timestamp: 1, presentation: { name: "Bash", detail: "tests" }, watchCommand: watch, content: "needle" },
+      { kind: "tool", id: "t", name: "bash", action: "shell_exec", status: "completed", timestamp: 1, presentation: { name: "Bash", detail: "tests" }, watchCommand: watch, content: "first needle\nsecond needle and needle" },
+      { kind: "tool", id: "other", name: "bash", action: "shell_exec", status: "completed", timestamp: 1, presentation: { name: "Bash", detail: "build" } },
       textBlock("b", "done"),
-      { kind: "system", id: "n", timestamp: 2, message: "needle", watch: { ...watch, description: "tests", toolUseId: "t", kind: "event" } },
+      delivery("early", "early needle", 1),
+      delivery("first", "first needle", 1002),
+      delivery("second", "second needle and needle", 1003),
     ]
-    const { result, theme, expandedToggles, land } = await renderFind(blocks, 12)
+    const { result, theme, expandedToggles, land, close } = await renderFind(blocks, 16)
     try {
-      land("system:n", 0)
-      for (let frame = 0; frame < 3; frame += 1) await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("Ran 2 commands ▸")
+      for (const [id, occurrence, prefix] of [["first", 0, "first "], ["second", 0, "second "], ["second", 1, "second needle and "], ["early", 0, "early "]] as const) {
+        land(`system:${id}`, occurrence)
+        for (let frame = 0; frame < 3; frame += 1) await result.renderOnce()
+        const lines = result.captureSpans().lines.filter(line => line.spans.some(span => span.bg.equals(theme.warning)))
+        expect(lines).toHaveLength(1)
+        const spans = lines[0]?.spans ?? []
+        expect(spans.filter(span => span.bg.equals(theme.warning)).map(span => span.text)).toEqual(["needle"])
+        expect(spans.slice(0, spans.findIndex(span => span.bg.equals(theme.warning))).map(span => span.text).join("")).toEndWith(prefix)
+        expect(result.captureCharFrame().match(/needle/g)).toHaveLength(id === "early" ? 4 : 3)
+      }
       expect(expandedToggles).toContain("tool:t#output")
+      expect(result.captureCharFrame()).toContain("1000 lines omitted")
+      close()
+      await result.renderOnce()
+      expect(result.captureCharFrame()).not.toContain("early needle")
+    } finally { result.renderer.destroy() }
+  })
+
+  it("reveals the native body of a session message in a closed group", async () => {
+    const blocks: FrontendOutputBlock[] = [
+      { kind: "tool", id: "t", name: "bash", action: "shell_exec", status: "completed", timestamp: 1, presentation: { name: "Bash", detail: "tests" } },
+      { kind: "userMessage", id: "m", timestamp: 2, content: "needle", from: { sessionId: "s", name: "chat", relation: "sibling" }, pending: false, injected: false },
+    ]
+    const { result, theme, land } = await renderFind(blocks, 12)
+    try {
+      land("userMessage:m", 0)
+      for (let frame = 0; frame < 3; frame += 1) await result.renderOnce()
       expect(result.captureSpans().lines.flatMap(line => line.spans).filter(span => span.bg.equals(theme.warning)).map(span => span.text)).toEqual(["needle"])
     } finally { result.renderer.destroy() }
   })

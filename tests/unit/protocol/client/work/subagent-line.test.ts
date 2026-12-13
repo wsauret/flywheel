@@ -61,12 +61,12 @@ describe("subagent agent line", () => {
       .toEqual({ kind: "activity", tool: "Read", text: "a.ts" })
   })
 
-  it("ranks operations below the goal, while preserving persona, model, and optional header time", () => {
+  it("ranks operations and model below the goal, while preserving persona and optional header time", () => {
     const parts = subagentHeaderParts({ ...base, status: "active" }, base.model, "2s")
     expect(parts.map(({ kind, text }) => [kind, text])).toEqual([
       ["persona", "Explorer"], ["goal", "Trace the issue"], ["model", "model high"], ["time", "2s"], ["operations", "3 operations"],
     ])
-    expect(parts.toSorted((a, b) => a.rank - b.rank).map(({ kind }) => kind)).toEqual(["operations", "goal", "persona", "model", "time"])
+    expect(parts.toSorted((a, b) => a.rank - b.rank).map(({ kind }) => kind)).toEqual(["operations", "model", "goal", "persona", "time"])
     expect(subagentHeaderParts({ ...base, status: "active" }).map(({ kind }) => kind)).toEqual(["persona", "goal", "model", "operations"])
     expect(subagentHeaderParts({ ...base, status: "pending", model: "", duration: 0 })[1]?.text).toBe("Initializing...")
   })

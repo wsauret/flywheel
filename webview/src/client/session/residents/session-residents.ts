@@ -1,11 +1,14 @@
+import { createSignal } from "solid-js"
 import type { RuntimeConnection } from "../../../../../src/protocol/client/runtime/connection.js"
 import type { ResidentLanes } from "../../../../../src/protocol/client/session/residency.js"
 import type { ReadingState } from "../../input/reading-state.js"
 import type { LocalChatSubmission } from "../../../../../src/protocol/client/chat/chat-submissions.js"
 import { backgroundIndexState, createBackgroundIndexReadings, type BackgroundIndexState, type HeldBackgroundIndex } from "../../../../../src/protocol/client/work/background-index.js"
 import { createTranscriptStore, type TranscriptChange, type TranscriptStore } from "../../../../../src/protocol/client/chat/transcript/transcript-store.js"
+import { createUnreadWatches, type UnreadWatch, type WatchReading } from "../../../../../src/protocol/client/chat/transcript/transcript-store-paging.js"
 import { isNotableRejoin } from "../../../../../src/protocol/client/chat/transcript/transcript-window-read.js"
 import type { HydratedOutputBlockBody } from "../../../../../src/protocol/transcript/transcript-protocol-types.js"
+import type { StretchNotice } from "../../../../../src/protocol/transcript/notice-rows.js"
 import { CHAT_SLOT } from "./active-model.js"
 import { createSessionModuleMonitors, type SessionModuleMonitors } from "../../domains/module-domain-views.js"
 import { createSeatReading, type SeatReading } from "./session-seat.js"
@@ -52,6 +55,10 @@ export function trimResidentBodies(residents: readonly ResidentSession[], shown:
 /** What the page's surfaces leave in a resident session when the person
  *  leaves it, which they restore when the person returns. */
 export interface SessionMemory {
+  /** Live watch deliveries continue while the resident is hidden. */
+  readonly watches?: WatchReading & { unread(): Iterable<UnreadWatch> }
+  /** The marked command can be in a different window from the matched delivery. */
+  watchHit?: StretchNotice
   reader?: import("../../../../../src/protocol/client/chat/transcript/transcript-view.js").TranscriptReader
   /** Group keys and inferred fold openness survive coordinate recovery and
    *  navigation while this session stays resident. */
@@ -114,8 +121,11 @@ export function createResidentSession(options: ResidentSessionOptions): Resident
   let shown = false
   const changed = (): void => { if (shown) options.changed() }
 
-  const memory: SessionMemory = {}
+  const [first, setFirst] = createSignal<UnreadWatch>()
+  const { receive, seen, unread } = createUnreadWatches(setFirst)
+  const memory: SessionMemory = { watches: { first, seen, unread } }
   const transcript = createTranscriptStore({
+    onWatchLines: receive,
     connection, sessionId, reader: () => memory.reader, ...(options.knownEmpty === true ? { knownEmpty: true } : {}), ...diagnostic,
     onRejoin: (rejoin) => { if (isNotableRejoin(rejoin)) options.connection.reportDiagnostic({ kind: "transcript_rejoin", sessionId, ...rejoin }) },
   })

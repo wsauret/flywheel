@@ -40,17 +40,19 @@ describe("tool entry multi-file disclosure", () => {
     const { block, fixture } = await canonicalMultiFileEditEntry()
     const result = await renderToolEntry(block, { height: 96, evidenceReader: fixture.reader })
     try {
+      expect(await restingFrameLines(result)).toEqual(["• Edit src/first.ts, src/second.ts ▸"])
+      await result.mockMouse.click(4, 0)
       for (let frame = 0; frame < 3; frame++) { await result.renderOnce(); await fixture.settle() }
       const collapsed = await restingFrameLines(result)
-      expect(collapsed[0]).toBe("• Edit")
-      expect(collapsed.filter((line) => line.includes("src/first.ts"))).toHaveLength(1)
-      expect(collapsed.filter((line) => line.includes("src/second.ts"))).toHaveLength(1)
+      expect(collapsed[0]).toBe("• Edit src/first.ts, src/second.ts ▾")
+      expect(collapsed.slice(1).filter((line) => line.includes("src/first.ts"))).toHaveLength(1)
+      expect(collapsed.slice(1).filter((line) => line.includes("src/second.ts"))).toHaveLength(1)
       expect(collapsed.filter((line) => line.includes("const filler16 = 16"))).toHaveLength(2)
       expect(collapsed.filter((line) => line.includes("const filler17 = 17"))).toHaveLength(0)
       expect(collapsed.filter((line) => line.includes("... +6 lines (click to expand)"))).toHaveLength(2)
 
       const rawCollapsed = result.captureCharFrame().split("\n")
-      const secondHeadingRow = rawCollapsed.findIndex((line) => line.includes("src/second.ts"))
+      const secondHeadingRow = rawCollapsed.findLastIndex((line) => line.includes("src/second.ts"))
       expect(secondHeadingRow).toBeGreaterThan(0)
       expect(rawCollapsed[secondHeadingRow - 1]?.trim()).toBe("")
 
@@ -87,9 +89,11 @@ describe("tool entry multi-file disclosure", () => {
     const { block, fixture } = await canonicalMultiFileEditEntry()
     const first = await renderToolEntry(block, { height: 96, disclosure, evidenceReader: fixture.reader })
     try {
+      await first.renderOnce()
+      await first.mockMouse.click(4, 0)
       for (let frame = 0; frame < 3; frame++) { await first.renderOnce(); await fixture.settle() }
       const rows = first.captureCharFrame().split("\n")
-      const secondHeadingRow = rows.findIndex((line) => line.includes("src/second.ts"))
+      const secondHeadingRow = rows.findLastIndex((line) => line.includes("src/second.ts"))
       await first.mockMouse.click(8, secondHeadingRow)
       expect((await settledFrameLines(first, fixture)).filter((line) => line.includes("const filler22 = 22"))).toHaveLength(1)
     } finally {
@@ -113,9 +117,11 @@ describe("tool entry multi-file disclosure", () => {
     const hydrate = mock((_blockId: string) => {})
     const result = await renderToolEntry(block, { height: 96, onHydrateBody: hydrate, evidenceReader: fixture.reader })
     try {
+      await result.renderOnce()
+      await result.mockMouse.click(4, 0)
       for (let frame = 0; frame < 3; frame++) { await result.renderOnce(); await fixture.settle() }
       const rows = result.captureCharFrame().split("\n")
-      const secondHeadingRow = rows.findIndex((line) => line.includes("src/second.ts"))
+      const secondHeadingRow = rows.findLastIndex((line) => line.includes("src/second.ts"))
       await result.mockMouse.click(8, secondHeadingRow)
       setBlock({ ...initial, mutationEvidence: { ...fixture.evidence, manifest: { ...fixture.evidence.manifest } } })
       const hydrated = await settledFrameLines(result, fixture)

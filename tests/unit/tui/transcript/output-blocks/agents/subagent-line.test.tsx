@@ -61,15 +61,27 @@ it.each([
   }
 })
 
-it("drops operations, then cuts the goal while keeping identity, model, time, and controls", async () => {
-  for (const [width, operations, goal] of [[110, true, true], [80, true, true], [65, false, true], [50, false, false]] as const) {
-    const render = await renderBlock(() => base, width)
+it("drops operations and then model before cutting the goal, keeping time and controls", async () => {
+  for (const [width, operations, model, goal] of [
+    [80, true, true, true], [65, false, true, true], [52, false, false, true], [44, false, false, false],
+  ] as const) {
+    const [block, setBlock] = createSignal(base)
+    const render = await renderBlock(block, width)
     const header = render.captureCharFrame().split("\n").find((row) => row.includes("Explorer")) ?? ""
     expect(header).not.toContain("tokens")
     expect(header.includes("3 operations")).toBe(operations)
+    expect(header.includes("model high")).toBe(model)
     expect(header.includes("Trace rendering")).toBe(goal)
-    for (const text of ["Explorer", "model high · 7s", "↗ Open", "cancel"]) expect(header).toContain(text)
-    if (width === 110) expect(header).toContain("Explorer · Trace rendering · model high · 7s · 3 operations")
+    for (const text of ["Explorer", "Trace", " · 7s", "↗ Open", "cancel"]) expect(header).toContain(text)
+    if (!goal) expect(header).toContain("… · 7s")
+    const spans = render.captureSpans().lines[0]!.spans
+    expect(spans.find(({ text }) => text.includes("Trace"))?.fg.equals(resolvedTheme.textSubtle)).toBe(true)
+    if (width === 80) expect(header).toContain("Explorer · Trace rendering · model high · 7s · 3 operations")
+    if (width === 65) {
+      setBlock({ ...base, model: "longer model medium" })
+      await render.renderOnce()
+      expect(render.captureCharFrame()).toContain("Explorer · Trace rendering · 7s")
+    }
   }
 })
 

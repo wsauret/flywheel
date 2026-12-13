@@ -63,19 +63,19 @@ test("a settled background command's row and group end when the command ended, n
 })
 
 describe("web presentation: one group per stretch", () => {
-  test("gathers every consecutive tool call under one group and keys it on the stretch", () => {
+  test("keys routine calls on the stretch and leaves an edit on its own", () => {
     const { rows } = present([
       read("r1", 100, "/p/a.ts"),
       search("s1", 110),
       bash("b1", 200),
-      tool("e1", "edit", "Edit", 210, "completed"),
+      { ...tool("e1", "edit", "Edit", 210, "completed"), action: "file_edit" },
       text("t1", 300),
       bash("b2", 400),
     ])
-    assert.deepEqual(rows.map((row) => row.kind), ["toolGroup", "text", "toolGroup"])
+    assert.deepEqual(rows.map((row) => row.kind), ["toolGroup", "tool", "text", "toolGroup"])
     const [group] = rows
     if (group?.kind !== "toolGroup") throw new Error("expected a group")
-    assert.deepEqual(group.children.map((child) => child.id), ["r1", "s1", "b1", "e1"])
+    assert.deepEqual(group.children.map((child) => child.id), ["r1", "s1", "b1"])
     assert.equal(rowIdentity(group), "toolGroup:tool:r1")
     assert.equal(group.status, "completed")
   })
@@ -133,13 +133,15 @@ describe("web presentation: one group per stretch", () => {
     assert.deepEqual(bare.map((row) => row.kind), ["toolGroup", "text"])
     assert.equal(rowIdentity(bare[0] ?? text("x", 0)), "toolGroup:tool:s1")
     assert.equal(bare[0]?.kind === "toolGroup" ? bare[0].endTimestamp : undefined, 200)
+    const lookup = present([{ ...search("contract", 100), name: "code" }]).rows[0]
+    assert.deepEqual(lookup?.kind === "toolGroup" && lookup.children.map(child => child.id), ["contract"])
   })
 
-  test("the stretch end does not depend on whether its last thought is visible", () => {
+  test("a visible thought ends the stretch and a hidden one does not", () => {
     const blocks = [bash("b1", 1000), thinking("thought", 5000), text("answer", 12000)]
     for (const show of [false, true]) {
       const group = present(blocks, show).rows[0]
-      assert.equal(group?.kind === "toolGroup" ? group.endTimestamp : undefined, 12000)
+      assert.equal(group?.kind === "toolGroup" ? group.endTimestamp : undefined, show ? 5000 : 12000)
     }
   })
 
@@ -150,7 +152,6 @@ describe("web presentation: one group per stretch", () => {
   test("queued messages stay in place at the tail", () => {
     const view = present([text("t1", 100), { kind: "userMessage", id: "q", content: "next", timestamp: 200, pending: true, injected: false }])
     assert.deepEqual(view.rows.map((row) => row.kind), ["text", "userMessage"])
-    assert.deepEqual(view.boundaryBefore, [false, false])
   })
 })
 
@@ -162,18 +163,13 @@ describe("web presentation preserves the shared model", () => {
     thinking("th1", 8), bash("b2", 9), text("t1", 10), agent("first"), script("sc", 11, "interrupted"), call("c1", 12), agent("next"), text("done", 13), user("follow-up", 14), user("q", 15, true),
   ]
   for (const showThinking of [false, true]) {
-    test(`shows every row and call of the model in order, with the same dividers (thinking ${showThinking ? "shown" : "hidden"})`, () => {
+    test(`shows every row and call of the model in order (thinking ${showThinking ? "shown" : "hidden"})`, () => {
       const model = foldTranscript(blocks, showThinking)
       const view = present(blocks, showThinking)
-      // The carrier of an interrupted script is the one member the web leaves out; the group's status carries it.
-      const modelContent = model.rows.flatMap((row) => row.kind === "toolStretch" ? row.members.filter((member) => member.kind !== "tool" || member.name !== "code").map(blockIdentity) : [blockIdentity(row)])
+      const modelContent = model.rows.flatMap((row) => row.kind === "toolStretch" ? row.members.map(blockIdentity) : [blockIdentity(row)])
       const webContent = view.rows.filter((row) => !(row.kind === "userMessage" && row.pending)).flatMap((row) => row.kind === "toolGroup" ? row.members.map(blockIdentity) : [blockIdentity(row)])
       assert.deepEqual(webContent, modelContent)
       assert.deepEqual(view.rows.at(-1), user("q", 15, true))
-      const modelDividers = model.rows.filter((_, i) => model.boundaryBefore[i]).map((row) => (row.kind === "toolStretch" ? row.id : blockIdentity(row)))
-      const webDividers = view.rows.filter((_, i) => view.boundaryBefore[i]).map(rowIdentity)
-      assert.deepEqual(webDividers, modelDividers)
-      assert.deepEqual(webDividers, ["text:t1", "text:done"])
     })
   }
 })

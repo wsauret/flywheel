@@ -1,4 +1,5 @@
 import type { ReadingState } from "../../client/input/reading-state.js"
+import type { SessionMemory } from "../../client/session/residents/session-residents.js"
 import { rowHolding, rowIdentity, type TranscriptViewRow } from "../../client/session/residents/tool-runs.js"
 
 export interface ReaderExpansionState {
@@ -12,14 +13,48 @@ export interface ReaderExpansionState {
  * width change or a rotation, and the browser's own anchoring is off. The
  * caller owns following intent and the reader's anchor. Disposing stops all
  * layout observation. */
-export function followTranscriptLayout(viewport: HTMLElement, content: HTMLElement, following: () => boolean, holdReader: () => void): () => void {
+export function followTranscriptLayout(viewport: HTMLElement, content: HTMLElement, following: () => boolean, holdReader: () => void, afterLayout?: () => void): () => void {
   const observer = new ResizeObserver(() => {
     if (following()) viewport.scrollTo({ top: viewport.scrollHeight, behavior: "instant" })
     else holdReader()
+    afterLayout?.()
   })
   observer.observe(viewport)
   observer.observe(content)
   return () => observer.disconnect()
+}
+
+/** A delivery can reach the resident before the frame with its output.
+ *  Only the line count on a visible command heading has been read. Use
+ *  the same clearances as a landing, above the prompt and below Find. */
+export function createWatchVisibility() {
+  // Keep lookups only for the last visible pane's pending commands. A folded
+  // or paged-out command cannot appear on scroll, resize or text change alone.
+  let headings = new Map<string, HTMLElement | null>()
+  return (viewport: HTMLElement, watches: SessionMemory["watches"], mutations: readonly MutationRecord[] = []): void => {
+    if (!watches?.first() || viewport.ownerDocument.hidden || viewport.closest("[inert]")) {
+      headings.clear()
+      return
+    }
+    const previous = headings
+    headings = new Map()
+    const inserted = mutations.some(change => change.attributeName === "data-watch-tool" || [...change.addedNodes].some(node => node.nodeType === 1))
+    const rect = viewport.getBoundingClientRect()
+    const style = getComputedStyle(viewport)
+    const top = rect.top + Number(style.scrollPaddingTop.replace("px", ""))
+    const bottom = rect.bottom - Number(style.scrollPaddingBottom.replace("px", ""))
+    for (const { toolUseId: id } of watches.unread()) {
+      let heading = previous.get(id)
+      if (heading === undefined || (heading === null ? inserted : !viewport.contains(heading) || heading.dataset.watchTool !== id)) {
+        heading = viewport.querySelector<HTMLElement>(`[data-watch-tool="${CSS.escape(id)}"]`)
+      }
+      headings.set(id, heading)
+      if (!heading) continue
+      const bounds = heading.getBoundingClientRect()
+      const count = heading.dataset.watchLines
+      if (count !== undefined && bounds.height > 0 && bounds.bottom > top && bounds.top < bottom) watches.seen(id, Number(count))
+    }
+  }
 }
 
 /** Publishes the rendered height of an element inside a resident pane
@@ -60,9 +95,13 @@ export interface ReaderAnchorRect {
 
 /** Selects the first transcript row that reaches into the visible viewport.
  *  It reads `rows` only up to that row. */
-export function firstVisibleReaderAnchor<Row extends ReaderAnchorRect>(rows: Iterable<Row>, viewportTop: number): Row | undefined {
+export function firstVisibleReaderAnchor<Row extends ReaderAnchorRect>(rows: Iterable<Row>, viewportTop: number, restorableRows?: readonly TranscriptViewRow[]): Row | undefined {
   for (const row of rows) {
-    if (row.bottom > viewportTop) return row
+    if (row.bottom <= viewportTop) continue
+    // An open heading owns no blocks. A saved position needs both the
+    // coordinate and the measured offset of the real row below it.
+    const candidate = restorableRows?.find(item => rowIdentity(item) === row.id)
+    if (candidate?.kind !== "turnFold" || !candidate.open) return row
   }
   return undefined
 }
@@ -359,10 +398,10 @@ interface BlockLandingOptions {
   /** The rows the transcript renders now. */
   readonly rows: () => readonly TranscriptViewRow[]
   /** Reveals a collapsed row only while this landing is pending. */
-  readonly reveal?: (row: TranscriptViewRow) => void
+  readonly reveal?: (row: TranscriptViewRow, blockId: string) => void
   /** Brings the rendered row with this key to the middle of the view. It
    *  answers false while no such row is in the document. */
-  readonly center: (rowId: string) => boolean
+  readonly center: (rowId: string, blockId: string) => boolean
 }
 
 export interface BlockLanding {
@@ -383,12 +422,20 @@ export function createBlockLanding(options: BlockLandingOptions): BlockLanding {
   let pending: string | undefined
   const attempt = (): boolean => {
     if (pending === undefined) return false
-    const rows = options.rows()
-    const holding = rowHolding(rows, pending)
-    const row = rows.find(candidate => rowIdentity(candidate) === holding)
-    if (row !== undefined) options.reveal?.(row)
-    const rowId = rowHolding(options.rows(), pending)
-    if (rowId === undefined || !options.center(rowId)) return false
+    const blockId = pending
+    const holder = () => {
+      const rows = options.rows()
+      const id = rowHolding(rows, blockId)
+      return rows.find(candidate => rowIdentity(candidate) === id)
+    }
+    let row = holder()
+    if (row?.kind === "turnFold") {
+      options.reveal?.(row, blockId)
+      row = holder()
+    }
+    if (row === undefined || row.kind === "turnFold") return false
+    options.reveal?.(row, blockId)
+    if (!options.center(rowIdentity(row), blockId)) return false
     pending = undefined
     return true
   }

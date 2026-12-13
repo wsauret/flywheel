@@ -22,18 +22,10 @@ const hasError = (row: TranscriptViewRow): boolean => {
   return false
 }
 
-/** Presents settled turns without changing the shared transcript model. A
- *  folded turn shows its fold line, then the cards of the workflows it
- *  launched and unread person input, then its answer. A turn that holds a row named in `openedInside`
- *  arrives open; `choice` is the person's open or closed choice of a fold, or
- *  undefined without one, and it wins over how the fold arrived. */
-export function foldWebTurns<Row extends TranscriptViewRow>(view: TranscriptView<Row>, atRest: boolean, choice: (id: string) => boolean | undefined = () => undefined, settledIds: ReadonlySet<string> = new Set(), openedInside: ReadonlySet<string> = new Set()): TranscriptView<Row | TurnFold> {
+/** A settled turn stays open unless the reader closes it. A closed turn
+ *  keeps its workflow cards, returned input and answer in place. */
+export function foldWebTurns<Row extends TranscriptViewRow>(view: TranscriptView<Row>, atRest: boolean, choice: (id: string) => boolean | undefined = () => undefined, settledIds: ReadonlySet<string> = new Set()): TranscriptView<Row | TurnFold> {
   const rows: (Row | TurnFold)[] = []
-  const boundaryBefore: boolean[] = []
-  const append = (start: number, end: number) => {
-    rows.push(...view.rows.slice(start, end))
-    boundaryBefore.push(...view.boundaryBefore.slice(start, end))
-  }
   let start = 0
   while (start < view.rows.length) {
     const person = view.rows[start]
@@ -47,57 +39,32 @@ export function foldWebTurns<Row extends TranscriptViewRow>(view: TranscriptView
     const foldable = person !== undefined && personMessage(person) && id !== undefined && (atRest || settledIds.has(id)) && answer !== undefined
       && span.slice(0, answerOffset).some(row => isWork(row) && !isWorkflowCard(row))
       && !span.slice(answerOffset + 1).some(isWork) && !span.some(hasError)
-      && !span.some(row => row.kind === "question" && row.answers === undefined && row.cancelled !== true)
-    if (!foldable || answer === undefined || id === undefined || person === undefined) append(start, end)
+      && !(view.pendingQuestion && end === view.rows.length)
+    if (!foldable || answer === undefined || id === undefined || person === undefined) rows.push(...view.rows.slice(start, end))
     else {
-      append(start, workStart)
-      const hidden = span.slice(0, answerOffset)
-      const open = choice(id) ?? span.some(row => openedInside.has(rowIdentity(row)))
-      rows.push({
-        kind: "turnFold", id, rows: hidden.filter(row => !staysVisible(row)), open, answerId: rowIdentity(answer),
+      const work = span.slice(0, answerOffset)
+      const open = choice(id) ?? true
+      rows.push(person, {
+        kind: "turnFold", id, rows: work.filter(row => !staysVisible(row)), open, answerId: rowIdentity(answer),
         timestamp: person.timestamp,
         duration: answer.timestamp - person.timestamp,
-      })
-      boundaryBefore.push(false)
-      if (open) append(workStart, workStart + answerOffset)
-      else for (const row of hidden.filter(staysVisible)) {
-        rows.push(row)
-        boundaryBefore.push(false)
-      }
-      const answerIndex = boundaryBefore.length
-      append(workStart + answerOffset, end)
-      if (!open) boundaryBefore[answerIndex] = false
+      }, ...(open ? work : work.filter(staysVisible)), ...span.slice(answerOffset))
     }
     start = end
   }
-  return { rows, boundaryBefore }
+  return { rows, pendingQuestion: view.pendingQuestion }
 }
 
 const turnFoldId = (answer: TranscriptViewRow) => `turnFold:${rowIdentity(answer)}`
 
 /** Folds successive windows of one transcript. Person messages can arrive
  *  mid-turn and the wire carries no turn id, so only folds observed at rest
- *  survive a later running frame. A window can open inside a turn, and an
- *  older page that brings its person message must not fold away rows the
- *  reader has seen: that turn arrives as an open fold, found by the first row
- *  the window showed of it, which holds while the turn runs and its answer
- *  changes. The resident session owns this memory through window recovery
- *  and a return from another session. */
+ *  survive a later running frame. The resident session owns this memory
+ *  through recovery and a return from another session. */
 export function createTurnFolds() {
   let settled: ReadonlySet<string> = new Set()
-  let openedInside: ReadonlySet<string> = new Set()
   return <Row extends TranscriptViewRow>(view: TranscriptView<Row>, atRest: boolean, choice: (id: string) => boolean | undefined): TranscriptView<Row | TurnFold> => {
-    const opening = view.rows[0]
-    const kept = new Set<string>()
-    if (opening !== undefined && !personMessage(opening)) kept.add(rowIdentity(opening))
-    if (openedInside.size > 0) {
-      for (const row of view.rows) {
-        const id = rowIdentity(row)
-        if (openedInside.has(id)) kept.add(id)
-      }
-    }
-    openedInside = kept
-    const folded = foldWebTurns(view, atRest, choice, settled, openedInside)
+    const folded = foldWebTurns(view, atRest, choice, settled)
     const folds = new Set<string>()
     for (const row of folded.rows) if (row.kind === "turnFold") folds.add(row.id)
     settled = folds

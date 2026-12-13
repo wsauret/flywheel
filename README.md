@@ -158,7 +158,7 @@ Flywheel ships about 40 themes, from Catppuccin to Gruvbox, and a new theme appl
 - **No account, no analytics.** Flywheel has no product analytics. It shows its records of your command and token usage only in your own clients. [Privacy](#privacy) lists what it sends.
 - **Search every chat.** `/find` searches the text of this chat or of every chat in the project.
 - **Measured speed.** `/stats` compares the measured speed of each model and effort.
-- **Streaming diffs.** File edits show as diffs while the model's response streams in, so you see each change as it is written, not after.
+- **Streaming diffs.** The transcript names each file as the agent edits it. Open the edit to watch the diff appear line by line.
 - **Long chats keep their details.** After a long chat is summarized to make room, the agent can still find and reread the exact earlier text: an error, a file path, or the reason for a decision.
 - **Your changes to built-in skills stay yours.** Change a built-in skill, persona, or workflow. When a new version ships, Flywheel asks whether to keep yours, take the new one, or merge the two. It never overwrites your work.
 - **Chats can talk to each other.** An agent in one chat can ask or answer another chat or workflow in the same project. You see each message in both transcripts.

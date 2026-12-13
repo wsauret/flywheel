@@ -5,13 +5,12 @@ import type { ToolStreamingText } from "@infra/substrate/events/output-blocks"
 import type { BoxRenderable } from "@opentui/core"
 import { useRenderer } from "@opentui/solid"
 import { Key } from "@solid-primitives/keyed"
-import { type Accessor, createEffect, createMemo, createSignal, on, onCleanup, Show, untrack } from "solid-js"
+import { type Accessor, createEffect, createMemo, createSignal, on, onCleanup, untrack } from "solid-js"
 import type { DiffColorMode } from "../../../orchestration/config/schema/schema.js"
 import type { HeightIndex } from "./create-height-index.js"
 import { OVERSCAN_ROWS, type PresentedTerminalRow, visibleBlockIdentity } from "../output-blocks/visible-output-blocks.js"
 import type { OutputTranscriptView, TranscriptSnapshot } from "../transcript-store/output-transcript-cache-types.js"
 import { BlockRenderer } from "../output-blocks/block-renderer.js"
-import { Divider } from "../output-blocks/system-block.js"
 import type { RowProcessControls } from "../output-blocks/stop-affordance.js"
 import type { TranscriptWindowProjection } from "./output-window-projection.js"
 import { type MountedRowRegistry, projectedTotalRows, recordZeroHeightBlocks, type TranscriptHeightIndexRecord } from "./output-window-scroll.js"
@@ -33,6 +32,7 @@ interface TranscriptViewportProps {
   heightIndexRecord: Accessor<TranscriptHeightIndexRecord>
   viewport: Accessor<{ readonly scrollTop: number; readonly viewportRows: number }>
   transcript: OutputTranscriptView
+  tailCanGrow: boolean
   showThinking?: boolean
   streamingToolText?: StreamingToolTextById
   diffColors?: Accessor<DiffColorMode>
@@ -229,7 +229,6 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     if (!snap || !r) return []
     const indices = projection.timelineBlockIndices.slice(r.start, r.end)
     const blocks = projection.timelineBlocks.slice(r.start, r.end)
-    const boundaries = projection.hasBoundaryBefore.slice(r.start, r.end)
     const windowStart = snap.window.startBlockIndex ?? 0
     // Keyed by block id (see <Key>): a prepend reconciles existing rows by identity
     // instead of re-pointing every position, so only the new page mounts/measures.
@@ -251,7 +250,6 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         id: seen === 0 ? identity : `${identity}~dup${seen}`,
         block,
         absoluteIndex: indices[i] ?? windowStart + i,
-        hasBoundaryBefore: boundaries[i] ?? false,
       }
     })
   })
@@ -296,7 +294,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
           <RowMount
             block={() => row().block}
             absoluteIndex={() => row().absoluteIndex}
-            hasBoundaryBefore={() => row().hasBoundaryBefore}
+            tailCanGrow={props.tailCanGrow}
             settled={() => {
               // Streaming appends only ever target the last block of the
               // transcript, whatever read the window descends from: a tail
@@ -333,7 +331,6 @@ interface RowDescriptor {
   readonly id: string
   readonly block: PresentedTerminalRow
   readonly absoluteIndex: number
-  readonly hasBoundaryBefore: boolean
 }
 
 /** Bucketing for the mounted range: scrolls inside a bucket keep the exact same
@@ -394,7 +391,7 @@ function clamp(value: number, min: number, max: number): number {
 interface RowMountProps {
   block: Accessor<PresentedTerminalRow>
   absoluteIndex: Accessor<number>
-  hasBoundaryBefore: Accessor<boolean>
+  tailCanGrow: boolean
   settled: Accessor<boolean>
   heightIndex: Accessor<HeightIndex>
   transcript: OutputTranscriptView
@@ -494,12 +491,10 @@ function RowMount(props: RowMountProps) {
         this.requestRender()
       }}
     >
-      <Show when={props.hasBoundaryBefore()}>
-        <Divider />
-      </Show>
       <RowGeometryProvider value={geometry}>
         <BlockRenderer
           block={props.block()}
+          tailCanGrow={props.tailCanGrow}
           showThinking={props.showThinking}
           diffColors={props.diffColors}
           settled={props.settled()}

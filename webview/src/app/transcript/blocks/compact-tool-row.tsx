@@ -14,7 +14,7 @@ import { blockIdentity } from "../../../../../src/protocol/transcript/block-iden
  *  different call. A call with a summary shows it in place of its command
  *  (PI-INTERACTION-198). Every other tool shows its presentation's detail. */
 export function toolRowDetail(tool: FrontendToolEntry, active: boolean): string {
-  const detail = rowHeadline(rowPresentation(tool, active))
+  const detail = rowHeadline(tool.watchCommand ? tool.presentation : rowPresentation(tool, active))
   if (tool.runCategoryOverride === "execute") return detail.replace(/\s+/g, " ")
   return tool.action === "file_read" ? readRowLabel(tool) : detail
 }

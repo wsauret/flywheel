@@ -113,13 +113,15 @@ describe("system block", () => {
       { kind: "tool", id: "read", name: "read", action: "file_read", presentation: { name: "Read", detail: "a.ts" }, status: "completed", timestamp: 1 },
       { kind: "tool", id: "search", name: "search", action: "search", presentation: { name: "Search", detail: "sample" }, status: "completed", timestamp: 2 },
       { kind: "text", id: "reply", content: "Sample text", timestamp: 3 },
-    ]))
+      { kind: "divider", id: "label", label: "New phase", timestamp: 4 },
+    ]), 15)
     try {
       const lines = result.captureCharFrame().split("\n").map(line => line.slice(0, -1)) // Exclude the scrollbar.
       const heading = lines.findIndex(line => line.includes("Used 2 tools ▸"))
       expect(heading).toBeGreaterThanOrEqual(0)
       expect(lines[heading + 1]?.trim()).toBe("")
       expect(lines[heading + 2]).toContain("Sample text")
+      expect(lines[heading + 4]).toContain("New phase ─")
       await result.mockMouse.drag(2, heading + 1, 14, heading + 2)
       expect(result.renderer.getSelection()?.getSelectedText()).toContain("Sample")
     } finally {

@@ -118,8 +118,8 @@ describe("transcript scroll clearance", () => {
     }
   })
 
-  test("the return control is a centered content pill bounded by the pane", () => {
-    assert.match(css, /\.jump-latest\s*\{[^}]*left:\s*50%;[^}]*transform:\s*translateX\(-50%\);[^}]*max-width:\s*calc\(100% - \(2 \* var\(--fw-s3\)\)\);[^}]*width:\s*max-content;[^}]*\}/s)
+  test("the jump controls stay centered and wrap within the pane", () => {
+    assert.match(css, /\.transcript-jumps\s*\{[^}]*left:\s*50%;[^}]*transform:\s*translateX\(-50%\);[^}]*max-width:\s*calc\(100% - \(2 \* var\(--fw-s3\)\)\);[^}]*width:\s*max-content;[^}]*flex-wrap:\s*wrap;[^}]*\}/s)
     assert.match(css, /\.jump-latest:hover\s*\{[^}]*background:/s)
     assert.match(css, /@media \(pointer:\s*coarse\)\s*\{[^}]*\.jump-latest\s*\{[^}]*min-height:\s*calc\(2 \* var\(--fw-s5\)\);/s)
   })

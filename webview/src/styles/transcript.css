@@ -1,6 +1,6 @@
 /* The transcript region: the scroller, its rhythm, and the rows that are the
-   transcript's own rather than a block's (dividers, the status row, the
-   jump-to-latest pill). Block appearance lives in blocks.css. */
+   transcript's own rather than a block's (the status row and jump controls).
+   Block appearance lives in blocks.css. */
 
 .transcript {
   flex: 1 1 auto;
@@ -54,18 +54,6 @@
   color: var(--fw-link);
   padding: var(--fw-s1) var(--fw-s2);
   font-size: var(--fw-text-sm);
-}
-
-/* Contextual work boundary: a full-width rule before a user redirect or
-   before narration resuming after tool work, so a tight transcript still
-   reads in blocks. The divider owns the space on both of its sides; the
-   margin-stripping rules that make its neighbours yield live in blocks.css,
-   after the block margins they override. */
-.work-divider {
-  height: 1px;
-  flex: 0 0 auto;
-  background: var(--fw-hairline);
-  margin: var(--fw-s3) 0;
 }
 
 /* The live status row: the runtime's own activity phase, following the bottom
@@ -151,11 +139,9 @@
 }
 .transcript-opening .stage { animation: none; }
 
-/* One compact pill, centred a hair above the composer, present only while
-   the reader is away from the tail. A tap goes to the bottom and resumes
-   following. It sits on the page's own colour with a lighter ring, a quiet
-   affordance rather than a call to action. */
-.jump-latest {
+/* The watch and tail jumps share the clear strip above the composer.
+   They wrap on a narrow phone without moving the transcript. */
+.transcript-jumps {
   position: absolute;
   left: 50%;
   /* Above the composer that floats over the scroller, and above its fade. */
@@ -164,6 +150,16 @@
   transform: translateX(-50%);
   max-width: calc(100% - (2 * var(--fw-s3)));
   width: max-content;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--fw-s1);
+  pointer-events: none;
+}
+.jump-watch, .jump-latest {
+  pointer-events: auto;
+  max-width: 100%;
+  font-variant-numeric: tabular-nums;
   min-height: calc(var(--fw-s5) + var(--fw-s3));
   display: flex;
   align-items: center;
@@ -178,12 +174,12 @@
   cursor: pointer;
   white-space: nowrap;
 }
-.jump-latest:hover { background: var(--fw-bg-raised-strong); }
+.jump-watch:hover, .jump-latest:hover { background: var(--fw-bg-raised-strong); }
 /* The shared press tint replaces the box shadow, so the floating pill keeps
    its own shadow under the tint. */
-.jump-latest:active:not(:disabled) { box-shadow: inset 0 0 0 100vmax var(--fw-press), var(--fw-shadow-popover); }
+:is(.jump-watch, .jump-latest):active:not(:disabled) { box-shadow: inset 0 0 0 100vmax var(--fw-press), var(--fw-shadow-popover); }
 @media (pointer: coarse) {
-  .jump-latest { min-height: calc(2 * var(--fw-s5)); }
+  .jump-watch, .jump-latest { min-height: calc(2 * var(--fw-s5)); }
 }
 
 @media (prefers-reduced-motion: reduce) {

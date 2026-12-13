@@ -18,10 +18,12 @@ describe("toolRunCategoryFor", () => {
     expect(toolRunCategoryFor({ name: "mystery" })).toBeNull()
   })
 
-  it("stands a shell command that declares mutations alone, as an edit does", () => {
-    expect(toolRunCategoryFor({ name: "bash", action: "shell_exec", declaresMutation: true })).toBeNull()
-    // A script's own calls stay in its run, edits included.
-    expect(toolRunCategoryFor({ name: "bash", action: "shell_exec", declaresMutation: true, runCategoryOverride: "execute" })).toBe("execute")
+  it("stands changes alone whether they run directly or inside a script", () => {
+    for (const runCategoryOverride of [undefined, "execute"] as const) {
+      expect(toolRunCategoryFor({ name: "bash", action: "shell_exec", declaresMutation: true, runCategoryOverride })).toBeNull()
+      expect(toolRunCategoryFor({ name: "edit", action: "file_edit", runCategoryOverride })).toBeNull()
+      expect(toolRunCategoryFor({ name: "write", action: "file_write", runCategoryOverride })).toBeNull()
+    }
   })
 
   it("lets the execute override and the script carrier win over the action", () => {

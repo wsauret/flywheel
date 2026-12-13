@@ -11,6 +11,7 @@ interface Node {
   children: Node[]
   readonly childNodes: Node[]
   readonly parentNode: Node | null
+  readonly parentElement: Node | null
   /** Whether the node's ancestors reach a mount's `root`, which stands in for the document. */
   readonly isConnected: boolean
   readonly nextSibling: Node | null
@@ -59,7 +60,7 @@ interface Node {
   /** The `data-*` properties by their camel-cased names, as an element's `dataset` reads them. */
   readonly dataset: { readonly [name: string]: string }
   querySelector(selector: string): Node | null
-  /** Answers only `.row[data-block]`, the rows a transcript measures. */
+  /** Answers the selectors the transcript and menu controls measure. */
   querySelectorAll(selector: string): Node[]
   closest(selector: string): Node | null
   getBoundingClientRect(): { top: number; bottom: number; height: number; width: number }
@@ -132,6 +133,7 @@ function createNode(tag: string | undefined, text?: string): Node {
     },
     get childNodes() { return created.children },
     get parentNode() { return created.parent ?? null },
+    get parentElement() { return created.parent ?? null },
     get isConnected() {
       let node = created
       while (node.parent) node = node.parent
@@ -233,6 +235,8 @@ function createNode(tag: string | undefined, text?: string): Node {
         : []))
     },
     querySelector(selector) {
+      const watch = /^\[data-watch-tool="(.*)"\]$/.exec(selector)
+      if (watch !== null) return nodes(created).find(node => node.properties["data-watch-tool"] === watch[1]) ?? null
       if (selector === '[data-active="true"]') return nodes(created).find((node) => node.properties["data-active"] === true) ?? null
       const row = /^\.row\[data-block="(.*)"\]$/.exec(selector)
       if (row !== null) return created.querySelectorAll(".row[data-block]").find((node) => node.properties["data-block"] === row[1]) ?? null
@@ -240,6 +244,7 @@ function createNode(tag: string | undefined, text?: string): Node {
     },
     querySelectorAll(selector) {
       if (selector === '[role="menuitem"]') return nodes(created).filter(node => node.properties.role === "menuitem")
+      if (selector === "[data-watch-tool]") return nodes(created).filter(node => typeof node.properties["data-watch-tool"] === "string")
       if (selector !== ".row[data-block]") throw new Error(`Unsupported selector: ${selector}`)
       return nodes(created).filter((node) => node !== created && typeof node.properties["data-block"] === "string"
         && typeof node.properties.class === "string" && node.properties.class.split(" ").includes("row"))
@@ -247,6 +252,7 @@ function createNode(tag: string | undefined, text?: string): Node {
     closest(selector) {
       const classes = selector.split(",").map(value => value.trim().replace(/^\./, ""))
       for (let node: Node | undefined = created; node; node = node.parent) {
+        if (selector === "[inert]" && node.properties.inert === true) return node
         const own = typeof node.properties.class === "string" ? node.properties.class.split(" ") : []
         if (classes.some(name => own.includes(name))) return node
       }

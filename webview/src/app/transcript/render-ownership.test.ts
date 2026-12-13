@@ -1,12 +1,13 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { spyOn } from "bun:test"
+import { jest, spyOn } from "bun:test"
+import { mutationEvidenceFixture } from "../../../../tests/fixtures/mutation-evidence-fixture.js"
 import hljs from "highlight.js/lib/common"
 
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../src/protocol/runtime/app-service-types.js"
 import * as markdown from "./blocks/text/markdown.js"
 
-import { mountTimedRows, mountUserMessage, mountTool, mountAgentGroup } from "./render-ownership-loader-fixture.js"
+import { mountTimedRows, mountUserMessage, mountTool, mountToolGroup, mountAgentGroup } from "./render-ownership-loader-fixture.js"
 
 function tool(content: string): FrontendToolEntry {
   return {
@@ -17,6 +18,60 @@ function tool(content: string): FrontendToolEntry {
 }
 
 describe("mounted render ownership", () => {
+  test("a watched edit loads and retries omitted output alongside its landed files", async () => {
+    const fixture = await mutationEvidenceFixture({ version: 1, files: [
+      { path: "app.ts", change: "modified", unifiedDiff: "@@ -1 +1 @@\n+changed" },
+    ], omissions: [] })
+    const command: FrontendToolEntry = {
+      kind: "tool", id: "follow", name: "bash", action: "shell_exec", status: "completed", timestamp: 0,
+      presentation: { name: "Bash", detail: "follow" }, watchCommand: { processId: "p", lineCount: 2 },
+      declaresMutation: true, mutationEvidence: fixture.evidence, contentOmittedLines: 2,
+    }
+    jest.useFakeTimers()
+    const mounted = mountToolGroup([command], undefined, false, false, fixture.reader)
+    try {
+      mounted.markBlock("tool:follow")
+      assert.deepEqual(mounted.hydrationRequests, ["follow"])
+      const output = mounted.elements().find(node => node.properties.class === "watch-text")
+      assert.ok(output)
+      jest.advanceTimersByTime(4000)
+      const retry = mounted.elements().find(node => node.properties.class === "hydrate")?.properties.onClick
+      assert.ok(typeof retry === "function")
+      retry()
+      assert.deepEqual(mounted.hydrationRequests, ["follow", "follow"])
+      mounted.publish({ bodies: { follow: { blockId: "tool:follow", content: "first\nsecond", mutationEvidence: fixture.evidence } } })
+      assert.match(mounted.text(), /first\nsecond/)
+      assert.ok(mounted.elements().includes(output))
+      assert.doesNotMatch(mounted.text(), /Load the rest/)
+    } finally { mounted.dispose(); jest.useRealTimers(); fixture.reader.dispose() }
+  })
+
+  test("a linked Find delivery survives a command-only window and a later tail hydration", () => {
+    const command: FrontendToolEntry = {
+      kind: "tool", id: "follow", name: "bash", action: "shell_exec", status: "completed", timestamp: 0,
+      presentation: { name: "Bash", detail: "follow" }, watchCommand: { processId: "p", lineCount: 1003 }, contentOmittedLines: 2,
+    }
+    const mounted = mountToolGroup([command, { kind: "text", id: "end", content: "Done", timestamp: 1 }])
+    try {
+      const memory = mounted.memory()
+      assert.ok(memory)
+      const watch = { processId: "p", description: "follow", toolUseId: "follow", kind: "event" as const }
+      memory.watchHit = { kind: "system", id: "early", timestamp: 2, message: "earlyunique", watch: { ...watch, lineCount: 1 } }
+      mounted.markBlock("tool:follow")
+      assert.match(mounted.text(), /earlyunique/)
+      const output = mounted.elements().find(node => node.properties.class === "watch-text")
+      assert.ok(output)
+      mounted.publish({ bodies: { follow: { blockId: "tool:follow", content: "late\nlast" } } })
+      assert.match(mounted.text(), /earlyunique[\s\S]*1000 lines omitted[\s\S]*late\nlast/)
+      memory.watchHit = { kind: "system", id: "late", timestamp: 3, message: "middle\nlate", watch: { ...watch, lineCount: 1002 } }
+      mounted.markBlock("tool:follow")
+      assert.doesNotMatch(mounted.text(), /earlyunique/)
+      assert.match(mounted.text(), /middle\nlate\nlast/)
+      assert.equal(mounted.text().match(/late/g)?.length, 1)
+      assert.ok(mounted.elements().includes(output))
+    } finally { mounted.dispose() }
+  })
+
   test("token-only publications do not reread settled time labels", () => {
     const blocks: FrontendOutputBlock[] = Array.from({ length: 100 }, (_, i) => ({ kind: "text", id: `timed-${i}`, timestamp: i * 1000, content: "Settled" }))
     const mounted = mountTimedRows(blocks)
@@ -92,15 +147,16 @@ describe("mounted render ownership", () => {
       timestamp: id === "first" ? 1000 : 9000,
       status: "completed",
     })
-    const first = operation("first", "first.ts")
-    const tail = operation("tail", "tail.ts")
+    const first = { ...operation("first", "first.ts"), action: "file_read" as const }
+    const edit: FrontendToolEntry = { ...operation("edit", "middle.ts"), name: "edit", action: "file_edit", presentation: { name: "Edit", detail: "middle.ts" } }
+    const tail = { ...operation("tail", "tail.ts"), action: "file_read" as const }
     const group: Extract<FrontendOutputBlock, { kind: "agentGroup" }> = {
       kind: "agentGroup", id: "agent-group",
       toolUseId: "subagent-call", containerKind: "subagent", label: "Explorer",
       description: "Inspect the transcript",
       status: "completed",
       children: [tail],
-      totalToolCount: 2,
+      totalToolCount: 3,
       timestamp: 0,
     }
     const mounted = mountAgentGroup(group)
@@ -111,12 +167,13 @@ describe("mounted render ownership", () => {
       assert.match(mounted.text(), /Loading what this agent did/)
       assert.doesNotMatch(mounted.text(), /tail\.ts/)
 
-      mounted.setChildren({ children: [first, tail], total: 2 })
+      mounted.setChildren({ children: [first, edit, tail], total: 3 })
       const text = mounted.text()
       assert.doesNotMatch(text, /Loading what this agent did/)
       assert.match(text, /first\.ts/)
       assert.match(text, /tail\.ts/)
-      assert.ok(text.indexOf("first.ts") < text.indexOf("tail.ts"))
+      assert.ok(text.indexOf("first.ts") < text.indexOf("middle.ts"))
+      assert.ok(text.indexOf("middle.ts") < text.indexOf("tail.ts"))
       assert.match(text, / · 8s/)
     } finally { mounted.dispose() }
   })

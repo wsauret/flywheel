@@ -3,7 +3,7 @@
 import { TOOL_PREVIEW_LINE_LIMIT, type ToolEntry as ToolEntryType, type ToolStreamingText, type UserMessageImage } from "@infra/substrate/events/output-blocks"
 import { blockIdentity } from "../../../../protocol/transcript/block-identity.js"
 import { toolActivity, toolProcess } from "../../../../protocol/client/chat/transcript/transcript-model.js"
-import { disclosedCommand, isShellMutationEntry, isShellMutationRunning, mutationEvidenceNotices, presentsAsFileChange, rowHeadline, rowPresentation, rowWritePolicy, selectFileChangeBody, shellMutationFiles, showsShellMutationOutput } from "../../../../protocol/client/chat/transcript/file-change-body.js"
+import { disclosedCommand, fileChangeDetail, isShellMutationEntry, isShellMutationRunning, mutationEvidenceNotices, presentsAsFileChange, rowHeadline, rowPresentation, rowWritePolicy, selectFileChangeBody, shellMutationFiles, showsShellMutationOutput } from "../../../../protocol/client/chat/transcript/file-change-body.js"
 import { totalDiffOmittedLines } from "../../../../protocol/transcript/diff-omission.js"
 import { getToolDisplay } from "@infra/substrate/output/tools/tool-display-registry.js"
 import { StyledText, bold as stBold, fg as stFg, type MouseEvent, type TextChunk, type TextRenderable } from "@opentui/core"
@@ -13,7 +13,7 @@ import { SyntaxCode, syntaxBodyStyledText } from "@tui/components/syntax-code.js
 import { useNavigateUri } from "@tui/context/navigation.js"
 import { useTheme } from "@tui/context/theme"
 import { useMutationEvidence } from "@tui/context/mutation-evidence.js"
-import { useUnifiedToggle } from "@tui/transcript/output-blocks/use-body-toggle.js"
+import { useBodyToggle, useUnifiedToggle } from "@tui/transcript/output-blocks/use-body-toggle.js"
 import { createMeasuredWidth } from "@tui/components/layout/create-measured-width.js"
 import { bindSelectableStyledTextContent, bindStyledTextContent } from "@tui/context/find/reactive-text.js"
 import { hitsDrawnContent, hitsLabel } from "@tui/terminal/content-hit.js"
@@ -40,6 +40,7 @@ import { markToolResultMounted } from "../../../../infra/substrate/output/render
 import { PreviewViewport } from "./preview-viewport.js"
 import { MessageImages } from "../message-images.js"
 import { ToolRow } from "./tool-row.js"
+import { toolRowBody } from "./tool-row-body.js"
 
 
 type ContentPresentation = "preview" | "collapsed-full"
@@ -56,9 +57,6 @@ interface ToolEntryProps {
    *  durable identity while a disclosed body has remote-omitted lines. */
   onHydrateBody?: (blockId: string) => void
   rowControls?: RowProcessControls
-  /** Renders inside a group-owned frame while retaining this entry's single
-   *  header, disclosure state, and body implementation. */
-  embedded?: boolean
   /** Non-tool client views retain their own block identity and do not mark a tool result as mounted. */
   disclosureId?: string
   /** The images of a session message that this disclosure shows, once hydrated. The open body shows their previews
@@ -80,13 +78,16 @@ export function ToolEntry(props: ToolEntryProps) {
   const disclosure = useBlockDisclosure()
   const landingBackground = useLandingBackground(() => [props.block.id])
   const identity = () => props.disclosureId ?? blockIdentity(props.block)
+  // A watched mutation has one disclosure, owned by its Watch row.
+  const bodyKey = () => props.block.watchCommand ? toolRowBody(props.block, {}).key : `${identity()}#body`
+  const bodyExpanded = () => disclosure.disclosure(bodyKey()) === true
+  const setBodyExpanded = (expanded: boolean) => disclosure.setDisclosure(bodyKey(), expanded)
   // Byte publications keep the metadata view, so they leave the file list and its dependents alone.
   const evidenceMetadata = createMemo(() => {
-    const manifest = evidence()?.manifest
+    const manifest = bodyExpanded() ? evidence()?.manifest : undefined
     return manifest === undefined ? undefined : openEvidence(identity(), manifest, props.block.executionCwd)?.files
   })
   const evidenceFiles = createMemo(() => evidenceMetadata()?.files.filter(entry => entry.kind === "applied" || entry.kind === "display") ?? [])
-  const bodyKey = () => `${identity()}#body`
   const contentKey = () => `${identity()}#content`
   const toolAction = () => getToolDisplay(props.block.name).action
   const isWrite = () => props.block.fileChangeKind === "create" || toolAction() === "file_write"
@@ -96,11 +97,13 @@ export function ToolEntry(props: ToolEntryProps) {
   const showsSettledShellOutput = () => !props.block.watchCommand && showsShellMutationOutput(props.block, activeProcessControl() !== undefined)
   const presentsEdit = () => presentsAsFileChange(props.block)
   const previewsMutation = () => presentsEdit() || toolAction() === "file_edit"
+  const fileRow = () => previewsMutation() || isWrite()
   const legacyDiffSources = createMemo((): DiffSource[] => {
     if (hasError() || !presentsDiff()) return []
     return props.block.diff === undefined ? [] : [{ unifiedDiff: props.block.diff }]
   })
-  const hasDiff = () => diffSources().length > 0 || (evidence()?.applied ?? 0) > 0 || (evidence()?.omissions ?? 0) > 0 || (evidence()?.notApplied ?? 0) > 0
+  const hasDiff = () => (evidence()?.applied ?? 0) > 0 || (evidence()?.omissions ?? 0) > 0 || (evidence()?.notApplied ?? 0) > 0
+    || (presentsEdit() ? diffSources().length > 0 : parsedDiff().renderedLines > 0)
   const fileCount = () => evidence()?.applied ?? diffSources().length
   const hasFileDiffDisclosure = () => {
     const retained = evidence()
@@ -110,15 +113,12 @@ export function ToolEntry(props: ToolEntryProps) {
   const isMutationArtifact = () => presentsDiff()
     && !previewsMutation()
     && (props.block.mutationEvidence !== undefined || (isLearningMutationTool() && props.block.diff !== undefined))
-  // File writes expose a preview because content is the artifact. Other tool
-  // output remains collapsed until the user discloses it.
   const contentPresentation = (): ContentPresentation => toolAction() === "handoff_write" ? "collapsed-full" : "preview"
   const isAtomicInvocation = () => props.block.invocationBody !== undefined || (props.block.invocationBodyOmittedBytes ?? 0) > 0
   const disclosedInvocation = () => props.block.invocationBody?.presentation === "disclosure"
   const messageOutcome = () => props.block.name === "message_session"
   const hasOutcome = () => messageOutcome() && (props.block.status === "error" || props.block.status === "blocked")
   const hidesMessageOutput = () => messageOutcome() && (isAtomicInvocation() || hasOutcome())
-  const isArtifactContent = () => toolAction() === "file_write" || contentPresentation() === "collapsed-full"
   const hasContent = () => (!presentsEdit() || showsSettledShellOutput()) && !hidesMessageOutput() && !!props.block.content
   const streamingText = () => {
     if (props.block.status !== "streaming" || props.block.id === undefined) return undefined
@@ -160,7 +160,7 @@ export function ToolEntry(props: ToolEntryProps) {
   const hasRemoteBody = () => remoteDiffOmitted() > 0 || remoteContentOmitted() > 0 || (props.block.invocationBodyOmittedBytes ?? 0) > 0
   const activeRowPresentation = createMemo(() => rowPresentation(props.block, activeProcessControl() !== undefined))
   // A row that shows its call's summary shows the command it hides in its body (PI-INTERACTION-198).
-  const headline = createMemo(() => rowHeadline(activeRowPresentation()))
+  const headline = createMemo(() => rowHeadline(activeRowPresentation()) || fileChangeDetail(selectedFileBody()))
   // Keyed by the command's text, so an update of the row's output never highlights it again.
   const command = createMemo(() => props.block.watchCommand ? undefined : disclosedCommand(props.block))
   const commandChunks = createMemo(() => {
@@ -189,15 +189,13 @@ export function ToolEntry(props: ToolEntryProps) {
   }
   const fileDiffExpanded = (index: number) => disclosure.disclosure(fileDiffKey(index)) === true
   const setFileDiffExpanded = (index: number, expanded: boolean) => disclosure.setDisclosure(fileDiffKey(index), expanded)
-  const bodyExpanded = () => disclosure.disclosure(bodyKey()) === true
-  const setBodyExpanded = (expanded: boolean) => disclosure.setDisclosure(bodyKey(), expanded)
   const contentExpanded = () => disclosure.disclosure(contentKey()) === true
   const setContentExpanded = (expanded: boolean) => disclosure.setDisclosure(contentKey(), expanded)
   // Mutation artifacts have no collapsed preview. Their existing body toggle
   // parses the complete diff when the user discloses it.
   const diffExpanded = () => contentExpanded() || (isMutationArtifact() && bodyExpanded())
   const parsedDiff = createMemo(() => parseDiffs(
-    diffSources(),
+    evidence() !== undefined || (presentsEdit() && !bodyExpanded()) ? [] : diffSources(),
     hasFileDiffDisclosure() ? fileDiffExpanded : diffExpanded(),
     rowWritePolicy(props.block),
   ))
@@ -256,7 +254,7 @@ export function ToolEntry(props: ToolEntryProps) {
     colors: isWrite() ? themeCtx.writeSyntaxColors : undefined,
   }))
 
-  const keepsPreviewVisible = () => !messageOutcome() && !isAtomicInvocation() && !isMutationArtifact() && (hasDiff() || (isArtifactContent() && hasContent() && !hasExecutionOutput() && contentPresentation() === "preview") || hasStreamingContent())
+  const keepsPreviewVisible = () => !fileRow() && !messageOutcome() && !isAtomicInvocation() && !isMutationArtifact() && (hasDiff() || hasStreamingContent())
   const contentTruncated = () => !isAtomicInvocation() && (contentPreview().truncated || remoteContentOmitted() > 0 || contentOverflow())
   // Mutation artifacts use one body toggle: hidden, then complete. Other preview
   // content keeps the existing truncated-preview expansion behavior.
@@ -266,26 +264,17 @@ export function ToolEntry(props: ToolEntryProps) {
   const showsBody = () => keepsPreviewVisible() || bodyExpanded()
 
   const headerChevron = createMemo(() => {
-    if (hasFileDiffDisclosure() && fileCount() === 1 && (fileDiffTruncated(0) || fileDiffExpanded(0))) {
-      return fileDiffExpanded(0) ? "▾" : "▸"
-    }
     if (keepsPreviewVisible() && previewExpandable()) return contentExpanded() ? "▾" : "▸"
     if (!keepsPreviewVisible() && hasExpandable()) return bodyExpanded() ? "▾" : "▸"
     return null
   })
 
-  // Hydration keys off the disclosed state, not the expanding click: a repave
-  // can strip an already-expanded entry's body down to wire-omitted counts
-  // (e.g. the tool completes and the durable view replaces the live block),
-  // and a disclosed body must always show its lines. The condition mirrors
-  // where omitted lines would render: an expanded preview, or an open body
-  // whose preview is not already visible. setBlockBody clears the counts, so a
-  // successful fetch never refires; a failed one retries on the next toggle.
+  // A repave can strip an open body back to wire-omitted counts. Restore
+  // what is visible, not an expansion remembered inside a closed file row.
   createEffect(() => {
-    const revealed = hasFileDiffDisclosure()
-      ? anyFileDiffExpanded()
-      : contentExpanded() || (bodyExpanded() && !keepsPreviewVisible())
-    if (revealed && hasRemoteBody()) props.onHydrateBody?.(identity())
+    if (!showsBody() || !hasRemoteBody()) return
+    const revealed = hasFileDiffDisclosure() ? anyFileDiffExpanded() : contentExpanded() || !keepsPreviewVisible()
+    if (revealed) props.onHydrateBody?.(identity())
   })
   createEffect(() => {
     const block: object = props.block
@@ -294,8 +283,8 @@ export function ToolEntry(props: ToolEntryProps) {
   })
 
   const toggleHeader = () => {
-    if (hasFileDiffDisclosure() && fileCount() === 1) {
-      setFileDiffExpanded(0, !fileDiffExpanded(0))
+    if (fileRow()) {
+      setBodyExpanded(!bodyExpanded())
       return
     }
     const next = nextToolEntryToggleState(
@@ -324,17 +313,22 @@ export function ToolEntry(props: ToolEntryProps) {
 
   const headerClickable = () => canToggleHeader() || navigableLinkUri() != null
 
-  // One toggle target for the header and its expanded body,
-  // so the whole entry hovers and clicks as a single box. Clicks are
-  // selection-guarded (drag-to-copy never toggles, see useUnifiedToggle). The
-  // hover cue is the accent chevron going bold, not a background fill.
-  const toggle = useUnifiedToggle(headerClickable, handleHeaderClick, () => hasExpandable() && showsBody(), (event) => controlAt(event) !== undefined || hitsDrawnContent(event))
+  // The header opens the row, not the whole patch. The file under the pointer
+  // owns expansion; a lone file also takes clicks on the surrounding padding.
+  const toggle = useUnifiedToggle(headerClickable, handleHeaderClick, () => hasExpandable() && showsBody(),
+    (event) => controlAt(event) !== undefined || ((!fileRow() || event.target === headerText) && hitsDrawnContent(event)))
+  const fileBodyToggle = useBodyToggle(
+    () => hasFileDiffDisclosure() ? fileCount() === 1 && (fileDiffTruncated(0) || fileDiffExpanded(0)) : previewExpandable(),
+    () => {
+      if (hasFileDiffDisclosure()) setFileDiffExpanded(0, !fileDiffExpanded(0))
+      else setContentExpanded(!contentExpanded())
+    },
+  )
 
   const headerChunks = createMemo(() => {
     // The gutter dot is the only run marker; a failure still surfaces as red
     // error text after the call.
     const hovered = toggle.hovered()
-    const headerText = hovered ? theme.textBright : theme.text
     const active = activeProcessControl() !== undefined
     const presentation = activeRowPresentation()
     // A shell mutation's detail names its files once they land, so it highlights
@@ -345,7 +339,7 @@ export function ToolEntry(props: ToolEntryProps) {
     const label = presentation.name
     const prefix: TextChunk[] = []
     if (label) {
-      const nameChunk = stBold(stFg(headerText)(label))
+      const nameChunk = stFg(theme.chatCodeType)(label)
       prefix.push(isInterrupted() ? stStrike(nameChunk) : nameChunk)
     }
 
@@ -436,7 +430,7 @@ export function ToolEntry(props: ToolEntryProps) {
     </box>
   )
 
-  const body = () => (
+  return <BlockFrame active={isActive}>
     <box
       ref={measured.ref}
       flexDirection="column"
@@ -464,7 +458,7 @@ export function ToolEntry(props: ToolEntryProps) {
       <Show when={advisoryBody()}>
         {(advisory) => (
           <box paddingLeft={2}>
-            <text fg={theme.textMuted} wrapMode="word">Preview check: {advisory().message}</text>
+            <text fg={theme.warning} wrapMode="word">Preview check: {advisory().message}</text>
           </box>
         )}
       </Show>
@@ -477,11 +471,12 @@ export function ToolEntry(props: ToolEntryProps) {
       </For>
       <Show when={hasExpandable()}>
         <CollapsibleBox
-          ref={toggle.body}
+          ref={fileRow() ? fileBodyToggle.body : toggle.body}
+          handlers={fileRow() ? fileBodyToggle.handlers : undefined}
           expanded={showsBody()}
           border={["left"]}
           borderColor={theme.primary}
-          customBorderChars={toggle.hovered() ? VerticalBarBorder : BlankVerticalBarBorder}
+          customBorderChars={toggle.hovered() || fileBodyToggle.hovered() ? VerticalBarBorder : BlankVerticalBarBorder}
           paddingTop={1}
           paddingBottom={1}
           paddingLeft={1}
@@ -557,6 +552,5 @@ export function ToolEntry(props: ToolEntryProps) {
         </CollapsibleBox>
       </Show>
     </box>
-  )
-  return <Show when={props.embedded === true} fallback={<BlockFrame active={isActive}>{body()}</BlockFrame>}>{body()}</Show>
+  </BlockFrame>
 }

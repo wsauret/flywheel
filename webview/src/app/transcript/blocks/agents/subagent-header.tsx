@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, Index, on, onCleanup, onMount } from "solid-js"
-import type { SubagentHeaderPart } from "../../../../../../src/protocol/client/work/subagent-line.js"
+import { subagentHeaderDropRank, type SubagentHeaderPart } from "../../../../../../src/protocol/client/work/subagent-line.js"
 
 /** Drops optional figures before cutting the goal. The resident spans keep
  *  their identity while both the available width and the figures change. */
@@ -15,27 +15,21 @@ export function SubagentHeader(props: { readonly parts: readonly SubagentHeaderP
   const [droppedThrough, setDroppedThrough] = createSignal(-1)
   const [wrap, setWrap] = createSignal(false)
   const measure = () => {
-    const widths = parts().map((_part, index) => {
+    const measured = parts().map((part, index) => {
       const element = elements[index]!
       const previous = element.style.cssText
       // Measure the resident text at its natural width, even after wrapping or hiding it.
       element.style.cssText = `${previous};flex:none;width:max-content;max-width:none;white-space:pre`
       const width = element.getBoundingClientRect().width
       element.style.cssText = previous
-      return width
+      return { ...part, width }
     })
-    const identityWidth = parts().reduce((sum, part, index) => sum + (Number.isFinite(part.rank) ? 0 : widths[index]!), 0)
+    const identityWidth = measured.reduce((sum, part) => sum + (Number.isFinite(part.rank) ? 0 : part.width), 0)
     // The flex row must reserve the identity before deciding where controls fit.
     root.style.setProperty("--subagent-identity-width", `${identityWidth}px`)
-    setWrap(identityWidth > root.clientWidth)
-    let total = widths.reduce((sum, width) => sum + width, 0)
-    let through = -1
-    for (const part of parts().toSorted((a, b) => a.rank - b.rank)) {
-      if (total <= root.clientWidth || part.kind === "goal" || !Number.isFinite(part.rank)) break
-      total -= widths[parts().indexOf(part)]!
-      through = part.rank
-    }
-    setDroppedThrough(through)
+    const room = root.clientWidth
+    setWrap(identityWidth > room)
+    setDroppedThrough(subagentHeaderDropRank(measured, room))
   }
   onMount(() => {
     const observer = new (root.ownerDocument.defaultView!).ResizeObserver(measure)

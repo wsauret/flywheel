@@ -1,4 +1,5 @@
 import type { ChatSearchRequest, ChatSearchResult, ProjectFilesRequest, ProjectFilesResult, TranscriptSearchRequest, TranscriptSearchResult } from "../../../../src/protocol/transcript/transcript-protocol-types.js"
+import { blockIdentity } from "../../../../src/protocol/transcript/block-identity.js"
 import type { CommandUse } from "../../../../src/protocol/commands/command-usage-protocol-types.js"
 import type { CommandOutcome } from "../../../../src/protocol/commands/command-catalog-protocol-types.js"
 import { isActiveActivity, type FrontendActivity, type FrontendEvent, type FrontendMutation, type RuntimeTransportHealth, type SessionCatalogRow, type SessionRow, type SessionTitlePatch } from "../../../../src/protocol/runtime/app-service-types.js"
@@ -103,8 +104,9 @@ export interface RuntimeSession extends SessionState, SessionInput {
    *  what the tap knew; a failed open shows its cause, and selecting the same
    *  session again tries again. */
   select(sessionId: string, link?: SessionLink): Promise<void>
-  /** Opens a session on the block a chat entry produced, as a search hit
-   *  names it, and answers that block's identity for the view to mark. */
+  /** Opens a session on the block that presents a chat entry and returns
+   *  its identity for the view to mark. Linked watch output lives on its
+   *  command, which can be outside the window that contains the hit. */
   openAround(sessionId: string, entryId: string): Promise<string | undefined>
   /** Ranked hits over the words of one session's transcript or every
    *  session's, from the runtime's index. */
@@ -670,7 +672,17 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
       // A search hit is a tap like any other: the pane moves to its session
       // at once, and the landing reads the new transcript behind the move.
       if (next !== sessionId) void navigation.select(next)
-      return await visible()?.transcript.openAround(entryId)
+      const resident = visible()
+      if (!resident) return undefined
+      const { transcript, memory } = resident
+      const id = await transcript.openAround(entryId)
+      delete memory.watchHit
+      if (!id?.startsWith("system:")) return id
+      const hit = transcript.view.blocks.find(block => blockIdentity(block) === id)
+      if (hit?.kind !== "system" || hit.watch?.toolUseId === undefined) return id
+      const command = await transcript.openAround(hit.watch.toolUseId)
+      if (command !== undefined) memory.watchHit = hit
+      return command
     },
     searchTranscripts: (request) => connection.query({ type: "transcriptSearch", request }),
     searchChats: (request, signal) => connection.query({ type: "chatSearch", request }, signal ? { signal } : undefined),

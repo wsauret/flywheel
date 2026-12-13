@@ -62,6 +62,18 @@ describe("tool groups", () => {
       await fixture.reader.open(id, fixture.evidence.manifest, { previews: true }).loadFiles()
       const notice = { kind: "system" as const, id, message: "Created skill: `provider-quirks`.", mutationEvidence: fixture.evidence, timestamp: 2 }
       const children = [bash("before"), notice, bash("after")]
+      const singleton = renderGroup([{ ...bash("one"), exitCode: 3 }, notice], { collapsed: true })
+      assert.doesNotMatch(singleton, /tool-group-head|Ran a command/)
+      assert.match(textOf(singleton), /Bashone --flag.*exit 3.*Skill review/)
+      const script = tool({ id: "script", name: "code", status: "completed", fileChangeKind: undefined })
+      const standalone = mountToolGroup([script, notice])
+      try {
+        assert.equal(standalone.wrapper(), undefined)
+        assert.ok(standalone.text().includes(notice.message))
+        assert.doesNotMatch(standalone.text(), /Interrupted/)
+      } finally { standalone.dispose() }
+      const interrupted = renderGroup([{ ...script, status: "interrupted" }, bash("one"), notice], { collapsed: true })
+      assert.match(textOf(interrupted), /Bashone --flag.*Interrupted.*Skill review/)
       const closed = renderGroup(children)
       assert.match(closed, />Ran 2 commands</)
       assert.doesNotMatch(closed, /Skill review/)
@@ -81,6 +93,9 @@ describe("tool groups", () => {
     const notice = { kind: "system" as const, id: "watch:bash-bg-1:42", message: "ERROR one", timestamp: 2,
       watch: { processId: "bash-bg-1", description: "tail -f app.log", summary: "Follow the app log", kind: "event" as const } }
     const children = [bash("before"), notice, bash("after")]
+    const singleton = renderGroup([notice, bash("one")], { collapsed: true })
+    assert.doesNotMatch(singleton, /tool-group-head|Ran a command/)
+    assert.match(textOf(singleton), /Follow the app log.*Bashone --flag/)
     const closed = renderGroup(children)
     assert.match(closed, />Ran 2 commands</)
     assert.doesNotMatch(closed, /Follow the app log/)
@@ -88,6 +103,10 @@ describe("tool groups", () => {
     assert.ok(open.indexOf("before --flag") < open.indexOf("Follow the app log"), open)
     assert.ok(open.indexOf("Follow the app log") < open.indexOf("after --flag"), open)
     assert.match(open.slice(open.indexOf("before --flag"), open.indexOf("after --flag")), /class="disclosure watch-head"/)
+    const alone = renderGroup([notice], { collapsed: true })
+    assert.match(alone, />1 watch update</)
+    assert.doesNotMatch(alone, /used a tool|data-watch-tool/i)
+    assert.match(renderGroup([notice], { reopened: true, openWatch: true }), /ERROR one/)
   })
 
   test("a stretch of one call renders that call's own row, with no group header", () => {
@@ -133,7 +152,7 @@ describe("tool groups", () => {
       processStatus: { activeBackgroundCommands: [{ id: "process-2", toolUseId: "two", description: "Shell", startedAtMs: 0 }], activeForegroundBashToolCallIds: [] },
     })
     assert.match(active, /marker-dot live/)
-    assert.match(active, /aria-expanded="false"/)
+    assert.match(active, /tool-group-head[^>]*aria-expanded="true"/)
     assert.match(active, /two --flag/)
     assert.doesNotMatch(renderGroup(children), /marker-dot live/)
   })
@@ -141,7 +160,7 @@ describe("tool groups", () => {
 
 test("running stretches preview exactly their newest four calls, then hide all children once settled", () => {
   const calls = Array.from({ length: 6 }, (_, i) => tool({
-    id: `preview-${i}`, name: "bash", fileChangeKind: undefined,
+    id: `preview-${i}`, name: "bash", action: "shell_exec", fileChangeKind: undefined,
     presentation: { name: "Bash", detail: `unique-call-${i}` }, timestamp: 1000 + i * 1000,
     status: i === 5 ? "pending" : "completed",
   }))
@@ -162,4 +181,36 @@ test("running stretches preview exactly their newest four calls, then hide all c
   assert.equal((open.match(/<time/g) ?? []).length, 7)
   const empty = renderGroup([tool({ name: "code", status: "interrupted", fileChangeKind: undefined })], { end: 5000 })
   assert.match(textOf(empty), / · 5s/)
+  assert.match(textOf(empty), /interrupted/i)
+})
+
+test("reads merge before the four-row preview, but the heading counts every call", () => {
+  const batch = ["a", "b", "c", "d"].map(id => tool({
+    id, name: "list", action: "list", presentation: { name: "List", detail: `folder-${id}` }, fileChangeKind: undefined, status: "completed",
+  }))
+  const reads = ["x.ts", "y.ts", "z.ts"].map(id => tool({
+    id, name: "read", action: "file_read", presentation: { name: "Read", detail: id }, fileChangeKind: undefined,
+  }))
+  const preview = textOf(renderGroup([...batch, ...reads]))
+  assert.match(preview, /Used 7 tools.*folder-b.*folder-c.*folder-d.*Readx\.ts, y\.ts, z\.ts/)
+  assert.doesNotMatch(preview, /folder-a/)
+})
+
+test("a linked watch keeps its command, output and outcome together, including a watched edit", () => {
+  const entry = tool({
+    id: "follow", name: "bash", action: "shell_exec", status: "completed", fileChangeKind: undefined,
+    presentation: { name: "Bash", detail: "tail -f app.log", summary: "Follow the app log" },
+    content: "first\nsecond", watchCommand: { processId: "p", lineCount: 2, dropped: 1, outcome: "Stopped" },
+  })
+  const closed = renderGroup([entry], { collapsed: true })
+  assert.match(textOf(closed), /WatchFollow the app log.*2 lines.*1 dropped.*Stopped/)
+  assert.doesNotMatch(closed, /first|tail -f/)
+  const open = renderGroup([entry])
+  assert.match(textOf(open), /tail -f app.log.*first\nsecond/)
+  const edit = rendered.renderBlock({ ...entry, declaresMutation: true })
+  assert.match(textOf(edit), /WatchFollow the app log.*2 lines.*Stopped.*first\nsecond/)
+  const fallback = renderGroup([{ ...entry, presentation: { name: "Bash", detail: "tail -f app.log" } }])
+  assert.match(textOf(fallback), /Watchtail -f app.log.*2 lines/)
+  const tail = renderGroup([{ ...entry, content: "second\n" }])
+  assert.match(textOf(tail), /1 line omittedsecond\n/)
 })

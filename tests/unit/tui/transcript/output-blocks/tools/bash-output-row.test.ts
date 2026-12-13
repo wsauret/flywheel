@@ -201,7 +201,7 @@ describe("bash output rows", () => {
       await result.renderOnce()
       const collapsed = result.captureCharFrame()
 
-      expect(collapsed).toContain("└ Bash bun run test ▸")
+      expect(collapsed).toMatch(/^● Bash bun run test ▸/)
       expect(collapsed).not.toContain("live line one")
       expect(collapsed).not.toContain("live line two")
 
@@ -209,7 +209,7 @@ describe("bash output rows", () => {
       await result.mockMouse.moveTo(79, 7)
       await result.renderOnce()
       const expanded = result.captureCharFrame()
-      expect(expanded).toContain("└ Bash bun run test ▾")
+      expect(expanded).toMatch(/^● Bash bun run test ▾/)
       expect(expanded).toMatch(/\n {2}live line one/)
       expect(expanded).toMatch(/\n {2}live line two/)
       expect(expanded).not.toContain("1  live line one")
@@ -218,7 +218,7 @@ describe("bash output rows", () => {
       await result.mockMouse.moveTo(79, 7)
       await result.renderOnce()
       const collapsedAgain = result.captureCharFrame()
-      expect(collapsedAgain).toContain("└ Bash bun run test ▸")
+      expect(collapsedAgain).toMatch(/^● Bash bun run test ▸/)
       expect(collapsedAgain).not.toContain("live line one")
       expect(collapsedAgain).not.toContain("live line two")
     } finally {
@@ -284,7 +284,8 @@ describe("bash output rows", () => {
     const pending = await renderBashRow({ kind: "tool", id: "bash-summary-pending", name: "bash", presentation, status: "pending", timestamp: Date.now() })
     try {
       await Promise.all([result.renderOnce(), pending.renderOnce()])
-      for (const row of [result, pending]) expect(row.captureCharFrame()).toContain("└ Bash Run the unit tests ▸")
+      expect(result.captureCharFrame()).toContain("└ Bash Run the unit tests ▸")
+      expect(pending.captureCharFrame()).toMatch(/^● Bash Run the unit tests ▸/)
       expect(result.captureCharFrame()).not.toContain("bun run test")
       expect(spanContaining(result.captureSpans(), "Run the unit tests")?.fg.equals(theme.text)).toBe(true)
       await result.mockMouse.click(1, 0)
@@ -444,7 +445,9 @@ describe("bash output rows", () => {
       }
       expect(textRenderableCount).toBe(1)
 
-      await result.mockMouse.click(22, 0)
+      const stopColumn = result.captureCharFrame().split("\n")[0]!.indexOf("stop")
+      expect(stopColumn).toBeGreaterThan(0)
+      await result.mockMouse.click(stopColumn, 0)
       await result.renderOnce()
       expect(stop).toHaveBeenCalledTimes(1)
       expect(stop).toHaveBeenCalledWith(tool.id)

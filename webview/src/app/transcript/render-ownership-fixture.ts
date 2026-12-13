@@ -16,6 +16,7 @@ import { createTranscriptTiming, RowTime, TranscriptClock } from "./reading/row-
 import { blockEndTimes } from "../../client/session/residents/tool-runs.js"
 import { presentedBlock } from "../../client/session/residents/presented-block-fixture.js"
 import { blockIdentity } from "../../../../src/protocol/transcript/block-identity.js"
+import { createUnreadWatches, type UnreadWatch } from "../../../../src/protocol/client/chat/transcript/transcript-store-paging.js"
 import { createTurnMutationMetadata, TurnChanges } from "./blocks/turn-changes.js"
 import { turnCalls } from "../../client/session/residents/turn-folds.js"
 import type { MutationEvidenceReader } from "../../../../src/protocol/client/chat/transcript/mutation-evidence.js"
@@ -28,20 +29,26 @@ import type { ReadingState } from "../../client/input/reading-state.js"
 import type { SessionMemory } from "../../client/session/residents/session-residents.js"
 import { agentGroupClient } from "./blocks/agents/agent-group-fixture.js"
 
+type HostNode = ReturnType<typeof createElement>
+
 /** Publishes resident frames through the production transcript and its row
  *  ownership. `restored` is the place a reload handed this mount. */
 export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored?: ReadingState, showThinking = false, canOpenFiles = false, evidenceReader?: MutationEvidenceReader) {
   const noop = () => {}
   const frames = new Map<number, FrameRequestCallback>()
   let frameId = 0
-  const mutationCallbacks = new Set<() => void>()
+  const mutationCallbacks = new Map<() => void, Set<HostNode>>()
   const shims = {
-    getComputedStyle: () => ({ lineHeight: "20" }),
+    getComputedStyle: () => ({ lineHeight: "20", scrollPaddingTop: "0px", scrollPaddingBottom: "80px" }),
     ResizeObserver: class { observe() {} disconnect() {} },
     IntersectionObserver: class { observe() {} disconnect() {} },
     MutationObserver: class {
       constructor(private readonly callback: () => void) {}
-      observe() { mutationCallbacks.add(this.callback) }
+      observe(target: HostNode, options: MutationObserverInit) {
+        const inertTargets = mutationCallbacks.get(this.callback) ?? new Set<HostNode>()
+        if (options.attributeFilter?.includes("inert")) inertTargets.add(target)
+        mutationCallbacks.set(this.callback, inertTargets)
+      }
       disconnect() { mutationCallbacks.delete(this.callback) }
     },
     CSS: { escape: (value: string) => value },
@@ -63,6 +70,10 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored
       settings: fakePanelSettings({ showThinking }),
     }))
     const [attention, setAttention] = createSignal<{ readonly sessionId: string; readonly sequence: number }>()
+    const [markedBlock, markBlock] = createSignal<string | undefined>(undefined, { equals: false })
+    const watchRequests: string[] = []
+    const hydrationRequests: string[] = []
+    const deliveries = new Map<string, ReturnType<typeof createUnreadWatches>["receive"]>()
     let jumps = 0
     const pageRequests: ((loaded: boolean) => void)[] = []
     const openedFiles: string[] = []
@@ -70,7 +81,8 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored
     const terminated: string[] = []
     let requestedPages = 0
     const actions = fakeClientActions({
-      canOpenFiles, openFile: (path) => { openedFiles.push(path) }, working: () => false, hydrateBody: noop, hydrateGroup: noop, mutationEvidence: evidenceReader,
+      canOpenFiles, openFile: (path) => { openedFiles.push(path) }, working: () => false, hydrateBody: id => { hydrationRequests.push(id) }, hydrateGroup: noop, mutationEvidence: evidenceReader,
+      openAround: async (_session, id) => { watchRequests.push(id); return `tool:${id}` },
       detachBash: id => { detached.push(id) }, terminateBackground: (_session, id) => { terminated.push(id) },
       loadOlder: () => new Promise<boolean>(resolve => { pageRequests.push(resolve); requestedPages += 1 }), jumpToLatest: () => { jumps++ },
     })
@@ -79,13 +91,19 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored
       onLeave: () => noop,
       memory: (id) => {
         let memory = memories.get(id)
-        if (memory === undefined) { memory = {}; memories.set(id, memory) }
+        if (memory === undefined) {
+          const [first, publish] = createSignal<UnreadWatch>()
+          const { receive, seen, unread } = createUnreadWatches(publish)
+          deliveries.set(id, receive)
+          memory = { watches: { first, seen, unread } }
+          memories.set(id, memory)
+        }
         return memory
       },
     })
     let readPlace: () => ReadingState | undefined = () => undefined
     const readingPlace: ClientContextValue["readingPlace"] = { restored, track: (read) => { readPlace = read; return noop } }
-    const client = fakeClient({ state, actions, residents, readingPlace, attention })
+    const client = fakeClient({ state, actions, residents, readingPlace, attention, markedBlock, markBlock })
     const root = createElement("root")
     insert(root, createComponent(ClientContext.Provider, {
       value: client,
@@ -102,6 +120,12 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored
         }
       },
       publish: (changes: Partial<ClientViewState>) => setState({ ...state(), ...changes }),
+      markBlock,
+      hydrationRequests,
+      memory: () => residents.memory(state().sessionId ?? ""),
+      receiveWatch: (id: string, count: number, added: number) => deliveries.get(state().sessionId ?? "")?.(id, count, added),
+      watchRequests: () => watchRequests,
+      watchJump: () => withClass("jump-watch")[0],
       attend: () => setAttention((previous) => ({ sessionId: state().sessionId ?? "", sequence: (previous?.sequence ?? 0) + 1 })),
       jumps: () => jumps,
       /** How many older pages the transcript asked for. */
@@ -112,7 +136,12 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored
       reading: () => readPlace(),
       /** Reports a transcript mutation to its observers, as the browser does after a render. */
       mutate() {
-        for (const notify of mutationCallbacks) notify()
+        for (const notify of mutationCallbacks.keys()) notify()
+      },
+      /** Only observers of the containing pane receive its inert change. */
+      setPaneInert(inert: boolean) {
+        root.properties.inert = inert
+        for (const [notify, targets] of mutationCallbacks) if (targets.has(root)) notify()
       },
       /** Runs the animation frame callbacks requested so far. */
       frame() {

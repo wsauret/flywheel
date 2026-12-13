@@ -202,7 +202,8 @@ export function App(props: AppProps) {
   // with a query starts a new search; one without keeps the bar as it is.
   const [finding, setFinding] = createSignal<{ readonly query: string } | undefined>()
   const openFind = (query?: string): void => { setFinding((current) => (query === undefined ? current ?? { query: "" } : { query })) }
-  const [markedBlock, setMarkedBlock] = createSignal<string | undefined>()
+  // A second tap on the same hit must land again after scrolling or folding.
+  const [markedBlock, setMarkedBlock] = createSignal<string | undefined>(undefined, { equals: false })
   const closeFind = (): void => { setFinding(undefined); composer?.focus() }
 
   const [wide, setWide] = createSignal(false)

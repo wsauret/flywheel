@@ -110,9 +110,12 @@ describe("OutputWindow virtualization", () => {
   })
 
   it.each(["up", "down"] as const)("settles collapsed diffs from their metadata pages and holds visible lines through %s wheel glide", async direction => {
-    // Each edit renders about 29 rows. A collapsed edit takes its rows from the previews in its
+    // Each edit renders about 29 rows. An open edit takes its rows from the previews in its
     // metadata page, so its height is final when the page settles and no glide reads patch bytes.
     const { view, settle, patchReads, dispose } = await mutationTranscriptFixture(16)
+    for (const block of view.visibleRange()!.blocks) {
+      if (block.kind === "tool") view.setDisclosure(`tool:${block.id}#body`, true)
+    }
     const previousTerminal = process.env.WT_SESSION
     process.env.WT_SESSION = "wheel-glide-test"
     let clock = 0
@@ -199,10 +202,11 @@ describe("OutputWindow virtualization", () => {
       const edit = i >= SHOWN_BLOCKS && (i - SHOWN_BLOCKS) % EDIT_GAP === 0 ? edits[(i - SHOWN_BLOCKS) / EDIT_GAP] : undefined
       return edit ?? textBlock(`p${i}`, `MARKER-${i} ${"words ".repeat(i % 3 === 0 ? 40 : 2)}`)
     })
-    const viewOf = (shown: readonly FrontendOutputBlock[]) => ({
-      ...makeView(snapshot({ blocks: shown, window: windowOf({ endBlockIndex: shown.length - 1 }) })).view,
-      mutationEvidence: evidence.view.mutationEvidence,
-    })
+    const viewOf = (shown: readonly FrontendOutputBlock[]) => {
+      const { view } = makeView(snapshot({ blocks: shown, window: windowOf({ endBlockIndex: shown.length - 1 }) }))
+      for (const edit of edits) view.setDisclosure(`tool:${edit.id}#body`, true)
+      return { ...view, mutationEvidence: evidence.view.mutationEvidence }
+    }
     const slot: TranscriptLayoutSlot = {}
     const tracked = (frame: string) => {
       const rows = new Map<string, number>()

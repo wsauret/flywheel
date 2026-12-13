@@ -2,11 +2,11 @@
 import type { JSX } from "solid-js"
 import type { ToolEntry as ToolEntryType, ToolStreamingText } from "../../../../../../src/infra/substrate/events/output-blocks.js"
 import type { RuntimeConfigView } from "../../../../../../src/protocol/settings/runtime-config-protocol-types.js"
-import type { BlockDisclosureChannel } from "../../../../../../src/tui/context/transcript/block-disclosure.js"
+import { createBlockDisclosureChannel, type BlockDisclosureChannel } from "../../../../../../src/tui/context/transcript/block-disclosure.js"
 import type { RowProcessControls } from "../../../../../../src/tui/transcript/output-blocks/stop-affordance.js"
 import type { ToolRun } from "../../../../../../src/tui/transcript/output-blocks/visible-output-blocks.js"
 import type { MutationEvidenceReader } from "../../../../../../src/protocol/client/chat/transcript/mutation-evidence.js"
-import type { ScrollBoxRenderable } from "@opentui/core"
+import type { CapturedFrame, ScrollBoxRenderable } from "@opentui/core"
 import { processStatus } from "../../../../../helpers/runtime-views.js"
 
 interface StreamingToolTextById {
@@ -14,6 +14,7 @@ interface StreamingToolTextById {
 }
 
 export interface RenderToolEntryOptions {
+  tailCanGrow?: boolean
   interrupted?: boolean
   streamingToolText?: Readonly<StreamingToolTextById>
   height?: number
@@ -58,10 +59,33 @@ export async function renderToolRun(run: ToolRun | (() => ToolRun), opts?: Rende
   const { ToolRunBlock } = await import("../../../../../../src/tui/transcript/output-blocks/tools/tool-run-block.js")
   return renderInTranscript((createComponent) => createComponent(ToolRunBlock, {
     get block() { return typeof run === "function" ? run() : run },
+    get tailCanGrow() { return opts?.tailCanGrow ?? true },
     get streamingToolText() { return opts?.streamingToolText },
     processControls: rowControls(opts),
     onHydrateBody: opts?.onHydrateBody,
   }), opts)
+}
+
+/** Capture a group after its width settles, optionally clicking a row.
+ *  `disclosed` seeds the store before the first frame. Each frame after
+ *  the click waits for any retained file evidence the row requested. */
+export async function captureToolRun(block: ToolRun, expandAtY?: number, width = 100, onHydrateBody?: (id: string) => void, onSpans?: (frame: CapturedFrame) => void, disclosed: { readonly [key: string]: boolean } = {}, evidence?: { readonly reader: MutationEvidenceReader; readonly settle: () => Promise<void> }): Promise<string> {
+  const channel = createBlockDisclosureChannel()
+  for (const [key, open] of Object.entries(disclosed)) channel.setDisclosure(key, open)
+  const result = await renderToolRun(block, { width, height: 14, disclosure: channel, onHydrateBody, evidenceReader: evidence?.reader })
+  try {
+    await result.renderOnce()
+    await result.renderOnce()
+    if (expandAtY !== undefined) {
+      await result.mockMouse.click(8, expandAtY)
+      await result.mockMouse.moveTo(99, 13)
+      for (let frame = 0; frame < (evidence ? 4 : 2); frame++) { await result.renderOnce(); await evidence?.settle() }
+    }
+    onSpans?.(result.captureSpans())
+    return result.captureCharFrame()
+  } finally {
+    result.renderer.destroy()
+  }
 }
 
 function rowControls(opts: RenderToolEntryOptions | undefined): RowProcessControls {
@@ -77,7 +101,7 @@ async function renderInTranscript(content: (create: typeof import("solid-js/web"
     import("@opentui/solid"),
     import("solid-js/web"),
   ])
-  const [{ ThemeProvider }, { ScrollPreserveProvider }, { TickPoolProvider }, { BlockDisclosureProvider, createBlockDisclosureChannel }, { RowWidthProvider }, { MutationEvidenceProvider }] = await Promise.all([
+  const [{ ThemeProvider }, { ScrollPreserveProvider }, { TickPoolProvider }, { BlockDisclosureProvider }, { RowWidthProvider }, { MutationEvidenceProvider }] = await Promise.all([
     import("../../../../../../src/tui/context/theme.js"),
     import("../../../../../../src/tui/context/transcript/scroll-preserve.js"),
     import("../../../../../../src/tui/context/tick-pool-context.js"),

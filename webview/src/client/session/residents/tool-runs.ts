@@ -3,7 +3,7 @@ import { blockIdentity } from "../../../../../src/protocol/transcript/block-iden
 import type { ReadRun } from "../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
 import type { StretchMember, ToolStretch, TranscriptModel } from "../../../../../src/protocol/client/chat/transcript/transcript-model.js"
 import type { StatusView } from "../../../../../src/protocol/session/status-protocol-types.js"
-import { foldTranscript, runEnd, toolActivity, toolProcess } from "../../../../../src/protocol/client/chat/transcript/transcript-model.js"
+import { foldTranscript, stretchKey, toolActivity, toolProcess } from "../../../../../src/protocol/client/chat/transcript/transcript-model.js"
 import { agentGroupClockRuns } from "../../../../../src/protocol/client/work/agent-group-summary.js"
 import { messageDisclosureEntry } from "../../../../../src/protocol/client/chat/message-sender.js"
 
@@ -46,13 +46,7 @@ export function runningTimeIds(
   return ids
 }
 
-/** The web client's presentation of the shared transcript model. The model
- *  decides what the transcript contains (`foldTranscript`); this file decides
- *  only how the web groups it: every stretch of tool work between one message
- *  and the next gathers under one counting heading, a visible thought inside it
- *  keeps its place in the group, script rows go unrendered, and queued messages
- *  stay in place at the tail. */
-
+/** The resident web identity and timing of a shared tool stretch. */
 export interface ToolGroup {
   readonly kind: "toolGroup"
   /** The key the group renders under, so it stays mounted as calls join it. */
@@ -66,7 +60,7 @@ export interface ToolGroup {
   readonly status: ToolStretch["status"]
   /** The calls, in order. */
   readonly children: readonly FrontendToolEntry[]
-  /** Native blocks in order, including session messages and visible thoughts. */
+  /** Native blocks in order, including compact session messages and notices. */
   readonly members: readonly (StretchMember & PresentedWebBlock)[]
   readonly timestamp: number
   readonly endTimestamp?: number | undefined
@@ -93,8 +87,8 @@ export function blockEndTimes(blocks: readonly FrontendOutputBlock[]): ReadonlyM
 
 export interface TranscriptView<Row extends TranscriptViewRow = TranscriptViewRow> {
   readonly rows: readonly Row[]
-  /** Whether a divider renders before each row, parallel to `rows`. */
-  readonly boundaryBefore: readonly boolean[]
+  /** An unanswered question docks outside the transcript, but keeps its turn open. */
+  readonly pendingQuestion: boolean
 }
 
 /** The key a transcript row renders under. A group borrows its stretch's
@@ -146,21 +140,6 @@ export function rowAtIndex(rows: readonly TranscriptViewRow[], blocks: readonly 
   return undefined
 }
 
-/** A script's carrier row has nothing to say in a transcript: the group hides
- *  it and keeps its calls, and the stretch already reads as interrupted. */
-function isScript(member: StretchMember): boolean {
-  return member.kind === "tool" && member.name === "code"
-}
-
-/** Every key a stretch's group can render under, the opening block's first.
- *  Each names a block of the stretch, scripts included.
- *  @yields {string} Each key in that order, built only as it is read. */
-function* stretchKeys(opening: string, scriptIds: readonly string[], members: readonly FrontendOutputBlock[]): Generator<string> {
-  yield `toolGroup:${opening}`
-  for (const id of scriptIds) yield `toolGroup:${id}`
-  for (const member of members) yield `toolGroup:${blockIdentity(member)}`
-}
-
 /** Every key a group answers to: the key it renders under, then each key its
  *  stretch could render under in another window. A person's choice saved under
  *  any of them belongs to this group, so it survives a window that keys the
@@ -168,14 +147,15 @@ function* stretchKeys(opening: string, scriptIds: readonly string[], members: re
  *  @yields {string} Each key in that order, built only as it is read. */
 export function* toolGroupKeys(group: ToolGroup): Generator<string> {
   yield group.id
-  yield* stretchKeys(group.opening, group.scriptIds, group.members)
+  yield `toolGroup:${group.opening}`
+  for (const id of group.scriptIds) yield `toolGroup:${id}`
+  for (const member of group.members) yield `toolGroup:${blockIdentity(member)}`
 }
 
 /** The calls a stretch's group lists, in order: every call except a script,
  *  and every session message as its disclosure entry. */
 export function stretchCalls(stretch: ToolStretch): FrontendToolEntry[] {
   return stretch.members.flatMap((member) => {
-    if (isScript(member)) return []
     if (member.kind === "tool") return [member]
     return member.kind === "userMessage" ? [messageDisclosureEntry(member, member.from)] : []
   })
@@ -185,17 +165,10 @@ export function stretchCalls(stretch: ToolStretch): FrontendToolEntry[] {
  *  scripts included, named a key in `keptKeys`. Each key names a block of its
  *  own group, so keys stay unique when a stretch splits. */
 function toolGroupOf(stretch: ToolStretch, keptKeys: ReadonlySet<string>): ToolGroup {
-  const members = stretch.members.filter((member) => !isScript(member)).map(presentBlock)
+  const members = stretch.members.map(presentBlock)
   const children = stretchCalls(stretch)
-  let id = `toolGroup:${stretch.id}`
-  if (keptKeys.size > 0) {
-    for (const key of stretchKeys(stretch.id, stretch.scriptIds, stretch.members)) {
-      if (!keptKeys.has(key)) continue
-      id = key
-      break
-    }
-  }
-  return { kind: "toolGroup", id, opening: stretch.id, scriptIds: stretch.scriptIds, status: stretch.status, children, members, timestamp: stretch.timestamp, endTimestamp: runEnd(stretch.members, stretch.endTimestamp) }
+  const id = stretchKey(stretch, "toolGroup", keptKeys)
+  return { kind: "toolGroup", id, opening: stretch.id, scriptIds: stretch.scriptIds, status: stretch.status, children, members, timestamp: stretch.firstBlock.timestamp, endTimestamp: stretch.endTimestamp }
 }
 
 /** The rows the web transcript mounts: the model's rows with each stretch
@@ -204,12 +177,8 @@ function toolGroupOf(stretch: ToolStretch, keptKeys: ReadonlySet<string>): ToolG
  *  names. */
 export function presentWebTranscript(model: TranscriptModel, keptKeys: ReadonlySet<string> = new Set()): TranscriptView<PresentedWebBlock | ToolGroup> {
   const rows: (PresentedWebBlock | ToolGroup)[] = model.rows.map((row) => row.kind === "toolStretch" ? toolGroupOf(row, keptKeys) : presentBlock(row))
-  const boundaryBefore = [...model.boundaryBefore]
-  for (const pending of model.pendingBlocks) {
-    rows.push(presentBlock(pending))
-    boundaryBefore.push(false)
-  }
-  return { rows, boundaryBefore }
+  for (const pending of model.pendingBlocks) rows.push(presentBlock(pending))
+  return { rows, pendingQuestion: model.pendingQuestion }
 }
 
 /** Folds and presents successive windows of one transcript for a web surface.

@@ -437,7 +437,12 @@ describe("diff preview rendering", () => {
     try {
       await write.renderOnce()
       await edit.renderOnce()
+      await write.mockMouse.click(4, 0)
+      await edit.mockMouse.click(4, 0)
+      await write.renderOnce()
+      await edit.renderOnce()
       const nordEdit = functionColor(edit.renderer)
+      expect(nordEdit).toBeDefined()
       expect(functionColor(write.renderer)).toBe(RGBA.fromHex("#88c0d0").toString())
 
       setWriteSyntaxTheme("vesper")

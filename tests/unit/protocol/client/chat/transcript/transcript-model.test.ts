@@ -1,11 +1,12 @@
 import { describe, expect, it } from "bun:test"
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../../../src/protocol/runtime/app-service-types.js"
 import type { ToolAction } from "../../../../../../src/infra/definitions/workflow/workflow-types.js"
-import { foldReadRuns, toolRunCategoryFor } from "../../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
-import { closesToolStretch, foldTranscript, runEnd, toolActivity, waitsForProcessor, type TranscriptModel } from "../../../../../../src/protocol/client/chat/transcript/transcript-model.js"
+import { foldReadRuns, toolGroupSummaryParts, toolRunCategoryFor } from "../../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
+import { closesToolStretch, foldTranscript, toolActivity, toolGroupView, waitsForProcessor, type TranscriptModel } from "../../../../../../src/protocol/client/chat/transcript/transcript-model.js"
 import { rowHeadline, rowPresentation } from "../../../../../../src/protocol/client/chat/transcript/file-change-body.js"
 import { OutputProjector } from "../../../../../../src/infra/substrate/output/projector/output-projector.js"
 import { reviewNoticeId } from "../../../../../../src/protocol/transcript/review-notice.js"
+import { stretchNoticeEntry } from "../../../../../../src/protocol/transcript/notice-rows.js"
 
 type Status = FrontendToolEntry["status"]
 
@@ -31,15 +32,14 @@ function agent(id: string, agentType: string, status: "active" | "completed" | "
 function listing(model: TranscriptModel): string[] {
   return model.rows.map((row) => row.kind === "toolStretch" ? `stretch[${row.members.map((member) => member.kind === "tool" ? member.id : `~${member.id}`).join(",")}]` : `${row.kind}:${"id" in row ? row.id : ""}`)
 }
-const dividers = (model: TranscriptModel): number[] => model.boundaryBefore.flatMap((on, i) => (on ? [i] : []))
 
 describe("toolActivity", () => {
-  it("keeps a completed launch live only while its managed process is active, without moving narration dividers", () => {
+  it("keeps a completed launch live only while its managed process is active, even after narration resumes", () => {
     const entry = { ...bash("background", 1), background: true }
     expect(toolActivity(entry, { held: false, managed: true })).toEqual({ active: true, control: "stop" })
     const model = foldTranscript([entry, text("next", 2)], false)
     expect(model.rows[0]).toMatchObject({ kind: "toolStretch", status: "completed" })
-    expect(dividers(model)).toEqual([1])
+    expect(listing(model)).toEqual(["stretch[background]", "text:next"])
     expect(toolActivity(entry, { held: false, managed: false })).toEqual({ active: false, control: undefined })
   })
 
@@ -76,9 +76,7 @@ describe("foldTranscript: stretches of tool work", () => {
       const stretch = model.rows[0]
       expect(stretch?.kind === "toolStretch" ? stretch.members : []).toEqual([bash("before", 1), incoming, next, bash("after", 4)])
       expect(stretch?.kind === "toolStretch" ? stretch.memberBlockIndices : []).toEqual([0, 1, 2, 3])
-      expect(dividers(model)).toEqual([])
       expect(closesToolStretch(incoming)).toBe(false)
-      expect(dividers(foldTranscript([incoming, text("done", 4)], false))).toEqual([])
       const queued = { ...incoming, pending: true }
       const first = foldTranscript([queued], false)
       expect(first.pendingBlocks).toEqual([])
@@ -89,7 +87,6 @@ describe("foldTranscript: stretches of tool work", () => {
     for (const control of [user("human", 2), { ...user("parent", 2), from: { sessionId: "parent", name: "Parent", relation: "parent" as const } }]) {
       const model = foldTranscript([bash("before", 1), control, bash("after", 3)], false)
       expect(model.rows.map(row => row.kind)).toEqual(["toolStretch", "userMessage", "toolStretch"])
-      expect(dividers(model)).toEqual([])
       expect(closesToolStretch(control)).toBe(true)
       const queued = { ...control, pending: true }
       expect(foldTranscript([queued], false).pendingBlocks).toEqual([queued])
@@ -103,11 +100,15 @@ describe("foldTranscript: stretches of tool work", () => {
       expect(listing(folded)).toEqual([`stretch[r1,~${notice.id},b1]`, "text:t1"])
       expect(folded.rows[0]?.kind === "toolStretch" ? folded.rows[0].memberBlockIndices : []).toEqual([0, 1, 2])
       expect(closesToolStretch(notice)).toBe(false)
-      // Narration after the stretch resumes after a call, not after the notice.
-      expect(dividers(foldTranscript([read("r1", 1), notice, text("t1", 4)], false))).toEqual([1])
-      // With no stretch open, the notice stays its own row.
-      expect(listing(foldTranscript([text("t0", 1), notice, read("r1", 3)], false))).toEqual(["text:t0", `system:${notice.id}`, "stretch[r1]"])
     }
+    expect(listing(foldTranscript([text("t0", 1), review, read("r1", 3)], false))).toEqual(["text:t0", `system:${review.id}`, "stretch[r1]"])
+    const script = tool("s", "code", undefined, 1)
+    expect(listing(foldTranscript([script, review, text("done", 3)], false))).toEqual([`system:${review.id}`, "text:done"])
+    const cut = foldTranscript([{ ...script, status: "interrupted" }, review, text("done", 3)], false)
+    expect(cut.rows).toMatchObject([{ kind: "toolStretch", members: [], status: "interrupted" }, review, { kind: "text" }])
+    expect(cut.sourceBlockIndices).toEqual([0, 1, 2])
+    expect(cut.zeroHeightBlockIndices).toEqual([])
+    expect(listing(foldTranscript([text("t0", 1), watch, read("r1", 3)], false))).toEqual(["text:t0", `stretch[~${watch.id},r1]`])
     for (const other of [{ ...review, id: "n1" }, { ...review, id: "n2", level: "error" as const }]) {
       expect(listing(foldTranscript([read("r1", 1), other, bash("b1", 3)], false))).toEqual(["stretch[r1]", `system:${other.id}`, "stretch[b1]"])
       expect(closesToolStretch(other)).toBe(true)
@@ -117,12 +118,55 @@ describe("foldTranscript: stretches of tool work", () => {
   it("keeps a hidden thought out of the transcript without splitting the stretch around it", () => {
     const model = foldTranscript([read("r1", 1), thinking("th", 2), search("s1", 3)], false)
     expect(listing(model)).toEqual(["stretch[r1,s1]"])
-    expect(model.zeroHeightBlockIndices).toEqual([1])
+    expect(model.zeroHeightBlockIndices).toEqual([1, 2])
   })
 
-  it("rides a visible thought inside the stretch and makes one before any call its own row", () => {
-    expect(listing(foldTranscript([read("r1", 1), thinking("th", 2), search("s1", 3)], true))).toEqual(["stretch[r1,~th,s1]"])
-    expect(listing(foldTranscript([thinking("th", 1), read("r1", 2)], true))).toEqual(["thinking:th", "stretch[r1]"])
+  it("ends the group at a visible thought, a standalone edit, or a write, even inside a script", () => {
+    for (const split of [thinking("th", 2), tool("edit", "edit", "file_edit", 2), { ...tool("write", "write", "file_write", 2), runCategoryOverride: "execute" as const }, { ...bash("change", 2), declaresMutation: true as const }]) {
+      const model = foldTranscript([read("r1", 1), split, search("s1", 3)], true)
+      expect(model.rows).toMatchObject([{ kind: "toolStretch", endTimestamp: 2 }, split, { kind: "toolStretch", id: "tool:s1" }])
+      expect(model.sourceBlockIndices).toEqual([0, 1, 2])
+      expect(closesToolStretch(split, true)).toBe(true)
+    }
+    expect(closesToolStretch(thinking("hidden", 1), false)).toBe(false)
+  })
+
+  it("keeps a question at the prompt until it is answered or skipped, without hiding its explanation or a rejected call", () => {
+    const context = text("why", 1)
+    const question = { kind: "question" as const, toolUseId: "q", timestamp: 2, questions: [{ question: "Which?", choices: [{ kind: "option" as const, label: "Main" }], multiSelect: false }] }
+    for (const pending of [tool("q", "ask_user", "ask_user", 2, "streaming"), question]) {
+      const model = foldTranscript([context, pending], false)
+      expect(model.rows).toEqual([context])
+      expect(model.zeroHeightBlockIndices).toEqual([1])
+      expect(model.pendingBlocks).toEqual([])
+      expect(model.pendingQuestion).toBe(true)
+    }
+    for (const settled of [{ ...question, answers: { "Which?": "Main" } }, { ...question, cancelled: true }, tool("q", "ask_user", "ask_user", 2, "error")]) {
+      const model = foldTranscript([context, settled], false)
+      expect(model.rows).toEqual([context, settled])
+      expect(model.pendingQuestion).toBe(false)
+    }
+  })
+
+  it("skips linked watch deliveries even when the command is on an earlier page", () => {
+    const watch = { processId: "p", description: "tail", toolUseId: "cmd", kind: "event" as const, lineCount: 1 }
+    const event = { kind: "system" as const, id: "watch:p:1", message: "line", watch, timestamp: 2 }
+    const end = { ...event, id: "watch:p:end", message: "Exited", watch: { ...watch, kind: "end" as const }, timestamp: 5 }
+    const model = foldTranscript([read("first", 1), event, read("last", 3), text("done", 4), end], false, { startBlockIndex: 30 })
+    expect(listing(model)).toEqual(["stretch[first,last]", "text:done"])
+    expect(model.sourceBlockIndices).toEqual([30, 33])
+    expect(model.zeroHeightBlockIndices).toEqual([31, 32, 34])
+  })
+
+  it("keys a group by its script and keeps a code contract lookup visible", () => {
+    const script = tool("s", "code", "shell_exec", 1)
+    const lookup = tool("lookup", "code", "search", 3)
+    const blocks = [script, { ...bash("nested", 2), runCategoryOverride: "execute" as const }, lookup]
+    const model = foldTranscript(blocks, false, { startBlockIndex: 20 })
+    expect(model.rows).toMatchObject([{ id: "tool:s", scriptIds: ["tool:s"], memberBlockIndices: [21, 22] }])
+    expect(model.sourceBlockIndices).toEqual([21])
+    expect(model.zeroHeightBlockIndices).toEqual([20, 22])
+    expect(listing(foldTranscript(blocks, false))).toEqual(["stretch[nested,lookup]"])
   })
 
   it("shows a shell call once its command text or summary arrives, also when it continues a run of shell calls", () => {
@@ -136,8 +180,7 @@ describe("foldTranscript: stretches of tool work", () => {
     const afterRead = foldTranscript([read("r1", 1), bash("b2", 2, "streaming", "")], false)
     expect(listing(afterRead)).toEqual(["stretch[r1]"])
     expect(afterRead.zeroHeightBlockIndices).toEqual([1])
-    const prefix = foldTranscript([bash("b1", 1)], false)
-    const acrossSeam = foldTranscript([bash("b2", 2, "streaming", "")], false, { startBlockIndex: 1, predecessorRow: prefix.rows.at(-1) ?? null })
+    const acrossSeam = foldTranscript([bash("b2", 2, "streaming", "")], false, { startBlockIndex: 1 })
     expect(acrossSeam.rows).toEqual([])
     expect(acrossSeam.zeroHeightBlockIndices).toEqual([1])
     expect(listing(foldTranscript([bash("b1", 1), bash("b2", 2, "streaming", "bun run test")], false))).toEqual(["stretch[b1,b2]"])
@@ -155,7 +198,7 @@ describe("foldTranscript: stretches of tool work", () => {
     const shown: (FrontendToolEntry | undefined)[] = []
     for (let at = 0; at < json.length; at += 3) {
       projector.apply({ type: "tool-input-delta", toolUseId: "b1", partialJson: json.slice(at, at + 3) })
-      const members = foldTranscript([...before, ...projector.getBlocks()], false).rows.flatMap((row) => row.kind === "toolStretch" ? row.members : [])
+      const members = foldTranscript([...before, ...projector.getBlocks()], false).rows.flatMap((row) => row.kind === "toolStretch" ? row.members : row.kind === "tool" ? [row] : [])
       shown.push(members.find((member): member is FrontendToolEntry => member.kind === "tool" && member.id === "b1"))
     }
     return shown
@@ -191,26 +234,26 @@ describe("foldTranscript: stretches of tool work", () => {
     const model = foldTranscript([read("r1", 1), user("q1", 2, true), search("s1", 3)], false)
     expect(listing(model)).toEqual(["stretch[r1,s1]"])
     expect(model.pendingBlocks.map((block) => block.id)).toEqual(["q1"])
-    expect(model.zeroHeightBlockIndices).toEqual([1])
+    expect(model.zeroHeightBlockIndices).toEqual([1, 2])
   })
 
   it("reports absolute source indices from the window origin", () => {
-    const model = foldTranscript([read("r1", 1), search("s1", 2), thinking("th", 3), text("t1", 4)], false, { startBlockIndex: 20, predecessorRow: null })
+    const model = foldTranscript([read("r1", 1), search("s1", 2), thinking("th", 3), text("t1", 4)], false, { startBlockIndex: 20 })
     expect(model.sourceBlockIndices).toEqual([20, 23])
     expect(model.rows[0]?.kind === "toolStretch" ? model.rows[0].memberBlockIndices : []).toEqual([20, 21])
-    expect(model.zeroHeightBlockIndices).toEqual([22])
+    expect(model.zeroHeightBlockIndices).toEqual([21, 22])
   })
 
   it("folds a prefix and a suffix cut after a closing block exactly as the whole", () => {
     const blocks = [agent("phase-1", "implementer"), read("r1", 1), text("t1", 2), bash("b1", 3), thinking("th", 4), agent("phase-2", "implementer", "active"), text("t2", 5), read("r2", 6)]
     const whole = foldTranscript(blocks, true)
     for (const [index, block] of blocks.entries()) {
-      if (!closesToolStretch(block)) continue
+      if (!closesToolStretch(block, true)) continue
       const seam = index + 1
       const prefix = foldTranscript(blocks.slice(0, seam), true)
-      const suffix = foldTranscript(blocks.slice(seam), true, { startBlockIndex: seam, predecessorRow: prefix.rows.at(-1) ?? null })
-      expect([...listing(prefix), ...listing(suffix)]).toEqual(listing(whole))
-      expect([...prefix.boundaryBefore, ...suffix.boundaryBefore]).toEqual([...whole.boundaryBefore])
+      const suffix = foldTranscript(blocks.slice(seam), true, { startBlockIndex: seam })
+      expect([...prefix.rows, ...suffix.rows]).toEqual([...whole.rows])
+      expect([...prefix.zeroHeightBlockIndices, ...suffix.zeroHeightBlockIndices]).toEqual([...whole.zeroHeightBlockIndices])
       expect([...prefix.sourceBlockIndices, ...suffix.sourceBlockIndices]).toEqual([...whole.sourceBlockIndices])
     }
   })
@@ -221,7 +264,7 @@ describe("work ends", () => {
   const stretchEnd = (blocks: FrontendOutputBlock[]): number | undefined => {
     const stretch = foldTranscript(blocks, false).rows[0]
     if (stretch?.kind !== "toolStretch") throw new Error("expected a stretch")
-    return runEnd(stretch.members, stretch.endTimestamp)
+    return stretch.endTimestamp
   }
 
   it("ends a stretch of background commands when the last of them ended, after the reply that closed it", () => {
@@ -239,55 +282,55 @@ describe("work ends", () => {
   })
 })
 
-describe("foldTranscript: dividers", () => {
-  const at = (blocks: FrontendOutputBlock[], showThinking = false) => dividers(foldTranscript(blocks, showThinking))
+it("keeps only explicit labeled dividers between work and narration", () => {
+  const model = foldTranscript([bash("b", 1), text("result", 2), agent("child", "implementer"), text("more", 4), boundary("label", 5), text("done", 6)], false)
+  expect(listing(model)).toEqual(["stretch[b]", "text:result", "agentGroup:child", "text:more", "divider:label", "text:done"])
+  expect(model.rows[4]).toMatchObject({ label: "Review" })
+})
 
-  it("divides when narration resumes after finalized tool work", () => {
-    expect(at([read("r1", 1), search("s1", 2), text("t1", 3)])).toEqual([1])
-    expect(at([bash("b1", 1, "error"), text("t1", 2)])).toEqual([1])
+describe("toolGroupView", () => {
+  it("previews the last four merged rows between calls, without pulsing or losing earlier calls on expansion", () => {
+    const members = [bash("old", 1), search("s", 2), read("a", 3), read("b", 4), read("c", 5), bash("b1", 6), bash("b2", 7)]
+    const growing = { closed: false, tailCanGrow: true }
+    const select = toolGroupView(members)
+    const preview = select(growing)
+    expect(preview.mode).toBe("preview")
+    expect(preview.active).toBe(false)
+    expect(preview.full).toBe(false)
+    expect(toolGroupView(members.slice(1))(growing).full).toBe(true)
+    expect(preview.rows.map(row => row.id)).toEqual(["s", "tool:a", "b1", "b2"])
+    expect(preview.tally.heading).toBe("Ran 3 commands, used 4 tools")
+    expect(select({ ...growing, choice: true }).rows.map(row => row.id)).toEqual(["old", "s", "tool:a", "b1", "b2"])
+    expect(select({ ...growing, choice: false }).mode).toBe("collapsed")
+    expect(select({ ...growing, closed: true }).mode).toBe("collapsed")
+    expect(select({ ...growing, tailCanGrow: false }).mode).toBe("collapsed")
   })
-  it("does not divide while the tool work is still in flight", () => {
-    expect(at([bash("b1", 1, "pending"), text("t1", 2)])).toEqual([])
+
+  it("keeps managed commands live past a boundary, even when manually collapsed, and exposes a settled single failure", () => {
+    const members = [bash("build", 1, "error")]
+    const closed = { closed: true, tailCanGrow: false }
+    const processStatus = { activeBackgroundCommands: [{ id: "process", toolUseId: "build", description: "Shell", startedAtMs: 100 }], activeForegroundBashToolCallIds: [] }
+    const running = [bash("build", 1)]
+    const select = toolGroupView(running)
+    expect(select({ ...closed, processStatus })).toMatchObject({ active: true, mode: "preview", full: true, rows: running, tally: { commands: 1 } })
+    expect(select({ ...closed, processStatus, choice: false })).toMatchObject({ active: true, mode: "collapsed", full: false, rows: [], tally: { commands: 1 } })
+    expect(toolGroupView(members)(closed)).toMatchObject({ active: false, mode: "single", full: true, rows: members, tally: { failed: 1 } })
+    expect(toolGroupView(members)({ closed: false, tailCanGrow: true }).mode).toBe("preview")
+    expect(toolGroupView([read("a", 1), read("b", 2)])(closed).mode).toBe("collapsed")
   })
-  it("does not divide between narration, after a user message, at the top, or before tool work", () => {
-    expect(at([text("a", 1), text("b", 2)])).toEqual([])
-    expect(at([user("hi", 1), text("on it", 2)])).toEqual([])
-    expect(at([text("hello", 1)])).toEqual([])
-    expect(at([text("a", 1), read("r1", 2)])).toEqual([])
-  })
-  it("does not divide before a delivered message, a queued message, an injection, or the first message", () => {
-    expect(at([text("before", 1), user("redirect", 2)])).toEqual([])
-    expect(at([read("r1", 1), user("redirect", 2), read("r2", 3), text("done", 4)])).toEqual([3])
-    expect(at([text("before", 1), user("queued", 2, true)])).toEqual([])
-    expect(at([text("before", 1), user("system", 2, false, true)])).toEqual([])
-    expect(at([user("initial", 1)])).toEqual([])
-  })
-  it("does not divide before an implementer dispatch after parent work", () => {
-    expect(at([agent("phase-1", "implementer"), read("r1", 1), agent("phase-2", "implementer", "active")])).toEqual([])
-    expect(at([agent("phase-1", "implementer"), read("r1", 1), user("redirect", 2), agent("phase-2", "implementer", "active")])).toEqual([])
-    expect(at([agent("phase-1", "implementer"), user("redirect", 1), agent("phase-2", "implementer", "active")])).toEqual([])
-    expect(at([agent("parallel-1", "implementer"), agent("parallel-2", "implementer")])).toEqual([])
-    expect(at([agent("phase-1", "implementer"), read("r1", 1), agent("review", "reviewer-code-quality")])).toEqual([])
-    for (const status of ["active", "interrupted", "error"] as const) {
-      expect(at([agent("phase-1", "implementer", status), read("r1", 1), agent("phase-2", "implementer")])).toEqual([])
+
+  it("keeps a notice between reads in place, without counting it as a call", () => {
+    const watch = { kind: "system" as const, id: "watch:p:42", message: "line", watch: { processId: "p", description: "tail", kind: "event" as const }, timestamp: 2 }
+    const members = [read("a", 1), watch, read("b", 3)]
+    expect(toolGroupView(members)({ closed: true, tailCanGrow: false, choice: true }).rows).toEqual(members)
+    const entry = stretchNoticeEntry(watch)
+    const closed = { closed: true, tailCanGrow: false }
+    const command = bash("b", 3, "error")
+    for (const pair of [[watch, command], [command, entry]]) {
+      expect(toolGroupView(pair)(closed)).toMatchObject({ mode: "single", rows: pair })
     }
-  })
-  it("keeps narration dividers and explicit labeled divider rows", () => {
-    expect(at([agent("phase-1", "implementer"), read("r1", 1), text("narration", 2), agent("phase-2", "implementer")])).toEqual([2])
-    const model = foldTranscript([agent("phase-1", "implementer"), read("r1", 1), boundary("b", 2), agent("phase-2", "implementer")], false)
-    expect(dividers(model)).toEqual([])
-    expect(model.rows[2]).toMatchObject({ kind: "divider", id: "b", label: "Review" })
-  })
-  it("divides each step across a multi-step turn", () => {
-    expect(at([text("one", 1), read("r1", 2), text("two", 3), read("r2", 4), text("done", 5)])).toEqual([2, 4])
-  })
-  it("does not divide across a visible thought", () => {
-    expect(at([read("r1", 1), thinking("th", 2), text("done", 3)], true)).toEqual([])
-    expect(at([thinking("th", 1), text("hi", 2)], true)).toEqual([])
-    expect(at([read("r1", 1), thinking("th", 2), text("done", 3)], false)).toEqual([1])
-    expect(at([agent("settled", "implementer"), text("done", 2)])).toEqual([1])
-    expect(at([agent("settled", "implementer"), thinking("th", 2), text("done", 3)], true)).toEqual([])
-    expect(at([agent("running", "implementer", "active"), text("done", 2)])).toEqual([])
+    expect(toolGroupSummaryParts([entry]).heading).toBe("1 watch update")
+    expect(toolGroupSummaryParts([entry, bash("b", 3)]).heading).toBe("Ran a command")
   })
 })
 

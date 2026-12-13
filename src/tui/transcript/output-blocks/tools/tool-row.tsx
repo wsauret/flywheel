@@ -6,7 +6,10 @@ import { getToolDisplay } from "@infra/substrate/output/tools/tool-display-regis
 import { StyledText, blink, bold as stBold, fg as stFg, type BoxRenderable, type MouseEvent, type TextChunk, type TextRenderable } from "@opentui/core"
 import { displayWidth } from "@tui/terminal/text.js"
 import { highlightExecuteInputs, highlightToolDetail, linkifyChunks } from "@tui/adapters/tool-detail-highlight.js"
-import { isStretchNoticeEntry } from "../../../../protocol/transcript/notice-rows.js"
+import { isStretchNoticeEntry, watchDeliveryWindow } from "../../../../protocol/transcript/notice-rows.js"
+import { blockIdentity } from "../../../../protocol/transcript/block-identity.js"
+import { FindBlockScope } from "@tui/context/find/find-highlight.js"
+import { toolActivity, toolProcess } from "../../../../protocol/client/chat/transcript/transcript-model.js"
 import { useNavigateUri } from "@tui/context/navigation.js"
 import { useTheme } from "@tui/context/theme"
 import type { TuiTheme } from "@tui/context/theme/tui-theme.js"
@@ -16,7 +19,7 @@ import { hasSelectedCells } from "@tui/terminal/selection.js"
 import { stStrike } from "@tui/terminal/text-attributes.js"
 import { useUnifiedToggle } from "@tui/transcript/output-blocks/use-body-toggle.js"
 import { useBlockDisclosure } from "@tui/context/transcript/block-disclosure.js"
-import { WatchVisibilityContext } from "@tui/context/transcript/transcript-viewport.js"
+import { WatchFindContext, WatchVisibilityContext } from "@tui/context/transcript/transcript-viewport.js"
 import { useLandingBackground } from "@tui/context/transcript/landing-highlight.js"
 import { useRenderer } from "@opentui/solid"
 import { createEffect, createMemo, Show, useContext } from "solid-js"
@@ -75,21 +78,28 @@ export function ToolRow(props: ToolRowProps) {
   const action = createMemo(() => getToolDisplay(props.tool.name).action)
   const isWrite = () => props.tool.fileChangeKind === "create" || action() === "file_write"
   const activeProcessControl = () => rowProcessControl(props.rowControls, props.tool.id)
-  const active = () => props.live === true || activeProcessControl() !== undefined
+  const active = () => props.live === true || toolActivity(props.tool, toolProcess(props.rowControls?.status(), props.tool.id)).active
   const presentation = createMemo(() => props.tool.watchCommand ? props.tool.presentation : rowPresentation(props.tool, active()))
   const runningLine = () => isShellMutationRunning(props.tool, active())
   // A row that shows its call's summary shows the command it hides when it opens (PI-INTERACTION-198).
   const command = createMemo(() => props.hideOutput ? undefined : disclosedCommand(props.tool))
   const liveOutput = createMemo(() => liveExecutionOutput(props.tool, props.streamingToolText))
+  const watchHit = useContext(WatchFindContext)
   const outputLines = createMemo(() => {
     const liveContent = liveOutput()
     const content = liveContent ?? props.tool.content
     const lines = tailExecutionOutputLines(content, liveContent !== undefined ? LIVE_EXECUTION_OUTPUT_TAIL_LIMIT : undefined)
-    const omitted = (props.tool.watchCommand?.lineCount ?? 0) - lines.length
+    const watch = props.tool.watchCommand
+    const hit = watch && watchHit?.()
+    if (watch && hit?.watch?.toolUseId === props.tool.id) {
+      const parts = watchDeliveryWindow(watch.lineCount, lines, hit)
+      if (parts) return { before: parts.before, match: { delivery: parts.delivery, after: parts.after, id: blockIdentity(hit) } }
+    }
+    const omitted = (watch?.lineCount ?? 0) - lines.length
     if (omitted > 0 && (content !== undefined || !props.tool.contentOmittedLines)) {
       lines.unshift(`${omitted} ${omitted === 1 ? "line" : "lines"} omitted`)
     }
-    return lines
+    return { before: lines, match: undefined }
   })
   const remoteContentOmitted = () => props.tool.contentOmittedLines ?? 0
   const remoteInvocationOmitted = () => props.tool.invocationBodyOmittedBytes ?? 0
@@ -176,10 +186,11 @@ export function ToolRow(props: ToolRowProps) {
     const watch = props.tool.watchCommand
     const displayName = watch ? "Watch" : presentation().name
     const chunks: TextChunk[] = []
-    if (props.connector) chunks.push(railChunk(props.connector))
+    const live = !isInterrupted() && active()
+    // The pulse takes the connector's column so settlement never moves the label.
+    if (props.connector && !live) chunks.push(railChunk(props.connector))
     const head: TextChunk[] = []
-    // A watch can stay active long after the rest of its group has finished.
-    if (watch && active()) head.push(blink(stFg(theme.success)("●")))
+    if (live) head.push(blink(stFg(theme.success)("●")))
     else if (!props.hideStatusIcon) head.push(stFg(theme.warning)(BULLET))
     if (displayName) {
       const nameChunk = stFg(theme.chatCodeType)(displayName)
@@ -241,9 +252,8 @@ export function ToolRow(props: ToolRowProps) {
     const pad = " ".repeat(Math.max(0, hangWidth - chunkDisplayWidth(rail)))
     return pad.length > 0 ? [...rail, stFg(theme.textMuted)(pad)] : [...rail]
   })
-  // One renderable for the whole expanded body: per-line elements would be
-  // torn down and rebuilt on every live update (the tail window slides, so
-  // every line changes), which saturates layout at streaming rates.
+  // Keep the sliding tail in one renderable. Only Find splits it around
+  // a delivery, so the selected text keeps its own occurrence numbers.
   /** Each logical body line wrapped under the output rail. The prefix is
    *  cloned per line: one TextChunk instance must not repeat in a
    *  StyledText, and wrapToolRowChunks spreads the prefix uncloned. */
@@ -257,17 +267,20 @@ export function ToolRow(props: ToolRowProps) {
     const shown = command()
     return shown === undefined || !outputExpanded() ? [] : wrapBodyLines(splitLines(toolDetailChunks({ ...props.tool, presentation: { name: "", detail: shown } }, theme, undefined, undefined)))
   })
-  const outputContent = createMemo(() => {
-    const disclosedInvocation = hasDisclosureInvocationBody() ? props.tool.invocationBody : undefined
-    const lines = disclosedInvocation
-      ? wrapBodyLines(splitLines(syntaxBodyStyledText({ content: disclosedInvocation.content, filetype: disclosedInvocation.filetype, theme, colors: isWrite() ? themeCtx.writeSyntaxColors : undefined }).chunks))
-      : [...commandLines(), ...wrapBodyLines(outputLines().map(line => line ? [stFg(theme.textMuted)(line)] : []))]
+  const wrapOutput = (lines: readonly string[]) => wrapBodyLines(lines.map(line => line ? [stFg(theme.textMuted)(line)] : []))
+  const styledLines = (lines: TextChunk[][]) => {
     const chunks: TextChunk[] = []
     for (const line of lines) {
       if (chunks.length > 0) chunks.push({ __isChunk: true, text: "\n" })
       chunks.push(...line)
     }
     return new StyledText(chunks)
+  }
+  const outputContent = createMemo(() => {
+    const disclosedInvocation = hasDisclosureInvocationBody() ? props.tool.invocationBody : undefined
+    return styledLines(disclosedInvocation
+      ? wrapBodyLines(splitLines(syntaxBodyStyledText({ content: disclosedInvocation.content, filetype: disclosedInvocation.filetype, theme, colors: isWrite() ? themeCtx.writeSyntaxColors : undefined }).chunks))
+      : [...commandLines(), ...wrapOutput(outputLines().before)])
   })
   // An invocation body (a code script) folds into the row itself: the first
   // source line follows the label on the header line, continuation lines
@@ -356,7 +369,19 @@ export function ToolRow(props: ToolRowProps) {
       </Show>
       <Show when={hasExpandableOutput() && outputExpanded()}>
         <box ref={toggle.body} paddingLeft={props.padLeft ?? 1} flexDirection="column">
-          <Show when={rowBody().disclosesEvidence ? props.tool.mutationEvidence : undefined} fallback={<text ref={bindStyledTextContent(outputContent)} wrapMode="word" />}>
+          <Show when={rowBody().disclosesEvidence ? props.tool.mutationEvidence : undefined} fallback={<>
+            <Show when={!outputLines().match || outputContent().chunks.length}>
+              <text ref={bindStyledTextContent(outputContent)} wrapMode="word" />
+            </Show>
+            <Show when={outputLines().match}>{hit => <>
+              <FindBlockScope value={() => hit().id}>
+                <text ref={bindStyledTextContent(() => styledLines(wrapOutput(hit().delivery)))} wrapMode="word" />
+              </FindBlockScope>
+              <Show when={hit().after.length}>
+                <text ref={bindStyledTextContent(() => styledLines(wrapOutput(hit().after)))} wrapMode="word" />
+              </Show>
+            </>}</Show>
+          </>}>
             {(evidence) => (
               // The rail runs on beside the evidence to the next row of the run.
               <box paddingLeft={1} flexShrink={0} border={["left"]} borderColor={theme.textMuted}

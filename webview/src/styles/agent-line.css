@@ -31,6 +31,6 @@
 .subagent-header-parts { display: flex; align-items: baseline; flex: 1 1 var(--subagent-identity-width, 0px); width: var(--subagent-identity-width, 0px); min-width: 0; gap: 0; white-space: pre; position: relative; }
 .subagent-header-wrap { flex-wrap: wrap; }
 .subagent-header-parts > span { flex: 0 0 auto; white-space: pre; }
-.subagent-header-parts > .subagent-header-goal { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.subagent-header-parts > .subagent-header-goal { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--fw-font); }
 .subagent-head { flex-wrap: wrap; --agent-disclosure-basis: min-content; }
 .subagent-header-dropped { position: absolute; visibility: hidden; width: max-content; }

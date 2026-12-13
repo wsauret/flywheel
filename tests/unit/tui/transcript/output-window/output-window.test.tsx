@@ -186,7 +186,7 @@ describe("OutputWindow", () => {
   it.each([
     { placement: "in the middle", total: 150, target: 100, opened: [140, 149], read: [0, 149], command: "bun run target", height: 24, row: 12 },
     { placement: "in the middle of the window that holds it", total: 150, target: 100, opened: [0, 149], read: undefined, command: "bun run target", height: 24, row: 12 },
-    { placement: "from its top when it is taller than the view", total: 150, target: 100, opened: [140, 149], read: [0, 149], command: wide, height: 8, row: 2 },
+    { placement: "from its top when it is taller than the view", total: 150, target: 100, opened: [140, 149], read: [0, 149], command: wide, height: 8, row: 1 },
     // One blank row and five lines of narration follow the command at the tail.
     { placement: "as near the middle as the end allows", total: 150, target: 148, opened: [140, 149], read: [0, 149], command: "bun run target", height: 24, row: 17 },
     { placement: "in the middle of a long session's window that holds it", total: 1500, target: 1000, opened: [900, 1100], read: undefined, command: "bun run target", height: 24, row: 12 },
@@ -221,18 +221,15 @@ describe("OutputWindow", () => {
       setCommand({ id: 1, type: "block", entryId: "target-process" })
       await Promise.resolve()
       await Promise.resolve()
-      const commandRows: number[] = []
       for (let frame = 0; frame < 12; frame++) {
         await result.renderOnce()
         const lines = result.captureCharFrame().split("\n")
-        commandRows.push(lines.findIndex((line) => line.includes("└ Bash bun run target")))
+        expect(lines[row]).toContain("• Bash bun run target")
         // The person asked to be at the card, so a land that reaches the end
         // does not resume following the live end.
         expect(lines.join("\n")).toContain("Latest ↓")
         await new Promise<void>((resolve) => setTimeout(resolve, 0))
       }
-      // The card opens with a blank row, then its title, then the command.
-      expect(commandRows).toEqual(Array.from({ length: 12 }, () => row))
     } finally {
       result.renderer.destroy()
     }
@@ -311,8 +308,10 @@ describe("OutputWindow", () => {
     }
     let destroyed = false
     try {
-      expect(result.captureCharFrame()).toMatch(/Ran[^]*bun run first[^]*bun run target/)
+      expect(result.captureCharFrame()).toContain("Ran 2 commands ▸")
+      expect(result.captureCharFrame()).not.toContain("bun run target")
       await land(1, "target-process")
+      expect(result.captureCharFrame()).toMatch(/Ran[^]*bun run first[^]*bun run target/)
       expect(background("target")?.equals(theme.backgroundElement)).toBe(true)
       expect(background("first")?.equals(theme.backgroundElement)).toBe(false)
       expect(heldTimers.size).toBe(1)
@@ -470,6 +469,26 @@ describe("OutputWindow", () => {
 
     expect(frame).not.toContain(">_ Flywheel")
     expect(frame).toContain("Inspect the session")
+  })
+
+  it("keeps the explanation and queue but renders Ask User only after settlement", async () => {
+    const question = { kind: "question" as const, toolUseId: "q", timestamp: 2, questions: [{ question: "Which?", choices: [{ kind: "option" as const, label: "Main" }], multiSelect: false }] }
+    const blocks = (answer: FrontendOutputBlock) => transcriptOf([
+      { kind: "text", id: "why", content: "Pick a branch", timestamp: 1 },
+      answer,
+      { kind: "userMessage", id: "queued", pending: true, injected: false, content: "Later", timestamp: 3 },
+    ]).visibleRange()
+    const [current, setCurrent] = createSignal(blocks(question))
+    const { result } = await renderWindow({ ...transcriptOf([]), visibleRange: current }, 16, 60, "workflow-agent")
+    try {
+      expect(result.captureCharFrame()).toContain("Pick a branch")
+      expect(result.captureCharFrame()).toContain("Later (queued)")
+      expect(result.captureCharFrame()).not.toContain("Ask User")
+      setCurrent(blocks({ ...question, answers: { "Which?": "Main" } }))
+      await result.renderOnce()
+      expect(result.captureCharFrame().match(/Ask User/g)).toHaveLength(1)
+      expect(result.captureCharFrame()).toContain("Which? Main")
+    } finally { result.renderer.destroy() }
   })
 
   it("delivers live execution output to already-mounted grouped bash rows", async () => {

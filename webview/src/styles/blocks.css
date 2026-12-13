@@ -169,7 +169,7 @@
 /* A watch row: a muted one-line label naming the command, then the
    command's own lines as readable monospace text. */
 .block.system.watch .watch-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.block.system.watch .watch-text { font-family: var(--fw-font-mono); color: var(--fw-fg); white-space: pre-wrap; overflow-wrap: anywhere; }
+.watch-text { font-family: var(--fw-font-mono); color: var(--fw-fg); white-space: pre-wrap; overflow-wrap: anywhere; }
 .block.system.watch .watch-summary { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* A summarized watch row heads with one disclosure line, as a tool row does:
    its chevron or dot stands on the marker rail in place of the block's dot,
@@ -183,6 +183,9 @@
 }
 .block.system.watch .watch-head-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .block.system.watch .watch-counts { flex: 0 0 auto; white-space: pre; margin-left: calc(-1 * var(--fw-s2)); }
+.tool-head [data-watch-tool] .watch-counts { flex: none; font-variant-numeric: tabular-nums; }
+.tool-head:has([data-watch-tool]) > .tool-actions { position: static; padding-left: 0; }
+.watch-outcome { padding-left: var(--fw-gutter); overflow-wrap: anywhere; font-size: var(--fw-text-sm); }
 .block.assistant::before,
 .block.system::before {
   content: "";
@@ -298,6 +301,7 @@
    because the raw terminal value glows on this surface. Scoped to tool rows so
    agent-group headers keep the plain foreground. */
 .tool .tool-title, .workflow-card-tool { color: color-mix(in srgb, var(--fw-tool-name) 72%, var(--fw-fg-muted)); }
+.tool-head .tool-title, .tool.compact .tool-title { font-weight: 400; }
 .tool-detail {
   /* Most of a tool-heavy transcript's text is this detail, so full muted grey
      dims the whole surface. Lifted most of the way to the foreground: still
@@ -388,7 +392,7 @@ pre.code.tool-command { white-space: pre-wrap; overflow-wrap: anywhere; }
 .tool-error, .tool-advisory, .tool-notice { font-size: var(--fw-text-sm); padding: 2px 0 2px var(--fw-gutter); }
 .tool-error { color: var(--fw-error); }
 .tool-body > .tool-error, .tool-body > .tool-notice { padding-left: 0; }
-.tool-advisory { color: var(--fw-fg-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.tool-advisory { color: var(--fw-warning); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Files a mutating command landed with conflict markers, or could not land, stay visible on the row, open or folded. */
 .tool-notice { color: var(--fw-warning); overflow-wrap: anywhere; }
 /* Controls for work still in flight, at the end of the row that owns it. The
@@ -470,6 +474,8 @@ pre.code.tool-command { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .tool-group-summary, .turn-fold { font-weight: 400; color: var(--fw-fg-muted); }
 .tool-group-summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--fw-s1); }
+.disclosure:has(.marker-dot.live) :is(.tool-group-summary, .tool-detail:not(.tool-detail-error)) { color: var(--fw-fg); }
+.disclosure:has(.marker-dot.live) .tool-title { color: var(--fw-tool-name); }
 .tool-group-failed { color: var(--fw-error); }
 .turn-fold { align-items: flex-start; }
 .turn-fold .chevron { height: 1lh; }
@@ -479,13 +485,6 @@ pre.code.tool-command { white-space: pre-wrap; overflow-wrap: anywhere; }
    each get space to be a thing of their own. */
 .block.assistant, .block.agent-group-block, .block.question-record, .block.tool-group, .divider { margin: var(--fw-s2) 0; }
 .block.assistant + .block.tool, .block.tool + .block.assistant { margin-top: var(--fw-s2); }
-
-/* The divider owns the space on both of its sides. Neighbouring block margins
-   would stack asymmetrically on top of it, so they yield; last in the sheet
-   because these tie the block-margin rules on specificity and must win by
-   order. */
-.block:has(+ .work-divider), .divider:has(+ .work-divider) { margin-bottom: 0; }
-.work-divider + .block, .work-divider + .divider { margin-top: 0; }
 
 @media (prefers-reduced-motion: reduce) {
   .block, .marker-dot.live { animation: none; }
