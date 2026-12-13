@@ -1,0 +1,82 @@
+THIRD-PARTY-NOTICES.md
+  h_4b47e9e4a8b456 51
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 71-75
+scripts/capability-terms.ts
+  h_4b47e9e4a8b456 86
+src/infra/substrate/store/fact-retention-registry.ts
+  h_4b47e9e4a8b456 290-294
+src/orchestration/modules.ts
+  h_4b47e9e4a8b456 20,38,59
+src/orchestration/modules/persistent-mode/command.ts
+  h_4b47e9e4a8b456 1-33
+src/orchestration/modules/persistent-mode/guidance.ts
+  h_4b47e9e4a8b456 1-29
+src/orchestration/modules/persistent-mode/module.ts
+  h_4b47e9e4a8b456 1-56
+src/orchestration/modules/persistent-mode/protocol.ts
+  h_4b47e9e4a8b456 1-36
+src/orchestration/modules/persistent-mode/state.ts
+  h_4b47e9e4a8b456 1-41
+src/protocol/modules.ts
+  h_4b47e9e4a8b456 11,53
+src/protocol/modules/persistent-mode.ts
+  h_4b47e9e4a8b456 1-33
+src/protocol/runtime/module-ids.ts
+  h_4b47e9e4a8b456 40
+src/workflows/docs/commands.md
+  h_4b47e9e4a8b456 11,31-32
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 1237,1288
+tests/unit/orchestration/agent-runtime/request-owned-fallback.test.ts
+  h_4b47e9e4a8b456 275-276,294,356,423,425-426,453-457,494
+tests/unit/orchestration/agent-runtime/request/request-tool-surface.test.ts
+  h_4b47e9e4a8b456 630
+tests/unit/orchestration/agent-runtime/runner/runtime-assembly-development-tools.test.ts
+  h_4b47e9e4a8b456 292
+tests/unit/orchestration/agent-runtime/runner/runtime-assembly-persistent.test.ts
+  h_4b47e9e4a8b456 1-70
+tests/unit/orchestration/chat/chat-session-agent-runtime-queue.test.ts
+  h_4b47e9e4a8b456 152-157
+tests/unit/orchestration/chat/chat-session-agent-runtime-reconnect.test.ts
+  h_4b47e9e4a8b456 38,153,346-351,354
+tests/unit/orchestration/chat/chat-session-agent-runtime-resume.test.ts
+  h_4b47e9e4a8b456 321-322
+tests/unit/orchestration/config/config-module-settings-persistence.test.ts
+  h_4b47e9e4a8b456 122,126,321,325,361-362,396,475
+tests/unit/orchestration/config/policy/module-policy.test.ts
+  h_4b47e9e4a8b456 289
+tests/unit/orchestration/module-contract/module-complete-off.test.ts
+  h_4b47e9e4a8b456 8-9,98,277-279,284-302,314
+tests/unit/orchestration/modules/persistent-mode/command.test.ts
+  h_4b47e9e4a8b456 1-121
+tests/unit/orchestration/modules/persistent-mode/guidance.test.ts
+  h_4b47e9e4a8b456 1-67
+tests/unit/orchestration/modules/persistent-mode/protocol.test.ts
+  h_4b47e9e4a8b456 1-55
+tests/unit/protocol/protocol-closure-purity.test.ts
+  h_4b47e9e4a8b456 100
+tests/unit/protocol/runtime-ui-patch-fixtures.ts
+  h_4b47e9e4a8b456 1,48,96
+tests/unit/tui/hooks/overlays/create-module-slots.test.tsx
+  h_4b47e9e4a8b456 22,31,82-106
+webview/src/app/toolbar/composer-status.test.ts
+  h_4b47e9e4a8b456 26-32
+webview/src/app/toolbar/toolbar-badges.test.ts
+  h_4b47e9e4a8b456 24
+webview/src/styles/app.css
+  h_4b47e9e4a8b456 279-292
+webview/src/test-support/module-rows.test.tsx
+  h_4b47e9e4a8b456 34,49,62,70
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "042d8afaec9a856d31a120f1ac719bc0deb7d51e",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
