@@ -130,7 +130,10 @@ describe("useThemeModal", () => {
       modals.clear()
       publishTheme(selected.option.value)
       for (let index = 0; index < 8; index += 1) await Promise.resolve()
-      expect(modal.saving()).toBe(false)
+      modal.openThemeModal()
+      modal.selectThemeRow(themeRowIndex(modal, "flywheel"))
+      expect(configDispatch).toHaveBeenCalledTimes(3)
+      publishTheme("flywheel")
     })
   })
   it("reports a write failure after closing and returns to the saved theme", async () => {

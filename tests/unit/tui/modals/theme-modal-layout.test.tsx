@@ -6,20 +6,38 @@ import { ThemeProvider } from "../../../../src/tui/context/theme.js"
 import { ThemeModal } from "../../../../src/tui/modals/theme-modal.js"
 
 it("keeps the theme frame in place while saving a highlight", async () => {
-  const [saving, setSaving] = createSignal(false)
+  const [cursor, setCursor] = createSignal(0)
+  const [current, setCurrent] = createSignal("flywheel")
+  const rows = ["flywheel", "twilight"].map((id, rowIndex) => ({
+    kind: "option" as const, id, rowIndex, option: { id, title: id, value: id },
+  }))
   const result = await testRender(() => <ThemeProvider mode="dark">
     <box width="100%" height="100%" alignItems="center" justifyContent="center">
-      <ThemeModal result={{ rows: [{ kind: "option", id: "flywheel", rowIndex: 0, option: { id: "flywheel", title: "Flywheel", value: "flywheel" } }], totalMatches: 1, capped: false }} cursor={0} current="flywheel" saving={saving()} onClose={() => {}} onRowClick={() => {}} />
+      <ThemeModal result={{ rows, totalMatches: rows.length, capped: false }} cursor={cursor()} current={current()} onClose={() => {}} onRowClick={() => {}} />
     </box>
-  </ThemeProvider>, { width: 80, height: 30 })
+  </ThemeProvider>, { width: 38, height: 30 })
   try {
     await result.renderOnce()
-    const occupiedRows = () => result.captureCharFrame().split("\n").filter((line) => line.trim() !== "").length
-    const before = occupiedRows()
-    setSaving(true)
+    const before = result.captureCharFrame().split("\n")
+    const first = before.findIndex((line) => line.includes("> flywheel"))
+    expect(first).toBeGreaterThanOrEqual(0)
+    expect(before[first + 1]).toContain("twilight")
+    const footer = before.findIndex((line) => line.includes("enter/esc close"))
+    expect(footer).toBeGreaterThan(first + 1)
+
+    setCursor(1)
     await result.renderOnce()
-    const frame = result.captureCharFrame()
-    expect(frame).toContain("Saving...")
-    expect(occupiedRows()).toBe(before)
+    const pending = result.captureCharFrame()
+    setCurrent("twilight")
+    await result.renderOnce()
+    const settled = result.captureCharFrame()
+    for (const frame of [pending, settled]) {
+      expect(frame).not.toContain("Saving")
+      const lines = frame.split("\n")
+      expect(lines[first]).toContain("flywheel")
+      expect(lines[first + 1]).toContain("> twilight")
+      expect(lines[footer]).toBe(before[footer])
+    }
+    expect(settled).toContain("● > twilight")
   } finally { result.renderer.destroy(); await result.renderer.closed }
 })

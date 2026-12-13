@@ -21,7 +21,6 @@ interface ThemeModalDeps {
 export interface ThemeModalHook {
   themeModalResult: Accessor<FilteredResult<string>>
   themeModalCursor: Accessor<number>
-  saving: Accessor<boolean>
   /** The theme in effect now. Settings shows it as the Theme row's value. */
   currentThemeName: Accessor<string>
   openThemeModal: () => void
@@ -31,7 +30,6 @@ export interface ThemeModalHook {
 export function useThemeModal(deps: ThemeModalDeps): ThemeModalHook {
   const themeCtx = useTheme()
   const [cursor, setCursor] = createSignal(0)
-  const [saving, setSaving] = createSignal(false)
 
   const options = createMemo<ModalSelectOption<string>[]>(() =>
     THEME_NAMES.map((name) => ({ id: name, title: name, value: name })),
@@ -43,6 +41,7 @@ export function useThemeModal(deps: ThemeModalDeps): ThemeModalHook {
 
   let entry: ModalHandle | undefined
   let pendingName: string | undefined
+  let saving = false
 
   function close(): void {
     entry?.close()
@@ -62,7 +61,7 @@ export function useThemeModal(deps: ThemeModalDeps): ThemeModalHook {
     if (row?.kind !== "option") return
     setCursor(rowIndex)
     pendingName = row.option.value
-    if (!saving()) void persistThemeSelection()
+    if (!saving) void persistThemeSelection()
   }
 
   function selectThemeRow(rowIndex: number): void {
@@ -73,7 +72,7 @@ export function useThemeModal(deps: ThemeModalDeps): ThemeModalHook {
   }
 
   async function persistThemeSelection(): Promise<void> {
-    setSaving(true)
+    saving = true
     while (pendingName !== undefined) {
       const selectedName = pendingName
       pendingName = undefined
@@ -94,7 +93,7 @@ export function useThemeModal(deps: ThemeModalDeps): ThemeModalHook {
         if (pendingName === undefined) setCursor(currentResult().rows.find((row) => row.kind === "option" && row.option.value === themeCtx.themeName)?.rowIndex ?? 0)
       }
     }
-    setSaving(false)
+    saving = false
   }
 
   const handleKey = createListModalKeys({
@@ -114,7 +113,6 @@ export function useThemeModal(deps: ThemeModalDeps): ThemeModalHook {
   return {
     themeModalResult: currentResult,
     themeModalCursor: cursor,
-    saving,
     currentThemeName: () => themeCtx.themeName,
     openThemeModal,
     selectThemeRow,

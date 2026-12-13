@@ -291,7 +291,7 @@ export function createModalModals(deps: ModalsDeps) {
       config: deps.runtimeConfig,
       appService: deps.appService,
       modal: treeModal,
-      renderModal: () => <LazyThemeModal result={themeModal.themeModalResult()} cursor={themeModal.themeModalCursor()} current={themeModal.currentThemeName()} saving={themeModal.saving()} onClose={() => modal.clear()} onRowClick={themeModal.selectThemeRow} />,
+      renderModal: () => <LazyThemeModal result={themeModal.themeModalResult()} cursor={themeModal.themeModalCursor()} current={themeModal.currentThemeName()} onClose={() => modal.clear()} onRowClick={themeModal.selectThemeRow} />,
       showToast: services.showToast,
     })
     return themeModal
