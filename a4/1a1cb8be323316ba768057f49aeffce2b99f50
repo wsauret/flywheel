@@ -1,0 +1,39 @@
+docs/product-intent/interaction.md
+  s_a6057e53d6d55d::t_39c2e76fda755c 47,49,51,79,83,87,107,111,115,125,127,131,135,167,601,603,609,611,719-723
+src/protocol/modules.ts
+  s_a6057e53d6d55d::t_9dd9d476126c72 2,142-147
+src/protocol/settings/setting-catalog.ts
+  s_a6057e53d6d55d::t_17f6d579e8ae90 32-36,146-161
+tests/unit/tui/modals/settings/settings-modal.test.ts
+  s_a6057e53d6d55d::t_9d65d9438b4e43 12,17-27,42,118-125
+tests/unit/tui/modules/subscription-usage/use-usage-modal.test.ts
+  s_a6057e53d6d55d::t_c8f02e788ff71c 273,281-296,388,391-392,396,398-401
+webview/src/app/sheets/settings/setting-rows.tsx
+  s_a6057e53d6d55d::t_9a7568eb1536a3 13,15,250,402-403,466-467,508,522-530
+src/tui/commands/command-surfaces.ts
+  s_a6057e53d6d55d::t_edaf4799bfbf76 3-7,13-14
+src/tui/hooks/overlays/modals/settings/use-settings-modal.ts
+  s_a6057e53d6d55d::t_aba8e648cd8994 15,17,27,51,435,608-621,623
+src/tui/modules/subscription-usage/use-usage-modal.ts
+  s_a6057e53d6d55d::t_f1b5339b583dd8 37,45,304,309,316,319-333
+src/tui/shell/shell-overlays.ts
+  s_a6057e53d6d55d::t_5d6e768d7c943b 16,81,83
+tests/unit/tui/modals/settings/settings-modal-render.test.tsx
+  s_a6057e53d6d55d::t_825b8ebdca0a9c 79-87,103,105,234-237,243,245-250,253,258-260,263,441,460-461,466,547,597,649
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a41a1cb8be323316ba768057f49aeffce2b99f50",
+  "prompts": {},
+  "sessions": {
+    "s_a6057e53d6d55d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2712f-e6c2-7130-bbb9-1b91784b8bb9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
