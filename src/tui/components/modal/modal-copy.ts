@@ -43,7 +43,7 @@ export const MODAL_CONTROL_COPY = {
   background: ["space output · enter open · x end · g agents · a all · ↑↓ navigate · esc close", "g agents · a all · esc close"],
   commands: ["enter select · ↑↓ navigate · type to filter · esc close", "Type to filter · esc close"],
   help: ["↑↓ scroll · pageup/pagedown page · enter/esc close"],
-  profile: ["enter switch · ↑↓ navigate · esc close"],
+  profile: ["enter select · ↑↓ navigate", `${MODAL_BACK_HINT} · esc close`],
   settings: {
     topics: "enter open · ↑↓ navigate · esc close",
     select: "enter select · ↑↓ navigate · esc close",
@@ -80,8 +80,8 @@ export const AUTH_CONTROL_COPY = {
 } as const
 
 export const AUTH_LIST_ACTION_COPY = [
-  "a auto models  → cycle  g scope  n new  r rename  d delete",
-  "a auto models  → cycle  g scope  n new  r rename",
+  "a auto models  → switch  n new  r rename  d delete",
+  "a auto models  → switch  n new  r rename",
   "enter provider settings  r rename  d disconnect  a add",
   "enter provider settings  r rename  d disconnect  a add",
   "r rename  d disconnect  a add",

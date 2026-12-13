@@ -3,6 +3,8 @@ import type { SurfacePlace } from "../../../protocol/commands/command-catalog-pr
 export type SettingsDestination =
   | { readonly kind: "root" }
   | { readonly kind: "models" }
+  | { readonly kind: "available-models" }
+  | { readonly kind: "active-profile" }
   | { readonly kind: "auth" }
   | { readonly kind: "auth-provider"; readonly providerId: string }
   | {

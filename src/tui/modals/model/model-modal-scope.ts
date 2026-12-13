@@ -1,32 +1,32 @@
 import type { TuiTheme } from "../../context/theme/tui-theme.js"
 import type { ModelModalState } from "./model-modal-types.js"
+import { settingScopeMark } from "../../../protocol/client/format.js"
 
 export type ModelModalScope = ModelModalState["scope"]
 
-export function scopeSaveToast(scope: ModelModalScope, label: string, mirroredToTab = false): string {
-  if (scope === "session") return `Updated ${label} for this tab`
+export function scopeSaveToast(scope: ModelModalScope, label: string, mirrored = false): string {
+  if (scope === "session") return `Updated ${label} for this chat`
   if (scope === "workflow") return `Updated ${label} for this workflow`
-  return mirroredToTab
-    ? `Updated ${label} default for new sessions and this tab`
-    : `Updated ${label} default for new sessions`
+  if (scope === "defaults-and-session" && mirrored) return `Updated ${label} for this chat and new chats`
+  return `Updated ${label} for new chats`
 }
 
 export function scopeBreadcrumbRoot(scope: ModelModalScope): string {
-  return scope === "defaults" ? "New session defaults" : scope === "workflow" ? "This workflow" : "This tab"
+  return scope === "workflow" ? "This workflow" : `${settingScopeMark("chat", undefined, scope)}`
 }
 
-export function scopeContextLine(scope: ModelModalScope, tabOpen = false): string {
-  if (scope === "session") return "Changes apply to this tab only."
+export function scopeContextLine(scope: ModelModalScope, _tabOpen = false): string {
   if (scope === "workflow") return "Agents start on these. Running agents that inherit switch on their next request."
-  return tabOpen
-    ? "New sessions and this tab; other tabs keep their models."
-    : "New sessions only; open tabs keep their models."
+  if (scope === "defaults-and-session") return "This chat and new chats."
+  return `${scopeBreadcrumbRoot(scope)} only.`
 }
 
-export function scopeHelpHint(scope: ModelModalScope): string {
-  return scope === "defaults" ? "g this tab" : "g defaults"
+export function profileLabel(profile: NonNullable<ModelModalState["auth"]>["profile"]): string {
+  return profile.source === "environment" || profile.source === "project"
+    ? `${profile.displayName} (${profile.source})`
+    : profile.displayName
 }
 
 export function scopeChromeColor(scope: ModelModalScope, theme: Pick<TuiTheme, "primary" | "warning">): TuiTheme["primary"] {
-  return scope === "defaults" ? theme.warning : theme.primary
+  return scope === "defaults" || scope === "defaults-and-session" ? theme.warning : theme.primary
 }

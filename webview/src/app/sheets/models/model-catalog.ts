@@ -1,42 +1,27 @@
-import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from "solid-js"
-import type { RuntimeAuthStatusScope, RuntimeAuthStatusSnapshotResult } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
-import { createAuthMonitor } from "../../../client/session/workspace/auth-monitor.js"
+import { createEffect, createMemo, on, onCleanup, type Accessor } from "solid-js"
+import type { RuntimeAuthStatusScope } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import { describeFailure } from "../../../client/format/failure-message.js"
 import { useClient } from "../../client-context.js"
 
-/** Seeds the scoped local auth cursor before saved reads, then schedules background discovery.
- * An undefined revision means the current scope has not supplied its initial snapshot. */
-export function createModelCatalogRevision(scope: Accessor<RuntimeAuthStatusScope>): Accessor<string | undefined> {
+/** The resident owns the scoped auth cursor. Discover once per selected target,
+ *  not on the eligibility publications that discovery itself produces. */
+export function createModelCatalog(scope: Accessor<RuntimeAuthStatusScope>) {
   const client = useClient()
-  const [status, setStatus] = createSignal<{ key: string | undefined; snapshot: RuntimeAuthStatusSnapshotResult }>()
-  const key = createMemo(() => {
+  const auth = createMemo(() => (scope().kind === "defaults" ? client.state().defaultAuthStatus : client.state().authStatus)?.auth)
+  const profile = () => auth()?.profile
+  const revision = createMemo(() => auth()?.autoEnableNewModels?.eligibilityRevision)
+  const profileId = createMemo(() => profile()?.id)
+  const sessionId = createMemo(() => {
     const current = scope()
     return current.kind === "session" ? current.sessionId : undefined
   })
-  createEffect(on(key, () => {
-    const current = scope()
-    const scopeKey = key()
+  createEffect(on([profileId, sessionId], ([id]) => {
+    if (id === undefined) return
     let active = true
-    setStatus(undefined)
-    const monitor = createAuthMonitor({
-      connection: client.connection,
-      scope: current,
-      changed: () => {
-        const snapshot = monitor.status
-        if (snapshot !== undefined) setStatus({ key: scopeKey, snapshot })
-      },
-    })
-    // Seed before discovery can publish so its first revision is observable.
-    void monitor.ready.then(() => {
-      if (active) return client.connection.dispatch({ type: "auth.catalog.refresh", scope: current })
-    }).catch((cause: unknown) => {
+    void client.connection.dispatch({ type: "auth.catalog.refresh", scope: scope() }).catch((cause: unknown) => {
       if (active) client.report("warning", `Flywheel could not refresh models: ${describeFailure(cause)}`)
     })
-    onCleanup(() => { active = false; monitor.dispose() })
+    onCleanup(() => { active = false })
   }))
-  return createMemo(() => {
-    const held = status()
-    const auth = held?.key === key() ? held?.snapshot.auth : undefined
-    return auth === undefined ? undefined : `${auth.profile.id}:${auth.autoEnableNewModels?.eligibilityRevision}`
-  })
+  return { profile, revision }
 }

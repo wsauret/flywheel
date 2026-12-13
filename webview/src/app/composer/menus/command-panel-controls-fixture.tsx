@@ -1,5 +1,5 @@
 import { mixedPanelSettings } from "../../../../test-support/mixed-panel-settings.js"
-import { createComponent, createRoot } from "solid-js"
+import { createComponent, createRoot, createSignal } from "solid-js"
 
 import type { ChildSessionRow, SessionCatalogRow, SessionRow } from "../../../../../src/protocol/runtime/app-service-types.js"
 import type { RuntimeConnection } from "../../../../../src/protocol/client/runtime/connection.js"
@@ -56,7 +56,7 @@ function childConnection(dispatched: unknown[], childStatus: ChildStatus, kind: 
       statusSnapshot: (request) => ({ snapshotPosition: 0, views: request.sessionIds.map((sessionId) => ({ sessionId, view: status })) }),
     },
     onDispatch: (mutation) => { dispatched.push(mutation) },
-    mutations: { "background.terminate": () => ({ ok: true }), "subagent.interrupt": () => ({ ok: true }), "session.delete": () => ({ ok: true }), "session.close": () => ({ ok: true }) },
+    mutations: { "background.terminate": () => ({ ok: true }), "subagent.interrupt": () => ({ ok: true }), "session.delete": () => ({ ok: true }), "session.close": () => ({ ok: true }), "command_usage.record": () => ({ ok: true }) },
   }, { reconnect() {} })
 }
 
@@ -97,6 +97,7 @@ export async function mountChildCommandPanel(options: {
   const invoked: string[] = []
   const confirmations: { readonly title: string; readonly answer: (confirmed: boolean) => void }[] = []
   const settings = mixedPanelSettings()
+  const [settingsLoaded, setSettingsLoaded] = createSignal(options.settings ?? false)
   const client = fakeClient({
     connection,
     actions: { ...actions, applySetting: async (action) => { settingWrites.push(action); return { kind: "applied" } }, invokeCommand: (name) => { invoked.push(name) } },
@@ -105,7 +106,7 @@ export async function mountChildCommandPanel(options: {
       return {
         ...view,
         ...(options.builtInCommands === undefined ? {} : { builtInCommands: options.builtInCommands }),
-        ...(options.settings ? {
+        ...(settingsLoaded() ? {
           settings,
           authStatus: { snapshotPosition: 1, auth: { ...authView([]), profile: { id: "personal", displayName: "Personal", source: "default", availableProfiles: [{ id: "personal", displayName: "Personal" }] } } },
           update: { revision: 1, autoInstall: { persisted: true, forcedOff: false, effective: true }, status: { kind: "installed", version: "1.0.0" } },
@@ -141,6 +142,8 @@ export async function mountChildCommandPanel(options: {
       settingWrites,
       prompts,
       invoked,
+      publishSettings: () => setSettingsLoaded(true),
+      row: (label: string) => rows().find((candidate) => labelOf(candidate) === label),
       confirmations,
       /** Opens the surface `id` as the command that names it does. */
       async openSurface(id: string) {
@@ -218,6 +221,7 @@ export async function mountChildCommandPanel(options: {
 /** A published catalog in the runtime's shape, with each menu group's
  *  positions out of order so a panel must sort them. */
 export const PUBLISHED_COMMANDS: readonly BuiltInCommandDescriptor[] = [
+  { id: "profile", title: "Active profile", aliases: [], description: "Switch", opens: "auth-profiles", menu: { group: "top", rank: 110 } },
   { id: "fork", title: "Fork conversation", description: "Fork", aliases: [] },
   { id: "shortcuts", title: "Keyboard shortcuts", description: "Chords", aliases: [], opens: "keyboard-shortcuts", menu: { group: "top", rank: 900 } },
   { id: "new", title: "New chat", description: "Start a chat", aliases: [], opens: "new-chat", menu: { group: "chat", rank: 100 } },

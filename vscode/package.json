@@ -203,7 +203,7 @@
       },
       {
         "command": "flywheel.profiles",
-        "title": "Flywheel: Auth profiles"
+        "title": "Flywheel: Active profile"
       },
       {
         "command": "flywheel.interruptWorkflow",

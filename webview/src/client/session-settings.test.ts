@@ -9,17 +9,14 @@ import type { RoleAssignmentView } from "../../../src/protocol/auth/role-protoco
 import type { RuntimeQuery } from "../../../src/protocol/runtime/app-service-types.js"
 import type { EffortOptionRow, ModelSelectionEffort } from "../../../src/protocol/auth/model-assignment-protocol-types.js"
 import { configView, modulesView } from "../../../tests/helpers/runtime-views.js"
-import { authView } from "../test-support/session-connection-fixture.js"
 import { runtimeQuery } from "../../../tests/helpers/runtime-dispatch.js"
 
 function connection(modules: readonly ModuleProtocolRow[], idleCompaction = true, autoDeleteSessionDays = 0): Pick<RuntimeConnection, "query"> {
   const capabilities = { ...modulesView(), modules }
   const config = configView({ idleCompaction, autoDeleteSessionDays, proactiveCompactionThreshold: 80 })
-  // The three reads readWorkspaceSettings makes.
   return { query: runtimeQuery({
     moduleSnapshot: async () => ({ snapshotPosition: 0, capabilities }),
     configSnapshot: async () => ({ snapshotPosition: 0, config }),
-    authStatusSnapshot: async () => ({ snapshotPosition: 0, auth: authView([]) }),
   }) }
 }
 

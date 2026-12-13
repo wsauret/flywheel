@@ -35,7 +35,7 @@ describe("FlywheelAppService startup", () => {
       projectRoot: "/scratch/flywheel-app-service-startup-test",
       bus: createRuntimeUiBus(),
       ...projections,
-      authStatusProjection: { observedSessionIds: new Set<string>(), snapshot: async () => authView, view: () => authView, replace: () => authView },
+      authStatusProjection: { observedSessionIds: new Set<string>(), release() {}, snapshot: async () => authView, view: () => authView, replace: () => authView },
       capabilities: {
         ...projections.capabilities,
         view: () => ({ capabilities: [], moduleIds: [], descriptorIdentity: "test", modules: [], warnings: [], requireWorkflowConfirmation: true, workflowsMode: "off" as const, persistentProcesses: { persisted: false, effective: false, forcedByCli: false } }),

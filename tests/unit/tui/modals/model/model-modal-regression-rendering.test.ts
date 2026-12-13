@@ -147,12 +147,25 @@ test("catalog publication keeps model renderables and the top visible model afte
     }
     // The compact assignment row is still wider than a 40 column frame, so
     // its hints wrap, each whole, and the frame stays on screen (PI-INTERACTION-192).
+    const targets: string[] = [];
     setState((previous) => ({
-      ...previous, view: { kind: "assignments" }, query: "", cursor: 0,
-      assignmentItems: [{ kind: "assignment", row: fakeRow("reviewer", "Reviewer"), depth: 0, disclosure: { id: "reviewer", interaction: "primary-and-disclosure", expanded: true } }],
+      ...previous, view: { kind: "assignments" }, query: "", cursor: 1,
+      scopeChoices: ["This chat", "New chats", "Both"].map((label) => ({
+        label, selected: label === "This chat", select: () => { targets.push(label); },
+      })),
+      assignmentItems: [{ kind: "available", depth: 0, target: "This chat: Work" }, { kind: "assignment", row: fakeRow("reviewer", "Reviewer"), depth: 0, disclosure: { id: "reviewer", interaction: "primary-and-disclosure", expanded: true } }],
     }));
     await result.renderOnce();
     const assignmentFrame = result.captureCharFrame();
+    const linesByRow = assignmentFrame.split("\n");
+    const both = linesByRow.findIndex((frameLine) => frameLine.includes("Both"));
+    expect(both).toBeGreaterThanOrEqual(0);
+    await result.mockMouse.click(linesByRow[both]!.indexOf("Both"), both);
+    expect(targets).toEqual(["Both"]);
+    const available = linesByRow.findIndex((frameLine) => frameLine.includes("Available models"));
+    expect(available).toBeGreaterThan(both);
+    await result.mockMouse.click(linesByRow[available]!.indexOf("Available models"), available);
+    expect(selections.at(-1)).toBe(0);
     for (const shown of ["enter edit", "space collapse", "ctrl+r reset", "esc close", "╰"]) expect(assignmentFrame).toContain(shown);
   } finally { result.renderer.destroy(); }
 });
@@ -198,7 +211,7 @@ describe("model modal rendering structure", () => {
       cursor: 0,
       loading: false,
       confirmReset: false,
-    })).toBe("Changes apply to this tab only.");
+    })).toBe("This chat only.");
   });
 
   test("workflow picker chrome names profile scope and keeps the broken setting outside choices", () => {
@@ -206,7 +219,7 @@ describe("model modal rendering structure", () => {
       view: { kind: "models" }, scope: "session", profileOwned: true, savedModel: "lost-model",
       scopeToggleAvailable: false, assignmentItems: [], modelOptions: [],
       query: "", pendingEfforts: new Map(), cursor: 0, loading: false, confirmReset: false,
-    })).toBe("Changes apply to this auth profile. Saved: lost-model");
+    })).toBe("Changes apply to this auth profile. · Saved: lost-model");
   });
 
   test("assignments show only the glyph when their pair matches inheritance", () => {

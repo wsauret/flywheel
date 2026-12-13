@@ -3,7 +3,7 @@ import { slotDescription, slotLabel } from "../../../orchestration/config/models
 import type { ModelAssignmentItem, ModelModalState } from "./model-modal-types.js"
 import { MODAL_BACK_HINT } from "../../components/modal/modal-copy.js"
 import { modalDisclosureAction, modalDisclosureHelp } from "../../components/modal/modal-disclosure.js"
-import { scopeBreadcrumbRoot, scopeContextLine, scopeHelpHint } from "./model-modal-scope.js"
+import { profileLabel, scopeBreadcrumbRoot, scopeContextLine } from "./model-modal-scope.js"
 import { KERNEL_COMMAND_NAMES } from "../../../protocol/commands/command-names.js"
 
 /** The screen heads with the name of the command that opens it, then whose
@@ -19,11 +19,18 @@ export function modalTitle(state: ModelModalState): string {
 }
 
 export function contextLine(state: ModelModalState): string {
-  if (state.profileOwned) return `Changes apply to this auth profile.${state.savedModel ? ` Saved: ${state.savedModel}` : ""}`
-  if (state.view.kind === "models" && state.savedModel) return `Saved: ${state.savedModel}`
-  if (state.subagent) return "Changes apply to this subagent only."
-  if (state.view.kind === "assignments") return scopeContextLine(state.scope, state.scopeToggleAvailable)
-  return ""
+  const saved = state.savedModel ? `Saved: ${state.savedModel}` : ""
+  const profile = state.auth ? `Profile: ${profileLabel(state.auth.profile)}` : ""
+  const context = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(" · ")
+  if (state.profileOwned) return context(profile || "Changes apply to this auth profile.", saved)
+  if (state.subagent) return context("Changes apply to this subagent only.", saved)
+  if (state.scope === "workflow") return state.view.kind === "assignments" ? scopeContextLine(state.scope) : saved
+  if (state.auth && state.scope === "defaults-and-session") {
+    return context(`This chat and new chats using ${profileLabel(state.auth.profile)}.`, saved)
+  }
+  const direct = state.view.kind === "models" && state.view.direct
+  const target = direct || (state.view.kind === "assignments" && !profile) ? scopeContextLine(state.scope) : ""
+  return context(target, profile, saved, state.scopeRestriction)
 }
 
 /** The muted line under the list: what the selected role does, or the cache
@@ -38,6 +45,7 @@ export function descriptionLine(state: ModelModalState): string {
   const items = state.assignmentItems
   const item = items[state.cursor]
   if (!item) return ""
+  if (item.kind === "available") return `${item.target}. Choose models for an account.`
   if (item.kind === "assignment") return slotDescription(item.row.slot)
   return ""
 }
@@ -53,12 +61,12 @@ function effortCacheWarning(model: string | null): string {
 export function modalHelpRows(state: ModelModalState, modalWidth: number): readonly string[] {
   const compactForWidth = modalWidth <= 64
   // A workflow run's reset clears only the person's choices for the run.
-  const resetWhat = state.scope === "workflow" ? "clear your choices" : "reset defaults"
+  const resetWhat = state.scope === "workflow" ? "clear your choices" : `reset ${scopeBreadcrumbRoot(state.scope)}`
   const resetLabel = compactForWidth ? "ctrl+r reset" : `ctrl+r ${resetWhat}`
-  const confirmResetLabel = compactForWidth ? "ctrl+r again reset" : `ctrl+r again ${resetWhat}`
+  const confirmResetLabel = `ctrl+r again ${resetWhat}`
   if (state.view.kind === "assignments") {
     const selected = state.assignmentItems[state.cursor]
-    return actionHelpRows(state, "edit", resetLabel, confirmResetLabel, reviewerExpansionHelp(selected))
+    return actionHelpRows(state, selected?.kind === "available" ? "open" : "edit", resetLabel, confirmResetLabel, reviewerExpansionHelp(selected))
   }
   if (state.view.kind === "models") return [
     compactForWidth ? "↑↓ move  ←→ effort  enter confirm" : "↑↓ select · ←→ effort · enter confirm",
@@ -81,6 +89,6 @@ function reviewerExpansionHelp(item: ModelAssignmentItem | undefined): string {
 }
 
 function scopeHelp(state: ModelModalState): string {
-  return state.scopeToggleAvailable ? scopeHelpHint(state.scope) : ""
+  return state.scopeToggleAvailable ? "g scope" : ""
 }
 

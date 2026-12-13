@@ -1,5 +1,4 @@
 import { createComponent, createRoot, createSignal } from "solid-js"
-import type { FrontendEvent } from "../../../../../src/protocol/runtime/app-service-types.js"
 import type { EffortOptionRow, ModelOptionRow, ModelSelectionSlot } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
 
 import { fakeClient, fakePanelSettings, fakeSessionSummary, fakeViewState } from "../../client-context-fixture.js"
@@ -8,18 +7,30 @@ import type { InlineSettingAction } from "../../../client/settings-actions.js"
 import { createElement, insert, nodes, textContent } from "../../../test-support/render-ownership-host-fixture.js"
 import { ModelsSheet } from "./models-sheet.js"
 import { ModelSheet } from "./model-sheet.js"
+import { SheetOrigin } from "../sheet.js"
 
 const tick = async (): Promise<void> => {
   for (let turn = 0; turn < 8; turn += 1) await Promise.resolve()
 }
 
 /** Mounts the real Models sheet against a replaceable app frame. */
-export function mountModelsSheet(kind: "models" | "model" = "models", held: { auth?: boolean; save?: boolean; roleId?: string; savedModel?: string; sessionKind?: "chat" | "subagent"; efforts?: boolean } = {}) {
+export function mountModelsSheet(kind: "models" | "model" = "models", held: { auth?: boolean; save?: boolean; roleId?: string; savedModel?: string; sessionKind?: "chat" | "subagent" | "workflow-agent"; efforts?: boolean; differentProfiles?: boolean; fromSettings?: boolean } = {}) {
   return createRoot((disposeRoot) => {
     const root = createElement("root")
     const roleId = held.roleId ?? "chat"
+    const auth = (revision: number, work = false) => {
+      const profile = work ? { id: "default-profile", displayName: "Work" } : { id: "session-profile", displayName: "Personal" }
+      return {
+        providers: [], warnings: [],
+        profile: { ...profile, source: "default" as const, availableProfiles: [] },
+        autoEnableNewModels: { enabled: true, eligibilityRevision: revision },
+        subscriptionSpendConsent: { kind: "unavailable" as const, profileId: profile.id, message: "Flywheel could not read this profile's paid-use settings. Paid use is off until it can." as const },
+      }
+    }
     const [state, setState] = createSignal(fakeViewState({
       sessionId: "session-a",
+      ...(held.auth ? {} : { authStatus: { snapshotPosition: 1, auth: auth(1) } }),
+      defaultAuthStatus: { snapshotPosition: 1, auth: auth(1, held.differentProfiles) },
       settings: fakePanelSettings({
         seatSlot: { kind: "role", roleId },
         ...(held.efforts ? { seatEfforts: [{ effort: "low", label: "Low", current: true, selectable: true }, { effort: "max", label: "Max", current: false, selectable: true }] } : {}),
@@ -34,25 +45,16 @@ export function mountModelsSheet(kind: "models" | "model" = "models", held: { au
     const pendingEfforts: Array<(value: readonly EffortOptionRow[]) => void> = []
     const confirmations: Array<(confirmed: boolean) => void> = []
     const mutations: { readonly type: string; readonly scope?: unknown; readonly slot?: ModelSelectionSlot; readonly expected?: unknown }[] = []
-    const listeners = new Set<(event: FrontendEvent) => void>()
-    const snapshots: Array<(revision: number) => void> = []
     const saves: Array<() => void> = []
     const reports: string[] = []
     const settingWrites: InlineSettingAction[] = []
     let closed = 0
-    const auth = (revision: number) => ({
-      providers: [], warnings: [],
-      profile: { id: "session-profile", displayName: "Session", source: "default" as const, availableProfiles: [] },
-      autoEnableNewModels: { enabled: true, eligibilityRevision: revision },
-      subscriptionSpendConsent: { kind: "unavailable" as const, profileId: "session-profile", message: "Flywheel could not read this profile's paid-use settings. Paid use is off until it can." as const },
-    })
+    const opened: unknown[] = []
+    const prompts: string[] = []
     const connection = fakeRuntimeConnection({
       onQuery: (request) => { queries.push(request) },
       queries: {
-        authStatusSnapshot: () => {
-          if (held.auth) return new Promise((resolve) => { snapshots.push((revision) => resolve({ snapshotPosition: revision, auth: auth(revision) })) })
-          return { snapshotPosition: 1, auth: auth(1) }
-        },
+        authStatusSnapshot: () => ({ snapshotPosition: 2, auth: auth(2, true) }),
         modelRoles: () => ({ roles: [{ id: roleId, label: roleId === "chat" ? "Chat" : roleId, description: "Role description", group: "core", order: 0 }] }),
         modelAssignments: () => [{
           slot: { kind: "role", roleId },
@@ -73,12 +75,8 @@ export function mountModelsSheet(kind: "models" | "model" = "models", held: { au
       },
       mutations: {
         "model.save_effort": () => ({ label: "saved" }),
+        "model.reset_assignments": () => ({ rows: [] }),
         "auth.catalog.refresh": () => ({ ok: true }),
-      },
-    }, {
-      subscribe(listener) {
-        listeners.add(listener)
-        return () => { listeners.delete(listener) }
       },
     })
     const base = fakeClient({ connection })
@@ -87,11 +85,15 @@ export function mountModelsSheet(kind: "models" | "model" = "models", held: { au
       connection,
       actions: { ...base.actions, applySetting: async (action) => { settingWrites.push(action); return { kind: "applied" } } },
       closeSheet() { closed += 1 },
+      openSheet(sheet, focus) { opened.push({ sheet, focus }) },
       report(_severity, message) { reports.push(message) },
-      confirm() { return new Promise((resolve) => { confirmations.push(resolve) }) },
+      confirm(request) { prompts.push(request.title); return new Promise((resolve) => { confirmations.push(resolve) }) },
     })
     Reflect.set(globalThis, "__flywheelModelsSheetTestClient", client)
-    insert(root, createComponent(kind === "models" ? ModelsSheet : ModelSheet, {}))
+    insert(root, createComponent(SheetOrigin.Provider, {
+      value: held.fromSettings ? { label: "Settings", back: () => opened.push("settings") } : undefined,
+      get children() { return createComponent(kind === "models" ? ModelsSheet : ModelSheet, {}) },
+    }))
 
     return {
       dispose(): void {
@@ -99,22 +101,19 @@ export function mountModelsSheet(kind: "models" | "model" = "models", held: { au
         Reflect.deleteProperty(globalThis, "__flywheelModelsSheetTestClient")
       },
       ready: tick,
-      releaseAuth: (revision: number) => snapshots.shift()?.(revision),
       releaseSave: () => saves.shift()?.(),
       closed: () => closed,
       reports: () => reports,
+      opened, prompts, queries,
       settingWrites,
       text: () => textContent(root),
-      queryCount: () => queries.filter((query) => query.type !== "authStatusSnapshot").length,
+      queryCount: () => queries.length,
       row: (label: string) => nodes(root).find((node) => node.tag === "button" && textContent(node).includes(label)),
       body: () => nodes(root).find((node) => typeof node.properties.class === "string" && node.properties.class.split(" ").includes("sheet-body")),
-      async publishAuth(revision: number, sessionId: string | undefined = "session-a", position = revision): Promise<void> {
-        for (const listener of listeners) listener({
-          type: "patch",
-          patch: {
-            cursor: sessionId === undefined ? { scope: "workspace", domain: "auth" } : { scope: "session", domain: "auth", sessionId },
-            position, prevPosition: position - 1, payload: { kind: "auth.changed", auth: auth(revision) },
-          },
+      async publishAuth(revision: number, scope: "session" | "defaults" = "session", position = revision, work = false): Promise<void> {
+        setState((current) => {
+          const snapshot = { snapshotPosition: position, auth: auth(revision, work) }
+          return scope === "defaults" ? { ...current, defaultAuthStatus: snapshot } : { ...current, authStatus: snapshot }
         })
         await tick()
       },
@@ -144,16 +143,18 @@ export function mountModelsSheet(kind: "models" | "model" = "models", held: { au
         }
       },
       rejectOptions(): void { pendingOptions.shift()?.reject(new Error("offline")) },
-      resolveEfforts(count: number): void {
+      resolveEfforts(count: number, inherit = false): void {
         const resolve = pendingEfforts.shift()
         if (!resolve) throw new Error("No pending effort options query")
-        resolve(Array.from({ length: count }, (_, index): EffortOptionRow => ({
+        const rows = Array.from({ length: count }, (_, index): EffortOptionRow => ({
           slot: { kind: "role", roleId },
           label: index === 0 ? "Medium" : "High",
           effort: index === 0 ? "medium" : "high",
           selectable: true,
           current: index === 0,
-        })))
+        }))
+        if (inherit) rows.unshift({ slot: { kind: "role", roleId }, label: "Inherit effort", effort: null, inherit: true, selectable: true })
+        resolve(rows)
       },
       mutations: () => mutations.filter((mutation) => mutation.type !== "auth.catalog.refresh"),
       settleConfirmation(confirmed: boolean): void {
@@ -165,7 +166,7 @@ export function mountModelsSheet(kind: "models" | "model" = "models", held: { au
         setState((current) => ({ ...current }))
         await tick()
       },
-      async selectSession(sessionId: string): Promise<void> {
+      async selectSession(sessionId: string | undefined): Promise<void> {
         setState((current) => ({ ...current, sessionId }))
         await tick()
       },

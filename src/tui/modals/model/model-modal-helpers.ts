@@ -101,6 +101,6 @@ function roleOrder(row: ModelAssignmentRow): number {
 
 export function isSelectableItem(
   item: ModelAssignmentItem | undefined,
-): item is Extract<ModelAssignmentItem, { kind: "assignment" }> {
-  return item?.kind === "assignment"
+): item is Extract<ModelAssignmentItem, { kind: "assignment" | "available" }> {
+  return item?.kind === "assignment" || item?.kind === "available"
 }

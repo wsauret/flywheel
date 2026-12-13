@@ -1,6 +1,6 @@
 import type { BuiltInCommandDescriptor, CommandOutcome, CommandSurfaceTarget, KernelSurface, OffCommandDescriptor } from "../../../../protocol/commands/command-catalog-protocol-types.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
-import { KERNEL_COMMAND_NAMES } from "../../../../protocol/commands/command-names.js"
+import { KERNEL_COMMAND_NAMES, SETTINGS_COMMAND_ALIASES } from "../../../../protocol/commands/command-names.js"
 import { NO_COMPACTION_CONTEXT } from "../../../../protocol/runtime/app-service-types.js"
 import type { ModuleHealthCheck } from "./module-health.js"
 import type { ModuleCommandMetadata, ModuleCommandIdentity, FirstPartyModuleComposition } from "../../../module-contract/module-catalog.js"
@@ -44,9 +44,10 @@ const chat = (rank: number) => ({ group: "chat", rank }) as const
  *  a selectable capability. Menu ranks interleave with the ranks modules give
  *  their own commands. */
 const KERNEL_COMMANDS: readonly KernelCommand[] = [
-  { id: "model-and-effort", title: KERNEL_COMMAND_NAMES["model-and-effort"], description: "Choose the model and effort of the conversation in view", aliases: ["effort"], menu: top(20), opens: "models", target: { kind: "transcript-in-view" } },
+  { id: "model-and-effort", title: KERNEL_COMMAND_NAMES["model-and-effort"], description: "Choose the model and effort of the conversation in view", aliases: SETTINGS_COMMAND_ALIASES["model-and-effort"], menu: top(20), opens: "models", target: { kind: "transcript-in-view" } },
   { id: "model", title: KERNEL_COMMAND_NAMES.model, description: "Choose each role's model and effort", aliases: [], menu: top(30), opens: "models" },
-  { id: "auth", title: KERNEL_COMMAND_NAMES.auth, description: "Sign in to a model provider, add an API key, or review paid use", aliases: ["login"], menu: top(40), opens: "settings", target: { kind: "place", place: "authentication" } },
+  { id: "available", title: KERNEL_COMMAND_NAMES.available, description: "Choose which models Flywheel can use from a provider account", aliases: [], opens: "provider-models" },
+  { id: "auth", title: KERNEL_COMMAND_NAMES.auth, description: "Sign in to a model provider, add an API key, or review paid use", aliases: SETTINGS_COMMAND_ALIASES.auth, menu: top(40), opens: "settings", target: { kind: "place", place: "authentication" } },
   { id: "settings", title: KERNEL_COMMAND_NAMES.settings, description: "Change how Flywheel looks and works", aliases: ["config"], menu: top(50), opens: "settings" },
   {
     id: "bg",
@@ -58,7 +59,7 @@ const KERNEL_COMMANDS: readonly KernelCommand[] = [
     opens: "background",
   },
   { id: "status", title: KERNEL_COMMAND_NAMES.status, description: "Version, model, account, and connection health", aliases: [], menu: top(100), opens: "status" },
-  { id: "profile", title: KERNEL_COMMAND_NAMES.profile, description: "Switch the auth profile, or name a profile to switch to it at once", aliases: [], menu: top(110), opens: "auth-profiles" },
+  { id: "profile", title: KERNEL_COMMAND_NAMES.profile, description: "Pick or name an auth profile for this chat, new chats or both", aliases: [], menu: top(110), opens: "auth-profiles" },
   {
     id: "doctor",
     title: KERNEL_COMMAND_NAMES.doctor,

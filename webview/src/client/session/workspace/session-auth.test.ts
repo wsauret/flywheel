@@ -6,6 +6,67 @@ import type { FrontendEvent } from "../../../../../src/protocol/runtime/app-serv
 import type { RuntimeAuthStatusSnapshotResult } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import type { RuntimeConnection } from "../../../../../src/protocol/client/runtime/connection.js"
 import { runtimeQuery } from "../../../../../tests/helpers/runtime-dispatch.js"
+import { configView, modulesView } from "../../../../../tests/helpers/runtime-views.js"
+import { selectionConnection } from "../session-selection-fixture.js"
+import { createViewProjection } from "../view-state.js"
+
+test("the shown chat owns auth and profile settings across late reads, patches and returns", async () => {
+  const base = selectionConnection()
+  const listeners = new Set<(event: FrontendEvent) => void>()
+  const pending = Promise.withResolvers<RuntimeAuthStatusSnapshotResult>()
+  const reads: string[] = []
+  const work = {
+    ...authView([provider()]),
+    profile: { ...authView([]).profile, id: "work", displayName: "Work" },
+    subscriptionSpendConsent: { ...authView([]).subscriptionSpendConsent, profileId: "work" },
+  }
+  const query = runtimeQuery({
+    authStatusSnapshot: ({ scope }) => {
+      reads.push(scope.kind === "session" ? scope.sessionId : "defaults")
+      if (scope.kind === "session" && scope.sessionId === "cold-chat") return pending.promise
+      return { snapshotPosition: 0, auth: authView([]) }
+    },
+    moduleSnapshot: () => ({ snapshotPosition: 0, capabilities: modulesView() }),
+    configSnapshot: () => ({ snapshotPosition: 0, config: configView({
+      profiles: { work: { gitAiAttribution: true, allowTrainingRoutes: true, providers: {}, roles: {} } },
+    }) }),
+  }, base.query)
+  const session = createRuntimeSession({ connection: {
+    ...base, query,
+    subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
+  } })
+  try {
+    await settle()
+    assert.equal(session.sessionId, "cold-chat")
+    const current = () => session.settings
+    assert.equal(current(), undefined, "never show defaults while chat auth is pending")
+    await session.select("cold-workflow")
+    await settle()
+    pending.resolve({ snapshotPosition: 0, auth: work })
+    await settle()
+    assert.equal(current()?.profileId, "default")
+    assert.equal(session.providerSetup, "none")
+    await session.select("cold-chat")
+    assert.equal(current()?.profileId, "work")
+    assert.equal(current()?.profile.displayName, "Work")
+    assert.equal(current()?.gitAiAttribution, true)
+    const frame = createViewProjection()(session)
+    assert.equal(frame.authStatus?.auth.subscriptionSpendConsent.profileId, "work")
+    assert.equal(frame.defaultAuthStatus?.auth.profile.id, "default")
+    assert.equal(session.providerSetup, "usable")
+    for (const listener of listeners) listener({ type: "patch", patch: {
+      cursor: { scope: "session", domain: "auth", sessionId: "cold-chat" },
+      position: 1, prevPosition: 0, payload: { kind: "auth.changed", auth: authView([]) },
+    } })
+    assert.equal(current()?.profileId, "default")
+    assert.equal(current()?.gitAiAttribution, false)
+    assert.equal(session.providerSetup, "none")
+    assert.deepEqual(reads, ["defaults", "cold-chat", "cold-workflow"])
+    await session.refreshAuth({ kind: "session", sessionId: "cold-workflow" })
+    assert.equal(reads.at(-1), "cold-workflow", "a late save refreshes the original tab")
+    assert.equal(session.authStatus?.snapshotPosition, 1)
+  } finally { session.dispose() }
+})
 
 test("auth intake holds early settlement patches and rejects stale ones", async () => {
   const listeners = new Set<(event: FrontendEvent) => void>()
@@ -44,7 +105,7 @@ test("auth intake holds early settlement patches and rejects stale ones", async 
   assert.equal(status(), undefined)
   authSnapshot.resolve({ auth: authView([]), snapshotPosition: 1 })
   await settle()
-  assert.equal(authReads, 2)
+  assert.equal(authReads, 1)
   assert.equal(status()?.snapshotPosition, 2)
   assert.deepEqual(status()?.auth.settlement, settlement)
 
@@ -59,7 +120,7 @@ test("auth intake holds early settlement patches and rejects stale ones", async 
       },
     })
   }
-  assert.equal(authReads, 2)
+  assert.equal(authReads, 1)
   assert.deepEqual(status()?.auth.settlement, settlement)
   session.dispose()
 })

@@ -51,7 +51,7 @@ import type { BackgroundIndexOwner } from "./background/background-index-publish
 import type { MutationEvidenceService } from "./projections/changes/mutation-evidence-service.js"
 import type { AsyncEventStateReadSurface } from "../../infra/substrate/store/event-store-types.js"
 
-/** Why an executor refuses a held detail read or its release: only the
+/** Why an executor refuses a held detail read: only the
  *  account facade holds and publishes `session_detail` (C5). */
 const ACCOUNT_SESSION_DETAIL_ONLY = "Session detail is held through the account service, never through a project executor"
 /** A connection states the output it watches to the account service, which
@@ -391,7 +391,11 @@ export function createFlywheelAppService(deps: FlywheelAppServiceDeps): Flywheel
     startupTrace(`app-service dispatch ${mutation.type} start`)
     if (isAuthMutation(mutation)) return dispatchAuthMutation(deps, mutation)
     if (isSettingsMutation(mutation)) return dispatchSettingsMutation(deps, mutation)
-    if (mutation.type === "session_detail.release") throw new Error(ACCOUNT_SESSION_DETAIL_ONLY)
+    // The account forwards only the last release, including a disconnect.
+    if (mutation.type === "session_detail.release") {
+      authStatusProjection.release(mutation.sessionId)
+      return { ok: true }
+    }
     if (mutation.type === "output.watch") throw new Error(ACCOUNT_OUTPUT_WATCH_ONLY)
     if (mutation.type === "service.restart") throw new Error(ACCOUNT_RESTART_ONLY)
     if (isUnreadChatsMutation(mutation)) throw new Error(ACCOUNT_UNREAD_ONLY)

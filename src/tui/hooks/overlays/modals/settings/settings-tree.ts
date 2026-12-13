@@ -27,8 +27,7 @@ export function createSettingsTree(modal: ModalContext): SettingsTree {
   function treeReplace(element: JSX.Element | (() => JSX.Element), options?: ModalReplaceOptions): ModalHandle {
     if (!root) throw new Error("settings tree root is not bound")
     if (root.isOpen()) {
-      // A sibling child may sit on top of the root; detach it so the tree
-      // never grows past root plus one child.
+      // Replace the previous branch, including any picker pushed over it.
       while (modal.stack.length > 1) modal.pop()
     } else {
       // Opening the root replaces whatever modal was showing, so a direct

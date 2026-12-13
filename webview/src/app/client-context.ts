@@ -6,6 +6,8 @@ import type { ReadingPlace } from "../client/input/reading-place.js"
 import type { RuntimeSession } from "../client/session/session.js"
 import type { ClientViewState } from "../client/session/view-state.js"
 import type { ClientSheetId, SheetFocus } from "../../../src/protocol/client/host/host-contract.js"
+import type { RuntimeAuthStatusScope } from "../../../src/protocol/auth/auth-status-protocol-types.js"
+import type { ProviderModelTarget } from "../../../src/protocol/auth/provider-model-preference-protocol-types.js"
 import type { ClientHost } from "../host.js"
 import type { ScreenStack } from "./screens/screen-stack.js"
 import type { WebSurface } from "./sheets/commands/surfaces.js"
@@ -47,6 +49,12 @@ export interface PromptRequest {
 }
 
 
+/** In-page destinations add scoped choices without changing the host contract. */
+export type WebSheetFocus = SheetFocus
+  | { readonly kind: "pick-profile" }
+  | { readonly kind: "setting"; readonly label: string }
+  | { readonly kind: "provider-models"; readonly scope: RuntimeAuthStatusScope; readonly profileId: string; readonly target?: ProviderModelTarget }
+
 /** What every component can reach.
  *
  *  One object, provided once at the root, so a component deep in the tree
@@ -63,12 +71,12 @@ export interface ClientContextValue {
   readonly submissionHeld?: Accessor<boolean>
   /** Puts a message in front of the person. It disappears on its own. */
   readonly report: (severity: "info" | "warning", message: string) => void
-  readonly openSheet: (sheet: ClientSheetId, focus?: SheetFocus) => void
+  readonly openSheet: (sheet: ClientSheetId, focus?: WebSheetFocus) => void
   readonly closeSheet: () => void
   /** Lets an account login question whose answer never reached the runtime be asked again. */
   readonly retryLoginQuestion: (questionId: string) => void
   /** The focus the open sheet was asked for, consumed by that sheet. */
-  readonly sheetFocus: Accessor<SheetFocus | undefined>
+  readonly sheetFocus: Accessor<WebSheetFocus | undefined>
   /** An optional signal withdraws a dialog when its owning surface closes. */
   readonly confirm: (request: ConfirmRequest, signal?: AbortSignal) => Promise<boolean>
   readonly prompt: (request: PromptRequest, signal?: AbortSignal) => Promise<string | undefined>

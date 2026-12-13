@@ -22,7 +22,63 @@ const build = await Bun.build({
 if (!build.success) throw new Error(build.logs.map(String).join("\n"))
 const javascript = build.outputs.find((output) => output.kind === "entry-point")
 if (!javascript) throw new Error("Preset fixture build produced no JavaScript")
-const { mountCapabilityPreset }: typeof import("./capability-preset-interaction-fixture.js") = await importBuiltModule(javascript)
+const { mountCapabilityPreset, mountProfileChoices }: typeof import("./capability-preset-interaction-fixture.js") = await importBuiltModule(javascript)
+
+test("a scope search reads the profile name on changes, not on unrelated frames", () => {
+  const mounted = mountCapabilityPreset("settings")
+  try {
+    let reads = 0
+    mounted.publishSettings({ profile: { get displayName() { reads++; return "Personal" }, count: 1 } })
+    mounted.search("Personal")
+    assert.ok(mounted.switchNode("Git AI attribution"))
+    reads = 0
+    for (let index = 0; index < 10; index++) mounted.publishGitAiAttribution({ kind: "unavailable", reason: "command-not-found" })
+    assert.equal(reads, 0)
+    mounted.publishSettings({ profile: { displayName: "Work", count: 1 } })
+    assert.equal(mounted.switchNode("Git AI attribution"), undefined)
+  } finally { mounted.dispose() }
+})
+
+test("Settings cannot reset another profile after confirmation opens", async () => {
+  const mounted = mountCapabilityPreset("settings")
+  try {
+    mounted.reset()
+    assert.match(String(mounted.confirmations[0]?.detail), /Default profile/)
+    mounted.publishSettings({ profileId: "work", profile: { displayName: "Work", count: 2 } })
+    mounted.answer(true)
+    await mounted.ready()
+    assert.deepEqual(mounted.mutations, [])
+    assert.match(mounted.reports.at(-1) ?? "", /profile changed/i)
+  } finally { mounted.dispose() }
+})
+
+test("long choices open without writing, preserve focus on refresh, and pick an exact value", () => {
+  const mounted = mountProfileChoices()
+  try {
+    const trigger = mounted.trigger()
+    assert.ok(trigger, "the profile choices need a disclosure")
+    assert.equal(trigger.properties["aria-expanded"], false)
+    const open = trigger.properties.onClick
+    assert.ok(typeof open === "function")
+    open()
+    const work = mounted.option("work")
+    assert.ok(work)
+    work.focus()
+    mounted.publish("bench")
+    assert.equal(mounted.trigger(), trigger)
+    assert.equal(trigger.properties["aria-expanded"], true)
+    assert.equal(mounted.option("work"), work)
+    assert.equal(work.properties.focused, true)
+    assert.ok(mounted.option("Current bench"))
+    assert.deepEqual(mounted.writes, [])
+    const choose = work.properties.onClick
+    assert.ok(typeof choose === "function")
+    choose()
+    assert.deepEqual(mounted.writes, ["work"])
+    assert.equal(trigger.properties["aria-expanded"], false)
+    assert.equal(trigger.properties.focused, true)
+  } finally { mounted.dispose() }
+})
 
 test("capabilities turns a provider module on with one mutation and no confirmation", async () => {
   const mounted = mountCapabilityPreset("capabilities")

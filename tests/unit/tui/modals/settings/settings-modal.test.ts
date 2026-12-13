@@ -8,7 +8,7 @@ describe("useSettingsModal", () => {
   it("opens each catalog topic one step from the index and runs its module links", () => {
     createRoot((dispose) => {
       const action = { kind: "surface", id: "remote" } as const
-      const link = { id: "remote", topic: "Remote devices", label: "Remote access pairing", value: "0 paired", hint: "Pair devices and manage access to this machine", action } as const
+      const link = { id: "remote", topic: "Remote devices", label: "Remote access pairing", tokens: ["phone"], value: "0 paired", hint: "Pair devices and manage access to this machine", action } as const
       const { modal, modals, runtime, activateModuleRow } = createModal({ moduleRows: [link] })
       modal.openSettingsModal()
       const snapshot = runtime.capabilities.view()
@@ -34,9 +34,10 @@ describe("useSettingsModal", () => {
       expect(new Set(rowIds(modal)).size).toBe(rowIds(modal).length)
       for (const row of inPlaceSettingCatalogRows()) {
         if ("host" in row && row.host !== "terminal") continue
-        expect(["cycle", "single-select", "edit"]).toContain(rowOf(modal, row.id).kind)
+        const kinds = row.id === "auth-profile" ? ["picker"] : ["cycle", "single-select", "edit"]
+        expect(kinds).toContain(rowOf(modal, row.id).kind)
       }
-      modals.paste("pairing")
+      modals.paste("/Phone")
       modals.input({ name: "return" })
       expect(activateModuleRow).toHaveBeenCalledWith(action)
       dispose()
@@ -59,6 +60,12 @@ describe("useSettingsModal", () => {
       expect(search("billing")[0]).toBe("Authentication")
       modals.input({ name: "return" })
       expect(openSettingsDestination).toHaveBeenCalledWith({ kind: "auth" })
+      expect(["/Auth", "/LOGIN", "login", "/profile", "/model", "/effort", "offered models", "/Available"].map((term) => search(term)[0])).toEqual([
+        "Authentication", "Authentication", "Authentication", "Active profile", "Models", "Models", "Available models", "Available models",
+      ])
+      expect(modal.settingsView()).toMatchObject({ rows: [expect.objectContaining({ topic: "Accounts & models" })] })
+      modals.input({ name: "return" })
+      expect(openSettingsDestination).toHaveBeenCalledWith({ kind: "available-models" })
       expect(["disk space", "credit limits", "switch profiles", "delegation", "files"].map((term) => search(term)[0])).toEqual([
         "Storage", "Copilot monthly credit cap", "Active profile", "Subagents", "File tools",
       ])
@@ -75,8 +82,11 @@ describe("useSettingsModal", () => {
       modals.input({ name: "return" })
       modals.input({ name: "down" })
       modals.input({ name: "return" })
+      expect(dispatch).not.toHaveBeenCalled()
+      modals.input({ name: "return" })
       await flush()
       expect(dispatch).toHaveBeenCalledWith({ type: "auth.profile.select", scope: { kind: "defaults" }, id: "work" })
+      expect(modal.settingsView()).toMatchObject({ kind: "list", presentation: { value: "switch profile" } })
       expect(search("rename profile")[0]).toBe("Manage profiles")
       modals.input({ name: "return" })
       expect(modal.settingsView()).toMatchObject({ kind: "single-select", label: "Manage profiles", hotkeyHint: "r rename · d delete" })

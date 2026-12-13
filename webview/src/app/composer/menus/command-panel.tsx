@@ -7,6 +7,7 @@ import type { BuiltInCommandDescriptor } from "../../../../../src/protocol/comma
 import { CAPABILITIES_DETAIL } from "../../../../../src/protocol/client/capabilities.js"
 import { moduleMenuRows } from "../../sheets/commands/module-menu-rows.js"
 import { catalogSummary, COMMAND_MENU_SECTIONS } from "../../../client/commands/command-choices.js"
+import { searchSettings } from "../../../../../src/protocol/settings/setting-catalog.js"
 import type { PanelSettings } from "../../../client/session-settings.js"
 import { offeredControls, summaryOf } from "../../../client/session/view-state.js"
 import type { ClientContextValue } from "../../client-context.js"
@@ -38,6 +39,7 @@ import "../../../styles/command-panel.css"
 
 export interface PanelRow {
   readonly id: string
+  readonly topic?: string
   readonly label: string
   /** What a setting row applies to, after its name, when that is not every project (PI-INTERACTION-199). */
   readonly mark?: string | undefined
@@ -86,27 +88,33 @@ interface PanelDeps {
 
 /** One in-place setting as a panel row, steering the same value and write as
  *  its Settings row. A number is typed in Settings, so it opens there. */
-function settingRow({ id, model }: InPlaceSettingRow, openSettings: () => void): PanelRow {
+function settingRow({ id, model, keywords, tokens, topic }: InPlaceSettingRow, client: ClientContextValue): PanelRow {
   const shown = model.read()
+  const openSettings = () => client.openSheet("settings", { kind: "setting", label: shown.label })
   // The problem leads the hover text, because it says why the value may not be in force.
-  const row = { id: `setting:${id}`, label: shown.label, mark: shown.mark, description: [shown.problem, shown.detail].filter(Boolean).join(" · "), working: shown.working }
+  const row = {
+    id: `setting:${id}`, label: shown.label, mark: shown.mark, topic,
+    description: [shown.problem, shown.detail].filter(Boolean).join(" · "), working: shown.working,
+    ...(keywords ? { keywords: [keywords] } : {}), ...(tokens ? { tokens } : {}),
+  }
   switch (model.kind) {
     case "switch": {
       const { on: switchedOn, disabled, set } = model.read()
       return { ...row, toggle: switchedOn, keepOpen: true, run: () => { if (!disabled) set(!switchedOn) } }
     }
     case "choice": {
-      const { value, options } = model.read()
+      const { value, options, picker } = model.read()
       const at = options.findIndex((option) => option.value === value)
+      if (picker) return { ...row, value: options[at]?.label ?? value, run: openSettings }
       const cycle = (direction: 1 | -1) => {
         const next = options[(at + direction + options.length) % options.length]
         if (next !== undefined && next.value !== value) next.select()
       }
       return { ...row, value: options[at]?.label ?? value, cycle, keepOpen: true, run: () => cycle(1) }
     }
-    case "cycle": {
-      const { text, step } = model.read()
-      return { ...row, value: text, cycle: step, keepOpen: true, run: () => step(1) }
+    case "picker": {
+      const { text, open } = model.read()
+      return { ...row, value: text, run: open }
     }
     case "field":
       return { ...row, value: model.read().text, run: openSettings }
@@ -136,23 +144,22 @@ function buildGroups(deps: PanelDeps, settingRows: () => readonly InPlaceSetting
   /** A row this view refuses keeps the panel and the draft, and says why,
    *  the way a typed token's refusal does. */
   const refused = (notice: string) => ({ keepOpen: true, run: () => client.report("warning", notice) })
+  const catalog = offeredCommandGroups(client)
 
   /** A catalog command as its descriptor states it. It runs the way a typed
    *  token does, is refused where a typed token is, and counts as a use the
    *  same way. */
-  const commandRows = (commands: readonly BuiltInCommandDescriptor[], filterOnly = false): PanelRow[] => commands.flatMap((command) => {
+  const commandRow = (command: BuiltInCommandDescriptor, shortcut?: PanelRow): PanelRow[] => {
     const surface = command.opens === undefined ? undefined : client.surface(command.opens)
     if (surface?.listed?.() === false) return []
-    const reading = commandReading(client, command)
+    const reading = shortcut ? undefined : commandReading(client, command)
     const refusal = commandRefusal(client, command.id)
     return [{
+      ...(shortcut ?? { label: command.title, description: command.description }),
       id: `command:${command.id}`,
-      label: command.title,
-      description: command.description,
-      keywords: [command.id, ...command.aliases],
       tokens: [command.id, ...command.aliases],
       ...(reading === undefined ? {} : { value: reading.text, ...(reading.busy ? { valueBusy: true } : {}) }),
-      ...(filterOnly ? { filterOnly } : {}),
+      ...(command.menu === undefined && !shortcut ? { filterOnly: true } : {}),
       ...(refusal === undefined ? {
         run: () => {
           actions.invokeCommand(command.id)
@@ -160,10 +167,22 @@ function buildGroups(deps: PanelDeps, settingRows: () => readonly InPlaceSetting
         },
       } : refused(refusal)),
     }]
-  })
-  const catalog = offeredCommandGroups(client)
+  }
 
-  const settings: PanelRow[] = state.settings === undefined ? [] : settingRows().map((row) => settingRow(row, () => client.openSheet("settings")))
+  // A shortcut supplies the position and current setting, not a second
+  // route around the command's availability, invocation and usage count.
+  const shortcuts = new Set<string>()
+  const settings = state.settings === undefined ? [] : settingRows().flatMap(entry => {
+    const row = settingRow(entry, client)
+    const tokens = row.tokens
+    if (!tokens) return [row]
+    const command = Object.values(catalog).flat().find(candidate => tokens.includes(candidate.id))
+    if (!command) return []
+    shortcuts.add(command.id)
+    return commandRow(command, row)
+  })
+  const commandRows = (commands: readonly BuiltInCommandDescriptor[]) =>
+    commands.flatMap(command => shortcuts.has(command.id) ? [] : commandRow(command))
 
   // The actions on the session in front that no command covers.
   const session: PanelRow[] = [
@@ -218,7 +237,6 @@ function buildGroups(deps: PanelDeps, settingRows: () => readonly InPlaceSetting
       ? hostRow("flywheel.addFiles", { id: "mention-file", label: HOST_ACTION_NAMES["flywheel.addFiles"], description: "Put a project file's path into the next message", filterOnly: true, keywords: ["attach", "@"] })
       : [{ id: "mention-file", label: HOST_ACTION_NAMES["flywheel.addFiles"], description: "Put a project file's path into the next message", filterOnly: true, keywords: ["attach", "mention", "@"], keepOpen: true, run: () => client.openMentions() }]),
     ...(state.settings === undefined ? [] : [
-      { id: "available-models", label: HOST_ACTION_NAMES["flywheel.pickProviderModels"], description: "Curate which provider models Flywheel may use", filterOnly: true, run: () => client.openSheet("provider-models") },
       {
         id: "capabilities",
         label: "Capabilities",
@@ -263,20 +281,8 @@ function buildGroups(deps: PanelDeps, settingRows: () => readonly InPlaceSetting
     { title: COMMAND_MENU_SECTIONS.top, rows: commandRows(catalog.top) },
     { title: "Settings", rows: settings },
     { title: COMMAND_MENU_SECTIONS.chat, rows: [...commandRows(catalog.chat), ...session] },
-    { title: COMMAND_MENU_SECTIONS.rest, rows: [...commandRows(catalog.more), ...host, ...commandRows(catalog.rest, true)] },
+    { title: COMMAND_MENU_SECTIONS.rest, rows: [...commandRows(catalog.more), ...host, ...commandRows(catalog.rest)] },
   ].filter((group) => group.rows.length > 0)
-}
-
-/** An exact slash token ranks first, then label prefixes, label contains,
- *  keywords, and descriptions. Zero means no match. */
-function score(row: PanelRow, query: string): number {
-  if (row.tokens?.includes(query)) return 5
-  const label = row.label.replace(/^\//, "").toLowerCase()
-  if (label.startsWith(query)) return 4
-  if (label.includes(query)) return 3
-  if (row.keywords?.some((keyword) => keyword.startsWith(query))) return 2
-  if (row.description?.toLowerCase().includes(query)) return 1
-  return 0
 }
 
 export function createCommandPanel(deps: PanelDeps) {
@@ -298,15 +304,11 @@ export function createCommandPanel(deps: PanelDeps) {
   const visible = createMemo((): readonly VisibleRow[] => {
     const query = deps.query()
     if (query === undefined) return []
-    const trimmed = query.trim().toLowerCase()
-    const ranked: { row: PanelRow; title: string; rank: number }[] = []
-    for (const group of buildGroups(deps, settingRows)) {
-      for (const row of group.rows) {
-        const rank = trimmed === "" ? (row.filterOnly === true ? 0 : 1) : score(row, trimmed)
-        if (rank !== 0) ranked.push({ row, title: group.title, rank })
-      }
-    }
-    if (trimmed !== "") ranked.sort((a, b) => b.rank - a.rank)
+    const rows = buildGroups(deps, settingRows).flatMap(group => group.rows.map(row => ({ row, title: group.title })))
+    const ranked = !query.trim() ? rows.filter(({ row }) => !row.filterOnly) : searchSettings(rows.map(({ row, title }) => ({
+      row, title, label: row.label, topic: row.topic ?? "", scopeMark: row.mark,
+      tokens: row.tokens ?? [], keywords: row.keywords?.join(" ") ?? "", description: row.description ?? "",
+    })), query)
     return ranked.map(({ row, title }, flatIndex) => ({
       ...row,
       flatIndex,

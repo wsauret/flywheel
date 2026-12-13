@@ -1,34 +1,8 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { fileURLToPath } from "node:url"
-
 import { BROWSER_LOGIN_COPY } from "../../../../../src/protocol/client/auth/provider-account-copy.js"
-import { importBuiltModule } from "../../../test-support/import-built-module.js"
-import { loadSolidFixture } from "../../../test-support/solid-transform.js"
 import type { SubscriptionSpendConsentMutationResult, SubscriptionSpendConsentView } from "../../../../../src/protocol/auth/subscription-spend-consent-protocol-types.js"
-
-const build = await Bun.build({
-  entrypoints: [fileURLToPath(new URL("providers-sheet-interaction-fixture.ts", import.meta.url))],
-  target: "bun",
-  conditions: ["browser"],
-  format: "esm",
-  plugins: [{
-    name: "providers-sheet-memory-host",
-    setup(builder) {
-      builder.onLoad({ filter: /[\\/]focus-trap\.ts$/ }, () => ({ contents: "export function trapFocus() {}", loader: "js" }))
-      builder.onLoad({ filter: /[\\/]client-context\.ts$/ }, () => ({
-        contents: "export function useClient() { return Reflect.get(globalThis, '__flywheelProvidersSheetTestClient') }",
-        loader: "js",
-      }))
-      builder.onLoad({ filter: /\.tsx$/ }, loadSolidFixture("memory-host"))
-    },
-  }],
-})
-if (!build.success) throw new Error(build.logs.map(String).join("\n"))
-const javascript = build.outputs.find((output) => output.kind === "entry-point")
-if (!javascript) throw new Error("Providers sheet fixture build produced no JavaScript")
-const { mountProviderBrowserLogin, mountProfileDeletion }: typeof import("./providers-sheet-interaction-fixture.js") =
-  await importBuiltModule(javascript)
+import { mountProviderBrowserLogin } from "./providers-sheet-loader-fixture.js"
 
 const recoveryQuestion = { questionId: "episode-background", providerId: "claude_agent_sdk", instanceId: "account-background", profileId: "background", profileDisplayName: "Background", providerDisplayName: "Anthropic Subscription", accountDisplayName: "person@example.invalid" }
 
@@ -69,6 +43,7 @@ test("recovery sends its answer while a manual login is still starting and retai
     await mounted.ready()
     assert.equal(mounted.mutations().filter((request) => request.type === "auth.login").length, 2)
     assert.match(mounted.text(), /person@example.invalid in profile Background/)
+    mounted.switchToEmptyProfile()
     manual.resolve({ kind: "failed", providerId: "chatgpt", message: "replaced" })
     await mounted.ready()
     assert.match(mounted.text(), /person@example.invalid in profile Background/)
@@ -99,164 +74,40 @@ test("a recovery answer that arrives after Cancel leaves the Authentication list
   } finally { mounted.dispose() }
 })
 
-test("profile actions report fulfilled refusals without announcing success", async () => {
-  for (const [label, projectBinding] of [
-    ["Work", undefined],
-    ["New profile", undefined],
-    ["Always use this profile", undefined],
-    ["Stop pinning", "personal"],
-  ] as const) {
-    const mounted = mountProfileDeletion({ kind: "fresh-default", source: { id: "personal", displayName: "Personal" } }, {
-      profile: { id: "personal", displayName: "Personal", source: "environment", projectBinding, availableProfiles: [{ id: "personal", displayName: "Personal" }, { id: "work", displayName: "Work" }] },
-      dispatch: async () => ({ ok: false, error: "Profile action refused" }),
-    })
-    try {
-      assert.match(mounted.text(), /Unset FLYWHEEL_AUTH_PROFILE/)
-      mounted.click(label)
-      await mounted.reported
-      assert.equal(mounted.mutations().length, 1)
-      assert.deepEqual(mounted.reports().map(({ severity }) => severity), ["warning"])
-      assert.match(mounted.reports()[0]!.message, /Profile action refused/)
-    } finally { mounted.dispose() }
-  }
-})
+const firstParty = {
+  providerId: "openai_api", displayName: "OpenAI", kind: "singleton", source: "stored_key",
+  expired: false, modelCapable: true, loginMethod: "api-key", statusRank: 0, group: "model", accounts: [],
+} as const
 
-test("profile names save inline on Enter and blur, retain focus while saving, and restore after refusal", async () => {
-  const pending = Promise.withResolvers<import("../../../../../src/protocol/auth/auth-profile-selection-protocol-types.js").RuntimeAuthProfileMutationResult>()
-  let response = pending.promise
-  const mounted = mountProfileDeletion({ kind: "fresh-default", source: { id: "personal", displayName: "Personal" } }, { dispatch: () => response })
+test("a chat profile change discards the API key draft and requires a new login", async () => {
+  const mounted = mountProviderBrowserLogin(undefined, [firstParty])
   try {
-    const edit = mounted.elements().find(node => String(node.properties["aria-label"]).startsWith("Profile name:"))
-    assert.ok(edit)
-    const open = edit.properties.onClick
-    if (typeof open === "function") open()
+    mounted.clickButton("Connect")
     await mounted.ready()
-    const input = mounted.elements().find(node => node.properties["aria-label"] === "Profile name")
+    mounted.typeKey("old draft")
+    const input = mounted.elements().find(node => node.properties["aria-label"] === "API key")
     assert.ok(input)
-    const type = input.properties.onInput
-    const key = input.properties.onKeyDown
-    if (typeof type === "function") type({ currentTarget: { value: "Work" } })
-    if (typeof key === "function") key({ key: "Enter", preventDefault() {}, stopPropagation() {} })
-    assert.equal(mounted.mutations().length, 1)
-    assert.equal(input.ownerDocument.activeElement, input)
-    assert.equal(input.properties["aria-disabled"], true)
-    assert.notEqual(input.properties.disabled, true)
-    assert.match(mounted.text(), /Saving…/)
-    assert.equal(input.properties.value, "Work")
-    assert.ok(!mounted.buttonLabels().includes("Save"))
-    pending.resolve({ ok: false, error: "Rename refused" })
-    await mounted.reported
+    const lead = mounted.text()
+    await mounted.republishAuth()
+    assert.ok(mounted.elements().includes(input))
+    mounted.switchToEmptyProfile()
+    if (mounted.buttonLabels().includes("Save key")) mounted.submit()
+    assert.deepEqual(mounted.mutations(), [{ type: "auth.login", providerId: "openai_api", profileId: "personal" }])
+    assert.match(lead, /Personal/)
+    assert.ok(!mounted.elements().includes(input))
+    assert.match(mounted.reports().at(-1)!.message, /Reopen/)
+    mounted.clickButton("Connect")
     await mounted.ready()
-    assert.match(mounted.reports().at(-1)!.message, /Rename refused/)
-    assert.ok(mounted.elements().includes(edit))
-    assert.match(String(edit.properties["aria-label"]), /Personal/)
-    response = Promise.resolve({ id: "personal" })
-    const reopen = edit.properties.onClick
-    if (typeof reopen === "function") reopen()
-    await mounted.ready()
-    const second = mounted.elements().find(node => node.properties["aria-label"] === "Profile name")
-    const change = second?.properties.onInput
-    const blur = second?.properties.onBlur
-    if (typeof change === "function") change({ currentTarget: { value: "Personal work" } })
-    if (typeof blur === "function") blur()
-    await mounted.ready()
-    assert.deepEqual(mounted.mutations().at(-1), { type: "auth.profile.rename", scope: { kind: "defaults" }, id: "personal", displayName: "Personal work" })
-  } finally { mounted.dispose() }
-})
-
-test("profile actions preserve warnings instead of reporting unqualified success", async () => {
-  for (const label of ["Work", "New profile", "Always use this profile"] as const) {
-    const mounted = mountProfileDeletion({ kind: "fresh-default", source: { id: "personal", displayName: "Personal" } }, {
-      profile: { id: "personal", displayName: "Personal", source: "project", availableProfiles: [{ id: "personal", displayName: "Personal" }, { id: "work", displayName: "Work" }] },
-      dispatch: async () => ({ id: "work", warning: "This project still uses Personal." }),
-    })
-    try {
-      mounted.click(label)
-      await mounted.reported
-      assert.deepEqual(mounted.reports(), [{ severity: "warning", message: "This project still uses Personal." }])
-    } finally { mounted.dispose() }
-  }
-})
-
-test("profile deletion requires a choice and retains the source and choice for retry", async () => {
-  const mounted = mountProfileDeletion({ kind: "choose", source: { id: "work", displayName: "Work" }, candidates: [{ id: "personal", displayName: "Personal" }, { id: "other", displayName: "Other" }] })
-  try {
-    mounted.click("Delete a profile")
-    mounted.click("Work")
-    await mounted.ready()
-    assert.equal(mounted.disabled("Delete"), true)
-    assert.equal(mounted.focused("Cancel"), true)
-    mounted.blur("Cancel")
-    mounted.choose("personal")
-    await mounted.ready()
-    // Choosing a successor keeps the person on the choice.
-    assert.equal(mounted.focused("Cancel"), false)
-    mounted.fail(true)
-    mounted.click("Delete")
-    assert.match(mounted.text(), /Deleting\.\.\./)
-    assert.doesNotMatch(mounted.text(), /Cancel/)
-    mounted.retireSource()
-    await mounted.ready()
-    assert.equal(mounted.mutations().length, 1)
-    assert.match(mounted.text(), /cleanup failed/)
-    assert.match(mounted.text(), /Delete Work/)
-    mounted.fail(false)
-    mounted.click("Delete")
-    await mounted.ready()
-    assert.deepEqual(mounted.mutations(), Array.from({ length: 2 }, () => ({ type: "auth.profile.delete", scope: { kind: "defaults" }, id: "work", successorId: "personal" })))
-    assert.doesNotMatch(mounted.text(), /Delete Work/)
-  } finally { mounted.dispose() }
-})
-
-test("last and automatic profile deletion submit exact owner targets, while cancel does not mutate", async () => {
-  for (const kind of ["fresh-default", "automatic"] as const) {
-    const mounted = mountProfileDeletion(kind === "fresh-default" ? { kind, source: { id: "default", displayName: "Default" } } : { kind, source: { id: "default", displayName: "Default" }, successor: { id: "personal", displayName: "Personal" } })
-    try {
-      mounted.click("Delete a profile")
-      mounted.click("Default")
-      await mounted.ready()
-      assert.match(mounted.text(), kind === "fresh-default" ? /fresh Default/ : /Sessions will move to Personal/)
-      mounted.click("Cancel")
-      assert.equal(mounted.mutations().length, 0)
-      mounted.click("Delete a profile")
-      mounted.click("Default")
-      await mounted.ready()
-      mounted.click("Delete")
-      await mounted.ready()
-      assert.deepEqual(mounted.mutations(), [{ type: "auth.profile.delete", scope: { kind: "defaults" }, id: "default", successorId: kind === "fresh-default" ? null : "personal" }])
-    } finally { mounted.dispose() }
-  }
-})
-
-test("profile preview can be cancelled before settlement and retried after failure", async () => {
-  const mounted = mountProfileDeletion({ kind: "fresh-default", source: { id: "default", displayName: "Default" } })
-  try {
-    mounted.click("Delete a profile")
-    mounted.click("Default")
-    assert.equal(mounted.disabled("Delete"), true)
-    mounted.click("Cancel")
-    await mounted.ready()
-    assert.doesNotMatch(mounted.text(), /Delete Default/)
-    mounted.failPreview(true)
-    mounted.click("Delete a profile")
-    mounted.click("Default")
-    await mounted.ready()
-    assert.match(mounted.text(), /preview unavailable/)
-    mounted.failPreview(false)
-    mounted.blur("Cancel")
-    mounted.click("Retry")
-    await mounted.ready()
-    assert.equal(mounted.focused("Cancel"), true)
-    assert.equal(mounted.disabled("Delete"), false)
-    assert.equal(mounted.mutations().length, 0)
+    assert.match(mounted.text(), /Work/)
+    assert.equal(mounted.buttonDisabled("Save key"), true)
+    mounted.typeKey("new draft")
+    mounted.submit()
+    const saved = mounted.mutations().at(-1)
+    assert.ok(saved?.type === "auth.login" && saved.profileId === "work" && saved.apiKey)
   } finally { mounted.dispose() }
 })
 
 test("rejected custom rows explain configuration errors without credential actions", async () => {
-  const firstParty = {
-    providerId: "openai_api", displayName: "OpenAI", kind: "singleton", source: "stored_key",
-    expired: false, modelCapable: true, loginMethod: "api-key", statusRank: 0, group: "model", accounts: [],
-  } as const
   const mounted = mountProviderBrowserLogin(undefined, [
     firstParty,
     { ...firstParty, providerId: "rejected-custom:openai_api", displayName: "[custom_providers.openai_api] (rejected)", source: "misconfigured", detail: "id is reserved by a first-party provider" },
@@ -313,6 +164,21 @@ test("a new auth snapshot keeps the provider cards the sheet already shows", asy
   }
 })
 
+test("Authentication opens the exact account's available models in the chat profile", () => {
+  const mounted = mountProviderBrowserLogin(undefined, [{
+    providerId: "chatgpt", displayName: "ChatGPT", kind: "subscription", source: "oauth",
+    expired: false, modelCapable: true, loginMethod: "browser-auth", statusRank: 0, group: "model",
+    accounts: ["first", "second"].map(id => ({ instanceId: id, accountCorrelationId: `opaque:${id}`, identity: id, displayLabel: id, expired: false, source: "oauth" })),
+  }])
+  try {
+    mounted.clickButton("Available models", 1)
+    assert.deepEqual(mounted.sheets(), [["provider-models", {
+      kind: "provider-models", profileId: "personal", scope: { kind: "session", sessionId: "chat" },
+      target: { kind: "subscription", providerId: "chatgpt", accountCorrelationId: "opaque:second" },
+    }]])
+  } finally { mounted.dispose() }
+})
+
 test("account names save inline on blur, Enter, close, and a profile switch, and an empty name clears the label", async () => {
   const provider = {
     providerId: "chatgpt", displayName: "ChatGPT", kind: "subscription", source: "oauth",
@@ -354,19 +220,82 @@ test("account names save inline on blur, Enter, close, and a profile switch, and
   }
 })
 
+const provider = {
+  providerId: "chatgpt", displayName: "ChatGPT", kind: "subscription", source: "oauth",
+  expired: false, modelCapable: true, loginMethod: "browser-auth", statusRank: 0, group: "model",
+  accounts: [{ instanceId: "account", accountCorrelationId: "account", identity: "person@example.com", displayLabel: "Personal", expired: false, source: "oauth" }],
+} as const
+
+const consent: Extract<SubscriptionSpendConsentView, { kind: "available" }> = {
+  kind: "available", profileId: "personal", usageGeneration: 1, authorityIncarnation: "authority", authorityRevision: 1,
+  accounts: [{ accountCorrelationId: "account", providerId: "chatgpt", providerDisplayName: "ChatGPT", providerStatus: "ok", modes: [
+    { mode: "prepaid", envelopeId: "prepaid", decision: "unreviewed", evidence: { kind: "prepaid", availability: "unknown" } },
+    { mode: "automatic", envelopeId: "automatic", decision: "accepted", evidence: { kind: "automatic-billing", enablement: "unknown" } },
+  ] }],
+}
+
+test("a removed account cannot be chosen from an open manual login", () => {
+  const mounted = mountProviderBrowserLogin(undefined, [provider])
+  try {
+    mounted.clickButton("Add or reconnect")
+    assert.match(mounted.text(), /Which account/)
+    mounted.publishProviders([{ ...provider, accounts: [] }])
+    assert.doesNotMatch(mounted.text(), /Which account/)
+    assert.deepEqual(mounted.mutations(), [])
+  } finally { mounted.dispose() }
+})
+
+test("a resumed manual login names the selected account and closes if that account disappears", async () => {
+  const prompt = { message: "Domain" }
+  const account = { ...provider.accounts[0], displayLabel: "Alice", expired: true }
+  const mounted = mountProviderBrowserLogin({}, [{ ...provider, accounts: [account] }], undefined, prompt)
+  try {
+    mounted.clickButton("Add or reconnect")
+    await mounted.ready()
+    assert.deepEqual(mounted.mutations()[0], { type: "auth.login", providerId: "chatgpt", profileId: "personal", instanceId: "account" })
+    mounted.typePromptAnswer("example.com")
+    mounted.submit()
+    await mounted.ready()
+    assert.match(mounted.text(), /Waiting for ChatGPT/)
+    assert.match(mounted.text(), /Alice/)
+    assert.match(mounted.text(), /Personal/)
+    mounted.publishProviders([{ ...provider, accounts: [] }])
+    assert.doesNotMatch(mounted.text(), /Waiting for ChatGPT/)
+    assert.deepEqual(mounted.mutations().at(-1), { type: "auth.login.cancel", operationId: "device-operation" })
+  } finally { mounted.dispose() }
+})
+
+test("paid-use review waits for defaults and focuses only the named account and mode", async () => {
+  const mounted = mountProviderBrowserLogin(undefined, [provider], undefined, undefined, { consent, response: async () => ({ kind: "committed", consent }) })
+  const intent = { kind: "review-paid-use", providerId: "chatgpt", accountCorrelationId: "opaque:work", envelopeId: "work-automatic" } as const
+  const work = { ...provider, accounts: [{ ...provider.accounts[0], accountCorrelationId: intent.accountCorrelationId, displayLabel: "Office" }] }
+  const defaults = { ...consent, profileId: "work", accounts: consent.accounts.map(account => ({ ...account, accountCorrelationId: intent.accountCorrelationId,
+    modes: account.modes.map(mode => ({ ...mode, envelopeId: `work-${mode.envelopeId}` })) })) }
+  try {
+    const chat = mounted.card("ChatGPT")!
+    mounted.focus(intent)
+    assert.notEqual(chat.ownerDocument.activeElement, chat)
+    assert.equal(mounted.checkboxes().length, 0)
+    assert.deepEqual(mounted.reports(), [])
+    mounted.publishDefaults([work], defaults)
+    const [first, second] = mounted.checkboxes()
+    assert.ok(first && second)
+    assert.equal(second.ownerDocument.activeElement, second)
+    assert.match(mounted.text(), /Accounts and paid use · Work/)
+    first.focus()
+    mounted.publishDefaults([work], structuredClone(defaults))
+    assert.equal(first.ownerDocument.activeElement, first)
+    for (const mismatch of [{ providerId: "other" }, { accountCorrelationId: "account" }, { envelopeId: "automatic" }]) {
+      mounted.focus({ ...intent, ...mismatch })
+      assert.equal(first.ownerDocument.activeElement, first)
+      assert.match(mounted.reports().at(-1)!.message, /no longer available/)
+    }
+    assert.equal(mounted.reports().length, 3)
+    assert.deepEqual(mounted.mutations(), [])
+  } finally { mounted.dispose() }
+})
+
 test("paid-use ticks write one saved decision, keep their checkbox through publication, and restore it on failure", async () => {
-  const provider = {
-    providerId: "chatgpt", displayName: "ChatGPT", kind: "subscription", source: "oauth",
-    expired: false, modelCapable: true, loginMethod: "browser-auth", statusRank: 0, group: "model",
-    accounts: [{ instanceId: "account", accountCorrelationId: "account", identity: "person@example.com", displayLabel: "Personal", expired: false, source: "oauth" }],
-  } as const
-  const consent: Extract<SubscriptionSpendConsentView, { kind: "available" }> = {
-    kind: "available", profileId: "personal", usageGeneration: 1, authorityIncarnation: "authority", authorityRevision: 1,
-    accounts: [{ accountCorrelationId: "account", providerId: "chatgpt", providerDisplayName: "ChatGPT", providerStatus: "ok", modes: [
-      { mode: "prepaid", envelopeId: "prepaid", decision: "unreviewed", evidence: { kind: "prepaid", availability: "unknown" } },
-      { mode: "automatic", envelopeId: "automatic", decision: "accepted", evidence: { kind: "automatic-billing", enablement: "unknown" } },
-    ] }],
-  }
   const accepted = { ...consent, authorityRevision: 2, accounts: consent.accounts.map((account) => ({ ...account, modes: account.modes.map((mode) => ({ ...mode, decision: "accepted" as const })) })) }
   const pending = Promise.withResolvers<SubscriptionSpendConsentMutationResult>()
   let response = pending.promise
@@ -600,7 +529,7 @@ test("a local server's card offers Remove, which asks first and removes its entr
   const mounted = mountProviderBrowserLogin(undefined, [OLLAMA_ROW])
   try {
     await mounted.ready()
-    assert.deepEqual(mounted.cards().find((card) => card.text.startsWith("ollama"))?.buttons, ["Remove"])
+    assert.deepEqual(mounted.cards().find((card) => card.text.startsWith("ollama"))?.buttons, ["Remove", "Available models"])
     mounted.clickButton("Remove")
     await mounted.ready()
     assert.equal(mounted.confirmations()[0]?.title, "Remove ollama?")

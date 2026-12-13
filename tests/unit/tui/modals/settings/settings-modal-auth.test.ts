@@ -295,7 +295,7 @@ describe("useSettingsModal auth profiles", () => {
         warnings: [],
         subscriptionSpendConsent: { kind: "available" as const, profileId: "create-profile", usageGeneration: 0, authorityIncarnation: "test-authority", authorityRevision: 0, accounts: [] },
       }
-      const { modal, modals, dispatch } = createModal({ authView })
+      const { modal, modals, dispatch, profileModal } = createModal({ authView })
       modal.openSettingsModal()
 
       activate(modal, "auth-profiles")
@@ -307,9 +307,9 @@ describe("useSettingsModal auth profiles", () => {
       expect(modal.settingsView()).toMatchObject({ kind: "edit", label: "Rename Profile", current: "Create Profile" })
       modals.input({ name: "escape" })
       activate(modal, "auth-profile")
-      const active = modal.settingsView()
-      if (active.kind !== "single-select") throw new Error("Expected profile switcher")
-      expect(active.result.rows.map((row) => row.id)).toEqual(["profile:create-profile", "profile:__unbound"])
+      expect(profileModal.profileModalResult().rows.map((row) => row.id)).toEqual(["create-profile", "__unbound"])
+      modals.input({ name: "return" })
+      expect(dispatch).not.toHaveBeenCalled()
       modals.input({ name: "return" })
       await flush()
       expect(dispatch).toHaveBeenCalledWith({ type: "auth.profile.select", scope: { kind: "defaults" }, id: "create-profile" })
@@ -335,8 +335,11 @@ describe("useSettingsModal auth profiles", () => {
     await createRoot(async (dispose) => {
       const { modal, modals, dispatch } = createModal({ foregroundSessionId: "tab-1" })
       modal.openSettingsModal()
+      expect(rowOf(modal, "auth-profile").scopeMark?.()).toBe("This chat")
       activate(modal, "auth-profile")
       modals.input({ name: "down" })
+      modals.input({ name: "return" })
+      expect(dispatch).not.toHaveBeenCalled()
       modals.input({ name: "return" })
       await flush()
 

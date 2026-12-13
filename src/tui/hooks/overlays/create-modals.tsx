@@ -154,7 +154,7 @@ export function createActiveSessionDelete(deps: {
 
 /** The kernel surfaces that open a modal, which a command reaches through the
  *  surface router. */
-type KernelModalSurfaces = Pick<KernelSurfaceTable, "background" | "settings" | "auth-profiles" | "status" | "keyboard-shortcuts" | "commands" | "sessions">
+type KernelModalSurfaces = Pick<KernelSurfaceTable, "background" | "settings" | "auth-profiles" | "provider-models" | "status" | "keyboard-shortcuts" | "commands" | "sessions">
 
 /** Builds the kernel modals. Each controller loads and is created on its
  *  modal's first open, through the shared lazy controller loader, so startup
@@ -249,6 +249,8 @@ export function createModalModals(deps: ModalsDeps) {
     switch (destination.kind) {
       case "root": await settings.open((controller) => controller.openSettingsModal(), isCurrent); return
       case "models": await model.open((controller) => controller.openModelsModal(), isCurrent); return
+      case "available-models": await auth.open((controller) => controller.openAvailableModels(), isCurrent); return
+      case "active-profile": await profile.open((controller) => controller.openProfileSwitcher(), isCurrent); return
       case "auth": await auth.open((controller) => controller.openAuthModal(), isCurrent); return
       case "auth-provider": {
         await auth.open((controller) => {
@@ -262,9 +264,17 @@ export function createModalModals(deps: ModalsDeps) {
   }
   const authProfileSelection = createAuthProfileSelection({ appService: deps.appService, foregroundSessionId: signals.foregroundId, showToast: services.showToast, reviewActiveProfile })
 
+  // A nested picker must not appear after Back dismissed its parent during lazy loading.
+  function stillOnParent() {
+    const parent = modal.stack.at(-1)
+    return () => modal.stack.at(-1) === parent
+  }
+
   const model = kernelModal("model", () => Promise.all([kernelModalControllers.model(), settings.load()]), ([{ useModelModal }]) => {
     const modelModal = useModelModal({
       modal: treeModal,
+      workflowAgent: () => signals.sessionKind() === "workflow-agent",
+      openAvailableModels: defaults => { void auth.open((controller) => controller.openAvailableModels(true, defaults), stillOnParent()) },
       renderModal: () => <LazyModelModal state={modelModal.modelModalState()} onClose={modelModal.closeModelModal} onSelect={modelModal.selectModelItem} />,
       showToast: services.showToast,
       appService: deps.appService,
@@ -299,6 +309,7 @@ export function createModalModals(deps: ModalsDeps) {
     const profileModal = useProfileModal({
       modal: treeModal,
       auth: signals.auth,
+      appService: deps.appService,
       authProfileSelection,
       renderModal: () => <LazyProfileModal result={profileModal.profileModalResult()} cursor={profileModal.profileModalCursor()} current={profileModal.profileModalCurrent()} onClose={() => modal.clear()} onRowClick={profileModal.selectProfileRow} />,
       showToast: services.showToast,
@@ -427,6 +438,7 @@ export function createModalModals(deps: ModalsDeps) {
     const authModal = useAuthModal({
       auth: signals.auth,
       authProfileSelection,
+      openProfileSwitcher: () => { void profile.open((controller) => controller.openProfileSwitcher(undefined, true), stillOnParent()) },
       modal: treeModal,
       renderModal: () => <LazyAuthModal
         view={authModal.authView()}
@@ -523,6 +535,7 @@ export function createModalModals(deps: ModalsDeps) {
     "background": ({ isCurrent }) => background.open((controller) => controller.openBackgroundModal(), isCurrent),
     "settings": ({ target, isCurrent }) => openSettingsDestination(target?.kind === "place" ? settingsPlace(target.place) : { kind: "root" }, isCurrent),
     "auth-profiles": ({ argument, isCurrent }) => profile.open((controller) => controller.openProfileSwitcher(argument), isCurrent),
+    "provider-models": ({ isCurrent }) => openSettingsDestination({ kind: "available-models" }, isCurrent),
     "status": ({ isCurrent }) => status.open((controller) => controller.openStatusModal(), isCurrent),
     "keyboard-shortcuts": ({ isCurrent }) => help.open((controller) => controller.openHelpModal(), isCurrent),
     "commands": ({ isCurrent }) => commands.open((controller) => controller.openCommandPalette(), isCurrent),

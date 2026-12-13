@@ -74,6 +74,8 @@ interface RuntimeModelAssignmentServiceDeps {
   /** Publishes a completed defaults write before any dependent read. */
   readonly refreshConfig: () => Promise<FlywheelConfig>
   readonly materializeDefaults?: () => Promise<RoleAssignments>
+  /** The admitted runtime checks the session owner against the current default before either write. */
+  readonly admitCompoundWrite?: () => void
 
   readonly prepareModelEligibility?: () => Promise<void>
 }
@@ -173,6 +175,11 @@ export function createRuntimeModelAssignmentService(deps: RuntimeModelAssignment
     })
   }
 
+  const compoundDefaults = () => {
+    deps.admitCompoundWrite?.()
+    return controller(DEFAULTS_SCOPE)
+  }
+
   const assignable = (slots: readonly ModelSelectionSlot[]): readonly ModelSelectionSlot[] => {
     const { admits } = admission()
     return slots.filter((slot) => admits(slot.roleId))
@@ -208,7 +215,7 @@ export function createRuntimeModelAssignmentService(deps: RuntimeModelAssignment
       if (command.scope.kind !== "defaults-and-session") {
         return (await controller(command.scope, [slot])).saveEffort(slot, model, effort, expected)
       }
-      const defaults = await (await controller(DEFAULTS_SCOPE)).saveEffort(slot, model, effort, expected)
+      const defaults = await (await compoundDefaults()).saveEffort(slot, model, effort, expected)
       // Effort-inherit on a concrete model has no session-snapshot
       // representation, so the defaults write intentionally stands alone and
       // the open tab keeps its current assignment.
@@ -230,7 +237,7 @@ export function createRuntimeModelAssignmentService(deps: RuntimeModelAssignment
       if (command.scope.kind !== "defaults-and-session") {
         return { rows: await (await controller(command.scope, slots)).resetDefaults(slots, admits, command.expected) }
       }
-      const rows = await (await controller(DEFAULTS_SCOPE)).resetDefaults(slots, admits, command.expected)
+      const rows = await (await compoundDefaults()).resetDefaults(slots, admits, command.expected)
       try {
         await (await controller({ kind: "session", sessionId: command.scope.sessionId })).resetDefaults(slots, admits, command.expected)
         return { rows, mirrored: true }

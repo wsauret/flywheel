@@ -1,5 +1,5 @@
 import type { Accessor, JSX } from "solid-js"
-import type { RuntimeAuthProfileView, RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
+import type { RuntimeAuthProfileView, RuntimeAuthStatusScope, RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
 import type { AttachedRuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"
 import type { ExternalUrlOpener } from "../../../../../infra/substrate/output/notify/open-external-url.js"
 import type { ModalContext } from "../../../../components/modal-stack.js"
@@ -7,7 +7,6 @@ import type { Clipboard } from "../../../../terminal/clipboard.js"
 import type { ShellServices } from "../../../state/shell-state.js"
 import type { AuthProfileSelection } from "../profile/auth-profile-selection.js"
 import type { AuthRow, AuthView, DisconnectConfirmation, LocalServerDialog, ProviderOption } from "../../../../modals/auth/auth-modal-options.js"
-import type { DisconnectTarget } from "./dialogs/auth-modal-disconnect.js"
 import type { SubscriptionSpendConsentControl } from "./use-subscription-spend-consent-control.js"
 import type { TextEditorPresentation } from "../../../../terminal/keymap/text-entry.js"
 import type { SignInPage } from "../../../../terminal-attach.js"
@@ -21,6 +20,7 @@ export type SubscriptionAccountTarget = Omit<Extract<ProviderModelTarget, { kind
 export interface AuthModalDeps {
   auth: Accessor<RuntimeAuthView | undefined>
   authProfileSelection?: AuthProfileSelection
+  openProfileSwitcher?: () => void
   modal: ModalContext
   renderModal: () => JSX.Element
   showToast: ShellServices["showToast"]
@@ -31,16 +31,32 @@ export interface AuthModalDeps {
   clipboard: Clipboard
 }
 
+/** An instance id identifies an account only within its profile and provider. */
+export interface AuthActionTarget {
+  readonly profileId: string
+  readonly providerId: ProviderOption["id"]
+  readonly instanceId?: string
+  readonly accountCorrelationId?: string
+}
+
+/** One manual sign-in, from the first field through the runtime's last question. */
+export interface ManualLogin extends AuthActionTarget {
+  readonly scope: RuntimeAuthStatusScope
+  readonly ownerLabel: string
+  readonly label: string
+  readonly keyPrefix?: string
+}
+
 export interface AuthModalState {
   view: AuthView
+  login: ManualLogin | undefined
   /** A Disconnect that waits on the person's answer. It covers the view without replacing it, so Cancel returns to
    *  the same list row or settings page. */
-  disconnect: DisconnectTarget | undefined
+  disconnect: AuthActionTarget | undefined
   cursor: number
   providers: ProviderOption[]
   apiKeyDraft: string
   textDraft: string
-  profileScope: "tab" | "defaults"
   attemptId: number
   attemptKind: "provider" | "profile" | undefined
   policyOverride: boolean | undefined
@@ -66,6 +82,8 @@ export interface AuthModalHook {
   authInputPresentation: Accessor<TextEditorPresentation>
   profile: Accessor<RuntimeAuthProfileView | undefined>
   openAuthModal: () => void
+  /** Push over Models when nested, otherwise open from the settings tree. */
+  openAvailableModels: (nested?: boolean, defaults?: AuthModalDeps["auth"]) => void
   /** Opens a current project-wide login episode; returns false when it is no longer asking. */
   openLoginQuestion: (questionId: string, onUndelivered?: () => void) => boolean
   answerLoginQuestion: (login: boolean) => void

@@ -71,6 +71,7 @@ function publisher(options: { read?: (sessionId: string) => Promise<RuntimeSessi
   bus.addListener((event) => { if (event.type === "patch") patches.push(event.patch) })
   const details = createSessionDetailPublisher({
     state: { onStored: options.onStored ?? stored.onStored },
+    releaseAuth: async () => {},
     bus,
     own: (work) => { tasks.push(work.catch((error: unknown) => { failures.push(error) })) },
     closing: () => false,

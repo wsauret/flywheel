@@ -2,6 +2,8 @@ import { describe, expect, it } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
 import { createSlashSuggestions, type SlashSuggestionsHook } from "../../../../src/tui/components/composer/suggestions/create-slash-suggestions.js"
 import type { ModalSelectOption } from "../../../../src/tui/components/modal/select/modal-select-types.js"
+import { commandsToOptions } from "../../../../src/tui/commands/command-catalog.js"
+import { buildCommandCatalog, publishedCommands } from "../../../helpers/command-catalog.js"
 
 const CATALOG: ModalSelectOption[] = [
   { id: "help", title: "Help", value: "/help", description: "Show help", footer: "/help" },
@@ -72,6 +74,32 @@ describe("createSlashSuggestions trigger", () => {
 })
 
 describe("createSlashSuggestions ranking", () => {
+  it("completes published titles, tasks and partial aliases without displacing exact tokens", () => {
+    createRoot((dispose) => {
+      const commands = buildCommandCatalog(() => "", publishedCommands())
+      const catalog = commandsToOptions(commands)
+      const tokens = new Set(commands.flatMap(command => [command.id, ...(command.aliases ?? [])]))
+      const [text, setText] = createSignal("/")
+      const hook = createSlashSuggestions({
+        textBeforeCursor: text, inputText: text, catalog: () => catalog,
+        frequency: () => new Map(), dispatchableTokens: () => tokens,
+      })
+      for (const [query, command] of [
+        ["/Deselect", "/available"], ["/Credentials", "/auth"], ["/LoGi", "/auth"],
+        ["/Authentication", "/auth"], ["/Available", "/available"], ["/Auth", "/auth"], ["/Model", "/model"],
+      ] as const) {
+        setText(query)
+        expect(hook.visible(), query).toBe(true)
+        expect(hook.completedText(), query).toBe(`${command} `)
+      }
+      setText("/LoGiN")
+      expect(hook.visible()).toBe(true)
+      expect(hook.matches()[0]?.id).toBe("auth")
+      expect(hook.completedText()).toBe("/LoGiN ")
+      dispose()
+    })
+  })
+
   it("fuzzy-matches the token over title with token weighted higher", () => {
     withHook("/debug", (hook) => {
       expect(hook.matches()[0]?.value).toBe("/debug-log")

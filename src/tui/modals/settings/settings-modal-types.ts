@@ -65,8 +65,9 @@ interface InteractiveRow {
   description?: string
   /** Task terms from the catalog that the name and description do not cover. */
   keywords?: string
-  /** What the row's value applies to, shown beside its name: This project,
-   *  or the name of the profile the row edits. Undefined for a row that
+  tokens?: readonly string[]
+  /** What the row's value applies to, shown beside its name: a chat scope,
+   *  this project or the name of the profile the row edits. Undefined for a row that
    *  applies to every project (PI-INTERACTION-199). */
   scopeMark?: Accessor<string | undefined>
   /** Why the authored value could not be applied as written. The row is

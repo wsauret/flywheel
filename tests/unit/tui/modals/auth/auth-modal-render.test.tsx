@@ -115,45 +115,6 @@ describe("AuthModal list scrolling", () => {
   })
 })
 
-describe("AuthModal provider models", () => {
-  it.each([false, true])("keeps exact account preferences editable with rejected auth: %s", async (rejected) => {
-    const result = await testRender(() => createComponent(ThemeProvider, {
-      mode: "dark",
-      get children() {
-        return createComponent(AuthModal, { onAnswerLoginQuestion: () => {},
-          view: {
-            kind: "provider-models",
-            profileId: "default",
-            eligibilityRevision: 1,
-            target: { kind: "singleton", providerId: "openai_api" },
-            providerTitle: "OpenAI API",
-            catalog: rejected ? { kind: "unavailable", reason: "authentication-invalid" } : { kind: "available", provenance: "models-dev-live", liveOutcome: "valid" },
-            rows: [{ modelId: "gpt-5", checked: true, optInAvailable: true, configured: true }],
-            preferenceAvailable: true,
-            query: "",
-            loading: false,
-            cursor: 0,
-            originCursor: 0,
-          },
-          rows: [],
-          cursor: 0,
-          inputPresentation: EMPTY_PRESENTATION,
-          onSelect: noOp,
-          onClose: noOp,
-        })
-      },
-    }), { width: 80, height: 20 })
-    try {
-      await result.renderOnce()
-      const frame = result.captureCharFrame()
-      expect(frame).not.toContain("Enable new models automatically")
-      expect(frame).not.toContain("alt+a auto new")
-      expect(frame).toContain("[x] gpt-5")
-      if (rejected) expect(frame).toContain("Preferences can be saved. Reconnect before sending requests.")
-    } finally { result.renderer.destroy() }
-  })
-})
-
 describe("AuthModal profile row", () => {
   it.each(["dark", "light"] as const)("bounds deletion choices and renders disabled and busy states in %s", async (mode) => {
     const candidates = Array.from({ length: 40 }, (_, index) => ({ id: `profile-${index}`, displayName: `Destination ${index} ${"long name ".repeat(10)}` }))
@@ -185,7 +146,7 @@ describe("AuthModal profile row", () => {
   })
 
   it.each(["default", "environment"] as const)("renders the profile scope and available actions for %s selection", async (source) => {
-    const rows = buildAuthRows([], { id: "default", displayName: "Default", source, availableProfiles: [{ id: "default", displayName: "Default" }, { id: "work", displayName: "Work" }] }, "New Session Defaults", false, undefined, undefined, { enabled: true, changing: false, feedback: "Save failed" })
+    const rows = buildAuthRows([], { id: "default", displayName: "Default", source, availableProfiles: [{ id: "default", displayName: "Default" }, { id: "work", displayName: "Work" }] }, "New chats", false, undefined, undefined, { enabled: true, changing: false, feedback: "Save failed" })
     const result = await testRender(() => createComponent(ThemeProvider, {
       mode: "dark",
       get children() {
@@ -205,7 +166,7 @@ describe("AuthModal profile row", () => {
       const frame = result.captureCharFrame()
       expect(frame).toContain("Profile: Default")
       expect(frame).toContain("1/2")
-      expect(frame).toContain("New Session Defaults")
+      expect(frame).toContain("New chats")
       expect(frame).toContain("[x] Enable new models automatically for this profile")
       expect(frame).toContain("Save failed")
       expect(frame).toContain("a auto models")
@@ -213,6 +174,8 @@ describe("AuthModal profile row", () => {
         expect(frame).toContain("FLYWHEEL_AUTH_PROFILE locks profile changes")
         for (const action of ["cycle", "g scope", "n new", "r rename", "d delete"]) expect(frame).not.toContain(action)
       } else {
+        expect(frame).toContain("→ switch")
+        expect(frame).not.toContain("g scope")
         expect(frame).toContain("n new")
         expect(frame).toContain("d delete")
       }
@@ -265,7 +228,7 @@ describe("AuthModal provider settings", () => {
       expect(frame).toContain("Status   Active")
       expect(frame).toContain("API key  ••••wxyz")
       expect(frame).not.toContain("Catalog")
-      expect(frame).toContain("Models enter")
+      expect(frame).toContain("Available models enter")
       expect(frame).toContain("r reconnect · d disconnect · ← back")
       expect(frame).not.toContain("enter/m models")
       expect(frame).not.toContain("PAID USE")
@@ -413,7 +376,7 @@ describe("AuthModal provider settings", () => {
 
   it("renders wrapped file attention after the profile row", async () => {
     const path = "/a/very/long/profile/directory/whose/authentication/file/path/is/selectable/auth.json"
-    const rows = buildAuthRows([], { id: "default", displayName: "Default", source: "default", availableProfiles: [{ id: "default", displayName: "Default" }] }, "New Session Defaults", false, undefined, { kind: "malformed", path, message: "The authentication file is malformed." })
+    const rows = buildAuthRows([], { id: "default", displayName: "Default", source: "default", availableProfiles: [{ id: "default", displayName: "Default" }] }, "New chats", false, undefined, { kind: "malformed", path, message: "The authentication file is malformed." })
     const result = await testRender(() => createComponent(ThemeProvider, {
       mode: "dark",
       get children() {

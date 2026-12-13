@@ -26,7 +26,7 @@ describe("the published command menu", () => {
     const { top, chat, more } = commandMenuGroups(builtInCommandDeclarations(composeFirstPartyModules()).map(builtInCommandDescriptor))
     expect(top.map((command) => command.title)).toEqual([
       "Usage", "Model and effort", "Models", "Authentication", "Settings", "Notifications", "Background work",
-      "Remote access", "MCP servers", "Status", "Auth profiles", "Doctor", "Stats", "Keyboard shortcuts",
+      "Remote access", "MCP servers", "Status", "Active profile", "Doctor", "Stats", "Keyboard shortcuts",
     ])
     expect(chat.map((command) => command.title)).toEqual(["New chat", "Sessions", "Compact conversation", "Resume", "Attach files", "Find in transcripts", "Close chat"])
     expect(more.map((command) => command.title)).toEqual(["Commands"])

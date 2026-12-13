@@ -12,5 +12,5 @@ export const HOST_ACTION_NAMES = {
   "flywheel.interrupt": "Interrupt",
   "flywheel.closeSession": KERNEL_COMMAND_NAMES.close,
   "flywheel.renameSession": "Rename chat",
-  "flywheel.pickProviderModels": "Available models",
+  "flywheel.pickProviderModels": KERNEL_COMMAND_NAMES.available,
 } as const

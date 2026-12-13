@@ -25,7 +25,7 @@ export interface AuthMonitor {
 
 export function createAuthMonitor(deps: {
   readonly connection: Pick<RuntimeConnection, "query" | "subscribe" | "onLane">
-  readonly scope?: RuntimeAuthStatusScope
+  readonly scope: RuntimeAuthStatusScope
   readonly changed: (source: HeldViewSource) => void
 }): AuthMonitor {
   let providers: readonly ProviderSummary[] = []
@@ -33,7 +33,7 @@ export function createAuthMonitor(deps: {
     client: deps.connection,
     cursor: authStatusCursor(deps.scope),
     read: async () => {
-      const view = await deps.connection.query({ type: "authStatusSnapshot", scope: deps.scope ?? { kind: "defaults" } })
+      const view = await deps.connection.query({ type: "authStatusSnapshot", scope: deps.scope })
       return { view, position: view.snapshotPosition }
     },
     adopt: (payload, position) => (payload.kind === "auth.changed" ? { auth: payload.auth, snapshotPosition: position } : undefined),

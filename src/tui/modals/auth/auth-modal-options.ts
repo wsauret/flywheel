@@ -1,3 +1,4 @@
+import type { ProviderModelChoice } from "../../../protocol/client/auth/provider-account-copy.js"
 import type { CredentialProviderId } from "../../../infra/providers/auth/store/auth-store-types.js"
 import type { AuthFileAttention, AuthProviderAccountStatus, AuthProviderAttention, AuthProviderSource, AuthProviderStatus, RuntimeAuthProfileView, RuntimeAuthLoginQuestion } from "../../../protocol/auth/auth-status-protocol-types.js"
 import type { AuthProfileScopeLabel } from "../../hooks/overlays/modals/profile/auth-profile-selection.js"
@@ -63,12 +64,13 @@ export type ProviderSettingsTarget =
 export type AuthView =
   | { kind: "list" }
   | { kind: "login-question"; question: RuntimeAuthLoginQuestion; choice: "login" | "decline"; submitting?: true }
-  | { kind: "provider-models"; profileId?: string; eligibilityRevision?: number; target: ProviderModelTarget; providerTitle: string; catalog?: ProviderCatalogDiscovery; rows: readonly ProviderModelRow[]; preferenceAvailable?: boolean; recheckAvailable?: boolean; audit?: ProviderModelView["audit"]; rechecking?: boolean; notice?: string; query: string; loading: boolean; error?: string; cursor: number; originCursor: number }
+  | { kind: "model-accounts"; profileId?: string; profileName?: string; choices: readonly ProviderModelChoice[]; cursor: number }
+  | { kind: "provider-models"; profileId?: string; profileName?: string; accountDetail?: string; returnTo?: "chooser" | "pop"; eligibilityRevision?: number; target: ProviderModelTarget; providerTitle: string; catalog?: ProviderCatalogDiscovery; rows: readonly ProviderModelRow[]; preferenceAvailable?: boolean; recheckAvailable?: boolean; audit?: ProviderModelView["audit"]; rechecking?: boolean; notice?: string; query: string; loading: boolean; error?: string; cursor: number; originCursor: number }
   | { kind: "provider-settings"; option: ProviderOption; target: ProviderSettingsTarget; originCursor: number; attentionPath?: string; freeRoutes?: { readonly enabled: boolean; readonly eligibilityRevision: number; readonly changing: boolean; readonly feedback?: string } }
   /** One account's paid-use question: closing it records an answer (PI-MODEL-018). */
   | { kind: "paid-use-question"; option: ProviderOption; account: AuthProviderAccountStatus; capability: SubscriptionCapabilityAccount; originCursor: number; returnTo: "list" | "close" }
-  | { kind: "api-key-input"; providerId: CredentialProviderId; label: string; keyPrefix?: string; reconnectInstanceId?: string }
-  | { kind: "rename-input"; providerId: CredentialProviderId; instanceId: string; label: string; saving?: boolean; error?: string }
+  | { kind: "api-key-input"; providerId: CredentialProviderId; label: string; keyPrefix?: string; reconnectInstanceId?: string; ownerLabel?: string }
+  | { kind: "rename-input"; profileId: string; providerId: CredentialProviderId; instanceId: string; accountCorrelationId: string; label: string; saving?: boolean; error?: string }
   | { kind: "profile-create-input"; scope: RuntimeAuthProfileWriteScope; saving?: boolean; error?: string }
   | { kind: "profile-rename-input"; id: string; label: string; error?: string; saving?: boolean }
   | ({ kind: "profile-delete-confirmation"; id: string; label: string; choice: "confirm" | "cancel" } & (
@@ -77,13 +79,13 @@ export type AuthView =
     | { phase: "ready"; preview: import("../../../protocol/auth/auth-profile-selection-protocol-types.js").RuntimeAuthProfileDeletionPreview; successorId?: string; error?: string }
   ))
   /** A question the provider's login flow asks before it starts. */
-  | { kind: "login-prompt"; providerId: CredentialProviderId; label: string; prompt: RuntimeAuthLoginPrompt }
+  | { kind: "login-prompt"; providerId: CredentialProviderId; label: string; ownerLabel?: string; prompt: RuntimeAuthLoginPrompt }
   /** The runtime asks before a new paid account replaces the free-plan accounts of its provider (PI-MODEL-069). */
-  | { kind: "login-confirmation"; providerId: CredentialProviderId; label: string; message: string; choice: "replace" | "keep"; submitting?: true }
-  | { kind: "device-code"; providerId: CredentialProviderId; label: string; userCode?: string; url: string; question?: RuntimeAuthLoginQuestion }
+  | { kind: "login-confirmation"; providerId: CredentialProviderId; label: string; ownerLabel?: string; message: string; choice: "replace" | "keep"; submitting?: true }
+  | { kind: "device-code"; providerId: CredentialProviderId; label: string; ownerLabel?: string; userCode?: string; url: string; question?: RuntimeAuthLoginQuestion }
   /** A browser login, with the field for the code or address that the provider's page shows; `submitted` once the
    *  person gave one, while the login checks it. */
-  | { kind: "browser-auth"; providerId: CredentialProviderId; label: string; url: string; submitted?: true; question?: RuntimeAuthLoginQuestion }
+  | { kind: "browser-auth"; providerId: CredentialProviderId; label: string; ownerLabel?: string; url: string; submitted?: true; question?: RuntimeAuthLoginQuestion }
 
 /** The provider a nested view belongs to, so a provider that leaves the
  *  published list takes its view with it. */
@@ -142,7 +144,7 @@ export function buildProviderOptions(statuses: readonly AuthProviderStatus[], co
   }))
 }
 
-export function buildAuthRows(providers: readonly ProviderOption[], profile?: RuntimeAuthProfileView, scopeLabel: AuthProfileScopeLabel = "New Session Defaults", pending = false, consent?: SubscriptionSpendConsentView, fileAttention?: AuthFileAttention, policy?: { readonly enabled: boolean; readonly changing: boolean; readonly feedback?: string }): AuthRow[] {
+export function buildAuthRows(providers: readonly ProviderOption[], profile?: RuntimeAuthProfileView, scopeLabel: AuthProfileScopeLabel = "New chats", pending = false, consent?: SubscriptionSpendConsentView, fileAttention?: AuthFileAttention, policy?: { readonly enabled: boolean; readonly changing: boolean; readonly feedback?: string }): AuthRow[] {
   const profileIndex = profile?.availableProfiles.findIndex((candidate) => candidate.id === profile.id) ?? -1
   const profileRow: AuthRow[] = profile === undefined ? [] : [{
     kind: "profile",

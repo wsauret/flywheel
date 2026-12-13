@@ -181,6 +181,31 @@ test("a first open whose controller still loads does not present after a later o
   })
 })
 
+test("Available models opens provider setup without asking the outstanding paid-use question", async () => {
+  const loadAuth = kernelModalControllers.auth
+  const loads = spyOnControllerLoads()
+  const views: Array<() => { readonly kind: string }> = []
+  loads.auth?.mockImplementation(async () => {
+    const loaded = await loadAuth()
+    return { ...loaded, useAuthModal: (...args: Parameters<typeof loaded.useAuthModal>) => {
+      const controller = loaded.useAuthModal(...args)
+      views.push(controller.authView)
+      return controller
+    } }
+  })
+  await createRoot(async (dispose) => {
+    const { modal, modals } = startModals(() => auth)
+    await modals.surfaces["provider-models"]({})
+    expect(views.map((view) => view().kind)).toEqual(["model-accounts"])
+    modal.input({ name: "return" })
+    expect(views.map((view) => view().kind)).toEqual(["list"])
+    expect(modal.stack).toHaveLength(2)
+    modal.input({ name: "left" })
+    expect(modal.stack).toHaveLength(1)
+    dispose()
+  })
+})
+
 test("an automatic login question still opens at startup through the lazily loaded auth controller", async () => {
   process.env.FLYWHEEL_TEST_SUPPRESS_AUTO_DIALOGS = "0"
   const question: RuntimeAuthLoginQuestion = { questionId: "episode", providerId: "claude_agent_sdk", instanceId: "account", profileId: "default", profileDisplayName: "Default", providerDisplayName: "Anthropic Subscription", accountDisplayName: "personal@example.com" }

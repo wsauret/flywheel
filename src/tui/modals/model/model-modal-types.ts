@@ -2,11 +2,15 @@ import type {
   ModelAssignmentRow,
   ModelOptionRow,
   ModelSelectionEffort,
+  ModelSelectionSlot,
+  RuntimeModelAssignmentWriteScope,
 } from "../../../protocol/auth/model-assignment-protocol-types.js"
 import type { RuntimeAuthView } from "../../../protocol/auth/auth-status-protocol-types.js"
+import type { WorkflowModelSettings } from "../../../protocol/client/work/workflow/workflow-model-settings.js"
 import type { ModalDisclosureItem } from "../../components/modal/modal-disclosure.js"
 
 export type ModelAssignmentContent =
+  | { kind: "available"; target: string }
   | { kind: "assignment"; row: ModelAssignmentRow }
   | { kind: "spacer" }
   | { kind: "heading"; title: string }
@@ -22,9 +26,9 @@ export type ModelModalView =
 
 export interface ModelModalState {
   view: ModelModalView
-  /** Whose settings the list edits: this tab's session, the profile's
-   *  defaults, or one workflow run's agent records. */
-  scope: "session" | "defaults" | "workflow"
+  scope: RuntimeModelAssignmentWriteScope["kind"]
+  scopeRestriction?: string
+  scopeChoices?: readonly { label: string; selected: boolean; select: () => void }[]
   profileOwned?: boolean
   savedModel?: string
   subagent?: boolean
@@ -39,4 +43,19 @@ export interface ModelModalState {
   loading: boolean
   confirmReset: boolean
   auth?: RuntimeAuthView
+}
+
+/** The controller owns one store. ModelModalState adds the derived display rows and actions. */
+export interface ModelModalStore extends Pick<ModelModalState, "scope" | "view" | "cursor" | "modelOptions" | "query" | "pendingEfforts" | "confirmReset"> {
+  nested: boolean
+  sessionId: string | undefined
+  workflow: ({ readonly workflowId: string } & Pick<WorkflowModelSettings, "phases" | "declares">) | undefined
+  assignments: readonly ModelAssignmentRow[]
+  activeSlot: ModelSelectionSlot | undefined
+  /** Only the current operation can install its result, navigate or show feedback. */
+  operation: { kind: "idle" } | {
+    kind: "loading_assignments" | "loading_models" | "saving" | "resetting"
+    operationId: number
+  }
+  expandedGroups: readonly string[]
 }

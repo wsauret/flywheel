@@ -60,6 +60,8 @@ export interface SessionState {
    *  position a consent write must echo. The sheets that manage providers
    *  read this; the panel reads the summary. */
   readonly authStatus: RuntimeAuthStatusSnapshotResult | undefined
+  /** The effective profile for new chats, independent of the open chat. */
+  readonly defaultAuthStatus: RuntimeAuthStatusSnapshotResult | undefined
   /** Whether a model provider can serve a send, by the one shared rule. */
   readonly providerSetup: ProviderSetup
   /** The runtime's command catalog as this client reads it. */

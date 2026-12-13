@@ -50,7 +50,9 @@ function residentConnection(count: number, bodyBytes = BODY_BYTES) {
   let position = 10
   const base = fakeRuntimeConnection()
   const record = (request: RuntimeQuery) => {
-    const sessionId = "sessionId" in request ? request.sessionId : "sessionIds" in request ? request.sessionIds[0] : undefined
+    const sessionId = request.type === "authStatusSnapshot" && request.scope.kind === "session"
+      ? request.scope.sessionId
+      : "sessionId" in request ? request.sessionId : "sessionIds" in request ? request.sessionIds[0] : undefined
     reads.push({ type: request.type, ...(sessionId === undefined ? {} : { sessionId }) })
   }
   const views = async () => ({ snapshotPosition: 0, views: [] })
@@ -475,6 +477,7 @@ test("a switch reads no workspace value again", async () => {
     await settle()
     const workspace = new Set(["moduleSnapshot", "configSnapshot", "authStatusSnapshot", "snapshot", "commandCatalog"])
     assert.deepEqual(fake.readsSince(from).filter((read) => workspace.has(read)), [])
+    assert.deepEqual(fake.readsSince(from).filter((read) => read.startsWith("authStatusSnapshot")), ["authStatusSnapshot chat-1"])
     assert.equal(fake.readsSince(from).filter((read) => read.startsWith("roleSnapshot")).length, 1, "one seat read names the model and the panel's seat")
   } finally { session.dispose() }
 })

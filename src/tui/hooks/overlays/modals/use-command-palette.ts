@@ -1,11 +1,11 @@
 import type { Accessor, JSX } from "solid-js"
 import { createSignal } from "solid-js"
 import type { CommandPaletteState } from "../../../modals/command-palette-types.js"
-import { commandsToOptions } from "../../../commands/command-catalog.js"
+import { commandsToOptions, searchCommandOptions } from "../../../commands/command-catalog.js"
 import type { CommandSpec } from "../../../commands/command-types.js"
 import { createControlledTextEditor, SINGLE_LINE_TEXT_ENTRY_POLICY } from "../../../terminal/keymap/text-entry.js"
 import { createListModalKeys } from "../../../components/modal/select/modal-list-keys.js"
-import { filterOptions, firstSelectableRow, flattenWithCategories } from "../../../components/modal/select/modal-select-helpers.js"
+import { firstSelectableRow, flattenWithCategories } from "../../../components/modal/select/modal-select-helpers.js"
 import type { ModalContext } from "../../../components/modal-stack.js"
 
 interface CommandPaletteDeps {
@@ -38,7 +38,7 @@ export function useCommandPalette(deps: CommandPaletteDeps): CommandPaletteHook 
 
   // Not a createMemo: SolidJS server-mode memos evaluate once and never re-run, breaking tests.
   function currentResult() {
-    return flattenWithCategories(filterOptions(options(), query()), false)
+    return flattenWithCategories(searchCommandOptions(options(), query()), false)
   }
 
   function commandPaletteState(): CommandPaletteState {

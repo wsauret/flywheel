@@ -6,6 +6,7 @@ import type { ModuleConfigBooleanControl, ModuleConfigNumberListControl, ModuleP
 import { capabilityPreset, type CapabilityPresetReading } from "../../../src/protocol/client/capabilities.js"
 import type { WriteSyntaxThemeId } from "../../../src/protocol/settings/write-syntax-theme.js"
 import type { RuntimeServingSeat } from "../../../src/protocol/auth/role-protocol-types.js"
+import type { RuntimeAuthProfileView } from "../../../src/protocol/auth/auth-status-protocol-types.js"
 
 /** The modules a person can turn on or off here: installed, with a control. */
 function switchableModules(view: Pick<RuntimeModulesView, "modules">): readonly ModuleProtocolRow[] {
@@ -71,26 +72,24 @@ export interface WorkspaceSettings {
   readonly showBuild: boolean
   readonly writeSyntaxTheme: WriteSyntaxThemeId
   readonly diffColors: "theme" | "standard"
-  /** The profile the profile-scoped settings below belong to. */
-  readonly profileId: string
-  /** Every provider module's numeric settings in force for the profile, with the value the runtime applies. */
-  readonly providerSettings: readonly PanelProviderSetting[]
   /** Every enabled module's boolean configuration rows, with the value in force. */
   readonly moduleSettings: readonly PanelModuleSetting[]
-  readonly gitAiAttribution: boolean
-  /** Whether the active profile allows model routes that may train on requests. */
-  readonly allowTrainingRoutes: boolean
   /** Settings the runtime could not accept as written, for the rows to annotate. */
   readonly problems: readonly SettingProblem[]
   /** The configuration file's state when it is not simply valid. */
   readonly configStatus?: string
-  /** The account-global auth profile in use, and how many exist. The count is
-   *  what the cycle row needs to know whether cycling can do anything. */
-  readonly profile: { readonly displayName: string; readonly count: number }
   /** Configuration problems the runtime reported, the module error among
    *  them. They explain why a setting row may not be doing what
    *  it says, so the panel pins them above everything. */
   readonly configProblems: readonly string[]
+}
+
+interface ProfileSettings {
+  readonly profileId: string
+  readonly profile: { readonly displayName: string; readonly count: number }
+  readonly providerSettings: readonly PanelProviderSetting[]
+  readonly gitAiAttribution: boolean
+  readonly allowTrainingRoutes: boolean
 }
 
 /** The seat in use, which belongs to one session, or to the defaults with no
@@ -114,7 +113,7 @@ export interface PanelSeat {
 
 /** Everything the panel's settings rows read: the workspace's settings and
  *  the seat of the session the panel steers. */
-export type PanelSettings = WorkspaceSettings & PanelSeat
+export type PanelSettings = WorkspaceSettings & ProfileSettings & PanelSeat
 
 const DEFAULTS = { kind: "defaults" } as const
 
@@ -136,18 +135,20 @@ export async function readSeat(connection: Pick<RuntimeConnection, "query">, ses
   }
 }
 
-/** One snapshot for the workspace's settings rows: three queries, one shape. */
-export async function readWorkspaceSettings(connection: Pick<RuntimeConnection, "query">): Promise<WorkspaceSettings> {
-  const [modules, config, auth] = await Promise.all([
+/** Apply the held auth profile to this configuration without reading again on a tab change. */
+export interface WorkspaceReading extends WorkspaceSettings {
+  forProfile(profile: RuntimeAuthProfileView): ProfileSettings
+}
+
+export async function readWorkspaceSettings(connection: Pick<RuntimeConnection, "query">): Promise<WorkspaceReading> {
+  const [modules, config] = await Promise.all([
     connection.query({ type: "moduleSnapshot" }),
     connection.query({ type: "configSnapshot" }),
-    connection.query({ type: "authStatusSnapshot", scope: DEFAULTS }),
   ])
   const view = modules.capabilities
   const switchable = switchableModules(view)
   const values = config.config.values
-  const profileId = auth.auth.profile.id
-  const profile = values.profiles[profileId]
+  const providers = view.modules.flatMap((module) => module.effective ? module.providerSettings ?? [] : [])
   return {
     capabilities: view,
     moduleIds: view.modules.filter((module) => module.effective).map((module) => module.id),
@@ -165,11 +166,19 @@ export async function readWorkspaceSettings(connection: Pick<RuntimeConnection, 
     showBuild: values.showBuild,
     writeSyntaxTheme: values.writeSyntaxTheme,
     diffColors: values.diffColors,
-    profileId,
-    providerSettings: view.modules.flatMap((module) => module.effective ? module.providerSettings ?? [] : []).map((setting) => ({
-      providerId: setting.providerId, key: setting.key, label: setting.label, description: setting.description, min: setting.min, max: setting.max, off: setting.off,
-      value: profile?.providers[setting.providerId]?.[setting.key] ?? setting.defaultValue,
-    })),
+    forProfile({ id, displayName, availableProfiles }) {
+      const profile = values.profiles[id]
+      return {
+        profileId: id,
+        profile: { displayName, count: availableProfiles.length },
+        providerSettings: providers.map((setting) => ({
+          providerId: setting.providerId, key: setting.key, label: setting.label, description: setting.description, min: setting.min, max: setting.max, off: setting.off,
+          value: profile?.providers[setting.providerId]?.[setting.key] ?? setting.defaultValue,
+        })),
+        gitAiAttribution: profile?.gitAiAttribution ?? false,
+        allowTrainingRoutes: profile?.allowTrainingRoutes ?? false,
+      }
+    },
     moduleSettings: view.modules.flatMap((module) => module.effective ? module.configSettings ?? [] : []).map((control): PanelModuleSetting => {
       if (control.control === "config-boolean") {
         if (!("section" in control)) return { ...control, value: values[control.setting] }
@@ -179,11 +188,8 @@ export async function readWorkspaceSettings(connection: Pick<RuntimeConnection, 
       const value = values.moduleSections[control.section]?.[control.key]
       return { ...control, value: value === undefined || typeof value === "boolean" ? control.defaultValue : value }
     }),
-    gitAiAttribution: profile?.gitAiAttribution ?? false,
-    allowTrainingRoutes: profile?.allowTrainingRoutes ?? false,
     problems: config.config.diagnostics.map((diagnostic) => ({ settingId: diagnostic.settingId, message: configProblemText(diagnostic.reason, config.config.status) })),
     ...(config.config.status.kind === "valid" ? {} : { configStatus: config.config.status.message }),
-    profile: { displayName: auth.auth.profile.displayName, count: auth.auth.profile.availableProfiles.length },
     configProblems: view.warnings,
   }
 }

@@ -1,6 +1,19 @@
 import { describe, expect, test } from "bun:test"
 
-import { formatAutoDeleteSessionDays, formatDateTime, parseAutoDeleteSessionDays } from "../../../../src/protocol/client/format.js"
+import { chatScopeChoices, formatAutoDeleteSessionDays, formatDateTime, parseAutoDeleteSessionDays, settingScopeMark } from "../../../../src/protocol/client/format.js"
+
+test("the active profile mark follows the selected chat scope, not the profile name", () => {
+  expect(chatScopeChoices(undefined)).toEqual([{ scope: { kind: "defaults" }, label: "New chats" }])
+  expect(chatScopeChoices("current")).toEqual([
+    { scope: { kind: "session", sessionId: "current" }, label: "This chat" },
+    { scope: { kind: "defaults" }, label: "New chats" },
+    { scope: { kind: "defaults-and-session", sessionId: "current" }, label: "Both" },
+  ])
+  expect(settingScopeMark("chat", "Home")).toBe("New chats")
+  expect(settingScopeMark("chat", "Home", "session")).toBe("This chat")
+  expect(settingScopeMark("chat", "Home", "defaults-and-session")).toBe("Both")
+  expect(settingScopeMark("profile", "Home", "session")).toBe("Home")
+})
 
 test("automatic deletion reads as Off, one day, or plural days", () => {
   expect(formatAutoDeleteSessionDays(0)).toBe("Off")

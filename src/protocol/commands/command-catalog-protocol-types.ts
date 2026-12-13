@@ -10,8 +10,9 @@ type BuiltInCommandId = string
  *  - `background`: Background work of the chat in front.
  *  - `models`: Models, the screen of every role's model and effort; with
  *    target `transcript-in-view`, the model and effort of that one session.
+ *  - `provider-models`: Available models for one connected account.
  *  - `settings`: Settings, at the place a `place` target names.
- *  - `auth-profiles`: Auth profiles; the argument names a profile to switch to.
+ *  - `auth-profiles`: Active profile; the argument names a profile to switch to.
  *  - `status`: Status.
  *  - `keyboard-shortcuts`: Keyboard shortcuts.
  *  - `commands`: the full command list.
@@ -23,7 +24,7 @@ type BuiltInCommandId = string
  *  - `close-chat`: Close chat on the chat in front, which ends its work now
  *    (PI-INTERACTION-082, PI-INTERACTION-119); refused in an agent's view. */
 export type KernelSurface =
-  | "background" | "models" | "settings" | "auth-profiles" | "status" | "keyboard-shortcuts" | "commands"
+  | "background" | "models" | "provider-models" | "settings" | "auth-profiles" | "status" | "keyboard-shortcuts" | "commands"
   | "new-chat" | "sessions" | "resume" | "attach-files" | "find" | "close-chat"
 
 /** A place inside a surface that a command opens at. */

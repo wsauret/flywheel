@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import type { ProviderModelRow } from "../../../src/protocol/auth/provider-model-preference-protocol-types.js"
 import { loadSemanticRows } from "./semantic-rows-loader-fixture.js"
 import { loadStabilityFixture } from "../modules/workflows/stability-fixture-loader.js"
 import { fakePanelSettings } from "../app/client-context-fixture.js"
@@ -83,6 +82,7 @@ test("command groups and rows update without replacing their search and action o
 test("the Commands sheet lists the built-in commands in command-menu order and no skill, with use counts that fold each alias into its command", () => {
   const builtInCommands = [
     { id: "fork", title: "Fork conversation", description: "Fork", aliases: [] },
+    { id: "available", title: "Available models", description: "Choose models", aliases: [], opens: "provider-models" },
     { id: "auth", title: "Authentication", description: "Sign in", aliases: ["login"], opens: "settings", target: { kind: "place" as const, place: "authentication" as const }, menu: { group: "top" as const, rank: 50 } },
     { id: "new", title: "New chat", description: "Start a chat", aliases: [], opens: "new-chat", menu: { group: "chat" as const, rank: 100 } },
     { id: "shortcuts", title: "Keyboard shortcuts", description: "Chords", aliases: [], opens: "keyboard-shortcuts", menu: { group: "top" as const, rank: 200 } },
@@ -103,12 +103,22 @@ test("the Commands sheet lists the built-in commands in command-menu order and n
     assert.ok(order.every((index) => index >= 0), text)
     // One row per command, with its uses summed and its alias as a hint.
     assert.deepEqual([/7 uses/.test(text), /Also \/login/.test(text), text.split("Authentication").length], [true, true, 2], text)
+    const search = mounted.elements().find(node => node.properties["aria-label"] === "Search commands")?.properties.onInput
+    assert.ok(typeof search === "function")
+    for (const [value, token] of [
+      ["/Auth", "/auth"], ["LOGIN", "/auth"], ["/LoGin", "/auth"], ["credentials", "/auth"],
+      ["Available models", "/available"], ["/AVAILABLE", "/available"], ["offered models", "/available"],
+    ] as const) {
+      search({ currentTarget: { value } })
+      assert.ok(mounted.button(token), value)
+      assert.equal(mounted.button("/fork"), undefined)
+    }
   } finally { mounted.dispose() }
 })
 
 test("profile candidates and provider setup actions retain their current subjects", async () => {
   const initial = { authStatus: { snapshotPosition: 1, auth: { ...authView([]), profile: { id: "one", displayName: "One", source: "default" as const, availableProfiles: [{ id: "one", displayName: "One" }, { id: "two", displayName: "Two" }] } } } }
-  const mounted = semantic.mountSemanticRows("profiles", initial, { queries: { authProfileDeletionPreview: ({ id }) => ({ kind: "choose", source: { id, displayName: "Two" }, candidates: [{ id: "one", displayName: "One" }, { id: "three", displayName: "Successor" }] }) }, mutations: { "auth.profile.select": ({ id }) => ({ id }), "auth.profile.delete": ({ id }) => ({ id }) } })
+  const mounted = semantic.mountSemanticRows("profiles", initial, { queries: { authProfileDeletionPreview: ({ id }) => ({ kind: "choose", source: { id, displayName: "Two" }, candidates: [{ id: "one", displayName: "One" }, { id: "three", displayName: "Successor" }] }) }, mutations: { "auth.profile.rename": ({ id, displayName }) => ({ id, displayName }), "auth.profile.delete": ({ id }) => ({ id }) } })
   try {
     const row = mounted.button("Two")
     assert.ok(row)
@@ -121,7 +131,13 @@ test("profile candidates and provider setup actions retain their current subject
     const click = row.properties.onClick
     if (typeof click === "function") click()
     await Promise.resolve()
-    assert.deepEqual(mounted.calls(), [{ type: "auth.profile.select", scope: { kind: "defaults" }, id: "two" }])
+    const input = mounted.elements().find(node => node.tag === "input" && node.properties["aria-label"] === "Profile name")
+    assert.ok(input)
+    const type = input.properties.onInput
+    const blur = input.properties.onBlur
+    if (typeof type === "function") type({ currentTarget: { value: "Updated" } })
+    if (typeof blur === "function") blur()
+    assert.deepEqual(mounted.calls(), [{ type: "auth.profile.rename", scope: { kind: "defaults" }, id: "two", displayName: "Updated" }])
     const deleteMode = mounted.button("Delete a profile")?.properties.onClick
     assert.equal(typeof deleteMode, "function")
     if (typeof deleteMode === "function") deleteMode()
@@ -167,228 +183,6 @@ test("profile candidates and provider setup actions retain their current subject
     if (typeof click === "function") click()
     assert.deepEqual(setup.calls(), [["providers", { kind: "connect-provider", providerId: "openai" }]])
   } finally { setup.dispose() }
-})
-
-test("Provider Models reacts only to semantic auth revisions and explicit mutation", async () => {
-  const mounted = fixture.mountProviderModels()
-  try {
-    assert.equal(mounted.queryCount(), 1)
-    mounted.resolve()
-    await mounted.ready()
-    assert.match(mounted.text(), /model-1/)
-    const row = mounted.row()
-    const body = mounted.body()
-    assert.ok(row)
-    assert.ok(body)
-    row.focus()
-    body.scrollTop = 91
-    await mounted.equivalent()
-    assert.equal(mounted.queryCount(), 1)
-    await mounted.authRevision(false)
-    assert.equal(mounted.queryCount(), 1)
-    await mounted.authRevision()
-    assert.equal(mounted.queryCount(), 2)
-    assert.match(mounted.text(), /model-1/)
-    assert.equal(row.properties["aria-disabled"], undefined)
-    assert.equal(mounted.mutate(), true)
-    assert.equal(mounted.dispatchCount(), 0)
-    assert.equal(mounted.mutate(), true)
-    assert.equal(mounted.dispatchCount(), 0)
-    mounted.resolve("model-1", false)
-    await mounted.ready()
-    assert.deepEqual(mounted.mutations(), [{
-      type: "provider_model.set",
-      queriedProfileId: "personal",
-      queriedEligibilityRevision: 2,
-      target: { kind: "singleton", providerId: "openai" },
-      modelId: "model-1",
-      checked: false,
-    }])
-    assert.equal(mounted.row(), row)
-    assert.equal(row.properties.focused, true)
-    assert.equal(mounted.body(), body)
-    assert.equal(body.scrollTop, 91)
-    assert.deepEqual(mounted.refreshes(), [{ type: "auth.catalog.refresh", scope: { kind: "profile", profileId: "personal" } }])
-    mounted.settleDispatch()
-    await mounted.ready()
-    mounted.resolve("model-1")
-    await mounted.ready()
-    assert.equal(mounted.mutate(), true)
-    await mounted.ready()
-    assert.equal(mounted.dispatchCount(), 2)
-    mounted.settleDispatch()
-    await mounted.ready()
-    mounted.resolve("model-1")
-    await mounted.ready()
-    await mounted.switchTarget()
-    assert.equal(mounted.queryCount(), 5)
-    assert.match(mounted.text(), /Reading/)
-    assert.doesNotMatch(mounted.text(), /model-2/)
-    mounted.resolve()
-    await mounted.ready()
-    assert.match(mounted.text(), /model-5/)
-    assert.equal(mounted.mutate(), true)
-    assert.equal(mounted.mutate(), true)
-    await mounted.ready()
-    assert.equal(mounted.dispatchCount(), 3)
-    mounted.settleDispatch()
-    await mounted.ready()
-    assert.equal(mounted.queryCount(), 6)
-    assert.match(mounted.text(), /model-5/)
-    mounted.resolve()
-    await mounted.ready()
-  } finally {
-    mounted.dispose()
-  }
-})
-
-test("Provider Models rechecks access explicitly and moves focus to the nearest surviving row", async () => {
-  const mounted = fixture.mountProviderModels()
-  try {
-    mounted.resolveRows([
-      { modelId: "alpha", checked: false, optInAvailable: true, configured: true, accessState: "verified" },
-      { modelId: "beta", checked: false, optInAvailable: true, configured: true, accessState: "pending" },
-      { modelId: "gamma", checked: false, optInAvailable: true, configured: true, accessState: "pending" },
-    ], { remaining: 2, refused: 0 })
-    await mounted.ready()
-    assert.match(mounted.text(), /beta.*Access pending/)
-    assert.match(mounted.text(), /2 access checks pending/)
-    assert.equal(mounted.dispatchCount(), 0)
-    const beta = mounted.rowNamed("beta")
-    const gamma = mounted.rowNamed("gamma")
-    assert.ok(beta)
-    assert.ok(gamma)
-    beta.dispatch("focus")
-    assert.equal(mounted.press("Recheck access"), true)
-    await mounted.ready()
-    assert.deepEqual(mounted.mutations(), [{
-      type: "provider_models.recheck",
-      queriedProfileId: "personal",
-      queriedEligibilityRevision: 1,
-      target: { kind: "singleton", providerId: "openai" },
-    }])
-    mounted.settleDispatch()
-    await mounted.ready()
-    mounted.resolveRows([
-      { modelId: "alpha", checked: false, optInAvailable: true, configured: true, accessState: "verified" },
-      { modelId: "gamma", checked: false, optInAvailable: true, configured: true, accessState: "verified" },
-    ], { remaining: 1, refused: 1 })
-    await mounted.ready()
-    assert.equal(mounted.rowNamed("beta"), undefined)
-    assert.equal(mounted.rowNamed("gamma"), gamma)
-    assert.equal(gamma.properties.focused, true)
-    assert.doesNotMatch(mounted.text(), /Access pending/)
-    assert.match(mounted.text(), /1 access check pending/)
-    gamma.dispatch("focus")
-    await mounted.authRevision()
-    mounted.resolveRows([], { remaining: 0, refused: 3 })
-    await mounted.ready()
-    assert.match(mounted.text(), /No models are currently available for this account/)
-    assert.equal(mounted.rowNamed("Recheck access")?.properties.focused, true)
-  } finally {
-    mounted.dispose()
-  }
-})
-
-test("Provider Models runs a model tapped during another write after it, with the revision that write left, and shows each tapped row working", async () => {
-  const mounted = fixture.mountProviderModels()
-  try {
-    const rows = (checked: boolean): readonly ProviderModelRow[] => [
-      { modelId: "alpha", checked, optInAvailable: true, configured: true },
-      { modelId: "beta", checked: false, optInAvailable: true, configured: true },
-    ]
-    mounted.resolveRows(rows(false))
-    await mounted.ready()
-    assert.equal(mounted.press("alpha"), true)
-    await mounted.ready()
-    assert.equal(mounted.press("beta"), true)
-    mounted.press("Recheck access")
-    await mounted.ready()
-    assert.equal(mounted.dispatchCount(), 1)
-    assert.equal(mounted.working("alpha"), true)
-    assert.equal(mounted.working("beta"), true)
-    assert.equal(mounted.working("Recheck access"), true)
-    mounted.settleDispatch()
-    await mounted.ready()
-    mounted.resolveRows(rows(true))
-    await mounted.ready()
-    assert.equal(mounted.dispatchCount(), 2)
-    mounted.settleDispatch()
-    await mounted.ready()
-    mounted.resolveRows(rows(true))
-    await mounted.ready()
-    await mounted.ready()
-    const target = { kind: "singleton", providerId: "openai" }
-    assert.deepEqual(mounted.mutations(), [
-      { type: "provider_model.set", queriedProfileId: "personal", queriedEligibilityRevision: 1, target, modelId: "alpha", checked: true },
-      { type: "provider_model.set", queriedProfileId: "personal", queriedEligibilityRevision: 2, target, modelId: "beta", checked: true },
-      { type: "provider_models.recheck", queriedProfileId: "personal", queriedEligibilityRevision: 3, target },
-    ])
-    mounted.settleDispatch()
-    await mounted.ready()
-    mounted.resolveRows(rows(true))
-    await mounted.ready()
-    assert.equal(mounted.working("beta"), false)
-    assert.deepEqual(mounted.reports(), [])
-  } finally {
-    mounted.dispose()
-  }
-})
-
-test("Provider Models renders initial failure and retains rows after refresh failure", async () => {
-  const initial = fixture.mountProviderModels()
-  try {
-    initial.reject("offline")
-    await initial.ready()
-    assert.match(initial.text(), /Could not read the catalog: offline/)
-  } finally {
-    initial.dispose()
-  }
-
-  const refresh = fixture.mountProviderModels()
-  try {
-    refresh.resolve()
-    await refresh.ready()
-    await refresh.authRevision()
-    refresh.reject("refresh failed")
-    await refresh.ready()
-    assert.match(refresh.text(), /model-1/)
-    assert.match(refresh.reports().at(-1) ?? "", /refresh failed/)
-  } finally {
-    refresh.dispose()
-  }
-})
-
-test("Provider Models cancels a queued toggle on navigation or disposal and reports a missing model", async () => {
-  for (const boundary of ["navigation", "disposal", "missing", "failure", "superseded"] as const) {
-    const mounted = fixture.mountProviderModels()
-    try {
-      mounted.resolve()
-      await mounted.ready()
-      await mounted.authRevision()
-      mounted.mutate()
-      assert.equal(mounted.dispatchCount(), 0)
-      if (boundary === "navigation") await mounted.switchTarget()
-      if (boundary === "disposal") mounted.dispose()
-      if (boundary === "superseded") await mounted.authRevision()
-      if (boundary === "failure") mounted.reject("offline")
-      else mounted.resolve(boundary === "missing" ? "model-other" : "model-1")
-      await mounted.ready()
-      assert.equal(mounted.dispatchCount(), 0)
-      if (boundary === "missing") assert.match(mounted.reports().at(-1) ?? "", /model-1 is not available/)
-      if (boundary === "failure") assert.match(mounted.reports().at(-1) ?? "", /offline/)
-      if (boundary === "superseded") {
-        mounted.resolve("model-1")
-        await mounted.ready()
-        assert.deepEqual(mounted.mutations(), [{
-          type: "provider_model.set", queriedProfileId: "personal", queriedEligibilityRevision: 3,
-          target: { kind: "singleton", providerId: "openai" }, modelId: "model-1", checked: false,
-        }])
-      }
-    } finally {
-      mounted.dispose()
-    }
-  }
 })
 
 test("QuestionPanel draft ownership follows toolUseId", async () => {
@@ -463,6 +257,7 @@ const sheetModules = { ids: ["remote", "mcp"] as const, views: { mcp: { servers:
 test("provider numeric drafts belong to a profile and survive that profile's reread", async () => {
   const mounted = fixture.mountModuleSheetIdentity("settings", sheetModules)
   try {
+    mounted.open("Usage & costs")
     mounted.editProvider()
     await mounted.ready()
     const input = mounted.providerInput()
@@ -498,6 +293,7 @@ test("provider numeric drafts belong to a profile and survive that profile's rer
 test("invalid Enter keeps the draft to fix, while leaving restores the saved value with a reason", async () => {
   const mounted = fixture.mountModuleSheetIdentity("settings", sheetModules)
   try {
+    mounted.open("Usage & costs")
     for (const finish of ["Escape", "blur", "Tab"] as const) {
       mounted.editProvider()
       await mounted.ready()

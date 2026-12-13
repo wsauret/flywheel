@@ -20,7 +20,7 @@ describe("AuthModal device-code view", () => {
       mode: "dark",
       get children() {
         return createComponent(AuthModal, { onAnswerLoginQuestion: () => {},
-          view: { kind: "device-code", providerId: "xai", label: "Grok", url, ...(userCode === undefined ? {} : { userCode }) },
+          view: { kind: "device-code", providerId: "xai", label: "Grok", ownerLabel: "Profile: Work · Account: Office", url, ...(userCode === undefined ? {} : { userCode }) },
           rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp,
         })
       },
@@ -49,6 +49,7 @@ describe("AuthModal device-code view", () => {
       const frame = result.captureCharFrame()
       expect(frame.replace(/[│\s]/g, "")).toContain(url)
       expect(frame).toContain("Enter code: ABCD-1234")
+      expect(frame).toContain("Profile: Work · Account: Office")
       expect(frame).toContain("Waiting for authorization...")
       expect(frame).toContain("c copy code")
     } finally {

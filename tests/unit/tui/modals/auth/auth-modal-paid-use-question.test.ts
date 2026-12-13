@@ -45,9 +45,11 @@ function answerSnapshot(fixture: ReturnType<typeof createModal>, auth: () => Run
   fixture.queries["provider_models.query"].mockImplementation(async () => { throw new Error("unexpected query: provider_models.query") })
 }
 
-function harness() {
+function harness(sessionId?: string) {
   setAuthStatuses({ providerId: "github_copilot", source: "oauth", accounts: [account] })
-  const fixture = createModal("default", authView)
+  const fixture = createModal("default", authView, sessionId === undefined ? {} : {
+    authProfileSelection: { scope: () => ({ kind: "session", sessionId }), scopeLabel: () => "This chat", select: async () => {} },
+  })
   answerSnapshot(fixture, authView, 5)
   // The Copilot login completes as soon as its question is answered.
   runtimeAnswer.mockImplementation(async (request) => ({ kind: "completed", providerId: request.providerId }))
@@ -115,10 +117,33 @@ describe("paid-use question (PI-MODEL-018)", () => {
     })
   })
 
+  it("never asks about a different profile returned after chat login", async () => {
+    await createRoot(async (dispose) => {
+      const fixture = harness("chat")
+      const { modal, modals, consentSaves } = fixture
+      const view = authView()
+      const other = subscriptionSpendAccountCorrelationId("other", "github_copilot", instanceId)
+      answerSnapshot(fixture, () => ({
+        ...view, profile: { ...view.profile, id: "other", displayName: "Other" },
+        providers: view.providers.map((provider) => provider.providerId === "github_copilot" ? { ...provider, accounts: [{ ...account, accountCorrelationId: other }] } : provider),
+        subscriptionSpendConsent: { ...waiting, profileId: "other", accounts: [{ ...capability, accountCorrelationId: other }] },
+      }), 6)
+      modal.openAuthModal()
+      modal.focusProvider("github_copilot")
+      modals.input({ name: "a" })
+      await until(() => modal.authView().kind === "login-prompt")
+      modals.input({ name: "return" })
+      await until(() => modal.authView().kind !== "login-prompt")
+      expect(modal.authView().kind).toBe("list")
+      expect(consentSaves()).toEqual([])
+      dispose()
+    })
+  })
+
   it.each(["0", "1"])("honors suppression %s after login while preserving consent", async (flag) => {
     process.env.FLYWHEEL_TEST_SUPPRESS_AUTO_DIALOGS = flag
     await createRoot(async (dispose) => {
-      const { modal, modals, consentSaves } = harness()
+      const { modal, modals, consentSaves, queries } = harness("chat")
       modal.openAuthModal()
       expect(modal.focusProvider("github_copilot")).toBe(true)
       modals.input({ name: "a" })
@@ -132,6 +157,7 @@ describe("paid-use question (PI-MODEL-018)", () => {
         return
       }
       expect(modal.authView()).toMatchObject({ kind: "paid-use-question", returnTo: "list", option: { id: "github_copilot" }, account: { identity: "alice" } })
+      expect(queries.authStatusSnapshot).toHaveBeenCalledWith({ type: "authStatusSnapshot", scope: { kind: "session", sessionId: "chat" } })
       expect(modal.subscriptionSpendConsent.state()).toMatchObject({ kind: "detail", surface: "question", cursor: 0 })
 
       modals.input({ name: "escape" })

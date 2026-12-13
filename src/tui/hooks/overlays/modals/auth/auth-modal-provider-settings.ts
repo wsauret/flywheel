@@ -1,5 +1,4 @@
 import { batch } from "solid-js"
-import type { CredentialProviderId } from "../../../../../infra/providers/auth/store/auth-store-types.js"
 import type { ExternalUrlOpener } from "../../../../../infra/substrate/output/notify/open-external-url.js"
 import type { AuthProviderAccountStatus, RuntimeAuthStatusScope, RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
 import type { RuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"
@@ -9,7 +8,7 @@ import type { ShellServices } from "../../../state/shell-state.js"
 import type { AuthProfileScopeLabel } from "../profile/auth-profile-selection.js"
 import { buildAuthRows, buildProviderOptions, type AuthView, type ProviderOption, type ProviderSettingsTarget, type SubscriptionCapabilityAccount } from "../../../../modals/auth/auth-modal-options.js"
 import type { SubscriptionSpendConsentControl } from "./use-subscription-spend-consent-control.js"
-import type { SubscriptionAccountTarget } from "./auth-modal-types.js"
+import type { ManualLogin, SubscriptionAccountTarget } from "./auth-modal-types.js"
 import { automaticDialogsEnabled } from "../../questions/automatic-dialogs.js"
 import { PAID_USE_SETTINGS_LOAD_FAILURE } from "../../../../../protocol/client/auth/provider-account-copy.js"
 
@@ -71,16 +70,16 @@ export function createAuthModalProviderSettings(deps: AuthModalProviderSettingsD
    *  account when the provider reports paid capacity it has no answer for.
    *  The reconnected or newly added account comes first; an earlier account
    *  of the same provider that never got its answer is asked otherwise. */
-  async function reviewNewSubscriptionSpend(attemptId: number, providerId: CredentialProviderId, instanceId: string | undefined, previousInstanceIds: ReadonlySet<string>): Promise<"opened" | "none" | "failed"> {
+  async function reviewNewSubscriptionSpend(attemptId: number, { scope, profileId, providerId, instanceId }: ManualLogin, previousInstanceIds: ReadonlySet<string>): Promise<"opened" | "none" | "failed"> {
     if (!automaticDialogsEnabled()) return "none"
     const owner = deps.owner()
     try {
       // Login settlement already refreshed the profile, its usage evidence, and its consent view.
       if (!deps.attemptCurrent(attemptId) || !owner?.isOpen()) return "none"
-      const snapshot = await deps.appService.query({ type: "authStatusSnapshot", scope: { kind: "defaults" } })
-      if (!deps.attemptCurrent(attemptId) || !owner.isOpen()) return "none"
+      const snapshot = await deps.appService.query({ type: "authStatusSnapshot", scope })
+      if (!deps.attemptCurrent(attemptId) || !owner.isOpen() || deps.profileId() !== profileId || snapshot.auth.profile.id !== profileId) return "none"
       const consent = snapshot.auth.subscriptionSpendConsent
-      if (consent.kind !== "available") return "none"
+      if (consent.kind !== "available" || consent.profileId !== profileId) return "none"
       const waiting = consent.accounts.filter((candidate) => candidate.providerId === providerId && candidate.modes.some(paidModeAwaitsAnswer))
       const connected = waiting.find((candidate) => instanceId === undefined
         ? ![...previousInstanceIds].some((previous) => candidate.accountCorrelationId === subscriptionSpendAccountCorrelationId(consent.profileId, providerId, previous))

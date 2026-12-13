@@ -9,6 +9,7 @@ import type { HydratedOutputBlockBody } from "../../../../../src/protocol/transc
 import { CHAT_SLOT } from "./active-model.js"
 import { createSessionModuleMonitors, type SessionModuleMonitors } from "../../domains/module-domain-views.js"
 import { createSeatReading, type SeatReading } from "./session-seat.js"
+import { createAuthMonitor, type AuthMonitor } from "../workspace/auth-monitor.js"
 import type { createWebTranscript } from "./tool-runs.js"
 import type { createTurnFolds } from "./turn-folds.js"
 import type { HeldRoles } from "./session-roles.js"
@@ -77,6 +78,7 @@ export interface ResidentSession {
    *  (ARCH-PROTOCOL-069), so the background sheet opens on held rows. */
   readonly background: BackgroundIndexState
   readonly modules: SessionModuleMonitors
+  readonly auth: AuthMonitor
   readonly seat: SeatReading
   readonly memory: SessionMemory
   /** Marks the session as shown or hidden. A hidden session's changes reach
@@ -140,10 +142,18 @@ export function createResidentSession(options: ResidentSessionOptions): Resident
   backgroundReadings.ensure([sessionId])
   const modules = createSessionModuleMonitors({ connection, sessionId, onChange: changed })
   const seat = createSeatReading({ connection, sessionId, slot: () => CHAT_SLOT, roles: options.roles, changed })
+  const auth = createAuthMonitor({
+    connection, scope: { kind: "session", sessionId },
+    changed(source) {
+      if (source === "patch") seat.invalidate()
+      changed()
+    },
+  })
   return {
     transcript,
     get background() { return backgroundIndexState(background) },
     modules,
+    auth,
     seat,
     memory,
     show(next) {
@@ -157,6 +167,7 @@ export function createResidentSession(options: ResidentSessionOptions): Resident
       transcript.dispose()
       backgroundReadings.dispose()
       modules.dispose()
+      auth.dispose()
       seat.dispose()
     },
   }

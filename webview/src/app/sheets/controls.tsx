@@ -41,24 +41,63 @@ export interface SegmentOption<T extends string> {
 
 /** `writing` answers whether a write of one option is in flight, so only the
  *  option being written shows that it works. */
-export function SheetSegment<T extends string>(props: { readonly value: T; readonly options: readonly SegmentOption<T>[]; readonly label: string; readonly disabled?: boolean; readonly working?: boolean; readonly writing?: (value: T) => boolean; readonly onChange: (value: T) => void }) {
+export function SheetSegment<T extends string>(props: {
+  readonly value: T
+  readonly options: readonly SegmentOption<T>[]
+  readonly label: string
+  /** Use a picker even for a short list, for example when profiles can be added or renamed. */
+  readonly picker?: boolean
+  readonly disabled?: boolean
+  readonly working?: boolean
+  readonly writing?: (value: T) => boolean
+  readonly onChange: (value: T) => void
+}) {
+  const picker = () => props.picker || props.options.length > 4
+  const [expanded, setExpanded] = createSignal(false)
+  const current = () => props.options.find(option => option.value === props.value)?.label ?? (props.value || "Choose")
+  let trigger: HTMLButtonElement | undefined
+  const close = () => {
+    trigger?.focus()
+    setExpanded(false)
+  }
   return (
-    <div class="sheet-segment" role="radiogroup" aria-label={props.label}>
-      <Key each={props.options} by="value">
-        {(option) => (
-          <button
-            class="sheet-segment-option"
-            classList={{ selected: option().value === props.value }}
-            role="radio"
-            aria-checked={option().value === props.value}
-            disabled={props.disabled}
-            aria-busy={props.writing?.(option().value) || undefined}
-            onClick={() => { if (option().value !== props.value || props.working) props.onChange(option().value) }}
-          >
-            {option().label}
-          </button>
-        )}
-      </Key>
+    <div class="sheet-segment" classList={{ "sheet-picker": picker() }} onKeyDown={event => {
+      if (event.key !== "Escape" || !picker() || !expanded()) return
+      event.preventDefault()
+      event.stopPropagation()
+      close()
+    }}>
+      <Show when={picker()}>
+        <button type="button" class="sheet-picker-trigger" ref={element => { trigger = element }}
+          aria-label={`${props.label}: ${current()}`} aria-expanded={expanded()} disabled={props.disabled}
+          aria-busy={props.working || undefined} onClick={() => setExpanded(!expanded())}>
+          {current()}
+        </button>
+      </Show>
+      <Show when={!picker() || expanded()}>
+        <div class="sheet-segment-options" role={picker() ? "group" : "radiogroup"} aria-label={props.label}>
+          <Key each={props.options} by="value">
+            {(option) => (
+              <button
+                type="button"
+                class="sheet-segment-option"
+                classList={{ selected: option().value === props.value }}
+                role={picker() ? undefined : "radio"}
+                aria-checked={picker() ? undefined : option().value === props.value}
+                aria-pressed={picker() ? option().value === props.value : undefined}
+                disabled={props.disabled}
+                aria-busy={props.writing?.(option().value) || undefined}
+                onClick={() => {
+                  if (picker()) close()
+                  if (option().value !== props.value || props.working) props.onChange(option().value)
+                }}
+              >
+                {option().label}
+              </button>
+            )}
+          </Key>
+        </div>
+      </Show>
     </div>
   )
 }

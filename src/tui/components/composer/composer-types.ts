@@ -11,7 +11,7 @@ import type { Clipboard } from "../../terminal/clipboard.js"
 import type { ComposerPopupKeySlot } from "./suggestions/create-composer-popup-key-slot.js"
 import type { ComposerAttachSlot } from "./attachments/create-composer-attach-slot.js"
 import type { SpinnerStatusSource } from "../activity/create-spinner-status.js"
-import type { ModalSelectOption } from "../modal/select/modal-select-types.js"
+import type { CommandOption } from "../../commands/command-catalog.js"
 import type { ComposerBorderLayout } from "./frame/composer-border-layout.js"
 import type { QuestionDockProps } from "../../shell/question-dock.js"
 
@@ -45,7 +45,7 @@ export interface ComposerProps {
   completableNames: () => string[]
   dispatchableNames: () => string[]
   /** Full slash-command catalog for the suggestion popup; value is the dispatchable slash text. */
-  slashCatalog: readonly ModalSelectOption[]
+  slashCatalog: readonly CommandOption[]
   /** The runtime's ranked project files and folders for an `@` query. */
   projectFiles: (query: string) => Promise<readonly ProjectFileEntry[]>
   /** Shell keyboard slot the prompt popups claim keys through while open. */

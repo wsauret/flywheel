@@ -1,8 +1,7 @@
 import { Redacted } from "effect"
-import { batch, createEffect, onCleanup, untrack } from "solid-js"
+import { batch, createEffect, createSignal, onCleanup, untrack } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
-import type { CredentialProviderId } from "../../../../../infra/providers/auth/store/auth-store-types.js"
 
 import type { RuntimeAuthLoginResult } from "../../../../../protocol/auth/auth-login-protocol-types.js"
 import type { AuthOperationConfirmation, AuthOperationSettlement, AuthProviderAccountStatus } from "../../../../../protocol/auth/auth-status-protocol-types.js"
@@ -20,24 +19,24 @@ import { createAuthModalModelActions } from "./auth-modal-model-actions.js"
 import { createAuthModalInput } from "./auth-modal-input.js"
 import { createAuthModalLoginQuestion } from "./auth-modal-login-question.js"
 import { createAuthModalLoginSettlement } from "./login/auth-modal-login-settlement.js"
-import { createAuthModalAccountActions } from "./auth-modal-account-actions.js"
+import { createAuthModalAccountActions, ownsTarget } from "./auth-modal-account-actions.js"
 import { createAuthModalSettingEdits } from "./auth-modal-setting-edits.js"
 import { createAuthModalLoginInput } from "./auth-modal-login-input.js"
 import { useSubscriptionSpendConsentControl } from "./use-subscription-spend-consent-control.js"
 import { createAuthModalProviderSettings } from "./auth-modal-provider-settings.js"
 import { createAuthModalProviderModelControls } from "./auth-modal-provider-model-controls.js"
-import type { AuthModalDeps, AuthModalHook, AuthModalState } from "./auth-modal-types.js"
+import type { AuthModalDeps, AuthModalHook, AuthModalState, ManualLogin } from "./auth-modal-types.js"
 import type { TextEditorPresentation } from "../../../../terminal/keymap/text-entry.js"
 
 export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
   const [state, setState] = createStore<AuthModalState>({
     view: { kind: "list" },
+    login: undefined,
     disconnect: undefined,
     cursor: 0,
     providers: [],
     apiKeyDraft: "",
     textDraft: "",
-    profileScope: "defaults",
     attemptId: 0,
     attemptKind: undefined,
     policyOverride: undefined,
@@ -48,10 +47,14 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
   })
   const apiKeyDraft = () => state.apiKeyDraft
   const textDraft = () => state.textDraft
+  const [defaults, setDefaults] = createSignal<AuthModalDeps["auth"]>()
+  const activeAuth = () => (defaults() ?? deps.auth)()
   function profileBaseScope() {
+    if (defaults()) return { kind: "defaults" as const }
     return deps.authProfileSelection?.scope() ?? { kind: "defaults" as const }
   }
-  const authRows = () => settingEdits.rows(buildAuthRows(state.providers, deps.auth()?.profile, profileControls.profileScopeLabel(), state.attemptKind === "profile", deps.auth()?.subscriptionSpendConsent, deps.auth()?.fileAttention, { enabled: state.policyOverride ?? deps.auth()?.autoEnableNewModels?.enabled ?? true, changing: state.policyChanging, ...(state.policyFeedback === undefined ? {} : { feedback: state.policyFeedback }) }))
+  const profileScopeLabel = () => profileBaseScope().kind === "defaults" ? "New chats" as const : "This chat" as const
+  const authRows = () => settingEdits.rows(buildAuthRows(state.providers, activeAuth()?.profile, profileScopeLabel(), state.attemptKind === "profile", activeAuth()?.subscriptionSpendConsent, activeAuth()?.fileAttention, { enabled: state.policyOverride ?? activeAuth()?.autoEnableNewModels?.enabled ?? true, changing: state.policyChanging, ...(state.policyFeedback === undefined ? {} : { feedback: state.policyFeedback }) }))
   let attemptCounter = 0
   // Private lifecycle handle for the current attempt's external work, not a
   // second authority: the store's attemptId decides whether an attempt is
@@ -65,6 +68,7 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
    *  that resolves despite the abort finds its attempt already superseded. */
   function invalidateAttempt(): void {
     loginQuestion.cancel()
+    setState("login", undefined)
     if (state.attemptId !== 0 || state.attemptKind !== undefined) setState({ attemptId: 0, attemptKind: undefined })
     const abort = attemptAbort
     attemptAbort = undefined
@@ -92,19 +96,29 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
     attemptAbort = undefined
     return true
   }
-  function refreshProviders(published = deps.auth()): void {
+  function loginCurrent(login: ManualLogin, published = activeAuth(), scope = profileBaseScope()): boolean {
+    return ownsTarget(published, login) && (scope.kind === "defaults"
+      ? login.scope.kind === "defaults"
+      : login.scope.kind === "session" && login.scope.sessionId === scope.sessionId)
+  }
+
+  function refreshProviders(published = activeAuth(), scope = profileBaseScope()): void {
     const publishedPolicy = published?.autoEnableNewModels
     const policyCaughtUp = state.policyProfileId === published?.profile.id && state.policyRevision !== undefined && publishedPolicy !== undefined && publishedPolicy.eligibilityRevision >= state.policyRevision
     if ((state.policyProfileId !== undefined && state.policyProfileId !== published?.profile.id) || policyCaughtUp) {
       setState({ policyOverride: undefined, policyProfileId: undefined, policyRevision: undefined, policyChanging: false, policyFeedback: undefined })
     }
     const providers = buildProviderOptions(published?.providers ?? [], published?.subscriptionSpendConsent)
-    if (resolveDisconnect(providers, state.disconnect) === undefined) setState("disconnect", undefined)
+    if (resolveDisconnect(providers, state.disconnect, published?.profile.id) === undefined) setState("disconnect", undefined)
+    if ((state.login && !loginCurrent(state.login, published, scope)) || (state.view.kind === "rename-input" && !ownsTarget(published, state.view))) {
+      invalidateAttempt()
+      resetInputEditors()
+      setState({ view: { kind: "list" } })
+      deps.showToast({ message: "The profile or account changed. Reopen the form to continue.", variant: "warning" })
+    }
     const nested = nestedAuthViewProviderId(state.view)
-    const nestedProfileId = state.view.kind === "provider-models" ? state.view.profileId : undefined
-    if (nestedProfileId !== undefined && published?.profile.id !== undefined && nestedProfileId !== published.profile.id) {
-      providerModelsRequest++
-      setState({ providers, view: { kind: "list" }, cursor: 0 })
+    if (entry?.isOpen() && modelActions.refreshAccounts(published)) {
+      setState("providers", providers)
       return
     }
     if (nested !== undefined && !loginQuestion.ownsLogin() && !providers.some((option) => option.id === nested)) {
@@ -118,8 +132,8 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
       return
     }
     const policy = { enabled: state.policyOverride ?? published?.autoEnableNewModels?.enabled ?? true, changing: state.policyChanging, ...(state.policyFeedback === undefined ? {} : { feedback: state.policyFeedback }) }
-    const selected = untrack(() => buildAuthRows(state.providers, published?.profile, profileControls.profileScopeLabel(), state.attemptKind === "profile", published?.subscriptionSpendConsent, published?.fileAttention, policy)[state.cursor])
-    const rows = buildAuthRows(providers, published?.profile, profileControls.profileScopeLabel(), state.attemptKind === "profile", published?.subscriptionSpendConsent, published?.fileAttention, policy)
+    const selected = untrack(() => buildAuthRows(state.providers, published?.profile, profileScopeLabel(), state.attemptKind === "profile", published?.subscriptionSpendConsent, published?.fileAttention, policy)[state.cursor])
+    const rows = buildAuthRows(providers, published?.profile, profileScopeLabel(), state.attemptKind === "profile", published?.subscriptionSpendConsent, published?.fileAttention, policy)
     const sameRow = rows.findIndex((row) =>
       (selected?.kind === "profile" && row.kind === "profile")
       || (selected?.kind === "file-attention" && row.kind === "file-attention")
@@ -132,10 +146,16 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
     setState({ providers, cursor })
   }
 
-  const loginSettlement = createAuthModalLoginSettlement(deps)
+  const loginSettlement = createAuthModalLoginSettlement({ ...deps, auth: activeAuth })
+  const loginInput = createAuthModalLoginInput({
+    state, auth: activeAuth, scope: profileBaseScope, run: runLogin, setLogin: login => setState("login", login),
+    view: () => state.view, text: textDraft, reset: resetInputEditors, attemptCurrent,
+    show: (view, draft) => setState({ view, ...(draft === undefined ? {} : { textDraft: draft }) }),
+    prepare: () => modalInput.prepare(), submitQuestion: (text) => loginQuestion.submit(text),
+  })
 
   function resetInputEditors(): void {
-    setState("apiKeyDraft", "")
+    setState({ apiKeyDraft: "", textDraft: "" })
     modalInput.reset()
   }
 
@@ -151,11 +171,6 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
     })
   }
 
-  function returnToProviderList(): void {
-    const originCursor = state.view.kind === "provider-models" ? state.view.originCursor : 0
-    setState({ view: { kind: "list" }, cursor: originCursor })
-  }
-
   function navigateToProfile(): void {
     invalidateAttempt()
     resetInputEditors()
@@ -164,22 +179,21 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
   }
   const accountActions = createAuthModalAccountActions({
     ...deps,
+    auth: activeAuth,
     beginAttempt,
     settleAttempt,
   })
   const settingEdits = createAuthModalSettingEdits({
-    ...deps, view: () => state.view, draft: textDraft, leave: navigateToList, accountEdit: accountActions.renameEdit,
+    ...deps, auth: activeAuth, view: () => state.view, draft: textDraft, leave: navigateToList, accountEdit: accountActions.renameEdit,
   })
   const profileControls = createAuthModalProfileControls({
-    auth: deps.auth,
+    auth: activeAuth,
     appService: deps.appService,
     showToast: deps.showToast,
     rows: authRows,
     cursor: () => state.cursor,
     attemptPending: () => state.attemptKind === "profile",
     baseScope: profileBaseScope,
-    scopeMode: () => state.profileScope,
-    setScopeMode: (mode) => setState("profileScope", mode),
     view: () => state.view,
     setEditor: (view, draft) => { setState({ view, textDraft: draft }); modalInput.prepare() },
     setDeleteConfirmation: (view) => setState("view", reconcile(view)),
@@ -194,10 +208,11 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
   const modelActions = createAuthModalModelActions({
     appService: deps.appService,
     scope: profileBaseScope,
-    profileId: () => deps.auth()?.profile.id,
+    auth: activeAuth,
+    pop: deps.modal.pop,
     view: () => state.view,
     setView: (view) => setState({ view }),
-    restoreList: navigateToProfile,
+    restoreList: (cursor = 0) => setState({ view: { kind: "list" }, cursor }),
     nextRequest: () => ++providerModelsRequest,
     currentRequest: () => providerModelsRequest,
     profilePending: () => state.attemptKind === "profile",
@@ -222,7 +237,7 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
   function afterPaidUseQuestion(consent?: SubscriptionSpendConsentView, snapshotPosition?: number): void {
     const view = state.view
     if (view.kind !== "paid-use-question") return
-    const auth = deps.auth()
+    const auth = activeAuth()
     const next = consent?.kind === "available" ? consent.accounts.find((account) => account.modes.some(paidModeAwaitsAnswer)) : undefined
     if (next && auth && consent && snapshotPosition !== undefined && entry?.isOpen() && providerSettings.showPaidUseQuestion({ ...auth, subscriptionSpendConsent: consent }, snapshotPosition, next, entry, view.returnTo)) return
     if (view.returnTo === "list") navigateToList()
@@ -231,17 +246,17 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
   const localServer = createAuthModalLocalServer(deps)
   const deviceCode = createAuthModalDeviceCodeCopy({ ...deps, view: () => state.view })
   const disconnect = createAuthModalDisconnect({
+    profileId: () => activeAuth()?.profile.id,
     providers: () => state.providers,
     target: () => state.disconnect,
     setTarget: (target) => setState("disconnect", target),
-    disconnect: ({ option, account }) => {
+    disconnect: (target, label) => {
       if (state.view.kind === "provider-settings") subscriptionSpendConsent.close()
-      if (account !== undefined) void accountActions.disconnect(option.id, account.displayLabel, account.instanceId)
-      else void accountActions.disconnect(option.id, option.label)
+      void accountActions.disconnect(target, label)
     },
   })
   const providerModelControls = createAuthModalProviderModelControls({
-    view: () => state.view, profileId: () => deps.auth()?.profile.id, dispatch: deps.appService.dispatch, query: deps.appService.query,
+    view: () => state.view, profileId: () => activeAuth()?.profile.id, dispatch: deps.appService.dispatch, query: deps.appService.query,
     setView: (view) => setState({ view }), closeConsent: subscriptionSpendConsent.close,
     loadModels: modelActions.loadProviderModels,
   })
@@ -250,8 +265,8 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
     consent: subscriptionSpendConsent,
     showToast: deps.showToast,
     openBrowser: deps.openBrowser,
-    profileScopeLabel: profileControls.profileScopeLabel,
-    profileId: () => deps.auth()?.profile.id,
+    profileScopeLabel,
+    profileId: () => activeAuth()?.profile.id,
     scope: profileBaseScope,
     owner: () => entry,
     currentView: () => state.view,
@@ -260,14 +275,14 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
     openAuthModal,
     closeAuthModal,
     returnToList: (originCursor) => setState({ view: { kind: "list" }, cursor: originCursor }),
-    reconnectAccount,
+    reconnectAccount: loginInput.start,
     requestDisconnect: disconnect.request,
-    renameAccount: (option, account) => { setState({ textDraft: account.label ?? "", view: { kind: "rename-input", providerId: option.id, instanceId: account.instanceId, label: account.displayLabel } }); modalInput.prepare() },
-    addAccount: startProviderLogin,
+    renameAccount,
+    addAccount: loginInput.start,
     openModels: providerModelControls.openModels,
     toggleFreeRoutes: providerModelControls.toggleFreeRoutes,
     authFilePath: () => {
-      const auth = deps.auth()
+      const auth = activeAuth()
       if (!auth) throw new Error("Authentication status is unavailable")
       return auth.authFilePath
     },
@@ -291,18 +306,26 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
     entry?.close()
   }
 
-  const reviewNewSubscriptionSpend = providerSettings.reviewNewSubscriptionSpend
+  function renameAccount(option: ProviderOption, account: AuthProviderAccountStatus): void {
+    const profileId = activeAuth()?.profile.id
+    if (profileId === undefined) return
+    setState({ textDraft: account.label ?? "", view: { kind: "rename-input", profileId, providerId: option.id, instanceId: account.instanceId, accountCorrelationId: account.accountCorrelationId, label: account.displayLabel } })
+    modalInput.prepare()
+  }
 
   /** Runs one login in the runtime that serves this session, which owns every
    *  credential write. The request names the profile the modal shows and who
    *  opens the sign-in page. Leaving the attempt (Escape, the left arrow, a
    *  closed modal, a newer attempt) stops the runtime's flow. */
-  async function runLogin(target: { readonly id: CredentialProviderId; readonly label: string }, reconnectInstanceId: string | undefined, apiKey?: string): Promise<void> {
+  async function runLogin(login: ManualLogin, apiKey?: string): Promise<void> {
+    if (!loginCurrent(login)) { navigateToList(); return }
     const attempt = beginAttempt()
+    setState("login", login)
+    const { profileId, providerId, instanceId: reconnectInstanceId, ownerLabel } = login
     const owner = entry
-    const auth = deps.auth()
-    const previousInstanceIds = new Set(auth?.providers.find((provider) => provider.providerId === target.id)?.accounts.map((account) => account.instanceId))
-    const loginTarget = { providerId: target.id, displayName: target.label }
+    const auth = activeAuth()
+    const previousInstanceIds = new Set(auth?.providers.find((provider) => provider.providerId === providerId)?.accounts.map((account) => account.instanceId))
+    const loginTarget = { providerId, displayName: login.label }
     let operationId: string | undefined
     const cancelOperation = (): void => { if (operationId !== undefined) void deps.appService.dispatch({ type: "auth.login.cancel", operationId }).catch(() => {}) }
     attempt.signal.addEventListener("abort", cancelOperation, { once: true })
@@ -313,10 +336,8 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
       return result
     }
     try {
-      const profileId = auth?.profile.id
-      if (profileId === undefined) throw new Error("Auth profile is unavailable")
       let result = adopt(await deps.appService.dispatch({
-        type: "auth.login", providerId: target.id, profileId, ...deps.signInPage.request,
+        type: "auth.login", providerId, profileId, ...deps.signInPage.request,
         ...(reconnectInstanceId === undefined ? {} : { instanceId: reconnectInstanceId }),
         ...(apiKey === undefined ? {} : { apiKey: Redacted.make(apiKey) }),
       }))
@@ -324,10 +345,12 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
       /** Asks the runtime's question before a new account replaces free-plan accounts, and returns the runtime's answer,
        *  or undefined when the person keeps the free-plan account, which ends the login as their choice. */
       const confirmReplace = async (question: AuthOperationConfirmation): Promise<RuntimeAuthLoginResult | undefined> => {
-        if (await loginInput.confirm(attempt.id, attempt.signal, target, question.message)) return adopt(await deps.appService.dispatch({ type: "auth.login.answer", providerId: target.id, operationId: question.operationId, answer: "confirm" }))
+        const replace = await loginInput.confirm(attempt.id, attempt.signal, login, question.message)
+        if (!attemptCurrent(attempt.id) || !loginCurrent(login)) return
+        if (replace) return adopt(await deps.appService.dispatch({ type: "auth.login.answer", providerId, operationId: question.operationId, answer: "confirm" }))
         cancelOperation()
         if (settleAttempt(attempt.id)) {
-          deps.showToast({ message: keptFreePlanMessage(target.label), variant: "info" })
+          deps.showToast({ message: keptFreePlanMessage(login.label), variant: "info" })
           if (owner?.isOpen()) navigateToList()
         }
         return undefined
@@ -343,27 +366,29 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
         if (outcome.kind === "connected") break
         const step = outcome.step
         if (step.kind === "prompt") {
-          const answer = await loginInput.ask(attempt.id, attempt.signal, target, step.prompt)
-          result = adopt(await deps.appService.dispatch({ type: "auth.login.answer", providerId: target.id, operationId: step.operationId, answer }))
+          const answer = await loginInput.ask(attempt.id, attempt.signal, login, step.prompt)
+          if (!attemptCurrent(attempt.id) || !loginCurrent(login)) return
+          result = adopt(await deps.appService.dispatch({ type: "auth.login.answer", providerId, operationId: step.operationId, answer }))
           continue
         }
         if (step.kind === "needs-key") {
           // The runtime says this provider takes a key: ask for it, as selecting the provider does.
-          if (settleAttempt(attempt.id)) apiKeyInput(state.providers.find((option) => option.id === target.id) ?? target, reconnectInstanceId)
+          if (settleAttempt(attempt.id)) loginInput.apiKeyInput(login)
           return
         }
-        if (step.kind !== "device-code" && step.kind !== "browser") throw new Error(`${target.label} answered with an unexpected login step: ${step.kind}`)
+        if (step.kind !== "device-code" && step.kind !== "browser") throw new Error(`${login.label} answered with an unexpected login step: ${step.kind}`)
         let ended: AuthOperationSettlement | AuthOperationConfirmation
         if (step.kind === "device-code") {
-          showDeviceCode(attempt.id, target, step.userCode, step.verificationUri)
+          showDeviceCode(attempt.id, login, step.userCode, step.verificationUri)
           openSignInPage(step.verificationUri)
           ended = await loginSettlement.awaitSettlement(step.operationId, attempt.signal)
         } else {
-          setState({ textDraft: "", view: { kind: "browser-auth", providerId: target.id, label: target.label, url: step.authorizeUri } })
+          setState({ textDraft: "", view: { kind: "browser-auth", providerId, label: login.label, ownerLabel, url: step.authorizeUri } })
           openSignInPage(step.authorizeUri)
           const finished = loginSettlement.awaitSettlement(step.operationId, attempt.signal)
           // The code or address the provider's page shows, for a browser whose callback cannot reach this machine.
           const pasted = loginInput.awaitAnswer(attempt.signal).then(async (input) => {
+            if (!attemptCurrent(attempt.id) || !loginCurrent(login)) return finished
             const completion = await deps.appService.dispatch({ type: "auth.login.complete", operationId: step.operationId, input: Redacted.make(input) })
             if (!completion.ok) throw new Error(completion.error)
             return finished
@@ -377,11 +402,11 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
       }
       if (settlement?.kind === "failed") throw new Error(settlement.message)
       if (!attemptCurrent(attempt.id)) return
-      const review = apiKey === undefined ? await reviewNewSubscriptionSpend(attempt.id, target.id, reconnectInstanceId, previousInstanceIds) : "none"
+      const review = apiKey === undefined ? await providerSettings.reviewNewSubscriptionSpend(attempt.id, login, previousInstanceIds) : "none"
       if (!attemptCurrent(attempt.id)) return
       if (!settleAttempt(attempt.id)) return
-      if (review === "opened") return
-      deps.showToast(apiKey === undefined ? { message: `${target.label} auth active`, variant: "success" } : { message: `${target.label} API key saved`, variant: "success" })
+      if (review === "opened") { setState("login", undefined); return }
+      deps.showToast(apiKey === undefined ? { message: `${login.label} auth active`, variant: "success" } : { message: `${login.label} API key saved`, variant: "success" })
       if (owner?.isOpen()) navigateToList()
     } catch (err) {
       if (!settleAttempt(attempt.id)) return
@@ -389,7 +414,7 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
         deps.showToast({ message: `API key save failed: ${errorMessage(err)}`, variant: "error" })
         return
       }
-      deps.showToast({ message: `${target.label} login failed: ${errorMessage(err)}`, variant: "error", duration: 8000 })
+      deps.showToast({ message: `${login.label} login failed: ${errorMessage(err)}`, variant: "error", duration: 8000 })
       if (owner?.isOpen()) navigateToList()
     }
   }
@@ -404,12 +429,8 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
     }
     if (row?.kind === "profile") {
       if (!profileControls.profileControlsAvailable()) return
-      if (row.profile.availableProfiles.length < 2) return
       setState("cursor", index)
-      const profiles = row.profile.availableProfiles
-      const current = profiles.findIndex((candidate) => candidate.id === row.profile.id)
-      const next = profiles[(Math.max(0, current) + 1) % profiles.length]
-      if (next) void profileControls.selectProfile(next)
+      deps.openProfileSwitcher?.()
       return
     }
     if (row?.kind === "account") {
@@ -441,48 +462,16 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
       return
     }
 
-    startProviderLogin(option)
+    loginInput.start(option)
   }
 
   function appendSelectedSubscription(): boolean {
     if (state.attemptKind === "profile") return false
     const row = authRows()[state.cursor]
     if ((row?.kind !== "provider" && row?.kind !== "account" && row?.kind !== "provider-group") || row.option.kind !== "subscription") return false
-    startProviderLogin(row.option)
+    loginInput.start(row.option)
     return true
   }
-
-  function apiKeyInput(option: Pick<ProviderOption, "id" | "label" | "keyPrefix">, reconnectInstanceId?: string): void {
-    setState({ apiKeyDraft: "", view: { kind: "api-key-input", providerId: option.id, label: option.label, ...(option.keyPrefix === undefined ? {} : { keyPrefix: option.keyPrefix }), ...(reconnectInstanceId === undefined ? {} : { reconnectInstanceId }) } })
-    modalInput.prepare()
-  }
-
-  function startProviderLogin(option: ProviderOption): void {
-    if (option.loginMethod === "api-key") apiKeyInput(option)
-    else startOAuthLogin(option)
-  }
-
-  function reconnectAccount(option: ProviderOption, account: AuthProviderAccountStatus): void {
-    if (option.loginMethod === "api-key") apiKeyInput(option, account.instanceId)
-    else startOAuthLogin(option, account.instanceId)
-  }
-
-  function submitApiKey(): void {
-    const v = state.view
-    if (v.kind !== "api-key-input") return
-    const key = state.apiKeyDraft.trim()
-    if (!key) return
-    if (state.attemptKind !== undefined) return
-    // The row label came from the runtime's live catalog, which names the
-    // provider as the runtime that stores the key knows it.
-    void runLogin({ id: v.providerId, label: v.label }, v.reconnectInstanceId, key)
-  }
-
-  const loginInput = createAuthModalLoginInput({
-    view: () => state.view, text: textDraft, reset: resetInputEditors, attemptCurrent,
-    show: (view, draft) => setState({ view, ...(draft === undefined ? {} : { textDraft: draft }) }),
-    prepare: () => modalInput.prepare(), submitQuestion: (text) => loginQuestion.submit(text),
-  })
 
   /** A page the runtime reported without opening it opens here, where the
    *  person sits; its address stays on screen either way. */
@@ -490,16 +479,11 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
     if (deps.signInPage.opensLocally) void deps.openBrowser(url).catch(() => false)
   }
 
-  function showDeviceCode(attemptId: number, option: { readonly id: CredentialProviderId; readonly label: string }, userCode: string | undefined, url: string): void {
+  function showDeviceCode(attemptId: number, option: ManualLogin, userCode: string | undefined, url: string): void {
     if (!attemptCurrent(attemptId)) return
     resetInputEditors()
-    setState("view", { kind: "device-code", providerId: option.id, label: option.label, url, ...(userCode === undefined ? {} : { userCode }) })
+    setState("view", { kind: "device-code", providerId: option.providerId, label: option.label, ownerLabel: option.ownerLabel, url, ...(userCode === undefined ? {} : { userCode }) })
     if (userCode !== undefined) deviceCode.copyShown(userCode)
-  }
-
-  function startOAuthLogin(option: ProviderOption, reconnectInstanceId?: string): void {
-    resetInputEditors()
-    void runLogin(option, reconnectInstanceId)
   }
 
 
@@ -534,8 +518,7 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
       if (key === "a" && appendSelectedSubscription()) { evt.preventDefault?.(); return true }
       if (key === "r" && row?.kind === "account" && row.option.loginProgram === undefined) {
         evt.preventDefault?.()
-        setState({ textDraft: row.account.label ?? "", view: { kind: "rename-input", providerId: row.option.id, instanceId: row.account.instanceId, label: row.account.displayLabel } })
-        modalInput.prepare()
+        renameAccount(row.option, row.account)
         return true
       }
       if (key !== "d" || !(localServer.requestRemove(row) || disconnect.requestRow(row))) return false
@@ -552,7 +535,7 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
       setState("textDraft", value)
       settingEdits.clearError()
     },
-    submitApiKey,
+    submitApiKey: loginInput.submitApiKey,
     submitTextAnswer: loginInput.submit,
     handleSettingKey: settingEdits.handleKey,
     beginSettingEdit: settingEdits.begin,
@@ -565,7 +548,8 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
     setDeleteConfirmation: (view) => setState("view", reconcile(view)),
     navigateToProfile,
     closeAuthModal,
-    returnToProviderList,
+    returnToProviderList: modelActions.back,
+    handleAccountKey: modelActions.handleAccountKey,
     copyDeviceCode: deviceCode.copyRequested,
     handleListKey,
     handleProviderModelsKey: modelActions.handleKey,
@@ -594,24 +578,27 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
     return state.view.kind === "api-key-input" ? { ...presentation, value: "*".repeat(presentation.value.length) } : presentation
   }
 
-  function openAuthModal(): void {
+  function openAuthModal(nested = false, source?: AuthModalDeps["auth"]): void {
     entry?.close()
     invalidateAttempt()
     resetInputEditors()
     localServer.close()
     batch(() => {
-      setState({ view: { kind: "list" }, disconnect: undefined, apiKeyDraft: "", textDraft: "", profileScope: profileBaseScope().kind === "session" ? "tab" : "defaults", cursor: 0 })
+      setDefaults(() => source)
+      setState({ view: { kind: "list" }, disconnect: undefined, apiKeyDraft: "", textDraft: "", cursor: 0 })
       refreshProviders()
     })
     // The entry's lifecycle cancels the live attempt: a backdrop click or a
     // settings-tree sibling swap detaches this entry without going through
     // closeAuthModal, and a login must not settle into a dismissed modal.
-    entry = deps.modal.replace(deps.renderModal, {
+    const open = nested ? deps.modal.push : deps.modal.replace
+    entry = open(deps.renderModal, {
       onKey: handleKey,
       onPaste: handlePaste,
       onClose: () => {
         finishRename()
         modelActions.stopObserving()
+        setDefaults(undefined)
         resetInputEditors()
         invalidateAttempt()
       },
@@ -628,14 +615,14 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
 
   const { openAuthAccountDetail, openPaidUseQuestion } = providerSettings
   const loginQuestion = createAuthModalLoginQuestion({
-    auth: deps.auth, dispatch: deps.appService.dispatch, showToast: deps.showToast,
+    auth: activeAuth, dispatch: deps.appService.dispatch, showToast: deps.showToast,
     signInPage: deps.signInPage, openSignInPage,
     setView: (view) => setState("view", view),
     prepareInput: () => { setState("textDraft", ""); modalInput.prepare() },
     close: () => { batch(() => { entry?.close() }) },
   })
   function openLoginQuestion(questionId: string, onUndelivered?: () => void): boolean {
-    const question = deps.auth()?.loginQuestions?.find((candidate) => candidate.questionId === questionId)
+    const question = activeAuth()?.loginQuestions?.find((candidate) => candidate.questionId === questionId)
     if (question === undefined) return false
     openAuthModal()
     loginQuestion.open(question, onUndelivered)
@@ -644,12 +631,13 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
   onCleanup(() => { loginQuestion.cancel(); invalidateAttempt(); modelActions.stopObserving() })
 
   createEffect(() => {
-    const published = deps.auth()
-    untrack(() => { refreshProviders(published); loginQuestion.observe(published); loginSettlement.observe(published) })
+    const published = activeAuth()
+    const scope = profileBaseScope()
+    untrack(() => { refreshProviders(published, scope); loginQuestion.observe(published); loginSettlement.observe(published) })
   })
 
   return {
-    profile: () => deps.auth()?.profile,
+    profile: () => activeAuth()?.profile,
     authView: settingEdits.view,
     disconnectConfirmation: disconnect.confirmation, confirmDisconnect: disconnect.confirm, cancelDisconnect: disconnect.cancel,
     localServer: localServer.dialog, confirmLocalRemove: localServer.confirmRemove, closeLocalServer: localServer.cancel,
@@ -658,6 +646,10 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
     authModalCursor: () => state.cursor,
     apiKeyDraft, authInputPresentation,
     openAuthModal, closeAuthModal, finishRename,
+    openAvailableModels: (nested, source) => batch(() => {
+      openAuthModal(nested, source)
+      modelActions.openAvailableModels()
+    }),
     openLoginQuestion, answerLoginQuestion: loginQuestion.answer, answerLoginConfirmation: loginInput.answerConfirmation,
     selectProvider, focusProvider,
     selectProviderModel: modelActions.selectProviderModel,

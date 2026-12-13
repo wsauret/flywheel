@@ -26,7 +26,7 @@ import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/comma
  *  goes looking for them only when something seems off. So they are one list
  *  that answers "what is the state of things", with the row that has a problem
  *  saying so, and the action that fixes it attached to that row. */
-export function StatusSheet(props: { readonly docked?: boolean; readonly onClose?: () => void } = {}) {
+export function StatusSheet(props: { readonly docked?: boolean; readonly onClose?: () => void; readonly onBack?: (() => void) | undefined } = {}) {
   const client = useClient()
   const state = client.state
   const runtime = () => runtimeReading(state().health)
@@ -114,7 +114,8 @@ export function StatusSheet(props: { readonly docked?: boolean; readonly onClose
   }
 
   return (
-    <WorkspaceSurface title={KERNEL_COMMAND_NAMES.status} docked={props.docked} onClose={props.onClose ?? client.closeSheet}>
+    <WorkspaceSurface title={KERNEL_COMMAND_NAMES.status} docked={props.docked} onClose={props.onClose ?? client.closeSheet}
+      tools={<Show when={props.onBack}>{back => <button class="ghost-text" onClick={() => back()()}>Back to Settings</button>}</Show>}>
       <Show when={!facts.loading} fallback={<SheetLoading />}>
         <div class="sheet-section">This chat</div>
         <Show when={state().sessionId} fallback={<SheetRow label="No chat selected" />}>

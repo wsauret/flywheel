@@ -288,7 +288,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
   }
   /** The mark of what a row applies to (PI-INTERACTION-199), from the catalog's one declaration of its scope.
    *  It names the profile as every client does; how it was chosen belongs to the Active profile row. */
-  const scopeMark = (scope: SettingScope) => () => settingScopeMark(scope, deps.auth()?.profile?.displayName)
+  const scopeMark = (scope: SettingScope) => () => settingScopeMark(scope, deps.auth()?.profile.displayName, deps.authProfileSelection.scope().kind)
   const named = <Id extends SettingRowId>(id: Id) => { const row = settingCatalogRow(id); return { id: row.id, label: row.label, description: row.description, scopeMark: scopeMark(row.scope) } }
 
   const simpleRow = (id: keyof typeof SIMPLE_SETTING_DEFINITIONS): SettingsRow => {
@@ -308,19 +308,11 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
 
   const profileOptionId = (id: string): string => `profile:${id}`
   const profileIdFromOptionId = (id: string): string | undefined => id.startsWith("profile:") ? id.slice("profile:".length) : undefined
-  const profileEditDeps = { auth: deps.auth, appService: deps.appService, showToast: deps.showToast }
+  const profileEditDeps = { auth: deps.auth, appService: deps.appService, onWarning: (message: string) => deps.showToast({ message, variant: "warning" }) }
   const profileChoices = () => (deps.auth()?.profile.availableProfiles ?? []).map((profile) => ({
     kind: "choice" as const, id: profileOptionId(profile.id), label: profile.displayName,
   }))
-  const profilePicker = {
-    kind: "single-select",
-    filterable: false,
-    currentId: () => {
-      const id = deps.auth()?.profile.id
-      return id === undefined ? undefined : profileOptionId(id)
-    },
-    unavailableReason: () => deps.auth() ? undefined : AUTH_PROFILE_PENDING,
-  } as const
+  const profilePending = () => deps.auth() ? undefined : AUTH_PROFILE_PENDING
   function renameProfile(optionId: string): void {
     const id = profileIdFromOptionId(optionId)
     const profile = deps.auth()?.profile.availableProfiles.find((available) => available.id === id)
@@ -348,19 +340,19 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
   /** Every Settings entry the terminal shows, by catalog id (ARCH-PROTOCOL-066). */
   const renderers: SettingRenderers<"terminal", SettingsRow> = {
     "auth-profile": () => [{
-      ...profilePicker, ...named("auth-profile"),
+      kind: "picker", ...named("auth-profile"),
       value: () => activeProfileName() ?? "N/A",
-      options: profileChoices,
-      onSelect: (optionId: string) => {
-        const profile = deps.auth()?.profile
-        const id = profileIdFromOptionId(optionId)
-        if (!profile || id === undefined) return
-        const selected = profile.availableProfiles.find((available) => available.id === id)
-        if (selected !== undefined) void deps.authProfileSelection.select(selected.id, selected.displayName)
-      },
+      unavailableReason: profilePending,
+      onActivate: () => { void deps.openSettingsDestination({ kind: "active-profile" }) },
     }],
     "auth-profiles": () => [{
-      ...profilePicker, ...named("auth-profiles"),
+      kind: "single-select", ...named("auth-profiles"),
+      filterable: false,
+      unavailableReason: profilePending,
+      currentId: () => {
+        const id = activeProfileId()
+        return id === undefined ? undefined : profileOptionId(id)
+      },
       value: () => "→",
       options: () => [
         ...profileChoices(),
@@ -395,7 +387,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
         const binding = deps.auth()?.profile.projectBinding
         return binding === undefined ? "sentinel:unbound" : profileOptionId(binding)
       },
-      unavailableReason: () => deps.auth() ? undefined : AUTH_PROFILE_PENDING,
+      unavailableReason: profilePending,
       onSelect: (optionId: string) => {
         const id = profileIdFromOptionId(optionId)
         const displayName = deps.auth()?.profile.availableProfiles.find((available) => available.id === id)?.displayName
@@ -429,6 +421,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     }],
     "git-ai-attribution": () => [gitAiAttributionRow],
     models: () => [{ kind: "navigation", ...named("models"), onActivate: () => { void deps.openSettingsDestination({ kind: "models" }) } }],
+    "available-models": () => [{ kind: "navigation", ...named("available-models"), onActivate: () => { void deps.openSettingsDestination({ kind: "available-models" }) } }],
     authentication: () => [{ kind: "navigation", ...named("authentication"), onActivate: () => { void deps.openSettingsDestination({ kind: "auth" }) } }],
     "allow-training-routes": () => [allowTrainingRoutesRow],
     status: () => [{ kind: "navigation", ...named("status"), onActivate: deps.openStatusModal }],
@@ -594,6 +587,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
         return {
           ...annotated, scopeMark: annotated.scopeMark ?? scopeMark(entry.scope),
           ...("keywords" in entry ? { keywords: entry.keywords } : {}),
+          ...("tokens" in entry ? { tokens: entry.tokens } : {}),
         }
       }))
       const warning = rows.some((row) => row.warning !== undefined)

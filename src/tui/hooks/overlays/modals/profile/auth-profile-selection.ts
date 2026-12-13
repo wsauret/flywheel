@@ -1,17 +1,17 @@
 import type { Accessor } from "solid-js"
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import type { RuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"
-import type { RuntimeAuthProfileScope } from "../../../../../protocol/auth/auth-profile-selection-protocol-types.js"
+import type { RuntimeAuthProfileScope, RuntimeAuthProfileWriteScope } from "../../../../../protocol/auth/auth-profile-selection-protocol-types.js"
 import type { ShellServices } from "../../../state/shell-state.js"
 
 export const AUTH_PROFILE_PENDING = "Auth profiles are unavailable until the runtime publishes its auth view"
 
-export type AuthProfileScopeLabel = "This Tab" | "New Session Defaults"
+export type AuthProfileScopeLabel = "This chat" | "New chats"
 
 export interface AuthProfileSelection {
   scope: () => RuntimeAuthProfileScope
   scopeLabel: () => AuthProfileScopeLabel
-  select: (id: string, displayName: string) => Promise<void>
+  select: (id: string, displayName: string, scope?: RuntimeAuthProfileWriteScope) => Promise<void>
 }
 
 /** Adapts profile selection to the foreground tab or account defaults and owns result feedback. */
@@ -28,12 +28,11 @@ export function createAuthProfileSelection(deps: {
   }
 
   function scopeLabel(): AuthProfileScopeLabel {
-    return scope().kind === "session" ? "This Tab" : "New Session Defaults"
+    return scope().kind === "session" ? "This chat" : "New chats"
   }
 
-  async function select(id: string, displayName: string): Promise<void> {
+  async function select(id: string, displayName: string, selectionScope: RuntimeAuthProfileWriteScope = scope()): Promise<void> {
     try {
-      const selectionScope = scope()
       const selected = await deps.appService.dispatch({ type: "auth.profile.select", scope: selectionScope, id })
       if (selected === undefined) {
         deps.showToast({ message: "Auth profile selection returned no result", variant: "error" })
@@ -44,12 +43,18 @@ export function createAuthProfileSelection(deps: {
         deps.showToast({ message, variant: "error" })
         return
       }
-      await deps.reviewActiveProfile?.()
-      if ("warning" in selected && typeof selected.warning === "string") {
-        deps.showToast({ message: selected.warning, variant: "warning", duration: 8000 })
+      const foreground = deps.foregroundSessionId()
+      const warning = "warning" in selected ? selected.warning : undefined
+      const affectsActive = selectionScope.kind === "defaults"
+        ? foreground === undefined && !warning
+        : foreground === selectionScope.sessionId && !("mirrored" in selected && selected.mirrored === false)
+      if (affectsActive) await deps.reviewActiveProfile?.()
+      if (warning) {
+        deps.showToast({ message: warning, variant: "warning", duration: 8000 })
         return
       }
-      deps.showToast({ message: `Auth profile set to ${displayName}`, variant: "success" })
+      const target = selectionScope.kind === "defaults" ? "New chats" : selectionScope.kind === "session" ? "This chat" : "This chat and new chats"
+      deps.showToast({ message: `${target}: ${displayName}`, variant: "success" })
     } catch (err) {
       deps.showToast({ message: errorMessage(err), variant: "error" })
     }

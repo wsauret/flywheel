@@ -4,24 +4,42 @@ import { useCommandPalette } from "../../../../../../src/tui/hooks/overlays/moda
 import { createModalStack } from "../../../../../../src/tui/components/modal-stack.js"
 import { commandSpecs } from "../../../../../../src/tui/commands/command-catalog.js"
 import { buildCommandDefinitions } from "../../../../../../src/tui/commands/command-definitions.js"
+import { buildCommandCatalog, publishedCommands } from "../../../../../helpers/command-catalog.js"
 
 const TEST_COMMANDS = commandSpecs(buildCommandDefinitions(
   (binding) => binding === "new" ? "ctrl+n" : "ctrl+b",
   [{ id: "bg", title: "Background work", description: "Show the work this chat runs in the background", aliases: ["tasks"] }, { id: "new", title: "New chat", description: "Start a new chat session", aliases: [] }],
 ))
 
-function createPalette(onActivate: (slashText: string) => void = () => {}) {
+function createPalette(onActivate: (slashText: string) => void = () => {}, commands = TEST_COMMANDS) {
   const modals = createModalStack()
   const palette = useCommandPalette({
     modal: modals,
     renderModal: () => "mock-element",
-    commands: () => TEST_COMMANDS,
+    commands: () => commands,
     onActivate,
   })
   return { palette, modals }
 }
 
 describe("useCommandPalette", () => {
+  it("activates the published command by title, task, token or alias with an optional slash", () => {
+    createRoot((dispose) => {
+      const activated: string[] = []
+      const { palette, modals } = createPalette(text => activated.push(text), buildCommandCatalog(() => "", publishedCommands()))
+      for (const [query, command] of [
+        ["Available models", "/available"], ["deselect models", "/available"], ["/Available", "/available"],
+        ["API key", "/auth"], ["credentials", "/auth"], ["/Auth", "/auth"], ["login", "/auth"], ["/LoGiN", "/auth"],
+      ] as const) {
+        palette.openCommandPalette()
+        modals.paste(query)
+        modals.input({ name: "return" })
+        expect(activated.pop(), query).toBe(command)
+      }
+      dispose()
+    })
+  })
+
   it("searching narrows results and closing/reopening restores full list", () => {
     createRoot((dispose) => {
       const { palette, modals } = createPalette()

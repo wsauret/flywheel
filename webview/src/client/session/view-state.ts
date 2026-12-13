@@ -41,6 +41,8 @@ export interface ClientViewState {
   readonly providers: readonly ProviderSummary[]
   /** The auth snapshot behind the providers summary, absent until the first read. */
   readonly authStatus?: RuntimeAuthStatusSnapshotResult
+  /** The effective default for new chats. Never use it as a pending chat's profile. */
+  readonly defaultAuthStatus?: RuntimeAuthStatusSnapshotResult
   /** The built-in commands the runtime publishes, in publication order. */
   readonly builtInCommands: readonly BuiltInCommandDescriptor[]
   readonly offCommands: readonly OffCommandDescriptor[]
@@ -361,6 +363,7 @@ function buildViewState(session: SessionState, lists: SessionSummaryLists, needs
     stage,
     providers: session.providers,
     ...(session.authStatus === undefined ? {} : { authStatus: session.authStatus }),
+    ...(session.defaultAuthStatus === undefined ? {} : { defaultAuthStatus: session.defaultAuthStatus }),
     builtInCommands: session.commands.builtInCommands,
     offCommands: session.commands.offCommands,
     notices: session.notices,

@@ -213,6 +213,7 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
       admit(sessionId, row)
     },
     onReleased: (sessionId) => { admissions.delete(sessionId); git.releaseSession(sessionId) },
+    releaseAuth: toExecutor(async (client, sessionId) => { await client.dispatch({ type: "session_detail.release", sessionId }) }),
   })
   const summaries = createRuntimeSummaryProjection({
     context: { projectRoot: options.directories.projectRoot },
@@ -535,12 +536,11 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
   async function query(request: RuntimeQuery, queryOptions: ProjectQueryOptions = {}): Promise<RuntimeQueryResult<RuntimeQuery>> {
     const { connection } = queryOptions
     if (closing) throw new Error("Project control client is closed")
-    if (request.type === "sessionDetailSnapshot") {
-      return details.snapshot(connection, request.sessionIds, syncCatalog)
+    if (request.type === "sessionDetailSnapshot") return details.snapshot(connection, request.sessionIds, syncCatalog)
+    if (request.type === "authStatusSnapshot" && request.scope.kind === "session") {
+      return details.readAuth(request.scope.sessionId, () => queryRaw(request, queryOptions))
     }
-    if (request.type === "sessionBackgroundWork") {
-      return backgroundFollows.read(connection, request.sessionId, () => queryRaw(request))
-    }
+    if (request.type === "sessionBackgroundWork") return backgroundFollows.read(connection, request.sessionId, () => queryRaw(request))
     if (request.type === "sessionDetail") {
       const result = await queryRaw(request)
       // A caller's detail read can seed the session's catalog row, and the

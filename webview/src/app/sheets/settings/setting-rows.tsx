@@ -1,5 +1,5 @@
 import { Key } from "@solid-primitives/keyed"
-import { createMemo, createSignal, Show, type Accessor, type JSX } from "solid-js"
+import { createMemo, createSignal, Show, untrack, type Accessor, type JSX } from "solid-js"
 
 import type { AuthProviderStatus } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import { formatModuleNumberList, parseModuleNumberList } from "../../../../../src/protocol/client/modules/module-number-list.js"
@@ -10,7 +10,7 @@ import { autoInstallCopy, persistentProcessesCopy } from "../../../../../src/pro
 import { describeUpdateStatus } from "../../../../../src/protocol/client/runtime/copy/update-status-copy.js"
 import type { ModuleProtocolRow, RuntimeModulesView } from "../../../../../src/protocol/runtime/module-protocol-types.js"
 import type { ModuleSettingsRow } from "../../../../../src/protocol/protocol-module.js"
-import { renderSettingEntries, settingCatalogRow, settingSections, settingShortcuts, type InPlaceSettingRowId, type SettingCatalogEntry, type SettingEntryIdOn, type SettingRenderers, type SettingRowId, type SettingScope } from "../../../../../src/protocol/settings/setting-catalog.js"
+import { renderSettingEntries, searchSettings, settingCatalogRow, settingSections, settingShortcuts, type InPlaceSettingRowId, type SettingCatalogEntry, type SettingEntryIdOn, type SettingRenderers, type SettingRowId, type SettingScope, type SettingTopic } from "../../../../../src/protocol/settings/setting-catalog.js"
 import { WRITE_SYNTAX_THEME_OPTIONS } from "../../../../../src/protocol/settings/write-syntax-theme.js"
 import { moduleRows, PROTOCOL_MODULE_DOMAINS } from "../../../../../src/protocol/modules.js"
 import { pageDomainReader } from "../../../client/domains/module-domain-views.js"
@@ -22,7 +22,7 @@ import { moduleSettingId, parseProviderSetting, providerSettingId, settingKeys, 
 import type { ClientContextValue } from "../../client-context.js"
 import { applyCapabilityPreset, presetKeys, presetOptions, WORKFLOWS_MODE_OPTIONS } from "./capability-preset.js"
 import { SettingRow, SheetField, SheetSegment, SheetSwitch } from "../controls.js"
-import { ModuleRowView, SheetRow } from "../sheet.js"
+import { ModuleRowView, ResultTopic, SheetRow } from "../sheet.js"
 
 /** The browser's rendering of the setting catalog (ARCH-PROTOCOL-066).
  *
@@ -78,7 +78,7 @@ export function createSettingRowState(client: ClientContextValue): SettingRowSta
       return configId === undefined ? undefined : settings()?.problems.find((entry) => entry.settingId === configId)?.message
     },
     busy: (row) => client.actions.working(settingRowKey(row)),
-    writing: (action) => client.actions.working(settingKeys(action).write),
+    writing: (action) => client.actions.working(settingKeys(action, settings()).write),
   }
 }
 
@@ -122,14 +122,15 @@ interface ChoiceOption {
 }
 
 interface ChoiceShown extends InPlaceShown {
+  readonly picker?: boolean
   readonly value: string
   readonly options: readonly ChoiceOption[]
 }
 
-/** A value that steps through a list the row does not spell out, such as the auth profiles. */
-interface CycleShown extends InPlaceShown {
+/** A choice that needs its own scope and override review. */
+interface PickerShown extends InPlaceShown {
   readonly text: string
-  readonly step: (direction: 1 | -1) => void
+  readonly open: () => void
 }
 
 /** A number or a list, typed into the row's field. */
@@ -147,10 +148,10 @@ interface FieldShown extends InPlaceShown {
 type InPlaceRowModel =
   | { readonly kind: "switch"; readonly read: () => SwitchShown }
   | { readonly kind: "choice"; readonly read: () => ChoiceShown }
-  | { readonly kind: "cycle"; readonly read: () => CycleShown }
+  | { readonly kind: "picker"; readonly read: () => PickerShown }
   | { readonly kind: "field"; readonly read: () => FieldShown }
 
-function inPlaceControl(row: InPlaceRowModel): JSX.Element {
+function inPlaceControl(row: Exclude<InPlaceRowModel, { kind: "picker" }>): JSX.Element {
   switch (row.kind) {
     case "switch": {
       const { read } = row
@@ -159,11 +160,7 @@ function inPlaceControl(row: InPlaceRowModel): JSX.Element {
     case "choice": {
       const { read } = row
       const option = (value: string) => read().options.find((candidate) => candidate.value === value)
-      return <SheetSegment label={read().label} value={read().value} options={read().options} working={read().working} writing={(value) => option(value)?.writing ?? false} onChange={(value) => option(value)?.select()} />
-    }
-    case "cycle": {
-      const { read } = row
-      return <button class="sheet-field-value" aria-busy={read().working || undefined} onClick={() => read().step(1)}>{read().text}</button>
+      return <SheetSegment picker={read().picker === true} label={read().label} value={read().value} options={read().options} working={read().working} writing={(value) => option(value)?.writing ?? false} onChange={(value) => option(value)?.select()} />
     }
     case "field": {
       const { read } = row
@@ -176,6 +173,10 @@ function inPlaceControl(row: InPlaceRowModel): JSX.Element {
  *  its control on the right. `row` is read once, so a caller passes a model it
  *  built, never a call that builds one per read. */
 function InPlaceSettingView(props: { readonly row: InPlaceRowModel }) {
+  if (props.row.kind === "picker") {
+    const { read } = props.row
+    return <SheetRow label={read().label} mark={read().mark} detail={read().detail} value={read().text} working={read().working} onClick={() => read().open()} />
+  }
   const shown = (): InPlaceShown => props.row.read()
   return <SettingRow label={shown().label} mark={shown().mark} detail={shown().detail} problem={shown().problem}>{inPlaceControl(props.row)}</SettingRow>
 }
@@ -228,8 +229,8 @@ function bindSetting(entry: BrowserEntry, current: PanelSettings) {
       return entry
     case "link":
       return "run" in entry.link
-        ? { kind: "host" as const, id: entry.id, link: entry.link }
-        : { kind: "protocol" as const, id: entry.id, link: entry.link }
+        ? { ...entry, kind: "host" as const, link: entry.link }
+        : { ...entry, kind: "protocol" as const, link: entry.link }
     case "config": {
       const setting = current.moduleSettings.find((candidate) => moduleSettingId(candidate) === entry.id)
       return setting && { ...entry, setting }
@@ -252,8 +253,10 @@ function hasKind<K extends BoundSetting["kind"]>(item: Accessor<BoundSetting>, k
 function browserSettingParts(client: ClientContextValue, state: SettingRowState, current: () => PanelSettings) {
   const named = (id: SettingRowId) => settingCatalogRow(id)
   const profile = () => client.state().authStatus?.auth.profile
-  /** The mark of a row of `scope`, naming the profile whose settings this surface edits. */
-  const mark = (scope: SettingScope) => settingScopeMark(scope, current().profile.displayName)
+  const settings = createMemo(() => client.state().settings)
+  const profileName = createMemo(() => settings()?.profile.displayName)
+  const target = createMemo(() => client.state().sessionId ? "session" : "defaults")
+  const mark = (scope: SettingScope) => settingScopeMark(scope, profileName(), target())
 
   /** One module's configuration row. */
   const moduleSettingModel = (setting: () => PanelModuleSetting, scope: SettingScope): InPlaceRowModel => {
@@ -323,11 +326,23 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
 
   /** Every catalog row the browser changes in place. */
   const models = {
-    "auth-profile": { kind: "cycle", read: () => ({ ...shownFor("auth-profile", "profile"), text: current().profile.displayName, step: (direction) => { void state.apply({ kind: "cycle-profile", direction }) } }) },
+    "auth-profile": { kind: "picker", read: () => ({
+      ...shownFor("auth-profile", "profile"),
+      text: current().profile.displayName,
+      open: () => client.openSheet("profiles", { kind: "pick-profile" }),
+    }) },
     "project-profile": { kind: "choice", read: () => {
       const shown = profile()
       const option = (id: string, label: string) => choice(id, label, { kind: "set-project-profile", profileId: id === "" ? undefined : id })
-      return { ...shownFor("project-profile", "project-profile"), value: shown?.projectBinding ?? "", options: [option("", "None"), ...(shown?.availableProfiles ?? []).map((available) => option(available.id, available.displayName))] }
+      const detail = shown?.source === "environment"
+        ? `The environment enforces ${shown.displayName}. This binding applies only when that override is removed.`
+        : undefined
+      return {
+        ...shownFor("project-profile", "project-profile", detail),
+        picker: true,
+        value: shown?.projectBinding ?? "",
+        options: [option("", "None"), ...(shown?.availableProfiles ?? []).map(available => option(available.id, available.displayName))],
+      }
     } },
     "show-build": { kind: "switch", read: () => ({ ...shownFor("show-build", "show-build"), on: current().showBuild, disabled: false, set: (on) => { void state.apply({ kind: "set-show-build", on }) } }) },
     "git-ai-attribution": { kind: "switch", read: () => {
@@ -387,6 +402,7 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
     "show-build": inPlace("show-build"),
     "git-ai-attribution": inPlace("git-ai-attribution"),
     models: () => [<SheetRow label={named("models").label} mark={mark(named("models").scope)} detail={named("models").description} value={current().seatModel} onClick={() => client.openSheet("models")} />],
+    "available-models": entry => [<SheetRow label={entry.label} mark={mark(entry.scope)} detail={entry.description} onClick={() => client.openSheet("provider-models")} />],
     authentication: () => [<SheetRow label={named("authentication").label} mark={mark(named("authentication").scope)} detail={named("authentication").description} onClick={() => client.openSheet("providers")} />],
     "auth-profiles": () => [<SheetRow label={named("auth-profiles").label} mark={mark(named("auth-profiles").scope)} detail={named("auth-profiles").description} value={current().profile.displayName} onClick={() => client.openSheet("profiles")} />],
     "allow-training-routes": inPlace("allow-training-routes"),
@@ -406,12 +422,20 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
     sessions: () => [<SheetRow label={named("sessions").label} mark={mark(named("sessions").scope)} detail={named("sessions").description} value={`${client.state().sessions.length}`} onClick={() => client.openSheet("sessions")} />],
     "reset-defaults": () => [
       <SheetRow label={named("reset-defaults").label} mark={mark(named("reset-defaults").scope)} detail={named("reset-defaults").description} tone="warn" onClick={() => {
+        const { profileId, profile: owner } = current()
         void client.confirm({
           title: "Reset settings to their defaults?",
-          detail: `Theme, thinking, Write syntax theme, diff colours, terminal rendering, desktop notifications, the web provider, compaction, enabled module settings, and the ${current().profile.displayName} profile's provider settings return to their defaults. Capabilities, models, and accounts are not touched.`,
+          detail: `Theme, thinking, Write syntax theme, diff colours, terminal rendering, desktop notifications, the web provider, compaction, enabled module settings, and the ${owner.displayName} profile's provider settings return to their defaults. Capabilities, models, and accounts are not touched.`,
           confirmLabel: "Reset",
           destructive: true,
-        }).then((confirmed) => { if (confirmed) void state.apply({ kind: "reset-defaults" }) })
+        }).then((confirmed) => {
+          if (!confirmed) return
+          if (client.state().settings?.profileId !== profileId) {
+            client.report("warning", "The profile changed. Nothing was reset. Check the active profile and try again.")
+            return
+          }
+          void state.apply({ kind: "reset-defaults" })
+        })
       }} />,
       <Show when={state.problem("reset")}>{(message) => <div class="sheet-problem">{message()}</div>}</Show>,
     ],
@@ -427,14 +451,20 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
     if (hasKind(item, "provider")) return providerSettingModel(() => item().setting, item().scope, item().profileId)
     return undefined
   }
-  return { renderers, models, awaitsRuntime, moduleModel }
+  return { renderers, models, awaitsRuntime, moduleModel, mark }
 }
 
 /** The id of every catalog row the browser changes in place. */
 type BrowserInPlaceRowId = Extract<SettingEntryIdOn<"browser">, InPlaceSettingRowId>
 
 /** Capabilities shows the switch subset of Settings, in the same task order. */
-export function SettingTopics(props: { readonly client: ClientContextValue; readonly current: Accessor<PanelSettings>; readonly capabilitiesOnly?: boolean }) {
+export function SettingTopics(props: {
+  readonly client: ClientContextValue
+  readonly current: Accessor<PanelSettings>
+} & (
+  | { readonly capabilitiesOnly: true }
+  | { readonly capabilitiesOnly?: false; readonly query: string; readonly topic: SettingTopic | undefined; readonly select: (topic: SettingTopic) => void; readonly topicRef: (topic: SettingTopic, element: HTMLElement) => void }
+)) {
   const { client, current } = props
   const parts = browserSettingParts(client, createSettingRowState(client), current)
   // A frame rebuilds the domain map even when only the transcript changed.
@@ -454,15 +484,16 @@ export function SettingTopics(props: { readonly client: ClientContextValue; read
   })
   const sections = createMemo(() => {
     const settings = current()
-    return layout().map(({ title, entries }) => ({
+    return layout().map(({ title, description, entries }) => ({
       title,
+      description,
       entries: entries.flatMap((entry) => {
         if (props.capabilitiesOnly && entry.kind !== "switch" && entry.id !== "workflow-mode" && entry.id !== "capability-preset") return []
         if (entry.kind === "row" && parts.awaitsRuntime(entry.id)) return []
         const item = bindSetting(entry, settings)
         return item ? [item] : []
       }),
-    })).filter((section) => section.entries.length > 0)
+    })).filter((section) => !props.capabilitiesOnly || section.entries.length > 0)
   })
   const hasWarning = (entries: readonly BoundSetting[]) => entries.some((entry) => {
     const id = entry.kind === "config" ? moduleConfigId(entry.setting)
@@ -476,17 +507,46 @@ export function SettingTopics(props: { readonly client: ClientContextValue; read
     const model = parts.moduleModel(item)
     return model && <InPlaceSettingView row={model} />
   }
+  const index = () => !props.capabilitiesOnly && !props.query && !props.topic
+  const ranked = createMemo(() => !props.capabilitiesOnly && props.query !== "" && props.query !== "/")
+  const rows = createMemo((): readonly BoundSetting[] => {
+    if (props.capabilitiesOnly) return sections().flatMap(section => section.entries)
+    if (!props.query) return sections().find(section => section.title === props.topic)?.entries ?? []
+    const searchable = sections().flatMap(section => section.entries.map(entry => ({
+      ...entry, scopeMark: parts.mark(entry.scope),
+    })))
+    return searchSettings(searchable, props.query)
+  })
   return (
     <>
       <Show when={current().capabilities.error}>{(problem) => <div class="sheet-problem">{problem()}</div>}</Show>
-      <Key each={sections()} by="title">
-        {(section) => (
-          <>
-            <div class={hasWarning(section().entries) ? "sheet-section tone-warn" : "sheet-section"}>{section().title}</div>
-            <Key each={section().entries} by={(item) => item.kind === "provider" ? JSON.stringify([item.profileId, item.id]) : item.id}>{render}</Key>
+      <Show when={index()}>
+        <Key each={sections()} by="title">
+          {section => <SheetRow
+            label={section().title}
+            detail={section().description}
+            tone={hasWarning(section().entries) ? "warn" : undefined}
+            value={hasWarning(section().entries) ? "Check settings" : undefined}
+            rowRef={element => { if (!props.capabilitiesOnly) props.topicRef(section().title, element) }}
+            onClick={() => { if (!props.capabilitiesOnly) props.select(section().title) }}
+          />}
+        </Key>
+      </Show>
+      <Key each={rows()} by={(item) => item.kind === "provider" ? JSON.stringify([item.profileId, item.id]) : item.id}>
+        {(item, position) => {
+          const warning = () => hasWarning(sections().find(section => section.title === item().topic)?.entries ?? [])
+          const topic = () => <Show when={ranked()}>
+            <span class={hasWarning([item()]) ? "sheet-row-topic tone-warn" : "sheet-row-topic"}>{item().topic}</span>
+          </Show>
+          return <>
+            <Show when={!ranked() && item().topic !== rows()[position() - 1]?.topic}>
+              <div class={warning() ? "sheet-section tone-warn" : "sheet-section"}>{item().topic}</div>
+            </Show>
+            <ResultTopic.Provider value={topic}>{untrack(() => render(item))}</ResultTopic.Provider>
           </>
-        )}
+        }}
       </Key>
+      <Show when={!index() && !rows().length}><div class="sheet-empty">No settings match.</div></Show>
     </>
   )
 }
@@ -494,6 +554,9 @@ export function SettingTopics(props: { readonly client: ClientContextValue; read
 /** One row that changes its value in place, as a command surface lists it. */
 export interface InPlaceSettingRow {
   readonly id: string
+  readonly topic: string
+  readonly keywords?: string
+  readonly tokens?: readonly string[]
   readonly model: InPlaceRowModel
 }
 
@@ -503,10 +566,10 @@ export function createInPlaceSettingRows(client: ClientContextValue, state: Sett
   return () => {
     const settings = current()
     return settingShortcuts(settings.capabilities.modules).flatMap((entry): InPlaceSettingRow[] => {
-      if (entry.kind === "row") return parts.awaitsRuntime(entry.id) ? [] : [{ id: entry.id, model: parts.models[entry.id] }]
+      if (entry.kind === "row") return parts.awaitsRuntime(entry.id) ? [] : [{ ...entry, model: parts.models[entry.id] }]
       const item = bindSetting(entry, settings)
       const model = item && parts.moduleModel(() => item)
-      return model ? [{ id: entry.id, model }] : []
+      return model ? [{ id: entry.id, topic: entry.topic, model }] : []
     })
   }
 }

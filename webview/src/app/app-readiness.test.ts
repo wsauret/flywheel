@@ -23,6 +23,71 @@ type Mounted = ReturnType<typeof fixture.mountAppReadiness>
 const find = (mounted: Mounted, name: string) => mounted.elements().find(node => String(node.properties.class).split(" ").includes(name))
 const settle = async () => { for (let turn = 0; turn < 12; turn++) await Promise.resolve() }
 
+test("Back from an account destination retains the Settings result, query and scroll owner", async () => {
+  const mounted = fixture.mountAppReadiness({ phone: true, chat: true })
+  try {
+    await settle()
+    mounted.command({ type: "openSheet", sheet: "settings" })
+    const search = find(mounted, "sheet-search")
+    const body = find(mounted, "sheet-body")
+    assert.ok(search && body)
+    const change = search.properties.onInput
+    assert.ok(typeof change === "function")
+    change({ currentTarget: { value: "/Auth" } })
+    const button = (label: string) => mounted.elements().find(node => node.tag === "button" && mounted.textOf(node).startsWith(label))
+    const result = button("Authentication")
+    const open = result?.properties.onClick
+    assert.ok(result && typeof open === "function")
+    body.scrollTop = 53
+    open()
+    const back = button("Back to Settings")?.properties.onClick
+    assert.ok(typeof back === "function")
+    assert.ok(mounted.elements().includes(result))
+    back()
+    assert.equal(button("Back to Settings"), undefined)
+    assert.ok(button("Authentication") === result)
+    assert.ok(find(mounted, "sheet-search") === search)
+    assert.equal(search.properties.value, "/Auth")
+    assert.equal(body.scrollTop, 53)
+  } finally { mounted.dispose() }
+})
+
+test("Back from docked Status restores the same Settings result and scroll position", async () => {
+  const mounted = fixture.mountAppReadiness()
+  try {
+    await settle()
+    mounted.layout()
+    mounted.command({ type: "openSheet", sheet: "settings" })
+    const search = find(mounted, "sheet-search")
+    const body = find(mounted, "sheet-body")
+    const change = search?.properties.onInput
+    assert.ok(search && body && typeof change === "function")
+    const scroll = body.properties.onScroll
+    assert.ok(typeof scroll === "function")
+    body.scrollTop = 15
+    scroll()
+    change({ currentTarget: { value: "status" } })
+    const button = (label: string) => mounted.elements().find(node => node.tag === "button" && mounted.textOf(node).startsWith(label))
+    const result = button("Status")
+    const open = result?.properties.onClick
+    assert.ok(result && typeof open === "function")
+    body.scrollTop = 40
+    scroll()
+    open()
+    assert.ok(find(mounted, "workspace-panel"))
+    assert.ok(mounted.elements().includes(result))
+    const back = button("Back to Settings")?.properties.onClick
+    assert.ok(typeof back === "function")
+    back()
+    assert.equal(find(mounted, "workspace-panel"), undefined)
+    assert.ok(button("Status") === result)
+    assert.equal(search.properties.value, "status")
+    assert.equal(body.scrollTop, 40)
+    change({ currentTarget: { value: "" } })
+    assert.equal(body.scrollTop, 15)
+  } finally { mounted.dispose() }
+})
+
 test("App keeps the wide navigation and selected workspace through expiry of the last provider", async () => {
   const mounted = fixture.mountAppReadiness()
   try {
@@ -134,7 +199,7 @@ test("App keeps the phone list, screen transform, filter and focus through offli
   } finally { mounted.dispose() }
 })
 
-test("App holds a known project's focused composer through runtime takeover", async () => {
+test("The phone can submit to a loaded chat without presence, but holds the draft without a provider", async () => {
   const mounted = fixture.mountAppReadiness({ phone: true, chat: true })
   try {
     await settle()
@@ -156,6 +221,10 @@ test("App holds a known project's focused composer through runtime takeover", as
     assert.equal(find(mounted, "pane")?.properties.inert, false)
     assert.equal(editor.ownerDocument.activeElement, editor)
     assert.equal(find(mounted, "composer-send"), send)
+    assert.notEqual(send.properties["aria-disabled"], true)
+    assert.equal(editor.properties.value, "Keep this draft")
+    mounted.publish("none")
+    await settle()
     assert.equal(send.properties["aria-disabled"], true)
     const click = send.properties.onClick
     if (typeof click === "function") click()
@@ -163,13 +232,26 @@ test("App holds a known project's focused composer through runtime takeover", as
     if (typeof keydown === "function") keydown({ key: "Enter", preventDefault() {}, isComposing: false })
     assert.equal(editor.properties.value, "Keep this draft")
     assert.deepEqual(mounted.sent(), [])
-    mounted.presence("live")
+    mounted.publish("usable")
     await settle()
     assert.notEqual(send.properties["aria-disabled"], true)
     if (typeof click === "function") click()
     await settle()
     assert.deepEqual(mounted.sent(), ["Keep this draft"])
     assert.equal(editor.properties.value, "")
+    mounted.presence("dormant")
+    mounted.health({ kind: "faulted", since: 1 })
+    if (typeof input === "function") input({ currentTarget: { value: "Next", selectionStart: 4, style: {}, scrollHeight: 20 } })
+    if (typeof keydown === "function") keydown({ key: "Enter", preventDefault() {}, isComposing: false })
+    await settle()
+    assert.deepEqual(mounted.sent(), ["Keep this draft", "Next"])
+    assert.equal(editor.properties.value, "")
+    mounted.presence("live")
+    mounted.health({ kind: "healthy" })
+    await settle()
+    assert.equal(find(mounted, "composer-send"), send)
+    assert.equal(editor.ownerDocument.activeElement, editor)
+    assert.deepEqual(mounted.sent(), ["Keep this draft", "Next"])
   } finally { mounted.dispose() }
 })
 

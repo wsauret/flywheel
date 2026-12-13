@@ -712,15 +712,19 @@ Each settings control shows the saved value, and while a change is being saved t
 
 ## PI-INTERACTION-199: Settings show what each setting applies to
 
-Each setting applies to all of the person's projects, to the current project only, or to one auth profile. Settings on every client marks each setting that applies to the current project or to one profile, and names that profile. A setting without a mark applies to all projects. Changing a setting changes only what it applies to.
+Settings marks changes to this chat, new chats, both, this project or one named auth profile. Unmarked settings apply to all projects. A change affects only its stated scope.
 
 ## PI-INTERACTION-204: Settings groups controls by task
 
-Settings groups controls and destinations by task in the same topic order on every client. Each setting has one home. In the terminal, Settings opens on the topic list. Selecting a topic shows its controls and destinations.
+Settings groups controls and destinations by task in the same topic order on every client. Each setting has one home. Settings opens on the topic list. Selecting a topic shows its controls and destinations.
 
-## PI-INTERACTION-205: Terminal Settings search reaches controls directly
+## PI-INTERACTION-205: Settings search reaches controls directly
 
-Terminal Settings search returns controls and destinations across topics, with their topic and scope. Names rank ahead of descriptions. People can also search by task, topic, or displayed scope.
+Settings search on every client returns controls and destinations across topics, with their topic and scope. Names rank ahead of descriptions. People can also search by task, topic, or displayed scope.
+
+## PI-INTERACTION-206: Commands keep the same spelling in search and on submission
+
+Command and Settings searches accept command names and aliases with or without a leading slash. Command tokens ignore letter case. Arguments keep their spelling.
 
 ## PI-INTERACTION-068: A launch opens the nearest established project
 

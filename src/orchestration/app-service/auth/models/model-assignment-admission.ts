@@ -3,6 +3,7 @@ import type { AsyncEventWriter, AsyncEventStateReadSurface } from "../../../../i
 import type { KeyResolver } from "../../../../infra/providers/auth/resolve-key.js"
 import { authDir } from "../../../../infra/platform/files/paths.js"
 import type { ModelAssignmentRow, RuntimeGlobalDefaultRolesResult, RuntimeModelAssignmentScope, RuntimeModelAssignmentWriteScope, RuntimeSessionModelPlanQuery, RuntimeSessionModelPlanResult } from "../../../../protocol/auth/model-assignment-protocol-types.js"
+import { modelScopeRestriction } from "../../../../protocol/client/format.js"
 import { canonicalModelId } from "../../../../infra/providers/model-id.js"
 import { TRAINING_ROUTES_REQUIRED } from "../../../../protocol/auth/provider-model-preference-protocol-types.js"
 import type { RuntimeConfigOwner } from "../../../config/runtime-config-owner.js"
@@ -205,6 +206,11 @@ export interface ServingModelAssignmentService extends AdmittedModelAssignmentSe
 /** Binds model-assignment reads and writes to one admitted auth profile. */
 export function createAdmittedModelAssignmentService(deps: ModelAssignmentAdmissionDeps): ServingModelAssignmentService {
   const admissionStorage = new AsyncLocalStorage<ModelAssignmentAdmission>()
+  const currentAdmission = () => {
+    const admission = admissionStorage.getStore()
+    if (!admission) throw new Error("model assignment profile has not been admitted")
+    return admission
+  }
   const service = createRuntimeModelAssignmentService({
     roleCaptureStore: deps.manager,
     sessionStore: deps.sessionStore,
@@ -215,15 +221,17 @@ export function createAdmittedModelAssignmentService(deps: ModelAssignmentAdmiss
     moduleSelection: deps.moduleSelection,
     config: () => deps.runtimeConfig.snapshot().config,
     refreshConfig: async () => (await deps.runtimeConfig.refresh()).config,
+    admitCompoundWrite: () => {
+      const restriction = modelScopeRestriction(false, currentAdmission().profile.effectiveId, deps.activeProfileId())
+      if (restriction) throw new Error(restriction)
+    },
     prepareModelEligibility: () => {
-      const admission = admissionStorage.getStore()
-      if (!admission) throw new Error("model assignment profile has not been admitted")
+      const admission = currentAdmission()
       if (admission.modelAssignmentEligibility !== undefined) return Promise.resolve()
       return deps.prepareEligibility(admission.profile.effectiveId)
     },
     configDepsForScope: () => {
-      const admission = admissionStorage.getStore()
-      if (!admission) throw new Error("model assignment profile has not been admitted")
+      const admission = currentAdmission()
       const profileId = admission.profile.effectiveId
       const state = admission.modelAssignmentEligibility ?? deps.eligibilityState(profileId)
       const ranks = new Map(accessProviderRegistry(deps.moduleSelection()).selection.definitions.map((definition) => [definition.id, definition.rank]))

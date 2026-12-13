@@ -3,14 +3,13 @@ import { Key } from "@solid-primitives/keyed"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type Accessor } from "solid-js"
 
 import type { RuntimeAuthLoginResult } from "../../../../../src/protocol/auth/auth-login-protocol-types.js"
-import type { AuthProviderStatus, RuntimeAuthLoginQuestion } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
+import type { AuthProviderAccountStatus, AuthProviderStatus, RuntimeAuthLoginQuestion, RuntimeAuthProfileView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import { awaitsSettlement, initialLoginStep, keptFreePlanMessage, loginConfirmation, loginOutcome, loginSettlement, REPLACING_FREE_PLAN, type LoginStep, type LoginTarget } from "../../../../../src/protocol/client/auth-login.js"
 import { actionKey } from "../../../client/action-key.js"
 import { describeFailure } from "../../../client/format/failure-message.js"
-import { buildProviderViewState, createProviderConsentMutation } from "./provider-view-model.js"
-import type { SheetFocus } from "../../../../../src/protocol/client/host/host-contract.js"
-import { BROWSER_LOGIN_COPY, LOGIN_QUESTION_COPY, PAID_USE_SETTINGS_LOAD_FAILURE } from "../../../../../src/protocol/client/auth/provider-account-copy.js"
-import { useClient } from "../../client-context.js"
+import { buildProviderViewState, createProviderConsentMutation, providerSheetSource } from "./provider-view-model.js"
+import { BROWSER_LOGIN_COPY, LOGIN_QUESTION_COPY, PAID_USE_SETTINGS_LOAD_FAILURE, providerModelChoices } from "../../../../../src/protocol/client/auth/provider-account-copy.js"
+import { useClient, type WebSheetFocus } from "../../client-context.js"
 import { Sheet, SheetEmpty, SheetLoading, SheetRow } from "../sheet.js"
 import { SheetField } from "../controls.js"
 import { LocalServerPanel } from "./local-server-panel.js"
@@ -30,6 +29,21 @@ import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/comma
 /** Why an unanswered paid mode is highlighted: it is off, and only the person can turn it on (PI-MODEL-018, PI-MODEL-050). */
 const PAID_USE_PENDING_NOTE = "Off. Flywheel keeps paid use off until you tick this box."
 
+interface ManualLogin {
+  readonly profile: RuntimeAuthProfileView
+  readonly provider: AuthProviderStatus
+  readonly account?: AuthProviderAccountStatus
+}
+
+interface RecoveryLogin {
+  readonly questionId: string
+  readonly provider: LoginTarget
+  readonly account: Pick<AuthProviderAccountStatus, "instanceId">
+  operationId?: string
+}
+
+type LoginOwner = ManualLogin | RecoveryLogin
+
 const REFUSALS = {
   stale: "Provider settings changed. Review the current account and try again.",
   contention: "Another update is in progress. Try again.",
@@ -39,10 +53,10 @@ const REFUSALS = {
 
 /** Delivers each explicit sheet request once. Focus and authentication remain separate actions. */
 export function observeProviderSheetFocus(
-  focus: Accessor<SheetFocus | undefined>,
+  focus: Accessor<WebSheetFocus | undefined>,
   focusProvider: (providerId: string) => void,
   connectProvider: (providerId: string) => void,
-  reviewPaidUse: (intent: Extract<SheetFocus, { readonly kind: "review-paid-use" }>) => void,
+  reviewPaidUse: (intent: Extract<WebSheetFocus, { readonly kind: "review-paid-use" }>) => void,
   reconnectAccount: (question: RuntimeAuthLoginQuestion) => void,
 ): void {
   createEffect(on(focus, (intent) => {
@@ -55,25 +69,40 @@ export function observeProviderSheetFocus(
 
 export function ProvidersSheet() {
   const client = useClient()
-  const snapshot = () => client.state().authStatus
+  const source = () => providerSheetSource(client)
+  const snapshot = createMemo(() => source().snapshot)
   const auth = () => snapshot()?.auth
+  const choices = createMemo(() => providerModelChoices(auth()?.providers ?? []))
+  const modelsButton = (providerId: string, accountId?: string) => {
+    const choice = () => choices().find(({ target }) => target.providerId === providerId &&
+      (target.kind === "singleton" ? accountId === undefined : target.accountCorrelationId === accountId))
+    return <Show when={choice()}>{current => (
+      <button type="button" class="ghost-text" disabled={busy()} onClick={() => {
+        const profileId = auth()?.profile.id
+        if (profileId !== undefined) client.openSheet("provider-models", { kind: "provider-models", scope: source().scope, profileId, target: current().target })
+      }}>{KERNEL_COMMAND_NAMES.available}</button>
+    )}</Show>
+  }
   const view = createMemo(() => {
     const current = auth()
     return current === undefined ? undefined : buildProviderViewState(current)
   })
-  const [step, setStep] = createSignal<LoginStep | undefined>(undefined)
+  const [flow, setFlow] = createSignal<{ owner: LoginOwner; step: LoginStep }>()
+  const step = () => flow()?.step
+  const manual = () => {
+    const owner = flow()?.owner
+    return owner && "profile" in owner ? owner : undefined
+  }
   // Add local server is a step of its own: it shows in place of the list, as a login step does.
   const [addingLocal, setAddingLocal] = createSignal(false)
   // The panel reports while the runtime checks a server: that add cannot be stopped, so Cancel waits for it.
   const [checkingLocal, setCheckingLocal] = createSignal(false)
-  let automatic: { readonly questionId: string; operationId?: string } | undefined
   // The latest login this sheet started. A later one replaces it, so an older answer that arrives late changes nothing.
   let attempts = 0
   let disposed = false
   const cancelAutomatic = (): void => {
-    const attempt = automatic
-    automatic = undefined
-    if (attempt) void client.connection.dispatch({ type: "auth.login.cancel", loginQuestionId: attempt.questionId, ...(attempt.operationId === undefined ? {} : { operationId: attempt.operationId }) }).catch(() => undefined)
+    const attempt = flow()?.owner
+    if (attempt && "questionId" in attempt) void client.connection.dispatch({ type: "auth.login.cancel", loginQuestionId: attempt.questionId, ...(attempt.operationId === undefined ? {} : { operationId: attempt.operationId }) }).catch(() => undefined)
   }
   onCleanup(() => { disposed = true; cancelAutomatic() })
   // A sign-in holds every account control until it settles: its steps answer
@@ -103,8 +132,12 @@ export function ProvidersSheet() {
     })
   }
 
+  const readyFocus = createMemo(() => {
+    const intent = client.sheetFocus()
+    return intent?.kind === "review-paid-use" && !snapshot() ? undefined : intent
+  })
   observeProviderSheetFocus(
-    client.sheetFocus,
+    readyFocus,
     (providerId) => focusElement(providerElements.get(providerId)),
     (providerId) => {
       const provider = providerOf(providerId)
@@ -112,14 +145,17 @@ export function ProvidersSheet() {
     },
     (intent) => {
       const target = paidUseElements.get(paidUseElementKey(intent.providerId, intent.accountCorrelationId, intent.envelopeId))
-      focusElement(target ?? providerElements.get(intent.providerId))
+      if (target) focusElement(target)
+      else client.report("warning", "This paid-use review is no longer available. Check the current accounts and paid modes.")
     },
     (question) => {
       cancelAutomatic()
-      const attempt = { questionId: question.questionId }
-      automatic = attempt
       // The answer goes out at once, beside any manual login still starting, which it replaces.
-      void signIn({ providerId: question.providerId, displayName: question.providerDisplayName, lead: LOGIN_QUESTION_COPY.lead(question) }, question.instanceId, undefined, attempt)
+      void signIn({
+        questionId: question.questionId,
+        provider: { providerId: question.providerId, displayName: question.providerDisplayName, lead: LOGIN_QUESTION_COPY.lead(question) },
+        account: question,
+      })
     },
   )
 
@@ -131,43 +167,56 @@ export function ProvidersSheet() {
     if (settlement === undefined) {
       // After the person signed in, the runtime may ask before it stores the account.
       const question = current.kind === "confirm" ? undefined : loginConfirmation(auth(), current.provider, current.operationId)
-      if (question !== undefined) setStep(question)
+      if (question !== undefined) setFlow({ owner: flow()!.owner, step: question })
       return
     }
-    automatic = undefined
-    setStep(undefined)
+    setFlow(undefined)
     if (settlement.kind === "completed") client.report("info", `Connected to ${current.provider.displayName}.`)
     else if (settlement.refused === true) client.report("warning", `Flywheel could not connect ${current.provider.displayName}: ${settlement.message}`)
     else client.report("warning", `Flywheel could not connect ${current.provider.displayName}: ${settlement.message.replace(/\.$/u, "")}. Log in again.`)
   }))
 
-  async function begin(provider: AuthProviderStatus): Promise<void> {
+  createEffect(on([snapshot, () => source().changed], ([current, changed]) => {
+    const owner = manual()
+    if (!owner || (!current && !changed)) return
+    const provider = providerOf(owner.provider.providerId)
+    const stillPresent = (account: AuthProviderAccountStatus) => provider?.accounts.some(
+      candidate => candidate.instanceId === account.instanceId && candidate.accountCorrelationId === account.accountCorrelationId,
+    )
+    const accountsMatch = owner.account ? stillPresent(owner.account)
+      : step()?.kind !== "choose-account" || owner.provider.accounts.every(stillPresent)
+    if (current?.auth.profile.id === owner.profile.id && provider && accountsMatch) return
+    cancel()
+    client.report("warning", "The profile or account changed. Reopen the login to continue.")
+  }))
+
+  async function begin(provider: AuthProviderStatus, account?: AuthProviderAccountStatus): Promise<void> {
+    const profile = auth()?.profile
+    if (!profile) return
     cancelAutomatic()
     attempts++
+    if (account) return login({ profile, provider, account })
     const first = initialLoginStep(provider)
     if (first.kind === "choose-account") {
-      setStep(first)
+      setFlow({ owner: { profile, provider }, step: first })
       return
     }
-    await login(provider, first.kind === "working" ? first.instanceId : undefined)
+    await login({ profile, provider, ...(first.instanceId === undefined ? {} : { account: provider.accounts[0]! }) })
   }
 
-  async function login(provider: LoginTarget, instanceId: string | undefined, apiKey?: string): Promise<void> {
-    await client.actions.run(loginKey, () => signIn(provider, instanceId, apiKey))
+  async function login(owner: ManualLogin, apiKey?: string): Promise<void> {
+    await client.actions.run(loginKey, () => signIn(owner, apiKey))
   }
 
-  function signIn(provider: LoginTarget, instanceId: string | undefined, apiKey: string | undefined, recovery?: { readonly questionId: string; operationId?: string }): Promise<void> {
-    const attempt = ++attempts
-    const superseded = (): boolean => disposed || attempt !== attempts
-    setStep({ kind: "working", provider, ...(instanceId === undefined ? {} : { instanceId }) })
-    // An account question names its own profile; any other login writes the profile this sheet shows.
-    const profileId = recovery === undefined ? auth()?.profile.id : undefined
-    return settleStep(provider, instanceId, superseded, recovery, () => client.connection.dispatch({
+  function signIn(owner: LoginOwner, apiKey?: string): Promise<void> {
+    const { provider } = owner
+    const instanceId = owner.account?.instanceId
+    setFlow({ owner, step: { kind: "working", provider, ...(instanceId === undefined ? {} : { instanceId }) } })
+    return settleStep(owner, () => client.connection.dispatch({
       type: "auth.login",
       providerId: provider.providerId,
       ...(instanceId === undefined ? {} : { instanceId }),
-      ...(recovery === undefined ? {} : { loginQuestionId: recovery.questionId }),
-      ...(profileId === undefined ? {} : { profileId }),
+      ...("questionId" in owner ? { loginQuestionId: owner.questionId } : { profileId: owner.profile.id }),
       // Redacted from the first moment the client holds it as a value: the
       // wire codec unwraps at encode, and nothing between here and the frame
       // can log the plain string.
@@ -179,54 +228,54 @@ export function ProvidersSheet() {
    *  that Flywheel runs itself asks one, and an account question is always for a login that another
    *  program owns, so an answer never belongs to an account question. */
   async function answerPrompt(question: Extract<LoginStep, { kind: "prompt" }>, answer: string): Promise<void> {
-    const attempt = ++attempts
-    const superseded = (): boolean => disposed || attempt !== attempts
-    await client.actions.run(loginKey, () => settleStep(question.provider, undefined, superseded, undefined, () => client.connection.dispatch({
+    const owner = manual()
+    if (!owner) return
+    await client.actions.run(loginKey, () => settleStep(owner, () => client.connection.dispatch({
       type: "auth.login.answer", providerId: question.provider.providerId, operationId: question.operationId, answer,
     })))
   }
 
   /** Shows what the runtime answered to one login request. */
-  async function settleStep(provider: LoginTarget, instanceId: string | undefined, superseded: () => boolean, recovery: { readonly questionId: string; operationId?: string } | undefined, request: () => Promise<RuntimeAuthLoginResult>): Promise<void> {
+  async function settleStep(owner: LoginOwner, request: () => Promise<RuntimeAuthLoginResult>): Promise<void> {
+    const attempt = ++attempts
+    const superseded = (): boolean => disposed || attempt !== attempts
+    const { provider } = owner
+    const recovery = "questionId" in owner ? owner : undefined
     try {
       const result = await request()
       if (superseded()) return
       if (recovery && (result.kind === "browser" || result.kind === "device_code")) recovery.operationId = result.operationId
-      const outcome = loginOutcome(result, provider, instanceId)
-      if (outcome.kind === "ignored") { automatic = undefined; setStep(undefined); return }
+      const outcome = loginOutcome(result, provider, owner.account?.instanceId)
+      if (outcome.kind === "ignored") { setFlow(undefined); return }
       if (outcome.kind === "connected") {
-        automatic = undefined
-        setStep(undefined)
+        setFlow(undefined)
         client.report("info", `Connected to ${provider.displayName}.`)
         return
       }
       if (outcome.kind === "failed") {
-        automatic = undefined
-        setStep(undefined)
+        setFlow(undefined)
         client.report("warning", `Flywheel could not connect ${provider.displayName}: ${outcome.message}`)
         return
       }
       // The page is not opened here. This answer arrives after the tap that
       // started the login ended, and a browser such as iOS Safari opens a page
       // only inside a tap, so the step offers the page as its primary action.
-      setStep(outcome.step)
+      setFlow({ owner, step: outcome.step })
     } catch (cause) {
       // An answer that never reached the runtime leaves its question open, so the next publication asks again.
       if (recovery !== undefined) client.retryLoginQuestion(recovery.questionId)
       if (superseded()) return
-      automatic = undefined
-      setStep(undefined)
+      setFlow(undefined)
       client.report("warning", `Flywheel could not connect ${provider.displayName}: ${describeFailure(cause)}`)
     }
   }
 
   /** Confirms the runtime's question; the runtime answers with the login's end. */
   async function confirm(question: Extract<LoginStep, { kind: "confirm" }>): Promise<void> {
-    const attempt = ++attempts
-    const superseded = (): boolean => disposed || attempt !== attempts
+    const owner = flow()!.owner
     // A working step, so the end that the cursor also carries is shown once, from this answer.
-    setStep({ kind: "working", provider: question.provider, message: REPLACING_FREE_PLAN })
-    await client.actions.run(loginKey, () => settleStep(question.provider, undefined, superseded, undefined, () => client.connection.dispatch({
+    setFlow({ owner, step: { kind: "working", provider: question.provider, message: REPLACING_FREE_PLAN } })
+    await client.actions.run(loginKey, () => settleStep(owner, () => client.connection.dispatch({
       type: "auth.login.answer", providerId: question.provider.providerId, operationId: question.operationId, answer: "confirm",
     })))
   }
@@ -244,7 +293,7 @@ export function ProvidersSheet() {
       })
       if (!result.ok) {
         cancelAutomatic()
-        setStep(undefined)
+        setFlow(undefined)
         client.report("warning", result.error)
       }
     } catch (cause) {
@@ -255,9 +304,9 @@ export function ProvidersSheet() {
   function cancel(): void {
     attempts++
     const current = step()
-    if (automatic) cancelAutomatic()
+    if (!manual()) cancelAutomatic()
     else if (awaitsSettlement(current)) void client.connection.dispatch({ type: "auth.login.cancel", operationId: current.operationId }).catch(() => undefined)
-    setStep(undefined)
+    setFlow(undefined)
   }
 
   function refresh(): void {
@@ -286,12 +335,12 @@ export function ProvidersSheet() {
   }
 
   const disconnect = (providerId: string, label: string, detail: string, instanceId?: string) => {
+    const profileId = auth()?.profile.id
     const run = async () => {
       const confirmed = await client.confirm({ title: `Disconnect ${label}?`, detail, confirmLabel: "Disconnect", destructive: true })
-      if (!confirmed) return
+      if (!confirmed || profileId === undefined || auth()?.profile.id !== profileId) return
       await client.actions.run(disconnectKey(providerId, instanceId), async () => {
-        const profileId = auth()?.profile.id
-        const result = await client.connection.dispatch({ type: "auth.account.disconnect", providerId, ...(instanceId === undefined ? {} : { instanceId }), ...(profileId === undefined ? {} : { profileId }) })
+        const result = await client.connection.dispatch({ type: "auth.account.disconnect", providerId, ...(instanceId === undefined ? {} : { instanceId }), profileId })
         if (result.ok) client.report("info", `${label} disconnected.`)
         else client.report("warning", `Flywheel could not disconnect ${label}: ${result.error}`)
       }, (cause) => client.report("warning", `Flywheel could not disconnect ${label}: ${describeFailure(cause)}`))
@@ -340,12 +389,13 @@ export function ProvidersSheet() {
         </Show>
       }
     >
-      <Show when={view()} fallback={<SheetLoading />}>
+      <Show when={view()} fallback={<Show when={source().changed} fallback={<SheetLoading />}><SheetEmpty>The profile changed. Reopen Authentication.</SheetEmpty></Show>}>
         {(state) => (
           <Show when={step()} fallback={<Show when={!addingLocal()} fallback={<LocalServerPanel onChecking={setCheckingLocal} onDone={() => setAddingLocal(false)} />}>
             <>
-              <SheetRow label="Auth profile" detail="Switch, create, rename, or delete credential profiles" value={state().profileName} onClick={() => client.openSheet("profiles")} />
-              <div class="sheet-section">{state().profileName} profile</div>
+              <SheetRow label={KERNEL_COMMAND_NAMES.profile} mark={source().scope.kind === "session" ? "This chat" : "New chats"} value={state().profileName} onClick={() => client.openSheet("profiles", { kind: "pick-profile" })} />
+              <SheetRow label="Manage profiles" detail="Create, rename or delete an auth profile" onClick={() => client.openSheet("profiles")} />
+              <div class="sheet-section">Accounts and paid use · {state().profileName}</div>
               <Show when={state().pendingCount > 0}>
                 <div class="sheet-problem">
                   <strong>{state().pendingCount} paid {state().pendingCount === 1 ? "mode needs" : "modes need"} review.</strong>
@@ -384,6 +434,7 @@ export function ProvidersSheet() {
                           )}
                         </Show>
                       </div>
+                      {modelsButton(provider().id)}
                       <Show when={provider().source === "misconfigured" && provider().detail}>{(detail) => <p class="account-note">{detail()}</p>}</Show>
                       <Show when={provider().problem}>{(problem) => <p class="card-problem" role="status">{problem()}</p>}</Show>
                       <Key each={provider().accounts} by={(row) => JSON.stringify([auth()?.profile.id, row.id])}>
@@ -423,11 +474,12 @@ export function ProvidersSheet() {
                               </Key>
                             </Show>
                             <div class="account-card-actions">
+                              {modelsButton(provider().id, account().id)}
                               <Key each={providerOf(provider().id)?.accounts.filter((candidate) => candidate.accountCorrelationId === account().id) ?? []} by="instanceId">
                                 {(found) => (
                                   <>
                                     <Show when={account().repair}>
-                                      {(repair) => <button class="ghost-text" disabled={busy()} onClick={() => { const owner = providerOf(provider().id); if (owner) void login(owner, found().instanceId) }}>{repair()}</button>}
+                                      {(repair) => <button class="ghost-text" disabled={busy()} onClick={() => { const owner = providerOf(provider().id); if (owner) void begin(owner, found()) }}>{repair()}</button>}
                                     </Show>
                                     <Show when={account().renamable}>
                                       <SheetField label="Account name" value={found().label ?? ""} placeholder="Account's own name"
@@ -452,7 +504,16 @@ export function ProvidersSheet() {
               <SheetRow label={LOCAL_SERVER_COPY.action} detail="Ollama, LM Studio, llama.cpp, vLLM, or another OpenAI-compatible server. No API key." onClick={() => setAddingLocal(true)} />
             </>
           </Show>}>
-            {(current) => <LoginPanel step={current()} busy={busy()} onAccount={(instanceId) => { void login(current().provider, instanceId) }} onKey={(key) => { const now = current(); void login(now.provider, now.kind === "needs-key" ? now.instanceId : undefined, key) }} onBrowserComplete={completeBrowserLogin} onPromptAnswer={(answer) => { const now = current(); if (now.kind === "prompt") void answerPrompt(now, answer) }} onConfirm={() => { const now = current(); if (now.kind === "confirm") void confirm(now) }} onDecline={() => { const now = current(); cancel(); client.report("info", keptFreePlanMessage(now.provider.displayName)) }} onOpen={(url) => client.actions.openExternal(url)} canOpen={client.actions.canOpenExternal} onCopy={copy} />}
+            {(current) => <>
+              <Show when={manual()}>{owner => <div class="sheet-section">Profile: {owner().profile.displayName} · {owner().account?.displayLabel ?? owner().provider.displayName}</div>}</Show>
+              <LoginPanel step={current()} busy={busy()}
+                onAccount={(account) => { const owner = manual(); if (owner) void login(account ? { ...owner, account } : owner) }}
+                onKey={(key) => { const owner = manual(); if (owner) void login(owner, key) }}
+                onBrowserComplete={completeBrowserLogin} onPromptAnswer={(answer) => { const now = current(); if (now.kind === "prompt") void answerPrompt(now, answer) }}
+                onConfirm={() => { const now = current(); if (now.kind === "confirm") void confirm(now) }}
+                onDecline={() => { const now = current(); cancel(); client.report("info", keptFreePlanMessage(now.provider.displayName)) }}
+                onOpen={(url) => client.actions.openExternal(url)} canOpen={client.actions.canOpenExternal} onCopy={copy} />
+            </>}
           </Show>
         )}
       </Show>
@@ -467,7 +528,7 @@ function LoginPanel(props: {
   readonly step: LoginStep
   readonly busy: boolean
   readonly canOpen: boolean
-  readonly onAccount: (instanceId: string | undefined) => void
+  readonly onAccount: (account: AuthProviderAccountStatus | undefined) => void
   readonly onKey: (key: string) => void
   readonly onBrowserComplete: (operationId: string, input: string) => Promise<void>
   readonly onPromptAnswer: (answer: string) => void
@@ -515,7 +576,7 @@ function LoginPanel(props: {
         <div class="sheet-section">Which account?</div>
         <p class="login-lead">Signing in again as an account you already hold is different from adding another one.</p>
         <For each={current().provider.accounts}>
-          {(account) => <SheetRow label={account.displayLabel} value={account.expired ? "signed out" : "connected"} onClick={() => props.onAccount(account.instanceId)} />}
+          {(account) => <SheetRow label={account.displayLabel} value={account.expired ? "signed out" : "connected"} onClick={() => props.onAccount(account)} />}
         </For>
         <SheetRow label="Add another account" onClick={() => props.onAccount(undefined)} />
       </>}</Show>

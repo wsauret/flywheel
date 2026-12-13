@@ -1,4 +1,4 @@
-import { onCleanup, onMount } from "solid-js"
+import { createEffect, on, onCleanup } from "solid-js"
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
@@ -9,8 +9,8 @@ const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), selec
  *  technology. Every sibling of the overlay becomes inert for the same
  *  lifetime, with prior inert state restored for nested overlays. */
 export function trapFocus(root: () => HTMLElement | undefined): void {
-  onMount(() => {
-    const element = root()
+  let lastFocus: HTMLElement | undefined
+  createEffect(on(root, element => {
     if (!element) return
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
     const overlay = element.closest<HTMLElement>(".scrim")
@@ -21,8 +21,10 @@ export function trapFocus(root: () => HTMLElement | undefined): void {
       : []
     for (const { sibling } of siblings) sibling.inert = true
     const focusables = () => [...element.querySelectorAll<HTMLElement>(FOCUSABLE)]
-    const initial = element.querySelector<HTMLElement>("[data-autofocus]") ?? focusables()[0] ?? element
-    if (!element.contains(document.activeElement)) initial.focus()
+    const initial = lastFocus && element.contains(lastFocus) ? lastFocus : element.querySelector<HTMLElement>("[data-autofocus]") ?? focusables()[0] ?? element
+    const remember = (event: FocusEvent) => { if (event.target instanceof HTMLElement) lastFocus = event.target }
+    element.addEventListener("focusin", remember)
+    if (!element.contains(document.activeElement)) initial.focus({ preventScroll: lastFocus !== undefined })
 
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== "Tab") return
@@ -44,8 +46,9 @@ export function trapFocus(root: () => HTMLElement | undefined): void {
     element.addEventListener("keydown", onKeyDown)
     onCleanup(() => {
       element.removeEventListener("keydown", onKeyDown)
+      element.removeEventListener("focusin", remember)
       for (const { sibling, inert } of siblings) sibling.inert = inert
       previous?.focus()
     })
-  })
+  }))
 }

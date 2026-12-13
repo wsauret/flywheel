@@ -83,6 +83,6 @@ describe("auth modal options", () => {
 
     const [option] = buildProviderOptions([status("chatgpt", { kind: "subscription", accounts })], consent)
     expect(option?.capabilityAccounts).toHaveLength(1)
-    expect(buildAuthRows([option!], undefined, "New Session Defaults", false, consent)[1]).toMatchObject({ kind: "provider", capabilityAccount: consent.accounts[0] })
+    expect(buildAuthRows([option!], undefined, "New chats", false, consent)[1]).toMatchObject({ kind: "provider", capabilityAccount: consent.accounts[0] })
   })
 })

@@ -13,6 +13,8 @@ import type { ClientContextValue } from "../../client-context.js"
  *  surface, the typed slash token, and an editor palette command land here. */
 export interface WebSurface {
   readonly open: (opening?: SurfaceOpening) => void
+  /** Opening performs an action rather than navigating to a view. */
+  readonly action?: boolean
   /** The current reading a command menu shows beside an entry that opens this surface. */
   readonly value?: (target?: CommandSurfaceTarget) => string | undefined
   /** Whether a command menu lists an entry that opens this surface now. Absent means always. */
@@ -38,21 +40,27 @@ function kernelSurfaces(client: ClientContextValue): KernelSurfaceTable {
       open: (opening) => client.openSheet(opening?.target?.kind === "transcript-in-view" ? "model" : "models"),
       value: (target) => (target?.kind === "transcript-in-view" ? client.state().settings?.seatModel : undefined),
     },
+    "provider-models": sheet("provider-models"),
     settings: { open: (opening) => client.openSheet(opening?.target?.kind === "place" ? SETTINGS_PLACES[opening.target.place] : "settings") },
     // The argument names a profile to switch to, as in the terminal.
-    "auth-profiles": { open: (opening) => client.openSheet("profiles", opening?.argument === undefined || opening.argument.trim() === "" ? undefined : { kind: "switch-profile", name: opening.argument }) },
+    "auth-profiles": {
+      open: (opening) => client.openSheet("profiles", opening?.argument?.trim()
+        ? { kind: "switch-profile", name: opening.argument }
+        : { kind: "pick-profile" }),
+    },
     status: { open: () => client.openSheet("status"), value: () => describeUpdateStatus(client.state().update?.status) },
     // A phone has no keyboard to take the chords, so its host offers none.
     "keyboard-shortcuts": client.host.capabilities.keyboardShortcuts === true ? sheet("shortcuts") : undefined,
     commands: sheet("commands"),
-    "new-chat": { open: () => client.actions.newSession() },
+    "new-chat": { action: true, open: () => client.actions.newSession() },
     sessions: { open: () => client.openSheet("sessions"), value: () => `${client.state().sessions.length}` },
-    resume: { open: () => client.actions.resume() },
-    "attach-files": { open: () => client.pickFiles() },
+    resume: { action: true, open: () => client.actions.resume() },
+    "attach-files": { action: true, open: () => client.pickFiles() },
     find: { open: (opening) => client.openFind(opening?.argument) },
     // Close chat acts on the chat in front only, so a pane with no session
     // lists none, and an agent's view refuses it as a chat-only command.
     "close-chat": {
+      action: true,
       open: () => {
         const state = client.state()
         const kind = summaryOf(state, state.sessionId)?.kind

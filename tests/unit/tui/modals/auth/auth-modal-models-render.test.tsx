@@ -17,6 +17,71 @@ const noOp = (): void => {}
 const EMPTY_PRESENTATION = { value: "", cursor: 0, selection: null, preferredVisualColumn: null } as const
 
 describe("AuthModal provider models", () => {
+  it.each([false, true])("keeps exact account preferences editable with rejected auth: %s", async (rejected) => {
+    const result = await testRender(() => createComponent(ThemeProvider, {
+      mode: "dark",
+      get children() {
+        return createComponent(AuthModal, { onAnswerLoginQuestion: () => {},
+          view: {
+            kind: "provider-models",
+            profileId: "default",
+            eligibilityRevision: 1,
+            target: { kind: "singleton", providerId: "openai_api" },
+            providerTitle: "OpenAI API",
+            catalog: rejected ? { kind: "unavailable", reason: "authentication-invalid" } : { kind: "available", provenance: "models-dev-live", liveOutcome: "valid" },
+            rows: [{ modelId: "gpt-5", checked: true, optInAvailable: true, configured: true }],
+            preferenceAvailable: true,
+            query: "",
+            loading: false,
+            cursor: 0,
+            originCursor: 0,
+          },
+          rows: [],
+          cursor: 0,
+          inputPresentation: EMPTY_PRESENTATION,
+          onSelect: noOp,
+          onClose: noOp,
+        })
+      },
+    }), { width: 80, height: 20 })
+    try {
+      await result.renderOnce()
+      const frame = result.captureCharFrame()
+      expect(frame).not.toContain("Enable new models automatically")
+      expect(frame).not.toContain("alt+a auto new")
+      expect(frame).toContain("[x] gpt-5")
+      if (rejected) expect(frame).toContain("Preferences can be saved. Reconnect before sending requests.")
+    } finally { result.renderer.destroy() }
+  })
+
+  it("shows the profile and lets a click choose between accounts on the same provider", async () => {
+    const choices = ["Alex", "Jules"].map((detail) => ({
+      label: "ChatGPT", detail, target: { kind: "subscription" as const, providerId: "chatgpt", accountCorrelationId: detail },
+    }))
+    const selections: number[] = []
+    const result = await testRender(() => createComponent(ThemeProvider, {
+      mode: "dark",
+      get children() {
+        return createComponent(AuthModal, {
+          view: { kind: "model-accounts", profileId: "work", profileName: "Work", choices, cursor: 0 },
+          rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp,
+          onAnswerLoginQuestion: noOp, onSelectModel: (index) => { selections.push(index) },
+        })
+      },
+    }), { width: 40, height: 20 })
+    try {
+      await result.renderOnce()
+      const frame = result.captureCharFrame()
+      expect(frame).toContain("Profile: Work")
+      expect(frame).toContain("Alex - ChatGPT")
+      expect(frame).toContain("Jules - ChatGPT")
+      const lines = frame.split("\n")
+      const line = lines.findIndex((value) => value.includes("Jules"))
+      await result.mockMouse.click(lines[line]!.indexOf("Jules"), line)
+      expect(selections).toEqual([1])
+    } finally { result.renderer.destroy() }
+  })
+
   it("keeps provider model renderables and scroll anchor when catalog rows change", async () => {
     const rows = Array.from({ length: 30 }, (_, i) => ({ modelId: `model-${i}`, checked: true, optInAvailable: true, configured: true }))
     const [view, setView] = createSignal<Extract<AuthView, { kind: "provider-models" }>>({
@@ -117,7 +182,7 @@ describe("AuthModal provider models", () => {
       mode: "dark",
       get children() {
         return createComponent(AuthModal, { onAnswerLoginQuestion: () => {},
-          view: { kind: "provider-models", profileId: "default", eligibilityRevision: 7, target: { kind: "singleton", providerId: "openrouter" }, providerTitle: "OpenRouter API Key", catalog: { kind: "available", provenance: "first-party", liveOutcome: "valid" }, rows: [{ modelId: "openai/gpt-5", checked: true, optInAvailable: true, configured: true }, { modelId: "anthropic/claude-sonnet-4", checked: false, optInAvailable: true, configured: true, unavailableReason: "Allow training routes" }], preferenceAvailable: true, query: "", loading: false, cursor: 1, originCursor: 1 },
+          view: { kind: "provider-models", profileId: "default", profileName: "Personal", accountDetail: "Alex · Pro", eligibilityRevision: 7, target: { kind: "subscription", providerId: "chatgpt", accountCorrelationId: "opaque" }, providerTitle: "ChatGPT", catalog: { kind: "available", provenance: "first-party", liveOutcome: "valid" }, rows: [{ modelId: "openai/gpt-5", checked: true, optInAvailable: true, configured: true }, { modelId: "anthropic/claude-sonnet-4", checked: false, optInAvailable: true, configured: true, unavailableReason: "Allow training routes" }], preferenceAvailable: true, query: "", loading: false, cursor: 1, originCursor: 1 },
           rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp,
         })
       },
@@ -125,7 +190,9 @@ describe("AuthModal provider models", () => {
     try {
       await result.renderOnce()
       const frame = result.captureCharFrame()
-      expect(frame).toContain("Authentication › OpenRouter API Key models")
+      expect(frame).toContain("Available models")
+      expect(frame).toContain("Profile: Personal")
+      expect(frame).toContain("ChatGPT · Alex · Pro")
       expect(frame).toContain("[x] openai/gpt-5")
       expect(frame).toContain("> [ ] anthropic/claude-sonnet-4")
       expect(frame).toContain("· Unavailable · Allow training routes")

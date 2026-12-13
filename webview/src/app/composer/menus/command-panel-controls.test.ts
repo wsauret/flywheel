@@ -116,7 +116,7 @@ test("a bare slash keeps in-place settings in shortcut order between the top and
     assert.deepEqual(outline.map((section) => section.section), ["Common", "Settings", "Chat", "More"])
     assert.deepEqual(outline[0]?.rows, ["Authentication", "Background work", "Keyboard shortcuts"])
     assert.deepEqual(outline[1]?.rows, [
-      "Active profile", "Profile for this project · This project", "Show build · This project",
+      "Active profile · This chat", "Profile for this project · This project", "Show build · This project",
       "Git AI attribution · Default", "Allow training routes · Default", "Copilot limit · Default",
       "Show thinking", "Write syntax theme", "Diff colours", "Automatic updates", "Auto compact at",
       "Idle compaction", "Auto-delete unused chats · This project", "Capabilities preset", "Workflow mode",
@@ -152,7 +152,7 @@ test("Close chat is one row, the catalog command that /close finds, which closes
 })
 
 test("an in-place setting row shows its value and changes it from the keyboard without leaving the panel", async () => {
-  const mounted = await fixture.mountChildCommandPanel({ settings: true })
+  const mounted = await fixture.mountChildCommandPanel({ settings: true, builtInCommands: fixture.PUBLISHED_COMMANDS })
   try {
     // A switch shows its state; right means on, so on an on switch it writes nothing, and left turns it off.
     assert.deepEqual(mounted.control("Show thinking"), { value: undefined, on: true })
@@ -170,10 +170,50 @@ test("an in-place setting row shows its value and changes it from the keyboard w
     assert.equal(mounted.control("Auto compact at").value, "50,000")
     await mounted.key("Auto compact at", "Enter")
     assert.deepEqual(mounted.sheets, ["settings"])
-    await mounted.key("Active profile", "ArrowRight")
+    await mounted.key("Active profile · This chat", "ArrowRight")
     await mounted.key("Profile for this project · This project", "ArrowRight")
-    assert.deepEqual(mounted.settingWrites.slice(-2), [{ kind: "cycle-profile", direction: 1 }, { kind: "set-project-profile", profileId: "personal" }])
+    assert.equal(mounted.settingWrites.length, 3)
+    await mounted.key("Active profile · This chat", "Enter")
+    await mounted.key("Profile for this project · This project", "Enter")
+    assert.deepEqual(mounted.invoked, ["profile"])
+    assert.deepEqual(mounted.sheets, ["settings", "settings"])
+    assert.equal(mounted.settingWrites.length, 3)
   } finally { mounted.dispose() }
+})
+
+test("slash search keeps one Active profile command and counts one use per pick across Settings publication", async () => {
+  const mounted = await fixture.mountChildCommandPanel({ builtInCommands: fixture.PUBLISHED_COMMANDS, query: "/PROFILE" })
+  try {
+    const row = mounted.row("Active profile")
+    assert.ok(row)
+    const use = { type: "command_usage.record", name: "profile" }
+    const before = mounted.dispatched.length
+    await mounted.pick("Active profile")
+    assert.deepEqual(mounted.dispatched.slice(before), [use])
+    mounted.publishSettings()
+    const marked = "Active profile · This chat"
+    assert.deepEqual(mounted.labels().filter(label => label.startsWith("Active profile")), [marked])
+    assert.equal(mounted.control(marked).value, "Default")
+    await mounted.pick(marked)
+    assert.deepEqual(mounted.invoked, ["profile", "profile"])
+    assert.deepEqual(mounted.dispatched.slice(before), [use, use])
+    assert.deepEqual(mounted.sheets, [])
+    assert.equal(mounted.row(marked), row)
+  } finally { mounted.dispose() }
+})
+
+test("Settings cannot supply a missing profile command and slash search offers Available models once", async () => {
+  const builtInCommands = [{ id: "available", title: "Available models", aliases: [], description: "Choose models", opens: "provider-models" }]
+  const mounted = await fixture.mountChildCommandPanel({ builtInCommands, settings: true, query: "available" })
+  try {
+    assert.deepEqual(mounted.labels(), ["Available models"])
+    await mounted.pick("Available models")
+    assert.deepEqual(mounted.invoked, ["available"])
+  } finally { mounted.dispose() }
+  const missing = await fixture.mountChildCommandPanel({ builtInCommands, settings: true, query: "profile" })
+  try {
+    assert.ok(!missing.labels().some(label => label.startsWith("Active profile")))
+  } finally { missing.dispose() }
 })
 
 test("a command opens through the same invocation a typed token runs", async () => {

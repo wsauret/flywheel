@@ -18,7 +18,7 @@ export type SemanticPublication = Omit<Partial<ClientViewState>, "modules"> & { 
 
 /** Mounts the real catalog and settings surfaces under immutable client publications. */
 export function mountSemanticRows(kind: "commands" | "profiles" | "settings" | "intro" | "providers", initial: SemanticPublication, connection: FakeConnectionScript = {}) {
-  return mountSemanticComponent({ commands: CommandsSheet, profiles: ProfilesSheet, settings: SettingsSheet, intro: IntroCard, providers: NeedsProviderStage }[kind], initial, connection)
+  return mountSemanticComponent({ commands: CommandsSheet, profiles: ProfilesSheet, settings: () => <SettingsSheet />, intro: IntroCard, providers: NeedsProviderStage }[kind], initial, connection)
 }
 
 /** Mounts a surface with client publications, actions, and the real prompt

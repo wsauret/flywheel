@@ -1,10 +1,16 @@
-import { createEffect, createMemo, on, Show, type JSX } from "solid-js"
+import { createContext, createEffect, createMemo, createUniqueId, on, Show, useContext, type JSX } from "solid-js"
 
 import { trapFocus } from "../dialogs/focus-trap.js"
 import { scrollEdges } from "../controls/scroll-edges.js"
 import { Icon, ICONS } from "../controls/icons.js"
 import type { ModuleRow, ModuleRowAction } from "../../../../src/protocol/protocol-module.js"
 import "../../styles/sheets.css"
+
+/** A destination can return to the still-mounted sheet that opened it. */
+export const SheetOrigin = createContext<{ readonly label: string; readonly back: () => void }>()
+
+/** Ranked results carry their own topic beside the row's scope. */
+export const ResultTopic = createContext<() => JSX.Element>()
 
 /** The frame every client sheet renders in.
  *
@@ -16,6 +22,10 @@ import "../../styles/sheets.css"
 export function Sheet(props: {
   readonly title: string
   readonly onClose: () => void
+  /** A local page returns before the sheet returns to its origin. */
+  readonly onBack?: (() => void) | undefined
+  /** A docked destination keeps its origin mounted without modal isolation. */
+  readonly suspended?: boolean | undefined
   /** A row of controls beside the title: a refresh button, a filter. */
   readonly tools?: JSX.Element
   readonly children: JSX.Element
@@ -37,27 +47,39 @@ export function Sheet(props: {
 }) {
   let root: HTMLElement | undefined
   let body: HTMLDivElement | undefined
-  trapFocus(() => root)
+  const titleId = createUniqueId()
+  const origin = useContext(SheetOrigin)
+  trapFocus(() => props.suspended ? undefined : root)
   const offsets = new Map<string, number>()
-  const remember = () => { if (body !== undefined && props.place !== undefined) offsets.set(props.place, body.scrollTop) }
   // The new page has rendered when this runs, so its saved offset applies to its own content.
   // A memo, so a page that re-renders under the same name keeps its offset.
   const place = createMemo(() => props.place)
+  const remember = () => {
+    const shown = place()
+    if (body !== undefined && shown !== undefined) offsets.set(shown, body.scrollTop)
+  }
   createEffect(on(place, (shown) => { if (body !== undefined && shown !== undefined) body.scrollTop = offsets.get(shown) ?? 0 }, { defer: true }))
   return (
-    <div class="scrim sheet-scrim" onClick={(event) => { if (event.target === event.currentTarget) props.onClose() }}>
+    <div class="scrim sheet-scrim" data-suspended={props.suspended || undefined} onClick={(event) => { if (event.target === event.currentTarget) props.onClose() }}>
       <section
         class="sheet"
         classList={{ "sheet-wide": props.wide === true, "sheet-fill": props.fill === true }}
         role="dialog"
         aria-modal="true"
-        aria-labelledby="sheet-title"
+        aria-labelledby={titleId}
         ref={(el) => (root = el)}
         onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); props.onClose() } }}
       >
         <header class="sheet-header">
-          <h2 class="sheet-title" id="sheet-title">{props.title}</h2>
-          <Show when={props.tools}><div class="sheet-tools">{props.tools}</div></Show>
+          <h2 class="sheet-title" id={titleId}>{props.title}</h2>
+          <Show when={origin || props.onBack || props.tools}>
+            <div class="sheet-tools">
+              <Show when={props.onBack || origin}>
+                <button class="ghost-text" onClick={() => (props.onBack ?? origin?.back)?.()}>{props.onBack ? "Back" : `Back to ${origin?.label}`}</button>
+              </Show>
+              {props.tools}
+            </div>
+          </Show>
           <button class="ghost" title="Close" aria-label="Close" onClick={props.onClose}>
             <Icon path={ICONS.close} />
           </button>
@@ -158,5 +180,9 @@ export function SheetLoading() {
 /** What a settings row applies to, after its name (PI-INTERACTION-199): This
  *  project, or a profile's name. A row that applies to every project has none. */
 export function ScopeMark(props: { readonly mark: string | undefined }) {
-  return <Show when={props.mark}>{(mark) => <span class="sheet-row-mark">{mark()}</span>}</Show>
+  const topic = useContext(ResultTopic)
+  return <>
+    <Show when={props.mark}>{(mark) => <span class="sheet-row-mark">{mark()}</span>}</Show>
+    {topic?.()}
+  </>
 }

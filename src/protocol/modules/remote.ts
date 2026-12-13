@@ -135,6 +135,7 @@ export const remoteDomain = defineProtocolDomain({
 export const remoteCursor = () => ({ scope: "workspace", domain: remoteDomain.domain } as const)
 export const REMOTE_SURFACE = "remote"
 export const REMOTE_COMMAND = "remote"
+export const REMOTE_COMMAND_ALIASES = ["pair", "phone"] as const
 /** The command's one name, which its surface also heads with. */
 export const REMOTE_COMMAND_NAME = "Remote access"
 /** The line that every view of a pairing code shows with it, because a phone
@@ -165,7 +166,7 @@ export const remoteProtocol = defineProtocolModule({
   rows: {
     settings: (read) => {
       const view = read(remoteDomain)
-      return view === undefined ? [] : [{ id: "remote", topic: "Remote devices", label: `${REMOTE_COMMAND_NAME} pairing`, value: `${view.devices.length} paired`, hint: "Pair devices and manage access to this machine", action: open }]
+      return view === undefined ? [] : [{ id: "remote", topic: "Remote devices", tokens: [REMOTE_COMMAND, ...REMOTE_COMMAND_ALIASES], label: `${REMOTE_COMMAND_NAME} pairing`, value: `${view.devices.length} paired`, hint: "Pair devices and manage access to this machine", action: open }]
     },
     status: (read) => {
       const view = read(remoteDomain)

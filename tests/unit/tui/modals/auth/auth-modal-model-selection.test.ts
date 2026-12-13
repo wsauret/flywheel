@@ -1,11 +1,94 @@
 import { describe, expect, it } from "bun:test"
-import { createRoot } from "solid-js"
+import { createRoot, createSignal } from "solid-js"
 import type { RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import { subscriptionSpendAccountCorrelationId } from "../../../../../src/protocol/auth/subscription-spend-consent-protocol-types.js"
 import { openRouterAuthView, providerModelView } from "./_auth-modal-model-fixtures.js"
 import { createModal, settle } from "./_auth-modal-model-harness.js"
 
 describe("auth modal provider model selection", () => {
+  it("opens setup from Available models without querying an unconnected account", async () => {
+    await createRoot(async (dispose) => {
+      const { modal, modals, query } = createModal(() => ({ ...openRouterAuthView, providers: [] }))
+      modal.openAvailableModels()
+      const view = modal.authView()
+      expect(view.kind === "model-accounts" && view.choices.length).toBe(0)
+      modals.input({ name: "return" })
+      await settle()
+      expect(modal.authView().kind).toBe("list")
+      expect(query).not.toHaveBeenCalled()
+      dispose()
+    })
+  })
+
+  it("does not start discovery after closing while waiting for the scoped profile", async () => {
+    await createRoot(async (dispose) => {
+      const [auth, publish] = createSignal<RuntimeAuthView>()
+      const { modal, modals, catalogRequests } = createModal(auth)
+      modal.openAvailableModels()
+      await settle()
+      modals.input({ name: "left" })
+      publish(openRouterAuthView)
+      await settle()
+      expect(catalogRequests).not.toHaveBeenCalled()
+      dispose()
+    })
+  })
+
+  it("skips the single account, saves immediately and returns to Models", async () => {
+    await createRoot(async (dispose) => {
+      const { modal, modals, dispatch, query } = createModal(() => ({
+        ...openRouterAuthView, profile: { ...openRouterAuthView.profile, id: "chat" }, providers: [],
+      }))
+      const models = modals.replace("Models")
+      modal.openAvailableModels(true, () => openRouterAuthView)
+      await settle()
+      expect(query).toHaveBeenCalledWith(expect.objectContaining({ profileId: "default" }))
+      expect(modal.authView()).toMatchObject({ kind: "provider-models", target: { providerId: "openrouter" } })
+      modals.input({ name: "space" })
+      await settle()
+      expect(dispatch).toHaveBeenCalledWith({ type: "provider_model.set", target: { kind: "singleton", providerId: "openrouter" }, queriedProfileId: "default", queriedEligibilityRevision: 7, modelId: "claude-opus-4-1", checked: true })
+      modals.input({ name: "left" })
+      expect(models.isTop()).toBe(true)
+      expect(modal.profile()?.id).toBe("chat")
+      dispose()
+    })
+  })
+
+  it("keeps the chosen subscription through stale recovery and returns to the chooser by identity", async () => {
+    await createRoot(async (dispose) => {
+      const accounts = ["First", "Second"].map((displayLabel) => ({
+        displayLabel, identity: displayLabel, instanceId: displayLabel, expired: false, source: "stored_key" as const,
+        accountCorrelationId: subscriptionSpendAccountCorrelationId("default", "opencode_go", displayLabel),
+      }))
+      const provider = { ...openRouterAuthView.providers[0]!, kind: "subscription", providerId: "opencode_go", displayName: "OpenCode Go", accounts } as const
+      const [auth, publish] = createSignal<RuntimeAuthView>({ ...openRouterAuthView, providers: [provider] })
+      const { modal, modals, query, failNextProviderModelMutation, setProviderModelQueryRevision } = createModal(auth)
+      modal.openAvailableModels()
+      await settle()
+      expect(query).not.toHaveBeenCalled()
+      modals.input({ name: "down" })
+      modals.input({ name: "return" })
+      await settle()
+      const target = { kind: "subscription", providerId: "opencode_go", accountCorrelationId: accounts[1]!.accountCorrelationId }
+      expect(query).toHaveBeenCalledWith({ type: "provider_models.query", profileId: "default", target })
+      failNextProviderModelMutation("stale provider-model preference mutation")
+      setProviderModelQueryRevision(9)
+      modals.input({ name: "space" })
+      await settle()
+      expect(modal.authView()).toMatchObject({ kind: "provider-models", target, eligibilityRevision: 9 })
+      publish({ ...auth(), providers: [{ ...provider, accounts: accounts.toReversed() }] })
+      modals.input({ name: "left" })
+      expect(modal.authView()).toMatchObject({ kind: "model-accounts", cursor: 0 })
+      modals.input({ name: "return" })
+      await settle()
+      expect(modal.authView()).toMatchObject({ kind: "provider-models", target })
+      publish({ ...auth(), providers: [{ ...provider, accounts: accounts.slice(0, 1) }] })
+      expect(modal.authView().kind).toBe("model-accounts")
+      modals.input({ name: "left" })
+      expect(modals.stack).toHaveLength(0)
+      dispose()
+    })
+  })
 
   it("preserves the model identity and search editor through a quiet catalog publication", async () => {
     await createRoot(async (dispose) => {

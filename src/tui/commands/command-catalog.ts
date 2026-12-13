@@ -1,6 +1,12 @@
-import type { ModalSelectOption } from "../components/modal/select/modal-select-types.js"
+import fuzzysort from "fuzzysort"
+import { searchSettings } from "../../protocol/settings/setting-catalog.js"
 import type { BuiltInCommandContext, BuiltInCommandDefinition, CommandSpec } from "./command-types.js"
 
+export interface CommandOption extends Pick<CommandSpec, "id" | "title" | "aliases"> {
+  readonly value: string
+  readonly description?: string
+  readonly footer?: string
+}
 
 /** Derives presentation data from the built-in definitions. */
 export function commandSpecs(definitions: readonly BuiltInCommandDefinition<BuiltInCommandContext>[]): readonly CommandSpec[] {
@@ -13,14 +19,38 @@ export function commandSpecs(definitions: readonly BuiltInCommandDefinition<Buil
  * One row per command under its own token (PI-INTERACTION-081): its aliases
  * show beside that token and match a search, so typing an alias finds the
  * command it names. */
-export function commandsToOptions(commands: readonly CommandSpec[]): ModalSelectOption[] {
+export function commandsToOptions(commands: readonly CommandSpec[]): CommandOption[] {
   return commands
     .filter((c) => !c.hidden)
     .map((c) => ({
       id: c.id,
+      aliases: c.aliases,
       title: c.title,
       value: `/${c.id}`,
       description: c.keybinding ? `${c.description} (${c.keybinding})` : c.description,
       footer: [c.id, ...(c.aliases ?? [])].map((name) => `/${name}`).join(" "),
     }))
+}
+
+/** Search the palette and slash menu by the same task words as Settings.
+ * Keep loose terminal abbreviations after the ranked task matches. */
+export function searchCommandOptions(options: readonly CommandOption[], input: string): readonly CommandOption[] {
+  const query = input.trim().replace(/^\//, "").trimStart().toLowerCase()
+  if (!query) return options
+  const rows = options.map(option => ({
+    option, label: option.title, topic: "", description: option.description,
+    tokens: [option.id, ...(option.aliases ?? [])],
+  }))
+  const matches = new Set(searchSettings(rows, input).map(row => row.option))
+  const fuzzy = fuzzysort.go(query, options, {
+    keys: ["footer", "title"],
+    limit: 0,
+    threshold: 0,
+    scoreFn: ([footer, title]) => {
+      // SAFETY: fuzzysort yields one result per key, so both keys above are present.
+      return Math.max(footer!.score * 2, title!.score)
+    },
+  })
+  for (const match of fuzzy) matches.add(match.obj)
+  return [...matches]
 }

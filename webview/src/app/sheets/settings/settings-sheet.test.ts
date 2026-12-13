@@ -7,8 +7,38 @@ import { countStateRequests } from "../../../../../tests/helpers/state-requests.
 import { fakeClientHost } from "../../client-context-fixture.js"
 import { remoteSettings } from "../../../modules/remote/menu.js"
 import { loadStabilityFixture } from "../../../modules/workflows/stability-fixture-loader.js"
+import { textContent } from "../../../test-support/render-ownership-host-fixture.js"
 
 const fixture = await loadStabilityFixture()
+
+test("Settings opens by task, returns to the chosen topic and searches all topics by command or scope", async () => {
+  const mounted = fixture.mountModuleSheetIdentity("settings", { ids: [], views: {} })
+  try {
+    await mounted.ready()
+    const topics = mounted.rowLabels()
+    assert.ok(topics.includes("Accounts & models"))
+    assert.ok(!topics.includes("Authentication"))
+    mounted.open("Accounts & models")
+    assert.ok(mounted.rowLabels().includes("Available models"))
+    mounted.open("Back")
+    assert.deepEqual(mounted.rowLabels(), topics)
+    assert.equal(mounted.row("Accounts & models")?.properties.focused, true)
+    mounted.search("/Login")
+    assert.equal(mounted.rowLabels()[0], "Authentication")
+    assert.match(textContent(mounted.row("Authentication")!), /Accounts & models/)
+    mounted.search("model")
+    assert.equal(mounted.heading("Accounts & models"), undefined)
+    for (const name of ["Models", "Available models"]) assert.match(textContent(mounted.row(name)!), /Accounts & models/)
+    mounted.search("offered models")
+    mounted.open("Available models")
+    assert.deepEqual(mounted.sheets, ["provider-models"])
+    mounted.search("This project")
+    assert.ok(mounted.rowLabels().includes("Show build"))
+    assert.ok(mounted.rowLabels().includes("Profile for this project"))
+    mounted.search("no such setting")
+    assert.match(mounted.text(), /No settings match/)
+  } finally { mounted.dispose() }
+})
 
 test("Settings shows every catalog row the browser shows, by its catalog name and in catalog order", async () => {
   const host = fakeClientHost({ capabilities: { remote: {
@@ -24,13 +54,15 @@ test("Settings shows every catalog row the browser shows, by its catalog name an
   try {
     await mounted.ready()
     const catalog: readonly string[] = settingCatalogRows().filter((row) => shownOn(row, "browser")).map((row) => row.label)
+    const topics = mounted.rowLabels()
+    mounted.search("/")
     const shown = mounted.rowLabels()
     assert.deepEqual(shown.filter((label) => catalog.includes(label)), catalog)
     for (const terminalOnly of settingCatalogRows().filter((row) => !shownOn(row, "browser"))) assert.ok(!shown.includes(terminalOnly.label))
     assert.deepEqual(mounted.outline(), [
       ["Appearance & notifications", "Diff colours", "Show build", "Show thinking", "Write syntax theme"],
       ["Chats & storage", "Sessions", "Auto compact at", "Auto-delete unused chats", "Idle compaction"],
-      ["Accounts & models", "Authentication", "Manage profiles", "Models", "Active profile", "Profile for this project", "GitHub Copilot"],
+      ["Accounts & models", "Authentication", "Manage profiles", "Models", "Available models", "Active profile", "Profile for this project", "GitHub Copilot"],
       ["Usage & costs", "Copilot limit"],
       ["Agents & workflows", "Subagents", "Workflow mode"],
       ["Tools & permissions", "Allow persistent processes", "Bash", "Restrict Bash writes", "Steps", "Web search", "Web search provider", "Exa web search"],
@@ -39,11 +71,12 @@ test("Settings shows every catalog row the browser shows, by its catalog name an
       ["Status & updates", "Status", "Automatic updates"],
       ["Presets & reset", "Capabilities preset", "Reset to defaults"],
     ])
+    assert.deepEqual(topics, mounted.outline().map(section => section[0]))
     // One provider has an account switch and a limit belonging to the selected profile.
     for (const profile of ["Default", "Renamed"]) {
       await mounted.renameProfile(profile)
       const marks = mounted.rowMarks()
-      const expected = { account: undefined, project: "This project", profile } as const
+      const expected = { account: undefined, project: "This project", profile, chat: "New chats" } as const
       for (const row of settingCatalogRows().filter((candidate) => shownOn(candidate, "browser"))) assert.equal(marks.get(row.label), expected[row.scope], row.label)
       assert.equal(marks.get("Copilot limit"), profile)
       for (const label of ["GitHub Copilot", "Bash", "Steps"]) assert.equal(marks.get(label), undefined, label)
@@ -74,6 +107,7 @@ test("module settings keep their topic, menu row, and typed draft across fresh c
   const mounted = fixture.mountModuleSheetIdentity("settings", { ids: ["remote"], views: { remote: EMPTY_REMOTE_VIEW } })
   try {
     await mounted.ready()
+    mounted.search("/")
     const group = mounted.group()
     const menu = mounted.row("Remote access pairing")
     assert.ok(group)
@@ -109,6 +143,11 @@ test("a configuration warning marks its visible topic until the problem clears",
   const mounted = fixture.mountModuleSheetIdentity("settings", { ids: [], views: {} })
   try {
     await mounted.ready()
+    mounted.publishProblems([{ settingId: "showThinking", message: "Invalid thinking setting" }])
+    assert.match(mounted.text(), /Check settings/)
+    mounted.publishProblems([])
+    assert.doesNotMatch(mounted.text(), /Check settings/)
+    mounted.search("/")
     const heading = mounted.heading("Appearance & notifications")
     assert.ok(heading)
     mounted.publishProblems([{ settingId: "showThinking", message: "Invalid thinking setting" }])

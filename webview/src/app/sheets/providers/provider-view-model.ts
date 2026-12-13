@@ -1,7 +1,21 @@
 import type { RuntimeAuthStatusSnapshotResult, RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
+import type { ClientContextValue } from "../../client-context.js"
 import { authStatusState } from "../../../../../src/protocol/client/auth/auth-status-state.js"
 import { accountReading, disconnectConsequence, paidUseEvidence } from "../../../../../src/protocol/client/auth/provider-account-copy.js"
 import { paidModeAwaitsAnswer, subscriptionSpendConsentEnvelopeIds, type SubscriptionSpendConsentMutation } from "../../../../../src/protocol/auth/subscription-spend-consent-protocol-types.js"
+
+/** Models can open either sheet on the defaults while another profile owns the chat. Never carry an account id across profiles. */
+export function providerSheetSource(client: ClientContextValue) {
+  const focus = client.sheetFocus()
+  const origin = focus?.kind === "provider-models" ? focus : undefined
+  const { sessionId, authStatus, defaultAuthStatus } = client.state()
+  const review = focus?.kind === "review-paid-use"
+  const scope = origin?.scope ?? (review || sessionId === undefined ? { kind: "defaults" } as const : { kind: "session", sessionId } as const)
+  const snapshot = review || origin?.scope.kind === "defaults" ? defaultAuthStatus : authStatus
+  const changed = (scope.kind === "session" && scope.sessionId !== sessionId)
+    || (origin !== undefined && snapshot !== undefined && origin.profileId !== snapshot.auth.profile.id)
+  return { origin, scope, changed, snapshot: changed ? undefined : snapshot }
+}
 
 /** The provider list as the Authentication sheet shows it: every model provider,
  *  its accounts, and per account the paid-use modes a person may turn on,

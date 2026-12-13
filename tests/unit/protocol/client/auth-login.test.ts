@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test"
 
 import type { AuthProviderStatus } from "../../../../src/protocol/auth/auth-status-protocol-types.js"
+import { providerModelChoices } from "../../../../src/protocol/client/auth/provider-account-copy.js"
+import { providerModelTargetId, sameProviderModelTarget } from "../../../../src/protocol/auth/provider-model-preference-protocol-types.js"
 import { awaitsSettlement, initialLoginStep, loginConfirmation, loginOutcome, loginSettlement } from "../../../../src/protocol/client/auth-login.js"
 
 /** The login flow's decisions, held to the shapes the runtime answers with, so
@@ -28,6 +30,25 @@ function provider(accounts: number, loginMethod: AuthProviderStatus["loginMethod
     })),
   }
 }
+
+test("Available models lists connected model accounts and keeps identity separate from labels", () => {
+  const connected = provider(2)
+  const choices = providerModelChoices([
+    provider(0),
+    { ...provider(0), kind: "connect", group: "web", source: "stored_key", modelCapable: false },
+    connected,
+    { ...provider(0), kind: "singleton", source: "keyless", providerId: "local", displayName: "Local" },
+  ])
+  expect(choices.map(({ label, detail }) => [label, detail])).toEqual([
+    ["GitHub Copilot", "Account 0"], ["GitHub Copilot", "Account 1"], ["Local", undefined],
+  ])
+  const second = choices[1]!.target
+  expect(second).toEqual({ kind: "subscription", providerId: "copilot", accountCorrelationId: "account-1" })
+  const renamed = providerModelChoices([{ ...connected, accounts: [{ ...connected.accounts[1]!, displayLabel: "Renamed" }] }])
+  expect(sameProviderModelTarget(second, renamed[0]!.target)).toBe(true)
+  expect(sameProviderModelTarget(second, choices[0]!.target)).toBe(false)
+  expect(new Set(choices.map(({ target }) => providerModelTargetId(target))).size).toBe(3)
+})
 
 describe("initialLoginStep", () => {
   test("a provider with no account adds one without asking", () => {

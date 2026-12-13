@@ -1,10 +1,16 @@
 import type { RuntimeAuthLoginPrompt } from "../../../../../protocol/auth/auth-login-protocol-types.js"
-import type { CredentialProviderId } from "../../../../../infra/providers/auth/store/auth-store-types.js"
-import type { AuthView } from "../../../../modals/auth/auth-modal-options.js"
+import type { AuthProviderAccountStatus } from "../../../../../protocol/auth/auth-status-protocol-types.js"
+import type { AuthModalDeps, AuthModalState, ManualLogin } from "./auth-modal-types.js"
+import type { AuthView, ProviderOption } from "../../../../modals/auth/auth-modal-options.js"
 
 /** Owns the one outstanding login answer. Leaving its attempt aborts the
  * wait; browser codes are credentials, not settings edits. */
 export function createAuthModalLoginInput(deps: {
+  auth: AuthModalDeps["auth"]
+  scope: () => ManualLogin["scope"]
+  state: Pick<AuthModalState, "login" | "apiKeyDraft" | "attemptKind">
+  setLogin: (login: ManualLogin) => void
+  run: (login: ManualLogin, key?: string) => Promise<void>
   view: () => AuthView
   text: () => string
   reset: () => void
@@ -13,6 +19,33 @@ export function createAuthModalLoginInput(deps: {
   attemptCurrent: (id: number) => boolean
   submitQuestion: (text: string) => boolean
 }) {
+  function apiKeyInput(login: ManualLogin): void {
+    const { providerId, label, ownerLabel, keyPrefix, instanceId } = login
+    deps.reset()
+    deps.setLogin(login)
+    deps.show({ kind: "api-key-input", providerId, label, ownerLabel, keyPrefix, reconnectInstanceId: instanceId })
+    deps.prepare()
+  }
+  function start(option: ProviderOption, account?: AuthProviderAccountStatus): void {
+    const profile = deps.auth()?.profile
+    if (!profile) return
+    const login: ManualLogin = {
+      profileId: profile.id, scope: deps.scope(), providerId: option.id, label: option.label, keyPrefix: option.keyPrefix,
+      ownerLabel: `Profile: ${profile.displayName}${account ? ` · Account: ${account.displayLabel}` : ""}`,
+      ...(account ? { instanceId: account.instanceId, accountCorrelationId: account.accountCorrelationId } : {}),
+    }
+    if (option.loginMethod === "api-key") apiKeyInput(login)
+    else {
+      deps.reset()
+      void deps.run(login)
+    }
+  }
+  function submitApiKey(): void {
+    const { login, apiKeyDraft, attemptKind } = deps.state
+    if (deps.view().kind !== "api-key-input" || !login || attemptKind !== undefined) return
+    const key = apiKeyDraft.trim()
+    if (key) void deps.run(login, key)
+  }
   let textAnswer: ((answer: string) => void) | undefined
   function submit(): void {
     const answer = textAnswer
@@ -35,21 +68,21 @@ export function createAuthModalLoginInput(deps: {
     textAnswer = answer.resolve
     return answer.promise
   }
-  function ask(attemptId: number, signal: AbortSignal, option: { readonly id: CredentialProviderId; readonly label: string }, prompt: RuntimeAuthLoginPrompt): Promise<string> {
+  function ask(attemptId: number, signal: AbortSignal, { providerId, label, ownerLabel }: ManualLogin, prompt: RuntimeAuthLoginPrompt): Promise<string> {
     if (!deps.attemptCurrent(attemptId) || signal.aborted) return Promise.reject(new Error("Login cancelled"))
-    deps.show({ kind: "login-prompt", providerId: option.id, label: option.label, prompt }, "")
+    deps.show({ kind: "login-prompt", providerId, label, ownerLabel, prompt }, "")
     deps.prepare()
     return awaitAnswer(signal)
   }
   let confirmation: ((replace: boolean) => void) | undefined
   /** Shows the runtime's question before a new account replaces free-plan accounts, and resolves with the person's
    *  choice: true to replace them. Leaving the attempt rejects. */
-  function confirm(attemptId: number, signal: AbortSignal, option: { readonly id: CredentialProviderId; readonly label: string }, message: string): Promise<boolean> {
+  function confirm(attemptId: number, signal: AbortSignal, { providerId, label, ownerLabel }: ManualLogin, message: string): Promise<boolean> {
     if (!deps.attemptCurrent(attemptId) || signal.aborted) return Promise.reject(new Error("Login cancelled"))
     const answer = Promise.withResolvers<boolean>()
     signal.addEventListener("abort", () => { confirmation = undefined; answer.reject(new Error("Login cancelled")) }, { once: true })
     confirmation = answer.resolve
-    deps.show({ kind: "login-confirmation", providerId: option.id, label: option.label, message, choice: "replace" })
+    deps.show({ kind: "login-confirmation", providerId, label, ownerLabel, message, choice: "replace" })
     return answer.promise
   }
   function answerConfirmation(replace: boolean): void {
@@ -59,5 +92,5 @@ export function createAuthModalLoginInput(deps: {
     if (answer !== undefined && replace && view.kind === "login-confirmation") deps.show({ ...view, submitting: true })
     answer?.(replace)
   }
-  return { submit, awaitAnswer, ask, confirm, answerConfirmation }
+  return { start, apiKeyInput, submitApiKey, submit, awaitAnswer, ask, confirm, answerConfirmation }
 }

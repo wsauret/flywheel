@@ -90,7 +90,7 @@ export function resolveOwnedAuthProfile(
   return { ...defaults, id: profileId, persistedId: profileId, displayName: descriptor.displayName, directory: authDir(userDataRoot, profileId) }
 }
 
-/** Lists active sessions plus inactive sessions whose scopes a client observed. */
+/** Lists active sessions plus inactive sessions whose auth cursors clients hold. */
 export async function listActiveAndObservedAuthSessions(
   manager: AuthScopeCatalogManager,
   observedSessionIds: ReadonlySet<string>,

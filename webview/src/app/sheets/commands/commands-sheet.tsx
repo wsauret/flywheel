@@ -4,6 +4,7 @@ import { Key } from "@solid-primitives/keyed"
 import type { BuiltInCommandDescriptor } from "../../../../../src/protocol/commands/command-catalog-protocol-types.js"
 import { usesPerCommand } from "../../../../../src/protocol/client/commands/command-menu.js"
 import { COMMAND_MENU_SECTIONS } from "../../../client/commands/command-choices.js"
+import { searchSettings } from "../../../../../src/protocol/settings/setting-catalog.js"
 import { useClient } from "../../client-context.js"
 import { offeredCommandGroups } from "./surfaces.js"
 import { Sheet, SheetRow } from "../sheet.js"
@@ -30,9 +31,14 @@ export function CommandsSheet() {
   const client = useClient()
   const [filter, setFilter] = createSignal("")
   const uses = createMemo(() => usesPerCommand(client.state().commandUsage.map((use) => [use.name, use.count] as const), client.state().builtInCommands))
-  const matches = (command: BuiltInCommandDescriptor) => {
-    const query = filter().trim().toLowerCase()
-    return query === "" || [command.id, command.title, command.description, ...command.aliases].some((text) => text.toLowerCase().includes(query))
+  const matches = (commands: readonly BuiltInCommandDescriptor[]) => {
+    const query = filter().trim()
+    if (!query) return commands
+    const rows = commands.map(command => ({
+      command, label: command.title, topic: "", description: command.description,
+      tokens: [command.id, ...command.aliases],
+    }))
+    return searchSettings(rows, query).map(row => row.command)
   }
   const groups = createMemo(() => {
     const catalog = offeredCommandGroups(client)
@@ -40,7 +46,7 @@ export function CommandsSheet() {
       { kind: "top", title: COMMAND_MENU_SECTIONS.top, commands: catalog.top },
       { kind: "chat", title: COMMAND_MENU_SECTIONS.chat, commands: catalog.chat },
       { kind: "rest", title: COMMAND_MENU_SECTIONS.rest, commands: [...catalog.more, ...catalog.rest] },
-    ].map((group) => ({ ...group, commands: group.commands.filter(matches) })).filter((group) => group.commands.length > 0)
+    ].map((group) => ({ ...group, commands: matches(group.commands) })).filter((group) => group.commands.length > 0)
   })
   const pick = (command: BuiltInCommandDescriptor) => {
     client.closeSheet()

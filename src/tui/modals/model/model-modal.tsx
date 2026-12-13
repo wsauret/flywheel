@@ -8,7 +8,8 @@ import { useModalDimensions } from "@tui/components/modal/use-modal-dimensions"
 import { BOLD } from "@tui/terminal/text-attributes"
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
 import { useKeyedListScroll } from "../../components/modal/scroll/use-keyed-list-scroll.js"
-import { displayWidth } from "@tui/terminal/text"
+import { displayWidth, truncateToWidth } from "@tui/terminal/text"
+import { KERNEL_COMMAND_NAMES } from "../../../protocol/commands/command-names.js"
 import { isSelectableItem } from "./model-modal-helpers.js"
 import { contextLine, descriptionLine, modalHelpRows, modalTitle } from "./model-modal-chrome.js"
 import { modelAssignmentText, modelLabelColumn, modelText, providerChainText, type ModelLabelColumn } from "./model-modal-text.js"
@@ -70,7 +71,7 @@ export function ModelModal(props: ModelModalProps) {
       </box>
       <Show when={context() || props.state.loading}>
         <box paddingTop={1}>
-          <text ref={(el: TextRenderable) => { createEffect(() => { el.content = sectionHeadingContent(context(), props.state.loading, theme) }) }} overflow="hidden" wrapMode="none" />
+          <text ref={(el: TextRenderable) => { createEffect(() => { el.content = sectionHeadingContent(context(), props.state.loading, theme) }) }} wrapMode="word" />
         </box>
       </Show>
       <Show when={props.state.view.kind === "models"}>
@@ -79,6 +80,15 @@ export function ModelModal(props: ModelModalProps) {
         </box>
       </Show>
       <Show when={contextGap()}>
+        <Show when={props.state.scopeChoices}>
+          <box flexDirection="row" flexWrap="wrap">
+            <For each={props.state.scopeChoices}>{(choice) =>
+              <box selectable={false} onMouseDown={choice.select} backgroundColor={choice.selected ? theme.backgroundElement : undefined}>
+                <text selectable={false} fg={choice.selected ? chromeColor() : theme.textMuted}>{` ${choice.label} `}</text>
+              </box>
+            }</For>
+          </box>
+        </Show>
         <box height={1} />
       </Show>
 
@@ -145,6 +155,7 @@ function rowKey(row: ModalRow, index: number): string {
   if (row.kind === "model") return `model:${row.option.model ?? "inherit"}`
   if (row.kind === "model-tier") return `tier:${row.tier}`
   const item = row.item
+  if (item.kind === "available") return item.kind
   if (item.kind === "assignment") return `role:${item.row.slot.roleId}`
   if (item.kind === "heading") return `heading:${item.title}`
   return `spacer:${index}`
@@ -242,6 +253,13 @@ function tierText(tier: ModelOptionTier, theme: TuiTheme): StyledText {
 /** An assignment row. A row of a workflow run's settings also names who set
  *  its pair: the person, or the workflow with the profile under it. */
 function assignmentText(item: ModelAssignmentItem, selected: boolean, theme: TuiTheme, labelWidth: number, width: number, auth: ModelModalState["auth"], workflow: boolean): StyledText {
+  if (item.kind === "available") {
+    const label = `${selected ? ">" : " "} ${KERNEL_COMMAND_NAMES.available} ›`
+    return new StyledText([
+      stBold(stFg(theme.primary)(label)),
+      stFg(theme.textMuted)(truncateToWidth(`  ${item.target}`, width - displayWidth(label))),
+    ])
+  }
   if (item.kind === "spacer") return new StyledText([stFg(theme.textSubtle)(" ")])
   if (item.kind === "heading") return new StyledText([stBold(stFg(theme.textMuted)(` ${item.title}`))])
   const markerWidth = item.disclosure === undefined ? 0 : 2

@@ -134,7 +134,7 @@ function queryAnswers(auth: AuthModalDeps["auth"]) {
  *  kind; `settle` and `progress` publish a
  *  login's end or progress message on the auth view, as the runtime does
  *  while a long flow runs. */
-export function createModal(profileId: "default" | "work" = "default", authOverride?: AuthModalDeps["auth"], overrides?: Partial<Pick<AuthModalDeps, "appService" | "openBrowser" | "signInPage">>) {
+export function createModal(profileId: "default" | "work" = "default", authOverride?: AuthModalDeps["auth"], overrides?: Partial<Pick<AuthModalDeps, "appService" | "openBrowser" | "signInPage" | "openProfileSwitcher" | "authProfileSelection">>) {
   const modals = createModalStack()
   const showToast = mock((_toast: Parameters<AuthModalDeps["showToast"]>[0]) => {})
   const dispatch = mock((_request: FrontendMutation) => {})
@@ -147,6 +147,8 @@ export function createModal(profileId: "default" | "work" = "default", authOverr
   const queryRuntime = runtimeQuery(queries)
   const modal = useAuthModal({
     auth,
+    authProfileSelection: overrides?.authProfileSelection,
+    openProfileSwitcher: overrides?.openProfileSwitcher,
     modal: modals,
     renderModal: () => "mock-auth-modal",
     showToast,

@@ -1,27 +1,25 @@
-import { createEffect, createMemo, createSignal, onCleanup, untrack, type Accessor, type JSX } from "solid-js"
+import { createEffect, createMemo, on, untrack, type Accessor, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import type {
-  ModelAssignmentRow,
   ModelOptionRow,
-  ModelSelectionEffort,
   ModelSelectionSlot,
   RuntimeModelAssignmentScope,
   RuntimeModelAssignmentWriteScope,
 } from "../../../../../protocol/auth/model-assignment-protocol-types.js"
 import type { AttachedRuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"
 import type { RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
-import { observeModelCatalog } from "./observe-model-catalog.js"
+import { createModelCatalog } from "./observe-model-catalog.js"
 import { defaultRoleSlots, sameSlot, roleSlot } from "../../../../../orchestration/config/models/role-selection.js"
 import { isProfileModelRole } from "../../../../../protocol/auth/brief-role-id.js"
 import { buildModelModalItems, buildWorkflowModelItems, isSelectableItem } from "../../../../modals/model/model-modal-helpers.js"
-import type { ModelAssignmentItem, ModelModalState, ModelModalView } from "../../../../modals/model/model-modal-types.js"
+import type { ModelAssignmentItem, ModelModalState, ModelModalStore, ModelModalView } from "../../../../modals/model/model-modal-types.js"
 import { createModalDisclosureState, modalDisclosureAction } from "../../../../components/modal/modal-disclosure.js"
 import { createListModalKeys } from "../../../../components/modal/select/modal-list-keys.js"
 import type { ModalContext, ModalHandle } from "../../../../components/modal-stack.js"
 import type { ShellServices } from "../../../state/shell-state.js"
-import { scopeSaveToast, type ModelModalScope } from "../../../../modals/model/model-modal-scope.js"
-import { readWorkflowModelSettings, workflowModelSettingsEmptyText, type WorkflowModelSettings } from "../../../../../protocol/client/work/workflow/workflow-model-settings.js"
+import { profileLabel, scopeBreadcrumbRoot, scopeSaveToast, type ModelModalScope } from "../../../../modals/model/model-modal-scope.js"
+import { readWorkflowModelSettings, workflowModelSettingsEmptyText } from "../../../../../protocol/client/work/workflow/workflow-model-settings.js"
 import { createControlledTextEditor, SINGLE_LINE_TEXT_ENTRY_POLICY } from "../../../../terminal/keymap/text-entry.js"
 
 interface ModelModalDeps {
@@ -33,6 +31,8 @@ interface ModelModalDeps {
   showToast: ShellServices["showToast"]
   appService: Pick<AttachedRuntimeClient, "query" | "dispatch" | "subscribe" | "onLane">
   foregroundSessionId?: Accessor<string | undefined>
+  workflowAgent?: Accessor<boolean>
+  openAvailableModels?: (defaults?: Accessor<RuntimeAuthView | undefined>) => void
   /** The title of the foreground chat, which Model and effort names when
    *  the chat is the transcript in view (PI-INTERACTION-019). */
   foregroundTitle?: Accessor<string | undefined>
@@ -42,43 +42,10 @@ interface ModelModalDeps {
   onModelSaved?: () => void
 }
 
-// One coherent modal state domain: a single store write replaces the
-// batch()-wrapped multi-signal updates, so intermediate states are
-// unrepresentable by construction.
-interface ModalState {
-  nested: boolean
-  sessionId: string | undefined
-  /** The run whose declared agent records the workflow scope lists, by
-   *  phase. */
-  workflow: ({ readonly workflowId: string } & Pick<WorkflowModelSettings, "phases" | "declares">) | undefined
-  scope: ModelModalScope
-  view: ModelModalView
-  cursor: number
-  assignments: readonly ModelAssignmentRow[]
-  modelOptions: readonly ModelOptionRow[]
-  query: string
-  pendingEfforts: ReadonlyMap<string, ModelSelectionEffort>
-  activeSlot: ModelSelectionSlot | undefined
-  operation: ModalOperation
-  confirmReset: boolean
-  expandedGroups: readonly string[]
-}
-
 /** Everything the cursor can traverse across the modal's three views. The
  *  assignment items discriminate on `kind`; the model option rows
  *  have no `kind`, which is how cursorRowSelectable tells them apart. */
 type CursorRow = ModelAssignmentItem | ModelOptionRow
-
-// Every async RPC is an identity-bearing operation in the store: a completion
-// may install rows, clear loading, navigate, or toast only while its operation
-// is still current. Changing scope, view, or slot - or closing the modal --
-// invalidates the operation, so a late response cannot mutate a newer view.
-type ModalOperation =
-  | { kind: "idle" }
-  | {
-      kind: "loading_assignments" | "loading_models" | "saving" | "resetting"
-      operationId: number
-    }
 
 interface ModelPickerTarget {
   sessionId: string
@@ -114,7 +81,7 @@ export interface ModelModalHook {
 }
 
 export function useModelModal(deps: ModelModalDeps): ModelModalHook {
-  const [state, setState] = createStore<ModalState>({
+  const [state, setState] = createStore<ModelModalStore>({
     nested: false,
     sessionId: undefined,
     workflow: undefined,
@@ -141,16 +108,11 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
   })
   let operationCounter = 0
   let entry: ModalHandle | undefined
-  let stopCatalog: (() => void) | undefined
-  let catalogReady = Promise.resolve()
-  let workflowCatalog: WorkflowModelsTarget["observeCatalog"] | undefined
-  const [auth, setAuth] = createSignal<RuntimeAuthView>()
-  const [catalogRevision, setCatalogRevision] = createSignal(0)
+  const catalog = createModelCatalog(deps.appService, state, () => deps.workflowAgent?.() === true)
   let loadedRevision = 0
   let backgroundRead = 0
-  onCleanup(() => stopCatalog?.())
 
-  function beginOperation(kind: Exclude<ModalOperation, { kind: "idle" }>["kind"]): number {
+  function beginOperation(kind: Exclude<ModelModalStore["operation"]["kind"], "idle">): number {
     const operationId = ++operationCounter
     setState("operation", { kind, operationId })
     return operationId
@@ -174,11 +136,22 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
     if (state.operation.kind !== "idle") setState("operation", { kind: "idle" })
   }
   const profileOwned = createMemo(() => state.view.kind === "models" && state.activeSlot !== undefined && isProfileModelRole(state.activeSlot.roleId))
-  const scopeToggleAvailable = createMemo(() => !state.nested && state.sessionId !== undefined && !profileOwned())
+  const choices = catalog.choices
+  const scopeToggleAvailable = createMemo(() => !state.nested && choices().length > 1 && !profileOwned())
+  const scopeChoices = createMemo(() => scopeToggleAvailable() ? choices().map(({ scope, label }) => ({
+    label, selected: state.scope === scope.kind, select: () => selectScope(scope.kind),
+  })) : undefined)
 
-  const assignmentItems = createMemo(() => state.workflow === undefined
-    ? buildModelModalItems(state.assignments, new Set(state.expandedGroups))
-    : buildWorkflowModelItems(state.workflow.phases, state.assignments))
+  const hasAvailableModels = () => !state.nested && deps.openAvailableModels !== undefined
+  const assignmentItems = createMemo<readonly ModelAssignmentItem[]>(() => {
+    if (state.workflow) return buildWorkflowModelItems(state.workflow.phases, state.assignments)
+    const roles = buildModelModalItems(state.assignments, new Set(state.expandedGroups))
+    if (!hasAvailableModels()) return roles
+    const profile = catalog.auth()?.profile
+    const owner = scopeBreadcrumbRoot(state.scope)
+    const target = profile ? `${owner}: ${profileLabel(profile)}` : owner
+    return [{ kind: "available", depth: 0, target }, ...roles]
+  })
   const filteredModelOptions = createMemo(() => filterModelOptions(state.modelOptions))
 
   function filterModelOptions(options: readonly ModelOptionRow[], query = state.query): readonly ModelOptionRow[] {
@@ -205,6 +178,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
     subagent: state.nested && state.workflow === undefined,
     ...(state.workflow === undefined ? {} : { workflowEmpty: workflowModelSettingsEmptyText(state.workflow) }),
     scopeToggleAvailable: scopeToggleAvailable(),
+    scopeChoices: scopeChoices(),
     assignmentItems: assignmentItems(),
     modelOptions: filteredModelOptions(),
     query: state.query,
@@ -214,35 +188,20 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
       && !(state.operation.kind === "loading_assignments" && state.assignments.length > 0)
       && !(state.operation.kind === "loading_models" && state.modelOptions.length > 0),
     confirmReset: state.confirmReset,
-    auth: auth(),
+    auth: catalog.auth(),
+    scopeRestriction: scopeToggleAvailable() ? catalog.restriction() : undefined,
   }))
 
   const selectionSlots = defaultRoleSlots()
 
-  function watchCatalog(clearAuth = true): void {
-    stopCatalog?.()
-    if (clearAuth) setAuth(undefined)
-    const scope = currentScope()
-    const published = (current: RuntimeAuthView) => {
-      setAuth(current)
-      setCatalogRevision((revision) => revision + 1)
-    }
-    if (scope.kind === "workflow") {
-      // A run holds the auth of its own profile, which its detail publishes.
-      const observer = workflowCatalog?.(published)
-      stopCatalog = observer?.dispose
-      catalogReady = observer?.ready ?? Promise.resolve()
-      return
-    }
-    const observer = observeModelCatalog(deps.appService, scope, published)
-    stopCatalog = observer.dispose
-    catalogReady = observer.ready
-    void deps.appService.dispatch({ type: "auth.catalog.refresh", scope }).catch(() => {})
-  }
+  // If another client changes either profile, leave Both before a save can affect a different owner.
+  createEffect(on(catalog.restriction, restriction => {
+    if (restriction && entry?.isOpen() && state.scope === "defaults-and-session") selectScope("session")
+  }))
 
   /** The rows of the open scope: a workflow run's records with its phases,
    *  or the role seats of the defaults or a session. */
-  async function readAssignments(): Promise<Pick<ModalState, "workflow" | "assignments">> {
+  async function readAssignments(): Promise<Pick<ModelModalStore, "workflow" | "assignments">> {
     const workflowId = state.workflow?.workflowId
     if (workflowId === undefined) return { workflow: undefined, assignments: await deps.appService.query({ type: "modelAssignments", scope: currentScope(), slots: selectionSlots }) }
     const settings = await readWorkflowModelSettings(deps.appService, workflowId)
@@ -252,9 +211,9 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
   async function reloadAssignments(): Promise<void> {
     const op = beginOperation("loading_assignments")
     try {
-      await catalogReady
+      await catalog.ready()
       if (!operationCurrent(op)) return
-      loadedRevision = catalogRevision()
+      loadedRevision = catalog.revision()
       const read = await readAssignments()
       if (!settleOperation(op)) return
       setState(read)
@@ -293,7 +252,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
   }
 
   createEffect(() => {
-    const revision = catalogRevision()
+    const revision = catalog.revision()
     const idle = state.operation.kind === "idle"
     untrack(() => {
       if (!idle || revision === loadedRevision || !entry?.isOpen()) return
@@ -324,7 +283,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
       view: { kind: "assignments" },
       query: "",
       pendingEfforts: new Map(),
-      cursor: 0,
+      cursor: !target && deps.openAvailableModels ? 1 : 0,
       confirmReset: false,
     })
     const handle = (target ? deps.modal.push : deps.modal.replace)(deps.renderModal, {
@@ -332,13 +291,13 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
       onPaste: (text) => { if (state.view.kind === "models") searchEditor.handlePaste(text) },
       onClose: () => {
         invalidateOperation()
-        stopCatalog?.()
-        stopCatalog = undefined
+        catalog.dispose()
         setState({ query: "", pendingEfforts: new Map() })
       },
     })
     entry = handle
-    watchCatalog(!sameScope)
+    catalog.open(sameScope)
+    catalog.refresh()
     const assignmentsLoaded = reloadAssignments()
     return { handle, assignmentsLoaded }
   }
@@ -352,7 +311,6 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
    *  `target.definitionId` selected. */
   async function openWorkflowModels(target: WorkflowModelsTarget): Promise<void> {
     disclosures.reset()
-    workflowCatalog = target.observeCatalog
     setState({
       nested: true,
       sessionId: undefined,
@@ -371,13 +329,12 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
       onPaste: (text) => { if (state.view.kind === "models") searchEditor.handlePaste(text) },
       onClose: () => {
         invalidateOperation()
-        stopCatalog?.()
-        stopCatalog = undefined
+        catalog.dispose()
         setState({ query: "", pendingEfforts: new Map() })
       },
     })
     entry = handle
-    watchCatalog()
+    catalog.open(false, target.observeCatalog)
     await reloadAssignments()
     const definitionId = target.definitionId
     if (!handle.isOpen() || definitionId === undefined) return
@@ -429,7 +386,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
     if (current.kind !== "assignments") return
     const items = assignmentItems()
     const item = items[index]
-    if (item?.disclosure !== undefined && modalDisclosureAction(item.disclosure, "pointer") === "toggle") activateFromList(items)
+    if (item?.kind === "available" || (item?.disclosure !== undefined && modalDisclosureAction(item.disclosure, "pointer") === "toggle")) activateFromList(items)
   }
 
   async function openModelPicker(slot: ModelSelectionSlot, displayLabel: string, direct = false): Promise<void> {
@@ -445,7 +402,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
     searchEditor.resetEphemeralState()
     const op = beginOperation("loading_models")
     try {
-      loadedRevision = catalogRevision()
+      loadedRevision = catalog.revision()
       const assigned = state.assignments.find((row) => sameSlot(row.slot, slot))
       const [options, assignment] = await Promise.all([
         deps.appService.query({ type: "modelOptions", scope: currentScope(), slot }),
@@ -540,14 +497,19 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
       const expected = Object.fromEntries(state.assignments.map((row) => [row.slot.roleId, row.configured]))
       const slots = state.workflow === undefined ? selectionSlots : state.assignments.map((row) => row.slot)
       const result = await deps.appService.dispatch({ type: "model.reset_assignments", scope, slots, expected })
-      const mirrored = result.mirrored ?? false
       if (!settleOperation(op)) return
-      setState({ assignments: result.rows, view: { kind: "assignments" }, cursor: 0, confirmReset: false })
+      setState({ view: { kind: "assignments" }, cursor: hasAvailableModels() ? 1 : 0, confirmReset: false })
       deps.showToast({
-        message: result.warning ?? (scope.kind === "workflow" ? "Cleared your choices for this workflow" : mirrored ? "Reset model assignments for new sessions and this tab" : "Reset model assignments"),
+        message: result.warning ?? (scope.kind === "workflow" ? "Cleared your choices for this workflow" : `Reset model assignments: ${scopeBreadcrumbRoot(scope.kind)}`),
         variant: result.warning ? "warning" : "success",
         duration: result.warning ? 8000 : undefined,
       })
+      // A compound reset returns the defaults, but Both displays the chat's rows.
+      if (scope.kind === "defaults-and-session") await reloadAssignments()
+      else {
+        setState("assignments", result.rows)
+        normalizeCursor()
+      }
     } catch (err) {
       if (!settleOperation(op)) return
       deps.showToast({ message: `Reset failed: ${errorMessage(err)}`, variant: "error" })
@@ -564,22 +526,25 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
   function currentScope(): RuntimeModelAssignmentScope {
     if (state.workflow !== undefined) return { kind: "workflow", workflowId: state.workflow.workflowId }
     const sessionId = state.sessionId
-    return state.scope === "session" && sessionId ? { kind: "session", sessionId } : { kind: "defaults" }
+    return state.scope !== "defaults" && sessionId ? { kind: "session", sessionId } : { kind: "defaults" }
   }
 
-  /** Scope for writes. A defaults-scope write with an open tab becomes the
-   *  compound scope: orchestration applies the default and mirrors it into
-   *  the foreground session in one operation. */
+  /** Both uses the chat's profile for admission. Profile-owned roles have
+   *  only one target even when the list is showing Both. */
   function writeScope(): RuntimeModelAssignmentWriteScope {
-    if (state.workflow !== undefined) return { kind: "workflow", workflowId: state.workflow.workflowId }
-    const sessionId = state.sessionId
-    if (state.scope === "session" && sessionId) return { kind: "session", sessionId }
-    return sessionId ? { kind: "defaults-and-session", sessionId } : { kind: "defaults" }
+    if (state.scope === "defaults-and-session" && state.sessionId && !profileOwned()) {
+      return { kind: state.scope, sessionId: state.sessionId }
+    }
+    return currentScope()
   }
 
   function activateFromList(items: readonly ModelAssignmentItem[]): void {
     const item = items[state.cursor]
     if (!isSelectableItem(item)) return
+    if (item.kind === "available") {
+      deps.openAvailableModels?.(state.scope === "defaults" ? catalog.defaults : undefined)
+      return
+    }
     if (item.disclosure !== undefined) {
       const action = modalDisclosureAction(item.disclosure, "enter")
       if (action === "toggle") {
@@ -614,19 +579,19 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
     })
   }
 
-  function toggleScope(): void {
-    if (!scopeToggleAvailable()) return
+  function selectScope(scope: ModelModalScope): void {
+    if (scope === state.scope || !choices().some(choice => choice.scope.kind === scope)) return
     setState({
-      scope: state.scope === "session" ? "defaults" : "session",
+      scope,
       assignments: [],
       modelOptions: [],
       query: "",
       pendingEfforts: new Map(),
       view: { kind: "assignments" },
-      cursor: 0,
+      cursor: deps.openAvailableModels ? 1 : 0,
       confirmReset: false,
     })
-    watchCatalog()
+    catalog.refresh()
     void reloadAssignments()
   }
 
@@ -652,7 +617,15 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
         else setState("confirmReset", true)
         return true
       }
-      if (evt.name === "g" && (evt.ctrl || state.view.kind !== "models")) { evt.preventDefault?.(); toggleScope(); return true }
+      if (evt.name === "g" && (evt.ctrl || state.view.kind !== "models")) {
+        evt.preventDefault?.()
+        const scopes = scopeChoices()
+        if (scopes) {
+          const index = scopes.findIndex((choice) => choice.selected)
+          scopes[(index + 1) % scopes.length]?.select()
+        }
+        return true
+      }
       if (state.view.kind === "models") {
         if (evt.name === "left") { evt.preventDefault?.(); adjustEffort(-1); return true }
         if (evt.name === "right") { evt.preventDefault?.(); adjustEffort(1); return true }

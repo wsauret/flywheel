@@ -1,19 +1,145 @@
-import { beforeEach, describe, expect, it } from "bun:test"
-import { createRoot } from "solid-js"
+import { beforeEach, describe, expect, it, mock } from "bun:test"
+import { createRoot, createSignal } from "solid-js"
+import type { RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import type { RuntimeAuthLoginResult } from "../../../../../src/protocol/auth/auth-login-protocol-types.js"
-import { clearMocks, createModal, flush, rowIndexOf, runtimeLogin } from "./auth-modal-test-harness.js"
+import { clearMocks, createModal, currentAuthStatuses, flush, rowIndexOf, runtimeLogin, setAuthStatuses } from "./auth-modal-test-harness.js"
+
+function auth(id: string, label?: string): RuntimeAuthView {
+  if (label) setAuthStatuses({ providerId: "opencode_go", source: "stored_key", accounts: [
+    { instanceId: "one", accountCorrelationId: `${id}-one`, identity: "key ending 1234", label, displayLabel: label, expired: false, source: "stored_key" },
+  ] })
+  else setAuthStatuses()
+  return {
+    providers: currentAuthStatuses(), warnings: [],
+    profile: { id, displayName: id, source: "sticky", availableProfiles: [{ id, displayName: id }] },
+    subscriptionSpendConsent: { kind: "available", profileId: id, usageGeneration: 0, authorityIncarnation: "test", authorityRevision: 0, accounts: [] },
+  }
+}
 
 describe("auth modal profile capture", () => {
   beforeEach(clearMocks)
 
-  it("cycles the inline profile row and reloads auth after acceptance", async () => {
+  it("reads and edits the New chats account after setup, not the chat account", async () => {
     await createRoot(async (dispose) => {
-      const { modal, modals, dispatch } = createModal()
+      const personal = auth("Personal", "Home")
+      const [defaults, publish] = createSignal(auth("Work"))
+      const { modal, modals, sent } = createModal("default", () => personal)
+      modal.openAvailableModels(true, defaults)
+      modals.input({ name: "return" })
+      expect(modal.authView().kind).toBe("list")
+      await flush()
+      publish(auth("Work", "Office"))
+      modal.selectProvider(rowIndexOf(modal, "opencode_go"))
+      modals.input({ name: "n" })
+      expect(modal.authInputPresentation().value).toBe("Office")
+      modal.finishRename()
+      expect(sent("auth.account.rename")).toEqual([])
+      modal.selectProvider(rowIndexOf(modal, "opencode_go"))
+      modals.input({ name: "n" })
+      modals.input({ name: "x", sequence: "x" })
+      modal.finishRename()
+      expect(sent("auth.account.rename")).toEqual([expect.objectContaining({ profileId: "Work", instanceId: "one", label: "x" })])
+      modal.focusProvider("opencode_go")
+      modals.input({ name: "d" })
+      modal.confirmDisconnect()
+      expect(sent("auth.account.disconnect")).toEqual([expect.objectContaining({ profileId: "Work", instanceId: "one" })])
+      dispose()
+    })
+  })
+
+  it.each(["disconnect", "rename", "reconnect"])("rejects a stale %s even when both profiles have instance one", async (action) => {
+    await createRoot(async (dispose) => {
+      const [published, publish] = createSignal(auth("Personal", "Home"))
+      const { modal, modals, sent } = createModal("default", published)
       modal.openAuthModal()
-      expect(modal.authRows()[modal.authModalCursor()]).toMatchObject({ kind: "profile", position: 1, total: 2, scopeLabel: "New Session Defaults" })
+      await flush()
+      modal.selectProvider(rowIndexOf(modal, "opencode_go"))
+      modals.input({ name: action === "disconnect" ? "d" : action === "rename" ? "n" : "r" })
+      if (action === "disconnect") expect(modal.disconnectConfirmation()?.account?.instanceId).toBe("one")
+      else modals.input({ name: "x", sequence: "x" })
+      publish(auth("Work", "Office"))
+      if (action === "disconnect") modal.confirmDisconnect()
+      else if (action === "rename") modal.finishRename()
+      else modals.input({ name: "return" })
+      expect(sent("auth.account.disconnect")).toEqual([])
+      expect(sent("auth.account.rename")).toEqual([])
+      expect(sent("auth.login")).toEqual([])
+      expect(modal.apiKeyDraft()).toBe("")
+      dispose()
+    })
+  })
+
+  it("clears a manual key on a profile switch and requires fresh entry", async () => {
+    await createRoot(async (dispose) => {
+      const [published, publish] = createSignal(auth("Personal"))
+      const { modal, modals, sent } = createModal("default", published)
+      modal.openAuthModal()
+      await flush()
+      modal.selectProvider(rowIndexOf(modal, "anthropic_api"))
+      modals.input({ name: "x", sequence: "x" })
+      expect(modal.apiKeyDraft()).toBe("x")
+      publish(auth("Work"))
+      expect(modal.apiKeyDraft()).toBe("")
+      expect(modal.authView().kind).toBe("list")
+      modals.input({ name: "return" })
+      expect(sent("auth.login")).toEqual([])
+      expect(modal.authView()).toMatchObject({ kind: "api-key-input", ownerLabel: "Profile: Work" })
+      dispose()
+    })
+  })
+
+  it("names the reconnect owner through a resumed key prompt and discards it when the account leaves", async () => {
+    await createRoot(async (dispose) => {
+      runtimeLogin.mockImplementationOnce(async (): Promise<RuntimeAuthLoginResult> => ({ kind: "needs_key", providerId: "opencode_go", displayName: "OpenCode Go Subscription" }))
+      const [published, publish] = createSignal(auth("Personal", "Home"))
+      const { modal, modals, sent } = createModal("default", published)
+      modal.openAuthModal()
+      modal.selectProvider(rowIndexOf(modal, "opencode_go"))
+      modals.input({ name: "r" })
+      modals.input({ name: "x", sequence: "x" })
+      modals.input({ name: "return" })
+      await flush()
+      expect(modal.authView()).toMatchObject({ kind: "api-key-input", ownerLabel: "Profile: Personal · Account: Home" })
+      modals.input({ name: "y", sequence: "y" })
+      publish(auth("Personal"))
+      expect(modal.authView().kind).toBe("list")
+      expect(modal.apiKeyDraft()).toBe("")
+      expect(sent("auth.login")).toHaveLength(1)
+      dispose()
+    })
+  })
+
+  it("cancels a manual browser login if its owner changes before the pasted code is sent", async () => {
+    await createRoot(async (dispose) => {
+      const [published, publish] = createSignal(auth("Personal"))
+      const { modal, modals, sent } = createModal("default", published)
+      modal.openAuthModal()
+      modal.selectProvider(rowIndexOf(modal, "chatgpt"))
+      await flush()
+      expect(modal.authView()).toMatchObject({ kind: "browser-auth", ownerLabel: "Profile: Personal" })
+      modals.paste("page-code")
+      modals.input({ name: "return" })
+      publish(auth("Work"))
+      await flush()
+      expect(sent("auth.login.complete")).toEqual([])
+      expect(sent("auth.login.cancel")).toEqual([{ type: "auth.login.cancel", operationId: "chatgpt-operation" }])
+      expect(modal.authView().kind).toBe("list")
+      dispose()
+    })
+  })
+
+  it("opens the profile picker without cycling or changing scope", () => {
+    createRoot((dispose) => {
+      const openProfileSwitcher = mock(() => {})
+      const { modal, modals, sent } = createModal("default", undefined, { openProfileSwitcher })
+      modal.openAuthModal()
+      modals.input({ name: "g" })
       modals.input({ name: "right" })
-      for (let i = 0; i < 5; i++) await Promise.resolve()
-      expect(dispatch).toHaveBeenCalledWith({ type: "auth.profile.select", scope: { kind: "defaults" }, id: "work" })
+      expect(openProfileSwitcher).toHaveBeenCalledTimes(1)
+      modals.input({ name: "return" })
+      expect(openProfileSwitcher).toHaveBeenCalledTimes(2)
+      expect(sent("auth.profile.select")).toEqual([])
+      expect(modal.authRows()[modal.authModalCursor()]).toMatchObject({ kind: "profile", position: 1, total: 2, scopeLabel: "New chats" })
       expect(modal.authModalCursor()).toBe(0)
       dispose()
     })

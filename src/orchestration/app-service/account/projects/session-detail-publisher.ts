@@ -4,6 +4,7 @@ import type { RuntimeUiPatch } from "../../../../protocol/runtime/runtime-ui-pro
 import { isInterruptible } from "../../../../protocol/client/work/session-controls.js"
 import type { StatusView } from "../../../../protocol/session/status-protocol-types.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
+import { createOrderedLane, type OrderedLane } from "../../../../infra/async/ordered-lane.js"
 import { parseProjectionFact } from "../../../../infra/substrate/projection/event-projection.js"
 import type { StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
@@ -75,6 +76,8 @@ function createAdmissionEdges(): AdmissionEdges {
  *  while at least one holder shows it or reads it, and the last hold to end
  *  makes the publisher forget it, so the held set is what clients show now. */
 export interface SessionDetailPublisher {
+  /** Serializes a scoped auth read with release of its executor observation after the last detail hold. */
+  readAuth<T>(sessionId: string, read: () => Promise<T>): Promise<T>
   /** `holder` shows `sessionIds`, as an open tab does. A session that no
    *  holder held before is read once, so its admission reaches `onRead`. */
   hold(holder: DetailHolder, sessionIds: readonly string[]): void
@@ -119,6 +122,7 @@ export function createSessionDetailPublisher(deps: {
   onRead?: (sessionId: string, row: SessionRow | null) => void
   /** No holder holds the session any more. */
   onReleased?: (sessionId: string) => void
+  releaseAuth: (sessionId: string) => Promise<void>
   /** The wait before held reads that failed are tried again, after
    *  `failures` failed reads in a row. */
   retryDelayMs?: (failures: number) => number
@@ -128,6 +132,18 @@ export function createSessionDetailPublisher(deps: {
 }): SessionDetailPublisher {
   // Each holder of a held session, with the bits of the holds it has.
   const holders = new Map<string, Map<DetailHolder, number>>()
+  // An auth read can race the last detail release, or the next viewer's
+  // first read. Order them independently of runner attachment.
+  const authReads = new Map<string, OrderedLane>()
+  function releaseUnheldAuth(sessionId: string): void {
+    const lane = authReads.get(sessionId)
+    if (!lane || holders.has(sessionId)) return
+    deps.own(lane.run(async () => {
+      if (lane.contended() || holders.has(sessionId)) return
+      try { await deps.releaseAuth(sessionId) }
+      finally { if (!lane.contended()) authReads.delete(sessionId) }
+    }))
+  }
   // The row identity that each held session's holders were last given.
   const published = new Map<string, string>()
   // The parent tool call each held session answers, from its last read row;
@@ -193,6 +209,7 @@ export function createSessionDetailPublisher(deps: {
     loadingTotals.delete(sessionId)
     if (retrying.delete(sessionId) && retrying.size === 0) failures = 0
     deps.onReleased?.(sessionId)
+    releaseUnheldAuth(sessionId)
   }
 
   function accept(sessionId: string, view: RuntimeSessionDetailView | null): void {
@@ -345,6 +362,11 @@ export function createSessionDetailPublisher(deps: {
   })
 
   return {
+    readAuth(sessionId, read) {
+      const lane = authReads.get(sessionId) ?? createOrderedLane()
+      authReads.set(sessionId, lane)
+      return lane.run(read).finally(() => releaseUnheldAuth(sessionId))
+    },
     hold(holder, sessionIds) {
       refresh(sessionIds.filter((sessionId) => take(holder, sessionId, "shown")))
     },

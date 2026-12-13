@@ -50,11 +50,13 @@ const authFor = (providerId: string): RuntimeAuthView => ({
   subscriptionSpendConsent: { kind: "unavailable", profileId: "personal", message: "Flywheel could not read this profile's paid-use settings. Paid use is off until it can." },
 })
 
-export function mountProviderModels() {
+export function mountProviderModels(focus?: ReturnType<ClientContextValue["sheetFocus"]>, initialAuth = authFor("openai")) {
   return createRoot((disposeRoot) => {
     const root = createElement("root")
-    let authStatus: RuntimeAuthStatusSnapshotResult = { snapshotPosition: 1, auth: authFor("openai") }
-    const [state, setState] = createSignal(fakeViewState({ authStatus }))
+    let authStatus: RuntimeAuthStatusSnapshotResult = { snapshotPosition: 1, auth: initialAuth }
+    const defaults = authFor("default-provider")
+    const defaultAuthStatus = { snapshotPosition: 1, auth: { ...defaults, profile: { ...defaults.profile, id: "work", displayName: "Work" } } }
+    const [state, setState] = createSignal(fakeViewState({ authStatus, defaultAuthStatus, sessionId: "chat" }))
     const publishAuth = (next: RuntimeAuthStatusSnapshotResult) => {
       authStatus = next
       setState((current) => ({ ...current, authStatus }))
@@ -62,16 +64,18 @@ export function mountProviderModels() {
     const queries: Array<{ readonly resolve: (modelId?: string, checked?: boolean) => void; readonly resolveRows: (rows: readonly ProviderModelRow[], audit?: ProviderModelView["audit"]) => void; readonly reject: (cause: unknown) => void }> = []
     let queryCount = 0
     let dispatchCount = 0
-    const dispatches: Array<() => void> = []
+    const dispatches: Array<(reply?: string | ProviderModelView) => void> = []
     const reports: string[] = []
     const refreshes: unknown[] = []
     const mutations: unknown[] = []
-    /** A write that waits for `settleDispatch`, then answers that the row it wrote is hidden. */
-    const heldWrite = (mutation: { readonly queriedProfileId: string; readonly queriedEligibilityRevision: number; readonly target: ProviderModelTarget }) => {
+    const heldWrite = (mutation: { readonly type: string; readonly queriedProfileId: string; readonly queriedEligibilityRevision: number; readonly target: ProviderModelTarget }) => {
       dispatchCount += 1
       mutations.push(mutation)
-      return new Promise<RuntimeProviderModelHiddenResult>((resolve) => {
-        dispatches.push(() => resolve({ profileId: mutation.queriedProfileId, eligibilityRevision: mutation.queriedEligibilityRevision, target: mutation.target, hidden: true }))
+      return new Promise<RuntimeProviderModelHiddenResult | ProviderModelView>((resolve, reject) => {
+        const eligibilityRevision = mutation.queriedEligibilityRevision + Number(mutation.type !== "provider_models.recheck")
+        dispatches.push((reply) => typeof reply === "string" ? reject(new Error(reply)) : resolve(reply ?? {
+          profileId: mutation.queriedProfileId, eligibilityRevision, target: mutation.target, hidden: true,
+        }))
       })
     }
     const catalog: ProviderCatalogDiscovery = { kind: "available", provenance: "static", liveOutcome: "valid" }
@@ -83,7 +87,7 @@ export function mountProviderModels() {
           return new Promise((resolve, reject) => {
             queries.push({
               resolve: (modelId, checked = true) => resolve({
-                profileId: "personal",
+                profileId: request.profileId,
                 eligibilityRevision: revision,
                 target: request.target,
                 providerDisplayName: request.target.providerId,
@@ -92,13 +96,14 @@ export function mountProviderModels() {
               }),
               reject,
               resolveRows: (rows, audit) => resolve({
-                profileId: "personal",
+                profileId: request.profileId,
                 eligibilityRevision: revision,
                 target: request.target,
                 providerDisplayName: request.target.providerId,
                 catalog,
                 rows,
                 recheckAvailable: true,
+                freeRoutes: { enabled: false },
                 audit,
               }),
             })
@@ -110,12 +115,23 @@ export function mountProviderModels() {
           refreshes.push(request)
           return { ok: true }
         },
-        "provider_model.set": heldWrite,
+        "provider_model.set": async request => {
+          const result = await heldWrite(request)
+          if ("rows" in result) throw new Error("A single-model write cannot return a list")
+          return result
+        },
         "provider_models.recheck": heldWrite,
+        "provider_models.deselect_all": heldWrite,
+        "provider_free_routes.set": heldWrite,
+        "provider_models.set_auto_enable": (request) => {
+          mutations.push(request)
+          return { profileId: request.queriedProfileId, eligibilityRevision: request.queriedEligibilityRevision + 1, autoEnableNewModels: request.enabled }
+        },
       },
     })
     const client = fakeClient({
       state,
+      sheetFocus: () => focus,
       connection,
       report(_severity, message) { reports.push(message) },
       actions: fakeClientActions(actionOwner((message) => reports.push(message)), fakeRuntimeSession(), connection),
@@ -144,7 +160,18 @@ export function mountProviderModels() {
       reports: () => reports,
       dispatchCount: () => dispatchCount,
       mutations: () => mutations,
-      settleDispatch: () => dispatches.shift()?.(),
+      settleDispatch: (reply?: string | ProviderModelView) => dispatches.shift()?.(reply),
+      publishAuth,
+      filter(value: string) {
+        const input = nodes(root).find(node => node.tag === "input")?.properties.onInput
+        if (typeof input !== "function") throw new Error("Missing model filter")
+        input({ currentTarget: { value } })
+      },
+      toggle(label: string) {
+        const click = nodes(root).find(node => node.properties["aria-label"] === label)?.properties.onClick
+        if (typeof click !== "function") throw new Error(`Missing ${label}`)
+        click()
+      },
       equivalent: async () => { setState((current) => ({ ...current })); await tick() },
       authRevision: async (eligibility = true) => {
         publishAuth({
@@ -302,6 +329,11 @@ export function mountModuleSheetIdentity(sheet: "settings" | "status", modules: 
     const input = () => nodes(root).find((node) => node.tag === "input" && node.properties["aria-label"] === "Steps")
     return {
       dispose, row, input, sheets, surfaces,
+      search(value: string) {
+        const change = nodes(root).find(node => node.properties["aria-label"] === "Search settings")?.properties.onInput
+        if (typeof change !== "function") throw new Error("Missing Settings search")
+        change({ currentTarget: { value } })
+      },
       publishTranscript: () => setState((current) => ({ ...current, blocks: [...current.blocks], modules: { ...current.modules } })),
       publishProblems: (problems: PanelSettings["problems"]) => publishSettings({ ...settings, problems }),
       publishModel: (seatModel: string) => publishSettings({ ...settings, seatModel }),

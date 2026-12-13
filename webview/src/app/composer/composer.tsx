@@ -32,7 +32,7 @@ import { Schema } from "effect"
 import { createComposerSessionDrafts } from "./drafts/composer-session-drafts.js"
 import { browseHistory, draftOf, sentMessages, type ComposerText } from "./composer-history.js"
 
-/** A slash command as typed: its token and the words after it. */
+/** A slash command with its token in catalog case and its arguments as typed. */
 interface SlashCommand {
   readonly name: string
   readonly args: string
@@ -79,7 +79,6 @@ export function Composer(props: {
 }) {
   const client = useClient()
   const state = client.state
-  const submissionHeld = () => client.submissionHeld?.() === true
   const interrupt = () => { if (offeredControls(state(), selectedRow()).primary === "interrupt") client.actions.interrupt() }
   /** Whether a run control's action on the open session waits on the runtime. */
   const working = (control: "interrupt" | "resume" | "stop") => {
@@ -188,24 +187,36 @@ export function Composer(props: {
     const firstLine = text.split("\n", 1)[0] ?? ""
     const match = /^\/([^\s]+)\s*([\s\S]*)$/.exec(text)
     if (!match || firstLine.length === 0) return undefined
-    return { name: match[1] ?? "", args: (match[2] ?? "").trim() }
+    return { name: (match[1] ?? "").toLowerCase(), args: (match[2] ?? "").trim() }
   }
+
+  const questionAttention = createQuestionAttention(client, draft)
+  const builtIn = (token: string) => {
+    const name = token.toLowerCase()
+    return state().builtInCommands.find((command) => command.id === name || command.aliases.includes(name))
+  }
+  const submissionHeld = createMemo(() => {
+    if (!client.submissionHeld?.()) return false
+    if (state().stage !== "needs_provider" || attachments.items().length > 0) return true
+    const command = asCommand()
+    const opens = command && builtIn(command.name)?.opens
+    const surface = opens === undefined ? undefined : client.surface(opens)
+    return surface === undefined || surface.action === true || surface.listed?.() === false
+  })
 
   /** Attachments make the draft a message. A known catalog token followed by
    *  whitespace starts command arguments. Other single-line slash text stays
    *  searchable as an action label. */
-  const questionAttention = createQuestionAttention(client, draft)
-  const isBuiltInToken = (token: string) => state().builtInCommands.some((command) => command.id === token || command.aliases.includes(token))
   const panelQuery = createMemo((): string | undefined => {
     const text = draft()
     if (questionAttention.panelHidden() || attachments.items().length > 0 || !text.startsWith("/") || text.includes("\n")) return undefined
     const command = /^\/(\S+)\s/.exec(text)?.[1]
-    if (command !== undefined && isBuiltInToken(command)) return undefined
+    if (command !== undefined && builtIn(command)) return undefined
     // A command a turned-off module provides, typed exactly and owned by no
     // built-in, is the person's whole intent: no menu lists it, so Enter
     // answers its refusal rather than a fuzzy panel row.
     const typed = text.slice(1)
-    if (!isBuiltInToken(typed) && offCommandRefusal(state().offCommands, typed) !== undefined) return undefined
+    if (!builtIn(typed) && offCommandRefusal(state().offCommands, typed) !== undefined) return undefined
     return typed
   })
 

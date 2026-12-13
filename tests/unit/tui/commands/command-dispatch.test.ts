@@ -9,6 +9,7 @@ import { useCommands } from "../../../../src/tui/hooks/composer/use-commands.js"
 import type { FrontendMutation } from "../../../../src/protocol/runtime/app-service-types.js"
 import { UNKNOWN_COMMAND_NOTICE } from "../../../../src/protocol/client/commands/slash-route.js"
 import { runtimeDispatch, type DispatchAnswers } from "../../../helpers/runtime-dispatch.js"
+import { publishedCommands } from "../../../helpers/command-catalog.js"
 import type { ShellServices, ShellSignals } from "../../../../src/tui/hooks/state/shell-state.js"
 import { createLauncherScope } from "../../../../src/infra/process-supervisor.js"
 
@@ -84,6 +85,21 @@ function createHarness(overrides: HarnessOverrides = {}) {
 }
 
 describe("slash dispatch", () => {
+  it("routes mixed-case provider commands and aliases to their published surfaces without folding arguments", async () => {
+    const openSurface = mock((..._request: Parameters<OpenSurface>) => true)
+    const { submit } = createHarness({ builtInCommands: publishedCommands(), openSurface })
+    for (const text of ["/Available", "/Auth", "/LoGiN SomeAccount"]) {
+      const result = submit(text)
+      expect(typeof result === "object" ? await result.accepted : result).toBe(true)
+    }
+    const target = { kind: "place", place: "authentication" } as const
+    expect(openSurface.mock.calls).toEqual([
+      ["provider-models", {}],
+      ["settings", { target }],
+      ["settings", { target, argument: "SomeAccount" }],
+    ])
+  })
+
   it("answers a typed skill id, a learned skill, or a former skill alias as an unknown command, and sends nothing", async () => {
     const sent: FrontendMutation[] = []
     const sendMessage = mock(async () => {})

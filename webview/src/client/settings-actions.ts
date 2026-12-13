@@ -1,4 +1,5 @@
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
+import type { RuntimeAuthProfileWriteScope } from "../../../src/protocol/auth/auth-profile-selection-protocol-types.js"
 import type { RuntimeConfigMutation, RuntimeConfigMutationResult } from "../../../src/protocol/settings/runtime-config-protocol-types.js"
 import type { PanelModuleSetting, PanelProviderSetting, PanelSettings } from "./session-settings.js"
 import type { WriteSyntaxThemeId } from "../../../src/protocol/settings/write-syntax-theme.js"
@@ -23,7 +24,7 @@ export type InlineSettingAction =
   | { readonly kind: "toggle-auto-install" }
   | { readonly kind: "cycle-workflow-mode"; readonly direction: -1 | 1 }
   | { readonly kind: "cycle-web-search" }
-  | { readonly kind: "cycle-profile"; readonly direction: -1 | 1 }
+  | { readonly kind: "set-profile"; readonly profileId: string; readonly scope: RuntimeAuthProfileWriteScope }
   | { readonly kind: "set-effort"; readonly effort: string }
   | { readonly kind: "set-compaction-threshold"; readonly tokens: number }
   | { readonly kind: "set-auto-delete-session-days"; readonly days: number }
@@ -81,7 +82,7 @@ export function settingTarget(action: InlineSettingAction): SettingId {
     case "set-workflow-mode": return "workflow-mode"
     case "cycle-web-search":
     case "set-web-search": return "web-search"
-    case "cycle-profile": return "profile"
+    case "set-profile": return "profile"
     case "set-effort": return "effort"
     case "set-compaction-threshold": return "compaction"
     case "set-auto-delete-session-days": return "auto-delete-session-days"
@@ -112,12 +113,26 @@ export interface SettingKeys { readonly row: string; readonly write: string }
  *  changing. `write` adds the value a direct set writes: the same value
  *  joins the running write, and another value runs after it, so the latest
  *  choice lands last. A toggle or a cycle has no value of its own, so a
- *  repeat joins it. */
-export function settingKeys(action: InlineSettingAction): SettingKeys {
-  const row = settingRowKey(settingTarget(action))
+ *  repeat joins it. Pass the displayed settings for a profile switch, reset
+ *  or effort control whose target comes from the current panel. */
+export function settingKeys(action: InlineSettingAction, settings?: PanelSettings): SettingKeys {
+  const target = settingTarget(action)
+  const row = settingRowKey(target)
   const value = settingValue(action)
-  if (action.kind === "set-provider-setting") return { row, write: actionKey("setting", settingTarget(action), action.profileId, value) }
-  return { row, write: value === undefined ? row : actionKey("setting", settingTarget(action), value) }
+  switch (action.kind) {
+    case "set-profile":
+      return { row, write: actionKey("setting", target, action.scope.kind, action.scope.kind === "defaults" ? undefined : action.scope.sessionId, action.profileId) }
+    case "set-provider-setting":
+      return { row, write: actionKey("setting", target, action.profileId, value) }
+    case "set-git-ai-attribution":
+    case "set-allow-training-routes":
+    case "reset-defaults":
+      return { row, write: actionKey("setting", target, settings?.profileId, value) }
+    case "set-effort":
+      return { row, write: actionKey("setting", target, settings?.seatSessionId, settings?.profileId, settings?.seatSlot.roleId, settings?.seatModel, value) }
+    default:
+      return { row, write: value === undefined ? row : actionKey("setting", target, value) }
+  }
 }
 
 /** The value a direct set writes, or undefined for a change that is relative
@@ -128,7 +143,7 @@ function settingValue(action: InlineSettingAction): string | undefined {
     case "toggle-auto-install":
     case "cycle-workflow-mode":
     case "cycle-web-search":
-    case "cycle-profile":
+    case "set-profile":
     case "reset-defaults": return undefined
     case "set-effort": return action.effort
     case "set-compaction-threshold": return String(action.tokens)
@@ -155,7 +170,7 @@ function settingValue(action: InlineSettingAction): string | undefined {
  *  appears to have been set and was not is worse than one that failed, so a
  *  refusal is always reported. */
 export type SettingOutcome =
-  | { readonly kind: "applied" }
+  | { readonly kind: "applied"; readonly warning?: string }
   | { readonly kind: "notice"; readonly severity: "info" | "warning"; readonly message: string }
 
 /** Whether a compaction threshold is one the runtime accepts: off, or a whole
@@ -177,7 +192,26 @@ const WORKSPACE_SWITCHES = { "set-idle-compaction": "idleCompaction", "set-shell
 
 /** `autoInstall` is the live update view's policy, read beside the settings
  *  snapshot because it changes on its own patch stream, not on config reads. */
-export async function applyInlineSetting(connection: RuntimeConnection, action: InlineSettingAction, current: PanelSettings, autoInstall: UpdateAutoInstall | undefined): Promise<SettingOutcome> {
+export async function applyInlineSetting(connection: RuntimeConnection, action: InlineSettingAction, current: PanelSettings | undefined, autoInstall: UpdateAutoInstall | undefined): Promise<SettingOutcome> {
+  if (action.kind === "set-profile" || action.kind === "set-project-profile") {
+    const result = action.kind === "set-profile"
+      ? await connection.dispatch({ type: "auth.profile.select", scope: action.scope, id: action.profileId })
+      : await connection.dispatch(action.profileId === undefined
+        ? { type: "auth.profile.unbind_current_project", scope: { kind: "defaults" } }
+        : { type: "auth.profile.bind_current_project", scope: { kind: "defaults" }, id: action.profileId })
+    if ("ok" in result && !result.ok) return { kind: "notice", severity: "warning", message: result.error }
+    const warning = "warning" in result ? result.warning : undefined
+    return warning === undefined ? { kind: "applied" } : { kind: "applied", warning }
+  }
+  if (action.kind === "set-provider-setting") {
+    // Disposal can commit a draft while the next profile is still loading.
+    const id = providerSettingId(action.setting)
+    const inForce = current?.profileId === action.profileId ? current.providerSettings.find((candidate) => providerSettingId(candidate) === id) : undefined
+    const value = (inForce ?? action.setting).value
+    if (action.value === value) return { kind: "applied" }
+    return writeProfileSetting(connection, action.profileId, { id: "provider", providerId: action.setting.providerId, key: action.setting.key, expected: { kind: "value", value }, desired: action.value })
+  }
+  if (current === undefined) return { kind: "notice", severity: "warning", message: "Flywheel did not change that setting: it has not read the settings yet. Try again in a moment." }
   switch (action.kind) {
     case "toggle-persistent-processes": {
       // The switch writes the stored setting also while the command line
@@ -214,22 +248,6 @@ export async function applyInlineSetting(connection: RuntimeConnection, action: 
       if (action.on === enabled) return { kind: "applied" }
       return capabilityOutcome(await connection.dispatch({ type: "settings.set_module", moduleId: action.moduleId, expected: enabled, enabled: action.on }))
     }
-    case "cycle-profile": {
-      // Re-read rather than trusting the snapshot: profiles can be created or
-      // deleted from other clients, and the cycle order comes from the
-      // runtime's own current list.
-      const status = await connection.query({ type: "authStatusSnapshot", scope: { kind: "defaults" } })
-      const profile = status.auth.profile
-      if (profile.availableProfiles.length < 2) return { kind: "applied" }
-      const index = profile.availableProfiles.findIndex((candidate) => candidate.id === profile.id)
-      const count = profile.availableProfiles.length
-      const next = profile.availableProfiles[(Math.max(0, index) + action.direction + count) % count]
-      if (next === undefined) return { kind: "applied" }
-      const result = await connection.dispatch({ type: "auth.profile.select", scope: { kind: "defaults" }, id: next.id })
-      if ("ok" in result && !result.ok) return { kind: "notice", severity: "warning", message: result.error }
-      const warning = "warning" in result ? result.warning : undefined
-      return warning === undefined ? { kind: "applied" } : { kind: "notice", severity: "warning", message: warning }
-    }
     case "cycle-web-search":
       return writeSetting(connection, {
         id: "webSearchProvider",
@@ -259,29 +277,12 @@ export async function applyInlineSetting(connection: RuntimeConnection, action: 
       const setting = moduleSettingInForce(current, action.setting)
       return writeSetting(connection, { id: "module", section: setting.section, key: setting.key, expected: { kind: "value", value: [...setting.value] }, desired: [...action.value] })
     }
-    case "set-provider-setting": {
-      // Disposal commits a draft even after a profile switch. The new profile's
-      // reading cannot supply an expectation for the profile the field left.
-      const id = providerSettingId(action.setting)
-      const inForce = current.profileId === action.profileId ? current.providerSettings.find((candidate) => providerSettingId(candidate) === id) : undefined
-      const value = (inForce ?? action.setting).value
-      if (action.value === value) return { kind: "applied" }
-      return writeProfileSetting(connection, action.profileId, { id: "provider", providerId: action.setting.providerId, key: action.setting.key, expected: { kind: "value", value }, desired: action.value })
-    }
     case "set-git-ai-attribution":
       if (action.on === current.gitAiAttribution) return { kind: "applied" }
       return writeProfileSetting(connection, current.profileId, { id: "gitAiAttribution", expected: { kind: "value", value: current.gitAiAttribution }, desired: action.on })
     case "set-allow-training-routes":
       if (action.on === current.allowTrainingRoutes) return { kind: "applied" }
       return writeProfileSetting(connection, current.profileId, { id: "allowTrainingRoutes", expected: { kind: "value", value: current.allowTrainingRoutes }, desired: action.on })
-    case "set-project-profile": {
-      const result = await connection.dispatch(action.profileId === undefined
-        ? { type: "auth.profile.unbind_current_project", scope: { kind: "defaults" } }
-        : { type: "auth.profile.bind_current_project", scope: { kind: "defaults" }, id: action.profileId })
-      if ("ok" in result && !result.ok) return { kind: "notice", severity: "warning", message: result.error }
-      const warning = "warning" in result ? result.warning : undefined
-      return warning === undefined ? { kind: "applied" } : { kind: "notice", severity: "warning", message: warning }
-    }
     case "reset-defaults":
       return settingOutcome(await connection.dispatch({ type: "config.reset", profileId: current.profileId }))
     case "set-auto-delete-session-days":
@@ -319,8 +320,8 @@ async function saveSeatEffort(connection: RuntimeConnection, current: PanelSetti
   const picked = efforts.find((entry) => entry.selectable && String(entry.effort) === effort)
   if (!picked) return { kind: "applied" }
   const expected = assignments[0]?.configured ?? { kind: "absent" } as const
-  await connection.dispatch({ type: "model.save_effort", scope, slot, model, effort: picked.effort, expected })
-  return { kind: "applied" }
+  const result = await connection.dispatch({ type: "model.save_effort", scope, slot, model, effort: picked.effort, expected })
+  return result.warning === undefined ? { kind: "applied" } : { kind: "notice", severity: "warning", message: result.warning }
 }
 
 /** The module setting as `current` holds it, so a write states the value in

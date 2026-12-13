@@ -4,19 +4,20 @@ import { type ScrollBoxRenderable, StyledText, bold as stBold, fg as stFg, link 
 import { useTheme } from "@tui/context/theme"
 import type { TuiTheme } from "@tui/context/theme/tui-theme"
 import { useModalDimensions } from "@tui/components/modal/use-modal-dimensions"
-import { ModalFrame, useModalContentWidth } from "@tui/components/modal/modal-frame"
+import { ModalFrame } from "@tui/components/modal/modal-frame"
 import { createEffect, createMemo, createSignal, For, Index, Match, on, onCleanup, Show, Switch, type Accessor, type JSX } from "solid-js"
 import { ControlledTextField } from "../../components/controls/controlled-text-field.js"
 import type { TextEditorPresentation } from "../../terminal/keymap/text-entry.js"
-import { filterProviderModelRows, providerModelsCanDeselect, type AuthRow, type AuthView, type DisconnectConfirmation, type LocalServerDialog } from "./auth-modal-options.js"
+import type { AuthRow, AuthView, DisconnectConfirmation, LocalServerDialog } from "./auth-modal-options.js"
 import type { RuntimeAuthLoginPrompt } from "../../../protocol/auth/auth-login-protocol-types.js"
 import type { AuthAccountAttention, AuthProviderAttention, AuthProviderSource, RuntimeAuthLoginQuestion } from "../../../protocol/auth/auth-status-protocol-types.js"
 import { REPLACING_FREE_PLAN } from "../../../protocol/client/auth-login.js"
 import { accountReading, BROWSER_LOGIN_COPY, disconnectConsequence, LOGIN_QUESTION_COPY, paidUseEvidence } from "../../../protocol/client/auth/provider-account-copy.js"
-import type { ProviderCatalogDiscovery, ProviderModelRow } from "../../../protocol/auth/provider-model-preference-protocol-types.js"
+import type { ProviderCatalogDiscovery } from "../../../protocol/auth/provider-model-preference-protocol-types.js"
 import { authStatusPresentation } from "./auth-status-presentation.js"
 import { ModalFooter } from "../../components/modal/modal-footer.js"
 import { AUTH_LIST_FOOTERS, listFooter } from "./auth-list-footer.js"
+import { ModelAccountsView, ProviderModelsView, providerModelsFooterRows } from "./available-models.js"
 import { LocalServerDialogView } from "./local-server-dialog.js"
 import { LOCAL_SERVER_COPY } from "../../../protocol/client/auth/local-server-copy.js"
 import { Facts, Section, type Fact } from "../../components/modal/modal-section.js"
@@ -24,7 +25,7 @@ import { Button } from "../../components/controls/button.js"
 import { AUTH_CONTROL_COPY, MODAL_FRAME_WIDTHS, SUBSCRIPTION_SPEND_CONSENT_COPY } from "../../components/modal/modal-copy.js"
 import { CONSENT_ACTION_CURSOR, type SubscriptionSpendConsentControlState } from "./subscription-spend-consent-types.js"
 import { paidUseQuestionFooterRows, paidUseQuestionLines, subscriptionSpendConsentDetail, subscriptionSpendFooterRows, subscriptionSpendWarnsPrepaid } from "./subscription-spend-consent-modal.js"
-import { displayWidth, truncateToWidth, useWrappedLineCount } from "../../terminal/text.js"
+import { displayWidth, truncateToWidth } from "../../terminal/text.js"
 import { providerCatalogRequiresReconnect, providerCatalogStatusText } from "./provider-catalog-text.js"
 import { useKeyedListScroll } from "../../components/modal/scroll/use-keyed-list-scroll.js"
 import { BOLD } from "../../terminal/text-attributes.js"
@@ -63,9 +64,10 @@ interface AuthModalProps {
 }
 
 export function AuthModal(props: AuthModalProps) {
+  const { theme } = useTheme()
   // The footer rows of the views that hold a list. The provider list's
   // footer follows the cursor, so the list reserves its tallest variant.
-  const footerRows = (): readonly string[] => props.view.kind === "provider-models" ? providerModelsFooterRows(props.view) : []
+  const footerRows = (): readonly string[] => providerModelsFooterRows(props.view)
   const footerVariants = () => props.view.kind === "list" ? AUTH_LIST_FOOTERS : []
   const { modalWidth, listMaxHeight, footerLines, termHeight } = useModalDimensions(MODAL_FRAME_WIDTHS.auth, { footerRows, footerVariants })
 
@@ -74,7 +76,9 @@ export function AuthModal(props: AuthModalProps) {
   // other view keeps its natural height, so its fields never shrink.
   return (
     <ModalFrame title={props.localServer !== undefined ? `${AUTH} › ${props.localServer.kind === "add" ? LOCAL_SERVER_COPY.action : "Remove local server"}` : props.disconnect === undefined ? viewTitle(props.view) : `${AUTH} › Disconnect`} width={modalWidth()} maxHeight={props.view.kind === "paid-use-question" && props.disconnect === undefined && props.localServer === undefined ? termHeight() : undefined} onClose={() => props.onClose()} onMouseDown={props.onRenameBlur}>
-      <box height={1} flexShrink={0} />
+      <Show when={"ownerLabel" in props.view && props.view.ownerLabel} fallback={<box height={1} flexShrink={0} />}>
+        {(label) => <text fg={theme.textMuted} wrapMode="word">{label()}</text>}
+      </Show>
       <Show when={props.localServer} fallback={<Show when={props.disconnect} fallback={<Switch>
         <Match when={props.view.kind === "login-question" ? props.view : undefined}>
           {(v) => <LoginQuestionView view={v()} onAnswer={props.onAnswerLoginQuestion} />}
@@ -87,6 +91,9 @@ export function AuthModal(props: AuthModalProps) {
           <box paddingTop={1}>
             <ModalFooter rows={listFooter(props.rows, props.cursor)} lines={footerLines()} />
           </box>
+        </Match>
+        <Match when={props.view.kind === "model-accounts" ? props.view : undefined}>
+          {(v) => <ModelAccountsView view={v()} maxHeight={listMaxHeight()} onSelect={props.onSelectModel ?? (() => {})} />}
         </Match>
         <Match when={props.view.kind === "provider-models" ? props.view : undefined}>
           {(v) => <ProviderModelsView view={v()} presentation={props.inputPresentation} width={Math.max(1, modalWidth() - 10)} maxHeight={listMaxHeight()} onSelect={props.onSelectModel ?? (() => {})} onRecheck={props.onRecheckModels ?? (() => {})} />}
@@ -280,91 +287,6 @@ function profileRowContent(row: Extract<AuthRow, { kind: "profile" }>, active: b
   return new StyledText([stFg(active ? theme.primary : theme.textMuted)(cursor), stFg(theme.text)(label), stFg(theme.textMuted)(" ".repeat(pad)), stFg(row.pending ? theme.warning : theme.textMuted)(detail)])
 }
 
-function ProviderModelsView(props: { view: Extract<AuthView, { kind: "provider-models" }>; presentation: TextEditorPresentation; width: number; maxHeight: number; onSelect: (index: number) => void; onRecheck: () => void }) {
-  const { theme } = useTheme()
-  const [scrollboxRef, setScrollboxRef] = createSignal<ScrollBoxRenderable>()
-  const catalog = createMemo(() => props.view.rows)
-  const query = createMemo(() => props.view.query)
-  const rows = createMemo(() => filterProviderModelRows(catalog(), query()))
-  const keys = createMemo(() => rows().map((row) => row.modelId))
-  const wrappedLineCount = useWrappedLineCount()
-  const contentWidth = useModalContentWidth()
-  // The status lines above the list come out of its height, so the footer
-  // and the frame stay on screen (PI-INTERACTION-192).
-  const listHeight = createMemo(() => {
-    const view = props.view
-    const lines = (text: string | undefined) => text ? wrappedLineCount(text, contentWidth()) : 0
-    const statusLines = (view.loading ? 1 : 0) + lines(view.error) + lines(view.notice) + (view.recheckAvailable === true ? 2 : 0) + ((view.audit?.remaining ?? 0) > 0 ? 1 : 0)
-      + (view.rows.length === 0 && (view.audit?.refused ?? 0) > 0 ? lines(NO_MODELS_AVAILABLE) + lines(RECHECK_TO_RETRY) : 0) + (providerCatalogRequiresReconnect(view.catalog) ? lines(RECONNECT_BEFORE_REQUESTS) : 0)
-    return Math.max(1, props.maxHeight - statusLines)
-  })
-  useKeyedListScroll({ scrollbox: scrollboxRef, keys, cursor: () => props.view.cursor, anchor: () => props.view.cursor, height: listHeight })
-
-  return (
-    <box flexDirection="column">
-      <box paddingLeft={2} paddingRight={1}>
-        <ControlledTextField presentation={props.presentation} focused selectionForeground={theme.selectionForeground} selectionBackground={theme.selectionBackground} placeholder="Search models" width={props.width} textColor={theme.text} placeholderColor={theme.textMuted} />
-      </box>
-      <box height={1} />
-      {props.view.loading ? <text fg={theme.textMuted}>Loading models...</text> : undefined}
-      {props.view.error ? <text fg={theme.error}>{props.view.error}</text> : undefined}
-      {props.view.notice ? <text fg={theme.warning}>{props.view.notice}</text> : undefined}
-      <Show when={props.view.recheckAvailable === true}>
-        <box marginBottom={1}><Button label={props.view.rechecking ? "Requesting recheck..." : "Recheck access"} hotkey="ctrl+r" disabled={props.view.rechecking === true} onPress={props.onRecheck} /></box>
-      </Show>
-      <Show when={(props.view.audit?.remaining ?? 0) > 0}>
-        <text fg={theme.textMuted}>{props.view.audit?.remaining} access check{props.view.audit?.remaining === 1 ? "" : "s"} pending</text>
-      </Show>
-      <Show when={props.view.rows.length === 0 && (props.view.audit?.refused ?? 0) > 0}>
-        <text fg={theme.textMuted}>{NO_MODELS_AVAILABLE}</text>
-        <text fg={theme.textMuted}>{RECHECK_TO_RETRY}</text>
-      </Show>
-      <Show when={providerCatalogRequiresReconnect(props.view.catalog)}>
-        <text fg={theme.warning}>{RECONNECT_BEFORE_REQUESTS}</text>
-      </Show>
-      <scrollbox ref={setScrollboxRef} maxHeight={listHeight()} scrollbarOptions={{ visible: false }}>
-        <For each={keys()}>{(_key, index) => {
-          // SAFETY: For owns an index into the keys derived from these same rows.
-          const row = createMemo(() => rows()[index()]!)
-          return <ProviderModelRowView row={row()} index={index()} cursor={props.view.cursor} width={props.width} onSelect={props.onSelect} />
-        }}</For>
-      </scrollbox>
-      <box paddingTop={1}><ModalFooter rows={providerModelsFooterRows(props.view)} /></box>
-    </box>
-  )
-}
-
-const NO_MODELS_AVAILABLE = "No models are currently available for this account."
-const RECHECK_TO_RETRY = "Recheck access to try again."
-const RECONNECT_BEFORE_REQUESTS = "Preferences can be saved. Reconnect before sending requests."
-
-function providerModelsFooterRows(view: AuthView): readonly string[] {
-  return providerModelsCanDeselect(view) ? [AUTH_CONTROL_COPY.modelSelection, AUTH_CONTROL_COPY.modelSelectionNavigation] : [AUTH_CONTROL_COPY.modelSelectionNavigation]
-}
-
-function ProviderModelRowView(props: { row: ProviderModelRow; index: number; cursor: number; width: number; onSelect: (index: number) => void }) {
-  const { theme } = useTheme()
-  const active = createMemo(() => props.cursor === props.index)
-  const content = createMemo(() => {
-    const cursor = active() ? "> " : "  "
-    const marker = props.row.optInAvailable ? `${props.row.checked ? "[x]" : "[ ]"} ` : "    "
-    const contentWidth = Math.max(0, props.width - displayWidth(cursor) - displayWidth(marker))
-    const label = truncateToWidth(props.row.modelId, contentWidth)
-    const reasonWidth = Math.max(0, contentWidth - displayWidth(label))
-    const suffix = props.row.unavailableReason !== undefined ? " · Unavailable" : props.row.accessState === "pending" ? " · Access pending" : ""
-    const detail = props.row.unavailableReason === undefined ? "" : ` · ${props.row.unavailableReason}`
-    const detailWidth = reasonWidth - displayWidth(suffix)
-    const renderedDetail = detail !== "" && detailWidth >= displayWidth(" · x...") ? truncateToWidth(detail, detailWidth) : ""
-    const reason = suffix === "" || reasonWidth < displayWidth(suffix) ? "" : `${suffix}${renderedDetail}`
-    return new StyledText([
-      stFg(active() ? theme.primary : theme.textMuted)(cursor),
-      stFg(props.row.optInAvailable ? theme.text : theme.textMuted)(`${marker}${label}`),
-      ...(reason === "" ? [] : [stFg(theme.textMuted)(reason)]),
-    ])
-  })
-  return <box selectable={false} backgroundColor={active() ? theme.backgroundElement : undefined} paddingLeft={2} paddingRight={1} onMouseDown={() => props.onSelect(props.index)}><text ref={(el: TextRenderable) => { createEffect(() => { el.content = content() }) }} overflow="hidden" wrapMode="none" /></box>
-}
-
 type SettingsCapability = NonNullable<Extract<Extract<AuthView, { kind: "provider-settings" }>["target"], { kind: "account" }>["capability"]>
 
 /** What the catalog discovery says about the models this credential can reach, in words. */
@@ -389,7 +311,7 @@ function ProviderSettingsView(props: { view: Extract<AuthView, { kind: "provider
   const accountTarget = () => props.view.target.kind === "account" ? props.view.target : undefined
   const capability = () => accountTarget()?.capability
   const detail = () => { const current = capability(); return current === undefined ? undefined : subscriptionSpendConsentDetail(props.consent, current) }
-  // The Models button is the one stop before the paid-use rows, so it carries focus while the consent cursor sits above them.
+  // The Available models button is the one stop before the paid-use rows, so it carries focus while the consent cursor sits above them.
   const modelsFocused = () => props.view.option.modelSelectionAvailable && accountTarget() !== undefined && (detail() === undefined || detail()?.cursor === CONSENT_ACTION_CURSOR)
   const facts = (): Fact[] => {
     const target = accountTarget()
@@ -411,7 +333,7 @@ function ProviderSettingsView(props: { view: Extract<AuthView, { kind: "provider
     rows.push(catalogText(target?.account.catalog ?? props.view.option.catalog))
     return rows.filter((row): row is Fact => row !== undefined)
   }
-  // The Models button names its own key, so the footer lists only the actions without a button.
+  // The Available models button names its own key, so the footer lists only the actions without a button.
   const footer = () => {
     const rows = accountTarget() !== undefined ? subscriptionSpendFooterRows(detail(), capability()?.billingUrl !== undefined)
       : props.view.option.loginMethod === "none" ? [AUTH_CONTROL_COPY.keylessProviderSettingsActions] : [AUTH_CONTROL_COPY.providerSettingsActions]
@@ -426,7 +348,7 @@ function ProviderSettingsView(props: { view: Extract<AuthView, { kind: "provider
       </box>
       <Show when={freeRoutes().feedback}>{(feedback) => <text fg={theme.warning}>{feedback()}</text>}</Show>
     </Section>}</Show>
-    <Show when={props.view.option.modelSelectionAvailable}><box marginTop={1}><Button label="Models" hotkey="enter" focused={modelsFocused()} onPress={props.onOpenModels} /></box></Show>
+    <Show when={props.view.option.modelSelectionAvailable}><box marginTop={1}><Button label={KERNEL_COMMAND_NAMES.available} hotkey="enter" focused={modelsFocused()} onPress={props.onOpenModels} /></box></Show>
     <box marginTop={1}><ModalFooter rows={footer()} align="left" /></box>
   </box>
 }
@@ -656,7 +578,8 @@ function viewTitle(view: AuthView): string {
   switch (view.kind) {
     case "login-question": return LOGIN_QUESTION_COPY.title
     case "list": return AUTH
-    case "provider-models": return `${AUTH} › ${view.providerTitle} models`
+    case "model-accounts":
+    case "provider-models": return KERNEL_COMMAND_NAMES.available
     case "provider-settings": return `${AUTH} › ${view.option.label}`
     case "paid-use-question": return `${AUTH} › ${view.option.label} › Paid use`
     case "api-key-input": return `${AUTH} › API key`

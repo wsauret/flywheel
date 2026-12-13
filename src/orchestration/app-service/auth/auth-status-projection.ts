@@ -19,8 +19,10 @@ import { accessProviderAccountKey } from "../../../infra/providers/auth/provider
  *  observation; the attention a view shows is stated by the auth attention
  *  publisher when a publication offers it. */
 export interface AuthStatusProjection {
-  /** Session views read during this projection's lifetime can still hold an auth cursor, even when their runners are inactive. */
+  /** Session auth cursors held by clients, including those without runners. */
   readonly observedSessionIds: ReadonlySet<string>
+  /** The account no longer holds this session's detail for any viewer. */
+  release(sessionId: string): void
   /** An admitted operation supplies its captured composition through its notice. */
   snapshot(scope?: RuntimeAuthStatusScope, notice?: AuthOperationNotice, composition?: FirstPartyModuleComposition): Promise<RuntimeAuthView>
   /** The view of one already-resolved profile. It reads the profile's held
@@ -48,6 +50,7 @@ export function createAuthStatusProjection(deps: AuthStatusProjectionDeps): Auth
   const conditions = deps.conditions ?? createAuthConditionOwner()
   return {
     observedSessionIds,
+    release(sessionId) { observedSessionIds.delete(sessionId) },
     async snapshot(scope = { kind: "defaults" }, notice?: AuthOperationNotice, composition?: FirstPartyModuleComposition): Promise<RuntimeAuthView> {
       if (scope.kind === "session") observedSessionIds.add(scope.sessionId)
       return project(await deps.resolveProfile?.(scope, current) ?? current, notice, composition)

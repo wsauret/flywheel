@@ -1,27 +1,45 @@
-import { Show } from "solid-js"
+import { createEffect, createSignal, on, Show } from "solid-js"
 
 import { useClient } from "../../client-context.js"
 import { SettingTopics } from "./setting-rows.js"
 import { Sheet, SheetLoading } from "../sheet.js"
 import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/command-names.js"
+import type { SettingTopic } from "../../../../../src/protocol/settings/setting-catalog.js"
 
-/** Every setting, in the setting catalog's sections, edited in place.
- *
- *  The command panel is a launcher with a short curated head; this sheet is
- *  the complete list, and both read the same snapshot. The catalog names and
- *  orders every row (ARCH-PROTOCOL-066); a row that describes the terminal
- *  itself, such as its theme or font, has no row here. */
-export function SettingsSheet() {
+/** Search always spans all topics. Clearing it returns to the page it started on. */
+export function SettingsSheet(props: { readonly suspended?: boolean } = {}) {
   const client = useClient()
   const settings = () => client.state().settings
+  const focus = client.sheetFocus()
+  const [query, setQuery] = createSignal(focus?.kind === "setting" ? focus.label : "")
+  const [topic, setTopic] = createSignal<SettingTopic>()
+  const topics = new Map<SettingTopic, HTMLElement>()
+  let backButton: HTMLButtonElement | undefined
+  let search: HTMLInputElement | undefined
+  const back = () => {
+    if (query().trim()) {
+      setQuery("")
+      search?.focus({ preventScroll: true })
+    } else setTopic(undefined)
+  }
+  createEffect(on(topic, (selected, previous) => {
+    if (selected) backButton?.focus({ preventScroll: true })
+    else if (previous) topics.get(previous)?.focus({ preventScroll: true })
+  }, { defer: true }))
 
   return (
-    <Sheet title={KERNEL_COMMAND_NAMES.settings} onClose={client.closeSheet}>
+    <Sheet title={KERNEL_COMMAND_NAMES.settings} onClose={client.closeSheet} suspended={props.suspended} fill
+      place={query().trim() ? "search" : topic() ?? "index"}
+      tools={<Show when={topic() || query().trim()}><button ref={element => { backButton = element }} class="ghost-text" onClick={back}>Back</button></Show>}
+    >
       <Show when={settings()} fallback={<SheetLoading />}>
         {(current) => (
           <>
+            <input ref={element => { search = element }} class="sheet-search" type="search" placeholder="Search settings" aria-label="Search settings"
+              value={query()} onInput={event => setQuery(event.currentTarget.value)} />
             <Show when={current().configStatus}>{(status) => <div class="sheet-problem">{status()}</div>}</Show>
-            <SettingTopics client={client} current={current} />
+            <SettingTopics client={client} current={current} query={query().trim()} topic={topic()} select={setTopic}
+              topicRef={(title, element) => topics.set(title, element)} />
           </>
         )}
       </Show>

@@ -1,3 +1,4 @@
+import { KERNEL_COMMAND_NAMES, SETTINGS_COMMAND_ALIASES } from "../commands/command-names.js"
 import type { ModuleConfigSettingControl, ModuleProtocolRow, ModuleProviderSetting } from "../runtime/module-protocol-types.js"
 
 /** Where a setting goes (ARCH-PROTOCOL-066, PI-INTERACTION-081, PI-INTERACTION-204).
@@ -8,7 +9,8 @@ import type { ModuleConfigSettingControl, ModuleProtocolRow, ModuleProviderSetti
  *  2. The most specific effect wins, not the first heading in display order:
  *     - Appearance & notifications: presentation and delivery. Show build changes the welcome card, not the installed build.
  *     - Chats & storage: sessions, side questions, context compaction, retention, and disk. Recall changes agent behavior instead.
- *     - Accounts & models: sign-in, profiles, model providers, model choice, and effort. A web search backend is not a model choice.
+ *     - Accounts & models: Authentication connects accounts. Provider switches enable integrations. Models assigns roles
+ *       and effort. Available models follows Models and limits one account's choices. A web search backend is not a model choice.
  *     - Usage & costs: metering, credits, limits, and triggers. A Copilot credit cap goes here, not with the provider.
  *       Alert thresholds also go here. How the alert arrives goes in Appearance & notifications.
  *     - Agents & workflows: coordination, guidance, asking, recall, learning, and experiments. Ask user goes here even though it is a tool.
@@ -23,6 +25,7 @@ import type { ModuleConfigSettingControl, ModuleProtocolRow, ModuleProviderSetti
  *     follow the provider choice. Different outcomes split, even under one owner. Links come first, families sort by name, and reset comes last.
  *     The shortcutRank is independent: keep existing slash positions, use gaps or append. Equal ranks keep protocol id order.
  *  4. Name the effect or action. Active profile switches, Manage profiles edits, Profile for this project binds.
+ *     Declare command tokens and aliases on the matching destination. Reuse the command name for the same action.
  *     Put common task words in the description or keywords when the name misses them. Test the actual destination in search.
  *  5. Check both hosts with defaults and Minimal. Review semantic fit, not just coverage. There is no default or miscellaneous topic.
  *     If no boundary fits, agree on a new named boundary and a counterexample before adding it here. Add examples, update the
@@ -55,11 +58,9 @@ const EXAMPLES = {
   "Presets & reset": "Full, Minimal and reset to defaults",
 } satisfies { readonly [Topic in SettingTopic]: string }
 
-/** What a row's value applies to (ARCH-RUNTIME-086): every project of the
- *  account, the attached project only, or the auth profile the row edits. A
- *  row that edits no single value, such as a screen or an action, is
- *  `account`, which no client marks. */
-export type SettingScope = "account" | "project" | "profile"
+/** `chat` follows the selected write scope. `profile` names the profile being edited.
+ *  Only account-wide controls and destinations without a narrower target are unmarked. */
+export type SettingScope = "account" | "project" | "profile" | "chat"
 
 /** The client host whose own behavior a row describes. */
 export type SettingHost = "terminal" | "browser"
@@ -69,6 +70,9 @@ export interface SettingLink {
   readonly id: string
   readonly topic: SettingTopic
   readonly label: string
+  readonly tokens?: readonly string[]
+  readonly description?: string
+  readonly hint?: string
 }
 
 type CatalogRowDeclaration = {
@@ -76,6 +80,7 @@ type CatalogRowDeclaration = {
   readonly label: string
   readonly description: string
   readonly keywords?: string
+  readonly tokens?: readonly string[]
   readonly scope: SettingScope
   readonly host?: SettingHost
   /** The persisted setting the row presents, by its definition id. */
@@ -88,15 +93,16 @@ type CatalogRowDeclaration = {
 )
 
 const ROWS = {
-  "auth-profile": { topic: "Accounts & models", shortcutRank: 10, keywords: "switch profiles", label: "Active profile", description: "Switch the auth profile whose credentials Flywheel uses.", control: "choice", scope: "account" },
+  "auth-profile": { topic: "Accounts & models", shortcutRank: 10, tokens: ["profile"], keywords: "switch profiles", label: KERNEL_COMMAND_NAMES.profile, description: "Switch the auth profile for this chat, new chats or both.", control: "choice", scope: "chat" },
   "project-profile": { topic: "Accounts & models", shortcutRank: 20, keywords: "project profile pin", optionFor: "auth-profile", label: "Profile for this project", description: "Bind this project to an auth profile, or follow the selection.", control: "choice", scope: "project" },
   "show-build": { setting: "showBuild", topic: "Appearance & notifications", shortcutRank: 30, keywords: "version", label: "Show build", description: "Show the backend build id on the welcome card of this project.", control: "switch", scope: "project" },
   "git-ai-attribution": { setting: "gitAiAttribution", topic: "Privacy & reporting", shortcutRank: 40, keywords: "co-author credit", label: "Git AI attribution", description: "Mark commits made under the active profile as AI-assisted.", control: "switch", scope: "profile" },
-  models: { topic: "Accounts & models", keywords: "reasoning", label: "Models", description: "Choose each role's model and effort, for a chat or the defaults.", control: "screen", scope: "profile" },
-  authentication: { topic: "Accounts & models", keywords: "login log in credentials billing", label: "Authentication", description: "Sign in to a model provider, add an API key, or review paid use.", control: "screen", scope: "account" },
+  models: { topic: "Accounts & models", tokens: ["model", "model-and-effort", ...SETTINGS_COMMAND_ALIASES["model-and-effort"]], keywords: "reasoning", label: KERNEL_COMMAND_NAMES.model, description: "Choose each role's model and effort, for a chat or the defaults.", control: "screen", scope: "profile" },
+  "available-models": { topic: "Accounts & models", optionFor: "models", tokens: ["available"], keywords: "provider models offered models select deselect enable disable", label: KERNEL_COMMAND_NAMES.available, description: "Choose which models Flywheel can use from a provider account.", control: "screen", scope: "profile" },
+  authentication: { topic: "Accounts & models", tokens: ["auth", ...SETTINGS_COMMAND_ALIASES.auth], keywords: "log in credentials billing providers", label: KERNEL_COMMAND_NAMES.auth, description: "Sign in to a model provider, add an API key, or review paid use.", control: "screen", scope: "profile" },
   "auth-profiles": { topic: "Accounts & models", keywords: "add profile auth profiles", label: "Manage profiles", description: "Create, rename or delete an auth profile.", control: "screen", scope: "account" },
   "allow-training-routes": { setting: "allowTrainingRoutes", topic: "Privacy & reporting", shortcutRank: 50, keywords: "data sharing", label: "Allow training routes", description: "Let providers train on requests sent through contributor routes.", control: "switch", scope: "profile" },
-  status: { topic: "Status & updates", label: "Status", description: "Version, model, account, and connection health.", control: "screen", scope: "account" },
+  status: { topic: "Status & updates", label: KERNEL_COMMAND_NAMES.status, description: "Version, model, account, and connection health.", control: "screen", scope: "account" },
   theme: { topic: "Appearance & notifications", keywords: "dark light colours", label: "Theme", description: "Choose the interface color theme.", control: "screen", scope: "account", host: "terminal", setting: "theme" },
   "show-thinking": { topic: "Appearance & notifications", shortcutRank: 70, keywords: "reasoning", label: "Show thinking", description: "Show the model's thinking as text in the transcript.", control: "switch", scope: "account", setting: "showThinking" },
   "write-syntax-theme": { topic: "Appearance & notifications", shortcutRank: 80, keywords: "highlighting", label: "Write syntax theme", description: "Write tool colors only. Chat Markdown keeps the interface theme.", control: "choice", scope: "account", setting: "writeSyntaxTheme" },
@@ -112,7 +118,7 @@ const ROWS = {
   "allow-persistent-processes": { topic: "Tools & permissions", shortcutRank: 180, keywords: "background server", label: "Allow persistent processes", description: "Let selected processes outlive Flywheel; you must stop them.", control: "switch", scope: "account", setting: "allowPersistentProcesses" },
   "shell-write-guard": { topic: "Tools & permissions", shortcutRank: 170, keywords: "shell permissions", optionFor: "module-switch:bash", label: "Restrict Bash writes", description: "Refuse Bash commands that write outside the project.", control: "switch", scope: "account", setting: "shellWriteGuard" },
   "web-search-provider": { topic: "Tools & permissions", shortcutRank: 200, keywords: "backend", optionFor: "module-switch:web", label: "Web search provider", description: "The first web retrieval provider Flywheel tries.", control: "choice", scope: "account", setting: "webSearchProvider" },
-  sessions: { topic: "Chats & storage", keywords: "history reopen", label: "Sessions", description: "Browse, resume, and delete chats and workflows.", control: "screen", scope: "account" },
+  sessions: { topic: "Chats & storage", keywords: "history reopen", label: KERNEL_COMMAND_NAMES.sessions, description: "Browse, resume, and delete chats and workflows.", control: "screen", scope: "account" },
   "reset-defaults": { topic: "Presets & reset", keywords: "restore", label: "Reset to defaults", description: "Return shared settings to their defaults.", control: "action", scope: "account" },
 } as const satisfies { readonly [id: string]: CatalogRowDeclaration }
 
@@ -186,15 +192,15 @@ function moduleEntries(host: SettingHost, modules: readonly ModuleProtocolRow[])
     const control = module.setting
     if (control?.control !== "binary") continue
     const { shortcutRank } = control
-    entries.push({ kind: "switch", id: `module-switch:${module.id}`, module, scope: "account", label: control.label, topic: control.topic, shortcutRank })
+    entries.push({ kind: "switch", id: `module-switch:${module.id}`, module, scope: "account", label: control.label, description: control.description, topic: control.topic, shortcutRank })
     if (!module.effective) continue
     for (const setting of module.configSettings ?? []) {
       if (!shownOn(setting, host)) continue
       const key = "section" in setting ? `${setting.section}.${setting.key}` : setting.setting
-      entries.push({ kind: "config", id: `module-setting:${key}`, module, setting, scope: "account", label: setting.label, topic: setting.topic, shortcutRank })
+      entries.push({ kind: "config", id: `module-setting:${key}`, module, setting, scope: "account", label: setting.label, description: setting.description, topic: setting.topic, shortcutRank })
     }
     for (const setting of module.providerSettings ?? []) {
-      entries.push({ kind: "provider", id: `provider-setting:${setting.providerId}:${setting.key}`, module, setting, scope: "profile", label: setting.label, topic: setting.topic, shortcutRank: 60 })
+      entries.push({ kind: "provider", id: `provider-setting:${setting.providerId}:${setting.key}`, module, setting, scope: "profile", label: setting.label, description: setting.description, topic: setting.topic, shortcutRank: 60 })
     }
   }
   return entries
@@ -241,7 +247,14 @@ export const SETTING_SECTIONS = SETTING_TOPICS.map((title) => ({
  *  Key sections by title and entries by id. A profile editor also keys its draft by the active profile. */
 export function settingSections<Link extends SettingLink = SettingLink>(host: SettingHost, modules: readonly ModuleProtocolRow[], links: readonly Link[] = []) {
   const dynamic: (ModuleEntry | LinkEntry<Link>)[] = moduleEntries(host, modules)
-  for (const link of links) dynamic.push({ kind: "link", id: `module:${link.id}`, label: link.label, topic: link.topic, link, scope: "account" })
+  for (const link of links) {
+    const description = link.description ?? link.hint
+    dynamic.push({
+      kind: "link", id: `module:${link.id}`, label: link.label, topic: link.topic, link, scope: "account",
+      ...(description === undefined ? {} : { description }),
+      ...(link.tokens === undefined ? {} : { tokens: link.tokens }),
+    })
+  }
   return SETTING_SECTIONS.map(({ title, description, entries }) => ({
     title,
     description,
@@ -254,4 +267,55 @@ export function settingShortcuts(modules: readonly ModuleProtocolRow[]) {
   type ShortcutId = Extract<InPlaceSettingRowId, SettingEntryIdOn<"browser">>
   const fixed = SETTING_ROWS.filter((entry): entry is SettingCatalogRow<ShortcutId> => "shortcutRank" in entry && shownOn(entry, "browser"))
   return [...fixed, ...moduleEntries("browser", modules)].sort((left, right) => left.shortcutRank - right.shortcutRank)
+}
+
+interface SearchableSetting {
+  readonly label: string
+  readonly topic: string
+  readonly keywords?: string
+  readonly description?: string
+  readonly tokens?: readonly string[]
+  readonly scopeMark?: string | undefined | (() => string | undefined)
+}
+
+const keywordsByToken = new Map<string, string>(SETTING_ROWS.flatMap(entry =>
+  "tokens" in entry && "keywords" in entry ? entry.tokens.map(token => [token, entry.keywords] as const) : []))
+
+/** Commands inherit task words from their Settings destination. */
+function settingSearchDetails(row: SearchableSetting) {
+  const mark = typeof row.scopeMark === "function" ? row.scopeMark() : row.scopeMark
+  const token = row.tokens?.[0]
+  const keywords = row.keywords || (token && keywordsByToken.get(token))
+  return [row.tokens?.join(" "), keywords, row.description, mark].join(" ").toLowerCase()
+}
+
+function settingRanker(query: string) {
+  const terms = query.split(/\s+/)
+  // A plural task ("files") names File tools before a suffix in "profiles".
+  const singular = query.endsWith("s") ? query.slice(0, -1) : undefined
+  const matchesAll = (text: string) => terms.every((term) => text.includes(term))
+  return (row: SearchableSetting) => {
+    const label = row.label.toLowerCase()
+    if (label === query || row.tokens?.includes(query)) return 0
+    if (label.startsWith(query) || (singular && label.startsWith(`${singular} `))) return 1
+    if (matchesAll(label)) return 2
+    const details = settingSearchDetails(row)
+    // A task like "rename profile" can combine a verb with a name. Without
+    // a name match, require a phrase, not unrelated words in a long description.
+    if (details.includes(query) || (terms.some((term) => label.includes(term)) && matchesAll(`${label} ${details}`))) return 3
+    return matchesAll(row.topic.toLowerCase()) ? 4 : undefined
+  }
+}
+
+/** Search visible destinations across topics. Return the original rows, keeping display order for ties. */
+export function searchSettings<Row extends SearchableSetting>(rows: readonly Row[], input: string): readonly Row[] {
+  const query = input.trim().replace(/^\//, "").trimStart().toLowerCase()
+  if (!query) return rows
+  const rank = settingRanker(query)
+  const matches: { row: Row; score: number }[] = []
+  for (const row of rows) {
+    const score = rank(row)
+    if (score !== undefined) matches.push({ row, score })
+  }
+  return matches.sort((left, right) => left.score - right.score).map(({ row }) => row)
 }

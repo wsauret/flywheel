@@ -9,10 +9,32 @@ import type { ConfirmRequest } from "../../client-context.js"
 import { ConfirmDialog } from "../../dialogs/dialogs.js"
 import { CapabilitiesSheet } from "./capabilities-sheet.js"
 import { SettingsSheet } from "./settings-sheet.js"
+import { SheetSegment } from "../controls.js"
 import { createElement, insert, nodes, textContent } from "../../../test-support/render-ownership-host-fixture.js"
 import { createClientActions } from "../../../client/actions.js"
 import { fakeClient, fakeRuntimeSession, fakeViewState } from "../../client-context-fixture.js"
 import { fakeRuntimeConnection } from "../../../test-support/runtime-connection-fixture.js"
+
+export function mountProfileChoices() {
+  return createRoot((dispose) => {
+    const root = createElement("root")
+    const [selected, publish] = createSignal("personal")
+    const writes: string[] = []
+    insert(root, createComponent(SheetSegment<string>, {
+      label: "Profile for this project",
+      get value() { return selected() },
+      get options() {
+        return ["", "personal", "work", "bench", "other"].map(value => ({ value, label: value === selected() ? `Current ${value}` : value || "None" }))
+      },
+      onChange: value => writes.push(value),
+    }))
+    return {
+      dispose, publish, writes,
+      trigger: () => nodes(root).find(node => node.properties["aria-expanded"] !== undefined),
+      option: (label: string) => nodes(root).find(node => node.tag === "button" && textContent(node) === label),
+    }
+  })
+}
 
 /** Mounts either real sheet over the real actions layer; only transport and dialog answers are fakes. */
 export function mountCapabilityPreset(sheet: "settings" | "capabilities") {
@@ -106,6 +128,12 @@ export function mountCapabilityPreset(sheet: "settings" | "capabilities") {
     })
     Reflect.set(globalThis, "__flywheelCapabilityPresetTestClient", client)
     insert(root, createComponent(sheet === "settings" ? SettingsSheet : CapabilitiesSheet, {}))
+    function search(value: string) {
+      const change = nodes(root).find(node => node.properties["aria-label"] === "Search settings")?.properties.onInput
+      if (typeof change !== "function") throw new Error("Missing settings search")
+      change({ currentTarget: { value } })
+    }
+    if (sheet === "settings") search("/")
     return {
       async ready() { for (let index = 0; index < 20; index += 1) await Promise.resolve() },
       choose(label: string) {
@@ -121,6 +149,11 @@ export function mountCapabilityPreset(sheet: "settings" | "capabilities") {
         handler({})
       },
       answer: settle,
+      reset() {
+        const click = nodes(root).find(node => node.tag === "button" && textContent(node).startsWith("Reset to defaults"))?.properties.onClick
+        if (typeof click !== "function") throw new Error("Missing reset control")
+        click()
+      },
       answerDefault() {
         if (!dialog) throw new Error("No confirmation dialog")
         const button = nodes(dialog.root).find((node) => node.tag === "button" && node.properties["data-autofocus"] !== undefined)
@@ -145,7 +178,7 @@ export function mountCapabilityPreset(sheet: "settings" | "capabilities") {
         const begin = shownValue?.properties.onClick
         if (typeof begin !== "function") throw new Error(`Missing field showing ${value}`)
         begin({})
-        const input = nodes(root).find((node) => node.tag === "input")
+        const input = nodes(root).find((node) => node.tag === "input" && node.properties.type !== "search")
         const { onInput, onKeyDown, onBlur } = input?.properties ?? {}
         if (typeof onInput !== "function" || typeof onKeyDown !== "function" || typeof onBlur !== "function") throw new Error("The field opened no input")
         if (draft !== undefined) onInput({ currentTarget: { value: draft } })
@@ -157,7 +190,11 @@ export function mountCapabilityPreset(sheet: "settings" | "capabilities") {
         onBlur({})
       },
       /** Delivers settings as the session's next settings read does. */
-      publishSettings(change: Partial<PanelSettings>) { setShown({ ...shown(), ...change }) },
+      publishSettings(change: Partial<PanelSettings>) {
+        settings = { ...settings, ...change }
+        setShown({ ...shown(), ...change })
+      },
+      search,
       /** Delivers the Git AI attribution status as its workspace patch does. */
       publishGitAiAttribution: setGitAiAttribution,
       /** Delivers a capability view as the session's module patch does: to the session's settings, which the actions

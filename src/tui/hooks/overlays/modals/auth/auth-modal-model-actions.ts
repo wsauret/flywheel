@@ -1,8 +1,9 @@
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import { createEffect, createSignal, onCleanup, untrack } from "solid-js"
 import type { AttachedRuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"
-import { providerCatalogNeedsRetry, type ProviderModelRow, type ProviderModelTarget, type ProviderModelView } from "../../../../../protocol/auth/provider-model-preference-protocol-types.js"
-import type { RuntimeAuthStatusScope } from "../../../../../protocol/auth/auth-status-protocol-types.js"
+import { providerCatalogNeedsRetry, sameProviderModelTarget, type ProviderModelRow, type ProviderModelTarget, type ProviderModelView } from "../../../../../protocol/auth/provider-model-preference-protocol-types.js"
+import { providerModelChoices } from "../../../../../protocol/client/auth/provider-account-copy.js"
+import type { RuntimeAuthStatusScope, RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
 import { observeModelCatalog } from "../model/observe-model-catalog.js"
 import { createListModalKeys } from "../../../../components/modal/select/modal-list-keys.js"
 import { createControlledTextEditor, SINGLE_LINE_TEXT_ENTRY_POLICY } from "../../../../terminal/keymap/text-entry.js"
@@ -12,10 +13,11 @@ import { providerCatalogStatusText } from "../../../../modals/auth/provider-cata
 interface AuthModalModelActionDeps {
   appService: Pick<AttachedRuntimeClient, "dispatch" | "query" | "subscribe" | "onLane">
   scope: () => RuntimeAuthStatusScope
-  profileId: () => string | undefined
+  auth: () => RuntimeAuthView | undefined
+  pop: () => void
   view: () => AuthView
-  setView: (view: Extract<AuthView, { kind: "provider-models" }>) => void
-  restoreList: () => void
+  setView: (view: Extract<AuthView, { kind: "provider-models" | "model-accounts" }>) => void
+  restoreList: (cursor?: number) => void
   nextRequest: () => number
   currentRequest: () => number
   profilePending: () => boolean
@@ -81,22 +83,91 @@ export function createAuthModalModelActions(deps: AuthModalModelActionDeps) {
     const view = deps.view()
     return view.kind === "provider-models" ? filterProviderModelRows(view.rows, view.query) : []
   }
+  function showAccounts(auth: RuntimeAuthView | undefined, selected?: ProviderModelTarget, skipSingle = false): void {
+    const choices = providerModelChoices(auth?.providers ?? [])
+    const cursor = selected === undefined ? 0 : Math.max(0, choices.findIndex((choice) => sameProviderModelTarget(choice.target, selected)))
+    deps.setView({ kind: "model-accounts", profileId: auth?.profile.id, profileName: auth?.profile.displayName, choices, cursor })
+    if (skipSingle && choices.length === 1) selectAccount(0)
+  }
+
+  function selectAccount(index: number): void {
+    const view = deps.view()
+    if (view.kind !== "model-accounts" || view.profileId === undefined || view.profileId !== deps.auth()?.profile.id) return
+    if (view.choices.length === 0) { deps.restoreList(); return }
+    const choice = view.choices[index]
+    if (choice) void loadProviderModels(choice.target, choice.label, index)
+  }
+
+  function restoreAccounts(): void {
+    const view = deps.view()
+    if (view.kind === "provider-models" && view.returnTo !== undefined) showAccounts(deps.auth(), view.target)
+    else deps.restoreList()
+  }
+
+  function back(): void {
+    const view = deps.view()
+    if (view.kind !== "provider-models") return
+    if (view.returnTo === "pop") deps.pop()
+    else if (view.returnTo === "chooser") showAccounts(deps.auth(), view.target)
+    else deps.restoreList(view.originCursor)
+  }
+
+  /** A publication may rename, remove or reorder accounts. Never silently switch the editor to a surviving sibling. */
+  function refreshAccounts(auth: RuntimeAuthView | undefined): boolean {
+    const view = deps.view()
+    if (view.kind === "model-accounts") {
+      if (auth) showAccounts(auth, view.choices[view.cursor]?.target, view.profileId === undefined)
+      return true
+    }
+    if (view.kind !== "provider-models") return false
+    if (!auth) return true
+    const choice = providerModelChoices(auth.providers).find(({ target }) => sameProviderModelTarget(target, view.target))
+    if (view.profileId !== auth.profile.id || (!choice && view.returnTo !== undefined)) {
+      restoreAccounts()
+      return true
+    }
+    // Authentication can also open an account that needs repair, outside the connected-account picker.
+    if (!choice) return false
+    if (view.profileName !== auth.profile.displayName || view.accountDetail !== choice.detail || view.providerTitle !== choice.label) {
+      deps.setView({ ...view, profileName: auth.profile.displayName, accountDetail: choice.detail, providerTitle: choice.label })
+    }
+    return true
+  }
+
+  const handleAccountKey = createListModalKeys({
+    rows: () => { const view = deps.view(); return view.kind === "model-accounts" ? view.choices : [] },
+    cursor: () => { const view = deps.view(); return view.kind === "model-accounts" ? view.cursor : 0 },
+    setCursor: (cursor) => { const view = deps.view(); if (view.kind === "model-accounts") deps.setView({ ...view, cursor }) },
+    onSelect: selectAccount,
+    selectable: () => true,
+    onClose: deps.closeAuthModal,
+    extra: (event) => {
+      if (event.name !== "left") return false
+      event.preventDefault?.()
+      deps.pop()
+      return true
+    },
+  })
+
   async function loadProviderModels(target: ProviderModelTarget, providerTitle: string, originCursor: number, focus?: { readonly modelId: string; readonly fallbackCursor: number; readonly query: string; readonly notice?: string }): Promise<void> {
     if (focus === undefined) lifetime++
     const request = deps.nextRequest()
-    const profileId = deps.profileId()
-    if (profileId === undefined) return
+    const auth = deps.auth()
+    if (!auth) return
+    const profileId = auth.profile.id
     const query = focus?.query ?? ""
     const previous = deps.view()
     if (focus === undefined || previous.kind !== "provider-models") {
       searchEditor.resetEphemeralState({ cursor: query.length })
-      deps.setView({ kind: "provider-models", profileId, target, providerTitle, rows: [], query, loading: true, cursor: focus?.fallbackCursor ?? 0, originCursor })
+      const choice = providerModelChoices(auth.providers).find((candidate) => sameProviderModelTarget(candidate.target, target))
+      const returnTo = previous.kind === "model-accounts" ? (previous.choices.length === 1 ? "pop" : "chooser") : undefined
+      deps.setView({ kind: "provider-models", profileId, profileName: auth.profile.displayName, accountDetail: choice?.detail, returnTo, target, providerTitle, rows: [], query, loading: true, cursor: focus?.fallbackCursor ?? 0, originCursor })
     }
     try {
       if (focus === undefined) {
         stopCatalog?.()
-        const observer = observeModelCatalog(deps.appService, deps.scope(), (auth) => {
-          if (auth.profile.id === profileId) setCatalogRevision((revision) => revision + 1)
+        const observer = observeModelCatalog(deps.appService, deps.scope(), (published) => {
+          if (published.profile.id === profileId) setCatalogRevision((revision) => revision + 1)
         })
         stopCatalog = observer.dispose
         void deps.appService.dispatch({ type: "auth.catalog.refresh", scope: { kind: "profile", profileId } }).catch(() => {})
@@ -106,9 +177,9 @@ export function createAuthModalModelActions(deps: AuthModalModelActionDeps) {
       loadedRevision = catalogRevision()
       const result = await deps.appService.query({ type: "provider_models.query", profileId, target })
       const current = deps.view()
-      if (request !== deps.currentRequest() || current.kind !== "provider-models" || !sameTarget(current.target, target)) return
-      if (deps.profileId() !== profileId) {
-        deps.restoreList()
+      if (request !== deps.currentRequest() || current.kind !== "provider-models" || !sameProviderModelTarget(current.target, target)) return
+      if (deps.auth()?.profile.id !== profileId) {
+        restoreAccounts()
         return
       }
       const activeQuery = current.query
@@ -116,12 +187,12 @@ export function createAuthModalModelActions(deps: AuthModalModelActionDeps) {
       const focusedCursor = focus === undefined ? 0 : rows.findIndex((row) => row.modelId === focus.modelId)
       const cursor = focusedCursor >= 0 ? focusedCursor : Math.min(focus?.fallbackCursor ?? 0, Math.max(0, rows.length - 1))
       const accessRefused = result.catalog.kind === "unavailable" && result.catalog.reason === "unusable" && (result.audit?.refused ?? 0) > 0
-      deps.setView({ kind: "provider-models", profileId: result.profileId, eligibilityRevision: result.eligibilityRevision, target: result.target, providerTitle: result.providerDisplayName, catalog: result.catalog, rows: result.rows, preferenceAvailable: result.preferenceAvailable, recheckAvailable: result.recheckAvailable, audit: result.audit, notice: focus?.notice, query: activeQuery, loading: false, cursor, originCursor, error: result.rows.length === 0 && !accessRefused && providerCatalogNeedsRetry(result.catalog) ? providerCatalogStatusText(result.catalog) : undefined })
+      deps.setView({ ...current, rechecking: false, profileId: result.profileId, eligibilityRevision: result.eligibilityRevision, target: result.target, catalog: result.catalog, rows: result.rows, preferenceAvailable: result.preferenceAvailable, recheckAvailable: result.recheckAvailable, audit: result.audit, notice: focus?.notice, query: activeQuery, loading: false, cursor, originCursor, error: result.rows.length === 0 && !accessRefused && providerCatalogNeedsRetry(result.catalog) ? providerCatalogStatusText(result.catalog) : undefined })
     } catch (err) {
       const current = deps.view()
-      if (request !== deps.currentRequest() || current.kind !== "provider-models" || !sameTarget(current.target, target)) return
-      if (deps.profileId() !== profileId) {
-        deps.restoreList()
+      if (request !== deps.currentRequest() || current.kind !== "provider-models" || !sameProviderModelTarget(current.target, target)) return
+      if (deps.auth()?.profile.id !== profileId) {
+        restoreAccounts()
         return
       }
       deps.setView({ ...current, loading: false, error: errorMessage(err) })
@@ -145,7 +216,7 @@ export function createAuthModalModelActions(deps: AuthModalModelActionDeps) {
     try {
       const result = await deps.appService.query({ type: "provider_models.query", profileId: view.profileId, target: view.target })
       const current = deps.view()
-      if (request !== deps.currentRequest() || read !== backgroundRead || current.kind !== "provider-models" || current.profileId !== view.profileId || !sameTarget(current.target, view.target)) return
+      if (request !== deps.currentRequest() || read !== backgroundRead || current.kind !== "provider-models" || current.profileId !== view.profileId || !sameProviderModelTarget(current.target, view.target)) return
       deps.setView(adoptServerView(current, result))
     } catch {
       // Saved rows and the editor remain usable when a background read fails.
@@ -153,9 +224,9 @@ export function createAuthModalModelActions(deps: AuthModalModelActionDeps) {
   }
 
   async function applyProviderModelToggle(intent: ProviderModelToggleIntent): Promise<void> {
-    if (deps.profilePending() || deps.profileId() !== intent.profileId || intent.lifetime !== lifetime) return
+    if (deps.profilePending() || deps.auth()?.profile.id !== intent.profileId || intent.lifetime !== lifetime) return
     const view = deps.view()
-    if (view.kind !== "provider-models" || view.loading || view.profileId !== intent.profileId || view.eligibilityRevision === undefined || !sameTarget(view.target, intent.target)) return
+    if (view.kind !== "provider-models" || view.loading || view.profileId !== intent.profileId || view.eligibilityRevision === undefined || !sameProviderModelTarget(view.target, intent.target)) return
     const row = view.rows.find((candidate) => candidate.modelId === intent.modelId)
     if (!row?.optInAvailable) return
     deps.nextRequest()
@@ -166,15 +237,15 @@ export function createAuthModalModelActions(deps: AuthModalModelActionDeps) {
       const checked = intent.previous?.appliedChecked === undefined ? intent.checked : !intent.previous.appliedChecked
       const result = await deps.appService.dispatch({ type: "provider_model.set", queriedProfileId: view.profileId, queriedEligibilityRevision: view.eligibilityRevision, target: view.target, modelId: row.modelId, checked })
       const current = deps.view()
-      if (current.kind !== "provider-models" || !sameTarget(current.target, view.target) || current.profileId !== view.profileId || current.eligibilityRevision !== view.eligibilityRevision) return
-      if ("hidden" in result) { deps.restoreList(); return }
+      if (current.kind !== "provider-models" || !sameProviderModelTarget(current.target, view.target) || current.profileId !== view.profileId || current.eligibilityRevision !== view.eligibilityRevision) return
+      if ("hidden" in result) { restoreAccounts(); return }
       intent.appliedChecked = result.row.checked
       const rowIndex = current.rows.findIndex((candidate) => candidate.modelId === result.row.modelId)
       if (rowIndex < 0) return
       deps.setView({ ...current, profileId: result.profileId, eligibilityRevision: result.eligibilityRevision, target: result.target, rows: current.rows.map((candidate, candidateIndex) => candidateIndex === rowIndex ? result.row : candidate) })
     } catch (err) {
       const current = deps.view()
-      if (current.kind !== "provider-models" || !sameTarget(current.target, view.target) || current.profileId !== view.profileId || current.eligibilityRevision !== view.eligibilityRevision) return
+      if (current.kind !== "provider-models" || !sameProviderModelTarget(current.target, view.target) || current.profileId !== view.profileId || current.eligibilityRevision !== view.eligibilityRevision) return
       const message = errorMessage(err)
       if (message.includes("stale provider-model preference mutation") || message.includes("auth profile inputs changed during provider-model preference mutation")) await loadProviderModels(view.target, view.providerTitle, view.originCursor, { modelId: row.modelId, fallbackCursor: view.cursor, query: view.query, notice: STALE_PREFERENCE_NOTICE })
       else deps.setView({ ...current, error: message })
@@ -186,7 +257,7 @@ export function createAuthModalModelActions(deps: AuthModalModelActionDeps) {
     if (view.kind !== "provider-models" || view.profileId === undefined) return Promise.resolve()
     const row = filterProviderModelRows(view.rows, view.query)[index]
     if (!row?.optInAvailable) return Promise.resolve()
-    const previous = [...pendingToggles].findLast((intent) => intent.lifetime === lifetime && intent.profileId === view.profileId && sameTarget(intent.target, view.target) && intent.modelId === row.modelId)
+    const previous = [...pendingToggles].findLast((intent) => intent.lifetime === lifetime && intent.profileId === view.profileId && sameProviderModelTarget(intent.target, view.target) && intent.modelId === row.modelId)
     const intent: ProviderModelToggleIntent = { profileId: view.profileId, target: view.target, modelId: row.modelId, checked: !row.checked, lifetime, previous }
     pendingToggles.add(intent)
     // eslint-disable-next-line solid/reactivity -- the queued command reads the latest view once, not as a reactive subscription
@@ -206,20 +277,20 @@ export function createAuthModalModelActions(deps: AuthModalModelActionDeps) {
   }
 
   async function deselectAllProviderModels(intent: ProviderModelAccountIntent): Promise<void> {
-    if (deps.profilePending() || deps.profileId() !== intent.profileId || intent.lifetime !== lifetime) return
+    if (deps.profilePending() || deps.auth()?.profile.id !== intent.profileId || intent.lifetime !== lifetime) return
     const view = deps.view()
-    if (view.kind !== "provider-models" || view.loading || view.profileId !== intent.profileId || view.eligibilityRevision === undefined || !sameTarget(view.target, intent.target) || !providerModelsCanDeselect(view)) return
+    if (view.kind !== "provider-models" || view.loading || view.profileId !== intent.profileId || view.eligibilityRevision === undefined || !sameProviderModelTarget(view.target, intent.target) || !providerModelsCanDeselect(view)) return
     deps.nextRequest()
     try {
       const result = await deps.appService.dispatch({ type: "provider_models.deselect_all", queriedProfileId: view.profileId, queriedEligibilityRevision: view.eligibilityRevision, target: view.target })
       const current = deps.view()
-      if (current.kind !== "provider-models" || current.profileId !== view.profileId || current.eligibilityRevision !== view.eligibilityRevision || !sameTarget(current.target, view.target)) return
-      if ("hidden" in result) { deps.restoreList(); return }
+      if (current.kind !== "provider-models" || current.profileId !== view.profileId || current.eligibilityRevision !== view.eligibilityRevision || !sameProviderModelTarget(current.target, view.target)) return
+      if ("hidden" in result) { restoreAccounts(); return }
       const rows = filterProviderModelRows(result.rows, current.query)
-      deps.setView({ ...current, profileId: result.profileId, eligibilityRevision: result.eligibilityRevision, target: result.target, providerTitle: result.providerDisplayName, rows: result.rows, recheckAvailable: result.recheckAvailable, cursor: Math.min(current.cursor, Math.max(0, rows.length - 1)) })
+      deps.setView({ ...current, profileId: result.profileId, eligibilityRevision: result.eligibilityRevision, target: result.target, rows: result.rows, recheckAvailable: result.recheckAvailable, cursor: Math.min(current.cursor, Math.max(0, rows.length - 1)) })
     } catch (err) {
       const current = deps.view()
-      if (current.kind !== "provider-models" || current.profileId !== view.profileId || current.eligibilityRevision !== view.eligibilityRevision || !sameTarget(current.target, view.target)) return
+      if (current.kind !== "provider-models" || current.profileId !== view.profileId || current.eligibilityRevision !== view.eligibilityRevision || !sameProviderModelTarget(current.target, view.target)) return
       const message = errorMessage(err)
       if (message.includes("stale provider-model preference mutation") || message.includes("auth profile inputs changed during provider-model preference mutation")) {
         const focused = visibleRows()[current.cursor]
@@ -230,20 +301,20 @@ export function createAuthModalModelActions(deps: AuthModalModelActionDeps) {
 
   /** Probes every candidate of the exact account again, even when all are refused. The server owns which rows survive. */
   async function recheckProviderModels(intent: ProviderModelAccountIntent): Promise<void> {
-    if (deps.profilePending() || deps.profileId() !== intent.profileId || intent.lifetime !== lifetime) return
+    if (deps.profilePending() || deps.auth()?.profile.id !== intent.profileId || intent.lifetime !== lifetime) return
     const view = deps.view()
-    if (view.kind !== "provider-models" || view.loading || view.recheckAvailable !== true || view.profileId !== intent.profileId || view.eligibilityRevision === undefined || !sameTarget(view.target, intent.target)) return
+    if (view.kind !== "provider-models" || view.loading || view.recheckAvailable !== true || view.profileId !== intent.profileId || view.eligibilityRevision === undefined || !sameProviderModelTarget(view.target, intent.target)) return
     deps.nextRequest()
     deps.setView({ ...view, rechecking: true, notice: undefined, error: undefined })
     try {
       const result = await deps.appService.dispatch({ type: "provider_models.recheck", queriedProfileId: view.profileId, queriedEligibilityRevision: view.eligibilityRevision, target: view.target })
       const current = deps.view()
-      if (current.kind !== "provider-models" || current.profileId !== view.profileId || !sameTarget(current.target, view.target)) return
-      if ("hidden" in result) { deps.restoreList(); return }
+      if (current.kind !== "provider-models" || current.profileId !== view.profileId || !sameProviderModelTarget(current.target, view.target)) return
+      if ("hidden" in result) { restoreAccounts(); return }
       deps.setView({ ...adoptServerView(current, result), rechecking: false })
     } catch (err) {
       const current = deps.view()
-      if (current.kind !== "provider-models" || current.profileId !== view.profileId || !sameTarget(current.target, view.target)) return
+      if (current.kind !== "provider-models" || current.profileId !== view.profileId || !sameProviderModelTarget(current.target, view.target)) return
       const message = errorMessage(err)
       if (message.includes("stale provider-model preference mutation") || message.includes("auth profile inputs changed during provider-model preference mutation")) {
         const focused = visibleRows()[current.cursor]
@@ -297,9 +368,14 @@ export function createAuthModalModelActions(deps: AuthModalModelActionDeps) {
 
   return {
     stopObserving,
+    openAvailableModels: () => showAccounts(deps.auth(), undefined, true),
+    refreshAccounts, back, handleAccountKey,
     loadProviderModels,
     toggleProviderModel,
-    selectProviderModel: (index: number) => { void toggleProviderModel(index) },
+    selectProviderModel: (index: number) => {
+      if (deps.view().kind === "model-accounts") selectAccount(index)
+      else void toggleProviderModel(index)
+    },
     recheckProviderModels: requestRecheck,
     handleKey,
     handlePaste: (text: string) => searchEditor.handlePaste(text),
@@ -314,9 +390,5 @@ function adoptServerView(current: Extract<AuthView, { kind: "provider-models" }>
   const selected = filterProviderModelRows(current.rows, current.query)[current.cursor]?.modelId
   const rows = filterProviderModelRows(result.rows, current.query)
   const kept = rows.findIndex((row) => row.modelId === selected)
-  return { ...current, profileId: result.profileId, target: result.target, providerTitle: result.providerDisplayName, rows: result.rows, eligibilityRevision: result.eligibilityRevision, catalog: result.catalog, preferenceAvailable: result.preferenceAvailable, recheckAvailable: result.recheckAvailable, audit: result.audit, error: undefined, cursor: kept < 0 ? Math.min(current.cursor, Math.max(0, rows.length - 1)) : kept }
-}
-
-function sameTarget(left: ProviderModelTarget, right: ProviderModelTarget): boolean {
-  return left.kind === right.kind && left.providerId === right.providerId && (left.kind === "singleton" || (right.kind === "subscription" && left.accountCorrelationId === right.accountCorrelationId))
+  return { ...current, profileId: result.profileId, target: result.target, rows: result.rows, eligibilityRevision: result.eligibilityRevision, catalog: result.catalog, preferenceAvailable: result.preferenceAvailable, recheckAvailable: result.recheckAvailable, audit: result.audit, error: undefined, cursor: kept < 0 ? Math.min(current.cursor, Math.max(0, rows.length - 1)) : kept }
 }

@@ -6,11 +6,12 @@
 export const KERNEL_COMMAND_NAMES = {
   "model-and-effort": "Model and effort",
   model: "Models",
+  available: "Available models",
   auth: "Authentication",
   settings: "Settings",
   bg: "Background work",
   status: "Status",
-  profile: "Auth profiles",
+  profile: "Active profile",
   doctor: "Doctor",
   shortcuts: "Keyboard shortcuts",
   new: "New chat",
@@ -23,3 +24,9 @@ export const KERNEL_COMMAND_NAMES = {
   close: "Close chat",
   help: "Commands",
 } as const
+
+/** Aliases shared by command publication and the Settings destinations they find. */
+export const SETTINGS_COMMAND_ALIASES = {
+  auth: ["login"],
+  "model-and-effort": ["effort"],
+} as const satisfies { [K in keyof typeof KERNEL_COMMAND_NAMES]?: readonly string[] }

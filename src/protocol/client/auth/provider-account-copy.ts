@@ -1,4 +1,5 @@
 import type { AuthProviderAccountStatus, AuthProviderStatus, RuntimeAuthLoginQuestion } from "../../auth/auth-status-protocol-types.js"
+import type { ProviderModelTarget } from "../../auth/provider-model-preference-protocol-types.js"
 import type { SubscriptionUsageSpendSource } from "../../../infra/providers/llm/usage/subscription-usage.js"
 import { accountStatusInput, type AuthStatusInput } from "./auth-status-state.js"
 
@@ -6,6 +7,28 @@ import { accountStatusInput, type AuthStatusInput } from "./auth-status-state.js
  *  phone name a problem and its repair in the same words. */
 
 export const PAID_USE_SETTINGS_LOAD_FAILURE = "Flywheel could not load paid-use settings. Your saved choices are unchanged."
+
+export interface ProviderModelChoice {
+  readonly label: string
+  readonly detail?: string
+  readonly target: ProviderModelTarget
+}
+
+/** The connected model accounts in the scoped auth view, including keyless providers.
+ *  Keep the view's profile id with the chosen target for all reads and writes. */
+export function providerModelChoices(providers: readonly AuthProviderStatus[]): readonly ProviderModelChoice[] {
+  return providers.flatMap((provider): readonly ProviderModelChoice[] => {
+    if (!provider.modelCapable || (provider.source !== "stored_key" && provider.source !== "oauth" && provider.source !== "keyless")) return []
+    const { providerId, displayName: label } = provider
+    if (provider.kind === "singleton") return [{ label, target: { kind: "singleton", providerId } }]
+    if (provider.kind !== "subscription") return []
+    return provider.accounts.map((account) => ({
+      label,
+      detail: accountTitle(account),
+      target: { kind: "subscription", providerId, accountCorrelationId: account.accountCorrelationId },
+    }))
+  })
+}
 
 /** Provider readings describe capacity, not the person's saved paid-use choice. Only exact values are displayed. */
 export function paidUseEvidence(evidence: SubscriptionUsageSpendSource) {

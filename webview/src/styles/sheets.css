@@ -12,6 +12,10 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
+/* A nested sheet owns the scrim. Keep its inert origin's scroll geometry. */
+.sheet-scrim[data-suspended],
+.sheet-scrim[inert]:has(~ .sheet-scrim) { visibility: hidden; }
+
 .sheet {
   --sheet-height: min(88cqh, 44rem);
   display: flex;
@@ -61,18 +65,14 @@
 .sheet-title {
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   margin: 0;
   font-size: var(--fw-text);
   font-weight: 600;
   letter-spacing: -0.01em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
-.sheet-tools { display: flex; align-items: center; gap: var(--fw-s1); }
+.sheet-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--fw-s1); max-width: 50%; }
+.sheet-tools > * { min-width: 0; overflow-wrap: anywhere; }
 
 .sheet-body {
   flex: 1 1 auto;
@@ -92,6 +92,7 @@
 }
 
 .sheet-section {
+  overflow-wrap: anywhere;
   padding: var(--fw-s3) var(--fw-s2) var(--fw-s1);
   color: var(--fw-fg-muted);
   font-size: var(--fw-text-xs);
@@ -119,25 +120,23 @@
 .sheet-row-button[aria-disabled="true"] { color: var(--fw-fg-muted); cursor: default; }
 .sheet-row-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .sheet-row-label { font-weight: 500; overflow-wrap: anywhere; }
+.sheet-row-topic { color: var(--fw-fg-muted); font-size: var(--fw-text-xs); overflow-wrap: anywhere; }
+.sheet-row-topic.tone-warn,
 .sheet-section.tone-warn,
 .sheet-row-label.tone-warn { color: var(--fw-warning); }
 .sheet-row-label.tone-error { color: var(--fw-error); }
 .sheet-row-label.tone-ok { color: var(--fw-success); }
-/* The name's line: the name, then the scope mark (PI-INTERACTION-199), which
-   no value change moves. A mark that does not fit wraps to the start of the
-   next line, and a mark wider than the row is cut. */
+/* The scope belongs with the name, even when it needs its own line (PI-INTERACTION-199). */
 .sheet-row-name { min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--fw-s2); }
 .sheet-row-mark {
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
   padding: 0 0.4em;
   border: 1px solid var(--fw-hairline);
   border-radius: var(--fw-radius-sm);
   color: var(--fw-fg-muted);
   font-size: var(--fw-text-xs);
   font-weight: 400;
-  white-space: nowrap;
 }
 .sheet-row-detail {
   color: var(--fw-fg-muted);
@@ -163,16 +162,14 @@
 /* --fw-accent is a background role and is too dim as small text; weight keeps the emphasis when colour alone is not seen. */
 .model-option-serving { color: var(--fw-link); font-weight: 600; }
 .sheet-row-value {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   min-width: 0;
   max-width: 50%;
   color: var(--fw-fg-muted);
   font-size: var(--fw-text-xs);
   font-variant-numeric: tabular-nums;
   text-align: right;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .sheet-empty {
@@ -203,10 +200,9 @@
 /* In-place setting controls. The row keeps the panel's grammar; the control
    sits where the value would, so a reading and its edit occupy one place. */
 .setting-row { align-items: center; }
-.setting-control { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: flex-end; max-width: 60%; }
-.setting-control .sheet-segment { flex-wrap: wrap; }
-.setting-control .sheet-segment-option { white-space: normal; }
-.sheet-row-problem { color: var(--fw-warning); font-size: var(--fw-text-xs); }
+.setting-row:has(.sheet-picker) { align-items: flex-start; }
+.setting-control { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: flex-end; min-width: 0; max-width: 50%; }
+.sheet-row-problem { color: var(--fw-warning); font-size: var(--fw-text-xs); overflow-wrap: anywhere; }
 
 .sheet-switch {
   position: relative;
@@ -233,11 +229,49 @@
 
 .sheet-segment {
   display: inline-flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: 100%;
   padding: 2px;
   gap: 2px;
   border-radius: var(--fw-radius);
   background: var(--fw-input-bg);
   border: 1px solid var(--fw-input-border);
+}
+.sheet-segment-options { display: flex; flex-wrap: wrap; gap: 2px; }
+.sheet-picker-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--fw-s2);
+  padding: var(--fw-s1) var(--fw-s2);
+  background: transparent;
+  color: var(--fw-input-fg);
+  font-size: var(--fw-text-sm);
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.sheet-picker-trigger::after {
+  content: "";
+  flex: none;
+  width: 0.5em;
+  height: 0.5em;
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  transform: rotate(45deg);
+}
+.sheet-picker-trigger[aria-expanded="true"]::after { transform: rotate(225deg); }
+.sheet-picker .sheet-segment-options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  max-height: min(16rem, 36cqh);
+  overflow-y: auto;
+  padding: var(--fw-s1);
+}
+.sheet-picker .sheet-segment-option { text-align: left; padding: var(--fw-s2); }
+.sheet-picker button:hover:not(:disabled) { background-color: var(--fw-list-hover); }
+@media (pointer: coarse) {
+  .sheet-picker button { min-height: 44px; }
 }
 /* An unselected option sits on the segment's own ground. Without its own
    background a button falls back to the browser's button face, which reads as
@@ -248,7 +282,8 @@
   background: transparent;
   color: var(--fw-fg-muted);
   font-size: var(--fw-text-xs);
-  white-space: nowrap;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 .sheet-segment-option:hover:not(:disabled) { color: var(--fw-fg); }
@@ -258,6 +293,8 @@
    and border, the foreground colour, no dimming. */
 .sheet-field-value {
   min-width: 4rem;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   padding: 3px var(--fw-s2);
   border-radius: var(--fw-radius-sm);
   color: var(--fw-fg);
@@ -271,8 +308,8 @@
 .sheet-field-value:hover:not(:disabled):not([aria-disabled="true"]) { border-color: var(--fw-focus); }
 .sheet-field-value[aria-disabled="true"] { color: var(--fw-fg-muted); cursor: default; }
 .sheet-field-value.sheet-field-placeholder { color: var(--fw-fg-muted); }
-.sheet-field { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
-.sheet-field-input { width: 11rem; margin: 0; padding: 3px var(--fw-s2); font-size: var(--fw-text-xs); text-align: right; }
+.sheet-field { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.sheet-field-input { width: min(11rem, 100%); min-width: 0; margin: 0; padding: 3px var(--fw-s2); font-size: var(--fw-text-xs); text-align: right; }
 .sheet-field-full { width: 100%; align-items: stretch; }
 .sheet-field-full > :is(.sheet-field-value, .sheet-field-input) { width: 100%; text-align: left; }
 .sheet-field-input[aria-invalid="true"] { border-color: var(--fw-error); }

@@ -49,9 +49,111 @@ test("equivalent app frames keep the rendered model table without reloading", as
   }
 })
 
+test("Models opens availability for the displayed profile and explains conflicting targets", async () => {
+  const mounted = mountModelsSheet("models", { differentProfiles: true })
+  try {
+    await mounted.ready()
+    assert.equal(mounted.row("This chat")?.properties["aria-checked"], true)
+    const available = mounted.row("Available models")
+    assert.ok(available)
+    assert.match(mounted.text(), /Available models.*Personal.*Role description/)
+    assert.equal(mounted.row("Both"), undefined)
+    assert.match(mounted.text(), /different profiles/)
+    mounted.click("Available models")
+    mounted.click("New chats")
+    await mounted.ready()
+    assert.equal(mounted.row("Available models"), available)
+    assert.match(mounted.text(), /Available models.*Work/)
+    const reads = mounted.queryCount()
+    await mounted.publishAuth(2)
+    assert.equal(mounted.queryCount(), reads)
+    await mounted.publishAuth(2, "defaults", 2, true)
+    assert.equal(mounted.queryCount(), reads + 2)
+    assert.equal(mounted.row("Available models"), available)
+    mounted.click("Available models")
+    assert.deepEqual(mounted.opened, [
+      { sheet: "provider-models", focus: { kind: "provider-models", profileId: "session-profile", scope: { kind: "session", sessionId: "session-a" } } },
+      { sheet: "provider-models", focus: { kind: "provider-models", profileId: "default-profile", scope: { kind: "defaults" } } },
+    ])
+    await mounted.selectSession(undefined)
+    assert.equal(mounted.row("This chat"), undefined)
+    assert.equal(mounted.row("Both"), undefined)
+    assert.match(mounted.text(), /New chats · Work/)
+    mounted.click("Chat")
+    mounted.resolveOptions("new-model")
+    await mounted.ready()
+    mounted.click("new-model")
+    mounted.resolveEfforts(1)
+    await mounted.ready()
+    assert.deepEqual(mounted.mutations()[0]?.scope, { kind: "defaults" })
+  } finally { mounted.dispose() }
+})
+
+for (const [label, scope] of [
+  ["This chat", { kind: "session", sessionId: "session-a" }],
+  ["New chats", { kind: "defaults" }],
+  ["Both", { kind: "defaults-and-session", sessionId: "session-a" }],
+] as const) {
+  test(`Models saves and resets ${label} with the displayed profile entry`, async () => {
+    const mounted = mountModelsSheet("models", { roleId: "reviewer" })
+    try {
+      await mounted.ready()
+      mounted.click(label)
+      await mounted.ready()
+      mounted.click("reviewer")
+      mounted.resolveOptions("new-model")
+      await mounted.ready()
+      assert.ok(mounted.text().includes(label))
+      mounted.click("new-model")
+      mounted.resolveEfforts(2, true)
+      await mounted.ready()
+      assert.ok(mounted.text().includes(label))
+      assert.equal(Boolean(mounted.row("Inherit effort")), label === "New chats")
+      mounted.click("High")
+      await mounted.ready()
+      assert.deepEqual(mounted.queries.findLast(query => query.type === "modelAssignments")?.scope,
+        label === "New chats" ? scope : { kind: "session", sessionId: "session-a" })
+      mounted.click("Reset every role")
+      assert.ok(mounted.prompts[0]?.includes(label))
+      mounted.settleConfirmation(true)
+      await mounted.ready()
+      assert.deepEqual(mounted.mutations().map(mutation => [mutation.type, mutation.scope]), [["model.save_effort", scope], ["model.reset_assignments", scope]])
+      assert.deepEqual(mounted.mutations()[1]?.expected, { reviewer: { kind: "value", value: { model: "gpt-5", effort: "medium" } } })
+    } finally { mounted.dispose() }
+  })
+}
+
+test("Models does not promise a compound change for workflow agents or profile-only roles", async () => {
+  const agent = mountModelsSheet("models", { sessionKind: "workflow-agent" })
+  try {
+    await agent.ready()
+    assert.equal(agent.row("Both"), undefined)
+    assert.ok(agent.row("New chats"))
+  } finally { agent.dispose() }
+  const profile = mountModelsSheet("models", { roleId: "workflow-agent" })
+  try {
+    await profile.ready()
+    profile.click("Both")
+    await profile.ready()
+    assert.equal(profile.row("workflow-agent")?.properties["aria-disabled"], true)
+  } finally { profile.dispose() }
+})
+
 test("model navigation and late responses stay with the scope that opened them", async () => {
   const mounted = mountModelsSheet()
   try {
+    await mounted.ready()
+    mounted.click("Chat")
+    mounted.click("New chats")
+    await mounted.ready()
+    mounted.click("Chat")
+    mounted.resolveOptions("old-chat-model")
+    mounted.resolveOptions("default-model")
+    await mounted.ready()
+    assert.match(mounted.text(), /default-model/)
+    assert.doesNotMatch(mounted.text(), /old-chat-model/)
+    mounted.click("Back")
+    mounted.click("This chat")
     await mounted.ready()
     mounted.click("Chat")
     await mounted.selectSession("session-b")
@@ -60,7 +162,7 @@ test("model navigation and late responses stay with the scope that opened them",
     await mounted.ready()
 
     assert.doesNotMatch(mounted.text(), /stale-model/)
-    assert.match(mounted.text(), /Scope: this session/)
+    assert.equal(mounted.row("This chat")?.properties["aria-checked"], true)
 
     mounted.click("Chat")
     mounted.resolveOptions("stale-effort-model")
@@ -71,7 +173,7 @@ test("model navigation and late responses stay with the scope that opened them",
     mounted.resolveEfforts(2)
     await mounted.ready()
     assert.equal(mounted.mutations().length, 0)
-    assert.match(mounted.text(), /Scope: this session/)
+    assert.equal(mounted.row("This chat")?.properties["aria-checked"], true)
 
     mounted.click("Chat")
     mounted.resolveOptions("fresh-model")
@@ -137,6 +239,13 @@ test("reset confirmation cannot cross into a newly selected session", async () =
     await mounted.ready()
 
     assert.equal(mounted.mutations().length, 0)
+    mounted.click("Both")
+    await mounted.ready()
+    mounted.click("Reset every role")
+    mounted.click("This chat")
+    mounted.settleConfirmation(true)
+    await mounted.ready()
+    assert.equal(mounted.mutations().length, 0)
   } finally {
     mounted.dispose()
   }
@@ -156,7 +265,7 @@ test("model options follow scoped eligibility without losing row identity or pen
     assert.ok(body)
     body.scrollTop = 123
     const queries = mounted.queryCount()
-    await mounted.publishAuth(2, "other-session")
+    await mounted.publishAuth(2, "defaults")
     assert.equal(mounted.queryCount(), queries)
     await mounted.publishAuth(2)
     assert.equal(mounted.queryCount(), queries + 1)
@@ -168,9 +277,9 @@ test("model options follow scoped eligibility without losing row identity or pen
     assert.equal(row.properties.focused, true)
     assert.equal(mounted.body(), body)
     assert.equal(body.scrollTop, 123)
-    await mounted.publishAuth(2, "session-a", 3)
+    await mounted.publishAuth(2, "session", 3)
     assert.equal(mounted.queryCount(), queries + 1)
-    await mounted.publishAuth(3, "session-a", 4)
+    await mounted.publishAuth(3, "session", 4)
     mounted.click("kept-model")
     mounted.resolveEfforts(2)
     await mounted.ready()
@@ -224,15 +333,14 @@ test("chat model refresh keeps focused rows, scroll and effort through discovery
   }
 })
 
-test("model surfaces seed their scoped cursor before saved reads and observe revisions during the first read", async () => {
+test("model surfaces wait for resident auth before saved reads and observe revisions during the first read", async () => {
   for (const kind of ["models", "model"] as const) {
     const mounted = mountModelsSheet(kind, { auth: true })
     try {
       await mounted.ready()
       assert.equal(mounted.queryCount(), 0)
       assert.equal(mounted.refreshes().length, 0)
-      mounted.releaseAuth(2)
-      await mounted.ready()
+      await mounted.publishAuth(2)
       assert.equal(mounted.queryCount(), 2)
       assert.deepEqual(mounted.refreshes(), [{ type: "auth.catalog.refresh", scope: { kind: "session", sessionId: "session-a" } }])
       if (kind === "model") {
@@ -252,7 +360,7 @@ test("model surfaces seed their scoped cursor before saved reads and observe rev
         assert.equal(mounted.queryCount(), 6)
         assert.equal(mounted.row("Chat"), row)
         assert.doesNotMatch(mounted.text(), /stale-model|Reading/)
-        await mounted.publishAuth(3, "session-a", 4)
+        await mounted.publishAuth(3, "session", 4)
         assert.equal(mounted.queryCount(), 6)
         mounted.resolveOptions("fresh-model")
         await mounted.ready()
@@ -265,6 +373,58 @@ test("model surfaces seed their scoped cursor before saved reads and observe rev
     }
   }
 })
+
+for (const kind of ["models", "model"] as const) {
+  test(`${kind} uses one resident profile for discovery and options through a delayed profile switch`, async () => {
+    const mounted = mountModelsSheet(kind)
+    try {
+      await mounted.ready()
+      assert.equal(mounted.queries.some((query) => query.type === "authStatusSnapshot"), false)
+      if (kind === "models") mounted.click("Chat")
+      await mounted.publishAuth(1, "session", 2, true)
+      mounted.resolveOptions("obsolete-option")
+      await mounted.ready()
+      assert.doesNotMatch(mounted.text(), /obsolete-option|Personal/)
+      if (kind === "models") {
+        mounted.click("Available models")
+        assert.deepEqual(mounted.opened, [
+          { sheet: "provider-models", focus: { kind: "provider-models", profileId: "default-profile", scope: { kind: "session", sessionId: "session-a" } } },
+        ])
+        mounted.click("Chat")
+      }
+      mounted.resolveOptions("work-option")
+      await mounted.ready()
+      assert.match(mounted.text(), /Work.*work-option/)
+      assert.equal(mounted.refreshes().length, 2)
+    } finally { mounted.dispose() }
+  })
+
+  test(`${kind} goes back one page at a time before returning to Settings`, async () => {
+    const mounted = mountModelsSheet(kind, { fromSettings: true })
+    try {
+      await mounted.ready()
+      assert.ok(mounted.row("Back to Settings"))
+      if (kind === "models") mounted.click("Chat")
+      mounted.resolveOptions("chosen-model")
+      await mounted.ready()
+      mounted.click("chosen-model")
+      mounted.resolveEfforts(2)
+      await mounted.ready()
+      assert.ok(mounted.row("High"))
+      assert.doesNotMatch(mounted.text(), /Back to Settings/)
+      mounted.click("Back")
+      if (kind === "models") {
+        mounted.resolveOptions("chosen-model")
+        await mounted.ready()
+        assert.ok(mounted.row("chosen-model"))
+        assert.doesNotMatch(mounted.text(), /Back to Settings/)
+        mounted.click("Back")
+      }
+      mounted.click("Back to Settings")
+      assert.deepEqual(mounted.opened, ["settings"])
+    } finally { mounted.dispose() }
+  })
+}
 
 test("Back during a held chat model save keeps the sheet open", async () => {
   const mounted = mountModelsSheet("model", { save: true })
@@ -282,6 +442,7 @@ test("Back during a held chat model save keeps the sheet open", async () => {
     assert.equal(mounted.mutations().length, 1)
     assert.equal(mounted.closed(), 0)
     assert.match(mounted.text(), /Model and effort: Session A/)
+    assert.match(mounted.text(), /This chat · Personal/)
   } finally {
     mounted.dispose()
   }
@@ -413,7 +574,7 @@ test("a saved role returns to the roles list where the person left it", async ()
     await mounted.ready()
     mounted.releaseSave()
     await mounted.ready()
-    assert.match(mounted.text(), /Scope: this session/)
+    assert.equal(mounted.row("This chat")?.properties["aria-checked"], true)
     assert.equal(body.scrollTop, 240)
   } finally {
     mounted.dispose()

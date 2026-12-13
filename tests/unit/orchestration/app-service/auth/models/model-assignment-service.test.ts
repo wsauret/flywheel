@@ -265,6 +265,17 @@ effort = "high"
     expect(admissions).toBe(1)
     expect(eligibilityPreparations()).toBe(0)
   })
+
+  test.each(["save", "reset"] as const)("refuses a stale Both %s before preparing either write", async (action) => {
+    const { service, eligibilityPreparations } = await admittedService("", () => "work")
+    const scope = { kind: "defaults-and-session", sessionId: "chat-new" } as const
+    const slot = roleSlot("chat")
+    const write = action === "save"
+      ? service.saveEffort({ scope, slot, model: "gpt-5-mini", effort: "low", expected: ABSENT })
+      : service.resetDefaults({ scope, slots: [slot], expected: { chat: ABSENT } })
+    await expect(write).rejects.toThrow("This chat and new chats use different profiles")
+    expect(eligibilityPreparations()).toBe(0)
+  })
 })
 
 describe("defaults-and-session write scope", () => {

@@ -365,30 +365,34 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
       deps.report("warning", `Flywheel could not recall the queued message: ${describeFailure(cause)}`)
       return undefined
     })),
-    applySetting: (action) => join(settingKeys(action).write, async () => {
-      // Read when the write runs, not at the tap: a write queued behind
-      // another one for the setting states what that write left.
-      const current = session.settings
-      let outcome: SettingOutcome
-      if (current === undefined) {
-        // A sheet can show a control before the first settings read lands, or
-        // after it failed. The read below gives the next tap what it needs.
-        outcome = { kind: "notice", severity: "warning", message: "Flywheel did not change that setting: it has not read the settings yet. Try again in a moment." }
-      } else {
+    applySetting(action) {
+      const { row, write } = settingKeys(action, session.settings)
+      const sessionId = session.sessionId
+      const scope = action.kind === "set-profile" ? action.scope
+        : action.kind === "set-project-profile" || sessionId === undefined ? { kind: "defaults" } as const
+        : { kind: "session", sessionId } as const
+      return join(write, async () => {
+        let outcome: SettingOutcome
         try {
-          // The browser asks for its permission inside the tap that turns
-          // desktop notifications on, before the first await, or it refuses.
-          outcome = await desktopPermissionRefusal(action, session.desktopNotifier) ?? await applyInlineSetting(deps.connection, action, current, session.update?.autoInstall)
+          // Read what the preceding write left, but never take a new tab's
+          // target. Request desktop permission inside the tap before awaiting.
+          const current = session.settings
+          const refusal = await desktopPermissionRefusal(action, session.desktopNotifier)
+          outcome = refusal ?? (write === settingKeys(action, current).write
+            ? await applyInlineSetting(deps.connection, action, current, session.update?.autoInstall)
+            : { kind: "notice", severity: "warning", message: "The setting's target changed. Check the selected chat and profile before trying again." })
         } catch (cause) {
           outcome = { kind: "notice", severity: "warning", message: `Flywheel did not change that setting: ${describeFailure(cause)}` }
         }
-      }
-      if (outcome.kind === "notice") deps.report(outcome.severity, outcome.message)
-      // The snapshot re-reads immediately so an in-place toggle repaints in the
-      // same beat, rather than on the next config patch.
-      await session.refreshSettings()
-      return outcome
-    }, settingKeys(action).row),
+        if (outcome.kind === "notice") deps.report(outcome.severity, outcome.message)
+        else if (outcome.warning !== undefined) deps.report("warning", outcome.warning)
+        await Promise.all([
+          session.refreshSettings(scope),
+          action.kind === "set-profile" || action.kind === "set-project-profile" ? session.refreshAuth(scope) : undefined,
+        ])
+        return outcome
+      }, row)
+    },
     reconnect: () => perform(actionKey("reconnect"), reconnected),
     canOpenFiles: capabilities.openFile !== undefined,
     openFile(path, executionCwd) {

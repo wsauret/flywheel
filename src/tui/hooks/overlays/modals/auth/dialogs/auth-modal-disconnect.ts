@@ -1,30 +1,25 @@
-import type { CredentialProviderId } from "../../../../../../infra/providers/auth/store/auth-store-types.js"
+import type { AuthActionTarget } from "../auth-modal-types.js"
 import type { AuthProviderAccountStatus } from "../../../../../../protocol/auth/auth-status-protocol-types.js"
 import type { ListModalKeyEvent } from "../../../../../components/modal/select/modal-list-keys.js"
 import { soleAccount, type AuthRow, type DisconnectConfirmation, type ProviderOption } from "../../../../../modals/auth/auth-modal-options.js"
 
-/** The provider, or the one account of it, that a Disconnect waits on the person to confirm. */
-export interface DisconnectTarget {
-  readonly providerId: CredentialProviderId
-  readonly instanceId?: string
-}
-
 /** The target as the published providers show it now, or undefined when it has left them. */
-export function resolveDisconnect(providers: readonly ProviderOption[], target: DisconnectTarget | undefined): DisconnectConfirmation | undefined {
-  if (target === undefined) return undefined
+export function resolveDisconnect(providers: readonly ProviderOption[], target: AuthActionTarget | undefined, profileId: string | undefined): DisconnectConfirmation | undefined {
+  if (target === undefined || target.profileId !== profileId) return undefined
   const option = providers.find((candidate) => candidate.id === target.providerId)
   if (option === undefined) return undefined
   if (target.instanceId === undefined) return { option }
-  const account = option.accounts.find((candidate) => candidate.instanceId === target.instanceId)
+  const account = option.accounts.find((candidate) => candidate.instanceId === target.instanceId && candidate.accountCorrelationId === target.accountCorrelationId)
   return account === undefined ? undefined : { option, account }
 }
 
 interface AuthModalDisconnectDeps {
   readonly providers: () => readonly ProviderOption[]
-  readonly target: () => DisconnectTarget | undefined
-  readonly setTarget: (target: DisconnectTarget | undefined) => void
+  readonly profileId: () => string | undefined
+  readonly target: () => AuthActionTarget | undefined
+  readonly setTarget: (target: AuthActionTarget | undefined) => void
   /** Runs the disconnect that the person confirmed. */
-  readonly disconnect: (confirmation: DisconnectConfirmation) => void
+  readonly disconnect: (target: AuthActionTarget, label: string) => void
 }
 
 /**
@@ -33,10 +28,12 @@ interface AuthModalDisconnectDeps {
  * question covers the open view without replacing it, so Cancel returns to the same list row or settings page.
  */
 export function createAuthModalDisconnect(deps: AuthModalDisconnectDeps) {
-  const confirmation = (): DisconnectConfirmation | undefined => resolveDisconnect(deps.providers(), deps.target())
+  const confirmation = (): DisconnectConfirmation | undefined => resolveDisconnect(deps.providers(), deps.target(), deps.profileId())
 
   function request(option: ProviderOption, account?: AuthProviderAccountStatus): void {
-    deps.setTarget({ providerId: option.id, ...(account === undefined ? {} : { instanceId: account.instanceId }) })
+    const profileId = deps.profileId()
+    if (profileId === undefined) return
+    deps.setTarget({ profileId, providerId: option.id, ...(account === undefined ? {} : { instanceId: account.instanceId, accountCorrelationId: account.accountCorrelationId }) })
   }
 
   /** Asks about the list row that d acts on: an account, a subscription's one account, or a provider's stored
@@ -56,9 +53,10 @@ export function createAuthModalDisconnect(deps: AuthModalDisconnectDeps) {
   }
 
   function confirm(): void {
+    const target = deps.target()
     const confirmed = confirmation()
     deps.setTarget(undefined)
-    if (confirmed !== undefined) deps.disconnect(confirmed)
+    if (target && confirmed) deps.disconnect(target, confirmed.account?.displayLabel ?? confirmed.option.label)
   }
 
   function cancel(): void {

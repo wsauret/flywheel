@@ -7,7 +7,7 @@ import type { EffortOptionRow, ModelAssignmentRow, ModelOptionRow } from "../../
 import { actionKey } from "../../../client/action-key.js"
 import { describeFailure } from "../../../client/format/failure-message.js"
 import { useClient } from "../../client-context.js"
-import { createModelCatalogRevision } from "./model-catalog.js"
+import { createModelCatalog } from "./model-catalog.js"
 import { settingKeys, settingRowKey } from "../../../client/settings-actions.js"
 import { SettingRow, SheetSegment } from "../controls.js"
 import { EffortOptionList, ModelOptionList } from "./model-option-list.js"
@@ -47,16 +47,17 @@ export function ModelSheet() {
   // The effort stops of the model in force, which the seat reading carries.
   const effortStops = () => (client.state().settings?.seatEfforts ?? []).flatMap((entry) => (entry.selectable && entry.effort !== null ? [{ value: entry.effort, label: entry.label, current: entry.current }] : []))
   const setEffort = (effort: string) => { void client.actions.applySetting({ kind: "set-effort", effort }) }
-  const profileOwned = () => isProfileModelRole(slot().roleId)
-  const owner = createMemo(() => ({ scope: scope(), slot: slot() }), undefined, {
-    equals: (left, right) => left?.slot.roleId === right.slot.roleId && left?.scope.kind === right.scope.kind &&
+  const { profile, revision } = createModelCatalog(scope)
+  const destination = () => {
+    const profileOwned = isProfileModelRole(slot().roleId) && inView()?.kind !== "workflow-agent"
+    const label = profileOwned ? "Auth profile" : scope().kind === "session" ? "This chat" : "New chats"
+    return `${label} · ${profile()?.displayName ?? "Reading profile…"}`
+  }
+  const owner = createMemo(() => ({ scope: scope(), slot: slot(), profileId: profile()?.id }), undefined, {
+    equals: (left, right) => left?.profileId === right.profileId && left?.slot.roleId === right.slot.roleId && left?.scope.kind === right.scope.kind &&
       (left?.scope.kind !== "session" || (right.scope.kind === "session" && left.scope.sessionId === right.scope.sessionId)),
   })
-  const revision = createModelCatalogRevision(() => owner().scope)
-  const [seat, { refetch: rereadSeat }] = createResource(() => {
-    const currentRevision = revision()
-    return currentRevision === undefined ? false : { owner: owner(), revision: currentRevision }
-  }, async ({ owner: current }, previous): Promise<{
+  const [seat, { refetch: rereadSeat }] = createResource(() => owner().profileId !== undefined && { owner: owner(), revision: revision() }, async ({ owner: current }, previous): Promise<{
     owner: ReturnType<typeof owner>; assignment: ModelAssignmentRow | undefined; options: readonly ModelOptionRow[]
   }> => {
     try {
@@ -133,20 +134,20 @@ export function ModelSheet() {
     <Sheet
       title={pending() === undefined ? heading() : `Effort for ${pending()!.option.label}`}
       onClose={client.closeSheet}
-      tools={<Show when={pending()}><button class="ghost-text" onClick={() => { generation += 1; setPending(undefined) }}>Back</button></Show>}
+      onBack={pending() ? () => { generation += 1; setPending(undefined) } : undefined}
     >
-      <Show when={(revision() !== undefined && !seat.loading) || visible() !== undefined} fallback={<SheetLoading />}>
+      <Show when={(owner().profileId !== undefined && !seat.loading) || visible() !== undefined} fallback={<SheetLoading />}>
         <Show when={seat.error === undefined || visible() !== undefined} fallback={<SheetEmpty>Could not read the chat seat: {describeFailure(seat.error)}</SheetEmpty>}>
           <Show
             when={pending()}
             fallback={
               <Show when={visible()?.assignment !== undefined} fallback={<SheetEmpty>No chat model seat is configured. Connect a provider first.</SheetEmpty>}>
-                <div class="sheet-section">{profileOwned() ? "Auth profile" : scope().kind === "session" ? "This session" : "Defaults for new sessions"} · currently {visible()!.assignment!.model}</div>
+                <div class="sheet-section">{destination()} · currently {visible()!.assignment!.model}</div>
                 <Show when={effortStops().length > 1}>
                   <SettingRow label="Effort" detail={agentSession() ? "How hard this agent's model tries" : "How hard this chat's model tries"}>
                     <SheetSegment label="Effort" value={effortStops().find((entry) => entry.current)?.value ?? ""} options={effortStops()}
                       working={client.actions.working(settingRowKey("effort"))}
-                      writing={(effort) => client.actions.working(settingKeys({ kind: "set-effort", effort }).write)}
+                      writing={(effort) => client.actions.working(settingKeys({ kind: "set-effort", effort }, client.state().settings).write)}
                       onChange={setEffort} />
                   </SettingRow>
                 </Show>
@@ -155,9 +156,10 @@ export function ModelSheet() {
               </Show>
             }
           >
-            {(chosen) => (
+            {(chosen) => (<>
+              <div class="sheet-section">{destination()}</div>
               <EffortOptionList efforts={chosen().efforts} working={(effort) => client.actions.working(effortKey(chosen().option, effort.effort))} onChoose={(effort) => { void save(chosen().option, effort.effort) }} />
-            )}
+            </>)}
           </Show>
         </Show>
       </Show>

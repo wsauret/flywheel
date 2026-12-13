@@ -77,11 +77,9 @@ export function createProviderModelAuthPublisher<Profile>(deps: ProviderModelAut
   }
 }
 
-/** Publishes one auth view per profile to active or previously observed scopes,
+/** Publishes one auth view per profile to active or currently held scopes,
  * and offers each profile's view to the attention publisher, which sends only
- * what changed since its last settled delivery.
- * Snapshot observation lasts as long as the projection because the event stream
- * has no per-cursor unsubscribe. Deleted sessions are excluded by the catalog. */
+ * what changed since its last settled delivery. */
 export function createAuthStatusPublisher(deps: {
   readonly manager: Pick<SessionManager, "listActive" | "listForIds">
   readonly runs: WorkflowAuthRuns

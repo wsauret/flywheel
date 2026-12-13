@@ -74,6 +74,7 @@ export function fakeProjections() {
     roleProjection: { snapshot: async () => null, async dispose() {} },
     authStatusProjection: {
       observedSessionIds: new Set<string>(),
+      release() {},
       snapshot: async () => ({ providers: [], warnings: [], profile: { id: "default", persistedId: "default", displayName: "Default", source: "default" as const, projectBinding: undefined, availableProfiles: [] }, subscriptionSpendConsent: { kind: "available" as const, profileId: "default", usageGeneration: 0, authorityIncarnation: "test-authority", authorityRevision: 0, accounts: [] } }),
       view: (profile: AuthProfileResolution) => ({ providers: [], warnings: [], profile, subscriptionSpendConsent: { kind: "available" as const, profileId: profile.id, usageGeneration: 0, authorityIncarnation: "test-authority", authorityRevision: 0, accounts: [] } }),
       replace: (profile: AuthProfileResolution) => ({ providers: [], warnings: [], profile, subscriptionSpendConsent: { kind: "available" as const, profileId: profile.id, usageGeneration: 0, authorityIncarnation: "test-authority", authorityRevision: 0, accounts: [] } }),

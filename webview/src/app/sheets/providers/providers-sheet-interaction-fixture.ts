@@ -5,7 +5,8 @@ import type { FrontendMutation, MutationResult } from "../../../../../src/protoc
 import type { AuthProviderStatus, RuntimeAuthLoginQuestion, RuntimeAuthProfileView, RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import type { RuntimeAuthLoginPrompt, RuntimeAuthLoginResult } from "../../../../../src/protocol/auth/auth-login-protocol-types.js"
 import type { SheetFocus } from "../../../../../src/protocol/client/host/host-contract.js"
-import type { ConfirmRequest } from "../../client-context.js"
+import type { ConfirmRequest, WebSheetFocus } from "../../client-context.js"
+import type { InlineSettingAction } from "../../../client/settings-actions.js"
 import { fakeClient, fakeClientActions, fakeViewState } from "../../client-context-fixture.js"
 import { fakeRuntimeConnection } from "../../../test-support/runtime-connection-fixture.js"
 import { ProvidersSheet } from "./providers-sheet.js"
@@ -45,6 +46,9 @@ const DEVICE_CODE_URL = "https://accounts.x.ai/oauth2/device?user_code=ABCD-1234
 
 export function mountProfileDeletion(preview: RuntimeAuthProfileDeletionPreview, options: {
   readonly profile?: RuntimeAuthProfileView
+  readonly defaults?: RuntimeAuthProfileView
+  readonly sessionId?: string
+  readonly focus?: WebSheetFocus
   readonly dispatch?: (mutation: FrontendMutation) => Promise<RuntimeAuthProfileMutationResult>
 } = {}) {
   return createRoot((dispose) => {
@@ -55,8 +59,14 @@ export function mountProfileDeletion(preview: RuntimeAuthProfileDeletionPreview,
     let fail = false
     let previewFailure = false
     const [profile, setProfile] = createSignal<RuntimeAuthProfileView>(options.profile ?? { ...initialAuth.profile, ...preview.source, availableProfiles: [preview.source] })
+    const settings: InlineSettingAction[] = []
     Reflect.set(globalThis, "__flywheelProvidersSheetTestClient", {
-      state: () => ({ authStatus: { auth: { ...initialAuth, profile: profile() } } }),
+      state: () => ({
+        sessionId: options.sessionId,
+        sessions: [], children: [],
+        authStatus: { auth: { ...initialAuth, profile: profile() } },
+        defaultAuthStatus: { auth: { ...initialAuth, profile: options.defaults ?? profile() } },
+      }),
       connection: {
         query: async () => {
           if (previewFailure) throw new Error("preview unavailable")
@@ -73,8 +83,8 @@ export function mountProfileDeletion(preview: RuntimeAuthProfileDeletionPreview,
       prompt: async () => "Created",
       report: (severity: "info" | "warning", message: string) => { reports.push({ severity, message }); reported.resolve() },
       closeSheet() {},
-      sheetFocus: () => undefined,
-      actions: actionOwner(),
+      sheetFocus: () => options.focus,
+      actions: { ...actionOwner(), applySetting: async (action: InlineSettingAction) => { settings.push(action); return { kind: "applied" } } },
     })
     insert(root, createComponent(ProfilesSheet, {}))
     const button = (label: string) => {
@@ -85,6 +95,7 @@ export function mountProfileDeletion(preview: RuntimeAuthProfileDeletionPreview,
     return {
       dispose: () => { dispose(); Reflect.deleteProperty(globalThis, "__flywheelProvidersSheetTestClient") },
       ready: tick,
+      settings: () => settings,
       text: () => textContent(root),
       buttonLabels: () => nodes(root).filter(node => node.tag === "button").map(textContent),
       mutations: () => mutations,
@@ -128,6 +139,7 @@ export function mountProviderBrowserLogin(deviceCode?: { readonly userCode?: str
   return createRoot((disposeRoot) => {
     const root = createElement("root")
     const [auth, setAuth] = createSignal({ ...initialAuth, ...(providers === undefined ? {} : { providers }), ...(paidUse === undefined ? {} : { subscriptionSpendConsent: paidUse.consent }) })
+    const [defaults, setDefaults] = createSignal<RuntimeAuthView>()
     const [focus, setFocus] = createSignal<SheetFocus | undefined>(recovery && !recovery.manualResponse ? { kind: "reconnect-account", question: recovery.question } : providers === undefined ? { kind: "connect-provider", providerId: "chatgpt" } : undefined)
     const mutations: FrontendMutation[] = []
     const opened: string[] = []
@@ -135,6 +147,7 @@ export function mountProviderBrowserLogin(deviceCode?: { readonly userCode?: str
     const completionInputs: string[] = []
     const confirmations: ConfirmRequest[] = []
     const retried: string[] = []
+    const sheets: unknown[] = []
     const actions = fakeClientActions()
     let consentAction: Promise<boolean> | undefined
     const run: typeof actions.run = (key, work, onFailure) => {
@@ -147,7 +160,12 @@ export function mountProviderBrowserLogin(deviceCode?: { readonly userCode?: str
     })
     const idle = fakeViewState()
     const client = fakeClient({
-      state: () => ({ ...idle, authStatus: { snapshotPosition: 1, auth: auth() } }),
+      state: () => {
+        const current = defaults()
+        return { ...idle, sessionId: "chat", authStatus: { snapshotPosition: 1, auth: auth() },
+          ...(current === undefined ? {} : { defaultAuthStatus: { snapshotPosition: 2, auth: current } }) }
+      },
+      openSheet: (...args) => { sheets.push(args) },
       sheetFocus: focus,
       confirm: async (request) => { confirmations.push(request); return true },
       connection: fakeRuntimeConnection({
@@ -160,6 +178,9 @@ export function mountProviderBrowserLogin(deviceCode?: { readonly userCode?: str
           },
           "auth.login.cancel": () => ({ ok: true }),
           "auth.login": (mutation) => {
+            if (mutation.providerId === "openai_api") return mutation.apiKey
+              ? { kind: "completed", providerId: mutation.providerId }
+              : { kind: "needs_key", providerId: mutation.providerId, displayName: "OpenAI" }
             if (!mutation.loginQuestionId && recovery?.manualResponse) return recovery.manualResponse
             if (recovery?.response) return recovery.response
             if (prompt !== undefined) return { kind: "prompt", operationId: "device-operation", providerId: "chatgpt", prompt }
@@ -210,6 +231,9 @@ export function mountProviderBrowserLogin(deviceCode?: { readonly userCode?: str
         Reflect.deleteProperty(globalThis, "__flywheelProvidersSheetTestClient")
       },
       ready: tick,
+      publishDefaults: (rows: readonly AuthProviderStatus[], subscriptionSpendConsent: SubscriptionSpendConsentView) =>
+        setDefaults({ ...initialAuth, profile: { ...initialAuth.profile, id: "work", displayName: "Work" }, providers: rows, subscriptionSpendConsent }),
+      publishProviders: (rows: readonly AuthProviderStatus[]) => setAuth(current => ({ ...current, providers: rows })),
       switchToEmptyProfile: () => setAuth((current) => ({
         ...current,
         profile: { ...current.profile, id: "work", displayName: "Work" },
@@ -238,8 +262,9 @@ export function mountProviderBrowserLogin(deviceCode?: { readonly userCode?: str
         text: textContent(node),
         buttons: nodes(node).filter((child) => child.tag === "button").map(textContent),
       })),
-      clickButton(label: string): void {
-        const found = nodes(root).find((node) => node.tag === "button" && textContent(node) === label)
+      sheets: () => sheets,
+      clickButton(label: string, index = 0): void {
+        const found = nodes(root).filter((node) => node.tag === "button" && textContent(node) === label)[index]
         if (found === undefined) throw new Error(`Missing ${label} button`)
         invoke(found, "onClick", {})
       },
@@ -265,6 +290,9 @@ export function mountProviderBrowserLogin(deviceCode?: { readonly userCode?: str
       buttonDisabled: (label: string) => nodes(root).find((node) => node.tag === "button" && textContent(node) === label)?.properties.disabled === true,
       typeCompletion(value: string): void {
         invoke(find("input", BROWSER_LOGIN_COPY.placeholder), "onInput", { currentTarget: { value } })
+      },
+      typeKey(value: string): void {
+        invoke(find("input", "API key"), "onInput", { currentTarget: { value } })
       },
       submit(): void {
         invoke(find("form"), "onSubmit", { preventDefault() {} })

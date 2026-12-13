@@ -10,7 +10,8 @@ import { runtimeHealth } from "../../../../src/protocol/client/runtime/runtime-h
 import { UNKNOWN_COMMAND_NOTICE } from "../../../../src/protocol/client/commands/slash-route.js"
 import { isGlobalRuntimeInvalidation } from "../../../../src/protocol/rpc/runtime-invalidation.js"
 import { createCommandRoster } from "../commands/command-choices.js"
-import { readWorkspaceSettings, type PanelSettings, type WorkspaceSettings } from "../session-settings.js"
+import { readWorkspaceSettings, type PanelSettings, type WorkspaceReading } from "../session-settings.js"
+import type { RuntimeAuthProfileWriteScope } from "../../../../src/protocol/auth/auth-profile-selection-protocol-types.js"
 import { browserDesktopNotifier, type DesktopNotifier } from "../notifications/desktop-notifier.js"
 import { createSessionCatalog } from "./workspace/session-catalog.js"
 import { createWorkspaceReader } from "./workspace/session-workspace.js"
@@ -71,8 +72,8 @@ export interface RuntimeSession extends SessionState, SessionInput {
   /** Holds a visible card's detail without opening its runner. Releases at the last listener. */
   subscribeSessionDetail(sessionId: string, listener: (row: SessionRow | undefined) => void): () => void
   sessionDetail(sessionId: string): SessionRow | undefined
-  /** Re-reads the settings snapshot now, for after a mutation. */
-  refreshSettings(): Promise<void>
+  /** Refresh workspace settings and the seats targeted by a mutation. Defaults to the shown seat. */
+  refreshSettings(scope?: RuntimeAuthProfileWriteScope): Promise<void>
   /** Reports one dispatch of a slash command, so every client ranks by it. */
   recordCommandUse(name: string): Promise<void>
   /** The row this page holds for a session: its catalog row, or the detail
@@ -111,7 +112,8 @@ export interface RuntimeSession extends SessionState, SessionInput {
   /** The root chats whose messages best match, one per chat, from the same index. `signal` withdraws the search. */
   searchChats(request: ChatSearchRequest, signal?: AbortSignal): Promise<ChatSearchResult>
   projectFiles(request: ProjectFilesRequest): Promise<ProjectFilesResult>
-  refreshAuth(): Promise<void>
+  /** Refresh the affected auth cursors. Omit scope for the currently shown one. */
+  refreshAuth(scope?: RuntimeAuthProfileWriteScope): Promise<void>
   /** Updates the supplied session titles and preserves omitted fields. */
   rename(sessionId: string, patch: SessionTitlePatch): Promise<void>
   /** Removes a chat permanently. The runtime tombstones it; there is no undo,
@@ -162,7 +164,7 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
     connection,
   })
   const commands = createCommandRoster()
-  let workspaceSettings: WorkspaceSettings | undefined
+  let workspaceSettings: WorkspaceReading | undefined
   let sessionId: string | undefined
   const leaveListeners = new Set<(sessionId: string, memory: SessionMemory) => void>()
   let transportHealth: RuntimeTransportHealth = connection.health
@@ -241,8 +243,8 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
     connection, selected: () => sessionId, row: rowOf, refreshStatus, hold: children.hold, newChat: () => navigation.newChat(),
     created: (id) => id === sessionId && navigation.destination.created === true,
     position: (id) => { const store = residents.get(id)?.transcript; return store?.status === "ready" ? store.view.totalBlocks : undefined },
-    providerSetup: () => auth.providerSetup,
-    providerSetupKnown: () => auth.ready,
+    providerSetup: () => currentAuth().providerSetup,
+    providerSetupKnown: () => currentAuth().ready,
     ...(options.unsent === undefined ? {} : { unsent: options.unsent }),
   })
   submissions.subscribe(emit)
@@ -426,27 +428,38 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
 
   // The seat in use depends on which providers are usable, so a landed auth
   // patch reads it again; a read answers with the seat's own read beside it.
-  const auth = createAuthMonitor({
-    connection,
-    changed: (source) => { if (source === "patch") invalidateSeats(); emit() },
+  const defaultsAuth = createAuthMonitor({
+    connection, scope: { kind: "defaults" },
+    changed: (source) => { if (source === "patch") defaultsSeat.invalidate(); emit() },
   })
+  const currentAuth = () => visible()?.auth ?? defaultsAuth
   const statusViews = createWorkspaceStatusViews({ connection, changed: emit })
 
   /** The workspace's settings rows, refreshed on each lane, on module and
    *  config patches, and after a mutation, never per keystroke or per
    *  switch. The compaction cap the budget gauge divides by rides them. */
   const refreshWorkspaceSettings = () => readWorkspace("settings", () => readWorkspaceSettings(connection), (next) => { workspaceSettings = next })
-  /** Re-reads the panel's settings: the workspace's and the shown seat. */
-  const refreshSettings = async (): Promise<void> => { await Promise.all([refreshWorkspaceSettings(), currentSeat().refresh()]) }
-  /** The panel's settings, which keep their identity while neither half changed. */
-  let settings: { readonly workspace: WorkspaceSettings; readonly seat: SeatReading["seat"]; readonly value: PanelSettings } | undefined
+  // A write can finish in a different tab. Never substitute the new tab for a released target.
+  async function refreshScope(scope: RuntimeAuthProfileWriteScope | undefined, field: "auth" | "seat"): Promise<void> {
+    const defaults = field === "auth" ? defaultsAuth : defaultsSeat
+    if (scope === undefined) return (visible()?.[field] ?? defaults).refresh()
+    await Promise.all([
+      scope.kind === "session" ? undefined : defaults.refresh(),
+      scope.kind === "defaults" ? undefined : residents.get(scope.sessionId)?.[field].refresh(),
+    ])
+  }
+  /** The panel's settings keep their identity until a source changes. */
+  let settings: { readonly workspace: WorkspaceReading; readonly seat: SeatReading["seat"]; readonly value: PanelSettings } | undefined
   function panelSettings(): PanelSettings | undefined {
     const workspace = workspaceSettings
-    if (workspace === undefined) return undefined
+    const profile = currentAuth().status?.auth.profile
+    if (workspace === undefined || profile === undefined) return undefined
     const { seat } = currentSeat()
-    const kept = settings?.workspace === workspace && settings.seat === seat ? settings : { workspace, seat, value: { ...workspace, ...seat } }
-    settings = kept
-    return kept.value
+    if (settings?.workspace === workspace && settings.seat === seat && settings.value.profileId === profile.id
+      && settings.value.profile.displayName === profile.displayName && settings.value.profile.count === profile.availableProfiles.length) return settings.value
+    const { forProfile, ...shared } = workspace
+    settings = { workspace, seat, value: { ...shared, ...forProfile(profile), ...seat } }
+    return settings.value
   }
 
   const refreshCommands = () => readWorkspace("command catalog", () => connection.query({ type: "commandCatalog" }), (published) => commands.accept(published))
@@ -545,7 +558,7 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
     get settings() { return panelSettings() },
     get update() { return statusViews.update },
     get gitAiAttribution() { return statusViews.gitAiAttribution },
-    refreshSettings,
+    async refreshSettings(scope) { await Promise.all([refreshWorkspaceSettings(), refreshScope(scope, "seat")]) },
     get pendingQuestions() { return readings.pendingQuestions },
     get waitingSessions() { return statusViews.waitingSessions },
     get unreadChats() { return statusViews.unreadChats },
@@ -570,9 +583,10 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
         ...(notice.action?.command === undefined ? {} : { actionCommand: notice.action.command }),
       }))]
     },
-    get providers() { return auth.providers },
-    get authStatus() { return auth.status },
-    get providerSetup() { return auth.providerSetup },
+    get providers() { return currentAuth().providers },
+    get authStatus() { return currentAuth().status },
+    get defaultAuthStatus() { return defaultsAuth.status },
+    get providerSetup() { return currentAuth().providerSetup },
     get sessionId() { return sessionId },
     get navigationVersion() { return navigation.version },
     get rootSessionId() { return selectedRoot() },
@@ -607,7 +621,7 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
     unsent: () => submissions.unsent().filter((entry) => entry.sessionId !== NEW_CHAT_ENTRIES),
     openNew: navigation.openNew,
     newChat: navigation.newChat,
-    refreshAuth: auth.refresh,
+    refreshAuth: (scope) => refreshScope(scope, "auth"),
     async invokeCommand(target, name, args) {
       const argument = args === undefined || args.length === 0 ? undefined : args
       const builtIn = commands.builtIn(name)
@@ -677,7 +691,7 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
       readWorkspace.dispose()
       stopLanes()
       holds.dispose()
-      auth.dispose()
+      defaultsAuth.dispose()
       statusViews.dispose()
       unsubscribe()
       unsubscribeState()

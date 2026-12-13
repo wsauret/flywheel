@@ -85,7 +85,7 @@ describe("model modal global defaults", () => {
       modals.input({ name: "return" })
       for (let turn = 0; turn < 20; turn++) await Promise.resolve()
       expect(saves).toEqual([{ type: "model.save_effort", scope: { kind: "session", sessionId: "session-a" }, slot: { kind: "role", roleId }, model: "gpt-6-luna", effort: "low", expected: { kind: "value", value: { model: "lost-model", effort: null } } }])
-      expect(toasts.at(-1)).toBe(roleId === "workflow-agent" ? `Updated ${roleId} for this auth profile` : record ? "Updated Plan for this subagent" : "Updated chat for this tab")
+      expect(toasts.at(-1)).toBe(roleId === "workflow-agent" ? `Updated ${roleId} for this auth profile` : record ? "Updated Plan for this subagent" : "Updated chat for this chat")
     } finally { dispose() }
   })
 })

@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test"
+import { Schema } from "effect"
+import { RuntimeCommandCatalogResultSchema } from "../../../../../../src/protocol/commands/command-catalog-protocol-schemas.js"
 import type { ModuleId, FirstPartyModuleComposition } from "../../../../../../src/orchestration/module-contract/module-catalog.js"
 import { composeRealmModuleSnapshot } from "../../../../../../src/orchestration/module-contract/module-composition.js"
 import { createCommandCatalogProjection } from "../../../../../../src/orchestration/app-service/definitions/commands/command-catalog-projection.js"
@@ -15,12 +17,22 @@ async function publishedBuiltIns(modules: FirstPartyModuleComposition) {
     publish: () => {},
     watch: { bind: () => {} },
   })
-  const { builtInCommands } = catalog.snapshot()
+  const snapshot = { ...catalog.snapshot(), snapshotPosition: 1 }
   await catalog.dispose()
-  return builtInCommands
+  return Schema.decodeUnknownSync(RuntimeCommandCatalogResultSchema)(snapshot).builtInCommands
 }
 
 describe("built-in command availability", () => {
+  test("Available models opens the account catalog exactly once without a bare menu position", async () => {
+    for (const modules of [composeRealmModuleSnapshot({ moduleIds: [] }), composeModules(repoModules, { disabledModuleIds: [] })]) {
+      const commands = await publishedBuiltIns(modules)
+      const available = commands.filter((command) => command.opens === "provider-models")
+      expect(available).toHaveLength(1)
+      expect(available[0]).toMatchObject({ id: "available", title: "Available models" })
+      expect(available[0]?.menu).toBeUndefined()
+    }
+  })
+
   test("publishes exactly one always-available fork command independent of optional modules", async () => {
     for (const moduleIds of [[], ["skills", "learning"]] satisfies readonly ModuleId[][]) {
       const forks = (await publishedBuiltIns(composeRealmModuleSnapshot({ moduleIds }))).filter((command) => command.id === "fork")

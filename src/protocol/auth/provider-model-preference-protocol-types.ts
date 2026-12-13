@@ -9,6 +9,16 @@ export type ProviderModelTarget =
   | { readonly kind: "singleton"; readonly providerId: string }
   | { readonly kind: "subscription"; readonly providerId: string; readonly accountCorrelationId: string }
 
+/** Stable within one profile. Account labels and plans can change without changing the target. */
+export function providerModelTargetId(target: ProviderModelTarget): string {
+  return JSON.stringify([target.kind, target.providerId, target.kind === "subscription" ? target.accountCorrelationId : null])
+}
+
+/** Compare exact targets within one profile. */
+export function sameProviderModelTarget(left: ProviderModelTarget, right: ProviderModelTarget): boolean {
+  return providerModelTargetId(left) === providerModelTargetId(right)
+}
+
 /** How a provider's model catalog was obtained, or why it could not be. Wire
  *  data: pickers explain provenance and failures from this, so the type lives
  *  with the protocol and the eligibility engine imports it. */

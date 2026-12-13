@@ -266,6 +266,69 @@ describe("action owner", () => {
     assert.equal(actions.working(settingKeys(set(80_000)).row), false)
   })
 
+  test("a profile switch reports a joined warning once and distinguishes a saved default from a refusal", async () => {
+    const warning = "This project still uses Personal."
+    const error = "Profile change refused"
+    const { actions, reports } = actionsFixture({
+      refreshSettings: async () => {}, refreshAuth: async () => {},
+    }, fakeRuntimeConnection({
+      mutations: { "auth.profile.select": ({ id }) => id === "work" ? { id, warning } : { ok: false, error } },
+    }))
+    const select = (profileId: string) => actions.applySetting({ kind: "set-profile", profileId, scope: { kind: "defaults" } })
+    const saved = select("work")
+    assert.equal(saved, select("work"))
+    assert.equal((await saved).kind, "applied")
+    assert.equal((await select("other")).kind, "notice")
+    assert.deepEqual(reports, [warning, error])
+  })
+
+  test("a pending profile switch keeps its follow-up on that tab and does not absorb another tab's choice", async () => {
+    const gate = deferred()
+    const writes: FrontendMutation[] = []
+    const refreshed: unknown[] = []
+    let tab = "first"
+    const { actions } = actionsFixture({
+      get settings() { return fakePanelSettings({ seatSessionId: tab }) },
+      refreshAuth: async (scope) => { refreshed.push(scope) },
+      refreshSettings: async () => {},
+    }, fakeRuntimeConnection({
+      onDispatch: async (mutation) => { writes.push(mutation); await gate.promise },
+      mutations: { "auth.profile.select": ({ id }) => ({ id }) },
+    }))
+    const select = () => actions.applySetting({ kind: "set-profile", profileId: "work", scope: { kind: "session", sessionId: tab } })
+    const first = select()
+    tab = "second"
+    const second = select()
+    gate.resolve()
+    await Promise.all([first, second])
+    const scopes = ["first", "second"].map((sessionId) => ({ kind: "session", sessionId }))
+    assert.deepEqual(writes, scopes.map((scope) => ({ type: "auth.profile.select", id: "work", scope })))
+    assert.deepEqual(refreshed, scopes)
+  })
+
+  test("a queued profile toggle cannot write another profile after a tab change", async () => {
+    const gate = deferred()
+    const writes: FrontendMutation[] = []
+    let settings = fakePanelSettings({ profileId: "first", seatSessionId: "one" })
+    const { actions } = actionsFixture({
+      get settings() { return settings },
+      refreshSettings: async () => {},
+    }, fakeRuntimeConnection({
+      onDispatch: async (mutation) => { writes.push(mutation); await gate.promise },
+      mutations: { "config.mutate": () => ({ kind: "committed", revision: 1 }) },
+    }))
+    const first = actions.applySetting({ kind: "set-allow-training-routes", on: true })
+    const second = actions.applySetting({ kind: "set-allow-training-routes", on: false })
+    settings = fakePanelSettings({ profileId: "second", seatSessionId: "two", allowTrainingRoutes: true })
+    gate.resolve()
+    await first
+    assert.equal((await second).kind, "notice")
+    assert.deepEqual(writes, [{
+      type: "config.mutate", target: { kind: "profile", profileId: "first" },
+      setting: { id: "allowTrainingRoutes", expected: { kind: "value", value: false }, desired: true },
+    }])
+  })
+
   test("a toggle repeated while it runs joins it", async () => {
     const gate = deferred()
     const dispatched: FrontendMutation[] = []

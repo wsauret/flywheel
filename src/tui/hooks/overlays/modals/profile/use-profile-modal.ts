@@ -1,15 +1,20 @@
-import { createMemo, createSignal, type Accessor, type JSX } from "solid-js"
+import { batch, createMemo, createSignal, onCleanup, type Accessor, type JSX } from "solid-js"
+import { chatScopeChoices } from "../../../../../protocol/client/format.js"
 import { AUTH_PROFILE_PENDING, type AuthProfileSelection } from "./auth-profile-selection.js"
-import type { RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
+import type { RuntimeAuthProfileView, RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
+import type { AttachedRuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"
+import { observeModelCatalog } from "../model/observe-model-catalog.js"
 import { createListModalKeys } from "../../../../components/modal/select/modal-list-keys.js"
-import { filterOptions, flattenWithCategories } from "../../../../components/modal/select/modal-select-helpers.js"
-import type { FilteredResult } from "../../../../components/modal/select/modal-select-types.js"
+import { flattenWithCategories } from "../../../../components/modal/select/modal-select-helpers.js"
+import { AUTH_CONTROL_COPY } from "../../../../components/modal/modal-copy.js"
+import type { ProfileModalResult } from "../../../../modals/profile-modal-types.js"
 import type { ModalContext, ModalHandle } from "../../../../components/modal-stack.js"
 import type { ShellServices } from "../../../state/shell-state.js"
 
 interface ProfileModalDeps {
   /** The runtime's effective-profile projection; the modal holds no selection of its own. */
   auth: Accessor<RuntimeAuthView | undefined>
+  appService: Pick<AttachedRuntimeClient, "query" | "subscribe" | "onLane">
   authProfileSelection: AuthProfileSelection
   modal: ModalContext
   renderModal: () => JSX.Element
@@ -17,67 +22,112 @@ interface ProfileModalDeps {
 }
 
 export interface ProfileModalHook {
-  profileModalResult: Accessor<FilteredResult<string>>
+  profileModalResult: Accessor<ProfileModalResult>
   profileModalCursor: Accessor<number>
   /** The active profile id; the modal marks its row as current. */
   profileModalCurrent: Accessor<string | undefined>
-  /** `/profile [name]`: an exact case-insensitive display-name match switches
-   *  immediately; no argument or a miss opens the selection modal. */
-  openProfileSwitcher: (arg?: string) => void
+  /** An exact display-name match goes straight to scope selection. Authentication stacks the picker above its own view. */
+  openProfileSwitcher: (arg?: string, nested?: boolean) => void
   selectProfileRow: (rowIndex: number) => void
 }
 
 export function useProfileModal(deps: ProfileModalDeps): ProfileModalHook {
   const [cursor, setCursor] = createSignal(0)
+  const [targetId, setTargetId] = createSignal<string>()
+  const [defaultProfile, setDefaultProfile] = createSignal<RuntimeAuthProfileView>()
   let entry: ModalHandle | undefined
+  let observation: ReturnType<typeof observeModelCatalog> | undefined
+  function stopObserving() {
+    observation?.dispose()
+    observation = undefined
+    setDefaultProfile(undefined)
+  }
+  onCleanup(stopObserving)
 
-  const result = createMemo<FilteredResult<string>>(() => {
-    const profiles = deps.auth()?.profile.availableProfiles ?? []
-    const options = profiles.map((profile) => ({ id: profile.id, title: profile.displayName, value: profile.id }))
-    return flattenWithCategories(filterOptions(options, ""), false)
+  const choices = createMemo(() => {
+    const scope = deps.authProfileSelection.scope()
+    return chatScopeChoices(scope.kind === "session" ? scope.sessionId : undefined)
   })
 
-  /** Detach only this entry: with the settings root underneath, a selection
-   *  or the left arrow lands back on settings. */
-  function close(): void {
-    entry?.close()
+  const result = createMemo<ProfileModalResult>(() => {
+    const profile = deps.auth()?.profile
+    const hasChat = deps.authProfileSelection.scope().kind === "session"
+    const defaults = hasChat ? defaultProfile() : profile
+    const profiles = profile?.availableProfiles ?? []
+    const selectedId = targetId()
+    const target = profiles.find(item => item.id === selectedId)
+    if (!target) {
+      return flattenWithCategories(profiles.map(({ id, displayName }) => {
+        const uses = [hasChat && id === profile?.id && "This chat", id === defaults?.id && "New chats"].filter(Boolean).join(" · ")
+        return { id, title: displayName, value: id, ...(uses ? { rightDetail: uses } : {}) }
+      }), false)
+    }
+    const binding = profile?.projectBinding
+    const pinned = profiles.find(item => item.id === binding)?.displayName ?? binding
+    return {
+      ...flattenWithCategories(choices().map(({ scope, label }) => {
+        const current = scope.kind === "session" ? profile : scope.kind === "defaults" ? defaults : undefined
+        return { id: scope.kind, title: label, value: scope.kind, ...(current ? { rightDetail: `Currently ${current.displayName}` } : {}) }
+      }), false),
+      scopeFor: target.displayName,
+      ...(pinned ? { warning: `New chats in this project always use ${pinned}.` } : {}),
+    }
+  })
+
+  function showProfiles(currentId: string): void {
+    batch(() => {
+      setTargetId(undefined)
+      setCursor(result().rows.find(row => row.kind === "option" && row.option.value === currentId)?.rowIndex ?? 0)
+    })
   }
 
-  function switchProfile(id: string, displayName: string): void {
-    void deps.authProfileSelection.select(id, displayName)
+  function showScopes(id: string): void {
+    batch(() => {
+      setTargetId(id)
+      setCursor(0)
+    })
   }
 
-  function openProfileModal(currentId: string): void {
-    setCursor(result().rows.find((row) => row.kind === "option" && row.option.value === currentId)?.rowIndex ?? 0)
-    entry = deps.modal.replace(deps.renderModal, { onKey: handleKey })
-  }
-
-  function openProfileSwitcher(arg?: string): void {
+  function editableProfile() {
     const profile = deps.auth()?.profile
     if (!profile) {
       deps.showToast({ message: AUTH_PROFILE_PENDING, variant: "error" })
       return
     }
+    if (profile.source === "environment") {
+      deps.showToast({ message: `${AUTH_CONTROL_COPY.environmentProfile}: ${profile.displayName}`, variant: "warning" })
+      return
+    }
+    return profile
+  }
+
+  function openProfileSwitcher(arg?: string, nested = false): void {
+    const profile = editableProfile()
+    if (!profile) return
     const wanted = arg?.trim().toLowerCase()
-    const match = wanted ? profile.availableProfiles.find((available) => available.displayName.toLowerCase() === wanted) : undefined
-    if (!match) {
-      openProfileModal(profile.id)
-      return
+    const match = wanted ? profile.availableProfiles.find(item => item.displayName.toLowerCase() === wanted) : undefined
+    if (match) showScopes(match.id)
+    else showProfiles(profile.id)
+    const options = { onKey: handleKey, onClose: stopObserving }
+    entry = nested ? deps.modal.push(deps.renderModal, options) : deps.modal.replace(deps.renderModal, options)
+    if (deps.authProfileSelection.scope().kind === "session") {
+      observation = observeModelCatalog(deps.appService, { kind: "defaults" }, () => {}, view => setDefaultProfile(view.profile))
     }
-    if (match.id === profile.id) {
-      deps.showToast({ message: `${match.displayName} is already the active profile`, variant: "info" })
-      return
-    }
-    switchProfile(match.id, match.displayName)
   }
 
   function selectProfileRow(rowIndex: number): void {
-    const row = result().rows[rowIndex]
-    if (row?.kind !== "option") return
-    setCursor(rowIndex)
-    close()
-    // Re-selecting the active profile is a plain dismissal, not a switch.
-    if (row.option.value !== deps.auth()?.profile.id) switchProfile(row.option.value, row.option.title)
+    const { rows, scopeFor } = result()
+    const row = rows[rowIndex]
+    if (row?.kind !== "option" || !editableProfile()) return
+    const id = targetId()
+    if (scopeFor === undefined || id === undefined) {
+      showScopes(row.option.value)
+      return
+    }
+    const choice = choices()[rowIndex]
+    if (!choice) return
+    entry?.close()
+    void deps.authProfileSelection.select(id, scopeFor, choice.scope)
   }
 
   const handleKey = createListModalKeys({
@@ -89,7 +139,9 @@ export function useProfileModal(deps: ProfileModalDeps): ProfileModalHook {
     extra: (evt) => {
       if (evt.name.toLowerCase() !== "left") return false
       evt.preventDefault?.()
-      close()
+      const id = targetId()
+      if (id === undefined) entry?.close()
+      else showProfiles(id)
       return true
     },
   })
@@ -97,7 +149,7 @@ export function useProfileModal(deps: ProfileModalDeps): ProfileModalHook {
   return {
     profileModalResult: result,
     profileModalCursor: cursor,
-    profileModalCurrent: () => deps.auth()?.profile.id,
+    profileModalCurrent: () => result().scopeFor === undefined ? deps.auth()?.profile.id : undefined,
     openProfileSwitcher,
     selectProfileRow,
   }

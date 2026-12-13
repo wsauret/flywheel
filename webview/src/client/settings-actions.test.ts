@@ -2,7 +2,6 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 
 import type { FrontendMutation, MutationResult } from "../../../src/protocol/runtime/app-service-types.js"
-import type { RuntimeAuthStatusSnapshotResult } from "../../../src/protocol/auth/auth-status-protocol-types.js"
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
 import type { RuntimeConfigMutationResult } from "../../../src/protocol/settings/runtime-config-protocol-types.js"
 import type { HostCapabilities } from "../host.js"
@@ -11,7 +10,7 @@ import { fakeConnection } from "../test-support/session-connection-fixture.js"
 import { fakeRuntimeSession } from "../app/client-context-fixture.js"
 import type { PanelModuleSetting, PanelSettings } from "./session-settings.js"
 import { applyInlineSetting, parseProviderSetting, validCompactionThreshold } from "./settings-actions.js"
-import { recordedDispatch, runtimeDispatch, runtimeQuery } from "../../../tests/helpers/runtime-dispatch.js"
+import { recordedDispatch, runtimeDispatch } from "../../../tests/helpers/runtime-dispatch.js"
 
 /** The settings sheet edits values as text, so what the runtime receives is
  *  decided here: a typo must be refused with a reason, and an accepted draft
@@ -113,32 +112,17 @@ test("an overridden runtime policy still writes its stored setting and says the 
   ])
 })
 
-test("profile cycling reports fulfilled refusals and masked-default warnings", async () => {
+test("direct profile selection writes only the requested scope and reports refusals and overrides", async () => {
   const mutations: FrontendMutation[] = []
-  const snapshot: RuntimeAuthStatusSnapshotResult = {
-    snapshotPosition: 0,
-    auth: {
-      providers: [],
-      warnings: [],
-      profile: {
-        id: "personal", displayName: "Personal", source: "default",
-        availableProfiles: [{ id: "personal", displayName: "Personal" }, { id: "work", displayName: "Work" }],
-      },
-      subscriptionSpendConsent: { kind: "unavailable", profileId: "personal", message: "Flywheel could not read this profile's paid-use settings. Paid use is off until it can." },
-    },
-  }
-  await Promise.all(([
-    { ok: false, error: "cannot switch the environment-selected auth profile" },
-    { id: "work", warning: "This project still uses Personal." },
-  ] as const).map(async (result) => {
-    const query = runtimeQuery({ authStatusSnapshot: async () => snapshot })
+  for (const scope of [{ kind: "session", sessionId: "chat" }, { kind: "defaults" }, { kind: "defaults-and-session", sessionId: "chat" }] as const) {
+    const result = scope.kind === "session" ? { ok: false as const, error: "cannot switch the environment-selected auth profile" }
+      : { id: "work", warning: "This project still uses Personal." }
     const dispatch = runtimeDispatch({ "auth.profile.select": async (mutation) => { mutations.push(mutation); return result } })
-    const connection: RuntimeConnection = { ...fakeConnection([]), query, dispatch }
-    assert.deepEqual(await applyInlineSetting(connection, { kind: "cycle-profile", direction: 1 }, nordSettings, undefined), {
-      kind: "notice", severity: "warning", message: "error" in result ? result.error : result.warning,
-    })
-  }))
-  assert.deepEqual(mutations, Array.from({ length: 2 }, () => ({ type: "auth.profile.select", scope: { kind: "defaults" }, id: "work" })))
+    const connection: RuntimeConnection = { ...fakeConnection([]), dispatch }
+    assert.deepEqual(await applyInlineSetting(connection, { kind: "set-profile", profileId: "work", scope }, nordSettings, undefined),
+      "error" in result ? { kind: "notice", severity: "warning", message: result.error } : { kind: "applied", warning: result.warning })
+    assert.deepEqual(mutations.pop(), { type: "auth.profile.select", scope, id: "work" })
+  }
 })
 
 function settingsActionsFixture(

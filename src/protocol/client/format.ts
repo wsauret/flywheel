@@ -4,14 +4,38 @@
  */
 
 import type { FrontendActivity } from "../runtime/app-service-types.js"
+import type { RuntimeAuthProfileWriteScope } from "../auth/auth-profile-selection-protocol-types.js"
 import type { SettingScope } from "../settings/setting-catalog.js"
 
-/** The mark every client shows beside a settings row (PI-INTERACTION-199):
- *  `This project` for a project row, the name of the profile a profile row
- *  edits, and nothing for an account row or while that profile is unknown. */
-export function settingScopeMark(scope: SettingScope, profileName: string | undefined): string | undefined {
+const CHAT_SCOPE_LABELS = {
+  session: "This chat",
+  defaults: "New chats",
+  "defaults-and-session": "Both",
+} as const
+
+/** Profile and model write targets, starting with the open chat or otherwise the defaults.
+ *  Workflow and inherited role restrictions belong to the model picker. */
+export function chatScopeChoices(sessionId: string | undefined) {
+  const scopes: RuntimeAuthProfileWriteScope[] = sessionId === undefined
+    ? [{ kind: "defaults" }]
+    : [{ kind: "session", sessionId }, { kind: "defaults" }, { kind: "defaults-and-session", sessionId }]
+  return scopes.map((scope) => ({ scope, label: CHAT_SCOPE_LABELS[scope.kind] }))
+}
+
+/** A compound model write uses the chat profile, not a second profile's defaults. */
+export function modelScopeRestriction(workflowAgent: boolean, chatId: string | undefined, defaultId: string | undefined) {
+  if (workflowAgent) return "Workflow agents cannot update both scopes."
+  if (!chatId || !defaultId) return "Reading profiles…"
+  if (chatId !== defaultId) return "This chat and new chats use different profiles. Change them separately."
+  return undefined
+}
+
+/** The displayed and searchable mark of a setting. Pass the selected write target
+ *  for a chat row. Without an open chat, only the defaults can change. */
+export function settingScopeMark(scope: SettingScope, profileName: string | undefined, target: RuntimeAuthProfileWriteScope["kind"] = "defaults"): string | undefined {
   switch (scope) {
     case "account": return undefined
+    case "chat": return CHAT_SCOPE_LABELS[target]
     case "project": return "This project"
     case "profile": return profileName
   }

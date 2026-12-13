@@ -1,4 +1,4 @@
-import { createEffect, createSignal, ErrorBoundary, For, on, onCleanup, onMount, Show, type Component } from "solid-js"
+import { createEffect, createMemo, createSignal, ErrorBoundary, For, on, onCleanup, onMount, Show, type Component, type JSX } from "solid-js"
 
 import { Dynamic } from "solid-js/web"
 import { webModuleEnabled, type WebModule } from "../web-module.js"
@@ -12,7 +12,9 @@ import type { RuntimeSession } from "../client/session/session.js"
 import { createViewProjection, summaryOf } from "../client/session/view-state.js"
 import { followPresence } from "../client/session/navigation/presence.js"
 import { createDesktopPager } from "../client/notifications/desktop-pager.js"
-import type { ClientCommand, ClientSheetId, SheetFocus } from "../../../src/protocol/client/host/host-contract.js"
+import type { ClientCommand, ClientSheetId } from "../../../src/protocol/client/host/host-contract.js"
+import { KERNEL_COMMAND_NAMES } from "../../../src/protocol/commands/command-names.js"
+import { SheetOrigin } from "./sheets/sheet.js"
 import { createWebSurfaces } from "./sheets/commands/surfaces.js"
 import type { ClientHost } from "../host.js"
 import type { ModuleId } from "../../../src/protocol/runtime/module-ids.js"
@@ -289,20 +291,17 @@ export function App(props: AppProps) {
 
   const navigation = createWorkspaceNavigation(() => wide() && workspaceFits() && stack() === undefined)
   const sheet = navigation.sheet
-  const [sheetFocus, setSheetFocus] = createSignal<SheetFocus | undefined>(undefined)
   let surfaceIntent = 0
-  const openSheet = (next: ClientSheetId, focus?: SheetFocus) => {
+  const openSheet: ClientContextValue["openSheet"] = (next, focus) => {
     surfaceIntent++
     // On the phone the list is a screen, not a sheet.
-    if (next === "sessions" && stack()) { stack()?.showSessions(); return }
+    if (next === "sessions" && stack()) { closeSheet(); stack()?.showSessions(); return }
     setModuleSheet(undefined)
-    setSheetFocus(focus)
-    navigation.open(next)
+    navigation.open(next, focus)
   }
   const closeSheet = () => {
-    if (!moduleSheet()) navigation.closeSheet()
+    if (!moduleSheet() || sheet() === "settings") navigation.closeSheet()
     setModuleSheet(undefined)
-    setSheetFocus(undefined)
   }
   const confirmations = createConfirmationQueue()
   const confirmRequest = confirmations.current
@@ -326,7 +325,10 @@ export function App(props: AppProps) {
   const moduleSurfaces = new Map<string, () => void>(props.modules.flatMap((module: WebModule) => (module.surfaces ?? []).map((surface) =>
     [surface.id, () => {
       if (!webModuleEnabled(module.id, state().settings?.moduleIds)) return
-      if ("sheet" in surface) { navigation.clearModal(); setModuleSheet({ moduleId: module.id, sheet: surface.sheet }) }
+      if ("sheet" in surface) {
+        if (sheet() !== "settings") navigation.clearModal()
+        setModuleSheet({ moduleId: module.id, sheet: surface.sheet })
+      }
       else surface.open()
     }] as const)))
   createEffect(on(() => state().settings?.moduleIds, (moduleIds) => {
@@ -374,12 +376,14 @@ export function App(props: AppProps) {
     connection: props.connection,
     actions: props.actions,
     state,
-    submissionHeld: () => takesOver(),
+    // Once the project is loaded, its outbox accepts messages even when
+    // the relay stops listing the machine (PI-INTERACTION-024).
+    submissionHeld: () => state().stage !== "ready",
     report,
     openSheet,
     closeSheet,
     retryLoginQuestion: (questionId) => { loginQuestions.release(questionId) },
-    sheetFocus,
+    sheetFocus: () => undefined,
     confirm: confirmations.confirm,
     prompt: (request, signal) => new Promise((settle) => {
       if (signal?.aborted) { settle(undefined); return }
@@ -457,9 +461,6 @@ export function App(props: AppProps) {
     }
   }))
 
-  /** Whether a stage holds the conversation's actions: the page needs a
-   *  runtime or a provider before a send can go out. */
-  const takesOver = () => hostStage() !== undefined || state().stage === "starting" || state().stage === "needs_provider"
   const hasProject = () => state().projectRoot !== undefined
   /** The host's stage, when the pane shows it. With a known project it is
    *  advice for a runtime that does not answer, so it comes with the
@@ -493,6 +494,34 @@ export function App(props: AppProps) {
     return current.screen() === "chat" ? "0px" : "100%"
   }
 
+  const surfaces = {
+    sessions: SessionsSheet, status: StatusSheet, capabilities: CapabilitiesSheet,
+    model: ModelSheet, providers: ProvidersSheet, profiles: ProfilesSheet,
+    models: ModelsSheet, "provider-models": ProviderModelsSheet, settings: () => <SettingsSheet suspended={navigation.dockedFromSettings()} />,
+    background: BackgroundSheet, commands: CommandsSheet, shortcuts: ShortcutsSheet,
+  } satisfies { readonly [Id in ClientSheetId]: Component }
+  const origins = new Map<ClientSheetId, string>([
+    ["settings", KERNEL_COMMAND_NAMES.settings], ["models", KERNEL_COMMAND_NAMES.model],
+    ["model", KERNEL_COMMAND_NAMES["model-and-effort"]], ["providers", KERNEL_COMMAND_NAMES.auth],
+    ["provider-models", KERNEL_COMMAND_NAMES.available],
+  ])
+  // Nested owners release the top focus trap first, even on Close (all pages).
+  const sheetAt = (depth: number, parent?: ClientSheetId): JSX.Element => (
+    <Show when={navigation.sheets()[depth]} keyed>{id => {
+      const Surface = surfaces[id]
+      const label = parent && origins.get(parent)
+      const sheetFocus = createMemo(() => navigation.focus(id))
+      return <>
+        <ClientContext.Provider value={{ ...context, get stack() { return stack() }, sheetFocus }}>
+          <SheetOrigin.Provider value={label ? { label, back: navigation.back } : undefined}>
+            <Surface />
+          </SheetOrigin.Provider>
+        </ClientContext.Provider>
+        {sheetAt(depth + 1, id)}
+      </>
+    }}</Show>
+  )
+
   return (
     <ClientContext.Provider value={context}>
       <ClientExtensionsProvider value={clients}>
@@ -508,7 +537,7 @@ export function App(props: AppProps) {
       >
         <For each={props.modules}>
           {(module: WebModule) => <Show when={webModuleEnabled(module.id, state().settings?.moduleIds) && module.notice}>{(Notice) =>
-            <ErrorBoundary fallback={(error: unknown) => { report("warning", `A module could not show its host: ${describeFailure(error)}`); return null }}><Dynamic component={Notice()} visible={(hasProject() || !takesOver()) && !moduleSheet()} /></ErrorBoundary>
+            <ErrorBoundary fallback={(error: unknown) => { report("warning", `A module could not show its host: ${describeFailure(error)}`); return null }}><Dynamic component={Notice()} visible={hasProject() && !moduleSheet()} /></ErrorBoundary>
           }</Show>}
         </For>
         <div class="client-content">
@@ -579,33 +608,18 @@ export function App(props: AppProps) {
         {/* Session-scoped reads and subscriptions restart only when selection changes. */}
         <Show when={hasProject() && navigation.panel()} keyed>
           {id => <For each={[state().sessionId]}>
-            {() => id === "background" ? <BackgroundSheet docked onClose={navigation.closePanel} /> : <StatusSheet docked onClose={navigation.closePanel} />}
+            {() => id === "background" ? <BackgroundSheet docked onClose={navigation.closePanel} /> : <StatusSheet docked onClose={navigation.closePanel} onBack={navigation.dockedFromSettings() ? navigation.back : undefined} />}
           </For>}
         </Show>
 
         </div>
         <Toasts toasts={toasts()} onDismiss={dismissToast} />
-        {/* Keyed: a sheet that opens another sheet changes one truthy id to
-            another, which a non-keyed Show would never re-render. */}
-        <Show when={!moduleSheet() && sheet()} keyed>
-          {(id) => {
-            switch (id) {
-              case "sessions": return <SessionsSheet />
-              case "status": return <StatusSheet />
-              case "capabilities": return <CapabilitiesSheet />
-              case "model": return <ModelSheet />
-              case "providers": return <ProvidersSheet />
-              case "profiles": return <ProfilesSheet />
-              case "models": return <ModelsSheet />
-              case "provider-models": return <ProviderModelsSheet />
-              case "settings": return <SettingsSheet />
-              case "background": return <BackgroundSheet />
-              case "commands": return <CommandsSheet />
-              case "shortcuts": return <ShortcutsSheet />
-            }
-          }}
-        </Show>
-        <Show when={moduleSheet()} keyed>{(surface) => <surface.sheet />}</Show>
+        <Show when={!moduleSheet() || sheet() === "settings"}>{sheetAt(0)}</Show>
+        <Show when={moduleSheet()} keyed>{surface =>
+          <SheetOrigin.Provider value={sheet() === "settings" ? { label: KERNEL_COMMAND_NAMES.settings, back: () => setModuleSheet(undefined) } : undefined}>
+            <surface.sheet />
+          </SheetOrigin.Provider>
+        }</Show>
         <Show when={confirmRequest()} keyed>{(request) => <ConfirmDialog request={request.request} onSettle={request.settle} />}</Show>
         <Show when={promptRequest()}>{(request) => <PromptDialog request={request().request} onSettle={request().settle} />}</Show>
       </div>

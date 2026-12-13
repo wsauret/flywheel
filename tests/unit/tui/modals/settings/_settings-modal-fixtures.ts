@@ -3,10 +3,13 @@ import type { ModuleSettingsRow, ModuleRowAction } from "../../../../../src/prot
 import { createSignal } from "solid-js"
 import { createModalStack } from "../../../../../src/tui/components/modal-stack.js"
 import { testDirectories } from "../../../../helpers/directories.js"
+import { fakeLanes } from "../../../../helpers/fake-lanes.js"
 import type { UpdateStatusView } from "../../../../../src/protocol/runtime/update-protocol-types.js"
 import { createSettingsStore, type SettingsOperations } from "../../../../../src/tui/hooks/state/create-settings-store.js"
 import { useSettingsModal, type SettingsModalHook } from "../../../../../src/tui/hooks/overlays/modals/settings/use-settings-modal.js"
 import { createAuthProfileSelection } from "../../../../../src/tui/hooks/overlays/modals/profile/auth-profile-selection.js"
+import { useProfileModal } from "../../../../../src/tui/hooks/overlays/modals/profile/use-profile-modal.js"
+import { createSettingsTree } from "../../../../../src/tui/hooks/overlays/modals/settings/settings-tree.js"
 import type { RuntimeModulesView, WorkflowsMode } from "../../../../../src/protocol/runtime/module-protocol-types.js"
 import type { RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import type { FrontendMutation } from "../../../../../src/protocol/runtime/app-service-types.js"
@@ -210,6 +213,7 @@ export function createModal(options: {
   const openSettingsDestination = mock(async (destination: SettingsDestination) => {
     if (destination.kind === "models") openModelsModal()
     else if (destination.kind === "auth") openAuthModal()
+    else if (destination.kind === "active-profile") profileModal.openProfileSwitcher()
   })
   // Stands in for the workspace update projection: the runtime publishes the
   // policy, so a successful command is only observable through this view. The
@@ -226,13 +230,14 @@ export function createModal(options: {
     return okWrite
   })
   const runtime = options.runtime ?? moduleRuntime()
-  const [auth, publishAuth] = createSignal<RuntimeAuthView | undefined>(options.authView ?? {
+  const initialAuth: RuntimeAuthView = options.authView ?? {
     providers: [],
     warnings: [],
     authFilePath: "/profiles/default/auth.json",
     profile: { id: "default", displayName: "Default", source: "default", availableProfiles: [{ id: "default", displayName: "Default" }, { id: "work", displayName: "Work" }] },
     subscriptionSpendConsent: { kind: "available", profileId: "default", usageGeneration: 0, authorityIncarnation: "test-authority", authorityRevision: 0, accounts: [] },
-  })
+  }
+  const [auth, publishAuth] = createSignal<RuntimeAuthView | undefined>(initialAuth)
   const [foregroundSessionId] = createSignal(options.foregroundSessionId)
   const [gitAiAttributionStatus] = createSignal({ kind: "available" as const })
   const dispatch = mock(async (command: RuntimeAuthProfileMutation): Promise<RuntimeAuthProfileMutationResult> => {
@@ -279,6 +284,16 @@ export function createModal(options: {
     return setting.id !== "gitAiAttribution" && setting.id !== "allowTrainingRoutes" && setting.id !== "provider" && values[setting.id] === setting.desired
   }
   const settings = createSettingsStore({ view: config, settlePublication: async (command, revision) => config().revision >= revision && (command.type === "config.reset" || settled(command)) }, { dispatch: runtimeDispatch({ "config.mutate": configDispatch, "config.reset": configDispatch }) })
+  const tree = createSettingsTree(modals)
+  const authProfileSelection = createAuthProfileSelection({ appService: { dispatch: authProfiles }, foregroundSessionId, showToast })
+  const profileModal = useProfileModal({
+    auth, authProfileSelection, modal: tree.childModal, renderModal: () => "profile", showToast,
+    appService: {
+      query: runtimeQuery({ authStatusSnapshot: () => ({ snapshotPosition: 0, auth: initialAuth }) }),
+      subscribe: () => () => {},
+      onLane: fakeLanes().onLane,
+    },
+  })
   const modal = useSettingsModal({
     directories: DIRECTORIES,
     launcher,
@@ -297,12 +312,13 @@ export function createModal(options: {
     updateStatus,
     auth,
     appService: { dispatch: authProfiles, query: runtimeQuery({ authProfileDeletionPreview: query }) },
-    authProfileSelection: createAuthProfileSelection({ appService: { dispatch: authProfiles }, foregroundSessionId, showToast }),
+    authProfileSelection,
     setUpdateAutoInstall,
     capabilities: runtime.capabilities,
     gitAiAttributionStatus,
   })
-  return { modal, modals, showToast, settings, runtime, activateModuleRow, openThemeModal, openAuthModal, openModelsModal, openSettingsDestination, openSessionsModal, openStatusModal, setUpdateAutoInstall, publishUpdateStatus, publishAuth, dispatch, query, configDispatch, publishConfig }
+  tree.bindRoot({ open: modal.openSettingsModal, isOpen: modal.settingsModalOpen })
+  return { modal, modals, profileModal, showToast, settings, runtime, activateModuleRow, openThemeModal, openAuthModal, openModelsModal, openSettingsDestination, openSessionsModal, openStatusModal, setUpdateAutoInstall, publishUpdateStatus, publishAuth, dispatch, query, configDispatch, publishConfig }
 }
 
 function flattenRows(modal: SettingsModalHook): readonly SettingsRow[] {

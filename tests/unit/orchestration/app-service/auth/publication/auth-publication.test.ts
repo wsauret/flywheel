@@ -1,4 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test"
+import { Rpc } from "effect/rpc"
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { AuthProfileStore } from "../../../../../../src/infra/providers/auth/store/auth-profile-store.js"
@@ -15,6 +16,10 @@ import { composeFirstPartyModules } from "../../../../../../src/orchestration/mo
 import { createCursorIntake } from "../../../../../../src/protocol/client/runtime/cursor-intake.js"
 import { SUBSCRIPTION_SPEND_DETECTION_FAILURE_MESSAGE } from "../../../../../../src/protocol/auth/subscription-spend-consent-protocol-types.js"
 import { durableRow } from "../../_frontend-projection-fixtures.js"
+import { fixture } from "../../_project-control-client-fixture.js"
+import { fakeProjections, runtimeSupervisor } from "../../app-service-doubles.js"
+import { createFlywheelAppService } from "../../../../../../src/orchestration/app-service/app-service.js"
+import { createProjectControlClient } from "../../../../../../src/orchestration/app-service/account/projects/project-control-client.js"
 import { temporaryDirectories } from "../../../../../helpers/directories.js"
 import type { AuthProfileResolution } from "../../../../../../src/orchestration/auth/auth-profile-manager.js"
 import { processLoginObservations } from "../../../../../../src/orchestration/modules/provider-claude-agent-sdk/login-observations.js"
@@ -173,10 +178,11 @@ describe("provider-model auth publication", () => {
     } finally { warnings.mockRestore() }
   })
 
-  test("catalog publication advances an observed inactive child's held auth cursor without publishing unobserved history", async () => {
+  test("auth publication keeps a second viewer's inactive child but drops evicted chats and disconnected viewers", async () => {
     const userDataRoot = temporaryDirectory("auth-publisher-")
     let profile: AuthProfileResolution = { id: "work", persistedId: "work", displayName: "Work", source: "default", directory: authDir(userDataRoot, "work"), projectBinding: undefined, retirements: {}, availableProfiles: [{ id: "work", displayName: "Work" }] }
-    const rows = [durableRow("child", { kind: "subagent", lifecycleState: "inactive", authProfileId: "work" }), durableRow("unobserved", { lifecycleState: "inactive", authProfileId: "work" })]
+    const visited = Array.from({ length: 24 }, (_, index) => durableRow(`chat-${index}`, { lifecycleState: "inactive", authProfileId: "work" }))
+    const rows = [durableRow("child", { kind: "subagent", lifecycleState: "inactive", authProfileId: "work" }), ...visited]
     const sessionReads: string[] = []
     const manager = {
       listActive: async () => {
@@ -210,26 +216,52 @@ describe("provider-model auth publication", () => {
       bus, disposed: () => false, refreshChatDefault: () => {},
     })
     const scope = { kind: "session", sessionId: "child" } as const
+    const executor = createFlywheelAppService({
+      ...fakeProjections(), bus, authStatusProjection: projection, projectRoot: userDataRoot, runtimeSupervisor: runtimeSupervisor(),
+      projection: {
+        snapshot: async () => ({ rows: [], activeRuntimeCount: 0, errors: [] }), hasLiveSession: () => false,
+        liveCatalogRow: async () => null, catalogRow: async () => null, subscribe: () => () => {}, dispose() {},
+      },
+    })
+    const project = fixture(executor)
+    for (const row of rows) project.metadata.set(row.id, row)
+    const client = createProjectControlClient(project.options)
+    const browser = new Rpc.ServerClient(1)
+    const terminal = new Rpc.ServerClient(2)
+    const visit = async (connection: Rpc.ServerClient, sessionId: string) => {
+      await client.query({ type: "sessionDetailSnapshot", sessionIds: [sessionId] }, { connection })
+      await client.query({ type: "authStatusSnapshot", scope: { kind: "session", sessionId } }, { connection })
+    }
     const cursor = authStatusCursor(scope)
     const applied: RuntimeAuthView[] = []
     const intake = createCursorIntake({ cursor, onApply: (patch) => { if (patch.payload.kind === "auth.changed") applied.push(patch.payload.auth) }, onRecover: () => { throw new Error("unexpected cursor recovery") } })
-    const publishedSessions: string[] = []
+    const publications: string[] = []
     bus.addListener((event) => {
-      if (event.type !== "patch" || event.patch.cursor.scope !== "session") return
-      publishedSessions.push(event.patch.cursor.sessionId)
-      if (event.patch.cursor.sessionId === "child") intake.accept(event.patch)
+      if (event.type !== "patch" || event.patch.payload.kind !== "auth.changed") return
+      const target = event.patch.cursor.scope === "session" ? event.patch.cursor.sessionId : "defaults"
+      publications.push(target)
+      if (target === "child") intake.accept(event.patch)
     })
     try {
       intake.seed(bus.snapshotPosition({ kind: "cursor", cursor }))
-      await projection.snapshot(scope)
+      await visit(browser, scope.sessionId)
+      await visit(terminal, scope.sessionId)
+      for (const row of visited) {
+        await visit(browser, row.id)
+        await client.dispatch({ type: "session_detail.release", sessionId: row.id }, browser)
+      }
+      await client.dispatch({ type: "session_detail.release", sessionId: scope.sessionId }, browser)
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
       models.publish(models.prepare({ profileId: profile.id, inputRevision: { auth: "a", preferences: "p" }, catalogs: new Map(), accountCatalogs: new Map(), inventoryCandidates: new Map(), releaseDates: new Map() }))
       await completed.promise
       await bus.drain()
       expect(applied).toHaveLength(1)
       expect(applied[0]?.autoEnableNewModels?.eligibilityRevision).toBe(models.state(profile.id)?.revision)
-      expect(publishedSessions).toEqual(["child"])
+      expect(publications).toEqual(["defaults", "child"])
       expect(rows.every((row) => row.lifecycleState === "inactive")).toBe(true)
       expect(sessionReads).toEqual(["active", "ids:child", "ids:child"])
+      client.disconnect(browser)
+      publications.length = 0
       profile = { ...profile, id: "successor", persistedId: "successor", displayName: "Successor", directory: authDir(userDataRoot, "successor"), retirements: { work: "successor" }, availableProfiles: [{ id: "successor", displayName: "Successor" }] }
       catalogReads = 0
       sessionReads.length = 0
@@ -238,8 +270,19 @@ describe("provider-model auth publication", () => {
       expect(catalogReads).toBe(1)
       expect(sessionReads).toEqual(["active", "ids:child"])
       expect(applied.at(-1)?.profile).toMatchObject({ id: "successor", displayName: "Successor", availableProfiles: [{ id: "successor", displayName: "Successor" }] })
-      expect(rows.map((row) => row.authProfileId)).toEqual(["work", "work"])
-      expect(publishedSessions).toEqual(["child", "child"])
+      expect(rows.every((row) => row.authProfileId === "work")).toBe(true)
+      expect(publications).toEqual(["defaults", "child"])
+      publications.length = 0
+      const lastRead = client.query({ type: "authStatusSnapshot", scope: { kind: "session", sessionId: "chat-0" } }, { connection: terminal })
+      client.disconnect(terminal)
+      await lastRead
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      sessionReads.length = 0
+      await publish(await authScopesForProfile(profile, profile, manager, noRuns, userDataRoot, projection.observedSessionIds))
+      await bus.drain()
+      expect(sessionReads).toEqual(["active"])
+      expect(publications).toEqual(["defaults"])
+      expect(project.failures).toEqual([])
       sessionReads.length = 0
       await publish([{ kind: "defaults" }])
       expect(sessionReads).toEqual([])
@@ -247,6 +290,7 @@ describe("provider-model auth publication", () => {
       expect(sessionReads).toEqual(["ids:missing"])
     } finally {
       intake.reset()
+      await client.close()
       await models.dispose()
       await bus.clear()
     }

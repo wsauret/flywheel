@@ -1,7 +1,6 @@
-import fuzzysort from "fuzzysort"
 import type { Accessor } from "solid-js"
 import { createMemo, createSignal } from "solid-js"
-import type { ModalSelectOption } from "../../modal/select/modal-select-types.js"
+import { searchCommandOptions, type CommandOption } from "../../../commands/command-catalog.js"
 
 /** The leading slash token of the input (`/model`). */
 const LEADING_TOKEN = /^\/[\w:.-]*/
@@ -12,7 +11,7 @@ const TOKEN_BEFORE_CURSOR = /^\/([\w:.-]*)$/
 export interface SlashSuggestionsOptions {
   textBeforeCursor: Accessor<string>
   inputText: Accessor<string>
-  catalog: () => readonly ModalSelectOption[]
+  catalog: () => readonly CommandOption[]
   /** Command usage counts from the runtime's account-global command usage
    *  record; ranks the empty-query listing. */
   frequency: Accessor<ReadonlyMap<string, number>>
@@ -24,7 +23,7 @@ export interface SlashSuggestionsOptions {
 
 export interface SlashSuggestionsHook {
   visible: () => boolean
-  matches: () => readonly ModalSelectOption[]
+  matches: () => readonly CommandOption[]
   selectedIndex: () => number
   /** Move the highlight, wrapping at either end of the suggestions. */
   moveSelection: (delta: 1 | -1) => void
@@ -39,7 +38,7 @@ export interface SlashSuggestionsHook {
 }
 
 /** Suggestion state for the slash-command popup above the prompt. Matching
- *  mirrors the command palette (fuzzysort over tokens and title); an empty
+ *  mirrors the command palette; an empty
  *  query lists every row by the runtime's command use counts. */
 export function createSlashSuggestions(opts: SlashSuggestionsOptions): SlashSuggestionsHook & {
   /** Whether the person dismissed the popup for the token being typed. */
@@ -64,7 +63,7 @@ export function createSlashSuggestions(opts: SlashSuggestionsOptions): SlashSugg
   const [dismissed, setDismissed] = createSignal<{ episode: number; token: string }>()
   const [selection, setSelection] = createSignal<{ revision: number; index: number; value: string }>()
 
-  const matches = createMemo<readonly ModalSelectOption[]>(() => {
+  const matches = createMemo<readonly CommandOption[]>(() => {
     const q = query()
     if (q === undefined) return []
     const entries = opts.catalog()
@@ -73,27 +72,15 @@ export function createSlashSuggestions(opts: SlashSuggestionsOptions): SlashSugg
       return [...entries].sort((a, b) =>
         (frequency.get(b.value.slice(1)) ?? 0) - (frequency.get(a.value.slice(1)) ?? 0))
     }
-    return fuzzysort
-      .go(q.toLowerCase(), entries, {
-        keys: ["footer", "title"],
-        scoreFn: (r) => {
-          const [footer, title] = r
-          // SAFETY: fuzzysort yields one Result per key, so both keys above are present.
-          return Math.max(footer!.score * 2, title!.score)
-        },
-        limit: 0,
-        threshold: 0,
-      })
-      .map((r) => r.obj)
+    return searchCommandOptions(entries, q)
   })
-
-  const catalogTokens = createMemo(() => new Set(opts.catalog().map((o) => o.value.slice(1).toLowerCase())))
 
   function visible(): boolean {
     const q = query()
-    if (q === undefined || matches().length === 0) return false
+    const first = matches()[0]
+    if (q === undefined || !first) return false
     const lower = q.toLowerCase()
-    if (opts.dispatchableTokens().has(lower) && !catalogTokens().has(lower)) return false
+    if (opts.dispatchableTokens().has(lower) && first.id !== lower && !first.aliases?.includes(lower)) return false
     return !dismissedHere()
   }
 
@@ -133,7 +120,9 @@ export function createSlashSuggestions(opts: SlashSuggestionsOptions): SlashSugg
       const input = opts.inputText()
       const token = LEADING_TOKEN.exec(input)?.[0] ?? input
       const rest = input.slice(token.length)
-      return `${selected.value}${rest || " "}`
+      // Usage belongs to the token the person typed, including an exact alias.
+      const command = selected.aliases?.includes(token.slice(1).toLowerCase()) ? token : selected.value
+      return `${command}${rest || " "}`
     },
     dismiss() {
       const q = query()

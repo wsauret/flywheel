@@ -24,6 +24,7 @@ interface AuthModalInputDeps {
   returnToProviderList: () => void
   copyDeviceCode: () => void
   handleListKey: (event: ListModalKeyEvent) => void
+  handleAccountKey: (event: ListModalKeyEvent) => void
   handleProviderModelsKey: (event: ListModalKeyEvent) => void
 }
 
@@ -68,6 +69,9 @@ export function createAuthModalInput(deps: AuthModalInputDeps) {
         return
       case "list":
         deps.handleListKey(evt)
+        return
+      case "model-accounts":
+        deps.handleAccountKey(evt)
         return
       case "provider-models":
         if (evt.name === "left") { evt.preventDefault?.(); deps.returnToProviderList(); return }
