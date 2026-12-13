@@ -72,7 +72,7 @@ Flywheel verifies each change, including a revised draft, with fresh proof of it
 
 ## PI-AGENT-164: Persistent mode follows the task
 
-Each chat starts in Auto. The Persistent command reports the choice or sets Auto, On, or Off from the next model request. Clients show the choice. On requires deeper verification and pursuit of material improvements within scope. Off uses ordinary completion. Auto reassesses as work progresses. Interacting requirements, an alternative after failure, sustained monitoring, or a weakness in an open-ended result trigger deeper work. Auto names the gap in a progress update. The choice never changes model, effort, approvals, or interruption.
+Each chat starts in Auto. The Persistent command reports the choice on request or sets Auto, On, or Off from the next model request. Neither the terminal prompt bar nor the web header shows the choice. On requires deeper verification and pursuit of material improvements within scope. Off uses ordinary completion. Auto reassesses as work progresses. Interacting requirements, an alternative after failure, sustained monitoring, or a weakness in an open-ended result trigger deeper work. Auto names the gap in a progress update. The choice never changes model, effort, approvals, or interruption.
 
 ## PI-AGENT-102: Exhaustive QA observes every surface in every pass
 
@@ -340,7 +340,7 @@ An agent can start a background command as a watch. Each line it writes reaches 
 
 ## PI-AGENT-159: The transcript shows a watch by its summary
 
-The transcript names each watch by its command's summary. A watch without a summary is named by its command. The terminal shows the output and outcome on the original call (PI-INTERACTION-203). On the web client, each event shows as one line with the count of its new lines, and opening it shows those lines. A last row shows how the watch ended.
+The transcript names each watch by its command's summary. A watch without a summary is named by its command. Every client shows the line count, output and outcome on the original call when linked, and keeps notices without a link readable (PI-INTERACTION-203).
 
 ## PI-AGENT-158: An agent says what each shell command is for
 

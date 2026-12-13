@@ -7,6 +7,7 @@ import type { AttachedRuntimeClient, RuntimeClient } from "../../../../../src/pr
 import { moduleDomainReader } from "../../../../../src/protocol/client/modules/module-domain.js"
 import { createSurfaceOpener } from "../../../../../src/protocol/client/commands/surface-presentation.js"
 import { experimentViewDomain } from "../../../../../src/protocol/modules/experiments.js"
+import type { PersistentMode } from "../../../../../src/protocol/modules/persistent-mode.js"
 import { sideQuestionProtocol } from "../../../../../src/protocol/modules/side-question.js"
 import { createSideQuestionSurface } from "../../../../../src/tui/modules/side-question/surface.js"
 import { createRuntimeUiPatchSequencer } from "../../../../../src/orchestration/app-service/projections/runtime-ui-patch-sequencer.js"
@@ -19,6 +20,8 @@ import type { TuiModule, TuiNavigation, TuiComponentSurface } from "../../../../
 import { fakeLanes } from "../../../../helpers/fake-lanes.js"
 import { runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
 
+const chatModes = new Map<string, PersistentMode>([["first", "on"], ["second", "off"], ["third", "auto"]])
+
 /** The runtime snapshots for the slots under test. */
 function fakeAppService() {
   const sequencer = createRuntimeUiPatchSequencer()
@@ -28,7 +31,7 @@ function fakeAppService() {
     definitionStalenessSnapshot: async () => ({ definitionStaleness: { overrides: [], diagnostics: [], reviewCount: 0 }, snapshotPosition: snapshotPosition() }),
     projectNotificationSnapshot: async () => ({ notifications: [], snapshotPosition: snapshotPosition() }),
     experimentViewSnapshot: async () => ({ experimentView: null, snapshotPosition: snapshotPosition() }),
-    persistentSnapshot: ({ sessionId }) => ({ mode: sessionId === "first" ? "on" : "off", snapshotPosition: snapshotPosition() }),
+    persistentSnapshot: ({ sessionId }) => ({ mode: chatModes.get(sessionId) ?? null, snapshotPosition: snapshotPosition() }),
     sideQuestionSnapshot: async () => ({ view: { revision: 1, exchanges: [] }, snapshotPosition: snapshotPosition() }),
     sideQuestionRequestSnapshot: async () => ({ view: { current: { id: "admitted", question: "Question", answer: "", state: "running" } }, snapshotPosition: snapshotPosition() }),
   })
@@ -79,28 +82,25 @@ function harness(modules: readonly TuiModule[]) {
 }
 
 describe("createModuleSlots", () => {
-  it("shows the foreground chat's Persistent mode across switches and module changes", async () => {
+  it("keeps Persistent mode out of the prompt bar across chat switches", async () => {
     const [foregroundId, switchChat] = createSignal("first")
-    const [enabled, setEnabled] = createSignal<readonly TuiModule["id"][]>(["persistent-mode"])
     const built = createRoot((dispose) => {
       const service = fakeAppService()
       const intakes = createModuleDomainIntakes({ appService: service, hydration: service })
-      intakes["persistent-mode"].ensureMany(["first", "second"])
-      const slots = createModuleSlots({ ...HOST, answering: () => true, modules: [], intakes, foregroundId, enabled,
+      const persistent = intakes["persistent-mode"]
+      persistent.ensureMany([...chatModes.keys()])
+      const slots = createModuleSlots({ ...HOST, answering: () => true, modules: [], intakes, foregroundId, enabled: () => ["persistent-mode"],
         modal: createModalStack(), client: CLIENT, clipboard: CLIPBOARD, navigate: NAVIGATE, showToast: () => {} })
-      return { dispose, slots }
+      return { dispose, slots, persistent }
     })
     try {
       expect(built.slots.composerStatus()).toEqual([])
       await new Promise((resolve) => setTimeout(resolve, 0))
-      expect(built.slots.composerStatus()).toEqual([{ id: "persistent-mode", text: "Persistent: On" }])
-      switchChat("second")
-      expect(built.slots.composerStatus()).toEqual([{ id: "persistent-mode", text: "Persistent: Off" }])
-      setEnabled([])
-      expect(built.slots.composerStatus()).toEqual([])
-      switchChat("first")
-      setEnabled(["persistent-mode"])
-      expect(built.slots.composerStatus()).toEqual([{ id: "persistent-mode", text: "Persistent: On" }])
+      for (const [id, mode] of chatModes) {
+        switchChat(id)
+        expect(built.persistent.view(id)).toBe(mode)
+        expect(built.slots.composerStatus()).toEqual([])
+      }
     } finally { built.dispose() }
   })
 

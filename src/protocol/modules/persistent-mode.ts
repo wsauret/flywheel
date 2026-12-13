@@ -18,16 +18,7 @@ const persistentDomain = defineProtocolDomain({
   view: { snapshot: (result) => result.mode, patch: (payload) => payload.mode },
 })
 
-const labels = { auto: "Auto", on: "On", off: "Off" }
-
-/** A missing view is not Auto: only a chat snapshot or a committed choice supplies the mode. */
 export const persistentProtocol = defineProtocolModule({
   id: "persistent-mode",
   domains: [persistentDomain],
-  composer: {
-    status(read) {
-      const mode = read(persistentDomain)
-      return mode === undefined ? [] : [{ id: "persistent-mode", text: `Persistent: ${labels[mode]}` }]
-    },
-  },
 })

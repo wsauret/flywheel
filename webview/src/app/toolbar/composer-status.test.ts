@@ -23,12 +23,11 @@ if (javascript === undefined) throw new Error("SSR build produced no JavaScript 
 const { renderComposerStatus }: typeof import("./composer-status-fixture.js") = await importBuiltModule(javascript)
 
 describe("composer status", () => {
-  test("the toolbar shows the chat's Persistent choice only when enabled and loaded", () => {
-    const healthy = { kind: "healthy" } as const
-    assert.match(renderComposerStatus(["persistent-mode"], healthy, { "persistent-mode": "auto" }), /Persistent: Auto/)
-    assert.match(renderComposerStatus(["persistent-mode"], healthy, { "persistent-mode": "off" }), /Persistent: Off/)
-    assert.doesNotMatch(renderComposerStatus(["persistent-mode"], healthy, { "persistent-mode": null }), /Persistent:/)
-    assert.doesNotMatch(renderComposerStatus([], healthy, { "persistent-mode": "on" }), /Persistent:/)
+  test("the web header omits every Persistent mode", () => {
+    for (const mode of ["auto", "on", "off", null] as const) {
+      const html = renderComposerStatus(["persistent-mode"], { kind: "healthy" }, { "persistent-mode": mode })
+      assert.doesNotMatch(html, /data-module-status="persistent-mode"|Persistent:/)
+    }
   })
   test("several failed background reads show one plain notice and successful reads show none", () => {
     const html = renderComposerStatus([], { kind: "healthy" }, undefined, 3)
