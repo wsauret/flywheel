@@ -279,7 +279,7 @@ export async function listEffortOptionsForSlot(
       slot,
       effort: null,
       // A record seat inherits from whichever seat serves it, which can be its persona.
-      label: `Inherit ${slotLabel(roleSlot(selector?.definitionId !== undefined ? inherited.roleId : parentId ?? inheritedRoleId))}: ${effortLabel(inherited.effort)}`,
+      label: `Inherit ${slotLabel(roleSlot(selector?.definitionId !== undefined ? inherited.roleId : parentId ?? inheritedRoleId))}: ${inherited.effort}`,
       selectable: true,
       current: !raw.effort,
       inherit: true,
@@ -289,12 +289,8 @@ export async function listEffortOptionsForSlot(
   const efforts = route?.reason === undefined
     ? selectableEfforts(route?.metadata, route?.providerId, route?.wireModelId ?? effectiveModel)
     : effortOptionsForMetadata(undefined);
-  for (const effort of efforts) rows.push({ slot, effort, label: effortLabel(effort), selectable: true, current: resolved.effort === effort });
+  for (const effort of efforts) rows.push({ slot, effort, label: effort, selectable: true, current: resolved.effort === effort });
   return rows;
-}
-
-function effortLabel(effort: string): string {
-  return effort === "adaptive" ? "Adaptive (experimental)" : effort;
 }
 
 /** The roles that the selections of `slots` read, as `resolveSlotRole` walks them. */

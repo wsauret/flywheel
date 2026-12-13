@@ -327,6 +327,16 @@ export function supportsReasoningOff(info: ModelInfo): boolean {
 
 export type ReasoningEffortTier = (typeof FIXED_EFFORTS)[number];
 type SelectableEffort = Exclude<ReasoningEffort, "off">;
+type EffortMetadata = Partial<Pick<ModelInfo, "provider" | "reasoningEfforts">>;
+
+/** OpenAI advertises Ultra as a delegation preset, but Responses rejects it as an effort.
+ * Apply the same policy to new catalog rows and metadata saved before this distinction. */
+export function requestableReasoningEfforts(info: EffortMetadata | null | undefined, accessProvider?: string): readonly ProviderReasoningEffort[] | undefined {
+  const efforts = info?.reasoningEfforts;
+  return info?.provider === "openai" || accessProvider === "chatgpt" || accessProvider === "openai_api"
+    ? efforts?.filter((tier) => tier !== "ultra")
+    : efforts;
+}
 
 /** Adaptive is verified per route and wire id, never by canonical alias or family. */
 export function supportsAdaptiveEffort(accessProvider: string | undefined, model: string): boolean {
@@ -334,8 +344,8 @@ export function supportsAdaptiveEffort(accessProvider: string | undefined, model
 }
 
 /** Fixed tiers for ranking and scores. */
-export function effortOptionsForMetadata(info: Pick<ModelInfo, "reasoningEfforts"> | undefined): readonly ReasoningEffortTier[] {
-  const supported = info?.reasoningEfforts;
+export function effortOptionsForMetadata(info: EffortMetadata | undefined, accessProvider?: string): readonly ReasoningEffortTier[] {
+  const supported = requestableReasoningEfforts(info, accessProvider);
   // Models without an effort declaration use the same safe tiers as role resolution.
   if (!supported) return ["low", "medium", "high"];
   return FIXED_EFFORTS.filter((effort) => supported.includes(effort));
@@ -343,11 +353,11 @@ export function effortOptionsForMetadata(info: Pick<ModelInfo, "reasoningEfforts
 
 /** Choices for an admitted candidate, including any opt-in route policy. */
 export function selectableEfforts(
-  info: Pick<ModelInfo, "reasoningEfforts"> | undefined,
+  info: EffortMetadata | undefined,
   accessProvider: string | undefined,
   model: string,
 ): readonly SelectableEffort[] {
-  const tiers = effortOptionsForMetadata(info);
+  const tiers = effortOptionsForMetadata(info, accessProvider);
   return supportsAdaptiveEffort(accessProvider, model) ? [...tiers, "adaptive"] : tiers;
 }
 
@@ -361,24 +371,24 @@ const PROVIDER_EFFORT_ORDER: readonly Exclude<ProviderReasoningEffort, "none">[]
  *  (pi's `thinkingLevelMap` declares `{"xhigh":"max"}`). Unsupported Adaptive targets high. */
 export function clampReasoningEffort(
   effort: SelectableEffort,
-  info: Pick<ModelInfo, "reasoningEfforts"> | null,
+  info: EffortMetadata | null,
   fallback: readonly [ReasoningEffortTier, ...ReasoningEffortTier[]],
 ): ReasoningEffortTier;
 export function clampReasoningEffort(
   effort: SelectableEffort,
-  info: Pick<ModelInfo, "reasoningEfforts"> | null,
+  info: EffortMetadata | null,
   fallback: readonly [ReasoningEffortTier, ...ReasoningEffortTier[]],
   supportsAdaptive: boolean,
 ): SelectableEffort;
 export function clampReasoningEffort(
   effort: SelectableEffort,
-  info: Pick<ModelInfo, "reasoningEfforts"> | null,
+  info: EffortMetadata | null,
   fallback: readonly [ReasoningEffortTier, ...ReasoningEffortTier[]],
   supportsAdaptive = false,
 ): SelectableEffort {
   if (effort === "adaptive" && supportsAdaptive) return effort;
   const target = effort === "adaptive" ? "high" : effort;
-  const declared = info?.reasoningEfforts?.filter((tier): tier is ReasoningEffortTier => tier !== "none" && tier !== "minimal");
+  const declared = requestableReasoningEfforts(info)?.filter((tier): tier is ReasoningEffortTier => tier !== "none" && tier !== "minimal");
   const supported = declared?.length ? declared : fallback;
   if (supported.includes(target)) return target;
   const requested = FIXED_EFFORTS.indexOf(target);
@@ -392,7 +402,7 @@ export function clampReasoningEffort(
 /** Select the closest provider-declared Responses wire tier. A tie selects the
  * lower tier, so a low request uses minimal instead of increasing effort. */
 export function openAIReasoningEffort(effort: ReasoningEffortTier, info: ModelInfo): Exclude<ProviderReasoningEffort, "none"> | undefined {
-  const supported = info.reasoningEfforts?.filter((tier): tier is Exclude<ProviderReasoningEffort, "none"> => tier !== "none");
+  const supported = requestableReasoningEfforts(info)?.filter((tier): tier is Exclude<ProviderReasoningEffort, "none"> => tier !== "none");
   if (!supported?.length) return undefined;
   if (supported.includes(effort)) return effort;
   const requested = PROVIDER_EFFORT_ORDER.indexOf(effort);

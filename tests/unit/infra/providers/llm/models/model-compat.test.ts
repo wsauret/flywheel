@@ -104,17 +104,25 @@ describe("per-model settings of an unknown Claude version", () => {
 
 describe("clampReasoningEffort", () => {
   it("offers Adaptive only on verified wire pairs and never as a fixed tier", () => {
-    const info = withEfforts(["none", "high", "ultra"]);
-    expect(effortOptionsForMetadata(info)).toEqual(["high", "ultra"]);
+    const info = { ...baseModelInfo, provider: "openai", family: "openai", id: "gpt-6.3-astra", reasoningEfforts: ["none", "high", "max", "ultra"] } satisfies ModelInfo;
+    expect(effortOptionsForMetadata(info)).toEqual(["high", "max"]);
+    expect(clampReasoningEffort("ultra", info, ["high"])).toBe("max");
     for (const id of ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna"]) {
-      expect(selectableEfforts(info, "chatgpt", id)).toEqual(["high", "ultra", "adaptive"]);
+      expect(selectableEfforts(info, "chatgpt", id)).toEqual(["high", "max", "adaptive"]);
     }
     for (const id of ["gpt-6-3-astra", "gpt-6.3-astra-20261213", "gpt-6.4-astra", "gpt-6.1-terra", "gpt-5.6"]) {
-      expect(selectableEfforts(info, "chatgpt", id)).toEqual(["high", "ultra"]);
+      expect(selectableEfforts(info, "chatgpt", id)).toEqual(["high", "max"]);
     }
-    for (const provider of ["openrouter", "openai_api", undefined]) {
-      expect(selectableEfforts(info, provider, "gpt-6.3-astra")).toEqual(["high", "ultra"]);
+    for (const provider of ["openai_api", undefined]) {
+      expect(selectableEfforts(info, provider, info.id)).toEqual(["high", "max"]);
     }
+    expect(selectableEfforts({ reasoningEfforts: ["high", "ultra"] }, "chatgpt", info.id)).toEqual(["high", "adaptive"]);
+  });
+
+  it("keeps Ultra when a different provider declares it for the same model", () => {
+    const info = { ...withEfforts(["high", "ultra"]), provider: "openrouter", id: "gpt-6.3-astra" };
+    expect(selectableEfforts(info, "openrouter", info.id)).toEqual(["high", "ultra"]);
+    expect(clampReasoningEffort("ultra", info, ["high"])).toBe("ultra");
   });
 
   it("uses high as the target for Adaptive unless the route supports it", () => {

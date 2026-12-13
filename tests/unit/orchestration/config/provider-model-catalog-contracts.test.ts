@@ -373,7 +373,7 @@ describe("first-party provider model catalog contracts", () => {
         name: "GPT Exact",
         openWeights: false,
         reasoning: true,
-        reasoningEfforts: ["low", "ultra"],
+        reasoningEfforts: ["low"],
         toolCall: true,
         attachment: true,
         temperature: true,

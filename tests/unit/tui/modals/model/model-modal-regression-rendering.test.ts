@@ -315,28 +315,42 @@ describe("model modal rendering structure", () => {
     expect(text.chunks.filter((chunk) => chunk.text.includes("■"))).toHaveLength(2);
   });
 
-  test("model rows keep six fixed cells through Ultra and show Adaptive without a rank", () => {
+  test("Adaptive fills the last meter cell and keeps effort labels and markers aligned", () => {
     const row: ModelOptionRow = {
       slot: roleSlot("chat"),
-      model: "gpt-6-sol",
-      label: "gpt-6-sol",
+      model: "gpt-6.3-astra",
+      label: "gpt-6.3-astra",
       selectable: true,
-      efforts: ["low", "medium", "high", "xhigh", "max", "ultra", "adaptive"],
-      effort: "ultra",
+      current: true,
+      roleDefault: true,
+      efforts: ["low", "medium", "high", "xhigh", "max", "adaptive"],
+      effort: "adaptive",
       providers: [],
     };
-    const text = modelText(row, false, theme, 52);
-    expect(styledTextContent(text)).toMatch(/ ■■■■■■  Ultra/);
-
-    const adaptive = modelText(row, true, theme, 52, undefined, "adaptive");
-    expect(styledTextContent(adaptive)).toMatch(/^> gpt-6-sol\s+Adaptive \(experimental\)/);
+    const fixed: ModelOptionRow = {
+      slot: row.slot, model: "gemini-4-hydrogen", label: "gemini-4-hydrogen", selectable: true,
+      efforts: ["low", "medium", "high"], effort: "high", providers: [],
+    };
+    const column = modelLabelColumn([row, fixed]);
+    const max = modelText(row, true, theme, 52, column, "max");
+    expect(styledTextContent(max)).toEndWith("■■■■■■  Max      default current");
+    expect(max.chunks.find((chunk) => chunk.text === "■■■■■")?.fg).toEqual(theme.primary);
+    expect(max.chunks.find((chunk) => chunk.text.trim() === "■")?.fg).toEqual(theme.textSubtle);
+    const adaptive = modelText({ ...row, effort: "max" }, true, theme, 52, column, "adaptive");
+    expect(styledTextContent(adaptive)).toEndWith("■■■■■■  Adaptive default current");
+    expect(displayWidth(styledTextContent(adaptive))).toBe(52);
+    expect(adaptive.chunks.find((chunk) => chunk.text === "■■■■■■")?.fg).toEqual(theme.primary);
     expect(adaptive.chunks.find((chunk) => chunk.text.includes("Adaptive"))?.fg).toEqual(theme.primary);
-    const marked = modelText({ ...row, current: true, roleDefault: true }, true, theme, 52, { labelWidth: 40, markersWidth: 16 }, "adaptive");
-    expect(styledTextContent(marked)).toEndWith("Adaptive (exp) default current");
-    expect(displayWidth(styledTextContent(marked))).toBeLessThanOrEqual(52);
-    const compact = modelText({ ...row, effort: "adaptive" }, true, theme, 22);
-    expect(styledTextContent(compact)).toMatch(/^> gpt-6-sol\s+Adaptive$/);
-    expect(displayWidth(styledTextContent(compact))).toBeLessThanOrEqual(22);
+    const saved = modelText(row, false, theme, 57, column);
+    const high = styledTextContent(modelText(fixed, false, theme, 57, column));
+    expect(styledTextContent(saved)).toEndWith("■■■■■■  Adaptive default current");
+    expect(saved.chunks.find((chunk) => chunk.text === "■■■■■■")?.fg).toEqual(theme.textMuted);
+    expect(styledTextContent(saved).indexOf("■")).toBe(high.indexOf("■"));
+    expect(styledTextContent(saved).indexOf("Adaptive")).toBe(high.indexOf("High"));
+    const compact = modelText(row, true, theme, 22, column);
+    expect(styledTextContent(compact)).toBe("> gpt-6.3-... Adaptive");
+    const compactHigh = styledTextContent(modelText(fixed, false, theme, 22, column));
+    expect(compactHigh.indexOf("High")).toBe(styledTextContent(compact).indexOf("Adaptive"));
   });
 
   test("tagged and untagged rows keep one meter column when long labels must truncate", () => {

@@ -72,7 +72,7 @@ describe("session assignment settings", () => {
     const selectedModelRoutes = new Map([[model, route]])
     const api = controller(manager, undefined, configPath, {}, [model], { selectedModelRoutes })
     const seat = roleSlot("workflow-agent")
-    expect(await api.listEffortOptions(seat, model)).toContainEqual(expect.objectContaining({ effort: "adaptive", label: "Adaptive (experimental)", current: false }))
+    expect((await api.listEffortOptions(seat, model)).at(-1)).toMatchObject({ effort: "adaptive", label: "adaptive", current: false })
     await api.saveEffort(seat, model, "adaptive", ABSENT)
     const expected = { kind: "value", value: { model, effort: "adaptive" } }
     expect((await api.loadAssignments([seat]))[0]).toMatchObject({ effort: "adaptive", configured: expected })

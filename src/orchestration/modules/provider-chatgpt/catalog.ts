@@ -4,6 +4,7 @@ import type { CatalogDiscovery, ModelCatalogContribution } from "../../../infra/
 import type { CatalogJsonValue } from "../../../infra/providers/catalog-model-offering.js";
 import { fetchCatalog } from "../../../infra/providers/llm/access/model-listing.js";
 import type { ProviderReasoningEffort } from "../../../infra/providers/llm/models/models.js";
+import { requestableReasoningEfforts } from "../../../infra/providers/llm/models/model-compat.js";
 import { providerModelInfo } from "../../../infra/providers/llm/catalog/provider-model-info.js";
 import { currentOpenAiStandardPricing, openAiPricingFromMetadata, openAiPricingMetadata, refreshOpenAiStandardPricing } from "../../../infra/providers/llm/models/openai-pricing.js";
 
@@ -100,9 +101,10 @@ export async function fetchChatGPTModels(
 export function canonicalizeChatGptRow(row: unknown): { modelId: string; wireModelId: string; metadata: CatalogJsonValue; resolvedMetadata: ReturnType<typeof providerModelInfo> } | undefined {
   if (!isChatGptCatalogBoundary(row) || typeof row.slug !== "string" || row.slug.length === 0) return undefined;
   const modalities = Array.isArray(row.input_modalities) && row.input_modalities.every((modality): modality is string => typeof modality === "string") ? row.input_modalities : undefined;
-  const efforts = Array.isArray(row.supported_reasoning_levels)
+  const advertised = Array.isArray(row.supported_reasoning_levels)
     ? row.supported_reasoning_levels.flatMap((level) => isChatGptCatalogBoundary(level) ? [providerEffort(level.effort)].filter((effort): effort is ProviderReasoningEffort => effort !== undefined) : [])
     : undefined;
+  const efforts = requestableReasoningEfforts({ provider: "openai", reasoningEfforts: advertised });
   const contextWindow = positiveInteger(row.context_window);
   const maxContextWindow = positiveInteger(row.max_context_window);
   const pricing = openAiPricingFromMetadata(row.standard_pricing, row.slug);
@@ -111,7 +113,7 @@ export function canonicalizeChatGptRow(row: unknown): { modelId: string; wireMod
     ...(contextWindow === undefined ? {} : { context_window: contextWindow }),
     ...(maxContextWindow === undefined ? {} : { max_context_window: maxContextWindow }),
     ...(modalities === undefined ? {} : { input_modalities: modalities }),
-    ...(efforts === undefined ? {} : { supported_reasoning_levels: efforts }),
+    ...(advertised === undefined ? {} : { supported_reasoning_levels: advertised }),
     ...(typeof row.tool_mode === "string" ? { tool_mode: row.tool_mode } : {}),
   };
   return {
@@ -122,8 +124,7 @@ export function canonicalizeChatGptRow(row: unknown): { modelId: string; wireMod
       provider: "openai",
       id: row.slug,
       ...(typeof row.display_name === "string" ? { name: row.display_name } : {}),
-      ...(efforts === undefined ? {} : { reasoning: efforts.length > 0 }),
-      ...(efforts === undefined ? {} : { reasoningEfforts: efforts }),
+      ...(efforts === undefined ? {} : { reasoning: efforts.length > 0, reasoningEfforts: efforts }),
       ...(typeof row.tool_mode === "string" ? { toolCall: true } : {}),
       ...(modalities === undefined ? {} : { attachment: modalities.includes("image") }),
       ...(maxContextWindow === undefined ? {} : { contextLimit: maxContextWindow }),

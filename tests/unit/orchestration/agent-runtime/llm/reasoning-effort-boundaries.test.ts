@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import type { ModelInfo } from "../../../../../src/infra/providers/llm/models/models.js";
 import { clampReasoningEffort } from "../../../../../src/infra/providers/llm/models/model-compat.js";
 import { buildOpenAIParams } from "../../../../../src/orchestration/agent-runtime/llm/adapters/openai/openai-helpers.js";
+import { prepareOpenAIResponsesRequest } from "../../../../../src/orchestration/agent-runtime/llm/adapters/openai/openai-responses.js";
 import type { StreamOptions } from "../../../../../src/orchestration/agent-runtime/llm/types.js";
 
 const baseInfo = {
@@ -48,9 +49,20 @@ describe("provider reasoning effort boundaries", () => {
     expect(params("medium", info, "chatgpt").include).toEqual(["reasoning.encrypted_content"]);
   });
 
-  it("sends provider-advertised ultra unchanged to ChatGPT Responses", () => {
-    const info = { ...baseInfo, reasoningEfforts: ["low", "medium", "high", "xhigh", "max", "ultra"] as const };
-    expect(params("ultra", info, "chatgpt").reasoning).toMatchObject({ effort: "ultra" });
+  it("maps saved Ultra to the highest available OpenAI effort on requests and replay", () => {
+    const info = { ...baseInfo, id: "gpt-6.2-sol", reasoningEfforts: ["low", "medium", "high", "xhigh", "max", "ultra"] as const };
+    expect(params("ultra", info, "chatgpt").reasoning).toMatchObject({ effort: "max" });
+    expect(params("ultra", { ...info, reasoningEfforts: ["high", "ultra"] }, "openai_api").reasoning).toMatchObject({ effort: "high" });
+    const answer = (reasoningEffort: "low" | "ultra") => ({
+      kind: "assistant", content: "answer", accessProvider: "chatgpt", provider: "openai",
+      api: "openai-responses", model: info.id, timestamp: 1, stopReason: "end_turn", reasoningEffort,
+    } as const);
+    const ask = { kind: "user", content: "question" } as const;
+    const request = prepareOpenAIResponsesRequest({
+      accessProvider: "chatgpt", model: info.id, info, isChatGPT: true,
+      options: { ...options(), messages: [ask, answer("low"), ask, answer("ultra"), ask], reasoningEffort: "high" },
+    });
+    expect(request.params.input).toContainEqual({ type: "configuration_update", reasoning: { effort: "max" } });
   });
 
   it("sends prompt-cache options only to direct OpenAI models with positive cache-write cost", () => {

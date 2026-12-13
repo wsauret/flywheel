@@ -4,7 +4,7 @@ import { displayWidth, truncateToWidth } from "../../terminal/text.js"
 import type { ModelAssignmentRow, ModelOptionRow, ModelSelectionEffort } from "../../../protocol/auth/model-assignment-protocol-types.js"
 import type { RuntimeAuthView } from "../../../protocol/auth/auth-status-protocol-types.js"
 import { isModelTierReference } from "../../../protocol/auth/model-tier-reference.js"
-import { FIXED_EFFORTS } from "../../../infra/providers/llm/models/reasoning-effort.js"
+import { SELECTABLE_EFFORTS } from "../../../infra/providers/llm/models/reasoning-effort.js"
 
 export function modelAssignmentText(row: ModelAssignmentRow, selected: boolean, theme: TuiTheme, labelWidth: number, width: number, labelStyle: "plain" | "heading" = "plain", auth?: RuntimeAuthView): StyledText {
   const headingLabel = labelStyle === "heading"
@@ -32,23 +32,23 @@ export function modelAssignmentText(row: ModelAssignmentRow, selected: boolean, 
   return new StyledText(chunks)
 }
 
-/** Adaptive replaces the meter, never adds a level to it. */
-const METER_CELLS = FIXED_EFFORTS.length
-const EFFORT_WORD_CELLS = 6
+const METER_CELLS = SELECTABLE_EFFORTS.length
+const MIN_EFFORT_WORD_CELLS = 6
 const METER_GLYPH = "■"
 const MIN_LABEL_CELLS = 12
 
-/** The shared label column of one picker list: the widest label, and the
- *  widest marker run any row appends. Sizing the label cell against the widest
- *  markers, not each row's own, keeps every meter in the same column. */
+/** Reserve the widest effort name and marker run across the list so the
+ *  columns stay aligned when the user changes effort. */
 export interface ModelLabelColumn {
   readonly labelWidth: number
+  readonly effortWidth: number
   readonly markersWidth: number
 }
 
 export function modelLabelColumn(rows: readonly ModelOptionRow[]): ModelLabelColumn {
   return {
     labelWidth: Math.max(MIN_LABEL_CELLS, ...rows.map((row) => displayWidth(modelOptionLabel(row)))),
+    effortWidth: Math.max(MIN_EFFORT_WORD_CELLS, ...rows.flatMap((row) => row.efforts.map((effort) => effortDisplayLabel(effort).length))),
     markersWidth: Math.max(0, ...rows.map((row) => displayWidth(rowMarkers(row).map((marker) => marker.text).join("")))),
   }
 }
@@ -85,10 +85,10 @@ export function modelText(
   const reason = !row.selectable && row.reason ? row.reason : undefined
   const showsEffort = reason === undefined && row.efforts.length > 0
   const effort = pendingEffort ?? row.effort
-  const word = effortDisplayLabel(effort).padEnd(EFFORT_WORD_CELLS)
-  const effortColumnsWidth = showsEffort ? 2 + METER_CELLS + 2 + EFFORT_WORD_CELLS : 0
+  const effortColumnsWidth = showsEffort ? 2 + METER_CELLS + 1 + column.effortWidth : 0
   const fullLabelCell = Math.max(0, Math.min(column.labelWidth, width - 2 /* cursor and leading space */ - effortColumnsWidth - column.markersWidth))
   const compact = fullLabelCell < MIN_LABEL_CELLS
+  const word = effortDisplayLabel(effort).padEnd(column.effortWidth)
   const markers = compact ? [] : rowMarkers(row).map((marker) => stFg(theme[marker.tone])(marker.text))
   // The refusal must keep space beside the name even when the badges yield.
   const reasonWidth = compact && reason ? Math.min(displayWidth(reason) + 1, Math.max(0, width - 2 - MIN_LABEL_CELLS)) : 0
@@ -107,16 +107,8 @@ export function modelText(
     // The inherit row's effort belongs to the parent role, so it never takes
     // the selected emphasis: the arrows do not act on it.
     const emphasized = selected && !row.inherit
-    const gap = compact ? " " : "  "
-    let effortLabel = word
-    if (effort === "adaptive") {
-      const markerWidth = markers.reduce((total, marker) => total + displayWidth(marker.text), 0)
-      const available = width - 2 - labelCell - gap.length - markerWidth
-      effortLabel = [`${word} (experimental)`, `${word} (exp)`].find((variant) => variant.length <= available) ?? word
-    } else if (!compact) {
-      chunks.push(stFg(theme.text)("  "), ...effortMeter(row, effort, emphasized, theme))
-    }
-    chunks.push(stFg(emphasized ? theme.primary : theme.textMuted)(gap + effortLabel))
+    if (!compact) chunks.push(stFg(theme.text)("  "), ...effortMeter(row, effort, emphasized, theme))
+    chunks.push(stFg(emphasized ? theme.primary : theme.textMuted)(` ${word}`))
   }
   chunks.push(...markers)
   if (reason) {
@@ -143,13 +135,12 @@ function inheritDetail(row: ModelOptionRow): string {
 /** Same glyph for every level; only color says which levels are in use, as
  *  in the reference design. Filled cells are the levels up to and including
  *  the effort in force. */
-function effortMeter(row: ModelOptionRow, effort: typeof FIXED_EFFORTS[number], emphasized: boolean, theme: TuiTheme): TextChunk[] {
-  const levels = row.efforts.filter((level) => level !== "adaptive")
-  const filled = levels.indexOf(effort) + 1
+function effortMeter(row: ModelOptionRow, effort: ModelSelectionEffort, emphasized: boolean, theme: TuiTheme): TextChunk[] {
+  const filled = row.efforts.indexOf(effort) + 1
   const filledColor = !row.selectable ? theme.textSubtle : emphasized ? theme.primary : theme.textMuted
   return [
     stFg(filledColor)(METER_GLYPH.repeat(filled)),
-    stFg(theme.textSubtle)(METER_GLYPH.repeat(levels.length - filled) + " ".repeat(METER_CELLS - levels.length)),
+    stFg(theme.textSubtle)(METER_GLYPH.repeat(row.efforts.length - filled).padEnd(METER_CELLS - filled)),
   ]
 }
 
