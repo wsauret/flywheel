@@ -180,7 +180,9 @@ async function textSubagentResult(
     agentType, toolUseId, childSessionId, status,
     durationMs: usage.durationMs, textBytes: Buffer.byteLength(resultText), budgetExhausted,
   });
-  return { status, content: await boundText(resultText, ctx.budget), usage };
+  // Text is not an accepted handoff, even if it looks exactly like a publication receipt.
+  const text = agentType === "ship" ? `No publication check: Ship ended without a handoff.\n${resultText}` : resultText;
+  return { status, content: await boundText(text, ctx.budget), usage };
 }
 
 async function budgetExhaustedSubagentResult(

@@ -182,11 +182,26 @@ function appendStrictDecorationFixtures(store: ReturnType<typeof createSqliteEve
       admittedModuleIds: [], skillsRevision: 0, model: "test", tools: [], executionCwd,
       budget: { maxTurns: 1, maxTokens: 1 }, parentDepth: 0, description: "find",
     } },
-    // Version 5 is the current completion writer; `stopped` is the status it
-    // added, for a run a person ended with Stop.
+    // Version 5 added `stopped` for a run a person ended with Stop.
     { ...base, aggregateId: "session:durable-v5", sessionId: "durable-v5", timestamp: 18, type: "subagent.completed", version: 5, payload: {
       childRunId: "durable-v5", status: "stopped", isError: true, durationMs: 1,
       result: "stopped", resultBytes: 7, resultSha256: "sha-v5", resultPreview: "stopped",
+    } },
+    { ...base, timestamp: 18, type: "session.child.linked", version: 1, payload: { childSessionId: "durable-v6", lastUpdated: DECORATION_WORKER_TIME } },
+    { ...base, aggregateId: "session:durable-v6", sessionId: "durable-v6", timestamp: 18, type: "child_run.created", version: 2, payload: {
+      childSessionId: "durable-v6", childRunId: "durable-v6", conversationId: "conversation-v6",
+      parentSessionId: DECORATION_SESSION_ID, parentConversationId: "workflow-conversation", parentToolCallId: "dispatch-v6",
+      persona: { name: "ship", kind: "persona" }, capabilityGrant: {
+        operation: "subagent", required: [], capabilities: [], moduleIds: [],
+        requireWorkflowConfirmation: false, workflowsMode: "off", identity: "durable-v6",
+      },
+      admittedModuleIds: [], skillsRevision: 0, model: "test", tools: [], executionCwd,
+      budget: { maxTurns: 1, maxTokens: 1 }, parentDepth: 0, description: "publish",
+    } },
+    { ...base, aggregateId: "session:durable-v6", sessionId: "durable-v6", timestamp: 18, type: "subagent.completed", version: 6, payload: {
+      childRunId: "durable-v6", status: "completed", isError: false, durationMs: 1,
+      result: "done", resultBytes: 4, resultSha256: "sha-v6", resultPreview: "done",
+      publications: [{ repository: ".", verified: true, commit: "a".repeat(40), tip: "b".repeat(40) }],
     } },
     { ...base, timestamp: 19, type: "session.child.linked", version: 1, payload: { childSessionId: "durable-paused", lastUpdated: DECORATION_WORKER_TIME } },
     { ...base, aggregateId: "session:durable-paused", sessionId: "durable-paused", timestamp: 20, type: "child_run.created", version: 3, payload: {
@@ -290,6 +305,7 @@ describe("live/derived output equivalence", () => {
       const subagentEvents = events.filter((event) => event.type.startsWith("subagent.") || event.type === "child_run.created")
       const strictRuns = loadSubagentRunsFromEvents(subagentEvents)
       const strictRunsByToolUseId = new Map(strictRuns.flatMap((run) => run.toolUseId ? [[run.toolUseId, run] as const] : []))
+      expect(strictRunsByToolUseId.get("dispatch-v6")?.publications?.[0]?.verified).toBe(true)
       expect(await readSubagentRunsByToolUseId(asAsyncEventReadSurface(store), DECORATION_SESSION_ID)).toEqual(strictRunsByToolUseId)
 
       const workflowEvents = events.filter((event) => event.type.startsWith("workflow."))

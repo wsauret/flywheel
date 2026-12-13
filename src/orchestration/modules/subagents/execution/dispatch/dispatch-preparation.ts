@@ -3,6 +3,7 @@ import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import type { ConversationMessage } from "../../../../../infra/providers/llm/conversation/conversation-message.js"
 import { grantCovers, NO_CAPABILITY_ACCESS, refuseDisabledToolCall, withCapabilityGrant, type CapabilityAccess } from "../../../../agent-runtime/tools/types.js"
 import { buildSubagentTask, forkAssignment, validateDispatchInput } from "../prompts.js"
+import { publicationBrief } from "../publication.js"
 import { resolveDispatchModel, resolveChildRole, type ResolvedDispatchModel } from "./dispatch-configuration.js"
 import type { ContinuationTarget, SubagentContext, SubagentInput, SubagentResult } from "./control-actions.js"
 import type { SubagentDispatchDeps } from "./dispatch-deps.js"
@@ -158,7 +159,8 @@ export async function prepareSubagentDispatch(
   const images = await resolveForwardedImages(input.images, context)
   if (!images.ok) return { ok: false, error: { content: images.error, outcome: "error" } }
 
-  const { agentType, prompt, agent, fork, maxTurns } = validation.dispatch
+  const { agentType, agent, fork, maxTurns } = validation.dispatch
+  let { prompt } = validation.dispatch
   const availability = deps.definitionAvailability.personas.get(agentType)
   // A continuation keeps the modules its first dispatch was admitted with, but an agent type turned off since then
   // keeps it from resuming (PI-CAP-022).
@@ -213,6 +215,11 @@ export async function prepareSubagentDispatch(
   const resolvedModel: ResolvedDispatchModel = continuation
     ? childRole ?? {}
     : await resolveDispatchModel(agent, deps)
+  if (!continuation && agentType === "ship" && agent.kind === "persona" && agent.role === "ship") {
+    const brief = await publicationBrief(input.publication, prompt, { ...context, executionCwd })
+    if (!brief) return { ok: false, error: { outcome: "error", content: "Ship requires publication: one entry per repository with repository and nonempty repository-relative files. For a PR also set pull_request and branch." } }
+    prompt = brief
+  }
   return {
     ok: true,
     executionCwd,

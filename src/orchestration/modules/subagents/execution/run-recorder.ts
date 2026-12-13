@@ -1,4 +1,6 @@
 import { buildSubagentCompleted } from "../history/subagent-run-fact-writers.js";
+import { PublicationReceipts } from "../facts.js";
+import { Schema } from "effect";
 import type { EndedWorkResult } from "../../../session/control/background-work/background-work-types.js";
 import type { InFlightWrite } from "../../../../infra/substrate/store/event-store-types.js";
 import type { SessionFactWriter } from "../../../session/persistence/session-fact-writer.js";
@@ -10,6 +12,7 @@ export async function recordSubagentCompletion(
   input: {
     childRunId: string;
     result: EndedWorkResult;
+    publications?: unknown;
   },
   inFlight?: readonly InFlightWrite[],
 ): Promise<void> {
@@ -22,6 +25,7 @@ export async function recordSubagentCompletion(
     isError: input.result.status === "failed" || input.result.status === "stopped",
     ...(input.result.status === "failed" && input.result.modelFailure ? { modelFailure: true } : {}),
     content: input.result.content,
+    ...(input.publications ? { publications: Schema.decodeUnknownSync(PublicationReceipts)(input.publications) } : {}),
     durationMs: usage?.durationMs ?? 0,
     ...(usage ? {
       totalTokens: usage.totalTokens,

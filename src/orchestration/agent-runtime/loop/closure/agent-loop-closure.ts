@@ -1,4 +1,6 @@
-import type { AgentLoopTerminal } from "../../agent-loop-types.js";
+import type { AgentLoopOptions, AgentLoopTerminal } from "../../agent-loop-types.js";
+import { agentTasksFromComposition } from "../../../module-contract/module-agent-tasks.js";
+import type { openRequestPreparation } from "../turn/request-preparation.js";
 import type { BackgroundWorkRegistry } from "../../../session/control/background-work/background-work.js";
 import type { ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
 import { handoffNudge } from "../../../../workflows/shared/handoff-observer.js";
@@ -30,6 +32,18 @@ export function finalReplyText(messages: readonly ConversationMessage[]): string
 /** Awaited work owes a result notification; reply waits retain reply ownership. */
 export function hasLiveBackgroundWork(tasks: BackgroundWorkRegistry | undefined): boolean {
   return (tasks?.awaitedTaskCount() ?? 0) > 0;
+}
+
+/** After managed work settles, a task can still owe an outcome. Keep its reminder in this turn, or
+ *  record the remaining decision for the person when the same recovery has made no progress. */
+export async function remindUnfinishedTasks(options: AgentLoopOptions, turn: Awaited<ReturnType<typeof openRequestPreparation>>) {
+  const { sessionId, sessionEventReader, handoff, background } = options;
+  if (handoff || !sessionId || !sessionEventReader || hasLiveBackgroundWork(background?.tasks)) return undefined;
+  const tasks = agentTasksFromComposition(options.tools.current().moduleSnapshot);
+  const reminder = await tasks?.completionReminder?.(sessionEventReader, sessionId, turn.messages, options.conversationId);
+  if (reminder?.kind === "decision") await turn.pushMessage({ kind: "system", content: reminder.text });
+  if (reminder?.kind === "retry") await turn.pushUser(reminder.text);
+  return reminder;
 }
 
 /** A closed input source is an abort only when teardown requested it. */

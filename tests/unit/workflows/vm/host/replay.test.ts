@@ -472,6 +472,7 @@ describe("workflow fact replay", () => {
   })
 
   it.each([
+    ["ship", "before its capability markers of 2026-11-07", atCapabilityTextBase],
     ["reviewer-uat", "before its capability markers of 2026-11-07", atCapabilityTextBase],
     ["reviewer-uat", "between its capability markers and its agent-type marker", atCapabilityMarkers],
     ["explorer", "before its capability markers of 2026-11-07", atCapabilityTextBase],
@@ -483,7 +484,7 @@ describe("workflow fact replay", () => {
     if (!persona) throw new Error(`Expected the bundled ${name}`)
     const workflowWithPersona = loadedWorkflow({ ...workflow, phases: [{ ...workPhase, subagents: [name] }] })
     const personas = new Map<string, AgentDefinition>([[name, persona]])
-    const eraSkills = testSkillRevision([testSkill("work", { name: "Work" }), testSkill("uat"), testSkill("implementation")])
+    const eraSkills = testSkillRevision([testSkill("work", { name: "Work" }), testSkill("uat"), testSkill("implementation"), testSkill("ship")])
     const compiled = compileWorkflowControl(workflowWithPersona, resolveWorkflowAgents(workflowWithPersona), { skills: eraSkills, personas })
     const recordedSha256 = personaIdentitySha256(recordedForm(persona))
     expect(recordedSha256).not.toBe(personaIdentitySha256(persona))

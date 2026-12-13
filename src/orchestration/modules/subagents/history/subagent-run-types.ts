@@ -3,6 +3,7 @@ import type { WorkflowsMode } from "../../../../protocol/runtime/module-protocol
 import type { PausedBy } from "../../../../infra/substrate/events/output-blocks.js"
 import type { HashMap } from "effect"
 import type { TurnBudget } from "../../../../infra/definitions/turn-budget.js"
+import type { PublicationReceipts } from "../facts.js"
 
 type SubagentRunStatus = "created" | "completed" | "partial" | "failed" | "interrupted" | "paused" | "cancelled" | "stopped"
 type SubagentInterruptionReason = "runtime_restarted"
@@ -51,6 +52,7 @@ export interface SubagentPromptInput {
 }
 
 export interface SubagentCompletionInput {
+  publications?: typeof PublicationReceipts.Type
   childRunId: string
   status: Extract<SubagentRunStatus, "completed" | "partial" | "failed" | "cancelled" | "stopped">
   isError: boolean
@@ -153,6 +155,7 @@ export interface SubagentRunEntry {
   resultSha256?: string
   resultPreview?: string
   result?: string
+  publications?: typeof PublicationReceipts.Type
   /** The status a run ended with before a later Cancel made it final. The
    *  run keeps that attempt's result, tokens, and completion time. */
   canceledAfter?: Extract<SubagentRunStatus, "failed" | "partial">

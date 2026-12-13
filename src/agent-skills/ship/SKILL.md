@@ -25,7 +25,7 @@ Before branch or index mutation:
 4. Preflight Bash, Git, current branch, remote, credentials, and push target. Check pull-request tooling only for a requested PR. Work in the current execution directory. Integration and cleanup of an existing worktree remain its owner's responsibility.
 5. Fetch the push target. Newer remote work, including commits that change selected files, is integrated after the commit, as Publish describes. It is never a reason to stop or a separate catch-up task.
 
-Missing Bash, Git, credentials, or a push target blocks before mutation. Report a selected path with no remaining change rather than inventing work for it.
+Missing Bash, Git, credentials, or a push target blocks before mutation. Another agent's unpublished changes or a separate build issue do not block publication. Report those issues separately. When the selected change already has a commit, check whether the destination contains it. Reuse that commit instead of creating a duplicate, including after an interrupted push. Report a selected path with no remaining change rather than inventing work for it.
 
 ## Commit
 
@@ -35,7 +35,9 @@ Write one logical commit message from the intent and design summary plus the sel
 
 ## Publish
 
-Commit on the checked-out branch. When HEAD lacks the fetched push-target tip, integrate it with a plain `git merge <push target>`. Resolve each conflict in the committed files so that both sides' intent survives, and record the selected files that integration changed. When Git refuses because the merge would overwrite an uncommitted file outside the list, leave that file untouched: create a temporary worktree detached at the new commit, run the same merge there, push from it, and remove it. The new commit stays an ancestor of the push target, and the uncommitted file's owner resolves its own overlap when it commits.
+Commit on the checked-out branch. When HEAD lacks the fetched push-target tip, integrate it with a plain `git merge <push target>`. Resolve each conflict in the committed files so that both sides' intent survives. When Git refuses because the merge would overwrite an uncommitted file outside the list, leave that file untouched: create a temporary worktree detached at the new commit and run the same merge there. The new commit stays an ancestor of the push target, and the uncommitted file's owner resolves its own overlap when it commits.
+
+Before pushing, compare the selected files at the verified commit with the integrated commit. If integration changed any selected contents, preserve the integrated commit and its checkout. Return a verification problem naming those paths, the checkout and the integrated commit. The parent repeats its narrow verification there and sends the same selection back to finish publication. Continue from that commit without duplicating it. Report the rechecked `destination.revision`, including when it is the merge itself. A newer remote tip with no selected content change needs no recheck. Remove a temporary merge worktree only after publication.
 
 Push `HEAD` by branch name; require remote evidence before claiming publication. Never build a commit with plumbing such as `commit-tree`, `read-tree`, `merge-tree`, or `update-ref`, and never push a commit id. The fallback's merge in a detached worktree is the only commit made off the branch, and it pushes as `HEAD:<branch>`. A rejected push is a stop, not a cue to construct a different commit.
 
@@ -50,4 +52,4 @@ Without a shell, this method cannot inspect Git, commit, or push. Change nothing
 
 ## Stop and result
 
-Stop after successful push in commit mode or pull-request publication in PR mode, including the destination checkout update. Report final branch, commit and committed paths, push state, pull request URL or state when applicable, and the exact recovery command where needed. Name selected files that integration changed so the caller repeats its narrow verification. The caller fixes forward and does not revert integrated work. Never claim publication without remote evidence.
+Stop after successful push in commit mode or pull-request publication in PR mode, including the destination checkout update. Report final branch, commit and committed paths, push state, pull request URL or state when applicable, and the exact recovery command where needed. The caller fixes forward and does not revert integrated work. Never claim publication without remote evidence.

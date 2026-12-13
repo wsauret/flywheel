@@ -23,6 +23,7 @@ export interface SubagentResult {
 }
 
 export interface SubagentContext {
+  spawnOwned?: ToolContext["spawnOwned"]
   executionCwd: string
   projectRoot: string
   signal?: AbortSignal

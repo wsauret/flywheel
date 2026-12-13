@@ -15,6 +15,7 @@ import type { ModuleRuntimes } from "../../../../infra/definitions/modules/modul
 import { createChildBackgroundExecution } from "./child-background.js";
 import { isReadOnlyPersona } from "../../../agent-runtime/request/prompt/persona-tool-rules.js";
 import { continuedTurnBudgetNotice, SUBAGENT_HANDOFF_SCHEMA } from "./prompts.js";
+import { publicationHandoff, publicationScope } from "./publication.js";
 import { recordSubagentCompletion } from "./run-recorder.js";
 import { buildSubagentPaused } from "../history/subagent-run-fact-writers.js";
 import { interruptedTurnEnd, isVisibleTurnEnd, CONTINUATION_MESSAGES } from "../../../session/conversation/turn-end-record.js";
@@ -154,6 +155,7 @@ export function createChildExecution(options: {
   const runEnd = createRunEnd({ childSessionId, childRunId, abort: abortRun });
   // The last handoff that the tool refused (refer to `deliveredHandoffResult`).
   const refusedHandoff = createRefusedHandoff();
+  const scope = agentType === "ship" && agent.kind === "persona" && agent.role === "ship" ? publicationScope(prompt) : undefined;
 
   // The tracked promise adopts the complete execution before its first asynchronous acquisition.
   const settled = Promise.withResolvers<BackgroundWorkResult>();
@@ -386,7 +388,7 @@ export function createChildExecution(options: {
     allowedSubagentTypes: grantedTypes,
     runtimeSurfaces: {
       ...deriveChildRuntimeSurfaces(deps.inheritableRuntimeSurfaces, {
-        handoff: { onContent: runEnd.handOff, onRejected: refusedHandoff.record, schema: SUBAGENT_HANDOFF_SCHEMA },
+        handoff: { onContent: runEnd.handOff, onRejected: refusedHandoff.record, schema: scope ? publicationHandoff(scope) : SUBAGENT_HANDOFF_SCHEMA },
         background: childBackground.owner,
       }),
       // Recall is controller-bound state, never an inheritable authority.
@@ -694,7 +696,8 @@ export function createChildExecution(options: {
           }
           const completed = parentReturn ? { ...settledResult, content: parentReturn.completion(settledResult.content) } : settledResult;
           backgroundResult = completed;
-          await recordSubagentCompletion(published.eventWriter, { childRunId, result: completed }, parentReturn?.retirements);
+          const publications = scope && successfulHandoff ? end.payload.publications : undefined;
+          await recordSubagentCompletion(published.eventWriter, { childRunId, result: completed, publications }, parentReturn?.retirements);
           return true;
         },
         commitHeld: async (person) => commitHeldMessages(person, await readConversationBackgroundNotifications(published.projectionReader, childSessionId, childConversationId)),

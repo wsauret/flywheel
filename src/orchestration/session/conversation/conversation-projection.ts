@@ -114,6 +114,17 @@ export function branchVisibleTranscriptEntries(
   return runToCompletion(branchVisibleTranscriptWork(branch, degraded, degraded.length))
 }
 
+/** Walk the selected branch without loading older history after the caller stops.
+ * @yields {ConversationEntry} Each entry newest first, up to the root or a missing parent. */
+export function* currentBranchNewestFirst(tree: CommittedTree): Generator<ConversationEntry> {
+  for (let id = tree.leafId; id;) {
+    const entry = tree.entriesById[id]
+    if (!entry) break
+    yield entry
+    id = entry.parentId
+  }
+}
+
 /** Selects identities held by the current model context, including degraded gaps. */
 export function currentContextIdentities(state: ConversationTreeProjectionState) {
   return state.contextIdentities.at(state.leafId)

@@ -144,7 +144,6 @@ describe("persona tool grants", () => {
     expect(ship.systemPrompt).toContain("files to publish and a short summary of user intent and implemented design");
     expect(ship.systemPrompt).toContain("write the commit message yourself");
     expect(ship.systemPrompt).toContain("Do not request verification evidence");
-    expect(ship.systemPrompt).toContain("Use only `summary` and `files_modified`; add no other keys");
     expect(ship.systemPrompt).toContain("Do not restate verification");
     expect(ship.systemPrompt).toContain("the one precise condition that stopped publication");
     expect(ship.systemPrompt).not.toContain("blockers");

@@ -277,6 +277,22 @@ const SubagentCompletedV5Schema = defineFact({
   }),
 })
 
+// Only a checked publication writes v6. Earlier and ordinary completions have no receipt.
+export const PublicationReceipts = Schema.Array(Schema.Struct({
+  repository: Schema.String,
+  verified: Schema.Boolean,
+  commit: Schema.optionalKey(Schema.String),
+  tip: Schema.optionalKey(Schema.String),
+  detail: Schema.optionalKey(Schema.String),
+  recovery: Schema.optionalKey(Schema.String),
+}))
+const SubagentCompletedV6Schema = defineFact({
+  type: "subagent.completed",
+  version: 6,
+  actor: Schema.Literal("flywheel"),
+  payload: Schema.Struct({ ...SubagentCompletedV5Schema.fields.payload.fields, publications: PublicationReceipts }),
+})
+
 const SubagentInterruptedSchema = defineFact({
   type: "subagent.interrupted",
   version: 1,
@@ -359,6 +375,7 @@ export const SubagentRunFactSchemas = [
   SubagentCompletedV3Schema,
   SubagentCompletedV4Schema,
   SubagentCompletedV5Schema,
+  SubagentCompletedV6Schema,
   SubagentInterruptedSchema,
   SubagentPausedSchema,
   SubagentResumedSchema,

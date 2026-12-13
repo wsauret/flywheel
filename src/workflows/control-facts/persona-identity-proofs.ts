@@ -397,8 +397,26 @@ const LEAN_PERSONA_TEXT: BundledPersonaEdit = {
   ]),
 }
 
+/** Restore Ship's exact pre-publication-contract text when proving the older capability markers. Remove after 2027-05-11. */
+const SHIP_PUBLICATION: BundledPersonaEdit = {
+  retired: new Map([["ship", [
+    [
+      "Fetch first. Integrate newer remote work as the method directs. Name selected files that integration changed for the parent.",
+      "Publish only on top of the latest remote work: fetch first, and stop when the remote holds commits that change a selected file. Commit on the checked-out branch and push it by name; never build a commit outside it or push a commit id, even when the brief asks for a particular integration method.",
+    ],
+    [
+      "or modify repository file contents outside the method's merge.",
+      "or modify repository file contents.",
+    ],
+    [
+      "Return a short `summary`, `files_modified` listing only committed paths, and `publications` with one entry per repository in the publication scope, in order:\n- Published: give `repository`, configured `remote` name, destination `branch` without refs/heads/, and `commit` (the recorded destination.revision after a recheck, otherwise the full id of the selected change). Include the requested `pull_request` URL. State the commit header and any integration changes in `summary`.\n- Not published: give `repository`, `problem` (git, access or verification), `detail` stating the one precise condition that stopped publication and its evidence, and `recovery` with the exact safe action or decision. Include any existing commit and destination. State any mutation in `summary`.",
+      "Return exactly one outcome through handoff as a short record, not a report. Use only `summary` and `files_modified`; add no other keys.\n- Published: `summary` states in a few lines the branch, the commit hash and header, and the pushed remote ref that matches the commit, plus the pull request URL or state when one was requested. `files_modified` lists the committed paths.\n- Not published: `summary` states the one precise condition that stopped publication, the evidence for it, whether any mutation occurred, and the exact safe recovery action when one exists. `files_modified` lists only paths that a commit holds.",
+    ],
+  ]]]),
+}
+
 /** Every edit of the bundled personas since persona identity covered the bundled mark, newest first. */
-const BUNDLED_PERSONA_EDITS = [LEAN_PERSONA_TEXT, EXPLORER_MODEL_CLAIM, UAT_SCRATCHPAD_RULE, AGENT_TYPE_MARKERS, CAPABILITY_MARKERS] as const
+const BUNDLED_PERSONA_EDITS = [SHIP_PUBLICATION, LEAN_PERSONA_TEXT, EXPLORER_MODEL_CLAIM, UAT_SCRATCHPAD_RULE, AGENT_TYPE_MARKERS, CAPABILITY_MARKERS] as const
 
 /** `persona` as it read before `edit`, with `edit` and every later edit undone, when it is a built-in agent: a
  *  bundled persona or the general agent, which no file can shadow. Undefined for any other agent, or when its text

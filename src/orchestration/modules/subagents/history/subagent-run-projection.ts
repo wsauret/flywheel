@@ -242,6 +242,7 @@ function completedRunEntry(
     resultSha256: payload.resultSha256,
     resultPreview: payload.resultPreview,
     ...("result" in payload ? { result: payload.result } : {}),
+    ...("publications" in payload ? { publications: payload.publications } : {}),
     completedAt: event.timestamp,
     completionEventId: event.id,
   }

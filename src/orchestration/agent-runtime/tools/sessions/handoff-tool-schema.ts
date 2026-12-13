@@ -7,9 +7,10 @@ import { withoutEmptyOptionals } from "../../../../workflows/output-contract/len
 import type { OutputIssue } from "../../../../workflows/output-contract/paths.js";
 import { coerceToolInput } from "../input/coerce-input.js";
 import { createOutputAcceptContext } from "./output-accept-context.js";
+import type { ToolContext } from "../types.js";
 
 /** What one handoff call can reach when it accepts a submission. */
-interface HandoffAcceptContext {
+interface HandoffAcceptContext extends Pick<ToolContext, "spawnOwned" | "signal"> {
   readonly executionCwd: string;
   readonly readCommandEvidence?: ReadCommandEvidence;
   readonly readToolResults?: ReadToolResults;

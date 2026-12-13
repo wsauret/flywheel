@@ -181,7 +181,21 @@ export function beforeAgentTypeMarkers<Definition extends AgentDefinition>(perso
 /** A bundled persona as it read from the capability-text edit of 2026-11-07 (78b5473c9) to the agent-type edit of
  *  2026-11-10: every later edit undone, and the bundled mark kept. */
 export function atCapabilityMarkers<Definition extends AgentDefinition>(definition: Definition): Definition {
-  return beforeAgentTypeMarkers(beforeUatScratchpadRule(beforeExplorerModelClaim(beforeLeanPersonaText(definition))))
+  const earlier = definition.name === "ship" ? restoreClauses(definition, [
+    [
+      "Fetch first. Integrate newer remote work as the method directs. Name selected files that integration changed for the parent.",
+      "Publish only on top of the latest remote work: fetch first, and stop when the remote holds commits that change a selected file. Commit on the checked-out branch and push it by name; never build a commit outside it or push a commit id, even when the brief asks for a particular integration method.",
+    ],
+    [
+      "or modify repository file contents outside the method's merge.",
+      "or modify repository file contents.",
+    ],
+    [
+      "Return a short `summary`, `files_modified` listing only committed paths, and `publications` with one entry per repository in the publication scope, in order:\n- Published: give `repository`, configured `remote` name, destination `branch` without refs/heads/, and `commit` (the recorded destination.revision after a recheck, otherwise the full id of the selected change). Include the requested `pull_request` URL. State the commit header and any integration changes in `summary`.\n- Not published: give `repository`, `problem` (git, access or verification), `detail` stating the one precise condition that stopped publication and its evidence, and `recovery` with the exact safe action or decision. Include any existing commit and destination. State any mutation in `summary`.",
+      "Return exactly one outcome through handoff as a short record, not a report. Use only `summary` and `files_modified`; add no other keys.\n- Published: `summary` states in a few lines the branch, the commit hash and header, and the pushed remote ref that matches the commit, plus the pull request URL or state when one was requested. `files_modified` lists the committed paths.\n- Not published: `summary` states the one precise condition that stopped publication, the evidence for it, whether any mutation occurred, and the exact safe recovery action when one exists. `files_modified` lists only paths that a commit holds.",
+    ],
+  ]) : definition
+  return beforeAgentTypeMarkers(beforeUatScratchpadRule(beforeExplorerModelClaim(beforeLeanPersonaText(earlier))))
 }
 
 /** Each clause of a bundled persona that the capability-text edit of

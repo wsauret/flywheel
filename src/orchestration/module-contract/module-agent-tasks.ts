@@ -4,6 +4,8 @@ import type { RuntimeEvent } from "../../infra/substrate/runtime-facts/runtime-e
 import type { HandoffToolSchema } from "../agent-runtime/tools/sessions/handoff-tool-schema.js"
 import type { RuntimeTool } from "../agent-runtime/tools/types.js"
 import type { FirstPartyModuleComposition } from "./module-catalog.js"
+import type { ConversationMessage } from "../../infra/providers/llm/conversation/conversation-message.js"
+import type { AsyncEventStateReadSurface } from "../../infra/substrate/store/event-store-types.js"
 
 interface DispatchInput { readonly [key: string]: unknown }
 
@@ -11,6 +13,8 @@ interface DispatchInput { readonly [key: string]: unknown }
 export interface ModuleAgentTasks {
   readonly toolId: string
   readonly handoffSchema: HandoffToolSchema
+  /** A task whose agent finished but whose outcome needs follow-up before the chat can close. */
+  completionReminder?(reader: AsyncEventStateReadSurface, sessionId: string, messages: readonly ConversationMessage[], conversationId?: string): Promise<{ kind: "retry" | "decision"; text: string } | undefined>
   /** The session-tier roster section that names the agent types a dispatcher may use. */
   roster(agents: ReadonlyMap<string, AgentDefinition>): string
   /** The dispatch tool exactly as the model sees it, with `execute` in place of

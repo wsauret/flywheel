@@ -2,10 +2,12 @@ import type { ModuleAgentTasks } from "../../module-contract/module-agent-tasks.
 import { renderSubagentRoster, buildSubagentTask, SUBAGENT_HANDOFF_SCHEMA, validateDispatchInput } from "./execution/prompts.js"
 import { createFilteredSubagentStream, createSubagentStats } from "./execution/result/stream-filter.js"
 import { subagentToolWith } from "./tool.js"
+import { publicationReminder } from "./execution/publication-reminder.js"
 
 export const subagentTasks: ModuleAgentTasks = {
   toolId: "subagent",
   handoffSchema: SUBAGENT_HANDOFF_SCHEMA,
+  completionReminder: publicationReminder,
   // The one reader is the chat routing benchmark, which runs with every module on.
   roster: (agents) => renderSubagentRoster(agents, () => true, false),
   tool: (execute) => subagentToolWith(execute, () => true, false),

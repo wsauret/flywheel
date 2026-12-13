@@ -1,4 +1,5 @@
 import { createSubagentDispatch } from "./execution/tool.js";
+import { publicationInput } from "./execution/publication.js";
 import { MIN_DISPATCH_RATIONALE_LENGTH, subagentDescription } from "./execution/prompts.js";
 import type { CapabilityCheck } from "../../../infra/definitions/capability-text.js";
 import { turnBudgetInputSchema } from "../../../infra/definitions/turn-budget.js";
@@ -46,6 +47,7 @@ function subagentInputSchema(has: CapabilityCheck) {
         description: "Child working directory; a relative path resolves from yours.",
       },
       images: forwardedImagesSchema("the child"),
+      ...has("persona:ship") ? { publication: publicationInput } : {},
       max_llm_calls: turnBudgetInputSchema("The child's budget of LLM calls: an integer, or 'none' for no limit. Omit for its persona's default."),
     },
     required: ["persona", "rationale", "prompt"],

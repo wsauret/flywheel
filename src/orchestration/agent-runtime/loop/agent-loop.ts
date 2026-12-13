@@ -16,7 +16,7 @@ import { createAgentLoopToolContext } from "./tool-calls/agent-loop-tool-context
 import { hasAssistantOutput } from "./turn/assistant-output.js";
 import { createSettledBatchObservation, createWaitToolPolicy, restoreAgentLoopWait } from "./agent-loop-wait.js";
 import { endsOpenWait, type OpenWaitInput } from "../../session/conversation/turn-end-record.js";
-import { finalReplyText, hasLiveBackgroundWork, inputClosedTerminal, missingHandoffReminder, resolveAgentLoopClosureMode } from "./closure/agent-loop-closure.js";
+import { finalReplyText, hasLiveBackgroundWork, inputClosedTerminal, missingHandoffReminder, remindUnfinishedTasks, resolveAgentLoopClosureMode } from "./closure/agent-loop-closure.js";
 import { streamAssistantTurn, type AssistantTurnRequest } from "./turn/assistant-turn-stream.js";
 import { openRequestPreparation } from "./turn/request-preparation.js";
 import { createTurnDispatcher, stampToolRegistration } from "./tool-calls/agent-loop-tools.js";
@@ -45,7 +45,7 @@ const log = Log.create({ service: "agent-loop" });
 // oxlint-disable-next-line eslint/complexity -- boundary: one loop owns ordered provider-request, compaction, tool, and lifecycle state.
 export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoopTerminal> {
   await prepareLocalTokenizer();
-  const { instruction, handoff, signal } = options;
+  const { instruction, handoff, signal, lifecycle, persistence } = options;
   // The run's one publisher, which every event of the run passes, a streamed
   // chunk included, and which alone decides a context measurement: it
   // states the trigger of the next automatic reset, so a client shows the
@@ -57,13 +57,11 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     options.onEvent({ ...event, compactionTriggerTokens: compactionState.effectiveTrigger() });
   };
 
-  const persistence = options.persistence; const historySink = persistence.history;
-  const lifecycle = options.lifecycle;
   // Human-facing loops only: a subagent's text is delivered to its dispatcher.
   const replyNudge = createReplyNudge(options.humanFacing === true);
   // Every request of the loop is built through the run's one request preparation, as a pre-start's is.
   const preparation = await openRequestPreparation(options, {
-    history: historySink, onUserMessage: options.onUserMessage, onSystemMessage: options.onSystemMessage, onEvent,
+    history: persistence.history, onUserMessage: options.onUserMessage, onSystemMessage: options.onSystemMessage, onEvent,
     flush: options.flushCanonicalMessages,
     assistantContentCommitted: (visible) => replyNudge.assistantContentCommitted(visible),
     admitsProviderMessages: () => !handoffTracker.isHandingOff,
@@ -195,7 +193,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   // completes, parks, or nudges per the closure mode. While the turn is the
   // person's, it parks for them first: the drains below start a turn for any
   // input, and only the waiter's rule tells which input the person gave.
-  const resolveTurnEnd = async (waitSignal: AbortSignal | undefined): Promise<"continue" | AgentLoopTerminal> => {
+  const resolveTurnEnd = async (waitSignal: AbortSignal | undefined, decision?: string): Promise<"continue" | AgentLoopTerminal> => {
     const interruption = () => signal?.aborted ? { kind: "aborted" } as const : waitSignal?.aborted ? parkForPerson("record") : null;
     let interrupted = interruption(); if (interrupted) return await interrupted;
     if (state.personWait) return parkForPerson();
@@ -223,7 +221,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       const persistable = await Promise.resolve(toolContext.admitPersistentProcess?.()).catch(() => false) === true;
       const notice = persistable ? runEndProcessNotice(options.background?.tasks.processRecords() ?? [], options.providerSessionKey) : undefined;
       if (notice) { await pushUser(notice); return "continue"; }
-      if (options.completeOnIdle?.seal?.(finalReplyText(preparation.messages)) === false) return (await awaitNextLoopInput(false, waitSignal)) === "continue" ? "continue" : inputClosedTerminal(signal?.aborted);
+      if (options.completeOnIdle?.seal?.(decision ?? finalReplyText(preparation.messages)) === false) return (await awaitNextLoopInput(false, waitSignal)) === "continue" ? "continue" : inputClosedTerminal(signal?.aborted);
       return { kind: "completed" };
     }
     const reminder = missingHandoffReminder(closureMode, options.inputSource?.prepareWaitForInput !== undefined, hasLiveBackgroundWork(options.background?.tasks), surface.current().tools);
@@ -312,8 +310,10 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     // A turn that waits on its own work has not ended.
     const cleanup = turnSignal.aborted || state.wait ? undefined : await cleanupReminders.atTurnEnd();
     if (cleanup) { await pushUser(cleanup); return "continue"; }
+    const reminder = turnSignal.aborted || state.wait || state.personWait ? undefined : await remindUnfinishedTasks(options, preparation);
+    if (reminder?.kind === "retry") return "continue";
     if (!state.wait || closureMode !== "handoff") await endCompletedTurn(contentRefused);
-    return resolveTurnEnd(turnSignal);
+    return resolveTurnEnd(turnSignal, reminder?.text);
   };
   // What follows the compaction a plan asked for, whether its checkpoint
   // request saved the notes or overflowed the context, which resets it all
@@ -451,7 +451,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
           maxLLMCalls: turnBudget.max, handoffConfigured: handoffRequired, toolContext,
           background: options.background, afterToolCall: options.afterToolCall, turn: ownedTurn,
           onTurnAssistantMessage: options.onTurnAssistantMessage,
-          reserveMessageId: historySink.reserveId, releaseMessageId: historySink.releaseId,
+          reserveMessageId: persistence.history.reserveId, releaseMessageId: persistence.history.releaseId,
           pushAssistant, pushUser, pushToolResults,
           flushCanonicalMessages: options.flushCanonicalMessages, awaitDurableFacts: options.awaitDurableFacts,
         });
@@ -502,7 +502,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         providerOptions: requestRoute.providerOptions,
         requestAudit: options.requestAudit, usageSettlement: options.usageSettlement,
         onEvent, waitForEventCapacity: options.waitForEventCapacity,
-        reserveMessageId: historySink.reserveId, releaseMessageId: historySink.releaseId,
+        reserveMessageId: persistence.history.reserveId, releaseMessageId: persistence.history.releaseId,
         turn: turnOrdinal,
     });
     const turnRequest: AssistantTurnRequest<{
@@ -598,7 +598,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         if (handoffWritten) policy = { kind: "completed" };
         else if (!handoffTracker.isHandingOff) {
           if (!compactionState.hasPlanned() && await consumeLoopInput(options.inputSource?.drainPending()) === "continue") policy = "continue";
-          else if (!compactionState.hasPlanned() && batch.terminate) policy = resolveTurnEnd;
+          else if (!compactionState.hasPlanned() && batch.terminate) policy = (waitSignal) => resolveTurnEnd(waitSignal);
           // A wait parks after its whole batch, whatever else the batch held:
           // the other calls have run, and their results reach the model with
           // the notification that wakes the park. Another request here would
