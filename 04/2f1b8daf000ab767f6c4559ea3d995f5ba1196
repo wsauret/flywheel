@@ -1,0 +1,14 @@
+webview/src/app/screens/workspace-navigation.ts
+  h_4b47e9e4a8b456 7,12
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "042f1b8daf000ab767f6c4559ea3d995f5ba1196",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
