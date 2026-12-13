@@ -38,12 +38,12 @@ describe("resolveSubagentResult — status derives from the typed result, not pr
     // Regression: the old heuristic regex-scanned the assistant prose and
     // false-flagged legitimate text like "404" as an API error -> failed.
     const result: AgentRunResult = { servedRequests: 0, durationMs: 5, terminal: { kind: "completed" } };
-    const out = await resolveSubagentResult(
-      result,
-      baseCtx({ textState: { finalAssistantText: "Fixed the 404 handler and added a rate_limit test." } }),
-    );
+    const ctx = baseCtx({ textState: { finalAssistantText: "Fixed the 404 handler and added a rate_limit test." } });
+    ctx.turnLog.recordToolUse("test", "bash", { summary: "Run tests" });
+    const out = await resolveSubagentResult(result, ctx);
     expect(out.status).toBe("completed");
     expect(out.content).toContain("Fixed the 404 handler");
+    expect(out.content).not.toContain("Tool calls:");
   });
 
   it("returns a captured handoff as the same pretty JSON the parent previously read from disk", async () => {
@@ -88,9 +88,22 @@ describe("resolveSubagentResult — status derives from the typed result, not pr
 
   it("reports a budget-capped run without a handoff or text as partial and names the turn budget", async () => {
     const result: AgentRunResult = { servedRequests: 0, durationMs: 5, terminal: { kind: "budget_exhausted" } };
-    const out = await resolveSubagentResult(result, baseCtx());
+    const ctx = baseCtx();
+    ctx.turnLog.recordToolUse("test", "bash", { summary: "Run tests" });
+    ctx.turnLog.recordToolResult("test", "error");
+    const out = await resolveSubagentResult(result, ctx);
     expect(out.status).toBe("partial");
-    expect(out.content).toBe("Subagent 'general-purpose' (do a thing) reached its turn budget (10 LLM calls) before it wrote a result.");
+    expect(out.content).toBe("Subagent 'general-purpose' (do a thing) reached its turn budget (10 LLM calls) before it wrote a result.\n\nTool calls:\n- bash (error): Run tests");
+  });
+
+  it("reports a literal path when the child ran tools but returned no answer", async () => {
+    const ctx = baseCtx();
+    ctx.turnLog.recordToolUse("read", "read", { path: "two  spaces.ts" });
+    ctx.turnLog.recordToolResult("read", "ok");
+    const out = await resolveSubagentResult({ servedRequests: 1, durationMs: 5, terminal: { kind: "completed" } }, ctx);
+    expect(out.status).toBe("failed");
+    expect(out.content).toContain("ended without producing text output or a handoff");
+    expect(out.content).toContain('read (done): "two  spaces.ts"');
   });
 
   it("cuts a text result over the cap and names the file that keeps it whole, and no tool to read it with", async () => {
@@ -115,7 +128,7 @@ describe("resolveSubagentResult — status derives from the typed result, not pr
     const turnLog = createSubagentTurnLog();
     for (let index = 0; index < 12; index++) {
       turnLog.recordToolUse(String(index), "read", { path: `a.ts${"a\u0301\u0302".repeat(80)}` });
-      turnLog.recordToolResult(String(index), "done");
+      turnLog.recordToolResult(String(index), "ok");
     }
     const out = await failedRunResult(new Error("owner closed"), "run", baseCtx({
       turnLog,

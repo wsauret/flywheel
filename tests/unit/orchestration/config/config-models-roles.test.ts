@@ -372,6 +372,8 @@ describe("model assignment writer", () => {
       expect(await readFile(configPath, "utf8")).toBe(source);
       await updateModelAssignments({ mutations: [{ slot: roleSlot("chat"), patch: { model: "gpt-5.4" } }] }, { configPath, authProfileId: () => "personal" });
       expect(await readFile(configPath, "utf8")).toContain(retired);
+      await updateModelAssignments({ validity: { roleIds: new Set(["chat"]) } }, { configPath, authProfileId: () => "personal" });
+      expect(await readFile(configPath, "utf8")).not.toContain("subagent-summary");
       const reloaded = loadConfig(configPath, {});
       expect(reloaded.warnings).toEqual([]);
       expect(reloaded.config.profiles.personal?.roles).toEqual({ chat: { model: "gpt-5.4" } });

@@ -22,7 +22,7 @@ const RETIRED_ROLE_IDS = new Map<string, string>([
   ["shipper", "ship"],
 ]);
 
-/** Roles with no successor. Ignore old assignments without changing the saved file. */
+/** Roles with no successor. Ignore old assignments until normal stale-role pruning. */
 export const REMOVED_ROLE_IDS: ReadonlySet<string> = new Set([
   // Remove the compaction conversion after 2027-04-01.
   "compactor", "summarizer",

@@ -1,7 +1,7 @@
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js";
 import { Log } from "../../../../../infra/diagnostics/log.js";
 import type { RuntimeEvent } from "../../../../../infra/substrate/runtime-facts/runtime-event-types.js";
-import { createToolUseCounter } from "../../../../../infra/substrate/runtime-facts/runtime-tool-records.js";
+import { createToolUseCounter, extractToolResultRecords } from "../../../../../infra/substrate/runtime-facts/runtime-tool-records.js";
 import type { SubagentTurnLogObserver } from "./work-log.js";
 
 const log = Log.create({ service: "subagent-stream-filter" });
@@ -49,9 +49,10 @@ export function createFilteredSubagentStream(input: {
       handleResultEvent(event, input.stats, input.agentType);
       return;
     }
-    if (event.type === "tool.result.recorded" && input.turnLog) {
-      const { tool_use_id, is_error, interrupted } = event.data;
-      if (tool_use_id) input.turnLog.recordToolResult(tool_use_id, interrupted ? "interrupted" : is_error ? "error" : "done");
+    if (input.turnLog && (event.type === "tool.result.recorded" || event.type === "tool.result.available")) {
+      for (const result of extractToolResultRecords(event)) {
+        input.turnLog.recordToolResult(result.toolUseId, result.outcome);
+      }
     }
     if (event.type === "tool.input.completed") {
       const { tool_use } = event.data;

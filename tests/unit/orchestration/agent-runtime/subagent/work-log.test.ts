@@ -8,7 +8,7 @@ describe("subagent work log", () => {
     log.recordToolUse("patch", "apply_patch", { input: "private patch" });
     log.recordToolUse("replace", "replace", { files: ["private.sql"] });
     log.recordToolResult("patch", "interrupted");
-    log.recordToolResult("exec", "done");
+    log.recordToolResult("exec", "ok");
     expect(log.appendTo("Failed")).toBe("Failed\n\nTool calls:\n- bash (done)\n- edit (interrupted)\n- replace (pending)");
   });
 
@@ -17,10 +17,11 @@ describe("subagent work log", () => {
     for (let index = 0; index < 100; index++) {
       log.recordToolUse(String(index), "read", { path: `file-${index}.ts` });
     }
-    log.recordToolResult("0", "done");
+    log.recordToolResult("0", "ok");
     log.recordToolResult("99", "error");
     const text = log.appendTo("Failed");
-    expect(text).toContain("earlier calls omitted");
+    expect(text).toContain("(88 earlier calls omitted)\n- read (pending): file-88.ts");
+    expect(text.split("\n- ")).toHaveLength(13);
     expect(text).not.toContain("file-0.ts");
     expect(text).toEndWith("- read (pending): file-98.ts\n- read (error): file-99.ts");
   });

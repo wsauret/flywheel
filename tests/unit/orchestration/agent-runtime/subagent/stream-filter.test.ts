@@ -175,7 +175,15 @@ describe("createFilteredSubagentStream tool accounting", () => {
     filtered(resultEvent);
 
     expect(observedInput).toBe(inputEvent.data.tool_use.input);
-    expect(observedOutcome).toBe("done");
+    expect(observedOutcome).toBe("ok");
+    filtered(createRuntimeEvent("tool.result.recorded", {
+      type: "tool.result.recorded", tool_use_id: "blocked", content, is_error: true, outcome: "blocked",
+    }));
+    expect(observedOutcome).toBe("blocked");
+    filtered(createRuntimeEvent("tool.result.available", {
+      tool_use_id: "child", content, outcome: "stopped",
+    }));
+    expect(observedOutcome).toBe("stopped");
   });
 
   it("counts tool.input.completed, not assistant tool_use placeholders", () => {
