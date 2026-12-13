@@ -12,8 +12,8 @@ import type { ToolRenderEntry } from "./tool-entry-helpers.js"
  *  only how the terminal groups it: consecutive calls that join a run form one
  *  run under one counting heading, a call that joins no run (an edit, Ask
  *  User) is a row of its own, a visible thought inside the stretch is a row
- *  between runs, and notices join an open run. A watch notice can also
- *  start a run. Queued messages are pinned
+ *  between runs, and notices join an open run. Only an unlinked watch
+ *  notice starts a run. Queued messages are pinned
  *  under the timeline instead of drawn in it. */
 
 /** Rows mounted and acquired on either side of the viewport before they
@@ -37,10 +37,12 @@ export interface ToolRun {
 
 export type ToolRunStatus = "active" | "paused" | "completed"
 
-/** A live toggle survives new calls but not the boundary that folds the run.
+/** A live toggle survives new calls and activity after a boundary.
+ *  A watched command outlives the boundary, so its group keeps the toggle.
  *  Reopening a closed run survives subsequent updates and remounts. */
-export function toolRunDisclosureKey(run: ToolRun): string {
-  return `${run.id}#run:${run.closed ? "closed" : "live"}`
+export function toolRunDisclosureKey(run: ToolRun, active = false): string {
+  const folded = run.closed && !active && !run.children.some(child => child.watchCommand !== undefined)
+  return `${run.id}#run:${folded ? "closed" : "live"}`
 }
 
 /** The renderer's row vocabulary: every durable block plus the display fold. */
@@ -135,6 +137,10 @@ function presentTerminalTranscript(model: TranscriptModel): TerminalTranscript {
   }
 
   const presentMember = (member: StretchMember, index: number): void => {
+    if (member.kind === "system" && member.watch?.toolUseId !== undefined) {
+      zeroHeightBlockIndices.push(index)
+      return
+    }
     if (member.kind === "thinking" || (member.kind === "system" && !member.watch && run === null)) {
       flushRun(true)
       push(member, index, false)

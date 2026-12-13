@@ -112,7 +112,7 @@ In the terminal, consecutive reads, listings, searches, shell commands, benchmar
 
 ## PI-INTERACTION-200: Tool groups collapse from their heading
 
-On every client, a click on the counting heading opens or collapses a tool group. In the terminal, a group starts open and shows each call as it arrives. It stays open between calls unless the person collapses it. When a message, a visible thought, or another row outside the group ends it, the group collapses even if a call is still running. The person can reopen it. A search match or jump to a call opens its group. On the web client, a group arrives collapsed.
+On every client, a click on the counting heading opens or collapses a tool group. In the terminal, a group starts open and shows each call as it arrives. A message, a visible thought, or another row outside the group ends it. The group collapses automatically only after it ends and its spinner stops. A manual collapse keeps the spinner while work continues. A search match or jump to a call opens its group. On the web client, a group arrives collapsed.
 
 ## PI-INTERACTION-201: Terminal tool rows stay compact
 
@@ -124,11 +124,11 @@ On every client, a skill review notice that arrives during tool work shows as a 
 
 ## PI-INTERACTION-203: The terminal keeps each watch on its original call
 
-In the terminal, each watched command has one expandable Watch row. It pulses while active, counts all lines delivered so far, and appends new lines to its output without adding transcript rows. When the row is out of view, the prompt bar shows how many new lines arrived. A click there reveals the watch output. When the watch ends, its row shows the outcome. On the web client, a watch notice joins the current tool group in time order or shows as its own line outside a group. It never counts toward a group heading. On every client, a benchmark call and a handoff call are rows of their tool group, and the heading counts each of them as a tool.
+The terminal keeps one expandable Watch row per watched command. It pulses while active, counts delivered lines, appends output in place and shows the outcome when done. When the row is out of view, the prompt bar shows the new line count. Clicking it reveals the output. On the web client, watch notices join the current tool group in order without affecting counts, or appear separately outside a group. All clients group benchmark and handoff calls and count each as a tool.
 
 ## PI-INTERACTION-158: Spacing marks narration after tool work
 
-When narration resumes after finalized tool work, the terminal shows a selectable blank row without a horizontal rule. The web client shows a divider only at that boundary. A visible thought between the tool work and the narration removes that separation on both clients. On the web client, a folded turn (PI-INTERACTION-053) shows its dividers once it is opened.
+When narration resumes after finalized tool work, the terminal shows only the usual single selectable blank row, without a horizontal rule. The web client shows a divider only at that boundary. A visible thought between the tool work and the narration removes the web divider. On the web client, a folded turn (PI-INTERACTION-053) shows its dividers once it is opened.
 
 ## PI-INTERACTION-159: Running work never looks disabled
 

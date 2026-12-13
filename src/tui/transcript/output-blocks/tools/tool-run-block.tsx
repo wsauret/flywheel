@@ -44,15 +44,24 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
   const disclosure = useBlockDisclosure()
   const visibleTools = createMemo(() => mergeExploreReadRuns(props.block.children))
   const isPaused = () => props.block.status === "paused"
-  const isActive = () => {
+  const isActive = createMemo(() => {
     if (props.block.status === "active") return true
     const status = props.processControls?.status()
     return props.block.children.some((entry) => toolActivity(entry, toolProcess(status, entry.id)).active)
-  }
+  })
 
   // The open state lives in the transcript-scoped store, so a run that
   // virtualization remounts keeps the state the person left it in.
-  const open = () => disclosure.disclosure(toolRunDisclosureKey(props.block)) ?? !props.block.closed
+  const open = createMemo(() => {
+    const run = props.block
+    const override = disclosure.disclosure(toolRunDisclosureKey(run))
+    if (override !== undefined) return override
+    if (!run.closed) return true
+    // A reply does not undo a manual collapse while a command still runs.
+    if (isActive()) return disclosure.disclosure(toolRunDisclosureKey(run, true)) ?? true
+    return run.children.some(entry => entry.watchCommand !== undefined
+      && disclosure.disclosure(toolRowBody(entry, {}).key) === true)
+  })
   const headerToggle = useHeaderToggle(() => true, () => disclosure.setDisclosure(toolRunDisclosureKey(props.block), !open()))
 
   const headerContent = createMemo(() => {

@@ -136,12 +136,14 @@ interface DividerBlockProps {
   block: DividerBlockType
 }
 
-/** An implicit divider retains the transcript's selectable leading space. */
+const SHOW_IMPLICIT_DIVIDERS = false
+
+/** BlockRenderer supplies the ordinary selectable gap even without a divider. */
 export function Divider() {
-  return <box flexDirection="column">
+  return <Show when={SHOW_IMPLICIT_DIVIDERS}>
     <box height={1} width="100%" ref={allowSelectionStart} />
-    {/* <DividerBlock block={{ kind: "divider", id: "boundary-before", label: "", timestamp: 0 }} /> */}
-  </box>
+    <DividerBlock block={{ kind: "divider", id: "boundary-before", label: "", timestamp: 0 }} />
+  </Show>
 }
 
 export function DividerBlock(props: DividerBlockProps) {

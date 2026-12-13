@@ -1,9 +1,9 @@
 import { describe, expect, it } from "bun:test"
 import { createBlockDisclosureChannel } from "../../../../../../src/tui/context/transcript/block-disclosure.js"
 import { createSignal } from "solid-js"
-import { renderToolRun as mountToolRun } from "./_tool-entry-render.js"
+import { renderToolEntry, renderToolRun as mountToolRun } from "./_tool-entry-render.js"
 import { Schema } from "effect"
-import type { CapturedFrame } from "@opentui/core"
+import { TextAttributes, type CapturedFrame } from "@opentui/core"
 import type { ToolEntry } from "../../../../../../src/infra/substrate/events/output-blocks.js"
 import { FrontendOutputBlockSchema } from "../../../../../../src/protocol/transcript/transcript-protocol-schemas.js"
 import { getToolDisplay, resolveToolRowPresentation } from "../../../../../../src/infra/substrate/output/tools/tool-display-registry.js"
@@ -107,6 +107,99 @@ async function renderToolRun(block: ToolRun, expandAtY?: number, width = 100, on
 }
 
 describe("ToolRunBlock", () => {
+  it("gives a linked watch notice zero height inside a run and after a message", () => {
+    const event = {
+      kind: "system" as const, id: "watch:p:1", message: "first", timestamp: 1,
+      watch: { kind: "event" as const, processId: "p", toolUseId: "call", description: "tail log" },
+    }
+    const end = { ...event, id: "watch:p:end", message: "Stopped", watch: { ...event.watch, kind: "end" as const } }
+    const transcript = terminalTranscript([
+      { ...exec("tail log", { id: "call" }), watchCommand: { processId: "p", lineCount: 1, outcome: "Stopped" } },
+      event,
+      { kind: "text", id: "after", content: "After", timestamp: 2 },
+      end,
+    ], false)
+    expect(transcript.timelineBlocks.map(block => block.kind)).toEqual(["toolRun", "text"])
+    expect(transcript.zeroHeightBlockIndices).toEqual([1, 3])
+    expect(toolRunOf([exec("echo hello"), event]).children).toHaveLength(1)
+  })
+
+  it("keeps a live Watch open across a group boundary, respects collapse and updates one disclosed row", async () => {
+    const call = row("bash", { command: "tail log", summary: "Follow log", watch: true }, "completed", { id: "call" })
+    const [ended, setEnded] = createSignal(false)
+    const [count, setCount] = createSignal(1)
+    const [closed, setClosed] = createSignal(false)
+    const run = () => ({
+      ...toolRunOf([{
+        ...call,
+        watchCommand: { processId: "process-call", lineCount: count(), ...(ended() ? { outcome: "Stopped", dropped: 2 } : {}) },
+        ...(ended() ? { content: "second\nthird\n" } : {}),
+      }]),
+      closed: closed(),
+    })
+    const result = await mountToolRun(run, {
+      managed: () => new Set(ended() ? [] : ["call"]),
+      get streamingToolText() { return ended() ? undefined : { call: { content: count() === 1 ? "first\n" : "first\nsecond\n" } } },
+    })
+    try {
+      await result.renderOnce()
+      await result.mockMouse.click(8, 0)
+      setClosed(true)
+      await result.renderOnce()
+      expect(result.captureCharFrame()).not.toContain("Watch")
+      await result.mockMouse.click(8, 0)
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("Watch Follow log · 1 line ▸")
+      expect(result.captureCharFrame()).toContain("stop")
+      const pulse = spanContaining(result.captureSpans(), "●")
+      expect(pulse?.fg.equals(theme.success)).toBe(true)
+      expect((pulse?.attributes ?? 0) & TextAttributes.BLINK).toBe(TextAttributes.BLINK)
+      const header = result.renderer.root.findDescendantById("watch-row:call")
+      expect(header?.y).toBe(1)
+      await result.mockMouse.click(8, 1)
+      await result.mockMouse.moveTo(79, 31)
+      setCount(2)
+      await result.renderOnce()
+      const frame = result.captureCharFrame()
+      expect(frame).toContain("Watch Follow log · 2 lines ▾")
+      expect(frame).toMatch(/tail log\s+first\s+second/)
+      expect(header?.height).toBe(1)
+      setCount(3)
+      setEnded(true)
+      await result.renderOnce()
+      const done = result.captureCharFrame()
+      expect(result.renderer.root.findDescendantById("watch-row:call")).toBe(header)
+      expect(done).toContain("Watch Follow log · 3 lines · 2 dropped · Stopped")
+      expect(done).not.toContain("stop")
+      expect(done).not.toContain("●")
+      expect(done).toMatch(/1 line omitted\s+second\s+third/)
+    } finally {
+      result.renderer.destroy()
+    }
+  })
+
+  it("shows a live watch in a closed group by default and on a standalone mutating call", async () => {
+    const watch = { ...exec("tail log", { id: "call" }), watchCommand: { processId: "process-call", lineCount: 1 } }
+    const opts = { managed: () => new Set(["call"]), streamingToolText: { call: { content: "new output" } } }
+    for (const mount of [
+      () => mountToolRun({ ...toolRunOf([watch]), closed: true }, opts),
+      () => renderToolEntry({ ...watch, declaresMutation: true }, opts),
+    ]) {
+      const result = await mount()
+      try {
+        await result.renderOnce()
+        expect(result.captureCharFrame()).toContain("Watch tail log · 1 line ▸")
+        const header = result.renderer.root.findDescendantById("watch-row:call")
+        if (!header) throw new Error("Missing watch header")
+        await result.mockMouse.click(8, header.y)
+        await result.renderOnce()
+        expect(result.captureCharFrame()).toContain("new output")
+      } finally {
+        result.renderer.destroy()
+      }
+    }
+  })
+
   it("renders received message disclosures inside a run with shell rows on both sides", async () => {
     const transcript = terminalTranscript([
       exec("echo before"),
@@ -371,30 +464,44 @@ describe("ToolRunBlock", () => {
     expect(frame).toContain("└ Bash seq 1 30")
   })
 
-  it("shows calls as they arrive, then folds a manually reopened run without timing its heading", async () => {
+  it("shows arriving calls and waits for activity to settle before folding a closed run without timing its heading", async () => {
     const first = exec("echo first")
+    const pending = exec("bun run test:perf", { timestamp: 1000, status: "pending" })
     const second = exec("bun run test:perf", { timestamp: 1000, background: true, endedAt: 46_600 })
     const reply = { kind: "text", id: "reply", content: "Started.", timestamp: 1865 } as const
     const [run, setRun] = createSignal(toolRunOf([first]))
-    const result = await mountToolRun(run)
+    const [managed, setManaged] = createSignal(new Set<string>())
+    const result = await mountToolRun(run, { managed })
     const frame = async () => {
       await result.renderOnce()
       return result.captureCharFrame().trim()
     }
     try {
       expect(await frame()).toContain("└ Bash echo first")
-      setRun(toolRunOf([first, second]))
+      setRun(toolRunOf([first, pending]))
       expect(await frame()).toContain("└ Bash bun run test:perf")
       await result.mockMouse.click(8, 0)
-      expect(await frame()).toBe("• Ran 2 commands ▸")
+      expect(await frame()).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Ran 2 commands ▸$/)
       await result.mockMouse.click(8, 0)
       expect(await frame()).toContain("└ Bash bun run test:perf")
+      setRun(toolRunOf([first, pending, reply]))
+      expect(await frame()).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Ran 2 commands ▾/)
+      setManaged(new Set([second.id]))
       setRun(toolRunOf([first, second, reply]))
+      expect(await frame()).toContain("stop")
+      setManaged(new Set<string>())
       expect(await frame()).toBe("• Ran 2 commands ▸")
       await result.mockMouse.click(8, 0)
       expect(await frame()).toContain("└ Bash bun run test:perf")
       setRun(toolRunOf([first, { ...second }, reply]))
       expect(await frame()).toContain("└ Bash bun run test:perf")
+      const next = exec("echo next", { id: "next", status: "pending" })
+      setRun(toolRunOf([next]))
+      expect(await frame()).toContain("Bash echo next")
+      await result.mockMouse.click(8, 0)
+      expect(await frame()).not.toContain("Bash echo next")
+      setRun(toolRunOf([next, reply]))
+      expect(await frame()).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Ran a command ▸$/)
     } finally {
       result.renderer.destroy()
     }

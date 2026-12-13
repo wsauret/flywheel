@@ -4,6 +4,7 @@ import { mutationEvidenceFixture } from "../../../../fixtures/mutation-evidence-
 import type { MutationEvidenceReader } from "../../../../../src/protocol/client/chat/transcript/mutation-evidence.js"
 import flywheelThemeJson from "../../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
+import { renderWindow, transcriptOf } from "../output-window/_output-window-transcript.js"
 
 const theme = resolveTheme(flywheelThemeJson, "dark")
 
@@ -107,32 +108,19 @@ describe("system block", () => {
     } finally { result.renderer.destroy(); fixture.reader.dispose() }
   })
 
-  it("starts selection on a blank row before narration without a horizontal rule", async () => {
-    const [{ testRender }, { createComponent }, { Divider }, { TextBlock }, { ThemeProvider }] = await Promise.all([
-      import("@opentui/solid"),
-      import("solid-js/web"),
-      import("../../../../../src/tui/transcript/output-blocks/system-block.js"),
-      import("../../../../../src/tui/transcript/output-blocks/messages/text-block.js"),
-      import("../../../../../src/tui/context/theme.js"),
-    ])
-    const result = await testRender(
-      () => createComponent(ThemeProvider, {
-        mode: "dark",
-        get children() {
-          return [
-            createComponent(Divider, {}),
-            createComponent(TextBlock, { block: { kind: "text", id: "reply", content: "Sample text", timestamp: 1 }, settled: true }),
-          ]
-        },
-      }),
-      { width: 40, height: 4 },
-    )
+  it("leaves one selectable blank row between a collapsed tool group and narration", async () => {
+    const { result } = await renderWindow(transcriptOf([
+      { kind: "tool", id: "read", name: "read", action: "file_read", presentation: { name: "Read", detail: "a.ts" }, status: "completed", timestamp: 1 },
+      { kind: "tool", id: "search", name: "search", action: "search", presentation: { name: "Search", detail: "sample" }, status: "completed", timestamp: 2 },
+      { kind: "text", id: "reply", content: "Sample text", timestamp: 3 },
+    ]))
     try {
-      await result.renderOnce()
-      const frame = result.captureCharFrame()
-      expect(frame.split("\n")[0]!.trim()).toBe("")
-      expect(frame).not.toContain("─")
-      await result.mockMouse.drag(0, 0, 10, 1)
+      const lines = result.captureCharFrame().split("\n").map(line => line.slice(0, -1)) // Exclude the scrollbar.
+      const heading = lines.findIndex(line => line.includes("Used 2 tools ▸"))
+      expect(heading).toBeGreaterThanOrEqual(0)
+      expect(lines[heading + 1]?.trim()).toBe("")
+      expect(lines[heading + 2]).toContain("Sample text")
+      await result.mockMouse.drag(2, heading + 1, 14, heading + 2)
       expect(result.renderer.getSelection()?.getSelectedText()).toContain("Sample")
     } finally {
       result.renderer.destroy()

@@ -187,7 +187,8 @@ describe("OutputWindow", () => {
     { placement: "in the middle", total: 150, target: 100, opened: [140, 149], read: [0, 149], command: "bun run target", height: 24, row: 12 },
     { placement: "in the middle of the window that holds it", total: 150, target: 100, opened: [0, 149], read: undefined, command: "bun run target", height: 24, row: 12 },
     { placement: "from its top when it is taller than the view", total: 150, target: 100, opened: [140, 149], read: [0, 149], command: wide, height: 8, row: 2 },
-    { placement: "as near the middle as the end allows", total: 150, target: 148, opened: [140, 149], read: [0, 149], command: "bun run target", height: 24, row: 16 },
+    // One blank row and five lines of narration follow the command at the tail.
+    { placement: "as near the middle as the end allows", total: 150, target: 148, opened: [140, 149], read: [0, 149], command: "bun run target", height: 24, row: 17 },
     { placement: "in the middle of a long session's window that holds it", total: 1500, target: 1000, opened: [900, 1100], read: undefined, command: "bun run target", height: 24, row: 12 },
     { placement: "in the middle of a long session's window read around it", total: 1500, target: 1000, opened: [1300, 1499], read: [900, 1100], command: "bun run target", height: 24, row: 12 },
     { placement: "in the middle of a long session's tail window that holds it far above its mounted rows, among diff cards", total: 3001, target: 2291, opened: [2001, 3000], read: undefined, command: "bun run target", height: 24, row: 12, diffEvery: 8, paragraphs: 5 },
@@ -235,6 +236,29 @@ describe("OutputWindow", () => {
     } finally {
       result.renderer.destroy()
     }
+  })
+
+  it("reveals the watched child of a tall collapsed group and reports only painted headers", async () => {
+    const calls = Array.from({ length: 36 }, (_, index) => ({
+      ...pendingBash(`t${index}`), action: "shell_exec" as const, status: "completed" as const,
+      watchCommand: { processId: `p${index}`, lineCount: 3 }, content: `delivered ${index}`,
+    }))
+    const seen = new Map<string, number>()
+    const view = transcriptOf([...calls, { kind: "text", id: "reply", content: "done", timestamp: 2 }])
+    const { result, setCommand } = await renderWindow({
+      ...view,
+      markWatchSeen: (id, count) => { seen.set(id, count) },
+    }, 10, 80)
+    try {
+      expect(seen.size).toBe(0)
+      setCommand({ id: 1, type: "block", entryId: "t25" })
+      await Promise.resolve()
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("delivered 25")
+      expect(seen.get("t25")).toBe(3)
+      expect(seen.has("t1")).toBe(false)
+      expect(seen.has("t35")).toBe(false)
+    } finally { result.renderer.destroy() }
   })
 
   it("highlights only the landed call of a tool run until a later landing replaces it or three seconds pass", async () => {
