@@ -1,0 +1,20 @@
+THIRD-PARTY-NOTICES.md
+  h_4b47e9e4a8b456 51
+src/orchestration/agent-runtime/request/prompt/model-chat-body.ts
+  h_4b47e9e4a8b456 194-215,221,374
+tests/unit/orchestration/agent-runtime/request/prompt/model-chat-body.test.ts
+  h_4b47e9e4a8b456 66,92-117,235,387,410,430,445
+tests/unit/orchestration/agent-runtime/request/prompt/model-interaction-profile.test.ts
+  h_4b47e9e4a8b456 7,45-47
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "72d8ea5628a45e295b081291a2427ad5629f0a6e",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
