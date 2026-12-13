@@ -1,0 +1,32 @@
+src/orchestration/modules/remote/keep-awake.ts
+  h_4b47e9e4a8b456 4
+src/tui/context/agent-cards/client-extensions.tsx
+  h_4b47e9e4a8b456 2
+src/tui/context/agent-cards/subagent-controls.ts
+  h_4b47e9e4a8b456 2-3
+src/tui/shell/shell.tsx
+  h_4b47e9e4a8b456 11-12
+src/tui/terminal/clipboard.ts
+  h_4b47e9e4a8b456 7
+src/tui/terminal/terminal-output.ts
+  h_4b47e9e4a8b456 3
+src/tui/transcript/output-blocks/agents/agent-group-block.tsx
+  h_4b47e9e4a8b456 12,15
+tests/integration/local/windows-clipboard.test.ts
+  h_4b47e9e4a8b456 4
+tests/unit/infra/platform/windows-console-output.test.ts
+  h_4b47e9e4a8b456 4
+tests/unit/tui/transcript/output-blocks/agents/subagent-line.test.tsx
+  h_4b47e9e4a8b456 8-9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "31c0a1d3e31d5ff3e8c943d8ace798ac7a5faa3b",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
