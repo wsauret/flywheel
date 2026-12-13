@@ -1,0 +1,20 @@
+tests/unit/orchestration/modules/development/benchmark/execution/headless-execution.test.ts
+  h_4b47e9e4a8b456 394
+tests/unit/orchestration/modules/mcp/cli/import.test.ts
+  h_4b47e9e4a8b456 6,176,184,196,202
+tests/unit/orchestration/session/transcript-projection-child-work-count.test.ts
+  h_4b47e9e4a8b456 2-3,151,169
+tests/unit/scripts/uat/harness.test.ts
+  h_4b47e9e4a8b456 109,150-153,155
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "2e4448f7aee47c42d74363a150b67751052ea4b7",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
