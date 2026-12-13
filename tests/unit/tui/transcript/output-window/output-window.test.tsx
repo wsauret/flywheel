@@ -187,7 +187,7 @@ describe("OutputWindow", () => {
     { placement: "in the middle", total: 150, target: 100, opened: [140, 149], read: [0, 149], command: "bun run target", height: 24, row: 12 },
     { placement: "in the middle of the window that holds it", total: 150, target: 100, opened: [0, 149], read: undefined, command: "bun run target", height: 24, row: 12 },
     { placement: "from its top when it is taller than the view", total: 150, target: 100, opened: [140, 149], read: [0, 149], command: wide, height: 8, row: 2 },
-    { placement: "as near the middle as the end allows", total: 150, target: 148, opened: [140, 149], read: [0, 149], command: "bun run target", height: 24, row: 15 },
+    { placement: "as near the middle as the end allows", total: 150, target: 148, opened: [140, 149], read: [0, 149], command: "bun run target", height: 24, row: 16 },
     { placement: "in the middle of a long session's window that holds it", total: 1500, target: 1000, opened: [900, 1100], read: undefined, command: "bun run target", height: 24, row: 12 },
     { placement: "in the middle of a long session's window read around it", total: 1500, target: 1000, opened: [1300, 1499], read: [900, 1100], command: "bun run target", height: 24, row: 12 },
     { placement: "in the middle of a long session's tail window that holds it far above its mounted rows, among diff cards", total: 3001, target: 2291, opened: [2001, 3000], read: undefined, command: "bun run target", height: 24, row: 12, diffEvery: 8, paragraphs: 5 },

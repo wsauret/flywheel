@@ -104,7 +104,7 @@ On a phone-width web client, a subagent's or workflow's card header stays on one
 
 ## PI-INTERACTION-156: Every client shows the same transcript
 
-Every client shows the same messages, calls, results, watch events, subagents, and the thoughts the reader chose to see, in the same order. Clients differ only in how they group and preview those rows. On every client, consecutive reads by one tool fold into one row that names each file by its basename and shows what was read, never its contents.
+Every client shows the same messages, calls, results, subagents, and the thoughts the reader chose to see, in the same order. Each client shows each watch's events in delivery order (PI-INTERACTION-203). Clients differ only in how they group and preview those rows. On every client, consecutive reads by one tool fold into one row that names each file by its basename and shows what was read, never its contents.
 
 ## PI-INTERACTION-157: Tool calls gather under headings
 
@@ -122,13 +122,13 @@ In a terminal tool group, single-line rows sit directly under each other. Openin
 
 On every client, a skill review notice that arrives during tool work shows as a row of that tool group, in time order. The group heading does not count it. Opening the row shows the skill files that the review wrote. A notice that arrives with no open group shows as its own line.
 
-## PI-INTERACTION-203: Watch notices, benchmarks, and handoffs stay in tool groups
+## PI-INTERACTION-203: The terminal keeps each watch on its original call
 
-On every client, a watch notice that arrives during tool work joins that group in time order. In the terminal, a watch notice starts a group when none is open. The heading counts watch updates until the group contains a tool call, then counts only tool calls. On the web client, a watch notice outside a group shows as its own line and never counts toward a group heading. A benchmark call and a handoff call are rows of their tool group, and the heading counts each of them as a tool.
+In the terminal, each watched command has one expandable Watch row. It pulses while active, counts all lines delivered so far, and appends new lines to its output without adding transcript rows. When the row is out of view, the prompt bar shows how many new lines arrived. A click there reveals the watch output. When the watch ends, its row shows the outcome. On the web client, a watch notice joins the current tool group in time order or shows as its own line outside a group. It never counts toward a group heading. On every client, a benchmark call and a handoff call are rows of their tool group, and the heading counts each of them as a tool.
 
-## PI-INTERACTION-158: Dividers mark narration after tool work
+## PI-INTERACTION-158: Spacing marks narration after tool work
 
-On every client, a divider falls only before narration that resumes after finalized tool work. A visible thought between the tool work and the narration removes that divider. On the web client, a folded turn (PI-INTERACTION-053) shows its dividers once it is opened.
+When narration resumes after finalized tool work, the terminal shows a selectable blank row without a horizontal rule. The web client shows a divider only at that boundary. A visible thought between the tool work and the narration removes that separation on both clients. On the web client, a folded turn (PI-INTERACTION-053) shows its dividers once it is opened.
 
 ## PI-INTERACTION-159: Running work never looks disabled
 

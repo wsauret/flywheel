@@ -140,7 +140,7 @@ interface DividerBlockProps {
 export function Divider() {
   return <box flexDirection="column">
     <box height={1} width="100%" ref={allowSelectionStart} />
-    <DividerBlock block={{ kind: "divider", id: "boundary-before", label: "", timestamp: 0 }} />
+    {/* <DividerBlock block={{ kind: "divider", id: "boundary-before", label: "", timestamp: 0 }} /> */}
   </box>
 }
 
