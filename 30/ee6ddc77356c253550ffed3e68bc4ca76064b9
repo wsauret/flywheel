@@ -1,0 +1,16 @@
+bench/prompt/native.ts
+  h_4b47e9e4a8b456 26-27
+tests/unit/bench/prompt-native.test.ts
+  h_4b47e9e4a8b456 109-111
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "30ee6ddc77356c253550ffed3e68bc4ca76064b9",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
