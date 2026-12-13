@@ -1,0 +1,14 @@
+src/infra/providers/llm/models/models-bundled.txt
+  h_4b47e9e4a8b456 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "6e2a1a3e84c8e471b9408c9f677ff6316716be07",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
