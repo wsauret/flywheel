@@ -2,9 +2,9 @@ import type { UserMessageBlock } from "@infra/substrate/events/output-blocks"
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../protocol/runtime/app-service-types.js"
 import { blockIdentity } from "../../../protocol/transcript/block-identity.js"
 import { toolRunCategoryFor } from "../../../protocol/client/chat/transcript/tool-run-category.js"
-import { foldTranscript, type ToolStretch, type TranscriptModel, type TranscriptWindow } from "../../../protocol/client/chat/transcript/transcript-model.js"
+import { foldTranscript, type StretchMember, type TranscriptModel, type TranscriptWindow } from "../../../protocol/client/chat/transcript/transcript-model.js"
 import { messageDisclosureEntry } from "../../../protocol/client/chat/message-sender.js"
-import { stretchNoticeEntry } from "../../../protocol/transcript/notice-rows.js"
+import { isStretchNotice, stretchNoticeEntry } from "../../../protocol/transcript/notice-rows.js"
 import type { ToolRenderEntry } from "./tool-entry-helpers.js"
 
 /** The terminal's presentation of the shared transcript model. The model
@@ -12,8 +12,8 @@ import type { ToolRenderEntry } from "./tool-entry-helpers.js"
  *  only how the terminal groups it: consecutive calls that join a run form one
  *  run under one counting heading, a call that joins no run (an edit, Ask
  *  User) is a row of its own, a visible thought inside the stretch is a row
- *  between runs, a stretch notice is an uncounted row of the run it lands in
- *  or, with no run open, a row of its own, and queued messages are pinned
+ *  between runs, and notices join an open run. A watch notice can also
+ *  start a run. Queued messages are pinned
  *  under the timeline instead of drawn in it. */
 
 /** Rows mounted and acquired on either side of the viewport before they
@@ -21,7 +21,7 @@ import type { ToolRenderEntry } from "./tool-entry-helpers.js"
  *  block that loads content on demand acquires it within the same margin. */
 export const OVERSCAN_ROWS = 120
 
-/** Display-only fold of consecutive calls that join a run inside one stretch,
+/** Display-only fold of consecutive calls and notices that join a run,
  *  synthesized per frame. TUI-local view vocabulary, not a block: it never
  *  travels the wire, has no durable identity, and its status derives from its
  *  children. Contrast with the agent group, the durable block for a subagent. */
@@ -88,12 +88,11 @@ function sameChildren(a: readonly FrontendToolEntry[], b: readonly FrontendToolE
   return true
 }
 
-function createToolRun(children: readonly ToolRenderEntry[], closedAt: number | undefined): ToolRun {
+function createToolRun(children: readonly ToolRenderEntry[], closed: boolean): ToolRun {
   const first = children[0]
   if (!first) throw new Error("Cannot create an empty tool run")
   const status = toolRunStatus(children)
   const id = `tools:${first.disclosureId ?? blockIdentity(first)}`
-  const closed = closedAt !== undefined
   const cached = toolRunCache.get(first)
   if (cached && cached.id === id && cached.status === status && cached.closed === closed && sameChildren(cached.children, children)) return cached
   const run: ToolRun = {
@@ -128,62 +127,61 @@ function presentTerminalTranscript(model: TranscriptModel): TerminalTranscript {
     hasBoundaryBefore.push(boundary)
   }
 
-  const presentStretch = (stretch: ToolStretch): void => {
-    let run: { children: ToolRenderEntry[]; indices: number[] } | null = null
-    const flushRun = (closedAt: number | undefined): void => {
-      if (run === null) return
-      const firstIndex = run.indices[0]
-      if (firstIndex === undefined) return
-      push(createToolRun(run.children, closedAt), firstIndex, false)
-      zeroHeightBlockIndices.push(...run.indices.slice(1))
-      run = null
+  let run: { children: ToolRenderEntry[]; firstIndex: number } | null = null
+  const flushRun = (closed: boolean): void => {
+    if (run === null) return
+    push(createToolRun(run.children, closed), run.firstIndex, false)
+    run = null
+  }
+
+  const presentMember = (member: StretchMember, index: number): void => {
+    if (member.kind === "thinking" || (member.kind === "system" && !member.watch && run === null)) {
+      flushRun(true)
+      push(member, index, false)
+      return
     }
-    for (const [i, member] of stretch.members.entries()) {
-      // SAFETY: memberBlockIndices is parallel to members by construction.
-      const index = stretch.memberBlockIndices[i]!
-      if (member.kind === "thinking") {
-        flushRun(member.timestamp)
-        push(member, index, false)
-        continue
+    let child: ToolRenderEntry
+    if (member.kind === "system") {
+      child = adapterEntryCache.get(member) ?? { ...stretchNoticeEntry(member), disclosureId: blockIdentity(member) }
+      adapterEntryCache.set(member, child)
+    } else if (member.kind === "userMessage") {
+      // The client hydrates the images of a message onto its row (`presentBlock`), which the wire type does not name.
+      const { images }: Pick<UserMessageBlock, "id" | "images"> = member
+      child = adapterEntryCache.get(member) ?? {
+        ...messageDisclosureEntry(member, member.from), disclosureId: blockIdentity(member),
+        ...(images === undefined ? {} : { images }),
       }
-      if (member.kind === "system" && run === null) {
-        push(member, index, false)
-        continue
-      }
-      let child: ToolRenderEntry
-      if (member.kind === "system") {
-        child = adapterEntryCache.get(member) ?? { ...stretchNoticeEntry(member), disclosureId: blockIdentity(member) }
-        adapterEntryCache.set(member, child)
-      } else if (member.kind === "userMessage") {
-        // The client hydrates the images of a message onto its row (`presentBlock`), which the wire type does not name.
-        const { images }: Pick<UserMessageBlock, "id" | "images"> = member
-        child = adapterEntryCache.get(member) ?? {
-          ...messageDisclosureEntry(member, member.from), disclosureId: blockIdentity(member),
-          ...(images === undefined ? {} : { images }),
-        }
-        adapterEntryCache.set(member, child)
-      } else {
-        child = carrierOf(member)
-      }
-      if (toolRunCategoryFor(child) === null) {
-        flushRun(child.timestamp)
-        push(child, index, false)
-        continue
-      }
-      run ??= { children: [], indices: [] }
-      run.children.push(child)
-      run.indices.push(index)
+      adapterEntryCache.set(member, child)
+    } else {
+      child = carrierOf(member)
     }
-    flushRun(stretch.endTimestamp)
+    if (toolRunCategoryFor(child) === null) {
+      flushRun(true)
+      push(child, index, false)
+      return
+    }
+    if (run === null) run = { children: [], firstIndex: index }
+    else zeroHeightBlockIndices.push(index)
+    run.children.push(child)
   }
 
   for (const [i, row] of model.rows.entries()) {
     // SAFETY: the model's arrays are parallel by construction.
     const sourceBlockIndex = model.sourceBlockIndices[i]!
     const boundary = model.boundaryBefore[i] ?? false
-    if (row.kind === "toolStretch") { presentStretch(row); continue }
-    push(row, sourceBlockIndex, boundary)
+    if (row.kind === "toolStretch") {
+      for (const [j, member] of row.members.entries()) {
+        // SAFETY: memberBlockIndices is parallel to members by construction.
+        presentMember(member, row.memberBlockIndices[j]!)
+      }
+    } else if (isStretchNotice(row)) {
+      presentMember(row, sourceBlockIndex)
+    } else {
+      flushRun(true)
+      push(row, sourceBlockIndex, boundary)
+    }
   }
+  flushRun(false)
   // SAFETY: queued messages pass through the same presentation boundary as timeline rows.
   // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: queued messages are presented in the pinned transcript region.
   const pendingBlocks = model.pendingBlocks as readonly (PresentedTerminalRow & { kind: "userMessage" })[]

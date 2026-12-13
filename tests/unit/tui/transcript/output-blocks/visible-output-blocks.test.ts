@@ -97,7 +97,7 @@ describe("terminal presentation: runs", () => {
     expect(projected.zeroHeightBlockIndices).toEqual([1])
   })
 
-  it("keeps a watch notice in the run it lands in, as a Watch row that opens to its lines, and as its own row where no run is open", () => {
+  it("keeps watch notices in order and starts a new run after an edit or message", () => {
     const event: FrontendOutputBlock = { kind: "system", id: "watch:p:42", message: "ERROR one", timestamp: 2, watch: { processId: "p", description: "tail -f app.log", kind: "event" } }
     const ended: FrontendOutputBlock = { kind: "system", id: "watch:p:end", message: "The watched command exited with code 0 after 2m. It delivered 4 events.\npartial", timestamp: 3,
       watch: { processId: "p", description: "tail -f app.log", summary: "Follow the app log", kind: "end" } }
@@ -110,9 +110,19 @@ describe("terminal presentation: runs", () => {
       { id: "bash-4" },
     ])
     expect(result.zeroHeightBlockIndices).toEqual([1, 2, 3])
-    const kinds = (blocks: readonly FrontendOutputBlock[]) => rows(blocks).map((row) => row.kind)
-    expect(kinds([tool("Edit", 1), event, tool("bash", 3)])).toEqual(["tool", "system", "toolRun"])
-    expect(kinds([text("started", 1), event, tool("bash", 3)])).toEqual(["text", "system", "toolRun"])
+    for (const boundary of [tool("Edit", 1), text("started", 1)]) {
+      const followUp = terminalTranscript([boundary, event, ended, tool("bash", 4)], false)
+      expect(followUp.timelineBlocks).toMatchObject([boundary, { kind: "toolRun", children: [
+        { disclosureId: "system:watch:p:42" }, { disclosureId: "system:watch:p:end" }, { id: "bash-4" },
+      ] }])
+      expect(followUp.timelineBlockIndices).toEqual([0, 1])
+      expect(followUp.zeroHeightBlockIndices).toEqual([2, 3])
+    }
+    expect(rows([event, text("done", 3), ended])).toMatchObject([
+      { kind: "toolRun", closed: true, children: [{ id: event.id }] },
+      { kind: "text" },
+      { kind: "toolRun", closed: false, children: [{ id: ended.id }] },
+    ])
   })
 
   it("groups a papercut row with the shell calls around it", () => {
