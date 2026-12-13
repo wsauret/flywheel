@@ -8,7 +8,7 @@ Use --adapter PATH for a project executable or Python script. From the caller's
 working directory it receives REQUEST_PATH RESPONSE_PATH (UTF-8 JSON) and owns auth.
   {action: plan} -> {identity, seed: {component: text, ...}, development: [task, ...],
     heldout: [task, ...], estimatedUsd?: number}. Plan must not spend.
-  {action: evaluate, task, candidate} -> {score: 0..1, feedback: string, ...metrics}
+  {action: evaluate, task, candidate} -> {score: 0..1, feedback: string, disputed?: bool, ...metrics}
   {action: reflect, prompt} -> {text: string, ...metrics}
 Both live requests include identity, model, effort and an empty absolute directory.
 Reject identity drift. Exit nonzero on errors. Metrics: durationMs, estimatedUsd,
@@ -32,6 +32,7 @@ from statistics import mean
 import gepa
 from gepa.core.adapter import EvaluationBatch
 from gepa.strategies.instruction_proposal import InstructionProposalSignature
+from gepa.strategies.proposal_sampling import ProposalTask
 
 METRICS = ('durationMs', 'estimatedUsd', 'billedUsd', 'tokens')
 
@@ -62,6 +63,9 @@ def text(value):
 
 
 def validate(plan):
+    for flag in ('verifyControlAlarms', 'controlAlarms'):
+        if flag in plan and not isinstance(plan[flag], bool):
+            raise ValueError(f'Expected a boolean {flag} flag')
     seed = plan['seed']
     if not text(plan['identity']) or not isinstance(seed, dict) or not seed or not all(
         text(key) and text(value) for key, value in seed.items()
@@ -97,11 +101,66 @@ def calibration(plan, trials):
         report['reason'] = ('Headroom does not exceed repeat noise.' if headroom <= noise
                             else 'Headroom is below the minimum gain.')
         report['nextStep'] = 'Use harder development cases with reproducible misses before another search.'
-    return report, [float((a + b) / 2) for a, b in pairs]
+    return report, pairs
+
+
+class Target:
+    """One potential proxy. Only distinct full evaluations contribute rank evidence."""
+
+    def __init__(self, task, a, b):
+        self.task = task
+        self.best = (a + b) / 2
+        self.noise = abs(a - b)
+        self.reason = 'active'
+        if max(a, b) == 1:
+            self.reason = 'ceiling'
+        elif self.room <= 0:
+            self.reason = 'unstable'
+        self.stalls = 0
+        self.pairs = self.inversions = 0
+        self.retired_at = None
+
+    @property
+    def room(self):
+        return 1 - self.best - self.noise
+
+    def compare(self, delta, gain):
+        if abs(delta) > self.noise:
+            self.pairs += 1
+            self.inversions += int(delta * gain < 0)
+
+    def update(self, candidate, score):
+        self.best = max(self.best, score)
+        if self.reason != 'active':
+            return
+        # One complementary child can trade off other tasks. Do not remove
+        # those targets on a single inferred reversal.
+        if self.pairs >= 2 and 2 * self.inversions > self.pairs:
+            self.reason = 'rank inversion'
+            self.retired_at = dict(candidate=candidate, pairs=self.pairs, inversions=self.inversions)
+        elif self.room <= 0:
+            self.reason = 'solved'
+
+    def report(self):
+        return dict(task=self.task, reason=self.reason, retiredAt=self.retired_at,
+                    room=max(0, float(self.room)), noise=float(self.noise),
+                    stalls=self.stalls, pairs=self.pairs, inversions=self.inversions, sparse=self.pairs < 2,
+                    tau=(self.pairs - 2 * self.inversions) / self.pairs if self.pairs else None)
 
 
 class ReflectionFailed(BaseException):
     """Escape GEPA's catch-and-retry of ordinary reflection exceptions."""
+
+
+class Disputed(BaseException):
+    """Unwind the entire evaluation before GEPA can use or retry the grade."""
+
+
+def disputed(plan, row):
+    flag = row.get('disputed', False)
+    if not isinstance(flag, bool):
+        raise ValueError('Expected a boolean disputed flag')
+    return flag or (plan.get('verifyControlAlarms', False) and row['controlAlarms'] > 0)
 
 
 class Search:
@@ -112,18 +171,96 @@ class Search:
         self.root = root
         self.invoke = invoke
         self.calls = []
+        self.screens = []
+        self.targets = []
+        self.full_scores = []
+        self.distinct = {}
+        self.stop_reason = None
 
     def log(self, message):
         # GEPA's default logger prints private candidate text to stdout.
         pass
 
+    def sample_tasks(self, state, candidate_selector, batch_sampler, trainset):
+        if not self.active:
+            return []
+        parent = candidate_selector.select_candidate_idx(state)
+        ids = [max(self.active, key=lambda i: self.targets[i].room)]
+        return [ProposalTask(parent, state.program_candidates[parent], ids, trainset.fetch(ids))]
+
+    def record_screen(self, trace, child):
+        target = self.targets[trace['subsample_ids'][0]]
+        parent = trace['selected_program_candidate']
+        screen = dict(task=target.task, parent=parent, child=child, room=float(target.room))
+        if 'new_subsample_scores' not in trace:
+            # A perfect parent skips reflection and GEPA omits both scores.
+            screen['before'] = self.calls[-1]['score']
+            outcome = 'skipped'
+        else:
+            screen.update(before=trace['subsample_scores'][0], after=trace['new_subsample_scores'][0])
+            outcome = 'rejected'
+        if child is not None:
+            gain = self.full_scores[child] - self.full_scores[parent]
+            screen['gain'] = float(gain)
+            outcome = 'gain' if gain > self.noise else 'no gain'
+            if gain < -self.noise:
+                outcome = 'inversion'
+                target.reason = 'screen inversion'
+        target.stalls = 0 if outcome == 'gain' else target.stalls + 1
+        if target.stalls == 2 and target.reason == 'active':
+            target.reason = 'stalled'
+        self.screens.append(dict(screen, result=outcome))
+
+    def record_full(self, candidate, scores):
+        quality = mean(scores)
+        self.full_scores.append(quality)
+        prompt = tuple(sorted(candidate.items()))
+        if prompt in self.distinct:
+            return
+        for prior_quality, prior_scores in self.distinct.values():
+            gain = quality - prior_quality
+            if abs(gain) > self.noise:
+                for target, new, old in zip(self.targets, scores, prior_scores, strict=True):
+                    target.compare(new - old, gain)
+        self.distinct[prompt] = quality, scores
+
+    def record_iteration(self, state):
+        trace = state.full_program_trace[-1]
+        child = trace.get('new_program_idx')
+        if child is not None:
+            subscores = state.prog_candidate_val_subscores[child]
+            scores = [Fraction(str(subscores[i])) for i in range(len(self.targets))]
+            self.record_full(state.program_candidates[child], scores)
+        if 'selected_program_candidate' in trace:
+            self.record_screen(trace, child)
+        if child is not None:
+            for target, score in zip(self.targets, scores, strict=True):
+                target.update(child, score)
+
     def stop(self, state):
-        if self.calibration_stopped or 1 in state.program_full_scores_val_set:
-            return True
+        if state.i >= 0:
+            self.record_iteration(state)
+        self.active = [i for i, target in enumerate(self.targets) if target.reason == 'active']
         # A mutation costs two examples and a reflection. GEPA 0.1.4 may instead
         # sample five examples with replacement for a merge once two children exist.
         proposal = 5 if len(state.program_candidates) >= 3 else 3
-        return len(self.calls) + proposal + len(self.plan['development']) > self.plan['searchCalls']
+        remaining = self.plan['searchCalls'] - len(self.calls)
+        # GEPA tries a pending merge before requesting another mutation. Two
+        # children can solve different cases without either solving the suite.
+        merge_due = (len(state.program_candidates) >= 3 and max(self.full_scores) < 1
+                     and 'new_program_idx' in state.full_program_trace[-1]
+                     and 'selected_program_candidate' in state.full_program_trace[-1])
+        if self.calibration_stopped:
+            self.stop_reason = 'calibration'
+        elif not self.active and not merge_due:
+            self.stop_reason = 'exhausted'
+        elif remaining < proposal + len(self.targets):
+            self.stop_reason = 'budget'
+        print(json.dumps(dict(active=len(self.active), screens=len(self.screens), full=len(self.full_scores),
+                              best=float(max(self.full_scores)), remaining=remaining,
+                              pairs=sum(t.pairs for t in self.targets),
+                              inversions=sum(t.inversions for t in self.targets))), flush=True)
+        return bool(self.stop_reason)
 
     def call(self, action, arm='search', **fields):
         index = len(self.calls) + 1
@@ -145,12 +282,16 @@ class Search:
             score = response['score']
             if not number(score) or score > 1 or not isinstance(response['feedback'], str):
                 raise ValueError('Invalid evaluation')
-            metrics.update(score=score, task=fields['task'])
-            if self.plan.get('controlAlarms'):
+            metrics['task'] = fields['task']
+            if self.plan.get('controlAlarms') or self.plan.get('verifyControlAlarms'):
                 alarms = response.get('controlAlarms')
                 if type(alarms) is not int or alarms < 0:
                     raise ValueError('Expected a nonnegative control alarm count')
                 metrics['controlAlarms'] = alarms
+            if disputed(self.plan, response):
+                self.calls.append(dict(arm=arm, action=action, disputed=True, **metrics))
+                raise Disputed
+            metrics['score'] = score
         else:
             raw = response['text']
             if not text(raw) or not text(InstructionProposalSignature.output_extractor(raw.strip())['new_instruction']):
@@ -172,8 +313,13 @@ class Search:
         tasks = batch * 2 if seed_batch else batch
         traces = [self.call('evaluate', task=task, candidate=candidate) for task in tasks]
         if seed_batch:
-            report, scores = calibration(self.plan, self.calls)
+            report, pairs = calibration(self.plan, self.calls)
             self.calibration_stopped = report['stopped']
+            self.targets = [Target(task, a, b) for task, (a, b) in zip(batch, pairs, strict=True)]
+            self.noise = mean(t.noise for t in self.targets)
+            baseline = [t.best for t in self.targets]
+            self.record_full(candidate, baseline)
+            scores = list(map(float, baseline))
             print(json.dumps({'calibration': report}), flush=True)
         else:
             scores = [t['score'] for t in traces]
@@ -188,11 +334,20 @@ class Search:
         }
 
     def run(self):
+        try:
+            self.optimize()
+        except Disputed:
+            self.stop_reason = 'disputed'
+        save(self.root / 'screening.json', dict(stop=self.stop_reason, screens=self.screens,
+                                               targets=[t.report() for t in self.targets]))
+        save(self.root / 'trials.json', self.calls)
+
+    def optimize(self):
         tasks = self.plan['development']
         try:
             result = gepa.optimize(
                 seed_candidate=self.plan['seed'], trainset=tasks, valset=tasks, adapter=self,
-                reflection_lm=self.reflect, reflection_minibatch_size=1, stop_callbacks=self.stop,
+                reflection_lm=self.reflect, sampling_strategy=self, stop_callbacks=self.stop,
                 candidate_selection_strategy='pareto', use_merge=True, merge_val_overlap_floor=1,
                 logger=self, reflection_prompt_template=(
                     'Improve this reusable prompt component for higher task quality:\n<curr_param>\n'
@@ -211,7 +366,6 @@ class Search:
                 for arm in ('baseline', 'finalist', 'finalist', 'baseline'):
                     candidate = self.plan['seed'] if arm == 'baseline' else result.best_candidate
                     self.call('evaluate', arm, task=task, candidate=candidate)
-        save(self.root / 'trials.json', self.calls)
 
 
 def improved(search):
@@ -231,14 +385,28 @@ def totals(rows):
 def replay(root, minimum):
     plan = load(root / 'plan.json')
     trials = load(root / 'trials.json')
+    threshold = plan['minDelta'] if minimum is None else minimum
+    decision = dict(confirmed=False, minDelta=threshold,
+                    reflection=totals([t for t in trials if t['action'] == 'reflect']),
+                    development=totals([t for t in trials if t['arm'] == 'search' and t['action'] == 'evaluate']))
+    if (root / 'screening.json').exists():
+        screening = load(root / 'screening.json')
+        decision.update({key: screening[key] for key in ('stop', 'screens', 'targets')})
+    for index, row in enumerate(trials, 1):
+        if row['action'] != 'evaluate' or not disputed(plan, row):
+            continue
+        phase = 'heldout' if row['arm'] != 'search' else 'search'
+        if index <= plan.get('calibrationCalls', 0):
+            phase = 'calibration'
+        for arm in ('baseline', 'finalist'):
+            decision[arm] = totals([t for t in trials if t['arm'] == arm])
+        return dict(decision, reason='Disputed grade needs independent verification before use.',
+                    dispute=dict(task=row['task'], phase=phase, arm=row['arm'], call=index,
+                                 evidence=f'{index:04d}/evidence'))
     candidates = load(root / 'candidates.json')
     scores = candidates['quality']
     best = candidates['best']
-    threshold = plan['minDelta'] if minimum is None else minimum
-    decision = dict(confirmed=False, minDelta=threshold, developmentBaseline=scores[0],
-                    developmentBest=scores[best], best=best,
-                    reflection=totals([t for t in trials if t['action'] == 'reflect']),
-                    development=totals([t for t in trials if t['arm'] == 'search' and t['action'] == 'evaluate']))
+    decision.update(developmentBaseline=scores[0], developmentBest=scores[best], best=best)
     if 'calibrationCalls' in plan:
         decision['calibration'], _ = calibration(plan, trials)
     if not improved(candidates):
@@ -324,7 +492,7 @@ def main(argv=None, *, invoke=external, default_results=None, default_model=None
                           calibrationCalls=plan['calibrationCalls'],
                           confirmationCalls=plan['confirmationCalls'], repeatsPerArm=2,
                           estimatedUsd=plan.get('estimatedUsd'), minDelta=plan['minDelta'],
-                          **{key: plan[key] for key in ('judge', 'limits') if key in plan}), indent=2), flush=True)
+                          **{key: plan[key] for key in ('judge', 'limits', 'verifyControlAlarms') if key in plan}), indent=2), flush=True)
     if args.action == 'plan':
         return
     results.mkdir(parents=True, exist_ok=True)

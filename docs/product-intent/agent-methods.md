@@ -164,7 +164,7 @@ Flywheel uses limited memory selectively for durable cross-session understanding
 
 ## PI-AGENT-163: Prompt optimization starts from a goal in chat
 
-Flywheel prepares and checks a project runner and scorer offline, then asks for approval of the evaluation, data use, and budget. It runs the original prompt twice per development example. If the maximum possible gain cannot beat repeat variation or reach the agreed minimum, Flywheel stops before search and suggests harder examples. Otherwise it compares any improved finalist with the original on reserved examples. It reports quality, cost, latency, and repeat variation separately and leaves the prompt unchanged for review.
+Flywheel checks the runner and scorer offline and asks for approval of the evaluation, data use, and budget. Two baseline passes identify repeatable misses. Search requires room to beat variation and reach the minimum gain. Flywheel stops for independent verification before using disputed grades. It checks case rankings against full development results and retires misleading or stalled cases. If no useful targets remain, search stops. Only a distinct improvement reaches reserved confirmation. Flywheel reports quality, cost, latency, and repeat variation separately and leaves the prompt unchanged for review.
 
 ## PI-AGENT-012: Experiment loops start from an approved charter
 

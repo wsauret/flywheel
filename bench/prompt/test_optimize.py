@@ -140,6 +140,49 @@ class SearchTest(unittest.TestCase):
         self.assertFalse(decision['confirmed'])
         self.assertEqual(optimize.main(['replay', str(next(self.root.iterdir()))]), decision)
 
+    def test_dispute_stops_before_another_call_and_replays_partial_costs(self):
+        for call, phase, arm in [(2, 'calibration', 'development'), (7, 'search', 'development'),
+                                 (20, 'heldout', 'finalist')]:
+            with self.subTest(phase=phase):
+                self.calls.clear()
+                self.plan['verifyControlAlarms'] = phase == 'search'
+                self.scores = iter([0, .75, .75, .5] * 2)
+
+                def respond(request, directory, adapter):
+                    result = self.respond(request, directory, adapter)
+                    if request['action'] == 'evaluate':
+                        result['controlAlarms'] = int(len(self.calls) == call)
+                        if len(self.calls) == call:
+                            result['feedback'] = 'private disputed finding'
+                            if phase != 'search':
+                                result['disputed'] = True
+                    return result
+
+                with patch.object(optimize, 'native', respond), redirect_stdout(StringIO()) as output:
+                    decision = self.run_search()
+                self.assertEqual(len(self.calls), call)
+                self.assertNotIn('private disputed finding', output.getvalue())
+                self.assertFalse(decision['confirmed'])
+                self.assertIn('independent', decision['reason'])
+                dispute = decision['dispute']
+                self.assertEqual(dispute['task'], self.calls[-1]['task'])
+                self.assertEqual(dispute['phase'], phase)
+                self.assertEqual(dispute['call'], call)
+                root = Path(self.calls[-1]['directory']).parents[1]
+                self.assertEqual(root / dispute['evidence'], Path(self.calls[-1]['directory']))
+                count = 1 if arm == 'finalist' else call
+                self.assertEqual(decision[arm]['durationMs'], 10 * count)
+                self.assertEqual(decision[arm]['estimatedUsd'], .25 * count)
+                with patch.object(optimize, 'native', side_effect=AssertionError):
+                    self.assertEqual(optimize.main(['replay', str(root)]), decision)
+
+    def test_invalid_dispute_is_not_a_grade(self):
+        def respond(request, directory, adapter):
+            return dict(self.respond(request, directory, adapter), disputed='false')
+        with patch.object(optimize, 'native', respond), self.assertRaisesRegex(ValueError, 'disputed'):
+            self.run_search()
+        self.assertEqual(len(self.calls), 1)
+
     def test_calibration_stops_at_noise_and_replays_without_spend(self):
         # Opposite changes cancel in the pass means, not in the paired differences.
         self.seed_scores = iter([.7, .9, .7, .9, .7, .9])
@@ -188,6 +231,52 @@ class SearchTest(unittest.TestCase):
         self.assertLessEqual(len(self.calls), 19)
         self.assertFalse(any(r.get('task') in self.plan['heldout'] for r in self.calls))
 
+    def test_only_repeatable_misses_screen_and_two_stalls_exhaust_search(self):
+        self.seed_scores = iter([1, .2, 0, 1, .2, .9, 1, .2])
+        self.reflection = 'unchanged quality'
+        decision = self.run_search()
+        self.assertEqual([r.get('task') for r in self.calls[6:]], ['b', 'b', None, 'b'])
+        self.assertEqual([s['result'] for s in decision['screens']], ['skipped', 'rejected'])
+        self.assertEqual([t['reason'] for t in decision['targets']], ['ceiling', 'stalled', 'unstable'])
+        self.assertEqual(decision['stop'], 'exhausted')
+        with patch.object(optimize, 'native', side_effect=AssertionError):
+            self.assertEqual(optimize.main(['replay', str(next(self.root.iterdir()))]), decision)
+
+    def test_screen_win_full_loss_retires_even_when_full_task_scores_tie(self):
+        self.seed_scores = iter([0, 1, 1] * 2)
+
+        def respond(request, directory, adapter):
+            result = self.respond(request, directory, adapter)
+            if request.get('task') in self.plan['development'] and len(self.calls) > 9:
+                result['score'] = 0
+            return result
+
+        with patch.object(optimize, 'native', respond):
+            decision = self.run_search()
+        self.assertEqual([r.get('task') for r in self.calls[6:]], ['a', None, 'a', 'a', 'b', 'c'])
+        self.assertEqual(decision['screens'][0]['result'], 'inversion')
+        self.assertEqual(decision['targets'][0]['reason'], 'screen inversion')
+        self.assertIsNone(decision['targets'][0]['tau'])
+        self.assertFalse(decision['confirmed'])
+
+    def test_solved_target_is_not_repeated_and_gain_reaches_confirmation(self):
+        self.seed_scores = iter([1, 0, 1] * 2)
+        self.scores = iter([0, .5, .5, 0] * 2)
+
+        def respond(request, directory, adapter):
+            result = self.respond(request, directory, adapter)
+            if request.get('task') in self.plan['development'] and request['candidate'] != self.plan['seed']:
+                result['score'] = 1 if request['task'] != 'a' else .9
+            return result
+
+        with patch.object(optimize, 'native', respond):
+            decision = self.run_search()
+        self.assertEqual(len(self.calls), 12 + 8)
+        self.assertEqual(decision['targets'][1]['reason'], 'solved')
+        self.assertEqual(decision['targets'][0]['pairs'], 1)
+        self.assertTrue(decision['targets'][0]['sparse'])
+        self.assertTrue(decision['confirmed'])
+
     def test_reflection_failure_is_terminal(self):
         self.reflection = None
         with self.assertRaisesRegex(RuntimeError, 'reflection failed'):
@@ -204,9 +293,9 @@ class SearchTest(unittest.TestCase):
         self.plan['seed'] = dict(role='r0', method='m0')
         quality = {
             ('r0', 'm0'): [.3, .4, 0],
-            ('r1', 'm0'): [.1, 0, .9],
-            ('r0', 'm1'): [.9, .1, 0],
-            ('r1', 'm1'): [.9, .4, .9],
+            ('r1', 'm0'): [.1, 0, 1],
+            ('r0', 'm1'): [1, .1, 0],
+            ('r1', 'm1'): [1, .4, 1],
         }
 
         def complementary(request, directory, adapter):
@@ -219,11 +308,18 @@ class SearchTest(unittest.TestCase):
             return result
 
         with patch.object(optimize, 'native', complementary):
-            optimize.main(['run', '--approve-spend', '--search-calls', '26'])
+            decision = optimize.main(['run', '--approve-spend', '--search-calls', '26'])
         search = optimize.load(next(self.root.iterdir()) / 'candidates.json')
         self.assertEqual(set(search['parents'][search['best']]), {1, 2})
         self.assertEqual(search['candidates'][search['best']], dict(role='r1', method='m1'))
         self.assertLessEqual(sum(r.get('task') not in self.plan['heldout'] for r in self.calls), 26)
+        self.assertEqual([s['task'] for s in decision['screens']], ['c', 'a'])
+        target = decision['targets'][1]
+        self.assertEqual(target['reason'], 'rank inversion')
+        self.assertEqual(target['retiredAt'], dict(candidate=2, pairs=2, inversions=2))
+        self.assertEqual(target['pairs'], 4)
+        self.assertEqual(target['inversions'], 2)
+        self.assertEqual(target['tau'], 0)
 
     def test_no_spend_on_plan_missing_approval_bad_split_or_small_budget(self):
         with redirect_stdout(StringIO()) as output:

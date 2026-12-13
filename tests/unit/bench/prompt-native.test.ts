@@ -62,7 +62,7 @@ it("replaces only the reviewer role and preserves the composed review method and
   const body = parseFrontmatter(source)!.body;
   const { seed, overlay } = await promptSource(catalog, reviewer);
   const planned = await execute({ action: "plan", persona: reviewer }, new AbortController().signal);
-  expect(planned).toMatchObject({ seed: { role: body }, judge });
+  expect(planned).toMatchObject({ seed: { role: body }, judge, verifyControlAlarms: true });
   if (!("seed" in planned)) throw new Error("Expected a prompt plan");
   expect(seed).toEqual(planned.seed);
   const role = "Inspect the changes.\n\nTrace the effects.";
@@ -104,18 +104,21 @@ it("scores defects and control alarms and shares only sanitized development exce
     ...unavailableJudgeAccounting("offline"), billedUsd: { kind: "observed" as const, value: 0 },
     tokens: { kind: "observed" as const, value: 80 },
   };
+  const tasks = await createBenchmarkCatalog(process.cwd()).reviewTasks(reviewer);
   for (const { task, severe, expected } of [
-    { task: "review-d3b56fe648a6", severe: 1, expected: { score: 0.5, controlAlarms: 0 } },
-    { task: "review-1ff708943813", severe: 0, expected: { score: 1, controlAlarms: 0 } },
-    { task: "review-1ff708943813", severe: 2, expected: { score: 0, controlAlarms: 2 } },
+    { task: "review-d3b56fe648a6", severe: 1, expected: { score: 0.5, controlAlarms: 0, disputed: true } },
+    { task: "review-1d58fd43e2cf", severe: 3, expected: { score: 1, controlAlarms: 0, disputed: false } },
+    { task: "review-8ce5ee0b193c", severe: 0, expected: { score: 1, controlAlarms: 0, disputed: false } },
+    { task: "review-1ff708943813", severe: 0, expected: { score: 1, controlAlarms: 0, disputed: false } },
+    { task: "review-1ff708943813", severe: 2, expected: { score: 0, controlAlarms: 2, disputed: true } },
     { task: "review-1ff708943813", severe: undefined, expected: null },
   ]) {
-    const catalog = promptCatalog(temporaryDirectory("review-score-"));
+    const catalog = { ...promptCatalog(temporaryDirectory("review-score-")), reviewTasks: async () => tasks };
     const plan = await planPersonaBenchmark({ persona: reviewer, variants: [], operation: "run", taskIds: [task] }, catalog);
     const fixture = plan.tasks[0]!;
     if (!("fixtureDir" in fixture)) throw new Error("Expected a review fixture");
     const labels = fixture.manifest.defects.map(defect => defect.id);
-    const text = JSON.stringify({ caught: labels.slice(0, 1), uncertain: labels.slice(1), unsupported_finding_count: 2, unsupported_severe_finding_count: severe });
+    const text = JSON.stringify({ caught: labels.slice(0, 1), uncertain: labels.slice(1), unsupported_finding_count: 3, unsupported_severe_finding_count: severe });
     await runPersonaBenchmark(plan, {
       ...benchmarkDeps(runtime, process.cwd(), []), catalog, judge,
       createJudge: async () => ({ complete: async () => ({ text, accounting }) }),
@@ -131,10 +134,11 @@ it("scores defects and control alarms and shares only sanitized development exce
     });
     expect(result.durationMs).toBeGreaterThanOrEqual(30);
     expect(result.feedback).not.toContain(process.cwd());
-    if (labels.length) expect(result.feedback).not.toContain("index.ts");
+    if (expected.disputed || task === "review-8ce5ee0b193c") expect(result.feedback).not.toContain("index.ts");
     else expect(result.feedback).toContain("index.ts");
     for (const label of labels) expect(result.feedback).not.toContain(label);
-    if (labels.length) expect(result.feedback).toContain("1 uncertain");
+    if (labels.length > 1) expect(result.feedback).toContain("1 uncertain");
+    expect(result.feedback).not.toContain("unsupported findings");
   }
 });
 

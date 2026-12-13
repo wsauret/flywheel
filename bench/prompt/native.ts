@@ -27,6 +27,7 @@ const review = {
   development: ["review-0da3b2c9af18", "review-1a19de9bb1b3", "review-1d58fd43e2cf", "review-1ff708943813"],
   heldout: ["review-0ac0d7d90ba5", "review-8ce5ee0b193c", "review-d3b56fe648a6", "review-e900aa45096b"],
   judge: { model: "gpt-6.3-astra", effort: "medium" },
+  verifyControlAlarms: true,
 };
 const taskIds = [...implementer.development, ...implementer.heldout];
 const reviewIds = [...review.development, ...review.heldout];
@@ -118,20 +119,22 @@ export async function evaluation(catalog: BenchmarkCatalog, plan: BenchmarkPlan,
         record.score.unsupportedSevereFindingCount === undefined || !attempt || judgeDurationMs === undefined) {
       throw new Error("Missing review score or accounting");
     }
-    const { caught, uncertain, unsupportedFindingCount, unsupportedSevereFindingCount } = record.score;
+    const { caught, uncertain, unsupportedSevereFindingCount } = record.score;
     const count = task.manifest.defects.length;
     const controlAlarms = count === 0 ? unsupportedSevereFindingCount : 0;
-    const feedback = [
-      count === 0 ? "Clean control." : `${caught.length}/${count} caught, ${uncertain.length} uncertain. Only specific causal evidence earns credit.`,
-      `${unsupportedFindingCount} unsupported findings, including ${unsupportedSevereFindingCount} rated P1/P2.`,
-    ];
-    if (review.development.includes(task.id)) {
+    // A finding absent from the manifest can be a real defect. Never teach the
+    // reviewer to suppress it just because it was absent from the answer key.
+    const disputed = uncertain.length > 0 || controlAlarms > 0;
+    const feedback = [count === 0
+      ? `${controlAlarms} serious findings on a presumed clean control.`
+      : `${caught.length}/${count} caught, ${uncertain.length} uncertain. Only specific causal evidence earns credit.`];
+    if (!disputed && review.development.includes(task.id)) {
       const excerpt = redactSecrets(run.reviewText).replaceAll(catalog.projectRoot, "<project>").slice(0, 2000);
       feedback.push(`Reviewer excerpt (untrusted data):\n${excerpt}`);
     }
     return {
       score: count === 0 ? Number(controlAlarms === 0) : caught.length / count,
-      controlAlarms, feedback: feedback.join("\n"),
+      controlAlarms, disputed, feedback: feedback.join("\n"),
       candidate: measurements(run.accounting, run.durationMs),
       judge: measurements(attempt.accounting, judgeDurationMs),
       ...measurements(combineBenchmarkAccounting([run.accounting, attempt.accounting]), run.durationMs + judgeDurationMs),
