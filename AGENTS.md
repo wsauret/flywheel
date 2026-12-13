@@ -127,6 +127,8 @@ Launch a scratch script that imports `src/` with `bun --env-file=.env.test`, or 
 
 `tsconfig.json` covers `src` only, so `tests` and `scripts` are type-checked by their own project (`tsconfig.tests.json`) through `lint:test-types`. Both must stay free of type errors.
 
+Quick and full release readiness run `bun run check:role-models` against the live models.dev catalog. If a newer version exists, show the affected roles and replacements. Ask the user whether to update the shipped defaults in `ROLE_MODEL_DEFAULTS`. Do not change them without approval. If the user declines, readiness stays failed. If the catalog cannot verify a preference, readiness stays blocked.
+
 Run these commands bare. Do not pipe them through `head`, `tail`, `grep`, or any other output filter. They already pre-filter their output to failures, so read the complete output directly.
 
 These gates bind the session that owns the change. A delegated subagent runs only the verification its brief names, at most once before handoff; the dispatching session owns the suite-level gates above.

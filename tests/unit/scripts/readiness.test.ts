@@ -160,7 +160,7 @@ describe("readiness orchestration", () => {
       ["git", "status", "--porcelain=v1", "--untracked-files=all"],
       [BUN, "run", "check:commits", "--upstream", "--head", "HEAD"],
       ...ENGINE_BUMP_READS, ...ANTIGRAVITY_BUMP_READS,
-      [BUN, "install", "--frozen-lockfile", "--dry-run"], [BUN, "run", "check:claude-engine"], [BUN, "run", "check:antigravity-engine"], [BUN, "run", "lint"], [BUN, "run", "check:boundaries"], [BUN, "run", "scripts/build-native-addon.ts", "--crate=ripgrep", "--verify"], [BUN, "run", "test"], [BUN, "run", "test:integration:no-api"],
+      [BUN, "install", "--frozen-lockfile", "--dry-run"], [BUN, "run", "check:claude-engine"], [BUN, "run", "check:antigravity-engine"], [BUN, "run", "check:role-models"], [BUN, "run", "lint"], [BUN, "run", "check:boundaries"], [BUN, "run", "scripts/build-native-addon.ts", "--crate=ripgrep", "--verify"], [BUN, "run", "test"], [BUN, "run", "test:integration:no-api"],
       [BUN, "run", "build:tokenizer"],
       ["git", "show", "HEAD:crates/tokenizer/tokenizer-prebuilt.json"],
       ["git", "checkout", "--", "crates/tokenizer"],
@@ -194,7 +194,7 @@ describe("readiness orchestration", () => {
     expect(commands).toEqual([
       ["git", "status", "--porcelain=v1", "--untracked-files=all"], [BUN, "run", "check:commits", "--upstream", "--head", "HEAD"],
       ...ENGINE_BUMP_READS, ...ANTIGRAVITY_BUMP_READS,
-      [BUN, "install", "--frozen-lockfile", "--dry-run"], [BUN, "run", "check:claude-engine"], [BUN, "run", "check:antigravity-engine"], [BUN, "run", "lint"], [BUN, "run", "check:boundaries"], [BUN, "run", "scripts/build-native-addon.ts", "--crate=ripgrep", "--verify"], [BUN, "run", "test"], [BUN, "run", "test:integration:no-api"],
+      [BUN, "install", "--frozen-lockfile", "--dry-run"], [BUN, "run", "check:claude-engine"], [BUN, "run", "check:antigravity-engine"], [BUN, "run", "check:role-models"], [BUN, "run", "lint"], [BUN, "run", "check:boundaries"], [BUN, "run", "scripts/build-native-addon.ts", "--crate=ripgrep", "--verify"], [BUN, "run", "test"], [BUN, "run", "test:integration:no-api"],
       [BUN, "run", "build:tokenizer"],
       ["git", "show", "HEAD:crates/tokenizer/tokenizer-prebuilt.json"],
       ["git", "checkout", "--", "crates/tokenizer"],
@@ -309,6 +309,19 @@ describe("readiness orchestration", () => {
     } });
     expect(permission.outcome.checks.some(({ status, detail }) => status === "blocked" && detail.includes("permission denied while trying to connect"))).toBe(true);
     expect(permission.outcome.checks.at(-2)?.detail).not.toContain("start Docker Desktop");
+  });
+
+  test("quick readiness preserves the role model verdict and update instructions", () => {
+    for (const [exitCode, status] of [[1, "fail"], [3, "blocked"]] as const) {
+      const detail = exitCode === 1 ? "Ask the user before updating defaults." : "Catalog unavailable";
+      const { outcome } = orchestrate("win32", "x64", {
+        run: (command) => command.includes("check:role-models")
+          ? { exitCode, stdout: `role models: ${detail}`, stderr: "" }
+          : { exitCode: 0, stdout: "", stderr: "" },
+      }, { quick: true });
+      expect(outcome.exitCode).toBe(1);
+      expect(outcome.checks).toContainEqual({ name: "Role model freshness", status, detail });
+    }
   });
 
   test("reports the Antigravity CLI pin's freshness with the same verdicts", () => {

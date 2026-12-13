@@ -296,7 +296,7 @@ export function runReadiness(options: ReadinessOptions, dependencies: ReadinessD
     if (diagnostic.exitCode !== 0) { record(name, "blocked", dockerFailureDetail(diagnostic)); return; }
     settle(name, runCandidateContainer(docker, (candidate) => antigravityFakeHostContainerCommand({ dockerPlatform: target.dockerPlatform, bunVersion: options.bunVersion, candidate })));
   };
-  /** Records one engine's freshness from its check command, which states its verdict on stdout after `label: `. */
+  /** Records a freshness check's verdict from stdout after `label: `. */
   const freshness = (name: string, script: string, label: string) => {
     const result = dependencies.run([bun, "run", script]);
     // `bun run` echoes the command on stderr.
@@ -333,6 +333,7 @@ export function runReadiness(options: ReadinessOptions, dependencies: ReadinessD
   run("dependencies", [bun, "install", "--frozen-lockfile", "--dry-run"]);
   freshness("Claude engine freshness", "check:claude-engine", "claude engine");
   freshness("Antigravity engine freshness", "check:antigravity-engine", "antigravity engine");
+  freshness("Role model freshness", "check:role-models", "role models");
   run("lint", [bun, "run", "lint"]);
   run("boundaries", [bun, "run", "check:boundaries"]);
   run("tracked ripgrep prebuilts", [bun, "run", "scripts/build-native-addon.ts", "--crate=ripgrep", "--verify"]);
