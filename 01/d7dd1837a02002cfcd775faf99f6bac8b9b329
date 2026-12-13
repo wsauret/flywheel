@@ -1,0 +1,26 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 115,127,131
+src/tui/transcript/output-blocks/system-block.tsx
+  h_4b47e9e4a8b456 139-141,143,145-146
+src/tui/transcript/output-blocks/tools/tool-run-block.tsx
+  h_4b47e9e4a8b456 47,51,55-64
+src/tui/transcript/output-blocks/visible-output-blocks.ts
+  h_4b47e9e4a8b456 15-16,40-41,43-45,140-143
+tests/unit/tui/transcript/output-blocks/system-block.test.ts
+  h_4b47e9e4a8b456 7,111-116,118-123
+tests/unit/tui/transcript/output-blocks/tools/tool-run-block.test.ts
+  h_4b47e9e4a8b456 4,6,110-202,467,469,473-474,481,484,487-489,491-492,498-504
+tests/unit/tui/transcript/output-window/output-window.test.tsx
+  h_4b47e9e4a8b456 190-191,241-263
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "01d7dd1837a02002cfcd775faf99f6bac8b9b329",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
