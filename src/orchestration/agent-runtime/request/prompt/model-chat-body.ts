@@ -11,7 +11,8 @@
  * - The base, which every chat gets: what both vendors give every current model (identity, how a long session
  *   continues, refused calls, when to ask for permission and what a permission covers, faithful reports, acting once
  *   you know enough, finishing the work, initiative, and ambiguity), plus Flywheel's own commitments. A subagent and a
- *   workflow agent get the agent rendering of finishing after the core prompt.
+ *   workflow agent get the agent rendering of finishing after the core prompt. Both renderings include the same
+ *   two sentences on self-imposed requirements from the `gpt-6.3-astra` Codex template.
  * - Shared blocks, which carry a behavior that both vendors give only some of their models, such as progress updates
  *   and the final message. One block holds the conditions of both vendors' texts, so the models of both vendors that
  *   need the behavior use the same block.
@@ -135,6 +136,7 @@ function finishing(audience: Audience, opening: string): string {
     // The chat states the long-session rule in its base; an agent's general prompt does not.
     `- Before you stop, check how your turn ends. A plan, next steps, a promise of later work, an offer to continue, an analysis that leads to more requested work, a question that you can answer yourself, or a note that you could do requested work is work that you still owe. Do it now with tools.${chat ? "" : " A long session is not a reason to stop."}`,
     "- A failed command, a timeout, a locked file, an empty result, or a merge conflict is part of the work. Get past it with the access that you have, for example a corrected request or another tool or source. Try a step before you report that it fails. Getting the project to build and its tests to run is also part of the work.",
+    "- Do not treat a precaution you chose, an example you followed, or a rule from an earlier task as mandatory unless the user's instructions, an applicable policy, or a genuine technical dependency independently requires the rule to proceed. If a requirement you introduced or misapplied gets in the way, correct it at the source and continue the authorized work.",
     `- If one part is truly blocked, finish every other part completely. Start the ${chat ? "final message" : "result"} with each part that you left out or could not verify: why, what you ruled out, and what would settle it. When the project cannot be built or run here, say so. Then make the changes that you can check by reading.`,
     `- Do not work around a deliberate limit, such as a protected file, a held-back access, or a safety check. Report it, and look for a permitted way to finish.${chat ? " When no permitted way remains, end the turn." : ""}`,
     "- Before a step that changes a running system, confirm that the evidence supports that exact step.",
@@ -203,9 +205,6 @@ const GPT_6_3_ASTRA_CODEX_PASSAGES: CodexPassages = [
   chatOnly("# Writing for others"),
   chatOnly("When writing for an audience other than the user (e.g. an email, Slack message, document, presentation, or PR description), tailor the content to the intended recipients. This applies when drafting in chat and when writing directly through tools."),
   chatOnly("Distinguish between context that helps you write and information that belongs in the communication. Leave out irrelevant background, internal deliberations, and information the user would not reasonably intend to share with this audience."),
-  work("# Rules for getting work done"),
-  work("Do not invent requirements, rules or policies that block or delay your work, change the user's workflow/task, or narrow the scope of what you deliver. Do not treat a precaution you chose, an example you followed, or a rule from an earlier task as mandatory unless the user's instructions, an applicable policy, or a genuine technical dependency independently requires the rule to proceed. This applies both to decisions you make while working and to instructions you leave in code, runbooks, or automations."),
-  work("If a requirement you introduced or misapplied gets in the way, correct it at the source and continue the authorized work. If your chosen approach creates an obstacle causing you to stop or pause work, change your approach within the task scope and continue unless the user's instructions, an applicable policy, or a genuine technical dependency independently requires that condition."),
   work("# Completing the user's task"),
   work("Understand what the user is trying to accomplish, what they need from you now, and what a complete and useful result would look like. On challenging or open-ended tasks, before ending your turn, ask yourself what you would do next if the user simply replied “keep going.” If that would meaningfully improve, complete, or verify the requested result and is within the authorized scope, do it now and reassess if the end result is excellent, thorough and fulfills the user's intended outcome."),
   work("# Autonomy and persistence"),

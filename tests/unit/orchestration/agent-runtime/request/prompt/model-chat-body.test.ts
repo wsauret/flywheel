@@ -63,7 +63,7 @@ const BLOCK_MARKERS = {
   "quiet-caveats": "# Caveats",
   "model-limits": "speed up AI development",
   "tool-call-size": "# Tool call size",
-  "gpt-6.3-codex": "Do not invent requirements, rules or policies",
+  "gpt-6.3-codex": "When progress stalls, reconsider your assumptions",
   "gpt-6.2-codex": "Bias towards action, as long as it progresses",
   "gpt-6.1-codex": "Lead with the outcome and then develop",
   "gpt-6-codex": "Give each paragraph one main point",
@@ -89,9 +89,12 @@ interface CodexLedger {
   readonly edits: ReadonlyMap<number, CodexEdits>;
 }
 
+// The base takes sentence two of line 43 and sentence one of line 45 instead of the model-specific section.
+const SHARED_FINISHING_RULE = "Do not treat a precaution you chose, an example you followed, or a rule from an earlier task as mandatory unless the user's instructions, an applicable policy, or a genuine technical dependency independently requires the rule to proceed. If a requirement you introduced or misapplied gets in the way, correct it at the source and continue the authorized work.";
+
 const GPT_6_3_ASTRA_LEDGER: CodexLedger = {
-  chat: [[21, 23], [27, 45], [57, 57], [61, 61], [65, 65], [71, 71], [75, 75]],
-  agent: [[41, 45], [57, 57], [61, 61], [65, 65], [71, 71]],
+  chat: [[21, 23], [27, 39], [57, 57], [61, 61], [65, 65], [71, 71], [75, 75]],
+  agent: [[57, 57], [61, 61], [65, 65], [71, 71]],
   edits: new Map([
     // The shared progress and first-call rules already cover tool use. Flywheel waits for events instead of sleeping.
     [21, [["commentary update", "progress update"]]],
@@ -292,6 +295,12 @@ const FOLDED_MARKERS = [
 
 const occurrences = (text: string, phrase: string): number => text.split(phrase).length - 1;
 
+function expectSharedFinishingRule(text: string): void {
+  const finishing = text.split("# Finishing the work\n")[1]?.split("\n\n")[0];
+  expect(finishing?.split("\n")).toContain(`- ${SHARED_FINISHING_RULE}`);
+  for (const sentence of SHARED_FINISHING_RULE.split(". ")) expect(occurrences(text, sentence)).toBe(1);
+}
+
 const definitions = createProjectDefinitionRegistry({ projectRoot: promptRealmRoot, userDataRoot: promptRealmRoot, accountHome: promptRealmRoot, skillRoots: [], bundles: installedDefinitionBundles(), personaToolEntries: installedPersonaToolEntries() }).captureRevision();
 const modules = composeFirstPartyModules();
 const loadedConfig = loadConfig(undefined, {}, promptRealmRoot);
@@ -396,6 +405,7 @@ describe("chat body", () => {
     ];
     for (const [model, blocks] of expected) {
       const body = build(model, { tools: withFileTools });
+      expectSharedFinishingRule(body);
       expect(body).toStartWith("You are Flywheel's chat agent.");
       expect(blocksOf(body)).toEqual([...blocks]);
       const sections = BASE_SECTIONS.map((section) => body.indexOf(section));
@@ -465,6 +475,7 @@ describe("chat body", () => {
         expect(occurrences(text, "# Finishing the work")).toBe(agent ? 1 : 0);
         expect(parts.filter((part) => part.label !== "agent guidance")).toEqual(withoutGuidance.filter((part) => part.label !== "agent guidance"));
         if (agent) {
+          expectSharedFinishingRule(text);
           expect(parts.map((part) => part.label).slice(0, 2)).toEqual(["core system prompt", "agent guidance"]);
           expect(withoutGuidance[1]?.text).toStartWith("# Finishing the work");
           expect(blocksOf(withoutGuidance[1]?.text ?? "")).toEqual([]);
@@ -481,6 +492,8 @@ describe("chat body", () => {
     expect(guided.map(([model]) => model).toSorted()).toEqual([...CODEX_LEDGERS.keys()].toSorted());
     const has = (): boolean => true;
     const base = renderChatBody([], has, FLYWHEEL_CHAT_HOST);
+    const astra = templates.get("gpt-6.3-astra")!.split("\n");
+    expect(SHARED_FINISHING_RULE).toBe(`${astra[42]!.split(". ")[1]}. ${astra[44]!.split(". ")[0]}.`);
     for (const [model, guidance] of guided) {
       const ledger = CODEX_LEDGERS.get(model)!;
       const template = templates.get(model);
