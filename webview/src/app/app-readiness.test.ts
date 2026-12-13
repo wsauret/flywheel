@@ -134,7 +134,7 @@ test("App keeps the phone list, screen transform, filter and focus through offli
   } finally { mounted.dispose() }
 })
 
-test("App holds a known project's focused composer through runtime takeover", async () => {
+test("The phone can submit to a loaded chat without presence, but holds the draft without a provider", async () => {
   const mounted = fixture.mountAppReadiness({ phone: true, chat: true })
   try {
     await settle()
@@ -156,6 +156,10 @@ test("App holds a known project's focused composer through runtime takeover", as
     assert.equal(find(mounted, "pane")?.properties.inert, false)
     assert.equal(editor.ownerDocument.activeElement, editor)
     assert.equal(find(mounted, "composer-send"), send)
+    assert.notEqual(send.properties["aria-disabled"], true)
+    assert.equal(editor.properties.value, "Keep this draft")
+    mounted.publish("none")
+    await settle()
     assert.equal(send.properties["aria-disabled"], true)
     const click = send.properties.onClick
     if (typeof click === "function") click()
@@ -163,13 +167,26 @@ test("App holds a known project's focused composer through runtime takeover", as
     if (typeof keydown === "function") keydown({ key: "Enter", preventDefault() {}, isComposing: false })
     assert.equal(editor.properties.value, "Keep this draft")
     assert.deepEqual(mounted.sent(), [])
-    mounted.presence("live")
+    mounted.publish("usable")
     await settle()
     assert.notEqual(send.properties["aria-disabled"], true)
     if (typeof click === "function") click()
     await settle()
     assert.deepEqual(mounted.sent(), ["Keep this draft"])
     assert.equal(editor.properties.value, "")
+    mounted.presence("dormant")
+    mounted.health({ kind: "faulted", since: 1 })
+    if (typeof input === "function") input({ currentTarget: { value: "Next", selectionStart: 4, style: {}, scrollHeight: 20 } })
+    if (typeof keydown === "function") keydown({ key: "Enter", preventDefault() {}, isComposing: false })
+    await settle()
+    assert.deepEqual(mounted.sent(), ["Keep this draft", "Next"])
+    assert.equal(editor.properties.value, "")
+    mounted.presence("live")
+    mounted.health({ kind: "healthy" })
+    await settle()
+    assert.equal(find(mounted, "composer-send"), send)
+    assert.equal(editor.ownerDocument.activeElement, editor)
+    assert.deepEqual(mounted.sent(), ["Keep this draft", "Next"])
   } finally { mounted.dispose() }
 })
 
