@@ -1,4 +1,5 @@
 import type { ToolAction } from "@infra/definitions/workflow/workflow-types.js"
+import { linkedToolDetail } from "@infra/substrate/output/tools/tool-row-header.js"
 import { fg as stFg, type TextChunk } from "@opentui/core"
 import type { TuiTheme } from "@tui/context/theme/tui-theme.js"
 import { UNDERLINE } from "@tui/terminal/text-attributes.js"
@@ -9,24 +10,6 @@ import { highlightShellCommand } from "./shell-command-highlight.js"
 // detail here stays plain text — only the search/list scope connective (" in ")
 // is dimmed. shell_exec is the exception: its detail is a raw command line, so
 // it delegates to the shell tokenizer.
-
-// Files where the basename is the point: show just the filename (with any
-// trailing line-range suffix like `:1-20`), dropping the directory the way
-// the detail renderer does for Read.
-const FILE_ACTIONS = new Set<ToolAction>([
-  "file_read",
-  "file_write",
-  "file_edit",
-  "handoff_write",
-])
-
-/** Abbreviate a workspace file path to its basename (plus any `:1-20` range
- *  suffix). Only a row that links to the file abbreviates: the directory stays
- *  reachable through the link. A row whose detail names a resource instead of a
- *  file (a skill id, `skill_id/path`) carries no link and keeps it whole. */
-function abbreviateLinkedPath(detail: string, linkUri: string | undefined): string {
-  return linkUri ? detail.slice(detail.lastIndexOf("/") + 1) : detail
-}
 
 // search/list detail is `"pattern" in dir [filter]`: plain text throughout,
 // with just the " in " connective dimmed so the scope reads as secondary.
@@ -77,8 +60,7 @@ export function highlightExecuteInputs(detail: string, theme: TuiTheme): TextChu
 export function highlightToolDetail(action: ToolAction, detail: string, theme: TuiTheme, linkUri?: string): TextChunk[] {
   if (action === "shell_exec") return highlightShellCommand(detail, theme)
   if (action === "search" || action === "list") return highlightScoped(detail, theme)
-  if (FILE_ACTIONS.has(action)) return [stFg(theme.text)(abbreviateLinkedPath(detail, linkUri))]
-  return [stFg(theme.text)(detail)]
+  return [stFg(theme.text)(linkedToolDetail(action, detail, linkUri))]
 }
 
 // Make every chunk part of a single OSC 8 hyperlink and underline it, so a

@@ -10,7 +10,6 @@ export const mcpSearchDisplay: ToolDisplay = {
   name: "mcp_search",
   action: "search",
   displayName: "MCP Search",
-  verbs: { progressive: "Searching", past: "Searched" },
   isOptimistic: true,
   getDetail: mcpSearchDetail,
 };

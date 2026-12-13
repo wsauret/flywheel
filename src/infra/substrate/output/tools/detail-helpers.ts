@@ -25,11 +25,6 @@ export function singleLine(s: string | undefined | null): string | null {
   return s.replace(/\n/g, " ").trim();
 }
 
-/** File subjects keep their line selector but omit parent directories. */
-export function fileSubject(filePath: string): string {
-  return filePath.replaceAll("\\", "/").split("/").at(-1) ?? "";
-}
-
 /** One path as tool output shows it: relative to the execution directory, and
  *  always in POSIX separators. The text a model reads must not change with the
  *  host, and a path it echoes back has to resolve on either platform. */

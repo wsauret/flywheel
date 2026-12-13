@@ -61,7 +61,7 @@ test("adopts readable metadata without executable control and preserves bytes ac
     // The adopted card names the run by its summary, as a live launch's card does.
     const card = loadToolExecutionTimelineFromEvents(reopened.read({ aggregateId: `session:${parentId}`, types: TOOL_EXECUTION_FACT_TYPES }))
       .find((entry) => entry.toolUseId === child?.launchedFrom?.toolUseId)
-    expect(deferredAgentMeta("workflow", card?.input ?? {}, "Workflow")).toEqual({ containerKind: "workflow", label: "orphan", description: "", sentence: { name: "Ran workflow", detail: "orphan" } })
+    expect(deferredAgentMeta("workflow", card?.input ?? {}, "Workflow")).toEqual({ containerKind: "workflow", label: "orphan", description: "" })
     const position = reopened.currentPosition()
     expect(adoptWorkflowChildren(f.dbFile, f.root).adopted).toBe(0)
     expect(reopened.currentPosition()).toBe(position)

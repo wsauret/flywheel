@@ -1,10 +1,9 @@
 import { Result, Schema } from "effect";
 import type { QuestionChoice, QuestionChoiceOption, QuestionEntry } from "../../../events/output-blocks.js";
-import type { ToolDisplay, ToolPresentation } from "../types.js";
+import type { ToolDisplay } from "../types.js";
 
 const HEADER_MAX = 12;
 const FREEFORM_LABEL = "Other";
-const sentence = (): ToolPresentation => ({ name: askUserDisplay.verbs.past, detail: "you" });
 
 /** The model-facing result text of a user-cancelled question. The output
  *  layer compares against it to tell a real cancellation (already settled by
@@ -121,9 +120,7 @@ export const askUserDisplay: ToolDisplay = {
   name: "ask_user",
   action: "ask_user",
   displayName: "Ask User",
-  verbs: { progressive: "asking", past: "Asked" },
   isOptimistic: false,
-  getSentence: sentence,
   getDetail: (input) => {
     const normalized = normalizeAskUserInput(input);
     return normalized.success ? normalized.questions[0]?.question ?? "Question" : "Question";
@@ -138,7 +135,6 @@ export const askUserDisplay: ToolDisplay = {
         id: toolUseId,
         name: "ask_user",
         presentation: { name: "Ask User", detail: "" },
-        sentence: sentence(),
         action: "ask_user",
         timestamp,
         status: "streaming",

@@ -14,7 +14,7 @@ test("derives compact activity from the member's ordinary transcript without pub
     output.dispatchRuntimeEvent(createRuntimeEvent("tool.input.completed", {
       type: "tool.input.completed", tool_use: { id: "bash", name: "bash", input: { command: "git diff --name-only" } },
     }))
-    expect(agentLive("member", "attempt", 1, output.getBlocks(), "executing_tools", { duration: 0 })).toMatchObject({ activity: { name: "Ran", detail: "git diff --name-only" } })
+    expect(agentLive("member", "attempt", 1, output.getBlocks(), "executing_tools", { duration: 0 })).toMatchObject({ activity: { name: "Bash", detail: "git diff --name-only" } })
     output.dispatchRuntimeEvent(createRuntimeEvent("tool.input.completed", {
       type: "tool.input.completed", tool_use: { id: "read", name: "read", input: { path: "parser.ts" } },
     }))
@@ -38,8 +38,17 @@ test("keeps the previous call while the next call's input streams, then moves to
     projector.apply({ type: "tool-input-delta", toolUseId: "search", partialJson })
     expect(activity()).toEqual(previous)
   }
-  projector.apply({ type: "tool-input-complete", toolUseId: "search", name: "bash", input: { command: "rg -n \"agentLive\" src" }, timestamp: 4 })
-  expect(activity()).toEqual({ name: "Ran", detail: "rg -n \"agentLive\" src" })
+  projector.apply({ type: "tool-input-complete", toolUseId: "search", name: "bash", input: { summary: "Find the activity owner", command: "rg -n \"agentLive\" src" }, timestamp: 4 })
+  const bash = { name: "Bash", detail: "Find the activity owner" }
+  expect(activity()).toEqual(bash)
+  projector.apply({ type: "tool-input-complete", toolUseId: "script", name: "code", input: { input: "await tools.example.lookup({id: 7})" }, timestamp: 5 })
+  expect(activity()).toEqual(bash)
+  projector.apply({ type: "tool-input-complete", toolUseId: "nested", parentToolUseId: "script", name: "example.lookup", input: { id: 7 }, timestamp: 6 })
+  expect(activity()).toEqual({ name: "example.lookup", detail: "[id=7]" })
+  projector.apply({ type: "tool-input-complete", toolUseId: "file", parentToolUseId: "script", name: "read", input: { path: "src/parser.ts" }, timestamp: 7 })
+  expect(activity()).toEqual({ name: "Read", detail: "src/parser.ts" })
+  projector.apply({ type: "push-question", toolUseId: "ask", questions: [{ question: "Proceed?", choices: [{ kind: "option", label: "Yes" }], multiSelect: false }], timestamp: 8 })
+  expect(activity()).toEqual({ name: "Ask User", detail: "" })
 })
 
 test("moves compact conversation revision when the ordinary transcript gains a committed block", () => {
@@ -69,13 +78,13 @@ test("names the files a mutating command changed once its changes land, and what
   const activity = () => agentLive("member", "attempt", 1, projector.getBlocks(), "executing_tools", { duration: 0 }).activity
 
   projector.apply({ type: "tool-use", toolUseId: "rewrite", name: "bash", input: { mutates: true, command: "python3 scripts/rewrite.py" }, timestamp: 1 })
-  expect(activity()).toEqual({ name: "Edited", detail: "files with python3 scripts/rewrite.py" })
+  expect(activity()).toEqual({ name: "Edit", detail: "bash command is running…" })
   runtime.dispatch({ type: "tool.execution_output.recorded", data: { tool_use_id: "rewrite", output: "", mutationEvidence: await evidence("rewrite", [change("src/a.ts", "modified"), change("src/b.ts", "modified")]) } })
   projector.apply({ type: "tool-result", toolUseId: "rewrite", outcome: "ok", content: [{ type: "text", text: "done" }], timestamp: 2 })
-  expect(activity()).toEqual({ name: "Edited", detail: "a.ts, b.ts" })
+  expect(activity()).toEqual({ name: "Edit", detail: "src/a.ts, src/b.ts" })
 
   projector.apply({ type: "tool-use", toolUseId: "create", name: "bash", input: { mutates: true, command: "bun run scripts/generate.ts" }, timestamp: 3 })
   runtime.dispatch({ type: "tool.execution_output.recorded", data: { tool_use_id: "create", output: "", mutationEvidence: await evidence("create", [change("gen/x.ts", "added")]) } })
   projector.apply({ type: "tool-result", toolUseId: "create", outcome: "ok", content: [{ type: "text", text: "done" }], timestamp: 3 })
-  expect(activity()).toEqual({ name: "Wrote", detail: "x.ts" })
+  expect(activity()).toEqual({ name: "Write", detail: "gen/x.ts" })
 })

@@ -257,7 +257,6 @@ describe("subagent conversation block reconstruction", () => {
       label: "Reviewer Elegance",
       description: "Locate runtime UI command seam",
       agentType: "reviewer-elegance",
-      sentence: { name: "Dispatched", detail: "reviewer-elegance" },
       status: "completed",
       children: [],
       totalToolCount: 44,

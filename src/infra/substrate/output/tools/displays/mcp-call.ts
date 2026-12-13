@@ -13,7 +13,6 @@ export const mcpCallDisplay: ToolDisplay = {
   action: "shell_exec",
   preservesResultContent: true,
   displayName: "MCP",
-  verbs: { progressive: "Run", past: "Ran" },
   isOptimistic: false,
   getDetail: mcpCallDetail,
 };

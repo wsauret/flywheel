@@ -1,5 +1,6 @@
 import type { MutationEvidence, MutationFileEvidence, MutationDisplayFileEvidence } from "../../../../infra/substrate/file-mutations/mutation-evidence.js"
-import { formatConflictMarkers, formatFileSamples, formatNotAppliedFiles, mutationEvidenceItems } from "../../../../infra/substrate/file-mutations/not-applied-files.js"
+import { mutationFileNames, mutationPresentation, mutationRunning } from "../../../../infra/substrate/output/tools/tool-row-header.js"
+import { formatConflictMarkers, formatNotAppliedFiles } from "../../../../infra/substrate/file-mutations/not-applied-files.js"
 import { TOOL_PREVIEW_LINE_LIMIT, type ProvisionalDiff, type ProvisionalDiffFile, type ToolPresentation } from "../../../../infra/substrate/events/output-blocks.js"
 import type { FrontendToolEntry, FrontendToolStreamingText } from "../../../runtime/app-service-types.js"
 import type { HydratedOutputBlockBody } from "../../../transcript/transcript-protocol-types.js"
@@ -115,17 +116,13 @@ export function presentsAsFileChange(tool: Pick<FrontendToolEntry, "declaresMuta
   return tool.fileChangeKind !== undefined || isShellMutationEntry(tool)
 }
 
-/** The one line a shell mutation's row shows in place of its command until it settles. */
-const SHELL_MUTATION_RUNNING = "bash command is running…"
-
 type ShellMutationRow = Pick<FrontendToolEntry, "declaresMutation" | "mutationEvidence" | "presentation" | "status">
 
 /** Whether a shell mutation's row still shows the running line: its input is
  *  arriving, or `active` foreground or managed work runs it, and no change has
  *  landed. A compact row retains the same bounded evidence metadata. */
 export function isShellMutationRunning(tool: Omit<ShellMutationRow, "presentation">, active: boolean): boolean {
-  const landed = tool.mutationEvidence !== undefined
-  return isShellMutationEntry(tool) && !landed && (active || tool.status === "pending" || tool.status === "streaming")
+  return isShellMutationEntry(tool) && mutationRunning(tool, active)
 }
 
 /** Names a running shell mutation as an Edit headed by its summary or else
@@ -133,15 +130,7 @@ export function isShellMutationRunning(tool: Omit<ShellMutationRow, "presentatio
  *  Write when all were added and otherwise Edit, and a shell mutation that
  *  settled with nothing landed as the plain command it ran. */
 export function rowPresentation(tool: ShellMutationRow, active: boolean = false): ToolPresentation {
-  if (!isShellMutationEntry(tool)) return tool.presentation
-  if (isShellMutationRunning(tool, active)) {
-    const { summary } = tool.presentation
-    return { name: "Edit", detail: SHELL_MUTATION_RUNNING, ...(summary === undefined ? {} : { summary }) }
-  }
-  const evidence = tool.mutationEvidence
-  if (evidence === undefined) return tool.presentation
-  const writesOnly = evidence.added > 0 && evidence.modified === 0 && evidence.removed === 0 && evidence.retainedFiles > 0
-  return { name: writesOnly ? "Write" : "Edit", detail: shellMutationFiles(tool) ?? tool.presentation.detail }
+  return isShellMutationEntry(tool) ? mutationPresentation(tool, active) : tool.presentation
 }
 
 /** What a row's header shows after its name: the summary of a call that
@@ -210,11 +199,7 @@ export function mutationEvidenceNotices(evidence: MutationEvidence | undefined):
  *  Actual and proposed bodies both know their files; an advisory or an
  *  unavailable body names none. */
 export function fileChangeDetail(body: FileChangeBody): string | undefined {
-  if (body.kind === "actual") {
-    const evidence = body.mutationEvidence
-    const items = mutationEvidenceItems(evidence)
-    return items.total === 0 ? undefined : formatFileSamples(items, { kind: evidence.notApplied > 0 ? "mixed" : "changed", audience: "client" })
-  }
+  if (body.kind === "actual") return mutationFileNames(body.mutationEvidence)
   const paths = body.kind === "proposed"
       ? body.proposedDiff.files.flatMap((file) => (file.path === undefined ? [] : [file.path]))
       : []

@@ -1,7 +1,7 @@
 import { sanitizePresentationText } from "../../control-characters.js";
-import { fileSubject, formatDisplayPath, singleLine, strField } from "../detail-helpers.js";
+import { formatDisplayPath, singleLine, strField } from "../detail-helpers.js";
 import { getFiletype } from "../filetype.js";
-import type { StreamingRowDerivation, ToolDiffInfo, ToolDisplay, ToolPresentation, ToolPresentationResolution, ToolRowPresentation } from "../types.js";
+import type { StreamingRowDerivation, ToolDiffInfo, ToolDisplay, ToolPresentationResolution, ToolRowPresentation } from "../types.js";
 
 const FILE_HEADER = /^\*\*\* (?:Add|Delete|Update) File: (.+)$/;
 const SECTION_HEADER = /^@@ (.+)$/;
@@ -73,13 +73,6 @@ function presentationFor(path: string | undefined, patchPaths: readonly string[]
   return only === undefined ? "input_not_ready" : presentationForPath(only, executionCwd);
 }
 
-function sentenceFor(path: string | undefined, patchPaths: readonly string[] | undefined, presentation: ToolPresentation): ToolPresentation {
-  return {
-    name: editDisplay.verbs.past,
-    detail: [...new Set((path ? [path] : patchPaths ?? []).map(fileSubject))].join(", ") || fileSubject(presentation.detail),
-  };
-}
-
 /** The row of a streaming edit: a path as it streams, or the file headers of
  *  a patch, taken from each line once. */
 function streamingEditRow(executionCwd: string): StreamingRowDerivation {
@@ -96,8 +89,7 @@ function streamingEditRow(executionCwd: string): StreamingRowDerivation {
       const presentation = resolved === "input_not_ready"
         ? { name: editDisplay.displayName, detail: "" }
         : { name: sanitizePresentationText(resolved.name), detail: sanitizePresentationText(resolved.detail) };
-      const sentence = sentenceFor(path, patchPaths, presentation);
-      row = { presentation, sentence: { name: sanitizePresentationText(sentence.name), detail: sanitizePresentationText(sentence.detail) } };
+      row = { presentation };
       return row;
     },
   };
@@ -107,9 +99,7 @@ export const editDisplay: ToolDisplay = {
   name: "edit",
   action: "file_edit",
   displayName: "Edit",
-  verbs: { progressive: "Editing", past: "Edited" },
   isOptimistic: false,
-  getSentence: (input, _cwd, presentation) => sentenceFor(strField(input, "path"), extractDisplayPaths(strField(input, "input")), presentation),
   fileChangeKind: (input) => strField(input, "input") === undefined ? "replace" : "patch",
   streamingInput: {
     bodyFields: { "edits.*.old_string": "content", "edits.*.new_string": "content", old_string: "content", new_string: "content", input: "diff" },

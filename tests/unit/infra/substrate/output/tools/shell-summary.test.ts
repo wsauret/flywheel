@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { newestCall } from "../../../../../../src/infra/substrate/output/newest-call.js"
 import { StreamingToolInputs } from "../../../../../../src/infra/substrate/output/streaming/streaming-tool-inputs.js"
 import { resolveToolRowPresentation } from "../../../../../../src/infra/substrate/output/tools/tool-display-registry.js"
 import { normalizeShellSummary } from "../../../../../../src/infra/substrate/output/tools/shell-summary.js"
@@ -57,7 +58,12 @@ describe("a streamed shell summary", () => {
     expect(beforeCommand.filter((row) => row.presentation.summary === undefined).length).toBeGreaterThan(0)
     expect(beforeCommand.at(-1)?.presentation.summary).toBe(summary)
     expect(rows.every((row) => row.presentation.summary === undefined || row.presentation.summary === summary)).toBe(true)
-    expect(rows.at(-1)).toMatchObject({ presentation: { name: "Bash", detail: "gh pr checks 5576 --watch", summary }, sentence: { name: "Watch", detail: "CI checks for PR 5576" } })
+    const row = rows.at(-1)!
+    expect(row.presentation).toEqual({ name: "Bash", detail: "gh pr checks 5576 --watch", summary })
+    const call = { kind: "tool", name: "bash", id: "call", timestamp: 1, status: "pending", ...row } as const
+    expect(newestCall([call])).toEqual({ name: "Bash", detail: summary })
+    expect(newestCall([{ ...call, watchCommand: { processId: "check", lineCount: 0 } }])).toEqual({ name: "Watch", detail: summary })
+    expect(newestCall([{ ...call, declaresMutation: true }])).toEqual({ name: "Edit", detail: summary })
   })
 
   // PI-INTERACTION-198: opening a row shows the command a summary stands in for, as it was written.

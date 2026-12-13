@@ -144,7 +144,7 @@ const ToolEntryBaseSchema = Schema.Struct({
    *  bash settlement key off this, never off the presentation name. */
   name: Schema.String,
   presentation: ToolPresentationSchema,
-  /** The past-tense verb and subject used by workflow activity, not the transcript row. */
+  /** Older runtimes sent a separate activity sentence. Current readers use the row header. */
   sentence: Schema.optionalKey(ToolPresentationSchema),
   /** What the tool does, read once from its display contract where the
    *  presentation is, so a client that cannot reach the registry (the web

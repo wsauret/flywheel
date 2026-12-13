@@ -1,7 +1,6 @@
 import { subagentDisplayLabel } from "../tools/detail-helpers.js";
 import { workflowCallSource, workflowSourceLabel } from "../tools/workflow-call-source.js";
 import { textField, type JsonFields } from "../tools/json-field.js";
-import { resolveToolRowPresentation } from "../tools/tool-display-registry.js";
 import type { AgentGroupBlock } from "../../events/output-blocks.js";
 
 export const INITIALIZING_DESCRIPTION = "Initializing…";
@@ -32,7 +31,7 @@ export function deferredAgentMeta(
 ) {
   if (toolName === "workflow") {
     const label = workflowLabel(input, fallbackLabel);
-    return { containerKind: "workflow" as const, label, description: "", sentence: resolveToolRowPresentation(toolName, input, "").sentence };
+    return { containerKind: "workflow" as const, label, description: "" };
   }
 
   const label = subagentDisplayLabel(input);
@@ -41,7 +40,6 @@ export function deferredAgentMeta(
     containerKind: "subagent" as const,
     label: label ?? fallbackLabel,
     description: textField(input, "description") ?? INITIALIZING_DESCRIPTION,
-    sentence: resolveToolRowPresentation(toolName, input, "").sentence,
     ...(agentType ? { agentType } : {}),
   };
 }
@@ -54,10 +52,10 @@ export function deferredAgentMetaPatch(
   toolName: string,
   input: JsonFields,
   { streaming }: { readonly streaming: boolean },
-): Partial<Pick<AgentGroupBlock, "label" | "description" | "agentType" | "sentence">> {
+): Partial<Pick<AgentGroupBlock, "label" | "description" | "agentType">> {
   if (toolName === "workflow") {
     const label = streaming ? workflowLaunchTitle(input) : workflowLabel(input, "");
-    return label ? { label, sentence: resolveToolRowPresentation(toolName, input, "").sentence } : {};
+    return label ? { label } : {};
   }
 
   const label = subagentDisplayLabel(input);
@@ -67,6 +65,5 @@ export function deferredAgentMetaPatch(
     ...(label ? { label } : {}),
     ...(description ? { description } : {}),
     ...(agentType ? { agentType } : {}),
-    sentence: resolveToolRowPresentation(toolName, input, "").sentence,
   };
 }

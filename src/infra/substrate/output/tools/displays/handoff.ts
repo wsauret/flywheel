@@ -10,7 +10,6 @@ export const handoffDisplay: ToolDisplay = {
   name: "handoff",
   action: "handoff_write",
   displayName: "Handoff",
-  verbs: { progressive: "Recording handoff", past: "Recorded handoff", blocked: "Held handoff" },
   isOptimistic: false,
   // The row reads what the agent handed off: the first line of its summary.
   getDetail: (input) => strField(input, "summary")?.split("\n", 1)[0]?.trim() || null,

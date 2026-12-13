@@ -5,7 +5,6 @@ export const modelsDisplay: ToolDisplay = {
   name: "models",
   action: "list",
   displayName: "List Models",
-  verbs: { progressive: "Listing models", past: "Listed models" },
   isOptimistic: false,
   getDetail: () => null,
 };

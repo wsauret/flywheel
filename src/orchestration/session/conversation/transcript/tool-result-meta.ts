@@ -46,6 +46,8 @@ export interface ToolResultDisplayMetaCatchUp {
   children(parentToolUseId: string, context: ToolChildRenderContext): IndexedToolChildren
   /** Ordinary operations owned by this session, without parent attribution. */
   sessionChildren(context: ToolChildRenderContext): IndexedToolChildren
+  /** The same operation count, but only the newest visible row, including a call inside Code. */
+  sessionActivity(context: ToolChildRenderContext): IndexedGroupChildren
 }
 
 /** Rendering identity comes from the selected parent, not from a conversation lookup. */
@@ -211,6 +213,8 @@ function createToolSourceIndex(reader: AsyncEventStateReadSurface, sessionId: st
   const childBodies = new WeakMap<ToolDisplaySource, Map<string, ToolEntry | Promise<ToolEntry>>>()
   let position = 0
   let runtimeInvocationPosition = 0
+  let operationCount = 0
+  let newestVisibleId: string | undefined
 
   const readEvents = createSourceFactReader(reader, sessionId)
   const materializers = {
@@ -242,14 +246,16 @@ function createToolSourceIndex(reader: AsyncEventStateReadSurface, sessionId: st
   function snapshot(): ToolResultDisplayMetaCatchUp {
     const capturedChildren = new Map(childrenByParent)
     const capturedSources = new Map(sources)
+    const totalCount = operationCount
+    const newest = newestVisibleId === undefined ? undefined : capturedSources.get(newestVisibleId)
     let sessionChildren: readonly ToolDisplaySource[] | undefined
-    const indexChildren = (children: readonly ToolDisplaySource[], context: ToolChildRenderContext): IndexedToolChildren => {
+    const indexChildren = (children: readonly ToolDisplaySource[], context: ToolChildRenderContext, nestedHeader = false): IndexedToolChildren => {
         let view = childViews.get(children)
         if (!view) {
           view = { visible: children.filter((child) => child.visible), rendered: new Map() }
           childViews.set(children, view)
         }
-        const bodyKey = JSON.stringify([context.executionCwd, context.idSuffix, context.presentation])
+        const bodyKey = JSON.stringify([context.executionCwd, context.idSuffix, context.presentation, nestedHeader])
         const viewKey = JSON.stringify([bodyKey, context.settledCount])
         const cached = view.rendered.get(viewKey)
         if (cached) return cached
@@ -274,7 +280,7 @@ function createToolSourceIndex(reader: AsyncEventStateReadSurface, sessionId: st
               const { tool, meta, content } = await materializers.readChild(source)
               const child = context.presentation === "execute"
                 ? projectHistoricalExecuteChild(tool, context.executionCwd, meta, content)
-                : projectHistoricalContainerChild(tool, context.executionCwd, meta)
+                : projectHistoricalContainerChild(tool, context.executionCwd, meta, nestedHeader)
               return context.idSuffix ? { ...child, id: `${child.id}${context.idSuffix}` } : child
             })
           },
@@ -292,6 +298,10 @@ function createToolSourceIndex(reader: AsyncEventStateReadSurface, sessionId: st
       runtimeInvocations: new Map(runtimeInvocations),
       ...materializers,
       children: (parentToolUseId, context) => indexChildren(capturedChildren.get(parentToolUseId) ?? emptyChildren, context),
+      sessionActivity: (context) => ({
+        ...indexChildren(newest ? [newest] : emptyChildren, context, newest?.parentToolUseId !== undefined),
+        totalCount,
+      }),
       sessionChildren: (context) => {
         sessionChildren ??= [...capturedSources.values()].filter((source) => source.order !== undefined && !source.parentToolUseId)
         return indexChildren(context.settledCount === undefined ? sessionChildren : sessionChildren.slice(0, context.settledCount), context)
@@ -327,6 +337,15 @@ function createToolSourceIndex(reader: AsyncEventStateReadSurface, sessionId: st
           ...initial,
         }
         sources.set(toolUseId, source)
+        // Only a newly placed call advances the header. A late result can
+        // refine that row, but never moves an earlier call to the front.
+        if (previous?.order === undefined && source.order !== undefined) {
+          const parent = source.parentToolUseId
+          if (!parent) operationCount++
+          if (source.visible && source.toolName !== "code" && (!parent || sources.get(parent)?.toolName === "code")) {
+            newestVisibleId = toolUseId
+          }
+        }
         const previousRuntime = runtimeInvocations.get(toolUseId)
         const runtimeOrigin = fact.type === "tool.runtime_invocation.recorded"
           ? {

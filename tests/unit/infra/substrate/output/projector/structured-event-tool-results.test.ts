@@ -87,7 +87,7 @@ describe("resolveTrackedToolResult", () => {
       return toolBlock(builder);
     };
     const read = { name: "Read", detail: "list tool contract" };
-    expect(settle("list", "ok", { contractRead: true })).toMatchObject({ presentation: read, sentence: read, action: "search" });
+    expect(settle("list", "ok", { contractRead: true })).toMatchObject({ presentation: read, action: "search" });
     // A bookkeeping tool's contract read is a lookup too, so it presents as a read, not a command.
     expect(settle("memory", "ok", { contractRead: true })).toMatchObject({ presentation: { name: "Read", detail: "memory tool contract" }, action: "search" });
     // A full-form call with no arguments, and a refused or invalid call, keep their own presentation.

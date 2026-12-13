@@ -1,7 +1,7 @@
 import type { ToolInput } from "./detail-helpers.js";
 import type { DetailToolDisplay } from "./types.js";
 
-type RequiredFields = "name" | "action" | "displayName" | "verbs" | "getDetail";
+type RequiredFields = "name" | "action" | "displayName" | "getDetail";
 
 type DisplayDef = Pick<DetailToolDisplay, RequiredFields> & Partial<Omit<DetailToolDisplay, RequiredFields>>;
 

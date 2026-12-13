@@ -25,7 +25,6 @@ import { StreamingToolTextStore } from "../streaming/streaming-tool-text.js";
 import { appendKeyedDelta } from "./structured-output-grouping.js";
 import { contentKey, definedProps, rebuildBlockIndexes } from "./structured-output-helpers.js";
 import { resetFailedFileChange } from "./file-change-settlement.js";
-import { resolveToolRowPresentation } from "../tools/tool-display-registry.js";
 import type { StandaloneToolSink } from "../tools/types.js";
 import {
   type AgentBlockIdentity,
@@ -61,7 +60,7 @@ const BLOCKS_CAP = 20_000;
 
 /** The fields a call's input settles on its row as the input streams or
  *  completes. An absent field keeps the row's current value. */
-export type ToolInputFields = Partial<Pick<ToolEntry, "presentation" | "sentence" | "invocationBody" | "linkUri" | "diff" | "content" | "filetype" | "fileChangeKind" | "declaresMutation" | "targetSessionId" | "proposedDiff">>;
+export type ToolInputFields = Partial<Pick<ToolEntry, "presentation" | "invocationBody" | "linkUri" | "diff" | "content" | "filetype" | "fileChangeKind" | "declaresMutation" | "targetSessionId" | "proposedDiff">>;
 
 /** The live phase of the current model response. `since` is when the work
  *  that the next new thinking block shows began: the start of the model call
@@ -518,8 +517,8 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
     if (idx !== null) this.recordBlock("upsert", idx);
     this.notifyChange();
   }
-  updateAgentMeta(id: string, label?: string, description?: string, agentType?: string, sentence?: ToolPresentation): void {
-    const idx = updateAgentMetaBlock(this.indexes(), id, label, description, agentType, sentence);
+  updateAgentMeta(id: string, label?: string, description?: string, agentType?: string): void {
+    const idx = updateAgentMetaBlock(this.indexes(), id, label, description, agentType);
     if (idx !== null) { this.recordBlock("upsert", idx); this.notifyChange(); }
   }
   setAgentModel(id: string, model: string): void {
@@ -545,16 +544,13 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
     // applies without a repave.
     const provisionalIndex = this.blocks.findIndex((block) => block.kind === "tool" && block.id === toolUseId);
     if (provisionalIndex >= 0) {
-      const provisional = this.blocks[provisionalIndex];
-      const sentence = provisional?.kind === "tool" ? provisional.sentence : undefined;
-      this.blocks[provisionalIndex] = { kind: "question", toolUseId, questions, timestamp, ...(sentence === undefined ? {} : { sentence }) };
+      this.blocks[provisionalIndex] = { kind: "question", toolUseId, questions, timestamp };
       this.rebuildToolIndex();
       this.recordBlock("upsert", provisionalIndex);
       this.notifyChange();
       return provisionalIndex;
     }
     const idx = pushQuestionBlock(this.indexes(), toolUseId, questions, timestamp);
-    this.blocks[idx] = { kind: "question", toolUseId, questions, timestamp, sentence: resolveToolRowPresentation("ask_user", {}, "").sentence };
     this.shiftToolIndexesFrom(idx);
     this.recordBlock("insert", idx);
     this.enforceBlocksCap();

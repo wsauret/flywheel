@@ -1,31 +1,35 @@
+import type { AgentGroupBlock, AnyBlock, ToolEntry, ToolPresentation } from "../events/output-blocks.js"
 import { truncateUtf8Prefix } from "./text/truncate-output.js"
-import type { AnyBlock, ToolPresentation } from "../events/output-blocks.js"
-import type { MutationEvidence } from "../file-mutations/mutation-evidence.js"
-import { formatFileSamples, mutationEvidenceItems } from "../file-mutations/not-applied-files.js"
-import { fileSubject } from "./tools/detail-helpers.js"
+import { linkedToolDetail, mutationPresentation } from "./tools/tool-row-header.js"
+import { getToolDisplay } from "./tools/tool-display-registry.js"
 
 /** A line draws at most 100 columns. Bound long shell commands before they
  *  travel with every activity update. */
 const ACTIVITY_DETAIL_BYTES = 256
 
-/** The newest tool or subagent call, with settled mutations named by their files.
- *  A tool whose input still streams has only a partial sentence, so the call
- *  before it stays shown until that input completes. */
-export function newestCall(blocks: readonly AnyBlock[]): ToolPresentation | undefined {
-  const call = blocks.findLast((block): block is Extract<AnyBlock, { kind: "tool" | "agentGroup" | "question" }> =>
-    block.kind === "tool" ? block.status !== "streaming" : block.kind === "agentGroup" || block.kind === "question")
-  if (call === undefined) return undefined
-  const changed = call.kind === "tool" && call.declaresMutation === true && call.mutationEvidence !== undefined ? changedFiles(call.mutationEvidence) : undefined
-  const sentence = changed ?? call.sentence
-  if (sentence === undefined) return undefined
-  const { name, detail } = sentence
-  return { name, detail: truncateUtf8Prefix(detail, ACTIVITY_DETAIL_BYTES) }
+/** A workflow has one title. A subagent has a persona and a separate goal. */
+export function agentCallHeader(group: Pick<AgentGroupBlock, "containerKind" | "label" | "description">): ToolPresentation {
+  const detail = group.containerKind === "workflow" || group.description === group.label ? "" : group.description
+  return { name: group.label, detail }
 }
 
-/** A command that changed no files keeps its own sentence. */
-function changedFiles(evidence: MutationEvidence): ToolPresentation | undefined {
-  if (evidence.applied + evidence.notApplied + (evidence.unknownChanges ?? 0) === 0) return undefined
-  const only = (count: number) => count === evidence.added + evidence.modified + evidence.removed && count > 0
-  const name = only(evidence.added) ? "Wrote" : only(evidence.removed) ? "Removed" : "Edited"
-  return { name, detail: formatFileSamples(mutationEvidenceItems(evidence, fileSubject)) }
+function toolHeader(call: ToolEntry): ToolPresentation {
+  const active = call.background === true && call.endedAt === undefined
+  const row = call.declaresMutation && !call.watchCommand ? mutationPresentation(call, active) : call.presentation
+  const name = call.watchCommand ? "Watch" : row.name
+  if (row.summary !== undefined) return { name, detail: row.summary }
+  // Execute rows show their inputs on one line without abbreviating paths.
+  if (call.runCategoryOverride === "execute") return { name, detail: row.detail.replace(/\s+/g, " ") }
+  return { name, detail: linkedToolDetail(call.action ?? getToolDisplay(call.name).action, row.detail, call.linkUri) }
+}
+
+/** Keep the previous call while input streams. Code is a hidden carrier:
+ *  its visible calls have their own rows in the transcript. */
+export function newestCall(blocks: readonly AnyBlock[]): ToolPresentation | undefined {
+  const call = blocks.findLast((block): block is Extract<AnyBlock, { kind: "tool" | "agentGroup" | "question" }> =>
+    block.kind === "tool" ? block.name !== "code" && block.status !== "streaming" : block.kind === "agentGroup" || block.kind === "question")
+  if (call === undefined) return undefined
+  if (call.kind === "question") return { name: getToolDisplay("ask_user").displayName, detail: "" }
+  const { name, detail } = call.kind === "agentGroup" ? agentCallHeader(call) : toolHeader(call)
+  return { name, detail: truncateUtf8Prefix(detail, ACTIVITY_DETAIL_BYTES) }
 }

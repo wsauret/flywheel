@@ -136,6 +136,7 @@ describe("protocol package closure", () => {
         "infra/substrate/file-mutations/not-applied-files.ts",
         "infra/substrate/output/run-labels.ts",
         "infra/substrate/output/text/summary-line.ts",
+        "infra/substrate/output/tools/tool-row-header.ts",
         "infra/substrate/session-content-schema.ts",
         // Reviewed: a client names the chat it opens with the one session id
         // allocator, which needs only the Web Crypto global.

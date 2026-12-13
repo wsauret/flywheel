@@ -44,7 +44,6 @@ export const memoryDisplay: ToolDisplay = {
   name: "memory",
   action: "ui_meta",
   displayName: "Update memory",
-  verbs: { progressive: "Changing memory", past: "Changed memory" },
   isOptimistic: false,
   getPresentation: memoryPresentation,
 };

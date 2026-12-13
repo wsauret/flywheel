@@ -31,6 +31,7 @@ it.each([100, 70])("aligns inline rows and styles their exact cells at %i column
   expect(phase.indexOf("2/3")).toBe(agent.indexOf("Read"))
   const spans = render.captureSpans().lines.flatMap((line) => line.spans)
   expect(spans.find(({ text }) => text === "Read")?.fg.equals(resolvedTheme.chatCodeType)).toBe(true)
+  expect(spans.find(({ text }) => text.includes("model-access.md"))?.fg.equals(resolvedTheme.text)).toBe(true)
   expect(spans.find(({ text }) => text === "probe")?.fg.equals(resolvedTheme.phaseName)).toBe(true)
   expect(spans.filter(({ text }) => text === "api").every(({ fg }) => fg.equals(resolvedTheme.agentName))).toBe(true)
 })

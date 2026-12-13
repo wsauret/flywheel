@@ -55,7 +55,10 @@ it.each([
   expect(capturedSpans.find(({ text }) => text === glyph)?.fg.equals(resolvedTheme[color])).toBe(true)
   expect(capturedSpans.find(({ text }) => text.includes(" · 7s"))?.fg.equals(resolvedTheme.textSubtle)).toBe(true)
   if (status === "partial") expect(line).toContain("Partial: Fixed the issue")
-  if (status === "active") expect(capturedSpans.find(({ text }) => text === "Read")?.fg.equals(resolvedTheme.chatCodeType)).toBe(true)
+  if (status === "active") {
+    expect(capturedSpans.find(({ text }) => text === "Read")?.fg.equals(resolvedTheme.chatCodeType)).toBe(true)
+    expect(capturedSpans.find(({ text }) => text.includes("src/file.ts"))?.fg.equals(resolvedTheme.text)).toBe(true)
+  }
 })
 
 it("drops operations, then cuts the goal while keeping identity, model, time, and controls", async () => {

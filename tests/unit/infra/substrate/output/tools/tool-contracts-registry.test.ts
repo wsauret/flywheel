@@ -1,4 +1,6 @@
 import { describe, it, expect } from "bun:test";
+import { newestCall } from "../../../../../../src/infra/substrate/output/newest-call.js";
+import { OutputProjector } from "../../../../../../src/infra/substrate/output/projector/output-projector.js";
 import { getToolDisplay, resolveToolRowPresentation } from "../../../../../../src/infra/substrate/output/tools/tool-display-registry.js";
 import { normalizeSkillId } from "../../../../../../src/infra/definitions/learning/skill-id.js";
 import { testBaseTools, testKernelToolDeps } from "../../../../../helpers/request-tool-surface.js";
@@ -39,38 +41,31 @@ describe("base tool display names", () => {
   }
 });
 
-describe("workflow call sentences", () => {
+describe("workflow call headers", () => {
   it.each([
     ["read", { path: "src/tui/workflow-card.tsx", offset: 27, limit: 423 }, "Read", "workflow-card.tsx:28-450"],
-    ["edit", { path: "src/tui/workflow-card.tsx" }, "Edited", "workflow-card.tsx"],
-    ["apply_patch", { input: "*** Begin Patch\n*** Update File: src/a.ts\n@@\n-a\n+b\n*** Update File: src/b.ts\n@@\n-a\n+b\n*** End Patch" }, "Edited", "a.ts, b.ts"],
-    ["write", { path: "notes/checkpoint.md" }, "Wrote", "checkpoint.md"],
-    ["search", { pattern: "workflowSeatPair", path: "src/tui", limit: 5 }, "Searched", "workflowSeatPair in src/tui"],
-    ["list", { path: "src/tui", limit: 5 }, "Listed", "src/tui"],
-    ["subagent", { persona: "explorer", description: "Find the owner" }, "Dispatched", "explorer"],
-    ["ask_user", { question: "Proceed?" }, "Asked", "you"],
-    ["skill", { action: "load", skill_id: "tldr" }, "Loaded", "skill tldr"],
-    ["skill", { action: "resource", skill_id: "tldr", path: "references/rules.txt" }, "Read", "skill tldr/references/rules.txt"],
-    ["bash", { command: "bun run test" }, "Ran", "bun run test"],
-    ["bash", { command: "cat /project/src/model-access.md | head -20" }, "Ran", "cat src/model-access.md | head -20"],
-    ["recall", { query: "the card" }, "Recalled", '"the card"'],
-    ["bash", { mutates: true, command: "cat > notes.md <<'EOF'\nbody\nEOF" }, "Edited", "files with cat > notes.md <<'EOF' body EOF"],
-    ["exec", { command: "git add -- a.py b.py && git commit -m 'fix: x'" }, "Ran", "git add -- a.py b.py && git commit -m 'fix: x'"],
-    ["process", { action: "wait" }, "Waited", "for processes"],
-    // A recorded wait of the retired gpt-6-luna process registration.
-    ["process", { action: "wait", process_id: "bash-bg-1", wait_sec: 30 }, "Waited", "for bash-bg-1"],
-    ["process", { action: "read_output", process_id: "bash-bg-1" }, "Read", "output of bash-bg-1"],
-    ["web", { search_query: [{ q: "dbt unit tests" }] }, "Searched", "dbt unit tests"],
-    ["web", { open: [{ ref_id: "https://docs.example.com/guide?x=1" }] }, "Opened", "docs.example.com/guide"],
-    // A call recorded before the script moved to `input`.
-    ["code", { source: "const issue = await tools.linear.get_issue({ id: 'PD-1' })" }, "Ran", "code calling linear.get_issue"],
-    ["code", { input: "const [file, listing] = await Promise.all([tools.read({ path: 'a' }), tools.bash({ command: 'ls' })]); await tools.linear.get_issue({ id: file })" }, "Ran", "code calling read, bash, linear.get_issue"],
-    ["mcp__example__lookup", {}, "Called", "example.lookup"],
-    ["linear.get_issue", { id: "PD-463" }, "Called", "linear.get_issue PD-463"],
-    ["groundcover.query_logs", { tenant_uuid: "cb2c482a-2e2e-473e-afb3-5491fd9aa264", query: "service:zones" }, "Called", "groundcover.query_logs service:zones"],
-  ])("%s builds a sentence separately from its transcript presentation", (tool, input, name, detail) => {
-    const row = resolveToolRowPresentation(tool, input, "/project");
-    expect(row.sentence).toEqual({ name, detail });
+    ["edit", { path: "src/tui/workflow-card.tsx" }, "Edit", "workflow-card.tsx"],
+    ["apply_patch", { input: "*** Begin Patch\n*** Update File: src/a.ts\n@@\n-a\n+b\n*** Update File: src/b.ts\n@@\n-a\n+b\n*** End Patch" }, "Edit", ""],
+    ["write", { path: "notes/checkpoint.md" }, "Write", "checkpoint.md"],
+    ["search", { pattern: "workflowSeatPair", path: "src/tui", limit: 5 }, "Search", '"workflowSeatPair" in src/tui | head -5'],
+    ["list", { path: "src/tui", limit: 5 }, "List", "src/tui"],
+    ["subagent", { persona: "explorer", description: "Find the owner" }, "Explorer", "Find the owner"],
+    ["skill", { action: "load", skill_id: "tldr" }, "Load Skill", "tldr"],
+    ["skill", { action: "resource", skill_id: "tldr", path: "references/rules.txt" }, "Read Skill Resource", "rules.txt"],
+    ["bash", { command: "bun run test" }, "Bash", "bun run test"],
+    ["bash", { command: "cat /project/src/model-access.md | head -20" }, "Bash", "cat src/model-access.md | head -20"],
+    ["recall", { query: "the card" }, "Recall", '"the card"'],
+    ["exec", { command: "git add -- a.py b.py && git commit -m 'fix: x'" }, "Bash", "git add -- a.py b.py && git commit -m 'fix: x'"],
+    ["web", { search_query: [{ q: "dbt unit tests" }] }, "Web", "dbt unit tests"],
+    ["web", { open: [{ ref_id: "https://docs.example.com/guide?x=1" }] }, "Web", "https://docs.example.com/guide?x=1"],
+    ["mcp__example__lookup", { id: "P-10" }, "MCP example", "P-10"],
+    ["linear.get_issue", { id: "PD-463" }, "linear.get_issue", "PD-463"],
+    ["workflow", { summary: "Review the changes" }, "Review the changes", ""],
+    ["process", { action: "interrupt", process_id: "123456789abc" }, "Interrupt", "123456789abc"],
+  ] as const)("%s uses its visible label and subject", (tool, input, name, detail) => {
+    const projector = new OutputProjector({ executionCwd: "/project" });
+    projector.apply({ type: "tool-input-complete", toolUseId: "call", name: tool, input, timestamp: 1 });
+    expect(newestCall(projector.getBlocks())).toEqual({ name, detail });
   });
 });
 
@@ -166,7 +161,6 @@ describe("base tool getDetail", () => {
 
   it("ask_user: extracts question from input", () => {
     expect(getToolDisplay("ask_user").getDetail?.({ question: "Continue?", options: [{ label: "Yes" }, { label: "No" }] }, executionCwd)).toBe("Continue?");
-    expect(getToolDisplay("ask_user").verbs.past).toBe("Asked");
   });
 
   it("checkpoint tools: name the section by its checkpoint title", () => {
@@ -242,7 +236,7 @@ describe("resolveToolRowPresentation presentation", () => {
     for (const input of [{ action: "windows", app: "Private app" }, { action: "fill", ref: "@e4", text: "Private value" }]) {
       const row = resolveToolRowPresentation("computer", input, executionCwd);
       expect(row.presentation).toEqual({ name: "Computer use", detail: input.action });
-      expect(row.sentence.detail).toBe(input.action);
+      expect(newestCall([{ ...row, kind: "tool", name: "computer", id: "call", status: "pending", timestamp: 1 }])).toEqual(row.presentation);
     }
   });
 

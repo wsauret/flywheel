@@ -43,7 +43,6 @@ export const skillManageDisplay: ToolDisplay = {
   name: "skill_manage",
   action: "ui_meta",
   displayName: "Manage Skill",
-  verbs: { progressive: "Managing skill", past: "Managed skill" },
   isOptimistic: false,
   preservesResultContent: true,
   getPresentation: skillManagePresentation,

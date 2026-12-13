@@ -19,7 +19,6 @@ export const papercutDisplay: ToolDisplay = {
   name: "papercut_log",
   action: "ui_meta",
   displayName: "Papercut",
-  verbs: { progressive: "Recording papercut", past: "Recorded papercut" },
   isOptimistic: false,
   invocationBody: (input) => {
     const observation = strField(input, "observation");
@@ -32,7 +31,6 @@ export const papercutDisposeDisplay: ToolDisplay = {
   name: "papercut_dispose",
   action: "ui_meta",
   displayName: "Close Papercut",
-  verbs: { progressive: "Closing papercut", past: "Closed papercut" },
   isOptimistic: false,
   getDetail: (input) => strField(input, "disposition") ?? null,
 };

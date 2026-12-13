@@ -51,11 +51,6 @@ export const skillDisplay: ToolDisplay = {
   name: "skill",
   action: "file_read",
   displayName: "Read Skill",
-  verbs: { progressive: "Reading skill", past: "Read skill" },
   isOptimistic: false,
   getPresentation: skillPresentation,
-  getSentence: (input, _cwd, presentation) => ({
-    name: input.action === "load" ? "Loaded" : "Read",
-    detail: `skill ${presentation.detail}`.trim(),
-  }),
 };

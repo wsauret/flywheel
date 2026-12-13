@@ -14,7 +14,6 @@ export const stepDisplay: ToolDisplay = {
   name: "step",
   action: "ui_meta",
   displayName: "Step",
-  verbs: { progressive: "Loading step", past: "Loaded step" },
   isOptimistic: false,
   getDetail: stepDetail,
 };

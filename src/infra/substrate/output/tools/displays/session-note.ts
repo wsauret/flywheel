@@ -4,11 +4,10 @@ import { numField, singleLine, strField, type ToolInput } from "../detail-helper
 import type { ToolDisplay } from "../types.js";
 import { readDetail, readDisplay } from "./read.js";
 
-function mutationDisplay(name: string, displayName: string, progressive: string, past: string): ToolDisplay {
+function mutationDisplay(name: string, displayName: string): ToolDisplay {
   return {
     name,
     displayName,
-    verbs: { progressive, past },
     action: "ui_meta",
     isOptimistic: false,
     getDetail: (input) => {
@@ -28,20 +27,19 @@ function sectionDetail(input: ToolInput): string | null {
 
 // Historical note calls still render after the executable surface moves to checkpoints.
 const mutationDisplays = [
-  mutationDisplay("note_write", "Write Note", "Writing note", "Wrote note"),
-  mutationDisplay("note_append", "Append Note", "Appending note", "Appended note"),
+  mutationDisplay("note_write", "Write Note"),
+  mutationDisplay("note_append", "Append Note"),
 ];
 
 export const sessionNoteDisplays: readonly ToolDisplay[] = [
-  { name: "checkpoint_read", action: "ui_meta", displayName: "Read Checkpoint", verbs: { progressive: "Reading checkpoint", past: "Read checkpoint" }, isOptimistic: false, preservesResultContent: true, getDetail: sectionDetail },
-  { name: "checkpoint_replace", action: "ui_meta", displayName: "Update Checkpoint", verbs: { progressive: "Updating checkpoint", past: "Updated checkpoint" }, isOptimistic: false, getDetail: sectionDetail },
-  { name: "checkpoint_decide", action: "ui_meta", displayName: "Record Decision", verbs: { progressive: "Recording decision", past: "Recorded decision" }, isOptimistic: false, getDetail: (input) => strField(input, "date") ?? null },
+  { name: "checkpoint_read", action: "ui_meta", displayName: "Read Checkpoint", isOptimistic: false, preservesResultContent: true, getDetail: sectionDetail },
+  { name: "checkpoint_replace", action: "ui_meta", displayName: "Update Checkpoint", isOptimistic: false, getDetail: sectionDetail },
+  { name: "checkpoint_decide", action: "ui_meta", displayName: "Record Decision", isOptimistic: false, getDetail: (input) => strField(input, "date") ?? null },
   {
     ...readDisplay,
     name: "note_read",
     action: "ui_meta",
     displayName: "Read Note",
-    verbs: { progressive: "Reading note", past: "Read note" },
     getDetail: (input) => {
       const path = strField(input, "path");
       const file = path === undefined ? null : basename(path);
@@ -52,6 +50,6 @@ export const sessionNoteDisplays: readonly ToolDisplay[] = [
     },
   },
   ...mutationDisplays,
-  { name: "note_list", action: "ui_meta", displayName: "List Notes", verbs: { progressive: "Listing notes", past: "Listed notes" }, isOptimistic: false, getDetail: () => null },
-  { name: "note_search", action: "ui_meta", displayName: "Search Notes", verbs: { progressive: "Searching notes", past: "Searched notes" }, isOptimistic: false, getDetail: () => null },
+  { name: "note_list", action: "ui_meta", displayName: "List Notes", isOptimistic: false, getDetail: () => null },
+  { name: "note_search", action: "ui_meta", displayName: "Search Notes", isOptimistic: false, getDetail: () => null },
 ];

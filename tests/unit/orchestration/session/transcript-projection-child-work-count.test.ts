@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it } from "bun:test"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type LocalSqliteEventStore, type EventStoreAppend } from "../../../../src/infra/substrate/store/event-store-types"
 import type { AnyBlock } from "../../../../src/infra/substrate/events/output-blocks"
+import type { ToolInput } from "../../../../src/infra/substrate/output/output-projection-events"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store"
 import { createTranscriptProjectionCache } from "../../../../src/orchestration/app-service/projections/output/transcript-projection-cache"
@@ -8,6 +9,9 @@ import { createSessionManager } from "../../../../src/orchestration/session/mana
 import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
 import { temporaryDirectories } from "../../../helpers/directories"
 import { countStateRequests } from "../../../helpers/state-requests"
+import type { StageSessionContentNodes } from "../../../../src/infra/substrate/session-content"
+import { buildMutationDiffEntries } from "../../../../src/infra/substrate/file-mutations/mutation-diff-evidence"
+import { buildMutationEvidence } from "../../../../src/infra/substrate/file-mutations/mutation-evidence"
 
 const directories = temporaryDirectories()
 let baseDir: string
@@ -33,9 +37,9 @@ it.each([3, 30])("materializes one newest child for each card change with %s ear
   const { sessionId } = await createChat()
   const childId = `${sessionId}-child`
   const operationPositions = new Set<number>()
-  const appendOperation = (index: number) => {
+  const appendOperation = (index: number, toolName = "read", input: ToolInput = { path: `src/file-${index}.ts` }, parentToolUseId?: string) => {
     const fact = appendSessionFact(childId, { type: "tool.input.completed", version: 1, actor: "agent", payload: {
-      toolUseId: `read-${index}`, toolName: "read", input: { path: `file-${index}.ts` }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}",
+      toolUseId: `call-${index}`, toolName, input, ...(parentToolUseId ? { parentToolUseId } : {}), inputBytes: 2, inputSha256: "sha", inputPreview: "{}",
       executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
     } })
     operationPositions.add(fact.position)
@@ -54,6 +58,34 @@ it.each([3, 30])("materializes one newest child for each card change with %s ear
       const materialized = take().flatMap((request) => request.query?.positions ?? []).filter((position) => operationPositions.has(position))
       expect(materialized).toHaveLength(1)
     }
+    const check = async (name: string, detail = "") => {
+      expect(await cache.projector(sessionId)(card)).toMatchObject({ activity: { name, detail } })
+    }
+    appendOperation(100, "bash", { command: "ls", summary: "Check the files" })
+    await check("Bash", "Check the files")
+    appendOperation(101, "code", { input: "await tools.example.lookup({id: 7})" })
+    await check("Bash", "Check the files")
+    appendOperation(102, "example.lookup", { id: 7 }, "call-101")
+    appendOperation(103, "process", { action: "wait" })
+    await check("example.lookup", "[id=7]")
+    appendOperation(104, "read", { path: "src/parser.ts" }, "call-101")
+    await check("Read", "src/parser.ts")
+    appendOperation(105, "ask_user", { question: "Proceed?", options: ["Yes", "No"] })
+    await check("Ask User")
+    appendOperation(106, "subagent", { persona: "explorer", description: "Inspect layout" })
+    await check("Explorer", "Inspect layout")
+    appendOperation(107, "workflow", { summary: "Review the files" })
+    await check("Review the files")
+    appendOperation(108, "message_session", {})
+    appendSessionFact(childId, { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "call-108", outcome: "ok", details: { contractRead: true } } })
+    await check("Read", "message_session tool contract")
+    appendOperation(109, "bash", { command: "generate", mutates: true, summary: "Generate the file" })
+    await check("Edit", "Generate the file")
+    const stage: StageSessionContentNodes = async (nodes) => store.stageSessionContentNodes(childId, nodes)
+    const files = [{ path: "src/generated.ts", change: "added" as const, unifiedDiff: "@@ -0,0 +1 @@\n+generated\n" }]
+    const mutationEvidence = await buildMutationEvidence(await buildMutationDiffEntries({ version: 1, files, omissions: [] }, "call-109", stage), stage)
+    appendSessionFact(childId, { type: "tool.result.recorded", version: 1, actor: "flywheel", payload: { toolUseId: "call-109", outcome: "error", details: { mutationEvidence } } })
+    await check("Write", "src/generated.ts")
   } finally { await cache.dispose() }
 })
 

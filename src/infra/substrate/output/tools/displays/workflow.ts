@@ -5,7 +5,6 @@ export const workflowDisplay: ToolDisplay = {
   name: "workflow",
   action: "ui_meta",
   displayName: "Workflow",
-  verbs: { progressive: "Running workflow", past: "Ran workflow" },
   isOptimistic: false,
   streamingInput: {
     bodyFields: {},

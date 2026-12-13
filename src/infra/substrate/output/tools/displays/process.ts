@@ -25,7 +25,6 @@ export const processDisplay: ToolDisplay = {
   name: "process",
   action: "ui_meta",
   displayName: "Process",
-  verbs: { progressive: "Managing processes", past: "Managed processes" },
   isOptimistic: false,
   hiddenFromTranscript: (input) => controlName(input) === undefined,
   targetSession: (input) => controlName(input) ? strField(input, "process_id") || undefined : undefined,
@@ -35,17 +34,5 @@ export const processDisplay: ToolDisplay = {
     const id = strField(input, "process_id");
     if (!id) return "input_not_ready";
     return { name, detail: singleLine(context?.targetDescription ?? id) ?? id };
-  },
-  getSentence: (input, _executionCwd, presentation) => {
-    const target = controlName(input) ? presentation.detail : strField(input, "process_id");
-    switch (strField(input, "action")) {
-      case "wait": return { name: "Waited", detail: `for ${target ?? "processes"}` };
-      case "read_output": return { name: "Read", detail: `output of ${target ?? "a process"}` };
-      case "stop": return { name: controlName(input) ? "Canceled" : "Stopped", detail: target ?? "a process" };
-      case "interrupt": return { name: "Interrupted", detail: target ?? "" };
-      case "resume": return { name: "Resumed", detail: target ?? "" };
-      case "list": return { name: "Listed", detail: "processes" };
-      default: return { name: "Checked", detail: target ?? "processes" };
-    }
   },
 };

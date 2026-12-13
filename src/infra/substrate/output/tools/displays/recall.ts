@@ -27,7 +27,6 @@ export const recallDisplay: ToolDisplay = {
   name: "recall",
   action: "search",
   displayName: "Recall",
-  verbs: { progressive: "Recalling", past: "Recalled" },
   isOptimistic: true,
   getDetail: recallDetail,
 };

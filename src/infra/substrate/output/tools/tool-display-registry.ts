@@ -16,7 +16,7 @@ import { sanitizePresentationBody, sanitizePresentationText } from "../control-c
 import { isRecord } from "../../../guards/record.js";
 import { isHandoffPath } from "../../../platform/files/paths.js";
 import { buildDisplay, defaultDetailFromInput } from "./build-display.js";
-import { strField, type ToolInput } from "./detail-helpers.js";
+import { strField } from "./detail-helpers.js";
 import { artifactDisplay } from "./displays/artifact.js";
 import { askUserDisplay } from "./displays/ask-user.js";
 import { bashDisplay } from "./displays/bash.js";
@@ -102,7 +102,7 @@ const fallbacks = new Map<string, ToolDisplay>();
  *  read, so it never merges into a neighbouring file-read row. */
 export function contractReadRow(toolName: string): ToolRowPresentation & { readonly action: ToolAction } {
   const read = { name: "Read", detail: `${canonicalize(toolName)} tool contract` };
-  return { presentation: read, sentence: read, action: "search" };
+  return { presentation: read, action: "search" };
 }
 
 export function getToolDisplay(name: string): ToolDisplay {
@@ -145,19 +145,11 @@ export function targetSessionField(toolName: string, input: unknown): { readonly
  *  name while pending, completed, failed, blocked, or interrupted. A call whose
  *  input names no operation yet still gets the neutral family name, so every
  *  placed row has one. */
-function resolveToolPresentation(toolName: string, input: unknown, executionCwd: string, context?: ToolPresentationContext): ToolPresentation {
-  const record = isRecord(input) ? input : {};
-  return resolvePresentationIfReady(toolName, input, executionCwd, context)
-    ?? { name: sanitizePresentationText(getToolDisplayName(toolName, record)), detail: "" };
-}
-
-/** Derive a transcript row and its workflow sentence from the same invocation. */
 export function resolveToolRowPresentation(toolName: string, input: unknown, executionCwd: string, context?: ToolPresentationContext): ToolRowPresentation {
-  const presentation = resolveToolPresentation(toolName, input, executionCwd, context);
-  const display = getToolDisplay(toolName);
-  const sentence = display.getSentence?.(isRecord(input) ? input : {}, executionCwd, presentation)
-    ?? { name: display.verbs.past, detail: presentation.detail };
-  return { presentation, sentence: sanitizePresentation(sentence) };
+  const record = isRecord(input) ? input : {};
+  const presentation = resolvePresentationIfReady(toolName, input, executionCwd, context)
+    ?? { name: sanitizePresentationText(getToolDisplayName(toolName, record)), detail: "" };
+  return { presentation };
 }
 
 /** Resolve declared fields when available. Callers must not use absence to
@@ -182,24 +174,6 @@ function sanitizePresentation({ name, detail, summary }: ToolPresentation): Tool
     : { name: sanitizePresentationText(name), detail: sanitizePresentationBody(detail), summary: sanitizePresentationText(summary) };
 }
 
-/** An unregistered tool by its server and tool name, such as `linear.get_issue`. */
-function callLabel(cn: string, originalName: string): string {
-  return cn.startsWith("mcp__") ? cn.slice(5).split("__").join(".") : originalName;
-}
-
-const SUBJECT_KEYS = ["id", "query", "q", "promql", "name", "title", "path", "url", "subject"];
-const OPAQUE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/** What an unregistered call acts on: a field that names its subject, else
- *  its first short string that is not an opaque id such as a tenant UUID. */
-function callSubject(input: ToolInput): string | undefined {
-  for (const key of SUBJECT_KEYS) {
-    const value = input[key];
-    if (typeof value === "string" && value !== "") return value;
-  }
-  return Object.values(input).find((value): value is string => typeof value === "string" && value !== "" && value.length <= 120 && !OPAQUE_ID.test(value));
-}
-
 function synthesizeFallback(cn: string, originalName: string): ToolDisplay {
   const displayName = cn.startsWith("mcp__") ? `MCP ${cn.slice(5).split("__")[0]}` : originalName;
   const display = buildDisplay({
@@ -207,12 +181,7 @@ function synthesizeFallback(cn: string, originalName: string): ToolDisplay {
     action: "shell_exec",
     preservesResultContent: true,
     displayName,
-    verbs: { progressive: "running", past: "Ran" },
     getDetail: defaultDetailFromInput,
-    getSentence: (input) => {
-      const subject = callSubject(input);
-      return { name: "Called", detail: `${callLabel(cn, originalName)}${subject === undefined ? "" : ` ${subject}`}` };
-    },
   });
   fallbacks.set(cn, display);
   return display;

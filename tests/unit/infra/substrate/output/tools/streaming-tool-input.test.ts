@@ -578,7 +578,7 @@ describe("StreamingToolInputs row derivation", () => {
       append: (delta) => {
         parser.dispatch(createRuntimeEvent("tool.input.delta", { type: "tool.input.delta", tool_use_id: "call", partial_json: delta }));
         const block = projector.getBlocks().find((candidate) => candidate.kind === "tool");
-        return block?.kind === "tool" && block.sentence ? { presentation: block.presentation, sentence: block.sentence } : undefined;
+        return block?.kind === "tool" ? { presentation: block.presentation } : undefined;
       },
     };
   }
@@ -694,6 +694,6 @@ describe("StreamingToolInputs row derivation", () => {
     expect(input.length).toBeGreaterThan(INPUT_PER_BOUND * DELTA_READ_BOUND);
     const { most, rows } = mostReadByOneDelta("edit", { input }, through);
     expect(most).toBeLessThan(DELTA_READ_BOUND);
-    expect(rows.at(-1)).toEqual({ presentation: { name: "Edit", detail: "src/a.ts" }, sentence: { name: "Edited", detail: "a.ts" } });
+    expect(rows.at(-1)).toEqual({ presentation: { name: "Edit", detail: "src/a.ts" } });
   });
 });

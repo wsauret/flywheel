@@ -27,7 +27,7 @@ export function spread(left: readonly TextChunk[], right: readonly TextChunk[], 
 }
 
 export function activityChunks(activity: ToolPresentation, theme: AgentLineTheme): TextChunk[] {
-  return [stFg(theme.chatCodeType)(activity.name), stFg(theme.textMuted)(activity.detail === "" ? "" : ` ${activity.detail}`)]
+  return [stFg(theme.chatCodeType)(activity.name), stFg(theme.text)(activity.detail === "" ? "" : ` ${activity.detail}`)]
 }
 
 export function detailChunks(detail: WorkflowAgentDetail | undefined, theme: AgentLineTheme): TextChunk[] {

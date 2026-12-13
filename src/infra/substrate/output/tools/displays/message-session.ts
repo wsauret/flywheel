@@ -10,7 +10,6 @@ export const messageSessionDisplay: ToolDisplay = {
   name: "message_session",
   action: "ui_meta",
   displayName: "Message",
-  verbs: { progressive: "Sending message", past: "Sent message" },
   isOptimistic: false,
   preservesResultContent: true,
   targetSession: (input) => strField(input, "to") || undefined,
@@ -30,7 +29,6 @@ export const listSessionsDisplay: ToolDisplay = {
   name: "list_sessions",
   action: "list",
   displayName: "List Sessions",
-  verbs: { progressive: "Listing sessions", past: "Listed sessions" },
   isOptimistic: false,
   getDetail: () => null,
 };

@@ -8,7 +8,6 @@ export const experimentDisplays: readonly ToolDisplay[] = [
     name: "init_experiment",
     action: "ui_meta",
     displayName: "Start Experiment",
-    verbs: { progressive: "Starting experiment", past: "Started experiment" },
     isOptimistic: false,
     getDetail: (input) => singleLine(strField(input, "name") ?? "") ?? null,
   },
@@ -16,7 +15,6 @@ export const experimentDisplays: readonly ToolDisplay[] = [
     name: "run_experiment",
     action: "shell_exec",
     displayName: "Run Experiment",
-    verbs: { progressive: "Running experiment", past: "Ran experiment" },
     isOptimistic: false,
     preservesResultContent: true,
     getDetail: () => null,
@@ -25,7 +23,6 @@ export const experimentDisplays: readonly ToolDisplay[] = [
     name: "log_experiment",
     action: "ui_meta",
     displayName: "Log Experiment",
-    verbs: { progressive: "Logging experiment", past: "Logged experiment" },
     isOptimistic: false,
     getDetail: (input) => {
       const status = strField(input, "status")?.replaceAll("_", " ");

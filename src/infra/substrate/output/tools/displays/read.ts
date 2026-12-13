@@ -1,4 +1,4 @@
-import { fileSubject, formatDisplayPath, numField, singleLine, strField, type ToolInput } from "../detail-helpers.js";
+import { formatDisplayPath, numField, singleLine, strField, type ToolInput } from "../detail-helpers.js";
 import type { DetailToolDisplay } from "../types.js";
 
 export function readDetail(input: ToolInput, filePath: string | null): string | null {
@@ -17,9 +17,7 @@ export const readDisplay: DetailToolDisplay = {
   name: "read",
   action: "file_read",
   displayName: "Read",
-  verbs: { progressive: "Reading", past: "Read" },
   isOptimistic: true,
   preservesResultContent: true,
   getDetail: (input, executionCwd) => readDetail(input, formatDisplayPath(strField(input, "path"), executionCwd)),
-  getSentence: (_input, _cwd, presentation) => ({ name: readDisplay.verbs.past, detail: fileSubject(presentation.detail) }),
 };

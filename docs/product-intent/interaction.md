@@ -486,9 +486,9 @@ Each phase is one line with its glyph, its short id, its chits, a status column,
 
 An agent's status column reads its newest call while it runs, what it waits for before it starts, and "interrupted" while an interrupt holds it. Once the agent settles, the column reads the first sentence of its handoff summary, which states its result, or the reason it failed or was skipped. When every agent of a phase settles, the phase folds to one line that says what it did and keeps each failed agent visible under it. A phase over an empty list reads zero targets and has no chits and no agent.
 
-## PI-INTERACTION-165: A running call reads as one short sentence of what it does
+## PI-INTERACTION-165: A running call matches its agent's tool row
 
-A running call reads as one short sentence of a verb and its subject, such as "Read" and a file name. A shell command reads as its summary, or without a summary as "Ran" and the command text. A call to an unknown tool reads as "Called" with the tool's name and subject. A command declared to change project files reads as "Edited" or "Wrote" and names the files that it changed once its changes land.
+A workflow or subagent line shows the newest visible call with the same tool label and summary or subject as the agent's own row. In the terminal, the tool label uses the tool color and the summary uses normal text.
 
 ## PI-INTERACTION-166: The inline workflow card stays compact
 
@@ -713,6 +713,14 @@ Each settings control shows the saved value, and while a change is being saved t
 ## PI-INTERACTION-199: Settings show what each setting applies to
 
 Each setting applies to all of the person's projects, to the current project only, or to one auth profile. Settings on every client marks each setting that applies to the current project or to one profile, and names that profile. A setting without a mark applies to all projects. Changing a setting changes only what it applies to.
+
+## PI-INTERACTION-204: Settings groups controls by task
+
+Settings groups controls and destinations by task in the same topic order on every client. Each setting has one home. In the terminal, Settings opens on the topic list. Selecting a topic shows its controls and destinations.
+
+## PI-INTERACTION-205: Terminal Settings search reaches controls directly
+
+Terminal Settings search returns controls and destinations across topics, with their topic and scope. Names rank ahead of descriptions. People can also search by task, topic, or displayed scope.
 
 ## PI-INTERACTION-068: A launch opens the nearest established project
 

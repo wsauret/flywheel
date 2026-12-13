@@ -1,6 +1,5 @@
 import { createPresentationTextSanitizer, sanitizePresentationText } from "../control-characters.js";
 import { redactSecrets } from "../../../redact-secrets.js";
-import type { ToolPresentation } from "../../events/output-blocks.js";
 
 /** The most graphemes of a shell summary that a row, a notice, or a list
  *  shows. The agent is told to write at most 8 words, so only a summary that
@@ -74,12 +73,4 @@ export function streamingShellSummary() {
       return current;
     },
   };
-}
-
-/** The activity sentence of a call with a summary: its first word, which the
- *  agent is told to make a verb, as the sentence's verb, and the rest as its
- *  subject, so the activity line reads as the summary. */
-export function summarySentence(summary: string): ToolPresentation {
-  const space = summary.indexOf(" ");
-  return space === -1 ? { name: summary, detail: "" } : { name: summary.slice(0, space), detail: summary.slice(space + 1) };
 }

@@ -453,7 +453,7 @@ describe("tree -> output blocks re-projection", () => {
     expect(unnamed[0]).toMatchObject({ kind: "tool", presentation: { name: "Message to", detail: "3f2a-parent" } })
     // A held message states its outcome on the row, as the live row does.
     expect(project([assistant, result], { toolResultMeta: new Map([["toolu_msg", { targetName: "Plan the release", statusMessage: "Held: nothing runs it now." }]]) })[0]).toMatchObject({ kind: "tool", status: "blocked", statusMessage: "Held: nothing runs it now.", presentation: { detail: "Plan the release" } })
-    expect(project([assistant, result], { toolResultMeta: new Map([["toolu_msg", { contractRead: true }]]) })[0]).toMatchObject({ presentation: { name: "Read", detail: "message_session tool contract" }, sentence: { name: "Read", detail: "message_session tool contract" }, action: "search" })
+    expect(project([assistant, result], { toolResultMeta: new Map([["toolu_msg", { contractRead: true }]]) })[0]).toMatchObject({ presentation: { name: "Read", detail: "message_session tool contract" }, action: "search" })
 
     // A loaded transcript folds without results and reads the meta of a row on demand.
     const lazy = new TreeBlockProjection({ executionCwd: CWD })

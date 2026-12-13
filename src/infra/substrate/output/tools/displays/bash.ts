@@ -1,22 +1,12 @@
 import { createPresentationTextSanitizer, sanitizePresentationBody, sanitizePresentationText } from "../../control-characters.js";
 import { shellDetail, ShellDetailStream, type ShellDetailStep, type ToolInput } from "../detail-helpers.js";
-import { normalizeShellSummary, streamingShellSummary, summarySentence } from "../shell-summary.js";
+import { normalizeShellSummary, streamingShellSummary } from "../shell-summary.js";
 import type { StreamingRowDerivation, ToolDisplay } from "../types.js";
-import type { ToolPresentation } from "../../../events/output-blocks.js";
 
 const SCRIPT_RUNNER = "bash ";
 
 // Recorded tool inputs used `edits` before the mutation contract. Remove this conversion after 2027-04-15.
 const declaresMutation = (input: ToolInput): boolean => (input.mutates ?? input.edits) === true;
-
-/** The sentence of a call without a summary: the command it ran, as its row
- *  shows it (PI-INTERACTION-198). A command declared to change project files
- *  is an edit, whatever runs it; once the changes land, workflow activity
- *  names the files they changed instead. */
-function commandSentence(detail: string, mutates: boolean): ToolPresentation {
-  if (!mutates) return { name: "Ran", detail };
-  return { name: "Edited", detail: detail === "" ? "files" : `files with ${detail}` };
-}
 
 /** The row of a streaming command. Only the text that a delta adds is
  *  shortened, scanned, and sanitized, so the visible command grows by each
@@ -24,7 +14,7 @@ function commandSentence(detail: string, mutates: boolean): ToolPresentation {
  *  the row then sanitizes again from the start of the top-level command,
  *  where it holds the sanitizer's state, so an escape sequence open across
  *  the script's start reads as it does in the settled command. Without a
- *  summary the sentence is the growing command. The summary, which the schema
+ *  summary the headline is the growing command. The summary, which the schema
  *  puts first (ARCH-TOOLS-063), is the closed row's headline, so the command
  *  text never streams into a closed row (PI-INTERACTION-198). The row
  *  withholds the summary until the call's shape is known: its `mutates` field
@@ -104,10 +94,9 @@ function streamingShellRow(executionCwd: string): StreamingRowDerivation {
         const whole = shellDetail(fields, executionCwd) ?? "";
         detail = layout ? sanitizePresentationBody(whole) : sanitizePresentationText(whole);
       }
-      // Without a summary the detail is already one sanitized line, as the sentence reads it.
       return stated === undefined || !(begun || fields.mutates !== undefined)
-        ? { presentation: { name: bashDisplay.displayName, detail }, sentence: commandSentence(detail, declaresMutation(fields)) }
-        : { presentation: { name: bashDisplay.displayName, detail, summary: stated }, sentence: summarySentence(stated) };
+        ? { presentation: { name: bashDisplay.displayName, detail } }
+        : { presentation: { name: bashDisplay.displayName, detail, summary: stated } };
     },
   };
 }
@@ -116,7 +105,6 @@ export const bashDisplay: ToolDisplay = {
   name: "bash",
   action: "shell_exec",
   displayName: "Bash",
-  verbs: { progressive: "Run", past: "Ran" },
   isOptimistic: false,
   preservesResultContent: true,
   resultContentFromExecutionOutput: true,
@@ -135,8 +123,4 @@ export const bashDisplay: ToolDisplay = {
     if (detail === null && summary === undefined) return "input_not_ready";
     return { name: bashDisplay.displayName, detail: detail ?? "", ...(summary === undefined ? {} : { summary }) };
   },
-  /** Presents a shell command by the summary its agent wrote, or else by the
-   *  command its row shows (PI-INTERACTION-198). */
-  getSentence: (input, _executionCwd, presentation) =>
-    presentation.summary === undefined ? commandSentence(presentation.detail, declaresMutation(input)) : summarySentence(presentation.summary),
 };

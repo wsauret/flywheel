@@ -162,7 +162,7 @@ export function finalizeStreamingTool(
   const agentTracked = trackedTools.get(toolUseId);
   if (agentTracked?.kind === "agent" && input) {
     const patch = deferredAgentMetaPatch(agentTracked.toolName, input, { streaming: false });
-    if (patch.label || patch.description !== undefined) builder.updateAgentMeta(agentTracked.agentId, patch.label, patch.description, patch.agentType, patch.sentence);
+    if (patch.label || patch.description !== undefined) builder.updateAgentMeta(agentTracked.agentId, patch.label, patch.description, patch.agentType);
   }
 
   const wasStreaming = streamingToolIds.delete(toolUseId);
@@ -178,7 +178,6 @@ export function finalizeStreamingTool(
 
   const fields: ToolInputFields = {
     presentation,
-    sentence: entryProps.sentence,
     invocationBody: entryProps.invocationBody,
     linkUri,
     content: contract.fileChangeKind ? undefined : body?.content,
@@ -230,12 +229,12 @@ export function refineStreamingTool(
   if (!tracked) return;
   if (tracked.kind === "agent") {
     const patch = deferredAgentMetaPatch(tracked.toolName, parsed, { streaming: true });
-    if (patch.label || patch.description !== undefined) options.builder.updateAgentMeta(tracked.agentId, patch.label, patch.description, patch.agentType, patch.sentence);
+    if (patch.label || patch.description !== undefined) options.builder.updateAgentMeta(tracked.agentId, patch.label, patch.description, patch.agentType);
     return;
   }
   const contract = getToolDisplay(tracked.toolName);
   const { presentation, linkUri, entryProps } = toolEntryFields(tracked.toolName, contract, parsed, options.executionCwd, { includeDiff: false, includeProposal: false, targetDescription: options.targetDescription?.(parsed), row });
-  const fields: ToolInputFields = { presentation, sentence: entryProps.sentence, linkUri, fileChangeKind: entryProps.fileChangeKind, declaresMutation: entryProps.declaresMutation, targetSessionId: entryProps.targetSessionId };
+  const fields: ToolInputFields = { presentation, linkUri, fileChangeKind: entryProps.fileChangeKind, declaresMutation: entryProps.declaresMutation, targetSessionId: entryProps.targetSessionId };
   const index = options.builder.toolBlockIndex(toolUseId);
   if (index === undefined) return;
   const current = options.builder.getBlocks()[index];
@@ -243,8 +242,6 @@ export function refineStreamingTool(
     && current.presentation.name === presentation.name
     && current.presentation.detail === presentation.detail
     && current.presentation.summary === presentation.summary
-    && current.sentence?.name === fields.sentence?.name
-    && current.sentence?.detail === fields.sentence?.detail
     && current.linkUri === linkUri
     && current.fileChangeKind === fields.fileChangeKind
     && current.declaresMutation === fields.declaresMutation
@@ -280,7 +277,7 @@ interface ToolEntryDerivation {
   presentation: ToolPresentation;
   linkUri: string | undefined;
   diffInfo: ToolDiffInfo | undefined;
-  entryProps: Pick<ToolEntry, "presentation" | "sentence" | "action"> & Partial<Pick<ToolEntry, "executionCwd" | "linkUri" | "diff" | "content" | "filetype" | "invocationBody" | "runCategoryOverride" | "fileChangeKind" | "declaresMutation" | "targetSessionId" | "proposedDiff">>;
+  entryProps: Pick<ToolEntry, "presentation" | "action"> & Partial<Pick<ToolEntry, "executionCwd" | "linkUri" | "diff" | "content" | "filetype" | "invocationBody" | "runCategoryOverride" | "fileChangeKind" | "declaresMutation" | "targetSessionId" | "proposedDiff">>;
 }
 
 function toolEntryFields(
@@ -290,7 +287,7 @@ function toolEntryFields(
   executionCwd: string,
   opts: DiffOptions,
 ): ToolEntryDerivation {
-  const { presentation, sentence } = opts.row ?? resolveToolRowPresentation(toolName, input, executionCwd, { targetDescription: opts.targetDescription });
+  const { presentation } = opts.row ?? resolveToolRowPresentation(toolName, input, executionCwd, { targetDescription: opts.targetDescription });
   const linkUri = input ? extractLinkUri(input, executionCwd) : undefined;
   const diffInfo = opts.includeDiff && input ? contract.extractDiff?.(input, executionCwd) : undefined;
   const fileChangeKind = input && contract.fileChangeKind
@@ -305,7 +302,6 @@ function toolEntryFields(
     diffInfo,
     entryProps: {
       presentation,
-      sentence,
       action: contract.action,
       executionCwd,
       ...(linkUri ? { linkUri } : {}),

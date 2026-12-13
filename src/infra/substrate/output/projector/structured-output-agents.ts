@@ -13,7 +13,7 @@ function agentBlockAt(state: OutputBuilderIndexes, id: string): { idx: number; a
 }
 
 /** Who an agent row names, decided once from the launching tool call. */
-export type AgentBlockIdentity = Pick<AgentGroupBlock, "containerKind" | "label" | "description" | "agentType" | "sentence">;
+export type AgentBlockIdentity = Pick<AgentGroupBlock, "containerKind" | "label" | "description" | "agentType">;
 
 export function startAgentBlock(
   state: OutputBuilderIndexes,
@@ -159,7 +159,6 @@ export function updateAgentMetaBlock(
   label?: string,
   description?: string,
   agentType?: string,
-  sentence?: AgentGroupBlock["sentence"],
 ): number | null {
   const located = agentBlockAt(state, id);
   if (!located) return null;
@@ -169,7 +168,6 @@ export function updateAgentMetaBlock(
     ...(label !== undefined ? { label } : {}),
     ...(description !== undefined ? { description } : {}),
     ...(agentType !== undefined ? { agentType } : {}),
-    ...(sentence === undefined ? {} : { sentence }),
   };
   return idx;
 }

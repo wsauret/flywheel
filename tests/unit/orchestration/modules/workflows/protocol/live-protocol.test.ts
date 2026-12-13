@@ -424,7 +424,7 @@ describe("workflow live protocol projection", () => {
         entries.set(sessionB, { accumulatedActiveMs: 0, streamingStartedAt: 1, runnerState: "streaming", streamPhase: "tool_executing", outputBlocks: () => [{ kind: "tool", id: "b-1", name: "bash", presentation: { name: "Bash", detail: "echo" }, sentence: { name: "Ran", detail: "echo" }, timestamp: 1, status: "pending" }] })
         storeChanged(new Set([sessionB]))
         const afterCall = await latest()
-        expect(afterCall?.agents.find(({ sessionId }) => sessionId === sessionB)).toMatchObject({ activity: { name: "Ran", detail: "echo" } })
+        expect(afterCall?.agents.find(({ sessionId }) => sessionId === sessionB)).toMatchObject({ activity: { name: "Bash", detail: "echo" } })
         const live = agents(afterCall).b
         expect(live?.operations).toBe(1)
         expect(live?.revision).toBeGreaterThan(0)

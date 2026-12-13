@@ -5,9 +5,7 @@ export const subagentDisplay: ToolDisplay = {
   name: "subagent",
   action: "task_subagent",
   displayName: "Subagent",
-  verbs: { progressive: "Running subagent", past: "Ran subagent" },
   isOptimistic: false,
-  getSentence: (input) => ({ name: "Dispatched", detail: strField(input, "persona") ?? "" }),
   streamingInput: {
     bodyFields: {},
     presentationFields: ["kind", "description", "persona", "session_id"],

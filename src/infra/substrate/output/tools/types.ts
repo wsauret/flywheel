@@ -47,10 +47,9 @@ interface ToolStreamingBodyFields {
   readonly [field: string]: "content" | "diff";
 }
 
-/** A call's transcript row presentation and its workflow sentence. */
+/** A call's transcript row presentation. */
 export interface ToolRowPresentation {
   readonly presentation: ToolPresentation;
-  readonly sentence: ToolPresentation;
 }
 
 /** The row of one call whose presentation fields stream, advanced by what
@@ -62,8 +61,7 @@ export interface StreamingRowDerivation {
    *  and returns the row of the input streamed so far. Once the presentation
    *  fields complete, the row equals what `resolveToolRowPresentation` gives
    *  for the input. Before that, the row can differ from it: the display
-   *  holds back text that a later delta can still change, and changes its
-   *  sentence only when it reads a new whole unit, such as a shell command. */
+   *  holds back text that a later delta can still change. */
   advance(additions: Readonly<{ [field: string]: string }>, fields: Readonly<ToolInput>): ToolRowPresentation;
 }
 
@@ -81,7 +79,7 @@ interface ToolStreamingInput {
   row?: (executionCwd: string) => StreamingRowDerivation;
 }
 
-/** Presentation contract for a tool: verbs, detail formatting, and render-path hints the output layer and TUI need without consulting orchestration. */
+/** Presentation contract for a tool: detail formatting, and render-path hints the output layer and TUI need without consulting orchestration. */
 interface ToolDisplayBase {
   name: string;
   /** How a call of this tool presents: the one value every client renders
@@ -92,9 +90,6 @@ interface ToolDisplayBase {
    *  output budgets: `skill` is bookkeeping there but presents as a read. */
   action: ToolAction;
   displayName: string;
-  verbs: { progressive: string; past: string; blocked?: string };
-  /** A compact call sentence for workflow activity, separate from the transcript row. */
-  getSentence?: (input: ToolInput, executionCwd: string, presentation: ToolPresentation) => ToolPresentation;
   extractDiff?: (input: ToolInput, executionCwd: string) => ToolDiffInfo | undefined;
   /** Declares a filesystem proposal. Registered file tools use the canonical
    * proposal fields instead of raw invocation bodies or preview fields. */

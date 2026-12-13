@@ -443,10 +443,7 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
     if (row.targetSessionId === undefined) return row
     const label = await currentSessionLabel(names, row.targetSessionId, row.presentation.detail)
     const detail = singleLine(messageSessionLabel(label.name, label.typeLabel)) || row.presentation.detail
-    return detail === row.presentation.detail ? row : {
-      ...row, presentation: { ...row.presentation, detail },
-      ...(row.sentence === undefined ? {} : { sentence: { ...row.sentence, detail } }),
-    }
+    return detail === row.presentation.detail ? row : { ...row, presentation: { ...row.presentation, detail } }
   }
 
   async function nameSessions(names: SessionNames, block: AnyBlock): Promise<AnyBlock> {
@@ -523,10 +520,10 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
     // inside the workflow, so it reads no tool rows of the child.
     if (card.containerKind === "workflow") return { ...card, children: [], ...live }
     const childCwd = await childDirectory(childSessionId, resident.executionCwd)
-    const indexed = (await ensureResident(childSessionId, childCwd).auxiliaryReaders.toolMeta.replay()).sessionChildren({
+    const indexed = (await ensureResident(childSessionId, childCwd).auxiliaryReaders.toolMeta.replay()).sessionActivity({
       executionCwd: childCwd, idSuffix: `#${group.id}`, presentation: "container",
     })
-    const newest = indexed.blockCount > 0 ? await nameTarget(unit, await indexed.readBlock(indexed.blockCount - 1)) : undefined
+    const newest = indexed.blockCount > 0 ? await nameTarget(unit, await indexed.readBlock(0)) : undefined
     const activity = newest === undefined ? undefined : newestCall([newest])
     return {
       ...card,
