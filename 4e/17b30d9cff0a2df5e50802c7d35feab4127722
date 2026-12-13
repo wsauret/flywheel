@@ -1,0 +1,30 @@
+src/infra/providers/llm/models/model-compat.ts
+  h_4b47e9e4a8b456 330-339,347-348,356,360,374,379,385,391,405
+src/orchestration/config/models/model-assignments.ts
+  h_4b47e9e4a8b456 282,292
+src/orchestration/modules/provider-chatgpt/catalog.ts
+  h_4b47e9e4a8b456 7,104,107,116,127
+src/tui/modals/model/model-modal-text.ts
+  h_4b47e9e4a8b456 7,35-36,40-41,44,51,88,91,110-111,138-139,143
+tests/unit/infra/providers/llm/models/model-compat.test.ts
+  h_4b47e9e4a8b456 107-109,111,114,116-117,119-125
+tests/unit/orchestration/agent-runtime/llm/reasoning-effort-boundaries.test.ts
+  h_4b47e9e4a8b456 5,52-65
+tests/unit/orchestration/config/model-assignment-controller-scopes.test.ts
+  h_4b47e9e4a8b456 75
+tests/unit/orchestration/config/provider-model-catalog-contracts.test.ts
+  h_4b47e9e4a8b456 376
+tests/unit/tui/modals/model/model-modal-regression-rendering.test.ts
+  h_4b47e9e4a8b456 318,321-322,324-327,330-342,344-353
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "4e17b30d9cff0a2df5e50802c7d35feab4127722",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
