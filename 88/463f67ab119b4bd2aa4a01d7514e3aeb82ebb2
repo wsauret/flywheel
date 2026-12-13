@@ -1,0 +1,22 @@
+bench/prompt/test_optimize.py
+  h_4b47e9e4a8b456 1,6-7,23,41-42,51,54-60,83-124,135,162,166,169-173
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 167,339
+src/orchestration/modules/experiments/definitions/skills/prompt-optimization/SKILL.md
+  h_4b47e9e4a8b456 20,26-28
+src/orchestration/modules/experiments/definitions/skills/prompt-optimization/optimize.py
+  h_4b47e9e4a8b456 27,81-101,120,134-135,163-174,236-237,245,251,259-261,268-269,292,294-295,298
+src/orchestration/modules/experiments/definitions/skills/prompt-optimization/references/adapter.md
+  h_4b47e9e4a8b456 49-50
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "88463f67ab119b4bd2aa4a01d7514e3aeb82ebb2",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
