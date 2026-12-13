@@ -1,0 +1,26 @@
+src/orchestration/config/retired-config-names.ts
+  h_4b47e9e4a8b456 25
+src/orchestration/modules/subagents/execution/result/stream-filter.ts
+  h_4b47e9e4a8b456 4,52-55
+src/orchestration/modules/subagents/execution/result/work-log.ts
+  h_4b47e9e4a8b456 2-4,11-17,21,33,38-39,54
+tests/unit/orchestration/agent-runtime/subagent/result-resolver.test.ts
+  h_4b47e9e4a8b456 41-43,46,91-94,96-106,131
+tests/unit/orchestration/agent-runtime/subagent/stream-filter.test.ts
+  h_4b47e9e4a8b456 178-186
+tests/unit/orchestration/agent-runtime/subagent/work-log.test.ts
+  h_4b47e9e4a8b456 11,20,23-24
+tests/unit/orchestration/config/config-models-roles.test.ts
+  h_4b47e9e4a8b456 375-376
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "2385ff9583bae36af52f6e51560bde020a246384",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
