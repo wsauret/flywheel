@@ -1,0 +1,20 @@
+src/tui/child-viewer/child-session-viewer.tsx
+  h_4b47e9e4a8b456 19,222
+src/tui/components/composer/composer-recall.ts
+  h_4b47e9e4a8b456 5-14
+src/tui/components/composer/composer.tsx
+  h_4b47e9e4a8b456 31,523
+tests/unit/tui/components/composer/prompt-area-recall.test.ts
+  h_4b47e9e4a8b456 13-34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d9d593a8c2625472b927b21af5f7ca54852a9bb4",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
