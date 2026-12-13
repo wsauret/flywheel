@@ -391,7 +391,7 @@ test("prepares once, resumes after an inherited role edit, retains each cell's c
     // The cell cannot read the login keychain: the export keeps the profile's providers and makes the token an engine account.
     const snapshot = preflight.launches[0]!.command.at(-1)!;
     expect(preflight.launches[0]).toEqual({
-      command: [process.execPath, "--conditions=browser", "/scratch/source/scripts/source-cli.ts", "headless", "snapshot-auth", "--auth-profile", "Personal", "--provider", "chatgpt", "--provider", "claude_agent_sdk", "--output", snapshot],
+      command: [process.execPath, "--conditions=browser", join("/scratch/source", "scripts", "source-cli.ts"), "headless", "snapshot-auth", "--auth-profile", "Personal", "--provider", "chatgpt", "--provider", "claude_agent_sdk", "--output", snapshot],
       env: { HOME: "/scratch/home", CLAUDE_CODE_OAUTH_TOKEN: "synthetic-setup-token" },
     });
     expect(preflight.launches.slice(1).map(launch => launch.env)).toEqual([{ HOME: "/scratch/home" }, { HOME: "/scratch/home" }]);

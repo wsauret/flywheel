@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { runMcp } from "../../../../../../src/orchestration/modules/mcp/cli/mcp.js"
 import { accountAuthDir } from "../../../../../../src/infra/platform/files/paths.js"
-import { temporaryDirectories, testDirectories } from "../../../../../helpers/directories.js"
+import { canonicalTestDirectory, temporaryDirectories, testDirectories } from "../../../../../helpers/directories.js"
 import { Redacted, Schema } from "effect"
 import { McpConfigSchema } from "../../../../../../src/orchestration/modules/mcp/config.js"
 import type { McpCredential, McpCredentialStore } from "../../../../../../src/orchestration/modules/mcp/oauth/credentials.js"
@@ -173,6 +173,7 @@ describe("MCP import", () => {
   test("imports ~/.claude.json projects into their private choices, skips existing names, and states where each went", async () => {
     const dir = temporaryDirectory("flywheel-mcp-import-claude-")
     const directories = testDirectories(dir)
+    const otherProject = canonicalTestDirectory(temporaryDirectory("flywheel-mcp-import-other-"))
     const config = join(dir, "flywheel.toml")
     const source = join(dir, "claude.json")
     await writeConfig(config, '[mcp.servers.taken]\ncommand = "kept"\n')
@@ -180,7 +181,7 @@ describe("MCP import", () => {
       mcpServers: { top: { command: "top" }, taken: { command: "new" } },
       projects: {
         [directories.projectRoot]: { mcpServers: { here: { command: "here" } }, allowedTools: [] },
-        "/scratch/other": { mcpServers: { there: { url: "https://there.example/mcp" } } },
+        [otherProject]: { mcpServers: { there: { url: "https://there.example/mcp" } } },
         "/scratch/none": { allowedTools: [] },
       },
     }))
@@ -192,13 +193,13 @@ describe("MCP import", () => {
       expect(process.exitCode).not.toBe(1)
       expect(parsedMcp(await readFile(config, "utf8"))).toMatchObject({
         servers: { top: { command: "top" }, taken: { command: "kept" } },
-        projects: { [directories.projectRoot]: { servers: { here: { command: "here" } } }, "/scratch/other": { servers: { there: { url: "https://there.example/mcp" } } } },
+        projects: { [directories.projectRoot]: { servers: { here: { command: "here" } } }, [otherProject]: { servers: { there: { url: "https://there.example/mcp" } } } },
       })
       expect(logs).toEqual([
         "Imported 1 MCP server(s) into global configuration: top",
         "Skipped 1 MCP server(s) that exist in global configuration: taken. To replace one, remove it first.",
         "Imported 1 MCP server(s) into project configuration: here",
-        "Imported 1 MCP server(s) into project configuration of /scratch/other: there",
+        `Imported 1 MCP server(s) into project configuration of ${otherProject}: there`,
       ])
 
       logs.length = 0

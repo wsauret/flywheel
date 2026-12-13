@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, expect, it } from "bun:test"
+import { join } from "node:path"
+import { pathToFileURL } from "node:url"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type LocalSqliteEventStore, type EventStoreAppend } from "../../../../src/infra/substrate/store/event-store-types"
 import type { AnyBlock } from "../../../../src/infra/substrate/events/output-blocks"
 import type { ToolInput } from "../../../../src/infra/substrate/output/output-projection-events"
@@ -146,7 +148,7 @@ it("advances a resident transcript through each move of its chat with reads that
     let moves = 0
     const move = async () => {
       const id = `move-${moves}`
-      const directory = `${baseDir}/worktree-${moves++}`
+      const directory = join(baseDir, `worktree-${moves++}`)
       await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id, name: "change_directory", input: { path: directory } }] })
       await tree.appendMessage({ kind: "toolResult", toolUseId: id, content: [{ type: "text", text: "moved" }], executionDirectory: directory })
       await read()
@@ -164,7 +166,7 @@ it("advances a resident transcript through each move of its chat with reads that
         const { directory, readId } = await move()
         const history = await cache.read(sessionId, conversationId, baseDir)
         // A call after the move resolves its path in the directory that the move named.
-        expect(await history?.readBlock(history.indexOf(`tool:${readId}`))).toMatchObject({ linkUri: `file://${directory}/a.ts` })
+        expect(await history?.readBlock(history.indexOf(`tool:${readId}`))).toMatchObject({ linkUri: pathToFileURL(join(directory, "a.ts")).href })
         counts.push(take().length)
       }
       return counts

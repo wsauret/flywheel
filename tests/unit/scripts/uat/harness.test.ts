@@ -106,7 +106,7 @@ describe("TUI UAT driver", () => {
   it("attaches without relaunching and clicks the last visible text in display-cell coordinates", () => {
     const pane = "Open\n中文 Open"
     const spawn = spyOn(childProcess, "spawnSync").mockReturnValue({
-      pid: 1, output: [], stdout: `0\n${pane}`, stderr: "", status: 0, signal: null,
+      pid: 1, output: [], stdout: process.platform === "win32" ? pane : `0\n${pane}`, stderr: "", status: 0, signal: null,
     })
     try {
       const app = attachApp("/sandbox/tmux", "uat", "/sandbox/home")
@@ -147,8 +147,12 @@ describe("TUI UAT driver", () => {
       app.dispose()
       killTmuxSession("/run/tmux", "uat")
       const { argv: prefix, cwd } = tmuxCommand("/run/tmux", [])
+      const capture = process.platform === "win32"
+        ? ["capture-pane", "-p", "-t", "uat:app"]
+        : ["-S", "tmux", "display-message", "-p", "-t", "uat:app", "#{synchronized_output_flag}", ";", "capture-pane", "-p", "-t", "uat:app"]
+      expect(spawn.mock.calls[3]?.[1]).toEqual(capture)
       expect(spawn.mock.calls.map(([, args, options]) => [options?.cwd, ...args?.slice(0, prefix.length + 1) ?? []])).toEqual(
-        ["new-session", "new-window", "list-panes", "display-message", "kill-session", "kill-session"].map((command) => [cwd, ...prefix, command]),
+        ["new-session", "new-window", "list-panes", capture[prefix.length], "kill-session", "kill-session"].map((command) => [cwd, ...prefix, command]),
       )
     } finally {
       stop.mockRestore()
