@@ -256,7 +256,7 @@ describe("provider-model auth publication", () => {
       await completed.promise
       await bus.drain()
       expect(applied).toHaveLength(1)
-      expect(applied[0]?.autoEnableNewModels?.eligibilityRevision).toBe(models.state(profile.id)?.revision)
+      expect(applied[0]?.eligibilityRevision).toBe(models.state(profile.id)?.revision)
       expect(publications).toEqual(["defaults", "child"])
       expect(rows.every((row) => row.lifecycleState === "inactive")).toBe(true)
       expect(sessionReads).toEqual(["active", "ids:child", "ids:child"])

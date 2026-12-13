@@ -113,7 +113,7 @@ export const RuntimeAuthViewSchema = Schema.Struct({
     providerDisplayName: Schema.NonEmptyString,
     accountDisplayName: Schema.NonEmptyString,
   }))),
-  autoEnableNewModels: Schema.optionalKey(Schema.Struct({ enabled: Schema.Boolean, eligibilityRevision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) })),
+  eligibilityRevision: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   providers: Schema.Array(AuthProviderStatusSchema),
   warnings: Schema.Array(Schema.String),
   authFilePath: Schema.optionalKey(Schema.String),

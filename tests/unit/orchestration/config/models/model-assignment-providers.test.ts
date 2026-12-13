@@ -1,17 +1,50 @@
 import { describe, expect, test } from "bun:test"
 import { authDir } from "../../../../../src/infra/platform/files/paths.js"
+import { AuthProfileStore } from "../../../../../src/infra/providers/auth/store/auth-profile-store.js"
 import { accessProviderAccountKey } from "../../../../../src/infra/providers/auth/provider-account.js"
 import type { CatalogModelOffering } from "../../../../../src/infra/providers/catalog-model-offering.js"
 import { resolveProviderModelCatalog } from "../../../../../src/orchestration/config/models/model-assignment-providers.js"
 import { composeFirstPartyModules } from "../../../../../src/orchestration/module-contract/module-composition.js"
 import { testAuthContext } from "../../../../helpers/auth-context.js"
-import { testDirectories } from "../../../../helpers/directories.js"
+import { temporaryDirectories, testDirectories } from "../../../../helpers/directories.js"
 import { modelInfo } from "../../../../helpers/model-tier-fixtures.js"
 
 const DIRECTORIES = testDirectories(process.cwd())
+const temporaryDirectory = temporaryDirectories()
 const PROFILE = { id: "work", directory: authDir(DIRECTORIES.userDataRoot, "work") }
 
 describe("provider model catalog resolution", () => {
+  test("migrates a disabled provider with no candidates without opting out every installed provider", async () => {
+    const userDataRoot = temporaryDirectory("catalog-preferences-")
+    const access = await new AuthProfileStore(userDataRoot).create("work")
+    const filename = "model-preferences.json"
+    const bytes = JSON.stringify({ version: 4, autoEnableNewModels: false, accounts: [] })
+    access.writeFile("auth.json", JSON.stringify({ openrouter: { type: "api_key", key: "stored", lineageId: crypto.randomUUID() } }))
+    access.writeFile(filename, bytes)
+    const resolve = (preferencePersistence: "persist" | "read-only") => resolveProviderModelCatalog({
+      userDataRoot, authDirectory: () => access.authDirectory, auth: testAuthContext(), preferencePersistence,
+      moduleSelection: () => composeFirstPartyModules(undefined, ["provider-openrouter"]),
+      listingClient: {
+        recordModelRefusal: async () => false,
+        getModelCatalogs: async () => ({ providers: new Map(), candidates: new Map() }),
+      },
+    })
+    try {
+      expect((await resolve("read-only")).manualProviders).toEqual(new Set(["openrouter"]))
+      expect(access.readFile(filename, 4096)?.toString()).toBe(bytes)
+      expect((await resolve("persist")).manualProviders).toEqual(new Set(["openrouter"]))
+      expect((await resolve("persist")).manualProviders).toEqual(new Set(["openrouter"]))
+      expect(access.readFile(filename, 4096)?.toString()).toBe(bytes)
+      access.removeFile("model-preferences-v5.json")
+      access.writeFile(filename, JSON.stringify({ version: 1, providers: { openai_api: { disabled: ["away"] } } }))
+      const legacy = await resolve("persist")
+      expect(legacy.manualProviders).toEqual(new Set())
+      expect(access.readFile("model-preferences-v5.json", 4096)?.toString()).toContain("away")
+    } finally {
+      access.close()
+    }
+  })
+
   test("keeps models.dev membership separate from an auth-rejected exact connection", async () => {
     const candidate = { kind: "subscription", providerId: "github_copilot", instanceId: "rejected", spendMode: "included" } as const
     const metadata = modelInfo("openai", "gpt-6.1-sol", "gpt-sol", 1, 2, "2025-01-01")

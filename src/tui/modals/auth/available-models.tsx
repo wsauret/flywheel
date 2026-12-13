@@ -39,7 +39,7 @@ export function ModelAccountsView(props: { view: Extract<AuthView, { kind: "mode
   </box>
 }
 
-export function ProviderModelsView(props: { view: Extract<AuthView, { kind: "provider-models" }>; presentation: TextEditorPresentation; width: number; maxHeight: number; onSelect: (index: number) => void; onRecheck: () => void }) {
+export function ProviderModelsView(props: { view: Extract<AuthView, { kind: "provider-models" }>; presentation: TextEditorPresentation; width: number; maxHeight: number; onSelect: (index: number) => void; onToggleAutoEnable: () => void; onRecheck: () => void }) {
   const { theme } = useTheme()
   const [scrollboxRef, setScrollboxRef] = createSignal<ScrollBoxRenderable>()
   const catalog = createMemo(() => props.view.rows)
@@ -52,10 +52,16 @@ export function ProviderModelsView(props: { view: Extract<AuthView, { kind: "pro
   const profile = () => props.view.profileName ? `Profile: ${props.view.profileName}` : undefined
   // The status lines above the list come out of its height, so the footer
   // and the frame stay on screen (PI-INTERACTION-192).
+  const policyLabel = () => {
+    if (props.view.savingAutoEnable) return "Saving..."
+    const marker = props.view.autoEnableNewModels ? "[x]" : "[ ]"
+    const label = `${marker} Enable new models automatically · all logins`
+    return displayWidth(label) + displayWidth(" ctrl+t") <= props.width ? label : `${marker} Auto-add · all logins`
+  }
   const listHeight = createMemo(() => {
     const view = props.view
     const lines = (text: string | undefined) => text ? wrappedLineCount(text, contentWidth()) : 0
-    const statusLines = lines(profile()) + lines(account()) + (view.loading ? 1 : 0) + lines(view.error) + lines(view.notice) + (view.recheckAvailable === true ? 2 : 0) + ((view.audit?.remaining ?? 0) > 0 ? 1 : 0)
+    const statusLines = (view.autoEnableNewModels === undefined ? 0 : 1) + lines(profile()) + lines(account()) + (view.loading ? 1 : 0) + lines(view.error) + lines(view.notice) + (view.recheckAvailable === true ? 2 : 0) + ((view.audit?.remaining ?? 0) > 0 ? 1 : 0)
       + (view.rows.length === 0 && (view.audit?.refused ?? 0) > 0 ? lines(NO_MODELS_AVAILABLE) + lines(RECHECK_TO_RETRY) : 0) + (providerCatalogRequiresReconnect(view.catalog) ? lines(RECONNECT_BEFORE_REQUESTS) : 0)
     return Math.max(1, props.maxHeight - statusLines)
   })
@@ -65,6 +71,9 @@ export function ProviderModelsView(props: { view: Extract<AuthView, { kind: "pro
     <box flexDirection="column">
       <Show when={profile()}>{(label) => <text fg={theme.textMuted}>{label()}</text>}</Show>
       <text fg={theme.text}>{account()}</text>
+      <Show when={props.view.autoEnableNewModels !== undefined}>
+        <Button label={policyLabel()} hotkey="ctrl+t" disabled={props.view.savingAutoEnable} onPress={props.onToggleAutoEnable} />
+      </Show>
       <box paddingLeft={2} paddingRight={1}>
         <ControlledTextField presentation={props.presentation} focused selectionForeground={theme.selectionForeground} selectionBackground={theme.selectionBackground} placeholder="Search models" width={props.width} textColor={theme.text} placeholderColor={theme.textMuted} />
       </box>

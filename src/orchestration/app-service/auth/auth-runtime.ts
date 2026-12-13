@@ -271,7 +271,9 @@ export async function createAuthRuntime(options: AuthRuntimeOptions): Promise<Au
     // which this run neither reads nor normalizes.
     ...(snapshot ? connectionEligibilitySources(snapshot.connection, initialProfile.directory, options.moduleSelection, getSharedModelsClient(options.userDataRoot)) : {
       normalizeProfile: async (profile: { readonly id: string; readonly directory: string }) => {
-        if (await normalizeAuthProfile(profile.directory, installedCredentialSlotClassifier(), installedCredentialProviderIds(), installedAccessProviderDefinitions(), (occurrence) => { options.notify({ type: "raise", profileId: profile.id, occurrence }) }) === "read-only") authConditions.observeNormalizationRefusal(profile.directory)
+        const result = await normalizeAuthProfile(profile.directory, installedCredentialSlotClassifier(), installedCredentialProviderIds(), installedAccessProviderDefinitions(), (occurrence) => { options.notify({ type: "raise", profileId: profile.id, occurrence }) })
+        if (result === "read-only") authConditions.observeNormalizationRefusal(profile.directory)
+        return result
       },
     }),
     refreshMetadata: (signal) => getSharedModelsClient(options.userDataRoot).refresh(signal),

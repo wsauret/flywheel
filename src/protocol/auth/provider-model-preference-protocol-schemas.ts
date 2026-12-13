@@ -37,6 +37,7 @@ export const ProviderModelViewSchema: Schema.Codec<ProviderModelView> = Schema.S
   providerDisplayName: Schema.NonEmptyString,
   catalog: ProviderCatalogDiscoverySchema,
   rows: Schema.Array(ProviderModelRowSchema),
+  autoEnableNewModels: Schema.Boolean,
   preferenceAvailable: Schema.optionalKey(Schema.Boolean),
   freeRoutes: Schema.optionalKey(Schema.Struct({ enabled: Schema.Boolean })),
   recheckAvailable: Schema.optionalKey(Schema.Boolean),
@@ -78,12 +79,14 @@ export const RuntimeSetProviderFreeRoutesMutationSchema = Schema.Struct({
 export const RuntimeSetProviderAutoEnableNewModelsMutationSchema = Schema.Struct({
   queriedProfileId: Schema.NonEmptyString,
   queriedEligibilityRevision: NonNegativeInt,
+  target: ProviderModelTargetSchema,
   enabled: Schema.Boolean,
 })
 
 export const RuntimeSetProviderAutoEnableNewModelsResultSchema: Schema.Codec<RuntimeSetProviderAutoEnableNewModelsResult> = Schema.Struct({
   profileId: Schema.NonEmptyString,
   eligibilityRevision: NonNegativeInt,
+  target: ProviderModelTargetSchema,
   autoEnableNewModels: Schema.Boolean,
 })
 

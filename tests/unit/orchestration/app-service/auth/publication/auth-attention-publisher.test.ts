@@ -9,7 +9,7 @@ import type { FirstPartyModule } from "../../../../../../src/orchestration/modul
 import { kernelPorts } from "../../../../../helpers/module-kernel.js"
 
 const view = (fileAttention?: AuthFileAttention): RuntimeAuthView => ({
-  autoEnableNewModels: { enabled: true, eligibilityRevision: 0 },
+  eligibilityRevision: 0,
   warnings: [],
   providers: [],
   authFilePath: "/scratch/auth.json",

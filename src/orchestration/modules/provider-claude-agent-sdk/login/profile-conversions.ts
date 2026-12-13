@@ -109,7 +109,8 @@ async function removeRetiredEntry(access: AuthProfileAccess, expected: unknown):
 export function replacedSubscriptionConversion(accounts: (authDir: string) => readonly ExternalAccount[]): AuthProfileConversion {
   return {
     phase: "before-decode",
-    convert: async ({ access, notify }) => {
+    replacesProviderId: RETIRED_SUBSCRIPTION_PROVIDER_ID,
+    convert: async ({ access, configuredAccounts, notify }) => {
       const stored = storedOAuthInstances(access);
       if (stored === undefined) return;
       if (stored === "unknown") {
@@ -143,7 +144,9 @@ export function replacedSubscriptionConversion(accounts: (authDir: string) => re
       let preferences: number;
       let decisions: number;
       try {
-        preferences = await transferProviderModelPreferences(access, transfers);
+        preferences = await transferProviderModelPreferences(access, transfers, configuredAccounts, {
+          from: RETIRED_SUBSCRIPTION_PROVIDER_ID, to: CLAUDE_AGENT_SDK_PROVIDER_ID,
+        });
       } catch (error) {
         log.warn("the model choices of the earlier native Anthropic Subscription provider could not be moved, so its stored sign-in stays until the next start tries again", { error: errorMessage(error) });
         return;

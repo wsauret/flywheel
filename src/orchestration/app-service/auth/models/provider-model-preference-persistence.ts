@@ -23,10 +23,10 @@ export function providerModelPreferencePersistence(profileDirectory: (profileId:
         access.close()
       }
     },
-    persistAutoEnableNewModels: async ({ profileId, currentAccounts, expected, enabled, accountCatalogs }) => {
+    persistAutoEnableNewModels: async ({ profileId, providerId, currentAccounts, expected, enabled, accountCatalogs }) => {
       const access = openExistingAuthProfileDirectory(profileDirectory(profileId))
       try {
-        return await setProviderAutoEnableNewModels(access, enabled, accountCatalogs, currentAccounts, expected)
+        return await setProviderAutoEnableNewModels(access, providerId, enabled, accountCatalogs, currentAccounts, expected)
       } finally {
         access.close()
       }

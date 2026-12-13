@@ -75,10 +75,15 @@ export interface CredentialProvider {
   readonly profileConversions?: readonly AuthProfileConversion[];
 }
 
+/** A rejected credential identifies its provider for the old profile switch, but never authorizes an account. */
+export type ModelPreferenceSource = AccessProviderAccountIdentity | { readonly kind: "provider"; readonly providerId: string };
+
 /** What a profile conversion reads and writes: the profile, under whose locks it writes, the slot classifier, and
  *  the complete installed credential vocabulary that the store decodes with. */
 export interface AuthProfileConversionInput {
   readonly access: AuthProfileAccess;
+  /** Includes disabled providers when a conversion moves choices before model discovery. */
+  readonly configuredAccounts: (version: 1 | 4) => readonly ModelPreferenceSource[];
   readonly classifySlot: CredentialSlotClassifier;
   readonly installedIds: readonly string[];
   /** The notify seam (ARCH-STRUCTURE-034), where a conversion states a condition that the person must act on, such as an
@@ -92,6 +97,8 @@ export interface AuthProfileConversionInput {
  *  `before-decode` conversion runs before the credential store is decoded, so it can take out an entry that the
  *  current decoder refuses. An `after-decode` conversion runs on a decoded store whose lineages are in place. */
 export interface AuthProfileConversion {
+  /** The retired credential slot still identifies a configured provider while conversion is deferred. */
+  readonly replacesProviderId?: string;
   readonly phase: "before-decode" | "after-decode";
   readonly convert: (profile: AuthProfileConversionInput) => Promise<void>;
 }

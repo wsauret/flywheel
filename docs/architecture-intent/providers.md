@@ -172,9 +172,13 @@ Auth status and usage reads are scoped to defaults or one session. Profile mutat
 
 ## ARCH-PROVIDERS-016: Model preferences are profile-local deltas
 
-Provider-model preferences are non-secret, profile-local state keyed by canonical provider account identity, and they hold only explicit enable and disable deltas and route preferences that differ from their default. Product curation owns default membership and live account catalogs own serveability. A change persists under the profile lock before new eligibility is published, entries for removed accounts are inert, and malformed state fails closed.
+Each profile stores non-secret model preferences by provider for automatic enablement and by canonical account for model and route choices. It stores only differences from the defaults. Live account catalogs own serveability. Changes persist under the profile lock before new eligibility is published. Removed accounts' choices stay inert, and malformed state fails closed.
 
 Not: Silently restoring defaults when the preference state is malformed.
+
+## ARCH-PROVIDERS-095: Incompatible model preference formats have separate stores
+
+Each incompatible preference format owns a distinct store in the profile. Under the profile lock, its first publication takes the previous choices without changing the earlier store. A published store is authoritative even when its last override is cleared. Revision checks and eligibility reads select the same store. A local preference refusal stops admission before dispatch and stays outside provider recovery.
 
 ## ARCH-PROVIDERS-017: Serveability comes from catalog evidence
 

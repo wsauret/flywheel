@@ -2,7 +2,8 @@ import { resolveAuthContext, type AuthContext } from "../../../../infra/provider
 import { authStoreObservedRevision, type AuthStoreLoadResult } from "../../../../infra/providers/auth/store/auth-store.js"
 import { AUTH_STORE_FILE } from "../../../../infra/providers/auth/store/auth-store-types.js"
 import { openExistingAuthProfileDirectory } from "../../../../infra/providers/auth/store/auth-profile-store.js"
-import { PROVIDER_MODEL_PREFERENCES_FILE, providerModelPreferencesRevision, type EligibilityInputRevision } from "../../../../infra/providers/auth/provider-models/provider-model-preference-store.js"
+import { PROVIDER_MODEL_PREFERENCE_FILES } from "../../../../infra/providers/auth/provider-models/provider-model-preference-file.js"
+import { providerModelPreferencesRevision, type EligibilityInputRevision } from "../../../../infra/providers/auth/provider-models/provider-model-preference-store.js"
 import type { KeyResolver } from "../../../../infra/providers/auth/resolve-key.js"
 import type { LauncherScope } from "../../../../infra/process-supervisor.js"
 import { resolveProviderModelCatalog } from "../../../config/models/model-assignment-providers.js"
@@ -49,7 +50,7 @@ interface EligibilityPreparationDeps {
   /** Opens the profile's usage authority, which keeps the plan of each account's latest usage reading. */
   readonly openUsage?: (profile: EligibilityProfile) => Pick<UsageAuthority, "current" | "dispose">
   /** Brings the profile's files to the shape this release writes before any read. */
-  readonly normalizeProfile?: (profile: EligibilityProfile, signal: AbortSignal) => Promise<void>
+  readonly normalizeProfile?: (profile: EligibilityProfile, signal: AbortSignal) => Promise<"normalized" | "read-only">
   readonly observeAuth: (profile: EligibilityProfile) => AuthStoreLoadResult
   /** Saves a refusal that a request proved; the process-shared listing of the profile by default. Resolves false
    *  when nothing was saved. */
@@ -222,14 +223,14 @@ export function createEligibilityPreparation(deps: EligibilityPreparationDeps): 
       signal.throwIfAborted()
       const initialState = deps.current(profile.id)
       const observed = deps.observeAuth(profile)
-      if (observed.conditions.length === 0) await deps.normalizeProfile?.(profile, signal)
+      const normalization = observed.conditions.length === 0 ? await deps.normalizeProfile?.(profile, signal) : "read-only"
       signal.throwIfAborted()
       const inputRevision = deps.inputRevision(profile)
       const providers = customProviderGeneration()
       const composition = capturedComposition ?? deps.moduleSelection()
       const auth = await resolveAuth(profile, signal, composition)
       signal.throwIfAborted()
-      const resolved = await (deps.resolveCatalog ?? resolveProviderModelCatalog)({ userDataRoot: deps.userDataRoot, authDirectory: () => profile.directory, moduleSelection: () => composition, auth, discoveryMode, signal, ...(deps.launcher === undefined ? {} : { launcher: deps.launcher }), ...(audit?.projection === undefined ? {} : { onAccessAudit: audit.projection.notify }), ...(audit?.recheck === undefined ? {} : { recheckAccount: audit.recheck }), ...(providerIds === undefined ? {} : { providerIds }) })
+      const resolved = await (deps.resolveCatalog ?? resolveProviderModelCatalog)({ userDataRoot: deps.userDataRoot, authDirectory: () => profile.directory, moduleSelection: () => composition, auth, discoveryMode, signal, ...(normalization === "read-only" ? { preferencePersistence: "read-only" } : {}), ...(deps.launcher === undefined ? {} : { launcher: deps.launcher }), ...(audit?.projection === undefined ? {} : { onAccessAudit: audit.projection.notify }), ...(audit?.recheck === undefined ? {} : { recheckAccount: audit.recheck }), ...(providerIds === undefined ? {} : { providerIds }) })
       // Every projected result publishes before this final state, so an older view never replaces it.
       await audit?.projection?.settled()
       signal.throwIfAborted()
@@ -282,7 +283,7 @@ export function createEligibilityPreparation(deps: EligibilityPreparationDeps): 
       const releaseDates = resolveReleaseDates(inventoryCandidates)
       const idle = idleFreePlans(profile, auth, composition, idleOf(current))
       signal.throwIfAborted()
-      const state = deps.prepare({ profileId: profile.id, autoEnableNewModels: resolved.autoEnableNewModels, inputRevision, catalogs: new Map(catalogs), accountCatalogs: accounts, inventoryCandidates: withIdleFreePlans(inventoryCandidates, idle), releaseDates })
+      const state = deps.prepare({ profileId: profile.id, manualProviders: resolved.manualProviders, inputRevision: { ...inputRevision, migration: resolved.migration }, catalogs: new Map(catalogs), accountCatalogs: accounts, inventoryCandidates: withIdleFreePlans(inventoryCandidates, idle), releaseDates })
       signal.throwIfAborted()
       composedProviders.set(profile.id, providers)
       deps.publish(state)
@@ -396,7 +397,7 @@ export function createEligibilityPreparation(deps: EligibilityPreparationDeps): 
           if (latestDiscovery(profile.id) === discovery && current !== undefined && hasPendingDiscovery(current)) {
             const failed = deps.prepare({
               profileId: current.profileId,
-              autoEnableNewModels: current.autoEnableNewModels,
+              manualProviders: current.manualProviders,
               catalogs: current.catalogs,
               accountCatalogs: current.accountCatalogs,
               inputRevision: current.inputRevision,
@@ -579,7 +580,7 @@ export function createEligibilityPreparation(deps: EligibilityPreparationDeps): 
     if (sameMarks(desired, previous)) return
     log.info("free-plan accounts changed", { profileId: profile.id, idle: desired.size, previous: previous.size })
     deps.publish(deps.prepare({
-      profileId: state.profileId, autoEnableNewModels: state.autoEnableNewModels, catalogs: state.catalogs, accountCatalogs: state.accountCatalogs,
+      profileId: state.profileId, manualProviders: state.manualProviders, catalogs: state.catalogs, accountCatalogs: state.accountCatalogs,
       inputRevision: state.inputRevision, releaseDates: state.releaseDates,
       inventoryCandidates: withIdleFreePlans(state.inventoryCandidates, desired),
     }))
@@ -671,7 +672,7 @@ function sameMarks(left: ReadonlyMap<string, IdleFreePlanMark>, right: ReadonlyM
   return left.size === right.size && [...left].every(([key, mark]) => right.has(key) && right.get(key)?.identity === mark.identity)
 }
 
-const ELIGIBILITY_INPUT_REVISION = heldDirectoryDerivation<EligibilityInputRevision>([AUTH_STORE_FILE, PROVIDER_MODEL_PREFERENCES_FILE])
+const ELIGIBILITY_INPUT_REVISION = heldDirectoryDerivation<EligibilityInputRevision>([AUTH_STORE_FILE, ...PROVIDER_MODEL_PREFERENCE_FILES])
 
 /** Every capture compares this revision twice, so it is held while the profile's watch delivers. */
 export function authProfileEligibilityInputRevision(profile: EligibilityProfile): EligibilityInputRevision {

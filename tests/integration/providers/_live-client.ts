@@ -147,7 +147,7 @@ export async function withLiveClient<T>(label: string, use: (run: LiveRun) => Pr
       publish: providerModels.publish,
       current: providerModels.state,
       inputRevision: authProfileEligibilityInputRevision,
-      normalizeProfile: async (target) => { await normalizeAuthProfile(target.directory, classifySlot, installedCredentialProviderIds(), installedAccessProviderDefinitions()); },
+      normalizeProfile: (target) => normalizeAuthProfile(target.directory, classifySlot, installedCredentialProviderIds(), installedAccessProviderDefinitions()),
       refreshMetadata: (signal) => getSharedModelsClient(liveDirectories.userDataRoot).refresh(signal),
     });
     releases.push(() => prepareEligibility.dispose());

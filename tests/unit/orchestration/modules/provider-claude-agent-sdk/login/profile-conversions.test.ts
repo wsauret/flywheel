@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { normalizeAuthProfile } from "../../../../../../src/infra/providers/auth/auth-profile-normalization.js";
 import { AuthProfileStore, openExistingAuthProfileDirectory } from "../../../../../../src/infra/providers/auth/store/auth-profile-store.js";
@@ -9,6 +9,10 @@ import { createSubscriptionSpendEnvelope } from "../../../../../../src/infra/pro
 import { createSubscriptionSpendConsentStore } from "../../../../../../src/infra/providers/auth/subscription/subscription-spend-consent-store.js";
 import { createSubscriptionAccountIdentity } from "../../../../../../src/infra/providers/auth/subscription/subscription-account-identity.js";
 import { Log } from "../../../../../../src/infra/diagnostics/log.js";
+import { createEligibilityPreparation, authProfileEligibilityInputRevision } from "../../../../../../src/orchestration/app-service/auth/models/eligibility-preparation.js";
+import { createProviderModelEligibilitySnapshots } from "../../../../../../src/orchestration/app-service/auth/models/provider-model-preference-service.js";
+import { resolveProviderModelCatalog } from "../../../../../../src/orchestration/config/models/model-assignment-providers.js";
+import { diskAuthObservation } from "../../../../../helpers/profile-auth-observation.js";
 import { accessProviderRegistry } from "../../../../../../src/orchestration/config/models/access-provider-registry.js";
 import { credentialSlotClassifier, type FirstPartyModule } from "../../../../../../src/orchestration/module-contract/module-catalog.js";
 import { composeFirstPartyModules } from "../../../../../../src/orchestration/module-contract/module-composition.js";
@@ -153,6 +157,42 @@ describe("the Agent SDK provider's profile conversions", () => {
         access.close();
       }
     }
+
+    test.each([[4, true], [4, false], [5, true], [5, false]] as const)("moves v%i provider defaults without account deltas before discovery, identified=%s", async (version, identified) => {
+      const profile = await nativeProfile([{ id: "old", identity: "person@example.com", ...(identified ? { accountId: "uuid-person" } : {}) }]);
+      const path = join(profile.directory, "model-preferences.json");
+      const policy = version === 4 ? { autoEnableNewModels: false } : { manualProviders: ["claude_subscription", "openai_api"] };
+      writeFileSync(path, JSON.stringify({ version, ...policy, accounts: [] }));
+      const definitions = [...profile.definitions, { id: "openai_api", billing: "metered", auth: { kind: "api_key" } } as const];
+      expect(await normalizeAuthProfile(profile.directory, profile.classifySlot, ["claude_agent_sdk", "openai_api"], definitions, () => {})).toBe("normalized");
+      expect(JSON.parse(readFileSync(join(profile.directory, "model-preferences-v5.json"), "utf8"))).toEqual({ version: 5, manualProviders: ["claude_agent_sdk", "openai_api"], accounts: [] });
+    });
+
+    test("headless discovery leaves the old provider default for interactive conversion", async () => {
+      const profile = await nativeProfile([{ id: "old", identity: "person@example.com", accountId: "uuid-person" }]);
+      writeFileSync(join(profile.directory, "model-preferences.json"), JSON.stringify({ version: 4, autoEnableNewModels: false, accounts: [] }));
+      const service = createProviderModelEligibilitySnapshots({ displayName: (id) => id });
+      const moduleSelection = () => composeFirstPartyModules();
+      const prepare = createEligibilityPreparation({
+        userDataRoot: join(profile.home, ".flywheel"), resolveKey: async () => undefined, allowTrainingRoutes: () => false,
+        prepare: service.prepare, publish: service.publish, current: service.state, inputRevision: authProfileEligibilityInputRevision,
+        moduleSelection, observeAuth: diskAuthObservation(moduleSelection), normalizeProfile: () => normalize(profile),
+        resolveCatalog: (deps) => resolveProviderModelCatalog({ ...deps, listingClient: {
+          recordModelRefusal: async () => false, getModelCatalogs: async () => ({ providers: new Map(), candidates: new Map() }),
+        } }),
+      });
+      try {
+        const state = await prepare({ id: "claude-sdk", directory: profile.directory }, { force: true });
+        expect(state.manualProviders.has("claude_agent_sdk")).toBe(true);
+        const path = join(profile.directory, "model-preferences-v5.json");
+        expect(existsSync(path)).toBe(false);
+        expect(await normalize(profile, () => {})).toBe("normalized");
+        expect(JSON.parse(readFileSync(path, "utf8")).manualProviders).toContain("claude_agent_sdk");
+      } finally {
+        await prepare.dispose();
+        await service.dispose();
+      }
+    });
 
     test("deletes the stored Claude tokens, moves each account's choices to its account id, and tells the person once to log in for Flywheel, though the person's own `claude` is logged in", async () => {
       const warn = spyOn(Log.create({ service: "provider-claude-agent-sdk" }), "warn");

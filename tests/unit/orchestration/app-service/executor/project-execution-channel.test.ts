@@ -170,10 +170,11 @@ describe("project execution channel", () => {
         eligibilityRevision: 2,
         target: { kind: "singleton", providerId: "anthropic" },
         providerDisplayName: "Anthropic",
+        autoEnableNewModels: true,
         catalog: { kind: "available", provenance: "first-party", liveOutcome: "valid" },
         rows: [],
       }),
-      "provider_models.set_auto_enable": async () => ({ profileId: "profile-1", eligibilityRevision: 2, autoEnableNewModels: false }),
+      "provider_models.set_auto_enable": async () => ({ target: { kind: "singleton", providerId: "anthropic" }, profileId: "profile-1", eligibilityRevision: 2, autoEnableNewModels: false }),
       "auth.login": async () => ({ kind: "needs_key", providerId: "anthropic", displayName: "Anthropic" }),
     })
     const runtime = {
@@ -239,8 +240,8 @@ describe("project execution channel", () => {
     })
     if ("hidden" in deselected) throw new Error("provider target unexpectedly disappeared")
     expect(deselected.rows).toEqual([])
-    expect(await client.dispatch({ type: "provider_models.set_auto_enable", queriedProfileId: "profile-1", queriedEligibilityRevision: 1, enabled: false }))
-      .toEqual({ profileId: "profile-1", eligibilityRevision: 2, autoEnableNewModels: false })
+    expect(await client.dispatch({ type: "provider_models.set_auto_enable", target, queriedProfileId: "profile-1", queriedEligibilityRevision: 1, enabled: false }))
+      .toEqual({ profileId: "profile-1", target, eligibilityRevision: 2, autoEnableNewModels: false })
     expect(await client.dispatch({ type: "auth.login", providerId: "anthropic" })).toEqual({
       kind: "needs_key",
       providerId: "anthropic",

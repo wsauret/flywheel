@@ -67,7 +67,7 @@ async function withModal(foreground: string | undefined, run: (harness: ModalHar
       const scopes: RuntimeAuthStatusScope[] = []
       const auth: RuntimeAuthView = {
         profile: { id: "Work", displayName: "Work", source: "default", availableProfiles: [] },
-        autoEnableNewModels: { enabled: true, eligibilityRevision: 1 },
+        eligibilityRevision: 1,
         providers: [], warnings: [],
         subscriptionSpendConsent: { kind: "unavailable", profileId: "Work", message: SUBSCRIPTION_SPEND_DETECTION_FAILURE_MESSAGE },
       }
@@ -92,7 +92,7 @@ async function withModal(foreground: string | undefined, run: (harness: ModalHar
           if (opts.failedCatalog && opts.refreshGate) void opts.refreshGate.then(() => {
             refreshed = !opts.refreshStillFails
             for (const scope of scopes) {
-              for (const listener of listeners) listener({ type: "patch", patch: { cursor: authStatusCursor(scope), position: 1, prevPosition: 0, payload: { kind: "auth.changed", auth: { ...auth, autoEnableNewModels: { enabled: true, eligibilityRevision: 2 } } } } })
+              for (const listener of listeners) listener({ type: "patch", patch: { cursor: authStatusCursor(scope), position: 1, prevPosition: 0, payload: { kind: "auth.changed", auth: { ...auth, eligibilityRevision: 2 } } } })
             }
           })
           return { ok: true }

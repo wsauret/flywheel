@@ -188,9 +188,8 @@ async function readProfile(directories: StartupDirectories, selector: string): P
   return { displayName: profile.displayName, providers: [...keys, ...signIns], models: await readModelSettings(manager, accounts) }
 }
 
-/** The profile's model settings, by provider. A provider whose settings this
- *  machine records for several accounts names no one account of the paired
- *  machine, so it sends none. */
+/** Several saved accounts cannot name one account on the paired machine.
+ *  Their shared provider default still travels. */
 async function readModelSettings(manager: AuthProfileManager, accounts: readonly AccessProviderAccountIdentity[]): Promise<ProfileModelSettings> {
   const access = await manager.acquireAccess()
   try {
@@ -202,7 +201,7 @@ async function readModelSettings(manager: AuthProfileManager, accounts: readonly
       byProvider.set(preference.account.providerId, [...byProvider.get(preference.account.providerId) ?? [], choices])
     }
     const providers = new Map([...byProvider].flatMap(([providerId, [only, ...others]]) => only !== undefined && others.length === 0 ? [[providerId, only] as const] : []))
-    return { kind: "read", autoEnableNewModels: preferences.autoEnableNewModels, providers }
+    return { kind: "read", manualProviders: preferences.manualProviders, providers }
   } catch (cause) {
     return { kind: "unreadable", reason: errorMessage(cause) }
   } finally {

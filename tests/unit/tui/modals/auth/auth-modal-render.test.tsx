@@ -146,7 +146,7 @@ describe("AuthModal profile row", () => {
   })
 
   it.each(["default", "environment"] as const)("renders the profile scope and available actions for %s selection", async (source) => {
-    const rows = buildAuthRows([], { id: "default", displayName: "Default", source, availableProfiles: [{ id: "default", displayName: "Default" }, { id: "work", displayName: "Work" }] }, "New chats", false, undefined, undefined, { enabled: true, changing: false, feedback: "Save failed" })
+    const rows = buildAuthRows([], { id: "default", displayName: "Default", source, availableProfiles: [{ id: "default", displayName: "Default" }, { id: "work", displayName: "Work" }] }, "New chats")
     const result = await testRender(() => createComponent(ThemeProvider, {
       mode: "dark",
       get children() {
@@ -167,9 +167,8 @@ describe("AuthModal profile row", () => {
       expect(frame).toContain("Profile: Default")
       expect(frame).toContain("1/2")
       expect(frame).toContain("New chats")
-      expect(frame).toContain("[x] Enable new models automatically for this profile")
-      expect(frame).toContain("Save failed")
-      expect(frame).toContain("a auto models")
+      expect(frame).not.toContain("Enable new models automatically")
+      expect(frame).not.toContain("a auto models")
       if (source === "environment") {
         expect(frame).toContain("FLYWHEEL_AUTH_PROFILE locks profile changes")
         for (const action of ["cycle", "g scope", "n new", "r rename", "d delete"]) expect(frame).not.toContain(action)

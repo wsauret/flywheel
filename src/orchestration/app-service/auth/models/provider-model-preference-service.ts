@@ -14,7 +14,7 @@ const ABSENT_CATALOG: ProviderCatalogDiscovery = { kind: "unavailable", reason: 
 
 interface ProviderModelEligibilityInput {
   readonly profileId: string
-  readonly autoEnableNewModels?: boolean
+  readonly manualProviders?: ReadonlySet<string>
   readonly catalogs: ReadonlyMap<string, ResolvedProviderModels>
   readonly accountCatalogs: ReadonlyMap<string, ResolvedProviderModels>
   readonly inventoryCandidates: ReadonlyMap<string, ProviderModelInventoryCandidate>
@@ -35,7 +35,7 @@ export interface ProviderModelInventoryCandidate extends ProviderModelEnabledCan
 }
 
 export interface ProviderModelEligibilityState extends ProviderModelEligibilityInput {
-  readonly autoEnableNewModels: boolean
+  readonly manualProviders: ReadonlySet<string>
   readonly revision: number
   readonly picker: ReadonlyMap<string, PickerModelEligibility>
   readonly worker: AccessProviderModelEligibility
@@ -61,6 +61,14 @@ interface ProviderModelPreferenceWrite {
   readonly expected: EligibilityInputRevision
 }
 
+function preferenceWrite(state: ProviderModelEligibilityState): ProviderModelPreferenceWrite {
+  return {
+    profileId: state.profileId,
+    currentAccounts: [...state.targetAccounts.values()],
+    expected: state.inputRevision,
+  }
+}
+
 export interface ProviderModelPreferenceServiceDeps extends ProviderModelEligibilitySnapshotDeps {
   readonly allowTrainingRoutes: (profileId: string) => boolean
   readonly persist: (mutation: ProviderModelPreferenceWrite & {
@@ -74,6 +82,7 @@ export interface ProviderModelPreferenceServiceDeps extends ProviderModelEligibi
     readonly modelIds: readonly string[]
   }) => Promise<string>
   readonly persistAutoEnableNewModels: (mutation: ProviderModelPreferenceWrite & {
+    readonly providerId: string
     readonly enabled: boolean
     readonly accountCatalogs: ReadonlyMap<string, { readonly account: AccessProviderAccountIdentity; readonly effectiveModelIds: readonly string[]; readonly catalogModelIds: readonly string[] }>
   }) => Promise<string>
@@ -121,6 +130,7 @@ export function createProviderModelEligibilitySnapshots(deps: ProviderModelEligi
 
   const prepare = (input: ProviderModelEligibilityInput): ProviderModelEligibilityState => {
     const prepared = runtime.create(input.profileId, (revision) => {
+      const manualProviders = new Set(input.manualProviders)
       const catalogs = immutableCatalogs(input.catalogs)
       const accountCatalogs = immutableCatalogs(input.accountCatalogs)
       const inventoryCandidates = immutableInventoryCandidates(input.inventoryCandidates)
@@ -129,7 +139,7 @@ export function createProviderModelEligibilitySnapshots(deps: ProviderModelEligi
       const releaseDates: ReadonlyMap<string, string> = new Map(input.releaseDates)
       return Object.freeze({
         profileId: input.profileId,
-        autoEnableNewModels: input.autoEnableNewModels ?? true,
+        manualProviders,
         revision,
         catalogs,
         accountCatalogs,
@@ -139,7 +149,7 @@ export function createProviderModelEligibilitySnapshots(deps: ProviderModelEligi
         picker: decision.picker,
         worker: decision.worker,
         releaseDates,
-        membership: buildMembership(input.profileId, revision, accountCatalogs, inventoryCandidates, deps.displayName, releaseDates),
+        membership: buildMembership(input.profileId, revision, manualProviders, accountCatalogs, inventoryCandidates, deps.displayName, releaseDates),
         targetAccounts: targetAccounts(input.profileId, inventoryCandidates),
       })
     })
@@ -172,6 +182,7 @@ export function createProviderModelPreferenceService(deps: ProviderModelPreferen
       eligibilityRevision: state.revision,
       target,
       providerDisplayName: deps.displayName(target.providerId),
+      autoEnableNewModels: !state.manualProviders.has(target.providerId),
       catalog: ABSENT_CATALOG,
       rows: Object.freeze([]),
     })
@@ -190,14 +201,14 @@ export function createProviderModelPreferenceService(deps: ProviderModelPreferen
       if (!accountPreferenceAvailable(before, account)) throw new Error("provider-model target is unavailable")
       const models = before.accountCatalogs.get(accessProviderAccountKey(account))
       if (!models?.catalog.has(mutation.modelId)) throw new Error(`provider model is not available: ${account.providerId}/${mutation.modelId}`)
-      const preference = preferenceState(models, mutation.modelId, mutation.checked, before.autoEnableNewModels)
-      const preferenceRevision = await deps.persist({ profileId: before.profileId, account, currentAccounts: [...before.targetAccounts.values()], expected: before.inputRevision, modelId: mutation.modelId, checked: mutation.checked, state: preference })
+      const preference = preferenceState(models, mutation.modelId, mutation.checked, !before.manualProviders.has(account.providerId))
+      const preferenceRevision = await deps.persist({ ...preferenceWrite(before), account, modelId: mutation.modelId, checked: mutation.checked, state: preference })
 
       const live = requireState(current(mutation.queriedProfileId))
-      const accountCatalogs = withAccountPreference(live.accountCatalogs, account, mutation.modelId, preference, live.autoEnableNewModels)
+      const accountCatalogs = withAccountPreference(live.accountCatalogs, account, mutation.modelId, preference, !live.manualProviders.has(account.providerId))
       const inventoryCandidates = withCandidatePreference(live.inventoryCandidates, account, accountCatalogs.get(accessProviderAccountKey(account)))
       const catalogs = deriveProviderCatalogs(inventoryCandidates)
-      const next = prepare({ profileId: live.profileId, autoEnableNewModels: live.autoEnableNewModels, inputRevision: { ...live.inputRevision, preferences: preferenceRevision }, catalogs, accountCatalogs, inventoryCandidates, releaseDates: live.releaseDates })
+      const next = prepare({ profileId: live.profileId, manualProviders: live.manualProviders, inputRevision: { auth: live.inputRevision.auth, preferences: preferenceRevision }, catalogs, accountCatalogs, inventoryCandidates, releaseDates: live.releaseDates })
       commit(next)
       const view = next.membership.get(targetKey(mutation.target))
       if (!view) return hiddenMutationResult(next, mutation.target)
@@ -225,7 +236,7 @@ export function createProviderModelPreferenceService(deps: ProviderModelPreferen
       const models = before.accountCatalogs.get(key)
       if (!models) throw new Error("provider account catalog is unavailable")
       const modelIds = [...models.catalog]
-      const preferenceRevision = await deps.persistAllDeselected({ profileId: before.profileId, account, currentAccounts: [...before.targetAccounts.values()], expected: before.inputRevision, modelIds })
+      const preferenceRevision = await deps.persistAllDeselected({ ...preferenceWrite(before), account, modelIds })
       const live = requireState(current(mutation.queriedProfileId))
       const accountCatalogs = new Map(live.accountCatalogs)
       const currentModels = accountCatalogs.get(key)
@@ -237,7 +248,7 @@ export function createProviderModelPreferenceService(deps: ProviderModelPreferen
       }
       const inventoryCandidates = withCandidatePreference(live.inventoryCandidates, account, accountCatalogs.get(key))
       const catalogs = deriveProviderCatalogs(inventoryCandidates)
-      const next = prepare({ profileId: live.profileId, autoEnableNewModels: live.autoEnableNewModels, inputRevision: { ...live.inputRevision, preferences: preferenceRevision }, catalogs, accountCatalogs, inventoryCandidates, releaseDates: live.releaseDates })
+      const next = prepare({ profileId: live.profileId, manualProviders: live.manualProviders, inputRevision: { auth: live.inputRevision.auth, preferences: preferenceRevision }, catalogs, accountCatalogs, inventoryCandidates, releaseDates: live.releaseDates })
       commit(next)
       const view = next.membership.get(targetKey(mutation.target))
       if (!view) return hiddenMutationResult(next, mutation.target)
@@ -258,16 +269,14 @@ export function createProviderModelPreferenceService(deps: ProviderModelPreferen
         throw new Error("free-route target is unavailable")
       }
       const preferenceRevision = await deps.persistFreeRoutes({
-        profileId: before.profileId,
+        ...preferenceWrite(before),
         account,
-        currentAccounts: [...before.targetAccounts.values()],
-        expected: before.inputRevision,
         enabled: mutation.enabled,
       })
       const live = requireState(current(mutation.queriedProfileId))
       const inventoryCandidates = withFreeRoutePreference(live.inventoryCandidates, account, mutation.enabled, live.accountCatalogs.get(accessProviderAccountKey(account)))
       const catalogs = deriveProviderCatalogs(inventoryCandidates)
-      const next = prepare({ profileId: live.profileId, autoEnableNewModels: live.autoEnableNewModels, inputRevision: { ...live.inputRevision, preferences: preferenceRevision }, catalogs, accountCatalogs: live.accountCatalogs, inventoryCandidates, releaseDates: live.releaseDates })
+      const next = prepare({ profileId: live.profileId, manualProviders: live.manualProviders, inputRevision: { auth: live.inputRevision.auth, preferences: preferenceRevision }, catalogs, accountCatalogs: live.accountCatalogs, inventoryCandidates, releaseDates: live.releaseDates })
       commit(next)
       const view = next.membership.get(targetKey(mutation.target))
       if (!view) return hiddenMutationResult(next, mutation.target)
@@ -283,26 +292,37 @@ export function createProviderModelPreferenceService(deps: ProviderModelPreferen
     }
     return mutations.run(async () => {
       const before = requireCurrentMutation(current(mutation.queriedProfileId), mutation)
-      const accountSnapshots = new Map([...before.targetAccounts.values()].flatMap((account) => {
+      const target = before.targetAccounts.get(targetKey(mutation.target))
+      if (!target) throw new Error("provider-model target is unavailable")
+      const { providerId } = target
+      const write = preferenceWrite(before)
+      const accountSnapshots = new Map(write.currentAccounts.flatMap((account) => {
+        if (account.providerId !== providerId) return []
         const key = accessProviderAccountKey(account)
         const models = before.accountCatalogs.get(key)
-        return models === undefined ? [] : [[key, { account, effectiveModelIds: [...models.effective], catalogModelIds: [...models.catalog] }] as const]
+        return models === undefined ? [] : [[key, { account, effectiveModelIds: [...models.effective], catalogModelIds: [...models.curatedDefault] }] as const]
       }))
       const preferenceRevision = await deps.persistAutoEnableNewModels({
-        profileId: before.profileId,
-        currentAccounts: [...before.targetAccounts.values()],
-        expected: before.inputRevision,
+        ...write,
+        providerId,
         enabled: mutation.enabled,
         accountCatalogs: accountSnapshots,
       })
       const live = requireState(current(mutation.queriedProfileId))
-      const accountCatalogs = withAutoEnableNewModels(live.accountCatalogs, live.targetAccounts.values(), mutation.enabled)
-      let inventoryCandidates = live.inventoryCandidates
-      for (const account of live.targetAccounts.values()) inventoryCandidates = withCandidatePreference(inventoryCandidates, account, accountCatalogs.get(accessProviderAccountKey(account)))
-      const catalogs = deriveProviderCatalogs(inventoryCandidates)
-      const next = prepare({ profileId: live.profileId, autoEnableNewModels: mutation.enabled, inputRevision: { ...live.inputRevision, preferences: preferenceRevision }, catalogs, accountCatalogs, inventoryCandidates, releaseDates: live.releaseDates })
+      const manualProviders = new Set(live.manualProviders)
+      if (mutation.enabled) manualProviders.delete(providerId)
+      else manualProviders.add(providerId)
+      // Only the deltas change. Keep the current checks and audited offerings intact.
+      const accountCatalogs = new Map(live.accountCatalogs)
+      for (const key of accountSnapshots.keys()) {
+        const models = accountCatalogs.get(key)
+        if (!models) continue
+        const deltas = transitionProviderAutoEnableNewModels(models, models.effective, models.curatedDefault, mutation.enabled)
+        accountCatalogs.set(key, { ...models, ...deltas })
+      }
+      const next = prepare({ ...live, manualProviders, accountCatalogs, inputRevision: { auth: live.inputRevision.auth, preferences: preferenceRevision } })
       commit(next)
-      return { profileId: next.profileId, eligibilityRevision: next.revision, autoEnableNewModels: next.autoEnableNewModels }
+      return { profileId: next.profileId, eligibilityRevision: next.revision, target: mutation.target, autoEnableNewModels: mutation.enabled }
     })
   }
 
@@ -357,7 +377,7 @@ function hiddenMutationResult(state: ProviderModelEligibilityState, target: Prov
   return { profileId: state.profileId, eligibilityRevision: state.revision, target, hidden: true }
 }
 
-function buildMembership(profileId: string, revision: number, accountCatalogs: ReadonlyMap<string, ResolvedProviderModels>, candidates: ReadonlyMap<string, ProviderModelInventoryCandidate>, displayName: (providerId: string) => string, releaseDates: ReadonlyMap<string, string>): ReadonlyMap<string, ProviderModelView> {
+function buildMembership(profileId: string, revision: number, manualProviders: ReadonlySet<string>, accountCatalogs: ReadonlyMap<string, ResolvedProviderModels>, candidates: ReadonlyMap<string, ProviderModelInventoryCandidate>, displayName: (providerId: string) => string, releaseDates: ReadonlyMap<string, string>): ReadonlyMap<string, ProviderModelView> {
   const accounts = targetAccounts(profileId, candidates)
   return new Map([...accounts].map(([key, account]) => {
     const models = accountCatalogs.get(accessProviderAccountKey(account))
@@ -380,6 +400,7 @@ function buildMembership(profileId: string, revision: number, accountCatalogs: R
       providerDisplayName: displayName(account.providerId),
       catalog: candidate?.catalog ?? ABSENT_CATALOG,
       rows,
+      autoEnableNewModels: !manualProviders.has(account.providerId),
       preferenceAvailable: available,
       ...(candidate?.audit === undefined ? {} : { recheckAvailable: true, audit: candidate.audit }),
       ...(hasFreeRoutes ? { freeRoutes: { enabled: candidate?.preferFreeRoutes === true } } : {}),
@@ -452,7 +473,7 @@ function preferenceState(models: ResolvedProviderModels, modelId: string, checke
 }
 
 
-function withAccountPreference(all: ReadonlyMap<string, ResolvedProviderModels>, account: AccessProviderAccountIdentity, modelId: string, state: ProviderModelPreferenceState, autoEnableNewModels = true): ReadonlyMap<string, ResolvedProviderModels> {
+function withAccountPreference(all: ReadonlyMap<string, ResolvedProviderModels>, account: AccessProviderAccountIdentity, modelId: string, state: ProviderModelPreferenceState, autoEnableNewModels: boolean): ReadonlyMap<string, ResolvedProviderModels> {
   const key = accessProviderAccountKey(account)
   const previous = all.get(key)
   if (!previous) return all
@@ -464,17 +485,6 @@ function withAccountPreference(all: ReadonlyMap<string, ResolvedProviderModels>,
   if (state === "disabled") disabled.add(modelId)
   const next = new Map(all)
   next.set(key, resolveAccountProviderModelPreferences(previous.catalog, previous.curatedDefault, { enabled, disabled }, autoEnableNewModels))
-  return next
-}
-
-function withAutoEnableNewModels(all: ReadonlyMap<string, ResolvedProviderModels>, accounts: Iterable<AccessProviderAccountIdentity>, autoEnableNewModels: boolean): ReadonlyMap<string, ResolvedProviderModels> {
-  const next = new Map(all)
-  for (const account of accounts) {
-    const key = accessProviderAccountKey(account)
-    const previous = all.get(key)
-    if (!previous) continue
-    next.set(key, resolveAccountProviderModelPreferences(previous.catalog, previous.curatedDefault, transitionProviderAutoEnableNewModels(previous, previous.effective, previous.catalog, autoEnableNewModels), autoEnableNewModels))
-  }
   return next
 }
 

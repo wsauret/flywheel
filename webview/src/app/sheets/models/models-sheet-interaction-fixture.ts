@@ -23,7 +23,7 @@ export function mountModelsSheet(kind: "models" | "model" = "models", held: { au
       return {
         providers: [], warnings: [],
         profile: { ...profile, source: "default" as const, availableProfiles: [] },
-        autoEnableNewModels: { enabled: true, eligibilityRevision: revision },
+        eligibilityRevision: revision,
         subscriptionSpendConsent: { kind: "unavailable" as const, profileId: profile.id, message: "Flywheel could not read this profile's paid-use settings. Paid use is off until it can." as const },
       }
     }

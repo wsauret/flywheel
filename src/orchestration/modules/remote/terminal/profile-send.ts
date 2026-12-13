@@ -39,7 +39,7 @@ export interface ProviderModelChoices {
 
 /** The model settings of the profile, or why this machine could not read them. */
 export type ProfileModelSettings =
-  | { readonly kind: "read"; readonly autoEnableNewModels: boolean; readonly providers: ReadonlyMap<string, ProviderModelChoices> }
+  | { readonly kind: "read"; readonly manualProviders: ReadonlySet<string>; readonly providers: ReadonlyMap<string, ProviderModelChoices> }
   | { readonly kind: "unreadable"; readonly reason: string }
 
 export interface SentProfile {
@@ -308,24 +308,18 @@ async function sendModelSettings(runtime: SendRuntime, profileId: string, models
   const failed: string[] = []
   try {
     const { auth } = await runtime.query({ type: "authStatusSnapshot", scope: { kind: "defaults" } })
-    const policy = auth.autoEnableNewModels
     let changed = false
-    if (policy !== undefined && policy.enabled !== models.autoEnableNewModels) {
-      const result = await runtime.dispatch({ type: "provider_models.set_auto_enable", queriedProfileId: profileId, queriedEligibilityRevision: policy.eligibilityRevision, enabled: models.autoEnableNewModels })
-      if ("ok" in result && result.ok === false) failed.push("new models")
-      changed = true
-    }
     for (const providerId of sent) {
-      const choices = models.providers.get(providerId)
       const status = auth.providers.find((candidate) => candidate.providerId === providerId)
-      if (choices === undefined || status === undefined || !status.modelCapable) continue
+      if (!status?.modelCapable) continue
       const target = modelTarget(status)
       if (target === undefined) {
         failed.push(status.displayName)
         continue
       }
-      changed = true
-      if (!await sendProviderChoices(runtime, profileId, target, choices)) failed.push(status.displayName)
+      const result = await sendProviderSettings(runtime, profileId, target, !models.manualProviders.has(providerId), models.providers.get(providerId))
+      if (result === "failed") failed.push(status.displayName)
+      if (result === "copied") changed = true
     }
     if (!changed && failed.length === 0) return undefined
   } catch (cause) {
@@ -345,24 +339,29 @@ function modelTarget(status: AuthProviderStatus): ProviderModelTarget | undefine
     : undefined
 }
 
-/** Checks and clears the models that this machine's settings name, where the
- *  machine lists them, and sets the free-route choice. Each change carries
- *  the eligibility revision of the change before it. */
-async function sendProviderChoices(runtime: SendRuntime, profileId: string, target: ProviderModelTarget, choices: ProviderModelChoices): Promise<boolean> {
+/** Sends the provider default even without account choices. Each change
+ *  carries the eligibility revision of the change before it. */
+async function sendProviderSettings(runtime: SendRuntime, profileId: string, target: ProviderModelTarget, enabled: boolean, choices: ProviderModelChoices | undefined): Promise<"copied" | "unchanged" | "failed"> {
   const view = await runtime.query({ type: "provider_models.query", profileId, target })
   let revision = view.eligibilityRevision
+  const changeDefault = view.autoEnableNewModels !== enabled
+  if (changeDefault) {
+    const result = await runtime.dispatch({ type: "provider_models.set_auto_enable", queriedProfileId: profileId, queriedEligibilityRevision: revision, target, enabled })
+    if (!("eligibilityRevision" in result)) return "failed"
+    revision = result.eligibilityRevision
+  }
+  if (choices === undefined) return changeDefault ? "copied" : "unchanged"
   const rows = new Map(view.rows.map((row) => [row.modelId, row.checked]))
   const wanted = [...choices.enabled.map((modelId) => [modelId, true] as const), ...choices.disabled.map((modelId) => [modelId, false] as const)]
   for (const [modelId, checked] of wanted) {
     if (!rows.has(modelId) || rows.get(modelId) === checked) continue
     const result = await runtime.dispatch({ type: "provider_model.set", queriedProfileId: profileId, queriedEligibilityRevision: revision, target, modelId, checked })
-    if ("ok" in result && result.ok === false) return false
-    if (!("eligibilityRevision" in result)) return false
+    if (!("eligibilityRevision" in result)) return "failed"
     revision = result.eligibilityRevision
   }
   if (view.freeRoutes !== undefined && view.freeRoutes.enabled !== choices.preferFreeRoutes) {
     const result = await runtime.dispatch({ type: "provider_free_routes.set", queriedProfileId: profileId, queriedEligibilityRevision: revision, target, enabled: choices.preferFreeRoutes })
-    if ("ok" in result && result.ok === false) return false
+    if ("ok" in result && result.ok === false) return "failed"
   }
-  return true
+  return "copied"
 }

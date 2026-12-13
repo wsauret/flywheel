@@ -335,8 +335,12 @@
  *  Version 100: module settings require a task topic instead of an optional
  *  group. Switches carry a separate shortcut rank and provider role. An
  *  older peer cannot place the rows or identify model providers.
+ *  Version 101: provider model views carry the new-model default. Its
+ *  mutation and result require an exact target. Auth status carries the
+ *  eligibility revision instead of a profile switch. Profile-scoped module
+ *  settings now require a profile target, which older clients omit.
  */
-export const RUNTIME_PROTOCOL_VERSION = 100
+export const RUNTIME_PROTOCOL_VERSION = 101
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

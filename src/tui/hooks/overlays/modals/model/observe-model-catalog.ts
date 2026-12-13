@@ -72,7 +72,7 @@ export function observeModelCatalog(
     adopt: (payload) => (payload.kind === "auth.changed" ? payload.auth : undefined),
     changed: (auth) => {
       received?.(auth)
-      const next = `${auth.profile.id}:${auth.autoEnableNewModels?.eligibilityRevision}`
+      const next = `${auth.profile.id}:${auth.eligibilityRevision}`
       if (next === revision) return
       revision = next
       published(auth)

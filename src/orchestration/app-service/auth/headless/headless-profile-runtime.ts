@@ -180,7 +180,9 @@ export async function createHeadlessProfileRuntime(options: HeadlessProfileRunti
     },
     ...(options.connection === undefined ? {
       normalizeProfile: async (profile: { readonly directory: string }) => {
-        if (await normalizeAuthProfile(profile.directory, credentialSlotClassifier(options.moduleSelection()), installedCredentialProviderIds(), installedAccessProviderDefinitions()) === "read-only") authConditions.observeNormalizationRefusal(profile.directory)
+        const result = await normalizeAuthProfile(profile.directory, credentialSlotClassifier(options.moduleSelection()), installedCredentialProviderIds(), installedAccessProviderDefinitions())
+        if (result === "read-only") authConditions.observeNormalizationRefusal(profile.directory)
+        return result
       },
     } : {}),
     ...(options.connection ? connectionEligibilitySources(options.connection, options.profile.directory, options.moduleSelection, options.modelsClient) : {}),

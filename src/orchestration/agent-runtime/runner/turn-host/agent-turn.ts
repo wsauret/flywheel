@@ -1,4 +1,5 @@
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
+import { ProviderModelPreferencesError } from "../../../../infra/providers/auth/provider-models/provider-model-preference-file.js"
 import { PersistenceWriteRefused } from "../../../../infra/substrate/store/event-store-types.js"
 import { isAbortError } from "../../../../infra/timing/abort.js"
 import type { AgentTurnOptions } from "./agent-turn-types.js"
@@ -36,6 +37,9 @@ export async function runAgentTurn(opts: AgentTurnOptions): Promise<AgentRunResu
       return classified
     } catch (err) {
       if (err instanceof PersistenceWriteRefused) return { durationMs: 0, servedRequests: 0, terminal: { kind: "local_persistence_error", error: err } }
+      if (err instanceof ProviderModelPreferencesError) {
+        return { durationMs: 0, servedRequests: tally.served, terminal: { kind: "model_unavailable", missing: "preferences", message: err.message } }
+      }
       if (err instanceof AgentTurnAborted) {
         return { durationMs: 0, servedRequests: 0, terminal: { kind: "aborted" } }
       }

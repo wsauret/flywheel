@@ -76,7 +76,7 @@ describe("Runtime protocol RPC mapping", () => {
 
   test("request-selected dispatch codecs preserve each specialized result category", () => {
     const target = { kind: "singleton", providerId: "provider" }
-    const view = { profileId: "profile", eligibilityRevision: 2, target, providerDisplayName: "Provider", catalog: { kind: "unavailable", reason: "discovery-pending" }, rows: [], freeRoutes: { enabled: true } }
+    const view = { profileId: "profile", eligibilityRevision: 2, target, autoEnableNewModels: true, providerDisplayName: "Provider", catalog: { kind: "unavailable", reason: "discovery-pending" }, rows: [], freeRoutes: { enabled: true } }
     const hidden = { profileId: "profile", eligibilityRevision: 2, target, hidden: true }
     const cases: readonly [FrontendMutation["type"], unknown][] = [
       ["command.invoke", { kind: "focus-session", sessionId: "destination" }],
@@ -86,7 +86,7 @@ describe("Runtime protocol RPC mapping", () => {
       ["model.save_effort", { label: "High", warning: "Not mirrored", mirrored: false }],
       ["model.reset_assignments", { rows: [], warning: "Not mirrored", mirrored: false }],
       ["provider_model.set", hidden],
-      ["provider_models.set_auto_enable", { profileId: "profile", eligibilityRevision: 2, autoEnableNewModels: false }],
+      ["provider_models.set_auto_enable", { profileId: "profile", eligibilityRevision: 2, target, autoEnableNewModels: false }],
       ...(["provider_models.deselect_all", "provider_models.recheck", "provider_free_routes.set"] as const).flatMap((type): [FrontendMutation["type"], unknown][] => [[type, view], [type, hidden]]),
       ["subscription_spend_consent.save", { kind: "invalid-envelope" }],
     ]

@@ -62,7 +62,7 @@ describe("auth modal provider model selection", () => {
       }))
       const provider = { ...openRouterAuthView.providers[0]!, kind: "subscription", providerId: "opencode_go", displayName: "OpenCode Go", accounts } as const
       const [auth, publish] = createSignal<RuntimeAuthView>({ ...openRouterAuthView, providers: [provider] })
-      const { modal, modals, query, failNextProviderModelMutation, setProviderModelQueryRevision } = createModal(auth)
+      const { modal, modals, query, dispatch, failNextProviderModelMutation, setProviderModelQueryRevision, holdNextProviderModelMutation } = createModal(auth)
       modal.openAvailableModels()
       await settle()
       expect(query).not.toHaveBeenCalled()
@@ -82,8 +82,16 @@ describe("auth modal provider model selection", () => {
       modals.input({ name: "return" })
       await settle()
       expect(modal.authView()).toMatchObject({ kind: "provider-models", target })
+      const release = holdNextProviderModelMutation()
+      modals.input({ name: "t", ctrl: true })
+      expect(dispatch).toHaveBeenLastCalledWith({ type: "provider_models.set_auto_enable", target, queriedProfileId: "default", queriedEligibilityRevision: 9, enabled: false })
       publish({ ...auth(), providers: [{ ...provider, accounts: accounts.slice(0, 1) }] })
       expect(modal.authView().kind).toBe("model-accounts")
+      modals.input({ name: "return" })
+      await settle()
+      release()
+      await settle()
+      expect(modal.authView()).toMatchObject({ kind: "provider-models", target: { accountCorrelationId: accounts[0]!.accountCorrelationId }, eligibilityRevision: 9, autoEnableNewModels: true })
       modals.input({ name: "left" })
       expect(modals.stack).toHaveLength(0)
       dispose()
@@ -381,33 +389,49 @@ describe("auth modal provider model selection", () => {
     })
   })
 
-  it("toggles the profile automatic-new-model policy from the profile row", async () => {
+  it("changes the provider default only in Available models and preserves the account selection", async () => {
     await createRoot(async (dispose) => {
-      const { modal, modals, dispatch } = createModal()
+      const { modal, modals, dispatch, holdNextProviderModelMutation } = createModal()
       modal.openAuthModal()
-      expect(modal.authRows()[1]).toMatchObject({ kind: "profile-policy", enabled: true, changing: false })
-
       modals.input({ name: "a" })
-      for (let attempt = 0; attempt < 10; attempt += 1) {
-        const policy = modal.authRows()[1]
-        if (policy?.kind !== "profile-policy" || !policy.changing) break
-        await Bun.sleep(0)
-      }
-      expect(dispatch).toHaveBeenCalledWith({ type: "provider_models.set_auto_enable", queriedProfileId: "default", queriedEligibilityRevision: 7, enabled: false })
-      expect(modal.authRows()[1]).toMatchObject({ kind: "profile-policy", enabled: false, changing: false })
+      expect(dispatch).not.toHaveBeenCalled()
+      modal.closeAuthModal()
+      modal.openAvailableModels()
+      await settle()
+      modals.paste("opus")
+      const release = holdNextProviderModelMutation()
+      modals.input({ name: "t", ctrl: true })
+      modals.input({ name: "t", ctrl: true })
+      expect(modal.authView()).toMatchObject({ savingAutoEnable: true, autoEnableNewModels: true })
+      release()
+      await settle()
+      expect(dispatch).toHaveBeenCalledTimes(1)
+      expect(dispatch).toHaveBeenCalledWith({ type: "provider_models.set_auto_enable", queriedProfileId: "default", queriedEligibilityRevision: 7, target: providerModelView.target, enabled: false })
+      const saved = modal.authView()
+      expect(saved).toMatchObject({ autoEnableNewModels: false, savingAutoEnable: false, query: "opus" })
+      expect(saved.kind === "provider-models" && saved.rows.map((row) => row.checked)).toEqual([false, true])
+      modals.input({ name: "space" })
+      await settle()
+      expect(dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: "provider_model.set", queriedEligibilityRevision: 8 }))
       dispose()
     })
   })
 
-  it("settles profile automatic-new-model failures on the profile row", async () => {
+  it("keeps the saved provider default on failure and refreshes stale access without replaying the change", async () => {
     await createRoot(async (dispose) => {
-      const { modal, modals, failNextAutoEnableMutation } = createModal()
-      modal.openAuthModal()
-
+      const { modal, modals, dispatch, failNextAutoEnableMutation, setProviderModelQueryRevision } = createModal()
+      modal.openAvailableModels()
+      await settle()
       failNextAutoEnableMutation("save failed")
-      modals.input({ name: "a" })
-      for (let attempt = 0; attempt < 5; attempt += 1) await Bun.sleep(0)
-      expect(modal.authRows()[1]).toMatchObject({ kind: "profile-policy", enabled: true, changing: false, feedback: "save failed" })
+      modals.input({ name: "t", ctrl: true })
+      await settle()
+      expect(modal.authView()).toMatchObject({ autoEnableNewModels: true, savingAutoEnable: false, error: "save failed" })
+      failNextAutoEnableMutation("stale provider-model preference mutation")
+      setProviderModelQueryRevision(9)
+      modals.input({ name: "t", ctrl: true })
+      await settle()
+      expect(dispatch).toHaveBeenCalledTimes(2)
+      expect(modal.authView()).toMatchObject({ autoEnableNewModels: true, savingAutoEnable: false, eligibilityRevision: 9, notice: expect.stringContaining("review it") })
       dispose()
     })
   })

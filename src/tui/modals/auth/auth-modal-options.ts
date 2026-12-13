@@ -48,7 +48,6 @@ export interface DisconnectConfirmation {
 
 export type AuthRow =
   | { kind: "profile"; profile: RuntimeAuthProfileView; position: number; total: number; scopeLabel: AuthProfileScopeLabel; pending: boolean; saving?: boolean }
-  | { kind: "profile-policy"; enabled: boolean; changing: boolean; feedback?: string }
   | { kind: "file-attention"; attention: AuthFileAttention }
   | { kind: "heading"; label: string }
   | { kind: "provider-group"; option: ProviderOption }
@@ -65,7 +64,7 @@ export type AuthView =
   | { kind: "list" }
   | { kind: "login-question"; question: RuntimeAuthLoginQuestion; choice: "login" | "decline"; submitting?: true }
   | { kind: "model-accounts"; profileId?: string; profileName?: string; choices: readonly ProviderModelChoice[]; cursor: number }
-  | { kind: "provider-models"; profileId?: string; profileName?: string; accountDetail?: string; returnTo?: "chooser" | "pop"; eligibilityRevision?: number; target: ProviderModelTarget; providerTitle: string; catalog?: ProviderCatalogDiscovery; rows: readonly ProviderModelRow[]; preferenceAvailable?: boolean; recheckAvailable?: boolean; audit?: ProviderModelView["audit"]; rechecking?: boolean; notice?: string; query: string; loading: boolean; error?: string; cursor: number; originCursor: number }
+  | { kind: "provider-models"; profileId?: string; profileName?: string; accountDetail?: string; returnTo?: "chooser" | "pop"; eligibilityRevision?: number; autoEnableNewModels?: boolean; savingAutoEnable?: boolean; target: ProviderModelTarget; providerTitle: string; catalog?: ProviderCatalogDiscovery; rows: readonly ProviderModelRow[]; preferenceAvailable?: boolean; recheckAvailable?: boolean; audit?: ProviderModelView["audit"]; rechecking?: boolean; notice?: string; query: string; loading: boolean; error?: string; cursor: number; originCursor: number }
   | { kind: "provider-settings"; option: ProviderOption; target: ProviderSettingsTarget; originCursor: number; attentionPath?: string; freeRoutes?: { readonly enabled: boolean; readonly eligibilityRevision: number; readonly changing: boolean; readonly feedback?: string } }
   /** One account's paid-use question: closing it records an answer (PI-MODEL-018). */
   | { kind: "paid-use-question"; option: ProviderOption; account: AuthProviderAccountStatus; capability: SubscriptionCapabilityAccount; originCursor: number; returnTo: "list" | "close" }
@@ -144,7 +143,7 @@ export function buildProviderOptions(statuses: readonly AuthProviderStatus[], co
   }))
 }
 
-export function buildAuthRows(providers: readonly ProviderOption[], profile?: RuntimeAuthProfileView, scopeLabel: AuthProfileScopeLabel = "New chats", pending = false, consent?: SubscriptionSpendConsentView, fileAttention?: AuthFileAttention, policy?: { readonly enabled: boolean; readonly changing: boolean; readonly feedback?: string }): AuthRow[] {
+export function buildAuthRows(providers: readonly ProviderOption[], profile?: RuntimeAuthProfileView, scopeLabel: AuthProfileScopeLabel = "New chats", pending = false, consent?: SubscriptionSpendConsentView, fileAttention?: AuthFileAttention): AuthRow[] {
   const profileIndex = profile?.availableProfiles.findIndex((candidate) => candidate.id === profile.id) ?? -1
   const profileRow: AuthRow[] = profile === undefined ? [] : [{
     kind: "profile",
@@ -153,7 +152,7 @@ export function buildAuthRows(providers: readonly ProviderOption[], profile?: Ru
     total: Math.max(1, profile.availableProfiles.length),
     scopeLabel,
     pending,
-  }, { kind: "profile-policy", enabled: policy?.enabled ?? true, changing: policy?.changing ?? false, ...(policy?.feedback === undefined ? {} : { feedback: policy.feedback }) }]
+  }]
   const groups: readonly { group: ProviderOption["group"]; label: string }[] = [
     { group: "model", label: "Model Providers" },
     { group: "web", label: "Web Search" },

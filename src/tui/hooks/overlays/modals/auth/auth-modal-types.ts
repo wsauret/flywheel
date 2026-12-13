@@ -59,11 +59,6 @@ export interface AuthModalState {
   textDraft: string
   attemptId: number
   attemptKind: "provider" | "profile" | undefined
-  policyOverride: boolean | undefined
-  policyProfileId: string | undefined
-  policyRevision: number | undefined
-  policyChanging: boolean
-  policyFeedback: string | undefined
 }
 
 export interface AuthModalHook {
@@ -97,6 +92,7 @@ export interface AuthModalHook {
   selectProvider: (index: number) => void
   focusProvider: (providerId: string) => boolean
   selectProviderModel: (index: number) => void
+  toggleAutoEnable: () => void
   recheckProviderModels: () => void
   openAccountModels: () => void
   toggleFreeRoutes: () => void

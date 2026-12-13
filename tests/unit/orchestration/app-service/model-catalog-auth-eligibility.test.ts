@@ -161,7 +161,9 @@ describe("catalog auth eligibility", () => {
         return load
       },
       normalizeProfile: async () => {
-        if (await normalizeAuthProfile(profile.directory, classifier, installedCredentialProviderIds(), installedAccessProviderDefinitions()) === "read-only") conditions.observeNormalizationRefusal(profile.directory)
+        const result = await normalizeAuthProfile(profile.directory, classifier, installedCredentialProviderIds(), installedAccessProviderDefinitions())
+        if (result === "read-only") conditions.observeNormalizationRefusal(profile.directory)
+        return result
       },
       resolveCatalog: async ({ auth, discoveryMode }) => {
         capturedKeys.push(Redacted.value(apiKey(auth, "anthropic_api")!))

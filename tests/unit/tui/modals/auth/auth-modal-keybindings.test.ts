@@ -25,7 +25,7 @@ function createModal(providers: readonly AuthProviderStatus[], profileId: "defau
   const deletionQuery = mock(async () => preview)
   const query = runtimeQuery({
     authProfileDeletionPreview: deletionQuery,
-    "provider_models.query": async () => ({ profileId, eligibilityRevision: 1, target: { kind: "singleton", providerId: "anthropic_api" }, providerDisplayName: "Anthropic", catalog: { kind: "available", provenance: "first-party", liveOutcome: "valid" }, rows: [] }),
+    "provider_models.query": async () => ({ profileId, eligibilityRevision: 1, target: { kind: "singleton", providerId: "anthropic_api" }, providerDisplayName: "Anthropic", autoEnableNewModels: true, catalog: { kind: "available", provenance: "first-party", liveOutcome: "valid" }, rows: [] }),
   })
   const modals = createModalStack()
   const modal = useAuthModal({

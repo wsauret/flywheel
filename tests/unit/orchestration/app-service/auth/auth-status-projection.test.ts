@@ -307,7 +307,7 @@ describe("auth status projection", () => {
     const instances = ["11111111-0000-4000-8000-00000000000a", "11111111-0000-4000-8000-00000000000b"]
     const models = { catalog: new Set<string>(), curatedDefault: new Set<string>(), enabled: new Set<string>(), disabled: new Set<string>(), effective: new Set<string>() }
     const state = service.prepare({
-      profileId: "default", autoEnableNewModels: true, inputRevision: { auth: "a", preferences: "p" }, catalogs: new Map(), releaseDates: new Map(),
+      profileId: "default", manualProviders: new Set<string>(), inputRevision: { auth: "a", preferences: "p" }, catalogs: new Map(), releaseDates: new Map(),
       accountCatalogs: new Map(instances.map((instanceId) => [accessProviderAccountKey(candidate(instanceId)), models])),
       inventoryCandidates: new Map([entry(instances[0] ?? "", false), entry(instances[1] ?? "", true)]),
     })
@@ -366,7 +366,7 @@ describe("auth status projection", () => {
           }
         },
         prepare: () => models.publish(models.prepare({
-          profileId: "default", autoEnableNewModels: true, inputRevision: { auth: "a", preferences: "p" }, catalogs: new Map(), releaseDates: new Map(),
+          profileId: "default", manualProviders: new Set<string>(), inputRevision: { auth: "a", preferences: "p" }, catalogs: new Map(), releaseDates: new Map(),
           accountCatalogs: new Map(instances.map((instanceId) => [accessProviderAccountKey(candidate(instanceId)), { catalog: new Set<string>(), curatedDefault: new Set<string>(), enabled: new Set<string>(), disabled: new Set<string>(), effective: new Set<string>() }])),
           inventoryCandidates: new Map(instances.map((instanceId, index) => [accessProviderAccountKey(candidate(instanceId)), { candidate: candidate(instanceId), configured: true, currentConnection: true, enabledOfferings: new Map(), inventoryOfferings: new Map(), catalog: { kind: "available", provenance: "first-party", liveOutcome: "valid" }, ...(index === 1 ? { idleFreePlan: {} } : {}) }])),
         })),

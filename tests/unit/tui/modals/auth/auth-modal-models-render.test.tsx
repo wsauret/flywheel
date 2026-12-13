@@ -25,6 +25,7 @@ describe("AuthModal provider models", () => {
           view: {
             kind: "provider-models",
             profileId: "default",
+            autoEnableNewModels: true,
             eligibilityRevision: 1,
             target: { kind: "singleton", providerId: "openai_api" },
             providerTitle: "OpenAI API",
@@ -47,7 +48,7 @@ describe("AuthModal provider models", () => {
     try {
       await result.renderOnce()
       const frame = result.captureCharFrame()
-      expect(frame).not.toContain("Enable new models automatically")
+      expect(frame).toContain("[x] Enable new models automatically")
       expect(frame).not.toContain("alt+a auto new")
       expect(frame).toContain("[x] gpt-5")
       if (rejected) expect(frame).toContain("Preferences can be saved. Reconnect before sending requests.")
@@ -121,7 +122,7 @@ describe("AuthModal provider models", () => {
       mode: "dark",
       get children() {
         return createComponent(AuthModal, { onAnswerLoginQuestion: () => {},
-          view: { kind: "provider-models", profileId: "default", eligibilityRevision: 7, target: { kind: "singleton", providerId: "openrouter" }, providerTitle: "OpenRouter", catalog: { kind: "available", provenance: "first-party", liveOutcome: "valid" }, rows: [{ modelId: "openai/gpt-6-luna", checked: false, optInAvailable: false, configured: true, unavailableReason: "This unavailable reason is intentionally much too long" }], preferenceAvailable: true, query: "", loading: false, cursor: 0, originCursor: 0 },
+          view: { kind: "provider-models", profileId: "default", autoEnableNewModels: true, eligibilityRevision: 7, target: { kind: "singleton", providerId: "openrouter" }, providerTitle: "OpenRouter", catalog: { kind: "available", provenance: "first-party", liveOutcome: "valid" }, rows: [{ modelId: "openai/gpt-6-luna", checked: false, optInAvailable: false, configured: true, unavailableReason: "This unavailable reason is intentionally much too long" }], preferenceAvailable: true, query: "", loading: false, cursor: 0, originCursor: 0 },
           rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp,
         })
       },
@@ -129,7 +130,7 @@ describe("AuthModal provider models", () => {
     try {
       await result.renderOnce()
       const frame = result.captureCharFrame()
-      expect(frame).not.toContain("Enable new models automatically")
+      expect(frame).toContain("ctrl+t")
       expect(frame).toContain(">     openai/gpt-6-luna")
       expect(frame).not.toContain(" · Unavailable")
       expect(frame).not.toContain("intentionally much too long")
@@ -178,11 +179,13 @@ describe("AuthModal provider models", () => {
   })
 
   it("renders nested checkbox rows, selection, and footer conventions", async () => {
+    let toggles = 0
     const result = await testRender(() => createComponent(ThemeProvider, {
       mode: "dark",
       get children() {
         return createComponent(AuthModal, { onAnswerLoginQuestion: () => {},
-          view: { kind: "provider-models", profileId: "default", profileName: "Personal", accountDetail: "Alex · Pro", eligibilityRevision: 7, target: { kind: "subscription", providerId: "chatgpt", accountCorrelationId: "opaque" }, providerTitle: "ChatGPT", catalog: { kind: "available", provenance: "first-party", liveOutcome: "valid" }, rows: [{ modelId: "openai/gpt-5", checked: true, optInAvailable: true, configured: true }, { modelId: "anthropic/claude-sonnet-4", checked: false, optInAvailable: true, configured: true, unavailableReason: "Allow training routes" }], preferenceAvailable: true, query: "", loading: false, cursor: 1, originCursor: 1 },
+          onToggleAutoEnable: () => { toggles++ },
+          view: { kind: "provider-models", autoEnableNewModels: false, profileId: "default", profileName: "Personal", accountDetail: "Alex · Pro", eligibilityRevision: 7, target: { kind: "subscription", providerId: "chatgpt", accountCorrelationId: "opaque" }, providerTitle: "ChatGPT", catalog: { kind: "available", provenance: "first-party", liveOutcome: "valid" }, rows: [{ modelId: "openai/gpt-5", checked: true, optInAvailable: true, configured: true }, { modelId: "anthropic/claude-sonnet-4", checked: false, optInAvailable: true, configured: true, unavailableReason: "Allow training routes" }], preferenceAvailable: true, query: "", loading: false, cursor: 1, originCursor: 1 },
           rows: [], cursor: 0, inputPresentation: EMPTY_PRESENTATION, onSelect: noOp, onClose: noOp,
         })
       },
@@ -197,7 +200,11 @@ describe("AuthModal provider models", () => {
       expect(frame).toContain("> [ ] anthropic/claude-sonnet-4")
       expect(frame).toContain("· Unavailable · Allow training routes")
       expect(frame).not.toContain("· Free")
-      expect(frame).not.toContain("alt+a auto new")
+      expect(frame).toContain("[ ] Enable new models automatically · all logins")
+      const lines = frame.split("\n")
+      const line = lines.findIndex((value) => value.includes("Enable new models"))
+      await result.mockMouse.click(lines[line]!.indexOf("Enable"), line)
+      expect(toggles).toBe(1)
       expect(frame).toContain("type search · ctrl+d deselect all · space/enter toggle")
       expect(frame).toContain("↑↓ navigate · ← back · esc close")
     } finally {
@@ -277,7 +284,7 @@ describe("AuthModal provider models on a small screen", () => {
       get children() {
         return createComponent(AuthModal, { onAnswerLoginQuestion: () => {},
           view: {
-            kind: "provider-models", profileId: "default", eligibilityRevision: 1,
+            kind: "provider-models", profileId: "default", profileName: "Default", autoEnableNewModels: true, eligibilityRevision: 1,
             target: { kind: "singleton", providerId: "openai_api" }, providerTitle: "OpenAI API",
             catalog: { kind: "available", provenance: "models-dev-live", liveOutcome: "valid" },
             rows: Array.from({ length: 30 }, (_, index) => ({ modelId: `gpt-model-${index}`, checked: index % 2 === 0, optInAvailable: true, configured: true })),

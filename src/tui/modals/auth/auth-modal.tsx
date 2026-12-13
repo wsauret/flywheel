@@ -50,6 +50,7 @@ interface AuthModalProps {
   consent?: Accessor<SubscriptionSpendConsentControlState>
   onSelect: (index: number) => void
   onSelectModel?: (index: number) => void
+  onToggleAutoEnable?: () => void
   onRecheckModels?: () => void
   onClose: () => void
   onRenameBlur?: () => void
@@ -96,7 +97,7 @@ export function AuthModal(props: AuthModalProps) {
           {(v) => <ModelAccountsView view={v()} maxHeight={listMaxHeight()} onSelect={props.onSelectModel ?? (() => {})} />}
         </Match>
         <Match when={props.view.kind === "provider-models" ? props.view : undefined}>
-          {(v) => <ProviderModelsView view={v()} presentation={props.inputPresentation} width={Math.max(1, modalWidth() - 10)} maxHeight={listMaxHeight()} onSelect={props.onSelectModel ?? (() => {})} onRecheck={props.onRecheckModels ?? (() => {})} />}
+          {(v) => <ProviderModelsView view={v()} presentation={props.inputPresentation} width={Math.max(1, modalWidth() - 10)} maxHeight={listMaxHeight()} onSelect={props.onSelectModel ?? (() => {})} onToggleAutoEnable={props.onToggleAutoEnable ?? (() => {})} onRecheck={props.onRecheckModels ?? (() => {})} />}
         </Match>
         <Match when={props.view.kind === "provider-settings" ? props.view : undefined}>
           {(v) => <ProviderSettingsView view={v()} consent={props.consent?.()} onOpenModels={props.onOpenModels ?? (() => {})} onToggleFreeRoutes={props.onToggleFreeRoutes ?? (() => {})} onToggle={props.onToggleConsent ?? (() => {})} />}
@@ -162,7 +163,6 @@ function ProviderList(props: { rows: AuthRow[]; cursor: number; maxHeight: numbe
   const rowView = (row: AuthRow, index: Accessor<number>): JSX.Element => {
     switch (row.kind) {
       case "profile": return <ProfileRow row={row} index={index()} cursor={props.cursor} rowWidth={props.rowWidth} onSelect={props.onSelect} />
-      case "profile-policy": return <ProfilePolicyRow row={row} index={index()} rowWidth={props.rowWidth} onSelect={props.onSelect} />
       case "file-attention": return <FileAttentionRow row={row} />
       case "heading": return <HeadingRow label={row.label} first={index() === 0} />
       case "provider-group": return <ProviderGroupRow row={row} />
@@ -183,15 +183,6 @@ function ProviderList(props: { rows: AuthRow[]; cursor: number; maxHeight: numbe
       </For>
     </scrollbox>
   )
-}
-
-function ProfilePolicyRow(props: { row: Extract<AuthRow, { kind: "profile-policy" }>; index: number; rowWidth: number; onSelect: (index: number) => void }) {
-  const { theme } = useTheme()
-  const label = () => truncateToWidth(`  [${props.row.enabled ? "x" : " "}] Enable new models automatically for this profile${props.row.changing ? " · Saving..." : ""}`, props.rowWidth)
-  return <box selectable={false} flexDirection="column" paddingLeft={2} paddingRight={1} onMouseDown={() => props.onSelect(props.index)}>
-    <text fg={props.row.changing ? theme.textMuted : props.row.enabled ? theme.success : theme.text} overflow="hidden" wrapMode="none">{label()}</text>
-    <Show when={props.row.feedback}>{(feedback) => <text fg={theme.error} overflow="hidden" wrapMode="none">{truncateToWidth(`    ${feedback()}`, props.rowWidth)}</text>}</Show>
-  </box>
 }
 
 function FileAttentionRow(props: { row: Extract<AuthRow, { kind: "file-attention" }> }) {

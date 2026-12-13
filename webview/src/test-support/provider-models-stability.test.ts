@@ -36,7 +36,7 @@ test("Available models filters without narrowing Deselect all, serializes accoun
     await mounted.ready()
     mounted.toggle("Auto-enable new models")
     await mounted.ready()
-    assert.deepEqual(mounted.mutations().at(-1), { type: "provider_models.set_auto_enable", enabled: false, queriedProfileId: "work", queriedEligibilityRevision: 3 })
+    assert.deepEqual(mounted.mutations().at(-1), { type: "provider_models.set_auto_enable", target, enabled: false, queriedProfileId: "work", queriedEligibilityRevision: 3 })
   } finally { mounted.dispose() }
 })
 
@@ -61,7 +61,7 @@ for (const [order, returnsList, reads] of [
       if (order === "patch first") await mounted.authRevision()
       const rows = [alpha, { ...alpha, modelId: "free" }]
       mounted.settleDispatch(returnsList ? {
-        profileId: "personal", target, eligibilityRevision: 2, rows, providerDisplayName: "OpenAI",
+        profileId: "personal", target, eligibilityRevision: 2, rows, providerDisplayName: "OpenAI", autoEnableNewModels: true,
         catalog: { kind: "available", provenance: "static", liveOutcome: "valid" }, freeRoutes: { enabled: true },
       } : undefined)
       await mounted.ready()
@@ -80,12 +80,46 @@ for (const [order, returnsList, reads] of [
 
 function subscriptions(names: string[], id = "personal"): ReturnType<typeof authView> {
   const auth = authView([])
-  return { ...auth, profile: { ...auth.profile, id }, providers: [{
+  return { ...auth, eligibilityRevision: 1, profile: { ...auth.profile, id, displayName: "Personal" }, providers: [{
     providerId: "chatgpt", kind: "subscription", source: "oauth", expired: false, modelCapable: true, loginMethod: "browser-auth",
     statusRank: 0, group: "model", displayName: "ChatGPT",
     accounts: names.map(name => ({ instanceId: name, accountCorrelationId: `opaque-${name}`, identity: name, displayLabel: `Account ${name}`, expired: false, source: "oauth" })),
   }] }
 }
+
+test("Available models shares a pending provider switch across logins and refreshes it in place", async () => {
+  const mounted = fixture.mountProviderModels(undefined, subscriptions(["a", "b"]))
+  const label = "Auto-enable new models"
+  try {
+    assert.ok(mounted.press("ChatGPTAccount b"))
+    mounted.resolve("alpha", true, false)
+    await mounted.ready()
+    assert.match(mounted.text(), /Auto-enable new modelsPersonal.*all chatgpt logins/i)
+    assert.equal(mounted.switchNamed(label)?.properties["aria-checked"], false)
+    mounted.toggle(label)
+    await mounted.ready()
+    assert.deepEqual(mounted.mutations(), [{
+      type: "provider_models.set_auto_enable", enabled: true, queriedProfileId: "personal", queriedEligibilityRevision: 1,
+      target: { kind: "subscription", providerId: "chatgpt", accountCorrelationId: "opaque-b" },
+    }])
+    assert.ok(mounted.press("Change account"))
+    assert.ok(mounted.press("ChatGPTAccount a"))
+    mounted.resolve("beta", true, false)
+    await mounted.ready()
+    const control = mounted.switchNamed(label)
+    assert.ok(control)
+    assert.equal(control.properties["aria-busy"], true)
+    mounted.settleDispatch()
+    await mounted.ready()
+    assert.equal(mounted.queryCount(), 2)
+    await mounted.authRevision()
+    mounted.resolve("beta")
+    await mounted.ready()
+    assert.equal(mounted.switchNamed(label), control)
+    assert.equal(control.properties["aria-checked"], true)
+    assert.equal(control.properties["aria-busy"], undefined)
+  } finally { mounted.dispose() }
+})
 
 test("Available models opens the first connected account but requires a choice after replacement", async () => {
   const mounted = fixture.mountProviderModels(undefined, subscriptions([]))

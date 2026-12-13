@@ -9,7 +9,7 @@ export function createModelCatalog(scope: Accessor<RuntimeAuthStatusScope>) {
   const client = useClient()
   const auth = createMemo(() => (scope().kind === "defaults" ? client.state().defaultAuthStatus : client.state().authStatus)?.auth)
   const profile = () => auth()?.profile
-  const revision = createMemo(() => auth()?.autoEnableNewModels?.eligibilityRevision)
+  const revision = createMemo(() => auth()?.eligibilityRevision)
   const profileId = createMemo(() => profile()?.id)
   const sessionId = createMemo(() => {
     const current = scope()

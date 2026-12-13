@@ -9,7 +9,9 @@
 import type { AuthAccountAttention, AuthProviderAttention } from "../../protocol/auth/auth-status-protocol-types.js";
 import { Redacted } from "effect";
 import { oauthCredentialDto, resolveAuthContext, runtimeCredential, type AuthContext } from "../../infra/providers/auth/auth-context.js";
-import type { AuthProfileAccess } from "../../infra/providers/auth/store/auth-profile-store.js";
+import { openExistingAuthProfileDirectory, type AuthProfileAccess } from "../../infra/providers/auth/store/auth-profile-store.js";
+import { configuredModelAccounts } from "../../infra/providers/auth/auth-profile-normalization.js";
+import { adoptProviderModelDefaults } from "../../infra/providers/auth/provider-models/provider-model-preference-store.js";
 import type { KeyResolver } from "../../infra/providers/auth/resolve-key.js";
 import {
   appendCredentialInstanceWithReceipt,
@@ -52,6 +54,20 @@ import { installedCredentialProviderIds, installedAccessProviderSelection, insta
 import { credentialIdOf, isExternalLoginDefinition, type AccessProviderAccountIdentity } from "../../infra/providers/auth/provider-account.js";
 const destination = (authDir: string, writeAccess?: AuthProfileAccess) => writeAccess ?? authDir;
 const log = Log.create({ service: "auth-actions" });
+
+// A CLI login can add the first account of a provider before this profile ever opens for discovery.
+async function adoptDefaultsBeforeLogin(authDir: string, writeAccess?: AuthProfileAccess): Promise<void> {
+  const access = writeAccess ?? openExistingAuthProfileDirectory(authDir);
+  try {
+    await adoptProviderModelDefaults(access, () => {
+      const loaded = loadAuthStoreWithDiagnostics(authDir, installedCredentialProviderIds(), installedCredentialSlotClassifier(), false);
+      if (loaded.conditions.some((condition) => condition.scope === "file")) throw new AuthStoreMutationError(loaded.conditions);
+      return configuredModelAccounts(authDir, installedAccessProviderDefinitions(), loaded);
+    });
+  } finally {
+    if (writeAccess === undefined) access.close();
+  }
+}
 
 /** The installed definition of `providerId` when another program owns its login. */
 const externalLogin = (providerId: string) => installedAccessProviderDefinitions().filter(isExternalLoginDefinition).find(({ id }) => id === providerId);
@@ -168,6 +184,7 @@ export async function loginWithApiKey(providerId: CredentialProviderId, key: str
     if (rejection) throw new Error(rejection);
   }
   const credential = await apiKeyLoginCredential(providerId, original, resolveKey);
+  await adoptDefaultsBeforeLogin(authDir, writeAccess);
   let account: AccessProviderAccountIdentity = { kind: "singleton", providerId };
   let receipt: AuthStoreMutationReceipt | undefined;
   const target = destination(authDir, writeAccess);
@@ -301,6 +318,7 @@ async function storeOAuthLogin(definition: OAuthDefinition, options: OAuthLoginO
   };
   try {
     const admission = ruled ? await admitFreePlanAddition(definition, result, options, addition.usageReader, usage) : undefined;
+    if (addition) await adoptDefaultsBeforeLogin(options.authDir, options.writeAccess);
     const persisted = await appendSubscription(credentialId, result.identity, oauthCredentialDto(result.credential), options.authDir, options.writeAccess, persist, options.signal, admission?.review);
     if (persisted.persisted) {
       if (admission?.reading !== undefined) recordSignedInPlan(usage, admission.reading, persisted.instanceId);
@@ -439,6 +457,7 @@ async function reconnectWithOAuth(definition: OAuthDefinition, instanceId: strin
 async function loginWithExternal(definition: ExternalLoginDefinition, options: OAuthLoginOptions & BrowserLoginPorts, instanceId?: string): Promise<AuthContext> {
   const previous = instanceId === undefined ? undefined : definition.auth.accounts(options.authDir).find(({ accountId }) => accountId === instanceId);
   if (instanceId !== undefined && previous === undefined) throw new Error(`${definition.displayName} no longer holds this account. Add the account again.`);
+  if (!previous) await adoptDefaultsBeforeLogin(options.authDir, options.writeAccess);
   const account = await definition.auth.login(options.authDir, options, previous);
   if (options.signal?.aborted) throw new Error("Login cancelled");
   await options.settle({ kind: "subscription", providerId: definition.id, instanceId: account.accountId }, options.authDir, options.signal);

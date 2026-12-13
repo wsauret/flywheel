@@ -3,9 +3,10 @@ import { Redacted } from "effect"
 import { join } from "node:path"
 
 import { AuthProfileManager } from "../../../../../src/orchestration/auth/auth-profile-manager.js"
-import { runProfileSend } from "../../../../../src/orchestration/modules/remote/cli/profile-send.js"
+import { runProfileSend, sendNamedProfile } from "../../../../../src/orchestration/modules/remote/cli/profile-send.js"
 import { sendProfile, type ProfileProvider, type SendTerminal } from "../../../../../src/orchestration/modules/remote/terminal/profile-send.js"
-import { openTerminalDeviceStore } from "../../../../../src/orchestration/modules/remote/terminal/terminal-device-store.js"
+import * as terminalRemote from "../../../../../src/orchestration/modules/remote/terminal/terminal-remote.js"
+import { openTerminalDeviceStore, openTerminalRelayClient } from "../../../../../src/orchestration/modules/remote/terminal/terminal-device-store.js"
 import type { AuthProviderStatus, RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import { SUBSCRIPTION_SPEND_DETECTION_FAILURE_MESSAGE } from "../../../../../src/protocol/auth/subscription-spend-consent-protocol-types.js"
 import * as channel from "../../../../../src/protocol/modules/remote/relay-channel.js"
@@ -33,15 +34,16 @@ function provider(providerId: string, displayName: string, accounts: number): Au
 /** A project runtime of the paired machine, with the profiles `profiles` and
  *  the providers of the profile it shows. `bound` names a profile that the
  *  project is bound to, which its defaults view then shows. */
-function fakeRuntime(options: { readonly profiles: readonly { readonly id: string; readonly displayName: string }[]; readonly providers: readonly AuthProviderStatus[]; readonly bound?: string; readonly models?: readonly { readonly modelId: string; readonly checked: boolean }[]; readonly deviceCodeConfirmation?: string }) {
+function fakeRuntime(options: { readonly profiles: readonly { readonly id: string; readonly displayName: string }[]; readonly providers: readonly AuthProviderStatus[]; readonly bound?: string; readonly models?: readonly { readonly modelId: string; readonly checked: boolean }[]; readonly manualProviders?: readonly string[]; readonly deviceCodeConfirmation?: string }) {
   const profiles = [...options.profiles]
+  let providers = options.providers
   let selected = "default"
   const sent: FrontendMutation[] = []
   const listeners = new Set<(event: FrontendEvent) => void>()
   const view = (): RuntimeAuthView => {
     const shown = profiles.find(({ id }) => id === (options.bound ?? selected)) ?? { id: selected, displayName: selected }
     return {
-      providers: options.providers, warnings: [],
+      providers, warnings: [],
       profile: { ...shown, source: options.bound === undefined ? "sticky" : "project", availableProfiles: profiles },
       subscriptionSpendConsent: { kind: "unavailable", profileId: shown.id, message: SUBSCRIPTION_SPEND_DETECTION_FAILURE_MESSAGE },
     }
@@ -54,6 +56,7 @@ function fakeRuntime(options: { readonly profiles: readonly { readonly id: strin
       authStatusSnapshot: () => ({ snapshotPosition: 0, auth: view() }),
       "provider_models.query": ({ profileId, target }) => ({
         profileId, target, eligibilityRevision: 1, providerDisplayName: target.providerId,
+        autoEnableNewModels: !options.manualProviders?.includes(target.providerId),
         catalog: { kind: "available", provenance: "static", liveOutcome: "valid" },
         rows: (options.models ?? []).map((row) => ({ ...row, optInAvailable: true, configured: true })),
       }),
@@ -78,10 +81,14 @@ function fakeRuntime(options: { readonly profiles: readonly { readonly id: strin
         return { kind: "device_code", operationId, providerId, userCode: "ABCD-1234", verificationUri: AUTHORIZE }
       },
       "auth.login.complete": ({ operationId }) => {
+        providers = providers.map((status) => status.providerId === "chatgpt" ? provider("chatgpt", "ChatGPT", status.accounts.length + 1) : status)
         queueMicrotask(() => publish({ ...view(), settlement: { kind: "completed", operationId, providerId: "chatgpt" } }))
         return { ok: true }
       },
       "auth.login.cancel": () => ({ ok: true }),
+      "provider_models.set_auto_enable": ({ queriedProfileId, target, enabled }) => ({
+        profileId: queriedProfileId, eligibilityRevision: 7, target, autoEnableNewModels: enabled,
+      }),
       "provider_model.set": ({ queriedProfileId, queriedEligibilityRevision, target, modelId, checked }) => ({
         profileId: queriedProfileId, eligibilityRevision: queriedEligibilityRevision + 1, target,
         row: { modelId, checked, optInAvailable: true, configured: true },
@@ -115,7 +122,7 @@ function terminal(answers: readonly string[] = [], interactive = true) {
 }
 
 const keys = (...values: string[]): ProfileProvider["credential"] => ({ kind: "keys", keys: values.map((value) => Redacted.make(value)) })
-const noModels = { kind: "read", autoEnableNewModels: true, providers: new Map() } as const
+const noModels = { kind: "read", manualProviders: new Set<string>(), providers: new Map() } as const
 
 describe("sending a profile to a paired machine", () => {
   test("creates the same-named profile as the machine's default and copies each API key into it, printing no key", async () => {
@@ -213,14 +220,40 @@ describe("sending a profile to a paired machine", () => {
     const openai: AuthProviderStatus = { ...provider("openai", "OpenAI", 0), kind: "singleton", loginMethod: "api-key" }
     const remote = fakeRuntime({ profiles: [{ id: "default", displayName: "Default" }, { id: "work", displayName: "Work" }], providers: [openai], models: [{ modelId: "on-there", checked: true }, { modelId: "off-there", checked: false }] })
     const { io, printed } = terminal()
-    const models = { kind: "read", autoEnableNewModels: true, providers: new Map([["openai", { enabled: ["off-there", "not-listed"], disabled: ["on-there"], preferFreeRoutes: false }]]) } as const
+    const models = { kind: "read", manualProviders: new Set(["openai"]), providers: new Map([["openai", { enabled: ["off-there", "not-listed"], disabled: ["on-there"], preferFreeRoutes: false }]]) } as const
     const providers: ProfileProvider[] = [{ providerId: "openai", displayName: "OpenAI", credential: keys("sk-secret-one") }]
     expect(await sendProfile(remote.runtime, { displayName: "Work", providers, models }, { machine: "box", project: "tool" }, io)).toBe(true)
     expect(printed).toEqual(["Work is now the default profile on box.", "OpenAI: copied", "Model settings: copied"])
-    expect(remote.sent.flatMap((mutation) => mutation.type === "provider_model.set" ? [{ modelId: mutation.modelId, checked: mutation.checked, profile: mutation.queriedProfileId }] : [])).toEqual([
-      { modelId: "off-there", checked: true, profile: "work" },
-      { modelId: "on-there", checked: false, profile: "work" },
+    const scope = { queriedProfileId: "work", target: { kind: "singleton", providerId: "openai" } } as const
+    expect(remote.sent.slice(2)).toEqual([
+      { ...scope, type: "provider_models.set_auto_enable", enabled: false, queriedEligibilityRevision: 1 },
+      { ...scope, type: "provider_model.set", modelId: "off-there", checked: true, queriedEligibilityRevision: 7 },
+      { ...scope, type: "provider_model.set", modelId: "on-there", checked: false, queriedEligibilityRevision: 8 },
     ])
+  })
+
+  test("copies the default without account choices only for a provider it signed in", async () => {
+    const remote = fakeRuntime({ profiles: [], providers: [provider("chatgpt", "ChatGPT", 0), provider("copilot", "Copilot", 1)], manualProviders: ["chatgpt", "copilot"] })
+    const providers: ProfileProvider[] = [
+      { providerId: "chatgpt", displayName: "ChatGPT", credential: { kind: "sign-in" } },
+      { providerId: "copilot", displayName: "Copilot", credential: { kind: "sign-in" } },
+    ]
+    const { io } = terminal(["the-code"])
+    expect(await sendProfile(remote.runtime, { displayName: "Work", providers, models: noModels }, { machine: "box", project: "tool" }, io)).toBe(true)
+    expect(remote.sent.slice(3)).toEqual([{
+      type: "provider_models.set_auto_enable", queriedProfileId: "work", queriedEligibilityRevision: 1, enabled: true,
+      target: { kind: "subscription", providerId: "chatgpt", accountCorrelationId: "c-0" },
+    }])
+  })
+
+  test("refuses to guess a target when the new sign-in leaves multiple accounts", async () => {
+    const existing = provider("chatgpt", "ChatGPT", 1)
+    const remote = fakeRuntime({ profiles: [], providers: [{ ...existing, accounts: existing.accounts.map((account) => ({ ...account, expired: true })) }], manualProviders: ["chatgpt"] })
+    const providers: ProfileProvider[] = [{ providerId: "chatgpt", displayName: "ChatGPT", credential: { kind: "sign-in" } }]
+    const { io, printed } = terminal(["the-code"])
+    expect(await sendProfile(remote.runtime, { displayName: "Work", providers, models: noModels }, { machine: "box", project: "tool" }, io)).toBe(false)
+    expect(remote.sent.map(({ type }) => type)).toEqual(["auth.profile.create", "auth.login", "auth.login.complete"])
+    expect(printed.at(-1)).toBe("Model settings: skipped: the machine did not take them for ChatGPT")
   })
 
   test("on a project bound to another profile, names the binding and sends nothing through it", async () => {
@@ -241,6 +274,50 @@ describe("flywheel remote profile send", () => {
   const restores: (() => void)[] = []
   afterEach(() => {
     for (const restore of restores.splice(0)) restore()
+  })
+
+  test("reads the shared v4 default without guessing between account choices or changing the source", async () => {
+    const userDataRoot = join(temporary("fw-source-"), ".flywheel")
+    const projectRoot = temporary("fw-project-")
+    const manager = new AuthProfileManager({ userDataRoot, projectRoot, env: {} })
+    await manager.create("Work")
+    await manager.select("work")
+    const access = await manager.acquireAccess()
+    const release = { version: "test", protocolVersion: RUNTIME_PROTOCOL_VERSION }
+    const selection = { runtimeId: "machine", placementId: "project" }
+    const directories = { userDataRoot, accountHome: join(userDataRoot, ".."), projectRoot, executionCwd: projectRoot }
+    const ids = ["first", "second"]
+    const accounts = ids.map((instanceId) => ({ account: { kind: "subscription", providerId: "chatgpt", instanceId }, disabled: [instanceId] }))
+    const legacy = JSON.stringify({ version: 4, autoEnableNewModels: false, accounts })
+    const remote = fakeRuntime({ profiles: [], providers: [provider("chatgpt", "ChatGPT", 0)], models: ids.map((modelId) => ({ modelId, checked: true })) })
+    const open = spyOn(terminalRemote, "openChosen").mockImplementation(async (client) => ({
+      kind: "attach", attach: {
+        ...selection, machine: "box", project: "tool", handoff: "machine.project", release,
+        close: () => client.close(),
+        connect: () => ({ ...remote.runtime, onLane: () => () => {}, watchOutput: () => () => {}, close: async () => client.close() }),
+      },
+    }))
+    restores.push(() => open.mockRestore())
+    const { io, printed } = terminal(["the-code"])
+    const send = async () => sendNamedProfile(await openTerminalRelayClient(userDataRoot), selection, "Work", directories, { ...io, release, error: io.print })
+    try {
+      access.writeFile("auth.json", JSON.stringify({ chatgpt: ids.map((id) => ({
+        id, identity: id, lineageId: crypto.randomUUID(), credential: { type: "oauth", access: "synthetic", expires: 4_000_000_000_000 },
+      })) }))
+      access.writeFile("model-preferences.json", legacy)
+      expect(await send()).toBe(0)
+      expect(remote.sent.slice(3)).toEqual([{
+        type: "provider_models.set_auto_enable", queriedProfileId: "work", queriedEligibilityRevision: 1, enabled: false,
+        target: { kind: "subscription", providerId: "chatgpt", accountCorrelationId: "c-0" },
+      }])
+      expect(access.readFile("model-preferences.json", 4096)?.toString()).toBe(legacy)
+      expect(access.readFile("model-preferences-v5.json", 4096)).toBeUndefined()
+      access.writeFile("model-preferences.json", "{")
+      expect(await send()).toBe(1)
+      expect(printed.at(-1)).toContain("model-preferences.json is malformed")
+    } finally {
+      access.close()
+    }
   })
 
   test("on a paired machine with no project says to open one there first, and exits 1", async () => {

@@ -175,7 +175,7 @@ export function createAuthStatusProjection(deps: AuthStatusProjectionDeps): Auth
           accountDisplayName: question.account.identity,
         }]
       })),
-      autoEnableNewModels: { enabled: eligibility?.autoEnableNewModels ?? true, eligibilityRevision: eligibility?.revision ?? 0 },
+      eligibilityRevision: eligibility?.revision ?? 0,
       warnings: status.diagnostics.filter((diagnostic) => diagnostic.kind === "unknown_provider").map((diagnostic) => diagnostic.message),
       providers,
       authFilePath: lockedJsonStorePath(accountSecretFile(profile.directory, "auth.json")),

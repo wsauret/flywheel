@@ -66,7 +66,7 @@ export interface WorkflowModelSettingsRun {
 /** The catalog revision of a profile, which changes when the models that
  *  the profile can use change. */
 export function catalogRevision(auth: RuntimeAuthView): string {
-  return `${auth.profile.id}:${auth.autoEnableNewModels?.eligibilityRevision}`
+  return `${auth.profile.id}:${auth.eligibilityRevision}`
 }
 
 /** The model settings of the runs that cards show, which name the pair that

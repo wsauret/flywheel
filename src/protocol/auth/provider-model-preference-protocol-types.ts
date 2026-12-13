@@ -51,6 +51,8 @@ export interface ProviderModelView {
   readonly providerDisplayName: string
   readonly catalog: ProviderCatalogDiscovery
   readonly rows: readonly ProviderModelRow[]
+  /** Shared by all logins of this provider in this profile. */
+  readonly autoEnableNewModels: boolean
   readonly preferenceAvailable?: boolean
   readonly freeRoutes?: { readonly enabled: boolean }
   /** Present and true for an audited subscription account, including one with nothing pending or refused. */
@@ -106,10 +108,12 @@ export interface RuntimeSetProviderFreeRoutesMutation {
 export interface RuntimeSetProviderAutoEnableNewModelsMutation {
   readonly queriedProfileId: string
   readonly queriedEligibilityRevision: number
+  readonly target: ProviderModelTarget
   readonly enabled: boolean
 }
 export interface RuntimeSetProviderAutoEnableNewModelsResult {
   readonly profileId: string
   readonly eligibilityRevision: number
+  readonly target: ProviderModelTarget
   readonly autoEnableNewModels: boolean
 }

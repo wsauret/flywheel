@@ -504,7 +504,7 @@ export type AgentFailureReason =
    *  `requestFault` marks an exhaustion whose routes that can serve now failed only by stalls or lost connections,
    *  and `heldRoutes` marks one where a shared gate held another route (`AllCandidatesExhaustedError`). */
   | { kind: "api_error"; message: string; copy?: ProviderErrorCopy; recovery: ProviderRecovery; candidatesExhausted?: true; unserved?: UnservedModel; requestFault?: RequestFault; heldRoutes?: true; contentRefused?: true }
-  | { kind: "model_unavailable"; message: string; missing: ModelUnavailableMissing }
+  | { kind: "model_unavailable"; message: string; missing: ModelUnavailableMissing | "preferences" }
   | { kind: "transient_disconnect"; message: string }
   | { kind: "stream_stalled"; message: string; attribution: StallAttribution }
   | { kind: "api_overloaded"; message: string }

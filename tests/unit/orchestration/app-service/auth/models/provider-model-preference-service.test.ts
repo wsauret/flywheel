@@ -39,7 +39,7 @@ function input(profileId: string, catalogs: ReadonlyMap<string, ResolvedProvider
     const models = catalogs.get(candidate.candidate.providerId)
     return models === undefined ? [] : [[key, models] as const]
   }))
-  return { ...INPUT_REVISIONS, profileId, autoEnableNewModels: true, catalogs, accountCatalogs, inventoryCandidates, releaseDates }
+  return { ...INPUT_REVISIONS, profileId, manualProviders: new Set<string>(), catalogs, accountCatalogs, inventoryCandidates, releaseDates }
 }
 
 describe("provider-model preference service", () => {
@@ -171,7 +171,7 @@ describe("provider-model preference service", () => {
     await service.dispose()
   })
 
-  test("changes the exact account new-model policy without changing current checks", async () => {
+  test("requires a current account and revision to change its provider default without changing checks", async () => {
     const writes: Array<{ enabled: boolean; effective: readonly string[]; catalog: readonly string[] }> = []
     const service = createProviderModelPreferenceService({ ...unusedProviderModelWrites(),
       displayName: (id) => id,
@@ -191,12 +191,20 @@ describe("provider-model preference service", () => {
       disabled: new Set(["gpt-5-mini"]),
       effective: new Set(["gpt-5"]),
     }]])
-    service.publish(service.prepare(input("work", models)))
+    const candidates = new Map([...DEFAULT_CANDIDATE_CATALOGS].map(([key, entry]) => [key, {
+      ...entry, enabledOfferings: new Map([["gpt-5", standardOffering("gpt-5")]]),
+    }] as const))
+    service.publish(service.prepare(input("work", models, candidates)))
     const target = { kind: "singleton", providerId: "openai_api" } as const
 
-    const result = await service.setAutoEnableNewModels({ queriedProfileId: "work", queriedEligibilityRevision: 1, enabled: false })
+    const mutation = { queriedProfileId: "work", queriedEligibilityRevision: 1, target, enabled: false }
+    await expect(service.setAutoEnableNewModels({ ...mutation, target: { ...target, providerId: "missing" } })).rejects.toThrow("target is unavailable")
+    const result = await service.setAutoEnableNewModels(mutation)
+    await expect(service.setAutoEnableNewModels({ ...mutation, enabled: true })).rejects.toThrow("stale")
 
+    expect(result.target).toEqual(target)
     expect(result.autoEnableNewModels).toBe(false)
+    expect((await service.query("work", target)).autoEnableNewModels).toBe(false)
     expect((await service.query("work", target)).rows.map(({ modelId, checked }) => [modelId, checked])).toEqual([["gpt-5", true], ["gpt-5-mini", false]])
     expect(writes).toEqual([{ enabled: false, effective: ["gpt-5"], catalog: ["gpt-5", "gpt-5-mini"] }])
     expect([...service.state("work")?.picker.keys() ?? []]).toEqual(["gpt-5"])
@@ -438,6 +446,7 @@ describe("provider-model preference service", () => {
     expect((await service.query("work", targetB)).rows.map((row) => row.optInAvailable)).toEqual([false, true])
     expect(JSON.stringify(await service.query("work", targetA))).not.toContain("secret-a")
     await expect(service.set({ queriedProfileId: "work", queriedEligibilityRevision: 1, target: { ...targetA, accountCorrelationId: "foreign" }, modelId: "gpt-5", checked: false })).rejects.toThrow("target")
+    await expect(service.setAutoEnableNewModels({ queriedProfileId: "work", queriedEligibilityRevision: 1, target: { ...targetA, accountCorrelationId: "foreign" }, enabled: false })).rejects.toThrow("target is unavailable")
     expect(writes).toEqual([])
   })
 

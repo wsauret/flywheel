@@ -42,6 +42,7 @@ export const providerModelView: ProviderModelView = {
   profileId: "default",
   eligibilityRevision: 7,
   target: { kind: "singleton", providerId: "anthropic_api" },
+  autoEnableNewModels: true,
   providerDisplayName: "Anthropic API Key",
   catalog: { kind: "available", provenance: "first-party", liveOutcome: "valid" },
   rows: [{ modelId: "claude-opus-4-1", checked: false, optInAvailable: true, configured: false }, { modelId: "claude-sonnet-4", checked: true, optInAvailable: true, configured: false }],

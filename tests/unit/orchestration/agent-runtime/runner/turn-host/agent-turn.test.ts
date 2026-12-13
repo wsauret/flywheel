@@ -1,7 +1,11 @@
 import { describe, expect, it, mock, spyOn } from "bun:test"
 import { DebugLog } from "../../../../../../src/infra/diagnostics/debug-log.js"
+import { AuthProfileStore } from "../../../../../../src/infra/providers/auth/store/auth-profile-store.js"
+import { loadAndMigrateProviderModelPreferences } from "../../../../../../src/infra/providers/auth/provider-models/provider-model-preference-store.js"
+import { temporaryDirectories } from "../../../../../helpers/directories.js"
 import { wakeInput, type AgentLoopWakeInput } from "../../../../../../src/infra/substrate/events/agent-loop-events.js"
 import { runAgentTurn } from "../../../../../../src/orchestration/agent-runtime/runner/turn-host/agent-turn.js"
+import { createUnattendedRecovery } from "../../../../../../src/orchestration/agent-runtime/runner/unattended-recovery.js"
 import { AgentTurnAborted } from "../../../../../../src/orchestration/agent-runtime/runner/turn-host/agent-turn-types.js"
 import type { Agent, AgentRunResult } from "../../../../../../src/orchestration/agent-runtime/types.js"
 import { HandoffCorrectionExhausted } from "../../../../../../src/orchestration/agent-runtime/handoff-correction-exhausted.js"
@@ -13,6 +17,7 @@ import type { SessionFactWriter } from "../../../../../../src/orchestration/sess
 import { discardingSessionFactWriter } from "../../../../../helpers/event-writer-doubles.js"
 
 type MockRunnerContext = Agent & { sendCalled: Array<string | AgentLoopWakeInput> }
+const temporaryDirectory = temporaryDirectories()
 
 function createMockContext(result: AgentRunResult | Promise<AgentRunResult>): MockRunnerContext {
   const ctx: MockRunnerContext = {
@@ -31,6 +36,44 @@ function settledContexts() {
 }
 
 describe("runAgentTurn", () => {
+  it.each([
+    ["model-preferences.json", '{"version":6,"accounts":[]}', "version 6", "Update Flywheel", 1],
+    ["model-preferences-v5.json", "{", "malformed", "Restore", 0],
+  ] as const)("reports a local refusal for %s without retrying or changing the file", async (name, bytes, problem, remedy, served) => {
+    const access = await new AuthProfileStore(temporaryDirectory("model-admission-")).create("work")
+    try {
+      const messages: string[] = []
+      const { recover } = createUnattendedRecovery({
+        sessionId: "session", runId: "run", agentName: "worker", caller: "subagent", onNotice: () => {},
+        sleep: async () => { throw new Error("a local preference refusal must not start a backoff") },
+      })
+      const nextRequest = async (): Promise<never> => {
+        access.writeFile(name, bytes)
+        await loadAndMigrateProviderModelPreferences(access, "same", [], () => "same", new Map())
+        throw new Error("unexpected admission")
+      }
+      const result = await runAgentTurn({
+        createContext: (_attempt, { tally }) => {
+          if (!served) return nextRequest()
+          // An update can arrive after the first response, while a tool is running.
+          Object.assign(tally, { requests: served, served, toolCalls: 1 })
+          return createMockContext(nextRequest())
+        },
+        message: "continue",
+        resilience: { recover, pushSystemMessage: (message) => messages.push(message) },
+      })
+      expect(result.terminal).toMatchObject({ kind: "model_unavailable", missing: "preferences" })
+      expect(result.servedRequests).toBe(served)
+      expect(messages).toHaveLength(1)
+      expect(messages[0]).toContain(name)
+      expect(messages[0]).toContain(problem)
+      expect(messages[0]).toContain(remedy)
+      expect(messages[0]).not.toMatch(/provider|retry|remove|delete/i)
+      expect(access.readFile(name, 4096)?.toString()).toBe(bytes)
+    } finally {
+      access.close()
+    }
+  })
   it("records a local persistence refusal once in the transcript without provider recovery or a refusal toast", async () => {
     const diagnostic = spyOn(DebugLog, "record")
     const error = new PersistenceWriteRefused({ kind: "too-large", encodedBytes: 129, limitBytes: 128 }, "preparation")

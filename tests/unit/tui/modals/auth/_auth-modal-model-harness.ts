@@ -54,12 +54,15 @@ export function createModal(authOverride?: AuthModalDeps["auth"]) {
     "provider_models.recheck": async (request) => ({ ...providerModelView, eligibilityRevision: 8, target: request.target, rows: providerModelQueryRows, recheckAvailable: true }),
     "provider_models.deselect_all": async (request) => ({ ...providerModelView, eligibilityRevision: 8, target: request.target, rows: providerModelQueryRows.map((row) => ({ ...row, checked: false })) }),
     "provider_models.set_auto_enable": async (request) => {
+      const gate = nextProviderModelGate
+      nextProviderModelGate = undefined
+      if (gate !== undefined) await gate
       if (nextAutoEnableErrorMessage !== undefined) {
         const message = nextAutoEnableErrorMessage
         nextAutoEnableErrorMessage = undefined
         throw new Error(message)
       }
-      return { profileId: request.queriedProfileId, eligibilityRevision: request.queriedEligibilityRevision + 1, autoEnableNewModels: request.enabled }
+      return { target: request.target, profileId: request.queriedProfileId, eligibilityRevision: request.queriedEligibilityRevision + 1, autoEnableNewModels: request.enabled }
     },
     "provider_model.set": async (request) => {
       if (nextProviderModelErrorMessage !== undefined) {
@@ -96,7 +99,7 @@ export function createModal(authOverride?: AuthModalDeps["auth"]) {
   const dispatchRuntime = recordedDispatch((request) => { if (request.type !== "auth.catalog.refresh") dispatch(request) }, answers)
   const modal = useAuthModal({
     auth: authOverride ?? (() => ({
-      autoEnableNewModels: { enabled: true, eligibilityRevision: 7 },
+      eligibilityRevision: 7,
       providers: [{ providerId: "anthropic_api", kind: "singleton", source: "stored_key", expired: false, modelCapable: true, loginMethod: "api-key", statusRank: 10, group: "model", displayName: "Anthropic API Key", accounts: [] }],
       warnings: [],
       profile: { id: "default", displayName: "Default", source: "default", availableProfiles: [{ id: "default", displayName: "Default" }] },
@@ -122,7 +125,7 @@ export function createModal(authOverride?: AuthModalDeps["auth"]) {
     query,
     catalogRequests,
     publishCatalog: async () => {
-      const auth = { ...openRouterAuthView, autoEnableNewModels: { enabled: true, eligibilityRevision: providerModelQueryRevision } }
+      const auth = { ...openRouterAuthView, eligibilityRevision: providerModelQueryRevision }
       const previous = position++
       for (const listener of listeners) listener({ type: "patch", patch: { cursor: { scope: "workspace", domain: "auth" }, prevPosition: previous, position, payload: { kind: "auth.changed", auth } } })
       await settle()

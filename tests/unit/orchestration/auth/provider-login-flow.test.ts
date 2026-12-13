@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 
 import type { AccessProviderDefinition, ExternalLoginPorts } from "../../../../src/infra/providers/llm/access/access-provider.js";
 import { logoutProfileExternalLogins, providerLoginFlow } from "../../../../src/orchestration/auth/auth-actions.js";
 import { SHIPPED_MODULES } from "../../../../scripts/shipped-modules.js";
-import { fileTemporaryDirectory } from "../../../helpers/directories.js";
+import { temporaryDirectories } from "../../../helpers/directories.js";
 import { refusingLauncher } from "../../../helpers/launcher-fake.js";
 import type { AccessProviderAccountIdentity, ExternalAccount } from "../../../../src/infra/providers/auth/provider-account.js";
 
@@ -12,6 +14,7 @@ import type { AccessProviderAccountIdentity, ExternalAccount } from "../../../..
  *  declares, and an API-key provider answers nothing, so the method a client
  *  offers and the actions behind it cannot drift apart. */
 
+const temporaryDirectory = temporaryDirectories();
 const providerDefinitions = SHIPPED_MODULES.flatMap((module) =>
   module.contributions.flatMap((contribution) => (contribution.domain === "providers" ? [contribution.value.definition] : [])));
 
@@ -37,7 +40,8 @@ describe("provider login flow", () => {
   });
 
   test("an external login answers a browser flow that runs its program and settles the account the program then holds", async () => {
-    const authDir = fileTemporaryDirectory("flywheel-external-login-");
+    const authDir = join(temporaryDirectory("flywheel-external-login-"), "work");
+    mkdirSync(authDir, { mode: 0o700 });
     const held: ExternalAccount[] = [{ accountId: "uuid-a", identity: "a@example.com", configDir: "/scratch/a" }];
     const logins: { readonly previous: ExternalAccount | undefined; readonly ports: ExternalLoginPorts }[] = [];
     const base = providerDefinitions.find(({ billing }) => billing === "subscription");
@@ -94,7 +98,7 @@ describe("provider login flow", () => {
   });
 
   test("a profile's removal ends the external logins inside it, and one program's failure leaves the others to end", async () => {
-    const authDir = fileTemporaryDirectory("flywheel-external-profile-");
+    const authDir = temporaryDirectory("flywheel-external-profile-");
     const base = providerDefinitions.find(({ billing }) => billing === "subscription");
     if (base === undefined) throw new Error("expected a subscription provider");
     const ended: { readonly providerId: string; readonly authDir: string }[] = [];

@@ -95,6 +95,27 @@ describe("auth-actions", () => {
     expect(second).toEqual({ type: "api_key", key: "second-key", lineageId: expect.any(String) });
   });
 
+  it("keeps the old model default off for the previous login but not a new provider before first discovery", async () => {
+    writeStore(AUTH_DIR, { openrouter: { type: "api_key", key: "previous" } });
+    const file = path.join(AUTH_DIR, "model-preferences.json");
+    fs.writeFileSync(file, JSON.stringify({ version: 4, autoEnableNewModels: false, accounts: [] }));
+    await loginWithApiKey("anthropic_api", "new-key", AUTH_DIR, resolveKey, undefined, settleCatalog);
+    expect(JSON.parse(fs.readFileSync(path.join(AUTH_DIR, "model-preferences-v5.json"), "utf8")).manualProviders).toEqual(["openrouter"]);
+  });
+
+  it("keeps Off for a repaired credential and never migrates from an unreadable inventory", async () => {
+    const current = path.join(AUTH_DIR, "model-preferences-v5.json");
+    fs.writeFileSync(path.join(AUTH_DIR, "model-preferences.json"), JSON.stringify({ version: 4, autoEnableNewModels: false, accounts: [] }));
+    fs.writeFileSync(authJsonPath(AUTH_DIR), "{");
+    const login = (id: string) => loginWithApiKey(id, "new-key", AUTH_DIR, resolveKey, undefined, settleCatalog);
+    await expect(login("anthropic_api")).rejects.toThrow("Cannot update auth.json");
+    expect(fs.existsSync(current)).toBe(false);
+    writeStore(AUTH_DIR, { openrouter: { type: "api_key", key: "previous" }, openai_api: { type: "api_key" } });
+    await expect(login("anthropic_api")).rejects.toThrow("Cannot update auth.json");
+    await login("openai_api");
+    expect(JSON.parse(fs.readFileSync(current, "utf8")).manualProviders).toEqual(["openai_api", "openrouter"]);
+  });
+
   it("stores a Google Vertex key with the project that Vertex names, and stores nothing when Vertex names none", async () => {
     const originalFetch = globalThis.fetch;
     const replies = [

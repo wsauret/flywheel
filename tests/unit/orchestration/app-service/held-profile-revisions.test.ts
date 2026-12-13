@@ -23,7 +23,7 @@ import { POSIX_FAILURE_STAGING } from "../../../helpers/posix-failure-staging.js
 import { definition, registry, writeAccounts } from "../auth/provider-observations/_service-fixtures.js"
 
 const temporaryDirectory = temporaryDirectories()
-const PROFILE_FILES = new Set(["auth.json", "model-preferences.json"])
+const PROFILE_FILES = new Set(["auth.json", "model-preferences.json", "model-preferences-v5.json"])
 const watchers: ActiveProfileWatcher[] = []
 afterEach(() => { for (const watcher of watchers.splice(0)) watcher.dispose() })
 
@@ -32,6 +32,7 @@ async function workProfile() {
   const store = new AuthProfileStore(root)
   const access = await store.create("work", "Work")
   access.writeFile("auth.json", "{}")
+  access.writeFile("model-preferences-v5.json", '{"version":5,"manualProviders":[],"accounts":[]}')
   access.close()
   return { store, profile: { id: "work", directory: authDir(root, "work") } }
 }
@@ -122,18 +123,22 @@ describe("eligibility input revision held by the profile watch", () => {
       // A write in this process is seen by the very next request, before any watch event.
       const replaced = authProfileEligibilityInputRevision(profile)
       const access = openExistingAuthProfileDirectory(profile.directory)
-      try { access.writeFile("model-preferences.json", "{}") } finally { access.close() }
+      try {
+        access.writeFile("model-preferences.json", "{}")
+        expect(authProfileEligibilityInputRevision(profile).preferences).toBe(replaced.preferences)
+        access.writeFile("model-preferences-v5.json", "{}")
+      } finally { access.close() }
       expect(authProfileEligibilityInputRevision(profile).preferences).not.toBe(replaced.preferences)
     } finally { reads.restore() }
   })
 
   test("an in-place edit that no watch event reports is seen within the revalidation period", async () => {
     const { store, profile } = await workProfile()
-    writeFileSync(join(profile.directory, "model-preferences.json"), "{}")
+    writeFileSync(join(profile.directory, "model-preferences-v5.json"), "{}")
     await confirmedWatch(store, profile.directory, { watchDirectory: () => ({ close: () => {} }) })
     const held = authProfileEligibilityInputRevision(profile)
     // The same file, edited where it is: no directory entry changes.
-    writeFileSync(join(profile.directory, "model-preferences.json"), "{\"edited\":true}")
+    writeFileSync(join(profile.directory, "model-preferences-v5.json"), "{\"edited\":true}")
     await until(() => authProfileEligibilityInputRevision(profile).preferences !== held.preferences)
   })
 
@@ -149,7 +154,9 @@ describe("eligibility input revision held by the profile watch", () => {
       expect(reads.count()).toBe(HOLDS_DIRECTORY_VALUES ? 2 : 4)
     } finally { reads.restore() }
     renameSync(profile.directory, `${profile.directory}-detached`)
-    await store.create("work", "Work")
+    const replacement = await store.create("work", "Work")
+    replacement.writeFile("model-preferences-v5.json", '{"version":5,"manualProviders":[],"accounts":[]}')
+    replacement.close()
     await Bun.sleep(25)
     const replaced = profileFileReads()
     try {
@@ -196,7 +203,7 @@ describe("auth store observation held by the profile watch", () => {
     expect(heldAuthStoreLoad(profile.directory).store).toEqual({})
   })
 
-  test("a removed auth.json or model-preferences.json is seen by the next request", async () => {
+  test("a removed auth file or preference generation is seen by the next request", async () => {
     const { store, profile } = await workProfile()
     const access = openExistingAuthProfileDirectory(profile.directory)
     try {
@@ -206,8 +213,11 @@ describe("auth store observation held by the profile watch", () => {
       await confirmedWatch(store, profile.directory, { watchDirectory: () => ({ close: () => {} }) })
       const revision = authProfileEligibilityInputRevision(profile)
       const load = heldAuthStoreLoad(profile.directory)
+      access.removeFile("model-preferences-v5.json")
+      const earlier = authProfileEligibilityInputRevision(profile)
+      expect(earlier.preferences).not.toBe(revision.preferences)
       access.removeFile("model-preferences.json")
-      expect(authProfileEligibilityInputRevision(profile).preferences).not.toBe(revision.preferences)
+      expect(authProfileEligibilityInputRevision(profile).preferences).not.toBe(earlier.preferences)
       access.removeFile("auth.json")
       expect(authProfileEligibilityInputRevision(profile).auth).not.toBe(revision.auth)
       expect(heldAuthStoreLoad(profile.directory).revision).not.toBe(load.revision)

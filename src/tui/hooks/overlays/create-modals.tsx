@@ -455,6 +455,7 @@ export function createModalModals(deps: ModalsDeps) {
         onRenameBlur={authModal.finishRename}
         onSelect={authModal.selectProvider}
         onSelectModel={authModal.selectProviderModel}
+        onToggleAutoEnable={authModal.toggleAutoEnable}
         onRecheckModels={authModal.recheckProviderModels}
         onOpenModels={authModal.openAccountModels}
         onToggleFreeRoutes={authModal.toggleFreeRoutes}

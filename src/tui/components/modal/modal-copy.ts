@@ -80,8 +80,8 @@ export const AUTH_CONTROL_COPY = {
 } as const
 
 export const AUTH_LIST_ACTION_COPY = [
-  "a auto models  → switch  n new  r rename  d delete",
-  "a auto models  → switch  n new  r rename",
+  "→ switch  n new  r rename  d delete",
+  "→ switch  n new  r rename",
   "enter provider settings  r rename  d disconnect  a add",
   "enter provider settings  r rename  d disconnect  a add",
   "r rename  d disconnect  a add",

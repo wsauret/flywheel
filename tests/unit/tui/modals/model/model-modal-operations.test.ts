@@ -73,7 +73,7 @@ async function withHarness(run: (harness: Harness) => Promise<void>): Promise<vo
       const listeners = new Set<(event: FrontendEvent) => void>()
       const sequencer = createRuntimeUiPatchSequencer()
       const catalogAuth = (revision: number): RuntimeAuthView => ({
-        autoEnableNewModels: { enabled: true, eligibilityRevision: revision },
+        eligibilityRevision: revision,
         providers: [], warnings: [],
         profile: { id: "Work", displayName: "Work", source: "default", availableProfiles: [] },
         subscriptionSpendConsent: { kind: "unavailable", profileId: "Work", message: SUBSCRIPTION_SPEND_DETECTION_FAILURE_MESSAGE },

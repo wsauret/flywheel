@@ -32,7 +32,7 @@ const tick = async (): Promise<void> => {
 }
 
 const authFor = (providerId: string): RuntimeAuthView => ({
-  autoEnableNewModels: { enabled: true, eligibilityRevision: 1 },
+  eligibilityRevision: 1,
   providers: [{
     providerId,
     kind: "singleton",
@@ -61,7 +61,7 @@ export function mountProviderModels(focus?: ReturnType<ClientContextValue["sheet
       authStatus = next
       setState((current) => ({ ...current, authStatus }))
     }
-    const queries: Array<{ readonly resolve: (modelId?: string, checked?: boolean) => void; readonly resolveRows: (rows: readonly ProviderModelRow[], audit?: ProviderModelView["audit"]) => void; readonly reject: (cause: unknown) => void }> = []
+    const queries: Array<{ readonly resolve: (modelId?: string, checked?: boolean, autoEnableNewModels?: boolean) => void; readonly resolveRows: (rows: readonly ProviderModelRow[], audit?: ProviderModelView["audit"]) => void; readonly reject: (cause: unknown) => void }> = []
     let queryCount = 0
     let dispatchCount = 0
     const dispatches: Array<(reply?: string | ProviderModelView) => void> = []
@@ -86,7 +86,8 @@ export function mountProviderModels(focus?: ReturnType<ClientContextValue["sheet
           const revision = queryCount
           return new Promise((resolve, reject) => {
             queries.push({
-              resolve: (modelId, checked = true) => resolve({
+              resolve: (modelId, checked = true, autoEnableNewModels = true) => resolve({
+                autoEnableNewModels,
                 profileId: request.profileId,
                 eligibilityRevision: revision,
                 target: request.target,
@@ -96,6 +97,7 @@ export function mountProviderModels(focus?: ReturnType<ClientContextValue["sheet
               }),
               reject,
               resolveRows: (rows, audit) => resolve({
+                autoEnableNewModels: true,
                 profileId: request.profileId,
                 eligibilityRevision: revision,
                 target: request.target,
@@ -123,9 +125,9 @@ export function mountProviderModels(focus?: ReturnType<ClientContextValue["sheet
         "provider_models.recheck": heldWrite,
         "provider_models.deselect_all": heldWrite,
         "provider_free_routes.set": heldWrite,
-        "provider_models.set_auto_enable": (request) => {
-          mutations.push(request)
-          return { profileId: request.queriedProfileId, eligibilityRevision: request.queriedEligibilityRevision + 1, autoEnableNewModels: request.enabled }
+        "provider_models.set_auto_enable": async request => {
+          const { profileId, target, eligibilityRevision } = await heldWrite(request)
+          return { profileId, target, eligibilityRevision, autoEnableNewModels: request.enabled }
         },
       },
     })
@@ -143,7 +145,7 @@ export function mountProviderModels(focus?: ReturnType<ClientContextValue["sheet
       ready: tick,
       text: () => textContent(root),
       queryCount: () => queryCount,
-      resolve: (modelId?: string, checked?: boolean) => queries.shift()?.resolve(modelId, checked),
+      resolve: (modelId?: string, checked?: boolean, autoEnableNewModels?: boolean) => queries.shift()?.resolve(modelId, checked, autoEnableNewModels),
       resolveRows: (rows: readonly ProviderModelRow[], audit?: ProviderModelView["audit"]) => queries.shift()?.resolveRows(rows, audit),
       rowNamed: (modelId: string) => nodes(root).find((node) => node.tag === "button" && textContent(node).includes(modelId)),
       working: (label: string) => nodes(root).find((node) => node.tag === "button" && textContent(node).includes(label))?.properties["aria-busy"] === true,
@@ -167,6 +169,7 @@ export function mountProviderModels(focus?: ReturnType<ClientContextValue["sheet
         if (typeof input !== "function") throw new Error("Missing model filter")
         input({ currentTarget: { value } })
       },
+      switchNamed: (label: string) => nodes(root).find(node => node.properties["aria-label"] === label),
       toggle(label: string) {
         const click = nodes(root).find(node => node.properties["aria-label"] === label)?.properties.onClick
         if (typeof click !== "function") throw new Error(`Missing ${label}`)
@@ -175,7 +178,7 @@ export function mountProviderModels(focus?: ReturnType<ClientContextValue["sheet
       equivalent: async () => { setState((current) => ({ ...current })); await tick() },
       authRevision: async (eligibility = true) => {
         publishAuth({
-          auth: { ...authStatus.auth, autoEnableNewModels: { enabled: true, eligibilityRevision: (authStatus.auth.autoEnableNewModels?.eligibilityRevision ?? 0) + Number(eligibility) } },
+          auth: { ...authStatus.auth, eligibilityRevision: (authStatus.auth.eligibilityRevision ?? 0) + Number(eligibility) },
           snapshotPosition: authStatus.snapshotPosition + 1,
         })
         await tick()

@@ -2,7 +2,7 @@ import { AUTH_CONTROL_COPY, AUTH_LIST_ACTION_COPY } from "../../components/modal
 import { soleAccount, type AuthRow } from "./auth-modal-options.js"
 import { authStatusPresentation } from "./auth-status-presentation.js"
 
-const ENVIRONMENT_PROFILE_FOOTER = [AUTH_CONTROL_COPY.environmentProfile, `a auto models  ${AUTH_CONTROL_COPY.navigation}`] as const
+const ENVIRONMENT_PROFILE_FOOTER = [AUTH_CONTROL_COPY.environmentProfile, AUTH_CONTROL_COPY.navigation] as const
 
 /** Every footer that {@link listFooter} can return. */
 export const AUTH_LIST_FOOTERS: readonly (readonly [string, string])[] = [

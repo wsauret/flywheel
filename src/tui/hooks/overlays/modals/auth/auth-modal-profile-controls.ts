@@ -23,8 +23,6 @@ interface AuthModalProfileControlDeps {
   settleAttempt: (id: number) => boolean
   restoreList: () => void
   invalidateProviderModels: () => void
-  modelPolicy: () => { readonly override?: boolean; readonly revision?: number; readonly changing: boolean }
-  setModelPolicy: (state: { readonly override?: boolean; readonly profileId?: string; readonly revision?: number; readonly changing: boolean; readonly feedback?: string }) => void
 }
 
 export function createAuthModalProfileControls(deps: AuthModalProfileControlDeps) {
@@ -44,7 +42,6 @@ export function createAuthModalProfileControls(deps: AuthModalProfileControlDeps
   function handleListKey(key: string): boolean {
     const row = currentProfileRow()
     if (row === undefined) return false
-    if (key === "a") { if (!deps.attemptPending()) void toggleModelPolicy(); return true }
     if (key === "n") { beginProfileCreate(); return true }
     if (key === "r") { beginProfileRename(); return true }
     if (key === "d" && row.profile.availableProfiles.some((profile) => profile.id === row.profile.id)) {
@@ -52,24 +49,6 @@ export function createAuthModalProfileControls(deps: AuthModalProfileControlDeps
       return true
     }
     return false
-  }
-
-  async function toggleModelPolicy(): Promise<void> {
-    const auth = deps.auth()
-    const policy = auth?.autoEnableNewModels
-    const state = deps.modelPolicy()
-    if (auth === undefined || policy === undefined || state.changing || deps.attemptPending()) return
-    const profileId = auth.profile.id
-    const enabled = !(state.override ?? policy.enabled)
-    deps.setModelPolicy({ override: state.override, profileId, revision: state.revision, changing: true })
-    try {
-      const result = await deps.appService.dispatch({ type: "provider_models.set_auto_enable", queriedProfileId: profileId, queriedEligibilityRevision: state.revision ?? policy.eligibilityRevision, enabled })
-      if (deps.auth()?.profile.id !== profileId) return
-      deps.setModelPolicy({ override: result.autoEnableNewModels, profileId: result.profileId, revision: result.eligibilityRevision, changing: false })
-    } catch (error) {
-      if (deps.auth()?.profile.id !== profileId) return
-      deps.setModelPolicy({ profileId, changing: false, feedback: errorMessage(error) })
-    }
   }
 
   const profileEditDeps = { auth: deps.auth, appService: deps.appService }
@@ -145,5 +124,5 @@ export function createAuthModalProfileControls(deps: AuthModalProfileControlDeps
     }
   }
 
-  return { profileControlsAvailable, handleListKey, toggleModelPolicy, submitProfileDelete }
+  return { profileControlsAvailable, handleListKey, submitProfileDelete }
 }

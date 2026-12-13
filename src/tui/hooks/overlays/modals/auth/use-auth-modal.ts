@@ -39,11 +39,6 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
     textDraft: "",
     attemptId: 0,
     attemptKind: undefined,
-    policyOverride: undefined,
-    policyProfileId: undefined,
-    policyRevision: undefined,
-    policyChanging: false,
-    policyFeedback: undefined,
   })
   const apiKeyDraft = () => state.apiKeyDraft
   const textDraft = () => state.textDraft
@@ -54,7 +49,7 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
     return deps.authProfileSelection?.scope() ?? { kind: "defaults" as const }
   }
   const profileScopeLabel = () => profileBaseScope().kind === "defaults" ? "New chats" as const : "This chat" as const
-  const authRows = () => settingEdits.rows(buildAuthRows(state.providers, activeAuth()?.profile, profileScopeLabel(), state.attemptKind === "profile", activeAuth()?.subscriptionSpendConsent, activeAuth()?.fileAttention, { enabled: state.policyOverride ?? activeAuth()?.autoEnableNewModels?.enabled ?? true, changing: state.policyChanging, ...(state.policyFeedback === undefined ? {} : { feedback: state.policyFeedback }) }))
+  const authRows = () => settingEdits.rows(buildAuthRows(state.providers, activeAuth()?.profile, profileScopeLabel(), state.attemptKind === "profile", activeAuth()?.subscriptionSpendConsent, activeAuth()?.fileAttention))
   let attemptCounter = 0
   // Private lifecycle handle for the current attempt's external work, not a
   // second authority: the store's attemptId decides whether an attempt is
@@ -103,11 +98,6 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
   }
 
   function refreshProviders(published = activeAuth(), scope = profileBaseScope()): void {
-    const publishedPolicy = published?.autoEnableNewModels
-    const policyCaughtUp = state.policyProfileId === published?.profile.id && state.policyRevision !== undefined && publishedPolicy !== undefined && publishedPolicy.eligibilityRevision >= state.policyRevision
-    if ((state.policyProfileId !== undefined && state.policyProfileId !== published?.profile.id) || policyCaughtUp) {
-      setState({ policyOverride: undefined, policyProfileId: undefined, policyRevision: undefined, policyChanging: false, policyFeedback: undefined })
-    }
     const providers = buildProviderOptions(published?.providers ?? [], published?.subscriptionSpendConsent)
     if (resolveDisconnect(providers, state.disconnect, published?.profile.id) === undefined) setState("disconnect", undefined)
     if ((state.login && !loginCurrent(state.login, published, scope)) || (state.view.kind === "rename-input" && !ownsTarget(published, state.view))) {
@@ -131,9 +121,8 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
       setState({ providers, ...refreshProviderSettings(state.view, providers) })
       return
     }
-    const policy = { enabled: state.policyOverride ?? published?.autoEnableNewModels?.enabled ?? true, changing: state.policyChanging, ...(state.policyFeedback === undefined ? {} : { feedback: state.policyFeedback }) }
-    const selected = untrack(() => buildAuthRows(state.providers, published?.profile, profileScopeLabel(), state.attemptKind === "profile", published?.subscriptionSpendConsent, published?.fileAttention, policy)[state.cursor])
-    const rows = buildAuthRows(providers, published?.profile, profileScopeLabel(), state.attemptKind === "profile", published?.subscriptionSpendConsent, published?.fileAttention, policy)
+    const selected = untrack(() => buildAuthRows(state.providers, published?.profile, profileScopeLabel(), state.attemptKind === "profile", published?.subscriptionSpendConsent, published?.fileAttention)[state.cursor])
+    const rows = buildAuthRows(providers, published?.profile, profileScopeLabel(), state.attemptKind === "profile", published?.subscriptionSpendConsent, published?.fileAttention)
     const sameRow = rows.findIndex((row) =>
       (selected?.kind === "profile" && row.kind === "profile")
       || (selected?.kind === "file-attention" && row.kind === "file-attention")
@@ -202,8 +191,6 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
     settleAttempt,
     restoreList: navigateToProfile,
     invalidateProviderModels: () => { providerModelsRequest++ },
-    modelPolicy: () => ({ override: state.policyOverride, revision: state.policyRevision, changing: state.policyChanging }),
-    setModelPolicy: (policy) => setState({ policyOverride: policy.override, policyProfileId: policy.profileId, policyRevision: policy.revision, policyChanging: policy.changing, policyFeedback: policy.feedback }),
   })
   const modelActions = createAuthModalModelActions({
     appService: deps.appService,
@@ -423,10 +410,6 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
   function selectProvider(index: number): void {
     if (state.attemptKind === "profile") return
     const row = authRows()[index]
-    if (row?.kind === "profile-policy") {
-      if (!state.policyChanging) void profileControls.toggleModelPolicy()
-      return
-    }
     if (row?.kind === "profile") {
       if (!profileControls.profileControlsAvailable()) return
       setState("cursor", index)
@@ -493,7 +476,7 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
     setCursor: (index) => setState("cursor", index),
     onSelect: selectProvider,
     onClose: closeAuthModal,
-    selectable: (row) => row.kind !== "profile-policy" && row.kind !== "heading" && row.kind !== "provider-group" && row.kind !== "file-attention",
+    selectable: (row) => row.kind !== "heading" && row.kind !== "provider-group" && row.kind !== "file-attention",
     extra: (evt) => {
       if (evt.name.toLowerCase() === "left") {
         evt.preventDefault?.()
@@ -653,6 +636,7 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
     openLoginQuestion, answerLoginQuestion: loginQuestion.answer, answerLoginConfirmation: loginInput.answerConfirmation,
     selectProvider, focusProvider,
     selectProviderModel: modelActions.selectProviderModel,
+    toggleAutoEnable: modelActions.toggleAutoEnable,
     recheckProviderModels: modelActions.recheckProviderModels,
     openAccountModels: providerModelControls.openModels,
     toggleFreeRoutes: providerModelControls.toggleFreeRoutes,

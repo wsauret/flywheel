@@ -1,12 +1,11 @@
 import { createHash } from "node:crypto";
+import { malformedPreferences, parsePreferenceFile, readPreferenceFile, writePreferenceFile, type PreferenceFile } from "./provider-model-preference-file.js";
 import type { AuthProfileAccess } from "../store/auth-profile-store.js";
 import { authStoreRevision } from "../store/auth-store.js";
-import { accessProviderAccountKey, type AccessProviderAccountIdentity } from "../provider-account.js";
+import { accessProviderAccountKey, type AccessProviderAccountIdentity, type ModelPreferenceSource } from "../provider-account.js";
 import { canonicalModelId } from "../../model-id.js";
 import { transitionProviderAutoEnableNewModels, type ProviderModelDeltas } from "./provider-model-preferences.js";
 
-export const PROVIDER_MODEL_PREFERENCES_FILE = "model-preferences.json";
-const MAX_BYTES = 1024 * 1024;
 const PROVIDER_ID = /^[a-z][a-z0-9_-]{1,31}$/;
 const MODEL_ID = /^[a-z0-9][a-z0-9._:/-]*$/;
 
@@ -26,76 +25,62 @@ export interface AccountProviderModelPreference extends ProviderModelDeltas {
   readonly preferFreeRoutes: boolean;
 }
 export interface ProviderModelPreferences {
-  readonly autoEnableNewModels: boolean;
+  readonly manualProviders: ReadonlySet<string>;
   readonly accounts: ReadonlyMap<string, AccountProviderModelPreference>;
-}
-
-class MalformedProviderModelPreferencesError extends Error {
-  override readonly name = "MalformedProviderModelPreferencesError";
 }
 
 export function readProviderModelPreferences(
   access: AuthProfileAccess,
   offeringIndexes: ReadonlyMap<string, GroupedOfferingIndex>,
 ): ProviderModelPreferences {
-  const decoded = decode(access.readFile(PROVIDER_MODEL_PREFERENCES_FILE, MAX_BYTES), offeringIndexes);
-  if (decoded.version === 1) throw malformed();
-  return { autoEnableNewModels: decoded.autoEnableNewModels, accounts: decoded.accounts };
+  return decode(readPreferenceFile(access), offeringIndexes);
 }
 
-/** Digest for detecting a provider-model preference replacement. */
+/** A change of authority invalidates a pending edit even if the imported bytes were identical. */
 export function providerModelPreferencesRevision(access: AuthProfileAccess): string {
-  const bytes = access.readFile(PROVIDER_MODEL_PREFERENCES_FILE, MAX_BYTES);
-  const hash = createHash("sha256").update(bytes === undefined ? "absent" : "present");
-  if (bytes !== undefined) hash.update(bytes);
+  return preferenceRevision(readPreferenceFile(access));
+}
+
+function preferenceRevision(file: PreferenceFile | undefined): string {
+  const hash = createHash("sha256").update(file?.name ?? "absent");
+  if (file) hash.update(file.bytes);
   return hash.digest("hex");
 }
 
-/** Migrates legacy provider preferences only while the captured account set still matches auth.json. */
+type Accounts = readonly AccessProviderAccountIdentity[];
+type MigrationSources = (version: 1 | 4) => readonly ModelPreferenceSource[];
+type MigrationAccounts = Accounts | MigrationSources;
+
+/** Converts the old profile switch before a login can change which providers it applies to.
+ *  Remove with the v4 reader after 2027-12-13. */
+export async function adoptProviderModelDefaults(access: AuthProfileAccess, configuredAccounts: () => readonly ModelPreferenceSource[]): Promise<void> {
+  const candidate = readPreferenceFile(access);
+  if (!candidate || parsePreferenceFile(candidate).version !== 4) return;
+  await access.withLock(() => {
+    const file = readPreferenceFile(access);
+    if (!file) return;
+    const value = parsePreferenceFile(file);
+    if (value.version === 4) save(access, decodeDocument(file, value, new Map(), configuredAccounts));
+  });
+}
+
+/** Reads legacy choices against the profile's accounts. Only a complete, still-current capture can publish a conversion. */
 export async function loadAndMigrateProviderModelPreferences(
   access: AuthProfileAccess,
   capturedAuthRevision: string,
-  currentAccounts: readonly AccessProviderAccountIdentity[],
+  currentAccounts: MigrationAccounts,
   currentAuthRevision: () => string,
   offeringIndexes: ReadonlyMap<string, GroupedOfferingIndex>,
   persistence: "persist" | "read-only" = "persist",
 ): Promise<ProviderModelPreferences | undefined> {
-  if (persistence === "read-only") {
-    const decoded = decode(access.readFile(PROVIDER_MODEL_PREFERENCES_FILE, MAX_BYTES), offeringIndexes);
-    if (decoded.version !== 1) return { autoEnableNewModels: decoded.autoEnableNewModels, accounts: decoded.accounts };
-    const accounts = new Map<string, MutableAccountPreference>();
-    for (const [providerId, delta] of decoded.providers) {
-      for (const account of currentAccounts.filter((candidate) => candidate.providerId === providerId)) {
-        const key = accessProviderAccountKey(account);
-        const preference = mutableAccount(account, convertDelta(delta, offeringIndexes.get(key)));
-        if (!emptyPreference(preference)) accounts.set(key, preference);
-      }
-    }
-    return { autoEnableNewModels: true, accounts: immutableAccounts(accounts) };
-  }
-  return access.withLock(() => {
-    if (currentAuthRevision() !== capturedAuthRevision) return undefined;
-    const bytes = access.readFile(PROVIDER_MODEL_PREFERENCES_FILE, MAX_BYTES);
-    const decoded = decode(bytes, offeringIndexes);
-    if (decoded.version !== 1) {
-      const accounts = mutableAccounts(decoded.accounts);
-      const canonical = encode(decoded.autoEnableNewModels, accounts);
-      if (bytes !== undefined && bytes.toString("utf8") !== canonical) access.writeFile(PROVIDER_MODEL_PREFERENCES_FILE, canonical);
-      return { autoEnableNewModels: decoded.autoEnableNewModels, accounts: immutableAccounts(accounts) };
-    }
-    const accounts = new Map<string, MutableAccountPreference>();
-    for (const [providerId, delta] of decoded.providers) {
-      const matching = currentAccounts.filter((account) => account.providerId === providerId);
-      for (const account of matching) {
-        const key = accessProviderAccountKey(account);
-        const preference = mutableAccount(account, convertDelta(delta, offeringIndexes.get(key)));
-        if (!emptyPreference(preference)) accounts.set(key, preference);
-      }
-    }
-    if (accounts.size === 0) access.removeFile(PROVIDER_MODEL_PREFERENCES_FILE);
-    else access.writeFile(PROVIDER_MODEL_PREFERENCES_FILE, encode(true, accounts));
-    return { autoEnableNewModels: true, accounts: immutableAccounts(accounts) };
-  });
+  const load = () => {
+    const file = readPreferenceFile(access);
+    const preferences = decode(file, offeringIndexes, currentAccounts);
+    if (persistence === "persist" && file !== undefined) save(access, preferences, file);
+    return preferences;
+  };
+  if (persistence === "read-only") return load();
+  return access.withLock(() => currentAuthRevision() === capturedAuthRevision ? load() : undefined);
 }
 
 /** The auth and preference revisions that one eligibility read captured. A preference write commits only while
@@ -103,12 +88,37 @@ export async function loadAndMigrateProviderModelPreferences(
 export interface EligibilityInputRevision {
   readonly auth: string;
   readonly preferences: string;
+  /** Sparse choices converted on a read-only discovery, consumed only by the first fenced write. */
+  readonly migration?: ProviderModelPreferences;
 }
 
-function requireCapturedInputs(access: AuthProfileAccess, expected: EligibilityInputRevision): void {
-  if (authStoreRevision(access) !== expected.auth || providerModelPreferencesRevision(access) !== expected.preferences) {
+function capturedPreferences(access: AuthProfileAccess, expected: EligibilityInputRevision, currentAccounts: Accounts): ProviderModelPreferences {
+  const file = readPreferenceFile(access);
+  if (authStoreRevision(access) !== expected.auth || preferenceRevision(file) !== expected.preferences) {
     throw new Error("auth profile inputs changed during provider-model preference mutation");
   }
+  return expected.migration ?? decode(file, new Map(), currentAccounts);
+}
+
+function editAccount(
+  access: AuthProfileAccess,
+  account: AccessProviderAccountIdentity,
+  currentAccounts: Accounts,
+  expected: EligibilityInputRevision,
+  edit: (preference: MutableAccountPreference) => void,
+): Promise<string> {
+  const key = accessProviderAccountKey(requireAccount(account));
+  return access.withLock(() => {
+    const decoded = capturedPreferences(access, expected, currentAccounts);
+    if (!currentAccounts.some((current) => accessProviderAccountKey(current) === key)) throw new Error("provider-model target is not a current account");
+    const accounts = new Map(decoded.accounts);
+    const current = mutableAccount(account, accounts.get(key));
+    edit(current);
+    if (emptyPreference(current)) accounts.delete(key);
+    else accounts.set(key, current);
+    save(access, { manualProviders: decoded.manualProviders, accounts });
+    return providerModelPreferencesRevision(access);
+  });
 }
 
 export async function setProviderModelPreference(
@@ -116,30 +126,16 @@ export async function setProviderModelPreference(
   account: AccessProviderAccountIdentity | string,
   modelId: string,
   state: ProviderModelPreferenceState,
-  currentAccounts: readonly AccessProviderAccountIdentity[],
+  currentAccounts: Accounts,
   expected: EligibilityInputRevision,
 ): Promise<string> {
   const normalizedAccount = typeof account === "string" ? { kind: "singleton" as const, providerId: account } : account;
-  requireAccount(normalizedAccount);
   const canonicalModel = requireModelId(modelId);
-  return access.withLock(() => {
-    requireCapturedInputs(access, expected);
-    const currentKeys = new Set(currentAccounts.map(accessProviderAccountKey));
-    const key = accessProviderAccountKey(normalizedAccount);
-    if (!currentKeys.has(key)) throw new Error("provider-model target is not a current account");
-    const decoded = decode(access.readFile(PROVIDER_MODEL_PREFERENCES_FILE, MAX_BYTES), new Map());
-    if (decoded.version !== 4) throw malformed();
-    const preferences = mutableAccounts(decoded.accounts);
-    const current = preferences.get(key) ?? mutableAccount(normalizedAccount);
+  return editAccount(access, normalizedAccount, currentAccounts, expected, (current) => {
     current.enabled.delete(canonicalModel);
     current.disabled.delete(canonicalModel);
     if (state === "enabled") current.enabled.add(canonicalModel);
     if (state === "disabled") current.disabled.add(canonicalModel);
-    if (emptyPreference(current)) preferences.delete(key);
-    else preferences.set(key, current);
-    if (preferences.size === 0 && decoded.autoEnableNewModels) access.removeFile(PROVIDER_MODEL_PREFERENCES_FILE);
-    else access.writeFile(PROVIDER_MODEL_PREFERENCES_FILE, encode(decoded.autoEnableNewModels, preferences));
-    return providerModelPreferencesRevision(access);
   });
 }
 
@@ -147,29 +143,14 @@ export async function deselectAllProviderModels(
   access: AuthProfileAccess,
   account: AccessProviderAccountIdentity,
   modelIds: readonly string[],
-  currentAccounts: readonly AccessProviderAccountIdentity[],
+  currentAccounts: Accounts,
   expected: EligibilityInputRevision,
 ): Promise<string> {
-  const normalizedAccount = requireAccount(account);
-  const disabled = new Set(modelIds.map(requireModelId));
-  return access.withLock(() => {
-    requireCapturedInputs(access, expected);
-    const currentKeys = new Set(currentAccounts.map(accessProviderAccountKey));
-    const key = accessProviderAccountKey(normalizedAccount);
-    if (!currentKeys.has(key)) throw new Error("provider-model target is not a current account");
-    const decoded = decode(access.readFile(PROVIDER_MODEL_PREFERENCES_FILE, MAX_BYTES), new Map());
-    if (decoded.version !== 4) throw malformed();
-    const preferences = mutableAccounts(decoded.accounts);
-    const current = preferences.get(key) ?? mutableAccount(normalizedAccount);
-    for (const modelId of disabled) {
+  return editAccount(access, account, currentAccounts, expected, (current) => {
+    for (const modelId of modelIds.map(requireModelId)) {
       current.enabled.delete(modelId);
       current.disabled.add(modelId);
     }
-    if (emptyPreference(current)) preferences.delete(key);
-    else preferences.set(key, current);
-    if (preferences.size === 0 && decoded.autoEnableNewModels) access.removeFile(PROVIDER_MODEL_PREFERENCES_FILE);
-    else access.writeFile(PROVIDER_MODEL_PREFERENCES_FILE, encode(decoded.autoEnableNewModels, preferences));
-    return providerModelPreferencesRevision(access);
   });
 }
 
@@ -178,66 +159,70 @@ export async function setProviderFreeRoutePreference(
   access: AuthProfileAccess,
   account: AccessProviderAccountIdentity,
   preferFreeRoutes: boolean,
-  currentAccounts: readonly AccessProviderAccountIdentity[],
+  currentAccounts: Accounts,
   expected: EligibilityInputRevision,
 ): Promise<string> {
-  const normalizedAccount = requireAccount(account);
-  return access.withLock(() => {
-    requireCapturedInputs(access, expected);
-    const currentKeys = new Set(currentAccounts.map(accessProviderAccountKey));
-    const key = accessProviderAccountKey(normalizedAccount);
-    if (!currentKeys.has(key)) throw new Error("provider-model target is not a current account");
-    const decoded = decode(access.readFile(PROVIDER_MODEL_PREFERENCES_FILE, MAX_BYTES), new Map());
-    if (decoded.version !== 4) throw malformed();
-    const preferences = mutableAccounts(decoded.accounts);
-    const current = preferences.get(key) ?? mutableAccount(normalizedAccount);
-    current.preferFreeRoutes = preferFreeRoutes;
-    if (emptyPreference(current)) preferences.delete(key);
-    else preferences.set(key, current);
-    if (preferences.size === 0 && decoded.autoEnableNewModels) access.removeFile(PROVIDER_MODEL_PREFERENCES_FILE);
-    else access.writeFile(PROVIDER_MODEL_PREFERENCES_FILE, encode(decoded.autoEnableNewModels, preferences));
-    return providerModelPreferencesRevision(access);
-  });
+  return editAccount(access, account, currentAccounts, expected, (current) => { current.preferFreeRoutes = preferFreeRoutes; });
 }
 
 /** Changes how unseen catalog rows default while preserving every current check and explicit deselection. */
 export async function setProviderAutoEnableNewModels(
   access: AuthProfileAccess,
+  providerId: string,
   enabled: boolean,
   accountCatalogs: ReadonlyMap<string, { readonly account: AccessProviderAccountIdentity; readonly effectiveModelIds: readonly string[]; readonly catalogModelIds: readonly string[] }>,
   currentAccounts: readonly AccessProviderAccountIdentity[],
   expected: EligibilityInputRevision,
 ): Promise<string> {
   return access.withLock(() => {
-    requireCapturedInputs(access, expected);
-    const currentKeys = new Set(currentAccounts.map(accessProviderAccountKey));
-    const decoded = decode(access.readFile(PROVIDER_MODEL_PREFERENCES_FILE, MAX_BYTES), new Map());
-    if (decoded.version !== 4) throw malformed();
-    const preferences = mutableAccounts(decoded.accounts);
-    for (const [key, snapshot] of accountCatalogs) {
-      if (!currentKeys.has(key) || accessProviderAccountKey(requireAccount(snapshot.account)) !== key) throw new Error("provider-model target is not a current account");
-      const current = preferences.get(key) ?? mutableAccount(snapshot.account);
+    const decoded = capturedPreferences(access, expected, currentAccounts);
+    requireProviderId(providerId);
+    const matching = currentAccounts.filter((account) => account.providerId === providerId);
+    if (matching.length === 0) throw new Error("provider-model target is not a current account");
+    const manualProviders = new Set(decoded.manualProviders);
+    if (enabled) manualProviders.delete(providerId);
+    else manualProviders.add(providerId);
+    const accounts = new Map(decoded.accounts);
+    for (const account of matching) {
+      const key = accessProviderAccountKey(requireAccount(account));
+      const snapshot = accountCatalogs.get(key);
+      if (!snapshot || accessProviderAccountKey(snapshot.account) !== key) throw new Error("provider account catalog is unavailable");
+      const current = accounts.get(key) ?? mutableAccount(account);
       const transition = transitionProviderAutoEnableNewModels(current, new Set(snapshot.effectiveModelIds.map(requireModelId)), new Set(snapshot.catalogModelIds.map(requireModelId)), enabled);
-      const next = { ...current, enabled: new Set(transition.enabled), disabled: new Set(transition.disabled) };
-      if (emptyPreference(next)) preferences.delete(key);
-      else preferences.set(key, next);
+      const next = { ...current, ...transition };
+      if (emptyPreference(next)) accounts.delete(key);
+      else accounts.set(key, next);
     }
-    if (preferences.size === 0 && enabled) access.removeFile(PROVIDER_MODEL_PREFERENCES_FILE);
-    else access.writeFile(PROVIDER_MODEL_PREFERENCES_FILE, encode(enabled, preferences));
+    save(access, { manualProviders, accounts });
     return providerModelPreferencesRevision(access);
   });
 }
 
-/** Moves the preferences of each `from` account to its `to` account, and returns how many moved. A `to` account
- *  that already holds preferences keeps its own. A version 1 document names providers, not accounts, so nothing in
- *  it moves. */
-export async function transferProviderModelPreferences(access: AuthProfileAccess, transfers: readonly { readonly from: AccessProviderAccountIdentity; readonly to: AccessProviderAccountIdentity }[]): Promise<number> {
+/** Moves account choices and provider defaults to a replacement provider under the profile lock.
+ *  Existing destination account choices win. Returns the number of account choices moved. */
+export async function transferProviderModelPreferences(
+  access: AuthProfileAccess,
+  transfers: readonly { readonly from: AccessProviderAccountIdentity; readonly to: AccessProviderAccountIdentity }[],
+  configuredAccounts: MigrationSources = () => [],
+  replacement?: { readonly from: string; readonly to: string },
+): Promise<number> {
   return access.withLock(() => {
-    const bytes = access.readFile(PROVIDER_MODEL_PREFERENCES_FILE, MAX_BYTES);
-    if (bytes === undefined) return 0;
-    const decoded = decode(bytes, new Map());
-    if (decoded.version === 1) return 0;
-    const accounts = mutableAccounts(decoded.accounts);
+    const file = readPreferenceFile(access);
+    if (file === undefined || (!replacement && transfers.length === 0)) return 0;
+    const decoded = decode(file, new Map(), (version) => [
+      ...configuredAccounts(version),
+      ...transfers.map(({ from }) => from),
+      ...(replacement ? [{ kind: "provider" as const, providerId: replacement.from }] : []),
+    ]);
+    const accounts = new Map(decoded.accounts);
+    const manualProviders = new Set(decoded.manualProviders);
+    const replacements = replacement ? [replacement] : transfers.map(({ from, to }) => ({ from: from.providerId, to: to.providerId }));
+    let policyMoved = false;
+    for (const { from, to } of replacements) {
+      if (from === to || !manualProviders.delete(from)) continue;
+      manualProviders.add(requireProviderId(to));
+      policyMoved = true;
+    }
     let moved = 0;
     for (const { from, to } of transfers) {
       const entry = accounts.get(accessProviderAccountKey(from));
@@ -247,58 +232,75 @@ export async function transferProviderModelPreferences(access: AuthProfileAccess
       if (!accounts.has(key)) accounts.set(key, { ...entry, account: to });
       moved += 1;
     }
-    if (moved > 0) access.writeFile(PROVIDER_MODEL_PREFERENCES_FILE, encode(decoded.autoEnableNewModels, accounts));
+    if (moved > 0 || policyMoved) save(access, { manualProviders, accounts });
     return moved;
   });
 }
 
-type Decoded = { readonly version: 1; readonly providers: ReadonlyMap<string, ProviderModelDeltas> }
-  | { readonly version: 2 | 3 | 4; readonly autoEnableNewModels: boolean; readonly accounts: ReadonlyMap<string, AccountProviderModelPreference> };
 interface MutableAccountPreference { account: AccessProviderAccountIdentity; enabled: Set<string>; disabled: Set<string>; preferFreeRoutes: boolean }
 
-function decode(bytes: Buffer | undefined, offeringIndexes: ReadonlyMap<string, GroupedOfferingIndex>): Decoded {
-  if (!bytes) return { version: 4, autoEnableNewModels: true, accounts: new Map() };
-  try {
-    const value: unknown = JSON.parse(bytes.toString("utf8"));
-    if (!isObject(value)) throw new Error("invalid preference document");
-    if (value.version === 1) return decodeV1(value);
-    if (value.version === 2 || value.version === 3 || value.version === 4) return decodeAccounts(value, offeringIndexes, value.version);
-    throw new Error("unsupported preference version");
-  } catch {
-    throw malformed();
-  }
+function decode(file: PreferenceFile | undefined, offeringIndexes: ReadonlyMap<string, GroupedOfferingIndex>, migration?: MigrationAccounts): ProviderModelPreferences {
+  if (!file) return { manualProviders: new Set(), accounts: new Map() };
+  return decodeDocument(file, parsePreferenceFile(file), offeringIndexes, migration);
 }
 
-function decodeV1(value: UnknownObject): Decoded {
-  if (!hasExactKeys(value, ["version", "providers"]) || !isObject(value.providers)) throw new Error("invalid v1 preference document");
-  const providers = new Map<string, ProviderModelDeltas>();
-  for (const [providerId, raw] of Object.entries(value.providers)) {
-    requireProviderId(providerId);
-    providers.set(providerId, decodeDelta(raw, false));
-  }
-  return { version: 1, providers };
-}
-
-// Remove version-2 and version-3 conversion after 2027-09-19.
-function decodeAccounts(value: UnknownObject, offeringIndexes: ReadonlyMap<string, GroupedOfferingIndex>, version: 2 | 3 | 4): Decoded {
-  const documentKeys = version === 4 && value.autoEnableNewModels === false ? ["version", "autoEnableNewModels", "accounts"] : ["version", "accounts"];
-  if (!hasExactKeys(value, documentKeys) || !Array.isArray(value.accounts)) throw new Error("invalid account preference document");
+function decodeDocument(file: PreferenceFile, value: UnknownObject, offeringIndexes: ReadonlyMap<string, GroupedOfferingIndex>, migration?: MigrationAccounts): ProviderModelPreferences {
+  const version = value.version;
+  const legacyOff = version === 4 && value.autoEnableNewModels === false;
+  const current = typeof migration !== "function" ? migration
+    : version === 1 || legacyOff ? migration(version) : undefined;
   const accounts = new Map<string, AccountProviderModelPreference>();
-  for (const raw of value.accounts) {
-    const allowed = version === 2 ? ["account", "enabled", "disabled"] : ["account", "enabled", "disabled", "preferFreeRoutes"];
-    if (!isObject(raw) || !hasOnlyKeys(raw, allowed)
-      || !isObject(raw.account) || (raw.preferFreeRoutes !== undefined && raw.preferFreeRoutes !== true)
-    ) throw new Error("invalid account preference");
-    const account = decodeAccount(raw.account);
-    const key = accessProviderAccountKey(account);
-    const savedPreferFreeRoutes = version >= 3 && raw.preferFreeRoutes === true;
-    const { enabled, disabled, preferFreeRoutes } = decodeDelta(raw, true, offeringIndexes.get(key), savedPreferFreeRoutes);
-    if (accounts.has(key)) throw new Error("duplicate account preference");
-    const preference = { account, enabled, disabled, preferFreeRoutes: savedPreferFreeRoutes || preferFreeRoutes };
-    // A conversion can drop every choice of an account; an empty entry would not decode again.
-    if (enabled.size > 0 || disabled.size > 0 || preference.preferFreeRoutes) accounts.set(key, preference);
+  const manualProviders = new Set<string>();
+  try {
+    if (version === 1) {
+      if (!current || !hasExactKeys(value, ["version", "providers"]) || !isObject(value.providers)) throw malformedPreferences(file);
+      for (const [providerId, raw] of Object.entries(value.providers)) {
+        requireProviderId(providerId);
+        const delta = decodeDelta(raw, false);
+        for (const account of current) {
+          if (account.kind === "provider" || account.providerId !== providerId) continue;
+          const key = accessProviderAccountKey(account);
+          const preference = mutableAccount(account, convertDelta(delta, offeringIndexes.get(key)));
+          if (!emptyPreference(preference)) accounts.set(key, preference);
+        }
+      }
+      return { manualProviders, accounts };
+    }
+    // Remove versions 2 and 3 after 2027-09-19, and version 4 after 2027-12-13.
+    if (version !== 2 && version !== 3 && version !== 4 && version !== 5) throw malformedPreferences(file);
+    const keys = ["version", "accounts"];
+    if (legacyOff) {
+      if (!current) throw malformedPreferences(file);
+      keys.push("autoEnableNewModels");
+      for (const account of current) manualProviders.add(requireProviderId(account.providerId));
+    }
+    if (version === 5) {
+      keys.push("manualProviders");
+      if (!Array.isArray(value.manualProviders)) throw malformedPreferences(file);
+      for (const id of value.manualProviders) {
+        if (typeof id !== "string" || manualProviders.has(id)) throw malformedPreferences(file);
+        manualProviders.add(requireProviderId(id));
+      }
+    }
+    if (!hasExactKeys(value, keys) || !Array.isArray(value.accounts)) throw malformedPreferences(file);
+    const seen = new Set<string>();
+    for (const raw of value.accounts) {
+      const allowed = version === 2 ? ["account", "enabled", "disabled"] : ["account", "enabled", "disabled", "preferFreeRoutes"];
+      if (!isObject(raw) || !hasOnlyKeys(raw, allowed) || !isObject(raw.account) || (raw.preferFreeRoutes !== undefined && raw.preferFreeRoutes !== true)) throw malformedPreferences(file);
+      const account = decodeAccount(raw.account);
+      if (legacyOff) manualProviders.add(account.providerId);
+      const key = accessProviderAccountKey(account);
+      if (seen.has(key)) throw malformedPreferences(file);
+      seen.add(key);
+      const savedPreferFreeRoutes = raw.preferFreeRoutes === true;
+      const { enabled, disabled, preferFreeRoutes } = decodeDelta(raw, true, offeringIndexes.get(key), savedPreferFreeRoutes);
+      const preference = { account, enabled, disabled, preferFreeRoutes: savedPreferFreeRoutes || preferFreeRoutes };
+      if (!emptyPreference(preference)) accounts.set(key, preference);
+    }
+    return { manualProviders, accounts };
+  } catch {
+    throw malformedPreferences(file);
   }
-  return { version, autoEnableNewModels: version < 4 || value.autoEnableNewModels !== false, accounts };
 }
 
 function decodeAccount(value: UnknownObject): AccessProviderAccountIdentity {
@@ -310,8 +312,9 @@ function decodeAccount(value: UnknownObject): AccessProviderAccountIdentity {
 type ConvertedDelta = ProviderModelDeltas & { readonly preferFreeRoutes: boolean };
 
 function decodeDelta(value: unknown, allowAccount: boolean, offeringIndex?: GroupedOfferingIndex, allowEmpty = false): ConvertedDelta {
-  if (!isObject(value) || !hasOnlyKeys(value, allowAccount ? ["account", "enabled", "disabled", "preferFreeRoutes", "autoEnableNewModels"] : ["enabled", "disabled"])) throw new Error("invalid preference delta");
+  if (!isObject(value) || !hasOnlyKeys(value, allowAccount ? ["account", "enabled", "disabled", "preferFreeRoutes"] : ["enabled", "disabled"])) throw new Error("invalid preference delta");
   const delta = { enabled: decodeIds(value.enabled), disabled: decodeIds(value.disabled) };
+  for (const id of delta.enabled) if (delta.disabled.has(id)) throw new Error("conflicting model preference");
   if (delta.enabled.size === 0 && delta.disabled.size === 0 && !allowEmpty) throw new Error("empty preference delta");
   return convertDelta(delta, offeringIndex);
 }
@@ -359,25 +362,16 @@ function decodeIds(value: unknown): ReadonlySet<string> {
   return result;
 }
 
-function encode(autoEnableNewModels: boolean, preferences: ReadonlyMap<string, MutableAccountPreference>): string {
+function save(access: AuthProfileAccess, { manualProviders, accounts: preferences }: ProviderModelPreferences, previous?: PreferenceFile): void {
   const accounts = [...preferences.entries()].toSorted(([left], [right]) => left.localeCompare(right)).map(([, entry]) => ({
     account: entry.account,
     ...(entry.enabled.size === 0 ? {} : { enabled: [...entry.enabled].toSorted() }),
     ...(entry.disabled.size === 0 ? {} : { disabled: [...entry.disabled].toSorted() }),
-    ...(entry.preferFreeRoutes ? { preferFreeRoutes: true } : {}),
+    ...(entry.preferFreeRoutes ? { preferFreeRoutes: true as const } : {}),
   }));
-  return `${JSON.stringify({ version: 4, ...(autoEnableNewModels ? {} : { autoEnableNewModels: false }), accounts }, null, 2)}\n`;
+  writePreferenceFile(access, manualProviders, accounts, previous);
 }
 
-/** Every write keeps the choices of each account it does not target, current or not. An account that is not
- *  current now can come back: a disabled provider, or an external login that discovery did not find while its
- *  program rewrote its files. */
-function mutableAccounts(source: ReadonlyMap<string, AccountProviderModelPreference>): Map<string, MutableAccountPreference> {
-  return new Map([...source].map(([key, value]) => [key, mutableAccount(value.account, value)]));
-}
-function immutableAccounts(source: ReadonlyMap<string, MutableAccountPreference>): ReadonlyMap<string, AccountProviderModelPreference> {
-  return new Map([...source].map(([key, value]) => [key, { account: value.account, enabled: value.enabled, disabled: value.disabled, preferFreeRoutes: value.preferFreeRoutes }]));
-}
 function mutableAccount(account: AccessProviderAccountIdentity, delta?: ProviderModelDeltas | AccountProviderModelPreference): MutableAccountPreference {
   return {
     account,
@@ -386,7 +380,7 @@ function mutableAccount(account: AccessProviderAccountIdentity, delta?: Provider
     preferFreeRoutes: delta !== undefined && "preferFreeRoutes" in delta && delta.preferFreeRoutes,
   };
 }
-function emptyPreference(preference: MutableAccountPreference): boolean {
+function emptyPreference(preference: AccountProviderModelPreference): boolean {
   return preference.enabled.size === 0 && preference.disabled.size === 0 && !preference.preferFreeRoutes;
 }
 function requireAccount(account: AccessProviderAccountIdentity): AccessProviderAccountIdentity {
@@ -402,9 +396,6 @@ function requireModelId(id: string): string {
   const canonical = canonicalModelId(id);
   if (!MODEL_ID.test(canonical)) throw new Error(`Invalid model id: ${JSON.stringify(id)}`);
   return canonical;
-}
-function malformed(): MalformedProviderModelPreferencesError {
-  return new MalformedProviderModelPreferencesError("model-preferences.json is malformed; repair or remove it before changing model preferences.");
 }
 interface UnknownObject { readonly [key: string]: unknown }
 function isObject(value: unknown): value is UnknownObject { return typeof value === "object" && value !== null && !Array.isArray(value); }

@@ -24,6 +24,7 @@ export const ERROR_PRESENTATIONS = {
   "provider.rate_limit_warning": "transcript",
   "runtime.tree_flush_failed": "transcript",
   "runtime.persistence_write_refused": "transcript",
+  "runtime.model_preferences_unavailable": "transcript",
   // Live recovery progress while a turn is still being retried.
   "provider.reconnect_progress": "status",
   // Provider conditions with durable journal entries retain only operational

@@ -46,6 +46,13 @@ export function describeAgentFailure(reason: AgentFailureReason): AgentFailureCo
     case "api_error":
       return reason.copy ?? classifyApiError(reason.message);
     case "model_unavailable":
+      if (reason.missing === "preferences") {
+        return {
+          presentation: "runtime.model_preferences_unavailable",
+          title: "Local model preferences unavailable",
+          message: reason.message,
+        };
+      }
       if (reason.missing === "provider") {
         return {
           presentation: "provider.unavailable",

@@ -126,7 +126,11 @@ describe("runtime protocol contract", () => {
     expect(() => decodeQuery({ ...query, target: { kind: "singleton", providerId: "openai_api", accountCorrelationId: "mixed" } })).toThrow()
     const mutation = { queriedProfileId: "work", queriedEligibilityRevision: 4, target: subscription, modelId: "gpt-5", checked: true }
     expect(Schema.decodeUnknownSync(RuntimeSetProviderModelMutationSchema, { onExcessProperty: "error" })(mutation)).toEqual(mutation)
-    const view = { profileId: "work", eligibilityRevision: 4, target: subscription, providerDisplayName: "ChatGPT", catalog: { kind: "available" as const, provenance: "first-party" as const, liveOutcome: "valid" as const }, rows: [] }
+    const policy = { type: "provider_models.set_auto_enable", queriedProfileId: "work", queriedEligibilityRevision: 4, enabled: false } as const
+    const decode = Schema.decodeUnknownSync(dispatch.payloadSchema)
+    expect(() => decode(policy)).toThrow()
+    expect(decode({ ...policy, target: subscription })).toEqual({ ...policy, target: subscription })
+    const view = { profileId: "work", eligibilityRevision: 4, target: subscription, autoEnableNewModels: false, providerDisplayName: "ChatGPT", catalog: { kind: "available" as const, provenance: "first-party" as const, liveOutcome: "valid" as const }, rows: [] }
     expect(JSON.stringify(Schema.decodeUnknownSync(ProviderModelViewSchema)(view))).not.toContain("instanceId")
   })
 
@@ -435,6 +439,7 @@ describe("runtime protocol contract", () => {
       eligibilityRevision: 4,
       target,
       providerDisplayName: "OpenAI",
+      autoEnableNewModels: true,
       catalog: { kind: "available", provenance: "first-party", liveOutcome: "valid" },
       rows: [row],
     } as const

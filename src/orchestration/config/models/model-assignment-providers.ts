@@ -1,7 +1,8 @@
 import type { AuthContext } from "../../../infra/providers/auth/auth-context.js";
+import { configuredModelAccounts } from "../../../infra/providers/auth/auth-profile-normalization.js";
 import { AuthProfileDirectoryNotFoundError, openExistingAuthProfileDirectory } from "../../../infra/providers/auth/store/auth-profile-store.js";
 import { authStoreObservationKey, loadAuthStoreWithDiagnostics } from "../../../infra/providers/auth/store/auth-store.js";
-import { loadAndMigrateProviderModelPreferences, type AccountProviderModelPreference } from "../../../infra/providers/auth/provider-models/provider-model-preference-store.js";
+import { loadAndMigrateProviderModelPreferences, type AccountProviderModelPreference, type ProviderModelPreferences } from "../../../infra/providers/auth/provider-models/provider-model-preference-store.js";
 import { accessProviderAccountIdentity, compareAutomaticSelection, type AccessProviderCandidate, type AccessProviderId } from "../../../infra/providers/llm/access/access-provider.js";
 import { offeringTransportFamily, type ModelFamily } from "../../../infra/providers/llm/models/model-family.js";
 import type { ModelDiscoveryMode, ModelListingClient } from "../../../infra/providers/llm/access/model-listing.js";
@@ -14,7 +15,7 @@ import { deriveProviderModelPreferences, resolveAccountProviderModelPreferences,
 import { getSharedModelListingClient } from "./llm-clients.js";
 import { isListableRoute, sharedModelInfos } from "../../../infra/providers/llm/catalog/provider-model-info.js";
 import { customProviderById } from "../../../infra/providers/llm/custom-provider-registry.js";
-import { composeFirstPartyModules, installedCredentialProviderIds } from "../../module-contract/module-composition.js";
+import { composeFirstPartyModules, installedAccessProviderDefinitions, installedCredentialProviderIds } from "../../module-contract/module-composition.js";
 import { type FirstPartyModuleSnapshot, credentialSlotClassifier } from "../../module-contract/module-catalog.js";
 
 import { accessProviderRegistry } from "./access-provider-registry.js";
@@ -55,7 +56,8 @@ interface ResolvedProviderModelInventoryCandidate {
 }
 
 export interface ResolvedProviderModelCatalogs {
-  readonly autoEnableNewModels?: boolean;
+  readonly manualProviders?: ReadonlySet<string>;
+  readonly migration?: ProviderModelPreferences;
   readonly providers: ReadonlyMap<AccessProviderId, ResolvedProviderModels>;
   readonly accounts: ReadonlyMap<string, ResolvedProviderModels>;
   readonly inventoryCandidates: ReadonlyMap<string, ResolvedProviderModelInventoryCandidate>;
@@ -94,31 +96,29 @@ export async function resolveProviderModelCatalog(
     const providerCatalog = liveCatalog.get(entry.candidate.providerId) ?? new Set<string>();
     liveCatalog.set(entry.candidate.providerId, new Set([...providerCatalog, ...catalog]));
   }
-  let preferences = new Map<string, AccountProviderModelPreference>();
-  let autoEnableNewModels = true;
+  let preferences: ReadonlyMap<string, AccountProviderModelPreference> = new Map();
+  let migration: ProviderModelPreferences | undefined;
+  let manualProviders: ReadonlySet<string> = new Set();
   try {
     const access = openExistingAuthProfileDirectory(deps.authDirectory());
     try {
-      const currentAccounts = new Map<string, AccessProviderAccountIdentity>();
-      for (const definition of selection.definitions) {
-        if (definition.billing === "metered") {
-          const account: AccessProviderAccountIdentity = { kind: "singleton", providerId: definition.id };
-          currentAccounts.set(accessProviderAccountKey(account), account);
-        }
-      }
-      for (const entry of listed.candidates.values()) {
-        const account = accessProviderAccountIdentity(entry.candidate);
-        currentAccounts.set(accessProviderAccountKey(account), account);
-      }
+      const migrationAccounts = (version: 1 | 4) => [
+        ...configuredModelAccounts(access.authDirectory, installedAccessProviderDefinitions(), observeAuth(), version),
+        ...[...listed.candidates.values()].map(({ candidate }) => accessProviderAccountIdentity(candidate)),
+      ];
       const offeringIndexes = new Map([...listed.candidates.values()].flatMap((entry) => {
         const offerings = entry.visibleModels ?? entry.models;
         if (offerings == null) return [];
         const rows = [...offerings].map(([modelId, modelOfferings]) => ({ modelId, offerings: modelOfferings }));
         return [[accessProviderAccountKey(entry.candidate), groupedOfferingIndex(rows)] as const];
       }));
-      const prepared = await loadAndMigrateProviderModelPreferences(access, capturedAuthRevision, [...currentAccounts.values()], () => authStoreObservationKey(observeAuth()), offeringIndexes, deps.preferencePersistence ?? (deps.auth.conditions?.length ? "read-only" : "persist"));
-      preferences = new Map(prepared?.accounts);
-      autoEnableNewModels = prepared?.autoEnableNewModels ?? true;
+      const persistence = deps.preferencePersistence ?? (deps.auth.conditions?.length ? "read-only" : "persist");
+      const prepared = await loadAndMigrateProviderModelPreferences(access, capturedAuthRevision, migrationAccounts, () => authStoreObservationKey(observeAuth()), offeringIndexes, persistence);
+      if (prepared) {
+        preferences = prepared.accounts;
+        manualProviders = prepared.manualProviders;
+        if (persistence === "read-only") migration = prepared;
+      }
     } finally {
       access.close();
     }
@@ -133,6 +133,7 @@ export async function resolveProviderModelCatalog(
     const inventory = entry.visibleModels ?? entry.models ?? new Map();
     const accountCatalog = new Set(inventory.keys());
     const preference = preferences.get(key);
+    const autoEnableNewModels = !manualProviders.has(account.providerId);
     const defaultCatalog = entry.audit === undefined ? accountCatalog : new Set(entry.models?.keys());
     const accountModels = resolveAccountProviderModelPreferences(accountCatalog, defaultCatalog, preference, autoEnableNewModels);
     accounts.set(key, accountModels);
@@ -172,7 +173,7 @@ export async function resolveProviderModelCatalog(
   const ranks = new Map(selection.definitions.map((definition) => [definition.id, definition.rank]));
   const modelInfos = enabledModelInfos(inventoryCandidates, (providerId) => ranks.get(providerId) ?? Number.MAX_SAFE_INTEGER);
   const enabledModels = enabledModelsByFamily(inventoryCandidates);
-  return { autoEnableNewModels, providers, accounts, inventoryCandidates, modelInfos, enabledModels };
+  return { manualProviders, providers, accounts, inventoryCandidates, modelInfos, enabledModels, ...(migration === undefined ? {} : { migration }) };
 }
 
 type ListedCatalogs = Awaited<ReturnType<ModelListingClient["getModelCatalogs"]>>;

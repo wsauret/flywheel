@@ -141,7 +141,7 @@ export interface RuntimeAuthLoginQuestion {
 
 export interface RuntimeAuthView {
   readonly loginQuestions?: readonly RuntimeAuthLoginQuestion[]
-  readonly autoEnableNewModels?: { readonly enabled: boolean; readonly eligibilityRevision: number }
+  readonly eligibilityRevision?: number
   readonly providers: readonly AuthProviderStatus[]
   readonly warnings: readonly string[]
   readonly authFilePath?: string

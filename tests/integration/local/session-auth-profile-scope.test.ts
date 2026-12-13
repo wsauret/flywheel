@@ -56,7 +56,7 @@ describe("cross-owner auth profile observation", () => {
       // opens and republishes its defaults when that lands, at a time the
       // network decides. The rename below is observed only after that
       // publication, so the window holds nothing but the rename's own patch.
-      const initialRevision = initialDefaults.auth.autoEnableNewModels?.eligibilityRevision ?? 0
+      const initialRevision = initialDefaults.auth.eligibilityRevision ?? 0
       const authCursors: string[] = []
       let defaultsRefreshed = false
       const unsubscribeAuth = first.client.subscribe((event) => {
@@ -67,7 +67,7 @@ describe("cross-owner auth profile observation", () => {
           return
         }
         authCursors.push("workspace")
-        if ((event.patch.payload.auth.autoEnableNewModels?.eligibilityRevision ?? 0) > initialRevision) defaultsRefreshed = true
+        if ((event.patch.payload.auth.eligibilityRevision ?? 0) > initialRevision) defaultsRefreshed = true
       })
       await first.client.query({ type: "snapshot" })
 

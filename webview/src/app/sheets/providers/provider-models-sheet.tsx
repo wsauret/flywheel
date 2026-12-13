@@ -70,7 +70,7 @@ export function ProviderModelsSheet() {
   type List = ProviderModelView & { refreshFailed?: true }
   const querySource = createMemo(() => {
     const current = account()
-    return current && { current, revision: auth()?.autoEnableNewModels?.eligibilityRevision }
+    return current && { current, revision: auth()?.eligibilityRevision }
   }, undefined, {
     equals: (left, right) => left?.current === right?.current && left?.revision === right?.revision,
   })
@@ -121,8 +121,9 @@ export function ProviderModelsSheet() {
     } else client.report("warning", `Flywheel could not change the model list: ${message}`)
   }
 
-  // All account and profile controls advance the same eligibility revision.
+  // Provider and account writes share one profile revision.
   const writes = () => actionKey("provider-models", activeProfileId())
+  const autoKey = () => actionKey("provider-models", activeProfileId(), "auto", account()?.target.providerId)
   const controlKey = (kind: string) => actionKey("provider-models", activeProfileId(), kind, accountId())
   const accountId = createMemo(() => {
     const current = account()
@@ -150,6 +151,7 @@ export function ProviderModelsSheet() {
     })
   }
   const expected = (fresh: ProviderModelView) => ({
+    target: fresh.target,
     queriedProfileId: fresh.profileId,
     queriedEligibilityRevision: fresh.eligibilityRevision,
   })
@@ -160,19 +162,19 @@ export function ProviderModelsSheet() {
         client.report("warning", row?.unavailableReason ?? `${modelId} is not available on this account.`)
         return
       }
-      return client.connection.dispatch({ type: "provider_model.set", ...expected(fresh), target: fresh.target, modelId, checked: !checked })
+      return client.connection.dispatch({ type: "provider_model.set", ...expected(fresh), modelId, checked: !checked })
     })
   }
   const recheck = () => change(controlKey("recheck"), async fresh => {
-    if (fresh.recheckAvailable) return client.connection.dispatch({ type: "provider_models.recheck", ...expected(fresh), target: fresh.target })
+    if (fresh.recheckAvailable) return client.connection.dispatch({ type: "provider_models.recheck", ...expected(fresh) })
   })
   const deselect = () => change(controlKey("deselect"), async fresh => {
-    if (fresh.preferenceAvailable !== false) return client.connection.dispatch({ type: "provider_models.deselect_all", ...expected(fresh), target: fresh.target })
+    if (fresh.preferenceAvailable !== false) return client.connection.dispatch({ type: "provider_models.deselect_all", ...expected(fresh) })
   })
   const freeRoutes = (enabled: boolean) => change(controlKey("free"), async fresh => {
-    if (fresh.freeRoutes) return client.connection.dispatch({ type: "provider_free_routes.set", ...expected(fresh), target: fresh.target, enabled })
+    if (fresh.freeRoutes) return client.connection.dispatch({ type: "provider_free_routes.set", ...expected(fresh), enabled })
   })
-  const autoEnable = (enabled: boolean) => change(controlKey("auto"), fresh =>
+  const autoEnable = (enabled: boolean) => change(autoKey(), fresh =>
     client.connection.dispatch({ type: "provider_models.set_auto_enable", ...expected(fresh), enabled }))
 
   const [filter, setFilter] = createSignal("")
@@ -235,11 +237,9 @@ export function ProviderModelsSheet() {
               <button type="button" class="ghost-text" onClick={() => { void refetch() }}>Retry</button>
             </Show>
             <Show when={visible()}>
-              <Show when={auth()?.autoEnableNewModels}>{policy =>
-                <SettingRow label="Auto-enable new models" mark={auth()?.profile.displayName} detail="Applies to all accounts in this profile. Keeps current selections.">
-                  <SheetSwitch label="Auto-enable new models" on={policy().enabled} disabled={visible()?.refreshFailed} working={client.actions.working(controlKey("auto"))} onChange={autoEnable} />
-                </SettingRow>
-              }</Show>
+              <SettingRow label="Auto-enable new models" mark={auth()?.profile.displayName} detail={`Applies to all ${visible()?.providerDisplayName} logins. Keeps current selections.`}>
+                <SheetSwitch label="Auto-enable new models" on={visible()?.autoEnableNewModels === true} disabled={visible()?.refreshFailed} working={client.actions.working(autoKey())} onChange={autoEnable} />
+              </SettingRow>
               <Show when={visible()?.freeRoutes}>{routes =>
                 <SettingRow label="Include and prefer free routes">
                   <SheetSwitch label="Include and prefer free routes" on={routes().enabled} disabled={visible()?.refreshFailed} working={client.actions.working(controlKey("free"))} onChange={freeRoutes} />

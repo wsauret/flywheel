@@ -81,7 +81,7 @@ describe("headless cached catalog ownership", () => {
       cachedRows,
       DEFAULT_DYNAMIC_CATALOG_LIMITS,
     )).toBe(true);
-    const preferenceBytes = `${JSON.stringify({ version: 2, accounts: [] }, null, 2)}\n`;
+    const preferenceBytes = `${JSON.stringify(carried ? { version: 5, manualProviders: ["supergrok"], accounts: [] } : { version: 2, accounts: [] }, null, 2)}\n`;
     access.writeFile("model-preferences.json", preferenceBytes);
     access.close();
 
@@ -213,9 +213,15 @@ describe("headless cached catalog ownership", () => {
       });
       expect([...audited.inventoryCandidates.get(accessProviderAccountKey({ kind: "singleton", providerId: "google_vertex" }))?.enabledOfferings?.keys() ?? []])
         .toEqual(carried ? [vertexModel] : []);
+      if (carried) {
+        const auditedGrok = audited.accounts.get(accessProviderAccountKey({ kind: "subscription", providerId: "supergrok", instanceId: "primary" }));
+        expect(auditedGrok?.catalog.has("grok-allowed")).toBe(true);
+        expect(auditedGrok?.effective.has("grok-allowed")).toBe(false);
+      }
       expect(requests.some((url) => url.includes(":countTokens") || url.includes("/responses"))).toBe(false);
       expect(await readFile(join(profileDirectory, "provider-model-catalogs.json"))).toEqual(catalogBefore);
       expect(await readFile(join(profileDirectory, "model-preferences.json"))).toEqual(preferencesBefore);
+      expect(await readdir(profileDirectory)).not.toContain("model-preferences-v5.json");
       expect(await readFile(join(profileDirectory, "auth.json"))).toEqual(authBefore);
       expect(await readdir(transferredAuthDirectory)).toEqual([]);
     } finally {
