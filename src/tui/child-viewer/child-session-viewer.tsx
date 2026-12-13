@@ -16,7 +16,7 @@ import { ModalFrame, MODAL_FRAME_HORIZONTAL_INSET, sessionViewerBodyHeight, sess
 import { bindStyledTextContent } from "../context/find/reactive-text.js"
 import { ChildSessionBody, type ChildMessaging, type ChildSessionBodyInput, type ChildSessionBodyProps } from "./child-session-body.js"
 import { normalizeChatInput, type ChatInput } from "../../infra/substrate/events/chat-input.js"
-import { handleComposerUp } from "../components/composer/composer-recall.js"
+import { handleComposerDown, handleComposerUp } from "../components/composer/composer-recall.js"
 import type { ChatSubmissions } from "../../protocol/client/chat/chat-submissions.js"
 import { createPromptAttachments } from "../components/composer/attachments/composer-attachments.js"
 import type { ComposerAttachSlot } from "../components/composer/attachments/create-composer-attach-slot.js"
@@ -219,6 +219,7 @@ export function createChildSessionViewerInput(deps: ViewerComposerHost & {
           })
         },
       })) return
+      if (event.name === "down" && prompt && handleComposerDown(prompt, event)) return
       prompt?.handleKeyPress(new NativeKeyEvent({
         name: event.name, ctrl: event.ctrl ?? false, meta: event.meta ?? false, shift: event.shift ?? false,
         super: event.super, option: false, number: false, sequence: event.sequence ?? event.raw ?? event.name,

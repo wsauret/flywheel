@@ -10,7 +10,28 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
-describe("Composer recall on Up", () => {
+describe("Composer vertical movement and recall", () => {
+  it.each([
+    ["one line", "first. second", 0, 13],
+    ["the end", "abc", 3, 3],
+    ["a newline", "abc\ndefgh", 2, 6],
+    ["the last line", "abc\ndefgh", 6, 9],
+    ["a wrapped line", `${"a".repeat(65)} ${"b".repeat(30)}`, 2, 68],
+    ["the last wrapped row", `${"a".repeat(65)} ${"b".repeat(30)}`, 68, 96],
+  ])("moves Down one row or to the end on %s", async (_, text, caret, offset) => {
+    const draftCache = createDraftCache()
+    draftCache.set("chat-1", { text, caret, pastes: [], attachments: [] })
+    const result = await mountPrompt({ draftCache, foregroundId: () => "chat-1" })
+    try {
+      await result.renderOnce()
+      result.mockInput.pressArrow("down")
+      result.mockInput.pressKey("x")
+      result.mockInput.pressArrow("right")
+      await result.renderOnce()
+      expect(draftCache.get("chat-1").text).toBe(`${text.slice(0, offset)}x${text.slice(offset)}`)
+    } finally { result.renderer.destroy() }
+  })
+
   it.each([
     ["one line", "first. second", 0, 1],
     ["spaces", "   ", 0, 1],

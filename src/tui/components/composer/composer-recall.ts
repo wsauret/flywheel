@@ -2,6 +2,16 @@ import type { TextareaRenderable } from "@opentui/core"
 import type { ChatInputLike } from "../../../infra/substrate/events/chat-input.js"
 import type { TextEntryKeyEvent } from "../../terminal/keymap/text-entry.js"
 
+/** Move down one displayed row, or to the end if there is no row below.
+ * Leave modified keys to the native editor. */
+export function handleComposerDown(prompt: TextareaRenderable, key: TextEntryKeyEvent): boolean {
+  if (key.ctrl || key.meta || key.super || key.shift) return false
+  const offset = prompt.cursorOffset
+  prompt.moveCursorDown()
+  if (prompt.cursorOffset === offset) prompt.gotoBufferEnd()
+  return true
+}
+
 /** Returns false for native editor movement. At column one the main composer
  * opens history, after pending input gets priority in an empty prompt. */
 export function handleComposerUp(prompt: TextareaRenderable, key: TextEntryKeyEvent, input: {

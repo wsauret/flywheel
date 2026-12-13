@@ -28,7 +28,7 @@ import { ComposerHistoryPopup } from "./suggestions/composer-history-popup.js"
 import { PROMPT_POPUP_MAX_VISIBLE_ROWS } from "./suggestions/composer-popup-list.js"
 import { createPromptBorderChunks } from "./frame/composer-border-labels.js"
 import type { ComposerProps } from "./composer-types.js"
-import { handleComposerUp } from "./composer-recall.js"
+import { handleComposerDown, handleComposerUp } from "./composer-recall.js"
 
 
 
@@ -520,6 +520,7 @@ export function Composer(props: ComposerProps) {
       settle: (recalled) => { void restoreRecalledInput(recalled, draftOwnerId(), promptRevision) },
       history: () => historyPopup.open(),
     })) key.preventDefault?.()
+    if (key.name === "down" && handleComposerDown(prompt, key)) key.preventDefault?.()
     if (key.name === "right" && !key.ctrl && !key.meta && !key.shift) handleGhostAccept(key)
   }
 
