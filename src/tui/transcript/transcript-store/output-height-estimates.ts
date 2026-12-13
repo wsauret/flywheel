@@ -1,6 +1,7 @@
 import { TOOL_PREVIEW_LINE_LIMIT } from "../../../infra/substrate/events/output-blocks.js"
 import { getToolDisplay } from "../../../infra/substrate/output/tools/tool-display-registry.js"
 import { toolRunCategoryFor } from "../../../protocol/client/chat/transcript/tool-run-category.js"
+import { isCommandMessage } from "../../../protocol/client/chat/transcript/transcript-model.js"
 import { watchRowView } from "../../../protocol/transcript/notice-rows.js"
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../protocol/runtime/app-service-types.js"
 
@@ -35,6 +36,7 @@ export function estimateFrontendOutputBlockRows(block: FrontendOutputBlock, tool
     case "text":
       return estimateContentRows(block, block.content).rows
     case "userMessage":
+      if (isCommandMessage(block)) return TOOL_ESTIMATE
       return block.pending ? 0 : estimateContentRows(block, block.content).rows
     case "thinking":
       return THINKING_ESTIMATE

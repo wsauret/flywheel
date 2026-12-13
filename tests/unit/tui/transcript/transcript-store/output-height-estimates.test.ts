@@ -23,13 +23,18 @@ describe("TUI output height estimates", () => {
     expect(estimateFrontendOutputBlockRows(group, false)).toBe(DEFAULT_ESTIMATE)
   })
 
-  it("keeps run-folding tools (exec/explore) at the flat estimate: they render as one-line group children", () => {
+  it("keeps grouped calls and received messages at the flat estimate for one-line children", () => {
     const large = Array.from({ length: 200 }, (_, i) => `row ${i}`).join("\n")
     const bash: FrontendOutputBlock = { kind: "tool", id: "tool-1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "bun run test" }, status: "completed", timestamp: 1, content: large }
     const read: FrontendOutputBlock = { kind: "tool", id: "tool-6", name: "read", action: "file_read", presentation: { name: "Read", detail: "a.ts" }, status: "completed", timestamp: 1, content: large }
 
     expect(estimateFrontendOutputBlockRows(bash, true)).toBe(DEFAULT_ESTIMATE)
     expect(estimateFrontendOutputBlockRows(read, true)).toBe(DEFAULT_ESTIMATE)
+    const queued = { kind: "userMessage" as const, id: "msg", content: large, timestamp: 1, pending: true, injected: false }
+    expect(estimateFrontendOutputBlockRows(queued, true)).toBe(0)
+    const from = { sessionId: "sender", name: "chat", relation: "other" as const }
+    expect(estimateFrontendOutputBlockRows({ ...queued, from }, true)).toBe(DEFAULT_ESTIMATE)
+    expect(estimateFrontendOutputBlockRows({ ...queued, from, pending: false }, true)).toBe(DEFAULT_ESTIMATE)
   })
 
   it("estimates standalone tool content from the mounted preview only when tool outputs render", () => {

@@ -90,7 +90,7 @@ export type StretchMember = FrontendToolEntry | FrontendThinkingBlock | CommandM
  *  carrier so the run reads as interrupted. */
 export interface ToolStretch {
   readonly kind: "toolStretch"
-  /** The identity of the block that opened the stretch, a call or a script. */
+  /** The identity of the call, script, or session message that opened the stretch. */
   readonly id: string
   readonly members: readonly StretchMember[]
   /** The identities of the scripts whose calls the stretch holds. A script
@@ -127,7 +127,7 @@ export interface TranscriptModel {
   /** Blocks no client renders as a row: hidden thoughts, settled scripts,
    *  queued messages, and a shell call whose command text has not arrived. */
   readonly zeroHeightBlockIndices: readonly number[]
-  /** Messages the person sent that the runtime has not delivered yet. */
+  /** Undelivered messages from the person or direct parent. */
   readonly pendingBlocks: readonly FrontendUserMessageBlock[]
 }
 
@@ -141,7 +141,8 @@ export function closesToolStretch(block: FrontendOutputBlock): boolean {
   return true
 }
 
-function isCommandMessage(block: FrontendOutputBlock): block is CommandMessage {
+/** A compact session message joins tool work even before the recipient reads it. */
+export function isCommandMessage(block: FrontendOutputBlock): block is CommandMessage {
   return block.kind === "userMessage" && block.from !== undefined && block.from.relation !== "parent"
 }
 
@@ -240,11 +241,6 @@ export function foldTranscript(blocks: readonly FrontendOutputBlock[], showThink
 
   for (const [i, block] of blocks.entries()) {
     const index = window.startBlockIndex + i
-    if (block.kind === "userMessage" && block.pending) {
-      pendingBlocks.push(block)
-      zeroHeightBlockIndices.push(index)
-      continue
-    }
     if (block.kind === "thinking" && !showThinking) { zeroHeightBlockIndices.push(index); continue }
     if (block.kind === "thinking" || isStretchNotice(block)) {
       flushCarrier()
@@ -262,6 +258,11 @@ export function foldTranscript(blocks: readonly FrontendOutputBlock[], showThink
       const stretch = openStretch(block)
       stretch.members.push(block)
       stretch.indices.push(index)
+      continue
+    }
+    if (block.kind === "userMessage" && block.pending) {
+      pendingBlocks.push(block)
+      zeroHeightBlockIndices.push(index)
       continue
     }
     if (block.kind === "tool") {

@@ -80,13 +80,19 @@ describe("foldTranscript: stretches of tool work", () => {
       expect(closesToolStretch(incoming)).toBe(false)
       expect(dividers(foldTranscript([incoming, text("done", 4)], false))).toEqual([])
       const queued = { ...incoming, pending: true }
-      expect(foldTranscript([bash("before", 1), queued, bash("after", 4)], false).pendingBlocks).toEqual([queued])
+      const first = foldTranscript([queued], false)
+      expect(first.pendingBlocks).toEqual([])
+      expect(first.zeroHeightBlockIndices).toEqual([])
+      expect(first.rows).toMatchObject([{ kind: "toolStretch", id: "userMessage:received", members: [queued] }])
+      expect(listing(foldTranscript([bash("before", 1), queued, bash("after", 4)], false))).toEqual(["stretch[before,~received,after]"])
     }
     for (const control of [user("human", 2), { ...user("parent", 2), from: { sessionId: "parent", name: "Parent", relation: "parent" as const } }]) {
       const model = foldTranscript([bash("before", 1), control, bash("after", 3)], false)
       expect(model.rows.map(row => row.kind)).toEqual(["toolStretch", "userMessage", "toolStretch"])
       expect(dividers(model)).toEqual([])
       expect(closesToolStretch(control)).toBe(true)
+      const queued = { ...control, pending: true }
+      expect(foldTranscript([queued], false).pendingBlocks).toEqual([queued])
     }
   })
   it("keeps a learning review notice and a watch notice inside the open stretch and lets every other notice close it", () => {

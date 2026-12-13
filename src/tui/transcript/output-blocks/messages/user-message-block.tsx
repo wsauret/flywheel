@@ -14,8 +14,7 @@ import { useLanded } from "@tui/context/transcript/landing-highlight.js"
 import { MarkdownBody } from "../markdown/markdown-body.js"
 import { markdownTextChunk } from "../markdown/format-token.js"
 import { MessageImages } from "../message-images.js"
-import { messageDisclosureEntry, messageSenderLabel, PERSON_WORDS_LABEL } from "../../../../protocol/client/chat/message-sender.js"
-import { ToolEntry } from "../tools/tool-entry.js"
+import { messageSenderLabel, PERSON_WORDS_LABEL } from "../../../../protocol/client/chat/message-sender.js"
 
 interface UserMessageBlockProps {
   block: UserMessageBlockType & { imageCount?: number }
@@ -110,80 +109,76 @@ function UserMessageContent(props: UserMessageBlockProps) {
     : pending() ? [markdownTextChunk(" (queued)", theme.textMuted, ITALIC)] : undefined)
 
   return (
-    <Show when={props.block.from?.relation !== "parent" ? props.block.from : undefined} fallback={
-      // A message owns its left bar and padding instead of the dot gutter of
-      // BlockFrame, so it renders straight into the transcript column.
-      <Show when={injected()} fallback={
-        // The bar tells who wrote the words: the person's own messages use
-        // the secondary color, and a message from another session uses its
-        // own color, with its sender header in the same color.
+    // A message owns its left bar and padding instead of the dot gutter of
+    // BlockFrame, so it renders straight into the transcript column.
+    <Show when={injected()} fallback={
+      // The bar tells who wrote the words: the person's own messages use
+      // the secondary color, and a message from another session uses its
+      // own color, with its sender header in the same color.
+      <box
+        border={["left"]}
+        borderColor={landed() ? theme.primary : pending() ? theme.textMuted : props.block.from ? theme.sessionMessage : theme.secondary}
+        customBorderChars={VerticalBarBorder}
+      >
         <box
-          border={["left"]}
-          borderColor={landed() ? theme.primary : pending() ? theme.textMuted : props.block.from ? theme.sessionMessage : theme.secondary}
-          customBorderChars={VerticalBarBorder}
+          paddingTop={1}
+          paddingBottom={1}
+          paddingLeft={1}
+          paddingRight={1}
+          backgroundColor={theme.backgroundElement}
+          flexShrink={0}
+          flexDirection="column"
         >
-          <box
-            paddingTop={1}
-            paddingBottom={1}
-            paddingLeft={1}
-            paddingRight={1}
-            backgroundColor={theme.backgroundElement}
-            flexShrink={0}
-            flexDirection="column"
-          >
-            <Show when={props.block.from}>
-              {(from) => <text selectable={false} fg={theme.sessionMessage}>{messageSenderLabel(from())}</text>}
-            </Show>
-            <SentText inlineSuffix={queuedSuffix()}>{props.block.content}</SentText>
-            <MessageImages images={props.block.images} />
-            <Show when={props.block.from?.personWords}>
-              {(words) => (
-                <box paddingTop={1} flexDirection="column">
-                  <text selectable={false} fg={theme.textMuted}>{PERSON_WORDS_LABEL}</text>
-                  <SentText>{words()}</SentText>
-                </box>
-              )}
-            </Show>
-          </box>
-        </box>
-      }>
-        {/* Injected message; expanded by default */}
-        <box flexDirection="column">
-          <box
-            selectable={false}
-            {...headerToggle.handlers}
-          >
-            <text
-              ref={bindStyledTextContent(injectedHeader)}
-              overflow="hidden"
-              wrapMode="none"
-            />
-          </box>
-          <Show when={expanded()}>
-            <box
-              ref={bodyToggle.body}
-              border={["left"]}
-              borderColor={bodyToggle.hovered() || landed() ? theme.primary : theme.textMuted}
-              customBorderChars={VerticalBarBorder}
-              {...bodyToggle.handlers}
-            >
-              <box
-                paddingTop={1}
-                paddingBottom={1}
-                paddingLeft={1}
-                paddingRight={1}
-                backgroundColor={theme.backgroundElement}
-                flexShrink={0}
-                flexDirection="column"
-              >
-                <MarkdownBody cache>{props.block.content}</MarkdownBody>
+          <Show when={props.block.from}>
+            {(from) => <text selectable={false} fg={theme.sessionMessage}>{messageSenderLabel(from())}</text>}
+          </Show>
+          <SentText inlineSuffix={queuedSuffix()}>{props.block.content}</SentText>
+          <MessageImages images={props.block.images} />
+          <Show when={props.block.from?.personWords}>
+            {(words) => (
+              <box paddingTop={1} flexDirection="column">
+                <text selectable={false} fg={theme.textMuted}>{PERSON_WORDS_LABEL}</text>
+                <SentText>{words()}</SentText>
               </box>
-            </box>
+            )}
           </Show>
         </box>
-      </Show>
+      </box>
     }>
-      {(from) => <ToolEntry block={messageDisclosureEntry(props.block, from())} disclosureId={`userMessage:${props.block.id}`} onHydrateBody={props.onHydrateBody} images={props.block.images} />}
+      {/* Injected message; expanded by default */}
+      <box flexDirection="column">
+        <box
+          selectable={false}
+          {...headerToggle.handlers}
+        >
+          <text
+            ref={bindStyledTextContent(injectedHeader)}
+            overflow="hidden"
+            wrapMode="none"
+          />
+        </box>
+        <Show when={expanded()}>
+          <box
+            ref={bodyToggle.body}
+            border={["left"]}
+            borderColor={bodyToggle.hovered() || landed() ? theme.primary : theme.textMuted}
+            customBorderChars={VerticalBarBorder}
+            {...bodyToggle.handlers}
+          >
+            <box
+              paddingTop={1}
+              paddingBottom={1}
+              paddingLeft={1}
+              paddingRight={1}
+              backgroundColor={theme.backgroundElement}
+              flexShrink={0}
+              flexDirection="column"
+            >
+              <MarkdownBody cache>{props.block.content}</MarkdownBody>
+            </box>
+          </box>
+        </Show>
+      </box>
     </Show>
   )
 }

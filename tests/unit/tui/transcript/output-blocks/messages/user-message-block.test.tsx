@@ -1,7 +1,8 @@
 /** @jsxImportSource @opentui/solid */
 import { describe, expect, it } from "bun:test"
 import { twoColorPng } from "../../../../../helpers/image.js"
-import { ImageRenderable, Renderable, TextRenderable, type BaseRenderable } from "@opentui/core"
+import { ImageRenderable, Renderable, TextAttributes, TextRenderable, type BaseRenderable } from "@opentui/core"
+import { makeView, renderWindow, transcriptOf } from "../../output-window/_output-window-transcript.js"
 import { ManualClock } from "@opentui/core/testing"
 import { captureNativeOutput } from "../../../_native-output.js"
 import { ImageClipBottomProvider } from "../../../../../../src/tui/context/attachment-images.js"
@@ -153,25 +154,38 @@ describe("initial message", () => {
 })
 
 describe("message from another session", () => {
-  it.each(["child", "sibling", "other"] as const)("starts a message from a %s collapsed and restores its disclosure after a remount", async (relation) => {
-    const { BlockDisclosureProvider, createBlockDisclosureChannel } = await import("../../../../../../src/tui/context/transcript/block-disclosure.js")
-    const disclosure = createBlockDisclosureChannel()
-    const render = () => testRender(() => <BlockDisclosureProvider value={disclosure}><ThemeProvider mode="dark">
-      <UserMessageBlock block={{ kind: "userMessage", id: "msg", content: "Use main.ts", timestamp: 1, pending: false, injected: false,
-        from: { sessionId: "sender", name: "Trace message rendering", relation, ...(relation === "other" ? {} : { typeLabel: "Explorer" }), personWords: "keep the tests green" } }} />
-    </ThemeProvider></BlockDisclosureProvider>, { width: 90, height: 16 })
-    const result = await render()
+  it.each(["child", "sibling", "other"] as const)("groups the first frame of a %s message and keeps its disclosure through delivery and remount", async (relation) => {
+    const prefix = relation === "sibling" ? [{
+      kind: "tool" as const, id: "before", name: "bash", action: "shell_exec" as const, status: "completed" as const,
+      timestamp: 1, presentation: { name: "Bash", detail: "ls" },
+    }] : []
+    const message = {
+      kind: "userMessage" as const, id: "msg", content: "Use main.ts", timestamp: 2, injected: false,
+      from: { sessionId: "sender", name: "chat", relation, ...(relation === "other" ? {} : { typeLabel: "Explorer" }), personWords: "keep the tests green" },
+    }
+    const { view, set } = makeView(transcriptOf(prefix).visibleRange())
+    const { result } = await renderWindow(view, 32, 90)
     try {
+      set(transcriptOf([...prefix, { ...message, pending: true }]).visibleRange())
       await result.renderOnce()
-      expect(result.captureCharFrame()).toContain(relation === "other" ? "Message from Trace message rendering" : "Message from Explorer · Trace message rendering")
+      const heading = prefix.length ? "Ran a command, used a tool" : "Used a tool"
+      const lines = result.captureCharFrame().split("\n")
+      const row = lines.findIndex(line => line.includes("Message from"))
+      expect(lines[row]).toContain(relation === "other" ? "└ Message from chat" : "└ Message from Explorer · chat")
+      const header = result.captureSpans().lines.flatMap(line => line.spans).find(span => span.text.includes(heading))
+      expect((header?.attributes ?? 0) & TextAttributes.BOLD).toBe(TextAttributes.BOLD)
       expect(result.captureCharFrame()).not.toContain("Use main.ts")
-      await result.mockMouse.click(4, 0)
+      await result.mockMouse.click(8, row)
       await result.renderOnce()
       expect(result.captureCharFrame()).toContain("Use main.ts")
       expect(result.captureCharFrame()).toContain("From the person")
       expect(result.captureCharFrame()).toContain("keep the tests green")
+      set(transcriptOf([...prefix, { ...message, pending: false }]).visibleRange())
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain(heading)
+      expect(result.captureCharFrame()).toContain("Use main.ts")
     } finally { result.renderer.destroy() }
-    const remounted = await render()
+    const { result: remounted } = await renderWindow(view, 32, 90)
     try {
       await remounted.renderOnce()
       expect(remounted.captureCharFrame()).toContain("Use main.ts")
