@@ -1,0 +1,24 @@
+src/protocol/client/chat/transcript/transcript-model.ts
+  h_4b47e9e4a8b456 93,130,144-145,263-267
+src/tui/transcript/output-blocks/messages/user-message-block.tsx
+  h_4b47e9e4a8b456 17,112-122,124-130,132-158,160,162-166,169-175,177,179-181
+src/tui/transcript/transcript-store/output-height-estimates.ts
+  h_4b47e9e4a8b456 4,39
+tests/unit/protocol/client/chat/transcript/transcript-model.test.ts
+  h_4b47e9e4a8b456 83-87,94-95
+tests/unit/tui/transcript/output-blocks/messages/user-message-block.test.tsx
+  h_4b47e9e4a8b456 4-5,157-167,169,171-176,178,183-186,188
+tests/unit/tui/transcript/transcript-store/output-height-estimates.test.ts
+  h_4b47e9e4a8b456 26,33-37
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "367ea05854a98182e95b0ed4a5381774b55c6737",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
