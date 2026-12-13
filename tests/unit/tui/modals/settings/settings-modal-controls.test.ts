@@ -22,8 +22,7 @@ describe("useSettingsModal controls", () => {
       const { modal, modals, settings, configDispatch } = createModal()
       modal.openSettingsModal()
 
-      activate(modal, "appearance")
-      modals.input({ name: "down" })
+      modals.paste("show thinking")
       modals.input({ name: "right" })
       expect(configDispatch).toHaveBeenLastCalledWith({ type: "config.mutate", setting: { id: "showThinking", expected: { kind: "value", value: true }, desired: false } })
       expect(settings.values.showThinking).toBe(false)
@@ -277,12 +276,20 @@ describe("useSettingsModal controls", () => {
     })
   })
 
-  it("reads the setting of the profile in force after a profile switch", () => {
-    createRoot((dispose) => {
-      const { modal, publishAuth } = createModal({ initialCopilotMonthlyCreditCap: 12, siblingCopilotMonthlyCreditCap: 88 })
+  it("saves the departing profile's draft once and reads the new profile after a switch", async () => {
+    await createRoot(async (dispose) => {
+      const { modal, modals, publishAuth, configDispatch } = createModal({ initialCopilotMonthlyCreditCap: 12, siblingCopilotMonthlyCreditCap: 88 })
       modal.openSettingsModal()
+      await flush()
       expect(valueOf(modal, COPILOT_CAP_ROW_ID)).toBe("12")
+      activate(modal, COPILOT_CAP_ROW_ID)
+      modals.paste("42")
       publishAuth({ providers: [], warnings: [], profile: { id: "work", displayName: "Work", source: "default", availableProfiles: [{ id: "default", displayName: "Default" }, { id: "work", displayName: "Work" }] }, subscriptionSpendConsent: { kind: "available", profileId: "work", usageGeneration: 0, authorityIncarnation: "test-authority", authorityRevision: 0, accounts: [] } })
+      modal.finishSettingsEdit()
+      await flush()
+      expect(configDispatch).toHaveBeenCalledTimes(1)
+      expect(configDispatch).toHaveBeenCalledWith({ type: "config.mutate", target: { kind: "profile", profileId: "default" }, setting: { id: "provider", providerId: "github_copilot", key: "monthly_credit_cap", expected: { kind: "value", value: 12 }, desired: 42 } })
+      expect(modal.settingsView().kind).toBe("list")
       expect(valueOf(modal, COPILOT_CAP_ROW_ID)).toBe("88")
       dispose()
     })
@@ -399,7 +406,7 @@ describe("useSettingsModal controls", () => {
       for (const catalog of settingCatalogRows().filter((entry) => shownOn(entry, "terminal"))) {
         expect([catalog.id, rowOf(modal, catalog.id).scopeMark?.()]).toEqual([catalog.id, expected[catalog.scope]])
       }
-      // A provider's own setting takes the scope of the slot it fills.
+      // The cap is profile-scoped, independent of the provider switch.
       expect(rowOf(modal, COPILOT_CAP_ROW_ID).scopeMark?.()).toBe(expected.profile)
       dispose()
     })

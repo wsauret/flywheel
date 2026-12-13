@@ -34,7 +34,7 @@ function fakeNotifier(initial: DesktopPermission) {
 }
 
 const settingsWith = (on: boolean): WorkspaceSettings => fakePanelSettings({
-  moduleSettings: [{ control: "config-boolean", setting: "notificationsDesktop", label: "Desktop notifications", description: "", value: on }],
+  moduleSettings: [{ control: "config-boolean", topic: "Appearance & notifications", setting: "notificationsDesktop", label: "Desktop notifications", description: "", value: on }],
 })
 
 /** The detail of a workflow agent titled "Build". */
@@ -272,7 +272,7 @@ describe("desktop notifier", () => {
   })
 
   test("turning the setting on asks the browser, and a block keeps the setting off", async () => {
-    const setting = { control: "config-boolean" as const, setting: "notificationsDesktop" as const, label: "Desktop notifications", description: "", value: false }
+    const setting = { control: "config-boolean" as const, topic: "Appearance & notifications" as const, setting: "notificationsDesktop" as const, label: "Desktop notifications", description: "", value: false }
     const on = { kind: "set-module-setting" as const, setting, on: true }
     const answers = {
       granted: undefined,

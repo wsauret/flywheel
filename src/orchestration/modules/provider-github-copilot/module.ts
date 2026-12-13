@@ -19,7 +19,7 @@ import { createCopilotUsageReader } from "./quota-meter.js";
 /** Flywheel's own ceiling on the pooled AI Credits a profile spends through
  *  Copilot included usage in one month. 0 is no ceiling. It applies only to pooled seats;
  *  a finite seat's own allowance is the provider's to enforce. */
-const MONTHLY_CREDIT_CAP = { control: "number", key: "monthly_credit_cap", label: "Copilot monthly credit cap", description: "Monthly AI Credits cap on included Copilot use. 0 means no cap.", min: 0, max: 1_000_000, off: 0, defaultValue: 3_900, group: "Model providers" } as const;
+const MONTHLY_CREDIT_CAP = { control: "number", key: "monthly_credit_cap", label: "Copilot monthly credit cap", description: "Monthly AI credit limits for included Copilot use. 0 means no cap.", min: 0, max: 1_000_000, off: 0, defaultValue: 3_900, topic: "Usage & costs" } as const;
 
 const definition = {
   id: "github_copilot",
@@ -105,7 +105,7 @@ export const githubCopilotModule = {
   dependencies: [],
   contributions: [
     { domain: "providers", id: "github_copilot", value: { definition, createClient, usageReader: createCopilotUsageReader(), affordability: createAffordability, allowance } },
-    { domain: "settings", id: "provider-github-copilot", value: { control: "binary", group: "Model providers", label: definition.displayName, description: "Allow models through a GitHub Copilot subscription" } },
+    { domain: "settings", id: "provider-github-copilot", value: { control: "binary", topic: "Accounts & models", shortcutRank: 220, label: definition.displayName, description: "Allow models through a GitHub Copilot subscription" } },
     { domain: "settings", id: `provider-github-copilot:${MONTHLY_CREDIT_CAP.key}`, value: MONTHLY_CREDIT_CAP },
   ],
 } as const satisfies FirstPartyModule;

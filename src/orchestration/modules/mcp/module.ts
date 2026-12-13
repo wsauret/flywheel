@@ -52,7 +52,7 @@ export const mcpModule = {
       menu: { group: "top", rank: 90 },
       opens: MCP_SURFACE,
     } },
-    { domain: "settings", id: "mcp", value: { control: "binary", group: "Tools", label: "MCP servers", description: "Connect external tool servers and offer their tools through code" } },
+    { domain: "settings", id: "mcp", value: { control: "binary", topic: "Tools & permissions", shortcutRank: 190, label: "MCP servers", description: "Connect external tool servers and offer their tools through code" } },
     { domain: "cli", id: "mcp", value: {
       usage: MCP_USAGE,
       leadingOptions: ["--local"],

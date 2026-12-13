@@ -3,10 +3,11 @@ import { createEffect, createRoot, createSignal, on } from "solid-js"
 
 import { EMPTY_REMOTE_VIEW } from "../../../../src/protocol/modules/remote.js"
 import { fakeClient, fakeClientHost, fakePanelSettings, fakeViewState } from "../../app/client-context-fixture.js"
+import { moduleMenuRows } from "../../app/sheets/commands/module-menu-rows.js"
 import { fakeRuntimeConnection } from "../../test-support/runtime-connection-fixture.js"
 import type { ClientViewState } from "../../client/session/view-state.js"
 import type { HostCapabilities, PushSubscriptionRecord, RemoteHostSnapshot } from "../../host.js"
-import { remoteMenu } from "./menu.js"
+import { remoteMenu, remoteSettings } from "./menu.js"
 import { createPushRegistration } from "./push-registration.js"
 import { mountPerPlacement } from "../../../phone/placement-client.js"
 
@@ -37,6 +38,7 @@ describe("remote menu action lifetime", () => {
       const [state, setState] = createSignal(frame(true))
       const client = fakeClient({
         state, host: fakeClientHost({ capabilities }),
+        modules: [{ id: "remote", menu: { panel: remoteMenu, settings: remoteSettings } }],
         connection: fakeRuntimeConnection({ onDispatch: () => { dispatches += 1 }, mutations: { "remote.push.subscribe": () => ({ kind: "committed" }) } }),
         report: (_severity, message) => { reports.push(message) },
       })
@@ -59,12 +61,12 @@ describe("remote menu action lifetime", () => {
     })
     const h = mounts[0]!
     try {
-      const pushRow = remoteMenu(h.client, "panel").find((row) => row.id === "push")
+      const pushRow = moduleMenuRows(h.client, "panel").find((row) => row.id === "push")
       expect(pushRow?.value).toBe(h.registration().state().kind)
       pushRow?.run()
       await tick()
       expect(requests).toBe(1)
-      expect(remoteMenu(h.client, "panel").find((row) => row.id === "push")?.working).toBe(true)
+      expect(moduleMenuRows(h.client, "panel").find((row) => row.id === "push")?.working).toBe(true)
       if (boundary === "disabled") { h.setState(frame(false)); h.setState(frame(true)) }
       else if (boundary === "disposed") placement.handle.dispose()
       else choose(true)

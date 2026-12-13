@@ -17,7 +17,7 @@ import { installedProviderSettings, type FirstPartyModule } from "../../../../sr
 import { testDirectories } from "../../../helpers/directories.js"
 import { refusingLauncher } from "../../../helpers/launcher-fake.js"
 
-const REQUEST_CAP = { control: "number", key: "request_cap", label: "Probe request cap", description: "Requests a profile sends through Probe each day. 0 means no cap.", min: 0, max: 10_000, off: 0, defaultValue: 40, group: "Model providers" } as const
+const REQUEST_CAP = { control: "number", key: "request_cap", label: "Probe request cap", description: "Requests a profile sends through Probe each day. 0 means no cap.", min: 0, max: 10_000, off: 0, defaultValue: 40, topic: "Usage & costs" } as const
 
 /** No case here plans a request, so a client is never built. */
 const neverBuilt: AccessProviderFactory = () => Promise.reject(new Error("no case constructs a probe client"))
@@ -54,7 +54,7 @@ const probeKeyModule = {
   dependencies: [],
   contributions: [
     { domain: "providers", id: keyDefinition.id, value: { definition: keyDefinition, createClient: neverBuilt } },
-    { domain: "settings", id: "provider-probe-key", value: { control: "binary", group: "Model providers", label: keyDefinition.displayName, description: "Allow models through Probe" } },
+    { domain: "settings", id: "provider-probe-key", value: { control: "binary", topic: "Accounts & models", shortcutRank: 220, label: keyDefinition.displayName, description: "Allow models through Probe" } },
     { domain: "settings", id: `provider-probe-key:${REQUEST_CAP.key}`, value: REQUEST_CAP },
   ],
 } as const satisfies FirstPartyModule

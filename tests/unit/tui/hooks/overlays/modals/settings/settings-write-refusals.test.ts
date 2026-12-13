@@ -5,7 +5,7 @@ import { createWriteRefusals } from "../../../../../../../src/tui/hooks/overlays
 import type { SettingsRow } from "../../../../../../../src/tui/modals/settings/settings-modal-types.js"
 
 const row: SettingsRow = { kind: "cycle", id: "show-thinking", label: "Show thinking", value: () => "NO", onActivate: () => {} }
-const warningOf = (annotated: SettingsRow): string | undefined => annotated.kind === "separator" ? undefined : annotated.warning
+const warningOf = (annotated: SettingsRow): string | undefined => annotated.warning
 
 describe("settings write refusals", () => {
   it("marks the refused row until the configuration publishes a new revision", () => {

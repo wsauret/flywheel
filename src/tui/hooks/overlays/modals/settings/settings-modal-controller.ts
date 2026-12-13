@@ -1,12 +1,11 @@
-import { type Accessor, createMemo, createSignal, type JSX, untrack } from "solid-js"
+import { type Accessor, createEffect, createMemo, createSignal, type JSX, on, untrack } from "solid-js"
 import { createTerminalSettingEdit } from "./terminal-setting-edit.js"
 import { createListModalKeys, type ListModalKeyEvent } from "../../../../components/modal/select/modal-list-keys.js"
-import { createModalDisclosureState, flattenModalDisclosureTree, modalDisclosureAction } from "../../../../components/modal/modal-disclosure.js"
-import { disclosureIds, findSettingsRow, rankedSettingsNodes, settingsRowDirectMatchScore, settingsVisibleRows } from "./settings-row-tree.js"
+import { searchSettings } from "./settings-row-tree.js"
 import { filterOptions, firstSelectableRow, flattenWithCategories } from "../../../../components/modal/select/modal-select-helpers.js"
 import type { ModalSelectOption, FilteredResult, FlatRow } from "../../../../components/modal/select/modal-select-types.js"
 import type { ModalContext, ModalHandle } from "../../../../components/modal-stack.js"
-import { refusalReason, type SettingsEditSpec, type SettingsInteractiveRow, type SettingsRow, type SettingsSelectionConfirmation, type SettingsView, type SettingsVisibleRow } from "../../../../modals/settings/settings-modal-types.js"
+import { refusalReason, type SettingsEditSpec, type SettingsRow, type SettingsSelectionConfirmation, type SettingsView, type SettingsVisibleRow } from "../../../../modals/settings/settings-modal-types.js"
 import { createControlledTextEditor, normalizedPrintableText, SINGLE_LINE_TEXT_ENTRY_POLICY, type ControlledTextEditor, type TextEditorPresentation } from "../../../../terminal/keymap/text-entry.js"
 
 interface SettingsModalControllerDeps {
@@ -45,7 +44,7 @@ export interface SettingsModalController {
 
 type ActiveView =
   | { kind: "list" }
-  | { kind: "edit-row"; rowId: string }
+  | { kind: "edit-row"; row: Extract<SettingsRow, { kind: "edit" }> }
   | { kind: "edit-action"; rowId: string; optionId: string }
   | { kind: "multiselect"; rowId: string }
   | { kind: "single-select"; rowId: string }
@@ -71,15 +70,10 @@ function formattedDraftOffset(raw: string, formatted: string, offset: number): n
  *  active subview, one draft, one option filter. Row semantics live entirely
  *  in the row callbacks, so a new setting is a new row and never a new view. */
 export function createSettingsModalController(deps: SettingsModalControllerDeps): SettingsModalController {
-  const [cursor, setCursor] = createSignal(0)
+  const [selectedId, setSelectedId] = createSignal<string>()
   const [active, setActive] = createSignal<ActiveView>({ kind: "list" })
   const [listGroupId, setListGroupId] = createSignal<string | undefined>()
   const [listQuery, setListQuery] = createSignal("")
-  const [expandedDisclosureIds, setExpandedDisclosureIds] = createSignal<readonly string[]>([])
-  const disclosures = createModalDisclosureState({
-    expandedIds: () => expandedDisclosureIds(),
-    setExpandedIds: (ids) => setExpandedDisclosureIds(ids),
-  })
   const [draft, setDraft] = createSignal("")
   const [draftError, setDraftError] = createSignal<string | undefined>()
   const [query, setQuery] = createSignal("")
@@ -87,32 +81,38 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
   const [confirmationChoice, setConfirmationChoice] = createSignal<"confirm" | "cancel">("cancel")
   let entry: ModalHandle | undefined
 
-  function rootRowById(id: string): SettingsInteractiveRow | undefined {
-    return deps.rows().find((row): row is SettingsInteractiveRow => row.kind !== "separator" && row.id === id)
+  const group = createMemo(() => {
+    const id = listGroupId()
+    const row = id === undefined ? undefined : deps.rows().find((candidate) => candidate.id === id)
+    return row?.kind === "group" ? row : undefined
+  })
+  const visibleRows = createMemo<readonly SettingsVisibleRow[]>(() => {
+    const search = listQuery().trim().toLowerCase()
+    if (search) return searchSettings(deps.rows(), search)
+    return group()?.rows() ?? deps.rows()
+  })
+  // A live module change can insert or remove options before the cursor.
+  const cursor = createMemo(() => {
+    const id = selectedId()
+    return Math.max(0, visibleRows().findIndex((row) => row.id === id))
+  })
+  function setCursor(index: number): void {
+    setSelectedId(visibleRows()[index]?.id)
   }
 
-  function visibleRowsFor(rows: readonly SettingsRow[]): readonly SettingsVisibleRow[] {
-    const nodes = rankedSettingsNodes(rows, listQuery())
-    const forced = listQuery().trim() === "" ? new Set<string>() : disclosureIds(nodes)
-    return settingsVisibleRows(flattenModalDisclosureTree(nodes, new Set(disclosures.expandedIds()), forced))
-  }
-
-  function visibleRows(): readonly SettingsVisibleRow[] {
-    const groupId = listGroupId()
-    const group = groupId === undefined ? undefined : rootRowById(groupId)
-    return visibleRowsFor(group?.kind === "group" ? group.rows() : deps.rows())
-  }
-
-  function rowById(id: string): SettingsInteractiveRow | undefined {
-    return findSettingsRow(deps.rows(), id)
+  function rowById(id: string): SettingsRow | undefined {
+    for (const row of deps.rows()) {
+      if (row.id === id) return row
+      if (row.kind !== "group") continue
+      const child = row.rows().find((candidate) => candidate.id === id)
+      if (child) return child
+    }
+    return undefined
   }
 
   const editTarget = createMemo(() => {
     const current = active()
-    if (current.kind === "edit-row") {
-      const row = rowById(current.rowId)
-      return row?.kind === "edit" ? { id: row.id, label: row.label, unavailableReason: row.unavailableReason, edit: row.edit } : undefined
-    }
+    if (current.kind === "edit-row") return current.row
     if (current.kind === "edit-choice") return { id: current.rowId, label: current.label, edit: current.edit }
     if (current.kind !== "edit-action") return undefined
     const row = rowById(current.rowId)
@@ -170,19 +170,19 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
     setActive({ kind: "list" })
   }
 
-  function beginEdit(row: Extract<SettingsInteractiveRow, { kind: "edit" }>): void {
+  function beginEdit(row: Extract<SettingsRow, { kind: "edit" }>): void {
     beginEditTarget(row.edit)
-    setActive({ kind: "edit-row", rowId: row.id })
+    setActive({ kind: "edit-row", row })
   }
 
-  function beginEditTarget(edit: Extract<SettingsInteractiveRow, { kind: "edit" }>["edit"]): void {
+  function beginEditTarget(edit: Extract<SettingsRow, { kind: "edit" }>["edit"]): void {
     setDraft(edit.initialDraft())
     completion.begin()
     draftEditor.resetEphemeralState()
     draftEditor.setSelection(0, draft().length)
   }
 
-  function beginMultiselect(row: Extract<SettingsInteractiveRow, { kind: "multiselect" }>): void {
+  function beginMultiselect(row: Extract<SettingsRow, { kind: "multiselect" }>): void {
     resetOptionQuery()
     setActive({ kind: "multiselect", rowId: row.id })
     setOptionCursor(firstSelectableRow(multiselectResult().rows))
@@ -190,7 +190,7 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
 
   /** A picker opens on the option in force, as every list picker does, so a
    *  person sees their current choice before they move. */
-  function beginSingleSelect(row: Extract<SettingsInteractiveRow, { kind: "single-select" }>): void {
+  function beginSingleSelect(row: Extract<SettingsRow, { kind: "single-select" }>): void {
     resetOptionQuery()
     setActive({ kind: "single-select", rowId: row.id })
     const rows = singleSelectResult().rows
@@ -198,7 +198,7 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
     const index = current === undefined ? -1 : rows.findIndex((candidate) => candidate.kind === "option" && candidate.option.value === current)
     setOptionCursor(index >= 0 ? index : firstSelectableRow(rows))
   }
-  function beginConfirmation(row: Extract<SettingsInteractiveRow, { kind: "confirmation" }>): void {
+  function beginConfirmation(row: Extract<SettingsRow, { kind: "confirmation" }>): void {
     setConfirmationChoice("cancel")
     setActive({ kind: "confirmation", rowId: row.id })
   }
@@ -230,24 +230,17 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
       if (interactionBlocked()) return
     }
     const row = visibleRows()[index]
-    if (!row || row.kind === "separator") return
+    if (!row) return
     setCursor(index)
     if (refusalReason(row)) return
     switch (row.kind) {
       case "cycle":
       case "action": row.onActivate(); return
-      case "disclosure": {
-        if (row.disclosure !== undefined && modalDisclosureAction(row.disclosure, "enter") === "toggle") disclosures.toggle(row.disclosure.id)
-        return
-      }
-      case "group": {
-        const groupQuery = listQuery().trim().toLowerCase()
-        if (groupQuery !== "" && settingsRowDirectMatchScore(row, groupQuery) !== undefined) setListQuery("")
+      case "group":
         setListGroupId(row.id)
         setActive({ kind: "list" })
-        setCursor(firstSelectableRow(visibleRows(), (candidate) => candidate.kind !== "separator"))
+        setCursor(0)
         return
-      }
       // A settings-tree child pushes itself above this entry; Sessions
       // replaces the whole stack. Either way this entry needs no close here.
       case "picker":
@@ -279,8 +272,9 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
     const option = owner.options().find((candidate) => candidate.id === resultRow.option.value)
     if (!option) return
     if (option.kind === "choice") {
-      returnToList()
+      // A choice can open an editor or a confirmation instead of dismissing the picker.
       owner.onSelect(option.id)
+      if (active().kind === "single-select") returnToList()
       return
     }
     beginEditTarget(option.edit)
@@ -301,6 +295,14 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
     target: editTarget, draft, leave: returnToList, setError: setDraftError,
     onError: (error) => deps.onError?.(error),
   })
+  // Losing a module or switching profiles leaves the original editor, not
+  // the new profile's row with the same catalog id.
+  createEffect(on(deps.rows, () => {
+    const current = active()
+    if (current.kind !== "edit-row") return
+    const next = rowById(current.row.id)
+    if (next?.kind !== "edit" || next.edit.profileId !== current.row.edit.profileId) completion.finish(true)
+  }))
   function submitEdit(leaving = false): void {
     if (interactionBlocked()) return
     if (editTarget()?.unavailableReason?.()) { returnToList(); return }
@@ -310,12 +312,11 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
   /** Backspace on an empty group filter returns to the root list with the cursor
    *  on the group that opened it. */
   function stepBackFromList(): void {
+    if (interactionBlocked()) return
     const groupId = listGroupId()
     if (groupId === undefined) return
-    const rootRows = visibleRowsFor(deps.rows())
-    const rootIndex = rootRows.findIndex((row) => row.kind !== "separator" && row.id === groupId)
     setListGroupId(undefined)
-    setCursor(Math.max(0, rootIndex))
+    setSelectedId(groupId)
   }
 
   const listKeys = createListModalKeys<SettingsRow>({
@@ -324,7 +325,7 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
     setCursor,
     onSelect: activateRow,
     onClose: close,
-    selectable: (row) => row.kind !== "separator",
+    selectable: () => true,
     extra: (event) => {
       const name = event.name.toLowerCase()
       const row = visibleRows()[cursor()]
@@ -346,12 +347,11 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
     },
   })
 
-
   function setFilterValue(setValue: (value: string) => void, value: string): void {
     setValue(value)
     const current = active()
     if (current.kind === "list") {
-      setCursor(firstSelectableRow(visibleRows(), (row) => row.kind !== "separator"))
+      setCursor(0)
       return
     }
     if (current.kind === "single-select") setOptionCursor(firstSelectableRow(singleSelectResult().rows))
@@ -499,7 +499,6 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
     entry?.close()
     setActive({ kind: "list" })
     setListGroupId(undefined)
-    disclosures.reset()
     setListQuery("")
     listEditor.resetEphemeralState({ cursor: 0 })
     setDraft("")
@@ -507,7 +506,7 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
     setDraftError(undefined)
     completion.begin()
     resetOptionQuery()
-    setCursor(firstSelectableRow(visibleRows(), (row) => row.kind !== "separator"))
+    setCursor(0)
     entry = deps.modal.replace(deps.renderModal, {
       onKey: handleKey,
       onPaste: handlePaste,
@@ -522,13 +521,12 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
   }
 
   function listView(): Extract<SettingsView, { kind: "list" }> {
-    const groupId = listGroupId()
-    const group = groupId === undefined ? undefined : rootRowById(groupId)
+    const topic = listQuery().trim() ? undefined : group()
     return {
       kind: "list",
       presentation: listEditor.presentation(),
       rows: visibleRows().map((row) => "value" in row && completion.saving(row.id) ? { ...row, value: () => "Saving..." } : row),
-      ...(group?.kind === "group" ? { label: group.label } : {}),
+      ...(topic ? { label: topic.label, back: stepBackFromList } : {}),
     }
   }
 

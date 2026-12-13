@@ -191,6 +191,6 @@ export const supergrokModule = {
   dependencies: [],
   contributions: [
     { domain: "providers", id: "supergrok", value: { definition, createClient, usageReader: createSuperGrokUsageReader() } },
-    { domain: "settings", id: "provider-supergrok", value: { control: "binary", group: "Model providers", label: definition.displayName, description: "Allow xAI models through a SuperGrok subscription" } },
+    { domain: "settings", id: "provider-supergrok", value: { control: "binary", topic: "Accounts & models", shortcutRank: 220, label: definition.displayName, description: "Allow xAI models through a SuperGrok subscription" } },
   ],
 } as const satisfies FirstPartyModule;

@@ -29,6 +29,7 @@ function providerSettingRowId(setting: Pick<ModuleProviderSetting, "providerId" 
  *  the declared bounds is refused before it is sent. */
 export function createProviderSettingRow(input: ProviderSettingRowInput): SettingsRow {
   const { setting } = input
+  const profileId = input.profileId()
   const value = (): string => {
     const current = input.value()
     return current === undefined || current === setting.off ? "None" : groupDigits(String(current))
@@ -36,7 +37,6 @@ export function createProviderSettingRow(input: ProviderSettingRowInput): Settin
   const submit = (text: string): SettingsEditResult | Promise<SettingsEditResult> => {
     const parsed = parseDigits(text)
     if (parsed === undefined || parsed < setting.min || parsed > setting.max) return { ok: false, error: `Enter a whole number from ${groupDigits(String(setting.min))} to ${groupDigits(String(setting.max))}, or ${setting.off} to turn it off` }
-    const profileId = input.profileId()
     if (profileId === undefined) return { ok: false, error: input.profilePendingReason }
     if (parsed === input.value()) return { ok: true }
     return input.update(profileId, setting, parsed).then((result): SettingsEditResult => {
@@ -52,6 +52,7 @@ export function createProviderSettingRow(input: ProviderSettingRowInput): Settin
     description: setting.description,
     value,
     edit: {
+      ...(profileId === undefined ? {} : { profileId }),
       hint: `${setting.description} Enter ${setting.off} to turn it off.`,
       current: value,
       initialDraft: () => groupDigits(String(input.value() ?? setting.defaultValue)),

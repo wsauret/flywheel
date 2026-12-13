@@ -86,6 +86,6 @@ export const openaiApiModule = {
   dependencies: [],
   contributions: [
     { domain: "providers", id: "openai_api", value: { definition, createClient } },
-    { domain: "settings", id: "provider-openai-api", value: { control: "binary", group: "Model providers", label: definition.displayName, description: "Allow OpenAI models through an API key" } },
+    { domain: "settings", id: "provider-openai-api", value: { control: "binary", topic: "Accounts & models", shortcutRank: 220, label: definition.displayName, description: "Allow OpenAI models through an API key" } },
   ],
 } as const satisfies FirstPartyModule;

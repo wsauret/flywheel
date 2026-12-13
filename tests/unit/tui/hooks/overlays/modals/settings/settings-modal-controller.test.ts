@@ -7,7 +7,7 @@ import { groupDigits } from "../../../../../../../src/tui/hooks/overlays/modals/
 import { createHarness } from "./settings-modal-controller-harness.js"
 type Harness = ReturnType<typeof createHarness>
 
-const ROW = { cycle: 0, action: 1, picker: 2, navigation: 3, edit: 4, multiselect: 5, singleSelect: 6, singleSelectHotkey: 7, unavailable: 9 } as const
+const ROW = { cycle: 0, action: 1, picker: 2, navigation: 3, edit: 4, multiselect: 5, singleSelect: 6, singleSelectHotkey: 7, unavailable: 8 } as const
 
 function openEdit(controller: ReturnType<typeof createHarness>["controller"]): void {
   controller.open()
@@ -64,14 +64,11 @@ describe("settings modal controller activation", () => {
     })
   })
 
-  it("ignores separators and every key while a durable write is pending", () => {
+  it("ignores every key while a durable write is pending", () => {
     createRoot((dispose) => {
       const [blocked, setBlocked] = createSignal(false)
       const { controller, modals, calls } = createHarness({ blocked })
       controller.open()
-
-      controller.activateRow(7)
-      expect(calls).toEqual([])
 
       setBlocked(true)
       modals.input({ name: "space" })
@@ -117,7 +114,7 @@ describe("settings modal controller groups", () => {
       expect(view.kind).toBe("list")
       if (view.kind === "list") {
         expect(view.label).toBe("Model providers")
-        expect(view.rows?.map((row) => row.kind === "separator" ? "separator" : row.id)).toEqual(["provider-a", "provider-b"])
+        expect(view.rows?.map((row) => row.id)).toEqual(["provider-a", "provider-b"])
       }
       dispose()
     })
@@ -199,7 +196,7 @@ describe("settings modal controller groups", () => {
       expect(view.kind).toBe("list")
       if (view.kind === "list") {
         expect(view.label).toBe("Model providers")
-        expect(view.rows?.map((row) => row.kind === "separator" ? "separator" : row.id)).toEqual(["provider-c"])
+        expect(view.rows?.map((row) => row.id)).toEqual(["provider-c"])
       }
       expect(controller.cursor()).toBe(0)
       modals.input({ name: "backspace" })

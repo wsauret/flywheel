@@ -24,6 +24,6 @@ export const sideQuestionModule = {
         return { kind: "open", surface: SIDE_QUESTION_SURFACE, sessionId: session.id }
       },
     } },
-    { domain: "settings", id: "side-question", value: { control: "binary", group: "Tools", label: "Side questions", description: "Ask temporary contextual questions with /btw" } },
+    { domain: "settings", id: "side-question", value: { control: "binary", topic: "Chats & storage", shortcutRank: 190, label: "Side questions", description: "Ask temporary contextual questions with /btw" } },
   ],
 } as const satisfies FirstPartyModule

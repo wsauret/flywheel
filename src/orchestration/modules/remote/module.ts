@@ -44,7 +44,7 @@ export const remoteModule = {
     { domain: "terminalRemote", id: "remote", value: { load: async () => (await import("./terminal/terminal-remote.js")).terminalRemote } },
     { domain: "config", id: remoteConfigSection.key, value: remoteConfigSection },
     { domain: "commands", id: REMOTE_COMMAND, value: { id: REMOTE_COMMAND, title: REMOTE_COMMAND_NAME, description: "Pair a phone or a browser and manage remote access", aliases: ["pair", "phone"], menu: { group: "top", rank: 80 }, opens: REMOTE_SURFACE } },
-    { domain: "settings", id: "remote", value: { control: "binary", group: "Remote", label: "Remote access", description: "Access this machine from paired devices" } },
-    { domain: "settings", id: "remote-keep-awake", value: { control: "config-boolean", section: remoteConfigSection.key, key: "keep_awake", defaultValue: true, group: "Remote", label: "Keep Awake For Phone", description: "Keep this machine awake while a phone uses a runtime it started?" } },
+    { domain: "settings", id: "remote", value: { control: "binary", topic: "Remote devices", shortcutRank: 250, label: "Enable remote access", description: "Access this machine from paired devices" } },
+    { domain: "settings", id: "remote-keep-awake", value: { control: "config-boolean", section: remoteConfigSection.key, key: "keep_awake", defaultValue: true, topic: "Remote devices", label: "Keep Awake For Phone", description: "Keep this machine awake while a phone uses a runtime it started?" } },
   ],
 } as const satisfies FirstPartyModule

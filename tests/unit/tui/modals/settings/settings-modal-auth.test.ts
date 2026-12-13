@@ -1,19 +1,19 @@
 import { describe, expect, it, mock } from "bun:test"
 import { createRoot, createSignal, runWithOwner } from "solid-js"
 import { runtimeDispatch } from "../../../../helpers/runtime-dispatch.js"
-import { activate, clearMocks, createModal, flush, rowIds, rowOf, valueOf } from "./_settings-modal-fixtures.js"
+import { activate, clearMocks, createModal, flush, rowOf, valueOf } from "./_settings-modal-fixtures.js"
 import { createAuthProfileSelection } from "../../../../../src/tui/hooks/overlays/modals/profile/auth-profile-selection.js"
 import type { RuntimeAuthProfileRenameResult } from "../../../../../src/protocol/auth/auth-profile-selection-protocol-types.js"
 
 describe("useSettingsModal auth profiles", () => {
-  it("cycles the active profile training-route policy after Auth", async () => {
+  it("cycles the active profile training-route policy under Privacy & reporting", async () => {
     clearMocks()
     await createRoot(async (dispose) => {
       const { modal, configDispatch } = createModal()
       modal.openSettingsModal()
 
-      const ids = rowIds(modal)
-      expect(ids.indexOf("allow-training-routes")).toBe(ids.indexOf("auth-profiles") + 1)
+      activate(modal, "Privacy & reporting")
+      expect(modal.settingsView()).toMatchObject({ label: "Privacy & reporting" })
       const row = rowOf(modal, "allow-training-routes")
       expect(row.label).toBe("Allow training routes")
       expect(row.description).toBe("Let providers train on requests sent through contributor routes.")
@@ -51,7 +51,7 @@ describe("useSettingsModal auth profiles", () => {
       const { modal, modals, dispatch } = createModal()
       dispatch.mockResolvedValueOnce({ ok: false, error: "runtime refused" })
       modal.openSettingsModal()
-      activate(modal, "auth-profile")
+      activate(modal, "auth-profiles")
       modals.input({ name: "down" })
       modals.input({ name: "down" })
       modals.input({ name: "return" })
@@ -73,7 +73,7 @@ describe("useSettingsModal auth profiles", () => {
       dispatch.mockImplementationOnce(() => pending.promise)
       modal.openSettingsModal()
       expect(valueOf(modal, "auth-profile")).toBe("Default")
-      activate(modal, "auth-profile")
+      activate(modal, "auth-profiles")
       const select = modal.settingsView()
       if (select.kind !== "single-select") throw new Error("Expected profile selector")
       expect(select.result.rows.flatMap((row) => row.kind === "option" ? [row.option.title] : [])).toEqual(["Default", "Work", "Create Profile"])
@@ -84,7 +84,7 @@ describe("useSettingsModal auth profiles", () => {
       for (const character of "Work Account") modals.input({ name: character === " " ? "space" : character.toLowerCase(), raw: character })
       modals.input({ name: "escape" })
       const saving = modal.settingsView()
-      const profile = saving.kind === "list" ? saving.rows.find((row) => row.kind === "single-select" && row.id === "auth-profile") : undefined
+      const profile = saving.kind === "list" ? saving.rows.find((row) => row.kind === "single-select" && row.id === "auth-profiles") : undefined
       expect(profile?.kind === "single-select" ? profile.value() : undefined).toBe("Saving...")
       pending.resolve({ id: "work", displayName: "Work Account" })
       await flush()
@@ -100,7 +100,7 @@ describe("useSettingsModal auth profiles", () => {
     await createRoot(async (dispose) => {
       const { modal, modals, dispatch, showToast } = createModal()
       modal.openSettingsModal()
-      activate(modal, "auth-profile")
+      activate(modal, "auth-profiles")
       modals.input({ name: "down" })
       const choice = modal.settingsView()
       if (choice.kind !== "single-select") throw new Error("Expected profile selector")
@@ -144,7 +144,7 @@ describe("useSettingsModal auth profiles", () => {
       const press = (name: string) => runWithOwner(null, () => modals.input({ name, raw: name }))
       const openDeleteConfirmation = async () => {
         modal.openSettingsModal()
-        activate(modal, "auth-profile")
+        activate(modal, "auth-profiles")
         press("down")
         press("d")
         await flush()
@@ -183,7 +183,7 @@ describe("useSettingsModal auth profiles", () => {
       const { modal, modals, dispatch, showToast } = createModal({ authView })
       dispatch.mockRejectedValueOnce(new Error("cannot rename the environment-selected auth profile"))
       modal.openSettingsModal()
-      activate(modal, "auth-profile")
+      activate(modal, "auth-profiles")
       modals.input({ name: "r", raw: "r" })
       modals.paste("New name")
       modals.input({ name: "return" })
@@ -194,7 +194,7 @@ describe("useSettingsModal auth profiles", () => {
       expect(valueOf(modal, "auth-profile")).toBe("Default (environment)")
       expect(showToast).toHaveBeenCalledWith({ message: "cannot rename the environment-selected auth profile", variant: "error" })
       modal.openSettingsModal()
-      activate(modal, "auth-profile")
+      activate(modal, "auth-profiles")
       modals.input({ name: "d", raw: "d" })
       expect(modal.settingsView().kind).toBe("single-select")
       expect(dispatch).toHaveBeenCalledTimes(1)
@@ -209,14 +209,14 @@ describe("useSettingsModal auth profiles", () => {
       const preview = { kind: "fresh-default", source: { id: "default", displayName: "Default" } } as const
       query.mockResolvedValue(preview)
       modal.openSettingsModal()
-      activate(modal, "auth-profile")
+      activate(modal, "auth-profiles")
       modals.input({ name: "d", raw: "d" })
       expect(modal.settingsView()).toMatchObject({ phase: "loading", choice: "cancel" })
       modals.input({ name: "escape" })
       await flush()
       expect(modal.settingsView().kind).toBe("list")
       expect(dispatch).not.toHaveBeenCalled()
-      activate(modal, "auth-profile")
+      activate(modal, "auth-profiles")
       modals.input({ name: "d", raw: "d" })
       await flush()
       expect(modal.settingsView()).toMatchObject({ phase: "ready", choice: "cancel", message: expect.stringContaining("fresh Default") })
@@ -237,7 +237,7 @@ describe("useSettingsModal auth profiles", () => {
       const { modal, modals, dispatch, query } = createModal()
       query.mockResolvedValue({ kind: "choose", source: { id: "work", displayName: "Work" }, candidates: [{ id: "personal", displayName: "Personal" }, { id: "other", displayName: "Other" }] })
       modal.openSettingsModal()
-      activate(modal, "auth-profile")
+      activate(modal, "auth-profiles")
       modals.input({ name: "down" })
       modals.input({ name: "d", raw: "d" })
       await flush()
@@ -265,7 +265,7 @@ describe("useSettingsModal auth profiles", () => {
       const { modal, modals, dispatch, query } = createModal()
       query.mockRejectedValueOnce(new Error("preview unavailable"))
       modal.openSettingsModal()
-      activate(modal, "auth-profile")
+      activate(modal, "auth-profiles")
       modals.input({ name: "down" })
       modals.input({ name: "d", raw: "d" })
       await flush()
@@ -298,11 +298,18 @@ describe("useSettingsModal auth profiles", () => {
       const { modal, modals, dispatch } = createModal({ authView })
       modal.openSettingsModal()
 
-      activate(modal, "auth-profile")
+      activate(modal, "auth-profiles")
       let select = modal.settingsView()
       if (select.kind !== "single-select") throw new Error("Expected profile selector")
       expect(select.result.rows.flatMap((row) => row.kind === "option" ? [row.option.id] : [])).toEqual(["profile:create-profile", "profile:__unbound", "action:create-profile"])
 
+      modals.input({ name: "return" })
+      expect(modal.settingsView()).toMatchObject({ kind: "edit", label: "Rename Profile", current: "Create Profile" })
+      modals.input({ name: "escape" })
+      activate(modal, "auth-profile")
+      const active = modal.settingsView()
+      if (active.kind !== "single-select") throw new Error("Expected profile switcher")
+      expect(active.result.rows.map((row) => row.id)).toEqual(["profile:create-profile", "profile:__unbound"])
       modals.input({ name: "return" })
       await flush()
       expect(dispatch).toHaveBeenCalledWith({ type: "auth.profile.select", scope: { kind: "defaults" }, id: "create-profile" })

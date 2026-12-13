@@ -5,7 +5,6 @@ import { SETTING_SECTIONS } from "../../../../src/protocol/settings/setting-cata
 import { settingCatalogRows } from "../../../helpers/setting-catalog-rows.js"
 import { DEFAULT_ROLES } from "../../../../src/orchestration/config/roles.js"
 import { SHIPPED_MODULES } from "../../../../scripts/shipped-modules.js"
-import { MODULE_SETTING_GROUPS } from "../../../../src/protocol/runtime/module-protocol-types.js"
 import { DEVELOPMENT_MODULES } from "../../../../src/orchestration/development-modules.js"
 import {
   AUTH_CONTROL_COPY,
@@ -14,7 +13,6 @@ import {
   MODAL_FRAME_WIDTHS,
   SESSION_CONTROL_COPY,
   modalCopyLimit,
-  settingsGroupDescription,
   SUBSCRIPTION_SPEND_CONSENT_COPY,
 } from "../../../../src/tui/components/modal/modal-copy.js"
 import { modalHelpRows } from "../../../../src/tui/modals/model/model-modal-chrome.js"
@@ -55,8 +53,7 @@ const standardControls: AuthoredCopy[] = [
 
 const settingDescriptions: AuthoredCopy[] = [
   ...settingCatalogRows().map((row) => ["settings", row.description] as const),
-  ...SETTING_SECTIONS.flatMap((section) => section.entries.flatMap((entry) => entry.kind === "subsection" ? [["settings", entry.description] as const] : [])),
-  ...MODULE_SETTING_GROUPS.map((group) => ["settings", settingsGroupDescription(group)] as const),
+  ...SETTING_SECTIONS.map((section) => ["settings", section.description] as const),
 ]
 
 const moduleDescriptions: AuthoredCopy[] = [...SHIPPED_MODULES, ...DEVELOPMENT_MODULES].flatMap((module) => module.contributions.flatMap((contribution) =>

@@ -5,6 +5,7 @@ import { readWorkflowAgentSessionTitle } from "./workflows/agent-title.js"
 import { titleWorkflowAgentSessions } from "./workflows/migrations/workflow-agent-session-titles.js"
 import { convertWorkflowAgentSessions, workflowAgentSessionsNeedConversion } from "./workflows/migrations/workflow-agent-sessions.js"
 import { workflowsProtocol } from "../../protocol/modules/workflows.js"
+import { settingCatalogRow } from "../../protocol/settings/setting-catalog.js"
 import { moduleProtocol } from "../app-service/module-protocol-host.js"
 import { createWorkflowsProtocol, workflowBackgroundReaders, workflowProtocolServices } from "./workflows/protocol/protocol.js"
 import { invalidateSupersededQueueFacts } from "./workflows/queue-maintenance.js"
@@ -317,7 +318,7 @@ export const workflowsModule = {
     { domain: "definitions", id: "workflows", value: { kind: "workflow" } },
     // The workflow-authoring method writes files that only the workflow tool runs (ARCH-STRUCTURE-031).
     { domain: "definitions", id: "workflows-bundle", value: { kind: "bundle", root: fileURLToPath(new URL("workflows/definitions", import.meta.url)) } },
-    { domain: "settings", id: "workflows", value: { control: "workflow-mode", label: "Workflows", description: "Allow agents to launch workflows" } },
+    { domain: "settings", id: "workflows", value: { control: "workflow-mode", topic: settingCatalogRow("workflow-mode").topic, label: "Workflows", description: "Allow agents to launch workflows" } },
     { domain: "cli", id: "workflow", value: workflowNoun },
   ],
   observers: [workflowBudgetObserver, workflowContextPressureObserver],

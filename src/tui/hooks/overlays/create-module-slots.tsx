@@ -6,7 +6,7 @@ import { Log } from "../../../infra/diagnostics/log.js"
 import type { RuntimeClient } from "../../../protocol/runtime/app-service-types.js"
 import { readModuleStatusRows, sameModuleStatusScope, type ModuleStatusScope } from "../../../protocol/client/modules/module-status.js"
 import { moduleComposerStatus, moduleRows } from "../../../protocol/modules.js"
-import type { ModuleComposerStatus, ModuleRow } from "../../../protocol/protocol-module.js"
+import type { ModuleComposerStatus, ModuleRow, ModuleSettingsRow } from "../../../protocol/protocol-module.js"
 import { createLazyTuiView } from "../../components/lazy-tui-view.js"
 import type { ListModalKeyEvent } from "../../components/modal/select/modal-list-keys.js"
 import { createModalScrollController } from "../../components/modal/scroll/modal-scroll-controller.js"
@@ -45,7 +45,7 @@ export interface ModuleSlots {
   readonly composerStatus: Accessor<readonly ModuleComposerStatus[]>
   readonly introRows: Accessor<readonly ModuleRow[]>
   readonly statusRows: Accessor<readonly ModuleRow[]>
-  readonly settingsRows: Accessor<readonly ModuleRow[]>
+  readonly settingsRows: Accessor<readonly ModuleSettingsRow[]>
   readonly refreshStatus: () => void
   /** Every module strip for one session, in registry order. */
   readonly Strips: (props: { readonly sessionId: string; readonly width: Accessor<number> }) => JSX.Element

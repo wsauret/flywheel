@@ -117,7 +117,7 @@ export const experimentsModule = {
     } },
     // The experiment-charter and experiment-finalize methods run only on this module's tools (ARCH-STRUCTURE-031).
     { domain: "definitions", id: "experiments", value: { kind: "bundle", root: fileURLToPath(new URL("experiments/definitions", import.meta.url)) } },
-    { domain: "settings", id: "experiments", value: { control: "binary", group: "Tools", label: "Experiments", description: "Allow agents to run autonomous experiment loops" } },
+    { domain: "settings", id: "experiments", value: { control: "binary", topic: "Agents & workflows", shortcutRank: 190, label: "Experiments", description: "Allow agents to run autonomous experiment loops" } },
   ],
   observers: [{
     seam: "chat",

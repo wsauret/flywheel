@@ -36,7 +36,7 @@ export const computerUseModule = {
   contributions: [
     { domain: "tools", id: "computer", value: { kind: "tool", name: "computer", declaration: computer } },
     { domain: "settings", id: "computer-use", value: {
-      control: "binary", group: "Tools", label: "Computer use",
+      control: "binary", topic: "Tools & permissions", shortcutRank: 190, label: "Computer use",
       description: "Agents can control apps across projects and send\napp content and unmasked screenshots to model providers.\nChat history can retain this content.",
     } },
   ],

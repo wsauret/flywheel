@@ -1,10 +1,11 @@
+import { mixedPanelSettings } from "../../../../test-support/mixed-panel-settings.js"
 import { createComponent, createRoot } from "solid-js"
 
 import type { ChildSessionRow, SessionCatalogRow, SessionRow } from "../../../../../src/protocol/runtime/app-service-types.js"
 import type { RuntimeConnection } from "../../../../../src/protocol/client/runtime/connection.js"
 import type { StatusView } from "../../../../../src/protocol/session/status-protocol-types.js"
 import { detailView, statusView } from "../../../../../tests/helpers/runtime-views.js"
-import { fakeClient, fakeClientHost, fakePanelSettings } from "../../client-context-fixture.js"
+import { fakeClient, fakeClientHost } from "../../client-context-fixture.js"
 import { fakeRuntimeConnection } from "../../../test-support/runtime-connection-fixture.js"
 import { authView } from "../../../test-support/session-connection-fixture.js"
 import type { BuiltInCommandDescriptor } from "../../../../../src/protocol/commands/command-catalog-protocol-types.js"
@@ -95,14 +96,7 @@ export async function mountChildCommandPanel(options: {
   const prompts: PromptRequest[] = []
   const invoked: string[] = []
   const confirmations: { readonly title: string; readonly answer: (confirmed: boolean) => void }[] = []
-  const base = fakePanelSettings()
-  const settings = fakePanelSettings({ seatEfforts: [
-    { effort: "low", label: "Low", current: true, selectable: true },
-    { effort: "medium", label: "Medium", current: false, selectable: true },
-    { effort: "high", label: "High", current: false, selectable: true },
-  ], capabilities: { ...base.capabilities, modules: [
-    { id: "subagents", installed: true, effective: true, dependencies: [], setting: { control: "binary", label: "Subagents", description: "Delegate work" } },
-  ] } })
+  const settings = mixedPanelSettings()
   const client = fakeClient({
     connection,
     actions: { ...actions, applySetting: async (action) => { settingWrites.push(action); return { kind: "applied" } }, invokeCommand: (name) => { invoked.push(name) } },
@@ -113,7 +107,7 @@ export async function mountChildCommandPanel(options: {
         ...(options.builtInCommands === undefined ? {} : { builtInCommands: options.builtInCommands }),
         ...(options.settings ? {
           settings,
-          authStatus: { snapshotPosition: 1, auth: { ...authView([]), profile: { id: "personal", displayName: "Personal", source: "default", availableProfiles: [] } } },
+          authStatus: { snapshotPosition: 1, auth: { ...authView([]), profile: { id: "personal", displayName: "Personal", source: "default", availableProfiles: [{ id: "personal", displayName: "Personal" }] } } },
           update: { revision: 1, autoInstall: { persisted: true, forcedOff: false, effective: true }, status: { kind: "installed", version: "1.0.0" } },
         } : {}),
         ...(options.background === undefined ? {} : {

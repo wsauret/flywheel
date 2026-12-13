@@ -52,10 +52,10 @@ describe("Remote composer presence", () => {
     expect(remoteProtocol.composer.status(unanswered({ ...paired, connection: "off" }))).toEqual([])
   })
 
-  it("gives every client's Settings one Remote access row, named as its command, that opens the surface", () => {
+  it("distinguishes the pairing destination from the remote access switch in Settings", () => {
     expect(moduleRows("settings", read(undefined), ["remote"], [remoteProtocol])).toEqual([])
     expect(moduleRows("settings", read(paired), ["remote"], [remoteProtocol])).toEqual([
-      { id: "remote", label: REMOTE_COMMAND_NAME, value: "1 paired", hint: "Pair devices and manage access to this machine", action },
+      { id: "remote", topic: "Remote devices", label: `${REMOTE_COMMAND_NAME} pairing`, value: "1 paired", hint: "Pair devices and manage access to this machine", action },
     ])
   })
 

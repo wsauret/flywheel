@@ -12,8 +12,6 @@ import { configView, modulesView } from "../../../tests/helpers/runtime-views.js
 import { authView } from "../test-support/session-connection-fixture.js"
 import { runtimeQuery } from "../../../tests/helpers/runtime-dispatch.js"
 
-const binary = { control: "binary", label: "Switch", description: "A switch" } as const
-
 function connection(modules: readonly ModuleProtocolRow[], idleCompaction = true, autoDeleteSessionDays = 0): Pick<RuntimeConnection, "query"> {
   const capabilities = { ...modulesView(), modules }
   const config = configView({ idleCompaction, autoDeleteSessionDays, proactiveCompactionThreshold: 80 })
@@ -27,9 +25,9 @@ function connection(modules: readonly ModuleProtocolRow[], idleCompaction = true
 
 test("the capability count reads only the installed modules that have a switch", async () => {
   const settings = await readWorkspaceSettings(connection([
-    { id: "bash", installed: true, effective: true, dependencies: [], setting: binary },
-    { id: "skills", installed: true, effective: false, dependencies: [], setting: binary },
-    { id: "workflows", installed: true, effective: true, dependencies: [], setting: { control: "workflow-mode", label: "Workflows", description: "Workflows" } },
+    { id: "bash", installed: true, effective: true, dependencies: [], setting: { control: "binary", topic: "Tools & permissions", shortcutRank: 190, label: "Bash", description: "Run shell commands" } },
+    { id: "skills", installed: true, effective: false, dependencies: [], setting: { control: "binary", topic: "Agents & workflows", shortcutRank: 160, label: "Skills", description: "Use skills" } },
+    { id: "workflows", installed: true, effective: true, dependencies: [], setting: { control: "workflow-mode", topic: "Agents & workflows", label: "Workflows", description: "Workflows" } },
     { id: "development", installed: false, effective: false, dependencies: [] },
   ]))
   assert.equal(settings.capabilitiesOn, 2)

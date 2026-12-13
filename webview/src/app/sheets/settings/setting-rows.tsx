@@ -1,5 +1,5 @@
 import { Key } from "@solid-primitives/keyed"
-import { createSignal, Show, type JSX } from "solid-js"
+import { createMemo, createSignal, Show, type Accessor, type JSX } from "solid-js"
 
 import type { AuthProviderStatus } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import { formatModuleNumberList, parseModuleNumberList } from "../../../../../src/protocol/client/modules/module-number-list.js"
@@ -8,12 +8,14 @@ import { gitAiAttributionReading } from "../../../../../src/protocol/client/git-
 import { moduleUnavailableReason } from "../../../../../src/protocol/client/capabilities.js"
 import { autoInstallCopy, persistentProcessesCopy } from "../../../../../src/protocol/client/runtime/copy/runtime-policy-copy.js"
 import { describeUpdateStatus } from "../../../../../src/protocol/client/runtime/copy/update-status-copy.js"
-import { MODULE_SETTING_GROUPS, type ModuleConfigSettingControl, type ModuleProtocolRow, type RuntimeModulesView } from "../../../../../src/protocol/runtime/module-protocol-types.js"
-import { renderSettingEntries, SETTING_SECTIONS, settingCatalogRow, settingGroupHead, shownOn, type InPlaceSettingRowId, type SettingCatalogEntry, type SettingEntryIdOn, type SettingRenderers, type SettingRowId, type SettingScope } from "../../../../../src/protocol/settings/setting-catalog.js"
+import type { ModuleProtocolRow, RuntimeModulesView } from "../../../../../src/protocol/runtime/module-protocol-types.js"
+import type { ModuleSettingsRow } from "../../../../../src/protocol/protocol-module.js"
+import { renderSettingEntries, settingCatalogRow, settingSections, settingShortcuts, type InPlaceSettingRowId, type SettingCatalogEntry, type SettingEntryIdOn, type SettingRenderers, type SettingRowId, type SettingScope } from "../../../../../src/protocol/settings/setting-catalog.js"
 import { WRITE_SYNTAX_THEME_OPTIONS } from "../../../../../src/protocol/settings/write-syntax-theme.js"
-import { moduleRows } from "../../../../../src/protocol/modules.js"
+import { moduleRows, PROTOCOL_MODULE_DOMAINS } from "../../../../../src/protocol/modules.js"
 import { pageDomainReader } from "../../../client/domains/module-domain-views.js"
 import { moduleMenuRows } from "../commands/module-menu-rows.js"
+import type { WebMenuRows } from "../../../web-module.js"
 import type { PanelModuleSetting, PanelProviderSetting, PanelSettings } from "../../../client/session-settings.js"
 import { desktopPermissionDetail, desktopSwitchOn, isDesktopNotificationsSetting } from "../../../client/notifications/desktop-notifier.js"
 import { moduleSettingId, parseProviderSetting, providerSettingId, settingKeys, settingRowKey, settingTarget, validCompactionThreshold, type InlineSettingAction, type SettingId, type SettingOutcome } from "../../../client/settings-actions.js"
@@ -142,7 +144,7 @@ interface FieldShown extends InPlaceShown {
  *  control never changes; what it shows does. Settings draws the row from
  *  this, and a command surface steers the same values and writes with its
  *  own keys (PI-INTERACTION-081). */
-export type InPlaceRowModel =
+type InPlaceRowModel =
   | { readonly kind: "switch"; readonly read: () => SwitchShown }
   | { readonly kind: "choice"; readonly read: () => ChoiceShown }
   | { readonly kind: "cycle"; readonly read: () => CycleShown }
@@ -181,17 +183,16 @@ function InPlaceSettingView(props: { readonly row: InPlaceRowModel }) {
 /** One module's switch. An invalid selection disables every switch, and the
  *  surface states that error once at its top: only a complete replacement,
  *  such as a preset, repairs it. */
-function moduleSwitchModel(client: ClientContextValue, view: () => RuntimeModulesView, module: () => ModuleProtocolRow, mark: () => string | undefined): InPlaceRowModel {
+function moduleSwitchModel(client: ClientContextValue, view: () => RuntimeModulesView, module: () => ModuleProtocolRow): InPlaceRowModel {
   return { kind: "switch", read: () => {
     const { id, setting } = module()
     const reason = moduleUnavailableReason(view(), module())
     const on = view().moduleIds.includes(id)
-    const provider = setting?.group === undefined || setting.providerId === undefined || !on
+    const provider = setting?.providerId === undefined || !on
       ? undefined
       : providerState(client.state().authStatus?.auth.providers.find((candidate) => candidate.providerId === setting.providerId))
     return {
       label: setting?.label ?? id,
-      mark: mark(),
       detail: [setting?.description, provider].filter((part): part is string => part !== undefined).join(" · "),
       problem: reason,
       working: client.actions.working(settingRowKey(`module:${id}`)),
@@ -209,38 +210,52 @@ function moduleSwitchModel(client: ClientContextValue, view: () => RuntimeModule
   } }
 }
 
-export function ModuleSwitchRow(props: {
-  readonly client: ClientContextValue
-  readonly view: RuntimeModulesView
-  readonly module: ModuleProtocolRow
-  /** What the switch applies to, from the scope of the catalog slot that shows it. */
-  readonly mark?: string | undefined
-}) {
-  const row = moduleSwitchModel(props.client, () => props.view, () => props.module, () => props.mark)
-  return <InPlaceSettingView row={row} />
-}
-
 /** The configuration's own name for a module setting, as the runtime reports problems under it. */
-const moduleConfigId = (setting: PanelModuleSetting | ModuleConfigSettingControl) => ("section" in setting ? `${setting.section}.${setting.key}` : setting.setting)
+const moduleConfigId = (setting: PanelModuleSetting) => ("section" in setting ? `${setting.section}.${setting.key}` : setting.setting)
 
-/** The modules with a switch in `group`, or in no group, in the runtime's order. */
-const switchModules = (view: RuntimeModulesView, group: string | undefined) => view.modules.filter((module) => module.setting?.control === "binary" && module.setting.group === group)
-
-/** Every catalog entry the browser shows, rendered for the settings in `current`. */
-export function browserSettingRenderers(client: ClientContextValue, state: SettingRowState, current: () => PanelSettings): SettingRenderers<"browser", JSX.Element> {
-  return browserSettingParts(client, state, current).renderers
+function settingConfigId(row: ReturnType<typeof settingCatalogRow>): string | undefined {
+  return "setting" in row ? row.setting : undefined
 }
 
-/** The renderer table, and the rows of the slot families it renders, which a
- *  command surface also lists one by one. */
+type BrowserEntry = SettingCatalogEntry<ModuleSettingsRow | WebMenuRows["settings"]>
+
+/** Join each declaration to the value that this publication supplies. The
+ *  keyed item keeps its last value during disposal, when a field commits. */
+function bindSetting(entry: BrowserEntry, current: PanelSettings) {
+  switch (entry.kind) {
+    case "row":
+    case "switch":
+      return entry
+    case "link":
+      return "run" in entry.link
+        ? { kind: "host" as const, id: entry.id, link: entry.link }
+        : { kind: "protocol" as const, id: entry.id, link: entry.link }
+    case "config": {
+      const setting = current.moduleSettings.find((candidate) => moduleSettingId(candidate) === entry.id)
+      return setting && { ...entry, setting }
+    }
+    case "provider": {
+      const setting = current.providerSettings.find((candidate) => providerSettingId(candidate) === entry.id)
+      return setting && { ...entry, setting, profileId: current.profileId }
+    }
+  }
+}
+
+type BoundSetting = NonNullable<ReturnType<typeof bindSetting>>
+
+/** The catalog id fixes the kind for the lifetime of the keyed accessor. */
+function hasKind<K extends BoundSetting["kind"]>(item: Accessor<BoundSetting>, kind: K): item is Accessor<Extract<BoundSetting, { kind: K }>> {
+  return item().kind === kind
+}
+
+/** The same controls, writes and readings serve the sheet and the slash panel. */
 function browserSettingParts(client: ClientContextValue, state: SettingRowState, current: () => PanelSettings) {
   const named = (id: SettingRowId) => settingCatalogRow(id)
-  const subsection = (entry: { readonly label: string }, children: () => readonly JSX.Element[]) => [<div class="sheet-subsection">{entry.label}</div>, ...children()]
   const profile = () => client.state().authStatus?.auth.profile
   /** The mark of a row of `scope`, naming the profile whose settings this surface edits. */
   const mark = (scope: SettingScope) => settingScopeMark(scope, current().profile.displayName)
 
-  /** One module's configuration row, under the module's switch. */
+  /** One module's configuration row. */
   const moduleSettingModel = (setting: () => PanelModuleSetting, scope: SettingScope): InPlaceRowModel => {
     const row = moduleSettingId(setting())
     const shown = (): InPlaceShown => {
@@ -280,9 +295,8 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
     }) }
   }
   /** One provider module's numeric setting, for the profile it was read for. */
-  const providerSettingModel = (setting: () => PanelProviderSetting, scope: SettingScope): InPlaceRowModel => {
+  const providerSettingModel = (setting: () => PanelProviderSetting, scope: SettingScope, profileId: string): InPlaceRowModel => {
     const row = providerSettingId(setting())
-    const { profileId } = current()
     const asTyped = (draft: string) => (draft === "off" ? String(setting().off) : draft)
     return { kind: "field", read: () => ({
       label: setting().label,
@@ -296,26 +310,13 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
       commit: (draft) => { const parsed = parseProviderSetting(asTyped(draft), setting()); if ("value" in parsed) return state.apply({ kind: "set-provider-setting", profileId, setting: setting(), value: parsed.value }) },
     }) }
   }
-  /** The configuration rows a module shows while it is on. */
-  const moduleConfigSettings = (module: ModuleProtocolRow) => {
-    const configIds = new Set((module.effective ? module.configSettings ?? [] : []).filter((control) => shownOn(control, "browser")).map(moduleConfigId))
-    return current().moduleSettings.filter((setting) => configIds.has(moduleConfigId(setting)))
-  }
-  /** A module's switch, then its configuration rows while it is on, all of the scope of the slot that shows them. */
-  const moduleBlock = (scope: SettingScope) => (module: () => ModuleProtocolRow) => (
-    <>
-      <ModuleSwitchRow client={client} view={current().capabilities} module={module()} mark={mark(scope)} />
-      <Key each={moduleConfigSettings(module())} by={moduleSettingId}>{(setting) => { const row = moduleSettingModel(setting, scope); return <InPlaceSettingView row={row} /> }}</Key>
-    </>
-  )
-  const groups = () => MODULE_SETTING_GROUPS.filter((group) => switchModules(current().capabilities, group).length > 0)
 
   /** The name, detail, problem, and working state of catalog row `id`, whose writes run under `row`. */
-  const shownFor = (id: SettingRowId, row: SettingId, configId?: string, detail?: string): InPlaceShown => ({
+  const shownFor = (id: SettingRowId, row: SettingId, detail?: string): InPlaceShown => ({
     label: named(id).label,
     mark: mark(named(id).scope),
     detail: detail ?? named(id).description,
-    problem: state.problem(row, configId),
+    problem: state.problem(row, settingConfigId(named(id))),
     working: state.busy(row),
   })
   const choice = (value: string, label: string, action: InlineSettingAction): ChoiceOption => ({ value, label, writing: state.writing(action), select: () => { void state.apply(action) } })
@@ -328,32 +329,35 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
       const option = (id: string, label: string) => choice(id, label, { kind: "set-project-profile", profileId: id === "" ? undefined : id })
       return { ...shownFor("project-profile", "project-profile"), value: shown?.projectBinding ?? "", options: [option("", "None"), ...(shown?.availableProfiles ?? []).map((available) => option(available.id, available.displayName))] }
     } },
-    "show-build": { kind: "switch", read: () => ({ ...shownFor("show-build", "show-build", "showBuild"), on: current().showBuild, disabled: false, set: (on) => { void state.apply({ kind: "set-show-build", on }) } }) },
-    "git-ai-attribution": { kind: "switch", read: () => ({
-      ...shownFor("git-ai-attribution", "git-attribution", "gitAiAttribution"),
-      problem: state.problem("git-attribution", "gitAiAttribution") ?? (current().gitAiAttribution ? gitAiAttributionReading(client.state().gitAiAttribution) : undefined),
-      on: current().gitAiAttribution,
-      disabled: false,
-      set: (on) => { void state.apply({ kind: "set-git-ai-attribution", on }) },
-    }) },
-    "allow-training-routes": { kind: "switch", read: () => ({ ...shownFor("allow-training-routes", "training-routes", "allowTrainingRoutes"), on: current().allowTrainingRoutes, disabled: false, set: (on) => { void state.apply({ kind: "set-allow-training-routes", on }) } }) },
-    "show-thinking": { kind: "switch", read: () => ({ ...shownFor("show-thinking", "thinking", "showThinking"), on: current().showThinking, disabled: false, set: (on) => { void state.apply({ kind: "set-show-thinking", on }) } }) },
-    "write-syntax-theme": { kind: "choice", read: () => ({ ...shownFor("write-syntax-theme", "write-syntax-theme", "writeSyntaxTheme"), value: current().writeSyntaxTheme, options: WRITE_SYNTAX_THEME_OPTIONS.map(({ value, label }) => choice(value, label, { kind: "set-write-syntax-theme", theme: value })) }) },
-    "diff-colors": { kind: "choice", read: () => ({ ...shownFor("diff-colors", "diff-colors", "diffColors"), value: current().diffColors, options: [choice("theme", "Theme", { kind: "set-diff-colors", mode: "theme" }), choice("standard", "Standard", { kind: "set-diff-colors", mode: "standard" })] }) },
+    "show-build": { kind: "switch", read: () => ({ ...shownFor("show-build", "show-build"), on: current().showBuild, disabled: false, set: (on) => { void state.apply({ kind: "set-show-build", on }) } }) },
+    "git-ai-attribution": { kind: "switch", read: () => {
+      const shown = shownFor("git-ai-attribution", "git-attribution")
+      return {
+        ...shown,
+        problem: shown.problem ?? (current().gitAiAttribution ? gitAiAttributionReading(client.state().gitAiAttribution) : undefined),
+        on: current().gitAiAttribution,
+        disabled: false,
+        set: (on) => { void state.apply({ kind: "set-git-ai-attribution", on }) },
+      }
+    } },
+    "allow-training-routes": { kind: "switch", read: () => ({ ...shownFor("allow-training-routes", "training-routes"), on: current().allowTrainingRoutes, disabled: false, set: (on) => { void state.apply({ kind: "set-allow-training-routes", on }) } }) },
+    "show-thinking": { kind: "switch", read: () => ({ ...shownFor("show-thinking", "thinking"), on: current().showThinking, disabled: false, set: (on) => { void state.apply({ kind: "set-show-thinking", on }) } }) },
+    "write-syntax-theme": { kind: "choice", read: () => ({ ...shownFor("write-syntax-theme", "write-syntax-theme"), value: current().writeSyntaxTheme, options: WRITE_SYNTAX_THEME_OPTIONS.map(({ value, label }) => choice(value, label, { kind: "set-write-syntax-theme", theme: value })) }) },
+    "diff-colors": { kind: "choice", read: () => ({ ...shownFor("diff-colors", "diff-colors"), value: current().diffColors, options: [choice("theme", "Theme", { kind: "set-diff-colors", mode: "theme" }), choice("standard", "Standard", { kind: "set-diff-colors", mode: "standard" })] }) },
     "auto-install": { kind: "switch", read: () => {
       const autoInstall = client.state().update?.autoInstall
-      return { ...shownFor("auto-install", "updates", "autoInstall", autoInstall === undefined ? undefined : autoInstallCopy(autoInstall).override), on: autoInstall?.persisted ?? false, disabled: false, set: () => { void state.apply({ kind: "toggle-auto-install" }) } }
+      return { ...shownFor("auto-install", "updates", autoInstall === undefined ? undefined : autoInstallCopy(autoInstall).override), on: autoInstall?.persisted ?? false, disabled: false, set: () => { void state.apply({ kind: "toggle-auto-install" }) } }
     } },
     "proactive-compaction-threshold": { kind: "field", read: () => ({
-      ...shownFor("proactive-compaction-threshold", "compaction", "proactiveCompactionThreshold"),
+      ...shownFor("proactive-compaction-threshold", "compaction"),
       text: compactionText(current().compactionThreshold),
       numeric: true,
       validate: (draft) => (draft.trim() === "off" || validCompactionThreshold(parseTokens(draft)) ? undefined : "0, off, or a whole number of at least 50,000."),
       commit: (draft) => state.apply({ kind: "set-compaction-threshold", tokens: draft.trim() === "off" ? 0 : parseTokens(draft) }),
     }) },
-    "idle-compaction": { kind: "switch", read: () => ({ ...shownFor("idle-compaction", "idle-compaction", "idleCompaction"), on: current().idleCompaction, disabled: false, set: (on) => { void state.apply({ kind: "set-idle-compaction", on }) } }) },
+    "idle-compaction": { kind: "switch", read: () => ({ ...shownFor("idle-compaction", "idle-compaction"), on: current().idleCompaction, disabled: false, set: (on) => { void state.apply({ kind: "set-idle-compaction", on }) } }) },
     "auto-delete-session-days": { kind: "field", read: () => ({
-      ...shownFor("auto-delete-session-days", "auto-delete-session-days", "autoDeleteSessionDays"),
+      ...shownFor("auto-delete-session-days", "auto-delete-session-days"),
       text: formatAutoDeleteSessionDays(current().autoDeleteSessionDays),
       numeric: true,
       validate: (draft) => { const parsed = parseAutoDeleteSessionDays(draft); return "problem" in parsed ? parsed.problem : undefined },
@@ -367,63 +371,38 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
     }) },
     "workflow-mode": { kind: "choice", read: () => ({ ...shownFor("workflow-mode", "workflow-mode"), value: current().workflowMode, options: WORKFLOWS_MODE_OPTIONS.map(({ value, label }) => choice(value, label, { kind: "set-workflow-mode", mode: value })) }) },
     "allow-persistent-processes": { kind: "switch", read: () => ({
-      ...shownFor("allow-persistent-processes", "persistent", "allowPersistentProcesses", persistentProcessesCopy(current().persistentProcesses).override),
+      ...shownFor("allow-persistent-processes", "persistent", persistentProcessesCopy(current().persistentProcesses).override),
       on: current().persistentProcesses.persisted,
       disabled: false,
       set: () => { void state.apply({ kind: "toggle-persistent-processes" }) },
     }) },
-    "shell-write-guard": { kind: "switch", read: () => ({ ...shownFor("shell-write-guard", "shell-write-guard", "shellWriteGuard"), on: current().shellWriteGuard, disabled: false, set: (on) => { void state.apply({ kind: "set-shell-write-guard", on }) } }) },
-    "web-search-provider": { kind: "choice", read: () => ({ ...shownFor("web-search-provider", "web-search", "webSearchProvider"), value: current().webSearchProvider, options: [choice("chatgpt", "ChatGPT", { kind: "set-web-search", provider: "chatgpt" }), choice("exa", "Exa", { kind: "set-web-search", provider: "exa" })] }) },
+    "shell-write-guard": { kind: "switch", read: () => ({ ...shownFor("shell-write-guard", "shell-write-guard"), on: current().shellWriteGuard, disabled: false, set: (on) => { void state.apply({ kind: "set-shell-write-guard", on }) } }) },
+    "web-search-provider": { kind: "choice", read: () => ({ ...shownFor("web-search-provider", "web-search"), value: current().webSearchProvider, options: [choice("chatgpt", "ChatGPT", { kind: "set-web-search", provider: "chatgpt" }), choice("exa", "Exa", { kind: "set-web-search", provider: "exa" })] }) },
   } satisfies { readonly [K in BrowserInPlaceRowId]: InPlaceRowModel }
   const inPlace = (id: BrowserInPlaceRowId) => () => [<InPlaceSettingView row={models[id]} />]
 
   const renderers: SettingRenderers<"browser", JSX.Element> = {
     "auth-profile": inPlace("auth-profile"),
-    "project-profile": () => [<Show when={profile()}><InPlaceSettingView row={models["project-profile"]} /></Show>],
+    "project-profile": inPlace("project-profile"),
     "show-build": inPlace("show-build"),
     "git-ai-attribution": inPlace("git-ai-attribution"),
-    models: () => [<SheetRow label={named("models").label} mark={mark(named("models").scope)} detail={named("models").description} {...(current().seatModel === undefined ? {} : { value: current().seatModel })} onClick={() => client.openSheet("models")} />],
+    models: () => [<SheetRow label={named("models").label} mark={mark(named("models").scope)} detail={named("models").description} value={current().seatModel} onClick={() => client.openSheet("models")} />],
     authentication: () => [<SheetRow label={named("authentication").label} mark={mark(named("authentication").scope)} detail={named("authentication").description} onClick={() => client.openSheet("providers")} />],
     "auth-profiles": () => [<SheetRow label={named("auth-profiles").label} mark={mark(named("auth-profiles").scope)} detail={named("auth-profiles").description} value={current().profile.displayName} onClick={() => client.openSheet("profiles")} />],
     "allow-training-routes": inPlace("allow-training-routes"),
-    "provider-settings": (entry) => [
-      <Key each={current().providerSettings} by={(setting) => JSON.stringify([current().profileId, providerSettingId(setting)])}>{(setting) => { const row = providerSettingModel(setting, entry.scope); return <InPlaceSettingView row={row} /> }}</Key>,
-    ],
     status: () => [<SheetRow label={named("status").label} mark={mark(named("status").scope)} detail={named("status").description} value={describeUpdateStatus(client.state().update?.status)} onClick={() => client.openSheet("status")} />],
-    "client-modules": (entry) => [
-      <Key each={moduleRows("settings", pageDomainReader(client.state), current().moduleIds)} by="id">
-        {(row) => <ModuleRowView row={row()} mark={mark(entry.scope)} onAction={(action) => { if (action.kind === "command") client.actions.invokeCommand(action.id); else client.openSurface(action.id) }} />}
-      </Key>,
-      // This host's own rows, such as the phone's paired machines.
-      <Key each={moduleMenuRows(client, "settings")} by="id">{(row) => <SheetRow label={row().label} mark={mark(entry.scope)} detail={row().description} value={row().value} working={row().working} onClick={row().run} />}</Key>,
-    ],
-    appearance: subsection,
     "show-thinking": inPlace("show-thinking"),
     "write-syntax-theme": inPlace("write-syntax-theme"),
     "diff-colors": inPlace("diff-colors"),
-    maintenance: subsection,
-    "auto-install": () => [<Show when={client.state().update?.autoInstall}><InPlaceSettingView row={models["auto-install"]} /></Show>],
+    "auto-install": inPlace("auto-install"),
     "proactive-compaction-threshold": inPlace("proactive-compaction-threshold"),
     "idle-compaction": inPlace("idle-compaction"),
     "auto-delete-session-days": inPlace("auto-delete-session-days"),
     "capability-preset": inPlace("capability-preset"),
     "workflow-mode": inPlace("workflow-mode"),
-    "agent-capabilities": subsection,
-    "agent-capability-modules": (entry) => [<Key each={switchModules(current().capabilities, undefined)} by={(module) => module.id}>{moduleBlock(entry.scope)}</Key>],
     "allow-persistent-processes": inPlace("allow-persistent-processes"),
     "shell-write-guard": inPlace("shell-write-guard"),
     "web-search-provider": inPlace("web-search-provider"),
-    "capability-groups": (entry) => [
-      <Key each={groups()} by={(group) => group}>
-        {(group) => (
-          <>
-            <div class="sheet-subsection">{group()}</div>
-            {renderSettingEntries("browser", settingGroupHead(group()), renderers)}
-            <Key each={switchModules(current().capabilities, group())} by={(module) => module.id}>{moduleBlock(entry.scope)}</Key>
-          </>
-        )}
-      </Key>,
-    ],
     sessions: () => [<SheetRow label={named("sessions").label} mark={mark(named("sessions").scope)} detail={named("sessions").description} value={`${client.state().sessions.length}`} onClick={() => client.openSheet("sessions")} />],
     "reset-defaults": () => [
       <SheetRow label={named("reset-defaults").label} mark={mark(named("reset-defaults").scope)} detail={named("reset-defaults").description} tone="warn" onClick={() => {
@@ -437,22 +416,79 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
       <Show when={state.problem("reset")}>{(message) => <div class="sheet-problem">{message()}</div>}</Show>,
     ],
   }
-  /** Whether the renderer above shows nothing for `id` yet, because the runtime has not published what it edits. */
+  /** Both menus wait for the runtime to publish the value a row edits. */
+  const hasProfile = createMemo(() => profile() !== undefined)
+  const hasUpdates = createMemo(() => client.state().update?.autoInstall !== undefined)
   const awaitsRuntime = (id: SettingRowId): boolean =>
-    (id === "project-profile" && profile() === undefined) || (id === "auto-install" && client.state().update?.autoInstall === undefined)
-  return { renderers, models, awaitsRuntime, groups, moduleConfigSettings, moduleSettingModel, providerSettingModel, mark }
+    (id === "project-profile" && !hasProfile()) || (id === "auto-install" && !hasUpdates())
+  const moduleModel = (item: Accessor<BoundSetting>) => {
+    if (hasKind(item, "switch")) return moduleSwitchModel(client, () => current().capabilities, () => item().module)
+    if (hasKind(item, "config")) return moduleSettingModel(() => item().setting, item().scope)
+    if (hasKind(item, "provider")) return providerSettingModel(() => item().setting, item().scope, item().profileId)
+    return undefined
+  }
+  return { renderers, models, awaitsRuntime, moduleModel }
 }
 
-/** The id of every catalog row the browser shows. */
-export type BrowserSettingRowId = Extract<SettingEntryIdOn<"browser">, SettingRowId>
-
 /** The id of every catalog row the browser changes in place. */
-type BrowserInPlaceRowId = Extract<BrowserSettingRowId, InPlaceSettingRowId>
+type BrowserInPlaceRowId = Extract<SettingEntryIdOn<"browser">, InPlaceSettingRowId>
 
-/** One catalog row, by id, with the same write path, working state, and
- *  refusal as Settings. A command surface lists rows through this. */
-export function SettingCatalogRowView(props: { readonly client: ClientContextValue; readonly state: SettingRowState; readonly current: () => PanelSettings; readonly id: BrowserSettingRowId }) {
-  return <>{renderSettingEntries("browser", [settingCatalogRow(props.id)], browserSettingRenderers(props.client, props.state, props.current))}</>
+/** Capabilities shows the switch subset of Settings, in the same task order. */
+export function SettingTopics(props: { readonly client: ClientContextValue; readonly current: Accessor<PanelSettings>; readonly capabilitiesOnly?: boolean }) {
+  const { client, current } = props
+  const parts = browserSettingParts(client, createSettingRowState(client), current)
+  // A frame rebuilds the domain map even when only the transcript changed.
+  const modules = createMemo(() => client.state().modules, undefined, {
+    equals: (before, after) => PROTOCOL_MODULE_DOMAINS.every(({ domain }) => before[domain] === after[domain]),
+  })
+  const health = createMemo(() => client.state().health, undefined, { equals: (before, after) => before.kind === after.kind })
+  const read = pageDomainReader(() => ({ modules: modules(), health: health() }))
+  const moduleIds = createMemo(() => current().moduleIds)
+  const declarations = createMemo(() => current().capabilities.modules)
+  const layout = createMemo(() => {
+    const links = props.capabilitiesOnly ? [] : [
+      ...moduleRows("settings", read, moduleIds()),
+      ...moduleMenuRows(client, "settings", moduleIds()),
+    ]
+    return settingSections("browser", declarations(), links)
+  })
+  const sections = createMemo(() => {
+    const settings = current()
+    return layout().map(({ title, entries }) => ({
+      title,
+      entries: entries.flatMap((entry) => {
+        if (props.capabilitiesOnly && entry.kind !== "switch" && entry.id !== "workflow-mode" && entry.id !== "capability-preset") return []
+        if (entry.kind === "row" && parts.awaitsRuntime(entry.id)) return []
+        const item = bindSetting(entry, settings)
+        return item ? [item] : []
+      }),
+    })).filter((section) => section.entries.length > 0)
+  })
+  const hasWarning = (entries: readonly BoundSetting[]) => entries.some((entry) => {
+    const id = entry.kind === "config" ? moduleConfigId(entry.setting)
+      : entry.kind === "row" ? settingConfigId(entry) : undefined
+    return id !== undefined && current().problems.some((problem) => problem.settingId === id)
+  })
+  const render = (item: Accessor<BoundSetting>) => {
+    if (hasKind(item, "row")) return [...renderSettingEntries("browser", [item()], parts.renderers)]
+    if (hasKind(item, "host")) return <SheetRow label={item().link.label} detail={item().link.description} value={item().link.value} working={item().link.working} onClick={item().link.run} />
+    if (hasKind(item, "protocol")) return <ModuleRowView row={item().link} onAction={(action) => { if (action.kind === "command") client.actions.invokeCommand(action.id); else client.openSurface(action.id) }} />
+    const model = parts.moduleModel(item)
+    return model && <InPlaceSettingView row={model} />
+  }
+  return (
+    <>
+      <Show when={current().capabilities.error}>{(problem) => <div class="sheet-problem">{problem()}</div>}</Show>
+      <Key each={sections()} by="title">
+        {(section) => (
+          <>
+            <div class={hasWarning(section().entries) ? "sheet-section tone-warn" : "sheet-section"}>{section().title}</div>
+            <Key each={section().entries} by={(item) => item.kind === "provider" ? JSON.stringify([item.profileId, item.id]) : item.id}>{render}</Key>
+          </>
+        )}
+      </Key>
+    </>
+  )
 }
 
 /** One row that changes its value in place, as a command surface lists it. */
@@ -461,33 +497,16 @@ export interface InPlaceSettingRow {
   readonly model: InPlaceRowModel
 }
 
-/** Every row of the setting catalog that changes one value in place and that
- *  the browser shows, in catalog order: the catalog's own switch, choice, and
- *  number rows, each provider setting at its slot, and each module's switch
- *  and configuration rows at its module's place. A command surface lists
- *  these with the same values, writes, working state, and refusal as Settings
- *  (PI-INTERACTION-081). The accessor is reactive. */
+/** Every available in-place setting in the command panel's shortcut order. */
 export function createInPlaceSettingRows(client: ClientContextValue, state: SettingRowState, current: () => PanelSettings): () => readonly InPlaceSettingRow[] {
   const parts = browserSettingParts(client, state, current)
-  const changesInPlace = (id: SettingRowId): id is BrowserInPlaceRowId => Object.hasOwn(parts.models, id)
-  // Each module's own switch, then its configuration rows, as Settings lists them.
-  const moduleInPlaceRows = (group: string | undefined, scope: SettingScope): readonly InPlaceSettingRow[] => switchModules(current().capabilities, group)
-    .flatMap((module) => [
-      { id: `module-switch:${module.id}`, model: moduleSwitchModel(client, () => current().capabilities, () => module, () => parts.mark(scope)) },
-      ...parts.moduleConfigSettings(module).map((setting) => ({ id: moduleSettingId(setting), model: parts.moduleSettingModel(() => setting, scope) })),
-    ])
-  const rowsOf = (entry: SettingCatalogEntry): readonly InPlaceSettingRow[] => {
-    switch (entry.kind) {
-      case "subsection": return entry.entries.flatMap(rowsOf)
-      case "row": return changesInPlace(entry.id) && !parts.awaitsRuntime(entry.id) ? [{ id: entry.id, model: parts.models[entry.id] }] : []
-      case "slot":
-        switch (entry.id) {
-          case "provider-settings": return current().providerSettings.map((setting) => ({ id: providerSettingId(setting), model: parts.providerSettingModel(() => setting, entry.scope) }))
-          case "client-modules": return []
-          case "agent-capability-modules": return moduleInPlaceRows(undefined, entry.scope)
-          case "capability-groups": return parts.groups().flatMap((group) => [...settingGroupHead(group).flatMap(rowsOf), ...moduleInPlaceRows(group, entry.scope)])
-        }
-    }
+  return () => {
+    const settings = current()
+    return settingShortcuts(settings.capabilities.modules).flatMap((entry): InPlaceSettingRow[] => {
+      if (entry.kind === "row") return parts.awaitsRuntime(entry.id) ? [] : [{ id: entry.id, model: parts.models[entry.id] }]
+      const item = bindSetting(entry, settings)
+      const model = item && parts.moduleModel(() => item)
+      return model ? [{ id: entry.id, model }] : []
+    })
   }
-  return () => SETTING_SECTIONS.flatMap((section) => section.entries.flatMap(rowsOf))
 }

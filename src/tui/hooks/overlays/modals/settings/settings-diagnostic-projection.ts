@@ -11,28 +11,8 @@ export function annotateConfigDiagnostic(
   diagnostics: readonly RuntimeConfigDiagnostic[],
   status: RuntimeConfigStatusView,
 ): SettingsRow {
-  if (row.kind === "separator") return row
   const diagnostic = diagnostics.find((candidate) => settingRowId({ id: candidate.settingId }) === row.id)
   return diagnostic === undefined ? row : { ...row, warning: configProblemText(diagnostic.reason, status) }
-}
-
-/** The reason a group carries for the setting inside it. */
-const GROUP_PROBLEM = "A setting in this group has a configuration problem."
-
-function groupContainsDiagnostic(row: SettingsRow, diagnosticRowIds: ReadonlySet<string>): boolean {
-  if (row.kind === "separator") return false
-  if (diagnosticRowIds.has(row.id)) return true
-  return (row.kind === "group" || row.kind === "disclosure") && row.rows().some((child) => groupContainsDiagnostic(child, diagnosticRowIds))
-}
-
-export function annotateConfigDiagnosticGroup(
-  row: SettingsRow,
-  diagnostics: readonly RuntimeConfigDiagnostic[],
-): SettingsRow {
-  if (row.kind !== "group" && row.kind !== "disclosure") return row
-  const diagnosticRowIds = new Set(diagnostics.map((diagnostic) => settingRowId({ id: diagnostic.settingId })))
-  if (!row.rows().some((child) => groupContainsDiagnostic(child, diagnosticRowIds))) return row
-  return { ...row, warning: GROUP_PROBLEM }
 }
 
 interface WriteRefusal { readonly revision: number | undefined; readonly message: string }
@@ -48,7 +28,6 @@ export function createWriteRefusals(revision: Accessor<number | undefined>) {
       setRefusals((current) => new Map(current).set(rowId, { revision: revision(), message: `Not saved: ${message}` }))
     },
     annotate(row: SettingsRow): SettingsRow {
-      if (row.kind === "separator") return row
       const refusal = refusals().get(row.id)
       return refusal === undefined || refusal.revision !== revision() ? row : { ...row, warning: refusal.message }
     },

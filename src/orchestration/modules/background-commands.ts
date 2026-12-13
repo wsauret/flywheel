@@ -8,6 +8,6 @@ export const backgroundCommandsModule = {
   producesBackgroundWork: true,
   contributions: [
     { domain: "shellOperations", id: "background", value: { background: true } },
-    { domain: "settings", id: "background-commands", value: { control: "binary", label: "Background Commands", description: "Allow commands and tasks to continue in the background" } },
+    { domain: "settings", id: "background-commands", value: { control: "binary", topic: "Tools & permissions", shortcutRank: 160, label: "Background Commands", description: "Allow commands and tasks to continue in the background" } },
   ],
 } as const satisfies FirstPartyModule

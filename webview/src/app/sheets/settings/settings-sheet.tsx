@@ -1,8 +1,7 @@
-import { For, Show } from "solid-js"
+import { Show } from "solid-js"
 
-import { renderSettingEntries, SETTING_SECTIONS } from "../../../../../src/protocol/settings/setting-catalog.js"
 import { useClient } from "../../client-context.js"
-import { browserSettingRenderers, createSettingRowState } from "./setting-rows.js"
+import { SettingTopics } from "./setting-rows.js"
 import { Sheet, SheetLoading } from "../sheet.js"
 import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/command-names.js"
 
@@ -15,27 +14,16 @@ import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/comma
 export function SettingsSheet() {
   const client = useClient()
   const settings = () => client.state().settings
-  const state = createSettingRowState(client)
 
   return (
     <Sheet title={KERNEL_COMMAND_NAMES.settings} onClose={client.closeSheet}>
       <Show when={settings()} fallback={<SheetLoading />}>
-        {(current) => {
-          const renderers = browserSettingRenderers(client, state, current)
-          return (
-            <>
-              <Show when={current().configStatus}>{(status) => <div class="sheet-problem">{status()}</div>}</Show>
-              <For each={SETTING_SECTIONS}>
-                {(section) => (
-                  <>
-                    <div class="sheet-section">{section.title}</div>
-                    {renderSettingEntries("browser", section.entries, renderers)}
-                  </>
-                )}
-              </For>
-            </>
-          )
-        }}
+        {(current) => (
+          <>
+            <Show when={current().configStatus}>{(status) => <div class="sheet-problem">{status()}</div>}</Show>
+            <SettingTopics client={client} current={current} />
+          </>
+        )}
       </Show>
     </Sheet>
   )

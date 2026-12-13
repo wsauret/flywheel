@@ -235,7 +235,7 @@ describe("the Agent SDK provider module", () => {
 
   test("its Settings row is an ordinary provider row that turns off and on again", async () => {
     const row = moduleProtocolRows(MODULE_IDS, SHIPPED_MODULES).find((candidate) => candidate.id === ID);
-    expect(row).toMatchObject({ installed: true, effective: true, setting: { control: "binary", group: "Model providers", label: "Anthropic Subscription" } });
+    expect(row).toMatchObject({ installed: true, effective: true, setting: { control: "binary", topic: "Accounts & models", label: "Anthropic Subscription" } });
 
     const configPath = `${temporaryDirectory("claude-sdk-module-")}/flywheel.toml`;
     expect(await updateModuleMember(ID, true, false, { configPath })).toEqual({ ok: true });

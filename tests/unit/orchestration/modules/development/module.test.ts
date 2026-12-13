@@ -80,7 +80,7 @@ describe("the development module", () => {
 
   test("reports a settings row in a source catalog and a known, uninstalled row in the shipped one", () => {
     const source = moduleProtocolRows(MODULE_IDS, SOURCE_CATALOG).find((row) => row.id === "development");
-    expect(source).toMatchObject({ installed: true, effective: true, setting: { label: "Development tools", group: "Tools" } });
+    expect(source).toMatchObject({ installed: true, effective: true, setting: { label: "Development tools", topic: "Tools & permissions" } });
     const shipped = moduleProtocolRows(MODULE_IDS).find((row) => row.id === "development");
     expect(shipped).toEqual({ id: "development", installed: false, effective: false, dependencies: [] });
   });

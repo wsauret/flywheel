@@ -85,6 +85,6 @@ export const openrouterModule = {
   dependencies: [],
   contributions: [
     { domain: "providers", id: "openrouter", value: { definition, createClient, affordability: createAffordability } },
-    { domain: "settings", id: "provider-openrouter", value: { control: "binary", group: "Model providers", label: definition.displayName, description: "Allow models through an OpenRouter API key" } },
+    { domain: "settings", id: "provider-openrouter", value: { control: "binary", topic: "Accounts & models", shortcutRank: 220, label: definition.displayName, description: "Allow models through an OpenRouter API key" } },
   ],
 } as const satisfies FirstPartyModule;

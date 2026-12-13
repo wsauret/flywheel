@@ -146,7 +146,7 @@ export const AUTOMATIC_REPORTS_SETTING = "Automatic crash reports"
 /** The row of that answer, `[bug_reports] automatic` in the account's configuration file. An absent key reads as
  *  off in the row and as not answered on the crash screen. */
 export const AUTOMATIC_REPORTS_CONTROL = {
-  control: "config-boolean", section: "bug_reports", key: "automatic", defaultValue: false, group: "Interface",
+  control: "config-boolean", section: "bug_reports", key: "automatic", defaultValue: false, topic: "Privacy & reporting",
   label: AUTOMATIC_REPORTS_SETTING, description: "Send crash reports without asking? DO_NOT_TRACK=1 also stops them",
 } as const satisfies ModuleConfigSectionBooleanControl
 /** What every surface says when an automatic report stays local because the person said no or has not answered. */

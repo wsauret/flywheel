@@ -186,6 +186,6 @@ export const googleVertexModule = {
   dependencies: [],
   contributions: [
     { domain: "providers", id: "google_vertex", value: { definition, createClient } },
-    { domain: "settings", id: "provider-google-vertex", value: { control: "binary", group: "Model providers", label: definition.displayName, description: "Allow Gemini models through a Vertex AI express API key" } },
+    { domain: "settings", id: "provider-google-vertex", value: { control: "binary", topic: "Accounts & models", shortcutRank: 220, label: definition.displayName, description: "Allow Gemini models through a Vertex AI express API key" } },
   ],
 } as const satisfies FirstPartyModule;

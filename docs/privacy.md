@@ -39,7 +39,7 @@ To change your answer, use **Automatic crash reports** in Settings. It shows bel
 
 **Which builds send reports:** An official release sends reports to the maintainers. The report address is not part of the program source. The official release machine supplies it when it builds the release. A local build and a source run have no address and send nothing, unless the environment of a source run sets `FLYWHEEL_REPORT_ENDPOINT`. Such a run sends to that address. A fork can build its releases with an address of its own, and those releases send reports to that address, not to the Flywheel maintainers. A build with no address says on its crash screen that no report was sent, and offers to copy the report.
 
-**To turn it off:** turn off **Automatic crash reports** in Settings to stop automatic reports and keep `/report`. Turn off **Bug reports** in Settings to stop every report, automatic or manual. Both are in the Interface group of Settings, in the terminal and in the web client. You can also add `"bug-reports"` to `disabled_modules` in `~/.flywheel/flywheel.toml`.
+**To turn it off:** turn off **Automatic crash reports** in Settings to stop automatic reports and keep `/report`. Turn off **Bug reports** in Settings to stop every report, automatic or manual. Both are under **Privacy & reporting** in Settings, in the terminal and in the web client. You can also add `"bug-reports"` to `disabled_modules` in `~/.flywheel/flywheel.toml`.
 
 ## Other automatic network traffic
 

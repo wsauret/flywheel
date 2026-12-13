@@ -3,9 +3,6 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { importBuiltModule } from "../../../test-support/import-built-module.js"
 import { loadSolidFixture } from "../../../test-support/solid-transform.js"
-import { settingGroupHead, shownOn } from "../../../../../src/protocol/settings/setting-catalog.js"
-import { inPlaceSettingCatalogRows } from "../../../../../tests/helpers/setting-catalog-rows.js"
-import { MODULE_SETTING_GROUPS } from "../../../../../src/protocol/runtime/module-protocol-types.js"
 import { WRITE_SYNTAX_THEME_OPTIONS } from "../../../../../src/protocol/settings/write-syntax-theme.js"
 
 const build = await Bun.build({
@@ -112,19 +109,20 @@ test("the catalog footer counts the commands the Commands sheet lists on this ho
   }
 })
 
-test("a bare slash lists the top commands, every in-place setting in catalog order, the chat commands, then the more group, and offers an unpositioned command only to typing", async () => {
+test("a bare slash keeps in-place settings in shortcut order between the top and chat commands, and offers an unpositioned command only to typing", async () => {
   const mounted = await fixture.mountChildCommandPanel({ builtInCommands: fixture.PUBLISHED_COMMANDS, settings: true, background: 1, keyboardShortcuts: true })
   try {
     const outline = mounted.outline()
     assert.deepEqual(outline.map((section) => section.section), ["Common", "Settings", "Chat", "More"])
     assert.deepEqual(outline[0]?.rows, ["Authentication", "Background work", "Keyboard shortcuts"])
-    // A capability group's own rows show with that group's modules, and this runtime has none.
-    const groupRows = new Set(MODULE_SETTING_GROUPS.flatMap((group) => settingGroupHead(group).map((row) => row.id)))
-    // Each module's switch sits at its module's place: an ungrouped one under Agent capabilities, after every catalog row outside a group.
-    // A row that does not apply to every project names what it applies to after its name.
-    const mark = { account: "", project: " · This project", profile: " · Default" } as const
-    const catalogRows = inPlaceSettingCatalogRows().filter((row) => shownOn(row, "browser") && !groupRows.has(row.id)).map((row) => `${row.label}${mark[row.scope]}`)
-    assert.deepEqual(outline[1]?.rows, [...catalogRows, "Subagents"])
+    assert.deepEqual(outline[1]?.rows, [
+      "Active profile", "Profile for this project · This project", "Show build · This project",
+      "Git AI attribution · Default", "Allow training routes · Default", "Copilot limit · Default",
+      "Show thinking", "Write syntax theme", "Diff colours", "Automatic updates", "Auto compact at",
+      "Idle compaction", "Auto-delete unused chats · This project", "Capabilities preset", "Workflow mode",
+      "Subagents", "Web search", "Restrict Bash writes", "Allow persistent processes", "Bash", "Steps",
+      "Web search provider", "Exa web search", "GitHub Copilot", "Enable remote access",
+    ])
     assert.deepEqual(outline[2]?.rows.slice(0, 2), ["New chat", "Compact conversation"])
     assert.deepEqual(outline[3]?.rows, ["Commands"])
   } finally { mounted.dispose() }
@@ -172,6 +170,9 @@ test("an in-place setting row shows its value and changes it from the keyboard w
     assert.equal(mounted.control("Auto compact at").value, "50,000")
     await mounted.key("Auto compact at", "Enter")
     assert.deepEqual(mounted.sheets, ["settings"])
+    await mounted.key("Active profile", "ArrowRight")
+    await mounted.key("Profile for this project · This project", "ArrowRight")
+    assert.deepEqual(mounted.settingWrites.slice(-2), [{ kind: "cycle-profile", direction: 1 }, { kind: "set-project-profile", profileId: "personal" }])
   } finally { mounted.dispose() }
 })
 

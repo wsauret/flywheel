@@ -1,7 +1,6 @@
 import type { Accessor } from "solid-js"
 import type { FilteredResult } from "../../components/modal/select/modal-select-types.js"
 import type { PersistedSettingDefinition } from "../../../orchestration/config/schema/setting-definitions.js"
-import type { ModalDisclosure, ModalDisclosureItem } from "../../components/modal/modal-disclosure.js"
 import type { TextEditorPresentation } from "../../terminal/keymap/text-entry.js"
 
 /** One item of a multiselect row. The id is the durable identity the row's
@@ -20,6 +19,8 @@ export type SettingsEditResult = { ok: true } | { ok: false; error: string }
 
 /** The editing contract of an edit row. */
 export interface SettingsEditSpec {
+  /** A profile change ends the draft even if the row stays visible. */
+  readonly profileId?: string
   /** Explanation shown above the input. */
   hint: string
   /** The value the input shows as placeholder while the draft is empty. */
@@ -62,6 +63,8 @@ interface InteractiveRow {
   /** One-line meaning of this setting, shown in the footer while the row is
    *  selected. */
   description?: string
+  /** Task terms from the catalog that the name and description do not cover. */
+  keywords?: string
   /** What the row's value applies to, shown beside its name: This project,
    *  or the name of the profile the row edits. Undefined for a row that
    *  applies to every project (PI-INTERACTION-199). */
@@ -93,7 +96,6 @@ export type SettingsRow =
   | (InteractiveRow & { kind: "action"; value: Accessor<string>; onActivate: () => void })
   | (InteractiveRow & { kind: "confirmation"; message: string; actionLabel: string; onConfirm: () => void })
   | (InteractiveRow & { kind: "group"; rows: Accessor<readonly SettingsRow[]> })
-  | (InteractiveRow & { kind: "disclosure"; rows: Accessor<readonly SettingsRow[]> })
   | (InteractiveRow & { kind: "navigation"; onActivate: () => void })
   | (InteractiveRow & {
       kind: "multiselect"
@@ -114,13 +116,9 @@ export type SettingsRow =
       filterable?: boolean
       onSelect: (optionId: string) => void
     })
-  | { kind: "separator"; label?: string }
 
-export type SettingsInteractiveRow = Exclude<SettingsRow, { kind: "separator" }>
-type SettingsDisclosureRow = Extract<SettingsRow, { kind: "disclosure" }>
-export type SettingsVisibleRow =
-  | ModalDisclosureItem<Exclude<SettingsRow, SettingsDisclosureRow>>
-  | (ModalDisclosureItem<SettingsDisclosureRow> & { readonly disclosure: ModalDisclosure })
+/** A global search result also shows the topic the control belongs to. */
+export type SettingsVisibleRow = SettingsRow & { readonly topic?: string }
 
 export interface CycleRowActions {
   onActivate: () => void
@@ -140,7 +138,7 @@ export type SettingsSelectionConfirmation = {
 )
 
 export type SettingsView =
-  | { kind: "list"; label?: string; presentation: TextEditorPresentation; rows: readonly SettingsVisibleRow[] }
+  | { kind: "list"; label?: string; back?: () => void; presentation: TextEditorPresentation; rows: readonly SettingsVisibleRow[] }
   | { kind: "edit"; label: string; hint: string; presentation: TextEditorPresentation; current: string; action?: boolean; saving?: boolean; error?: string }
   | { kind: "multiselect"; label: string; presentation: TextEditorPresentation; result: FilteredResult<string>; cursor: number; selectedIds: readonly string[] }
   | { kind: "single-select"; label: string; presentation: TextEditorPresentation; filterable: boolean; result: FilteredResult<string>; cursor: number; currentId?: string; hotkeyHint?: string }

@@ -121,7 +121,7 @@ export function createGoogleAntigravityModule(seams: GoogleAntigravitySeams = {}
         check: (host) => antigravityLoginHealth(antigravityLogins(host.authDirectory()), observations, { enginePath: () => antigravityEnginePath(), pinned: pinnedAntigravityBytes() }),
       } },
       { domain: "settings", id: GOOGLE_ANTIGRAVITY_MODULE_ID, value: {
-        control: "binary", group: "Model providers", label: definition.displayName,
+        control: "binary", topic: "Accounts & models", shortcutRank: 220, label: definition.displayName,
         description: "Gemini through its bundled engine, with a login for each profile",
         turnOnWarning: TURN_ON_WARNING,
       } },

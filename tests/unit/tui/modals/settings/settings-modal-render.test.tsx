@@ -6,7 +6,6 @@ import { ManualClock } from "@opentui/core/testing"
 import { createRoot } from "solid-js"
 import type { FilteredResult } from "../../../../../src/tui/components/modal/select/modal-select-types.js"
 import type { SettingsRow, SettingsView, SettingsVisibleRow } from "../../../../../src/tui/modals/settings/settings-modal-types.js"
-import { flattenModalDisclosureTree } from "../../../../../src/tui/components/modal/modal-disclosure.js"
 import flywheelTheme from "../../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
 import { createModalStack } from "../../../../../src/tui/components/modal-stack.js"
@@ -54,14 +53,6 @@ function valueColumn(line: string, value: string): number {
   return start
 }
 
-function visibleRows(rows: SettingsRow[]): SettingsVisibleRow[] {
-  return flattenModalDisclosureTree(rows.map((item) => ({ item })), new Set()).map((row) => {
-    if (row.kind !== "disclosure") return row
-    if (row.disclosure === undefined) throw new Error(`Missing disclosure presentation: ${row.id}`)
-    return { ...row, disclosure: row.disclosure }
-  })
-}
-
 function renderSettings(rows: SettingsRow[], options: { width?: number; height?: number; clock?: ManualClock; cursor?: number | (() => number); view?: SettingsView | (() => SettingsView); onActivate?: (index: number) => void; onToggle?: (rowIndex: number) => void; onSelect?: (rowIndex: number) => void; onEditBlur?: () => void } = {}) {
   return testRender(() => createComponent(ThemeProvider, {
     mode: "dark",
@@ -73,7 +64,7 @@ function renderSettings(rows: SettingsRow[], options: { width?: number; height?:
         },
         get view() {
           const view = options.view
-          return typeof view === "function" ? view() : view ?? { kind: "list", presentation: presentation(""), rows: visibleRows(rows) }
+          return typeof view === "function" ? view() : view ?? { kind: "list", presentation: presentation(""), rows }
         },
         onClose: noOp,
         onEditBlur: options.onEditBlur,
@@ -204,7 +195,6 @@ const ALL_KINDS: SettingsRow[] = [
     selectedIds: () => [],
     onToggle: noOp,
   },
-  { kind: "separator" },
   { kind: "navigation", id: "models", label: "Models", onActivate: noOp },
 ]
 
@@ -221,7 +211,7 @@ describe("SettingsModal list rendering", () => {
       const columns = values.map((value) => valueColumn(lineContaining(frame, value), value))
       expect(new Set(columns).size).toBe(1)
       expect(frame).toContain("←→ change")
-      expect(frame).toContain("type to filter")
+      expect(frame).toContain("search all settings")
 
       const spans = result.captureSpans().lines.flatMap((line) => line.spans)
       const primaryReference = spans.find((span) => span.text === "Settings")
@@ -238,24 +228,36 @@ describe("SettingsModal list rendering", () => {
     }
   })
 
-  it("renders disclosure markers and indents inline children without cutting their labels", async () => {
-    // The child's label is one column narrower than its parent's, so only
-    // its indent can push it past the value column.
-    const rows: SettingsVisibleRow[] = [
-      { kind: "disclosure", id: "appearance", label: "Appearance", rows: () => [], depth: 0, disclosure: { id: "appearance", expanded: true, interaction: "disclosure-only" } },
-      { kind: "cycle", id: "show-tips", label: "Show tips", value: () => "YES", onActivate: noOp, depth: 1 },
-    ]
-    const result = await renderSettings([], { cursor: 0, view: { kind: "list", presentation: presentation(""), rows } })
+  it("shows the topic index, focused examples, and Back inside a topic", async () => {
+    const modals = createModalStack()
+    const rows: SettingsRow[] = [{ kind: "group", id: "appearance", label: "Appearance & notifications", description: "Theme, colours, thinking", rows: () => [cycle("thinking", "Show thinking", "YES")] }]
+    const { controller, dispose } = createRoot((disposeRoot) => ({
+      controller: createSettingsModalController({ rows: () => rows, modal: modals, renderModal: () => "modal", blocked: () => false }),
+      dispose: disposeRoot,
+    }))
+    controller.open()
+    const result = await renderSettings(rows, { view: controller.view, cursor: controller.cursor })
     try {
       await result.renderOnce()
-      const frame = result.captureCharFrame()
-      expect(frame).toContain("Appearance")
-      expect(frame).toContain("▾")
-      expect(lineContaining(frame, "YES")).toContain("Show tips")
-      expect(lineContaining(frame, "Show").indexOf("Show")).toBeGreaterThan(lineContaining(frame, "Appearance").indexOf("Appearance"))
-      expect(frame).toContain("enter collapse")
+      const index = result.captureCharFrame()
+      expect(index).toContain("Theme, colours, thinking")
+      expect(index).toContain("enter open")
+      expect(index).not.toContain("←→ change")
+      expect(index).not.toContain("Show thinking")
+      modals.input({ name: "return" })
+      await result.renderOnce()
+      const topic = result.captureCharFrame()
+      expect(topic).toContain("Show thinking")
+      expect(topic).toContain("backspace back")
+      expect(topic).toContain("←→ change")
+      modals.paste("nonsense")
+      await result.renderOnce()
+      const empty = result.captureCharFrame()
+      expect(empty).toContain("No matches")
+      expect(empty).not.toContain("enter select")
     } finally {
       result.renderer.destroy()
+      dispose()
     }
   })
 
@@ -306,15 +308,19 @@ describe("SettingsModal list rendering", () => {
   })
 
   it("marks a row's scope after its name in muted text, inside the label column", async () => {
+    const project = settingCatalogRow("project-profile")
     const rows: SettingsVisibleRow[] = [
-      { kind: "cycle", id: "show-build", label: "Show build", scopeMark: () => "This project", value: () => "Off", onActivate: noOp, onStep: noOp, depth: 0 },
-      { kind: "cycle", id: "attribution", label: "Git AI attribution", scopeMark: () => "Personal", value: () => "On", onActivate: noOp, onStep: noOp, depth: 0 },
-      { kind: "cycle", id: "thinking", label: "Show thinking", value: () => "NO", onActivate: noOp, onStep: noOp, depth: 0 },
+      { kind: "single-select", id: "auth-profile", label: "Active profile", value: () => "Personal (environment)", options: () => [], currentId: () => undefined, onSelect: noOp },
+      { kind: "single-select", id: project.id, label: project.label, scopeMark: () => "This project", value: () => "None", options: () => [], currentId: () => undefined, onSelect: noOp },
+      { kind: "cycle", id: "show-build", label: "Show build", scopeMark: () => "This project", value: () => "Off", onActivate: noOp, onStep: noOp },
+      { kind: "cycle", id: "attribution", label: "Git AI attribution", scopeMark: () => "Personal", value: () => "On", onActivate: noOp, onStep: noOp },
+      { kind: "cycle", id: "thinking", label: "Show thinking", value: () => "NO", onActivate: noOp, onStep: noOp },
     ]
     const result = await renderSettings([], { width: 96, cursor: 2, view: { kind: "list", presentation: presentation(""), rows } })
     try {
       await result.renderOnce()
       const frame = result.captureCharFrame()
+      expect(lineContaining(frame, "Profile for")).toContain(`${project.label} · This project`)
       expect(lineContaining(frame, "Show build")).toContain("Show build · This project")
       expect(lineContaining(frame, "Git AI attribution")).toContain("Git AI attribution · Personal")
       expect(lineContaining(frame, "Show thinking")).not.toContain("·")
@@ -330,17 +336,16 @@ describe("SettingsModal list rendering", () => {
   it("keeps a whole scope mark by shortening the name or a value that is cut anyway, and never shows a cut separator", async () => {
     const autoDeleteRow = settingCatalogRow("auto-delete-session-days")
     const rows = (profileValue: string): SettingsVisibleRow[] => [
-      { kind: "single-select", id: "auth-profile", label: "Auth profile", value: () => profileValue, options: () => [], currentId: () => undefined, onSelect: noOp, depth: 0 },
-      { kind: "disclosure", id: "maintenance", label: "Maintenance", rows: () => [], depth: 0, disclosure: { id: "maintenance", expanded: true, interaction: "disclosure-only" } },
-      { kind: "cycle", id: "idle", label: "Idle compaction", value: () => "YES", onActivate: noOp, onStep: noOp, depth: 1 },
-      { kind: "edit", id: autoDeleteRow.id, label: autoDeleteRow.label, scopeMark: () => "This project", value: () => "Off", edit: { hint: "hint", current: () => "0", initialDraft: () => "", submit: () => ({ ok: true }) }, depth: 1 },
+      { kind: "single-select", id: "auth-profile", label: "Active profile", value: () => profileValue, options: () => [], currentId: () => undefined, onSelect: noOp },
+      { kind: "cycle", id: "idle", label: "Idle compaction", value: () => "YES", onActivate: noOp, onStep: noOp },
+      { kind: "edit", id: autoDeleteRow.id, label: autoDeleteRow.label, scopeMark: () => "This project", value: () => "Off", edit: { hint: "hint", current: () => "0", initialDraft: () => "", submit: () => ({ ok: true }) } },
     ]
     const lines = async (width: number, profileValue: string, cursor = 0): Promise<{ autoDelete: string; profile: string }> => {
       const result = await renderSettings([], { width, cursor, view: { kind: "list", presentation: presentation(""), rows: rows(profileValue) } })
       try {
         await result.renderOnce()
         const frame = result.captureCharFrame()
-        return { autoDelete: lineContaining(frame, "Off"), profile: lineContaining(frame, "Auth profile") }
+        return { autoDelete: lineContaining(frame, "Off"), profile: lineContaining(frame, "Active profile") }
       } finally {
         result.renderer.destroy()
       }
@@ -361,7 +366,7 @@ describe("SettingsModal list rendering", () => {
     expect(squeezed).not.toContain("·")
     // A cut mark reads as a different word, so at every width the selected row shows the mark whole or not at all.
     for (let width = 40; width <= 60; width++) {
-      const { autoDelete } = await lines(width, "Personal", 3)
+      const { autoDelete } = await lines(width, "Personal", 2)
       if (autoDelete.includes("·")) expect(autoDelete).toContain(" · This project ")
     }
   })
@@ -370,9 +375,8 @@ describe("SettingsModal list rendering", () => {
     // The widest label column and the long value are equally wide, and the
     // 72-column modal leaves one column too few for both.
     const rows: SettingsVisibleRow[] = [
-      { kind: "cycle", id: "attribution", label: "Git AI attribution", value: () => "Off · Personal (environment)", onActivate: noOp, onStep: noOp, depth: 0 },
-      { kind: "disclosure", id: "tools", label: "Tools", rows: () => [], depth: 0, disclosure: { id: "tools", expanded: true, interaction: "disclosure-only" } },
-      { kind: "cycle", id: "persistent", label: "Allow persistent processes", value: () => "NO", onActivate: noOp, onStep: noOp, depth: 1 },
+      { kind: "cycle", id: "attribution", label: "Git AI attribution", value: () => "Off · Personal (environment)", onActivate: noOp, onStep: noOp },
+      { kind: "cycle", id: "persistent", label: "Allow persistent processes", value: () => "NO", onActivate: noOp, onStep: noOp },
     ]
     const result = await renderSettings([], { width: 72, cursor: 0, view: { kind: "list", presentation: presentation(""), rows } })
     try {
@@ -385,7 +389,7 @@ describe("SettingsModal list rendering", () => {
     }
   })
 
-  it("shows the selected row's unavailable reason and fixed controls", async () => {
+  it("shows the selected row's unavailable reason without offering a change", async () => {
     const result = await renderSettings(ALL_KINDS, { cursor: 2 })
 
     try {
@@ -394,88 +398,76 @@ describe("SettingsModal list rendering", () => {
       expect(frame).toContain("The runtime has not published its update status yet")
       // The reason wins over the row's own description.
       expect(frame).not.toContain("hidden while unavailable")
-      expect(frame).toContain("←→ change")
+      expect(frame).not.toContain("←→ change")
     } finally {
       result.renderer.destroy()
     }
   })
 
-  it("titles a section with its labeled separator and reports the selected row's description", async () => {
-    const result = await renderSettings([
-      { kind: "separator", label: "Display" },
-      { kind: "cycle", id: "diff", label: "Diff colours", description: "Render diffs with the theme's palette.", value: () => "Theme", onActivate: noOp },
-      cycle("thinking", "Show thinking", "ON"),
-    ], { cursor: 1, view: { kind: "list", presentation: presentation("theme"), rows: visibleRows([
-      { kind: "separator", label: "Display" },
-      { kind: "cycle", id: "diff", label: "Diff colours", description: "Render diffs with the theme's palette.", value: () => "Theme", onActivate: noOp },
-      cycle("thinking", "Show thinking", "ON"),
-    ]) } })
-
+  it("shows a search result's topic, scope and current value", async () => {
+    const row = { ...cycle("build", "Show build", "Off"), topic: "Appearance & notifications", scopeMark: () => "This project" }
+    const result = await renderSettings([], { view: { kind: "list", presentation: presentation("this project"), rows: [row] } })
     try {
       await result.renderOnce()
       const frame = result.captureCharFrame()
-      expect(frame).toContain("Display")
-      expect(frame).toContain("Render diffs with the theme's palette.")
-      expect(frame).toContain("theme")
-      expect(frame).toContain("←→ change")
+      expect(lineContaining(frame, "Show build")).toContain("Show build · This project  ‹ Off ›")
+      expect(frame).toContain("Appearance & notifications")
+      const topic = result.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes("Appearance"))
+      expect(topic?.fg.equals(resolveTheme(flywheelTheme, "dark").textMuted)).toBe(true)
     } finally {
       result.renderer.destroy()
     }
   })
 
-  it("keeps the cursor row inside the first painted viewport in both directions and after leaving a shorter group", async () => {
-    const rows: SettingsRow[] = [
-      { kind: "separator", label: "AlphaSection" },
-      ...Array.from({ length: 15 }, (_, i): SettingsRow => cycle(`first-${i}`, `First Row ${i}`, "ON")),
-      { kind: "separator", label: "BetaSection" },
-      ...Array.from({ length: 15 }, (_, i): SettingsRow => cycle(`second-${i}`, `Second Row ${i}`, "ON")),
-      ...Array.from({ length: 3 }, (_, i): SettingsRow => cycle(`extra-${i}`, `Extra Row ${i}`, "ON")),
-      { kind: "group", id: "providers", label: "Model providers", rows: () => Array.from({ length: 14 }, (_, i) => cycle(`provider-${i}`, `Provider ${i}`, "ON")) },
-      ...Array.from({ length: 4 }, (_, i): SettingsRow => cycle(`tail-${i}`, `Tail Row ${i}`, "ON")),
-    ]
+  it("reveals the cursor on first paint in long narrow topic and search lists, then returns to the index", async () => {
+    const rows: SettingsRow[] = Array.from({ length: 10 }, (_, index) => ({
+      kind: "group", id: String(index), label: index === 1 ? "Appearance & notifications" : `Topic ${index}`,
+      rows: () => Array.from({ length: 16 }, (_item, child) => cycle(`${index}:${child}`, `Item ${index}:${child}`, "YES")),
+    }))
     const { controller, modals, dispose } = createRoot((disposeRoot) => {
       const stack = createModalStack()
       const settings = createSettingsModalController({ rows: () => rows, modal: stack, renderModal: () => "modal", blocked: () => false })
       settings.open()
-      settings.activateRow(rows.length - 1)
       return { controller: settings, modals: stack, dispose: disposeRoot }
     })
-    const result = await renderSettings(rows, { cursor: controller.cursor, view: controller.view, height: 20, clock: new ManualClock() })
+    const result = await renderSettings(rows, { cursor: controller.cursor, view: controller.view, width: 44, height: 18, clock: new ManualClock() })
     const painted: string[] = []
     result.renderer.on("frame", () => { painted.push(result.captureCharFrame()) })
 
     async function settle(): Promise<string> {
-      // Under load, every timer retry can run before the renderer's first layout.
-      await new Promise((resolve) => setTimeout(resolve, 5))
       painted.length = 0
       await result.renderOnce()
-      expect(painted.length).toBeGreaterThan(0)
-      return painted[0]!
+      if (painted[0] === undefined) throw new Error("Expected a painted settings frame")
+      return painted[0]
     }
 
     try {
-      const bottom = await settle()
-      expect(bottom).toContain("Second Row 14")
-      expect(bottom).not.toContain("First Row 0")
-
+      expect(await settle()).toContain("1/10")
       controller.activateRow(1)
-      const top = await settle()
-      expect(top).toContain("First Row 0")
-      // An upward scroll reveals the section header above the cursor row.
-      expect(top).toContain("AlphaSection")
-      expect(top).not.toContain("Second Row 14")
-
-      controller.activateRow(35)
-      expect(controller.view()).toMatchObject({ kind: "list", label: "Model providers", presentation: { value: "" } })
-      const group = await settle()
-      expect(group).toContain("Provider 0")
-      expect(group).not.toContain("First Row 0")
-
+      expect(await settle()).toMatch(/Back +Appearance & noti.*\.\.\. +1\/16/)
       modals.input({ name: "backspace" })
-      expect(controller.cursor()).toBe(35)
-      const root = await settle()
-      expect(root).toContain("Model providers")
-      expect(root).not.toContain("Provider 0")
+      modals.input({ name: "up" })
+      modals.input({ name: "up" })
+      expect(await settle()).toContain("> Topic 9")
+      modals.input({ name: "return" })
+      const topic = await settle()
+      expect(topic).toContain("> Item 9:0")
+      expect(topic).toContain("backspace back")
+      modals.input({ name: "up" })
+      expect(await settle()).toContain("> Item 9:15")
+      modals.paste("item")
+      const first = await settle()
+      expect(first).toContain("> Item 0:0")
+      expect(first).toContain("Topic 0")
+      modals.input({ name: "up" })
+      const last = await settle()
+      expect(last).toContain("> Item 9:15")
+      expect(last).toContain("Topic 9")
+      expect(last).toContain("160/160")
+      for (let i = 0; i < 5; i++) modals.input({ name: "backspace" })
+      const index = await settle()
+      expect(index).toContain("> Topic 9")
+      expect(index).not.toContain("Item")
     } finally {
       await result.dispose()
       dispose()

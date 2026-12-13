@@ -1,5 +1,5 @@
 import { mock } from "bun:test"
-import type { ModuleRow, ModuleRowAction } from "../../../../../src/protocol/protocol-module.js"
+import type { ModuleSettingsRow, ModuleRowAction } from "../../../../../src/protocol/protocol-module.js"
 import { createSignal } from "solid-js"
 import { createModalStack } from "../../../../../src/tui/components/modal-stack.js"
 import { testDirectories } from "../../../../helpers/directories.js"
@@ -45,7 +45,7 @@ export const settingsOperations = {
 } satisfies SettingsOperations
 
 /** The Copilot cap as the module declares it, for the rows the fixtures exercise. */
-export const COPILOT_CAP = { control: "number", key: "monthly_credit_cap", label: "Copilot monthly credit cap", description: "Monthly AI Credits cap for pooled Copilot seats. 0 means no cap.", min: 0, max: 1_000_000, off: 0, defaultValue: 3_900, group: "Model providers", providerId: "github_copilot" } as const
+export const COPILOT_CAP = { control: "number", key: "monthly_credit_cap", label: "Copilot monthly credit cap", description: "Monthly AI Credits cap for pooled Copilot seats. 0 means no cap.", min: 0, max: 1_000_000, off: 0, defaultValue: 3_900, topic: "Usage & costs", providerId: "github_copilot" } as const
 export const COPILOT_CAP_ROW_ID = `provider-setting:${COPILOT_CAP.providerId}:${COPILOT_CAP.key}`
 export const profileConfig = (monthlyCreditCap = 3_900, gitAiAttribution = false, allowTrainingRoutes = false) => ({ gitAiAttribution, allowTrainingRoutes, roles: {}, providers: { github_copilot: { monthly_credit_cap: monthlyCreditCap } } })
 
@@ -197,7 +197,7 @@ export function createModal(options: {
   configWarnings?: RuntimeConfigView["warnings"]
   configDiagnostics?: RuntimeConfigView["diagnostics"]
   /** The Settings rows the modules contribute. */
-  moduleRows?: readonly ModuleRow[]
+  moduleRows?: readonly ModuleSettingsRow[]
 } = {}) {
   const modals = createModalStack()
   const showToast = mock(() => {})
@@ -291,7 +291,6 @@ export function createModal(options: {
     openThemeModal,
     openSettingsDestination,
     openSessionsModal,
-    openAuthProfiles: mock(() => {}),
     openStatusModal,
     moduleRows: () => options.moduleRows ?? [],
     activateModuleRow,
@@ -306,55 +305,43 @@ export function createModal(options: {
   return { modal, modals, showToast, settings, runtime, activateModuleRow, openThemeModal, openAuthModal, openModelsModal, openSettingsDestination, openSessionsModal, openStatusModal, setUpdateAutoInstall, publishUpdateStatus, publishAuth, dispatch, query, configDispatch, publishConfig }
 }
 
-function flattenRows(rows: readonly SettingsRow[]): readonly SettingsRow[] {
-  return rows.flatMap((row) => row.kind === "group" || row.kind === "disclosure" ? [row, ...flattenRows(row.rows())] : [row])
+function flattenRows(modal: SettingsModalHook): readonly SettingsRow[] {
+  return modal.settingsItems().flatMap((row) => row.kind === "group" ? [row, ...row.rows()] : [row])
 }
 
 export function rowIds(modal: SettingsModalHook): string[] {
-  return flattenRows(modal.settingsItems()).flatMap((row) => row.kind === "separator" ? [] : [row.id])
+  return flattenRows(modal).map((row) => row.id)
 }
 
 export function rowOf(modal: SettingsModalHook, id: string) {
-  const row = flattenRows(modal.settingsItems()).find((candidate) => candidate.kind !== "separator" && candidate.id === id)
-  if (row === undefined || row.kind === "separator") throw new Error(`Missing settings row: ${id}`)
+  const row = flattenRows(modal).find((candidate) => candidate.id === id)
+  if (row === undefined) throw new Error(`Missing settings row: ${id}`)
   return row
-}
-
-export function indexOf(modal: SettingsModalHook, id: string): number {
-  const index = modal.settingsItems().findIndex((candidate) => candidate.kind !== "separator" && candidate.id === id)
-  if (index < 0) throw new Error(`Missing settings row: ${id}`)
-  return index
 }
 
 export function valueOf(modal: SettingsModalHook, id: string): string {
   const row = rowOf(modal, id)
-  if (row.kind === "navigation" || row.kind === "confirmation" || row.kind === "group" || row.kind === "disclosure") throw new Error(`Settings row carries no value: ${id}`)
+  if (!("value" in row)) throw new Error(`Settings row carries no value: ${id}`)
   return row.value()
 }
 
 export function activate(modal: SettingsModalHook, id: string): void {
-  const currentView = modal.settingsView()
-  const visibleIndex = currentView.kind === "list" ? currentView.rows?.findIndex((row) => row.kind !== "separator" && row.id === id) ?? -1 : -1
-  if (visibleIndex >= 0) {
-    modal.activateSettingsRow(visibleIndex)
-    return
-  }
-  if (currentView.kind === "list" && currentView.rows !== undefined) {
-    modal.closeSettingsModal()
-    modal.openSettingsModal()
-  }
-  const rootIndex = modal.settingsItems().findIndex((candidate) => candidate.kind !== "separator" && candidate.id === id)
-  if (rootIndex >= 0) {
-    modal.activateSettingsRow(rootIndex)
-    return
-  }
-  const parentIndex = modal.settingsItems().findIndex((candidate) => (candidate.kind === "group" || candidate.kind === "disclosure") && flattenRows(candidate.rows()).some((row) => row.kind !== "separator" && row.id === id))
-  if (parentIndex < 0) throw new Error(`Missing settings row: ${id}`)
-  modal.activateSettingsRow(parentIndex)
   const view = modal.settingsView()
-  const childIndex = view.kind === "list" ? view.rows?.findIndex((row) => row.kind !== "separator" && row.id === id) ?? -1 : -1
-  if (childIndex < 0) throw new Error(`Missing grouped settings row: ${id}`)
-  modal.activateSettingsRow(childIndex)
+  if (view.kind !== "list") throw new Error("Expected settings list")
+  const index = view.rows.findIndex((row) => row.id === id)
+  if (index >= 0) {
+    modal.activateSettingsRow(index)
+    return
+  }
+  if (view.label !== undefined) modal.openSettingsModal()
+  const parent = modal.settingsItems().findIndex((row) => row.kind === "group" && row.rows().some((child) => child.id === id))
+  if (parent < 0) throw new Error(`Missing settings row: ${id}`)
+  modal.activateSettingsRow(parent)
+  const topic = modal.settingsView()
+  if (topic.kind !== "list") throw new Error("Expected settings topic")
+  const child = topic.rows.findIndex((row) => row.id === id)
+  if (child < 0) throw new Error(`Missing grouped settings row: ${id}`)
+  modal.activateSettingsRow(child)
 }
 
 export async function flush(): Promise<void> {

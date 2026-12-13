@@ -93,6 +93,6 @@ export const googleApiModule = {
   dependencies: [],
   contributions: [
     { domain: "providers", id: "google_api", value: { definition, createClient } },
-    { domain: "settings", id: "provider-google-api", value: { control: "binary", group: "Model providers", label: definition.displayName, description: "Allow Google models through an API key" } },
+    { domain: "settings", id: "provider-google-api", value: { control: "binary", topic: "Accounts & models", shortcutRank: 220, label: definition.displayName, description: "Allow Google models through an API key" } },
   ],
 } as const satisfies FirstPartyModule;

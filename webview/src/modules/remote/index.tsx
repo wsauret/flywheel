@@ -6,7 +6,7 @@ import type { RemoteSelection } from "../../../../src/protocol/modules/remote/re
 import type { WebHostPresence, WebModule } from "../../web-module.js"
 import type { PlacementLabels } from "../../app/screens/screen-stack.js"
 import { useClient } from "../../app/client-context.js"
-import { MACHINES_SURFACE, remoteMenu } from "./menu.js"
+import { MACHINES_SURFACE, remoteMenu, remoteSettings } from "./menu.js"
 import { RuntimesSheet, RuntimesStage } from "./runtimes.js"
 import { PushGuide } from "./push-guide.js"
 
@@ -50,5 +50,5 @@ export const remoteWeb: WebModule = {
       return remote ? <RuntimesSheet remote={remote} /> : null
     } },
   ],
-  menu: { rows: remoteMenu },
+  menu: { panel: remoteMenu, settings: remoteSettings },
 }

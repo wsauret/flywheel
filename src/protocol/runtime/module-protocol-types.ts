@@ -1,7 +1,7 @@
 import { Schema } from "effect"
 import { MODULE_IDS, type ModuleId } from "./module-ids.js"
 import type { RuntimePosition } from "./runtime-ui-protocol-types.js"
-import type { SettingHost } from "../settings/setting-catalog.js"
+import type { SettingHost, SettingTopic } from "../settings/setting-catalog.js"
 
 /** How the workflows capability answers a launch: refused, gated behind a
  *  confirmation, or immediate. Derived from the selection, never stored, so
@@ -12,16 +12,11 @@ export type WorkflowsMode = "off" | "ask" | "on"
  *  registry's settings contribution states this exact shape, so the row a
  *  client renders is the declaration itself rather than a projection that
  *  could drift from it. */
-/** The Settings groups a module row can sit under. Ungrouped rows are the
- *  agent capabilities every client lists first. */
-export type ModuleSettingGroup = "Tools" | "Web retrieval" | "Model providers" | "Model & spend" | "Interface" | "Remote"
-export const MODULE_SETTING_GROUPS: readonly ModuleSettingGroup[] = ["Tools", "Web retrieval", "Model providers", "Model & spend", "Interface", "Remote"]
-
 export type ModuleSettingControl =
   /** `turnOnWarning`: what every client shows before the module turns on. Turning it on writes only after the person
    *  confirms; turning it off asks nothing. */
-  | { readonly control: "binary"; readonly label: string; readonly description: string; readonly group?: ModuleSettingGroup; readonly turnOnWarning?: string }
-  | { readonly control: "workflow-mode"; readonly label: string; readonly description: string; readonly group?: undefined }
+  | { readonly control: "binary"; readonly label: string; readonly description: string; readonly topic: SettingTopic; readonly shortcutRank: number; readonly turnOnWarning?: string }
+  | { readonly control: "workflow-mode"; readonly label: string; readonly description: string; readonly topic: SettingTopic }
   | ModuleNumberSettingControl
   | ModuleConfigSettingControl
 
@@ -38,7 +33,7 @@ interface ModuleNumberSettingControl {
   readonly max: number
   readonly off: number
   readonly defaultValue: number
-  readonly group?: "Model providers"
+  readonly topic: SettingTopic
 }
 
 /** A boolean configuration setting a module owns the row for. The value lives
@@ -49,13 +44,13 @@ interface KernelConfigBooleanControl extends HostRestriction {
   readonly setting: ModuleConfigBooleanSettingId
   readonly label: string
   readonly description: string
-  readonly group?: ModuleSettingGroup
 }
 
 /** A configuration row that describes one client host itself, such as the
  *  browser's own notifications. Every client honors it as it honors the
  *  `host` of a setting catalog row (ARCH-PROTOCOL-066). */
 interface HostRestriction {
+  readonly topic: SettingTopic
   /** The only host that shows this row. Absent means every host. */
   readonly host?: SettingHost
 }
@@ -67,7 +62,6 @@ export interface ModuleConfigSectionBooleanControl extends HostRestriction {
   readonly defaultValue: boolean
   readonly label: string
   readonly description: string
-  readonly group?: ModuleSettingGroup
 }
 export type ModuleConfigBooleanControl = KernelConfigBooleanControl | ModuleConfigSectionBooleanControl
 
@@ -85,11 +79,14 @@ export interface ModuleConfigNumberListControl extends HostRestriction {
   readonly description: string
   readonly min: number
   readonly max: number
-  readonly group?: ModuleSettingGroup
 }
 export type ModuleConfigSettingControl = ModuleConfigBooleanControl | ModuleConfigNumberListControl
 
-export type ModuleSetting = Exclude<ModuleSettingControl, ModuleNumberSettingControl | ModuleConfigSettingControl> & { readonly providerId?: string }
+export type ModuleSetting = Exclude<ModuleSettingControl, ModuleNumberSettingControl | ModuleConfigSettingControl> & {
+  readonly providerId?: string
+  /** A web backend and a model provider can share an id. Their roles are independent of navigation. */
+  readonly providerKind?: "model" | "web-search"
+}
 
 /** A declared numeric setting bound to the provider it scopes. */
 export type ModuleProviderSetting = ModuleNumberSettingControl & { readonly providerId: string }

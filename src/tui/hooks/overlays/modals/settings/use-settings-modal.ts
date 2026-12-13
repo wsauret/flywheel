@@ -11,7 +11,7 @@ import type { RuntimeAuthProfileDeletionPreview } from "../../../../../protocol/
 import type { GitAiAttributionStatus } from "../../../../../protocol/git/git-ai-attribution-protocol-types.js"
 import type { SettingsOperations, SettingsStore } from "../../../state/create-settings-store.js"
 import { MIN_PROACTIVE_COMPACTION_THRESHOLD, presentedSettingRow, SIMPLE_SETTING_DEFINITIONS } from "../../../../../orchestration/config/schema/setting-definitions.js"
-import { renderSettingEntries, SETTING_SECTIONS, settingCatalogRow, settingGroupHead, type SettingRenderers, type SettingRowId, type SettingScope } from "../../../../../protocol/settings/setting-catalog.js"
+import { renderSettingEntries, settingSections, settingCatalogRow, type SettingCatalogEntry, type SettingRenderers, type SettingRowId, type SettingScope } from "../../../../../protocol/settings/setting-catalog.js"
 import type { ModalContext } from "../../../../components/modal-stack.js"
 import { createSettingsModalController } from "./settings-modal-controller.js"
 import { AUTH_PROFILE_PENDING } from "../profile/auth-profile-selection.js"
@@ -22,8 +22,8 @@ import { capabilityRows } from "./settings-capability-rows.js"
 import type { ShellServices } from "../../../state/shell-state.js"
 import type { OpenSettingsDestination } from "../../../../modals/settings/settings-destination.js"
 import type { RuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"
-import type { ModuleRow, ModuleRowAction } from "../../../../../protocol/protocol-module.js"
-import { annotateConfigDiagnostic, annotateConfigDiagnosticGroup, createWriteRefusals } from "./settings-diagnostic-projection.js"
+import type { ModuleSettingsRow, ModuleRowAction } from "../../../../../protocol/protocol-module.js"
+import { annotateConfigDiagnostic, createWriteRefusals } from "./settings-diagnostic-projection.js"
 import { groupDigits, parseDigits, sanitizeDigitInput, sanitizeDigitPaste } from "./settings-digit-input.js"
 import { createGitAiAttributionRow } from "./settings-git-ai-attribution-row.js"
 import { createProviderSettingRow } from "./settings-provider-setting-row.js"
@@ -44,11 +44,8 @@ interface SettingsModalDeps {
   openThemeModal: () => void
   openSettingsDestination: OpenSettingsDestination
   openSessionsModal: () => void
-  /** Opens Auth profiles, where profiles are created, renamed, and deleted. */
-  openAuthProfiles: () => void
   openStatusModal: () => void
-  /** The rows the modules contribute at the setting catalog's client-modules slot. */
-  moduleRows: Accessor<readonly ModuleRow[]>
+  moduleRows: Accessor<readonly ModuleSettingsRow[]>
   activateModuleRow: (action: ModuleRowAction) => void
   /** The runtime's published update view. It is the only source of the
    *  auto-install value: the policy lives in the runtime, never in a client
@@ -285,40 +282,18 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     })
   }
 
-
-
-  /** The numeric settings of every provider module in force, from the catalog rows. */
-  const providerSettings = createMemo(() => (deps.capabilities.view()?.modules ?? []).flatMap((module) => module.effective ? module.providerSettings ?? [] : []))
-  const providerSettingRows = createMemo(() => providerSettings().map((setting) => createProviderSettingRow({
-    setting,
-    profileId: () => deps.auth()?.profile.id,
-    value: () => {
-      const profileId = deps.auth()?.profile.id
-      return profileId === undefined ? undefined : settings.profileProviderSetting(profileId, setting)
-    },
-    profilePendingReason: AUTH_PROFILE_PENDING,
-    update: settings.updateProfileProviderSetting,
-    showNotice: (message) => deps.showToast({ message, variant: "warning" }),
-  })))
   const activeProfileName = () => {
     const profile = deps.auth()?.profile
     return profile?.source === "environment" ? `${profile.displayName} (environment)` : profile?.displayName
   }
   /** The mark of what a row applies to (PI-INTERACTION-199), from the catalog's one declaration of its scope.
-   *  It names the profile as every client does; how the profile was chosen belongs to the Auth profile row. */
+   *  It names the profile as every client does; how it was chosen belongs to the Active profile row. */
   const scopeMark = (scope: SettingScope) => () => settingScopeMark(scope, deps.auth()?.profile?.displayName)
   const named = <Id extends SettingRowId>(id: Id) => { const row = settingCatalogRow(id); return { id: row.id, label: row.label, description: row.description, scopeMark: scopeMark(row.scope) } }
-  /** A family row of a slot, of the slot's scope. A catalog row inside it,
-   *  such as a group head, already carries the mark of its own scope. */
-  const inSlot = (scope: SettingScope) => (row: SettingsRow): SettingsRow => {
-    if (row.kind === "separator") return row
-    if (row.kind === "group" || row.kind === "disclosure") return { ...row, rows: () => row.rows().map(inSlot(scope)) }
-    return row.scopeMark === undefined ? { ...row, scopeMark: scopeMark(scope) } : row
-  }
-  const annotate = (row: SettingsRow): SettingsRow => refusals.annotate(annotateConfigDiagnostic(row, settings.diagnostics(), settings.status()))
+
   const simpleRow = (id: keyof typeof SIMPLE_SETTING_DEFINITIONS): SettingsRow => {
     const row = presentedSettingRow(id)
-    return annotate(simpleSettingRow(SIMPLE_SETTING_DEFINITIONS[id], { ...row, scopeMark: scopeMark(row.scope) }, {
+    return simpleSettingRow(SIMPLE_SETTING_DEFINITIONS[id], row, {
       read: (definition) => settings.presentation.read(definition.id),
       write: (definition, value) => {
         void settings.presentation.update(definition.id, value).then((result) => {
@@ -328,23 +303,32 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
         return { ok: true }
       },
       showFeedback: deps.showToast,
-    }))
+    })
   }
 
   const profileOptionId = (id: string): string => `profile:${id}`
   const profileIdFromOptionId = (id: string): string | undefined => id.startsWith("profile:") ? id.slice("profile:".length) : undefined
   const profileEditDeps = { auth: deps.auth, appService: deps.appService, showToast: deps.showToast }
-  const profileOptions = () => {
-    const profile = deps.auth()?.profile
-    if (!profile) return []
-    return [
-      ...profile.availableProfiles.map((available) => ({ kind: "choice" as const, id: profileOptionId(available.id), label: available.displayName })),
-      { kind: "action" as const, id: "action:create-profile", label: "Create Profile", edit: createProfileEdit(profileEditDeps) },
-    ]
+  const profileChoices = () => (deps.auth()?.profile.availableProfiles ?? []).map((profile) => ({
+    kind: "choice" as const, id: profileOptionId(profile.id), label: profile.displayName,
+  }))
+  const profilePicker = {
+    kind: "single-select",
+    filterable: false,
+    currentId: () => {
+      const id = deps.auth()?.profile.id
+      return id === undefined ? undefined : profileOptionId(id)
+    },
+    unavailableReason: () => deps.auth() ? undefined : AUTH_PROFILE_PENDING,
+  } as const
+  function renameProfile(optionId: string): void {
+    const id = profileIdFromOptionId(optionId)
+    const profile = deps.auth()?.profile.availableProfiles.find((available) => available.id === id)
+    if (profile !== undefined) controller.editChoice(optionId, "Rename Profile", renameProfileEdit(profileEditDeps, profile.id, profile.displayName))
   }
   const projectProfileOptions = () => [
     { kind: "choice" as const, id: "sentinel:unbound", label: "No project binding" },
-    ...(deps.auth()?.profile.availableProfiles ?? []).map((available) => ({ kind: "choice" as const, id: profileOptionId(available.id), label: available.displayName })),
+    ...profileChoices(),
   ]
 
   const activeProfileId = () => deps.auth()?.profile.id
@@ -364,21 +348,28 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
   /** Every Settings entry the terminal shows, by catalog id (ARCH-PROTOCOL-066). */
   const renderers: SettingRenderers<"terminal", SettingsRow> = {
     "auth-profile": () => [{
-      kind: "single-select", ...named("auth-profile"),
+      ...profilePicker, ...named("auth-profile"),
       value: () => activeProfileName() ?? "N/A",
-      options: profileOptions,
-      currentId: () => {
-        const id = deps.auth()?.profile.id
-        return id === undefined ? undefined : profileOptionId(id)
+      options: profileChoices,
+      onSelect: (optionId: string) => {
+        const profile = deps.auth()?.profile
+        const id = profileIdFromOptionId(optionId)
+        if (!profile || id === undefined) return
+        const selected = profile.availableProfiles.find((available) => available.id === id)
+        if (selected !== undefined) void deps.authProfileSelection.select(selected.id, selected.displayName)
       },
-      filterable: false,
+    }],
+    "auth-profiles": () => [{
+      ...profilePicker, ...named("auth-profiles"),
+      value: () => "→",
+      options: () => [
+        ...profileChoices(),
+        { kind: "action" as const, id: "action:create-profile", label: "Create Profile", edit: createProfileEdit(profileEditDeps) },
+      ],
+      onSelect: renameProfile,
       hotkeys: [{
-        key: "r", hint: "r rename",
-        run: (optionId: string) => {
-          const id = profileIdFromOptionId(optionId)
-          const profile = deps.auth()?.profile.availableProfiles.find((available) => available.id === id)
-          if (profile !== undefined) controller.editChoice(optionId, "Rename Profile", renameProfileEdit(profileEditDeps, profile.id, profile.displayName))
-        },
+        key: "r", hint: "r rename", run: renameProfile,
+        available: (optionId) => profileIdFromOptionId(optionId) !== undefined,
       }, {
         key: "d", hint: "d delete",
         available: (optionId: string) => {
@@ -391,14 +382,6 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
           if (profile !== undefined) deleteProfile(profile.id, profile.displayName)
         },
       }],
-      unavailableReason: () => deps.auth() ? undefined : AUTH_PROFILE_PENDING,
-      onSelect: (optionId: string) => {
-        const profile = deps.auth()?.profile
-        const id = profileIdFromOptionId(optionId)
-        if (!profile || id === undefined) return
-        const selected = profile.availableProfiles.find((available) => available.id === id)
-        if (selected !== undefined) void deps.authProfileSelection.select(selected.id, selected.displayName)
-      },
     }],
     "project-profile": () => [{
       kind: "single-select", ...named("project-profile"),
@@ -422,7 +405,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
         )
       },
     }],
-    "show-build": () => [annotate({
+    "show-build": () => [{
       kind: "cycle", ...named("show-build"),
       value: () => {
         const enabled = settings.projectSetting("showBuild")
@@ -443,23 +426,13 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
           success: `Show build ${next ? "enabled" : "disabled"} for this project`,
         })
       }),
-    })],
+    }],
     "git-ai-attribution": () => [gitAiAttributionRow],
     models: () => [{ kind: "navigation", ...named("models"), onActivate: () => { void deps.openSettingsDestination({ kind: "models" }) } }],
     authentication: () => [{ kind: "navigation", ...named("authentication"), onActivate: () => { void deps.openSettingsDestination({ kind: "auth" }) } }],
     "allow-training-routes": () => [allowTrainingRoutesRow],
-    "provider-settings": (entry) => providerSettingRows().map(inSlot(entry.scope)),
     status: () => [{ kind: "navigation", ...named("status"), onActivate: deps.openStatusModal }],
-    "client-modules": (entry) => deps.moduleRows().map((row) => ({
-      kind: "navigation",
-      id: `module:${row.id}`,
-      label: row.label,
-      ...(row.hint === undefined ? {} : { description: row.hint }),
-      scopeMark: scopeMark(entry.scope),
-      onActivate: () => { if (row.action !== undefined) deps.activateModuleRow(row.action) },
-    })),
-    appearance: (entry, children) => [annotateConfigDiagnosticGroup({ kind: "disclosure", id: entry.id, label: entry.label, description: entry.description, rows: children }, settings.diagnostics())],
-    theme: () => [annotate({ kind: "picker", ...named("theme"), value: deps.currentThemeName, onActivate: deps.openThemeModal })],
+    theme: () => [{ kind: "picker", ...named("theme"), value: deps.currentThemeName, onActivate: deps.openThemeModal }],
     "show-thinking": () => [simpleRow("showThinking")],
     "write-syntax-theme": () => [simpleRow("writeSyntaxTheme")],
     "diff-colors": () => [simpleRow("diffColors")],
@@ -473,8 +446,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
       },
       onActivate: installFont,
     }],
-    maintenance: (entry, children) => [annotateConfigDiagnosticGroup({ kind: "disclosure", id: entry.id, label: entry.label, description: entry.description, rows: children }, settings.diagnostics())],
-    "auto-install": () => [annotate({
+    "auto-install": () => [{
       kind: "cycle", ...named("auto-install"),
       value: () => {
         const policy = deps.updateStatus()?.autoInstall
@@ -496,8 +468,8 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
           success: autoInstallCopy(policy).saved,
         })
       }),
-    })],
-    "proactive-compaction-threshold": () => [annotate({
+    }],
+    "proactive-compaction-threshold": () => [{
       kind: "edit", ...named("proactive-compaction-threshold"),
       value: () => settings.values.proactiveCompactionThreshold === 0 ? "None" : formatTokens(settings.values.proactiveCompactionThreshold),
       edit: {
@@ -509,12 +481,12 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
         sanitizePaste: sanitizeDigitPaste,
         submit: submitThresholdEdit,
       },
-    })],
+    }],
     "idle-compaction": () => [simpleRow("idleCompaction")],
     "auto-delete-session-days": () => {
       const row = named("auto-delete-session-days")
       const days = () => settings.projectSetting("autoDeleteSessionDays")
-      return [annotate({
+      return [{
         kind: "edit", ...row,
         value: () => { const current = days(); return current === undefined ? "N/A" : formatAutoDeleteSessionDays(current) },
         unavailableReason: () => days() === undefined ? configPendingReason() : undefined,
@@ -536,14 +508,17 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
             })
           },
         },
-      })]
+      }]
     },
-    "capability-preset": (entry) => { const preset = capabilities().preset; return preset === undefined ? [] : [{ ...preset, scopeMark: scopeMark(entry.scope) }] },
-    "workflow-mode": (entry) => { const mode = capabilities().workflowMode; return mode === undefined ? [] : [{ ...mode, scopeMark: scopeMark(entry.scope) }] },
-    // Its rows are the ungrouped module switches, which wait for the runtime's capabilities like the preset above.
-    "agent-capabilities": (entry, children) => children().length === 0 ? [] : [annotateConfigDiagnosticGroup({ kind: "disclosure", id: `capability-group:${entry.label}`, label: entry.label, description: entry.description, rows: children }, settings.diagnostics())],
-    "agent-capability-modules": (entry) => capabilities().ungrouped.map(inSlot(entry.scope)),
-    "allow-persistent-processes": () => [annotate({
+    "capability-preset": () => {
+      const preset = capabilities()?.preset
+      return preset ? [preset] : []
+    },
+    "workflow-mode": () => {
+      const mode = capabilities()?.workflowMode
+      return mode ? [mode] : []
+    },
+    "allow-persistent-processes": () => [{
       kind: "cycle", ...named("allow-persistent-processes"),
       value: () => {
         const policy = deps.capabilities.view()?.persistentProcesses
@@ -561,12 +536,10 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
           success: persistentProcessesCopy(policy).saved,
         })
       }),
-    })],
+    }],
     "shell-write-guard": () => [simpleRow("shellWriteGuard")],
     "web-search-provider": () => [simpleRow("webSearchProvider")],
-    "capability-groups": (entry) => capabilities().groups.map((group) => annotateConfigDiagnosticGroup(inSlot(entry.scope)(group), settings.diagnostics())),
     sessions: () => [{ kind: "navigation", ...named("sessions"), onActivate: deps.openSessionsModal }],
-    "auth-profiles": () => [{ kind: "navigation", ...named("auth-profiles"), onActivate: deps.openAuthProfiles }],
     "reset-defaults": () => [{ kind: "confirmation", ...named("reset-defaults"), message: "Reset shared settings, capabilities, and updates? Project preferences, auth, and model choices stay unchanged.", actionLabel: "Reset", onConfirm: () => { void resetToDefaults() } }],
   }
 
@@ -581,13 +554,55 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     },
     save: saveRuntimePolicy,
     confirm: (label, message, actionLabel, onConfirm) => controller.confirmAction(label, message, actionLabel, onConfirm),
-    groupHead: (group) => renderSettingEntries("terminal", settingGroupHead(group), renderers),
   }))
-  const items: Accessor<readonly SettingsRow[]> = () => SETTING_SECTIONS.flatMap((section): readonly SettingsRow[] => [
-    { kind: "separator", label: section.title },
-    ...renderSettingEntries("terminal", section.entries, renderers),
-  ])
 
+  function renderEntry(entry: SettingCatalogEntry<ModuleSettingsRow>): readonly SettingsRow[] {
+    switch (entry.kind) {
+      case "row": return renderSettingEntries("terminal", [entry], renderers)
+      case "switch": return capabilities()?.switchRow(entry.module) ?? []
+      case "config": {
+        const controls = capabilities()
+        return controls ? [controls.configRow(entry.module, entry.setting)] : []
+      }
+      case "provider": {
+        const { setting } = entry
+        const profileId = activeProfileId()
+        return [createProviderSettingRow({
+          setting, profileId: () => profileId,
+          value: () => profileId === undefined ? undefined : settings.profileProviderSetting(profileId, setting),
+          profilePendingReason: AUTH_PROFILE_PENDING,
+          update: settings.updateProfileProviderSetting,
+          showNotice: (message) => deps.showToast({ message, variant: "warning" }),
+        })]
+      }
+      case "link": {
+        const { action, hint, value } = entry.link
+        return [{
+          kind: "picker", id: entry.id, label: entry.label, value: () => value,
+          ...(hint === undefined ? {} : { description: hint }),
+          onActivate: () => { if (action) deps.activateModuleRow(action) },
+        }]
+      }
+    }
+  }
+
+  const items = createMemo(() => {
+    const sections = settingSections("terminal", deps.capabilities.view()?.modules ?? [], deps.moduleRows())
+    return sections.map(({ title, description, entries }): SettingsRow => {
+      const rows = entries.flatMap((entry) => renderEntry(entry).map((row) => {
+        const annotated = refusals.annotate(annotateConfigDiagnostic(row, settings.diagnostics(), settings.status()))
+        return {
+          ...annotated, scopeMark: annotated.scopeMark ?? scopeMark(entry.scope),
+          ...("keywords" in entry ? { keywords: entry.keywords } : {}),
+        }
+      }))
+      const warning = rows.some((row) => row.warning !== undefined)
+      return {
+        kind: "group", id: title, label: title, description, rows: () => rows,
+        ...(warning ? { warning: "A setting in this group has a configuration problem." } : {}),
+      }
+    })
+  })
 
   const controller = createSettingsModalController({
     rows: items,

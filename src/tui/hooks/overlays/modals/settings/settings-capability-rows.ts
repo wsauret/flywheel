@@ -1,11 +1,10 @@
 import { formatModuleNumberList, parseModuleNumberList } from "../../../../../protocol/client/modules/module-number-list.js"
 import type { Accessor } from "solid-js"
 import type { RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
-import { MODULE_SETTING_GROUPS, type BinaryModule, type ModuleConfigBooleanSettingId, type ModuleConfigNumberListControl, type ModuleConfigSettingControl, type ModuleProtocolRow, type ModuleSettingGroup, type RuntimeModulesView, type WorkflowsMode } from "../../../../../protocol/runtime/module-protocol-types.js"
+import type { BinaryModule, ModuleConfigBooleanSettingId, ModuleConfigNumberListControl, ModuleConfigSettingControl, ModuleProtocolRow, RuntimeModulesView, WorkflowsMode } from "../../../../../protocol/runtime/module-protocol-types.js"
 import { providerModuleValue } from "../../../../modals/auth/auth-status-presentation.js"
 import { CAPABILITY_PRESET_LABELS, capabilityPreset, moduleUnavailableReason, stepWorkflowsMode, WORKFLOWS_MODE_LABELS } from "../../../../../protocol/client/capabilities.js"
-import { settingsGroupDescription } from "../../../../components/modal/modal-copy.js"
-import { settingCatalogRow, shownOn } from "../../../../../protocol/settings/setting-catalog.js"
+import { settingCatalogRow } from "../../../../../protocol/settings/setting-catalog.js"
 import { cycleRowActions, type SettingsEditResult, type SettingsRow } from "../../../../modals/settings/settings-modal-types.js"
 
 type BooleanControl = ModuleConfigBooleanSettingId | Extract<ModuleConfigSettingControl, { readonly section: string; readonly control: "config-boolean" }>
@@ -31,17 +30,12 @@ export interface CapabilityRowDeps {
   }
   readonly save: (input: { save: () => Promise<RuntimePolicyResult>; label: string; success: string }) => Promise<void>
   readonly confirm: (label: string, message: string, actionLabel: string, onConfirm: () => void) => void
-  /** The kernel rows that sit at the head of one group, such as the web retrieval provider. */
-  readonly groupHead: (group: ModuleSettingGroup) => readonly SettingsRow[]
 }
 
 function yesNo(value: boolean): string {
   return value ? "YES" : "NO"
 }
 
-/** One module's boolean configuration row. It follows the module's own row
- *  into its group and vanishes with the module, since the row is a
- *  contribution and not a kernel setting. */
 function configRow(module: ModuleProtocolRow, control: ModuleConfigSettingControl, deps: CapabilityRowDeps): SettingsRow {
   if (control.control === "config-number-list") {
     const current = (): readonly number[] | undefined => deps.config.numberList(control)
@@ -77,19 +71,10 @@ function configRow(module: ModuleProtocolRow, control: ModuleConfigSettingContro
   }
 }
 
-/** The capability rows of the Autonomy section, each family in its own
- *  place: the preset, the workflow mode, the switches of the modules in no
- *  group, and one group row per module group with its modules' rows. */
-export interface CapabilityRows {
-  readonly preset: SettingsRow | undefined
-  readonly workflowMode: SettingsRow | undefined
-  readonly ungrouped: readonly SettingsRow[]
-  readonly groups: readonly SettingsRow[]
-}
-
-export function capabilityRows(deps: CapabilityRowDeps): CapabilityRows {
+/** Build the controls for one publication. The catalog determines which controls to show and where. */
+export function capabilityRows(deps: CapabilityRowDeps) {
   const view = deps.capabilities.view()
-  if (!view) return { preset: undefined, workflowMode: undefined, ungrouped: [], groups: [] }
+  if (!view) return undefined
   // The runtime keeps the last valid selection in force, so a row shows
   // its value even while the stated selection is invalid. Only a complete
   // replacement, such as a preset, repairs that selection, so the member
@@ -107,17 +92,15 @@ export function capabilityRows(deps: CapabilityRowDeps): CapabilityRows {
       void deps.save({ save: () => deps.capabilities.setWorkflowMode(view.workflowsMode, next), label: workflowRow.label, success: `${workflowRow.label} set to ${WORKFLOWS_MODE_LABELS[next]}` })
     }),
   }
-  type GroupedRow = { readonly row: SettingsRow; readonly group: ModuleSettingGroup | undefined }
-  const rows = view.modules.flatMap((module): readonly GroupedRow[] => {
+  const switchRow = (module: ModuleProtocolRow): readonly SettingsRow[] => {
     const setting = module.setting
     if (setting?.control !== "binary") return []
-    const own: SettingsRow = {
+    return [{
       kind: "cycle", id: module.id, label: setting.label, description: setting.description,
       value: () => {
         const enabled = view.moduleIds.includes(module.id)
-        if (setting.group === undefined) return yesNo(enabled)
+        if (setting.providerId === undefined) return yesNo(enabled)
         if (!enabled) return "Off"
-        if (setting.providerId === undefined) return "On"
         return providerModuleValue(deps.auth()?.providers.find((status) => status.providerId === setting.providerId))
       },
       lockedReason: lockedReason(module),
@@ -135,15 +118,8 @@ export function capabilityRows(deps: CapabilityRowDeps): CapabilityRows {
         if (enabled && setting.turnOnWarning !== undefined) deps.confirm(setting.label, setting.turnOnWarning, "Turn on", save)
         else save()
       }),
-    }
-    // A module's configuration rows show only while it is on; off, it offers nothing to configure.
-    const config = module.effective ? (module.configSettings ?? []).filter((control) => shownOn(control, "terminal")).map((control) => configRow(module, control, deps)) : []
-    return [own, ...config].map((row) => ({ row, group: setting.group }))
-  })
-  const groups = MODULE_SETTING_GROUPS.filter((group) => rows.some((entry) => entry.group === group)).map((group): SettingsRow => {
-    const groupRows = [...deps.groupHead(group), ...rows.flatMap((entry) => entry.group === group ? [entry.row] : [])]
-    return { kind: "disclosure", id: `capability-group:${group}`, label: group, description: settingsGroupDescription(group), rows: () => groupRows }
-  })
+    }]
+  }
   const presetRow = settingCatalogRow("capability-preset")
   const preset: SettingsRow = {
     kind: "single-select", id: presetRow.id, label: presetRow.label,
@@ -167,5 +143,5 @@ export function capabilityRows(deps: CapabilityRowDeps): CapabilityRows {
       } else save()
     },
   }
-  return { preset, workflowMode, ungrouped: rows.flatMap((entry) => entry.group === undefined ? [entry.row] : []), groups }
+  return { preset, workflowMode, switchRow, configRow: (module: ModuleProtocolRow, control: ModuleConfigSettingControl) => configRow(module, control, deps) }
 }

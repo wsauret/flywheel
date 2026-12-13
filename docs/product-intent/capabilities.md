@@ -84,7 +84,7 @@ A headless chat, the agents of its workflows, its subagents, and a direct headle
 
 ## PI-CAP-005: Full and Minimal presets set every module at once
 
-Settings offers two presets beside the per-module settings. Full turns every module on except a default-off module, which it leaves off, and sets Workflows to On. Minimal turns every module off.
+Settings offers Full and Minimal under Presets & reset. Full turns every module on except a default-off module, which it leaves off, and sets Workflows to On. Minimal turns every module off.
 
 ## PI-CAP-006: Empty capability selections are allowed and named
 

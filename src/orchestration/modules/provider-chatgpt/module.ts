@@ -125,6 +125,6 @@ export const chatgptModule = {
   dependencies: [],
   contributions: [
     { domain: "providers", id: "chatgpt", value: { definition, createClient, usageReader: createChatGPTUsageReader(), resetConsumer: createChatGPTResetConsumer() } },
-    { domain: "settings", id: "provider-chatgpt", value: { control: "binary", group: "Model providers", label: definition.displayName, description: "Allow OpenAI models through a ChatGPT subscription" } },
+    { domain: "settings", id: "provider-chatgpt", value: { control: "binary", topic: "Accounts & models", shortcutRank: 220, label: definition.displayName, description: "Allow OpenAI models through a ChatGPT subscription" } },
   ],
 } as const satisfies FirstPartyModule;

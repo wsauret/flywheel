@@ -25,6 +25,7 @@ import {
   type DomainReader,
   type ModuleRow,
   type ModuleRowSlot,
+  type ModuleSettingsRow,
   type ProtocolDomainOf,
   type ProtocolDomainPatch,
   type ProtocolDomainQuery,
@@ -130,6 +131,8 @@ export function protocolBackgroundSchema<Domain extends ProtocolBackgroundDomain
 /** The rows every enabled module contributes to one client slot, in registry
  *  order, read through the client's own views. An `enabled` of undefined is
  *  an unknown selection and hides no module. */
+export function moduleRows(slot: "settings", read: DomainReader, enabled?: readonly ModuleId[], modules?: readonly ProtocolModule[]): readonly ModuleSettingsRow[]
+export function moduleRows(slot: ModuleRowSlot, read: DomainReader, enabled?: readonly ModuleId[], modules?: readonly ProtocolModule[]): readonly ModuleRow[]
 export function moduleRows(slot: ModuleRowSlot, read: DomainReader, enabled?: readonly ModuleId[], modules: readonly ProtocolModule[] = PROTOCOL_MODULES): readonly ModuleRow[] {
   return modules.flatMap((module) => enabled === undefined || enabled.includes(module.id) ? module.rows?.[slot]?.(read) ?? [] : [])
 }

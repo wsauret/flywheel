@@ -5,6 +5,7 @@ import type { RuntimeConnection } from "../../src/protocol/client/runtime/connec
 import type { FaultReach } from "../../src/protocol/client/runtime/copy/runtime-fault-copy.js"
 import type { RuntimeHealth } from "../../src/protocol/runtime/app-service-types.js"
 import type { ModuleRow, DomainReader } from "../../src/protocol/protocol-module.js"
+import type { SettingLink } from "../../src/protocol/settings/setting-catalog.js"
 import type { ClientHost } from "./host.js"
 import type { ClientContextValue } from "./app/client-context.js"
 import type { PlacementLabels } from "./app/screens/screen-stack.js"
@@ -50,6 +51,11 @@ export interface WebMenuRow {
   readonly run: () => void
 }
 
+export interface WebMenuRows {
+  readonly panel: WebMenuRow
+  readonly settings: WebMenuRow & SettingLink
+}
+
 /** A count a module shows in the toolbar after the kernel's own controls,
  *  with the one action that addresses it: a surface of the module's own, or a
  *  runtime command by its catalog id. */
@@ -81,7 +87,7 @@ export interface WebModule {
   /** Created under the app's owner; subscriptions stop when disabled or disposed. */
   readonly hostPresence?: (host: ClientHost, enabled: Accessor<boolean>) => WebHostPresence | undefined
   readonly menu?: {
-    readonly rows: (client: ClientContextValue, location: "panel" | "settings") => readonly WebMenuRow[]
+    readonly [K in keyof WebMenuRows]?: (client: ClientContextValue) => readonly WebMenuRows[K][]
   }
   /** The `toolbar.badges` slot: one badge computed from the module's own
    *  views through the reader, or none while there is nothing to count. */

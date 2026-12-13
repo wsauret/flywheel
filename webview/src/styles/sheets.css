@@ -100,14 +100,6 @@
   letter-spacing: 0.04em;
 }
 
-/* A named group inside a section, such as Appearance under Application. */
-.sheet-subsection {
-  padding: var(--fw-s2) var(--fw-s2) var(--fw-s1);
-  color: var(--fw-fg-muted);
-  font-size: var(--fw-text-xs);
-  font-weight: 600;
-}
-
 /* Rows share the command panel's grammar: label left, value right, detail
    under the label in the muted colour. */
 .sheet-row {
@@ -127,6 +119,7 @@
 .sheet-row-button[aria-disabled="true"] { color: var(--fw-fg-muted); cursor: default; }
 .sheet-row-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .sheet-row-label { font-weight: 500; overflow-wrap: anywhere; }
+.sheet-section.tone-warn,
 .sheet-row-label.tone-warn { color: var(--fw-warning); }
 .sheet-row-label.tone-error { color: var(--fw-error); }
 .sheet-row-label.tone-ok { color: var(--fw-success); }

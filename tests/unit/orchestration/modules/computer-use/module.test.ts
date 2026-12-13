@@ -23,7 +23,7 @@ describe("Computer use", () => {
     expect(row("")).toMatchObject({
       installed: true,
       effective: true,
-      setting: { label: "Computer use", group: "Tools", control: "binary" },
+      setting: { label: "Computer use", topic: "Tools & permissions", control: "binary" },
     })
     const description = row("")?.setting?.description
     for (const disclosure of ["across projects", "unmasked screenshots", "model providers", "Chat history"]) expect(description).toContain(disclosure)

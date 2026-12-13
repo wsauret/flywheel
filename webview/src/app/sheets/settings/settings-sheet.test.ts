@@ -1,35 +1,122 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { SETTING_SECTIONS, shownOn, type SettingCatalogEntry, type SettingCatalogSlot } from "../../../../../src/protocol/settings/setting-catalog.js"
+import { EMPTY_REMOTE_VIEW } from "../../../../../src/protocol/modules/remote.js"
+import { shownOn } from "../../../../../src/protocol/settings/setting-catalog.js"
 import { settingCatalogRows } from "../../../../../tests/helpers/setting-catalog-rows.js"
+import { countStateRequests } from "../../../../../tests/helpers/state-requests.js"
+import { fakeClientHost } from "../../client-context-fixture.js"
+import { remoteSettings } from "../../../modules/remote/menu.js"
 import { loadStabilityFixture } from "../../../modules/workflows/stability-fixture-loader.js"
 
 const fixture = await loadStabilityFixture()
 
 test("Settings shows every catalog row the browser shows, by its catalog name and in catalog order", async () => {
-  const mounted = fixture.mountModuleSheetIdentity("settings", { ids: ["remote", "mcp"], views: { mcp: { servers: [], claudeAiConnectors: false } } })
+  const host = fakeClientHost({ capabilities: { remote: {
+    deviceId: "phone",
+    snapshot: () => ({ deviceLabel: "Phone", selected: undefined, pairing: { status: "idle" }, runtimes: [] }),
+    onChange: () => () => {}, pair: async () => {}, setLabel: async () => {}, select() {}, forget: async () => {},
+    createProject: async (runtimeId) => ({ runtimeId, placementId: "created" }),
+  } } })
+  const menu = countStateRequests({ settings: remoteSettings })
+  const mounted = fixture.mountModuleSheetIdentity("settings", { ids: ["remote"], views: { remote: EMPTY_REMOTE_VIEW } }, {
+    host, modules: [{ id: "remote", menu: menu.reader }],
+  })
   try {
     await mounted.ready()
     const catalog: readonly string[] = settingCatalogRows().filter((row) => shownOn(row, "browser")).map((row) => row.label)
     const shown = mounted.rowLabels()
     assert.deepEqual(shown.filter((label) => catalog.includes(label)), catalog)
     for (const terminalOnly of settingCatalogRows().filter((row) => !shownOn(row, "browser"))) assert.ok(!shown.includes(terminalOnly.label))
-    // Each row is marked with what it applies to; a row for every project
-    // carries no mark. A slot's own rows, such as a provider's or a module's,
-    // take the slot's scope, and a renamed profile renames every mark.
-    const slotScope = (id: string) => SETTING_SECTIONS.flatMap((section) => section.entries.flatMap((entry): readonly SettingCatalogEntry[] => entry.kind === "subsection" ? entry.entries : [entry])).find((entry): entry is SettingCatalogSlot => entry.kind === "slot" && entry.id === id)?.scope
+    assert.deepEqual(mounted.outline(), [
+      ["Appearance & notifications", "Diff colours", "Show build", "Show thinking", "Write syntax theme"],
+      ["Chats & storage", "Sessions", "Auto compact at", "Auto-delete unused chats", "Idle compaction"],
+      ["Accounts & models", "Authentication", "Manage profiles", "Models", "Active profile", "Profile for this project", "GitHub Copilot"],
+      ["Usage & costs", "Copilot limit"],
+      ["Agents & workflows", "Subagents", "Workflow mode"],
+      ["Tools & permissions", "Allow persistent processes", "Bash", "Restrict Bash writes", "Steps", "Web search", "Web search provider", "Exa web search"],
+      ["Privacy & reporting", "Allow training routes", "Git AI attribution"],
+      ["Remote devices", "Machines", "Remote access pairing", "Enable remote access"],
+      ["Status & updates", "Status", "Automatic updates"],
+      ["Presets & reset", "Capabilities preset", "Reset to defaults"],
+    ])
+    // One provider has an account switch and a limit belonging to the selected profile.
     for (const profile of ["Default", "Renamed"]) {
       await mounted.renameProfile(profile)
       const marks = mounted.rowMarks()
       const expected = { account: undefined, project: "This project", profile } as const
       for (const row of settingCatalogRows().filter((candidate) => shownOn(candidate, "browser"))) assert.equal(marks.get(row.label), expected[row.scope], row.label)
-      for (const [label, slot] of [["Copilot limit", "provider-settings"], ["Bash", "capability-groups"], ["Steps", "capability-groups"]] as const) {
-        const scope = slotScope(slot)
-        assert.ok(scope !== undefined && marks.has(label), label)
-        assert.equal(marks.get(label), expected[scope], label)
-      }
+      assert.equal(marks.get("Copilot limit"), profile)
+      for (const label of ["GitHub Copilot", "Bash", "Steps"]) assert.equal(marks.get(label), undefined, label)
     }
+    mounted.open("Manage profiles")
+    assert.deepEqual(mounted.sheets, ["profiles"])
+    mounted.open("Machines")
+    mounted.open("Remote access pairing")
+    assert.deepEqual(mounted.surfaces, ["runtimes", "remote"])
+    assert.ok(menu.take().length > 0)
+    for (let frame = 0; frame < 10; frame++) mounted.publishTranscript()
+    assert.equal(menu.take().length, 0)
+    mounted.disable("provider-github-copilot")
+    assert.ok(!mounted.rowLabels().includes("Copilot limit"))
+    assert.ok(mounted.rowLabels().includes("GitHub Copilot"))
+    mounted.disable("bash")
+    assert.ok(!mounted.rowLabels().includes("Steps"))
+    mounted.disable("remote")
+    assert.ok(!mounted.rowLabels().includes("Machines"))
+    assert.ok(!mounted.rowLabels().includes("Remote access pairing"))
+    assert.ok(mounted.rowLabels().includes("Enable remote access"))
   } finally {
     mounted.dispose()
   }
+})
+
+test("module settings keep their topic, menu row, and typed draft across fresh client publishes", async () => {
+  const mounted = fixture.mountModuleSheetIdentity("settings", { ids: ["remote"], views: { remote: EMPTY_REMOTE_VIEW } })
+  try {
+    await mounted.ready()
+    const group = mounted.group()
+    const menu = mounted.row("Remote access pairing")
+    assert.ok(group)
+    assert.ok(menu)
+    const models = mounted.row("Models")
+    assert.ok(models)
+    models.focus()
+    for (const model of ["model-one", "model-two"]) {
+      mounted.publishModel(model)
+      assert.ok(mounted.row("Models") === models)
+      assert.equal(models.properties.focused, true)
+      assert.ok(mounted.text().includes(model))
+    }
+    await mounted.edit()
+    const input = mounted.input()
+    assert.ok(input)
+    await mounted.refresh()
+    assert.equal(mounted.group(), group)
+    assert.equal(mounted.row("Remote access pairing"), menu)
+    assert.equal(mounted.input(), input)
+    assert.equal(input.properties.value, "1, 3, ")
+    await mounted.changeValue()
+    assert.equal(mounted.input(), input)
+    assert.equal(input.properties.value, "1, 3, ")
+    mounted.cancelEdit()
+    assert.equal(mounted.field()?.properties["aria-label"], "Steps: 2, 4. Tap to change.")
+  } finally {
+    mounted.dispose()
+  }
+})
+
+test("a configuration warning marks its visible topic until the problem clears", async () => {
+  const mounted = fixture.mountModuleSheetIdentity("settings", { ids: [], views: {} })
+  try {
+    await mounted.ready()
+    const heading = mounted.heading("Appearance & notifications")
+    assert.ok(heading)
+    mounted.publishProblems([{ settingId: "showThinking", message: "Invalid thinking setting" }])
+    assert.match(mounted.text(), /Invalid thinking setting/)
+    assert.match(String(heading.properties.class), /tone-warn/)
+    assert.equal(mounted.heading("Tools & permissions")?.properties.class, "sheet-section")
+    mounted.publishProblems([])
+    assert.equal(mounted.heading("Appearance & notifications"), heading)
+    assert.equal(heading.properties.class, "sheet-section")
+  } finally { mounted.dispose() }
 })

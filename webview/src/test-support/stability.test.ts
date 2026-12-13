@@ -491,33 +491,8 @@ test("provider numeric drafts belong to a profile and survive that profile's rer
     const left = mounted.writes()[1]
     assert.ok(left?.kind === "set-provider-setting")
     assert.equal(left.profileId, "default")
+    assert.equal(left.setting.value, 200, "the draft must use the old profile's expectation")
   } finally { mounted.dispose() }
-})
-
-test("module settings keep their group, menu row, and typed draft across fresh client publishes", async () => {
-  const mounted = fixture.mountModuleSheetIdentity("settings", sheetModules)
-  try {
-    await mounted.ready()
-    const group = mounted.group()
-    const menu = mounted.row("Remote access")
-    assert.ok(group)
-    assert.ok(menu)
-    await mounted.edit()
-    const input = mounted.input()
-    assert.ok(input)
-    await mounted.refresh()
-    assert.equal(mounted.group(), group)
-    assert.equal(mounted.row("Remote access"), menu)
-    assert.equal(mounted.input(), input)
-    assert.equal(input.properties.value, "1, 3, ")
-    await mounted.changeValue()
-    assert.equal(mounted.input(), input)
-    assert.equal(input.properties.value, "1, 3, ")
-    mounted.cancelEdit()
-    assert.equal(mounted.field()?.properties["aria-label"], "Steps: 2, 4. Tap to change.")
-  } finally {
-    mounted.dispose()
-  }
 })
 
 test("invalid Enter keeps the draft to fix, while leaving restores the saved value with a reason", async () => {

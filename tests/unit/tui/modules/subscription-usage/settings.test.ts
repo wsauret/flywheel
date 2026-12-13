@@ -52,9 +52,9 @@ describe("Usage module settings", () => {
     createRoot((dispose) => {
       const { modal } = createModal({ runtime: moduleRuntime({ capabilities: [] }) })
       modal.openSettingsModal()
-      const group = rowOf(modal, "capability-group:Model & spend")
-      expect(group.kind).toBe("disclosure")
-      if (group.kind === "disclosure") expect(group.rows().some((row) => row.kind !== "separator" && row.id === "subscription-usage:subscription_usage:alert_thresholds")).toBe(false)
+      const group = rowOf(modal, "Usage & costs")
+      expect(group.kind).toBe("group")
+      if (group.kind === "group") expect(group.rows().some((row) => row.id === "subscription-usage:subscription_usage:alert_thresholds")).toBe(false)
       dispose()
     })
   })

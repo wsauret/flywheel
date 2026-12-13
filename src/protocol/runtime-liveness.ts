@@ -332,8 +332,11 @@
  *  Version 99: clients report each transcript rejoin that failed or ran slow
  *  through the `transcript_rejoin` diagnostic. An older runtime rejects this
  *  diagnostic.
+ *  Version 100: module settings require a task topic instead of an optional
+ *  group. Switches carry a separate shortcut rank and provider role. An
+ *  older peer cannot place the rows or identify model providers.
  */
-export const RUNTIME_PROTOCOL_VERSION = 99
+export const RUNTIME_PROTOCOL_VERSION = 100
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

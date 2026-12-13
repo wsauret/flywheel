@@ -58,14 +58,14 @@ describe("useSettingsModal updates", () => {
       const { modal, modals, setUpdateAutoInstall } = createModal()
       modal.openSettingsModal()
 
-      activate(modal, "maintenance")
+      activate(modal, "Status & updates")
       expect(rowOf(modal, "auto-install").unavailableReason?.()).toBeDefined()
       const view = modal.settingsView()
-      if (view.kind !== "list") throw new Error("Expected maintenance settings")
-      const index = view.rows?.findIndex((row) => row.kind !== "separator" && row.id === "auto-install") ?? -1
+      if (view.kind !== "list") throw new Error("Expected update settings")
+      const index = view.rows?.findIndex((row) => row.id === "auto-install") ?? -1
       expect(index).toBeGreaterThanOrEqual(0)
       for (let movement = 0; movement < index; movement++) modals.input({ name: "down" })
-      modals.input({ name: "space" })
+      modals.input({ name: "return" })
       expect(setUpdateAutoInstall).not.toHaveBeenCalled()
 
       // The row still takes the cursor and refuses activation by any path.

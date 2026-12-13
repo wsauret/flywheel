@@ -310,6 +310,6 @@ export const subagentsModule = {
     } },
     { domain: "definitions", id: "subagents", value: { kind: "agent", roles: true, retainInstalled: true, disabledTypes: disabledTypesOf } },
     { domain: "config", id: subagentsConfigSection.key, value: subagentsConfigSection },
-    { domain: "settings", id: "subagents", value: { control: "binary", label: "Subagents", description: "Allow agents to delegate focused work" } },
+    { domain: "settings", id: "subagents", value: { control: "binary", topic: "Agents & workflows", shortcutRank: 160, label: "Subagents", description: "Allow delegation to subagents. Agents can delegate focused work." } },
   ],
 } as const satisfies FirstPartyModule

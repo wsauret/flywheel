@@ -1,12 +1,11 @@
 /** @jsxImportSource @opentui/solid */
 
 import { StyledText, bold as stBold, fg as stFg, type ScrollBoxRenderable, type TextChunk, type TextRenderable } from "@opentui/core"
-import { modalDisclosureHelp, modalDisclosureMarker } from "../../components/modal/modal-disclosure.js"
 import { useTheme } from "@tui/context/theme"
 import { useModalDimensions } from "@tui/components/modal/use-modal-dimensions"
-import { ModalFrame } from "@tui/components/modal/modal-frame"
+import { MODAL_FRAME_CLOSE_WIDTH, MODAL_FRAME_HORIZONTAL_INSET, ModalFrame, modalFrameBackWidth } from "@tui/components/modal/modal-frame"
 import { displayWidth, truncateToWidth, useWrappedLineCount } from "@tui/terminal/text"
-import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch } from "solid-js"
+import { createEffect, createMemo, createSignal, For, Index, Match, onCleanup, Show, Switch } from "solid-js"
 import { ModalSelect } from "../../components/modal/select/modal-select.js"
 import type { FilteredResult } from "../../components/modal/select/modal-select-types.js"
 import { refusalReason, type SettingsView, type SettingsVisibleRow } from "./settings-modal-types.js"
@@ -33,29 +32,30 @@ export function SettingsModal(props: SettingsModalProps) {
   const wrappedLineCount = useWrappedLineCount()
   const { theme } = useTheme()
   const visibleItems = createMemo<readonly SettingsVisibleRow[]>(() => props.view.kind === "list" ? props.view.rows : [])
-  const footerControls = createMemo(() => {
-    if (props.view.kind !== "list") return MODAL_CONTROL_COPY.settings.list
-    if (props.view.label !== undefined) return MODAL_CONTROL_COPY.settings.group
-    const row = visibleItems()[props.cursor]
-    return row?.disclosure === undefined ? MODAL_CONTROL_COPY.settings.list : `${modalDisclosureHelp(row.disclosure)} · ↑↓ navigate · esc close`
-  })
   /** The footer rows of the views that hold a list. */
   const footerRows = createMemo((): readonly string[] => {
     const view = props.view
     if (view.kind === "multiselect") return [MODAL_CONTROL_COPY.settings.multiselect, ""]
     if (view.kind === "single-select") return [MODAL_CONTROL_COPY.settings.singleSelect, view.hotkeyHint ?? ""]
     if (view.kind === "confirmation") return [MODAL_CONTROL_COPY.settings.confirmation]
-    return [footerControls()]
+    if (view.kind === "list") {
+      if (view.rows.length === 0) return [view.label ? MODAL_CONTROL_COPY.settings.emptyTopic : MODAL_CONTROL_COPY.settings.empty]
+      if (view.rows[0]?.kind === "group") return [MODAL_CONTROL_COPY.settings.topics]
+      const row = view.rows[props.cursor]
+      if (row?.kind !== "cycle" || !row.onStep || refusalReason(row)) {
+        return [view.label ? MODAL_CONTROL_COPY.settings.groupSelect : MODAL_CONTROL_COPY.settings.select]
+      }
+      if (view.label !== undefined) return [MODAL_CONTROL_COPY.settings.group]
+    }
+    return [MODAL_CONTROL_COPY.settings.list]
   })
   // Frame chrome (5), the spacer, the filter and its padding (2), and under
   // the list its padding and the description (2).
   const { modalWidth, listMaxHeight } = useModalDimensions(MODAL_FRAME_WIDTHS.settings, { reservedRows: 10, footerRows })
   const rowContentWidth = createMemo(() => Math.max(0, modalWidth() - 9))
   const valueColumn = createMemo(() => {
-    const rows = visibleItems().filter((row): row is SettingsValueRow => row.kind !== "separator")
-    // A nested row's label starts `depth * 2` columns further right, so its
-    // indent counts toward the width the column must clear.
-    const widestLabel = Math.max(0, ...rows.map((row) => row.depth * 2 + displayWidth(row.label) + displayWidth(scopeMarkText(row)) + (row.warning === undefined ? 0 : 4)))
+    const rows = visibleItems()
+    const widestLabel = Math.max(0, ...rows.map((row) => displayWidth(row.label) + displayWidth(scopeMarkText(row)) + (row.warning === undefined ? 0 : 4)))
     const widestValue = Math.max(0, ...rows.map((row) => displayWidth(displayValue(row))))
     // A value states the setting, so labels give up columns first; they keep
     // at least half the row, and only a value wider than that is cut. A value
@@ -63,71 +63,77 @@ export function SettingsModal(props: SettingsModalProps) {
     // beside a short name needs (PI-INTERACTION-199), down to a recognizable value.
     const half = Math.floor(rowContentWidth() / 2)
     const wholeValueColumn = rowContentWidth() - widestValue
-    const widestMarkedLabel = Math.max(0, ...rows.filter((row) => row.scopeMark?.() !== undefined).map((row) => row.depth * 2 + Math.min(displayWidth(row.label), MIN_RECOGNIZABLE_WIDTH) + displayWidth(scopeMarkText(row)) + (row.warning === undefined ? 0 : 4)))
+    const widestMarkedLabel = Math.max(0, ...rows.filter((row) => row.scopeMark?.() !== undefined).map((row) => Math.min(displayWidth(row.label), MIN_RECOGNIZABLE_WIDTH) + displayWidth(scopeMarkText(row)) + (row.warning === undefined ? 0 : 4)))
     const labelColumn = wholeValueColumn >= half ? wholeValueColumn : Math.max(half, Math.min(widestMarkedLabel + 4, rowContentWidth() - MIN_RECOGNIZABLE_WIDTH))
     return Math.max(4, Math.min(widestLabel + 4, labelColumn))
   })
-  const title = createMemo(() => props.view.label === undefined ? KERNEL_COMMAND_NAMES.settings : `${KERNEL_COMMAND_NAMES.settings} › ${props.view.label}`)
   const footerDescription = createMemo(() => {
     const row = visibleItems()[props.cursor]
-    if (row === undefined || row.kind === "separator") return ""
-    return refusalReason(row) ?? (row.warning === undefined ? undefined : `[!] ${row.warning}`) ?? row.description ?? ""
+    if (!row) return ""
+    if (row.kind === "group" && row.warning) return `${row.description}\n[!] ${row.warning}`
+    const reason = refusalReason(row)
+    if (reason) return reason
+    if (row.warning) return `[!] ${row.warning}`
+    const valueClipped = displayWidth(displayValue(row)) > rowContentWidth() - valueColumn()
+    const markClipped = row.scopeMark?.() && displayWidth(scopeMarkText(row)) + Math.min(displayWidth(row.label), MIN_RECOGNIZABLE_WIDTH) + 4 > valueColumn()
+    if (valueClipped || markClipped) return `${row.label}${scopeMarkText(row)}: ${rowValue(row)}\n${row.description ?? ""}`
+    return row.description ?? ""
   })
   // The description wraps, so the list gives up each line past the first
   // and the whole modal still fits the terminal.
   const listHeight = createMemo(() => Math.max(1, listMaxHeight() - (wrappedLineCount(footerDescription() || " ", Math.max(1, modalWidth() - 8)) - 1)))
+  const rowHeight = () => visibleItems()[0]?.topic === undefined ? 1 : 2
+  const viewport = createMemo(() => Math.max(1, Math.floor(listHeight() / rowHeight())))
+  const counter = createMemo(() => visibleItems().length > viewport() ? `${props.cursor + 1}/${visibleItems().length}` : "")
+  const title = createMemo(() => {
+    const label = props.view.label
+    if (!label) return KERNEL_COMMAND_NAMES.settings
+    const path = `${KERNEL_COMMAND_NAMES.settings} › ${label}`
+    const back = props.view.kind === "list" && props.view.back ? modalFrameBackWidth("Back") : 0
+    const accessory = counter() ? displayWidth(counter()) + 1 : 0
+    const width = modalWidth() - MODAL_FRAME_HORIZONTAL_INSET - MODAL_FRAME_CLOSE_WIDTH - back - accessory
+    return displayWidth(path) <= width ? path : truncateToWidth(label, width)
+  })
   const [scrollboxRef, setScrollboxRef] = createSignal<ScrollBoxRenderable>()
   const listScroll = createModalScrollController()
   onCleanup(listScroll.detach)
-  /** The cursor row's rendered line, and the reveal line an upward scroll
-   *  targets: the start of the separator block directly above the cursor, so a
-   *  section header scrolls into view together with its first row. Rows are
-   *  one line each, except a separator after the first row, whose top padding
-   *  adds a second line. */
-  const cursorLines = createMemo(() => {
-    let reveal = props.cursor
-    while (reveal > 0 && visibleItems()[reveal - 1]?.kind === "separator") reveal--
-    let line = 0
-    let revealLine = 0
-    for (let index = 0; index < props.cursor; index++) {
-      if (index === reveal) revealLine = line
-      line += visibleItems()[index]?.kind === "separator" && index > 0 ? 2 : 1
-    }
-    if (reveal === props.cursor) revealLine = line
-    return { line, revealLine }
-  })
-
-  function syncCursorScroll(): void {
-    const scrollbox = scrollboxRef()
-    const maxH = listHeight()
-    if (!scrollbox || maxH <= 0) return
-    const { line, revealLine } = cursorLines()
-    const top = scrollbox.scrollTop
-    const bottom = top + maxH - 1
-    const destination = revealLine < top ? revealLine : line > bottom ? Math.max(0, line - maxH + 1) : top
-    listScroll.scrollTo(destination)
-  }
-
   createEffect(() => {
-    if (props.view.kind !== "list") return
-    // The controller retains the destination until native layout can apply it.
-    syncCursorScroll()
+    const scrollbox = scrollboxRef()
+    if (!scrollbox || props.view.kind !== "list") return
+    const line = props.cursor * rowHeight()
+    const height = viewport() * rowHeight()
+    const top = scrollbox.scrollTop
+    if (line < top) listScroll.scrollTo(line)
+    else if (line + rowHeight() > top + height) listScroll.scrollTo(line + rowHeight() - height)
+    else listScroll.scrollTo(top)
   })
 
   return (
-    <ModalFrame title={title()} width={modalWidth()} onClose={() => props.onClose()} onMouseDown={props.onEditBlur}>
+    <ModalFrame
+      title={title()} width={modalWidth()} onClose={() => props.onClose()} onMouseDown={props.onEditBlur}
+      back={props.view.kind === "list" && props.view.back ? { label: "Back", onPress: props.view.back } : undefined}
+      titleAccessory={
+        <Show when={counter()}>
+          <text fg={theme.textMuted}>{counter()}</text>
+        </Show>
+      }
+    >
       <box height={1} />
       <Switch>
         <Match when={props.view.kind === "list" ? props.view : null}>
           {(view) => (
             <>
               <box paddingLeft={2} paddingBottom={1}>
-                <ControlledTextField presentation={view().presentation} focused selectionForeground={theme.selectionForeground} selectionBackground={theme.selectionBackground} placeholder="type to filter" width={Math.max(1, modalWidth() - 8)} textColor={theme.text} placeholderColor={theme.textMuted} />
+                <ControlledTextField presentation={view().presentation} focused selectionForeground={theme.selectionForeground} selectionBackground={theme.selectionBackground} placeholder="search all settings" width={Math.max(1, modalWidth() - 8)} textColor={theme.text} placeholderColor={theme.textMuted} />
               </box>
-              <scrollbox ref={(el: ScrollBoxRenderable) => { listScroll.attach(el); setScrollboxRef(el) }} maxHeight={listHeight()} scrollbarOptions={{ visible: false }}>
-                <For each={visibleItems()}>
-                  {(row, index) => <SettingsModalRow row={row} index={index()} cursor={props.cursor} valueColumn={valueColumn()} onActivate={props.onActivate} />}
-                </For>
+              <scrollbox
+                ref={(el: ScrollBoxRenderable) => { listScroll.attach(el); setScrollboxRef(el) }}
+                height={Math.max(1, Math.min(visibleItems().length, viewport()) * rowHeight())}
+                scrollbarOptions={{ visible: false }}
+              >
+                <Index each={visibleItems()} fallback={<text fg={theme.textMuted}>{view().presentation.value.trim() ? "No matches" : "No settings"}</text>}>
+                  {(row, index) => <SettingsModalRow row={row()} index={index} cursor={props.cursor} valueColumn={valueColumn()} onActivate={props.onActivate} />}
+                </Index>
               </scrollbox>
               <box paddingTop={1} flexDirection="column" alignItems="center">
                 {/* A reason can be longer than one line, so it wraps whole instead of losing its end. */}
@@ -199,30 +205,20 @@ function markSelected(result: FilteredResult<string>, selectedIds: readonly stri
 
 function SettingsModalRow(props: { row: SettingsVisibleRow; index: number; cursor: number; valueColumn: number; onActivate: (index: number) => void }) {
   const { theme } = useTheme()
-  const active = createMemo(() => props.cursor === props.index && props.row.kind !== "separator")
-  const content = createMemo(() => new StyledText(rowChunks(props.row, active(), theme, Math.max(4, props.valueColumn - props.row.depth * 2))))
+  const active = createMemo(() => props.cursor === props.index)
+  const content = createMemo(() => new StyledText(rowChunks(props.row, active(), theme, props.valueColumn)))
 
   return (
-    <Switch>
-      <Match when={props.row.kind === "separator" ? props.row : null}>
-        {(row) => (
-          <box paddingLeft={2 + props.row.depth * 2} paddingRight={1} paddingTop={props.index > 0 ? 1 : 0}>
-            <text fg={theme.textMuted}>{row().label ?? "────────────────"}</text>
-          </box>
-        )}
-      </Match>
-      <Match when={props.row.kind !== "separator"}>
-        <box selectable={false} backgroundColor={active() ? theme.backgroundElement : undefined} paddingLeft={2 + props.row.depth * 2} paddingRight={1} onMouseDown={() => props.onActivate(props.index)}>
-          <text ref={(el: TextRenderable) => { createEffect(() => { el.content = content() }) }} overflow="hidden" wrapMode="none" />
-        </box>
-      </Match>
-    </Switch>
+    <box selectable={false} backgroundColor={active() ? theme.backgroundElement : undefined} paddingLeft={2} paddingRight={1} onMouseDown={() => props.onActivate(props.index)}>
+      <text ref={(el: TextRenderable) => { createEffect(() => { el.content = content() }) }} overflow="hidden" wrapMode="none" />
+      <Show when={props.row.topic}>
+        {(topic) => <text fg={theme.textMuted} overflow="hidden" wrapMode="none" truncate>{`  ${topic()}`}</text>}
+      </Show>
+    </box>
   )
 }
 
 function rowChunks(row: SettingsVisibleRow, active: boolean, theme: ReturnType<typeof useTheme>["theme"], valueColumn: number): TextChunk[] {
-  if (row.kind === "separator") return []
-
   const marker = stFg(active ? theme.primary : theme.textMuted)(active ? ">" : " ")
   const warning = row.warning === undefined ? "" : "[!] "
   const labelWidth = Math.max(0, valueColumn - 4 - displayWidth(warning))
@@ -244,33 +240,30 @@ function rowChunks(row: SettingsVisibleRow, active: boolean, theme: ReturnType<t
   ]
 }
 
-type SettingsValueRow = Exclude<SettingsVisibleRow, { kind: "separator" }>
-
 const SCOPE_MARK_SEPARATOR = " · "
 /** The columns a cut name or a cut value keeps, enough to recognize it. */
 const MIN_RECOGNIZABLE_WIDTH = 10
 
 /** The scope mark as it follows the row's name (PI-INTERACTION-199), or "" for a row that applies to every project. */
-function scopeMarkText(row: SettingsValueRow): string {
+function scopeMarkText(row: SettingsVisibleRow): string {
   const mark = row.scopeMark?.()
   return mark === undefined ? "" : `${SCOPE_MARK_SEPARATOR}${mark}`
 }
 
 /** The scope mark when it fits whole in `room` columns, else "": a cut mark
  *  reads as a different word, so it shows whole or not at all. */
-function fittedScopeMark(row: SettingsValueRow, room: number): string {
+function fittedScopeMark(row: SettingsVisibleRow, room: number): string {
   const mark = scopeMarkText(row)
   return displayWidth(mark) <= room ? mark : ""
 }
 
-function rowValue(row: SettingsValueRow): string {
+function rowValue(row: SettingsVisibleRow): string {
   if (row.unavailableReason?.()) return "N/A"
-  if (row.kind === "disclosure") return modalDisclosureMarker(row.disclosure)
   return row.kind === "navigation" || row.kind === "confirmation" || row.kind === "group" ? "→" : row.value()
 }
 
 /** The value as the row shows it: a value that arrows step sits between ‹ and ›. */
-function displayValue(row: SettingsValueRow): string {
+function displayValue(row: SettingsVisibleRow): string {
   const value = rowValue(row)
   return row.kind === "cycle" && row.onStep !== undefined && refusalReason(row) === undefined ? `‹ ${value} ›` : value
 }

@@ -621,10 +621,11 @@ export function moduleProtocolRows(moduleIds: readonly ModuleId[], modules: read
       const missing = dependencies.filter((dependency) => !selected.has(dependency))
       const declaredSettings = module.contributions.flatMap((contribution) => contribution.domain === "settings" ? [contribution.value] : [])
       const declaredSetting = declaredSettings.find((control): control is ModuleSettingControl & { readonly control: "binary" | "workflow-mode" } => control.control === "binary" || control.control === "workflow-mode")
-      const providerId = module.contributions.find((contribution) => contribution.domain === "providers" || contribution.domain === "webBackends")?.id
+      const provider = module.contributions.find((contribution) => contribution.domain === "providers" || contribution.domain === "webBackends")
+      const providerId = provider?.id
       const setting: ModuleSetting | undefined = declaredSetting === undefined
         ? undefined
-        : { ...declaredSetting, ...(providerId === undefined ? {} : { providerId }) }
+        : { ...declaredSetting, ...(provider === undefined ? {} : { providerId: provider.id, providerKind: provider.domain === "providers" ? "model" : "web-search" }) }
       // A numeric setting is provider-scoped: it lives under the provider's
       // table in every profile, so the row needs the provider id to find it.
       const providerSettings: ModuleProviderSetting[] = providerId === undefined

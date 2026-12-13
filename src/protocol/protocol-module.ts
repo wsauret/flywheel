@@ -1,5 +1,6 @@
 import { Schema } from "effect"
 import type { ModuleId } from "./runtime/module-ids.js"
+import type { SettingLink } from "./settings/setting-catalog.js"
 import type { RuntimePosition } from "./runtime/runtime-ui-protocol-types.js"
 import type { RuntimeDeliveryPolicy, RuntimeDomainDelivery, RuntimePatchContent } from "./rpc/runtime-delivery-policy.js"
 
@@ -137,11 +138,11 @@ export type DomainReader = <D extends AnyProtocolDomain>(domain: D) => ProtocolD
 interface ProtocolModuleRows {
   readonly intro?: (read: DomainReader) => readonly ModuleRow[]
   readonly status?: (read: DomainReader) => readonly ModuleRow[]
-  /** The module's rows at the setting catalog's client-modules slot, which
-   *  every client's Settings shows in the same place (ARCH-PROTOCOL-066). */
-  readonly settings?: (read: DomainReader) => readonly ModuleRow[]
+  /** Each destination has one task topic in every client (ARCH-PROTOCOL-066). */
+  readonly settings?: (read: DomainReader) => readonly ModuleSettingsRow[]
 }
 
+export type ModuleSettingsRow = ModuleRow & SettingLink
 export type ModuleRowSlot = keyof ProtocolModuleRows
 
 export interface ProtocolModule {

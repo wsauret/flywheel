@@ -165,7 +165,7 @@ export const remoteProtocol = defineProtocolModule({
   rows: {
     settings: (read) => {
       const view = read(remoteDomain)
-      return view === undefined ? [] : [{ id: "remote", label: REMOTE_COMMAND_NAME, value: `${view.devices.length} paired`, hint: "Pair devices and manage access to this machine", action: open }]
+      return view === undefined ? [] : [{ id: "remote", topic: "Remote devices", label: `${REMOTE_COMMAND_NAME} pairing`, value: `${view.devices.length} paired`, hint: "Pair devices and manage access to this machine", action: open }]
     },
     status: (read) => {
       const view = read(remoteDomain)

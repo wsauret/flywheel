@@ -1,3 +1,5 @@
+import { mixedPanelSettings } from "../../../test-support/mixed-panel-settings.js"
+import type { ClientContextValue } from "../../app/client-context.js"
 import { batch, createComponent, createRoot, createSignal } from "solid-js"
 import type { InlineSettingAction } from "../../client/settings-actions.js"
 import type { ModuleId } from "../../../../src/protocol/runtime/module-ids.js"
@@ -275,24 +277,11 @@ export function mountToolbarIdentity(moduleId: ModuleId) {
 
 /** `modules` names the enabled modules and the views each publishes; the
  *  test names them, since module ids belong to their own homes. */
-export function mountModuleSheetIdentity(sheet: "settings" | "status", modules: { readonly ids: readonly ModuleId[]; readonly views: Partial<ModuleDomainViews> }) {
+export function mountModuleSheetIdentity(sheet: "settings" | "status", modules: { readonly ids: readonly ModuleId[]; readonly views: Partial<ModuleDomainViews> }, host?: Pick<ClientContextValue, "host" | "modules">) {
   return createRoot((dispose) => {
     const root = createElement("root")
-    let settings: PanelSettings = {
-      // Bash is on, in the Tools group, and its configuration row is the Steps
-      // list; Exa puts the Web retrieval group, and the row it starts with, on the sheet.
-      capabilities: {
-        capabilities: ["bash", "web-exa"], moduleIds: ["bash", "web-exa"], descriptorIdentity: "test", warnings: [], requireWorkflowConfirmation: false, workflowsMode: "off", persistentProcesses: { persisted: false, effective: false, forcedByCli: false },
-        modules: [{ id: "bash", installed: true, effective: true, dependencies: [], setting: { control: "binary", group: "Tools", label: "Bash", description: "Shell" }, configSettings: [{ control: "config-number-list", section: "synthetic", key: "steps", min: 1, max: 9, defaultValue: [1], label: "Steps", description: "A list" }] },
-          { id: "web-exa", installed: true, effective: true, dependencies: [], setting: { control: "binary", group: "Web retrieval", label: "Exa web search", description: "Search with Exa" } }],
-      },
-      moduleIds: modules.ids, capabilitiesOn: 2, capabilitiesTotal: 2, capabilityPreset: "custom", workflowMode: "off",
-      persistentProcesses: { persisted: false, effective: false, forcedByCli: false },
-      compactionThreshold: 50_000, idleCompaction: true, shellWriteGuard: true, autoDeleteSessionDays: 0, webSearchProvider: "chatgpt", showThinking: true, showBuild: false,
-      writeSyntaxTheme: "nord", diffColors: "theme", profileId: "default", providerSettings: [{ providerId: "copilot", key: "limit", label: "Copilot limit", description: "Usage limit", min: 0, max: 1000, off: 0, value: 100 }], gitAiAttribution: false, allowTrainingRoutes: false,
-      problems: [], profile: { displayName: "Default", count: 1 }, configProblems: [], seatSlot: { kind: "role", roleId: "chat" }, seatEfforts: [],
-      moduleSettings: [{ control: "config-number-list", section: "synthetic", key: "steps", min: 1, max: 9, defaultValue: [1], value: [1, 2], label: "Steps", description: "A list" }],
-    }
+    let settings = mixedPanelSettings()
+    settings = { ...settings, moduleIds: [...new Set([...settings.moduleIds, ...modules.ids])] }
     const idle = fakeViewState()
     const [state, setState] = createSignal<ClientViewState>({ ...idle, settings, modules: { ...idle.modules, ...modules.views }, health: { kind: "healthy" }, desktopPermission: "unsupported", authStatus: { snapshotPosition: 1, auth: authFor("openai") }, update: { revision: 1, autoInstall: { persisted: true, forcedOff: false, effective: true }, status: { kind: "idle" } } })
     const publishSettings = (next: PanelSettings) => {
@@ -300,14 +289,41 @@ export function mountModuleSheetIdentity(sheet: "settings" | "status", modules: 
       setState((current) => ({ ...current, settings }))
     }
     const writes: InlineSettingAction[] = []
+    const sheets: string[] = []
+    const surfaces: string[] = []
     Reflect.set(globalThis, "__flywheelStabilityTestClient", fakeClient({
+      ...host,
+      openSurface: (id) => { surfaces.push(id) },
+      openSheet: (name) => { sheets.push(name) },
       state, actions: fakeClientActions({ applySetting: async (action) => { writes.push(action); return { kind: "applied" } } }),
     }))
     insert(root, createComponent(sheet === "settings" ? SettingsSheet : StatusSheet, {}))
     const row = (label: string) => nodes(root).find((node) => node.tag === "button" && textContent(node).startsWith(label))
     const input = () => nodes(root).find((node) => node.tag === "input" && node.properties["aria-label"] === "Steps")
     return {
-      dispose, row, input,
+      dispose, row, input, sheets, surfaces,
+      publishTranscript: () => setState((current) => ({ ...current, blocks: [...current.blocks], modules: { ...current.modules } })),
+      publishProblems: (problems: PanelSettings["problems"]) => publishSettings({ ...settings, problems }),
+      publishModel: (seatModel: string) => publishSettings({ ...settings, seatModel }),
+      heading: (title: string) => nodes(root).find((node) => String(node.properties.class).includes("sheet-section") && textContent(node).includes(title)),
+      open(label: string) {
+        const click = row(label)?.properties.onClick
+        if (typeof click !== "function") throw new Error(`Missing link: ${label}`)
+        click()
+      },
+      disable(id: ModuleId) {
+        const moduleIds = settings.moduleIds.filter((candidate) => candidate !== id)
+        const available = settings.capabilities.modules.map((module) => module.id === id ? { ...module, effective: false } : module)
+        publishSettings({ ...settings, moduleIds, capabilities: { ...settings.capabilities, moduleIds, capabilities: moduleIds, modules: available } })
+      },
+      outline() {
+        const outline: string[][] = []
+        for (const node of nodes(root)) {
+          if (node.properties.class === "sheet-section") outline.push([textContent(node)])
+          if (node.properties.class === "sheet-row-label") outline.at(-1)?.push(textContent(node))
+        }
+        return outline
+      },
       text: () => textContent(root),
       /** Every row's name, in the order the sheet shows them. */
       rowLabels: () => nodes(root).flatMap((node) => String(node.properties.class ?? "").split(" ").includes("sheet-row-label") ? [textContent(node)] : []),
@@ -331,7 +347,7 @@ export function mountModuleSheetIdentity(sheet: "settings" | "status", modules: 
         publishSettings({ ...settings, profile: { ...settings.profile, displayName } })
         await tick()
       },
-      group: () => nodes(root).find((node) => node.properties.class === "sheet-subsection" && textContent(node) === "Tools"),
+      group: () => nodes(root).find((node) => node.properties.class === "sheet-section" && textContent(node) === "Tools & permissions"),
       ready: tick,
       edit: async () => {
         const button = nodes(root).find((node) => String(node.properties["aria-label"]).startsWith("Steps:"))

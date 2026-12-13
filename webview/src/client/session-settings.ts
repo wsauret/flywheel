@@ -12,12 +12,6 @@ function switchableModules(view: Pick<RuntimeModulesView, "modules">): readonly 
   return view.modules.filter((module) => module.installed && module.setting !== undefined)
 }
 
-/** Whether the selection has every model provider turned off. Then no
- *  provider can be connected, and the way back is the Capabilities control. */
-export function everyProviderOff(view: Pick<RuntimeModulesView, "modules">): boolean {
-  return !view.modules.some((module) => module.effective && module.setting?.group === "Model providers")
-}
-
 /** One effort stop the chat seat can be set to, as the panel's slider shows it. */
 interface PanelEffortOption {
   readonly effort: string | null

@@ -8,6 +8,11 @@ import { MODULE_PRESETS } from "../runtime/module-ids.js"
  *  the runtime stores no preset name, only the selection a preset wrote. */
 export type CapabilityPresetReading = ModulePreset | "custom"
 
+/** Whether the selection leaves no model provider on. Web backends cannot serve a model. */
+export function everyProviderOff(view: Pick<RuntimeModulesView, "modules">): boolean {
+  return !view.modules.some((module) => module.effective && module.setting?.providerKind === "model")
+}
+
 export const CAPABILITY_PRESET_LABELS = { minimal: "Minimal", full: "Full", custom: "Custom" } as const satisfies { readonly [Reading in CapabilityPresetReading]: string }
 
 /** What the Capabilities entry changes. The module selection lives in the

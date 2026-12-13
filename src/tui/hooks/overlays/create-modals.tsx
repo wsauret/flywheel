@@ -5,7 +5,7 @@ import { batch, createMemo, createSignal, type Accessor } from "solid-js"
 import type { SessionCatalogRow, AttachedRuntimeClient, RuntimeClient } from "../../../protocol/runtime/app-service-types.js"
 import type { RuntimeAuthView } from "../../../protocol/auth/auth-status-protocol-types.js"
 import type { RuntimeAuthProfileScope } from "../../../protocol/auth/auth-profile-selection-protocol-types.js"
-import type { ModuleRow, ModuleRowAction } from "../../../protocol/protocol-module.js"
+import type { ModuleRow, ModuleRowAction, ModuleSettingsRow } from "../../../protocol/protocol-module.js"
 import type { AccountDirectories } from "../../../infra/platform/files/directory-authorities.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../infra/diagnostics/log.js"
@@ -116,8 +116,7 @@ interface ModalsDeps {
   /** The status rows every module contributes, appended after the kernel rows. */
   moduleStatusRows: Accessor<readonly ModuleRow[]>
   refreshModuleStatus: () => void
-  /** The Settings rows every module contributes at the client-modules slot. */
-  moduleSettingsRows: Accessor<readonly ModuleRow[]>
+  moduleSettingsRows: Accessor<readonly ModuleSettingsRow[]>
   /** Runs a module row's action: a runtime command or a client surface. */
   activateModuleRow: (action: ModuleRowAction) => void
   navigateToProcess: (toolUseId: string) => void
@@ -515,7 +514,6 @@ export function createModalModals(deps: ModalsDeps) {
       openThemeModal: () => { void theme.open((controller) => controller.openThemeModal()) },
       openSettingsDestination,
       openSessionsModal: () => { void sessions.open((controller) => controller.openSessionsModal()) },
-      openAuthProfiles: () => { void profile.open((controller) => controller.openProfileSwitcher()) },
       openStatusModal: () => { void status.open((controller) => controller.openStatusModal()) },
     })
     settingsTree.bindRoot({ open: settingsModal.openSettingsModal, isOpen: settingsModal.settingsModalOpen })

@@ -1,18 +1,13 @@
 import { describe, expect, test } from "bun:test"
 
-import { CAPABILITIES_DETAIL } from "../../../../src/protocol/client/capabilities.js"
-import { everyProviderOff } from "../../../../webview/src/client/session-settings.js"
-import type { ModuleProtocolRow } from "../../../../src/protocol/runtime/module-protocol-types.js"
-
-const provider = { control: "binary", group: "Model providers", label: "OpenAI API Key", description: "OpenAI" } as const
-const tool = { control: "binary", group: "Tools", label: "Bash", description: "Bash" } as const
-const row = (id: ModuleProtocolRow["id"], effective: boolean, setting: ModuleProtocolRow["setting"]): ModuleProtocolRow =>
-  ({ id, installed: true, effective, dependencies: [], setting })
+import { CAPABILITIES_DETAIL, everyProviderOff } from "../../../../src/protocol/client/capabilities.js"
+import { moduleProtocolRows } from "../../../../src/orchestration/module-contract/module-catalog.js"
+import { SHIPPED_MODULES } from "../../../../scripts/shipped-modules.js"
 
 describe("the capability reading", () => {
   test("knows when the selection leaves no model provider on", () => {
-    expect(everyProviderOff({ modules: [row("provider-openai-api", false, provider), row("bash", true, tool)] })).toBe(true)
-    expect(everyProviderOff({ modules: [row("provider-openai-api", true, provider), row("bash", false, tool)] })).toBe(false)
+    expect(everyProviderOff({ modules: moduleProtocolRows(["web-chatgpt", "web", "bash"], SHIPPED_MODULES) })).toBe(true)
+    expect(everyProviderOff({ modules: moduleProtocolRows(["provider-chatgpt"], SHIPPED_MODULES) })).toBe(false)
   })
 })
 

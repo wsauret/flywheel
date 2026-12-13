@@ -45,7 +45,7 @@ export const papercutsModule = {
   protocol: moduleProtocol({ contract: papercutsProtocol, create: createPapercutsProtocol }),
   facts: { prefixes: ["papercut."], sessionSchemas: () => PapercutRecordedFactSchemas },
   contributions: [
-    { domain: "settings", id: "papercuts", value: { control: "binary", label: "Papercuts", description: "Log problems in the open repository; drain them with /papercuts" } },
+    { domain: "settings", id: "papercuts", value: { control: "binary", topic: "Agents & workflows", shortcutRank: 160, label: "Papercuts", description: "Log problems in the open repository; drain them with /papercuts" } },
     { domain: "tools", id: papercutLogDefinition.name, value: { kind: "tool", name: papercutLogDefinition.name, declaration: declaration(papercutLogDefinition, 90) } },
     { domain: "tools", id: papercutDisposeDefinition.name, value: { kind: "tool", name: papercutDisposeDefinition.name, declaration: declaration(papercutDisposeDefinition, 91) } },
     { domain: "commands", id: "papercuts", value: {

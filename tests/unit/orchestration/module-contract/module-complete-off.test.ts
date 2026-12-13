@@ -4,7 +4,14 @@ import { SHIPPED_MODULES } from "../../../../scripts/shipped-modules.js";
 import { composeFirstPartyModules, webAuthProviderDefinitions } from "../../../../src/orchestration/module-contract/module-composition.js";
 import { moduleProtocolRows, type FirstPartyModuleComposition } from "../../../../src/orchestration/module-contract/module-catalog.js";
 import { DEVELOPMENT_MODULES } from "../../../../src/orchestration/development-modules.js";
-import { MODULE_IDS } from "../../../../src/protocol/runtime/module-ids.js";
+import { MODULE_IDS, MODULE_PRESETS } from "../../../../src/protocol/runtime/module-ids.js";
+import { settingSections, settingShortcuts, type SettingTopic } from "../../../../src/protocol/settings/setting-catalog.js";
+import { moduleRows } from "../../../../src/protocol/modules.js";
+import { moduleDomainReader } from "../../../../src/protocol/client/modules/module-domain.js";
+import { EMPTY_REMOTE_VIEW } from "../../../../src/protocol/modules/remote.js";
+import { settingCatalogRows } from "../../../helpers/setting-catalog-rows.js";
+import { modulesView } from "../../../helpers/runtime-views.js";
+import { decodeRuntimeUiPatch } from "../../../helpers/runtime-ui-patch.js";
 import { composeModuleRuntimes, NO_MODULE_RUNTIMES } from "../../../../src/infra/definitions/modules/module-runtime.js";
 import { NO_MODULE_SERVICES } from "../../../../src/infra/definitions/modules/module-service.js";
 import { capabilityAccessFor, type RuntimeTool } from "../../../../src/orchestration/agent-runtime/tools/types.js";
@@ -238,6 +245,69 @@ describe("catalog-exhaustive complete-off behavior", () => {
     const contributing = CATALOG.filter((module) => module.contributions.length > 0);
     const withoutSwitch = moduleProtocolRows(MODULE_IDS, contributing).filter((row) => row.installed && row.setting === undefined).map((row) => row.id);
     expect(withoutSwitch).toEqual([]);
+  });
+
+  test("Settings puts each available control and destination in one topic, on both hosts and both presets", () => {
+    const reader = moduleDomainReader((domain) => domain.domain === "remote" ? EMPTY_REMOTE_VIEW : undefined);
+    for (const { moduleIds } of Object.values(MODULE_PRESETS)) {
+      const modules = moduleProtocolRows(moduleIds, SHIPPED_MODULES);
+      const patch = {
+        cursor: { scope: "workspace", domain: "modules" },
+        position: 1, prevPosition: 0,
+        payload: { kind: "modules.changed", capabilities: { ...modulesView(), moduleIds, modules } },
+      } as const;
+      expect(decodeRuntimeUiPatch(patch)).toEqual(patch);
+      const links = moduleRows("settings", reader, moduleIds);
+      for (const host of ["terminal", "browser"] as const) {
+        const entries = settingSections(host, modules, links).flatMap((section) => section.entries);
+        const fixed = settingCatalogRows().filter((row) => !("host" in row) || row.host === host);
+        const expected = [...fixed, ...links].map((row) => row.label);
+        for (const module of modules) {
+          if (module.setting?.control === "binary") expected.push(module.setting.label);
+          if (!module.effective) continue;
+          for (const setting of module.configSettings ?? []) {
+            if (setting.host === undefined || setting.host === host) expected.push(setting.label);
+          }
+          for (const setting of module.providerSettings ?? []) expected.push(setting.label);
+        }
+        expect(entries.map((entry) => entry.label).sort()).toEqual(expected.sort());
+        expect(new Set(entries.map((entry) => entry.id)).size).toBe(entries.length);
+      }
+    }
+  });
+
+  test("Settings separates provider access from its credit cap and keeps switches with their options", () => {
+    const modules = moduleProtocolRows(MODULE_PRESETS.full.moduleIds, SHIPPED_MODULES);
+    const links = moduleRows("settings", moduleDomainReader((domain) => domain.domain === "remote" ? EMPTY_REMOTE_VIEW : undefined));
+    const sections = settingSections("browser", modules, [...links, { id: "runtimes", topic: "Remote devices", label: "Machines" } as const]);
+    expect(sections.map((section) => section.title)).toEqual([
+      "Appearance & notifications", "Chats & storage", "Accounts & models", "Usage & costs",
+      "Agents & workflows", "Tools & permissions", "Privacy & reporting", "Remote devices",
+      "Status & updates", "Presets & reset",
+    ]);
+    const rows = (topic: SettingTopic) => sections.find((section) => section.title === topic)!.entries;
+    const labels = (topic: SettingTopic) => rows(topic).map((row) => row.label);
+    expect(labels("Accounts & models").slice(0, 5)).toEqual(["Authentication", "Manage profiles", "Models", "Active profile", "Profile for this project"]);
+    expect(rows("Accounts & models")).toContainEqual(expect.objectContaining({ label: "Copilot Subscription", scope: "account" }));
+    expect(rows("Usage & costs")[0]).toMatchObject({ label: "Copilot monthly credit cap", scope: "profile" });
+    expect(labels("Usage & costs").slice(1)).toEqual(["Usage", "Usage alert thresholds"]);
+    expect(labels("Tools & permissions").slice(-4)).toEqual(["Web search", "Web search provider", "ChatGPT web search", "Exa web search"]);
+    const renamed = modules.map((module) => module.id === "web" && module.setting
+      ? { ...module, setting: { ...module.setting, label: "Allow web search" } }
+      : module);
+    for (const host of ["terminal", "browser"] as const) {
+      const tools = settingSections(host, renamed).find((section) => section.title === "Tools & permissions")!;
+      expect(tools.entries.map((entry) => entry.label).join("|")).toContain("Allow web search|Web search provider|ChatGPT web search|Exa web search");
+    }
+    expect(labels("Appearance & notifications").join("|")).toContain("Notifications|Desktop notifications|Show build");
+    expect(labels("Privacy & reporting")).toEqual(["Allow training routes", "Bug reports", "Automatic crash reports", "Git AI attribution"]);
+    expect(labels("Remote devices")).toEqual(["Machines", "Remote access pairing", "Enable remote access", "Keep Awake For Phone"]);
+    expect(labels("Presets & reset")).toEqual(["Capabilities preset", "Reset to defaults"]);
+    const shortcuts = settingShortcuts(modules);
+    expect(shortcuts.slice(0, 7).map((entry) => entry.label)).toEqual([
+      "Active profile", "Profile for this project", "Show build", "Git AI attribution", "Allow training routes", "Copilot monthly credit cap", "Show thinking",
+    ]);
+    expect(shortcuts.map((entry) => entry.label).join("|")).toContain("Web search|Restrict Bash writes|Allow persistent processes|Ask user");
   });
 
   for (const module of CATALOG) {

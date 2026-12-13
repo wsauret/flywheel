@@ -91,13 +91,17 @@ describe("Settings capability rows", () => {
     })
   })
 
-  it("places the preferred provider in Web retrieval and steps it with arrow keys", async () => {
+  it("finds Web search and its provider together and steps the provider with arrow keys", async () => {
     clearMocks()
     await createRoot(async (dispose) => {
       const { modal, modals, settings, configDispatch } = createModal()
       modal.openSettingsModal()
-      // The group opens inline, as on the web; its first row is the provider.
-      activate(modal, "capability-group:Web retrieval")
+      modals.paste("web search")
+      const view = modal.settingsView()
+      if (view.kind !== "list") throw new Error("Expected search results")
+      expect(view.rows.slice(0, 2).map((row) => [row.label, row.topic])).toEqual([
+        ["Web search", "Tools & permissions"], ["Web search provider", "Tools & permissions"],
+      ])
       modals.input({ name: "down" })
 
       expect(rowOf(modal, "web-search-provider")).toMatchObject({ kind: "cycle", label: "Web search provider" })
@@ -148,11 +152,11 @@ describe("Settings capability rows", () => {
       const { modal } = createModal({ runtime })
       modal.openSettingsModal()
 
-      for (const id of [...CAPABILITY_ROW_IDS, PRESET_ROW_ID, "capability-group:Agent capabilities"]) expect(rowIds(modal)).not.toContain(id)
+      for (const id of [...CAPABILITY_ROW_IDS, PRESET_ROW_ID]) expect(rowIds(modal)).not.toContain(id)
       expect(runtime.capabilities.setModule).not.toHaveBeenCalled()
 
       runtime.hydrate()
-      expect(rowIds(modal)).toContain("capability-group:Agent capabilities")
+      expect(rowIds(modal)).toContain("skills")
       expect(valueOf(modal, "skills")).toBe("YES")
       expect(valueOf(modal, "learning")).toBe("NO")
       expect(rowOf(modal, "learning").unavailableReason?.()).toBeUndefined()

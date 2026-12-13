@@ -167,6 +167,9 @@ export function mountCapabilityPreset(sheet: "settings" | "capabilities") {
         settings = { ...settings, ...patch }
         setShown({ ...shown(), ...patch })
       },
+      heading: (title: string) => nodes(root).find((node) => node.properties.class === "sheet-section" && textContent(node) === title),
+      headings: () => nodes(root).filter((node) => node.properties.class === "sheet-section").map(textContent),
+      switchNode: (label: string) => nodes(root).find((node) => node.properties.role === "switch" && node.properties["aria-label"] === label),
       switches: () => nodes(root).filter((node) => node.properties.role === "switch").map((node) => ({ label: node.properties["aria-label"], on: node.properties["aria-checked"] === true, disabled: node.properties.disabled === true })),
       problems: () => nodes(root).filter((node) => node.properties.class === "sheet-problem" || node.properties.class === "sheet-row-problem").map(textContent),
       busyChoices: () => nodes(root).filter((node) => node.properties["aria-busy"] === true).map(textContent),

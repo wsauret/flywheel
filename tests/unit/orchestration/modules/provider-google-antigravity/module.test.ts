@@ -87,7 +87,7 @@ describe("the Google Antigravity provider module", () => {
     const provider = on.contributions.find((contribution) => contribution.domain === "providers" && contribution.id === PROVIDER)
     expect(provider?.domain === "providers" && provider.value.usageReader).toBeUndefined()
     expect(on.contributions.some((contribution) => contribution.domain === "health" && contribution.id === ID)).toBe(true)
-    expect(moduleProtocolRows(MODULE_IDS, SHIPPED_MODULES).find((row) => row.id === ID)).toMatchObject({ installed: true, effective: true, setting: { control: "binary", group: "Model providers", label: "Google Antigravity" } })
+    expect(moduleProtocolRows(MODULE_IDS, SHIPPED_MODULES).find((row) => row.id === ID)).toMatchObject({ installed: true, effective: true, setting: { control: "binary", topic: "Accounts & models", label: "Google Antigravity" } })
 
     const kernel = { ...moduleProcessServices({ onSelectionChanged: () => () => {} }), directories: testDirectories(temporaryDirectory("flywheel-antigravity-module-")) }
     const services = (enabled: readonly string[]) => {

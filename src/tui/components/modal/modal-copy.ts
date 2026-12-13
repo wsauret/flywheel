@@ -8,7 +8,7 @@ export const MODAL_FRAME_WIDTHS = {
   model: 66,
   profile: 44,
   session: 140,
-  settings: 72,
+  settings: 80,
   status: 88,
   theme: 44,
   usage: 36,
@@ -45,8 +45,13 @@ export const MODAL_CONTROL_COPY = {
   help: ["↑↓ scroll · pageup/pagedown page · enter/esc close"],
   profile: ["enter switch · ↑↓ navigate · esc close"],
   settings: {
+    topics: "enter open · ↑↓ navigate · esc close",
+    select: "enter select · ↑↓ navigate · esc close",
     list: "enter select · ←→ change · ↑↓ navigate · esc close",
-    group: "enter select · ←→ change · backspace back · esc close",
+    groupSelect: "enter select · ↑↓ move · backspace back · esc close",
+    group: "enter select · ←→ change · ↑↓ move · backspace back · esc close",
+    empty: "backspace edit · esc close",
+    emptyTopic: "backspace back · esc close",
     multiselect: `space/enter toggle · ↑↓ navigate · ${MODAL_BACK_HINT} · esc close`,
     singleSelect: `enter select · ↑↓ navigate · ${MODAL_BACK_HINT} · esc close`,
     edit: "enter/esc done · tab back",
@@ -100,7 +105,3 @@ export const SESSION_CONTROL_COPY = [
   "Type to filter · esc close",
   "enter open · ↑↓ navigate · esc close",
 ] as const
-
-export function settingsGroupDescription(group: string): string {
-  return `Configure ${group.toLowerCase()} capabilities.`
-}

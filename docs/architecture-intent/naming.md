@@ -54,7 +54,7 @@ A decoder of a stored historical version carries that version in its name, and a
 
 ## ARCH-NAMING-012: A selectable feature bundle is a module
 
-A selectable feature bundle is a module, and its config key, protocol domain, and settings section derive from the module id. Plugin names only the external marketplace product, and capability names only an admission grant.
+A selectable feature bundle is a module. Its config key and protocol domain derive from the module id. The shared setting catalog groups settings by user task. Plugin names only the external marketplace product, and capability names only an admission grant.
 Because: Modules are internal and static (ARCH-STRUCTURE-009), so an external extension word misdescribes them.
 Not: Plugin or capability as the noun for a module.
 

@@ -50,7 +50,6 @@ export function createHarness(options: { blocked?: () => boolean; unavailableRea
       ],
       onSelect: (id) => { calls.push(`select:${id}`) },
     },
-    { kind: "separator" },
     { kind: "cycle", id: "unavailable", label: "Unavailable", value: () => "ON", unavailableReason: () => options.unavailableReason ?? "not published yet", onActivate: () => calls.push("unavailable") },
   ]
   const controller = createSettingsModalController({

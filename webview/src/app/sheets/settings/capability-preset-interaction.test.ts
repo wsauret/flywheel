@@ -35,7 +35,7 @@ test("capabilities turns a provider module on with one mutation and no confirmat
       persistentProcesses: { persisted: false, effective: false, forcedByCli: false },
       modules: [{
         id, installed: true, effective: false, dependencies: [],
-        setting: { control: "binary", group: "Model providers", label, description: "Serve Claude models through the Claude login" },
+        setting: { control: "binary", topic: "Accounts & models", shortcutRank: 220, label, description: "Serve Claude models through the Claude login" },
       }],
     })
     mounted.toggle(label)
@@ -55,7 +55,7 @@ for (const sheet of ["settings", "capabilities"] as const) {
       capabilities: [], moduleIds: on ? [id] : [], descriptorIdentity, warnings: [],
       requireWorkflowConfirmation: true, workflowsMode: "off",
       persistentProcesses: { persisted: false, effective: false, forcedByCli: false },
-      modules: [{ id, installed: true, effective: on, dependencies: [], setting: { control: "binary", group: "Model providers", label, description: "Gemini", turnOnWarning } }],
+      modules: [{ id, installed: true, effective: on, dependencies: [], setting: { control: "binary", topic: "Accounts & models", shortcutRank: 220, label, description: "Gemini", turnOnWarning } }],
     })
     try {
       mounted.publish(view(false, "off"))
@@ -247,12 +247,11 @@ test("capabilities repaints a change another client made without a read of its o
   const mounted = mountCapabilityPreset("capabilities")
   try {
     await mounted.ready()
-    const binary = { control: "binary", label: "Bash", description: "Run shell commands" } as const
     const view = (skills: boolean, error?: string): RuntimeModulesView => ({
       capabilities: skills ? ["bash", "skills"] : ["bash"], moduleIds: skills ? ["bash", "skills"] : ["bash"], descriptorIdentity: "patched",
       modules: [
-        { id: "bash", installed: true, effective: true, dependencies: [], setting: { ...binary, group: "Tools" } },
-        { id: "skills", installed: true, effective: skills, dependencies: [], setting: { ...binary, label: "Skills" } },
+        { id: "bash", installed: true, effective: true, dependencies: [], setting: { control: "binary", topic: "Tools & permissions", shortcutRank: 190, label: "Bash", description: "Run shell commands" } },
+        { id: "skills", installed: true, effective: skills, dependencies: [], setting: { control: "binary", topic: "Agents & workflows", shortcutRank: 160, label: "Skills", description: "Use skills" } },
       ],
       warnings: error === undefined ? [] : [error], requireWorkflowConfirmation: false, workflowsMode: "ask",
       persistentProcesses: { persisted: false, effective: false, forcedByCli: false },
@@ -260,8 +259,13 @@ test("capabilities repaints a change another client made without a read of its o
     })
     const queries = mounted.queries()
     mounted.publish(view(true))
+    assert.deepEqual(mounted.headings(), ["Agents & workflows", "Tools & permissions", "Presets & reset"])
+    const topic = mounted.heading("Agents & workflows")
+    const toggle = mounted.switchNode("Skills")
     assert.deepEqual(mounted.switches(), [{ label: "Skills", on: true, disabled: false }, { label: "Bash", on: true, disabled: false }])
     mounted.publish(view(false))
+    assert.equal(mounted.heading("Agents & workflows"), topic)
+    assert.equal(mounted.switchNode("Skills"), toggle)
     assert.deepEqual(mounted.switches(), [{ label: "Skills", on: false, disabled: false }, { label: "Bash", on: true, disabled: false }])
     mounted.publish(view(true, "disabled_modules names an unknown module: bogus"))
     assert.deepEqual(mounted.problems(), ["disabled_modules names an unknown module: bogus"])

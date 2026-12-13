@@ -16,7 +16,7 @@ export const subscriptionUsageModule = {
     { domain: "config", id: subscriptionUsageConfigSection.key, value: subscriptionUsageConfigSection },
     { domain: "commands", id: USAGE_COMMAND, value: { id: USAGE_COMMAND, title: USAGE_COMMAND_NAME, description: "View subscription usage and request spend", aliases: [], menu: { group: "top", rank: 10 }, opens: USAGE_SURFACE } },
     { domain: "commands", id: USAGE_STATS_COMMAND, value: { id: USAGE_STATS_COMMAND, title: USAGE_STATS_COMMAND_NAME, description: "View session statistics", aliases: [], menu: { group: "top", rank: 130 }, opens: USAGE_STATS_SURFACE } },
-    { domain: "settings", id: "subscription-usage", value: { control: "binary", group: "Model & spend", label: "Usage", description: "Inspect subscription allowances and request spend" } },
-    { domain: "settings", id: "subscription-usage-alert-thresholds", value: { control: "config-number-list", section: subscriptionUsageConfigSection.key, key: "alert_thresholds", defaultValue: DEFAULT_USAGE_ALERT_THRESHOLDS, suffix: "%", group: "Model & spend", label: "Usage alert thresholds", description: "Ascending usage percentages for alerts. Empty disables alerts.", min: 1, max: 100 } },
+    { domain: "settings", id: "subscription-usage", value: { control: "binary", topic: "Usage & costs", shortcutRank: 230, label: "Usage", description: "Inspect subscription allowances and request spend" } },
+    { domain: "settings", id: "subscription-usage-alert-thresholds", value: { control: "config-number-list", section: subscriptionUsageConfigSection.key, key: "alert_thresholds", defaultValue: DEFAULT_USAGE_ALERT_THRESHOLDS, suffix: "%", topic: "Usage & costs", label: "Usage alert thresholds", description: "Ascending usage percentages for alerts. Empty disables alerts.", min: 1, max: 100 } },
   ],
 } as const satisfies FirstPartyModule
