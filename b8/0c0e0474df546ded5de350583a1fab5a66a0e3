@@ -1,0 +1,14 @@
+src/orchestration/agent-runtime/loop/nudges/scratch-reminder.ts
+  h_4b47e9e4a8b456 27-31,77
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b80c0e0474df546ded5de350583a1fab5a66a0e3",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
