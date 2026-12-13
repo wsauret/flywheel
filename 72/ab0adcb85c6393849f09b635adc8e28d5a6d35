@@ -1,0 +1,20 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 107,125,127,129,131
+src/tui/transcript/output-blocks/system-block.tsx
+  h_4b47e9e4a8b456 143
+tests/unit/tui/transcript/output-blocks/system-block.test.ts
+  h_4b47e9e4a8b456 110-111,115,121-126,132-134,136
+tests/unit/tui/transcript/output-window/output-window.test.tsx
+  h_4b47e9e4a8b456 190
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "72ab0adcb85c6393849f09b635adc8e28d5a6d35",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
