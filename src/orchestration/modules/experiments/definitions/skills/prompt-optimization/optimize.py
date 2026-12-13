@@ -24,7 +24,7 @@ import os
 import subprocess
 import sys
 import tempfile
-from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path
 from statistics import mean
 
@@ -78,6 +78,27 @@ def number(value):
     return type(value) in (int, float) and math.isfinite(value) and value >= 0
 
 
+def calibration(plan, trials):
+    tasks = plan['development']
+    rows = trials[:plan['calibrationCalls']]
+    if [row.get('task') for row in rows] != tasks * 2:
+        raise ValueError('Incomplete calibration pairs')
+    # Keep decimal scores exact, including when division by the task count recurs.
+    scores = [Fraction(str(row['score'])) for row in rows]
+    pairs = list(zip(scores[:len(tasks)], scores[len(tasks):], strict=True))
+    noise = mean(abs(a - b) for a, b in pairs)
+    baseline = mean(scores)
+    headroom = 1 - baseline
+    stopped = headroom <= noise or headroom < Fraction(str(plan['minDelta']))
+    report = dict(calls=len(rows), baseline=float(baseline), noise=float(noise),
+                  headroom=float(headroom), minDelta=plan['minDelta'], stopped=stopped)
+    if stopped:
+        report['reason'] = ('Headroom does not exceed repeat noise.' if headroom <= noise
+                            else 'Headroom is below the minimum gain.')
+        report['nextStep'] = 'Use harder development cases with reproducible misses before another search.'
+    return report, [float((a + b) / 2) for a, b in pairs]
+
+
 class ReflectionFailed(BaseException):
     """Escape GEPA's catch-and-retry of ordinary reflection exceptions."""
 
@@ -96,7 +117,7 @@ class Search:
         pass
 
     def stop(self, state):
-        if 1 in state.program_full_scores_val_set:
+        if self.calibration_stopped or 1 in state.program_full_scores_val_set:
             return True
         # A mutation costs two examples and a reflection. GEPA 0.1.4 may instead
         # sample five examples with replacement for a merge once two children exist.
@@ -110,7 +131,8 @@ class Search:
         directory = self.root / f'{index:04d}'
         evidence = directory / 'evidence'
         evidence.mkdir(parents=True)
-        print(f'{index}: {arm} {action} {fields.get("task", "")}', flush=True)
+        phase = 'calibration' if index <= self.plan['calibrationCalls'] else arm
+        print(f'{index}: {phase} {action} {fields.get("task", "")}', flush=True)
         request = {k: self.plan[k] for k in ('identity', 'model', 'effort')}
         request.update(action=action, directory=str(evidence), **fields)
         response = self.invoke(request, directory, self.plan['adapter'])
@@ -138,8 +160,18 @@ class Search:
             raise ReflectionFailed from error
 
     def evaluate(self, batch, candidate, capture_traces=False):
-        traces = [self.call('evaluate', task=task, candidate=candidate) for task in batch]
-        return EvaluationBatch(outputs=[t['feedback'] for t in traces], scores=[t['score'] for t in traces],
+        # GEPA 0.1.4 starts with the full seed validation batch, then checks stop
+        # before sampling a fresh trace for the first reflection.
+        seed_batch = not self.calls
+        tasks = batch * 2 if seed_batch else batch
+        traces = [self.call('evaluate', task=task, candidate=candidate) for task in tasks]
+        if seed_batch:
+            report, scores = calibration(self.plan, self.calls)
+            self.calibration_stopped = report['stopped']
+            print(json.dumps({'calibration': report}), flush=True)
+        else:
+            scores = [t['score'] for t in traces]
+        return EvaluationBatch(outputs=[t['feedback'] for t in traces[:len(batch)]], scores=scores,
                                trajectories=batch if capture_traces else None)
 
     def make_reflective_dataset(self, candidate, eval_batch, components_to_update):
@@ -201,6 +233,8 @@ def replay(root, minimum):
                     developmentBest=scores[best], best=best,
                     reflection=totals([t for t in trials if t['action'] == 'reflect']),
                     development=totals([t for t in trials if t['arm'] == 'search' and t['action'] == 'evaluate']))
+    if 'calibrationCalls' in plan:
+        decision['calibration'], _ = calibration(plan, trials)
     if not improved(candidates):
         return decision
     quality = {}
@@ -208,13 +242,13 @@ def replay(root, minimum):
         rows = [t for t in trials if t['arm'] == arm]
         if [r['task'] for r in rows] != [task for task in plan['heldout'] for _ in range(2)]:
             raise ValueError('Incomplete confirmation pairs')
-        quality[arm] = [Decimal(str(r['score'])) for r in rows]
+        quality[arm] = [Fraction(str(r['score'])) for r in rows]
         decision[arm] = dict(totals(rows), quality=float(mean(quality[arm])))
     baseline = quality['baseline']
     noise = mean(abs(a - b) for a, b in zip(baseline[::2], baseline[1::2]))
     lead = mean(quality['finalist']) - mean(baseline)
     return dict(decision, noise=float(noise), lead=float(lead),
-                confirmed=lead > noise and lead >= Decimal(str(threshold)))
+                confirmed=lead > noise and lead >= Fraction(str(threshold)))
 
 
 def main(argv=None, *, invoke=external, default_results=None, default_model=None):
@@ -222,14 +256,17 @@ def main(argv=None, *, invoke=external, default_results=None, default_model=None
     commands = parser.add_subparsers(dest='action', required=True)
     for action in ('plan', 'run', 'replay'):
         command = commands.add_parser(action, allow_abbrev=False)
-        command.add_argument('--min-delta', type=float, help='Minimum held-out quality gain (default 0)')
+        command.add_argument('--min-delta', type=float, help=(
+            'Override the confirmation minimum only' if action == 'replay'
+            else 'Minimum development headroom and held-out gain (default 0)'))
         if action == 'replay':
             command.add_argument('directory', type=Path)
             continue
         command.add_argument('--adapter', type=Path, required=default_results is None, help='Project executable or Python script')
         command.add_argument('--model', default=default_model, required=default_model is None)
         command.add_argument('--effort', default='medium')
-        command.add_argument('--search-calls', type=int, help='Cap on development evaluations plus reflections')
+        command.add_argument('--search-calls', type=int,
+                             help='Cap on development evaluations (including two seed passes) plus reflections')
         if action == 'run':
             command.add_argument('--approve-spend', action='store_true', required=True)
             command.add_argument('--results', type=Path, help='Required only with --adapter')
@@ -252,11 +289,13 @@ def main(argv=None, *, invoke=external, default_results=None, default_model=None
     minimum = n + 2 * (n + 3)
     budget = args.search_calls if args.search_calls is not None else n + 3 * (n + 5)
     if budget < minimum:
-        parser.error(f'--search-calls must be at least {minimum} for two iterations')
+        parser.error(f'--search-calls must be at least {minimum}, including {2 * n} calibration calls')
     plan = dict(supplied, adapter=adapter, model=args.model, effort=args.effort,
-                searchCalls=budget, minDelta=args.min_delta or 0, confirmationCalls=4 * len(supplied['heldout']))
+                searchCalls=budget, calibrationCalls=2 * n, minDelta=args.min_delta or 0,
+                confirmationCalls=4 * len(supplied['heldout']))
     print(json.dumps(dict(identity=plan['identity'], model=args.model, effort=args.effort,
                           developmentTasks=n, heldoutTasks=len(plan['heldout']), searchCalls=budget,
+                          calibrationCalls=plan['calibrationCalls'],
                           confirmationCalls=plan['confirmationCalls'], repeatsPerArm=2,
                           estimatedUsd=plan.get('estimatedUsd'), minDelta=plan['minDelta']), indent=2), flush=True)
     if args.action == 'plan':

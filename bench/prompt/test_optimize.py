@@ -1,8 +1,10 @@
+import json
 import os
 import sys
 import tempfile
 import unittest
-from contextlib import chdir
+from contextlib import chdir, redirect_stdout
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -18,6 +20,7 @@ class SearchTest(unittest.TestCase):
         self.plan = dict(identity='source', seed=dict(role='role', method='method'),
                          development=['a', 'b', 'c'], heldout=['control', 'other'])
         self.calls = []
+        self.seed_scores = iter(())
         self.scores = iter([0, .75, .75, .5, .5, .75, .75, 0])
         self.reflection = '```\nrevised\n```'
 
@@ -35,6 +38,8 @@ class SearchTest(unittest.TestCase):
             return dict(metrics, text=self.reflection)
         if request['task'] in self.plan['heldout']:
             score = next(self.scores)
+        elif request['candidate'] == self.plan['seed']:
+            score = next(self.seed_scores, 0)
         else:
             score = list(request['candidate'].values()).count('revised') * .25
         return dict(metrics, score=score, feedback='failed check')
@@ -43,8 +48,16 @@ class SearchTest(unittest.TestCase):
         return optimize.main(['run', '--approve-spend', '--search-calls', '19'])
 
     def test_real_search_and_paired_replay(self):
+        self.seed_scores = iter([0, .1, .2, .2, .1, 0])
         decision = self.run_search()
         search, confirmation = self.calls[:-8], self.calls[-8:]
+        self.assertEqual([r.get('task') for r in search[:6]], self.plan['development'] * 2)
+        self.assertTrue(all(r['candidate'] == self.plan['seed'] for r in search[:6]))
+        self.assertEqual(search[7]['action'], 'reflect')
+        self.assertEqual(decision['development']['calls'], len(search) - 2)
+        self.assertEqual(decision['development']['estimatedUsd'], (len(search) - 2) * .25)
+        candidates = optimize.load(next(self.root.iterdir()) / 'candidates.json')
+        self.assertEqual(candidates['scores'][0], {'0': .1, '1': .1, '2': .1})
         self.assertLessEqual(len(search), 19)
         self.assertGreaterEqual(sum(r['action'] == 'reflect' for r in search), 2)
         self.assertTrue(all(r.get('task', 'a') in self.plan['development'] for r in search))
@@ -67,6 +80,48 @@ class SearchTest(unittest.TestCase):
         self.assertFalse(optimize.main(replay + ['.51'])['confirmed'])
         self.assertTrue(optimize.main(replay + ['.5'])['confirmed'])
 
+    def test_calibration_stops_at_noise_and_replays_without_spend(self):
+        # Opposite changes cancel in the pass means, not in the paired differences.
+        self.seed_scores = iter([.7, .9, .7, .9, .7, .9])
+        decision = self.run_search()
+        self.assertEqual([r.get('task') for r in self.calls], self.plan['development'] * 2)
+        self.assertFalse(decision['confirmed'])
+        self.assertEqual(decision['reflection']['calls'], 0)
+        self.assertEqual(decision['development']['calls'], 6)
+        calibration = decision['calibration']
+        self.assertEqual(calibration['headroom'], .2)
+        self.assertEqual(calibration['noise'], .2)
+        self.assertTrue(calibration['stopped'])
+        self.assertIn('harder', calibration['nextStep'])
+        with patch.object(optimize, 'native', side_effect=AssertionError):
+            self.assertEqual(optimize.main(['replay', str(next(self.root.iterdir()))]), decision)
+
+    def test_calibration_minimum_is_inclusive_at_original_budget_floor(self):
+        for minimum, stopped in [('.1', False), ('.101', True)]:
+            with self.subTest(minimum=minimum):
+                self.calls.clear()
+                self.seed_scores = iter([.9] * 6)
+                decision = optimize.main(['run', '--approve-spend', '--search-calls', '15',
+                                          '--min-delta', minimum])
+                self.assertEqual(any(r['action'] == 'reflect' for r in self.calls), not stopped)
+                self.assertLessEqual(len(self.calls), 15)
+                self.assertEqual(decision['calibration']['stopped'], stopped)
+                self.assertEqual(decision['calibration']['headroom'], .1)
+                self.assertEqual(decision['calibration']['noise'], 0)
+
+    def test_replay_before_calibration(self):
+        self.scores = iter([0, .5, .5, 0] * 2)
+        self.run_search()
+        root = next(self.root.iterdir())
+        plan = optimize.load(root / 'plan.json')
+        del plan['calibrationCalls']
+        optimize.driver['save'](root / 'plan.json', plan)
+        trials = optimize.load(root / 'trials.json')
+        optimize.driver['save'](root / 'trials.json', trials[3:])
+        decision = optimize.main(['replay', str(root)])
+        self.assertNotIn('calibration', decision)
+        self.assertTrue(decision['confirmed'])
+
     def test_rejected_mutations_never_touch_heldout(self):
         self.reflection = 'unchanged quality'
         self.assertFalse(self.run_search()['confirmed'])
@@ -77,7 +132,7 @@ class SearchTest(unittest.TestCase):
         self.reflection = None
         with self.assertRaisesRegex(RuntimeError, 'reflection failed'):
             self.run_search()
-        self.assertEqual(len(self.calls), 5)
+        self.assertEqual(len(self.calls), 8)
 
     def test_empty_fenced_proposal_stops_before_evaluation(self):
         self.reflection = '```\n   \n```'
@@ -104,14 +159,18 @@ class SearchTest(unittest.TestCase):
             return result
 
         with patch.object(optimize, 'native', complementary):
-            optimize.main(['run', '--approve-spend', '--search-calls', '23'])
+            optimize.main(['run', '--approve-spend', '--search-calls', '26'])
         search = optimize.load(next(self.root.iterdir()) / 'candidates.json')
         self.assertEqual(set(search['parents'][search['best']]), {1, 2})
         self.assertEqual(search['candidates'][search['best']], dict(role='r1', method='m1'))
-        self.assertLessEqual(sum(r.get('task') not in self.plan['heldout'] for r in self.calls), 23)
+        self.assertLessEqual(sum(r.get('task') not in self.plan['heldout'] for r in self.calls), 26)
 
     def test_no_spend_on_plan_missing_approval_bad_split_or_small_budget(self):
-        optimize.main(['plan'])
+        with redirect_stdout(StringIO()) as output:
+            optimize.main(['plan'])
+        plan = json.loads(output.getvalue())
+        self.assertEqual(plan['calibrationCalls'], 6)
+        self.assertEqual(plan['searchCalls'], 27)
         with self.assertRaises(SystemExit):
             optimize.main(['run'])
         with patch.dict(os.environ, FLYWHEEL_AUTH_PROFILE=''), self.assertRaises(SystemExit):

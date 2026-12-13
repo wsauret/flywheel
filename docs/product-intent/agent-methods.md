@@ -164,7 +164,7 @@ Flywheel uses limited memory selectively for durable cross-session understanding
 
 ## PI-AGENT-163: Prompt optimization starts from a goal in chat
 
-When a person asks to optimize prompts, Flywheel prepares a reusable runner and scorer for their project. It checks the setup without model spend and asks for approval of the evaluation, data use, and budget before a live search. It compares the best candidate with the original on reserved examples, reports quality, cost, latency, and repeat variation separately, and leaves the prompt unchanged for review.
+Flywheel prepares and checks a project runner and scorer offline, then asks for approval of the evaluation, data use, and budget. It runs the original prompt twice per development example. If the maximum possible gain cannot beat repeat variation or reach the agreed minimum, Flywheel stops before search and suggests harder examples. Otherwise it compares any improved finalist with the original on reserved examples. It reports quality, cost, latency, and repeat variation separately and leaves the prompt unchanged for review.
 
 ## PI-AGENT-012: Experiment loops start from an approved charter
 
@@ -336,7 +336,7 @@ An agent can start a background command as a watch. Each line it writes reaches 
 
 ## PI-AGENT-159: The transcript shows a watch by its summary
 
-The transcript names each watch by its command's summary. Each event shows as one line with the count of its new lines, and opening it shows those lines. A last row shows how the watch ended; in a terminal tool group, the row says that the watch ended, and opening it shows how (PI-INTERACTION-203). A watch without a summary is named by its command.
+The transcript names each watch by its command's summary. A watch without a summary is named by its command. The terminal shows the output and outcome on the original call (PI-INTERACTION-203). On the web client, each event shows as one line with the count of its new lines, and opening it shows those lines. A last row shows how the watch ended.
 
 ## PI-AGENT-158: An agent says what each shell command is for
 

@@ -17,12 +17,14 @@ Start from the person's goal. Do the setup and run the commands yourself. This i
 
 ## One review decision
 
-Show one concrete proposal in chat. Include runner and scorer paths, observed control results, identity, split sizes, score formula, failure gates and minimum gain. Specify the providers, account, models and effort for execution and reflection. Name the exact data each receives, including feedback, plus evidence location, access and retention. Include limits for search and confirmation, any inner requests and retries, and the maximum authorized spend with the means to enforce it. Distinguish estimates, billed money, and subscription use. Never treat unavailable prices as zero.
+Show one concrete proposal in chat. Include runner and scorer paths, observed control results, identity, split sizes, score formula, failure gates and minimum gain. Specify the providers, account, models and effort for execution and reflection. Name the exact data each receives, including feedback, plus evidence location, access and retention. Show how many search calls the two baseline passes use and when the driver stops before optimization. Include limits for search and confirmation, any inner requests and retries, and the maximum authorized spend with the means to enforce it. Distinguish estimates, billed money, and subscription use. Never treat unavailable prices as zero.
 
 Ask one multiple-choice question for the complete proposal. Put all terms in the question context. Offer **Keep offline**, **Revise**, and **Approve live run**. Only explicit approval of this evaluation, data use, models and budget authorizes spend. Do not call a live model, upload samples or start a paid run before approval. If the user revises the proposal, repeat affected checks and seek approval of the revised terms. Stop if the limits cannot be enforced or the approved inputs change.
 
 ## Run and report
 
-Run only the approved plan. GEPA reflects on development feedback, selects on the Pareto frontier and can merge complementary candidates. Only an improved, distinct finalist reaches confirmation. Never tune from reserved results. Use a fresh reserve for a later search.
+Run only the approved plan. The driver first evaluates the original twice on every development example. Report the mean score, repeat variation and maximum possible gain. If that gain cannot beat variation or reach the agreed minimum, stop. Use existing evidence to identify harder, representative development cases where the original repeatedly fails. If none are known, say what examples are missing. Do not spend more, lower the threshold or change the model or cases without a new approval.
+
+When the baseline check passes, GEPA reflects on development feedback, selects on the Pareto frontier and can merge complementary candidates. Only an improved, distinct finalist reaches confirmation. Never tune from reserved results. Use a fresh reserve for a later search.
 
 Replay the saved run offline. Report development and reserved quality separately, the paired gain, repeat noise, failures, cost, tokens and latency by arm, and reflection overhead. Explain missing or inconclusive evidence. Show the proposed change for review without exposing private text. Give the private paths to the reusable setup and replay evidence. Leave the original in place, even on a confirmed improvement.
