@@ -1,0 +1,91 @@
+src/orchestration/agent-runtime/runner/turn-host/agent-turn.ts
+  s_a6057e53d6d55d::t_7a492ce5714109 2,40-42
+src/infra/providers/auth/provider-models/provider-model-preference-file.ts
+  s_a6057e53d6d55d::t_6ceb8af8e8e01c 39-40
+  s_a6057e53d6d55d::t_c52a819ea20bea 2,44,56-62,66
+  s_a6057e53d6d55d::t_38ecf685a992f6 3-38,41-43,45-55,63-65,67-75
+  s_a6057e53d6d55d::t_cb40a97c979d06 1
+src/orchestration/agent-runtime/runner/failure-message.ts
+  s_a6057e53d6d55d::t_7a492ce5714109 49-55
+src/orchestration/app-service/auth/models/provider-model-preference-service.ts
+  s_a6057e53d6d55d::t_a285c04acbca3c 17,38,64-71,85,133,142,152,185,204-205,208,211,239,251,272,279,295-300,303,306-307,312-323,325,380,403,476
+tests/unit/orchestration/agent-runtime/runner/turn-host/agent-turn.test.ts
+  s_a6057e53d6d55d::t_2d08d0c8e5021f 3-5,20,39,43-45,55,61-62,64-65,67,69-71,73-76
+  s_a6057e53d6d55d::t_3a2897edaa73bc 40-42,50-54,56-60,66
+  s_a6057e53d6d55d::t_cc2d1d616358c4 8,46-49,63,68,72
+src/infra/substrate/events/error-presentation.ts
+  s_a6057e53d6d55d::t_7a492ce5714109 27
+tests/unit/orchestration/auth/provider-login-flow.test.ts
+  s_a6057e53d6d55d::t_c210ea98ba20dc 2-3,8,17,43-44,101
+tests/unit/infra/providers/auth/provider-models/provider-model-preference-store.test.ts
+  s_a6057e53d6d55d::t_f0eef766541eec 30-38,40-45,48-61
+  s_a6057e53d6d55d::t_cc2d1d616358c4 39,46-47,62-81,90-91,94,109,130-131,153-193,202,212,216,226,239-240,242,277,313-314,316,325-333,341
+  s_a6057e53d6d55d::t_3cdc11c769cb8e 2,387,422
+src/orchestration/app-service/auth/models/eligibility-preparation.ts
+  s_a6057e53d6d55d::t_c52a819ea20bea 5-6
+  s_a6057e53d6d55d::t_50b46f0fac1423 400,583,675
+  s_a6057e53d6d55d::t_0b2264c06446c5 53,226,233,286
+tests/unit/orchestration/app-service/auth/headless/headless-cached-catalog-ownership.test.ts
+  s_a6057e53d6d55d::t_fbde3a4dc12e78 84,216-220,224
+src/orchestration/agent-runtime/types.ts
+  s_a6057e53d6d55d::t_7a492ce5714109 507
+docs/architecture-intent/providers.md
+  s_a6057e53d6d55d::t_6918e08fd041c3 175,179-181
+  s_a6057e53d6d55d::t_8b9f7792de75cd 182
+src/infra/providers/auth/provider-models/provider-model-preference-store.ts
+  s_a6057e53d6d55d::t_c52a819ea20bea 39,41-46,96-97,101,370
+  s_a6057e53d6d55d::t_50b46f0fac1423 36,60-67,71,76-79,210-225,235,242-244,247-251,253-302,315,317,365,372
+  s_a6057e53d6d55d::t_02b37db2151ac0 2,5,28,50-59,80-83,91-92,95,100,102-121,129,134,146,149-150,162,165,171,178-190,192-194,196,201-208,383
+src/infra/providers/auth/auth-profile-normalization.ts
+  s_a6057e53d6d55d::t_3ccd3b0e9e5916 3-5,7,14-42,52-53,62
+src/infra/providers/auth/provider-account.ts
+  s_a6057e53d6d55d::t_647e7045ef49c9 78-80,85-86,100-101
+src/orchestration/app-service/auth/auth-runtime.ts
+  s_a6057e53d6d55d::t_e15121e4ab3923 274-276
+src/orchestration/app-service/auth/headless/headless-profile-runtime.ts
+  s_a6057e53d6d55d::t_dd6cd075653204 183-185
+src/orchestration/auth/auth-actions.ts
+  s_a6057e53d6d55d::t_355cee34e02548 12-14,58-71,187,321,460
+src/orchestration/config/models/model-assignment-providers.ts
+  s_a6057e53d6d55d::t_b4d893dc708e48 2,5,18,59-60,99-101,105-108,115-121,136,176
+src/orchestration/modules/provider-claude-agent-sdk/login/profile-conversions.ts
+  s_a6057e53d6d55d::t_79f9f6362bedc6 112-113,147-149
+src/protocol/runtime-liveness.ts
+  s_a6057e53d6d55d::t_b68dfcdd47f7e5 338-341,343
+tests/integration/providers/_live-client.ts
+  s_a6057e53d6d55d::t_0e197abc887b71 150
+tests/unit/orchestration/app-service/held-profile-revisions.test.ts
+  s_a6057e53d6d55d::t_2e4dfe3c3cc3f7 26,35,126-130,137,141,157-159,206,216-218,220
+tests/unit/orchestration/app-service/model-catalog-auth-eligibility.test.ts
+  s_a6057e53d6d55d::t_92e40970dbac97 164-166
+tests/unit/orchestration/app-service/provider-model-preference-audit.test.ts
+  s_a6057e53d6d55d::t_65a8a205b80329 6-9,19-89,95-97,102,104-105,109,115-124,128,155-156,158-160,162-164,166-172,175-179
+tests/unit/orchestration/app-service/rpc-protocol-mapping.test.ts
+  s_a6057e53d6d55d::t_41641e526b0199 79,89
+tests/unit/orchestration/auth/auth-actions.test.ts
+  s_a6057e53d6d55d::t_21882dd463e37a 98-118
+tests/unit/orchestration/config/models/model-assignment-providers.test.ts
+  s_a6057e53d6d55d::t_46631142315b46 3,9,13,17-47
+tests/unit/orchestration/modules/provider-claude-agent-sdk/login/profile-conversions.test.ts
+  s_a6057e53d6d55d::t_86abc57f274999 2,12-15,161-196
+tests/unit/orchestration/modules/remote/profile-send.test.ts
+  s_a6057e53d6d55d::t_ada1d9f3bdb61c 6,8-9,37,39,46,59,84,89-91,125,223,227-231,235-258,279-322
+src/tui/hooks/overlays/create-modals.tsx
+  s_a6057e53d6d55d::t_cde97b9326a798 458
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "5d8e860eb515370e124515e2c42478249835cf92",
+  "prompts": {},
+  "sessions": {
+    "s_a6057e53d6d55d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2712f-e6c2-7130-bbb9-1b91784b8bb9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
