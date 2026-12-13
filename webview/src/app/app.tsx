@@ -374,7 +374,9 @@ export function App(props: AppProps) {
     connection: props.connection,
     actions: props.actions,
     state,
-    submissionHeld: () => takesOver(),
+    // Once the project is loaded, its outbox accepts messages even when
+    // the relay stops listing the machine (PI-INTERACTION-024).
+    submissionHeld: () => state().stage !== "ready",
     report,
     openSheet,
     closeSheet,
@@ -457,9 +459,6 @@ export function App(props: AppProps) {
     }
   }))
 
-  /** Whether a stage holds the conversation's actions: the page needs a
-   *  runtime or a provider before a send can go out. */
-  const takesOver = () => hostStage() !== undefined || state().stage === "starting" || state().stage === "needs_provider"
   const hasProject = () => state().projectRoot !== undefined
   /** The host's stage, when the pane shows it. With a known project it is
    *  advice for a runtime that does not answer, so it comes with the
@@ -508,7 +507,7 @@ export function App(props: AppProps) {
       >
         <For each={props.modules}>
           {(module: WebModule) => <Show when={webModuleEnabled(module.id, state().settings?.moduleIds) && module.notice}>{(Notice) =>
-            <ErrorBoundary fallback={(error: unknown) => { report("warning", `A module could not show its host: ${describeFailure(error)}`); return null }}><Dynamic component={Notice()} visible={(hasProject() || !takesOver()) && !moduleSheet()} /></ErrorBoundary>
+            <ErrorBoundary fallback={(error: unknown) => { report("warning", `A module could not show its host: ${describeFailure(error)}`); return null }}><Dynamic component={Notice()} visible={hasProject() && !moduleSheet()} /></ErrorBoundary>
           }</Show>}
         </For>
         <div class="client-content">
