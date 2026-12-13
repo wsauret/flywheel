@@ -43,7 +43,9 @@ async function main(requestPath: string, resultPath: string, cancelPath: string,
       // any Claude setup token in the export's environment only (`cellAuthExport`).
       phase = "account";
       const profileId = request.usageAuthority.profileId;
-      const authExport = await cellAuthExport(request.accountHome, profileId, request.sourceRoot);
+      const authExport = request.includedChatGPT
+        ? { providers: ["chatgpt"], environment: {} }
+        : await cellAuthExport(request.accountHome, profileId, request.sourceRoot);
       const stage = await mkdtemp(join(job, "flywheel-auth-bundle-"));
       try {
         const snapshot = join(stage, "auth.json");

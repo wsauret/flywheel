@@ -43,6 +43,7 @@ export type BenchmarkRuntime = Pick<
   "userDataRoot" | "accountHome" | "definitions" | "createAgent" | "createLLMClient" | "runOwnedCommand" | "moduleSelection" | "captureRuntimeConfig"
 > & {
   readonly profileId?: string;
+  readonly includedChatGPT?: typeof import("./native-persona-codec.js").IncludedChatGPTSchema.Type;
   readonly authorityIncarnation?: string;
   readonly captureProviderConnection?: CaptureProviderConnection;
   readonly candidateRole?: (seat: { readonly model?: string; readonly effort?: string }) => ResolvedRole | undefined;

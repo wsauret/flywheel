@@ -251,6 +251,7 @@ Implement and hand off.
     const runtime = {
       ...fakeRuntime(() => { throw new Error("the parent must not create a native Agent"); }),
       admissionIdentity: { runtimeConfig: "config" },
+      includedChatGPT: seat.model === undefined ? undefined : { models: [seat.model], maxRequests: 3 },
       runOwnedCommand: (async (command, options) => {
         expect(options?.timeoutMs).toBe(25 * 60_000 + 2 * 180_000);
         requestPath = command[3]!;
@@ -258,6 +259,7 @@ Implement and hand off.
         expect(dto.prompt).toBe("Original bytes.\r\n");
         expect(dto.path).toEqual([".bench-home/python/bin"]);
         expect(dto.admissionIdentity).toEqual({ runtimeConfig: "config" });
+        expect(dto.includedChatGPT).toEqual(runtime.includedChatGPT);
         expect(dto.seat).toEqual(seat.model === undefined ? {} : { model: seat.model, effort: seat.effort });
         expect(dto.usageAuthority).toEqual({ profileId: "persona-test", authorityIncarnation: "persona-test-incarnation" });
         await Bun.write(join(dirname(requestPath), "ready"), "");

@@ -182,6 +182,7 @@ export async function admitBenchmark(
     captureRuntimeConfig: deps.captureRuntimeConfig,
     runOwnedCommand: deps.runOwnedCommand,
     profileId: deps.profileId,
+    includedChatGPT: deps.includedChatGPT,
     authorityIncarnation: deps.authorityIncarnation,
     captureProviderConnection: deps.captureProviderConnection,
     launcher: deps.launcher,

@@ -64,6 +64,7 @@ async function main(requestPath: string, resultPath: string, cancelPath: string,
       stored: request.usageAuthority,
       authProfile: request.usageAuthority.profileId,
       authSnapshot,
+      includedChatGPT: request.includedChatGPT,
       watchConfig: true,
     });
     let settling = false;
@@ -114,8 +115,8 @@ async function main(requestPath: string, resultPath: string, cancelPath: string,
           signal: controller.signal,
           timeoutMs,
           ...(request.transcriptPath === undefined ? {} : { transcriptPath: request.transcriptPath }),
-          onPhase: phase => {
-            if (phase === "ready") writeFileSync(join(dirname(requestPath), "ready"), "");
+          onPhase: taskPhase => {
+            if (taskPhase === "ready") writeFileSync(join(dirname(requestPath), "ready"), "");
             else markSettling();
           },
         });

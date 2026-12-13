@@ -40,11 +40,15 @@ Substitute actual paths and approved settings. The first command is offline. The
 
 ```text
 uv run DRIVER plan --adapter ADAPTER --model MODEL --effort medium --min-delta 0.02
-uv run DRIVER run --adapter ADAPTER --model MODEL --effort medium --min-delta 0.02 --results PRIVATE_ROOT --approve-spend
+uv run DRIVER run --adapter ADAPTER --model MODEL --effort medium --min-delta 0.02 --results PRIVATE_ROOT --approve-spend --approved-plan PLAN_ID
 uv run DRIVER replay RESULT_DIRECTORY
 ```
 
-For `n` development tasks the default search limit is `n + 3*(n+5)` evaluations plus reflections combined. Set the same `--search-calls` on plan and run to change it. Minimum: `n + 2*(n+3)`. Allow four more evaluations per reserved task. These are adapter calls, not provider requests or a money cap. Enforce a separate ceiling across processes, including retries and reflection. Reserve worst-case cost before each request. Pin the approved identity and settings in the adapter: `run` plans again and the flag alone cannot detect changes since review.
+For `n` development tasks the default search limit is `n + 3*(n+5)` evaluations plus reflections combined. Set the same `--search-calls` on plan and run to change it. Minimum: `n + 2*(n+3)`. Allow four more evaluations per reserved task. These are adapter calls, not provider requests or a money cap. Enforce a separate ceiling across processes, including retries, judging and reflection. Reserve worst-case cost before each request.
+
+The driver checks `--approved-plan` against a fresh hash of the driver, adapter, returned plan, model, effort, threshold and call limits before starting evaluation. Put `requireApprovalId: true` in the adapter plan to reject unpinned runs. Include provider, account, judge and inner request limits in the plan identity. The adapter must still enforce them on every request. The plan ID detects drift. It does not grant permission to spend.
+
+For tasks with clean controls, the adapter can declare `controlAlarms: true` in its plan. Then each evaluation must return a nonnegative integer `controlAlarms`, zero for cases without a control. More alarms on the reserved controls disqualify a finalist even when its average score improves.
 
 The first `2*n` search calls evaluate the original twice per development task. Run each trial independently. Do not serve cached answers for repeats. The baseline is the mean of both passes. Repeat variation is the mean absolute difference between the two scores for each task. The maximum possible gain is one minus the baseline. Search requires that gain to exceed variation and reach `--min-delta`. Otherwise the driver stops without reflection or confirmation. A stop means these examples cannot show the required gain at the observed baseline. It does not prove the prompt is optimal.
 

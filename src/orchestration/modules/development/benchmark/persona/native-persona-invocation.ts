@@ -110,6 +110,7 @@ export async function createNativePersonaInvocation(
           sourceRoot: root,
           accountHome: runtime.accountHome,
           usageAuthority,
+          ...(runtime.includedChatGPT === undefined ? {} : { includedChatGPT: runtime.includedChatGPT }),
           guidanceIdentity: structuredIdentity(renderPersonaTaskGuidance(request.persona, registry, runtime)),
           moduleIds: runtime.moduleSelection().enabledModuleIds,
           admissionIdentity: {

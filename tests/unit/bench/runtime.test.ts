@@ -1,5 +1,6 @@
-import { describe, expect, it } from "bun:test";
-import { realpathSync } from "node:fs";
+import { describe, expect, it, spyOn } from "bun:test";
+import { realpathSync, writeFileSync } from "node:fs";
+import { Redacted } from "effect";
 import { join } from "node:path";
 import { temporaryDirectories } from "../../helpers/directories.js";
 import {
@@ -18,6 +19,14 @@ import { createInstalledDefinitionRegistry } from "../../../src/orchestration/ap
 import { refusingLauncher } from "../../helpers/launcher-fake.js";
 import { makeWorkflowDeps } from "../orchestration/app-service/headless/_headless-run-fixtures.js";
 import type { ComposedModuleServices } from "../../../src/orchestration/app-service/executor/execution/module-service-host.js";
+import { privateStage } from "../orchestration/app-service/auth/headless/_auth-snapshot-fixtures.js";
+import { getSharedModelsClient } from "../../../src/orchestration/config/models/llm-clients.js";
+import { testProviderRegistry, testProviderSessionLifetime } from "../../helpers/provider-authority.js";
+import { fakeAvailability } from "../orchestration/agent-runtime/llm/_provider-chain-harness.js";
+import type { AccessProviderBuild } from "../../../src/orchestration/agent-runtime/llm/routing/client-factory.js";
+import { COST_INFO, collectStreamEvents, installChatGptAdapterModuleMocks, state } from "../orchestration/agent-runtime/llm/adapters/openai/_openai-chatgpt-adapter-fixtures.js";
+
+installChatGptAdapterModuleMocks();
 
 const deps = makeWorkflowDeps();
 const launcher = refusingLauncher;
@@ -69,6 +78,55 @@ function composition(
 
 describe("benchmark process runtime", () => {
   const directory = temporaryDirectories();
+
+  it("restricts the captured registry and shares one transport budget across benchmark clients", async () => {
+    const root = realpathSync(directory("benchmark-guard-"));
+    const modelsClient = getSharedModelsClient(join(root, ".flywheel"));
+    using _refresh = spyOn(modelsClient, "refresh").mockResolvedValue(undefined);
+    const authSnapshot = join(privateStage(root), "auth.json");
+    writeFileSync(authSnapshot, JSON.stringify({ profile: "fixture", credentials: {} }), { mode: 0o600 });
+    const includedChatGPT = { models: [COST_INFO.id], maxRequests: 1 };
+    await using runtime = await createBenchmarkRuntime(root, { accountHome: root, authProfile: "fixture", authSnapshot, includedChatGPT });
+    const { providers, connection } = await runtime.deps.captureProviderConnection();
+    expect([...providers.factories.keys()]).toEqual(["chatgpt"]);
+    expect(providers.selection.definitions[0]).toMatchObject({ billing: "subscription", paidModes: [] });
+    expect(testProviderRegistry().factories.has("openai_api")).toBe(true);
+    expect(runtime.deps.includedChatGPT).toEqual(includedChatGPT);
+    const create = providers.factories.get("chatgpt")!;
+    const candidate = { kind: "subscription", providerId: "chatgpt", instanceId: "test", spendMode: "included" } as const;
+    const build: AccessProviderBuild = {
+      candidate, model: COST_INFO.id, wireModelId: COST_INFO.id, family: "openai",
+      attribution: { candidate, wireModelId: COST_INFO.id, dataUse: "standard", resolvedModelMetadata: COST_INFO },
+      providerIdentity: { name: "ChatGPT", credential: "oauth" },
+      providerSessionLifetime: testProviderSessionLifetime(),
+      connection: { ...connection, subscriptionCredentials: new Map([["chatgpt", [{
+        instanceId: "test", credential: { type: "oauth", access: Redacted.make("fixture"), expires: Date.now() + 3_600_000 },
+      }]]]) },
+      projectRoot: root, availability: fakeAvailability({}).availability,
+      modelsClient,
+      classifySlot: () => "subscription", notify: () => {}, recordModelRefusal: () => {},
+    };
+    for (const spendMode of ["direct_api", "automatic", "prepaid"] as const) {
+      await expect(create({ ...build, candidate: { ...candidate, spendMode } })).rejects.toThrow("included");
+    }
+    await expect(create({ ...build, model: "other" })).rejects.toThrow("model");
+    await expect(create({ ...build, wireModelId: "other" })).rejects.toThrow("model");
+    await expect(create({ ...build, connection: { ...connection, profileId: "other" } })).rejects.toThrow("profile");
+    const connect = async () => {
+      const adapter = await create(build);
+      const staged = await adapter.stage({ attribution: build.attribution, accountOfferings: [] });
+      return staged.connect();
+    };
+    const reviewer = await connect();
+    const judge = await connect();
+    await expect(collectStreamEvents(reviewer, { model: "other" })).rejects.toThrow("model");
+    state.webSocketStreamEvents = null;
+    const exhausted = { message: expect.stringContaining("request budget"), recovery: { kind: "none" } };
+    await expect(collectStreamEvents(reviewer)).rejects.toMatchObject(exhausted);
+    await expect(collectStreamEvents(reviewer)).rejects.toMatchObject(exhausted);
+    await expect(collectStreamEvents(judge)).rejects.toMatchObject(exhausted);
+    expect(state.invocationOrder).toEqual(["websocket"]);
+  });
 
   it("keeps explicit account authority separate from the process HOME", async () => {
     const accountHome = realpathSync(directory("benchmark-account-"));

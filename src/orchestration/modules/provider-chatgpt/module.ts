@@ -112,6 +112,7 @@ const createClient: AccessProviderFactory = async (build) => {
         ),
       ),
       availableModels: null,
+      reserveTransportRequest: build.reserveTransportRequest,
       availability: build.availability,
       candidate,
       projectRoot: build.projectRoot,

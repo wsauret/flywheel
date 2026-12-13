@@ -29,7 +29,13 @@ const PersonaSchema = Schema.Struct({
 });
 const AgentSchema = Schema.Union([PersonaSchema, Schema.Struct({ ...agentFields, kind: Schema.Literal("general") })]);
 
+export const IncludedChatGPTSchema = Schema.Struct({
+  models: Schema.Array(Schema.NonEmptyString),
+  maxRequests: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+});
+
 const RequestSchema = Schema.Struct({
+  includedChatGPT: Schema.optionalKey(IncludedChatGPTSchema),
   sourceRoot: Schema.NonEmptyString,
   accountHome: Schema.NonEmptyString,
   usageAuthority: Schema.Struct({ profileId: Schema.NonEmptyString, authorityIncarnation: Schema.NonEmptyString }),

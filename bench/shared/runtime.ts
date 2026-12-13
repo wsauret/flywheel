@@ -1,6 +1,9 @@
 // The benchmark runtime composes from the installed module catalog, which
 // loading both module registries publishes.
 import "../../scripts/shipped-modules.js";
+import { Schema } from "effect";
+import { IncludedChatGPTSchema } from "../../src/orchestration/modules/development/benchmark/persona/native-persona-codec.js";
+import { ApiError } from "../../src/orchestration/agent-runtime/llm/routing/runtime-errors.js";
 import { createOwnedCredentialCommandRunner, createKeyResolver } from "../../src/infra/providers/auth/resolve-key.js";
 import { selectStartupDirectories, type StartupDirectories } from "../../src/infra/platform/files/directory-authorities.js";
 import { findConfigFile } from "../../src/infra/platform/files/paths.js";
@@ -12,7 +15,7 @@ import { captureRuntimeConfigRequest } from "../../src/orchestration/config/requ
 import { createRuntimeConfigOwner } from "../../src/orchestration/config/runtime-config-owner.js";
 import { startModulePolicy } from "../../src/orchestration/config/policy/module-policy.js";
 import { composeRealmModuleSnapshot, installedAccessProviderIds } from "../../src/orchestration/module-contract/module-composition.js";
-import { type ModuleId, installedModules } from "../../src/orchestration/module-contract/module-catalog.js";
+import { type FirstPartyModuleComposition, type ModuleId, installedModules } from "../../src/orchestration/module-contract/module-catalog.js";
 import { createAgentJudge, type JudgeModel } from "../../src/orchestration/modules/development/benchmark/scoring/judge.js";
 import { prepareWorkflowDeps, type WorkflowDeps } from "../../src/orchestration/agent-runtime/runner/workflow-deps.js";
 import { createCliLauncher } from "../../src/cli/account-service/runtime-launch.js";
@@ -39,7 +42,7 @@ import { accessProviderRegistry } from "../../src/orchestration/config/models/ac
 import { composePortableModuleServices, type ComposedModuleServices } from "../../src/orchestration/app-service/executor/execution/module-service-host.js";
 import type { ProjectDefinitionRegistry } from "../../src/workflows/definitions/definition-registry.js";
 export interface OwnedBenchmarkRuntime extends AsyncDisposable {
-  readonly deps: WorkflowDeps;
+  readonly deps: WorkflowDeps & Pick<BenchmarkRuntimeOptions, "includedChatGPT">;
   readonly profileId: string;
   readonly usageAuthority: UsageAuthorityGeneration;
   readonly background: BackgroundExecutionOwner;
@@ -74,10 +77,53 @@ export interface BenchmarkRuntimeComposition {
   prepare(directories: StartupDirectories, options: Omit<BenchmarkRuntimeOptions, "composition" | "accountHome">): Promise<PreparedBenchmarkRuntime>;
 }
 
+function includedChatGPTModules(
+  modules: FirstPartyModuleComposition,
+  profileId: string,
+  { models, maxRequests }: typeof IncludedChatGPTSchema.Type,
+): FirstPartyModuleComposition {
+  const provider = modules.contributions.find(entry => entry.domain === "providers" && entry.id === "chatgpt");
+  if (provider?.domain !== "providers" || provider.value.definition.billing !== "subscription") {
+    throw new Error("The benchmark requires an enabled ChatGPT subscription");
+  }
+  const checkModel = (model: string): void => {
+    if (!models.includes(model)) throw new ApiError({ message: "Benchmark model not approved", recovery: { kind: "none" } });
+  };
+  let remaining = maxRequests;
+  const reserveTransportRequest = (model: string): void => {
+    checkModel(model);
+    if (remaining === 0) throw new ApiError({ message: "Benchmark request budget exhausted", recovery: { kind: "none" } });
+    remaining--;
+  };
+  // Numeric provider settings must have a matching enabled provider in the registry.
+  const contributions = modules.contributions.filter(entry =>
+    entry.domain !== "providers" && !(entry.domain === "settings" && entry.value.control === "number" && entry.module !== provider.module)
+  );
+  contributions.push({
+    ...provider,
+    value: {
+      ...provider.value,
+      definition: { ...provider.value.definition, paidModes: [] },
+      async createClient(build) {
+        if (build.candidate.providerId !== provider.id || build.candidate.spendMode !== "included") {
+          throw new ApiError({ message: "Benchmark requires included ChatGPT use", recovery: { kind: "none" } });
+        }
+        if (build.connection.profileId !== profileId) {
+          throw new ApiError({ message: "Benchmark profile changed", recovery: { kind: "none" } });
+        }
+        checkModel(build.model);
+        checkModel(build.wireModelId);
+        return provider.value.createClient({ ...build, reserveTransportRequest });
+      },
+    },
+  });
+  return Object.freeze({ ...modules, contributions: Object.freeze(contributions) });
+}
+
 const PRODUCTION_COMPOSITION: BenchmarkRuntimeComposition = {
   acquireAvailability: (userDataRoot) => { acquireSharedProviderAvailability(userDataRoot, installedAccessProviderIds); },
   disposeAvailability: disposeSharedProviderAvailability,
-  async prepare(directories, { stored, authProfile: selected, authSnapshot, excludedModules = [], definitions: definitionOwner, watchConfig = false }) {
+  async prepare(directories, { stored, authProfile: selected, authSnapshot, excludedModules = [], definitions: definitionOwner, watchConfig = false, includedChatGPT }) {
     await using resources = new AsyncDisposableStack();
     const definitions = definitionOwner ?? createInstalledDefinitionRegistry(directories);
     const launcher = await createCliLauncher();
@@ -91,15 +137,16 @@ const PRODUCTION_COMPOSITION: BenchmarkRuntimeComposition = {
     // migration and an invalid file's fallback give both one selection.
     const modulePolicy = await startModulePolicy(configLocation, configOwner, { excluded: excludedModules });
     resources.defer(async () => { await modulePolicy.dispose(); });
-    const moduleComposition = composeRealmModuleSnapshot({ moduleIds: modulePolicy.policy.state().moduleIds });
-    const moduleSelection = () => moduleComposition;
+    const modules = composeRealmModuleSnapshot({ moduleIds: modulePolicy.policy.state().moduleIds });
     const profileSelector = stored?.profileId ?? selected;
     const { profile: authProfile, snapshot } = await resolveHeadlessAuth(
       { userDataRoot: directories.userDataRoot, projectRoot: directories.projectRoot },
       { ...(profileSelector === undefined ? {} : { profile: profileSelector }), ...(authSnapshot === undefined ? {} : { snapshotPath: authSnapshot }) },
-      accessProviderRegistry(moduleComposition).selection.definitions,
+      accessProviderRegistry(modules).selection.definitions,
     );
     if (snapshot) resources.defer(() => { snapshot.release(); });
+    const moduleComposition = includedChatGPT ? includedChatGPTModules(modules, authProfile.id, includedChatGPT) : modules;
+    const moduleSelection = () => moduleComposition;
     const moduleServices = composePortableModuleServices(installedModules(), () => moduleComposition.enabledModuleIds, {
       directories,
       config: configOwner,
@@ -180,6 +227,8 @@ const PRODUCTION_COMPOSITION: BenchmarkRuntimeComposition = {
 };
 
 export interface BenchmarkRuntimeOptions {
+  /** Restrict this invocation to included ChatGPT use and share its transport allowance across all clients. */
+  readonly includedChatGPT?: typeof IncludedChatGPTSchema.Type;
   readonly composition?: BenchmarkRuntimeComposition;
   /** Definition owner captured before provider connections and runner factories are built. */
   readonly definitions?: ProjectDefinitionRegistry;
@@ -202,6 +251,9 @@ export interface BenchmarkRuntimeOptions {
 /** Compose the production runtime dependencies one benchmark process owns. */
 export async function createBenchmarkRuntime(projectRoot: string, options: BenchmarkRuntimeOptions = {}): Promise<OwnedBenchmarkRuntime> {
   const { composition = PRODUCTION_COMPOSITION, accountHome, ...preparation } = options;
+  if (preparation.includedChatGPT !== undefined) {
+    preparation.includedChatGPT = Schema.decodeUnknownSync(IncludedChatGPTSchema)(preparation.includedChatGPT);
+  }
   const directories = selectStartupDirectories({ projectRootOption: projectRoot, env: process.env, cwd: projectRoot, home: accountHome });
   composition.acquireAvailability(directories.userDataRoot);
   let prepared: PreparedBenchmarkRuntime;
@@ -248,7 +300,7 @@ export async function createBenchmarkRuntime(projectRoot: string, options: Bench
     throw error;
   }
   return {
-    deps: prepared.deps,
+    deps: preparation.includedChatGPT ? { ...prepared.deps, includedChatGPT: preparation.includedChatGPT } : prepared.deps,
     profileId: prepared.profileId,
     usageAuthority: prepared.usageAuthority,
     background: prepared.background,

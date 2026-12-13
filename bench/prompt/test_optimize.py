@@ -31,6 +31,8 @@ class SearchTest(unittest.TestCase):
         self.assertEqual(request['identity'], 'source')
         self.assertEqual(list(Path(request['directory']).iterdir()), [])
         metrics = dict(durationMs=10, tokens=5, estimatedUsd=.25, billedUsd=None)
+        if request.get('includedChatGPT'):
+            metrics['billedUsd'] = 0
         if request['action'] == 'reflect':
             self.assertIn('failed check', request['prompt'])
             if not self.reflection:
@@ -42,6 +44,8 @@ class SearchTest(unittest.TestCase):
             score = next(self.seed_scores, 0)
         else:
             score = list(request['candidate'].values()).count('revised') * .25
+        if request.get('persona') == 'reviewer-code-quality':
+            metrics.update(controlAlarms=0)
         return dict(metrics, score=score, feedback='failed check')
 
     def run_search(self):
@@ -79,6 +83,62 @@ class SearchTest(unittest.TestCase):
         replay = ['replay', str(next(self.root.iterdir())), '--min-delta']
         self.assertFalse(optimize.main(replay + ['.51'])['confirmed'])
         self.assertTrue(optimize.main(replay + ['.5'])['confirmed'])
+
+    def test_review_approval_pins_the_plan_before_any_trial(self):
+        args = ['--reviewer', '--model', 'gpt-6.2-sol', '--effort', 'high', '--search-calls', '19']
+        with redirect_stdout(StringIO()) as output:
+            optimize.main(['plan', *args])
+        approval = json.loads(output.getvalue())['planId']
+        run = ['run', *args, '--approve-spend']
+        with self.assertRaises(SystemExit):
+            optimize.main(run)
+        for change in [['--search-calls', '20'], ['--effort', 'medium'], ['--model', 'other'], ['--min-delta', '.01']]:
+            with self.assertRaises(SystemExit):
+                optimize.main(run + ['--approved-plan', approval, *change])
+        with patch.dict(os.environ, FLYWHEEL_AUTH_PROFILE='different'), self.assertRaises(SystemExit):
+            optimize.main(run + ['--approved-plan', approval])
+        self.plan['development'].reverse()
+        with self.assertRaises(SystemExit):
+            optimize.main(run + ['--approved-plan', approval])
+        self.assertFalse(self.calls)
+        self.plan['development'].reverse()
+        self.seed_scores = iter([1] * 6)
+        self.assertTrue(optimize.main(run + ['--approved-plan', approval])['calibration']['stopped'])
+        self.assertTrue(all(call['persona'] == 'reviewer-code-quality' for call in self.calls))
+
+    def test_included_run_stops_when_billed_usage_is_not_verified_zero(self):
+        args = ['--included-chatgpt', '--search-calls', '19']
+        with redirect_stdout(StringIO()) as output:
+            optimize.main(['plan', *args])
+        approval = json.loads(output.getvalue())['planId']
+        for amount in [None, .25]:
+            with self.subTest(billed=amount):
+                self.calls.clear()
+                self.seed_scores = iter([1] * 6)
+                def respond(request, directory, adapter):
+                    result = self.respond(request, directory, adapter)
+                    if request['action'] != 'plan':
+                        result['billedUsd'] = amount
+                    return result
+                with patch.object(optimize, 'native', respond), self.assertRaisesRegex(RuntimeError, 'billing'):
+                    optimize.main(['run', *args, '--approve-spend', '--approved-plan', approval])
+                self.assertEqual(len(self.calls), 1)
+
+    def test_more_control_alarms_block_an_otherwise_confirmed_gain(self):
+        self.scores = iter([1, 0, 1, 1, 0, 1, 1, 0])
+        def respond(request, directory, adapter):
+            result = self.respond(request, directory, adapter)
+            if request['action'] == 'evaluate':
+                result['controlAlarms'] = int(request['task'] == 'control' and result['score'] == 0)
+            return result
+        self.plan['controlAlarms'] = True
+        with patch.object(optimize, 'native', respond):
+            decision = self.run_search()
+        self.assertEqual(decision['lead'], .25)
+        self.assertEqual(decision['baseline']['controlAlarms'], 0)
+        self.assertEqual(decision['finalist']['controlAlarms'], 1)
+        self.assertFalse(decision['confirmed'])
+        self.assertEqual(optimize.main(['replay', str(next(self.root.iterdir()))]), decision)
 
     def test_calibration_stops_at_noise_and_replays_without_spend(self):
         # Opposite changes cancel in the pass means, not in the paired differences.

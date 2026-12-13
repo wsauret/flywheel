@@ -343,7 +343,7 @@ describe("createOpenAIAdapter — ChatGPT mode", () => {
     });
   });
 
-  it("records one dispatch when setup-only WebSocket selection uses SSE", async () => {
+  it("reserves both transports but records one dispatch when WebSocket setup falls back to SSE", async () => {
     setMockResponseUsage();
     const auth: OpenAIAuth = {
       kind: "chatgpt",
@@ -351,13 +351,15 @@ describe("createOpenAIAdapter — ChatGPT mode", () => {
       refreshToken: Redacted.make("test-refresh"),
       expiresAtMs: Date.now() + 3_600_000,
     };
-    const client = await createOpenAIAdapter(auth, "gpt-5.4", COST_INFO);
-    state.invocationOrder.length = 0;
+    const client = await createOpenAIAdapter(auth, "gpt-5.4", COST_INFO, {
+      reserveTransportRequest: () => { state.invocationOrder.push("reserve"); },
+    });
+    state.webSocketStreamEvents = null;
     let dispatches = 0;
 
     await collectStreamEvents(client, { onDispatch: () => { dispatches += 1; } });
 
-    expect(state.invocationOrder).toEqual(["sse"]);
+    expect(state.invocationOrder).toEqual(["reserve", "websocket", "reserve", "sse"]);
     expect(dispatches).toBe(1);
   });
 

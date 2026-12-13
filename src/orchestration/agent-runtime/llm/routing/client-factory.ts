@@ -52,6 +52,8 @@ export type EffectiveProviderConnection = ProviderConnection & { readonly profil
  *  selected the availability binding once, so no adapter resolves either for
  *  itself. */
 export interface AccessProviderBuild {
+  /** A scoped dispatch budget. Throws before each transport attempt that exceeds the allowance. */
+  readonly reserveTransportRequest?: (model: string) => void;
   readonly candidate: AccessProviderCandidate;
   /** The candidate's provider as a person knows it, from its registered definition. */
   readonly providerIdentity: ProviderIdentity;

@@ -18,6 +18,7 @@ Replay takes that directory and needs no adapter. No credentials belong in JSON.
 """
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -145,6 +146,11 @@ class Search:
             if not number(score) or score > 1 or not isinstance(response['feedback'], str):
                 raise ValueError('Invalid evaluation')
             metrics.update(score=score, task=fields['task'])
+            if self.plan.get('controlAlarms'):
+                alarms = response.get('controlAlarms')
+                if type(alarms) is not int or alarms < 0:
+                    raise ValueError('Expected a nonnegative control alarm count')
+                metrics['controlAlarms'] = alarms
         else:
             raw = response['text']
             if not text(raw) or not text(InstructionProposalSignature.output_extractor(raw.strip())['new_instruction']):
@@ -244,11 +250,24 @@ def replay(root, minimum):
             raise ValueError('Incomplete confirmation pairs')
         quality[arm] = [Fraction(str(r['score'])) for r in rows]
         decision[arm] = dict(totals(rows), quality=float(mean(quality[arm])))
+        if plan.get('controlAlarms'):
+            decision[arm]['controlAlarms'] = sum(row['controlAlarms'] for row in rows)
     baseline = quality['baseline']
     noise = mean(abs(a - b) for a, b in zip(baseline[::2], baseline[1::2]))
     lead = mean(quality['finalist']) - mean(baseline)
-    return dict(decision, noise=float(noise), lead=float(lead),
-                confirmed=lead > noise and lead >= Fraction(str(threshold)))
+    confirmed = lead > noise and lead >= Fraction(str(threshold))
+    if plan.get('controlAlarms') and decision['finalist']['controlAlarms'] > decision['baseline']['controlAlarms']:
+        decision['reason'] = 'The finalist raised more alarms on reserved controls.'
+        confirmed = False
+    return dict(decision, noise=float(noise), lead=float(lead), confirmed=confirmed)
+
+
+def plan_id(plan):
+    digest = hashlib.sha256(Path(__file__).read_bytes())
+    if plan['adapter']:
+        digest.update(hashlib.sha256(Path(plan['adapter']).read_bytes()).digest())
+    digest.update(json.dumps(plan, sort_keys=True, allow_nan=False).encode())
+    return digest.hexdigest()
 
 
 def main(argv=None, *, invoke=external, default_results=None, default_model=None):
@@ -269,6 +288,7 @@ def main(argv=None, *, invoke=external, default_results=None, default_model=None
                              help='Cap on development evaluations (including two seed passes) plus reflections')
         if action == 'run':
             command.add_argument('--approve-spend', action='store_true', required=True)
+            command.add_argument('--approved-plan', help='Refuse changed inputs, settings or budget before spending')
             command.add_argument('--results', type=Path, help='Required only with --adapter')
     args = parser.parse_args(argv)
     if args.min_delta is not None and not 0 <= args.min_delta <= 1:
@@ -293,11 +313,18 @@ def main(argv=None, *, invoke=external, default_results=None, default_model=None
     plan = dict(supplied, adapter=adapter, model=args.model, effort=args.effort,
                 searchCalls=budget, calibrationCalls=2 * n, minDelta=args.min_delta or 0,
                 confirmationCalls=4 * len(supplied['heldout']))
-    print(json.dumps(dict(identity=plan['identity'], model=args.model, effort=args.effort,
+    plan['planId'] = plan_id(plan)
+    if args.action == 'run':
+        if plan.get('requireApprovalId') and not args.approved_plan:
+            parser.error('Supply --approved-plan with the planId approved for this run')
+        if args.approved_plan is not None and args.approved_plan != plan['planId']:
+            parser.error('Plan changed since approval. Review the new plan before spending.')
+    print(json.dumps(dict(identity=plan['identity'], planId=plan['planId'], model=args.model, effort=args.effort,
                           developmentTasks=n, heldoutTasks=len(plan['heldout']), searchCalls=budget,
                           calibrationCalls=plan['calibrationCalls'],
                           confirmationCalls=plan['confirmationCalls'], repeatsPerArm=2,
-                          estimatedUsd=plan.get('estimatedUsd'), minDelta=plan['minDelta']), indent=2), flush=True)
+                          estimatedUsd=plan.get('estimatedUsd'), minDelta=plan['minDelta'],
+                          **{key: plan[key] for key in ('judge', 'limits') if key in plan}), indent=2), flush=True)
     if args.action == 'plan':
         return
     results.mkdir(parents=True, exist_ok=True)

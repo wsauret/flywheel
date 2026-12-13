@@ -77,7 +77,8 @@ export const COST_INFO: ModelInfo = {
 
 interface AdapterState {
   streamEvents: UnknownRecord[];
-  webSocketStreamEvents: UnknownRecord[] | undefined;
+  /** Null simulates a handshake failure after dispatch; undefined skips WebSocket. */
+  webSocketStreamEvents: UnknownRecord[] | null | undefined;
   lastResponsesCreateParams: UnknownRecord | undefined;
   invocationOrder: string[];
   ensureFreshCalls: Array<{ signal?: AbortSignal }>;
@@ -115,10 +116,11 @@ export function installChatGptAdapterModuleMocks(): void {
   });
   const transport = spyOn(realChatGptAdapterTransport, "tryChatGptAdapterTransport").mockImplementation(async (args) => {
     const frames = state.webSocketStreamEvents;
-    if (!frames) return null;
+    if (frames === undefined) return null;
     await args.onDispatch?.();
     state.invocationOrder.push("websocket");
     state.webSocketStreamEvents = undefined;
+    if (frames === null) return null;
     return { events: mapChatGptAdapterEvents(emitFrames(frames)), commitContinuation: () => {} };
   });
 

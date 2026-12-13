@@ -40,6 +40,7 @@ export async function createOpenAIAdapter(
   overrides: {
     oauthPersistence?: import("../../../../../infra/providers/auth/auth-context.js").OAuthPersistencePolicy;
     tokenAccessor?: ChatGPTTokenAccessor;
+    reserveTransportRequest?: (model: string) => void;
     client?: OpenAI; accessProvider?: AccessProviderId;
     candidate?: AccessProviderCandidate;
     /** models.dev namespace selected by the provider contribution. */ catalogId?: string;
@@ -144,6 +145,8 @@ export async function createOpenAIAdapter(
           let wsCommitContinuation: ((items: import("openai/resources/responses/responses.js").ResponseInput | undefined, responseId: string | undefined) => void) | undefined;
           let dispatchRecorded = false;
           const recordDispatch = async (): Promise<void> => {
+              // A WebSocket handshake and its HTTP fallback share accounting but spend two transport attempts.
+              overrides.reserveTransportRequest?.(model);
               if (dispatchRecorded) return;
               dispatchRecorded = true;
               await options.onDispatch?.();
