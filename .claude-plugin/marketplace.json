@@ -10,8 +10,8 @@
       "description": "Flywheel's chat agent, engineering method, skills, and specialist agents. To make its chat agent the main agent, start a session with `claude --agent flywheel:flywheel` or set \"agent\": \"flywheel:flywheel\" in your settings.",
       "source": {
         "source": "archive",
-        "url": "https://github.com/wsauret/flywheel/releases/download/v0.1.5/flywheel-claude-plugin.zip",
-        "sha256": "0895ee0d2c13b5b30b9d3dc20572827b777763c81e4b443e6c1fd8ca017b13ec"
+        "url": "https://github.com/wsauret/flywheel/releases/download/v0.1.6/flywheel-claude-plugin.zip",
+        "sha256": "f0e7fee7d2571a0c341763bbf2e818317b1fc4ba5be97c0d77ac79407eb1f46e"
       }
     }
   ]
