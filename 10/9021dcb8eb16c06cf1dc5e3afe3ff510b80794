@@ -1,0 +1,54 @@
+bench/prompt/native.ts
+  h_4b47e9e4a8b456 6,9,14,20-31,33-35,37-40,64-66,68,70-71,77-78,108-109,113-139,159,163,171-172,175-180,183-184,186,189,193,201-213,234-236,238-251,255
+bench/prompt/optimize.py
+  h_4b47e9e4a8b456 7,33-56
+bench/prompt/test_optimize.py
+  h_4b47e9e4a8b456 34-35,47-48,87-142
+bench/shared/native-persona-launcher.ts
+  h_4b47e9e4a8b456 46-48
+bench/shared/native-persona-worker.ts
+  h_4b47e9e4a8b456 67,118-119
+bench/shared/runtime.ts
+  h_4b47e9e4a8b456 4-6,18,45,80-122,126,140,145,148-149,230-231,254-256,303
+src/orchestration/agent-runtime/llm/adapters/openai/openai.ts
+  h_4b47e9e4a8b456 43,148-149
+src/orchestration/agent-runtime/llm/routing/client-factory.ts
+  h_4b47e9e4a8b456 55-56
+src/orchestration/modules/development/benchmark/persona/admission.ts
+  h_4b47e9e4a8b456 185
+src/orchestration/modules/development/benchmark/persona/native-persona-codec.ts
+  h_4b47e9e4a8b456 32-36,38
+src/orchestration/modules/development/benchmark/persona/native-persona-invocation.ts
+  h_4b47e9e4a8b456 113
+src/orchestration/modules/development/benchmark/persona/persona-run.ts
+  h_4b47e9e4a8b456 46
+src/orchestration/modules/experiments/definitions/skills/prompt-optimization/SKILL.md
+  h_4b47e9e4a8b456 22,26
+src/orchestration/modules/experiments/definitions/skills/prompt-optimization/optimize.py
+  h_4b47e9e4a8b456 21,149-153,253-254,258-270,291,316-322,326-327
+src/orchestration/modules/experiments/definitions/skills/prompt-optimization/references/adapter.md
+  h_4b47e9e4a8b456 43,47-51
+src/orchestration/modules/provider-chatgpt/module.ts
+  h_4b47e9e4a8b456 115
+tests/unit/bench/persona-native-benchmark.test.ts
+  h_4b47e9e4a8b456 254,262
+tests/unit/bench/prompt-native.test.ts
+  h_4b47e9e4a8b456 3,6,16-17,22,27-30,58-140
+tests/unit/bench/runtime.test.ts
+  h_4b47e9e4a8b456 1-3,22-29,82-130
+tests/unit/orchestration/agent-runtime/llm/adapters/openai/_openai-chatgpt-adapter-fixtures.ts
+  h_4b47e9e4a8b456 80-81,119,123
+tests/unit/orchestration/agent-runtime/llm/adapters/openai/openai-chatgpt-adapter.test.ts
+  h_4b47e9e4a8b456 346,354-357,362
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "109021dcb8eb16c06cf1dc5e3afe3ff510b80794",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
