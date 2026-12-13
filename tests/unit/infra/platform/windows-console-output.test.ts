@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { type Pointer, ptr, toArrayBuffer } from "bun:ffi"
 
-import { createConsoleTextWriter } from "../../../../src/infra/platform/windows-console-output.js"
+import { createConsoleTextWriter } from "../../../../src/infra/platform/windows/console-output.js"
 
 /** The three kernel32 calls, scripted. `accept` lists how many UTF-16 units
  *  each successive `WriteConsoleW` call takes; a missing entry takes all. The
