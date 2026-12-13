@@ -1,0 +1,124 @@
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 107,111
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 111
+src/infra/substrate/events/output-blocks.ts
+  h_4b47e9e4a8b456 129-139,187,409-414,424-426
+src/infra/substrate/events/watch-notices.ts
+  h_4b47e9e4a8b456 7-8,72-78,90
+src/infra/substrate/output/output-projection-events.ts
+  h_4b47e9e4a8b456 5,43
+src/infra/substrate/output/projector/output-projector.ts
+  h_4b47e9e4a8b456 2,139,143-146,209-214,297-298,325-330
+src/infra/substrate/output/projector/output-tool-projector.ts
+  h_4b47e9e4a8b456 284-285,287
+src/infra/substrate/output/projector/runtime-event-projector.ts
+  h_4b47e9e4a8b456 70-71
+src/infra/substrate/output/projector/structured-output-builder.ts
+  h_4b47e9e4a8b456 9,19,52,121-122,404-418,420,422-429,497,500,503,603,609,664,689,692
+src/infra/substrate/output/projector/structured-output-state.ts
+  h_4b47e9e4a8b456 1-3,8-73
+src/orchestration/app-service/supervisor/actor/session-reactivation.ts
+  h_4b47e9e4a8b456 1,123,192,202,204
+src/orchestration/chat/session.ts
+  h_4b47e9e4a8b456 6,308
+src/orchestration/session-store/child-session-projection.ts
+  h_4b47e9e4a8b456 2-3,24,26,30-31,40,43
+src/orchestration/session-store/output-session.ts
+  h_4b47e9e4a8b456 4,21,41,172,207
+src/orchestration/session-store/store.ts
+  h_4b47e9e4a8b456 7,172,184,195
+src/orchestration/session-store/types.ts
+  h_4b47e9e4a8b456 2,17,68-69,233
+src/orchestration/session/conversation/transcript/branch-history-builder.ts
+  h_4b47e9e4a8b456 1,36-37,54-71,125-128
+src/orchestration/session/conversation/transcript/conversation-block-projection.ts
+  h_4b47e9e4a8b456 5,14,78,184-188,356
+src/orchestration/session/conversation/transcript/tool-result-display-meta.ts
+  h_4b47e9e4a8b456 2-3,37-77
+src/orchestration/session/conversation/transcript/tool-result-meta.ts
+  h_4b47e9e4a8b456 4-5,34-35,204,288,310,457-461
+src/orchestration/session/conversation/transcript/transcript-projection.ts
+  h_4b47e9e4a8b456 289-294,299,308
+src/protocol/client/chat/transcript/transcript-store-paging.ts
+  h_4b47e9e4a8b456 2,8,26-31,158-172
+src/protocol/client/chat/transcript/transcript-store.ts
+  h_4b47e9e4a8b456 4,12,137-139,319
+src/protocol/runtime/app-service-types.ts
+  h_4b47e9e4a8b456 33,288
+src/protocol/transcript/notice-rows.ts
+  h_4b47e9e4a8b456 1,35
+src/protocol/transcript/transcript-protocol-schemas.ts
+  h_4b47e9e4a8b456 3,87
+src/tui/child-viewer/child-session-body.tsx
+  h_4b47e9e4a8b456 104,119,169-172,176
+src/tui/components/activity/create-spinner-status.ts
+  h_4b47e9e4a8b456 24,150
+src/tui/components/activity/spinner-status-animation.ts
+  h_4b47e9e4a8b456 45-58,101,179
+src/tui/components/activity/spinner-status-model.ts
+  h_4b47e9e4a8b456 7,10
+src/tui/components/composer/composer-types.ts
+  h_4b47e9e4a8b456 92
+src/tui/components/composer/composer.tsx
+  h_4b47e9e4a8b456 591
+src/tui/components/composer/frame/composer-border-labels.tsx
+  h_4b47e9e4a8b456 11,37
+src/tui/components/composer/frame/composer-border-layout.ts
+  h_4b47e9e4a8b456 2,26,123-127,136
+src/tui/context/transcript/block-disclosure.ts
+  h_4b47e9e4a8b456 57
+src/tui/context/transcript/transcript-viewport.ts
+  h_4b47e9e4a8b456 3-6
+src/tui/hooks/composer/create-composer-border-layout.ts
+  h_4b47e9e4a8b456 86-89,92
+src/tui/hooks/state/shell-state.ts
+  h_4b47e9e4a8b456 643
+src/tui/shell/shell-composer.tsx
+  h_4b47e9e4a8b456 119,204-207
+src/tui/shell/shell.tsx
+  h_4b47e9e4a8b456 224,250
+src/tui/transcript/output-blocks/tools/tool-entry.tsx
+  h_4b47e9e4a8b456 42,96,165,447-458,524
+src/tui/transcript/output-blocks/tools/tool-row-body.ts
+  h_4b47e9e4a8b456 57
+src/tui/transcript/output-blocks/tools/tool-row.tsx
+  h_4b47e9e4a8b456 6,19,22,79,84,87-92,108,176-177,181-183,264,337-344,346,386-392
+src/tui/transcript/output-window/output-window.tsx
+  h_4b47e9e4a8b456 5,12,32,63-64,209-216,257,259-271,273-274,282-292,297,317-320,341,493
+src/tui/transcript/transcript-store/create-output-transcript-cache.ts
+  h_4b47e9e4a8b456 20,46,515,517,545,604-611
+src/tui/transcript/transcript-store/output-transcript-cache-types.ts
+  h_4b47e9e4a8b456 8,122-125
+src/tui/transcript/transcript-store/unread-watches.ts
+  h_4b47e9e4a8b456 1-37
+tests/unit/infra/substrate/output/projector/runtime-event-projector.test.ts
+  h_4b47e9e4a8b456 18-68
+tests/unit/orchestration/session/transcript-auxiliary-cursors.test.ts
+  h_4b47e9e4a8b456 2-4,8-11,28,35-89
+tests/unit/tui/components/composer/frame/prompt-border-fixtures.ts
+  h_4b47e9e4a8b456 51,119,162
+tests/unit/tui/components/composer/frame/prompt-border-layout.test.ts
+  h_4b47e9e4a8b456 176-201
+tests/unit/tui/components/composer/frame/prompt-frame-popup.test.tsx
+  h_4b47e9e4a8b456 32
+tests/unit/tui/hooks/create-output-transcript-cache-live-range.test.ts
+  h_4b47e9e4a8b456 7-46
+tests/unit/tui/hooks/spinner-status.test.ts
+  h_4b47e9e4a8b456 191-192,195,198,201-203
+tests/unit/tui/transcript/output-blocks/tools/_tool-entry-render.tsx
+  h_4b47e9e4a8b456 61
+tests/unit/tui/transcript/output-window/output-window-find.test.ts
+  h_4b47e9e4a8b456 88-103
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "004003d0f9e01308621599d3346d2e5c987f82fb",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
