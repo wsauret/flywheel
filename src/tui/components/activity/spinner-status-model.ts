@@ -4,10 +4,10 @@ import type { DisplayActivityFields } from "./spinner-status-display-activity.js
 
 export type SpinnerColorMode = "normal" | "stalled" | "thinking-long"
 
-/** A status segment a person can press: the background process list. The
+/** A status segment a person can press: background processes or watch output. The
  *  status line never carries session controls; Resume is a prompt key hint
  *  and Interrupt is Escape (PI-INTERACTION-043, PI-INTERACTION-103). */
-export type StatusAction = "background"
+export type StatusAction = "background" | "watch"
 
 export interface MetadataSegment {
   text: string

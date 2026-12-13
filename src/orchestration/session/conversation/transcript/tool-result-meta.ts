@@ -1,7 +1,8 @@
 import { createEventProjection, parseProjectionFact } from "../../../../infra/substrate/projection/event-projection.js"
 import { CorruptEventRowError, type AsyncEventStateReadSurface, type StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
 import { heldProjection } from "../../../../infra/substrate/projection/projection-registry.js"
-import type { ToolEntry } from "../../../../infra/substrate/events/output-blocks.js"
+import type { ToolEntry, WatchCommand } from "../../../../infra/substrate/events/output-blocks.js"
+import { recordedWatchCommand } from "../../../../infra/substrate/output/projector/structured-output-state.js"
 import { extractDisplayMeta, resultReadContract, resultStatusMessage, resultTargetName, type ToolResultIdentity } from "../../../../infra/substrate/output/projector/structured-event-tool-results.js"
 import { hydrateToolContentFact } from "../../../../infra/substrate/store/tool-content-hydration.js"
 import { NO_CONTENT, type ContentResolver } from "../../../../infra/substrate/runtime-facts/tool-content.js"
@@ -30,6 +31,8 @@ export interface ToolResultDisplayMetaCatchUp {
   /** Latest tool-execution fact position read from this session, or zero. */
   readonly position: number
   readonly sources: ReadonlyMap<string, ToolDisplaySource>
+  /** Command identities only. Reading a notice never resolves the command's output. */
+  readonly watchCommands: ReadonlyMap<string, WatchCommand>
   readonly childrenByParent: ReadonlyMap<string, readonly ToolDisplaySource[]>
   readonly parentPositions: ReadonlyMap<string, number>
   readonly runtimeInvocationPosition: number
@@ -198,6 +201,7 @@ interface ToolSourceIndex {
 
 function createToolSourceIndex(reader: AsyncEventStateReadSurface, sessionId: string): ToolSourceIndex {
   const sources = new Map<string, ToolDisplaySource>()
+  const watchCommands = new Map<string, WatchCommand>()
   const childrenByParent = new Map<string, readonly ToolDisplaySource[]>()
   const parentChildren = new Map<string, Map<string, ToolDisplaySource>>()
   const parentPositions = new Map<string, number>()
@@ -281,6 +285,7 @@ function createToolSourceIndex(reader: AsyncEventStateReadSurface, sessionId: st
     return {
       position,
       sources: capturedSources,
+      watchCommands: new Map(watchCommands),
       childrenByParent: capturedChildren,
       parentPositions: new Map(parentPositions),
       runtimeInvocationPosition,
@@ -302,6 +307,7 @@ function createToolSourceIndex(reader: AsyncEventStateReadSurface, sessionId: st
         const fact = salvageStoredDisplayFact(event)
         if (!fact) continue
         const toolUseId = fact.payload.toolUseId
+        if (fact.type === "tool.background_command.recorded" && fact.payload.watch) watchCommands.set(toolUseId, recordedWatchCommand(fact.payload))
         const previous = sources.get(toolUseId)
         const startsRuntimeInvocation = fact.type === "tool.runtime_invocation.recorded"
         const initial = previous?.order !== undefined
@@ -448,7 +454,11 @@ function applyToolResultMetaEvents(
       continue
     }
     if (fact.type === "tool.background_command.recorded") {
-      if (fact.payload.state === "settled") toolResultMeta.set(fact.payload.toolUseId, { ...toolResultMeta.get(fact.payload.toolUseId), endedAt: fact.payload.settledAtMs })
+      if (fact.payload.watch || fact.payload.state === "settled") toolResultMeta.set(fact.payload.toolUseId, {
+        ...toolResultMeta.get(fact.payload.toolUseId),
+        ...(fact.payload.watch ? { watchCommand: recordedWatchCommand(fact.payload) } : {}),
+        ...(fact.payload.state === "settled" ? { endedAt: fact.payload.settledAtMs } : {}),
+      })
       continue
     }
     if (fact.type !== "tool.result.recorded") continue

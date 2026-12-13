@@ -3,7 +3,7 @@
 import { MessageImages } from "../message-images.js"
 import type { ToolStreamingText } from "@infra/substrate/events/output-blocks"
 import { getToolDisplay } from "@infra/substrate/output/tools/tool-display-registry.js"
-import { StyledText, bold as stBold, fg as stFg, type MouseEvent, type TextChunk, type TextRenderable } from "@opentui/core"
+import { StyledText, blink, bold as stBold, fg as stFg, type BoxRenderable, type MouseEvent, type TextChunk, type TextRenderable } from "@opentui/core"
 import { displayWidth } from "@tui/terminal/text.js"
 import { highlightExecuteInputs, highlightToolDetail, linkifyChunks } from "@tui/adapters/tool-detail-highlight.js"
 import { isStretchNoticeEntry } from "../../../../protocol/transcript/notice-rows.js"
@@ -16,9 +16,10 @@ import { hasSelectedCells } from "@tui/terminal/selection.js"
 import { stStrike } from "@tui/terminal/text-attributes.js"
 import { useUnifiedToggle } from "@tui/transcript/output-blocks/use-body-toggle.js"
 import { useBlockDisclosure } from "@tui/context/transcript/block-disclosure.js"
+import { WatchVisibilityContext } from "@tui/context/transcript/transcript-viewport.js"
 import { useLandingBackground } from "@tui/context/transcript/landing-highlight.js"
 import { useRenderer } from "@opentui/solid"
-import { createEffect, createMemo, Show } from "solid-js"
+import { createEffect, createMemo, Show, useContext } from "solid-js"
 import { chunkDisplayWidth, wrapToolRowChunks } from "./tool-row-wrap.js"
 import { processControlChunks, processorWaitChunks, rowProcessControl, rowWaitsForProcessor, type RowProcessControl, type RowProcessControls } from "../stop-affordance.js"
 import { LIVE_EXECUTION_OUTPUT_TAIL_LIMIT, tailExecutionOutputLines, type ToolRenderEntry } from "../tool-entry-helpers.js"
@@ -30,11 +31,6 @@ import { MutationEvidencePreview } from "./diff-preview.js"
 import { BlankVerticalBarBorder, TreeRailBorder } from "../border.js"
 
 const BULLET = "•"
-
-type ToolRowOutput = {
-  lines: string[]
-  live: boolean
-}
 
 interface StreamingToolTextById { readonly [toolUseId: string]: ToolStreamingText }
 interface ToolRowProps {
@@ -80,16 +76,20 @@ export function ToolRow(props: ToolRowProps) {
   const isWrite = () => props.tool.fileChangeKind === "create" || action() === "file_write"
   const activeProcessControl = () => rowProcessControl(props.rowControls, props.tool.id)
   const active = () => props.live === true || activeProcessControl() !== undefined
-  const presentation = createMemo(() => rowPresentation(props.tool, active()))
+  const presentation = createMemo(() => props.tool.watchCommand ? props.tool.presentation : rowPresentation(props.tool, active()))
   const runningLine = () => isShellMutationRunning(props.tool, active())
   // A row that shows its call's summary shows the command it hides when it opens (PI-INTERACTION-198).
   const command = createMemo(() => props.hideOutput ? undefined : disclosedCommand(props.tool))
   const liveOutput = createMemo(() => liveExecutionOutput(props.tool, props.streamingToolText))
-  const outputDisplay = createMemo<ToolRowOutput>(() => {
+  const outputLines = createMemo(() => {
     const liveContent = liveOutput()
     const content = liveContent ?? props.tool.content
-    const live = liveContent !== undefined
-    return { lines: tailExecutionOutputLines(content, live ? LIVE_EXECUTION_OUTPUT_TAIL_LIMIT : undefined), live }
+    const lines = tailExecutionOutputLines(content, liveContent !== undefined ? LIVE_EXECUTION_OUTPUT_TAIL_LIMIT : undefined)
+    const omitted = (props.tool.watchCommand?.lineCount ?? 0) - lines.length
+    if (omitted > 0 && (content !== undefined || !props.tool.contentOmittedLines)) {
+      lines.unshift(`${omitted} ${omitted === 1 ? "line" : "lines"} omitted`)
+    }
+    return lines
   })
   const remoteContentOmitted = () => props.tool.contentOmittedLines ?? 0
   const remoteInvocationOmitted = () => props.tool.invocationBodyOmittedBytes ?? 0
@@ -105,6 +105,7 @@ export function ToolRow(props: ToolRowProps) {
   // virtualization unmounts far rows, and a remounted row must restore the
   // output the user left disclosed.
   const disclosure = useBlockDisclosure()
+  const reportWatch = useContext(WatchVisibilityContext)
   const landingBackground = useLandingBackground(() => [props.tool.id])
   const outputExpanded = () => disclosure.disclosure(outputKey()) === true
 
@@ -172,13 +173,14 @@ export function ToolRow(props: ToolRowProps) {
   // Gutter rendered on the first line only; its display width sets the hanging
   // indent so wrapped detail lines align under the start of the detail.
   const prefixChunks = createMemo<TextChunk[]>(() => {
-    const displayName = presentation().name
+    const watch = props.tool.watchCommand
+    const displayName = watch ? "Watch" : presentation().name
     const chunks: TextChunk[] = []
     if (props.connector) chunks.push(railChunk(props.connector))
-    // The heading owns run status, so child rows carry no glyph.
-    const showIcon = !props.hideStatusIcon
     const head: TextChunk[] = []
-    if (showIcon) head.push(stFg(theme.warning)(BULLET))
+    // A watch can stay active long after the rest of its group has finished.
+    if (watch && active()) head.push(blink(stFg(theme.success)("●")))
+    else if (!props.hideStatusIcon) head.push(stFg(theme.warning)(BULLET))
     if (displayName) {
       const nameChunk = stFg(theme.chatCodeType)(displayName)
       head.push(isInterrupted() ? stStrike(nameChunk) : nameChunk)
@@ -259,7 +261,7 @@ export function ToolRow(props: ToolRowProps) {
     const disclosedInvocation = hasDisclosureInvocationBody() ? props.tool.invocationBody : undefined
     const lines = disclosedInvocation
       ? wrapBodyLines(splitLines(syntaxBodyStyledText({ content: disclosedInvocation.content, filetype: disclosedInvocation.filetype, theme, colors: isWrite() ? themeCtx.writeSyntaxColors : undefined }).chunks))
-      : [...commandLines(), ...wrapBodyLines(outputDisplay().lines.map(line => line ? [stFg(theme.textMuted)(line)] : []))]
+      : [...commandLines(), ...wrapBodyLines(outputLines().map(line => line ? [stFg(theme.textMuted)(line)] : []))]
     const chunks: TextChunk[] = []
     for (const line of lines) {
       if (chunks.length > 0) chunks.push({ __isChunk: true, text: "\n" })
@@ -332,8 +334,16 @@ export function ToolRow(props: ToolRowProps) {
       <Show
         when={hasInlineInvocationBody()}
         fallback={
-          <box paddingLeft={props.padLeft ?? 1}>
+          <box paddingLeft={props.padLeft ?? 1} ref={(header: BoxRenderable) => {
+            // Text skips renderAfter. Its enclosing box spans just the wrapped header.
+            // oxlint-disable-next-line solid/reactivity -- boundary: OpenTUI reads the current entry at paint time.
+            header.renderAfter = function () {
+              const watch = props.tool.watchCommand
+              if (watch) reportWatch?.(props.tool.id, watch.lineCount, this)
+            }
+          }}>
             <text
+              id={props.tool.watchCommand ? `watch-row:${props.tool.id}` : undefined}
               ref={(el) => { rowText = el; bindStyledTextContent(rowContent)(el) }}
               wrapMode="word"
             />
@@ -373,7 +383,13 @@ function toolBodyChunks(
   const plain = tool.presentation.summary ?? (state.runningLine ? tool.presentation.detail : undefined)
   const detail = plain !== undefined ? [stFg(theme.text)(plain)] : toolDetailChunks(tool, theme, state.linkUri, detailFallback)
   const status: TextChunk[] = []
-  appendToolExitAndError(status, tool, theme)
+  const watch = tool.watchCommand
+  if (watch) {
+    status.push(stFg(theme.textMuted)(` · ${watch.lineCount} ${watch.lineCount === 1 ? "line" : "lines"}`))
+    if (watch.dropped) status.push(stFg(theme.warning)(` · ${watch.dropped} dropped`))
+    if (watch.outcome) status.push(stFg(theme.text)(` · ${watch.outcome}`))
+  }
+  if (!watch?.outcome) appendToolExitAndError(status, tool, theme)
   const suffix = state.interrupted ? interruptedToolChunks(status, theme, state) : disclosureToolChunks(status, theme, state)
   if (suffix.length > 0 && detail.length > 0 && !suffix[0]?.text.startsWith(" ")) suffix.unshift(stFg(theme.text)(" "))
   return {

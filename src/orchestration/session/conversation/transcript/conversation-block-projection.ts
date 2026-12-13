@@ -2,7 +2,7 @@ import { canonicalize } from "../../../../infra/providers/canonical-name.js";
 import { assistantContentRuns, reasoningSummaryText } from "../../../../infra/substrate/output/assistant-content-runs.js";
 import { isDeliveryConfirmationText } from "../../../../infra/substrate/output/notify/delivery-confirmation.js";
 import { isProgressUpdate } from "../../../../infra/providers/llm/anthropic-narration.js";
-import { isAgentInFlight, type AgentGroupBlock, type AnyBlock, type DegradedBlock, type QuestionBlock, type ToolEntry } from "../../../../infra/substrate/events/output-blocks.js";
+import { isAgentInFlight, type AgentGroupBlock, type AnyBlock, type DegradedBlock, type QuestionBlock, type ToolEntry, type WatchCommand } from "../../../../infra/substrate/events/output-blocks.js";
 import { deferredAgentMeta } from "../../../../infra/substrate/output/projector/deferred-agent-meta.js";
 import { blockedStatusLine, formatAgentFailureDisplay, launderToolError, resolveAgentFailureDisplay } from "../../../../infra/substrate/output/output-formatter.js";
 import { extractFilePath } from "../../../../infra/substrate/output/projector/structured-event-tool-materializer.js";
@@ -11,7 +11,7 @@ import { toFileUri } from "../../../../infra/platform/files/paths.js";
 import { contractReadRow, declaredMutationField, getToolDisplay, isHiddenFromTranscript, resolveToolRowPresentation, targetSessionField } from "../../../../infra/substrate/output/tools/tool-display-registry.js";
 import type { MessageEntry, ConversationEntry } from "../conversation-entry-types.js";
 import type { ConversationTreeTranscriptEntry } from "../conversation-projection.js";
-import type { ToolResultDisplayMeta } from "./tool-result-display-meta.js";
+import { WatchDeliveries, type ToolResultDisplayMeta } from "./tool-result-display-meta.js";
 import type { ToolHistorySummary } from "../../../module-contract/module-seams.js";
 import { installedRuntimeInvocationTool } from "../../../module-contract/module-catalog.js";
 import { createProvisionalDiffInput } from "../../../../infra/substrate/output/streaming/provisional-diff-input.js";
@@ -75,6 +75,7 @@ interface ToolProjectionSource {
 /** Stateful per-entry tree fold. Snapshots copy the block list, while block
  * objects are replaced rather than mutated when later entries settle them. */
 export class TreeBlockProjection {
+  readonly watchDeliveries = new WatchDeliveries();
   private readonly blocks: AnyBlock[] = [];
   /** Slots holding transcript-hidden plumbing. They remain in the array so
    * tool indices stay stable and are dropped from every snapshot. */
@@ -180,7 +181,11 @@ export class TreeBlockProjection {
   }
 
   snapshot(): AnyBlock[] {
-    return this.blocks.filter((_, index) => !this.hiddenBlockIndices.has(index));
+    const blocks = this.blocks.filter((_, index) => !this.hiddenBlockIndices.has(index));
+    if (!this.toolResultMeta.size) return blocks;
+    const records = new Map<string, WatchCommand>();
+    for (const [id, meta] of this.toolResultMeta) if (meta.watchCommand) records.set(id, meta.watchCommand);
+    return records.size ? blocks.map(this.watchDeliveries.snapshot(records, id => this.toolIndexByUseId.has(id)).decorate) : blocks;
   }
 
   /** Decorate one selected tool occurrence without retaining its result body
@@ -348,6 +353,7 @@ export class TreeBlockProjection {
     // under its one key as the entry id, so the id is the key.
     const watch = message.origin === "system" ? watchNoticeRow([id], contentText(message.content)) : undefined;
     if (watch) {
+      this.watchDeliveries.add(id, watch.watch, watch.text);
       this.append({ kind: "system", id, message: watch.text, timestamp, watch: watch.watch });
     } else if (message.origin !== "system" || isBriefEntry(id)) {
       // System-origin user-role messages are model-visible but hidden from the

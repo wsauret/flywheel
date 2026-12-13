@@ -66,10 +66,9 @@ export class RuntimeEventProjector {
         this.handleToolResults(event, parentToolUseId, "conversation", now);
         if (!parentToolUseId) this.handleWatchNotice(event.data, now);
       },
-      // The background index reads the whole record; the transcript row takes
-      // only when the command ended, to state how long it ran.
       "tool.background_command.recorded": (event) => {
-        if (event.data.state === "settled") this.projector.apply({ type: "tool-work-ended", toolUseId: event.data.toolUseId, endedAt: event.data.settledAtMs });
+        if (event.data.watch) this.projector.apply({ type: "watch-command", record: event.data });
+        else if (event.data.state === "settled") this.projector.apply({ type: "tool-work-ended", toolUseId: event.data.toolUseId, endedAt: event.data.settledAtMs });
       },
       "agent.error.observed": null,
       "agent.compaction.started": null,

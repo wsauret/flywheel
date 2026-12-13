@@ -1,5 +1,6 @@
 import { createEmit } from "../../infra/substrate/events/event-bus.js"
-import { isVisibleMessageBlock, messageSenderOf } from "../../infra/substrate/events/output-blocks.js"
+import { messageSenderOf } from "../../infra/substrate/events/output-blocks.js"
+import { readDisplaySeed } from "../session/conversation/transcript/branch-history-builder.js"
 import { chatInputImages } from "../../infra/substrate/events/chat-input.js"
 import type { AttachChildSessionProjection } from "../module-contract/module-seams.js"
 import { SessionTranscriptProjection } from "../session/conversation/transcript/transcript-projection.js"
@@ -20,16 +21,14 @@ export function childSessionProjectionAttachment(store: Pick<SessionStore, "open
       projectionReader: input.projectionReader,
       historyScope: "session",
     })
-    let history
+    let seed
     try {
-      history = await transcript.read()
+      seed = await readDisplaySeed(await transcript.read())
     } finally {
       await transcript.dispose()
     }
-    const blockCount = history?.blockCount ?? 0
-    const start = Math.max(0, blockCount - 64)
-    const priorBlocks = history ? await Promise.all(Array.from({ length: blockCount - start }, (_, index) => history.readBlock(start + index))) : []
-    const visibleSuffix = priorBlocks.filter(isVisibleMessageBlock).length
+    const { tail: priorBlocks, watchCommands, visibleMessageCountPrefix } = seed
+    const start = seed.blockCount - priorBlocks.length
     store.openSessionRuntime({
       ...(input.kind === "workflow-agent" ? { kind: input.kind, workflowId: input.workflowId } : { kind: "subagent" }),
       sessionId: input.sessionId,
@@ -38,10 +37,10 @@ export function childSessionProjectionAttachment(store: Pick<SessionStore, "open
       priorBlocks,
       accumulatedActiveMs: (await readSessionDurationFromReader(input.projectionReader, input.sessionId)).accumulatedActiveMs,
       outputSequenceStart: start,
-      visibleMessageCountPrefix: (history?.visibleMessageCount ?? 0) - visibleSuffix,
+      visibleMessageCountPrefix,
     })
     const updateEntry = (patch: Parameters<SessionStore["updateChatEntry"]>[1]) => store.updateChatEntry(input.sessionId, patch)
-    const output = createOutputSession({ sessionId: input.sessionId, executionCwd: input.executionCwd, prior: { blocks: priorBlocks, sequenceStart: start }, updateEntry })
+    const output = createOutputSession({ sessionId: input.sessionId, executionCwd: input.executionCwd, prior: { blocks: priorBlocks, sequenceStart: start, watchCommands }, updateEntry })
     const adapter = new SessionEventAdapter({ outputSession: output, updateEntry })
     let open = true
     const emit = createEmit({ emit: (event) => { if (open) adapter.handle(event) } })

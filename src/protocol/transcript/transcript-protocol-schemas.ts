@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { MutationEvidenceSchema } from "../../infra/substrate/file-mutations/mutation-evidence-schema.js"
-import { AgentFailureDisplaySchema, ContainerKindSchema, DegradedBlockSchema, DiffOmissionSchema, MessageSenderSchema, ProvisionalDiffSchema, SystemWatchSchema, ToolPresentationSchema, ToolStreamingTextSchema, UserMessageImageSchema, WorkflowCardSchema } from "../../infra/substrate/events/output-blocks.js"
+import { AgentFailureDisplaySchema, ContainerKindSchema, DegradedBlockSchema, DiffOmissionSchema, MessageSenderSchema, ProvisionalDiffSchema, SystemWatchSchema, ToolPresentationSchema, ToolStreamingTextSchema, UserMessageImageSchema, WatchCommandSchema, WorkflowCardSchema } from "../../infra/substrate/events/output-blocks.js"
 import { ToolActionSchema } from "../../infra/definitions/workflow/workflow-types.js"
 import { ToolResultActionSchema } from "../../infra/substrate/events/tool-result-action.js"
 import type {
@@ -84,6 +84,7 @@ const ToolEntryBaseSchema = Schema.Struct({
   mutationEvidence: Schema.optionalKey(MutationEvidenceSchema),
   background: Schema.optionalKey(Schema.Boolean),
   endedAt: Schema.optionalKey(Schema.Number),
+  watchCommand: Schema.optionalKey(WatchCommandSchema),
   diffOmission: Schema.optionalKey(DiffOmissionSchema),
   invocationBodyOmittedBytes: Schema.optionalKey(Schema.Number),
   contentOmittedLines: Schema.optionalKey(Schema.Number),

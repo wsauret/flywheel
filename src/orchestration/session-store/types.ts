@@ -1,5 +1,5 @@
 import type { Unsubscribe } from "../../infra/substrate/events/event-bus.js"
-import type { AnyBlock, ConnectionState, StreamPhase, SystemBlock, ToolStreamingText } from "../../infra/substrate/events/output-blocks.js"
+import type { AnyBlock, ConnectionState, StreamPhase, SystemBlock, ToolStreamingText, WatchCommandSeed } from "../../infra/substrate/events/output-blocks.js"
 import type { OutputChangeBatch } from "../../infra/substrate/output/output-block-delta.js"
 import type { SessionNotice, SessionNoticeOperation } from "../../infra/substrate/events/session-notice.js"
 import type { ChatRunner } from "../chat/runner-types.js"
@@ -14,7 +14,7 @@ export interface PooledRunner {
    *  attachChatRunner calls this in the same synchronous frame that makes the
    *  runner the block authority, so no pre-runner append can fall between the
    *  capture and the handoff. */
-  seedDisplayBlocks(blocks: readonly AnyBlock[], sequenceStart: number): void
+  seedDisplayBlocks(blocks: readonly AnyBlock[], sequenceStart: number, watchCommands?: WatchCommandSeed): void
 }
 
 /** Patch shape for store entries: callers always hand the store a plain block
@@ -65,6 +65,8 @@ export interface SessionEntryBase {
    *  boundary lets storage and runtime form one sequence without publishing
    *  that prior context as new output. */
   outputSequenceStart: number
+  /** Links for watches whose calls precede the display seed. */
+  watchCommandSeed?: WatchCommandSeed
   /** Visible messages before outputBlocks[0]. This is the count coordinate
    *  paired with outputSequenceStart for bounded runtime display tails. */
   visibleMessageCountPrefix: number
@@ -228,6 +230,7 @@ export interface SessionStore extends SessionStoreReader {
     blockCount: number,
     visibleMessageCountPrefix: number,
     visibleMessageCountSuffix: number,
+    watchCommands?: WatchCommandSeed,
   ): boolean
   /** Hands the chat's display to `runner` and makes it the chat's authority.
    *  A startup failure notice leaves the display here, once. */

@@ -173,6 +173,32 @@ describe("computeComposerBorderLayout", () => {
     }
   })
 
+  it("keeps Watch and Background separately clickable before fitting hints in 80 columns", async () => {
+    const layout = computeComposerBorderLayout({ ...baseInput, terminalWidth: 80, primaryHints: [], watch: { lines: 3, processes: 1 } })
+    const clicks: string[] = []
+    const result = await renderPromptLabelsFrame({
+      theme: resolvedTheme, width: 80, modelLabel: "model", hints: layout.hints,
+      status: {
+        verb: "Executing", indicator: "spinner", intensity: 0, colorMode: "normal",
+        segments: [
+          { text: "Watch · 3 new lines", action: "watch", colored: false },
+          { text: "1 background process", action: "background", colored: false },
+        ],
+      },
+      onRevealWatch: () => clicks.push("watch"),
+      onOpenBackground: () => clicks.push("background"),
+    })
+    try {
+      await result.renderOnce()
+      const line = result.captureCharFrame().split("\n")[2]!
+      expect(line).toContain("Watch · 3 new lines")
+      expect(line).toContain("1 background process")
+      await result.mockMouse.click(line.indexOf("new lines"), 2)
+      await result.mockMouse.click(line.indexOf("background"), 2)
+      expect(clicks).toEqual(["watch", "background"])
+    } finally { result.renderer.destroy() }
+  })
+
   it("retains bottom hint and background labels through hover and routes each control once", async () => {
     const counts = { sessions: 0, resume: 0, new: 0, close: 0, switch: 0, background: 0, parent: 0 }
     const status: SpinnerStatus = {

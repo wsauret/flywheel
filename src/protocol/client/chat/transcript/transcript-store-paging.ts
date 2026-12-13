@@ -1,10 +1,11 @@
 import type { FrontendOutputBlock } from "../../../runtime/app-service-types.js"
-import { blockIdentity } from "../../../transcript/block-identity.js"
+import { blockEntryKeys, blockIdentity } from "../../../transcript/block-identity.js"
 import type { HydratedOutputRange, OutputRangeAnchor } from "../../../transcript/transcript-protocol-types.js"
 import type { OutputDelta } from "../../../transcript/output-protocol-types.js"
 import { foldAgentGroupBlock, totalBlocksAfterDelta } from "./transcript-delta.js"
 import type { TranscriptReader, TranscriptView } from "./transcript-view.js"
 import type { RuntimePosition } from "../../../runtime/runtime-ui-protocol-types.js"
+import { watchEventLineCount } from "../../../../infra/substrate/events/output-blocks.js"
 
 /** Insert identity can refresh without growing the window, so its applied
  * end, not its operation count, determines the total. */
@@ -20,6 +21,12 @@ export function foldHydratedGroups(groups: TranscriptView["groups"], next: Front
   if (next.kind !== "agentGroup" || hydrated === undefined) return groups
   const folded = foldAgentGroupBlock({ ...next, children: [...hydrated.children] }, next)
   return folded.kind === "agentGroup" ? { ...groups, [next.id]: { children: folded.children, total: next.totalToolCount } } : groups
+}
+
+/** The identity of the block among `blocks` that a chat entry produced. */
+export function holding(blocks: readonly FrontendOutputBlock[], entryId: string): string | undefined {
+  const block = blocks.find((candidate) => blockEntryKeys(blockIdentity(candidate)).includes(entryId))
+  return block === undefined ? undefined : blockIdentity(block)
 }
 
 /** Builds the same bounded request for tail, anchor, and paging reads. */
@@ -145,6 +152,21 @@ export function detachedDelta(delta: OutputDelta, view: TranscriptView, index: R
     visibleMessageCount: delta.visibleMessageCount ?? view.visibleMessageCount,
     blocks: delta.blocks.filter((change) => index.has(change.blockId)),
     streamingToolTextOps: delta.streamingToolTextOps?.filter((change) => index.has(`tool:${change.toolUseId}`)),
+  }
+}
+
+export type WatchLineListener = (toolUseId: string, lineCount: number, added: number) => void
+
+/** Report live notices before a detached window filters them. A resync
+ *  can replay the entire old tail, so only an insert or a new tail slot
+ *  adds a notice. */
+export function notifyWatchLines(delta: OutputDelta, priorTotal: number, receive: WatchLineListener): void {
+  for (const op of delta.blocks) {
+    if (op.kind !== "insert" && !(op.kind === "upsert" && op.index >= priorTotal)) continue
+    if (op.block.kind !== "system") continue
+    const watch = op.block.watch
+    if (watch?.kind !== "event" || watch.toolUseId === undefined || watch.lineCount === undefined) continue
+    receive(watch.toolUseId, watch.lineCount, watchEventLineCount(op.block.message))
   }
 }
 

@@ -1,7 +1,7 @@
 import { probe, probeToolRenderPhase } from "../../infra/substrate/output/render-probe.js"
 import { RuntimeEventProjector } from "../../infra/substrate/output/projector/runtime-event-projector.js"
 import { OutputProjector } from "../../infra/substrate/output/projector/output-projector.js"
-import type { AnyBlock, MessageSender, QuestionAnswerRecord, QuestionEntry, SystemMessageOptions, UserMessageBlock, UserMessageImage } from "../../infra/substrate/events/output-blocks.js"
+import type { AnyBlock, MessageSender, QuestionAnswerRecord, QuestionEntry, SystemMessageOptions, UserMessageBlock, UserMessageImage, WatchCommandSeed } from "../../infra/substrate/events/output-blocks.js"
 import type { RuntimeEvent } from "../../infra/substrate/runtime-facts/runtime-event-types.js"
 import type { OutputProjectionEvent } from "../../infra/substrate/output/output-projection-events.js"
 import type { SessionEntryBasePatch } from "./types.js"
@@ -18,7 +18,7 @@ export type OutputSessionOptions = {
   updateEntry: (patch: SessionEntryBasePatch) => void
   /** The output window this session continues: its blocks, and the absolute
    *  index of the first one. */
-  prior?: { readonly blocks: readonly AnyBlock[]; readonly sequenceStart: number }
+  prior?: { readonly blocks: readonly AnyBlock[]; readonly sequenceStart: number; readonly watchCommands?: WatchCommandSeed }
   sessionId?: string
   /** The owning session's execution directory (ARCH-DIRECTORIES-007), so
    *  rendered paths resolve the way the live run did. */
@@ -38,7 +38,7 @@ export interface OutputSession {
    *  absolute index `sequenceStart`. Chat seeds at runner attach (one
    *  synchronous frame with the store's authority handoff); workflow/headless
    *  sessions seed at construction via `prior`. */
-  seedBlocks(blocks: readonly AnyBlock[], sequenceStart: number): void
+  seedBlocks(blocks: readonly AnyBlock[], sequenceStart: number, watchCommands?: WatchCommandSeed): void
   hasQueued(): boolean
   /** Marks matching queued rows sent, or all queued rows without a filter. */
   drainQueued(identity?: Pick<UserMessageBlock, "submissionIds" | "dispatchIds">): string[]
@@ -169,7 +169,7 @@ export function createOutputSession(options: OutputSessionOptions): OutputSessio
   const projector = new OutputProjector({ executionCwd: options.executionCwd, sessionId: () => sessionId ?? undefined, onChange: scheduleSync })
   const eventProjector = new RuntimeEventProjector(projector)
 
-  if (options.prior !== undefined) projector.seedBlocks(options.prior.blocks, options.prior.sequenceStart)
+  if (options.prior !== undefined) projector.seedBlocks(options.prior.blocks, options.prior.sequenceStart, options.prior.watchCommands)
 
   function beginTurn(): void {
     projector.apply({ type: "begin-turn" })
@@ -204,7 +204,7 @@ export function createOutputSession(options: OutputSessionOptions): OutputSessio
     applyProjectionEvent: (event: OutputProjectionEvent) => projector.apply(event),
     beginTurn,
     pushUserMessage,
-    seedBlocks: (blocks: readonly AnyBlock[], sequenceStart: number) => projector.seedBlocks(blocks, sequenceStart),
+    seedBlocks: (blocks, sequenceStart, watchCommands) => projector.seedBlocks(blocks, sequenceStart, watchCommands),
     hasQueued: () => projector.hasQueued(),
     drainQueued: (identity) => projector.drainQueued(identity),
     withdrawQueued: (dispatchIds) => projector.withdrawQueued(dispatchIds),

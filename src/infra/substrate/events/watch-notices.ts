@@ -4,9 +4,8 @@
  * background command whose complete output lines reach its agent while it
  * runs. Each event commits as its own conversation entry under a key that
  * names the output position where its lines end, and the watch's last notice
- * commits under the key that names its end. The transcript shows each one as
- * a row named by the command's summary, or by its text for a watch without
- * one, never the envelope around it (PI-AGENT-159).
+ * commits under the key that names its end. The terminal shows deliveries on
+ * the original call, and web clients show the notices (PI-AGENT-159).
  */
 import type { SystemWatch } from "./output-blocks.js"
 
@@ -70,6 +69,13 @@ function element(content: string, name: string): string | undefined {
   return match?.[1] === undefined ? undefined : unescapeXml(match[1])
 }
 
+/** Output has framing newlines, unlike the scalar fields. An empty string
+ *  inside that frame is one delivered blank line, not an absent output. */
+function watchOutput(content: string): string | undefined {
+  const output = /<output>\n([\s\S]*)\n<\/output>/.exec(content)?.[1]
+  return output === undefined ? undefined : unescapeXml(output)
+}
+
 /** The row of a conversation entry that holds a watch notice, read from the
  *  entry's notification keys and its text. Undefined for every other entry,
  *  and for an entry whose text is not a watch envelope. */
@@ -81,8 +87,7 @@ export function watchNoticeRow(notificationKeys: readonly string[] | undefined, 
   if (!content.startsWith(`<${kind === "end" ? WATCH_ENDED_TAG : WATCH_EVENT_TAG}>`)) return undefined
   const description = element(content, "description")
   if (description === undefined) return undefined
-  const output = /<output>\n([\s\S]*)\n<\/output>/.exec(content)?.[1]
-  const lines = output === undefined ? undefined : unescapeXml(output)
+  const lines = watchOutput(content)
   const dropped = Number(element(content, "dropped_events") ?? 0)
   const commandSummary = element(content, WATCH_SUMMARY_ELEMENT)
   const watch: SystemWatch = { processId, description: watchLabel(description), ...(commandSummary ? { summary: commandSummary } : {}), kind, ...(dropped > 0 ? { dropped } : {}) }

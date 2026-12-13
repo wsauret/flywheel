@@ -108,7 +108,7 @@ Every client shows the same messages, calls, results, subagents, and the thought
 
 ## PI-INTERACTION-157: Tool calls gather under headings
 
-In the terminal, consecutive reads, listings, searches, shell commands, benchmarks, handoffs, and bookkeeping calls gather under one heading that counts them, such as "Ran 2 commands, used 3 tools". The heading shows no duration. Each row names its tool. On the web client, the calls between one message and the next gather under one counting heading, such as "Ran 2 commands, used 2 tools (1 failed)". Only an assistant message, a subagent, or an Ask User question ends that stretch. A settled stretch of one call shows as that call's own row.
+In the terminal, consecutive reads, listings, searches, shell commands, benchmarks, handoffs, bookkeeping calls and compact session messages gather under one counting heading. Each appears only in a group from its first display and keeps its heading even when it is the only row. The heading shows no duration. Each row names its tool. On the web client, calls between messages gather under one counting heading. Only an assistant message, a subagent, or an Ask User question ends that stretch. On the web, a settled stretch of one call shows as that call’s own row.
 
 ## PI-INTERACTION-200: Tool groups collapse from their heading
 

@@ -640,6 +640,7 @@ export function createShellState(deps: {
     sessionId: foregroundId,
     status: foregroundStatus,
     streamingOutputChars: foregroundSurface.streamingOutputChars,
+    unreadWatchLines: () => foregroundSurface.transcript.unreadWatch?.()?.newLines ?? 0,
     agentState,
     waitingOnBackgroundWork,
     parentSessionId: () => foregroundSummary()?.parentSessionId,

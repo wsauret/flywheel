@@ -21,6 +21,7 @@ export interface SpinnerStatusSource {
   /** The characters the session's current phase has streamed, from its
    *  transcript; undefined while the count is not known yet. */
   streamingOutputChars: Accessor<number | undefined>
+  unreadWatchLines?: Accessor<number>
   agentState: Accessor<"idle" | "active">
   waitingOnBackgroundWork: Accessor<boolean>
   /** The session that started this one, which a wait names "parent". */
@@ -146,6 +147,7 @@ export function createSpinnerStatus(deps: SpinnerStatusDeps) {
         notice: liveNotice(),
         nowMs: Date.now(),
         activeBackgroundProcessCount: liveBackgroundProcessCount(),
+        unreadWatchLines: source.unreadWatchLines?.() ?? 0,
         waitingOn: replyWaitLabel({ waitingOnBackgroundWork: liveBackgroundWait(), replyWaits: liveStatus()?.replyWaits ?? [] }, source.parentSessionId()),
       }),
     undefined,

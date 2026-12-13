@@ -29,6 +29,7 @@ const noActions = {
   close: noAction,
   switch: noAction,
   background: noAction,
+  watch: noAction,
   resume: noAction,
 } satisfies { [Action in ComposerControlAction]: () => void }
 

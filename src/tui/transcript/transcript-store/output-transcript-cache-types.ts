@@ -5,6 +5,7 @@ import type { SessionNotice } from "../../../infra/substrate/events/session-noti
 import type { RuntimeTranscriptWindow } from "../../../protocol/transcript/transcript-protocol-types.js"
 import type { OutputView } from "../../../protocol/transcript/output-protocol-types.js"
 import type { OutputHeightEstimate } from "./output-height-estimates.js"
+import type { UnreadWatch } from "./unread-watches.js"
 import type { BlockDisclosureChannel } from "../../context/transcript/block-disclosure.js"
 
 /** The resident-block budget: how many timeline blocks the TUI will hold
@@ -118,6 +119,10 @@ export interface TranscriptViewportPaging {
  *  disclosure map, which stays stable across prepends, generation bumps, and row
  *  virtualization. */
 export interface OutputTranscriptView extends BlockDisclosureChannel, TranscriptViewportPaging {
+  /** The oldest watch with unread output, if this surface tracks live lines. */
+  unreadWatch?(): UnreadWatch | undefined
+  /** A visible header acknowledges only the lines it actually presented. */
+  markWatchSeen?(toolUseId: string, lineCount: number): void
   /** Publish visible block identities before the shared store chooses residency. */
   protectReader(reader: import("../../../protocol/client/chat/transcript/transcript-view.js").TranscriptReader): void
   /** The resident session's passive evidence reader. Reactive; never opens a session. */

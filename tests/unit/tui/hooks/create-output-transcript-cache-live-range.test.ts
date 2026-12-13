@@ -4,6 +4,46 @@ import { createOutputTranscriptCache } from "../../../../src/tui/transcript/tran
 import { content, fakeRuntimeClient, gen, liveView, windowTotal, rangeOk, rangeUnavailable, textBlock, toolEntry } from "./_output-transcript-cache-fixtures.js"
 
 describe("createOutputTranscriptCache (live deltas on historical ranges)", () => {
+  it("counts only live watch lines while detached and clears each watch at its painted count", async () => {
+    await createRoot(async (dispose) => {
+      const event = (toolUseId: string, lineCount: number, message: string) => ({
+        kind: "system" as const, id: `${toolUseId}-${lineCount}`, message, timestamp: 1,
+        watch: { kind: "event" as const, description: "test", processId: `process-${toolUseId}`, toolUseId, lineCount },
+      })
+      const fake = fakeRuntimeClient()
+      const cache = createOutputTranscriptCache({ appService: fake.client })
+      cache.retain("s1")
+      const view = cache.bindSession(() => "s1")
+      const opening = cache.open("s1")
+      fake.settleTotal(0, 100)
+      fake.settleRange(0, rangeOk([event("a", 20, "past")], { startBlockIndex: 99, endBlockIndex: 99, hasBefore: true }))
+      await opening
+      expect(view.unreadWatch?.()).toBeUndefined()
+      const loading = view.loadAround("earlier")
+      fake.settleTotal(1, 100)
+      fake.settleRange(1, { ...rangeOk([textBlock("earlier", "history")], { startBlockIndex: 40, endBlockIndex: 40, hasBefore: true, hasAfter: true }), anchor: { kind: "around", entryId: "earlier" } })
+      await loading
+      const send = (index: number, block: ReturnType<typeof event>, kind: "insert" | "upsert" = "upsert") => fake.liveDelta("s1", {
+        visibleMessageCount: 1, blocks: [{ kind, index, blockId: `system:${block.id}`, block }],
+      })
+      send(99, event("a", 20, "past"))
+      expect(view.unreadWatch?.()).toBeUndefined()
+      send(100, event("a", 22, "one\ntwo\n...(truncated)"))
+      send(101, event("b", 1, "three"), "insert")
+      send(102, event("a", 23, "four"))
+      expect(view.visibleRange()?.blocks.map(content)).toEqual(["history"])
+      expect(view.unreadWatch?.()).toEqual({ toolUseId: "a", newLines: 3 })
+      view.markWatchSeen?.("a", 22)
+      expect(view.unreadWatch?.()?.newLines).toBe(1)
+      view.markWatchSeen?.("a", 23)
+      send(102, event("a", 23, "four"))
+      expect(view.unreadWatch?.()).toEqual({ toolUseId: "b", newLines: 1 })
+      view.markWatchSeen?.("b", 1)
+      expect(view.unreadWatch?.()).toBeUndefined()
+      dispose()
+    })
+  })
+
   it("updates the unseen message count without rebuilding the visible range", async () => {
     await createRoot(async (dispose) => {
       const fake = fakeRuntimeClient({ s1: [textBlock("b0", "one")] })

@@ -2,14 +2,14 @@
 import type { ChildCardStatus } from "../../../protocol/client/work/session-controls.js"
 import type { ToolStreamingText } from "@infra/substrate/events/output-blocks"
 import { chatInputImages } from "@infra/substrate/events/chat-input.js"
-import type { BoxRenderable, ScrollBoxRenderable } from "@opentui/core"
+import type { BoxRenderable, Renderable, ScrollBoxRenderable } from "@opentui/core"
 import { useRenderer } from "@opentui/solid"
 import { OpaqueBox } from "@tui/components/layout/opaque-box"
 import { ShimmerText } from "@tui/components/activity/shimmer-text"
 import { Spinner } from "@tui/components/activity/spinner"
 import { ScrollPreserveProvider } from "@tui/context/transcript/scroll-preserve.js"
 import { RowWidthProvider } from "@tui/context/transcript/row-width.js"
-import { TranscriptViewportHeightProvider } from "@tui/context/transcript/transcript-viewport.js"
+import { TranscriptViewportHeightProvider, WatchVisibilityContext } from "@tui/context/transcript/transcript-viewport.js"
 import { ImageClipBottomProvider } from "@tui/context/attachment-images.js"
 import { BlockDisclosureProvider } from "@tui/context/transcript/block-disclosure.js"
 import { LandingTargetProvider } from "@tui/context/transcript/landing-highlight.js"
@@ -29,6 +29,7 @@ import { snapshotSeeded } from "../transcript-store/output-transcript-cache-type
 import { BlockRenderer } from "../output-blocks/block-renderer.js"
 import type { RowProcessControls } from "../output-blocks/stop-affordance.js"
 import { toolRunDisclosureKey } from "../output-blocks/visible-output-blocks.js"
+import { toolRowBody } from "../output-blocks/tools/tool-row-body.js"
 import { createOutputWindowRenderDiagnostics } from "./output-window-diagnostics.js"
 import { createTranscriptWindowProjector, targetTimelineRow, type TranscriptWindowProjection } from "./output-window-projection.js"
 import { TranscriptViewport } from "./output-window-viewport.js"
@@ -59,6 +60,8 @@ interface OutputWindowProps {
   /** The session's agent is working. An empty transcript then shows that a
    *  worker is starting instead of nothing. */
   running: boolean
+  /** The shell keeps this viewport mounted while an overlay hides it. */
+  covered?: boolean
   showThinking?: boolean
   streamingToolText?: StreamingToolTextById
   diffColors?: Accessor<DiffColorMode>
@@ -203,6 +206,14 @@ export function OutputWindow(props: OutputWindowProps) {
   const transcriptRows = () => scroll.viewport().viewportRows
   const dockRows = createMemo(() => Math.max(1, Math.floor(transcriptRows() / 2)))
   let mainScrollbox: ScrollBoxRenderable | undefined
+  function paintedWatch(toolUseId: string, count: number, header: Renderable): void {
+    const viewport = mainScrollbox?.viewport
+    if (!viewport || props.covered || header.height === 0) return
+    const bottom = viewport.screenY + viewport.height - pendingRows()
+    if (header.screenY < bottom && header.screenY + header.height > viewport.screenY) {
+      transcript.markWatchSeen?.(toolUseId, count)
+    }
+  }
   const imageClipBottom = () => hasPending() && mainScrollbox
     ? mainScrollbox.viewport.screenY + mainScrollbox.viewport.height - pendingRows()
     : undefined
@@ -243,11 +254,24 @@ export function OutputWindow(props: OutputWindowProps) {
   }
   /** The absolute index of the row that shows `entryId`. A row inside a
    *  collapsed tool run shows only once the run opens, so this opens it. */
-  function revealTimelineRow(entryId: string): number | undefined {
+  function revealTimelineRow(entryId: string) {
     const target = untrack(() => targetTimelineRow(projection(), entryId))
-    if (target?.row.kind === "toolRun") transcript.setDisclosure(toolRunDisclosureKey(target.row), true)
-    return target?.blockIndex
+    if (!target) return
+    const { row, blockIndex } = target
+    if (row.kind === "toolRun") transcript.setDisclosure(toolRunDisclosureKey(row), true)
+    const tool = row.kind === "toolRun" ? row.children.find(child => child.id === entryId) : row.kind === "tool" ? row : undefined
+    if (!tool?.watchCommand) return { blockIndex }
+    transcript.setDisclosure(toolRowBody(tool, {}).key, true)
+    return {
+      blockIndex,
+      focus: () => {
+        const header = mainScrollbox?.content.findDescendantById(`watch-row:${tool.id}`)
+        return header && mountedRows.rowWithin(blockIndex, header)
+      },
+    }
   }
+  let disposed = false
+  onCleanup(() => { disposed = true })
   function landOnMatch(landing: FindLanding): void {
     const kind = landing.blockId.slice(0, landing.blockId.indexOf(":"))
     for (const facet of FIND_DISCLOSURE_FACETS.get(kind) ?? []) transcript.setDisclosure(`${landing.blockId}#${facet}`, true)
@@ -255,14 +279,22 @@ export function OutputWindow(props: OutputWindowProps) {
     void transcript.loadAround(entryId).then(() => {
       // A landing that a close, a new pattern, or a later move replaced
       // while its page loaded no longer moves the transcript.
-      if (untrack(() => props.find?.landing()?.id) !== landing.id) return
-      const blockIndex = revealTimelineRow(entryId)
-      if (blockIndex === undefined) return
+      if (disposed || untrack(() => props.find?.landing()?.id) !== landing.id) return
+      if (kind === "system") {
+        const notice = snapshot()?.blocks.find(block => blockIdentity(block) === landing.blockId)
+        if (notice?.kind === "system" && notice.watch?.toolUseId !== undefined) {
+          landOnMatch({ ...landing, blockId: `tool:${notice.watch.toolUseId}` })
+          return
+        }
+      }
+      const target = revealTimelineRow(entryId)
+      if (!target) return
+      const { blockIndex, focus } = target
       findBlockIndex = blockIndex
       scroll.toBlock(blockIndex, () => {
         const spot = findHighlight.locate(landing)
         setFindMark(spot === undefined ? entryId : undefined)
-        return spot === undefined ? undefined : findRow(blockIndex, spot)
+        return spot === undefined ? focus?.() : findRow(blockIndex, spot)
       })
     }).catch(() => {})
   }
@@ -282,9 +314,10 @@ export function OutputWindow(props: OutputWindowProps) {
       case "bottom": return scroll.toBottom()
       case "block":
         void transcript.loadAround(command.entryId).then(() => {
-          const blockIndex = revealTimelineRow(command.entryId)
-          if (blockIndex === undefined) return
-          scroll.toBlock(blockIndex)
+          if (disposed || command.id !== lastCommandId) return
+          const target = revealTimelineRow(command.entryId)
+          if (!target) return
+          scroll.toBlock(target.blockIndex, target.focus)
           highlightLanding(command.entryId)
         }).catch(() => {})
         return
@@ -305,6 +338,7 @@ export function OutputWindow(props: OutputWindowProps) {
   const seeded = () => snapshotSeeded(snapshot())
   return (
     <BlockDisclosureProvider value={transcript}>
+    <WatchVisibilityContext.Provider value={paintedWatch}>
     <RowWidthProvider value={{ width: rowWidth, report: setRowWidth }}>
     <ScrollPreserveProvider value={scroll.preserveScroll}>
     <TranscriptViewportHeightProvider value={transcriptRows}>
@@ -456,6 +490,7 @@ export function OutputWindow(props: OutputWindowProps) {
     </TranscriptViewportHeightProvider>
     </ScrollPreserveProvider>
     </RowWidthProvider>
+    </WatchVisibilityContext.Provider>
     </BlockDisclosureProvider>
   )
 }

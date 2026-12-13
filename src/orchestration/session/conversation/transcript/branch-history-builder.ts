@@ -1,4 +1,4 @@
-import { isVisibleMessageBlock, type AnyBlock } from "../../../../infra/substrate/events/output-blocks.js"
+import { isVisibleMessageBlock, type AnyBlock, type WatchCommand, type WatchCommandSeed } from "../../../../infra/substrate/events/output-blocks.js"
 import type { ConversationTreeTranscriptEntry } from "../conversation-projection.js"
 import { TreeBlockProjection, type ToolBlockReader, type TreeBlockProjectionOptions } from "./conversation-block-projection.js"
 import type { IndexedGroupChildren } from "./tool-result-meta.js"
@@ -33,6 +33,8 @@ export function indexEntries(identities: readonly string[]): Map<string, number>
 }
 
 export interface IndexedTranscript extends IndexedBlockReader {
+  /** Calls that can still receive deliveries before a bounded display tail. */
+  readonly pendingWatchIds?: readonly string[]
   readonly consistencyToken: string
   readonly tipEntryId: string | null
   /** The slots that the history of an agent of a workflow shows: every slot
@@ -47,6 +49,24 @@ export interface IndexedTranscript extends IndexedBlockReader {
   /** The operations of a card. A settled card's are its run's operations,
    *  counted by the run's measured figures, so they resolve when read. */
   groupChildren(blockId: string): Promise<IndexedGroupChildren>
+}
+
+/** Reactivation reads one display tail plus just the earlier calls that can
+ *  still receive watch deliveries. All selected rows share one batched read. */
+export async function readDisplaySeed(history: IndexedTranscript | null, limit = 64) {
+  const blockCount = history?.blockCount ?? 0
+  const start = Math.max(0, blockCount - limit)
+  const earlier = history?.pendingWatchIds?.map(id => history.indexOf(`tool:${id}`)).filter(index => index >= 0 && index < start) ?? []
+  const indices = [...earlier, ...Array.from({ length: blockCount - start }, (_, offset) => start + offset)]
+  const rows = history ? await Promise.all(indices.map(async index => ({ index, block: await history.readBlock(index) }))) : []
+  const watchCommands: WatchCommandSeed = rows.slice(0, earlier.length).flatMap(({ index, block }) => block.kind === "tool" ? [{ index, block }] : [])
+  const tail = rows.slice(earlier.length).map(row => row.block)
+  const visibleMessageCountSuffix = tail.filter(isVisibleMessageBlock).length
+  return {
+    tail, blockCount, visibleMessageCountSuffix,
+    visibleMessageCountPrefix: (history?.visibleMessageCount ?? 0) - visibleMessageCountSuffix,
+    ...(watchCommands.length ? { watchCommands } : {}),
+  }
 }
 
 /** Index an already-owned array, without copying its bodies. */
@@ -100,6 +120,10 @@ export class BranchHistoryBuilder {
 
   updateToolSummary(run: ToolHistorySummary): void {
     this.projection.updateToolSummary(run)
+  }
+
+  watchSnapshot(records: ReadonlyMap<string, WatchCommand>, indices: ReadonlyMap<string, number>) {
+    return this.projection.watchDeliveries.snapshot(records, id => indices.has(`tool:${id}`))
   }
 
   toolExecutionCwd(block: Extract<AnyBlock, { kind: "tool" | "agentGroup" }>): string {

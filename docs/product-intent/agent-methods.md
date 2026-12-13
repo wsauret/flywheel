@@ -104,11 +104,11 @@ Flywheel agents preserve durable memory that users mark as protected. Each memor
 
 ## PI-AGENT-008: Completed repository work is published
 
-Flywheel agents verify, commit, and push each repository-changing unit before they start another unit or report completion. When standard gates fail only because of proven unrelated concurrent changes, agents use relevant unit-scoped verification and continue publication. When the remote holds commits that change a file of the unit, publication stops until the agent verifies its change again on the remote tip.
+Flywheel agents verify, commit, and push each repository-changing unit before starting another unit or reporting completion. Chat owns publication until the destination contains the verified change, the person cancels, or no permitted recovery remains. When standard gates fail only because of proven unrelated concurrent changes, agents use relevant unit-scoped verification and continue publication. When remote commits change a selected file, the agent verifies its change again on the remote tip before publishing.
 
 ## PI-AGENT-071: Ship publishes delegated changes
 
-After verification and review, the working agent hands publication to Ship with the files it changed and a short summary of user intent and implemented design. The working agent does no Git analysis and writes no commit message. Ship inspects the selected changes, writes the commit message, commits whole selected files including concurrent edits, and pushes. Ship does not repeat verification, separate changes by author, select hunks, or isolate edits in worktrees.
+After verification and review, the working agent sends Ship its changed files and a short summary of intent and implementation. It does no Git analysis and writes no commit message. Ship publishes whole selected files, including concurrent edits. Flywheel verifies the destination and reports an unsuccessful publication separately from agent completion. Ship inspects changes, writes the commit message, commits and pushes. It does not repeat verification, separate changes by author, select hunks, or isolate edits in worktrees.
 
 ## PI-AGENT-009: Runtime steering stays private
 

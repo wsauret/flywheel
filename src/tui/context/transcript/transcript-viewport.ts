@@ -1,5 +1,9 @@
 import { type Accessor, createContext, useContext } from "solid-js"
 import { useTerminalSize } from "../terminal-size.js"
+import type { Renderable } from "@opentui/core"
+
+/** Report the painted Watch header to its own transcript viewport. */
+export const WatchVisibilityContext = createContext<(toolUseId: string, lineCount: number, header: Renderable) => void>()
 
 const TranscriptViewportHeightContext = createContext<Accessor<number>>()
 

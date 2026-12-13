@@ -54,7 +54,7 @@ export function toolRowBody(tool: ToolRenderEntry, options: ToolRowBodyOptions):
   const outputIsBody = OUTPUT_ACTIONS.has(getToolDisplay(tool.name).action) || tool.runCategoryOverride === "execute" || isStretchNoticeEntry(tool)
   const evidence = tool.mutationEvidence
   const disclosesEvidence = !hideOutput && isReviewNoticeEntry(tool) && evidence !== undefined && (evidence.applied > 0 || evidence.omissions > 0)
-  const expandable = !hideOutput && (disclosesInvocation || disclosesEvidence || disclosedCommand(tool) !== undefined || (outputIsBody && hasOutput))
+  const expandable = !hideOutput && (disclosesInvocation || disclosesEvidence || disclosedCommand(tool) !== undefined || (outputIsBody && hasOutput) || (tool.watchCommand?.lineCount ?? 0) > 0)
   const identity = tool.disclosureId ?? blockIdentity(tool)
   // A notice's body keeps the key of the notice's own row (system-block.tsx),
   // so the disclosure survives a fold that moves the notice into or out of a run.

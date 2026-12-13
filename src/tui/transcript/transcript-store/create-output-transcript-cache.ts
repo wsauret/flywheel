@@ -17,6 +17,7 @@ import { transcriptIdentitySample } from "../../../protocol/client/chat/transcri
 import { adoptedBlocks, adoptionOf, type ChatAdoption, type ChatSubmissionWindow } from "../../../protocol/client/chat/chat-submissions.js"
 import { createResidency, type ResidentLanes } from "../../../protocol/client/session/residency.js"
 import { mountTranscript } from "./transcript-mount.js"
+import { createUnreadWatches } from "./unread-watches.js"
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
 type MutableSnapshot = Omit<Mutable<TranscriptSnapshot>, "blocks" | "window" | "status"> & { blocks: FrontendOutputBlock[]; window: Mutable<TranscriptSnapshot["window"]>; status: TranscriptStatus }
@@ -42,6 +43,7 @@ const FRAME_MS = 16
 /** A resident session: the shared store that holds its window and the
  *  presentation stamps this client derives from what the store reports. */
 interface Resident {
+  readonly watches: ReturnType<typeof createUnreadWatches>
   reader?: import("../../../protocol/client/chat/transcript/transcript-view.js").TranscriptReader
   readonly store: TranscriptStore
   unsubscribe: () => void
@@ -510,7 +512,9 @@ export function createOutputTranscriptCache(deps: {
 
   function createResident(id: string, knownEmpty: boolean, lanes: ResidentLanes): Resident {
     setCache(id, reconcile(blankEntry()))
+    const watches = createUnreadWatches()
     const store = createTranscriptStore({
+      onWatchLines: watches.receive,
       connection: { query: deps.appService.query, watchOutput: deps.appService.watchOutput, subscribe: lanes.subscribe, onLane: lanes.onLane },
       sessionId: id,
       reader: () => residents.get(id)?.reader,
@@ -538,7 +542,7 @@ export function createOutputTranscriptCache(deps: {
         if (typeof detail === "object" && detail !== null && "reason" in detail && detail.reason === "gap_unclosed") probe("output.gap")
       },
     })
-    const created: Resident = { store, unsubscribe: () => {}, generation: ++generationCounter, replaced: [], hadDeltas: false, recovering: false, repave: knownEmpty, streamingChanged: false, statusChanged: false, adopted: [], estimateUpdates: new Map(), recentUpdates: [] }
+    const created: Resident = { store, watches, unsubscribe: () => {}, generation: ++generationCounter, replaced: [], hadDeltas: false, recovering: false, repave: knownEmpty, streamingChanged: false, statusChanged: false, adopted: [], estimateUpdates: new Map(), recentUpdates: [] }
     created.unsubscribe = store.onChange((change) => onStoreChange(id, change))
     // A store born ready emits nothing, so its first window publishes here.
     if (knownEmpty) project(id, created)
@@ -597,6 +601,14 @@ export function createOutputTranscriptCache(deps: {
    *  `reportProjectionFailure`, which still logs and rethrows the error. */
   function bindSession(sessionId: () => string | undefined): OutputTranscriptView {
     return {
+      unreadWatch: () => {
+        const id = sessionId()
+        return id && cache[id] !== undefined ? residents.get(id)?.watches.first() : undefined
+      },
+      markWatchSeen: (toolUseId, count) => {
+        const id = untrack(sessionId)
+        if (id) residents.get(id)?.watches.seen(toolUseId, count)
+      },
       protectReader: (reader) => {
         const id = untrack(sessionId)
         const resident = id ? residents.get(id) : undefined

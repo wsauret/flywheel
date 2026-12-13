@@ -1,4 +1,4 @@
-import { TOOL_PREVIEW_LINE_LIMIT, WATCH_TRUNCATED, type SystemWatch, type ToolEntry } from "../../infra/substrate/events/output-blocks.js"
+import { TOOL_PREVIEW_LINE_LIMIT, watchEventLineCount, type SystemWatch, type ToolEntry } from "../../infra/substrate/events/output-blocks.js"
 import type { FrontendOutputBlock } from "../runtime/app-service-types.js"
 import { isReviewNoticeId } from "./review-notice.js"
 
@@ -32,7 +32,7 @@ export function watchRowView(row: { readonly watch: SystemWatch; readonly messag
   const ending = watch.kind === "end" ? all[0] : undefined
   const dropped = watch.dropped ? `${watch.dropped} dropped` : undefined
   if (watch.summary !== undefined) {
-    const count = lines.at(-1) === WATCH_TRUNCATED ? lines.length - 1 : lines.length
+    const count = watchEventLineCount(lines)
     const counts = [watch.kind === "event" ? `${count} new ${count === 1 ? "line" : "lines"}` : undefined, dropped].filter((part) => part !== undefined)
     return { label: watch.summary, counts: counts.length > 0 ? counts.join(" · ") : undefined, ending, lines: open ? lines : [], hidden: 0, expandable: lines.length > 0, labelDiscloses: true }
   }

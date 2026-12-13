@@ -588,6 +588,7 @@ export function Composer(props: ComposerProps) {
               close: props.onClose,
               switch: props.onNextTab,
               background: props.onOpenBackground,
+              watch: () => props.onRevealWatch?.(),
               resume: props.onResume,
             }}
             popupHeight={popupHeight()}

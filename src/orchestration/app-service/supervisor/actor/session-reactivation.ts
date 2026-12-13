@@ -1,4 +1,4 @@
-import { isVisibleMessageBlock, type AnyBlock } from "../../../../infra/substrate/events/output-blocks.js"
+import { readDisplaySeed } from "../../../session/conversation/transcript/branch-history-builder.js"
 import { readTranscript, readReconciledTranscript } from "../../../session/conversation/tree/conversation-tree-handle.js"
 import { recoverSessionHistory } from "../../../module-contract/module-catalog.js"
 import { reconcileAgentInput, type ExchangeOwner } from "../../../session/history/agent-input-reconciliation.js"
@@ -17,10 +17,6 @@ import { reactivationShellOptions } from "./reactivation-shell-options.js"
 import type { SessionRuntimeActorContext } from "./session-runtime-actor-types.js"
 
 const log = Log.create({ service: "session-reactivation" })
-
-// Display seed at reactivation: enough to fill the viewport and the first
-// scroll pages; older history is served by derived history queries.
-const REACTIVATION_SEED_BLOCKS = 64
 
 type ReactivationDeps = Pick<SessionRuntimeActorContext, "sessionStore" | "manager" | "projectionReader" | "eventWriter" | "sessionViewLoader" | "directories" | "sessionOwnerPid" | "transcriptCache" | "reconcileChildSessionCompletions">
 type DisplaySeedDeps = Pick<SessionRuntimeActorContext, "projectionReader"> & {
@@ -124,7 +120,7 @@ export function chatExchangeOwner(deps: Pick<SessionRuntimeActorContext, "sessio
 
 /** Puts `seed` in place of the open chat's display in the store. */
 export function replaceDisplaySeed(deps: Pick<SessionRuntimeActorContext, "sessionStore">, sessionId: string, seed: DisplaySeed): void {
-  deps.sessionStore.replaceChatDisplaySeed(sessionId, seed.tail, seed.blockCount, seed.visibleMessageCountPrefix, seed.visibleMessageCountSuffix)
+  deps.sessionStore.replaceChatDisplaySeed(sessionId, seed.tail, seed.blockCount, seed.visibleMessageCountPrefix, seed.visibleMessageCountSuffix, seed.watchCommands)
 }
 
 /** The bounded durable display tail of an open chat, read in its execution directory. */
@@ -193,7 +189,7 @@ async function refreshOnce(deps: OpenDisplayDeps, sessionId: string, options: Re
   const queued = blocks.filter((block, index) => !stored.has(blockIdentity(block))
     && ((block.kind === "userMessage" && block.pending) || (block.kind === "divider" && index > lastStored && isInvocationBoundaryId(block.id))))
   const seed = queued.length === 0 ? refreshed : { ...refreshed, tail: [...refreshed.tail, ...queued], blockCount: refreshed.blockCount + queued.length }
-  current.runner?.seedDisplayBlocks(seed.tail, seed.blockCount - seed.tail.length)
+  current.runner?.seedDisplayBlocks(seed.tail, seed.blockCount - seed.tail.length, seed.watchCommands)
   replaceDisplaySeed(deps, sessionId, seed)
 }
 
@@ -203,17 +199,7 @@ async function readBoundedChatDisplaySeed(
   deps: DisplaySeedDeps,
   view: Pick<ChatSessionView, "id" | "conversationId">,
   executionCwd: string,
-): Promise<{ tail: AnyBlock[]; blockCount: number; visibleMessageCountPrefix: number; visibleMessageCountSuffix: number }> {
+) {
   const history = await deps.transcriptCache.read(view.id, view.conversationId, executionCwd)
-  const blockCount = history?.blockCount ?? 0
-  const visibleMessageCount = history?.visibleMessageCount ?? 0
-  const start = Math.max(0, blockCount - REACTIVATION_SEED_BLOCKS)
-  const tail = history ? await Promise.all(Array.from({ length: blockCount - start }, (_, index) => history.readBlock(start + index))) : []
-  const tailVisibleMessageCount = tail.reduce((count, block) => count + (isVisibleMessageBlock(block) ? 1 : 0), 0)
-  return {
-    tail,
-    blockCount,
-    visibleMessageCountPrefix: visibleMessageCount - tailVisibleMessageCount,
-    visibleMessageCountSuffix: tailVisibleMessageCount,
-  }
+  return readDisplaySeed(history)
 }

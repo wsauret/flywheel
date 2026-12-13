@@ -58,7 +58,7 @@ export async function renderToolRun(run: ToolRun | (() => ToolRun), opts?: Rende
   const { ToolRunBlock } = await import("../../../../../../src/tui/transcript/output-blocks/tools/tool-run-block.js")
   return renderInTranscript((createComponent) => createComponent(ToolRunBlock, {
     get block() { return typeof run === "function" ? run() : run },
-    streamingToolText: opts?.streamingToolText,
+    get streamingToolText() { return opts?.streamingToolText },
     processControls: rowControls(opts),
     onHydrateBody: opts?.onHydrateBody,
   }), opts)

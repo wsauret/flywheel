@@ -4,7 +4,7 @@ import type { AsyncEventStateReadSurface } from "../../infra/substrate/store/eve
 import { Log } from "../../infra/diagnostics/log.js"
 import { recordBackgroundFailure } from "../../infra/diagnostics/operation-log.js"
 import { randomUUID } from "node:crypto"
-import type { AnyBlock, SystemBlock } from "../../infra/substrate/events/output-blocks.js"
+import type { AnyBlock, SystemBlock, WatchCommandSeed } from "../../infra/substrate/events/output-blocks.js"
 import { isVisibleMessageBlock } from "../../infra/substrate/events/output-blocks.js"
 import { probeLoopUnit } from "../../infra/diagnostics/event-loop-lag.js"
 import { EMPTY_OUTPUT_CHANGE_BATCH, NO_CHANGED_TOOLS, mergeOutputChangeBatches, type OutputChangeBatch } from "../../infra/substrate/output/output-block-delta.js"
@@ -169,7 +169,7 @@ export function createSessionStore(runtime: EventStoreRuntime, projectionReader:
     // builder is seeded with exactly the blocks the shell holds right now, so a
     // pre-runner append can never fall between an earlier startup snapshot and
     // the runner's first sync (which replaces the store's array wholesale).
-    runner.seedDisplayBlocks(entry.outputBlocks(), entry.outputSequenceStart)
+    runner.seedDisplayBlocks(entry.outputBlocks(), entry.outputSequenceStart, entry.watchCommandSeed)
     entries.set(sessionId, { ...entry, runner, runnerState: "idle", activityStartedAt: Date.now() })
     notifyChange(sessionId)
     return true
@@ -181,6 +181,7 @@ export function createSessionStore(runtime: EventStoreRuntime, projectionReader:
     blockCount: number,
     visibleMessageCountPrefix: number,
     visibleMessageCountSuffix: number,
+    watchCommands?: WatchCommandSeed,
   ): boolean {
     const entry = entries.get(sessionId)
     if (!entry || terminating.has(sessionId)) return false
@@ -191,6 +192,7 @@ export function createSessionStore(runtime: EventStoreRuntime, projectionReader:
       outputBlocks: notice === undefined ? blocks : [...blocks, notice],
       visibleMessageCountSuffix,
       outputSequenceStart: Math.max(0, blockCount - blocks.length),
+      watchCommandSeed: watchCommands,
       visibleMessageCountPrefix,
     })
     return true

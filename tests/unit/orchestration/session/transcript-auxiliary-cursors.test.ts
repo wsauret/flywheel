@@ -1,8 +1,14 @@
 import { describe, expect, it } from "bun:test"
+import { Schema } from "effect"
+import { hydrateDerivedOutputRange } from "../../../../src/orchestration/app-service/projections/output/transcript-queries.js"
+import { HydratedOutputRangeSchema } from "../../../../src/protocol/transcript/transcript-protocol-schemas.js"
 import { Database } from "bun:sqlite"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter, CorruptEventRowError, type LocalSqliteEventStore } from "../../../../src/infra/substrate/store/event-store-types"
-import { transcriptFixture, transcriptStores } from "./_transcript-projection-fixtures"
+import { SessionTranscriptProjection } from "../../../../src/orchestration/session/conversation/transcript/transcript-projection"
+import { OutputProjector } from "../../../../src/infra/substrate/output/projector/output-projector"
+import { readDisplaySeed } from "../../../../src/orchestration/session/conversation/transcript/branch-history-builder"
+import { openExistingTree, transcriptFixture, transcriptStores } from "./_transcript-projection-fixtures"
 import {
   createToolResultDisplayMetaCursorReader,
   createToolResultDisplayMetaSetReader,
@@ -19,13 +25,68 @@ function recoveredReader() {
 
 let baseDir: string
 let store: LocalSqliteEventStore
-const { appendSessionFact } = transcriptFixture(() => store, () => baseDir)
+const { appendSessionFact, createChat } = transcriptFixture(() => store, () => baseDir)
 transcriptStores((nextStore, directory) => {
   store = nextStore
   baseDir = directory
 })
 
 describe("transcript auxiliary cursor readers", () => {
+  it("pages a watch independently of its notices and resumes its delivered count beyond the display seed", async () => {
+    const { sessionId, conversationId } = await createChat()
+    const tree = await openExistingTree({ sessionId, conversationId, store })
+    const counter = countStateRequests(asAsyncEventReadSurface(store))
+    const projection = new SessionTranscriptProjection({ sessionId, conversationId, store: counter.reader, executionCwd: baseDir })
+    const record = { toolUseId: "watch-call", processId: "proc", description: "tail", watch: true, startedAtMs: 1 }
+    try {
+      await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: record.toolUseId, name: "bash", input: { command: "tail", watch: true } }] })
+      await tree.appendMessage({ kind: "toolResult", toolUseId: record.toolUseId, content: [{ type: "text", text: "started" }] })
+      appendSessionFact(sessionId, { type: "tool.background_command.recorded", version: 1, actor: "flywheel", payload: { ...record, state: "running" } })
+      const initial = await projection.read()
+      expect(await initial?.readBlock(0)).toMatchObject({ watchCommand: { processId: "proc", lineCount: 0 } })
+      const counts = []
+      for (let index = 1; index <= 3; index++) {
+        await tree.appendMessage({ kind: "user", origin: "system", content: "<watch_event><description>tail</description><output>\na\nb\n</output></watch_event>" }, `watch:proc:${index}`)
+        counter.take()
+        const history = await projection.read()
+        expect(await history?.readBlock(index)).toMatchObject({ watch: { toolUseId: "watch-call", lineCount: index * 2 } })
+        counts.push(factsRead(counter.take()))
+      }
+      expect(new Set(counts).size).toBe(1)
+      await tree.appendMessage({ kind: "assistant", content: "unrelated" })
+      const prior = await projection.read()
+      if (!prior) throw new Error("Expected watch history")
+      const output = new OutputProjector({ executionCwd: baseDir, onChange: () => {} })
+      const seed = await readDisplaySeed(prior, 1)
+      output.seedBlocks(seed.tail, seed.blockCount - seed.tail.length, seed.watchCommands)
+      output.drainChanges()
+      output.apply({ type: "push-system-message", id: "watch:proc:4", message: "c", timestamp: 4, watch: { kind: "event", processId: "proc", description: "tail" } })
+      expect(output.getBlocks().at(-1)).toMatchObject({ watch: { toolUseId: "watch-call", lineCount: 7 } })
+      expect(output.drainChanges().changes).toMatchObject([
+        { kind: "upsert", index: 0, block: { id: "watch-call", watchCommand: { lineCount: 7 } } },
+        { kind: "insert", index: 5 },
+      ])
+      output.apply({ type: "tool-execution-output-recorded", toolUseId: "watch-call", output: "retained output" })
+      expect(output.drainChanges().changes).toMatchObject([{ kind: "upsert", index: 0, block: { content: "retained output" } }])
+      appendSessionFact(sessionId, { type: "tool.background_command.recorded", version: 1, actor: "flywheel", payload: { ...record, state: "settled", status: "completed", settledAtMs: 55 } })
+      await tree.appendMessage({ kind: "user", origin: "system", content: "<watch_ended><description>tail</description><summary>Done.</summary><dropped_events>2</dropped_events></watch_ended>" }, "watch:proc:end")
+      const settled = await projection.read()
+      if (!settled) throw new Error("Expected settled history")
+      const readPage = async (entryId: string) => Schema.decodeUnknownSync(HydratedOutputRangeSchema)(
+        await hydrateDerivedOutputRange(settled, { anchor: { kind: "around", entryId }, maxBlocks: 1, maxBytes: 4096 }),
+        { onExcessProperty: "error" },
+      )
+      expect(await readPage("watch-call")).toMatchObject({ blocks: [{ endedAt: 55, watchCommand: { lineCount: 6, dropped: 2, outcome: "Done." } }] })
+      expect(await readPage("watch:proc:end")).toMatchObject({ blocks: [{ message: "Done.", watch: { toolUseId: "watch-call", lineCount: 6 } }] })
+      expect((await readDisplaySeed(settled, 1)).watchCommands).toBeUndefined()
+      expect(await prior.readBlock(0)).toMatchObject({ watchCommand: { lineCount: 6 } })
+      expect(await initial?.readBlock(0)).toMatchObject({ watchCommand: { lineCount: 0 } })
+    } finally {
+      tree.dispose()
+      await projection.dispose()
+    }
+  })
+
   it("isolates corrupt tool-source rows to the selected session", async () => {
     const sources = createToolResultDisplayMetaSetReader(asAsyncEventReadSurface(store))
     appendSessionFact("healthy", {

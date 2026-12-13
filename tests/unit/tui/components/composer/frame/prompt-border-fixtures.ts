@@ -48,6 +48,7 @@ const noActions = {
   close: noAction,
   switch: noAction,
   background: noAction,
+  watch: noAction,
   resume: noAction,
 } satisfies { [Action in ComposerControlAction]: () => void }
 
@@ -115,6 +116,7 @@ export async function renderPromptLabelsFrame(input: {
   onClose?: () => void
   onNextTab?: () => void
   onOpenBackground?: () => void
+  onRevealWatch?: () => void
   onResume?: () => void
   onMouseDown?: () => void
   status?: SpinnerStatus | null
@@ -157,6 +159,7 @@ export async function renderPromptLabelsFrame(input: {
         close: () => input.onClose?.(),
         switch: () => input.onNextTab?.(),
         background: () => input.onOpenBackground?.(),
+        watch: () => input.onRevealWatch?.(),
         resume: () => input.onResume?.(),
       },
       onModuleAction: input.onModuleAction,

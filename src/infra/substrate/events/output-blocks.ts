@@ -126,6 +126,17 @@ export const DiffOmissionSchema = Schema.Union([
 export type DiffOmission = typeof DiffOmissionSchema.Type
 
 
+/** Delivery progress on the command's row. Its body remains Bash output. */
+export const WatchCommandSchema = Schema.Struct({
+  processId: Schema.String,
+  lineCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  dropped: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+  outcome: Schema.optionalKey(Schema.String),
+})
+export type WatchCommand = typeof WatchCommandSchema.Type
+/** Still-delivering calls before a live display seed, in absolute coordinates. */
+export type WatchCommandSeed = readonly { readonly index: number; readonly block: ToolEntry }[]
+
 const ToolEntryBaseSchema = Schema.Struct({
   kind: Schema.Literal("tool"),
   id: Schema.String,
@@ -173,6 +184,7 @@ const ToolEntryBaseSchema = Schema.Struct({
    *  that ran on after its launch returned. Absent while that work runs and
    *  when no end was recorded. */
   endedAt: Schema.optionalKey(Schema.Number),
+  watchCommand: Schema.optionalKey(WatchCommandSchema),
   diffOmission: Schema.optionalKey(DiffOmissionSchema),
   invocationBodyOmittedBytes: Schema.optionalKey(Schema.Number),
   contentOmittedLines: Schema.optionalKey(Schema.Number),
@@ -394,6 +406,12 @@ const AgentGroupBlockSchema = Schema.Union([
  *  is not a line of the command's output. */
 export const WATCH_TRUNCATED = "...(truncated)"
 
+/** Complete lines delivered in one event, excluding the batch cut marker. */
+export function watchEventLineCount(message: string | readonly string[]): number {
+  const lines = typeof message === "string" ? message.split("\n") : message
+  return lines.at(-1) === WATCH_TRUNCATED ? lines.length - 1 : lines.length
+}
+
 /** The watch whose notice a system row shows (ARCH-TOOLS-059): its process,
  *  a label of its command, the summary its agent wrote for it, whether the
  *  row is an event or the end of the watch, and the events dropped before it.
@@ -403,6 +421,9 @@ export const WATCH_TRUNCATED = "...(truncated)"
  *  summary and its row shows the command (PI-AGENT-159). */
 export const SystemWatchSchema = Schema.Struct({
   processId: Schema.String,
+  /** Only a command's keyed notices name the call and its count at delivery. */
+  toolUseId: Schema.optionalKey(Schema.String),
+  lineCount: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   description: Schema.String,
   summary: Schema.optionalKey(Schema.String),
   kind: Schema.Literals(["event", "end"]),

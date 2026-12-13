@@ -101,6 +101,7 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
   const processControls = untrack(() => props.createProcessControls(props.sessionId))
   const [outputCommand, setOutputCommand] = createSignal<OutputWindowCommand>()
   let outputCommandId = 0
+  const navigateToProcess = (entryId: string) => setOutputCommand({ id: ++outputCommandId, type: "block", entryId })
   // The model control shows only once the session's row names its kind, so
   // the row that holds its title is there.
   const openModel = (): void => { const row = surface.summary(); if (row !== null) props.onOpenModel(row.title) }
@@ -115,6 +116,7 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
     sessionId: surface.sessionId,
     status: surface.status,
     streamingOutputChars: surface.streamingOutputChars,
+    unreadWatchLines: () => surface.transcript.unreadWatch?.()?.newLines ?? 0,
     agentState: surface.agentState,
     waitingOnBackgroundWork: surface.waitingOnBackgroundWork,
     parentSessionId: () => surface.summary()?.parentSessionId,
@@ -164,10 +166,14 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
         controls={border.controls} onMouseDown={() => { if (props.messaging.shown()) props.input.focus() }}
         actions={{
           model: openModel,
+          watch: () => {
+            const watch = surface.transcript.unreadWatch?.()
+            if (watch) navigateToProcess(watch.toolUseId)
+          },
           background: () => props.onOpenBackground({
             sessionId: props.sessionId,
             streamingToolText: surface.streamingToolText,
-            navigateToProcess: (entryId) => setOutputCommand({ id: ++outputCommandId, type: "block", entryId }),
+            navigateToProcess,
           }),
         }}>
         <Show when={props.messaging.shown()} fallback={<Show when={outcomeNotice()}>{(notice) => <text fg={theme.textMuted} wrapMode="word">{notice()}</text>}</Show>}>

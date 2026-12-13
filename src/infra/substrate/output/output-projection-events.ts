@@ -2,6 +2,7 @@ import type { MutationEvidence } from "../file-mutations/mutation-evidence.js";
 import type { LlmToolOutputPart } from "../../providers/llm/tool-output-part-schema.js";
 import type { StreamPhase, QuestionAnswerRecord, QuestionEntry, PausedBy, UserMessageImage, MessageSender, SystemWatch } from "../events/output-blocks.js";
 import type { ToolOutcome } from "../runtime-facts/tool-outcome.js";
+import type { BackgroundCommandRecord } from "../runtime-facts/runtime-fact-types.js";
 
 export interface ToolInput {
   [key: string]: unknown;
@@ -39,6 +40,7 @@ export type OutputProjectionEvent =
   | { type: "tool-execution-output-recorded"; toolUseId: string; output: string; mutationEvidence?: MutationEvidence; parentToolUseId?: string }
   // The work a call left running in the background ended.
   | { type: "tool-work-ended"; toolUseId: string; endedAt: number }
+  | { type: "watch-command"; record: BackgroundCommandRecord }
   | { type: "tool-input-complete"; toolUseId: string; name: string; input: ToolInput; timestamp: number; parentToolUseId?: string; nestedInCode?: true; leadingTextId?: string }
   | { type: "tool-result"; toolUseId: string; outcome: ToolOutcome; content?: LlmToolOutputPart[]; timestamp: number; source?: "render" | "conversation" | "availability"; details?: unknown; executionOutputTail?: string; parentToolUseId?: string }
   | { type: "tool-result-ack"; toolUseId: string; parentToolUseId?: string }

@@ -6,6 +6,7 @@ import {
   type QuestionEntry,
   type PausedBy,
   type SystemMessageOptions,
+  type WatchCommandSeed,
   type ToolEntry,
   type ToolPresentation,
   type UserMessageImage,
@@ -15,6 +16,7 @@ import {
   type ToolStreamingText,
   isVisibleMessageBlock,
 } from "../../events/output-blocks.js";
+import type { BackgroundCommandRecord } from "../../runtime-facts/runtime-fact-types.js";
 import { formatAgentFailureDisplay } from "../output-formatter.js";
 import { randomUUID } from "node:crypto";
 import { Log } from "../../../diagnostics/log.js";
@@ -47,6 +49,7 @@ import {
   hasQueuedUserMessage,
   insertOutputBlock,
   type OutputBuilderIndexes,
+  LiveWatchCommands,
   patchStandaloneTool,
   pushQuestionBlock,
   updateQuestionBlock,
@@ -115,6 +118,8 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
   // resolves without scanning the whole block array. Kept local to this class
   // because insertOutputBlock only shifts the helper-owned maps.
   private toolIndexById = new Map<string, number>();
+  private readonly systemIds = new Set<string>();
+  private readonly watches = new LiveWatchCommands();
   // The ids of the thinking rows that still stream. Only pushThinking opens
   // one and a seed can carry one, so completing thinking visits these rows
   // and never the transcript.
@@ -249,10 +254,6 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
    *  change that the caller makes next publishes it. */
   clearToolTextSilently(toolUseId: string): void {
     this.streamingText.clearSilently(toolUseId);
-  }
-  /** Ends the live text of every tool. */
-  clearAllToolText(): void {
-    this.streamingText.clearAll();
   }
   setStreamPhase(phase: StreamPhase | null, timestamp: number): void {
     const before = this.phase?.kind ?? null;
@@ -400,10 +401,32 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
     this.recordBlock("upsert", index);
     this.notifyChange();
   }
+  commandBlock(id: string): ToolEntry | undefined {
+    const index = this.toolIndexById.get(id);
+    const block = index === undefined ? this.watches.priorBlock(id) : this.blocks[index];
+    return block?.kind === "tool" ? block : undefined;
+  }
+  patchCommand(id: string, patch: Partial<ToolEntry>): void {
+    const index = this.toolIndexById.get(id);
+    if (index !== undefined) return this.patchTool(index, patch);
+    const change = this.watches.patchPrior(id, patch);
+    if (change && this.onChange) { this.pendingChanges.push(change); this.notifyChange(); }
+  }
+  recordWatch(record: BackgroundCommandRecord): void {
+    const command = this.watches.record(record);
+    this.patchCommand(record.toolUseId, { watchCommand: command, ...(record.state === "settled" ? { endedAt: record.settledAtMs } : {}) });
+  }
   pushSystemMessage(message: string, timestamp: number, options?: SystemMessageOptions): void {
-    if (options?.id && this.blocks.some((block) => block.kind === "system" && block.id === options.id)) return;
+    if (options?.id && this.systemIds.has(options.id)) return;
     this.completeThinking(timestamp);
-    this.insertBlock({ kind: "system", id: options?.id ?? this.mintId(), message, timestamp, ...definedProps(options ?? {}) });
+    let watch = options?.watch;
+    const origin = watch && this.watches.deliver(watch, message);
+    if (watch && origin) {
+      const { toolUseId } = origin;
+      this.patchCommand(toolUseId, { watchCommand: origin.command });
+      watch = { ...watch, toolUseId, lineCount: origin.command.lineCount };
+    }
+    this.insertBlock({ kind: "system", id: options?.id ?? this.mintId(), message, timestamp, ...definedProps({ ...options, watch }) });
     this.enforceBlocksCap();
     this.notifyChange();
   }
@@ -471,16 +494,13 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
     this.notifyChange();
   }
   blockTool(blockIndex: number, statusMessage: string): void {
-    const idx = patchStandaloneTool(this.blocks, blockIndex, { status: "blocked", statusMessage });
-    if (idx !== null) { this.recordBlock("upsert", idx); this.notifyChange(); }
+    this.patchTool(blockIndex, { status: "blocked", statusMessage });
   }
   interruptTool(blockIndex: number): void {
-    const idx = patchStandaloneTool(this.blocks, blockIndex, { status: "interrupted" });
-    if (idx !== null) { this.recordBlock("upsert", idx); this.notifyChange(); }
+    this.patchTool(blockIndex, { status: "interrupted" });
   }
   completeTool(blockIndex: number, extra?: Partial<ToolEntry>): void {
-    const idx = patchStandaloneTool(this.blocks, blockIndex, { status: "completed", ...extra });
-    if (idx !== null) { this.recordBlock("upsert", idx); this.notifyChange(); }
+    this.patchTool(blockIndex, { status: "completed", ...extra });
   }
   /** Patch an existing row at its indexed position. */
   patchTool(blockIndex: number, patch: Partial<ToolEntry>): void {
@@ -580,12 +600,13 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
    *  absolute index `sequenceStart`. A later durable fold supersedes an
    *  optimistic pre-runner seed before model output begins. Replacing in
    *  place preserves the live array identity held by store readers. */
-  seedBlocks(prior: readonly AnyBlock[], sequenceStart: number): void {
+  seedBlocks(prior: readonly AnyBlock[], sequenceStart: number, watchCommands?: WatchCommandSeed): void {
     if (this.blocks.length > 0) this.recordStructuralChange();
     this.blocks.splice(0, this.blocks.length, ...prior);
     this.sequenceStart = sequenceStart;
     this._visibleMessageCountSuffix = 0;
     this.openThoughts.clear();
+    this.watches.seed(prior, watchCommands);
     for (const block of prior) {
       if (isVisibleMessageBlock(block)) this._visibleMessageCountSuffix++;
       if (block.kind === "thinking" && block.status === "streaming") this.openThoughts.add(block.id);
@@ -640,6 +661,7 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
     if (isVisibleMessageBlock(block)) this._visibleMessageCountSuffix++;
     this.shiftToolIndexesFrom(idx);
     if (block.kind === "tool") this.toolIndexById.set(block.id, idx);
+    if (block.kind === "system") this.systemIds.add(block.id);
     this.recordBlock("insert", idx);
     return idx;
   }
@@ -664,8 +686,10 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
   }
   private rebuildToolIndex(): void {
     this.toolIndexById.clear();
+    this.systemIds.clear();
     for (const [i, block] of this.blocks.entries()) {
       if (block.kind === "tool") this.toolIndexById.set(block.id, i);
+      if (block.kind === "system") this.systemIds.add(block.id);
     }
   }
   // Why mutable refs: indexes() is private; the refs go only to extracted

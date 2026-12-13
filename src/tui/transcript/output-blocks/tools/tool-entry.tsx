@@ -39,6 +39,7 @@ import { processControlChunks, processorWaitChunks, rowProcessControl, rowWaitsF
 import { markToolResultMounted } from "../../../../infra/substrate/output/render-probe.js"
 import { PreviewViewport } from "./preview-viewport.js"
 import { MessageImages } from "../message-images.js"
+import { ToolRow } from "./tool-row.js"
 
 
 type ContentPresentation = "preview" | "collapsed-full"
@@ -92,7 +93,7 @@ export function ToolEntry(props: ToolEntryProps) {
   const isFileChange = () => props.block.fileChangeKind !== undefined
   const presentsDiff = () => isFileChange() || toolAction() !== "file_write"
   const isShellMutation = () => isShellMutationEntry(props.block)
-  const showsSettledShellOutput = () => showsShellMutationOutput(props.block, activeProcessControl() !== undefined)
+  const showsSettledShellOutput = () => !props.block.watchCommand && showsShellMutationOutput(props.block, activeProcessControl() !== undefined)
   const presentsEdit = () => presentsAsFileChange(props.block)
   const previewsMutation = () => presentsEdit() || toolAction() === "file_edit"
   const legacyDiffSources = createMemo((): DiffSource[] => {
@@ -161,7 +162,7 @@ export function ToolEntry(props: ToolEntryProps) {
   // A row that shows its call's summary shows the command it hides in its body (PI-INTERACTION-198).
   const headline = createMemo(() => rowHeadline(activeRowPresentation()))
   // Keyed by the command's text, so an update of the row's output never highlights it again.
-  const command = createMemo(() => disclosedCommand(props.block))
+  const command = createMemo(() => props.block.watchCommand ? undefined : disclosedCommand(props.block))
   const commandChunks = createMemo(() => {
     const text = command()
     return text === undefined ? undefined : highlightToolDetail(toolAction(), text, theme)
@@ -443,7 +444,18 @@ export function ToolEntry(props: ToolEntryProps) {
       {...toggle.handlers}
       onMouseUp={handleMouseUp}
     >
-      {header()}
+      {/* A watched edit keeps its file previews below the same command row as a grouped watch. */}
+      <Show when={props.block.watchCommand} fallback={header()}>
+        <ToolRow
+          tool={props.block}
+          streamingToolText={props.streamingToolText}
+          rowControls={props.rowControls}
+          onHydrateBody={props.onHydrateBody}
+          availWidth={measured.width()}
+          padLeft={0}
+          hideStatusIcon
+        />
+      </Show>
       <Show when={props.block.invocationBody !== undefined && !disclosedInvocation() && !suppressesFileBody()}>
         <box paddingLeft={2} flexDirection="column">
           <text ref={bindSelectableStyledTextContent(invocationBodyContent)} wrapMode="word" />
@@ -509,7 +521,7 @@ export function ToolEntry(props: ToolEntryProps) {
               evidence={manifest()}
               expanded={hasFileDiffDisclosure() ? fileDiffExpanded : diffExpanded()}
               writes={rowWritePolicy(props.block)}
-              hideSingleHeading={previewsMutation()}
+              hideSingleHeading={previewsMutation() && !props.block.watchCommand}
               showActions={presentsEdit()}
               pendingProposal={(() => {
                 const selected = selectedFileBody()

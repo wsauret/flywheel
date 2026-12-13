@@ -8,7 +8,7 @@ import { keyHintPlainText, keyHintSeparatorBefore } from "./key-hint-row-state.j
 import type { ModuleRowAction } from "../../../../protocol/protocol-module.js"
 import type { ComposerBorderLayout } from "./composer-border-layout.js"
 import { statusLineParts } from "../../activity/spinner-status-animation.js"
-import type { SpinnerStatus } from "../../activity/spinner-status-model.js"
+import type { SpinnerStatus, StatusAction } from "../../activity/spinner-status-model.js"
 
 function lerpRgba(a: RGBA, b: RGBA, t: number): RGBA {
   const s = 1 - t
@@ -34,7 +34,7 @@ interface PromptBorderChunksDeps {
   idle: Accessor<boolean>
 }
 
-export type ComposerControlAction = "update" | "model" | "sessions" | "new" | "close" | "switch" | "background" | "resume"
+export type ComposerControlAction = "update" | "model" | "sessions" | "new" | "close" | "switch" | StatusAction | "resume"
 export type ComposerControlLabel = "topRight" | "bottomLeft" | "bottomRight"
 
 export interface ComposerBorderControl {

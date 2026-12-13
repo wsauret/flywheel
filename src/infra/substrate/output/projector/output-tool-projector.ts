@@ -281,11 +281,10 @@ export class OutputToolProjector {
     // (a command that ran on in the background) patches the completed row
     // directly, resolved through the builder's id-to-index map rather than a
     // whole-array scan, and ends the live tail the row showed while it ran.
-    const index = this.builder.toolBlockIndex(toolUseId);
-    const block = index !== undefined ? this.builder.getBlocks()[index] : undefined;
-    if (index !== undefined && block?.kind === "tool" && block.status === "completed" && getToolDisplay(block.name).resultContentFromExecutionOutput) {
+    const block = this.builder.commandBlock(toolUseId);
+    if (block?.status === "completed" && getToolDisplay(block.name).resultContentFromExecutionOutput) {
       this.builder.clearToolTextSilently(toolUseId);
-      this.builder.completeTool(index, {
+      this.builder.patchCommand(toolUseId, {
         content: settled.output,
         ...(settled.mutationEvidence ? { mutationEvidence: mutationEvidenceSummaryDisplayPaths(settled.mutationEvidence, block.executionCwd ?? this.executionCwd) } : {}),
       });

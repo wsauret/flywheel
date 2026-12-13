@@ -188,12 +188,19 @@ describe("spinner status", () => {
       { activity: null, agentState: "idle" as const, waitingOnBackgroundWork: true },
     ]) {
       const deps = createDeps({ ...state, activeBackgroundCommands: [command] })
+      const [lines, setLines] = createSignal(3)
+      deps.source.unreadWatchLines = lines
       const { spinner, dispose } = withRoot((innerDispose) => ({ spinner: createSpinnerStatus(deps), dispose: innerDispose }))
       expect(segmentTexts(spinner.status()!)).toContain("1 background process")
+      expect(spinner.status()?.segments[0]).toMatchObject({ action: "watch", text: "Watch · 3 new lines" })
 
       deps.setActiveBackgroundCommands([])
+      setLines(1)
       await flush()
       expect(spinner.status()?.segments.some((segment) => segment.text.includes("background process")) ?? false).toBe(false)
+      expect(spinner.status()?.segments[0]).toMatchObject({ action: "watch", text: "Watch · 1 new line" })
+      setLines(0)
+      expect(spinner.status()?.segments.some((segment) => segment.action === "watch") ?? false).toBe(false)
       dispose()
     }
   })

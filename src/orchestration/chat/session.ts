@@ -3,7 +3,7 @@ import { chatInputText, type ChatInputLike } from "../../infra/substrate/events/
 import { createEmit, type Unsubscribe } from "../../infra/substrate/events/event-bus.js"
 import { Log } from "../../infra/diagnostics/log.js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
-import type { AnyBlock, ConnectionState } from "../../infra/substrate/events/output-blocks.js"
+import type { AnyBlock, ConnectionState, WatchCommandSeed } from "../../infra/substrate/events/output-blocks.js"
 import type { RuntimeEvent } from "../../infra/substrate/runtime-facts/runtime-event-types.js"
 import { nestedFactProjectionEvents } from "../../infra/substrate/output/nested-fact-projection.js"
 import { hydrateToolContentFact } from "../../infra/substrate/store/tool-content-hydration.js"
@@ -305,7 +305,7 @@ export function createChatSession(callbacks: ChatCallbacks, deps: ChatSessionDep
     hold: () => inSession(() => lifecycle.hold()),
     capabilities: () => inSession(() => lifecycle.capabilities()),
     setShown: (shown) => inSession(() => { lifecycle.setShown(shown) }),
-    seedDisplayBlocks: (blocks: readonly AnyBlock[], sequenceStart: number) => inSession(() => session.seedBlocks(blocks, sequenceStart)),
+    seedDisplayBlocks: (blocks: readonly AnyBlock[], sequenceStart: number, watchCommands?: WatchCommandSeed) => inSession(() => session.seedBlocks(blocks, sequenceStart, watchCommands)),
     publishCommittedNotice: (notice) => inSession(() => { session.pushSystemMessage(notice.message, notice.timestamp, { id: notice.id }); session.flush() }),
     answerQuestion: (toolUseId, answers) => inSession(() => askUser.answerQuestion(toolUseId, answers)),
     cancelQuestion: (toolUseId) => inSession(() => askUser.cancelQuestion(toolUseId)),

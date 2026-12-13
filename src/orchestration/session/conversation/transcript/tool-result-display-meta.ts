@@ -1,5 +1,6 @@
 import type { MutationEvidence } from "../../../../infra/substrate/file-mutations/mutation-evidence.js"
-import type { AgentFailureDisplay } from "../../../../infra/substrate/events/output-blocks.js"
+import type { AgentFailureDisplay, AnyBlock, SystemWatch, WatchCommand } from "../../../../infra/substrate/events/output-blocks.js"
+import { advanceWatchCommand } from "../../../../infra/substrate/output/projector/structured-output-state.js"
 import type { ToolResultAction } from "../../../../infra/substrate/events/tool-result-action.js"
 import type { ToolOutcome } from "../../../../infra/substrate/runtime-facts/tool-outcome.js"
 
@@ -33,4 +34,45 @@ export interface ToolResultDisplayMeta {
   /** When the background command the call started ended, from its settled
    *  background index record. */
   readonly endedAt?: number
+  readonly watchCommand?: WatchCommand
+}
+
+/** The conversation owns deliveries, the command facts own identities. Fold
+ *  deliveries as entries arrive, then join only calls on the selected branch.
+ *  A page can read either side without reading the other. */
+export class WatchDeliveries {
+  private readonly progress = new Map<string, WatchCommand>()
+  private readonly counts = new Map<string, number>()
+
+  add(id: string, watch: SystemWatch, message: string): void {
+    const { processId } = watch
+    const next = advanceWatchCommand(this.progress.get(processId) ?? { processId, lineCount: 0 }, watch, message)
+    this.progress.set(processId, next)
+    this.counts.set(id, next.lineCount)
+  }
+
+  snapshot(records: ReadonlyMap<string, WatchCommand>, hasCall: (id: string) => boolean) {
+    const commands = new Map<string, WatchCommand>()
+    const calls = new Map<string, string>()
+    const pending: string[] = []
+    for (const [id, record] of records) {
+      if (!hasCall(id)) continue
+      calls.set(record.processId, id)
+      const delivery = this.progress.get(record.processId)
+      commands.set(id, { ...record, ...delivery })
+      if (delivery?.outcome === undefined) pending.push(id)
+    }
+    const decorate = (block: AnyBlock): AnyBlock => {
+      if (block.kind === "tool") {
+        const watchCommand = commands.get(block.id)
+        if (watchCommand) return { ...block, watchCommand }
+      }
+      if (block.kind === "system" && block.watch) {
+        const toolUseId = calls.get(block.watch.processId)
+        if (toolUseId) return { ...block, watch: { ...block.watch, toolUseId, lineCount: this.counts.get(block.id) } }
+      }
+      return block
+    }
+    return { pending, decorate }
+  }
 }

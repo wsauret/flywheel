@@ -1,7 +1,7 @@
 import type { BackoffOptions } from "../../../../infra/timing/backoff.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { isAgentInFlight } from "../../../../infra/substrate/events/output-blocks.js"
-import { blockEntryKeys, blockIdentity } from "../../../transcript/block-identity.js"
+import { blockIdentity } from "../../../transcript/block-identity.js"
 import { buildBlockIndex, applyOutputDelta, foldAgentGroupBlock, rewritesSlotsOnly, outputDeltaRejectionEvidence, type MutableOutputView, type OutputDeltaRejection } from "./transcript-delta.js"
 import type { FrontendOutputBlock } from "../../../runtime/app-service-types.js"
 import { isOutputPayload, outputCursor, type OutputDelta } from "../../../transcript/output-protocol-types.js"
@@ -9,7 +9,7 @@ import type { OutputRangeAnchor, TranscriptUnavailable } from "../../../transcri
 import { cursorKey, type RuntimePosition } from "../../../runtime/runtime-ui-protocol-types.js"
 import { createCursorIntake, isLaneBreak, type CursorIntake } from "../../runtime/cursor-intake.js"
 import type { RuntimeConnection } from "../../runtime/connection.js"
-import { bodyId, boundedWindow, coversResidentSpan, detachedDelta, detachedWindowFromRead, EMPTY_TRANSCRIPT_VIEW, showsNothingOfOutput, historicalThrough, pageSplice, protectedCut, readerAccepts, recoveryAnchor, retainPayloads, rewrittenWindow, unchangedOwner, foldHydratedGroups, totalAfterDelta, transcriptRangeRequest, unheldUserMessages, windowFromRead, type ReadWindow } from "./transcript-store-paging.js"
+import { bodyId, boundedWindow, coversResidentSpan, detachedDelta, detachedWindowFromRead, EMPTY_TRANSCRIPT_VIEW, showsNothingOfOutput, historicalThrough, holding, notifyWatchLines, pageSplice, protectedCut, readerAccepts, recoveryAnchor, retainPayloads, rewrittenWindow, unchangedOwner, foldHydratedGroups, totalAfterDelta, transcriptRangeRequest, unheldUserMessages, windowFromRead, type ReadWindow, type WatchLineListener } from "./transcript-store-paging.js"
 import type { BlockReplacement, TranscriptReader, TranscriptStatus, TranscriptView } from "./transcript-view.js"
 import { readTranscriptGroupChildren } from "./transcript-group-children.js"
 import { createEmptyRenderEpisodes } from "./transcript-empty-render.js"
@@ -134,6 +134,9 @@ export interface TranscriptStore {
 }
 
 export interface TranscriptStoreOptions {
+  /** Live watch delivery, including outside a detached window. Reads never
+   *  announce historical lines. The count is cumulative for this command. */
+  readonly onWatchLines?: WatchLineListener
   /** Read the client's visible identities before choosing residency or recovery.
    * The client owns this input; the store owns the resulting contiguous window. */
   readonly reader?: () => TranscriptReader | undefined
@@ -170,12 +173,6 @@ const DEFAULT_PAGE_BYTES = 512 * 1024
 const DEFAULT_MAX_RESIDENT_BLOCKS = 600
 const DEFAULT_RECOVERY_BACKOFF: BackoffOptions = { baseMs: 250, maxMs: 4_000, factor: 2 }
 const DEFAULT_RECOVERY_MAX_ATTEMPTS = 4
-
-/** The identity of the block among `blocks` that a chat entry produced. */
-function holding(blocks: readonly FrontendOutputBlock[], entryId: string): string | undefined {
-  const block = blocks.find((candidate) => blockEntryKeys(blockIdentity(candidate)).includes(entryId))
-  return block === undefined ? undefined : blockIdentity(block)
-}
 
 export function createTranscriptStore(options: TranscriptStoreOptions): TranscriptStore {
   const mutationEvidence = createMutationEvidenceReader(options)
@@ -319,6 +316,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
   }
 
   function applyDelta(input: OutputDelta, position: RuntimePosition, previousPosition: RuntimePosition): void {
+    if (options.onWatchLines) notifyWatchLines(input, view.totalBlocks, options.onWatchLines)
     let delta = input
     const visibleMessageCount = delta.visibleMessageCount ?? view.visibleMessageCount
     const streamingOutputChars = delta.streamingOutputChars ?? view.streamingOutputChars

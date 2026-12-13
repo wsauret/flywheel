@@ -89,6 +89,7 @@ export interface ComposerProps {
   onClose: () => void
   onNextTab: () => void
   onOpenBackground: () => void
+  onRevealWatch?: () => void
   /** The border's `ctrl+r resume` hint, shown while the session admits Resume and no turn runs. */
   onResume: () => void
   captureFocus: Accessor<boolean>

@@ -116,6 +116,7 @@ type ShellCommands = ReturnType<typeof createShellCommands>
 /** The prompt area: the runtime fault notice, the module strips, and the
  *  composer with its border. */
 export function ShellComposer(props: {
+  readonly navigateToProcess: (entryId: string) => void
   readonly composer: ShellComposerCore
   readonly commands: ShellCommands
   readonly places: ShellPlaces
@@ -200,6 +201,10 @@ export function ShellComposer(props: {
         onClose={commands.promptBarActions.closeTab}
         onNextTab={commands.promptBarActions.nextTab}
         onOpenBackground={modals.openBackgroundModal}
+        onRevealWatch={() => {
+          const watch = signals.outputTranscript().unreadWatch?.()
+          if (watch) props.navigateToProcess(watch.toolUseId)
+        }}
         onResume={composer.sessionControls.resume}
         captureFocus={props.captureFocus}
       />

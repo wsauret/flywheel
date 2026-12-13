@@ -221,6 +221,7 @@ function ShellLayout(props: FlywheelShellProps) {
               localSubmissions={composer.submissions.pending(id)}
               layoutSlot={transcriptLayout(id)}
               transcript={signals.outputTranscript()} running={signals.agentState() === "active"}
+              covered={overlay.isOpen()}
               showThinking={signals.display.showThinking}
               streamingToolText={signals.streamingToolText()}
               diffColors={() => signals.display.diffColors} command={outputCommand()}
@@ -246,7 +247,7 @@ function ShellLayout(props: FlywheelShellProps) {
         </Show>
 
       </box>
-      <ShellComposer composer={composer} commands={commands} places={places} overlays={overlays} runtimeFault={runtimeFault} captureFocus={() => showPrompt() && !findBar.focused()} clipboard={clipboard} />
+      <ShellComposer composer={composer} commands={commands} places={places} overlays={overlays} runtimeFault={runtimeFault} captureFocus={() => showPrompt() && !findBar.focused()} clipboard={clipboard} navigateToProcess={navigateToProcess} />
       <ToastDisplay headerHeight={showPrompt() ? 3 : 0} />
     </box>
     <OverlayHost clipboard={clipboard} />

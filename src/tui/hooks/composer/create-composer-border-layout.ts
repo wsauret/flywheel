@@ -83,8 +83,13 @@ export function createComposerBorderLayout(deps: ComposerBorderLayoutDeps): Comp
     const foreground = signals.foregroundId()
     return signals.needsYou().rows.filter((row) => row.sessionId !== foreground).length
   })
+  const watch = createMemo(() => {
+    const unread = signals.outputTranscript().unreadWatch?.()
+    return unread ? { lines: unread.newLines, processes: signals.activeBackgroundCommands().length } : undefined
+  })
   const layout = createMemo(() => computeComposerBorderLayout({
     terminalWidth: deps.terminalWidth(),
+    watch: watch(),
     modelLabel: signals.activeModelLabel(),
     update: updateStatus.current(),
     composerStatus: deps.composerStatus?.() ?? [],

@@ -1,5 +1,5 @@
 import { Log } from "../../../diagnostics/log.js";
-import type { AnyBlock, StreamPhase, ToolStreamingText, UserMessageBlock } from "../../events/output-blocks.js";
+import type { AnyBlock, StreamPhase, ToolStreamingText, UserMessageBlock, WatchCommandSeed } from "../../events/output-blocks.js";
 import type { OutputChangeBatch } from "../output-block-delta.js";
 import type { OutputProjectionEvent, SettledAssistantContent } from "../output-projection-events.js";
 import { OutputToolProjector } from "./output-tool-projector.js";
@@ -136,11 +136,14 @@ export class OutputProjector {
         this.tools.abandonToolInputs();
         return;
       case "tool-execution-output":
-        if (event.parentToolUseId) return;
+        if (event.parentToolUseId && !this.isWatchChild(event.toolUseId)) return;
         this.tools.handleToolExecutionOutput(event.toolUseId, event.output);
         return;
       case "tool-execution-output-recorded":
-        if (!event.parentToolUseId) this.tools.handleToolExecutionOutputRecorded(event.toolUseId, event);
+        if (!event.parentToolUseId || this.isWatchChild(event.toolUseId)) this.tools.handleToolExecutionOutputRecorded(event.toolUseId, event);
+        return;
+      case "watch-command":
+        this.builder.recordWatch(event.record);
         return;
       case "tool-work-ended":
         this.tools.handleToolWorkEnded(event.toolUseId, event.endedAt);
@@ -201,6 +204,12 @@ export class OutputProjector {
       default:
         assertNever(event);
     }
+  }
+
+  /** A Code child has its own tool row. A subagent's calls do not. */
+  private isWatchChild(id: string): boolean {
+    const block = this.builder.commandBlock(id);
+    return block?.runCategoryOverride === "execute" && block.watchCommand !== undefined;
   }
 
   private handleToolResult(event: Extract<OutputProjectionEvent, { type: "tool-result" }>): void {
@@ -285,8 +294,8 @@ export class OutputProjector {
 
   /** Seeds the session's output window; its first block sits at absolute
    *  index `sequenceStart`, and every change is minted from there. */
-  seedBlocks(prior: readonly AnyBlock[], sequenceStart: number): void {
-    this.builder.seedBlocks(prior, sequenceStart);
+  seedBlocks(prior: readonly AnyBlock[], sequenceStart: number, watchCommands?: WatchCommandSeed): void {
+    this.builder.seedBlocks(prior, sequenceStart, watchCommands);
     this.tools.seedAgentBlocks(prior);
   }
 
@@ -313,7 +322,12 @@ export class OutputProjector {
     if (finalStatus === "completed") this.builder.closePendingAgentBlocks(timestamp);
     else if (finalStatus === "paused") this.builder.interruptPendingAgentBlocks(timestamp);
     else this.builder.interruptOpenAgentBlocks(timestamp);
-    this.builder.clearAllToolText();
+    // Watches span turns. The phase reset publishes the other removals.
+    for (const id of Object.keys(this.builder.streamingToolText)) {
+      const watch = this.builder.commandBlock(id)?.watchCommand;
+      if (watch && watch.outcome === undefined) continue;
+      this.builder.clearToolTextSilently(id);
+    }
     this.builder.resetPhase();
   }
 }

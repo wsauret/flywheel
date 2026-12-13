@@ -30,7 +30,7 @@ import type { SessionNotice } from "../../infra/substrate/events/session-notice.
 import type { MutationEvidence } from "../../infra/substrate/file-mutations/mutation-evidence.js"
 import type { ToolResultAction } from "../../infra/substrate/events/tool-result-action.js"
 import type { ToolAction } from "../../infra/definitions/workflow/workflow-types.js"
-import type { AgentFailureDisplay, ContainerKind, DegradedBlock, DiffOmission, MessageSender, ProvisionalDiff, PausedBy, SystemWatch, ToolPresentation, WorkflowCard } from "../../infra/substrate/events/output-blocks.js"
+import type { AgentFailureDisplay, ContainerKind, DegradedBlock, DiffOmission, MessageSender, ProvisionalDiff, PausedBy, SystemWatch, ToolPresentation, WatchCommand, WorkflowCard } from "../../infra/substrate/events/output-blocks.js"
 import type {
   EffortOptionRow,
   ModelAssignmentRow,
@@ -285,6 +285,7 @@ interface FrontendToolEntryBase {
    *  that ran on after its launch returned. Absent while that work runs and
    *  when no end was recorded. */
   readonly endedAt?: number
+  readonly watchCommand?: WatchCommand
   readonly resultAction?: ToolResultAction
   readonly fileChangeKind?: "create" | "replace" | "patch"
   /** The call's input declared that it edits project files: it presents as a

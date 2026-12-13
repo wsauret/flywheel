@@ -1,4 +1,5 @@
 import type { ModuleComposerStatus } from "../../../../protocol/protocol-module.js"
+import { watchStatusWidth } from "../../activity/spinner-status-animation.js"
 import { keyHintPlainText, sessionCountLabel, type KeyHintSpec } from "./key-hint-row-state.js"
 
 /** The border renderer pads a label with one space per side and shows it only
@@ -22,6 +23,7 @@ export function needsYouCountLabel(count: number): string | undefined {
 
 export interface ComposerBorderLayoutInput {
   terminalWidth: number
+  watch?: { readonly lines: number; readonly processes: number } | undefined
   modelLabel: string | undefined
   update: ComposerBorderUpdate | undefined
   composerStatus?: readonly ModuleComposerStatus[]
@@ -118,6 +120,11 @@ export function computeComposerBorderLayout(input: ComposerBorderLayoutInput): C
     { tab: false, verbs: false, sessions: false, resume: false, primary: false },
   ]
 
+  // The left and right labels need two corners, two rule cells and the
+  // right label's two padding cells. The left width includes its padding.
+  const hintWidth = input.watch
+    ? Math.max(0, input.terminalWidth - watchStatusWidth(input.watch.lines, input.watch.processes) - 6)
+    : contentWidth
   for (const level of levels) {
     const specs: KeyHintSpec[] = level.primary ? [...input.primaryHints] : []
     if (level.resume && resumeHint) specs.push(resumeHint)
@@ -126,7 +133,7 @@ export function computeComposerBorderLayout(input: ComposerBorderLayoutInput): C
     if (level.sessions && sessionsHint) specs.push(sessionsHint)
     for (const short of [false, true]) {
       const hints = specs.map((spec) => shownHint(spec, short))
-      if (keyHintPlainText(hints).length <= contentWidth) {
+      if (keyHintPlainText(hints).length <= hintWidth) {
         return {
           modelLabel,
           update,

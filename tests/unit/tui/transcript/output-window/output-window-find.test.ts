@@ -85,6 +85,22 @@ describe("OutputWindow find landing", () => {
     } finally { result.renderer.destroy() }
   })
 
+  it("lands a hidden watch event match on its command's disclosed output", async () => {
+    const watch = { processId: "p", lineCount: 1 }
+    const blocks: FrontendOutputBlock[] = [
+      { kind: "tool", id: "t", name: "bash", action: "shell_exec", status: "completed", timestamp: 1, presentation: { name: "Bash", detail: "tests" }, watchCommand: watch, content: "needle" },
+      textBlock("b", "done"),
+      { kind: "system", id: "n", timestamp: 2, message: "needle", watch: { ...watch, description: "tests", toolUseId: "t", kind: "event" } },
+    ]
+    const { result, theme, expandedToggles, land } = await renderFind(blocks, 12)
+    try {
+      land("system:n", 0)
+      for (let frame = 0; frame < 3; frame += 1) await result.renderOnce()
+      expect(expandedToggles).toContain("tool:t#output")
+      expect(result.captureSpans().lines.flatMap(line => line.spans).filter(span => span.bg.equals(theme.warning)).map(span => span.text)).toEqual(["needle"])
+    } finally { result.renderer.destroy() }
+  })
+
   it("scrolls to a match on a later line of a reply taller than the viewport", async () => {
     const lines = Array.from({ length: 120 }, (_, index) => `${index + 1}. line ${index + 1} needle`)
     const blocks = [textBlock("b0", "intro"), textBlock("b1", lines.join("\n")), textBlock("b2", "outro")]

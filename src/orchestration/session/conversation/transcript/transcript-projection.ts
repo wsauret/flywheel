@@ -286,10 +286,17 @@ export class SessionTranscriptProjection {
     if (this.history?.consistencyToken === consistencyToken) return
     this.slots = slots
     const indices = new Map(slots.map((slot, index) => [slot.id, index]))
+    const watches = builder.watchSnapshot(meta.watchCommands, indices)
+    const readBlock = (index: number) => {
+      const block = this.materialize(slots[index], meta, toolSummaries)
+      if (!meta.watchCommands.size) return block
+      return block instanceof Promise ? block.then(watches.decorate) : watches.decorate(block)
+    }
     const entries = indexEntries(slots.map((slot) => slot.id))
     const authoredUserIds = new Set(this.branch.flatMap((entry) => entry.kind === "message" && isAuthoredUserMessage(entry.message) ? [entry.id] : []))
     const openCalls = openTurnCallIds(this.branch)
     this.history = {
+      pendingWatchIds: watches.pending,
       blockCount: slots.length,
       visibleMessageCount: slots.reduce((count, slot) => count + (slot.base && isVisibleMessageBlock(slot.base) ? 1 : 0), 0),
       consistencyToken,
@@ -298,7 +305,7 @@ export class SessionTranscriptProjection {
       openCallIds: new Set(slots.flatMap((slot) => slot.base?.kind === "tool" && openCalls.has(rawToolUseId(slot.base.id)) ? [slot.base.id] : [])),
       indexOf: (id) => indices.get(id) ?? -1,
       indexOfEntry: (entryId) => entries.get(entryId) ?? -1,
-      readBlock: (index) => this.materialize(slots[index], meta, toolSummaries),
+      readBlock,
       groupChildren: async (id) => {
         const group = groups.get(id)
         if (!group) throw new Error(`Missing output group ${id}`)

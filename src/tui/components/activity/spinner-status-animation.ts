@@ -42,10 +42,20 @@ interface SegmentInputs {
   completedThinkingMs: number | null
 }
 
-function backgroundProcessSegments(count: number): MetadataSegment[] {
-  return count > 0
-    ? [{ text: `${count} background process${count === 1 ? "" : "es"}`, colored: false, action: "background" }]
-    : []
+function backgroundProcessSegments(count: number, lines = 0): MetadataSegment[] {
+  const segments: MetadataSegment[] = []
+  if (lines > 0) segments.push({ text: `Watch · ${lines} new ${lines === 1 ? "line" : "lines"}`, colored: false, action: "watch" })
+  if (count > 0) segments.push({ text: `${count} background process${count === 1 ? "" : "es"}`, colored: false, action: "background" })
+  return segments
+}
+
+/** Reserve the spinner, verb and both controls before fitting key hints. */
+export function watchStatusWidth(lines: number, processes: number): number {
+  const parts = statusLineParts({
+    verb: activityLabel(null), segments: backgroundProcessSegments(processes, lines),
+    indicator: "circle", intensity: 0, colorMode: "normal",
+  })
+  return 2 + parts.reduce((width, part) => width + part.text.length, 0)
 }
 
 function buildSegments(s: SegmentInputs): MetadataSegment[] {
@@ -88,6 +98,7 @@ interface BuildStatusInputs {
   terminalWidth: number
   compacting: boolean
   activeBackgroundProcessCount: number
+  unreadWatchLines?: number
   /** What a parked session waits on ("Waiting on parent"), which replaces
    *  the bare Waiting while the session waits on a reply. */
   waitingOn?: string | undefined
@@ -165,7 +176,7 @@ export function buildStatus(state: AnimationState, live: BuildStatusInputs): Spi
     return { verb: "Compacting", segments: [], colorMode: "normal", intensity: 0, indicator: "spinner" }
   }
 
-  const processSegments = backgroundProcessSegments(live.activeBackgroundProcessCount)
+  const processSegments = backgroundProcessSegments(live.activeBackgroundProcessCount, live.unreadWatchLines)
   if (state.backgroundWaitActive) {
     const verb = live.waitingOn ?? "Waiting"
     return { verb, segments: composeSegments(verb, processSegments, live.terminalWidth), colorMode: "normal", intensity: 0, indicator: "spinner" }
