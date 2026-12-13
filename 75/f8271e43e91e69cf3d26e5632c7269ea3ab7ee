@@ -1,0 +1,20 @@
+bench/ab-persona/tables/implementer.md
+  h_4b47e9e4a8b456 15,18,23,27-28,32-34,37,39,62-65,72,83-84,88-90,93,95-96,126,163,167,169,172,174,176-177,179,181,183,214,240,247-248,252-254,257,259
+src/orchestration/modules/development/benchmark/campaign/content-identity.ts
+  h_4b47e9e4a8b456 63,70-72,84,88
+src/orchestration/modules/development/benchmark/implement-task/implement-task.ts
+  h_4b47e9e4a8b456 231-233
+tests/unit/bench/implement-native-task.test.ts
+  h_4b47e9e4a8b456 11-38
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "75f8271e43e91e69cf3d26e5632c7269ea3ab7ee",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
