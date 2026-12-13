@@ -7,6 +7,7 @@ import type { ProviderRequestOptions } from "../../../../infra/providers/llm/acc
 import type { MeasuredUsageEntry, UsageEntry } from "../../../../infra/providers/llm/usage/usage-entry.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
 import type { ReasoningEffort } from "../../../../infra/providers/llm/models/models.js";
+import { clampReasoningEffort, supportsAdaptiveEffort } from "../../../../infra/providers/llm/models/model-compat.js";
 import { durationMs } from "../../../../infra/diagnostics/operation-log.js";
 import { probeLoopUnit } from "../../../../infra/diagnostics/event-loop-lag.js";
 import { summarizeProviderError, type ProviderErrorDiagnostic } from "../../../../infra/providers/llm/errors/provider-error-diagnostic.js";
@@ -140,11 +141,17 @@ function canonicalizeToolEvent(input: AssistantAttemptInput, event: ProviderStre
  *  (`LLMClient.anticipate`). */
 export function attemptRequest(candidate: Readonly<{ attempt: ServingAttempt; prepared: import("../../llm/types.js").PreparedServingRequest; repetitionGuard?: RepetitionGuard }>, input: AssistantAttemptInput, signal: AbortSignal | undefined): StreamOptions {
   const outputTokenLimit = candidate.prepared.outputTokenLimit ?? candidate.attempt.outputLimit;
+  let reasoningEffort: ReasoningEffort | undefined = candidate.repetitionGuard === "reasoning_off" ? "off" : input.reasoningEffort;
+  if (reasoningEffort === "adaptive") {
+    const { accessProvider, candidateAttribution, model } = candidate.attempt;
+    const supported = supportsAdaptiveEffort(accessProvider, candidateAttribution?.wireModelId ?? model);
+    reasoningEffort = clampReasoningEffort(reasoningEffort, candidateAttribution?.resolvedModelMetadata ?? null, ["high"], supported);
+  }
   return {
     messages: input.messages,
     tools: candidate.prepared.tools,
     systemPrompt: candidate.prepared.systemPrompt,
-    reasoningEffort: candidate.repetitionGuard === "reasoning_off" ? "off" : input.reasoningEffort,
+    reasoningEffort,
     toolChoice: input.toolChoice,
     signal,
     cacheRetention: candidate.prepared.cacheRetention,

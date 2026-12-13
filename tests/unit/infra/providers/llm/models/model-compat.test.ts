@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import type { ModelInfo } from "../../../../../../src/infra/providers/llm/models/models.js";
-import { anthropicThinkingMode, clampReasoningEffort, familySettings, inheritsPerTurnEffort, supportsAdaptiveThinking, supportsPerTurnEffort, supportsReasoningOff, supportsThinkingDisable } from "../../../../../../src/infra/providers/llm/models/model-compat.js";
+import { anthropicThinkingMode, clampReasoningEffort, effortOptionsForMetadata, familySettings, inheritsPerTurnEffort, selectableEfforts, supportsAdaptiveThinking, supportsPerTurnEffort, supportsReasoningOff, supportsThinkingDisable } from "../../../../../../src/infra/providers/llm/models/model-compat.js";
 
 const baseModelInfo = {
   provider: "anthropic",
@@ -103,6 +103,27 @@ describe("per-model settings of an unknown Claude version", () => {
 });
 
 describe("clampReasoningEffort", () => {
+  it("offers Adaptive only on verified wire pairs and never as a fixed tier", () => {
+    const info = withEfforts(["none", "high", "ultra"]);
+    expect(effortOptionsForMetadata(info)).toEqual(["high", "ultra"]);
+    for (const id of ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna"]) {
+      expect(selectableEfforts(info, "chatgpt", id)).toEqual(["high", "ultra", "adaptive"]);
+    }
+    for (const id of ["gpt-6-3-astra", "gpt-6.3-astra-20261213", "gpt-6.4-astra", "gpt-6.1-terra", "gpt-5.6"]) {
+      expect(selectableEfforts(info, "chatgpt", id)).toEqual(["high", "ultra"]);
+    }
+    for (const provider of ["openrouter", "openai_api", undefined]) {
+      expect(selectableEfforts(info, provider, "gpt-6.3-astra")).toEqual(["high", "ultra"]);
+    }
+  });
+
+  it("uses high as the target for Adaptive unless the route supports it", () => {
+    const fallback = ["low", "medium", "high"] as const;
+    expect(clampReasoningEffort("adaptive", null, fallback)).toBe("high");
+    expect(clampReasoningEffort("adaptive", withEfforts(["medium", "xhigh"]), fallback)).toBe("xhigh");
+    expect(clampReasoningEffort("adaptive", null, fallback, true)).toBe("adaptive");
+  });
+
   it("passes declared tiers through", () => {
     const info = withEfforts(["low", "medium", "high", "xhigh", "max"]);
     expect(clampReasoningEffort("max", info, ["low", "medium", "high"])).toBe("max");

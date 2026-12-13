@@ -122,6 +122,7 @@ describe("protocol package closure", () => {
         "infra/guards/record.ts",
         "infra/providers/canonical-name.ts",
         "infra/providers/llm/access/provider-options.ts",
+        "infra/providers/llm/models/reasoning-effort.ts",
         "infra/providers/llm/usage/subscription-usage.ts",
         "infra/providers/llm/usage/usage-entry.ts",
         "infra/providers/model-id.ts",

@@ -26,7 +26,9 @@ import { parseBriefRoleId, briefPersonaRoleId, briefRoleId } from "../../../prot
 import type { FlywheelConfig } from "../schema/schema.js";
 import { createRuntimeConfigOwner } from "../runtime-config-owner.js";
 import { configuredRoleAssignment, pruneStaleConfig, updateModelAssignments } from "../writer.js";
-import { clampReasoningEffort, effortOptionsForMetadata } from "../../../infra/providers/llm/models/model-compat.js";
+import { clampReasoningEffort, effortOptionsForMetadata, selectableEfforts } from "../../../infra/providers/llm/models/model-compat.js";
+import { EFFORT_VALUES } from "../../../infra/definitions/workflow/workflow-types.js";
+import { roleResolutionOptions } from "./model-selection.js";
 
 /** Clears the profile's assignment of each default role that `slots` names, so it resolves to its detected default.
  *  A role that `slots` does not name keeps its saved value. Each cleared role must still hold its `expected` entry,
@@ -57,7 +59,7 @@ export async function listModelAssignments(deps: ModelConfigDeps): Promise<Model
   await pruneStaleConfigSections(deps);
   const auth = await resolveAuth(deps);
   const { availableModels, modelInfos } = await resolveModelCatalogs({ ...deps, auth });
-  const options = tierOptions(deps, modelInfos);
+  const options = roleResolutionOptions(deps, modelInfos);
   const slots = deps.slots ?? defaultRoleSlots();
   const requestedRoles = selectionRoleIds(slots, deps.agentPersonas);
   const roles = await assignmentRoles(deps, availableModels, options, requestedRoles);
@@ -98,7 +100,7 @@ export async function listModelAssignments(deps: ModelConfigDeps): Promise<Model
 export async function resolveModelAssignment(slot: ModelSelectionSlot, deps: ModelConfigDeps): Promise<ResolvedRole | undefined> {
   const auth = await resolveAuth(deps);
   const { availableModels, modelInfos } = await resolveModelCatalogs({ ...deps, auth });
-  const roles = await assignmentRoles(deps, availableModels, tierOptions(deps, modelInfos), selectionRoleIds([slot], deps.agentPersonas));
+  const roles = await assignmentRoles(deps, availableModels, roleResolutionOptions(deps, modelInfos), selectionRoleIds([slot], deps.agentPersonas));
   return roles.size === 0 ? undefined : resolveSlotRole(slot, roles, deps.agentPersonas);
 }
 
@@ -137,7 +139,7 @@ export async function listModelOptionsForSlot(
 ): Promise<ModelOptionRow[]> {
   const auth = await resolveAuth(deps);
   const { availableModels, modelInfos } = await resolveModelCatalogs({ ...deps, auth });
-  const options = tierOptions(deps, modelInfos);
+  const options = roleResolutionOptions(deps, modelInfos);
   const requestedRoles = selectionRoleIds([slot], deps.agentPersonas);
   const roles = await assignmentRoles(deps, availableModels, options, requestedRoles);
   if (roles.size === 0) return [];
@@ -166,7 +168,7 @@ export async function listModelOptionsForSlot(
     if (!family) continue;
     const selectedRoute = selectedRoutes?.get(model);
     if (selectedRoute?.reason !== undefined) continue;
-    const efforts = effortOptionsForMetadata(selectedRoute?.metadata);
+    const efforts = selectableEfforts(selectedRoute?.metadata, selectedRoute?.providerId, selectedRoute?.wireModelId ?? model);
     const isCurrentModel = sameModelId(current.model, model);
     rows.push({
       slot,
@@ -256,7 +258,7 @@ export async function listEffortOptionsForSlot(
 ): Promise<EffortOptionRow[]> {
   const auth = await resolveAuth(deps);
   const { availableModels, modelInfos } = await resolveModelCatalogs({ ...deps, auth });
-  const options = tierOptions(deps, modelInfos);
+  const options = roleResolutionOptions(deps, modelInfos);
   const requestedRoles = selectionRoleIds([slot], deps.agentPersonas);
   if (model === null) requestedRoles.add("workflow-agent");
   const roles = await assignmentRoles(deps, availableModels, options, requestedRoles);
@@ -277,16 +279,22 @@ export async function listEffortOptionsForSlot(
       slot,
       effort: null,
       // A record seat inherits from whichever seat serves it, which can be its persona.
-      label: `Inherit ${slotLabel(roleSlot(selector?.definitionId !== undefined ? inherited.roleId : parentId ?? inheritedRoleId))}: ${inherited.effort}`,
+      label: `Inherit ${slotLabel(roleSlot(selector?.definitionId !== undefined ? inherited.roleId : parentId ?? inheritedRoleId))}: ${effortLabel(inherited.effort)}`,
       selectable: true,
       current: !raw.effort,
       inherit: true,
     });
   }
-  const selectedRoute = deps.selectedModelRoutes?.get(normalizeSelectableModelId(effectiveModel));
-  const efforts = effortOptionsForMetadata(selectedRoute?.reason === undefined ? selectedRoute?.metadata : undefined);
-  for (const effort of efforts) rows.push({ slot, effort, label: effort, selectable: true, current: resolved.effort === effort });
+  const route = deps.selectedModelRoutes?.get(normalizeSelectableModelId(effectiveModel));
+  const efforts = route?.reason === undefined
+    ? selectableEfforts(route?.metadata, route?.providerId, route?.wireModelId ?? effectiveModel)
+    : effortOptionsForMetadata(undefined);
+  for (const effort of efforts) rows.push({ slot, effort, label: effortLabel(effort), selectable: true, current: resolved.effort === effort });
   return rows;
+}
+
+function effortLabel(effort: string): string {
+  return effort === "adaptive" ? "Adaptive (experimental)" : effort;
 }
 
 /** The roles that the selections of `slots` read, as `resolveSlotRole` walks them. */
@@ -317,14 +325,9 @@ function assignmentSettings(deps: ModelConfigDeps) {
   }])), deps.agentPersonas);
 }
 
-function assignmentRoles(deps: ModelConfigDeps, available: ReadonlyMap<ModelFamily, ReadonlySet<string>>, options: TierResolutionOptions, requested: ReadonlySet<string>) {
+function assignmentRoles(deps: ModelConfigDeps, available: ReadonlyMap<ModelFamily, ReadonlySet<string>>, options: RoleResolutionOptions, requested: ReadonlySet<string>) {
   const profile = profileRoleSettings(deps.config.profiles[deps.authProfileId?.() ?? ""]?.roles, deps.roleEnvironment);
   return previewSessionRoles(deps.sessionRoleAssignments ?? { defaults: {}, overrides: {} }, profile, available, options, requested, deps.agentPersonas);
-}
-
-/** Tier resolution reads the account snapshot the caller names. */
-function tierOptions(deps: ModelConfigDeps, modelInfos: TierResolutionOptions["modelInfos"] = deps.modelInfos): RoleResolutionOptions {
-  return { userDataRoot: deps.userDataRoot, modelInfos, roleEnvironment: deps.roleEnvironment, ...(deps.includedModels === undefined ? {} : { includedModels: deps.includedModels }) };
 }
 
 async function resolveAuth(deps: ModelConfigDeps): Promise<AuthContext> {
@@ -463,13 +466,13 @@ function optionKey(row: Pick<FamilyOptionRow, "family" | "model">): string {
 
 /** A recorded effort as a picker names it; an effort that no picker names reads as medium. */
 export function coerceEffort(effort: string | undefined): ModelSelectionEffort {
-  if (effort === "low" || effort === "medium" || effort === "high" || effort === "xhigh" || effort === "max" || effort === "ultra") return effort;
-  return "medium";
+  return EFFORT_VALUES.find((value) => value === effort) ?? "medium";
 }
 
 function effectiveOptionEffort(
   efforts: readonly ModelSelectionEffort[],
   preferred: string | undefined,
 ): ModelSelectionEffort {
-  return clampReasoningEffort(coerceEffort(preferred), { reasoningEfforts: efforts }, ["low", "medium", "high"]);
+  const reasoningEfforts = efforts.filter((effort) => effort !== "adaptive");
+  return clampReasoningEffort(coerceEffort(preferred), { reasoningEfforts }, ["low", "medium", "high"], efforts.includes("adaptive"));
 }

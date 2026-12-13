@@ -91,7 +91,7 @@ export function clearTierCache(authDirectory?: string): void {
 
 /** Starts one role-resolution operation whose family catalog builds are shared
  * across every role in that operation. Process-wide caching remains unchanged. */
-export function beginTierResolutionOperation(options: TierResolutionOptions): TierResolutionOptions {
+export function beginTierResolutionOperation<Options extends TierResolutionOptions>(options: Options): Options {
   return { ...options, [operationFamilyCatalogCache]: new Map() };
 }
 

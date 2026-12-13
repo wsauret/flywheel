@@ -156,6 +156,7 @@ export function staleTask(cell: CellLine, campaign: CampaignRecords, corpus: Ran
 export function cellStanding(cell: CellLine, campaign: CampaignRecords, corpus: RankingCorpus | undefined, judge: RecordJudge, version: string): StaleCell | CellPlace {
   const { model, effort } = cell;
   if (model === undefined || effort === undefined) return { reason: "no pinned model" };
+  if (effort === "adaptive") return { reason: "Adaptive is experimental and cannot be a role default" };
   const task = corpus?.tasks.find(({ id }) => id === cell.task);
   if (!corpus || !task) return { reason: "task removed from corpus" };
   const changed = taskChange(campaign, cell, task);

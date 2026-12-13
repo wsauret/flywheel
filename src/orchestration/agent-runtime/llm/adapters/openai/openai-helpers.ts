@@ -12,7 +12,7 @@ import { ChatGptAdapterApiError } from "../../chatgpt-adapter-error.js";
 import { ChatGptAdapterTransportError } from "./chatgpt-adapter/types.js";
 import { classifyQuotaError, ContentRefusedError, ContextLengthExceededError, LlmStreamError, OutputLengthExceededError, ProviderRequestValidationError, QUOTA_CODES, QuotaCoordinationError, QuotaExhaustedError } from "../../errors.js";
 import type { CompletedStopReason } from "../../../../../infra/providers/llm/conversation/messages.js";
-import { clampReasoningEffort, openAIReasoningEffort, type ReasoningEffortTier, supportsReasoningOff } from "../../../../../infra/providers/llm/models/model-compat.js";
+import { clampReasoningEffort, openAIReasoningEffort, type ReasoningEffortTier, supportsAdaptiveEffort, supportsReasoningOff } from "../../../../../infra/providers/llm/models/model-compat.js";
 import { applyOpenAIResponsesOptions, openAIReasoningSummary } from "./openai-options.js";
 import { clampOpenAIPromptCacheKey } from "./openai-prompt-cache.js";
 import { cacheWriteTokens } from "./openai-usage-normalization.js";
@@ -160,13 +160,17 @@ const OPENAI_EFFORT_FALLBACK = ["low", "medium", "high", "xhigh"] as const satis
 /** The Responses wire effort of `effort` on the model of `info`, or undefined when the request sends no `reasoning`.
  *  K1: "off" means the user disabled reasoning. Models that declare "none" in their models.dev `reasoning_options`
  *  get `effort: "none"` sent explicitly so gpt-5.1+ don't fall through to their default reasoning level; everything
- *  else omits the `reasoning` param. Every other effort is clamped to the model's declared tiers: gpt-5.1 declares no
+ *  else omits the `reasoning` param. Adaptive sends "disabled" only on verified routes. Fixed efforts use declared tiers: gpt-5.1 declares no
  *  xhigh and gets "high"; newer tiers can declare "max". */
-export function openAIWireReasoningEffort(effort: ReasoningEffort, info: ModelInfo): NonNullable<OpenAIReasoningEffort> | undefined {
+export function openAIWireReasoningEffort(effort: ReasoningEffort, info: ModelInfo, supportsAdaptive = false): NonNullable<OpenAIReasoningEffort> | undefined {
   if (effort === "off") return supportsReasoningOff(info) ? "none" : undefined;
-  // SAFETY: models.dev declares provider wire tiers that can lead the SDK union.
-  // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: models.dev provider tiers lead the narrower SDK wire union
-  return (openAIReasoningEffort(effort, info) ?? clampReasoningEffort(effort, info, OPENAI_EFFORT_FALLBACK)) as NonNullable<OpenAIReasoningEffort>;
+  const effective = effort === "adaptive" ? clampReasoningEffort(effort, info, OPENAI_EFFORT_FALLBACK, supportsAdaptive) : effort;
+  const wire = effective === "adaptive"
+    ? "disabled"
+    : openAIReasoningEffort(effective, info) ?? clampReasoningEffort(effective, info, OPENAI_EFFORT_FALLBACK);
+  // SAFETY: verified Adaptive and models.dev wire tiers can lead the SDK union.
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: provider efforts lead the narrower SDK wire union
+  return wire as NonNullable<OpenAIReasoningEffort>;
 }
 
 /** The reasoning fields of a request at the request-level `effort` whose input runs at `current`. An appended update
@@ -177,11 +181,13 @@ function buildReasoningParams(
   current: ReasoningEffort,
   info: ModelInfo,
   providerOptions: StreamOptions["providerOptions"],
+  supportsAdaptive: boolean,
 ): ReasoningParams {
-  const wireEffort = openAIWireReasoningEffort(effort, info);
+  const wireEffort = openAIWireReasoningEffort(effort, info, supportsAdaptive);
   if (wireEffort === undefined) return {};
-  const reasons = (requested: ReasoningEffort) => (openAIWireReasoningEffort(requested, info) ?? "none") !== "none";
-  if (!reasons(effort) && !reasons(current)) return { reasoning: { effort: wireEffort } };
+  if (wireEffort === "none" && (openAIWireReasoningEffort(current, info, supportsAdaptive) ?? "none") === "none") {
+    return { reasoning: { effort: wireEffort } };
+  }
   const summary = openAIReasoningSummary(providerOptions);
   return {
     reasoning: {
@@ -219,7 +225,7 @@ export function buildOpenAIParams(
     stream: true,
   };
   if (info.reasoning) {
-    const reasoning = buildReasoningParams(effort, options.reasoningEffort ?? effort, info, options.providerOptions);
+    const reasoning = buildReasoningParams(effort, options.reasoningEffort ?? effort, info, options.providerOptions, supportsAdaptiveEffort(accessProvider, model));
     if (reasoning.reasoning) params.reasoning = reasoning.reasoning;
     if (reasoning.include) params.include = reasoning.include;
     if (isChatGPT) params.include = ["reasoning.encrypted_content"];

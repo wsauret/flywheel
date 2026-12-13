@@ -13,7 +13,7 @@ import type { AdmittedFailoverPlan, AccessProviderModelEligibility, AccessProvid
 import type { ProviderConnection } from "../../../infra/providers/auth/auth-context.js";
 import type { ModelInfo } from "../../../infra/providers/llm/models/models.js";
 import { EFFORT_VALUES } from "../../../infra/definitions/workflow/workflow-types.js";
-import { clampReasoningEffort, newestLaterModelVersion } from "../../../infra/providers/llm/models/model-compat.js";
+import { clampReasoningEffort, newestLaterModelVersion, supportsAdaptiveEffort } from "../../../infra/providers/llm/models/model-compat.js";
 import { parseBriefRoleId, briefPersonaRoleId } from "../../../protocol/auth/brief-role-id.js";
 import { beginTierResolutionOperation, modelPriceTier, resolveModelForTierAcrossFamilies, type TierResolutionOptions } from "./model-tiers.js";
 import { modelTierForReference } from "../../../protocol/auth/model-tier-reference.js";
@@ -29,6 +29,7 @@ type ProfileRoles = FlywheelConfig["profiles"][string]["roles"];
 
 export interface RoleResolutionOptions extends TierResolutionOptions {
   readonly roleEnvironment?: Parameters<typeof profileRoleSettings>[1];
+  readonly supportsAdaptive?: (model: string) => boolean;
 }
 
 function canonicalizeRoleKeys(record: ProfileRoles): ProfileRoles {
@@ -164,7 +165,13 @@ function buildRoleCatalog(
     if (metadata) modelInfos.set(plan.model, metadata);
     if (plan.candidateAttributions.some(({ candidate }) => candidate.spendMode === "included")) includedModels.add(plan.model);
   }
-  const options = beginTierResolutionOperation({ userDataRoot, modelInfos, includedModels });
+  const options = beginTierResolutionOperation({
+    userDataRoot, modelInfos, includedModels,
+    supportsAdaptive(model: string) {
+      const selected = plans.get(model)?.candidateAttributions[0];
+      return selected !== undefined && supportsAdaptiveEffort(selected.candidate.providerId, selected.wireModelId);
+    },
+  });
   const resolve = async (roleId: RoleId, setting: RoleSetting): Promise<CapturedRoleSelection> => {
     if (!hasModels(available)) {
       const saved = savedPreference(roleId, setting, new Set());
@@ -254,10 +261,13 @@ async function rolePreference(
 
 /** The resolved role of `selected`: a workflow's default effort wins, an authored effort applies when no model is saved, and the
  *  effort maps to the nearest one the model supports. */
-function finalizedRole(roleId: RoleId, configured: RoleSetting, selected: RolePreference, options: TierResolutionOptions): ResolvedRole {
+function finalizedRole(roleId: RoleId, configured: RoleSetting, selected: RolePreference, options: RoleResolutionOptions): ResolvedRole {
   const requestedEffort = configured.defaultEffort ?? (configured.model === undefined ? configured.effort ?? selected.effort : selected.effort);
   const canonicalEffort = EFFORT_VALUES.find((effort) => effort === requestedEffort);
-  const effort = canonicalEffort === undefined ? requestedEffort : clampReasoningEffort(canonicalEffort, options.modelInfos?.get(selected.model) ?? null, ["low", "medium", "high"]);
+  const effort = canonicalEffort === undefined ? requestedEffort : clampReasoningEffort(
+    canonicalEffort, options.modelInfos?.get(selected.model) ?? null, ["low", "medium", "high"],
+    canonicalEffort === "adaptive" && options.supportsAdaptive?.(selected.model) === true,
+  );
   const providerOptions = mergeProviderOptions(configured.provider_options);
   return { roleId, model: selected.model, effort, ...(providerOptions ? { providerOptions } : {}) };
 }
@@ -267,7 +277,7 @@ export async function resolveRoleFromModels(
   roleId: RoleId,
   configured: RoleSetting,
   available: ReadonlyMap<ModelFamily, ReadonlySet<string>> | undefined,
-  options: TierResolutionOptions,
+  options: RoleResolutionOptions,
 ): Promise<ResolvedRole | undefined> {
   if (!hasModels(available)) return undefined;
   return finalizedRole(roleId, configured, await rolePreference(roleId, configured, available, options), options);
@@ -303,7 +313,7 @@ export function registeredRoleIds(additionalRoleIds: Iterable<RoleId> = []): Rea
 export async function resolveRolesForProfile(
   configuredRolesRaw: ProfileRoles,
   availableModels: ReadonlyMap<ModelFamily, ReadonlySet<string>> | undefined,
-  options: TierResolutionOptions,
+  options: RoleResolutionOptions,
   additionalRoleIds: Iterable<RoleId> = [],
   onlyRoleIds?: ReadonlySet<RoleId>,
 ): Promise<ResolvedRoles> {

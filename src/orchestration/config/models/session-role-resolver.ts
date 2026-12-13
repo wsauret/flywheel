@@ -8,14 +8,16 @@ import type { ModelInfo, ModelsClient } from "../../../infra/providers/llm/model
 import type { PickerModelEligibility } from "./provider-model-eligibility.js"
 import type { ProviderRequestOptions } from "../../../infra/providers/llm/access/provider-options.js"
 import type { RoleAssignmentEntry, RoleAssignments, RoleAssignmentSnapshot, RoleSettingEntry, RoleSettings } from "../../session/metadata/schemas.js"
-import { registeredRoleIds, resolveRoleFromModels, type RoleSetting } from "./role-resolution.js"
-import { beginTierResolutionOperation, type TierResolutionOptions } from "./model-tiers.js"
+import { registeredRoleIds, resolveRoleFromModels, type RoleResolutionOptions, type RoleSetting } from "./role-resolution.js"
+import { beginTierResolutionOperation } from "./model-tiers.js"
+import type { ModelConfigDeps } from "./model-assignment-types.js"
 import type { AgentPersonaRoles } from "./role-selection.js"
 
 type MaterializeRoleSnapshotDeps = {
   readonly userDataRoot: string
   readonly availableModels: ReadonlyMap<ModelFamily, ReadonlySet<string>> | undefined
   readonly modelInfos?: Pick<ReadonlyMap<string, ModelInfo>, "get" | "keys">
+  readonly selectedModelRoutes?: ModelConfigDeps["selectedModelRoutes"]
   readonly modelsClient?: ModelsClient
   readonly personaRoleIds?: ReadonlySet<string>
 } & (
@@ -134,7 +136,7 @@ export async function ensureSessionRoleSnapshot(deps: {
  * Only `requestedRoleIds` resolve. A request resolves a brief seat only when a
  * setting names it, so a preview never generates one either: an unset seat
  * falls through to the next seat that its agent reads. */
-export function previewSessionRoles(snapshot: RoleAssignmentSnapshot, profileRoles: FlywheelConfig["profiles"][string]["roles"], available: ReadonlyMap<ModelFamily, ReadonlySet<string>>, options: TierResolutionOptions, requestedRoleIds: Iterable<string>, personas?: AgentPersonaRoles): Promise<ResolvedRoles> {
+export function previewSessionRoles(snapshot: RoleAssignmentSnapshot, profileRoles: FlywheelConfig["profiles"][string]["roles"], available: ReadonlyMap<ModelFamily, ReadonlySet<string>>, options: RoleResolutionOptions, requestedRoleIds: Iterable<string>, personas?: AgentPersonaRoles): Promise<ResolvedRoles> {
   const operation = beginTierResolutionOperation(options)
   const requested = new Set(requestedRoleIds)
   const generated = [...requested].filter((roleId) => parseBriefRoleId(roleId) === undefined)

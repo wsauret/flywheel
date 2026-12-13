@@ -302,17 +302,28 @@ describe("model modal rendering structure", () => {
     expect(text.chunks.filter((chunk) => chunk.text.includes("■"))).toHaveLength(2);
   });
 
-  test("model rows render all six reasoning cells and the Ultra label", () => {
-    const text = modelText({
+  test("model rows keep six fixed cells through Ultra and show Adaptive without a rank", () => {
+    const row: ModelOptionRow = {
       slot: roleSlot("chat"),
       model: "gpt-6-sol",
       label: "gpt-6-sol",
       selectable: true,
-      efforts: ["low", "medium", "high", "xhigh", "max", "ultra"],
+      efforts: ["low", "medium", "high", "xhigh", "max", "ultra", "adaptive"],
       effort: "ultra",
       providers: [],
-    }, false, theme, 52);
-    expect(styledTextContent(text)).toMatch(/■■■■■■\s+Ultra/);
+    };
+    const text = modelText(row, false, theme, 52);
+    expect(styledTextContent(text)).toMatch(/ ■■■■■■  Ultra/);
+
+    const adaptive = modelText(row, true, theme, 52, undefined, "adaptive");
+    expect(styledTextContent(adaptive)).toMatch(/^> gpt-6-sol\s+Adaptive \(experimental\)/);
+    expect(adaptive.chunks.find((chunk) => chunk.text.includes("Adaptive"))?.fg).toEqual(theme.primary);
+    const marked = modelText({ ...row, current: true, roleDefault: true }, true, theme, 52, { labelWidth: 40, markersWidth: 16 }, "adaptive");
+    expect(styledTextContent(marked)).toEndWith("Adaptive (exp) default current");
+    expect(displayWidth(styledTextContent(marked))).toBeLessThanOrEqual(52);
+    const compact = modelText({ ...row, effort: "adaptive" }, true, theme, 22);
+    expect(styledTextContent(compact)).toMatch(/^> gpt-6-sol\s+Adaptive$/);
+    expect(displayWidth(styledTextContent(compact))).toBeLessThanOrEqual(22);
   });
 
   test("tagged and untagged rows keep one meter column when long labels must truncate", () => {

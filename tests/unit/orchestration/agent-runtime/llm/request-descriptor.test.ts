@@ -242,6 +242,33 @@ describe("a change of effort inside a Responses conversation (ARCH-CONTEXT-041)"
   const inputOf = (prepared: ReturnType<typeof prepare>) => Array.isArray(prepared.params.input) ? prepared.params.input : [];
   const updates = (prepared: ReturnType<typeof prepare>) => inputOf(prepared).filter((item) => item.type === "configuration_update");
 
+  test("uses the serving route for Adaptive on the opening request, live updates and replay", () => {
+    const opening = [ask("q1"), answer("a1", "adaptive"), ask("q2")];
+    const changed = [...opening, answer("a2", "low"), ask("q3")];
+    const replay = [...changed, answer("a3", "adaptive"), ask("q4")];
+    expect(prepare([ask("q1")], "adaptive", "chatgpt", "gpt-6-luna").params.reasoning).toMatchObject({ effort: "disabled" });
+    expect(prepare(opening, "low").params.reasoning).toMatchObject({ effort: "disabled" });
+    const wireEfforts = (prepared: ReturnType<typeof prepare>): (string | null | undefined)[] => updates(prepared).map((item) => item.reasoning?.effort);
+    expect(wireEfforts(prepare(changed, "adaptive"))).toEqual(["low", "disabled"]);
+    expect(wireEfforts(prepare(replay, "high"))).toEqual(["low", "disabled", "high"]);
+
+    const fallback = prepare(replay, "adaptive", "openai_api");
+    expect(fallback.params.reasoning).toMatchObject({ effort: "high" });
+    expect(updates(fallback)).toEqual([update("low"), update("high")]);
+    const switched = prepare(opening, "adaptive", "chatgpt", "gpt-6.1-terra");
+    expect(switched.params.reasoning).toMatchObject({ effort: "high" });
+    expect(updates(switched)).toEqual([]);
+  });
+
+  test("sends a fixed effort through OpenRouter even without declared effort levels", async () => {
+    const body = await chatCompletionsRequestBody({
+      accessProvider: "openrouter", model: sol.id, wireModelId: `openai/${sol.id}`,
+      info: { ...info, id: sol.id, reasoning: true },
+      options: { ...directOptions, reasoningEffort: "adaptive" },
+    });
+    expect(body.reasoning).toEqual({ effort: "high" });
+  });
+
   test("keeps the opening effort on the request and appends the change after the history, at the same place on later requests", () => {
     const changed = prepare([ask("q1"), answer("a1", "high"), ask("q2")], "low");
     const later = prepare([ask("q1"), answer("a1", "high"), ask("q2"), answer("a2", "low"), ask("q3")], "low");

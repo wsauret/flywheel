@@ -121,6 +121,7 @@ describe("FLYWHEEL_ROLES", () => {
   });
 
   it("keeps the single-role variables over the table", () => {
+    expect(profileRoleSettings({}, { FLYWHEEL_CHAT_EFFORT: "adaptive" }).chat).toEqual({ effort: "adaptive" });
     const roles = profileRoleSettings({}, { FLYWHEEL_ROLES: JSON.stringify({ chat: { model: "claude-opus-5-5" } }), FLYWHEEL_CHAT_EFFORT: "low" });
     expect(roles.chat).toEqual({ model: "claude-opus-5.5", effort: "low" });
   });

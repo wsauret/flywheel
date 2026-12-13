@@ -1,3 +1,4 @@
+import type { Effort } from "../../infra/definitions/workflow/workflow-types.js"
 import type { RuntimePosition } from "../runtime/runtime-ui-protocol-types.js"
 import type { WriteSyntaxThemeId } from "./write-syntax-theme.js"
 
@@ -13,7 +14,7 @@ interface RuntimeConfigProfile {
 }
 type RuntimeConfigRole = {
   readonly model?: string
-  readonly effort?: "low" | "medium" | "high" | "xhigh" | "max" | "ultra"
+  readonly effort?: Effort
 }
 
 export interface RuntimeConfigValues {

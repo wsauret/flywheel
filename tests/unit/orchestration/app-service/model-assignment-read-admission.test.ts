@@ -129,7 +129,7 @@ test("reads saved model, assignment, and effort options for defaults and session
   const dir = temporaryDirectory("flywheel-admitted-tier-")
   const directories = isolatedDirectories(dir)
   const configPath = join(dir, "flywheel.toml")
-  writeFileSync(configPath, '[profiles.default.roles.chat]\nmodel = "gpt-6.1-sol"\neffort = "medium"\n')
+  writeFileSync(configPath, '[profiles.default.roles.chat]\nmodel = "gpt-6.1-sol"\neffort = "adaptive"\n')
   const runtimeConfig = await createRuntimeConfigOwner({ userDataRoot: directories.userDataRoot, configPath, watch: false })
   const candidate = { kind: "singleton", providerId: "openai_api", spendMode: "direct_api" } as const
   const subscriptions = ["account-a", "account-b"].map((instanceId) => ({ kind: "subscription", providerId: "chatgpt", instanceId, spendMode: "included" } as const))
@@ -253,11 +253,13 @@ test("reads saved model, assignment, and effort options for defaults and session
       expect(rows[0]?.model).toBe(model)
       expect(plannedModels.toSorted()).toEqual(models.toSorted())
       plannedModels.length = 0
-      expect(await service.listEffortOptions({ scope, slot: roleSlot("chat"), model })).not.toHaveLength(0)
+      expect(await service.listEffortOptions({ scope, slot: roleSlot("chat"), model })).toContainEqual(expect.objectContaining({ effort: "adaptive" }))
       expect(plannedModels.toSorted()).toEqual(models.toSorted())
       plannedModels.length = 0
       const options = await service.listModelOptions({ scope, slot: roleSlot("chat") })
       expect(options.find((row) => row.model === model)?.selectable).toBe(true)
+      expect(options.find((row) => row.model === model)?.efforts).toContain("adaptive")
+      expect(options.find((row) => row.model === "gpt-5.4")?.efforts).not.toContain("adaptive")
       expect(options.find((row) => row.model === model)?.providers).toEqual([
         { name: "ChatGPT Subscription", shortName: "ChatGPT", serving: true },
         { name: "OpenAI API Key", shortName: "OpenAI", serving: false },
@@ -269,7 +271,7 @@ test("reads saved model, assignment, and effort options for defaults and session
     }
     expect(capturedProfile).toBe("default")
     expect(materializations).toBe(1)
-    expect((await service.globalDefaultRoles()).chat?.model).toBe(model)
+    expect((await service.globalDefaultRoles()).chat).toEqual({ model, effort: "adaptive" })
     writeFileSync(configPath, '[profiles.default.roles.chat]\nmodel = "unavailable-saved-model"\neffort = "max"\n')
     await runtimeConfig.refresh()
     // A saved model that cannot serve stays the chat's default at its nearest supported effort (PI-MODEL-087).

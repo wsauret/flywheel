@@ -1,4 +1,5 @@
-import { REASONING_EFFORTS, type ModelInfo, type ProviderReasoningEffort, type ReasoningEffort } from "./models.js";
+import type { ModelInfo, ProviderReasoningEffort, ReasoningEffort } from "./models.js";
+import { FIXED_EFFORTS } from "./reasoning-effort.js";
 import { canonicalModelId } from "../../model-id.js";
 
 /**
@@ -9,7 +10,7 @@ import { canonicalModelId } from "../../model-id.js";
  *
  * Lookup table first, model metadata second, regex heuristic fallback for models
  * without a row. The table is keyed by canonical model id (`canonicalModelId`), and
- * every lookup canonicalizes its input, so dashed, dotted, and date-stamped spellings
+ * except for Adaptive effort, lookups canonicalize their input so dashed, dotted, and date-stamped spellings
  * of one model read the same row. Keep this file as the single source of truth for
  * these checks across all 5 providers.
  *
@@ -50,6 +51,8 @@ interface ModelCompat {
    *  `configuration_update` input item, so that the request-level effort and the cached prefix stay unchanged
    *  (ARCH-CONTEXT-041). */
   reasoningEffortUpdates?: boolean;
+  /** Access providers verified to accept Adaptive on this exact wire id. */
+  adaptiveEffort?: readonly string[];
   /** The most images one provider request may carry, counted over all
    *  messages, tool results included. Absent means no limit. */
   maxImagesPerRequest?: number;
@@ -87,13 +90,16 @@ const MODEL_COMPAT: ModelCompatById = {
   "qwen3.7-max": { adaptiveThinking: true },
   "qwen3.8-max": { adaptiveThinking: true },
 
-  // OpenAI: the models whose Responses requests take an appended effort update. The ChatGPT backend accepted one on
-  // gpt-6.2-sol on 2026-11-20 and kept the cached prefix that a change of `reasoning.effort` discarded.
-  "gpt-6-astra": { reasoningEffortUpdates: true },
-  "gpt-6.1-sol": { reasoningEffortUpdates: true },
+  // OpenAI: appended effort updates preserve the cached prefix. Independent probes on 2026-12-13
+  // verified Adaptive on the exact ChatGPT wire ids below, not on aliases or other routes.
+  "gpt-6-astra": { reasoningEffortUpdates: true, adaptiveEffort: ["chatgpt"] },
+  "gpt-6-sol": { adaptiveEffort: ["chatgpt"] },
+  "gpt-6-luna": { adaptiveEffort: ["chatgpt"] },
+  "gpt-6.1-sol": { reasoningEffortUpdates: true, adaptiveEffort: ["chatgpt"] },
   "gpt-6.1-terra": { reasoningEffortUpdates: true },
-  "gpt-6.2-sol": { reasoningEffortUpdates: true },
-  "gpt-6.2-astra": { reasoningEffortUpdates: true },
+  "gpt-6.2-sol": { reasoningEffortUpdates: true, adaptiveEffort: ["chatgpt"] },
+  "gpt-6.2-astra": { reasoningEffortUpdates: true, adaptiveEffort: ["chatgpt"] },
+  "gpt-6.3-astra": { adaptiveEffort: ["chatgpt"] },
 
   // OpenAI: o-series reject parallel_tool_calls
   "o1": { parallelToolCalls: false },
@@ -319,37 +325,65 @@ export function supportsReasoningOff(info: ModelInfo): boolean {
   return info.reasoningEfforts?.includes("none") ?? false;
 }
 
-export type ReasoningEffortTier = Exclude<ReasoningEffort, "off">;
+export type ReasoningEffortTier = (typeof FIXED_EFFORTS)[number];
+type SelectableEffort = Exclude<ReasoningEffort, "off">;
 
-/** The author's selectable efforts, matching the model picker's metadata policy. */
+/** Adaptive is verified per route and wire id, never by canonical alias or family. */
+export function supportsAdaptiveEffort(accessProvider: string | undefined, model: string): boolean {
+  return accessProvider !== undefined && MODEL_COMPAT[model]?.adaptiveEffort?.includes(accessProvider) === true;
+}
+
+/** Fixed tiers for ranking and scores. */
 export function effortOptionsForMetadata(info: Pick<ModelInfo, "reasoningEfforts"> | undefined): readonly ReasoningEffortTier[] {
   const supported = info?.reasoningEfforts;
   // Models without an effort declaration use the same safe tiers as role resolution.
   if (!supported) return ["low", "medium", "high"];
-  return EFFORT_ORDER.filter((effort) => supported.includes(effort));
+  return FIXED_EFFORTS.filter((effort) => supported.includes(effort));
 }
 
-const EFFORT_ORDER: readonly ReasoningEffortTier[] = REASONING_EFFORTS.filter((tier): tier is ReasoningEffortTier => tier !== "off");
+/** Choices for an admitted candidate, including any opt-in route policy. */
+export function selectableEfforts(
+  info: Pick<ModelInfo, "reasoningEfforts"> | undefined,
+  accessProvider: string | undefined,
+  model: string,
+): readonly SelectableEffort[] {
+  const tiers = effortOptionsForMetadata(info);
+  return supportsAdaptiveEffort(accessProvider, model) ? [...tiers, "adaptive"] : tiers;
+}
 
-const PROVIDER_EFFORT_ORDER: readonly Exclude<ProviderReasoningEffort, "none">[] = ["minimal", ...EFFORT_ORDER];
+const PROVIDER_EFFORT_ORDER: readonly Exclude<ProviderReasoningEffort, "none">[] = ["minimal", ...FIXED_EFFORTS];
 
 /** Clamp a requested effort to the tiers a model declares via models.dev
  *  `reasoning_options` (ModelInfo.reasoningEfforts); `fallback` (non-empty) is
  *  the assumed support set for models with no declaration. An undeclared tier
  *  resolves to the nearest declared one, with ties rounding up: Opus 4.6
  *  declares max but not xhigh, and a requested xhigh must upgrade to max there
- *  (pi's `thinkingLevelMap` declares `{"xhigh":"max"}`). */
+ *  (pi's `thinkingLevelMap` declares `{"xhigh":"max"}`). Unsupported Adaptive targets high. */
 export function clampReasoningEffort(
-  effort: ReasoningEffortTier,
+  effort: SelectableEffort,
   info: Pick<ModelInfo, "reasoningEfforts"> | null,
   fallback: readonly [ReasoningEffortTier, ...ReasoningEffortTier[]],
-): ReasoningEffortTier {
+): ReasoningEffortTier;
+export function clampReasoningEffort(
+  effort: SelectableEffort,
+  info: Pick<ModelInfo, "reasoningEfforts"> | null,
+  fallback: readonly [ReasoningEffortTier, ...ReasoningEffortTier[]],
+  supportsAdaptive: boolean,
+): SelectableEffort;
+export function clampReasoningEffort(
+  effort: SelectableEffort,
+  info: Pick<ModelInfo, "reasoningEfforts"> | null,
+  fallback: readonly [ReasoningEffortTier, ...ReasoningEffortTier[]],
+  supportsAdaptive = false,
+): SelectableEffort {
+  if (effort === "adaptive" && supportsAdaptive) return effort;
+  const target = effort === "adaptive" ? "high" : effort;
   const declared = info?.reasoningEfforts?.filter((tier): tier is ReasoningEffortTier => tier !== "none" && tier !== "minimal");
   const supported = declared?.length ? declared : fallback;
-  if (supported.includes(effort)) return effort;
-  const requested = EFFORT_ORDER.indexOf(effort);
+  if (supported.includes(target)) return target;
+  const requested = FIXED_EFFORTS.indexOf(target);
   const distance = (tier: ReasoningEffortTier) => {
-    const index = EFFORT_ORDER.indexOf(tier);
+    const index = FIXED_EFFORTS.indexOf(tier);
     return Math.abs(index - requested) * 2 - (index > requested ? 1 : 0);
   };
   return supported.reduce((best, tier) => (distance(tier) < distance(best) ? tier : best));

@@ -204,6 +204,8 @@
    sits where the value would, so a reading and its edit occupy one place. */
 .setting-row { align-items: center; }
 .setting-control { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: flex-end; max-width: 60%; }
+.setting-control .sheet-segment { flex-wrap: wrap; }
+.setting-control .sheet-segment-option { white-space: normal; }
 .sheet-row-problem { color: var(--fw-warning); font-size: var(--fw-text-xs); }
 
 .sheet-switch {

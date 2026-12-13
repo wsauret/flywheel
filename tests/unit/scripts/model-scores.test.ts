@@ -111,6 +111,7 @@ test("normalizes external null and malformed rows without inventing measurements
   const snapshot = normalizeModelScores(models, { items: [...speed.items, { slug: "missing", tokensPerSecond: null }] }, { rows: [
     { ...terminalRow("example-a", "none", 0, 0), metrics: { accuracy: 0, n_trials: 0, total_cost_usd: null } },
     terminalRow("example-a", "unknown-effort", 2, 3),
+    terminalRow("example-a", "adaptive", 2, 3),
   ] }, now);
   expect(snapshot.models[0]?.benchmarks).not.toHaveProperty("coding.missing");
   expect(snapshot.speed.at(-1)).toEqual({ slug: "missing", tokensPerSecond: null, firstAnswerSeconds: null });

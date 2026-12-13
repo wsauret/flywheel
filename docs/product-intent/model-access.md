@@ -146,6 +146,10 @@ The model picker names each model's eligible providers once each, in resolution 
 
 The model picker shows each eligible model with its supported effort levels and the effort that will apply, which the user can adjust before confirming both. Each option shows the selected role's effort adjusted to the model's levels, and changing one role never changes another role's effort. The picker shows the highlighted model's input, cached input, and output prices per million tokens and their place in the listed models' price range. A model offered through several providers shows one price and one effort set, each value taken from the first provider in selection order that states it, else from models.dev.
 
+## PI-MODEL-099: Adaptive effort is opt-in
+
+Adaptive is an experimental effort choice for OpenAI models on routes that support it. Flywheel never chooses it as a shipped default or ranks it on the fixed effort scale. When a route cannot serve Adaptive, it uses the closest supported effort to High without changing the saved choice. Adaptive does not turn on Persistent mode.
+
 ## PI-MODEL-045: Confirming a model that cannot serve now keeps the choice
 
 When the person confirms a model that the profile cannot use at that moment, Flywheel keeps the choice. The confirmation names the model and says that each agent that uses it waits until it can serve.
@@ -334,7 +338,15 @@ Each time a provider refuses content in the conversation that Flywheel has not y
 
 ## PI-MODEL-032: The environment and the project select the auth profile
 
-Flywheel uses the auth profile that the auth profile environment setting names, by exact ID or else by a unique case-insensitive display name. Otherwise it uses the current project's bound profile, then the last profile the person chose, then Default. A profile named by the environment applies to that process only and never changes a saved choice. While the environment names the profile, that process cannot switch to another profile or delete the named one. A project's profile binding is private to the person's account and is never stored in the project.
+Flywheel uses the auth profile that the auth profile environment setting names, by exact ID or else by a unique case-insensitive display name. Otherwise it uses the current project's bound profile, then the last profile chosen for new chats, then Default. A profile named by the environment applies to that process only and never changes a saved choice. While the environment names the profile, that process cannot switch to another profile or delete the named one. A project's profile binding is private to the person's account and is never stored in the project.
+
+## PI-MODEL-100: Available models opens the account's model list
+
+Every client opens Available models from Settings, Models, Authentication and the available command. Authentication opens the selected account. Other entries ask which account when several are connected. The editor names the profile and account. Changing availability does not assign a model to a role.
+
+## PI-MODEL-101: Profile controls identify their target
+
+Profile controls show and edit the same profile. They start with the open chat's profile, otherwise the effective default. People pick a profile directly and see any override before saving.
 
 ## PI-MODEL-033: A session keeps the auth profile it uses
 

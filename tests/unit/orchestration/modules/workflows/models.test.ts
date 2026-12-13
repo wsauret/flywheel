@@ -10,7 +10,9 @@ import { roleCapture } from "../../../../helpers/role-capture.js";
 import { RequestToolMap, testKernelToolDeps, testRuntimeConfigCapture, plannedRequest } from "../../../../helpers/request-tool-surface.js";
 import type { FlywheelConfig } from "../../../../../src/orchestration/config/schema/schema.js";
 import { createModelsTool } from "../../../../../src/orchestration/modules/workflows/models.js";
-import { Effect, Exit, Scope } from "effect";
+import { Effect, Exit, Redacted, Scope } from "effect";
+import { captureProviderConnection } from "../../../../../src/infra/providers/auth/auth-context.js";
+import { testEligibility } from "../../../../helpers/provider-authority.js";
 import { createTurnDispatcher } from "../../../../../src/orchestration/agent-runtime/loop/tool-calls/agent-loop-tools.js";
 import { fixedTurnOutputBound } from "../../../../../src/orchestration/agent-runtime/compaction/compaction-policy.js";
 import { settleTurn } from "../../../../../src/orchestration/agent-runtime/loop/tool-calls/agent-turn-settlement.js";
@@ -89,7 +91,23 @@ test("models reads live eligibility while its request prefix stays byte-identica
 });
 
 test("models returns tiers per supported effort with attribution and exact absence reasons, never raw benchmarks", async () => {
-  const tool = createModelsTool(async () => roleCapture(["gpt-6-luna", "claude-opus-5.5", "gpt-unmapped"]), "/scratch",
+  const model = "gpt-6-luna";
+  const capture = roleCapture([model, "claude-opus-5.5", "gpt-unmapped"], { "workflow-agent": { model, effort: "adaptive" } });
+  const connection = captureProviderConnection({
+    profileId: "default", authDir: "/scratch/auth", auth: capture.connection.auth,
+    subscriptionCredentials: new Map([["chatgpt", [{
+      instanceId: "account", credential: { type: "oauth", access: Redacted.make("test"), refresh: Redacted.make("test"), expires: 1 },
+    }]]]),
+  });
+  const eligibility = testEligibility({
+    ...capture.eligibility,
+    candidateOfferings(candidate, id, training) {
+      return candidate.providerId === "chatgpt" && id === model
+        ? [{ candidate, wireModelId: id, dataUse: "standard", transport: "openai-responses" }]
+        : capture.eligibility?.candidateOfferings(candidate, id, training) ?? [];
+    },
+  });
+  const tool = createModelsTool(async () => ({ ...capture, connection, eligibility }), "/scratch",
     async () => snapshot(["gpt-6-luna"]), () => ["gpt-6-luna", "gpt-unmapped"]);
   const result = await tool.execute({}, dispatchedToolContext({
     executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", projectRoot: "/scratch", artifactScopeId: "models-scores", retrievalSessionId: "models-scores",
@@ -98,6 +116,8 @@ test("models returns tiers per supported effort with attribution and exact absen
   const output = JSON.parse(result.content);
   expect(output.attribution).toBe("Tiers derived by Flywheel from Terminal-Bench and BenchLM.ai data.");
   expect(output.tiersUpdatedAt).toBe("2026-10-19T00:00:00.000Z");
+  expect(output.workflowAgentDefault).toEqual({ model, effort: "adaptive" });
+  expect(output.models.rows[0][8]).toEqual(["low", "medium", "high", "adaptive"]);
   expect(output.modelTiers).toEqual({
     columns: ["model", "effort", "qualityTier", "speedTier", "costTier"],
     rows: [["gpt-6-luna", "low", 10, null, null], ["gpt-6-luna", "medium", 10, null, null], ["gpt-6-luna", "high", 10, null, null]],

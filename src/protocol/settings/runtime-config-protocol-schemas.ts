@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { EffortSchema } from "../../infra/definitions/workflow/workflow-types.js"
 import { parseReleaseVersion } from "../../infra/update/version-order.js"
 import type {
   RuntimeConfigMutation,
@@ -18,7 +19,7 @@ const ConfigStatusSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("malformed"), fallback: Schema.Literal("last-valid"), message: Schema.Literal("The configuration is malformed. The last valid values remain active.") }),
   Schema.Struct({ kind: Schema.Literal("disposed"), message: Schema.Literal("The configuration owner is disposed.") }),
 ])
-const TierConfigViewSchema = Schema.Struct({ model: Schema.optionalKey(Schema.String), effort: Schema.optionalKey(Schema.Literals(["low", "medium", "high", "xhigh", "max", "ultra"])) })
+const TierConfigViewSchema = Schema.Struct({ model: Schema.optionalKey(Schema.String), effort: Schema.optionalKey(EffortSchema) })
 const RuntimeConfigValuesSchema = Schema.Struct({
   theme: Schema.optionalKey(Schema.String), moduleSelection: Schema.Array(Schema.String), allowPersistentProcesses: Schema.Boolean, shellWriteGuard: Schema.Boolean, foregroundBashHoldSeconds: Schema.Int,
   showThinking: Schema.Boolean, idleCompaction: Schema.Boolean, writeSyntaxTheme: WriteSyntaxThemeIdSchema, requireWorkflowConfirmation: Schema.Boolean, diffColors: Schema.Literals(["theme", "standard"]), compatibleRendering: Schema.Literals(["auto", "on", "off"]), webSearchProvider: Schema.Literals(["chatgpt", "exa"]),

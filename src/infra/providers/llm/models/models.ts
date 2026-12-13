@@ -18,6 +18,7 @@
 
 import * as fs from "node:fs";
 import bundledModelsJson from "./models-bundled.txt";
+import { FIXED_EFFORTS, SELECTABLE_EFFORTS } from "./reasoning-effort.js";
 import { writeFileAtomic } from "../../../platform/files/atomic-write.js";
 import { errorDetail, errorMessage } from "../../../diagnostics/error-message.js";
 import { Log } from "../../../diagnostics/log.js";
@@ -91,14 +92,12 @@ export type ModelPricing =
   | { readonly status: "available"; readonly rateCard: ModelCost; readonly provenance: ModelPricingProvenance }
   | { readonly status: "unavailable"; readonly reason: "missing-rate-card" };
 
-export const REASONING_EFFORTS = ["off", "low", "medium", "high", "xhigh", "max", "ultra"] as const;
+export const REASONING_EFFORTS = ["off", ...SELECTABLE_EFFORTS] as const;
 
-/** Canonical reasoning-effort vocabulary in ascending order: "off" disables
- *  thinking; the rest are ascending tiers. Provider adapters map from this to
- *  their wire unions. */
+/** Runtime vocabulary. Provider adapters map each choice to their wire unions. */
 export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
 
-export const PROVIDER_REASONING_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"] as const;
+export const PROVIDER_REASONING_EFFORTS = ["none", "minimal", ...FIXED_EFFORTS] as const;
 export type ProviderReasoningEffort = (typeof PROVIDER_REASONING_EFFORTS)[number];
 
 export interface ModelInfo {

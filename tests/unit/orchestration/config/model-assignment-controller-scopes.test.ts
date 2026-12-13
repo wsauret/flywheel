@@ -65,6 +65,28 @@ function controller(manager: SessionManager, sessionId: string | undefined, conf
 }
 
 describe("session assignment settings", () => {
+  it("keeps authored Adaptive across route changes and offers it only for the verified wire pair", async () => {
+    const { manager, configPath } = setup()
+    const model = "gpt-6.3-astra"
+    const route = { providerId: "chatgpt", wireModelId: model, providerHint: "openai", dataUse: "standard" as const, providers: [] }
+    const selectedModelRoutes = new Map([[model, route]])
+    const api = controller(manager, undefined, configPath, {}, [model], { selectedModelRoutes })
+    const seat = roleSlot("workflow-agent")
+    expect(await api.listEffortOptions(seat, model)).toContainEqual(expect.objectContaining({ effort: "adaptive", label: "Adaptive (experimental)", current: false }))
+    await api.saveEffort(seat, model, "adaptive", ABSENT)
+    const expected = { kind: "value", value: { model, effort: "adaptive" } }
+    expect((await api.loadAssignments([seat]))[0]).toMatchObject({ effort: "adaptive", configured: expected })
+    for (const fallback of [{ providerId: "openai_api" }, { wireModelId: `${model}-unverified` }]) {
+      selectedModelRoutes.set(model, { ...route, ...fallback })
+      expect((await api.listModelOptions(seat))[0]).toMatchObject({ effort: "high", efforts: ["low", "medium", "high"] })
+      expect((await api.loadAssignments([seat]))[0]).toMatchObject({ effort: "high", configured: expected })
+    }
+    selectedModelRoutes.set(model, route)
+    const brief = roleSlot("brief.plan")
+    expect(await api.listModelOptions(brief)).toContainEqual(expect.objectContaining({ inherit: true, effort: "adaptive" }))
+    expect(await api.listEffortOptions(brief, null)).toContainEqual(expect.objectContaining({ effort: "adaptive", current: true }))
+  })
+
   it("refuses per-brief defaults without changing the profile", async () => {
     const { manager, configPath } = setup()
     const api = controller(manager, undefined, configPath)

@@ -3,7 +3,7 @@ import type { ModelInfo } from "../../../../../infra/providers/llm/models/models
 import { buildOpenAIResponseInput, createOpenAITools, resolveOpenAISystemPrompt } from "./openai-adapter-helpers.js";
 import { OPENAI_RESPONSES_TOOL_PRESENTATION } from "../../provider-description.js";
 import { buildOpenAIParams, openAIWireReasoningEffort } from "./openai-helpers.js";
-import { supportsReasoningEffortUpdates } from "../../../../../infra/providers/llm/models/model-compat.js";
+import { supportsAdaptiveEffort, supportsReasoningEffortUpdates } from "../../../../../infra/providers/llm/models/model-compat.js";
 import { immutablePreparedRequest, resolveCacheRetention, type PreparedProviderRequest, type StreamOptions } from "../../types.js";
 
 type OpenAIResponseParams = ReturnType<typeof buildOpenAIParams>;
@@ -26,6 +26,7 @@ export function prepareOpenAIResponsesRequest(input: {
   // Only OpenAI's own routes take an appended effort update; another route that serves the same model runs at the
   // request's effort.
   const takesEffortUpdates = info.reasoning && (accessProvider === "openai_api" || accessProvider === "chatgpt") && supportsReasoningEffortUpdates(model);
+  const supportsAdaptive = supportsAdaptiveEffort(accessProvider, model);
   const prepared = buildOpenAIResponseInput({
     systemPrompt,
     messages: options.messages,
@@ -34,7 +35,7 @@ export function prepareOpenAIResponsesRequest(input: {
     supportsImages: info.modalities.input.includes("image"),
     ...(options.labelImage === undefined ? {} : { labelImage: options.labelImage }),
     tools: options.tools,
-    ...(takesEffortUpdates ? { effortUpdates: { current: effort, wireEffort: (requested) => openAIWireReasoningEffort(requested, info) } } : {}),
+    ...(takesEffortUpdates ? { effortUpdates: { current: effort, wireEffort: (requested) => openAIWireReasoningEffort(requested, info, supportsAdaptive) } } : {}),
   });
   const tools = createOpenAITools(options.tools, OPENAI_RESPONSES_TOOL_PRESENTATION);
   const params = buildOpenAIParams(

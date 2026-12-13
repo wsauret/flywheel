@@ -174,6 +174,32 @@ describe("streamAssistantTurn outcome tagging", () => {
     expect(failed.assistantMetadata).toMatchObject({ model: "test-model", stopReason: "error", reasoningEffort: "low" });
   });
 
+  test("records Adaptive only on the serving route that can send it", async () => {
+    const input = { ...baseInput(), reasoningEffort: "adaptive" as const };
+    const model = "gpt-6.2-sol";
+    for (const [accessProvider, wireModelId, expected] of [
+      ["chatgpt", model, "adaptive"],
+      ["chatgpt", `${model}-2026-12-01`, "high"],
+      ["openrouter", `openai/${model}`, "high"],
+    ] as const) {
+      const client = fakeClient(async function* (options): AsyncGenerator<ProviderStreamEvent> {
+        expect(options.reasoningEffort).toBe(expected);
+        yield { kind: "text_delta", text: "hi", blockKey: "text" };
+        yield { kind: "done", stopReason: "end_turn", metadata: { api: "openai-responses", provider: "openai", model, timestamp: 1 } };
+      });
+      const result = await runTurn({
+        ...client, accessProvider, model, modelFamily: "openai", supportsReasoning: true,
+        candidateAttribution: {
+          candidate: accessProvider === "chatgpt"
+            ? { kind: "subscription", providerId: accessProvider, instanceId: "test", spendMode: "included" }
+            : { kind: "singleton", providerId: accessProvider, spendMode: "aggregator" },
+          wireModelId, dataUse: "standard",
+        },
+      }, input);
+      expect(result.assistantMetadata?.reasoningEffort).toBe(expected);
+    }
+  });
+
   test("OutputOverflow returns output_overflow outcome", async () => {
     const client = fakeClient(async function* (): AsyncGenerator<ProviderStreamEvent> {
       throw normalizeProviderAttemptFailure(new OutputOverflow());

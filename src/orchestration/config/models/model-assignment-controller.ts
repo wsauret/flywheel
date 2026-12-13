@@ -298,6 +298,7 @@ async function materializeDefaultRoleSnapshot(configDeps: ModelConfigDeps): Prom
     config: configDeps.config,
     availableModels: configDeps.availableModels ?? await listEnabledModels(configDeps),
     modelInfos: configDeps.modelInfos,
+    selectedModelRoutes: configDeps.selectedModelRoutes,
     activeProfileId: configDeps.authProfileId?.(),
     personaRoleIds: configDeps.configValidity?.roleIds,
   });

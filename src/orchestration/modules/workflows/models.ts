@@ -1,6 +1,6 @@
 import { candidateProviderId } from "../../../infra/providers/llm/access/access-provider.js";
 import { captureRoleCatalog, type CapturedRoleSelection } from "../../config/models/role-resolution.js";
-import { effortOptionsForMetadata } from "../../../infra/providers/llm/models/model-compat.js";
+import { effortOptionsForMetadata, selectableEfforts } from "../../../infra/providers/llm/models/model-compat.js";
 import type { CaptureProviderConnection } from "../../agent-runtime/request/model-runtime-capture.js";
 import { claudeKnowledgeCutoff } from "../../agent-runtime/llm/history/runtime-reminders.js";
 import type { AdvertisedTool, RuntimeTool } from "../../agent-runtime/tools/types.js";
@@ -51,7 +51,8 @@ export function createModelsTool(
       const columns = ["id", "name", "providers", "releaseDate", "knowledgeCutoff", "inputPerMillion", "cachedInputPerMillion", "outputPerMillion", "supportedEfforts", "contextWindow"];
       if (scoreSnapshot !== undefined) columns.push("tiersUnavailableReason", "qualityEffortNote");
       const rows = plans.map((plan, index) => {
-        const info = plan.candidateAttributions[0]?.resolvedModelMetadata;
+        const selected = plan.candidateAttributions[0];
+        const info = selected?.resolvedModelMetadata;
         const price = info?.pricing.status === "available" ? info.pricing.rateCard : undefined;
         const reason = modelScores[index]?.scoresUnavailableReason;
         return [
@@ -60,7 +61,7 @@ export function createModelsTool(
           info?.releaseDate ?? null,
           info?.knowledgeCutoff ?? claudeKnowledgeCutoff(plan.model) ?? null,
           price?.input ?? null, price?.cacheRead ?? null, price?.output ?? null,
-          effortOptionsForMetadata(info), info?.contextLimit ?? null,
+          selectableEfforts(info, selected?.candidate.providerId, selected?.wireModelId ?? plan.model), info?.contextLimit ?? null,
           ...(scoreSnapshot === undefined ? [] : [reason ?? null, modelScores[index]?.qualityEffortNote ?? null]),
         ];
       });

@@ -3,7 +3,7 @@ import { Schema } from "effect";
 import { writeFileAtomic } from "../../../platform/files/atomic-write.js";
 import type { JsonValue } from "../../auth/bounded-json.js";
 import { Log } from "../../../diagnostics/log.js";
-import { readBoundedModelsResponse, type ReasoningEffort } from "./models.js";
+import { readBoundedModelsResponse } from "./models.js";
 import { benchmarkSlug, normalizeModelScores, parseScoreSnapshot, type ModelScoreSnapshot } from "./model-scores-document.js";
 
 const log = Log.create({ service: "model-tiers" });
@@ -84,7 +84,7 @@ function createModelScoresReader(userDataRoot: string): () => Promise<ModelScore
 }
 
 interface EffortTier {
-  readonly effort: ReasoningEffort;
+  readonly effort: ModelScoreSnapshot["terminal"][number]["effort"];
   readonly qualityTier: number | null;
   readonly speedTier: number | null;
   readonly costTier: number | null;
@@ -113,7 +113,7 @@ export function scoresForModel(
   modelId: string,
   snapshot: ModelScoreSnapshot | undefined,
   scope: readonly string[] = [],
-  efforts: readonly ReasoningEffort[] = ["low", "medium", "high"],
+  efforts: readonly EffortTier["effort"][] = ["low", "medium", "high"],
 ): ModelTiers {
   if (snapshot === undefined) return { scoresUnavailableReason: "Tiers unavailable: no cached benchmark data." };
   if (!scope.includes(modelId)) return { scoresUnavailableReason: "Out of scope: tiers cover recent first-party provider models only." };

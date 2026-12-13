@@ -1,4 +1,4 @@
-import { EFFORT_VALUES } from "../../../../../infra/definitions/workflow/workflow-types.js";
+import { FIXED_EFFORTS } from "../../../../../infra/providers/llm/models/reasoning-effort.js";
 import type { RankedModelTier } from "../../../../config/models/model-tiers.js";
 import { judgeLabel, type CampaignRecords, type RecordJudge } from "./benchmark-records.js";
 import type { BenchmarkMode } from "../catalog.js";
@@ -99,7 +99,7 @@ export const RULE = {
 } satisfies { [Mode in BenchmarkMode]: { weight: number; slack: number; quality: string; false: string } };
 const FAMILIES: readonly RankingFamily[] = ["openai", "anthropic"];
 const TIER_OF_RANK: readonly RankedModelTier[] = ["cheap", "mid", "powerful"];
-const EFFORT_ORDER = new Map<string, number>(EFFORT_VALUES.map((effort, index) => [effort, index]));
+const EFFORT_ORDER = new Map<string, number>(FIXED_EFFORTS.map((effort, index) => [effort, index]));
 
 export function median(values: readonly number[]): number {
   const sorted = [...values].sort((a, b) => a - b);

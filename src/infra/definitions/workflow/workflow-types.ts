@@ -1,17 +1,11 @@
 import { Effect, Schema, SchemaTransformation } from "effect"
 import { ProviderRequestOptionsSchema } from "../../providers/llm/access/provider-options.js"
+import { SELECTABLE_EFFORTS } from "../../providers/llm/models/reasoning-effort.js"
 import { canonicalModelId } from "../../providers/model-id.js"
 
-export const EFFORT_VALUES = ["low", "medium", "high", "xhigh", "max", "ultra"] as const
+export const EFFORT_VALUES = SELECTABLE_EFFORTS
 
-export const EffortSchema = Schema.Union([
-  Schema.Literal("low"),
-  Schema.Literal("medium"),
-  Schema.Literal("high"),
-  Schema.Literal("xhigh"),
-  Schema.Literal("max"),
-  Schema.Literal("ultra"),
-])
+export const EffortSchema = Schema.Literals(EFFORT_VALUES)
 
 export type Effort = typeof EffortSchema.Type
 
@@ -40,7 +34,7 @@ const CanonicalModelIdSchema = Schema.String.pipe(Schema.decodeTo(
 
 export const TierConfigSchema = Schema.Struct({
   model: Schema.optionalKey(CanonicalModelIdSchema.pipe(Schema.annotate({ description: "Select the model for this role: a model id, a tier (powerful, mid, or cheap), or a tier alias (opus, sonnet, haiku, pro, flash, or flash-lite)." }))),
-  effort: Schema.optionalKey(EffortSchema.pipe(Schema.annotate({ description: "Select the reasoning effort for this role." }))),
+  effort: Schema.optionalKey(EffortSchema.pipe(Schema.annotate({ description: "Select the reasoning effort for this role. Adaptive is experimental. On routes that do not support it, Flywheel uses High or the nearest supported level." }))),
   provider_options: Schema.optionalKey(ProviderRequestOptionsSchema.pipe(Schema.annotate({ description: "Set provider-specific request options for this role." }))),
 })
 

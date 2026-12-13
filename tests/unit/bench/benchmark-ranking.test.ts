@@ -138,12 +138,14 @@ function qualityCells(setting: string, caught: number, severe: number, cost: num
 describe("benchmark ranking", () => {
   it("filters, scores, picks each family, puts a family without a passing setting second, and derives the fallback", () => {
     const [role] = rankBenchmarkRecords(input([campaign("reviewer-code-quality", "reviewer", [
+      ...qualityCells("gpt-mid@adaptive", 2, 0, 0.1, 1_000),
       ...qualityCells("gpt-mid@high", 2, 0, 1, 10_000),
       ...qualityCells("gpt-cheap@xhigh", 2, 3, 0.25, 10_000),
       ...qualityCells("gpt-mid@medium", 1, 0, 0.5, 5_000),
       ...qualityCells("claude-big@medium", 2, 6, 2, 10_000),
     ])], [QUALITY]));
     const ranking = ranked(role);
+    expect(ranking.notPooled).toMatchObject([{ cells: 3, reason: expect.stringContaining("Adaptive") }]);
     // Best recall 100, so recall >= 90 passes; the lowest false rate is 0, so <= 0.6 per review passes.
     expect(ranking.thresholds).toEqual({ quality: 90, false: 0.6 });
     expect(Object.fromEntries(ranking.settings.map((setting) => [setting.setting, setting.filter]))).toEqual({

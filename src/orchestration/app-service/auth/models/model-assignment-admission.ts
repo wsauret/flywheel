@@ -308,6 +308,7 @@ export function createAdmittedModelAssignmentService(deps: ModelAssignmentAdmiss
             const providerHint = capture.providers.selection.catalogId(selected.candidate.providerId) ?? plan.family
             routes.set(model, Object.freeze({
               wireModelId: selected.wireModelId,
+              providerId: selected.candidate.providerId,
               dataUse: selected.dataUse,
               providerHint,
               providers: [...new Set(plan.candidates.map((candidate) => candidate.providerId))].map((providerId) => ({

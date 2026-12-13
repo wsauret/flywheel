@@ -18,6 +18,7 @@ import type { AgentPersonaRoles } from "./role-selection.js";
 export type SelectedModelRoute =
   | {
       readonly wireModelId: string;
+      readonly providerId?: AccessProviderId;
       readonly providerHint: string;
       readonly dataUse: CatalogDataUse;
       readonly providers: readonly ModelOptionProvider[];
@@ -66,6 +67,8 @@ export interface ModelConfigDeps {
   /** The models that a subscription offers on its included quota, which the tier fallback prefers inside each tier. */
   readonly includedModels?: ReadonlySet<string>;
   modelsClient?: ModelsClient;
+  /** Query-owned selected routes keyed by canonical model id. */
+  readonly selectedModelRoutes?: Pick<ReadonlyMap<string, SelectedModelRoute>, "get" | "keys">;
   availableModels?: ReadonlyMap<ModelFamily, ReadonlySet<string>>;
   /** Published immutable eligibility catalogs for the active profile. */
   providerModelCatalogs?: () => ReadonlyMap<AccessProviderId, ResolvedProviderModels> | undefined;
@@ -82,6 +85,4 @@ export interface ModelConfigDeps {
 
 export interface ModelPickerConfigDeps extends ModelConfigDeps {
   readonly providerModelEligibility: () => ReadonlyMap<string, PickerModelEligibility>;
-  /** Query-owned selected routes keyed by canonical model id. */
-  readonly selectedModelRoutes?: Pick<ReadonlyMap<string, SelectedModelRoute>, "get" | "keys">;
 }

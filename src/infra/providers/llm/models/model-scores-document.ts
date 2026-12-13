@@ -1,5 +1,7 @@
 import { Schema } from "effect";
-import { REASONING_EFFORTS } from "./models.js";
+import { FIXED_EFFORTS } from "./reasoning-effort.js";
+
+const SCORED_EFFORTS = ["off", ...FIXED_EFFORTS] as const;
 
 const BenchmarkModel = Schema.Struct({
   slug: Schema.String,
@@ -12,7 +14,7 @@ const Speed = Schema.Struct({
 });
 const TerminalRow = Schema.Struct({
   slug: Schema.String,
-  effort: Schema.Literals(REASONING_EFFORTS),
+  effort: Schema.Literals(SCORED_EFFORTS),
   accuracy: Schema.Number,
   costPerTrial: Schema.NullOr(Schema.Number),
 });
@@ -90,7 +92,7 @@ export function normalizeModelScores(models: unknown, speed: unknown, terminal: 
     const row = Schema.decodeUnknownOption(ExternalTerminal)(value);
     if (row._tag === "None" || !Number.isFinite(row.value.metrics.accuracy)) return [];
     const effortValue = row.value.metadata.reasoning_effort.toLowerCase();
-    const effort = REASONING_EFFORTS.find((candidate) => candidate === (effortValue === "none" ? "off" : effortValue));
+    const effort = SCORED_EFFORTS.find((candidate) => candidate === (effortValue === "none" ? "off" : effortValue));
     if (effort === undefined) return [];
     let slug: string;
     try { slug = benchmarkSlug(new URL(row.value.metadata.model_display.url).pathname.split("/").filter(Boolean).at(-1) ?? ""); }

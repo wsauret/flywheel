@@ -1594,11 +1594,11 @@ example = 0
 ### `profiles."*".roles."*".effort`
 
 - Type: `string`
-- Allowed values: `"low"`, `"medium"`, `"high"`, `"xhigh"`, `"max"`, `"ultra"`
+- Allowed values: `"low"`, `"medium"`, `"high"`, `"xhigh"`, `"max"`, `"ultra"`, `"adaptive"`
 - Default: unset
 - Application: `next-request`. Applies when the next provider request captures configuration.
 
-Select the reasoning effort for this role.
+Select the reasoning effort for this role. Adaptive is experimental. On routes that do not support it, Flywheel uses High or the nearest supported level.
 
 ```toml
 [profiles.work]

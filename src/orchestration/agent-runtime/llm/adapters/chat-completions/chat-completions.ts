@@ -33,7 +33,7 @@ import { CHAT_COMPLETIONS_REASONING_FIELDS, applyAnthropicCacheControl, chatComp
 import { isOpenAIContextLengthMessage } from "../openai/openai-helpers.js";
 import { cacheWriteTokens } from "../openai/openai-usage-normalization.js";
 import { cacheControlFor } from "../anthropic/anthropic-adapter-helpers.js";
-import { openAIReasoningEffort, supportsThinkingDisable } from "../../../../../infra/providers/llm/models/model-compat.js";
+import { clampReasoningEffort, openAIReasoningEffort, supportsThinkingDisable } from "../../../../../infra/providers/llm/models/model-compat.js";
 import type { ProviderAvailability } from "../../routing/provider-availability-types.js";
 import { observeProviderTelemetry } from "../../stream/stream-observe.js";
 import { FUNCTION_TOOL_PRESENTATION, immutablePreparedRequest, type ConnectedClient, type LLMClient, type PreparedProviderRequest, type ProviderStreamEvent, type StreamOptions } from "../../types.js";
@@ -101,11 +101,12 @@ function chatCompletionsReasoningEffort(
   info: ModelInfo,
 ): ChatCompletionCreateParamsStreaming["reasoning_effort"] {
   if (effort === undefined || effort === "off") return undefined;
-  const declared = openAIReasoningEffort(effort, info);
+  const fixed = effort === "adaptive" ? clampReasoningEffort(effort, info, ["high"]) : effort;
+  const declared = openAIReasoningEffort(fixed, info);
   // SAFETY: models.dev declares provider wire tiers that can lead the SDK union.
   // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: models.dev provider tiers lead the narrower SDK wire union
   if (declared) return declared as NonNullable<ChatCompletionCreateParamsStreaming["reasoning_effort"]>;
-  return effort === "max" || effort === "ultra" ? "xhigh" : effort;
+  return fixed === "max" || fixed === "ultra" ? "xhigh" : fixed;
 }
 
 /** Classifies a failure of the chat-completions request whose prepared message list is `wire`, or of its stream.
