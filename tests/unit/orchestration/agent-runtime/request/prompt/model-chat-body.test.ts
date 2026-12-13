@@ -63,6 +63,7 @@ const BLOCK_MARKERS = {
   "quiet-caveats": "# Caveats",
   "model-limits": "speed up AI development",
   "tool-call-size": "# Tool call size",
+  "gpt-6.3-codex": "Do not invent requirements, rules or policies",
   "gpt-6.2-codex": "Bias towards action, as long as it progresses",
   "gpt-6.1-codex": "Lead with the outcome and then develop",
   "gpt-6-codex": "Give each paragraph one main point",
@@ -87,6 +88,32 @@ interface CodexLedger {
   readonly agent: readonly LineSpan[];
   readonly edits: ReadonlyMap<number, CodexEdits>;
 }
+
+const GPT_6_3_ASTRA_LEDGER: CodexLedger = {
+  chat: [[21, 23], [27, 45], [57, 57], [61, 61], [65, 65], [71, 71], [75, 75]],
+  agent: [[41, 45], [57, 57], [61, 61], [65, 65], [71, 71]],
+  edits: new Map([
+    // The shared progress and first-call rules already cover tool use. Flywheel waits for events instead of sleeping.
+    [21, [["commentary update", "progress update"]]],
+    [23, [["If the user's request requires calling tools, start with a message in the `commentary` channel. Prefer sending consistent, frequent communication to the user during your turn. When the user asks you to wait or monitor through completion or if it's needed for a longer horizon task, you can sleep for as long as is required (even if longer than 60s) between checks. ", ""]]],
+    [27, [["## ", "# "]]],
+    [29, [["Disclosure in commentary alone", "Disclosure in progress updates alone"]]],
+    // Channel names and collapsed updates describe the upstream client.
+    [31, [
+      [" in the `final` channel", ""],
+      [" in the `analysis` channel", ""],
+      ["commentary updates", "progress updates"],
+      [", since they are collapsed when the final answer is shown to the user. ", "."],
+    ]],
+    [35, [["## ", "# "]]],
+    [61, [["and is within scope", "and is within the authorized scope"]]],
+    // A later request can change the available alternatives, not undo a refusal.
+    [75, [
+      ["an earlier refusal or blocker", "an earlier blocker"],
+      ["update your decision and proceed.", "update your decision and proceed only by a permitted route."],
+    ]],
+  ]),
+};
 
 const GPT_6_2_LEDGER: CodexLedger = {
   chat: [[7, 9], [35, 41], [43, 45], [51, 51], [53, 53], [55, 55], [59, 59], [65, 73], [77, 77], [81, 83], [86, 86], [92, 102]],
@@ -205,6 +232,7 @@ const GPT_6_1_SOL_LEDGER: CodexLedger = {
 
 /** The ledger of each model whose guidance holds a Codex passage set, by model id. */
 const CODEX_LEDGERS: ReadonlyMap<string, CodexLedger> = new Map([
+  ["gpt-6.3-astra", GPT_6_3_ASTRA_LEDGER],
   ["gpt-6.2-sol", GPT_6_2_LEDGER],
   ["gpt-6.2-astra", GPT_6_2_LEDGER],
   ["gpt-6.1-sol", GPT_6_1_SOL_LEDGER],
@@ -356,7 +384,7 @@ describe("chat body", () => {
       ["gpt-6.2-sol", gpt62],
       ["gpt-6.2-astra", gpt62],
       ["gpt-6.3-sol", gpt62],
-      ["gpt-6.3-astra", gpt62],
+      ["gpt-6.3-astra", gpt("gpt-6.3-codex")],
       ["gpt-6-sol", gpt("gpt-6-codex")],
       ["gpt-6-astra", gpt("gpt-6.1-codex", false)],
       ["gpt-6-luna", gpt("gpt-6-codex", false)],
@@ -379,7 +407,7 @@ describe("chat body", () => {
     }
     // Every GPT entry but luna's takes an authorized next step without ending the turn.
     const continues = "When the session already shows that the next step is authorized, take it. Do not end the turn to check.";
-    for (const model of ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-astra"]) expect(build(model)).toContain(continues);
+    for (const model of ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-astra"]) expect(build(model)).toContain(continues);
     expect(build("gpt-6-luna")).not.toContain(continues);
     // The GPT-6 Sol set adds the rules on tests and corrections that the Luna set leaves out.
     const solRules = "Broaden or repeat testing only to resolve a concrete remaining risk";
@@ -399,7 +427,7 @@ describe("chat body", () => {
     // A subagent keeps the core prompt's open-choice rule, gets the agent rendering of finishing on every model, and
     // learns from its unattended section that a turn never pauses its work, so it gets no chat rule on when to end the
     // turn, and no chat rule on how to answer a challenge.
-    for (const model of ["gpt-6.1-sol", "claude-opus-5.5"]) {
+    for (const model of ["gpt-6.3-astra", "gpt-6.1-sol", "claude-opus-5.5"]) {
       const subagent = await assembledRequest(model, { kind: "subagent", renderAs: "subagent", parentToolUseId: "call-1" });
       for (const rule of [OPEN_CHOICES, "never pauses your work", "in one area", "# Finishing the work", "A long session is not a reason to stop"]) expect({ model, rule, count: occurrences(subagent, rule) }).toEqual({ model, rule, count: 1 });
       for (const chatRule of [KEEP_GOING, CHALLENGE, "until the user writes again"]) expect(subagent).not.toContain(chatRule);
@@ -414,6 +442,7 @@ describe("chat body", () => {
       [{ kind: "headless-task", prompt: { kind: "assembled", corePrompt: "You are a helpful AI Agent." } }, { promptKind: "headless" }],
     ];
     const expected: readonly (readonly [model: string, blocks: readonly string[]])[] = [
+      ["gpt-6.3-astra", ["gpt-6.3-codex", "corrections", "quiet-caveats"]],
       ["gpt-6.2-sol", ["gpt-6.2-codex", "corrections", "quiet-caveats"]],
       ["gpt-6.2-astra", ["gpt-6.2-codex", "corrections", "quiet-caveats"]],
       ["gpt-6.1-sol", ["gpt-6.1-codex", "corrections", "quiet-caveats"]],
