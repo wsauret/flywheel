@@ -35,6 +35,7 @@ interface UsageModalProps {
   currentScroll: ModalScrollController
   spendScroll: ModalScrollController
   onClose: () => void
+  onBack?: (() => void) | undefined
   onRefresh: () => void
   onViewChange: (view: UsageModalView) => void
   onSourceChange: (sourceId: string) => void
@@ -421,7 +422,8 @@ export function UsageModal(props: UsageModalProps) {
   const confirming = () => props.resetAttempt?.kind === "reviewing" || props.resetAttempt?.kind === "busy"
   const reading = () => props.view === "accounts" ? props.accounts : props.view === "spend" ? props.spend : props.history
   const status = () => usageStatusLine({ loading: props.loading, asOf: reading()?.asOf, failure: props.failure, waiting: USAGE_WAITING[props.view], ellipsis: "..." })
-  return <ModalFrame title={USAGE_COMMAND_NAME} width={layout().modalWidth} onClose={props.onClose} closeDisabled={props.resetAttempt?.kind === "busy"} gap={1}>
+  return <ModalFrame title={USAGE_COMMAND_NAME} width={layout().modalWidth} onClose={props.onClose} closeDisabled={props.resetAttempt?.kind === "busy"} gap={1}
+    back={!confirming() && props.onBack ? { label: "Back", onPress: props.onBack } : undefined}>
     <Show when={confirming()} fallback={<><TabsRow status={status()} width={layout().contentWidth}><Choices items={USAGE_TABS} active={props.view} label={tabLabel} disabled={props.resetAttempt?.kind === "busy"} onSelect={props.onViewChange} /></TabsRow><box flexDirection="column" height={bodyHeight()}><Show when={status().detail}>{(detail) => <text fg={theme.warning}>{detail()}</text>}</Show><Show when={props.view === "accounts"}><AccountsView {...props} width={layout().contentWidth} maxHeight={contentMaxHeight()} split={layout().splitAccounts} /></Show><Show when={props.view === "spend"}><SpendView {...props} maxHeight={contentMaxHeight()} /></Show><Show when={props.view === "history"}><HistoryView {...props} width={layout().contentWidth} maxHeight={contentMaxHeight()} /></Show></box><UsageFooter {...props} /></>}><ResetConfirmation {...props} /></Show>
   </ModalFrame>
 }

@@ -115,8 +115,8 @@ export function createModuleSlots(deps: ModuleSlotDeps): ModuleSlots {
     const settlePending = (accepted: boolean): void => { pendingPresentation?.settle(accepted); pendingPresentation = undefined }
     createEffect(on(() => enabled(module), (active) => { if (!active) { controller.clear(); settlePending(false) } }))
     onCleanup(() => settlePending(false))
-    const present = async (opener: (argument?: string) => void | Promise<boolean>, request: SurfaceRequest): Promise<boolean> =>
-      !request.isCurrent || request.isCurrent() ? (await opener(request.argument)) !== false : true
+    const present = async (opener: NonNullable<ReturnType<typeof controller.current>>, request: SurfaceRequest): Promise<boolean> =>
+      !request.isCurrent || request.isCurrent() ? (await opener(request.argument, request.push)) !== false : true
     return (presentation = {}) => {
       if (!enabled(module)) return false
       const open = controller.current()

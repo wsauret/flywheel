@@ -9,12 +9,11 @@ import type { AccountDirectories } from "../../infra/platform/files/directory-au
 import type { LauncherScope } from "../../infra/process-supervisor.js"
 import type { AttachedRuntimeClient } from "../../protocol/runtime/app-service-types.js"
 import type { BackgroundWorkTarget } from "../../protocol/session/background-index-protocol-types.js"
-import type { ModuleRowAction } from "../../protocol/protocol-module.js"
 import type { Clipboard } from "../terminal/clipboard.js"
 import { createAsyncReporter, createToastPresenter } from "../context/toast-presenter.js"
 import { TUI_MODULES } from "../modules.js"
 import { closeChatSurface } from "../commands/close-chat-surface.js"
-import { createSurfaceRouter, type KernelSurfaceTable, type OpenSurface } from "../commands/command-surfaces.js"
+import { createSurfaceRouter, type KernelSurfaceTable, type OpenSurface, type TerminalRowAction } from "../commands/command-surfaces.js"
 import type { SettingsDestination } from "../modals/settings/settings-destination.js"
 import { useAutomaticAuth } from "../hooks/overlays/questions/automatic-dialogs.js"
 import { createAttachFilesCommand } from "../hooks/composer/create-attach-files-command.js"
@@ -79,9 +78,9 @@ export function createShellOverlays(deps: ShellOverlaysDeps) {
   // A module opens only module surfaces, and a surface of a disabled module is
   // absent without a notice.
   openModuleSurface.bind((id) => { void slots.surfaces.get(id)?.() })
-  function activateModuleRow(action: ModuleRowAction): void {
+  function activateModuleRow(action: TerminalRowAction): void {
     if (action.kind === "command") void deps.dispatchCommand(`/${action.id}`)
-    else void openSurface.call(action.id)
+    else void openSurface.call(action.id, action.parent && { isCurrent: action.parent.isTop, push: modal.push })
   }
   const modals = createModalModals({
     directories: deps.directories, launcher: deps.launcher, clipboard: deps.clipboard, modal, signals, services, appService: deps.appService,

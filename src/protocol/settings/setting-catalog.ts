@@ -29,7 +29,11 @@ import type { ModuleConfigSettingControl, ModuleProtocolRow, ModuleProviderSetti
  *     Put common task words in the description or keywords when the name misses them. Test the actual destination in search.
  *  5. Check both hosts with defaults and Minimal. Review semantic fit, not just coverage. There is no default or miscellaneous topic.
  *     If no boundary fits, agree on a new named boundary and a counterexample before adding it here. Add examples, update the
- *     order test and bump the protocol version when the wire vocabulary changes. */
+ *     order test and bump the protocol version when the wire vocabulary changes.
+ *  6. Quick access is a fixed index of at most five destinations, not a topic or a second control (PI-INTERACTION-207).
+ *     Link only frequent or hard-to-find tasks without an equally convenient, obvious route. The prompt bar already
+ *     covers model and effort. Use the existing screen row or register the report in its protocol module, never its switch.
+ *     Check the order with modules on and off. Do not change search results or slash ranks. */
 export const SETTING_TOPICS = [
   "Appearance & notifications",
   "Chats & storage",
@@ -138,6 +142,22 @@ export function settingCatalogRow<Id extends SettingRowId>(id: Id): SettingCatal
 // SAFETY: ROWS is the closed, local declaration table above.
 // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: Object.keys erases literal keys
 const SETTING_ROWS = (Object.keys(ROWS) as SettingRowId[]).map(settingCatalogRow)
+
+/** Both clients put enabled module reports before these shared screens. */
+export const SETTINGS_INDEX = {
+  quick: "Quick access",
+  all: "All settings",
+  screens: [settingCatalogRow("authentication"), settingCatalogRow("available-models")],
+} as const
+
+/** A module's existing report, separate from the control that enables the module. */
+export interface QuickAccessSurface {
+  readonly kind: "surface"
+  readonly id: string
+  readonly label: string
+  readonly description: string
+  readonly scope: SettingScope
+}
 
 /** Whether `host` shows the catalog entry or module configuration row. */
 export function shownOn(entry: SettingCatalogRow | { readonly host?: SettingHost }, host: SettingHost): boolean {

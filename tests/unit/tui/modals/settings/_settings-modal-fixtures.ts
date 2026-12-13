@@ -364,7 +364,9 @@ export function activate(modal: SettingsModalHook, id: string): void {
     return
   }
   if (view.label !== undefined) modal.openSettingsModal()
-  const parent = modal.settingsItems().findIndex((row) => row.kind === "group" && row.rows().some((child) => child.id === id))
+  const root = modal.settingsView()
+  if (root.kind !== "list") throw new Error("Expected settings index")
+  const parent = root.rows.findIndex((row) => row.kind === "group" && row.rows().some((child) => child.id === id))
   if (parent < 0) throw new Error(`Missing settings row: ${id}`)
   modal.activateSettingsRow(parent)
   const topic = modal.settingsView()

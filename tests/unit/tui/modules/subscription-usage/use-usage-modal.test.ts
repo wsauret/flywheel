@@ -270,10 +270,27 @@ describe("useUsageModal unified usage protocol", () => {
     const fixture = harness()
     fixture.hook.openUsageModal(); await tick()
     fixture.modal.input({ name: "left" })
+    expect(fixture.modal.stack).toHaveLength(1)
     expect(fixture.hook.selectedSourceId()).toBe("chatgpt:work")
     fixture.hook.setSelectedSourceId("anthropic:old")
     fixture.modal.input({ name: "right" })
     expect(fixture.hook.selectedSourceId()).toBe("anthropic:old")
+    fixture.dispose()
+  })
+
+  it("returns to Settings with Left from accounts but keeps the date controls in spend and history", async () => {
+    const fixture = harness()
+    const settings = fixture.modal.replace(() => "settings")
+    fixture.hook.openUsageModal(fixture.modal.push)
+    await tick()
+    for (const key of ["s", "h"]) {
+      fixture.modal.input({ name: key })
+      fixture.modal.input({ name: "left" })
+      expect(settings.isTop()).toBe(false)
+    }
+    fixture.modal.input({ name: "a" })
+    fixture.modal.input({ name: "left" })
+    expect(settings.isTop()).toBe(true)
     fixture.dispose()
   })
 
@@ -368,16 +385,20 @@ describe("useUsageModal unified usage protocol", () => {
 
   it("keeps the modal open until a busy reset settles", async () => {
     const fixture = harness()
+    const settings = fixture.modal.replace(() => "settings")
     const pending = Promise.withResolvers<{ kind: "reset" }>()
     fixture.dispatch.mockImplementation((mutation) => mutation.type === "usage.open" ? Promise.resolve(usageOpenResult) : mutation.type === "usage.apply_reset" ? pending.promise : Promise.resolve(usageRefreshResult))
-    fixture.hook.openUsageModal(); await tick()
+    fixture.hook.openUsageModal(fixture.modal.push); await tick()
+    expect(settings.isOpen()).toBe(true)
     fixture.modal.input({ name: "enter" }); fixture.modal.input({ name: "enter" })
     expect(fixture.hook.resetAttempt().kind).toBe("busy")
     fixture.hook.closeUsageModal(); fixture.modal.input({ name: "escape" })
-    expect(fixture.modal.stack).toHaveLength(1)
+    expect(fixture.modal.stack).toHaveLength(2)
     pending.resolve({ kind: "reset" }); await tick(); await tick()
-    fixture.hook.closeUsageModal()
-    expect(fixture.modal.stack).toHaveLength(0)
+    fixture.modal.input({ name: "escape" })
+    expect(settings.isTop()).toBe(true)
+    fixture.hook.openUsageModal()
+    expect(settings.isOpen()).toBe(false)
     fixture.dispose()
   })
 

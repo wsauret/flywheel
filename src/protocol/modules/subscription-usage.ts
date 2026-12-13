@@ -424,6 +424,10 @@ export const USAGE_SPEND_SURFACE = "usage-spend"
  *  their codecs and policies alongside the mutations that refresh observations. */
 export const subscriptionUsageProtocol = defineProtocolModule({
   id: "subscription-usage",
+  quickAccess: {
+    kind: "surface", id: USAGE_SURFACE, label: USAGE_COMMAND_NAME, scope: "profile",
+    description: "Review account limits, spend and usage history.",
+  },
   domains: [],
   queries: [
     defineProtocolQuery({ query: "usage.metadata", input: { scope: RuntimeAuthStatusScopeSchema }, result: UsageProtocolMetadataSchema.pipe(Schema.fieldsAssign({ kind: Schema.Literal("usage.metadata") })), deadline: "control" }),

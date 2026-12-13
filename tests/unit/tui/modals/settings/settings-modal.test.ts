@@ -9,11 +9,22 @@ describe("useSettingsModal", () => {
     createRoot((dispose) => {
       const action = { kind: "surface", id: "remote" } as const
       const link = { id: "remote", topic: "Remote devices", label: "Remote access pairing", tokens: ["phone"], value: "0 paired", hint: "Pair devices and manage access to this machine", action } as const
-      const { modal, modals, runtime, activateModuleRow } = createModal({ moduleRows: [link] })
+      const { modal, modals, runtime, activateModuleRow, openSettingsDestination } = createModal({ moduleRows: [link] })
       modal.openSettingsModal()
       const snapshot = runtime.capabilities.view()
       if (!snapshot) throw new Error("Expected hydrated modules")
       const catalog = settingSections("terminal", snapshot.modules, [link])
+      const indexView = modal.settingsView()
+      if (indexView.kind !== "list") throw new Error("Expected settings index")
+      expect(indexView.rows.map(row => row.label)).toEqual(["Usage", "Authentication", "Available models", ...catalog.map(section => section.title)])
+      modals.input({ name: "return" })
+      expect(activateModuleRow).toHaveBeenCalledWith({ kind: "surface", id: "usage", parent: expect.objectContaining({ isTop: expect.any(Function) }) })
+      modals.input({ name: "down" })
+      modals.input({ name: "return" })
+      expect(openSettingsDestination).toHaveBeenCalledWith({ kind: "auth" })
+      modal.activateSettingsRow(2)
+      expect(openSettingsDestination).toHaveBeenCalledWith({ kind: "available-models" })
+      modals.input({ name: "down" })
       expect(modal.settingsItems().map((row) => row.label)).toEqual(catalog.map(({ title }) => title))
       for (const [index, section] of catalog.entries()) {
         const topic = modal.settingsItems()[index]
@@ -28,7 +39,7 @@ describe("useSettingsModal", () => {
           expect(row.description).toBeTruthy()
         }
         modals.input({ name: "backspace" })
-        expect(modal.settingsModalCursor()).toBe(index)
+        expect(modal.settingsModalCursor()).toBe(index + 3)
         modals.input({ name: "down" })
       }
       expect(new Set(rowIds(modal)).size).toBe(rowIds(modal).length)
@@ -104,6 +115,14 @@ describe("useSettingsModal", () => {
       const { modal, modals, configDispatch } = createModal({ runtime })
       modal.openSettingsModal()
       await flush()
+      modal.activateSettingsRow(2)
+      const original = runtime.capabilities.view()!.moduleIds
+      runtime.replace([])
+      expect(modal.settingsModalCursor()).toBe(1)
+      const minimal = modal.settingsView()
+      if (minimal.kind !== "list") throw new Error("Expected settings index")
+      expect(minimal.rows.slice(0, 3).map(row => row.label)).toEqual(["Authentication", "Available models", "Appearance & notifications"])
+      runtime.replace(original)
       modals.paste("usage & costs")
       modals.input({ name: "down" })
       runtime.replace(["subscription-usage"])

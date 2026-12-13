@@ -34,7 +34,7 @@ interface UsageModalService {
 interface UsageModalDeps {
   initialView?: UsageModalView
   modal: Pick<ModalContext, "replace">
-  renderModal: () => JSX.Element
+  renderModal: (back?: () => void) => JSX.Element
   appService: UsageModalService
   foregroundId: Accessor<string | undefined>
   effectiveProfileId: Accessor<string | undefined>
@@ -42,7 +42,7 @@ interface UsageModalDeps {
 }
 
 export interface UsageModalHook {
-  openUsageModal: () => void
+  openUsageModal: (push?: ModalContext["push"]) => void
   loadUsage: () => void
   closeUsageModal: () => void
   refreshUsage: () => void
@@ -301,21 +301,36 @@ export function useUsageModal(deps: UsageModalDeps): UsageModalHook {
     if (key === "left" || key === "right") { setHistoryRange(moveRange(historyRange(), key === "left" ? -1 : 1)); return true }
     return false
   }
-  function handleKey(event: ListModalKeyEvent): void {
+  function handleKey(event: ListModalKeyEvent, back?: () => void): void {
     const key = event.name.toLowerCase()
     if (key === "escape") { event.preventDefault?.(); if (resetAttempt().kind === "reviewing") cancelApplyReset(); else if (resetAttempt().kind !== "busy") closeUsageModal(); return }
     if (resetAttempt().kind === "busy") { event.preventDefault?.(); return }
     if (resetAttempt().kind === "reviewing") { event.preventDefault?.(); if (USAGE_SUBMIT_KEYS.has(key)) confirmApplyReset(); return }
+    if (back && key === "left" && view() === "accounts") { event.preventDefault?.(); back(); return }
     if (key === "a" || key === "s" || key === "h") { event.preventDefault?.(); setUsageView(key === "a" ? "accounts" : key === "s" ? "spend" : "history"); return }
     if (key === "tab") { event.preventDefault?.(); setUsageView(view() === "accounts" ? "spend" : view() === "spend" ? "history" : "accounts"); return }
     if (key === "r") { event.preventDefault?.(); refreshUsage(); return }
     const handled = view() === "accounts" ? handleAccountsKey(key) : view() === "spend" ? handleSpendKey(key) : handleHistoryKey(key)
     if (handled) event.preventDefault?.()
   }
-  function openUsageModal(): void {
+  function openUsageModal(push?: ModalContext["push"]): void {
     entry?.close(); modalGeneration += 1; activeScope = usageScope(deps.foregroundId()); activeProfileId = deps.effectiveProfileId()
     setView(deps.initialView ?? "accounts"); setSpendRangeSignal("Month"); setHistoryRangeSignal("24h"); reset(); setLoading(true)
-    const handle = deps.modal.replace(deps.renderModal, { onKey: handleKey, onClose: () => { if (entry === handle) { clearInterval(refreshTimer); refreshTimer = undefined; entry = undefined; modalGeneration += 1; requestId += 1; currentScroll.reset(); spendScroll.reset() } } })
+    const present = push ?? deps.modal.replace
+    const back = push ? closeUsageModal : undefined
+    const handle = present(() => deps.renderModal(back), {
+      onKey: event => handleKey(event, back),
+      onClose: () => {
+        if (entry !== handle) return
+        clearInterval(refreshTimer)
+        refreshTimer = undefined
+        entry = undefined
+        modalGeneration += 1
+        requestId += 1
+        currentScroll.reset()
+        spendScroll.reset()
+      },
+    })
     entry = handle; loadUsage()
     refreshTimer = setInterval(() => { void refreshRecordedUsage() }, 2_000)
   }

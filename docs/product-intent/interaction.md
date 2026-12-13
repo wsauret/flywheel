@@ -44,11 +44,11 @@ Only a person's Cancel or the parent agent's Cancel ends a subagent or a workflo
 
 ## PI-INTERACTION-141: File edits preview as diffs while they stream
 
-File-editing tools show proposed changes as rendered diffs while input arrives, including unfinished lines, never as raw tool input. As enough input arrives, Flywheel checks syntax and applicability, and a detected problem replaces the proposed changes with a compact advisory message. Final execution replaces the preview or advice in the same view: a successful call shows the actual changes, and a failed call shows only the tool summary and error. An unavailable check or advice that arrives after final execution never delays, refuses, or replaces the final result.
+An open file edit shows proposed changes as a diff while input arrives, including unfinished lines, never as raw tool input. As enough input arrives, Flywheel checks syntax and applicability, and a detected problem replaces the proposed changes with a compact advisory message. Final execution replaces the preview or advice in the same view: a successful call shows the actual changes, and a failed call shows only the tool summary and error. An unavailable check or advice that arrives after final execution never delays, refuses, or replaces the final result.
 
-## PI-INTERACTION-142: Web tool rows arrive collapsed
+## PI-INTERACTION-142: File changes start closed
 
-On the web client, every tool row arrives collapsed, edits and writes included, and shows no input, output, or diff until the user opens it. A streaming diff renders only inside a row the user has opened. A file-editing row names every file it changes beside the tool name, while its input arrives and once it has run.
+On every client, edits and writes start as closed rows outside routine tool groups. Each row names the files beside the tool name as they become known. Opening it shows the proposed or actual changes. Warnings and failures stay visible when it is closed. Other web tool rows also start closed and show their input and output only when opened.
 
 ## PI-INTERACTION-143: Terminal previews show a bounded first part
 
@@ -76,15 +76,15 @@ Tool failures show concise plain-text explanations of what happened, not seriali
 
 ## PI-INTERACTION-149: A code-tool script reads as its tool calls
 
-A script the agent runs through the code tool has no row of its own. On every client its tool calls appear as rows under the heading that gathers tool calls (PI-INTERACTION-157). Their call summaries show at most two displayed lines, with an ellipsis for omitted input, a limit that ordinary shell command rows do not have.
+A script the agent runs through the code tool has no row of its own. On every client its calls follow the same grouping rules as direct calls (PI-INTERACTION-157). Their call summaries show at most two displayed lines, with an ellipsis for omitted input, a limit that ordinary shell command rows do not have.
 
 ## PI-INTERACTION-150: A subagent reads as one compact row
 
-A subagent dispatch appears in the parent transcript as a header and one agent line, in the words of an agent line on a workflow card (PI-INTERACTION-164). The header names the subagent's persona, goal, model and effort, and operations, and holds Open, Interrupt or Resume as its state admits, and Cancel while it is not final. The agent line marks its handoff summary as partial when the subagent stopped at its turn budget. The parent transcript renders none of the subagent's tool output, and the subagent's own session keeps its normal tool views.
+A subagent appears in the parent transcript as a header and one agent line like a workflow card's (PI-INTERACTION-164). The header names the persona and goal, plus model, effort and operations where they fit (PI-INTERACTION-151). It holds Open, Interrupt or Resume as its state admits, and Cancel while it is not final. The agent line marks its handoff summary as partial when the subagent stopped at its turn budget. The parent transcript renders none of the subagent's tool output, and the subagent's own session keeps its normal tool views.
 
 ## PI-INTERACTION-151: A subagent header fits a narrow width
 
-A narrow subagent header drops the operations first, cuts the goal before the model, and shortens the model only once the goal is gone. It never drops the persona, the model, Open, a control, or the elapsed time, which follows the model and effort in the terminal and is the row's time on the web client. Every openable row keeps an open-view affordance after the child settles and never shows an expand-or-collapse affordance. On the web client, that affordance stays visible at the right even when the text truncates.
+A narrow subagent header drops the operation count, then the model and effort, before shortening the goal. It keeps the persona, Open, the available controls and elapsed time. The time appears in the terminal header and as the row's time on the web client. Every openable row keeps Open after the child settles and never shows an expand or collapse control. On the web client, Open stays visible at the right even when the text truncates.
 
 ## PI-INTERACTION-152: A subagent row follows its start and each resume
 
@@ -104,15 +104,15 @@ On a phone-width web client, a subagent's or workflow's card header stays on one
 
 ## PI-INTERACTION-156: Every client shows the same transcript
 
-Every client shows the same messages, calls, results, subagents, and the thoughts the reader chose to see, in the same order. Each client shows each watch's events in delivery order (PI-INTERACTION-203). Clients differ only in how they group and preview those rows. On every client, consecutive reads by one tool fold into one row that names each file by its basename and shows what was read, never its contents.
+Every client shows the same messages, calls, results, subagents, and the thoughts the reader chose to see, in the same order. Each client shows each watch's events in delivery order (PI-INTERACTION-203). On every client, consecutive reads by one tool fold into one row that names each file by its basename and shows what was read, never its contents.
 
 ## PI-INTERACTION-157: Tool calls gather under headings
 
-In the terminal, consecutive reads, listings, searches, shell commands, benchmarks, handoffs, bookkeeping calls and compact session messages gather under one counting heading. Each appears only in a group from its first display and keeps its heading even when it is the only row. The heading shows no duration. Each row names its tool. On the web client, calls between messages gather under one counting heading. Only an assistant message, a subagent, or an Ask User question ends that stretch. On the web, a settled stretch of one call shows as that call’s own row.
+On every client, consecutive reads, listings, searches, shell commands, benchmarks, handoffs, bookkeeping calls and compact session messages gather under one counting heading. Messages, visible thoughts, questions, agent cards and standalone file changes separate groups. Each row names its tool. A settled group of one call shows that call's own label and outcome instead of a count. The terminal heading shows no duration.
 
 ## PI-INTERACTION-200: Tool groups collapse from their heading
 
-On every client, a click on the counting heading opens or collapses a tool group. In the terminal, a group starts open and shows each call as it arrives. A message, a visible thought, or another row outside the group ends it. The group collapses automatically only after it ends and its spinner stops. A manual collapse keeps the spinner while work continues. A search match or jump to a call opens its group. On the web client, a group arrives collapsed.
+On every client, a click on the counting heading opens the full tool group or collapses it. By default, a group collapses only after it ends and its spinner stops. A manual choice survives updates. A manual collapse keeps the live marker while work continues. A search match or jump to a call opens its group.
 
 ## PI-INTERACTION-201: Terminal tool rows stay compact
 
@@ -122,17 +122,17 @@ In a terminal tool group, single-line rows sit directly under each other. Openin
 
 On every client, a skill review notice that arrives during tool work shows as a row of that tool group, in time order. The group heading does not count it. Opening the row shows the skill files that the review wrote. A notice that arrives with no open group shows as its own line.
 
-## PI-INTERACTION-203: The terminal keeps each watch on its original call
+## PI-INTERACTION-203: Every client keeps each watch on its original call
 
-The terminal keeps one expandable Watch row per watched command. It pulses while active, counts delivered lines, appends output in place and shows the outcome when done. When the row is out of view, the prompt bar shows the new line count. Clicking it reveals the output. On the web client, watch notices join the current tool group in order without affecting counts, or appear separately outside a group. All clients group benchmark and handoff calls and count each as a tool.
+Every client keeps one expandable Watch row per watched command. It pulses while active, counts delivered lines, appends output in order and shows the outcome when done. When the row is out of view, a count of new lines near the prompt leads to the output. Notices without a linked command remain readable. Watch updates do not count as calls. All clients group benchmark and handoff calls and count each as a tool.
 
 ## PI-INTERACTION-158: Spacing marks narration after tool work
 
-When narration resumes after finalized tool work, the terminal shows only the usual single selectable blank row, without a horizontal rule. The web client shows a divider only at that boundary. A visible thought between the tool work and the narration removes the web divider. On the web client, a folded turn (PI-INTERACTION-053) shows its dividers once it is opened.
+When narration resumes after tool work, every client uses ordinary message spacing without a horizontal rule. The terminal keeps its single selectable blank row. Explicit labeled dividers remain visible.
 
 ## PI-INTERACTION-159: Running work never looks disabled
 
-Work still running is never dimmed, and a running tool call, run, or subagent shows a pulsing marker where its row's marker sits. A row with nothing to open reads as a plain row, not a disabled one.
+Messages take priority over routine tool headers. Completed counts use muted, regular text. Tool names use regular weight. Running work uses normal contrast, and a running tool call, run, or subagent shows a pulsing marker where its row's marker sits. Failures, warnings and requests for input retain their emphasis. A row with nothing to open reads as a plain row, not a disabled one.
 
 ## PI-INTERACTION-160: A launched workflow appears in its chat as a named row
 
@@ -164,7 +164,7 @@ A transcript with content never shows as empty. When Flywheel's view of a sessio
 
 ## PI-INTERACTION-009: A pending question docks at the prompt
 
-While a chat waits on a question, the question and its choices appear at the prompt in the command menu's frame, and leave once answered or skipped. On every client, Escape skips the question, and an answer or skip that no longer applies says why. The transcript then records an Ask User entry with one row per question, titled by its header and showing the answer, and marks a skipped question cancelled. A pending question survives a closed session or a stopped Flywheel, and reopening the session shows it at the prompt again, where an answer continues the turn.
+While a chat waits on a question, the explanation stays in the transcript. The question and choices appear once, at the prompt in the command menu's frame. Escape skips the question. An answer or skip that no longer applies says why. Only after an answer or skip does the question leave the prompt and appear under Ask User, with its header and answer or Cancelled. A pending question survives a closed session or a stopped Flywheel. Reopening the session shows it at the prompt again, where an answer continues the turn.
 
 ## PI-INTERACTION-195: A question can show its choices as images
 
@@ -598,17 +598,17 @@ A web page in a browser asks the browser for permission once, when the person tu
 
 The desktop app pages through the system's notifications for every open project, also with its window closed, once per question; the web client in its window pages nothing of its own. A click brings the window to the front and opens the asking session. While the system does not allow the app to notify, the switch shows off and says how to allow it in the system settings.
 
-## PI-INTERACTION-053: A finished turn on the web client folds to its answer
+## PI-INTERACTION-053: A finished turn keeps its progress messages visible
 
-On the web client, once the agent has answered and finished without an error, everything between the person's message and the final answer folds into one line. The terminal never folds turns. The line gives the start time, the duration, and what was run, edited, and delegated, such as "Worked 6m 12s · ran 14 commands, edited 5 files, 2 subagents". Cards of workflows that the turn launched stay visible after the line, in their finished form, before the answer. Opening the line, or a search hit inside it, shows every other row as it was.
+Every client keeps progress messages visible after the final answer by default. The terminal never folds turns. On the web client, a turn that finished without an error can fold to one line between the person's message and the answer. The line gives the start time, duration and what was run, edited and delegated. Finished workflow cards remain visible before the answer, and the changed files remain available after it. Opening the line or finding a search hit inside it restores the other rows as they were.
 
 ## PI-INTERACTION-099: Long durations count hours
 
 On every client, a duration of an hour or more counts hours, such as "6h 3m 41s".
 
-## PI-INTERACTION-054: Running work previews its newest calls on the web client
+## PI-INTERACTION-054: Running work previews its newest rows
 
-While a stretch of calls runs on the web client, its heading shows how long the stretch has run, and its newest four calls show beneath it as they land. Between calls, the heading and preview stay in place. A following visible boundary or a settled turn ends the stretch, which then collapses to its heading. Idle completed work does not pulse or show running time.
+While a group can grow, every client previews its newest four compact rows after merging consecutive reads. Between calls, the heading and preview stay in place. Running work and its controls stay reachable. The web heading shows how long the group has run. A following visible boundary or a settled turn ends the group. Idle completed work does not pulse or show running time.
 
 ## PI-INTERACTION-091: The activity line times only its current activity
 
@@ -716,7 +716,11 @@ Settings marks changes to this chat, new chats, both, this project or one named 
 
 ## PI-INTERACTION-204: Settings groups controls by task
 
-Settings groups controls and destinations by task in the same topic order on every client. Each setting has one home. Settings opens on the topic list. Selecting a topic shows its controls and destinations.
+Settings groups controls and destinations by task in the same topic order on every client. Each setting has one home. Settings opens with Quick access above the topics under All settings. Selecting a topic shows its controls and destinations.
+
+## PI-INTERACTION-207: Quick access opens frequent or hard-to-find destinations
+
+Quick access links to Usage, Authentication and Available models, in that order. Each shortcut opens the existing destination. Back returns to Settings. A shortcut appears only when its destination is available. Quick access has at most five shortcuts for frequent or hard-to-find tasks that lack an equally convenient, obvious route elsewhere.
 
 ## PI-INTERACTION-205: Settings search reaches controls directly
 

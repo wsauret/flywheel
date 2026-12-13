@@ -1,4 +1,5 @@
 import { remoteProtocol } from "./modules/remote.js"
+import { SETTINGS_INDEX } from "./settings/setting-catalog.js"
 import { bugReportsProtocol } from "./modules/bug-reports.js"
 import { sideQuestionProtocol } from "./modules/side-question.js"
 import { subscriptionUsageProtocol } from "./modules/subscription-usage.js"
@@ -136,6 +137,12 @@ export function moduleRows(slot: "settings", read: DomainReader, enabled?: reado
 export function moduleRows(slot: ModuleRowSlot, read: DomainReader, enabled?: readonly ModuleId[], modules?: readonly ProtocolModule[]): readonly ModuleRow[]
 export function moduleRows(slot: ModuleRowSlot, read: DomainReader, enabled?: readonly ModuleId[], modules: readonly ProtocolModule[] = PROTOCOL_MODULES): readonly ModuleRow[] {
   return modules.flatMap((module) => enabled === undefined || enabled.includes(module.id) ? module.rows?.[slot]?.(read) ?? [] : [])
+}
+
+/** The ordered shortcuts on the Settings index, excluding reports from disabled modules. */
+export function settingQuickAccess(enabled: readonly ModuleId[]) {
+  const reports = PROTOCOL_MODULES.flatMap(module => "quickAccess" in module && enabled.includes(module.id) ? [module.quickAccess] : [])
+  return [...reports, ...SETTINGS_INDEX.screens]
 }
 
 /** The snapshot query of one domain. A session-scoped domain needs the session id. */

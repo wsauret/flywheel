@@ -17,6 +17,7 @@ import { useKeyedListScroll } from "../../components/modal/scroll/use-keyed-list
 import { WORKFLOWS_MODE_LABELS } from "../../../protocol/client/capabilities.js"
 import { createModalScrollController } from "../../components/modal/scroll/modal-scroll-controller.js"
 import { KERNEL_COMMAND_NAMES } from "../../../protocol/commands/command-names.js"
+import { SETTINGS_INDEX } from "../../../protocol/settings/setting-catalog.js"
 interface SettingsModalProps {
   cursor: number
   view: SettingsView
@@ -40,7 +41,7 @@ export function SettingsModal(props: SettingsModalProps) {
     if (view.kind === "confirmation") return [MODAL_CONTROL_COPY.settings.confirmation]
     if (view.kind === "list") {
       if (view.rows.length === 0) return [view.label ? MODAL_CONTROL_COPY.settings.emptyTopic : MODAL_CONTROL_COPY.settings.empty]
-      if (view.rows[0]?.kind === "group") return [MODAL_CONTROL_COPY.settings.topics]
+      if (view.rows.some(row => row.kind === "group")) return [MODAL_CONTROL_COPY.settings.topics]
       const row = view.rows[props.cursor]
       if (row?.kind !== "cycle" || !row.onStep || refusalReason(row)) {
         return [view.label ? MODAL_CONTROL_COPY.settings.groupSelect : MODAL_CONTROL_COPY.settings.select]
@@ -84,7 +85,13 @@ export function SettingsModal(props: SettingsModalProps) {
   const listHeight = createMemo(() => Math.max(1, listMaxHeight() - (wrappedLineCount(footerDescription() || " ", Math.max(1, modalWidth() - 8)) - 1)))
   const rowHeight = () => visibleItems()[0]?.topic === undefined ? 1 : 2
   const viewport = createMemo(() => Math.max(1, Math.floor(listHeight() / rowHeight())))
-  const counter = createMemo(() => visibleItems().length > viewport() ? `${props.cursor + 1}/${visibleItems().length}` : "")
+  // The headings take a line each, but are not cursor or mouse targets.
+  const firstTopic = createMemo(() => visibleItems().findIndex(row => row.kind === "group"))
+  const heading = (index: number) => firstTopic() <= 0 ? undefined
+    : index === 0 ? SETTINGS_INDEX.quick : index === firstTopic() ? SETTINGS_INDEX.all : undefined
+  const lineAt = (index: number) => index * rowHeight() + (firstTopic() <= 0 ? 0 : index < firstTopic() ? 1 : 2)
+  const lines = createMemo(() => lineAt(visibleItems().length))
+  const counter = createMemo(() => lines() > viewport() * rowHeight() ? `${props.cursor + 1}/${visibleItems().length}` : "")
   const title = createMemo(() => {
     const label = props.view.label
     if (!label) return KERNEL_COMMAND_NAMES.settings
@@ -100,10 +107,11 @@ export function SettingsModal(props: SettingsModalProps) {
   createEffect(() => {
     const scrollbox = scrollboxRef()
     if (!scrollbox || props.view.kind !== "list") return
-    const line = props.cursor * rowHeight()
+    const line = lineAt(props.cursor)
     const height = viewport() * rowHeight()
+    const start = heading(props.cursor) && height > 1 ? line - 1 : line
     const top = scrollbox.scrollTop
-    if (line < top) listScroll.scrollTo(line)
+    if (start < top) listScroll.scrollTo(start)
     else if (line + rowHeight() > top + height) listScroll.scrollTo(line + rowHeight() - height)
     else listScroll.scrollTo(top)
   })
@@ -128,11 +136,14 @@ export function SettingsModal(props: SettingsModalProps) {
               </box>
               <scrollbox
                 ref={(el: ScrollBoxRenderable) => { listScroll.attach(el); setScrollboxRef(el) }}
-                height={Math.max(1, Math.min(visibleItems().length, viewport()) * rowHeight())}
+                height={Math.max(1, Math.min(lines(), viewport() * rowHeight()))}
                 scrollbarOptions={{ visible: false }}
               >
                 <Index each={visibleItems()} fallback={<text fg={theme.textMuted}>{view().presentation.value.trim() ? "No matches" : "No settings"}</text>}>
-                  {(row, index) => <SettingsModalRow row={row()} index={index} cursor={props.cursor} valueColumn={valueColumn()} onActivate={props.onActivate} />}
+                  {(row, index) => <>
+                    <Show when={heading(index)}>{label => <text fg={theme.textMuted} wrapMode="none">{`  ${label()}`}</text>}</Show>
+                    <SettingsModalRow row={row()} index={index} cursor={props.cursor} valueColumn={valueColumn()} onActivate={props.onActivate} />
+                  </>}
                 </Index>
               </scrollbox>
               <box paddingTop={1} flexDirection="column" alignItems="center">

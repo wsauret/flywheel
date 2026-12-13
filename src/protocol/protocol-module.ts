@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import type { ModuleId } from "./runtime/module-ids.js"
-import type { SettingLink } from "./settings/setting-catalog.js"
+import type { QuickAccessSurface, SettingLink } from "./settings/setting-catalog.js"
 import type { RuntimePosition } from "./runtime/runtime-ui-protocol-types.js"
 import type { RuntimeDeliveryPolicy, RuntimeDomainDelivery, RuntimePatchContent } from "./rpc/runtime-delivery-policy.js"
 
@@ -151,6 +151,7 @@ export interface ProtocolModule {
   readonly queries?: readonly AnyProtocolQuery[]
   readonly mutations?: readonly AnyProtocolMutation[]
   readonly rows?: ProtocolModuleRows
+  readonly quickAccess?: QuickAccessSurface
   readonly composer?: { readonly status: (read: DomainReader, surface?: "terminal" | "webview") => readonly ModuleComposerStatus[] }
   /** Stable host integration keys resolve to this module's command vocabulary. */
   readonly hostCommands?: readonly { readonly key: string; readonly commandId: string }[]

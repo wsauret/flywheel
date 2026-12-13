@@ -1,9 +1,10 @@
 /** @jsxImportSource @opentui/solid */
 import type { TuiControllerHost } from "../../tui-module.js"
+import type { ModalContext } from "../../components/modal-stack.js"
 import { UsageModal } from "./modal.js"
 import { useUsageModal, type UsageModalView } from "./use-usage-modal.js"
 
-export function createUsageSurface(host: TuiControllerHost, initialView: UsageModalView = "accounts"): () => void {
+export function createUsageSurface(host: TuiControllerHost, initialView: UsageModalView = "accounts") {
   const usageModal = useUsageModal({
     initialView,
     modal: host.modal,
@@ -11,8 +12,9 @@ export function createUsageSurface(host: TuiControllerHost, initialView: UsageMo
     foregroundId: host.foregroundId,
     effectiveProfileId: () => host.auth()?.profile.id,
     auth: host.auth,
-    renderModal: () => (
+    renderModal: (back) => (
       <UsageModal
+        onBack={back}
         view={usageModal.usageView()}
         accounts={usageModal.usageAccounts()}
         spend={usageModal.usageSpend()}
@@ -38,5 +40,5 @@ export function createUsageSurface(host: TuiControllerHost, initialView: UsageMo
       />
     ),
   })
-  return usageModal.openUsageModal
+  return (_argument?: string, push?: ModalContext["push"]) => usageModal.openUsageModal(push)
 }

@@ -12,7 +12,9 @@ import type { GitAiAttributionStatus } from "../../../../../protocol/git/git-ai-
 import type { SettingsOperations, SettingsStore } from "../../../state/create-settings-store.js"
 import { MIN_PROACTIVE_COMPACTION_THRESHOLD, presentedSettingRow, SIMPLE_SETTING_DEFINITIONS } from "../../../../../orchestration/config/schema/setting-definitions.js"
 import { renderSettingEntries, settingSections, settingCatalogRow, type SettingCatalogEntry, type SettingRenderers, type SettingRowId, type SettingScope } from "../../../../../protocol/settings/setting-catalog.js"
+import { settingQuickAccess } from "../../../../../protocol/modules.js"
 import type { ModalContext } from "../../../../components/modal-stack.js"
+import type { TerminalRowAction } from "../../../../commands/command-surfaces.js"
 import { createSettingsModalController } from "./settings-modal-controller.js"
 import { AUTH_PROFILE_PENDING } from "../profile/auth-profile-selection.js"
 import { createProfileEdit, renameProfileEdit } from "../profile/auth-profile-edits.js"
@@ -22,7 +24,7 @@ import { capabilityRows } from "./settings-capability-rows.js"
 import type { ShellServices } from "../../../state/shell-state.js"
 import type { OpenSettingsDestination } from "../../../../modals/settings/settings-destination.js"
 import type { RuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"
-import type { ModuleSettingsRow, ModuleRowAction } from "../../../../../protocol/protocol-module.js"
+import type { ModuleSettingsRow } from "../../../../../protocol/protocol-module.js"
 import { annotateConfigDiagnostic, createWriteRefusals } from "./settings-diagnostic-projection.js"
 import { groupDigits, parseDigits, sanitizeDigitInput, sanitizeDigitPaste } from "./settings-digit-input.js"
 import { createGitAiAttributionRow } from "./settings-git-ai-attribution-row.js"
@@ -46,7 +48,7 @@ interface SettingsModalDeps {
   openSessionsModal: () => void
   openStatusModal: () => void
   moduleRows: Accessor<readonly ModuleSettingsRow[]>
-  activateModuleRow: (action: ModuleRowAction) => void
+  activateModuleRow: (action: TerminalRowAction) => void
   /** The runtime's published update view. It is the only source of the
    *  auto-install value: the policy lives in the runtime, never in a client
    *  store, so this row shows what the runtime published and nothing else. */
@@ -430,7 +432,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     "compatible-rendering": () => [simpleRow("compatibleRendering")],
     font: () => [{
       kind: "action", ...named("font"),
-      value: () => fontSettingsLabel(fontStatus()),
+      value: () => fontStatus().installed ? "Installed" : "Not installed",
       unavailableReason: () => {
         const status = fontStatus()
         return !status.installed && !status.installable ? "Bundled Monaspace Argon font files were not found" : undefined
@@ -603,8 +605,22 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     })
   })
 
+  const index = createMemo(() => {
+    const shortcuts = settingQuickAccess(deps.capabilities.view()?.moduleIds ?? []).flatMap((entry): readonly SettingsRow[] => {
+      if (entry.kind === "row") return renderSettingEntries("terminal", [entry], renderers)
+      return [{
+        kind: "navigation", id: entry.id, label: entry.label, description: entry.description, scopeMark: scopeMark(entry.scope),
+        onActivate: () => {
+          const parent = controller.handle()
+          if (parent) deps.activateModuleRow({ kind: "surface", id: entry.id, parent })
+        },
+      }]
+    })
+    return [...shortcuts, ...items()]
+  })
+
   const controller = createSettingsModalController({
-    rows: items,
+    rows: index,
     modal: deps.modal,
     renderModal: deps.renderModal,
     blocked: () => updatingRuntimePolicy() || profileMutationPending(),
@@ -642,8 +658,4 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
 
 function yesNo(value: boolean): string {
   return value ? "YES" : "NO"
-}
-
-function fontSettingsLabel(status: ReturnType<SettingsOperations["getFontStatus"]>): string {
-  return status.installed ? "Installed" : "Not installed"
 }

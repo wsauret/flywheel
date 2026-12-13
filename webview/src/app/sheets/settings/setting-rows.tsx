@@ -10,9 +10,9 @@ import { autoInstallCopy, persistentProcessesCopy } from "../../../../../src/pro
 import { describeUpdateStatus } from "../../../../../src/protocol/client/runtime/copy/update-status-copy.js"
 import type { ModuleProtocolRow, RuntimeModulesView } from "../../../../../src/protocol/runtime/module-protocol-types.js"
 import type { ModuleSettingsRow } from "../../../../../src/protocol/protocol-module.js"
-import { renderSettingEntries, searchSettings, settingCatalogRow, settingSections, settingShortcuts, type InPlaceSettingRowId, type SettingCatalogEntry, type SettingEntryIdOn, type SettingRenderers, type SettingRowId, type SettingScope, type SettingTopic } from "../../../../../src/protocol/settings/setting-catalog.js"
+import { renderSettingEntries, searchSettings, settingCatalogRow, settingSections, settingShortcuts, SETTINGS_INDEX, type InPlaceSettingRowId, type SettingCatalogEntry, type SettingEntryIdOn, type SettingRenderers, type SettingRowId, type SettingScope, type SettingTopic } from "../../../../../src/protocol/settings/setting-catalog.js"
 import { WRITE_SYNTAX_THEME_OPTIONS } from "../../../../../src/protocol/settings/write-syntax-theme.js"
-import { moduleRows, PROTOCOL_MODULE_DOMAINS } from "../../../../../src/protocol/modules.js"
+import { moduleRows, PROTOCOL_MODULE_DOMAINS, settingQuickAccess } from "../../../../../src/protocol/modules.js"
 import { pageDomainReader } from "../../../client/domains/module-domain-views.js"
 import { moduleMenuRows } from "../commands/module-menu-rows.js"
 import type { WebMenuRows } from "../../../web-module.js"
@@ -247,7 +247,7 @@ function hasKind<K extends BoundSetting["kind"]>(item: Accessor<BoundSetting>, k
 }
 
 /** The same controls, writes and readings serve the sheet and the slash panel. */
-function browserSettingParts(client: ClientContextValue, state: SettingRowState, current: () => PanelSettings) {
+function browserSettingParts(client: ClientContextValue, state: SettingRowState, current: () => PanelSettings, index: Accessor<boolean> = () => false) {
   const named = (id: SettingRowId) => settingCatalogRow(id)
   const profile = () => client.state().authStatus?.auth.profile
   const settings = createMemo(() => client.state().settings)
@@ -399,8 +399,8 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
     "show-build": inPlace("show-build"),
     "git-ai-attribution": inPlace("git-ai-attribution"),
     models: () => [<SheetRow label={named("models").label} mark={mark(named("models").scope)} detail={named("models").description} value={current().seatModel} onClick={() => client.openSheet("models")} />],
-    "available-models": entry => [<SheetRow label={entry.label} mark={mark(entry.scope)} detail={entry.description} onClick={() => client.openSheet("provider-models")} />],
-    authentication: () => [<SheetRow label={named("authentication").label} mark={mark(named("authentication").scope)} detail={named("authentication").description} onClick={() => client.openSheet("providers")} />],
+    "available-models": entry => [<SheetRow label={entry.label} mark={mark(entry.scope)} detail={!index() && entry.description} onClick={() => client.openSheet("provider-models")} />],
+    authentication: entry => [<SheetRow label={entry.label} mark={mark(entry.scope)} detail={!index() && entry.description} onClick={() => client.openSheet("providers")} />],
     "auth-profiles": () => [<SheetRow label={named("auth-profiles").label} mark={mark(named("auth-profiles").scope)} detail={named("auth-profiles").description} value={current().profile.displayName} onClick={() => client.openSheet("profiles")} />],
     "allow-training-routes": inPlace("allow-training-routes"),
     status: () => [<SheetRow label={named("status").label} mark={mark(named("status").scope)} detail={named("status").description} value={describeUpdateStatus(client.state().update?.status)} onClick={() => client.openSheet("status")} />],
@@ -463,7 +463,8 @@ export function SettingTopics(props: {
   | { readonly capabilitiesOnly?: false; readonly query: string; readonly topic: SettingTopic | undefined; readonly select: (topic: SettingTopic) => void; readonly topicRef: (topic: SettingTopic, element: HTMLElement) => void }
 )) {
   const { client, current } = props
-  const parts = browserSettingParts(client, createSettingRowState(client), current)
+  const index = () => !props.capabilitiesOnly && !props.query && !props.topic
+  const parts = browserSettingParts(client, createSettingRowState(client), current, index)
   // A frame rebuilds the domain map even when only the transcript changed.
   const modules = createMemo(() => client.state().modules, undefined, {
     equals: (before, after) => PROTOCOL_MODULE_DOMAINS.every(({ domain }) => before[domain] === after[domain]),
@@ -504,7 +505,7 @@ export function SettingTopics(props: {
     const model = parts.moduleModel(item)
     return model && <InPlaceSettingView row={model} />
   }
-  const index = () => !props.capabilitiesOnly && !props.query && !props.topic
+  const shortcuts = createMemo(() => index() ? settingQuickAccess(moduleIds()) : [])
   const ranked = createMemo(() => !props.capabilitiesOnly && props.query !== "" && props.query !== "/")
   const rows = createMemo((): readonly BoundSetting[] => {
     if (props.capabilitiesOnly) return sections().flatMap(section => section.entries)
@@ -518,6 +519,15 @@ export function SettingTopics(props: {
     <>
       <Show when={current().capabilities.error}>{(problem) => <div class="sheet-problem">{problem()}</div>}</Show>
       <Show when={index()}>
+        <div class="sheet-section">{SETTINGS_INDEX.quick}</div>
+        <Key each={shortcuts()} by="id">
+          {item => {
+            const entry = untrack(item)
+            return entry.kind === "row" ? [...renderSettingEntries("browser", [entry], parts.renderers)]
+              : <SheetRow label={entry.label} mark={parts.mark(entry.scope)} onClick={() => client.openSurface(entry.id)} />
+          }}
+        </Key>
+        <div class="sheet-section">{SETTINGS_INDEX.all}</div>
         <Key each={sections()} by="title">
           {section => <SheetRow
             label={section().title}

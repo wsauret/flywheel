@@ -105,12 +105,13 @@ export interface TuiControllerHost {
 }
 
 /** A stateful surface owns its view, keyboard routes, and confirmation
- *  lifecycle. Its opener receives the argument of the command that opened it. */
+ *  lifecycle. Its opener receives the command argument and, for a child
+ *  surface, the operation that keeps the calling modal below it. */
 export type TuiSurface = TuiComponentSurface | {
   readonly id: string
   /** An opener that settles false refused the opening, such as for an
    *  invalid argument, and gives the prompt its command back. */
-  readonly loadController: () => Promise<(host: TuiControllerHost) => (argument?: string) => void | Promise<boolean>>
+  readonly loadController: () => Promise<(host: TuiControllerHost) => (argument?: string, push?: ModalContext["push"]) => void | Promise<boolean>>
 }
 
 /** Crash presentation runs under the fallback's owner, not the failed shell. */

@@ -76,6 +76,15 @@ function renderSettings(rows: SettingsRow[], options: { width?: number; height?:
   }), { width: options.width ?? 80, height: options.height ?? 24, clock: options.clock })
 }
 
+async function clickText(result: Awaited<ReturnType<typeof renderSettings>>, text: string) {
+  const lines = result.captureCharFrame().split("\n")
+  const y = lines.findIndex(line => line.includes(text))
+  const x = lines[y]?.indexOf(text) ?? -1
+  if (x < 0) throw new Error(`Missing mouse target: ${text}`)
+  await result.mockMouse.pressDown(x, y)
+  await result.mockMouse.release(x, y)
+}
+
 describe("SettingsModal controlled input", () => {
   it("finishes the typed setting on a click outside the field, not inside it", async () => {
     const submitted: string[] = []
@@ -91,17 +100,9 @@ describe("SettingsModal controlled input", () => {
     const result = await renderSettings([], { view: h.controller.view, onEditBlur: h.controller.finishEdit })
     try {
       await result.renderOnce()
-      const click = async (text: string) => {
-        const lines = result.captureCharFrame().split("\n")
-        const y = lines.findIndex((line) => line.includes(text))
-        const x = lines[y]?.indexOf(text) ?? -1
-        if (x < 0 || y < 0) throw new Error(`Missing mouse target: ${text}`)
-        await result.mockMouse.pressDown(x, y)
-        await result.mockMouse.release(x, y)
-      }
-      await click("14")
+      await clickText(result, "14")
       expect(submitted).toEqual([])
-      await click("Click away")
+      await clickText(result, "Click away")
       expect(submitted).toEqual(["14"])
     } finally { result.renderer.destroy(); h.dispose() }
   })
@@ -230,23 +231,36 @@ describe("SettingsModal list rendering", () => {
 
   it("shows the topic index, focused examples, and Back inside a topic", async () => {
     const modals = createModalStack()
-    const rows: SettingsRow[] = [{ kind: "group", id: "appearance", label: "Appearance & notifications", description: "Theme, colours, thinking", rows: () => [cycle("thinking", "Show thinking", "YES")] }]
+    const rows: SettingsRow[] = [
+      { kind: "navigation", id: "auth", label: "Authentication", onActivate: noOp },
+      { kind: "group", id: "appearance", label: "Appearance & notifications", description: "Theme, colours, thinking", rows: () => [cycle("thinking", "Show thinking", "YES")] },
+    ]
     const { controller, dispose } = createRoot((disposeRoot) => ({
       controller: createSettingsModalController({ rows: () => rows, modal: modals, renderModal: () => "modal", blocked: () => false }),
       dispose: disposeRoot,
     }))
     controller.open()
-    const result = await renderSettings(rows, { view: controller.view, cursor: controller.cursor })
+    const result = await renderSettings(rows, { view: controller.view, cursor: controller.cursor, onActivate: controller.activateRow })
     try {
       await result.renderOnce()
+      expect(result.captureCharFrame()).toMatch(/Quick access.*> Authentication.*All settings.*Appearance & notifications/s)
+      const headings = result.captureSpans().lines.flatMap(line => line.spans).filter(span => /Quick access|All settings/.test(span.text))
+      const theme = resolveTheme(flywheelTheme, "dark")
+      expect(headings.map(span => span.fg.equals(theme.textMuted))).toEqual([true, true])
+      modals.input({ name: "down" })
+      await result.renderOnce()
       const index = result.captureCharFrame()
+      expect(index).toContain("> Appearance & notifications")
       expect(index).toContain("Theme, colours, thinking")
       expect(index).toContain("enter open")
       expect(index).not.toContain("←→ change")
       expect(index).not.toContain("Show thinking")
-      modals.input({ name: "return" })
+      await clickText(result, "All settings")
+      expect(controller.cursor()).toBe(1)
+      await clickText(result, "Appearance & notifications")
       await result.renderOnce()
       const topic = result.captureCharFrame()
+      expect(topic).not.toContain("Quick access")
       expect(topic).toContain("Show thinking")
       expect(topic).toContain("backspace back")
       expect(topic).toContain("←→ change")
@@ -424,6 +438,7 @@ describe("SettingsModal list rendering", () => {
       kind: "group", id: String(index), label: index === 1 ? "Appearance & notifications" : `Topic ${index}`,
       rows: () => Array.from({ length: 16 }, (_item, child) => cycle(`${index}:${child}`, `Item ${index}:${child}`, "YES")),
     }))
+    rows.unshift({ kind: "navigation", id: "auth", label: "Authentication", onActivate: noOp })
     const { controller, modals, dispose } = createRoot((disposeRoot) => {
       const stack = createModalStack()
       const settings = createSettingsModalController({ rows: () => rows, modal: stack, renderModal: () => "modal", blocked: () => false })
@@ -442,10 +457,11 @@ describe("SettingsModal list rendering", () => {
     }
 
     try {
-      expect(await settle()).toContain("1/10")
-      controller.activateRow(1)
+      expect(await settle()).toContain("1/11")
+      controller.activateRow(2)
       expect(await settle()).toMatch(/Back +Appearance & noti.*\.\.\. +1\/16/)
       modals.input({ name: "backspace" })
+      modals.input({ name: "up" })
       modals.input({ name: "up" })
       modals.input({ name: "up" })
       expect(await settle()).toContain("> Topic 9")
@@ -527,13 +543,8 @@ describe("SettingsModal list rendering", () => {
 
     try {
       await result.renderOnce()
-      const lines = result.captureCharFrame().split("\n")
       for (const label of ["Diff colours", "Font", "flywheel", "Models", "Auto compact at"]) {
-        const y = lines.findIndex((line) => line.includes(label))
-        const x = lines[y]?.indexOf(label) ?? -1
-        if (x < 0 || y < 0) throw new Error(`Missing mouse target row: ${label}`)
-        await result.mockMouse.pressDown(x, y)
-        await result.mockMouse.release(x, y)
+        await clickText(result, label)
       }
       expect(activations).toEqual([0, 1, 2, 3, 4])
     } finally {
@@ -583,12 +594,7 @@ describe("SettingsModal multiselect rendering", () => {
 
     try {
       await result.renderOnce()
-      const lines = result.captureCharFrame().split("\n")
-      const y = lines.findIndex((line) => line.includes("Beta"))
-      const x = lines[y]?.indexOf("Beta") ?? -1
-      if (x < 0 || y < 0) throw new Error("Missing multiselect mouse target")
-      await result.mockMouse.pressDown(x, y)
-      await result.mockMouse.release(x, y)
+      await clickText(result, "Beta")
       expect(toggles).toEqual([1])
     } finally {
       result.renderer.destroy()
@@ -640,12 +646,7 @@ describe("SettingsModal single-select rendering", () => {
     const result = await renderSettings(ALL_KINDS, { view, onSelect: (rowIndex) => { selections.push(rowIndex) } })
     try {
       await result.renderOnce()
-      const lines = result.captureCharFrame().split("\n")
-      const y = lines.findIndex((line) => line.includes("Create profile"))
-      const x = lines[y]?.indexOf("Create profile") ?? -1
-      if (x < 0 || y < 0) throw new Error("Missing single-select mouse target")
-      await result.mockMouse.pressDown(x, y)
-      await result.mockMouse.release(x, y)
+      await clickText(result, "Create profile")
       expect(selections).toEqual([1])
     } finally {
       result.renderer.destroy()
