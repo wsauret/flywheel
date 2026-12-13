@@ -73,11 +73,6 @@ model = "deepseek-v4.1-flash"
 effort = "low"
 provider_options = { openrouter = { only = ["deepinfra/fp8"], allow_fallbacks = false } }
 
-[profiles.benchmark.roles.subagent-summary]
-model = "deepseek-v4.1-flash"
-effort = "low"
-provider_options = { openrouter = { only = ["deepinfra/fp8"], allow_fallbacks = false } }
-
 [profiles.benchmark.roles.title-generation]
 model = "deepseek-v4.1-flash"
 effort = "low"

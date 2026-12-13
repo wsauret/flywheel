@@ -99,7 +99,6 @@ export type AgentPurpose =
   | { readonly kind: "session-title"; readonly prompt: HeadlessPrompt }
   /** A one-shot call that replays a chat's conversation and answers beside it with the chat's prompting. */
   | { readonly kind: "chat-side-call" }
-  | { readonly kind: "subagent-failure-summary"; readonly prompt: HeadlessPrompt }
   | { readonly kind: "chat-routing-benchmark" }
   | { readonly kind: "persona-benchmark" };
 
@@ -498,8 +497,8 @@ export type AgentFailureReason =
   | { kind: "local_persistence_error"; error: import("../../infra/substrate/store/event-store-types.js").PersistenceWriteRefused }
   | { kind: "context_overflow" }
   | { kind: "output_overflow" }
-  /** `candidatesExhausted` marks a request that no access provider candidate could serve, which an optional side
-   *  call, such as a failure summary, answers with its fallback. `contentRefused` marks the provider's refusal of
+  /** `candidatesExhausted` marks a request that no access provider candidate could serve.
+   *  `contentRefused` marks the provider's refusal of
    *  the conversation content that no repair cleared. Every other api_error is a fault of the request.
    *  `unserved` names the model that could not serve and why, which a wait for it states (PI-MODEL-063).
    *  `requestFault` marks an exhaustion whose routes that can serve now failed only by stalls or lost connections,

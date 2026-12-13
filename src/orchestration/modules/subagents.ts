@@ -10,7 +10,8 @@ import { holdSubagentParentRuns, readSubagentParentReconciliationRuns } from "./
 import { recoverStaleSubagentRuns } from "./subagents/history/subagent-run-recovery.js"
 import type { ModuleRuntimeServices } from "../agent-runtime/request/module-services/module-runtime-services.js"
 import type { KernelToolDeps, ServingModel } from "../agent-runtime/tools/kernel-tool-deps.js"
-import { createSubagentTool, createSubagentResume, subagentToolDefinition, subagentToolWith } from "./subagents/tool.js"
+import { createSubagentTool, subagentToolDefinition, subagentToolWith } from "./subagents/tool.js"
+import { createSubagentDispatch } from "./subagents/execution/tool.js"
 import type { SubagentDispatchDeps } from "./subagents/execution/dispatch/dispatch-deps.js"
 import { deliverSessionInput } from "../session/control/messaging/session-input-delivery.js"
 import { createSubagentContinuationService, subagentContinuationService } from "./subagents/execution/control/continuation-service.js"
@@ -200,7 +201,7 @@ function createSubagentsRuntime(services: ModuleRuntimeServices): SubagentsRunti
       if (!services.servingModel) throw new Error("A capability plan has no serving model to resume a child on.")
       const { definitionAvailabilityOf } = await import("../config/policy/definition-availability.js")
       const availability = definitionAvailabilityOf(services.definitions.captureRevision(), services.moduleSelection().enabledModuleIds, disabledTypesOf(services.captureRuntimeConfig().moduleSections))
-      return createSubagentResume({ ...toolDeps(services.servingModel, availability), ...admission })(childSessionId, {
+      return createSubagentDispatch({ ...toolDeps(services.servingModel, availability), ...admission }).resume(childSessionId, {
         executionCwd: services.executionCwd, projectRoot: services.projectRoot,
         artifactScopeId: services.conversation.artifactScopeId, conversationId, signal: owner.signal,
         capabilityAccess: services.capabilityAccess, ...(window ? { resumeWindow: window } : {}),

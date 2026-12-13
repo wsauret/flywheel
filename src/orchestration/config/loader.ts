@@ -119,10 +119,11 @@ function publishWarnings(warnings: string[]): void {
 export function decodeConfigObject(raw: UnknownObject, warnings: string[], guide: string, diagnostics: ConfigDiagnostic[] = []): DecodedConfigObject {
   // Remove after 2027-10-16. File readers commit this retirement before decode; pure decoding never grants root roles authority.
   delete raw.roles;
-  stripRetiredCompactionConfig(raw);
+  // Reset is the only compaction mode. Remove this conversion after 2027-04-01.
+  delete raw["summarize_compaction"]; // retired setting
   canonicalizeRoleKeys(raw);
   warnRetiredBriefSettings(raw, warnings);
-  stripUnknownRoleKeys(raw, warnings);
+  stripInactiveRoleKeys(raw, warnings);
   stripLegacyRoleProviderKeys(raw, warnings);
   stripRetiredOpenAIIdentity(raw);
   stripRetiredIntroHintsVersion(raw);
@@ -242,19 +243,6 @@ function stripRetiredAccountAutoDelete(raw: UnknownObject): void {
   delete raw["auto_delete_session_days"]; // retired setting
 }
 
-/** summarize_compaction chose between summary and reset compaction; reset is
- *  now the only compaction, so the value carries nothing forward.
- *  Remove the conversion after 2027-04-01. */
-function stripRetiredCompactionConfig(raw: UnknownObject): void {
-  delete raw["summarize_compaction"]; // retired setting
-  const tables = profileRoleTables(raw).map(({ roles }) => roles);
-  for (const roles of tables) {
-    for (const roleId of Object.keys(roles)) {
-      if (configRoleRetention(roleId) === "retired") Reflect.deleteProperty(roles, roleId);
-    }
-  }
-}
-
 /** A malformed external permission cannot authorize a persistent process. The
  * original file remains unchanged, so a later settings write can repair it. */
 export function normalizePersistentProcessPermission(raw: UnknownObject, warnings: string[], diagnostics: ConfigDiagnostic[] = []): void {
@@ -264,11 +252,15 @@ export function normalizePersistentProcessPermission(raw: UnknownObject, warning
   diagnostics.push({ kind: "setting", settingId: "allowPersistentProcesses", path: ["allow_persistent_processes"], reason: "normalized-value" });
 }
 
-function stripUnknownRoleKeys(raw: UnknownObject, warnings: string[]): void {
+function stripInactiveRoleKeys(raw: UnknownObject, warnings: string[]): void {
   for (const { profileId, roles: profileRoles } of profileRoleTables(raw)) {
-    const profileInvalid = Object.keys(profileRoles).filter((roleId) => configRoleRetention(roleId) === "unknown");
+    const profileInvalid: string[] = [];
+    for (const roleId of Object.keys(profileRoles)) {
+      const retention = configRoleRetention(roleId);
+      if (retention !== "retained") Reflect.deleteProperty(profileRoles, roleId);
+      if (retention === "unknown") profileInvalid.push(roleId);
+    }
     if (profileInvalid.length === 0) continue;
-    for (const roleId of profileInvalid) Reflect.deleteProperty(profileRoles, roleId);
     warnings.push(`Pruned unknown role id(s) from [profiles.${profileId}.roles]: ${profileInvalid.join(", ")}. Delete them from flywheel.toml or define matching personas or briefs.`);
   }
 }

@@ -1,5 +1,4 @@
 import type { AsyncEventReadSurface } from "../../../../infra/substrate/store/event-store-types.js"
-import { RETIRED_COMPACTION_ROLE_IDS, normalizeRoleAssignments } from "../../../config/retired-config-names.js"
 import type { ResolvedRole, ResolvedRoles, RoleId, RoleResolver } from "../../../config/roles.js"
 import { captureRoleResolver } from "../../../config/models/role-resolution.js"
 import type { AgentPersonaRoles } from "../../../config/models/role-selection.js"
@@ -25,8 +24,8 @@ export async function resolveSessionRoles(snapshot: RoleAssignmentSnapshot, capt
  * Live runners pass a capture to createSessionRoleResolver instead. */
 function resolvedRolesFromAssignments(roles: RoleSettings): ResolvedRoles {
   const resolved = new Map<RoleId, ResolvedRole>()
-  for (const [roleId, assignment] of Object.entries(normalizeRoleAssignments(roles))) {
-    if (RETIRED_COMPACTION_ROLE_IDS.has(roleId) || assignment.model === undefined || assignment.effort === undefined) continue
+  for (const [roleId, assignment] of Object.entries(roles)) {
+    if (assignment.model === undefined || assignment.effort === undefined) continue
     resolved.set(roleId, { roleId, model: assignment.model, effort: assignment.effort, providerOptions: assignment.providerOptions, setting: assignment, settingScope: "session" })
   }
   return resolved

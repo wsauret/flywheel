@@ -124,7 +124,7 @@ describe("Harbor config resolution", () => {
       expect(types).toEqual(expect.arrayContaining(["explorer", "general", "implementer", "reviewer-quality", "ship"]));
       for (const role of ["workflow-agent", "reviewer", "ship"]) expect(roles[role]).toEqual(roles.chat);
     } else expect(types).toEqual(["explorer", "general", "implementer"]);
-    for (const role of ["explorer", "implementer", "subagent-summary"]) expect(roles[role]).toEqual(roles.chat);
+    for (const role of ["explorer", "implementer"]) expect(roles[role]).toEqual(roles.chat);
   });
 
   test("the profile digest changes with the arm and with the task selection", async () => {

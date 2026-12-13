@@ -156,7 +156,7 @@ Opening model selection or provider model controls shows saved choices at once a
 
 ## PI-MODEL-016: Every agent role has an eligible default
 
-Flywheel resolves each agent role once, when the agent starts. A saved pair always applies. Without one, the role takes its first reachable coded preference in benchmark order, then its fallback tier's newest model, subscription-served first, at its fallback effort. A benchmarked role's fallback is the average price tier, rounded toward cheaper, and the most common effort, ties to higher, of its settings that pass the benchmark filters. Another role uses its first preference's tier and effort. An empty tier yields to the nearest populated tier, then an unranked model. An unsupported effort maps to the nearest supported one.
+Flywheel resolves each role once at agent startup. A saved pair always applies. Otherwise, the role tries its ordered model and effort pairs, including repeated families. Then it takes its fallback tier's newest model, subscription-served first, at its fallback effort. A benchmarked role's fallback is the average price tier, rounded toward cheaper, and the most common effort, ties to higher, of its settings that pass the benchmark filters. Another role uses its first preference's tier and effort. An empty tier yields to the nearest populated tier, then an unranked model. An unsupported effort maps to the nearest supported one.
 
 ## PI-MODEL-087: An agent never changes its model on its own
 
@@ -184,7 +184,7 @@ After an account's included usage is gone, Flywheel sends requests through an al
 
 ## PI-MODEL-019: Session title model selection
 
-People can choose the model and reasoning effort used for model-written session titles in the Background section of model configuration. Each title request uses the current setting of the session's auth profile and skips an unreachable saved model together with its effort. Without a reachable saved choice, titles prefer GPT-6 Luna at low effort, then Claude Haiku 5.5 at low effort. Otherwise titles use the newest reachable cheap model at low effort, then the nearest populated tier, then any reachable unranked model.
+People can choose the model and reasoning effort used for model-written session titles in the Background section of model configuration. Each title request uses the current setting of the session's auth profile and skips an unreachable saved model together with its effort. Without a reachable saved choice, titles try GPT-6 Luna, Claude Haiku 5.5, then Gemini 4 Hydrogen, all at low effort. Otherwise titles use the newest reachable cheap model at low effort, then the nearest populated tier, then any reachable unranked model.
 
 ## PI-MODEL-086: Automatic session naming
 

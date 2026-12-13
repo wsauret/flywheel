@@ -1,9 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test, spyOn } from "bun:test";
-import { createRuntimeEvent } from "../../../../../src/infra/substrate/runtime-facts/runtime-event-factory.js";
-import { summarizeSubagentWork } from "../../../../../src/orchestration/modules/subagents/execution/result/summarize-work.js";
-import { newTestRunner } from "../../../../helpers/agent-runner.js";
-import { testCapabilityModules, testRuntimeConfigCapture } from "../../../../helpers/request-tool-surface.js";
-import { asModelClient } from "../../agent-runtime/_model-client.js";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -312,80 +307,6 @@ describe("live child messages", () => {
       drained(runs[0]!.options);
       expect(await control.recallQueuedMessage!()).toBeNull();
     } finally {
-      for (const run of runs) run.done.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "aborted" } });
-      await harness.close();
-    }
-  });
-
-  test.each(["deadline", "stop"] as const)("a failed child's pending summary settles on %s", async (cut) => {
-    const provider = Promise.withResolvers<void>();
-    const summaryStarted = Promise.withResolvers<void>();
-    const deadline = new AbortController();
-    const timeout = spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
-    let summarySignal: AbortSignal | undefined;
-    const client = asModelClient({
-      model: "test-summary", modelFamily: "anthropic", accessProvider: "anthropic_api",
-      contextLimit: 100_000, outputLimit: 8_000, supportsReasoning: false,
-      priceFor: () => ({ status: "unavailable", reason: "missing-rate-card" }),
-      async *streamWithTools(options) {
-        summarySignal = options.signal;
-        summaryStarted.resolve();
-        await provider.promise;
-      },
-    });
-    const { harness, runs } = heldRuns();
-    try {
-      const parent = await harness.manager.createChat({ id: "root", conversationId: "root-conversation", name: "root" });
-      await harness.tool(parent, {
-        failureSummarizerForChild: ({ sessionId, conversationId, projectRoot, executionCwd, eventWriter, reader }) => (records, terminalError, signal) => summarizeSubagentWork({
-          records, terminalError, ...(signal ? { signal } : {}),
-          createRunner: (options) => newTestRunner({ ...options, agentsMd: "", model: "test-summary" }, async () => client),
-          runnerOptions: async () => ({
-            projectRoot, executionCwd, userDataRoot: `${harness.projectRoot}/.test-account`, accountHome: harness.projectRoot,
-            moduleSelection: testCapabilityModules, captureRuntimeConfig: testRuntimeConfigCapture, awaitModelAccessSettled: async () => {},
-            runtimeSurfaces: {}, memorySnapshot: null,
-          }),
-          child: { sessionId, conversationId, writer: eventWriter, reader },
-        }),
-      }).execute({ persona: "delegator", rationale: TEST_RATIONALE, prompt: "Fail after reading" },
-        makeContext({ conversationId: "root-conversation", toolUseId: "dispatch-call" }));
-      const child = [...(await harness.manager.read(parent))?.childSessionIds ?? []][0];
-      if (!child || !runs[0]) throw new Error("The child did not start");
-      for (let index = 0; index < 3; index += 1) {
-        const id = `read-${index}`;
-        runs[0].options.onEvent(createRuntimeEvent("tool.input.completed", {
-          model_request_id: "request", tool_use: {
-            id, name: "read", provider_call_id: id, provider_tool_name: "read", executable_tool_name: "read",
-            input: { path: `file-${index}.ts` }, execution: { mode: "foreground", trace_kind: "tool" },
-          },
-        }));
-        runs[0].options.onEvent(createRuntimeEvent("tool.result.recorded", { tool_use_id: id, content: [{ type: "text", text: "read" }], is_error: false }));
-      }
-      runs[0].done.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "api_error", message: "provider broke", recovery: { kind: "none" } } });
-      await summaryStarted.promise;
-      const finished = Promise.all(harness.backgroundTasks.processRecords().map((process) => processSettled(harness.backgroundTasks, process.id)));
-      let stopped: Promise<void> | undefined;
-      if (cut === "deadline") deadline.abort();
-      else stopped = stopSubagentSession({
-        eventStore: harness.reader, projectionReader: harness.reader, writer: harness.writer,
-        projectRoot: harness.projectRoot, childSessionId: child, parentSessionId: parent, by: "person", inactive: false,
-      }).then(() => {});
-      let settled = false;
-      const done = Promise.all([finished, stopped]).then(() => { settled = true; });
-      const isSettled = () => settled;
-      const settleBy = performance.now() + 2_000;
-      while (!isSettled() && performance.now() < settleBy) await new Promise((resolve) => setImmediate(resolve));
-      expect(settled).toBe(true);
-      await done;
-      expect(summarySignal?.aborted).toBe(true);
-      const failed = (await readSubagentRuns(harness.reader, child)).at(-1);
-      // A person's Cancel of the failed run makes it final and keeps its result.
-      expect(failed?.status).toBe(cut === "deadline" ? "failed" : "stopped");
-      expect(failed?.result).toContain("provider broke");
-      expect(failed?.result).toContain("## Work completed before error");
-    } finally {
-      provider.resolve();
-      timeout.mockRestore();
       for (const run of runs) run.done.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "aborted" } });
       await harness.close();
     }

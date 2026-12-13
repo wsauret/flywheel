@@ -6,7 +6,7 @@ import { buildDurableSubagentCreated, buildSubagentPrompted } from "../../../../
 import { reconcileChildSessionCompletions } from "../../../../../src/orchestration/session/control/children/child-session-reconciliation.js"
 import { prepareSessionFactAppend } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { buildSessionMetadataAppend } from "../../../../../src/orchestration/session/metadata/catalog/session-metadata-store.js"
-import { makeContext, makeDeps, TEST_RATIONALE } from "../../agent-runtime/subagent/_fixtures.js"
+import { makeContext, TEST_RATIONALE } from "../../agent-runtime/subagent/_fixtures.js"
 import { makeContext as makeToolContext, testGrant } from "../../agent-runtime/tools/_fixtures.js"
 import { subagentChildHarnesses, completedRunner, createRoot, waitForSettled, childIds, runs, continuationService, continuationParentHost, heldRunner } from "./_subagent-child-fixtures.js"
 import { createSubagentToolSummaryReader } from "../../../../../src/orchestration/modules/subagents/history/tool-summary.js"
@@ -16,11 +16,7 @@ import { fixedAvailability, repoDefinitions } from "../../../../helpers/project-
 import { asModelClient } from "../../agent-runtime/_model-client.js"
 import { composeFirstPartyModules } from "../../../../../src/orchestration/module-contract/module-composition.js"
 import { createProcessTool } from "../../../../../src/orchestration/agent-runtime/tools/sessions/process.js"
-import { createHeadlessUsageAuthorityOwner } from "../../../../../src/orchestration/app-service/auth/headless/headless-usage-authority.js"
-import { createUsageAuthority } from "../../../../../src/infra/providers/llm/usage/usage-authority.js"
-import { createAgentRuntime } from "../../../../../src/orchestration/agent-runtime/runner/factory.js"
 import { createRuntimeEvent } from "../../../../../src/infra/substrate/runtime-facts/runtime-event-factory.js"
-import { fakeModelInfos, tierAvailableModels } from "../../../../helpers/model-tier-fixtures.js"
 import { roleCapture } from "../../../../helpers/role-capture.js"
 import { newTestRunner } from "../../../../helpers/agent-runner.js"
 import { processSettled } from "../../../../helpers/process-settled.js"
@@ -229,30 +225,11 @@ describe("explicit child Resume", () => {
     } finally { await harness.close() }
   })
 
-  test("settles a resumed failure summary in the child's audit, budget, and actual profile ledger", async () => {
+  test("records the resumed child's failed work without a second request or charge", async () => {
     const runner = heldRunner()
     const harness = createHarness(runner.createAgent)
     const { child, root } = await pausedGeneral(harness)
-    await harness.manager.updateRoleAssignment(child, "chat", { model: "gpt-5", effort: "high" })
-    const profileDirectory = `${harness.projectRoot}/child-profile`
-    const accounting = createHeadlessUsageAuthorityOwner({ id: "default", directory: profileDirectory })
-    const initialLease = await accounting.acquire({ profileId: "default", profileDir: profileDirectory })
-    await initialLease.release()
-    const base = makeDeps()
-    const runtime = createAgentRuntime({ notify: () => {}, awaitModelAccessSettled: async () => {},
-      getAuth: () => ({ providers: new Map(), credentialLineages: {}, droppedCredentials: [] }),
-      definitions: repoDefinitions(), moduleSelection: base.moduleSelection, authDirectory: () => profileDirectory,
-      profileId: "default", userDataRoot: base.userDataRoot, captureRuntimeConfig: base.captureRuntimeConfig,
-      usageAuthority: accounting.generation(), acquireUsageSettlementAuthority: accounting.acquire,
-    })
-    const requested: string[] = []
-    const createLLMClient = async (model: string) => { requested.push(model); return localClient(model) }
-    // The summary is a side call through the real runtime; the resumed child is held.
-    const host = continuationService(harness, (options) => options.purpose.kind === "subagent-failure-summary"
-      ? newTestRunner({ ...options, agentsMd: "", resolveEnvSnapshot: undefined }, createLLMClient, undefined, options.captureProviderConnection)
-      : runner.createAgent(options), {
-      usageProfile: runtime.usageProfile, modelInfos: fakeModelInfos, availableModels: tierAvailableModels, createLLMClient,
-    })
+    const host = continuationService(harness, runner.createAgent)
     try {
       expect((await host.service.resume(child)).outcome).toBe("ok")
       const control = liveChildRun(harness.reader, child)!
@@ -267,25 +244,13 @@ describe("explicit child Resume", () => {
       }
       runner.results.at(-1)!.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "context_overflow" } })
       await control.settled
-      await host.close()
       const childRun = runs(harness.store, child).at(-1)!
-      expect(new Set(requested)).toEqual(new Set([expect.stringMatching(/^gpt-/)]))
-      const requests = harness.store.read({ aggregateId: `session:${child}`, types: ["model.requested"] })
-      expect(requests).toHaveLength(1)
-      // A side call, not a turn of the child's conversation: it keeps the child's provider session and caches for five
-      // minutes, as every agent below a root conversation does.
-      expect(requests[0]?.payload).toMatchObject({ identity: { providerSessionKey: childRun.conversationId }, cacheRetention: "5m" })
-      const measured = harness.store.read({ aggregateId: `session:${child}`, types: ["model.usage.measured"] })
-      expect(measured).toHaveLength(1)
-      expect(measured[0]?.payload).toMatchObject({ profileId: "default", budgetStreamId: child, tokens: { input: 10, output: 7 } })
-      expect(childRun.result).toContain("Inspected three files before the failure.")
-      expect(harness.store.read({ aggregateId: `session:${root.sessionId}`, types: ["model.usage.measured", "model.requested"] })).toEqual([])
-      await accounting.settled()
-      const ledger = createUsageAuthority({ profileDir: profileDirectory, profileId: "default" })
-      try {
-        expect(ledger.rangeEntries({ startMs: 0, endMs: Date.now() + 1 }).groups.reduce((count, group) => count + group.attempts, 0)).toBe(1)
-      } finally { ledger.dispose() }
-    } finally { await host.close(); await accounting.settled(); await harness.close() }
+      expect(childRun.result).toContain("Context window exceeded")
+      expect(childRun.result).toContain("read (done): file-2.ts")
+      for (const session of [child, root.sessionId]) {
+        expect(harness.store.read({ aggregateId: `session:${session}`, types: ["model.usage.measured", "model.requested"] })).toEqual([])
+      }
+    } finally { await host.close(); await harness.close() }
   })
 
   // With empty access the child keeps its persona's model and waits for it (PI-MODEL-087), which the request

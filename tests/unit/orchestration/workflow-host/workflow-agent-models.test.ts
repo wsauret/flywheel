@@ -65,7 +65,9 @@ test.each(cases)("stores only authored launch fields: $keys", async ({ keys, sto
   const lost = keys?.model === "lost-model"
   expect(bound.models.pairs).toEqual([{ model: lost ? "lost-model" : "gpt-6.1-sol", effort: keys?.effort ?? "medium", definitionIds: ["build"] }])
   const replay = await resolveSessionRoles({ defaults: bound.roles, overrides: {} }, roleCapture(["claude-opus-5.5"]), "/scratch")
-  expect(resolveWorkflowAgentRole(agent, replay)).toMatchObject({ model: lost ? "lost-model" : "claude-opus-5.5", effort: keys?.effort ?? "medium" })
+  // A saved tier uses Workflow's first effort. Without a tier, Opus supplies its own effort.
+  const replayEffort = keys?.effort ?? (keys?.model === "mid" ? "medium" : "high")
+  expect(resolveWorkflowAgentRole(agent, replay)).toMatchObject({ model: lost ? "lost-model" : "claude-opus-5.5", effort: replayEffort })
 })
 
 test("resolves profile edits at resume, while an authored effort-only field stays fixed and is normalized", async () => {
@@ -85,7 +87,7 @@ test("previews an unauthored persona seat with the same coded pair as its worker
     phases: [{ phase: "explore", name: "Explore", brief: "Explore the task.", persona: "explorer" }],
   })
   const agents = resolveWorkflowAgents(definition)
-  const capture = roleCapture(["gpt-6.1-sol", "gpt-6-luna"])
+  const capture = roleCapture(["gpt-6.2-sol", "gpt-6-luna"])
   const bound = await bindWorkflowAgentModels({
     workflow: definition, resolvedAgents: agents, userDataRoot: "/scratch", capture,
     personas: new Map([["explorer", {
@@ -94,11 +96,11 @@ test("previews an unauthored persona seat with the same coded pair as its worker
     }]]),
   })
   expect(bound.roles).toEqual({})
-  expect(bound.models.pairs).toEqual([{ model: "gpt-6.1-sol", effort: "low", definitionIds: ["explore"] }])
+  expect(bound.models.pairs).toEqual([{ model: "gpt-6.2-sol", effort: "low", definitionIds: ["explore"] }])
   const worker = agents.get("explore")
   if (!worker) throw new Error("The explore phase must resolve")
   const roles = await resolveSessionRoles({ defaults: {}, overrides: {} }, capture, "/scratch", ["explorer"])
-  expect(resolveWorkflowAgentRole(worker, roles, "explorer")).toMatchObject({ model: "gpt-6.1-sol", effort: "low" })
+  expect(resolveWorkflowAgentRole(worker, roles, "explorer")).toMatchObject({ model: "gpt-6.2-sol", effort: "low" })
 })
 
 test("the viewer and request resolver follow the same live record, persona, brief, and workflow seats", async () => {

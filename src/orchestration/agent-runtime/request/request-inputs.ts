@@ -150,7 +150,6 @@ function toolGrantOf(options: AgentOptions): ToolGrant | undefined {
     case "session-title":
     case "learning-review-audit":
     case "chat-side-call":
-    case "subagent-failure-summary":
       return SIDE_CALL_GRANT;
     default:
       return options.toolGrant && callerToolGrant(options.toolGrant, options.withheldTools);
@@ -181,8 +180,7 @@ function treeLifetime(lifetime: ProviderSessionLifetime, runScope: Scope.Scope |
   return { ...routed, sharedHost: tree };
 }
 
-/** The fixed prompt of a run whose purpose carries one: a headless task, a learning review's audit, a session title, or
- *  a failure summary. */
+/** The fixed prompt of a run whose purpose carries one: a headless task, a learning review's audit, or a session title. */
 function headlessPromptOf(purpose: AgentOptions["purpose"]) {
   return "prompt" in purpose ? purpose.prompt : undefined;
 }

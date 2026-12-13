@@ -2,7 +2,7 @@ import { Result, Schema } from "effect";
 import { EFFORT_VALUES, EffortSchema, TierConfigSchema } from "../../infra/definitions/workflow/workflow-types.js";
 import { validateRoleIds, WORKFLOW_AGENT_ROLE_ID } from "./roles.js";
 import type { FlywheelConfig } from "./schema/schema.js";
-import { canonicalRoleId } from "./retired-config-names.js";
+import { canonicalRoleId, REMOVED_ROLE_IDS } from "./retired-config-names.js";
 import { canonicalModelId } from "../../infra/providers/model-id.js";
 
 type DeepPartial<T> = { -readonly [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] };
@@ -133,9 +133,10 @@ function parseRoleTable(value: string): { roleTable: { [roleId: string]: unknown
   if (Result.isFailure(decoded)) {
     return { error: "FLYWHEEL_ROLES must map role ids to objects with only model, effort, and provider_options" };
   }
-  const unknown = validateRoleIds(Object.keys(decoded.success));
+  const roleTable = Object.fromEntries(Object.entries(decoded.success).filter(([id]) => !REMOVED_ROLE_IDS.has(id)));
+  const unknown = validateRoleIds(Object.keys(roleTable));
   if (unknown.length > 0) return { error: `FLYWHEEL_ROLES names unknown role id(s): ${unknown.join(", ")}` };
-  return { roleTable: decoded.success };
+  return { roleTable };
 }
 
 export function applyEnvOverrides(env: { [K in string]: string | undefined }): EnvOverrideParseResult {

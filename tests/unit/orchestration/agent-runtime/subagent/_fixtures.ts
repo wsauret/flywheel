@@ -3,7 +3,6 @@ import { composeFirstPartyModules } from "../../../../../src/orchestration/modul
 import * as path from "node:path";
 
 import type { SubagentDispatchDeps } from "../../../../../src/orchestration/modules/subagents/execution/dispatch/dispatch-deps.js";
-import type { ModelClient } from "../../../../../src/orchestration/agent-runtime/llm/types.js";
 import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js";
 import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work.js";
 import type { AgentDefinition } from "../../../../../src/infra/definitions/agent-definition.js";
@@ -17,10 +16,7 @@ import { testDirectories } from "../../../../helpers/directories.js";
 import { capabilityAccessFor, type CapabilityAccess } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
 import type { CapabilityAdmission, CapabilityGrant, CapabilityRequest } from "../../../../../src/orchestration/config/policy/module-policy.js";
 import type { ModuleId } from "../../../../../src/orchestration/module-contract/module-catalog.js";
-import { testCapabilityModules, testRuntimeConfigCapture } from "../../../../helpers/request-tool-surface.js";
-import { newTestRunner } from "../../../../helpers/agent-runner.js";
-import type { SummarizeSubagentWorkInput } from "../../../../../src/orchestration/modules/subagents/execution/result/summarize-work.js";
-import type { AsyncEventStateReadSurface } from "../../../../../src/infra/substrate/store/event-store-types.js";
+import { testRuntimeConfigCapture } from "../../../../helpers/request-tool-surface.js";
 import type { ConversationTreeWriterController } from "../../../../../src/orchestration/chat/tree-writer.js";
 import type { SessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js";
 import type { ChildSessionAuthority } from "../../../../../src/orchestration/module-contract/module-seams.js";
@@ -486,33 +482,5 @@ export function createNotificationCapture() {
     }),
     next: next.promise,
     read: () => latest,
-  };
-}
-
-/** A failure summary whose side call runs through the real runtime against
- *  the client that `client` returns, with the child's request evidence in
- *  `store`. `runners` holds every runner the summary starts. */
-export function failureSummaryInput(
-  store: { sessionEventReader: AsyncEventStateReadSurface; sessionEventWriter: SessionFactWriter },
-  client: () => Promise<ModelClient>,
-  overrides: Partial<SummarizeSubagentWorkInput> = {},
-): SummarizeSubagentWorkInput & { runners: Agent[] } {
-  const runners: Agent[] = [];
-  return {
-    records: ["a.ts", "b.ts", "c.ts"].map((file) => ({ toolName: "read", input: { path: file }, status: "done" })),
-    terminalError: "context_overflow",
-    createRunner: (options) => {
-      const runner = newTestRunner({ ...options, agentsMd: "", model: "summary-model" }, client);
-      runners.push(runner);
-      return runner;
-    },
-    runnerOptions: async () => ({
-      projectRoot: "/scratch/project", executionCwd: "/scratch/child", userDataRoot: "/scratch/user", accountHome: "/scratch/home",
-      moduleSelection: testCapabilityModules, captureRuntimeConfig: testRuntimeConfigCapture, awaitModelAccessSettled: async () => {},
-      runtimeSurfaces: {}, memorySnapshot: null, treeRootSessionId: "root-chat",
-    }),
-    child: { sessionId: "child", conversationId: "child-conversation", writer: store.sessionEventWriter, reader: store.sessionEventReader },
-    runners,
-    ...overrides,
   };
 }

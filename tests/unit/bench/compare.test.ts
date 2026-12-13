@@ -386,7 +386,7 @@ describe("cross-run comparison store", () => {
       createComparisonStore: async () => { throw new Error("comparison store constructed"); },
     });
 
-    expect(admitted).toEqual([{ role: "judge", model: "gpt-6.1-sol", effort: "high" }]);
+    expect(admitted).toEqual([{ role: "judge", model: "gpt-6.2-sol", effort: "xhigh" }]);
     expect(disposed).toBe(1);
   });
 

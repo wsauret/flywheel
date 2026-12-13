@@ -67,10 +67,6 @@ effort = "medium"
 model = "gpt-6.2-sol"
 effort = "medium"
 
-[profiles.benchmark.roles.subagent-summary]
-model = "gpt-6.2-sol"
-effort = "medium"
-
 [profiles.benchmark.roles.explorer]
 model = "gpt-6.2-sol"
 effort = "medium"

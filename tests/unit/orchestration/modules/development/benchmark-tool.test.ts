@@ -74,7 +74,7 @@ function toolDeps(auth: AuthContext | (() => AuthContext) = AUTH) {
           oauthPersistence: "memory-only",
         }),
         runtimeConfig: testRuntimeConfigCapture(),
-        eligibility: roleCapture(["gpt-6-astra", "gpt-6-luna", "gpt-6.1-sol"]).eligibility,
+        eligibility: roleCapture(["gpt-6-astra", "gpt-6-luna", "gpt-6.2-sol"]).eligibility,
         requestAdmission: async () => ({ subscriptionSpendAuthorizationFor: () => undefined }), standing: async () => ({ kind: "serves" as const }), admit: (plans) => {
           spy.admitted = plans;
           return {
@@ -261,12 +261,12 @@ describe("benchmark tool admission", () => {
     expect(launch.providerPlans).toEqual([
       { role: "candidate", model: "gpt-6-astra", effort: "medium", profileId: "default", providers: ["openai_api"] },
       { role: "candidate", model: "gpt-6-luna", effort: "high", profileId: "default", providers: ["openai_api"] },
-      { role: "judge", model: "gpt-6.1-sol", effort: "high", profileId: "default", providers: ["openai_api"] },
+      { role: "judge", model: "gpt-6.2-sol", effort: "high", profileId: "default", providers: ["openai_api"] },
     ]);
     // One capture for the whole run, and every model it will ask for is admitted
     // from it before anything is built.
     expect(spy.captures).toBe(1);
-    expect([...(spy.admitted?.keys() ?? [])]).toEqual(["gpt-6-astra", "gpt-6-luna", "gpt-6.1-sol"]);
+    expect([...(spy.admitted?.keys() ?? [])]).toEqual(["gpt-6-astra", "gpt-6-luna", "gpt-6.2-sol"]);
     expect(String(result.content)).not.toContain("[redacted secret]");
 
     await settled;
@@ -286,7 +286,7 @@ describe("benchmark tool admission", () => {
     const { tasks, notifications, settled } = registry();
     const [first] = await createBenchmarkCatalog(process.cwd()).researchTasks("explorer");
     const result = await createBenchmarkTool(deps).execute(
-      { action: "run", persona: "explorer", variants: SEATS, repeats: 1, dryRun: true, tasks: [first!.id], judge: { model: "gpt-6.1-sol", effort: "low" } },
+      { action: "run", persona: "explorer", variants: SEATS, repeats: 1, dryRun: true, tasks: [first!.id], judge: { model: "gpt-6.2-sol", effort: "low" } },
       context(process.cwd(), tasks),
     );
     expect(result.outcome).toBe("ok");
@@ -294,7 +294,7 @@ describe("benchmark tool admission", () => {
     const report = parseRecord(String(notifications[0]).split("<result>")[1]?.split("</result>")[0] ?? "");
     expect(report.tasks).toEqual([first!.id]);
     expect(report.cells).toBe(2);
-    expect(report.providerPlans).toContainEqual({ role: "judge", model: "gpt-6.1-sol", effort: "low", profileId: "default", providers: ["openai_api"] });
+    expect(report.providerPlans).toContainEqual({ role: "judge", model: "gpt-6.2-sol", effort: "low", profileId: "default", providers: ["openai_api"] });
     expect(report.judgeModelCandidates).toEqual([]);
 
     const sharing = registry();

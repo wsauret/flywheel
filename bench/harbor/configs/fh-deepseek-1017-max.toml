@@ -91,11 +91,6 @@ model = "deepseek-v4.1-flash-1017"
 effort = "max"
 provider_options = { openrouter = { only = ["baseten"], ignore = ["baseten/fast"], allow_fallbacks = false } }
 
-[profiles.benchmark.roles.subagent-summary]
-model = "deepseek-v4.1-flash-1017"
-effort = "max"
-provider_options = { openrouter = { only = ["baseten"], ignore = ["baseten/fast"], allow_fallbacks = false } }
-
 [profiles.benchmark.roles.title-generation]
 model = "deepseek-v4.1-flash-1017"
 effort = "max"

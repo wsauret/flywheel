@@ -30,7 +30,7 @@ describe("published model roles", () => {
       const roles = rolesOf(composition)
       expect(roles.some(({ id }) => id === "benchmark-judge")).toBe(false)
       expect(roles.some(({ id }) => id === "chat")).toBe(true)
-      expect(roles.some(({ id }) => id === "subagent-summary")).toBe(true)
+      expect(roles.some(({ id }) => id === "subagent-summary")).toBe(false)
     }
   })
 })

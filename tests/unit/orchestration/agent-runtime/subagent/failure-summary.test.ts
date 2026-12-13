@@ -1,12 +1,3 @@
-/**
- * Integration test for the subagent failure-summary path.
- *
- * Drives a mock runner that emits real `assistant` (with `tool_use` blocks)
- * and `result` events through the actual stream filter, then resolves with
- * a failure. Confirms the captured turn log reaches `summarizeOnFailure`
- * and the resulting summary is appended to the parent's tool_result.
- */
-
 import { afterEach, describe, expect, it } from "bun:test";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -17,14 +8,10 @@ import { createSubagentTool } from "../../../../../src/orchestration/modules/sub
 import { createRuntimeEvent } from "../../../../../src/infra/substrate/runtime-facts/runtime-event-factory.js";
 import type { AgentRunResult, AgentRunTerminal, Agent, AgentOptions } from "../../../../../src/orchestration/agent-runtime/types.js";
 import { createNotificationCapture, makeContext, makeDeps, TEST_RATIONALE } from "./_fixtures.js";
-import { asModelClient } from "../_model-client.js";
-import { roleCapture } from "../../../../helpers/role-capture.js";
-import type { StreamOptions } from "../../../../../src/orchestration/agent-runtime/llm/types.js";
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js";
 import { asAsyncEventWriter, type LocalSqliteEventStore } from "../../../../../src/infra/substrate/store/event-store-types.js";
 import { createSessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js";
 import { temporaryDirectories } from "../../../../helpers/directories.js";
-import { newTestRunner } from "../../../../helpers/agent-runner.js";
 import { dispatchedToolContext } from "../../../../helpers/dispatched-tool-context.js";
 
 const temporaryDirectory = temporaryDirectories();
@@ -130,12 +117,12 @@ function emitFailingRunnerToolResults(
 }
 
 describe("subagent failure summary integration", () => {
-  it("captures tool_use + tool_result events into the turn log and appends summary on failure", async () => {
+  it("reports tool outcomes and sanitized shell summaries without starting another runner", async () => {
     const { factory } = makeFailingRunnerFactory({
       toolUses: [
         { id: "tool_1", name: "read", input: { path: "src/foo.ts" } },
         { id: "tool_2", name: "edit", input: { path: "src/foo.ts" } },
-        { id: "tool_3", name: "bash", input: { command: "bun run test" } },
+        { id: "tool_3", name: "bash", input: { command: "bun run test", summary: "Run\n  unit tests" } },
       ],
       toolResults: [
         { toolUseId: "tool_1", content: "file contents..." },
@@ -155,39 +142,12 @@ describe("subagent failure summary integration", () => {
       backgroundTasks: notification.backgroundTasks,
       sessionEventWriter: createSessionFactWriter({ sessionId: "test-child", writer: asAsyncEventWriter(store) }),
     });
-    let requestedModel: string | undefined;
-    let requestedEffort: StreamOptions["reasoningEffort"];
-    const createLLMClient = async (model: string) => {
-      requestedModel = model;
-      return asModelClient({
-        accessProvider: "anthropic_api",
-        modelFamily: "anthropic",
-        model,
-        contextLimit: 200_000,
-        outputLimit: 8_192,
-        supportsReasoning: false,
-        availableModels: undefined,
-        async *streamWithTools(options) {
-          requestedEffort = options.reasoningEffort;
-          yield { kind: "text_delta", text: `{"summary":"Tried to edit src/foo.ts and ran the test suite; aborted on context overflow."}`, blockKey: "text" };
-          yield { kind: "done", stopReason: "end_turn" };
-        },
-        priceFor: () => ({ status: "unavailable", reason: "missing-rate-card" } as const),
-      });
-    };
-    const capture = async () => ({
-      ...roleCapture(["claude-haiku-5.5"], { "subagent-summary": { model: "lost-model", effort: "high" } }),
-      admit: () => ({ createLLMClient, createAgent: factory }),
-    });
-    const summaryPurposes: string[] = [];
+    const purposes: string[] = [];
     const tool = createSubagentTool({
       ...deps,
-      captureProviderConnection: capture,
-      // The summary is a side call that runs through the real runtime; the child is scripted.
       createRunner: (options) => {
-        if (options.purpose.kind !== "subagent-failure-summary") return factory(options);
-        summaryPurposes.push(options.purpose.kind);
-        return newTestRunner({ ...options, agentsMd: "", resolveEnvSnapshot: undefined }, createLLMClient, undefined, capture);
+        purposes.push(options.purpose.kind);
+        return factory(options);
       },
     }, () => true, false);
 
@@ -200,15 +160,17 @@ describe("subagent failure summary integration", () => {
 
     expect(notification.read()).toContain("<status>failed</status>");
     expect(notification.read()).toContain("Subagent 'explorer' (explorer) failed: Context window exceeded");
-    expect(notification.read()).toContain("Tried to edit src/foo.ts");
-    expect(summaryPurposes).toEqual(["subagent-failure-summary"]);
-    expect(requestedModel).toBe("claude-haiku-5.5");
-    expect(requestedEffort).toBe("low");
+    expect(purposes).toEqual(["subagent"]);
+    expect(notification.read()).toContain("read (done): src/foo.ts");
+    expect(notification.read()).toContain("edit (done): src/foo.ts");
+    expect(notification.read()).toContain("bash (error): Run unit tests");
+    expect(notification.read()).not.toContain("bun run test");
+    expect(notification.read()).not.toContain("1 test failed");
 
     rmSync(sessionDir, { recursive: true, force: true });
   });
 
-  it("does not invoke summarizer when the run is user-aborted", async () => {
+  it("omits the work log when the person stops the run", async () => {
     const { factory } = makeFailingRunnerFactory({
       toolUses: [{ id: "tool_1", name: "bash", input: { command: "echo hi" } }],
       toolResults: [{ toolUseId: "tool_1", content: "hi" }],
@@ -216,17 +178,10 @@ describe("subagent failure summary integration", () => {
     });
     const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}-${Math.random()}`);
 
-    let summarizerCalled = false;
-    const summarizeOnFailure = async (): Promise<string> => {
-      summarizerCalled = true;
-      return "should not appear";
-    };
-
     const notification = createNotificationCapture();
     const deps = makeDeps({
       sessionDir,
       createRunner: factory,
-      summarizeOnFailure,
       backgroundTasks: notification.backgroundTasks,
     });
     const tool = createSubagentDispatch(deps);
@@ -235,36 +190,22 @@ describe("subagent failure summary integration", () => {
     expect(notification.backgroundTasks.terminate("tc_abort")).toBe(true);
     await notification.next;
 
-    expect(summarizerCalled).toBe(false);
-    expect(notification.read()).not.toContain("should not appear");
+    expect(notification.read()).not.toContain("Tool calls:");
     expect(notification.read()).toContain("<status>stopped</status>");
 
     rmSync(sessionDir, { recursive: true, force: true });
   });
 
-  it("ships base failure message unchanged when summarizer throws", async () => {
+  it("keeps the terminal error when no tools ran", async () => {
     const { factory } = makeFailingRunnerFactory({
-      toolUses: [
-        { id: "tool_1", name: "read", input: { path: "a.ts" } },
-        { id: "tool_2", name: "read", input: { path: "b.ts" } },
-      ],
-      toolResults: [
-        { toolUseId: "tool_1", content: "contents a" },
-        { toolUseId: "tool_2", content: "contents b" },
-      ],
       terminal: { kind: "api_error", message: "rate limited", recovery: { kind: "none" } },
     });
     const sessionDir = path.join(os.tmpdir(), `subagent-test-${Date.now()}-${Math.random()}`);
-
-    const summarizeOnFailure = async (): Promise<string> => {
-      throw new Error("cheap-tier client unavailable");
-    };
 
     const notification = createNotificationCapture();
     const deps = makeDeps({
       sessionDir,
       createRunner: factory,
-      summarizeOnFailure,
       backgroundTasks: notification.backgroundTasks,
     });
     const tool = createSubagentDispatch(deps);
@@ -274,8 +215,7 @@ describe("subagent failure summary integration", () => {
 
     expect(notification.read()).toContain("Subagent 'explorer' (explorer) failed: Rate limited: The model provider is rate-limiting requests")
     expect(notification.read()).toContain("<status>failed</status>");
-    // Summary is absent because the summarizer threw and we drop it gracefully
-    expect(notification.read()).not.toContain("## Work completed");
+    expect(notification.read()).not.toContain("Tool calls:");
 
     rmSync(sessionDir, { recursive: true, force: true });
   });

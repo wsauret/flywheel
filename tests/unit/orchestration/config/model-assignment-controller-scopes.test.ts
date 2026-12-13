@@ -21,7 +21,7 @@ import { workflowRunReader } from "../../../../src/orchestration/module-contract
 import { asAsyncEventReadSurface } from "../../../../src/infra/substrate/store/event-store-types.js"
 import type { RoleAssignmentSnapshot } from "../../../../src/orchestration/session/metadata/schemas.js"
 
-const models = ["gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna", "claude-opus-5.5"]
+const models = ["gpt-6.3-astra", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna", "claude-opus-5.5"]
 const metadata = makeModelsClient(Object.fromEntries(models.map((model) => [model, modelInfo(model.startsWith("claude") ? "anthropic" : "openai", model, "fixture", 2, 8, "2026-10-01")])))
 const ABSENT = { kind: "absent" } as const
 const stores: LocalSqliteEventStore[] = []
@@ -165,16 +165,16 @@ describe("session assignment settings", () => {
     const seat = roleSlot("brief.plan.at.worker")
     const other = roleSlot("brief.plan.at.other")
     const api = controller(manager, id, configPath, { "brief.plan": { model: "gpt-6-astra", effort: "high" } }, models, {}, inheritedRoles)
-    expect((await api.loadAssignments([seat]))[0]).toMatchObject({ model: "gpt-6.1-sol", effort: "medium" })
+    expect((await api.loadAssignments([seat]))[0]).toMatchObject({ model: "gpt-6.3-astra", effort: "medium" })
     await api.saveEffort(seat, "gpt-6-luna", "low", ABSENT)
     expect(await api.loadAssignments([seat, other])).toMatchObject([
       { model: "gpt-6-luna", effort: "low" },
-      { model: "gpt-6.1-sol", effort: "medium" },
+      { model: "gpt-6.3-astra", effort: "medium" },
     ])
     expect((await manager.read(id))?.roleAssignments).toEqual({ defaults: {}, overrides: { "brief.plan.at.worker": { model: "gpt-6-luna", effort: "low" } } })
     expect(readFileSync(configPath, "utf8")).toBe("")
     await api.saveEffort(seat, null, null, ABSENT)
-    expect((await api.loadAssignments([seat]))[0]).toMatchObject({ model: "gpt-6.1-sol", effort: "medium" })
+    expect((await api.loadAssignments([seat]))[0]).toMatchObject({ model: "gpt-6.3-astra", effort: "medium" })
   })
 
   it("offers a model that cannot take the workflow's default effort at an effort it supports", async () => {

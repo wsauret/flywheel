@@ -69,10 +69,6 @@ effort = "medium"
 model = "gemini-4-neon"
 effort = "medium"
 
-[profiles.benchmark.roles.subagent-summary]
-model = "gemini-4-neon"
-effort = "medium"
-
 [profiles.benchmark.roles.explorer]
 model = "gemini-4-neon"
 effort = "medium"

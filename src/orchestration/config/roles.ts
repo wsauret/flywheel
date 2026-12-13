@@ -1,6 +1,6 @@
 import { familyRole } from "../../infra/definitions/agent-definition.js";
 import { parseBriefRoleId } from "../../protocol/auth/brief-role-id.js";
-import { canonicalRoleId, RETIRED_COMPACTION_ROLE_IDS } from "./retired-config-names.js";
+import { canonicalRoleId, REMOVED_ROLE_IDS } from "./retired-config-names.js";
 import type { ProviderRequestOptions } from "../../infra/providers/llm/access/provider-options.js";
 import { discoverAgentRoles } from "../../workflows/agents/agent-roles.js";
 import type { ProviderConnectionCapture } from "../agent-runtime/request/model-runtime-capture.js";
@@ -10,7 +10,6 @@ export type RoleId = string;
 export const LEARNING_REVIEW_ROLE_ID: RoleId = "learning-review";
 export const MEMORY_CURATION_ROLE_ID: RoleId = "memory-curation";
 export const TITLE_GENERATION_ROLE_ID: RoleId = "title-generation";
-export const SUBAGENT_SUMMARY_ROLE_ID: RoleId = "subagent-summary";
 const BENCHMARK_JUDGE_ROLE_ID: RoleId = "benchmark-judge";
 
 type RoleGroupId = "core" | "agents" | "background";
@@ -81,8 +80,7 @@ export const DEFAULT_ROLES = {
   [LEARNING_REVIEW_ROLE_ID]: { id: LEARNING_REVIEW_ROLE_ID, label: "Learning Review", group: "background", order: 0, description: "Reviews sessions for lessons to keep." },
   [MEMORY_CURATION_ROLE_ID]: { id: MEMORY_CURATION_ROLE_ID, label: "Memory Curation", group: "background", order: 1, description: "Proposes how to prune and move memory entries." },
   [TITLE_GENERATION_ROLE_ID]: { id: TITLE_GENERATION_ROLE_ID, label: "Title Generation", group: "background", order: 2, description: "Generates automatic session titles." },
-  [SUBAGENT_SUMMARY_ROLE_ID]: { id: SUBAGENT_SUMMARY_ROLE_ID, label: "Subagent Summary", group: "background", order: 3, description: "Summarizes failed subagent work." },
-  [BENCHMARK_JUDGE_ROLE_ID]: { id: BENCHMARK_JUDGE_ROLE_ID, label: "Benchmark Judge", group: "background", moduleOwned: true, order: 4, description: "Evaluates benchmark results." },
+  [BENCHMARK_JUDGE_ROLE_ID]: { id: BENCHMARK_JUDGE_ROLE_ID, label: "Benchmark Judge", group: "background", moduleOwned: true, order: 3, description: "Evaluates benchmark results." },
 } as const satisfies RoleMetadataRegistry;
 
 export const AGENT_ROLE_IDS: readonly RoleId[] = Array.from(discoverAgentRoles()).sort((a, b) => {
@@ -91,7 +89,7 @@ export const AGENT_ROLE_IDS: readonly RoleId[] = Array.from(discoverAgentRoles()
   return orderA - orderB || a.localeCompare(b);
 });
 
-export const AUX_ROLE_IDS: readonly RoleId[] = [LEARNING_REVIEW_ROLE_ID, MEMORY_CURATION_ROLE_ID, TITLE_GENERATION_ROLE_ID, SUBAGENT_SUMMARY_ROLE_ID, BENCHMARK_JUDGE_ROLE_ID];
+export const AUX_ROLE_IDS: readonly RoleId[] = [LEARNING_REVIEW_ROLE_ID, MEMORY_CURATION_ROLE_ID, TITLE_GENERATION_ROLE_ID, BENCHMARK_JUDGE_ROLE_ID];
 
 
 
@@ -111,7 +109,7 @@ function isKnownRoleId(rawRoleId: RoleId, registeredBriefIds: ReadonlySet<string
 /** Classify authored config roles, retaining brief settings even when their definition is absent. */
 export function configRoleRetention(rawRoleId: RoleId): "retained" | "retired" | "unknown" {
   const roleId = canonicalRoleId(rawRoleId);
-  if (RETIRED_COMPACTION_ROLE_IDS.has(roleId)) return "retired";
+  if (REMOVED_ROLE_IDS.has(roleId)) return "retired";
   return roleId.startsWith("brief.") || isKnownRoleId(roleId) ? "retained" : "unknown";
 }
 

@@ -16,7 +16,7 @@ import type { AgentOptions, RunnableAgentOptions, RuntimeToolSurfaces } from "..
 
 /** Whether a session may share its provider process with the other such sessions of its chat tree (ARCH-PROVIDERS-006):
  *  a workflow agent or a subagent, whatever children it can start, and every side call of the tree (a title, a learning
- *  review and its audit, a side question, a failure summary). A chat keeps its own engine process. The price: a side
+ *  review and its audit, or a side question). A chat keeps its own engine process. The price: a side
  *  call carries the tree's full tool list (about 53 KB, about 13k tokens, measured 2026-10-26) so that it can share the
  *  host process. */
 export function sharesTreeHost(purpose: AgentOptions["purpose"]): boolean {
@@ -27,7 +27,6 @@ export function sharesTreeHost(purpose: AgentOptions["purpose"]): boolean {
     case "chat-learning-review":
     case "learning-review-audit":
     case "chat-side-call":
-    case "subagent-failure-summary":
       return true;
     case "interactive-chat":
     case "unattended-chat":
@@ -59,7 +58,6 @@ export function defaultCacheRetention(purpose: AgentOptions["purpose"]): "5m" | 
     case "chat-learning-review":
     case "learning-review-audit":
     case "chat-side-call":
-    case "subagent-failure-summary":
     case "chat-routing-benchmark":
     case "persona-benchmark":
       return "5m";

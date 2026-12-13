@@ -111,7 +111,7 @@ describe("FLYWHEEL_ROLES", () => {
   it("replaces every role setting of the file and leaves unnamed roles on their defaults", async () => {
     const path = file(temporary("roles-env-"));
     const before = readFileSync(path, "utf8");
-    const env = { FLYWHEEL_ROLES: JSON.stringify({ "workflow-agent": { model: "claude-opus-5-5", effort: "medium" } }) };
+    const env = { FLYWHEEL_ROLES: JSON.stringify({ "workflow-agent": { model: "claude-opus-5-5", effort: "medium" }, "subagent-summary": { model: "gpt-6-luna" } }) };
     const { config } = loadConfig(path, env);
     expect(profileRoleSettings(config.profiles.work?.roles, env)).toEqual({ "workflow-agent": { model: "claude-opus-5.5", effort: "medium" } });
     expect(profileRoleSettings(config.profiles.personal?.roles, env)).toEqual({ "workflow-agent": { model: "claude-opus-5.5", effort: "medium" } });

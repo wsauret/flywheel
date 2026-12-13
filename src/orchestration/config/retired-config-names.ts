@@ -22,10 +22,13 @@ const RETIRED_ROLE_IDS = new Map<string, string>([
   ["shipper", "ship"],
 ]);
 
-/** Role ids of the removed summarization compactor. Config and stored session
- *  role snapshots may carry them; every reader drops them without an
- *  unknown-role warning. Remove the conversion after 2027-04-01. */
-export const RETIRED_COMPACTION_ROLE_IDS: ReadonlySet<string> = new Set(["compactor", "summarizer"]);
+/** Roles with no successor. Ignore old assignments without changing the saved file. */
+export const REMOVED_ROLE_IDS: ReadonlySet<string> = new Set([
+  // Remove the compaction conversion after 2027-04-01.
+  "compactor", "summarizer",
+  // Subagent work logs no longer use a model. Remove after 2027-06-12.
+  "subagent-summary",
+]);
 
 const RETIRED_SEAT_PREFIX = "step.";
 const RETIRED_PERSONA_MARKER = ".agent.";

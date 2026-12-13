@@ -520,7 +520,7 @@ A person can inspect which context sources each model request used and what each
 
 ## PI-AGENT-035: Subagent results are condensed and cited
 
-A subagent takes bounded, noisy work off its parent, such as locating definitions, tracing a flow, inspecting logs, reviewing, summarizing a large artifact, or running an isolated experiment. The parent receives a condensed result, not every intermediate message. The result cites evidence that recovers detail, such as file paths with line numbers, artifact or event IDs, URLs, or session IDs. A result that exceeds the parent's share of its remaining context is cut to fit. The parent reads which parts were cut and where the full result is kept. The subagent row still shows the first sentence of its summary.
+A subagent takes bounded work off its parent. The parent receives a condensed result with evidence such as file locations, event IDs, URLs, or session IDs. When a subagent fails or reaches its budget without a result, the parent receives the reason and a short record of tool outcomes, including available shell summaries, without another model request. A result that exceeds the parent's share of its remaining context is cut to fit. The parent reads which parts were cut and where the full result is kept. The subagent row shows the first sentence of its summary.
 
 ## PI-AGENT-036: Outcomes explain themselves
 

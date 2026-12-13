@@ -59,10 +59,6 @@ effort = "high"
 model = "gpt-6-luna"
 effort = "high"
 
-[profiles.benchmark.roles.subagent-summary]
-model = "gpt-6-luna"
-effort = "high"
-
 [profiles.benchmark.roles.explorer]
 model = "gpt-6-luna"
 effort = "high"

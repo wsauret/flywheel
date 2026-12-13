@@ -16,9 +16,9 @@ describe("review route resolution", () => {
   const orchestrator: ResolvedRole = { roleId: "workflow-agent", model: "orchestrator-model", effort: "high" };
 
   it("resolves Learning Review from policy when an old session has no review setting", async () => {
-    const current = await resolveSessionRoles({ defaults: {}, overrides: { "workflow-agent": { model: "gpt-6-astra", effort: "high" } } }, roleCapture(["gpt-6.1-sol", "gpt-6-astra"]), "/scratch");
+    const current = await resolveSessionRoles({ defaults: {}, overrides: { "workflow-agent": { model: "gpt-6-astra", effort: "high" } } }, roleCapture(["gpt-6.2-sol", "gpt-6-astra"]), "/scratch");
     const route = resolveReviewRoute(current, parent);
-    expect(route.role).toMatchObject({ model: "gpt-6.1-sol", effort: "medium" });
+    expect(route.role).toMatchObject({ model: "gpt-6.2-sol", effort: "high" });
     expect(route.routed).toBe(true);
   });
 

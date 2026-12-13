@@ -63,7 +63,3 @@ effort = "medium"
 [profiles.benchmark.roles.implementer]
 model = "gpt-6.1-terra"
 effort = "medium"
-
-[profiles.benchmark.roles.subagent-summary]
-model = "gpt-6.1-terra"
-effort = "medium"

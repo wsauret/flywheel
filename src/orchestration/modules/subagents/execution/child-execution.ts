@@ -90,29 +90,21 @@ export function createChildExecution(options: {
   readonly descriptionText: string;
   readonly acquireSlot: SubagentDispatchDeps["childSlots"]["acquire"];
 }): Promise<ReturnType<SubagentDispatchDeps["childSlots"]["acquire"]>> {
-  const { context, deps: suppliedDeps, continuation, published, childRunId, childSessionId, childConversationId, parentConversationId, toolUseId, descriptionText, acquireSlot } = options;
+  const { context, deps, continuation, published, childRunId, childSessionId, childConversationId, parentConversationId, toolUseId, descriptionText, acquireSlot } = options;
   const { executionCwd, agentType, prompt, agent, access, model: modelString, effort: effortForRunner, providerOptions: providerOptionsForRunner } = options.preparation;
   const { toolNames, withheldTools, promptKind: promptKindForRunner, task: subagentTask, maxTurns, grantedTypes } = options.tools;
   const modelRequestId = context.modelRequestId;
   const capabilityAccess = continuation ? withCapabilityGrant(access, continuation.capabilityGrant) : access;
-  const summarize = suppliedDeps.failureSummarizerForChild?.({
-    sessionId: childSessionId, conversationId: childConversationId, eventWriter: published.eventWriter, reader: published.projectionReader,
-    projectRoot: context.projectRoot, executionCwd, capabilityAccess,
-  }) ?? suppliedDeps.summarizeOnFailure;
-  const deps = summarize ? {
-    ...suppliedDeps,
-    summarizeOnFailure: summarize,
-  } : suppliedDeps;
   const stats = createSubagentStats();
   const runStartedAtMs = Date.now();
   const textState = { finalAssistantText: "" };
-  const { records: turnLog, observer: turnLogObserver } = createSubagentTurnLog();
+  const turnLog = createSubagentTurnLog();
   const filteredOnEvent = createFilteredSubagentStream({
     onRenderEvent: (event) => deps.onChildRenderEvent(childSessionId, event),
     agentType,
     stats,
     textState,
-    turnLog: turnLogObserver,
+    turnLog,
   });
   const childConversation = published.conversation;
   /** Commits held messages, then held `notices`, into the child
@@ -151,7 +143,7 @@ export function createChildExecution(options: {
   // An abort fans out to every lifecycle phase: a still-queued dispatch is
   // withdrawn from the slot queue, a running attempt aborts its runner, and
   // the abort signal stops the resilience loop from starting another
-  // attempt (or cuts its backoff sleep short) and ends a failure summary.
+  // attempt (or cuts its backoff sleep short).
   const dispatchAbort = new AbortController();
   const dispatchSignal = mergeAbortSignals(context.signal, dispatchAbort.signal);
   const abortRun = (): void => {
@@ -613,7 +605,7 @@ export function createChildExecution(options: {
   const resultContext = (): SubagentResultContext => ({
     agentType, childRunId, childSessionId, toolUseId, descriptionText, maxTurns,
     model: modelString,
-    end: runEnd.current, textState, modelRequestId, stats, deps, turnLog,
+    end: runEnd.current, textState, modelRequestId, stats, turnLog,
     parentToolUseId: context.parentToolUseId,
     budget: {
       cap: resultCap(),
@@ -622,7 +614,6 @@ export function createChildExecution(options: {
       artifactScopeId: context.artifactScopeId,
       agentType,
     },
-    signal: dispatchSignal,
   });
   const resolveSettledRun = async (result: AgentRunResult): Promise<EndedWorkResult> => {
     const end = trackLoopSpan("subagent-completion", childSessionId);

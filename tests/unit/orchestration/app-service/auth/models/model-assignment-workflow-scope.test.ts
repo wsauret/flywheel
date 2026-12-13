@@ -51,7 +51,7 @@ describe("workflow run scope", () => {
     const rows = await service.loadAssignments({ scope, slots: records.map(({ roleId }) => roleSlot(roleId)) })
     expect(rows.map(({ label, model, effort, modelSource }) => ({ label, model, effort, modelSource }))).toEqual([
       // The file sets no pair for survey, so the profile's Workflow Agent default serves it.
-      { label: "survey", model: "gpt-5-mini", effort: "medium", modelSource: "default" },
+      { label: "survey", model: "gpt-5.5", effort: "medium", modelSource: "default" },
       { label: "security", model: "gpt-5.5", effort: "low", modelSource: "default" },
       { label: "style", model: "gpt-5.5", effort: "low", modelSource: "default" },
     ])

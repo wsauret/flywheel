@@ -45,7 +45,7 @@ describe("the claude-sdk setup", () => {
     expect(existsSync(join(authDir(userDataRoot, CLAUDE_SDK_PROFILE), "auth.json"))).toBe(false);
     const captured = captureSubscriptionCredentials([provider], { kind: "persisted", authDir: authDir(userDataRoot, CLAUDE_SDK_PROFILE), classifySlot, report: false });
     expect(captured.get("claude_agent_sdk")).toEqual([{ instanceId: "uuid-person", identity: "person@example.com", lineageId: "uuid-person", credential: { type: "external", configDir } }]);
-    expect(roles.get("chat")).toMatchObject({ model: "claude-opus-5.5", effort: "medium" });
+    expect(roles.get("chat")).toMatchObject({ model: "claude-opus-5.5", effort: "high" });
     expect(roles.get("advisor")).toMatchObject({ model: "claude-fable-5.2", effort: "high" });
     expect(roles.get("title-generation")).toMatchObject({ model: "claude-haiku-5.5", effort: "low" });
   });

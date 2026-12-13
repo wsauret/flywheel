@@ -314,7 +314,7 @@ describe("Chat family shared campaign", () => {
     await mkdir(compareRoot);
     await mkdir(scoreRoot);
     const compareConfig = JSON.stringify({ baseline: identity, candidate: identity, judge: CHAT_AB_JUDGE.model, prompt: "c462f483d1272e68542cdda671d203ade937f29f5d24519b4d1484d6af83a42a", redaction });
-    const scoreConfig = JSON.stringify({ kind: "chat-headless-scoring", campaign: identity, judge: CHAT_AB_JUDGE.model, effort: "high", prompt: "f680c43066ade71f9afa6c3cad33e3e3acfde9c9786d37ebc92726be758948b5", redaction });
+    const scoreConfig = JSON.stringify({ kind: "chat-headless-scoring", campaign: identity, judge: CHAT_AB_JUDGE.model, effort: CHAT_AB_JUDGE.effort, prompt: "f680c43066ade71f9afa6c3cad33e3e3acfde9c9786d37ebc92726be758948b5", redaction });
     const compareCalls = [0, 1].map((order) => JSON.stringify({ task: store.manifest.tasks[0]!.id, repeat: 0, order, baselineFirst: order === 0, verdict: { correctA: "yes", correctB: "yes", winner: "tie", rationale: "Equivalent" }, error: null, usd: null })).join("\n") + "\n";
     const scoreCalls = ["a", "b"].flatMap((artifactDir) => [0, 1].map((call) => JSON.stringify({ kind: "chat-ab-score-call", task: store.manifest.tasks[0]!.id, repeat: 0, artifactDir, call, reply: { correct: "yes", scope: "clean", test: "regression", handoffAccurate: "absent", score: 7, rationale: "Correct" }, error: null, usd: null, accounting: unavailableBenchmarkAccounting("Retained") }))).join("\n") + "\n";
     const files = [

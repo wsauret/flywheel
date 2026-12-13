@@ -22,8 +22,8 @@ import { saveModelAssignment } from "../../../../src/orchestration/config/models
 // Role defaults resolve only for listed models, so the listing must contain
 // the current candidates (role-model-defaults.ts).
 const availableModels = new Map<ModelFamily, ReadonlySet<string>>([
-  ["openai", new Set(["gpt-6-astra", "gpt-6-luna", "gpt-6.1-sol"])],
-  ["anthropic", new Set(["claude-opus-5", "claude-sonnet-5", "claude-sonnet-4-6", "claude-fable-5"])],
+  ["openai", new Set(["gpt-6.3-astra", "gpt-6-luna", "gpt-6.2-sol"])],
+  ["anthropic", new Set(["claude-opus-5", "claude-sonnet-5", "claude-sonnet-4-6", "claude-fable-5.2"])],
 ]);
 const modelInfos = fakeModelsClient.modelInfos;
 
@@ -52,21 +52,21 @@ function deps(roles: { [roleId: string]: { model?: string; effort?: string } } =
 
 describe("default-pin normalization", () => {
   it("keeps the entry when the selection equals the role default", () => {
-    const patch = normalizeAssignmentPatch({ model: "gpt-6.1-sol", effort: "high" });
-    expect(patch).toEqual({ model: "gpt-6.1-sol", effort: "high" });
+    const patch = normalizeAssignmentPatch({ model: "gpt-6.2-sol", effort: "high" });
+    expect(patch).toEqual({ model: "gpt-6.2-sol", effort: "high" });
   });
 
   it("keeps a pin that differs from the role default", async () => {
     expect(normalizeAssignmentPatch({ model: "gpt-6-luna", effort: "high" }))
       .toEqual({ model: "gpt-6-luna", effort: "high" });
-    expect(normalizeAssignmentPatch({ model: "gpt-6.1-sol", effort: "xhigh" }))
-      .toEqual({ model: "gpt-6.1-sol", effort: "xhigh" });
+    expect(normalizeAssignmentPatch({ model: "gpt-6.2-sol", effort: "xhigh" }))
+      .toEqual({ model: "gpt-6.2-sol", effort: "xhigh" });
   });
 
   it("keeps Design's Fable default as an explicit exception to Reviewer", async () => {
-    const patch = normalizeAssignmentPatch({ model: "claude-fable-5", effort: "medium" });
+    const patch = normalizeAssignmentPatch({ model: "claude-fable-5.2", effort: "medium" });
 
-    expect(patch).toEqual({ model: "claude-fable-5", effort: "medium" });
+    expect(patch).toEqual({ model: "claude-fable-5.2", effort: "medium" });
   });
 
   it("uses global Design when a step Design effort inherits", async () => {
@@ -74,8 +74,8 @@ describe("default-pin normalization", () => {
       roleSlot("brief.fly.code-review.persona.reviewer-design"),
       null,
       deps({
-        reviewer: { model: "gpt-6.1-sol", effort: "low" },
-        "reviewer-design": { model: "claude-fable-5", effort: "medium" },
+        reviewer: { model: "gpt-6.2-sol", effort: "low" },
+        "reviewer-design": { model: "claude-fable-5.2", effort: "medium" },
       }),
     );
 
@@ -83,13 +83,13 @@ describe("default-pin normalization", () => {
   });
 
   it("never rewrites a step-slot patch: clearing a step entry means inherit, not default", async () => {
-    const patch = normalizeAssignmentPatch({ model: "gpt-6.1-sol", effort: "medium" });
-    expect(patch).toEqual({ model: "gpt-6.1-sol", effort: "medium" });
+    const patch = normalizeAssignmentPatch({ model: "gpt-6.2-sol", effort: "medium" });
+    expect(patch).toEqual({ model: "gpt-6.2-sol", effort: "medium" });
   });
 
   it("compares explicit and automatic assignments with the inherited pair", async () => {
     const rows = await listModelAssignments({
-      ...deps({ reviewer: { model: "gpt-6.1-sol", effort: "high" }, implementer: { model: "gpt-6.1-sol", effort: "low" } }),
+      ...deps({ reviewer: { model: "gpt-6.2-sol", effort: "low" }, implementer: { model: "gpt-6.2-sol", effort: "low" } }),
       slots: [roleSlot("reviewer"), roleSlot("implementer"), roleSlot("explorer")],
     });
     expect(rows.find((row) => row.slot.roleId === "reviewer")).toMatchObject({ modelSource: "explicit", matchesInheritedPair: false });
@@ -100,8 +100,8 @@ describe("default-pin normalization", () => {
   it("compares the complete global assignment pair with its automatic default", async () => {
     const rows = await listModelAssignments({
       ...deps({
-        reviewer: { model: "gpt-6.1-sol", effort: "medium" },
-        implementer: { model: "gpt-6.1-sol", effort: "medium" },
+        reviewer: { model: "gpt-6.2-sol", effort: "high" },
+        implementer: { model: "gpt-6.3-astra", effort: "medium" },
       }),
       slots: [roleSlot("reviewer"), roleSlot("implementer"), roleSlot("explorer")],
     });
@@ -116,8 +116,8 @@ describe("default-pin normalization", () => {
       profiles: {
         work: {
           roles: {
-            reviewer: { model: "gpt-6.1-sol", effort: "high" },
-            implementer: { model: "gpt-6.1-sol", effort: "medium" },
+            reviewer: { model: "gpt-6.2-sol", effort: "low" },
+            implementer: { model: "gpt-6.3-astra", effort: "medium" },
           },
         },
       },
@@ -136,14 +136,14 @@ describe("default-pin normalization", () => {
 
   it("compares retired role keys through their canonical assignment", async () => {
     const rootRows = await listModelAssignments({
-      ...deps({ "step-worker": { model: "gpt-6.1-sol", effort: "high" } }),
+      ...deps({ "step-worker": { model: "gpt-6.2-sol", effort: "high" } }),
       slots: [roleSlot("workflow-agent")],
     });
     const profileConfig = parseSchema(installedConfigSchema(), {
       profiles: {
         work: {
           roles: {
-            "step-worker": { model: "gpt-6.1-sol", effort: "high" },
+            "step-worker": { model: "gpt-6.2-sol", effort: "high" },
           },
         },
       },
@@ -162,21 +162,21 @@ describe("default-pin normalization", () => {
   it("marks the role default model row in the slot options", async () => {
     const options = await listModelOptionsForSlot(roleSlot("reviewer"), deps());
     const marked = options.filter((option) => option.roleDefault);
-    expect(marked.map((option) => option.model)).toEqual(["gpt-6.1-sol"]);
+    expect(marked.map((option) => option.model)).toEqual(["gpt-6.2-sol"]);
   });
 
   it("normalizes dated snapshots to one undated model", async () => {
     const dated = new Map<ModelFamily, ReadonlySet<string>>([
-      ["openai", new Set(["gpt-6-luna", "gpt-6.1-sol"])],
-      ["anthropic", new Set(["claude-opus-5", "claude-sonnet-5", "claude-sonnet-4-6", "claude-fable-5"])],
+      ["openai", new Set(["gpt-6-luna", "gpt-6.2-sol"])],
+      ["anthropic", new Set(["claude-opus-5", "claude-sonnet-5", "claude-sonnet-4-6", "claude-fable-5.2"])],
     ]);
     const datedDeps = { ...deps(), availableModels: dated, listingClient: fakeListingClient(dated), providerModelEligibility: () => pickerEligibility(dated) };
-    expect(normalizeAssignmentPatch({ model: "gpt-6.1-sol-20260901", effort: "high" }))
-      .toEqual({ model: "gpt-6.1-sol", effort: "high" });
-    expect(normalizeAssignmentPatch({ model: "gpt-6.1-sol-20260801", effort: "high" }))
-      .toEqual({ model: "gpt-6.1-sol", effort: "high" });
+    expect(normalizeAssignmentPatch({ model: "gpt-6.2-sol-20260901", effort: "high" }))
+      .toEqual({ model: "gpt-6.2-sol", effort: "high" });
+    expect(normalizeAssignmentPatch({ model: "gpt-6.2-sol-20260801", effort: "high" }))
+      .toEqual({ model: "gpt-6.2-sol", effort: "high" });
     const options = await listModelOptionsForSlot(roleSlot("reviewer"), datedDeps);
-    expect(options.filter((option) => option.roleDefault).map((option) => option.model)).toEqual(["gpt-6.1-sol"]);
+    expect(options.filter((option) => option.roleDefault).map((option) => option.model)).toEqual(["gpt-6.2-sol"]);
   });
 
   it("overwrites a broken profile choice with an explicit default and clears only on reset", async () => {
@@ -189,12 +189,12 @@ describe("default-pin normalization", () => {
       });
       await controller.saveEffort(roleSlot("reviewer"), "gpt-6-luna", "xhigh", { kind: "value", value: { model: "lost-model", effort: "low" } });
       expect(await readFile(configPath, "utf8")).toContain('model = "gpt-6-luna"');
-      await controller.saveEffort(roleSlot("reviewer"), "gpt-6.1-sol", "high", { kind: "value", value: { model: "gpt-6-luna", effort: "xhigh" } });
+      await controller.saveEffort(roleSlot("reviewer"), "gpt-6.2-sol", "high", { kind: "value", value: { model: "gpt-6-luna", effort: "xhigh" } });
       const saved = loadConfig(configPath, {}).config;
-      expect(saved.profiles.personal?.roles.reviewer).toEqual({ model: "gpt-6.1-sol", effort: "high" });
-      const changedDefaults = new Map<ModelFamily, ReadonlySet<string>>([["openai", new Set(["gpt-6-luna", "gpt-6.1-sol", "gpt-6-astra"])]]);
+      expect(saved.profiles.personal?.roles.reviewer).toEqual({ model: "gpt-6.2-sol", effort: "high" });
+      const changedDefaults = new Map<ModelFamily, ReadonlySet<string>>([["openai", new Set(["gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"])]]);
       const rows = await listModelAssignments({ ...configDeps, config: saved, availableModels: changedDefaults, slots: [roleSlot("reviewer")] });
-      expect(rows[0]).toMatchObject({ model: "gpt-6.1-sol", effort: "high", modelSource: "explicit" });
+      expect(rows[0]).toMatchObject({ model: "gpt-6.2-sol", effort: "high", modelSource: "explicit" });
       await saveModelAssignment(roleSlot("reviewer"), { model: null, effort: null }, rows[0]!.configured, configDeps);
       const reset = loadConfig(configPath, {}).config;
       expect(reset.profiles.personal?.roles.reviewer).toBeUndefined();

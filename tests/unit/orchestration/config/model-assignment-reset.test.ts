@@ -65,8 +65,8 @@ describe("resetRoleAssignmentsToDetectedDefaults", () => {
         slots: [roleSlot("workflow-agent"), roleSlot("learning-review")],
         ...tierOptions(dir),
       });
-      expect(rows[0]).toMatchObject({ model: "gpt-5.4", effort: "medium" });
-      expect(rows[1]).toMatchObject({ model: "gpt-5.4", effort: "medium", modelSource: "default" });
+      expect(rows[0]).toMatchObject({ model: "gpt-5.5", effort: "medium" });
+      expect(rows[1]).toMatchObject({ model: "gpt-5.4", effort: "high", modelSource: "default" });
     });
   });
 });

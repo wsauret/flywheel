@@ -1,13 +1,10 @@
 import { createSubagentDispatch } from "./execution/tool.js";
 import { MIN_DISPATCH_RATIONALE_LENGTH, subagentDescription } from "./execution/prompts.js";
 import type { CapabilityCheck } from "../../../infra/definitions/capability-text.js";
-import { turnBudgetInputSchema, type TurnBudget } from "../../../infra/definitions/turn-budget.js";
+import { turnBudgetInputSchema } from "../../../infra/definitions/turn-budget.js";
 import type { SubagentDispatchDeps } from "./execution/dispatch/dispatch-deps.js";
-import { summarizeSubagentWork } from "./execution/result/summarize-work.js";
-import { SUBAGENT_SUMMARY_ROLE_ID } from "../../config/roles.js";
 import type { AdvertisedTool, RuntimeTool } from "../../agent-runtime/tools/types.js";
 import { FORWARD_IMAGES_GUIDELINE, forwardedImagesSchema } from "../../agent-runtime/tools/read/forwarded-images.js";
-import type { SubagentContext, SubagentResult } from "./execution/dispatch/control-actions.js";
 
 // The tool only dispatches: `process` controls a child after its launch.
 // The dispatcher's central validator reports missing fields and types from
@@ -81,7 +78,7 @@ export function subagentToolDefinition(has: CapabilityCheck, unattendedChat: boo
 }
 
 export function createSubagentTool(deps: SubagentDispatchDeps, has: CapabilityCheck, unattendedChat: boolean): RuntimeTool {
-  const dispatch = createSubagentDispatch({ ...deps, failureSummarizerForChild: childFailureSummarizer(deps) });
+  const dispatch = createSubagentDispatch(deps);
   // ToolContext structurally satisfies the narrower SubagentContext.
   return subagentToolWith(dispatch.execute, has, unattendedChat);
 }
@@ -91,39 +88,3 @@ export function subagentToolWith(execute: RuntimeTool["execute"], has: Capabilit
   return { ...subagentToolDefinition(has, unattendedChat), execute };
 }
 
-/** The Resume of a child, from its parent's `process` call or a person's
- *  control: the dispatch path continued from the child's saved run, entered
- *  without a new parent tool call. */
-export function createSubagentResume(deps: SubagentDispatchDeps): (childSessionId: string, context: SubagentContext, turnBudget?: TurnBudget) => Promise<SubagentResult> {
-  return createSubagentDispatch({ ...deps, failureSummarizerForChild: childFailureSummarizer(deps) }).resume;
-}
-
-function childFailureSummarizer(deps: SubagentDispatchDeps): NonNullable<SubagentDispatchDeps["failureSummarizerForChild"]> {
-  return ({ sessionId, conversationId, projectRoot, executionCwd, eventWriter, reader, capabilityAccess }) => (records, terminalError, signal) => summarizeSubagentWork({
-    records,
-    terminalError,
-    createRunner: deps.createRunner,
-    runnerOptions: async () => {
-      const treeRoot = (await deps.inheritableRuntimeSurfaces.sessions?.identity(sessionId))?.rootSessionId;
-      return {
-        projectRoot,
-        executionCwd,
-        userDataRoot: deps.userDataRoot,
-        accountHome: deps.accountHome,
-        resolveRoles: deps.resolveRoles,
-        requestSelection: (roles) => ({ roleId: SUBAGENT_SUMMARY_ROLE_ID, ...roles.get(SUBAGENT_SUMMARY_ROLE_ID) }),
-        ...(deps.captureProviderConnection ? { captureProviderConnection: deps.captureProviderConnection } : {}),
-        moduleSelection: deps.moduleSelection,
-        captureRuntimeConfig: deps.captureRuntimeConfig,
-        awaitModelAccessSettled: deps.awaitModelAccessSettled,
-        runtimeSurfaces: {},
-        capabilityAccess,
-        memorySnapshot: null,
-        ...(deps.usageProfile ? { usageProfile: deps.usageProfile } : {}),
-        ...(treeRoot === undefined ? {} : { treeRootSessionId: treeRoot }),
-      };
-    },
-    child: { sessionId, conversationId, writer: eventWriter, reader },
-    ...(signal ? { signal } : {}),
-  });
-}

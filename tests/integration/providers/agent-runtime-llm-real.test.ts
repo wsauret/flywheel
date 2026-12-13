@@ -2,7 +2,7 @@
  * Integration tests for the agent runtime LLM layer with real API calls.
  * Streams one assistant turn from the live model through the production
  * request path: request admission, the provider chain, and the turn stream
- * that the agent loop and subagent summaries use.
+ * that the agent loop uses.
  *
  * Requires the auth profile that FLYWHEEL_LIVE_AUTH_PROFILE names, with an
  * account that can serve the live model; the suite fails, and names what the profile can serve, when

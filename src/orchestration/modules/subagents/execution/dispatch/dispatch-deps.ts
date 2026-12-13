@@ -7,9 +7,7 @@ import type { ModuleId } from "../../../../../protocol/runtime/module-ids.js"
 import type { SkillRegistryRevision } from "../../../../../workflows/skills/skill-schema.js"
 import type { Agent, AgentOptions, RunnableAgentOptions, RuntimeToolSurfaces } from "../../../../agent-runtime/types.js"
 import type { BackgroundWorkRegistry } from "../../../../session/control/background-work/background-work.js"
-import type { CapabilityAccess } from "../../../../agent-runtime/tools/types.js"
 import type { ChildSlotRegistry } from "../../../../agent-runtime/request/module-services/child-slot-registry.js"
-import type { SubagentToolCallRecord } from "../result/work-log.js"
 import type { SessionFactWriter } from "../../../../session/persistence/session-fact-writer.js"
 import type { PromptKind } from "../../../../agent-runtime/request/prompt/system-prompt.js"
 import type { BriefScope } from "../../../../config/models/role-selection.js"
@@ -46,17 +44,6 @@ export interface SubagentDispatchDeps {
   onChildRenderEvent: (childSessionId: string, event: import("../../../../../infra/substrate/runtime-facts/runtime-event-types.js").RuntimeEvent) => void
   backgroundTasks: BackgroundWorkRegistry
   deliverParentNotification?: ParentNotificationDelivery
-  failureSummarizerForChild?: (child: {
-    readonly sessionId: string
-    readonly conversationId: string
-    readonly projectRoot: string
-    readonly executionCwd: string
-    readonly eventWriter: SessionFactWriter
-    readonly reader: AsyncEventStateReadSurface
-    /** The failed child's capability boundary. Its summary is a side call of the child's tree, so it states the
-     *  tree's attendance and sends the tree's tool bytes (ARCH-CONTEXT-038). */
-    readonly capabilityAccess: CapabilityAccess
-  }) => NonNullable<SubagentDispatchDeps["summarizeOnFailure"]>
   childSlots: ChildSlotRegistry
   sessionDir?: string
   sessionId: string
@@ -82,9 +69,4 @@ export interface SubagentDispatchDeps {
   keepAliveIntervalMs?: number
   createChildConversation?: (id: string) => ChildSessionConversation
   subagentSessions: ChildSessionAuthority
-  summarizeOnFailure?: (
-    records: ReadonlyArray<SubagentToolCallRecord>,
-    terminalError: string,
-    signal?: AbortSignal,
-  ) => Promise<string>
 }

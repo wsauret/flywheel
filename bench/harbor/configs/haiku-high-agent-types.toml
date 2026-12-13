@@ -61,10 +61,6 @@ effort = "high"
 model = "claude-haiku-5.5"
 effort = "high"
 
-[profiles.benchmark.roles.subagent-summary]
-model = "claude-haiku-5.5"
-effort = "high"
-
 [profiles.benchmark.roles.explorer]
 model = "claude-haiku-5.5"
 effort = "high"

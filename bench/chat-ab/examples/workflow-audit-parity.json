@@ -33,7 +33,6 @@
         "advisor": { "model": "claude-sonnet-5-5", "effort": "medium" },
         "learning-review": { "model": "claude-sonnet-5-5", "effort": "medium" },
         "title-generation": { "model": "claude-sonnet-5-5", "effort": "medium" },
-        "subagent-summary": { "model": "claude-sonnet-5-5", "effort": "medium" },
         "benchmark-judge": { "model": "claude-sonnet-5-5", "effort": "medium" }
       }
     },

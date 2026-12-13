@@ -50,7 +50,8 @@ export function createFilteredSubagentStream(input: {
       return;
     }
     if (event.type === "tool.result.recorded" && input.turnLog) {
-      recordToolResult(event, input.turnLog);
+      const { tool_use_id, is_error, interrupted } = event.data;
+      if (tool_use_id) input.turnLog.recordToolResult(tool_use_id, interrupted ? "interrupted" : is_error ? "error" : "done");
     }
     if (event.type === "tool.input.completed") {
       const { tool_use } = event.data;
@@ -102,14 +103,4 @@ function scanAssistantContent(
   // Narration before a tool call is not an answer. A message with neither
   // text nor a tool call (thinking only) leaves the answer in place.
   else if (content.some((block) => block.type === "tool_use")) textState.finalAssistantText = "";
-}
-
-// `event` is already narrowed to the `tool.result.recorded` member by the
-// caller, so `event.data` is the typed `ToolResultEventData`. Reading the union
-// member instead of re-casting an ad-hoc shape keeps the schema as the single
-// source of truth for the field types (ARCH-BOUNDARIES-004).
-function recordToolResult(event: Extract<RuntimeEvent, { type: "tool.result.recorded" }>, turnLog: SubagentTurnLogObserver): void {
-  const data = event.data;
-  if (!data.tool_use_id) return;
-  turnLog.recordToolResult(data.tool_use_id, data.content, data.is_error === true, data.interrupted === true);
 }

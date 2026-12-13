@@ -9,7 +9,9 @@ import { DEFAULT_ROLES } from "../../../../src/orchestration/config/roles.js";
 import { roleModelDefault } from "../../../../src/orchestration/config/models/role-model-defaults.js";
 import { resolveRoles as resolveProfileRoles } from "../../../../src/orchestration/config/models/role-resolution.js";
 import { installedConfigSchema } from "../../../../src/orchestration/config/schema/schema.js";
-import { updateModelAssignments } from "../../../../src/orchestration/config/writer.js";
+import { migrateModelAssignments, updateModelAssignments } from "../../../../src/orchestration/config/writer.js";
+import { effectiveRoleAssignments } from "../../../../src/orchestration/config/models/session-role-resolver.js";
+import { recoverRoleAssignmentSnapshot } from "../../../../src/orchestration/session/metadata/schemas.js";
 import { fakeModelInfos, fakeModelsClient, tierAvailableModels } from "../../../helpers/model-tier-fixtures.js";
 import { step, tierOptions as baseTierOptions, USER_DATA_ROOT, withTempDir, NO_CREDENTIALS } from "./_config-models-fixtures.js";
 import { fakeListingClient } from "../../../helpers/fake-listing-client.js";
@@ -30,17 +32,17 @@ describe("roles config parsing and resolution", () => {
       const personaRoles = [...registry.values()].flatMap((persona) => persona.kind === "persona" ? [persona.role] : []);
       expect(personaRoles).toEqual(expect.arrayContaining(["custom-auditor", "reviewer-custom"]));
       const additional = [...personaRoles, "brief.custom-step", "brief.custom-step.persona.reviewer-custom"];
-      const available = new Map([["openai", new Set(["gpt-6.1-sol", "gpt-6-astra"])] as const]);
+      const available = new Map([["openai", new Set(["gpt-6.2-sol", "gpt-6.3-astra"])] as const]);
       const roles = await resolveRoles(parseSchema(installedConfigSchema(), {}), available, tierOptions, undefined, additional);
-      expect(roles.get("custom-auditor")).toMatchObject({ model: "gpt-6.1-sol", effort: "medium" });
-      expect(roles.get("reviewer-custom")).toMatchObject({ model: "gpt-6.1-sol", effort: "medium" });
-      expect(roles.get("brief.custom-step")).toMatchObject({ model: "gpt-6.1-sol", effort: "medium" });
-      expect(roles.get("brief.custom-step.persona.reviewer-custom")).toMatchObject({ model: "gpt-6.1-sol", effort: "medium" });
-      expect(roles.get("reviewer-elegance")).toMatchObject({ model: "gpt-6.1-sol", effort: "medium" });
+      expect(roles.get("custom-auditor")).toMatchObject({ model: "gpt-6.3-astra", effort: "medium" });
+      expect(roles.get("reviewer-custom")).toMatchObject({ model: "gpt-6.2-sol", effort: "high" });
+      expect(roles.get("brief.custom-step")).toMatchObject({ model: "gpt-6.3-astra", effort: "medium" });
+      expect(roles.get("brief.custom-step.persona.reviewer-custom")).toMatchObject({ model: "gpt-6.3-astra", effort: "medium" });
+      expect(roles.get("reviewer-elegance")).toMatchObject({ model: "gpt-6.2-sol", effort: "high" });
 
       const tierFallback = await resolveRoles(parseSchema(installedConfigSchema(), {}), tierAvailableModels, tierOptions, undefined, additional);
-      expect(tierFallback.get("custom-auditor")).toMatchObject({ model: "gpt-5.4", effort: "medium" });
-      expect(tierFallback.get("reviewer-custom")).toMatchObject({ model: "gpt-5.4", effort: "medium" });
+      expect(tierFallback.get("custom-auditor")).toMatchObject({ model: "gpt-5.5", effort: "medium" });
+      expect(tierFallback.get("reviewer-custom")).toMatchObject({ model: "gpt-5.4", effort: "high" });
     });
   });
   it("defaults every unassigned role to an eligible custom provider model that carries no catalog metadata", async () => {
@@ -177,7 +179,13 @@ describe("roles config parsing and resolution", () => {
     // No benchmarked candidate is listed in the fixture catalog, so the
     // missing half falls back to Learning Review's own tier defaults.
     expect((await resolveRoles(effortOnly, tierAvailableModels, tierOptions)).get("learning-review")).toMatchObject({ model: "gpt-5.4", effort: "low" });
-    expect((await resolveRoles(modelOnly, tierAvailableModels, tierOptions)).get("learning-review")).toMatchObject({ model: "gpt-5-mini", effort: "medium" });
+    expect((await resolveRoles(modelOnly, tierAvailableModels, tierOptions)).get("learning-review")).toMatchObject({ model: "gpt-5-mini", effort: "high" });
+  });
+
+  it("ignores a retired summary model in saved session overrides without losing other settings", () => {
+    const chat = { model: "gpt-5-mini", effort: "low" };
+    const snapshot = recoverRoleAssignmentSnapshot({ chat, "subagent-summary": { model: "gpt-5.4", effort: "high" } });
+    expect(effectiveRoleAssignments(snapshot)).toEqual({ chat });
   });
 
   it("warns and strips unknown role keys instead of throwing", async () => {
@@ -268,7 +276,7 @@ describe("roles config parsing and resolution", () => {
       ...(availableModels.get("openai") ?? []),
       "gpt-6-astra",
       "gpt-6-luna",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ]));
     const slot = roleSlot("brief.fly.code-review.persona.reviewer-quality");
     const deps = {
@@ -286,7 +294,7 @@ describe("roles config parsing and resolution", () => {
 
     const [assignment] = await listModelAssignments(deps);
     expect(assignment).toMatchObject({
-      model: "gpt-6.1-sol",
+      model: "gpt-6.2-sol",
       effort: "high",
       modelSource: "inherited",
     });
@@ -294,7 +302,7 @@ describe("roles config parsing and resolution", () => {
     const options = await listModelOptionsForSlot(slot, deps);
     expect(options.find((option) => option.inherit)).toMatchObject({
       label: "Inherit Reviewer",
-      inheritModel: "gpt-6.1-sol",
+      inheritModel: "gpt-6.2-sol",
       effort: "high",
       efforts: ["low", "medium", "high"],
       current: true,
@@ -313,7 +321,7 @@ describe("roles config parsing and resolution", () => {
     expect(slots.map((slot) => slot.roleId)).toContain("implementer");
     expect(slots.some((slot) => slot.roleId.startsWith("brief."))).toBe(false);
     expect(slots.map((slot) => slot.roleId)).toContain("learning-review");
-    expect(slots.map((slot) => slot.roleId)).toContain("subagent-summary");
+    expect(slots.map((slot) => slot.roleId)).not.toContain("subagent-summary");
     expect(slots.map((slot) => slot.roleId)).toContain("benchmark-judge");
     const rows = await listModelAssignments({
       userDataRoot: USER_DATA_ROOT,
@@ -351,6 +359,25 @@ describe("roles config parsing and resolution", () => {
 });
 
 describe("model assignment writer", () => {
+  it("ignores a retired summary model before and after migration and keeps edits to active roles", async () => {
+    await withTempDir(async (dir) => {
+      const configPath = join(dir, "flywheel.toml");
+      const retired = '[profiles.personal.roles.subagent-summary]\nmodel = "gpt-6-luna" # old choice\neffort = "low"\n';
+      const source = `${retired}\n[profiles.personal.roles.chat]\nmodel = "gpt-5-mini"\n`;
+      await writeFile(configPath, source);
+      const loaded = loadConfig(configPath, {});
+      expect(loaded.warnings).toEqual([]);
+      expect(loaded.config.profiles.personal?.roles).toEqual({ chat: { model: "gpt-5-mini" } });
+      expect(migrateModelAssignments({ configPath })).toEqual({ ok: true });
+      expect(await readFile(configPath, "utf8")).toBe(source);
+      await updateModelAssignments({ mutations: [{ slot: roleSlot("chat"), patch: { model: "gpt-5.4" } }] }, { configPath, authProfileId: () => "personal" });
+      expect(await readFile(configPath, "utf8")).toContain(retired);
+      const reloaded = loadConfig(configPath, {});
+      expect(reloaded.warnings).toEqual([]);
+      expect(reloaded.config.profiles.personal?.roles).toEqual({ chat: { model: "gpt-5.4" } });
+    });
+  });
+
   it("clears a step role section when all assignment fields are removed", async () => {
     await withTempDir(async (dir) => {
       await updateModelAssignments({ mutations: [{ slot: roleSlot("brief.plan"), patch: { model: "gpt-5-mini", effort: "low" } }] }, { configPath: join(dir, "flywheel.toml"), authProfileId: () => "personal" });

@@ -1,5 +1,5 @@
 import { resolveCurrentRoles } from "./model-selection.js"
-import { canonicalRoleId, normalizeRoleAssignments, RETIRED_COMPACTION_ROLE_IDS } from "../retired-config-names.js"
+import { canonicalRoleId, normalizeRoleAssignments, REMOVED_ROLE_IDS } from "../retired-config-names.js"
 import { parentRoleId, type ResolvedRole, type ResolvedRoles, type RoleId } from "../roles.js"
 import { parseBriefRoleId, briefPersonaRoleId, briefAtRoleId, briefRoleId } from "../../../protocol/auth/brief-role-id.js"
 import type { FlywheelConfig } from "../schema/schema.js"
@@ -44,7 +44,7 @@ export function effectiveRoleAssignments(snapshot: RoleAssignmentSnapshot, profi
   const settings: { [roleId: string]: EffectiveRoleSetting } = {}
   const ids = new Set([...Object.keys(profile), ...Object.keys(overrides)])
   for (const id of ids) {
-    if (RETIRED_COMPACTION_ROLE_IDS.has(id)) continue
+    if (REMOVED_ROLE_IDS.has(id)) continue
     settings[id] = applicableSetting(id, overrides) ?? applicableSetting(id, profile) ?? {}
   }
   for (const [id, authored] of Object.entries(defaults)) {

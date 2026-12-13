@@ -21,7 +21,6 @@ describe("side calls of a chat tree", () => {
     SESSION_TITLE_PURPOSE,
     { kind: "chat-side-call" },
     { kind: "learning-review-audit", prompt: { kind: "literal", systemPrompt: "audit" } },
-    { kind: "subagent-failure-summary", prompt: { kind: "literal", systemPrompt: "summarize" } },
     { kind: "chat-learning-review", review: { reviewRunId: "review" } },
   ]
   async function hosted(purpose: AgentOptions["purpose"], override: AgentOptionsOverride = {}) {

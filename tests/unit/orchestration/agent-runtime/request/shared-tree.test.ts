@@ -251,7 +251,7 @@ describe("the module capture of a chat tree's shared host", () => {
       ["root-attended-forms", undefined, ["computer", "memory", "skill_manage", "web"]],
       ["root-unattended-forms", unattended, ["computer", "list", "memory", "message_session", "search", "skill_manage", "subagent", "web"]],
     ] as const) {
-      const agents = await Promise.all(([SUBAGENT, WORKFLOW_AGENT, { kind: "chat-side-call" }, { kind: "subagent-failure-summary", prompt: { kind: "literal", systemPrompt: "Summarize." } }] as const).map((purpose, index) =>
+      const agents = await Promise.all(([SUBAGENT, WORKFLOW_AGENT, { kind: "chat-side-call" }] as const).map((purpose, index) =>
         treeAgent(root, `agent-${index}`, purpose, () => ALL, capabilityAccess ? { capabilityAccess } : {})))
       try {
         expect(shortForms(agents[0]!.definitions)).toEqual([...expected])

@@ -128,7 +128,7 @@ function fakeRuntime(options: {
           providers: testProviderRegistry(),
           connection: captureProviderConnection({ profileId: "strategy-profile", authDir: join(directories.userDataRoot, "auth"), auth: AUTH }),
           runtimeConfig: deps.captureRuntimeConfig(),
-          eligibility: roleCapture(["gpt-6-luna", "gpt-6.1-sol"]).eligibility,
+          eligibility: roleCapture(["gpt-6-luna", "gpt-6.2-sol"]).eligibility,
           requestAdmission: async () => ({ subscriptionSpendAuthorizationFor: () => undefined }), standing: async () => ({ kind: "serves" as const }), admit: (plans: ReadonlyMap<string, FailoverPlan>) => {
             spy.admittedPlans = plans;
             return {
@@ -204,7 +204,7 @@ async function strategyConfig(identity: RunConfig["identity"]): Promise<RunConfi
   }, createBenchmarkCatalog(REPO_ROOT), { definitions, moduleSelection: testCapabilityModules });
   const taskIdentity = structuredIdentity({ snapshot: RESEARCH_SNAPSHOT, tasks: PLAN_TASKS, facetBrief: await loadFacetBrief() });
   const personaGuidanceIdentity = structuredIdentity([renderPersonaTaskGuidance(persona, registry, { definitions, moduleSelection: testCapabilityModules, captureRuntimeConfig: testRuntimeConfigCapture })]);
-  const judgeIdentity = structuredIdentity({ model: "gpt-6.1-sol", template: buildPlanJudgePrompt("__TASK__", "__A__", "__B__") });
+  const judgeIdentity = structuredIdentity({ model: "gpt-6.2-sol", template: buildPlanJudgePrompt("__TASK__", "__A__", "__B__") });
   return {
     kind: "benchmark-config",
     persona: STRATEGY_PERSONA,
@@ -430,7 +430,7 @@ describe("strategy main", () => {
     expect(spy.captures).toBe(1);
     expect(providerPlans.map((plan) => typeof plan === "object" && plan !== null && "model" in plan ? plan.model : undefined)).toEqual([
       seatFor("explorer").model,
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ]);
     expect(spy.agents).toHaveLength(0);
     expect(await Bun.file(join(report.resultsDir, "config.json")).exists()).toBe(false);

@@ -17,7 +17,6 @@ export function promptKindForPurpose(purpose: AgentPurpose): PromptKind {
     case "unattended-chat":
     case "learning-review-audit":
     case "session-title":
-    case "subagent-failure-summary":
       return "headless";
     case "persona-benchmark":
       return "subagent";
@@ -44,7 +43,6 @@ export function checkpointRoleForPurpose(purpose: AgentPurpose): CheckpointRole 
     case "headless-task":
     case "learning-review-audit":
     case "session-title":
-    case "subagent-failure-summary":
     case "persona-benchmark":
       return "root";
     default:

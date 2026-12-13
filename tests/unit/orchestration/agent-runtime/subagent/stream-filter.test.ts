@@ -141,12 +141,12 @@ describe("createFilteredSubagentStream usage forwarding", () => {
 });
 
 describe("createFilteredSubagentStream tool accounting", () => {
-  it("passes typed tool input and result content to the observer without copying or serializing", () => {
+  it("passes typed tool input and outcome to the observer without copying the input", () => {
     const stats = createSubagentStats();
     const toolInput = { path: "a.ts", unused: { nested: true } };
     const content = [{ type: "text" as const, text: "result" }];
     let observedInput: UnknownRecord | undefined;
-    let observedContent: Extract<RuntimeEvent, { type: "tool.result.recorded" }>["data"]["content"];
+    let observedOutcome: string | undefined;
     const filtered = createFilteredSubagentStream({
       onRenderEvent: () => {},
       agentType: "test-agent",
@@ -157,7 +157,7 @@ describe("createFilteredSubagentStream tool accounting", () => {
           observedInput = input;
         },
         recordToolResult: (_id, result) => {
-          observedContent = result;
+          observedOutcome = result;
         },
       },
     });
@@ -175,7 +175,7 @@ describe("createFilteredSubagentStream tool accounting", () => {
     filtered(resultEvent);
 
     expect(observedInput).toBe(inputEvent.data.tool_use.input);
-    expect(observedContent).toBe(resultEvent.data.content);
+    expect(observedOutcome).toBe("done");
   });
 
   it("counts tool.input.completed, not assistant tool_use placeholders", () => {

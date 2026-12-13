@@ -7,9 +7,8 @@ import {
   type SubagentResultContext,
 } from "../../../../../src/orchestration/modules/subagents/execution/result/result-resolver.js";
 import { createSubagentStats } from "../../../../../src/orchestration/modules/subagents/execution/result/stream-filter.js";
+import { createSubagentTurnLog } from "../../../../../src/orchestration/modules/subagents/execution/result/work-log.js";
 import type { AgentRunResult } from "../../../../../src/orchestration/agent-runtime/types.js";
-import type { RuntimeEvent } from "../../../../../src/infra/substrate/runtime-facts/runtime-event-types.js";
-import type { SubagentToolCallRecord } from "../../../../../src/orchestration/modules/subagents/execution/result/work-log.js";
 import { temporaryDirectories } from "../../../../helpers/directories.js";
 
 const temporaryDirectory = temporaryDirectories();
@@ -28,10 +27,8 @@ function baseCtx(overrides: Partial<SubagentResultContext> = {}): SubagentResult
     modelRequestId: undefined,
     parentToolUseId: undefined,
     stats: createSubagentStats(),
-    deps: { onRenderEvent: () => {} },
-    turnLog: [],
+    turnLog: createSubagentTurnLog(),
     budget: { cap: CAP, executionCwd: "/scratch/project", projectRoot: "/scratch/project", artifactScopeId: "session-1", agentType: "general-purpose" },
-    signal: undefined,
     ...overrides,
   };
 }
@@ -115,14 +112,18 @@ describe("resolveSubagentResult — status derives from the typed result, not pr
 
   it("bounds a failed run's work summary within the cap", async () => {
     const dir = temporaryDirectory("flywheel-result-resolver-");
-    const turnLog: SubagentToolCallRecord[] = [{ toolName: "read", input: {}, status: "done" }];
+    const turnLog = createSubagentTurnLog();
+    for (let index = 0; index < 12; index++) {
+      turnLog.recordToolUse(String(index), "read", { path: `a.ts${"a\u0301\u0302".repeat(80)}` });
+      turnLog.recordToolResult(String(index), "done");
+    }
     const out = await failedRunResult(new Error("owner closed"), "run", baseCtx({
       turnLog,
-      deps: { onRenderEvent: () => {}, summarizeOnFailure: async () => "- read a file\n".repeat(1_000) },
       budget: { cap: CAP, executionCwd: dir, projectRoot: dir, artifactScopeId: "session-1", agentType: "general-purpose" },
     }));
     expect(out.status).toBe("failed");
     expect(out.content).toStartWith("Subagent 'general-purpose' (do a thing) failed mid-run: owner closed.");
+    expect(out.content).toContain("read (done): a.ts");
     expect(out.content.length).toBeLessThanOrEqual(CAP);
   });
 
@@ -143,7 +144,7 @@ describe("resolveSubagentResult — status derives from the typed result, not pr
     expect(out.status).toBe("failed");
   });
 
-  it("returns failure details without retry advice or publishing a parent tool result", async () => {
+  it("returns failure details without retry advice", async () => {
     const cases = [
       { kind: "api_overloaded", message: "persistent overload" },
       { kind: "transient_disconnect", message: "socket reset" },
@@ -152,63 +153,41 @@ describe("resolveSubagentResult — status derives from the typed result, not pr
     ] satisfies ReadonlyArray<AgentRunResult["terminal"]>;
 
     for (const terminal of cases) {
-      const events: RuntimeEvent[] = [];
       const result = await resolveSubagentResult(
         { servedRequests: 0, durationMs: 5, terminal },
         baseCtx({
           toolUseId: `tool-${terminal.kind}`,
           model: "review-model",
-          deps: { onRenderEvent: (event) => { events.push(event); } },
         }),
       );
       expect(result.status).toBe("failed");
       expect(result.content).toContain(terminal.message);
       expect(result.content).not.toMatch(/\bretry\b|re-dispatch|dispatch one|different provider/);
-      expect(events).toEqual([]);
     }
   });
 
-  it("leaves deferred terminal publication to child-session reconciliation", async () => {
-    const events: RuntimeEvent[] = [];
-    const result: AgentRunResult = { servedRequests: 0, durationMs: 5, terminal: { kind: "completed" } };
-    await resolveSubagentResult(result, baseCtx({
-      toolUseId: "tool-child",
-      parentToolUseId: "tool-parent",
-      modelRequestId: "req-1",
-      textState: { finalAssistantText: "done" },
-      deps: { onRenderEvent: (event) => { events.push(event); } },
-    }));
-    expect(events).toEqual([]);
-  });
-
   it("resolves a person's Stop as stopped, naming who stopped it, without an agent failure", async () => {
-    const events: RuntimeEvent[] = [];
     const out = await resolveSubagentResult(
       { servedRequests: 0, durationMs: 5, terminal: { kind: "aborted" } },
       baseCtx({
         end: { kind: "stopped", by: "user" },
         toolUseId: "tool-stopped",
-        deps: { onRenderEvent: (event) => events.push(event) },
       }),
     );
 
     expect(out).toMatchObject({ status: "stopped", content: expect.stringContaining("was canceled by the person. It is final and cannot resume. Do not redo its work unless the person asks.") });
     expect(out).not.toHaveProperty("modelFailure");
-    expect(events).toEqual([]);
   });
 
   it("resolves an agent-requested abort as cancellation without an agent failure", async () => {
-    const events: RuntimeEvent[] = [];
     const out = await resolveSubagentResult(
       { servedRequests: 0, durationMs: 5, terminal: { kind: "aborted" } },
       baseCtx({
         end: { kind: "stopped", by: "agent" },
         toolUseId: "tool-cancelled",
-        deps: { onRenderEvent: (event) => events.push(event) },
       }),
     );
 
     expect(out).toMatchObject({ status: "cancelled", content: expect.stringContaining("was canceled") });
-    expect(events).toEqual([]);
   });
 });

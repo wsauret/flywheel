@@ -570,7 +570,7 @@ describe("defaults-and-session write scope", () => {
     expect(result.warning).toBeUndefined()
     expect(result.mirrored).toBe(true)
     expect(result.rows.length).toBeGreaterThan(0)
-    expect(result.rows[0]).toMatchObject({ model: "gpt-5-mini", effort: "medium" })
+    expect(result.rows[0]).toMatchObject({ model: "gpt-5.5", effort: "medium" })
     expect((await manager.read("chat-new"))?.roleAssignments).toEqual({ defaults: {}, overrides: {} })
     expect((await service.listModelOptions({
       scope: { kind: "defaults" },

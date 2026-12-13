@@ -19,7 +19,7 @@ import { beginTierResolutionOperation, modelPriceTier, resolveModelForTierAcross
 import { modelTierForReference } from "../../../protocol/auth/model-tier-reference.js";
 import { ROLE_MODEL_DEFAULTS, reachableRoleModelDefaults, roleModelDefault } from "./role-model-defaults.js";
 import { canonicalRoleId } from "../retired-config-names.js";
-import { DEFAULT_ROLES, parentRoleId, SUBAGENT_SUMMARY_ROLE_ID, TITLE_GENERATION_ROLE_ID, type RoleId, type ResolvedRole, type ResolvedRoles } from "../roles.js";
+import { DEFAULT_ROLES, parentRoleId, TITLE_GENERATION_ROLE_ID, type RoleId, type ResolvedRole, type ResolvedRoles } from "../roles.js";
 import type { FlywheelConfig } from "../schema/schema.js";
 import { profileRoleSettings } from "../env.js";
 
@@ -65,11 +65,6 @@ function configuredRole(
 }
 
 export type RoleSetting = { readonly model?: string; readonly effort?: string; readonly defaultEffort?: string; readonly provider_options?: ResolvedRole["providerOptions"]; readonly fixedModel?: boolean };
-
-/** The roles of background work that is no agent: an unreachable saved model yields to the role's default, so a
- *  session title or a failure summary is never held back (PI-MODEL-019). Every other role keeps its saved model and
- *  its agent waits for it (PI-MODEL-087). */
-const FALLBACK_ROLE_IDS: ReadonlySet<RoleId> = new Set([TITLE_GENERATION_ROLE_ID, SUBAGENT_SUMMARY_ROLE_ID]);
 
 export type CapturedRoleSelection =
   | { readonly kind: "selected"; readonly role: ResolvedRole; readonly plan: AdmittedFailoverPlan }
@@ -230,7 +225,8 @@ function savedPreference(roleId: RoleId, configured: RoleSetting, available: Rea
   const model = configured.model ? canonicalModelId(configured.model) : undefined;
   if (model === undefined || modelTierForReference(model) !== undefined) return undefined;
   const selected = configured.fixedModel || available.has(model) ? model : newestLaterModelVersion(model, available);
-  if (selected === undefined && FALLBACK_ROLE_IDS.has(roleId)) return undefined;
+  // Only session titles fall back instead of waiting for the saved model (PI-MODEL-019, PI-MODEL-087).
+  if (selected === undefined && roleId === TITLE_GENERATION_ROLE_ID) return undefined;
   const { preferences } = roleModelDefault(roleId);
   return { model: selected ?? model, effort: configured.effort ?? preferences.find((preference) => preference.model === model)?.effort ?? preferences[0].effort };
 }

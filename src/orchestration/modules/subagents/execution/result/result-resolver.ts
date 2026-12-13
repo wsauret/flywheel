@@ -1,7 +1,6 @@
 /**
  * Resolves a subagent's terminal outcome into the status and content the
- * parent agent reads, optionally appending an LLM-generated (or
- * deterministic) work summary when the run left no result.
+ * parent agent reads, with recent tool outcomes when the run left no result.
  *
  * The dispatcher hands off everything captured during the run (turnLog,
  * textState, stats, budget) and the resolver decides the status and the
@@ -11,12 +10,11 @@
 
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js";
 import { Log } from "../../../../../infra/diagnostics/log.js";
-import type { RuntimeEvent } from "../../../../../infra/substrate/runtime-facts/runtime-event-types.js";
 import { formatAgentFailure } from "../../../../agent-runtime/runner/failure-message.js";
 import { failureTerminal, type AgentFailureReason, type AgentRunResult } from "../../../../agent-runtime/types.js";
 import type { BackgroundWorkResult, EndedWorkResult } from "../../../../session/control/background-work/background-work-types.js";
 import type { SubagentStats, SubagentTextState } from "./stream-filter.js";
-import type { SubagentToolCallRecord } from "./work-log.js";
+import type { SubagentTurnLog } from "./work-log.js";
 import type { TurnBudget } from "../../../../../infra/definitions/turn-budget.js";
 import { boundHandoff, boundText, type ResultBudget } from "./result-budget.js";
 import type { RunEnd } from "./run-end.js";
@@ -29,15 +27,6 @@ interface CapturedHandoff {
 }
 
 const log = Log.create({ service: "subagent-result-resolver" });
-
-interface ResolverDeps {
-  onRenderEvent: (event: RuntimeEvent) => void;
-  summarizeOnFailure?: (
-    records: ReadonlyArray<SubagentToolCallRecord>,
-    terminalError: string,
-    signal?: AbortSignal,
-  ) => Promise<string>;
-}
 
 export interface SubagentResultContext {
   agentType: string;
@@ -57,11 +46,9 @@ export interface SubagentResultContext {
    *  terminal result fact so it matches the input fact's identity. */
   parentToolUseId: string | undefined;
   stats: SubagentStats;
-  deps: ResolverDeps;
-  turnLog: ReadonlyArray<SubagentToolCallRecord>;
+  turnLog: SubagentTurnLog;
   /** The bound of the parent-facing content, sized when the run settles. */
   budget: ResultBudget;
-  signal?: AbortSignal;
 }
 
 export async function resolveSubagentResult(
@@ -136,7 +123,7 @@ async function failedSubagentResult(
   usage: NonNullable<BackgroundWorkResult["usage"]>,
   label: string,
 ): Promise<EndedWorkResult> {
-  const { agentType, toolUseId, childSessionId, deps, turnLog, signal } = ctx;
+  const { agentType, toolUseId, childSessionId } = ctx;
   const failureDetail = formatAgentFailure(failure);
   const interrupted = failure.kind === "aborted";
   // An abort is an outcome, not a fault. The stall watchdog, the one abort
@@ -153,7 +140,7 @@ async function failedSubagentResult(
   const baseMessage = interrupted
     ? `${label} was interrupted: ${detailSentence} The runner exited before producing a result. ${FAILED_ATTEMPT_TEXT}`
     : `${label} failed: ${detailSentence} ${FAILED_ATTEMPT_TEXT}`;
-  const content = await boundText(await appendWorkSummary(baseMessage, turnLog, failureDetail, deps, signal, interrupted), ctx.budget);
+  const content = await boundText(interrupted ? baseMessage : ctx.turnLog.appendTo(baseMessage), ctx.budget);
   return { status: "failed", content, usage, ...(!interrupted && failure.kind !== "local_persistence_error" ? { modelFailure: true as const } : {}) };
 }
 
@@ -201,7 +188,7 @@ async function budgetExhaustedSubagentResult(
   usage: NonNullable<BackgroundWorkResult["usage"]>,
   label: string,
 ): Promise<EndedWorkResult> {
-  const { agentType, toolUseId, childSessionId, maxTurns, deps, turnLog, signal } = ctx;
+  const { agentType, toolUseId, childSessionId, maxTurns } = ctx;
   // The run did not break: its turn budget cut it, so its work so far is a
   // partial result (PI-AGENT-019). The partial status handling gives the
   // parent its choices, so the content carries no retry advice.
@@ -209,8 +196,7 @@ async function budgetExhaustedSubagentResult(
     agentType, toolUseId, childSessionId, maxTurns, durationMs: usage.durationMs,
   });
   const baseMessage = `${label} reached its turn budget (${maxTurns} LLM calls) before it wrote a result.`;
-  const content = await appendWorkSummary(baseMessage, turnLog, `turn budget of ${maxTurns} LLM calls reached`, deps, signal, false);
-  return { status: "partial", content: await boundText(content, ctx.budget), usage };
+  return { status: "partial", content: await boundText(ctx.turnLog.appendTo(baseMessage), ctx.budget), usage };
 }
 
 async function emptySubagentResult(
@@ -218,7 +204,7 @@ async function emptySubagentResult(
   usage: NonNullable<BackgroundWorkResult["usage"]>,
   label: string,
 ): Promise<EndedWorkResult> {
-  const { agentType, toolUseId, childSessionId, stats, deps, turnLog, signal } = ctx;
+  const { agentType, toolUseId, childSessionId, stats } = ctx;
   log.warn("subagent produced no output", {
     agentType, toolUseId, childSessionId, durationMs: usage.durationMs,
     costUsd: stats.totalCostUsd,
@@ -226,8 +212,7 @@ async function emptySubagentResult(
     outputTokens: stats.totalOutputTokens,
   });
   const baseMessage = `${label} ended without producing text output or a handoff. The attempt failed; if its work is still needed, resume the child or do the work directly.`;
-  const content = await appendWorkSummary(baseMessage, turnLog, "no output produced", deps, signal, false);
-  return { status: "failed", content: await boundText(content, ctx.budget), usage };
+  return { status: "failed", content: await boundText(ctx.turnLog.appendTo(baseMessage), ctx.budget), usage };
 }
 
 /** The parent-facing result of a run whose handoff correction ran out after
@@ -244,14 +229,13 @@ export async function deliveredHandoffResult(delivered: DeliveredHandoff, ctx: S
 /** The parent-facing result of a runner that rejected, or of a settlement
  *  that itself threw: the parent still needs a terminal answer. */
 export async function failedRunResult(err: unknown, phase: "run" | "settlement", ctx: SubagentResultContext): Promise<EndedWorkResult> {
-  const { agentType, toolUseId, childSessionId, descriptionText, deps, turnLog, signal, stats } = ctx;
+  const { agentType, toolUseId, childSessionId, descriptionText, stats } = ctx;
   log.error(phase === "run" ? "subagent promise rejected" : "subagent settlement failed", { agentType, toolUseId, childSessionId, error: errorMessage(err) });
   const label = subagentLabel(agentType, descriptionText);
   const baseMessage = phase === "run"
     ? `${label} failed mid-run: ${errorMessage(err)}. The subagent did not produce a final result. ${FAILED_ATTEMPT_TEXT}`
     : `${label} ended, but its result could not be settled: ${errorMessage(err)}. ${FAILED_ATTEMPT_TEXT}`;
-  const content = await appendWorkSummary(baseMessage, turnLog, errorMessage(err), deps, signal, false);
-  return { status: "failed", content: await boundText(content, ctx.budget), usage: usageFromStats(stats, 0) };
+  return { status: "failed", content: await boundText(ctx.turnLog.appendTo(baseMessage), ctx.budget), usage: usageFromStats(stats, 0) };
 }
 
 function subagentLabel(agentType: string, descriptionText: string): string {
@@ -276,26 +260,4 @@ export function usageFromStats(stats: SubagentStats, durationMs: number): NonNul
     toolUses: stats.toolUseCount,
     durationMs,
   };
-}
-
-/** Appends a markdown summary of the captured work to a message about a run
- *  that left no result, when the dep is wired and the run wasn't
- *  user-aborted. Failure to summarize is non-fatal - the base message ships
- *  unmodified. */
-async function appendWorkSummary(
-  baseMessage: string,
-  turnLog: ReadonlyArray<SubagentToolCallRecord>,
-  terminalError: string,
-  deps: ResolverDeps,
-  signal: AbortSignal | undefined,
-  isAborted: boolean,
-): Promise<string> {
-  if (isAborted || turnLog.length === 0 || !deps.summarizeOnFailure) return baseMessage;
-  try {
-    const summary = await deps.summarizeOnFailure(turnLog, terminalError, signal);
-    if (summary && summary.trim() !== "") return `${baseMessage}\n\n${summary}`;
-  } catch (err) {
-    log.warn("failure summary threw, dropping summary", { error: errorMessage(err) });
-  }
-  return baseMessage;
 }

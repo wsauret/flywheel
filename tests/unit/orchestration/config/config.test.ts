@@ -420,8 +420,8 @@ describe("role model config", () => {
   it("resolves role defaults when no model is set", async () => {
     const { config } = loadConfig(undefined, {});
     const roles = await resolveRoles(config, tierAvailableModels, tierOptions);
-    expect(roles.get("workflow-agent")?.model).toBe(O.mid);
-    expect(roles.get("chat")?.model).toBe(O.mid);
+    expect(roles.get("workflow-agent")?.model).toBe(O.powerful);
+    expect(roles.get("chat")?.model).toBe(O.powerful);
   });
 
   it("role-specific effort overrides defaults", async () => {
