@@ -24,6 +24,11 @@ import { SCRATCH_ENTRY_LIMIT_BYTES } from "../../../session/persistence/storage/
 
 const log = Log.create({ service: "agent-loop" });
 
+// Windows can stamp a newly created directory with the previous system clock
+// tick, behind Date.now(). Include that tick at a turn boundary. Keep the
+// original file times for detecting subsequent changes.
+const fileClockLagMs = process.platform === "win32" ? 16 : 0;
+
 interface ScratchReminder {
   /** Measures each top-level entry of the scratch folder that the turn wrote,
    *  that the runtime does not manage, and that no reminder named, and keeps
@@ -69,7 +74,7 @@ export function createScratchReminder(scratchDir: string | undefined, providerSe
   return {
     async refresh() {
       if (scratchDir === undefined) return;
-      const since = turnStartedAt;
+      const since = turnStartedAt - fileClockLagMs;
       const names = await readdir(scratchDir).catch((): string[] => []);
       const candidates = names.filter((name) => !named.has(name) && !isRuntimeScratchEntry(name));
       // Rows of entries that are gone or that a reminder named are never read again.
