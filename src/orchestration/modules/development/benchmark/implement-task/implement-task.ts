@@ -228,7 +228,9 @@ async function loadNativeTask(taskDir: string, id: string, stratum: string, conf
   // The adapter both prepares the source and grades, so every task file can grade. The candidate answers its
   // instruction, environment, and limits; the grade applies a stored diff to freshly rebuilt source, so a source
   // change that the diff no longer fits fails the regrade instead of scoring it.
-  const graderIdentity = await directoryIdentity(taskDir);
+  // The rust-react adapter copies only Cargo.toml and src/lib.rs from candidate, not local Cargo outputs.
+  const localOutputs = id === "rust-react" ? ["candidate/Cargo.lock", "candidate/target/"] : undefined;
+  const graderIdentity = await directoryIdentity(taskDir, localOutputs);
   const { checks } = await loadCheckTags(taskDir, id);
   return {
     mode: "implement", kind: "native", id, stratum, family, split, instruction, taskDir,

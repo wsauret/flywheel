@@ -60,15 +60,16 @@ const LOADED_BUN_LOCK = resolve(import.meta.dir, "../../../../../../bun.lock");
 export async function runningSourceIdentity(harnessDirectories: readonly string[] = []): Promise<string> {
   const [src, harness, packageJson, bunLock] = await Promise.all([
     directoryIdentity(LOADED_SOURCE),
-    Promise.all(harnessDirectories.map(directoryIdentity)),
+    Promise.all(harnessDirectories.map(directory => directoryIdentity(directory))),
     Bun.file(LOADED_PACKAGE_JSON).bytes(),
     Bun.file(LOADED_BUN_LOCK).bytes(),
   ]);
   return structuredIdentity({ src, harness, packageJson: bytesIdentity(packageJson), bunLock: bytesIdentity(bunLock) });
 }
 
-/** Returns one stable identity for a regular-file tree, including empty directories. */
-export async function directoryIdentity(directory: string): Promise<string> {
+/** Hashes a regular-file tree including empty directories. Exclusions are exact
+ *  root-relative paths with forward slashes and a trailing slash for directories. */
+export async function directoryIdentity(directory: string, exclude?: readonly string[]): Promise<string> {
   const content: Array<
     | { kind: "directory"; path: string }
     | { kind: "file"; path: string; identity: string }
@@ -80,9 +81,11 @@ export async function directoryIdentity(directory: string): Promise<string> {
       const relativePath = prefix ? `${prefix}/${entry.name}` : entry.name;
       const path = join(root, entry.name);
       if (entry.isDirectory()) {
+        if (exclude?.includes(`${relativePath}/`)) continue;
         content.push({ kind: "directory", path: relativePath });
         await visit(path, relativePath);
       } else if (entry.isFile()) {
+        if (exclude?.includes(relativePath)) continue;
         content.push({
           kind: "file",
           path: relativePath,

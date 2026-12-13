@@ -8,6 +8,34 @@ import { temporaryDirectories } from "../../helpers/directories.js";
 const temporaryDirectory = temporaryDirectories();
 
 describe("native implementation task loading", () => {
+  it("ignores local Cargo outputs only for rust-react and still hashes its source", async () => {
+    const tasksDir = temporaryDirectory("bench-cargo-");
+    for (const id of ["other", "rust-react"]) {
+      const taskDir = join(tasksDir, id);
+      await Bun.write(join(taskDir, "task.json"), JSON.stringify({
+        kind: "native", id, stratum: "medium", instruction: "instruction.txt",
+        family: "exercism", split: "development",
+        native: { command: ["bun", "adapter.ts"], timeoutMs: 210000 },
+      }));
+      await Bun.write(join(taskDir, "instruction.txt"), "Fix the bug.");
+      await Bun.write(join(taskDir, "adapter.ts"), "");
+      await Bun.write(join(taskDir, "checks.json"), JSON.stringify({ fix: "core" }));
+      await Bun.write(join(taskDir, "candidate/src/lib.rs"), "pub fn react() {}");
+    }
+    const clean = await loadImplementTasks(tasksDir);
+    for (const task of clean) {
+      await Bun.write(join(task.taskDir, "candidate/Cargo.lock"), "lock");
+      await Bun.write(join(task.taskDir, "candidate/target/debug/libreact.rlib"), "build");
+    }
+    const [other, rust] = clean;
+    const [builtOther, builtRust] = await loadImplementTasks(tasksDir);
+    expect(builtOther?.graderIdentity).not.toBe(other?.graderIdentity);
+    expect(builtRust?.graderIdentity).toBe(rust?.graderIdentity);
+    await Bun.write(join(tasksDir, "rust-react/candidate/src/lib.rs"), "pub fn react() -> bool { true }");
+    const [, changed] = await loadImplementTasks(tasksDir);
+    expect(changed?.graderIdentity).not.toBe(rust?.graderIdentity);
+  });
+
   it("discovers native tasks without a plan and preserves exact instructions and adapter identity", async () => {
     const root = temporaryDirectory("bench-native-");
     const nativeCatalog = createBenchmarkCatalog(root);
