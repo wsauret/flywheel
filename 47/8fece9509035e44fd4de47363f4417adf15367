@@ -1,0 +1,172 @@
+src/tui/transcript/transcript-store/create-output-transcript-cache.ts
+  s_a6057e53d6d55d::t_eb45eb7a37dace 1,11,46,515-516,518,546
+webview/src/app/transcript/transcript-window-ownership.test.ts
+  s_a6057e53d6d55d::t_d7e09726c368f9 23,35,37,42-43,51,65,69,72,92-117,122-127,129-131,135,140,152,159-160,164,167,175,177,179,185,226-227,229,233,242,249,255,294,300
+  s_a6057e53d6d55d::t_f78a41caaf46e5 228
+  s_a6057e53d6d55d::t_e6aee3b800a7e1 21-22
+  s_a6057e53d6d55d::t_e5ccf59b755746 24-26,32-34
+  s_a6057e53d6d55d::t_504c7318e969f4 36
+  s_a6057e53d6d55d::t_ea32c7ab6e15fb 38-41
+  s_a6057e53d6d55d::t_e94ad6c896f1c3 44-46,48-50
+  s_a6057e53d6d55d::t_7b698d24906568 52-54,62-64
+  s_a6057e53d6d55d::t_5ed6d87beb1d21 66-68
+  s_a6057e53d6d55d::t_d1c05bf4c32648 70-71
+  s_a6057e53d6d55d::t_2fa551b2f7ee66 73-75,89-91
+  s_a6057e53d6d55d::t_cc63dc2219c35d 118-121
+  s_a6057e53d6d55d::t_617952a9158fc1 128
+  s_a6057e53d6d55d::t_bbdd2892b9f619 132-134
+  s_a6057e53d6d55d::t_a238875dff1e77 136-139
+  s_a6057e53d6d55d::t_12c7f92260d8c5 141-143,149-151
+  s_a6057e53d6d55d::t_3506b87d6850e0 153-158
+  s_a6057e53d6d55d::t_ec53b454558847 161-163
+  s_a6057e53d6d55d::t_d1fefbf0203f09 165-166
+  s_a6057e53d6d55d::t_a26e403556344a 168-170,172-174
+  s_a6057e53d6d55d::t_3a092b0f12bead 176
+  s_a6057e53d6d55d::t_e306da8418a4e9 178
+  s_a6057e53d6d55d::t_04e8dee32cde41 180-184
+  s_a6057e53d6d55d::t_0f4d81f22af580 186-188
+  s_a6057e53d6d55d::t_67c9050bad2f4b 225
+  s_a6057e53d6d55d::t_5579671c08d6dc 230-232
+  s_a6057e53d6d55d::t_8eee6f677e4e41 234-236,239-241
+  s_a6057e53d6d55d::t_2bf254418904c5 243-248
+  s_a6057e53d6d55d::t_80a5190d48ee07 250-254
+  s_a6057e53d6d55d::t_6cdf8f1da17742 256-258
+tests/unit/tui/transcript/output-window/output-window.test.tsx
+  s_a6057e53d6d55d::t_29dfa96c215d82 189,227,311-312,314,474-491
+  s_a6057e53d6d55d::t_50403ea23833dc 492-493
+tests/unit/tui/transcript/transcript-store/output-height-estimates.test.ts
+  s_a6057e53d6d55d::t_5719788699d536 51,55-56,105,110
+src/tui/transcript/output-blocks/tools/tool-run-block.tsx
+  s_a6057e53d6d55d::t_d7e09726c368f9 56,58-60,68-69,80
+  s_a6057e53d6d55d::t_ce0245e5445e94 53-55
+webview/src/client/session/residents/tool-runs.ts
+  s_a6057e53d6d55d::t_92568f275210b3 6,49,63,90-91,150-152,168,170-171,180
+  s_a6057e53d6d55d::t_8a5a249f902476 181
+webview/src/app/transcript/blocks/tools/tool-group.tsx
+  s_a6057e53d6d55d::t_f045366dbbcdb7 7-8,10,14,16,32-38,40-67,69,72-75,78-80,82,84,98,100,103-127,134
+  s_a6057e53d6d55d::t_fc48f223baa9cf 6
+  s_a6057e53d6d55d::t_860ff86bb8d006 128-133
+tests/unit/tui/transcript/output-window/output-window-find.test.ts
+  s_a6057e53d6d55d::t_29dfa96c215d82 94,99,101-103,105,107-117,119-124,129,134
+  s_a6057e53d6d55d::t_0d7c92ddea945f 78,85-88
+  s_a6057e53d6d55d::t_01107074ff0e37 93
+  s_a6057e53d6d55d::t_11313a25bb2742 95-96
+  s_a6057e53d6d55d::t_e87004d48c5419 98
+  s_a6057e53d6d55d::t_898ac3e8a149d2 125-128
+  s_a6057e53d6d55d::t_07b9a72406e9f1 130-133
+src/protocol/client/chat/transcript/transcript-store-paging.ts
+  s_a6057e53d6d55d::t_eb45eb7a37dace 160-203
+webview/src/client/session/residents/session-residency.test.ts
+  s_a6057e53d6d55d::t_e414748b2d801d 246-260,269
+  s_a6057e53d6d55d::t_2dc04280a0344c 243-245
+  s_a6057e53d6d55d::t_81a19e546140fe 261-263,266-268
+  s_a6057e53d6d55d::t_20f654724039c2 270-272
+tests/unit/tui/transcript/output-blocks/visible-output-blocks.test.ts
+  s_a6057e53d6d55d::t_d7e09726c368f9 153
+  s_a6057e53d6d55d::t_52a02fa4d756c7 152
+src/tui/transcript/transcript-store/output-transcript-cache-types.ts
+  s_a6057e53d6d55d::t_eb45eb7a37dace 8
+webview/src/app/transcript/blocks/tools/tool-stretch-ownership.test.ts
+  s_a6057e53d6d55d::t_867e1ab11300cc 142
+tests/unit/tui/modals/session-picker/session-preview-pane.test.tsx
+  s_a6057e53d6d55d::t_05504e7354c002 68,72,119,176,205,215,220-222
+webview/src/client/session/residents/session-residents.ts
+  s_a6057e53d6d55d::t_eb45eb7a37dace 1,8,11,58-61,124-125
+  s_a6057e53d6d55d::t_40359546f59261 126
+docs/product-intent/model-access.md
+  s_a6057e53d6d55d::t_ded78551dc41b8 199
+src/protocol/client/work/subagent-line.ts
+  s_a6057e53d6d55d::t_de7f7bcb9e5468 83-84,88-89,95-107
+src/tui/transcript/output-blocks/agents/agent-group-block.tsx
+  s_a6057e53d6d55d::t_a1ad504d333609 9,24,27,97-110,112
+src/tui/transcript/output-blocks/block-frame.tsx
+  s_a6057e53d6d55d::t_3048439bd7b474 58,60-61
+src/tui/transcript/output-blocks/tool-entry-helpers.ts
+  s_a6057e53d6d55d::t_dc526cb25a574a 3,122-126
+src/tui/transcript/output-blocks/tools/tool-entry.tsx
+  s_a6057e53d6d55d::t_10079967be8c56 6,16,43,81-84,87,100,105-106,163,198,257,272-273,275-277,286-287,316-326,342,433,461,474-475,479,555
+src/tui/transcript/transcript-store/output-height-estimates.ts
+  s_a6057e53d6d55d::t_e60cd13ac12d77 5,87,94,96,98
+tests/unit/protocol/client/chat/transcript/tool-run-category.test.ts
+  s_a6057e53d6d55d::t_5d6c55cf0845ec 21-26
+tests/unit/protocol/client/work/subagent-line.test.ts
+  s_a6057e53d6d55d::t_5cd84019a55c16 64,69
+tests/unit/tui/transcript/output-blocks/agents/agent-group-read-runs.test.ts
+  s_a6057e53d6d55d::t_9e27c42875c1b6 163-164
+tests/unit/tui/transcript/output-blocks/agents/subagent-line.test.tsx
+  s_a6057e53d6d55d::t_9aa37ecc5390f7 64-69,73,75-84
+tests/unit/tui/transcript/output-blocks/merge-explore-reads.test.ts
+  s_a6057e53d6d55d::t_0f8dee8d8f4a60 4-5,48-50
+tests/unit/tui/transcript/output-blocks/messages/user-message-block.test.tsx
+  s_a6057e53d6d55d::t_1dfe724e64ddad 171-177,180,182
+tests/unit/tui/transcript/output-blocks/system-block.test.ts
+  s_a6057e53d6d55d::t_be18da07c577d1 116-117,124
+tests/unit/tui/transcript/output-blocks/tools/diff-preview.test.ts
+  s_a6057e53d6d55d::t_de94fc3ced594c 438-441,445
+tests/unit/tui/transcript/output-blocks/tools/mutation-evidence-retry.test.ts
+  s_a6057e53d6d55d::t_aabf2c7a51952c 12-15,26
+tests/unit/tui/transcript/output-blocks/tools/tool-entry-evidence-publications.test.ts
+  s_a6057e53d6d55d::t_8acccf25e4459b 8,23-28,35-36,49,72-73,94,164,185,227,236-237,242-243,286-287,292,308-309,315
+tests/unit/tui/transcript/output-blocks/tools/tool-entry-multi-file-disclosure.test.ts
+  s_a6057e53d6d55d::t_8acc79a4e719d1 43-44,47-49,55,92-93,96,120-121,124
+tests/unit/tui/transcript/output-blocks/tools/tool-entry-mutation-rendering.test.ts
+  s_a6057e53d6d55d::t_a1d56f492d2557 42-47,53,109,164,170,189,205,258,283,291,299,307-318,321,330-331,343,353,356-357,360,375,377,392,395,398,439,471,473,482,502,505,510
+tests/unit/tui/transcript/output-blocks/tools/tool-entry-proposed-diff.test.ts
+  s_a6057e53d6d55d::t_e8af65516e2249 9-12,54-56,61,80,91-93,96,102-103,121-122,147-148
+tests/unit/tui/transcript/output-blocks/tools/tool-row-stop.test.ts
+  s_a6057e53d6d55d::t_03ef3939329f02 76
+tests/unit/tui/transcript/output-window/output-window-virtualization.test.tsx
+  s_a6057e53d6d55d::t_b4e0f008dcf2a2 113,116-118,205-209
+webview/src/app/app.tsx
+  s_a6057e53d6d55d::t_06b64c186c78ab 205-206
+webview/src/app/transcript/blocks/agents/agent-group-controls.test.ts
+  s_a6057e53d6d55d::t_3aafb4c0dfa330 156,165,167-170,175,184-192,195-202
+webview/src/app/transcript/blocks/agents/subagent-header.tsx
+  s_a6057e53d6d55d::t_f9a3ed3816f00a 2,18,25,27,30-32
+webview/src/app/transcript/blocks/block-disclosure.ts
+  s_a6057e53d6d55d::t_2344e9a9e6e7e6 4-5,13-14,30-42
+webview/src/app/transcript/blocks/compact-tool-row.tsx
+  s_a6057e53d6d55d::t_cf30ad35aa7deb 17
+webview/src/app/transcript/blocks/compact-tool-rows.tsx
+  s_a6057e53d6d55d::t_2c42f6e8553e57 9-10,16-19
+webview/src/app/transcript/transcript-scroll.test.ts
+  s_a6057e53d6d55d::t_a4394ffd2132bc 121-122
+webview/src/client/session/residents/turn-folds.test.ts
+  s_a6057e53d6d55d::t_11666cf207025b 78,80-82,86,101,107,165,168,186,189,213,240,259,265-266,284
+webview/src/client/session/residents/turn-folds.ts
+  s_a6057e53d6d55d::t_006d4f557c79f3 25-27,42-43,45-48,51,55,62-63,67
+webview/src/styles/agent-line.css
+  s_a6057e53d6d55d::t_b058d4bf42648f 34
+webview/src/styles/blocks.css
+  s_a6057e53d6d55d::t_4d7109d29a44eb 172,186-188,304,395,477-478
+webview/src/styles/transcript.css
+  s_a6057e53d6d55d::t_84ee17f5fb39a3 2-3,142-144,153-162,177,180,182
+README.md
+  s_a6057e53d6d55d::t_ef7fb41b4c6d8c 161
+src/tui/transcript/output-blocks/block-renderer.tsx
+  s_a6057e53d6d55d::t_cefe7478f30f78 31-32,85
+src/tui/transcript/output-window/output-window-viewport.tsx
+  s_a6057e53d6d55d::t_19e46baeaca5ae 8,35,297,394,497
+tests/unit/tui/transcript/output-blocks/tools/tool-preview-displayed-rows.test.ts
+  s_a6057e53d6d55d::t_d65fe65ed4d95f 18-21,27,36-37,63-66,70,75,79,94-95,122-123,133,135
+tests/unit/tui/transcript/output-window/output-window-budgeted-mount.test.tsx
+  s_a6057e53d6d55d::t_4547ffd33cff50 319-321,388-390,494-496
+website/src/pages/index.astro
+  s_a6057e53d6d55d::t_368d5f2213d2d7 249
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "478fece9509035e44fd4de47363f4417adf15367",
+  "prompts": {},
+  "sessions": {
+    "s_a6057e53d6d55d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2712f-e6c2-7130-bbb9-1b91784b8bb9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
