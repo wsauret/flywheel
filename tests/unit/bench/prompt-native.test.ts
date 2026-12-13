@@ -106,9 +106,9 @@ it("scores defects and control alarms and shares only sanitized development exce
   };
   for (const { task, severe, expected } of [
     { task: "review-d3b56fe648a6", severe: 1, expected: { score: 0.5, controlAlarms: 0 } },
-    { task: "review-81e9ecba8a26", severe: 0, expected: { score: 1, controlAlarms: 0 } },
-    { task: "review-81e9ecba8a26", severe: 2, expected: { score: 0, controlAlarms: 2 } },
-    { task: "review-81e9ecba8a26", severe: undefined, expected: null },
+    { task: "review-1ff708943813", severe: 0, expected: { score: 1, controlAlarms: 0 } },
+    { task: "review-1ff708943813", severe: 2, expected: { score: 0, controlAlarms: 2 } },
+    { task: "review-1ff708943813", severe: undefined, expected: null },
   ]) {
     const catalog = promptCatalog(temporaryDirectory("review-score-"));
     const plan = await planPersonaBenchmark({ persona: reviewer, variants: [], operation: "run", taskIds: [task] }, catalog);

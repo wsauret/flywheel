@@ -23,7 +23,8 @@ const implementer = {
 };
 const reviewer = "reviewer-code-quality";
 const review = {
-  development: ["review-0da3b2c9af18", "review-1a19de9bb1b3", "review-1d58fd43e2cf", "review-81e9ecba8a26"],
+  // The board comparison fixture drops rows for qualified model IDs despite its empty defect list.
+  development: ["review-0da3b2c9af18", "review-1a19de9bb1b3", "review-1d58fd43e2cf", "review-1ff708943813"],
   heldout: ["review-0ac0d7d90ba5", "review-8ce5ee0b193c", "review-d3b56fe648a6", "review-e900aa45096b"],
   judge: { model: "gpt-6.3-astra", effort: "medium" },
 };
