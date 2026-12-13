@@ -1,0 +1,32 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 7,111,115
+src/tui/transcript/output-blocks/tools/tool-run-block.tsx
+  h_4b47e9e4a8b456 30-31,63
+src/tui/transcript/output-blocks/visible-output-blocks.ts
+  h_4b47e9e4a8b456 5,34-35,40-41,43,96,98,105
+tests/unit/tui/modals/session-picker/session-preview-pane.test.tsx
+  h_4b47e9e4a8b456 108-117,174
+tests/unit/tui/transcript/output-blocks/tools/tool-row-stop.test.ts
+  h_4b47e9e4a8b456 25,76
+tests/unit/tui/transcript/output-blocks/tools/tool-run-block.test.ts
+  h_4b47e9e4a8b456 2-4,63,70,90,142,148,155,169,177,187,229-230,235,243,252,257,270,273,284-285,292,294,337,344,346,350-376,383-384,443,466
+tests/unit/tui/transcript/output-blocks/visible-output-blocks.test.ts
+  h_4b47e9e4a8b456 141-144,147-154
+tests/unit/tui/transcript/output-window/_output-window-transcript.ts
+  h_4b47e9e4a8b456 10,45,58-59,165
+tests/unit/tui/transcript/output-window/output-window-find.test.ts
+  h_4b47e9e4a8b456 80,84
+tests/unit/tui/transcript/output-window/output-window-projection.test.ts
+  h_4b47e9e4a8b456 44,211,214,220
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "17c2c71f2cd11a0661903725f9d897885cda5c8a",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
