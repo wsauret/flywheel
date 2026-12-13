@@ -2,7 +2,7 @@ import type { UserMessageBlock } from "@infra/substrate/events/output-blocks"
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../protocol/runtime/app-service-types.js"
 import { blockIdentity } from "../../../protocol/transcript/block-identity.js"
 import { toolRunCategoryFor } from "../../../protocol/client/chat/transcript/tool-run-category.js"
-import { foldTranscript, runEnd, type ToolStretch, type TranscriptModel, type TranscriptWindow } from "../../../protocol/client/chat/transcript/transcript-model.js"
+import { foldTranscript, type ToolStretch, type TranscriptModel, type TranscriptWindow } from "../../../protocol/client/chat/transcript/transcript-model.js"
 import { messageDisclosureEntry } from "../../../protocol/client/chat/message-sender.js"
 import { stretchNoticeEntry } from "../../../protocol/transcript/notice-rows.js"
 import type { ToolRenderEntry } from "./tool-entry-helpers.js"
@@ -31,15 +31,16 @@ export interface ToolRun {
   readonly status: ToolRunStatus
   readonly children: readonly ToolRenderEntry[]
   readonly timestamp: number
-  readonly duration?: number
+  /** A later row ends the run even when a call is still active. */
+  readonly closed: boolean
 }
 
 export type ToolRunStatus = "active" | "paused" | "completed"
 
-/** The block-disclosure key of whether a run shows its rows. A run grows as
- *  calls land, so it keys on its id, which names its first call. */
+/** A live toggle survives new calls but not the boundary that folds the run.
+ *  Reopening a closed run survives subsequent updates and remounts. */
 export function toolRunDisclosureKey(run: ToolRun): string {
-  return `${run.id}#run`
+  return `${run.id}#run:${run.closed ? "closed" : "live"}`
 }
 
 /** The renderer's row vocabulary: every durable block plus the display fold. */
@@ -92,17 +93,16 @@ function createToolRun(children: readonly ToolRenderEntry[], closedAt: number | 
   if (!first) throw new Error("Cannot create an empty tool run")
   const status = toolRunStatus(children)
   const id = `tools:${first.disclosureId ?? blockIdentity(first)}`
-  const end = status === "active" ? undefined : runEnd(children, closedAt)
-  const duration = end === undefined ? undefined : Math.max(0, end - first.timestamp)
+  const closed = closedAt !== undefined
   const cached = toolRunCache.get(first)
-  if (cached && cached.id === id && cached.status === status && cached.duration === duration && sameChildren(cached.children, children)) return cached
+  if (cached && cached.id === id && cached.status === status && cached.closed === closed && sameChildren(cached.children, children)) return cached
   const run: ToolRun = {
     kind: "toolRun",
     id,
     status,
     children,
     timestamp: first.timestamp,
-    ...(duration !== undefined ? { duration } : {}),
+    closed,
   }
   toolRunCache.set(first, run)
   return run

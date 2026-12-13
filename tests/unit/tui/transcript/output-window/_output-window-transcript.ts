@@ -7,6 +7,7 @@ import type { ScrollBoxRenderable } from "@opentui/core"
 import type { ManualClock } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
 import { createSignal } from "solid-js"
+import { createBlockDisclosureChannel } from "../../../../../src/tui/context/transcript/block-disclosure.js"
 import { createComponent } from "solid-js/web"
 import type { OutputWindowCommand } from "../../../../../src/tui/transcript/output-window/output-window.js"
 import type { TranscriptLayoutSlot } from "../../../../../src/tui/transcript/output-window/output-window-scroll.js"
@@ -41,7 +42,7 @@ export function snapshot(over: Partial<TranscriptSnapshot> & { blocks: readonly 
 
 export function makeView(initial: TranscriptSnapshot | undefined) {
   const [snap, set] = createSignal<TranscriptSnapshot | undefined>(initial)
-  const disclosureState = new Map<string, boolean>()
+  const channel = createBlockDisclosureChannel()
   const expandedToggles: string[] = []
   const view: OutputTranscriptView = {
     mutationEvidence: () => undefined,
@@ -54,8 +55,8 @@ export function makeView(initial: TranscriptSnapshot | undefined) {
     takeEstimateUpdates: () => [],
     evictBefore: () => {},
     protectReader: () => {},
-    setDisclosure: (id, value) => { expandedToggles.push(id); disclosureState.set(id, value) },
-    disclosure: (id) => disclosureState.get(id),
+    setDisclosure: (id, value) => { expandedToggles.push(id); channel.setDisclosure(id, value) },
+    disclosure: channel.disclosure,
     hydrateBlockBody: () => {},
   }
   return { view, set, expandedToggles }
@@ -132,7 +133,6 @@ export async function renderScheduledFrame(result: Pick<Awaited<ReturnType<typeo
  *  closed). OutputWindow tests drive the one transcript prop without standing up
  *  a cache. */
 export function transcriptOf(blocks: readonly FrontendOutputBlock[]): OutputTranscriptView {
-  const disclosureState = new Map<string, boolean>()
   const currentSnapshot: TranscriptSnapshot = {
     status: { kind: "complete" },
     source: { kind: "live" },
@@ -162,8 +162,7 @@ export function transcriptOf(blocks: readonly FrontendOutputBlock[]): OutputTran
     loadAround: async () => {},
       takeEstimateUpdates: () => [],
       evictBefore: () => {},
-    setDisclosure: (id, value) => { disclosureState.set(id, value) },
-    disclosure: (id) => disclosureState.get(id),
+    ...createBlockDisclosureChannel(),
     hydrateBlockBody: () => {},
   }
 }

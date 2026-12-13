@@ -22,10 +22,7 @@ it.each(["standalone", "grouped"] as const)("keeps %s background Stop live throu
     background: true,
     timestamp: Date.now(),
   }
-  const block = terminalTranscript(kind === "standalone" ? [tool] : [
-    { ...tool, action: "shell_exec" },
-    { kind: "text", id: "after-run", content: "Done", timestamp: tool.timestamp + 1200 },
-  ], false).timelineBlocks[0]!
+  const block = terminalTranscript([kind === "standalone" ? tool : { ...tool, action: "shell_exec" }], false).timelineBlocks[0]!
   const [historical, setHistorical] = createSignal(false)
   const [active, setActive] = createSignal<ReadonlySet<string>>(new Set([id]))
   const stop = mock((_toolUseId: string) => {})
@@ -54,7 +51,6 @@ it.each(["standalone", "grouped"] as const)("keeps %s background Stop live throu
     await result.renderOnce()
     expect(result.captureCharFrame()).toContain("stop")
     expect(result.captureCharFrame()).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/m)
-    expect(result.captureCharFrame()).not.toContain("Ran a command · 1.2s")
     const before = result.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes("stop"))!
     setHistorical(true)
     await result.renderOnce()
@@ -77,7 +73,7 @@ it.each(["standalone", "grouped"] as const)("keeps %s background Stop live throu
     await result.renderOnce()
     expect(result.captureCharFrame()).not.toContain("stop")
     expect(result.captureCharFrame()).toMatch(/^•/m)
-    if (kind === "grouped") expect(result.captureCharFrame()).toContain("Ran a command · 1.2s")
+    if (kind === "grouped") expect(result.captureCharFrame()).toContain("Ran a command ▾")
   } finally {
     result.renderer.destroy()
   }

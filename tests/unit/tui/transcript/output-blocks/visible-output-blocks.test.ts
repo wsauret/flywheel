@@ -138,18 +138,20 @@ describe("terminal presentation: thoughts", () => {
     expect(visible[2]).toMatchObject({ kind: "toolRun", children: [{ name: "search" }] })
   })
 
-  it("stamps a run's duration from the next visible transcript boundary", () => {
-    const blocks = [tool("read", 10), thinking("reasoning", 20), text("done", 40)]
-    expect(rows(blocks, false)[0]).toMatchObject({ kind: "toolRun", duration: 30 })
-    expect(rows(blocks, true)[0]).toMatchObject({ kind: "toolRun", duration: 10 })
+  it("closes a run at a visible thought but not a hidden one", () => {
+    const blocks = [tool("read", 10), thinking("reasoning", 20)]
+    expect(run(rows(blocks, false)[0]).closed).toBe(false)
+    expect(run(rows(blocks, true)[0]).closed).toBe(true)
   })
 
-  it("times a run with a background command to when the command ended, and no other run of the stretch", () => {
-    const background: FrontendToolEntry = { ...tool("bash", 10), background: true, endedAt: 100 }
-    expect(rows([background, tool("Edit", 15), tool("read", 20), text("started", 40)]).map((row) => row.kind === "toolRun" ? `run:${row.duration}` : row.kind))
-      .toEqual(["run:90", "tool", "run:20", "text"])
-    // A command whose end was never recorded keeps today's time.
-    expect(rows([{ ...tool("bash", 10), background: true }, text("started", 40)])[0]).toMatchObject({ kind: "toolRun", duration: 30 })
+  it("closes even an active run at an edit without changing its row identity or closing the next run", () => {
+    const command = streaming("bash", 0, "build", "bun run build")
+    const before = run(rows([command])[0])
+    const after = rows([command, tool("Edit", 0), tool("read", 1)])
+    expect(before.closed).toBe(false)
+    expect(run(after[0])).toMatchObject({ status: "active", closed: true })
+    expect(visibleBlockIdentity(run(after[0]))).toBe(visibleBlockIdentity(before))
+    expect(run(after[2]).closed).toBe(false)
   })
 
 })

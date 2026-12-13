@@ -41,7 +41,7 @@ function snapshotOf(blocks: readonly FrontendOutputBlock[], seedEpoch = 1, start
 }
 
 /** A window exercising every projection concern: tool runs (grouped, with a
- *  duration-stamping terminator), hidden thinking, pending user messages, and
+ *  closing boundary), hidden thinking, pending user messages, and
  *  a trailing open run at the live tail. */
 function mixedBlocks(): FrontendOutputBlock[] {
   return [
@@ -208,16 +208,15 @@ describe("createTranscriptWindowProjector (transcript prefix cache)", () => {
     expect(result).toEqual(createTranscriptWindowProjector()(snapshotOf(prepended, 1, 9), false))
   })
 
-  it("stamps tool-run durations identically across the prefix seam", () => {
-    // The seam must never split a run from its terminating block: the group's
-    // duration comes from the terminator's timestamp.
+  it("closes a tool run across the prefix seam", () => {
     const project = createTranscriptWindowProjector()
     const blocks = [text("t0", "a", 100), tool("r1", 110), tool("r2", 130), text("t1", "b", 250), text("t2", "c", 300), text("t3", "d", 350)]
+    expect(project(snapshotOf(blocks.slice(0, 3)), false).timelineBlocks[1]).toMatchObject({ kind: "toolRun", closed: false })
     const incremental = project(snapshotOf(blocks), false)
     const full = createTranscriptWindowProjector()(snapshotOf(blocks), false)
     expect(incremental).toEqual(full)
     const group = incremental.timelineBlocks.find((block) => block.kind === "toolRun")
     if (group?.kind !== "toolRun") throw new Error("expected a tools run")
-    expect(group.duration).toBe(140)
+    expect(group.closed).toBe(true)
   })
 })

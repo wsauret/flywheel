@@ -77,9 +77,11 @@ describe("OutputWindow find landing", () => {
     if (run?.kind !== "toolRun") throw new Error("expected a tool run")
     const { result, expandedToggles, land } = await renderFind(blocks, 12)
     try {
+      expect(result.captureCharFrame()).not.toContain("r2 needle")
       land("tool:r2", 0)
       for (let frame = 0; frame < 2; frame += 1) await result.renderOnce()
       expect(expandedToggles).toContain(toolRunDisclosureKey(run))
+      expect(result.captureCharFrame()).toContain("r2 needle")
     } finally { result.renderer.destroy() }
   })
 

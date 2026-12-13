@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
-import { testRender } from "@opentui/solid"
-import { createComponent } from "solid-js/web"
+import { createBlockDisclosureChannel } from "../../../../../../src/tui/context/transcript/block-disclosure.js"
+import { createSignal } from "solid-js"
+import { renderToolRun as mountToolRun } from "./_tool-entry-render.js"
 import { Schema } from "effect"
 import type { CapturedFrame } from "@opentui/core"
 import type { ToolEntry } from "../../../../../../src/infra/substrate/events/output-blocks.js"
@@ -59,14 +60,14 @@ const loadSkill = (skillId: string, status: ToolEntry["status"] = "completed", e
 const readResource = (skillId: string, path: string): ToolEntry =>
   row("skill", { action: "resource", skill_id: skillId, path })
 
-function toolRun(children: ToolEntry[], status: ToolRunStatus, duration?: number): ToolRun {
+function toolRun(children: ToolEntry[], status: ToolRunStatus): ToolRun {
   return {
     kind: "toolRun",
     id: "tools:run:0:0",
     status,
     children,
     timestamp: 0,
-    ...(duration !== undefined ? { duration } : {}),
+    closed: false,
   }
 }
 
@@ -84,40 +85,9 @@ function spanContaining(frame: CapturedFrame, text: string) {
  *  `evidence` serves the retained change evidence that a row discloses, and
  *  each frame after the click waits for its reads. */
 async function renderToolRun(block: ToolRun, expandAtY?: number, width = 100, onHydrateBody?: (id: string) => void, onSpans?: (frame: CapturedFrame) => void, disclosed: { readonly [key: string]: boolean } = {}, evidence?: { readonly reader: MutationEvidenceReader; readonly settle: () => Promise<void> }): Promise<string> {
-  const [{ ToolRunBlock }, { ThemeProvider }, { TickPoolProvider }, { BlockDisclosureProvider, createBlockDisclosureChannel }, { MutationEvidenceProvider }] = await Promise.all([
-    import("../../../../../../src/tui/transcript/output-blocks/tools/tool-run-block.js"),
-    import("../../../../../../src/tui/context/theme.js"),
-    import("../../../../../../src/tui/context/tick-pool-context.js"),
-    import("../../../../../../src/tui/context/transcript/block-disclosure.js"),
-    import("../../../../../../src/tui/context/mutation-evidence.js"),
-  ])
-
   const channel = createBlockDisclosureChannel()
   for (const [key, open] of Object.entries(disclosed)) channel.setDisclosure(key, open)
-  const result = await testRender(
-    () =>
-      createComponent(BlockDisclosureProvider, {
-        value: channel,
-        get children() {
-          return createComponent(TickPoolProvider, {
-            get children() {
-              return createComponent(ThemeProvider, {
-                mode: "dark",
-                get children() {
-                  return createComponent(MutationEvidenceProvider, {
-                    reader: () => evidence?.reader,
-                    get children() {
-                      return createComponent(ToolRunBlock, { block, onHydrateBody })
-                    },
-                  })
-                },
-              })
-            },
-          })
-        },
-      }),
-    { width, height: 14 },
-  )
+  const result = await mountToolRun(block, { width, height: 14, disclosure: channel, onHydrateBody, evidenceReader: evidence?.reader })
 
   try {
     await result.renderOnce()
@@ -168,22 +138,21 @@ describe("ToolRunBlock", () => {
         exec("echo before", { timestamp: 0 }),
         { kind: "system", id: reviewNoticeId("run-1"), message: "Created skill: `provider-quirks`.", mutationEvidence: fixture.evidence, timestamp: 500 },
         exec("echo after", { timestamp: 1000 }),
-        { kind: "text", id: "reply", content: "Done.", timestamp: 2000 },
       ], false)
-      expect(transcript.timelineBlocks.map((block) => block.kind)).toEqual(["toolRun", "text"])
+      expect(transcript.timelineBlocks.map((block) => block.kind)).toEqual(["toolRun"])
       const block = transcript.timelineBlocks[0]
       if (block?.kind !== "toolRun") throw new Error("expected a tool run")
       const closed = await renderToolRun(block, undefined, 100, undefined, undefined, {}, fixture)
       // One-line rows stay compact, and the heading counts only the calls.
       expect(closed.split("\n").slice(0, 4).map((line) => line.trim())).toEqual([
-        "• Ran 2 commands · 2.0s ▾",
+        "• Ran 2 commands ▾",
         "├ Bash echo before",
         "├ Skill review Created provider-quirks ▸",
         "└ Bash echo after",
       ])
       const open = await renderToolRun(block, 2, 100, undefined, undefined, {}, fixture)
       const lines = open.split("\n").map((line) => line.trimEnd())
-      expect(lines.slice(0, 3).map((line) => line.trim())).toEqual(["• Ran 2 commands · 2.0s ▾", "├ Bash echo before", "│"])
+      expect(lines.slice(0, 3).map((line) => line.trim())).toEqual(["• Ran 2 commands ▾", "├ Bash echo before", "│"])
       expect(lines[3]?.trim()).toBe("├ Skill review Created provider-quirks ▾")
       expect(lines.findIndex((line) => line.includes(".flywheel/skills/provider-quirks/SKILL.md"))).toBeGreaterThan(3)
       expect(lines.findIndex((line) => line.includes("+quirk 0"))).toBeLessThan(lines.findIndex((line) => line.includes("echo after")))
@@ -196,9 +165,8 @@ describe("ToolRunBlock", () => {
         watch: { processId: "bash-bg-1", description: "tail -f app.log", summary: "Follow the app log", kind: "event" } },
       row("benchmark", { action: "run", persona: "implementer", variants: [{ model: "m1" }] }, "completed", { timestamp: 1000, content: "seat m1 passed" }),
       row("handoff", { summary: "Shipped the fix" }, "completed", { timestamp: 1500, content: "{\n  \"summary\": \"Shipped the fix\"\n}" }),
-      { kind: "text", id: "reply", content: "Done.", timestamp: 2000 },
     ], false)
-    expect(transcript.timelineBlocks.map((block) => block.kind)).toEqual(["toolRun", "text"])
+    expect(transcript.timelineBlocks.map((block) => block.kind)).toEqual(["toolRun"])
     const block = transcript.timelineBlocks[0]
     if (block?.kind !== "toolRun") throw new Error("expected a tool run")
     let spans: CapturedFrame | undefined
@@ -206,7 +174,7 @@ describe("ToolRunBlock", () => {
     // A notice's detail is prose, so it never takes a command's colours.
     expect(spanContaining(spans!, "Follow the app log")?.fg.equals(theme.text)).toBe(true)
     expect(closed.split("\n").slice(0, 5).map((line) => line.trim())).toEqual([
-      "• Ran a command, used 2 tools · 2.0s ▾",
+      "• Ran a command, used 2 tools ▾",
       "├ Bash echo before",
       "├ Watch Follow the app log · 2 new lines ▸",
       "├ Benchmark implementer: m1 ▸",
@@ -216,7 +184,7 @@ describe("ToolRunBlock", () => {
     // An opened row shows a body, so a spacer line sets it apart (PI-INTERACTION-201).
     const watchOpen = (await renderToolRun(block, 2)).split("\n").map((line) => line.trim())
     expect(watchOpen.slice(0, 6)).toEqual([
-      "• Ran a command, used 2 tools · 2.0s ▾",
+      "• Ran a command, used 2 tools ▾",
       "├ Bash echo before",
       "│",
       "├ Watch Follow the app log · 2 new lines ▾",
@@ -258,23 +226,21 @@ describe("ToolRunBlock", () => {
     const open = await renderToolRun(block, closed.split("\n").findIndex(line => line.includes("Definition Overrides")))
     expect(open).toContain("+ new line")
   })
-  it("marks an unfinished run active without a settled duration", async () => {
-    const frame = await renderToolRun(toolRun([exec("bun run build", { status: "pending" })], "active", 1200))
+  it("marks an unfinished run active", async () => {
+    const frame = await renderToolRun(toolRun([exec("bun run build", { status: "pending" })], "active"))
     expect(frame).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/)
     expect(frame).toContain("Ran a command")
-    expect(frame).not.toContain("1.2s")
   })
 
-  it("heads a run of reads, searches, and commands with one count of its calls and its duration", async () => {
+  it("heads a run of reads, searches, and commands with one count of its calls", async () => {
     const frame = await renderToolRun(toolRunOf([
       row("read", { path: `${CWD}/src/a.ts` }, "completed", { linkUri: `file://${CWD}/src/a.ts`, timestamp: 0 }),
       row("search", { pattern: "a", path: "src" }, "completed", { timestamp: 500 }),
       exec("bun run build", { timestamp: 1000 }),
-      { kind: "text", id: "reply", content: "Built.", timestamp: 2000 },
     ]))
     // One-line rows of every kind stay compact, with no spacer line between them.
     expect(frame.split("\n").slice(0, 5).map((line) => line.trim())).toEqual([
-      "• Ran a command, used 2 tools · 2.0s ▾",
+      "• Ran a command, used 2 tools ▾",
       "├ Read a.ts",
       "├ Search \"a\" in src",
       "└ Bash bun run build",
@@ -283,12 +249,12 @@ describe("ToolRunBlock", () => {
   })
 
   it("keeps the Bash header in place and adds one spacer below its disclosed output", async () => {
-    const block = toolRun([exec("echo one"), exec("echo two", { content: "two out" }), exec("echo three")], "completed", 1000)
+    const block = toolRun([exec("echo one"), exec("echo two", { content: "two out" }), exec("echo three")], "completed")
     const closed = (await renderToolRun(block)).split("\n")
     expect(closed[2]?.trim()).toBe("├ Bash echo two ▸")
     const frame = await renderToolRun(block, 2)
     expect(frame.split("\n").slice(0, 7).map((line) => line.trim())).toEqual([
-      "• Ran 3 commands · 1.0s ▾",
+      "• Ran 3 commands ▾",
       "├ Bash echo one",
       "├ Bash echo two ▾",
       "│ two out",
@@ -301,10 +267,10 @@ describe("ToolRunBlock", () => {
   it("puts one spacer line between two adjacent rows with disclosed output", async () => {
     const first = exec("echo one", { content: "one out" })
     const second = exec("echo two", { content: "two out" })
-    const block = toolRun([first, second], "completed", 1000)
+    const block = toolRun([first, second], "completed")
     const frame = await renderToolRun(block, undefined, 100, undefined, undefined, { [toolRowBody(first, {}).key]: true, [toolRowBody(second, {}).key]: true })
     expect(frame.split("\n").slice(0, 7).map((line) => line.trim())).toEqual([
-      "• Ran 2 commands · 1.0s ▾",
+      "• Ran 2 commands ▾",
       "├ Bash echo one ▾",
       "│ one out",
       "│",
@@ -315,17 +281,17 @@ describe("ToolRunBlock", () => {
   })
 
   it("collapses to its heading from the stored state or a click on the heading", async () => {
-    const block = toolRun([exec("echo one"), read("src/a.ts")], "completed", 1000)
-    const closed = ["• Ran a command, used a tool · 1.0s ▸"]
+    const block = toolRun([exec("echo one"), read("src/a.ts")], "completed")
+    const closed = ["• Ran a command, used a tool ▸"]
     const shown = (frame: string) => frame.split("\n").map((line) => line.trim()).filter((line) => line !== "")
     expect(shown(await renderToolRun(block, undefined, 100, undefined, undefined, { [toolRunDisclosureKey(block)]: false }))).toEqual(closed)
     expect(shown(await renderToolRun(block, 0))).toEqual(closed)
   })
 
   it("counts the raw calls of merged read rows", async () => {
-    const frame = await renderToolRun(toolRun([read("src/a.ts"), read("src/b.ts")], "completed", 2000))
+    const frame = await renderToolRun(toolRun([read("src/a.ts"), read("src/b.ts")], "completed"))
 
-    expect(frame).toContain("Used 2 tools · 2.0s")
+    expect(frame).toContain("Used 2 tools")
     expect(frame).toContain("└ Read a.ts, b.ts")
   })
 
@@ -368,37 +334,54 @@ describe("ToolRunBlock", () => {
   })
 
   it("marks every row of a multi-row explore run with tree connectors", async () => {
-    const frame = await renderToolRun(toolRun([search("a", "src"), search("b", "src")], "completed", 2000))
+    const frame = await renderToolRun(toolRun([search("a", "src"), search("b", "src")], "completed"))
 
     expect(frame).toContain("├ Search \"a\" in src")
     expect(frame).toContain("└ Search \"b\" in src")
   })
 
   it("renders a command run with a counting heading and named command rows", async () => {
-    const frame = await renderToolRun(toolRun([exec("seq 1 30")], "completed", 1000))
+    const frame = await renderToolRun(toolRun([exec("seq 1 30")], "completed"))
 
-    expect(frame).toContain("Ran a command · 1.0s")
+    expect(frame).toContain("Ran a command")
     expect(frame).toContain("└ Bash seq 1 30")
   })
 
-  it("states how long a background command ran, not how long its launch took", async () => {
-    const transcript = terminalTranscript([
-      exec("bun run test:perf", { timestamp: 1000, background: true, endedAt: 46_600 }),
-      { kind: "text", id: "reply", content: "Started the perf run.", timestamp: 1865 },
-    ], false)
-    const block = transcript.timelineBlocks[0]
-    if (block?.kind !== "toolRun") throw new Error("expected a tool run")
-    const frame = await renderToolRun(block)
-    expect(frame).toContain("Ran a command · 45.6s")
-    expect(frame).not.toContain("865ms")
+  it("shows calls as they arrive, then folds a manually reopened run without timing its heading", async () => {
+    const first = exec("echo first")
+    const second = exec("bun run test:perf", { timestamp: 1000, background: true, endedAt: 46_600 })
+    const reply = { kind: "text", id: "reply", content: "Started.", timestamp: 1865 } as const
+    const [run, setRun] = createSignal(toolRunOf([first]))
+    const result = await mountToolRun(run)
+    const frame = async () => {
+      await result.renderOnce()
+      return result.captureCharFrame().trim()
+    }
+    try {
+      expect(await frame()).toContain("└ Bash echo first")
+      setRun(toolRunOf([first, second]))
+      expect(await frame()).toContain("└ Bash bun run test:perf")
+      await result.mockMouse.click(8, 0)
+      expect(await frame()).toBe("• Ran 2 commands ▸")
+      await result.mockMouse.click(8, 0)
+      expect(await frame()).toContain("└ Bash bun run test:perf")
+      setRun(toolRunOf([first, second, reply]))
+      expect(await frame()).toBe("• Ran 2 commands ▸")
+      await result.mockMouse.click(8, 0)
+      expect(await frame()).toContain("└ Bash bun run test:perf")
+      setRun(toolRunOf([first, { ...second }, reply]))
+      expect(await frame()).toContain("└ Bash bun run test:perf")
+    } finally {
+      result.renderer.destroy()
+    }
   })
 
   it("renders execute children with labels, primitive summaries, rails, and expandable results", async () => {
     const frame = await renderToolRun(toolRun([
       execute("linear.get_issue", "[id=ENG-1, include=true]", "issue result"),
       execute("read", "[path=a.ts]", "file result"),
-    ], "completed", 1000))
-    expect(frame).toContain("Ran a command, used a tool · 1.0s")
+    ], "completed"))
+    expect(frame).toContain("Ran a command, used a tool")
     expect(frame).toContain("├ linear.get_issue [id=ENG-1, include=true] ▸")
     expect(frame).toContain("└ read [path=a.ts] ▸")
     expect(frame).not.toContain("issue result")
@@ -457,7 +440,7 @@ describe("ToolRunBlock", () => {
       exec("echo start\necho end"),
       exec(`echo ${"middle-argument ".repeat(8)}wrapped`),
       exec("echo last"),
-    ], "completed", 1000))
+    ], "completed"))
 
     expect(frame).toContain("├ Bash echo one")
     expect(frame).toContain("├ Bash echo start echo end")
@@ -480,7 +463,7 @@ describe("ToolRunBlock", () => {
   })
 
   it("keeps standalone exec rows expandable: bash output shows a disclosure chevron", async () => {
-    const frame = await renderToolRun(toolRun([exec("echo hi", { content: "captured output line" })], "completed", 1000))
+    const frame = await renderToolRun(toolRun([exec("echo hi", { content: "captured output line" })], "completed"))
 
     expect(frame).toContain("└ Bash echo hi ▸")
     expect(frame).not.toContain("captured output line")

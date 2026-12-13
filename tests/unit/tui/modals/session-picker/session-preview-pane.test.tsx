@@ -105,6 +105,16 @@ describe("SessionPreviewPane", () => {
         await rendered.renderOnce()
       }
       await paint()
+      const openGroup = async (heading: string) => {
+        const lines = rendered.captureCharFrame().split("\n")
+        const y = lines.findIndex(line => line.includes(heading))
+        const line = lines[y]
+        if (!line) throw new Error(`Missing ${heading}\n${lines.join("\n")}`)
+        await rendered.mockMouse.click(line.indexOf(heading) + 1, y)
+        await paint()
+      }
+      expect(rendered.captureCharFrame()).not.toContain("resident-tool")
+      await openGroup("Ran a command")
       const textNodes = descendants(preview).filter(node => node instanceof TextRenderable)
       const tool = textNodes.find(node => node.plainText.includes("resident-tool"))
       if (!tool) throw new Error("missing visible tool")
@@ -161,6 +171,7 @@ describe("SessionPreviewPane", () => {
       preview.scrollTo(201 + rebasedOffset)
       await paint()
       expect(rendered.captureCharFrame()).toContain("resident-tool ▾")
+      await openGroup("Used a tool")
       const received = descendants(preview).find(node => node instanceof TextRenderable && node.plainText.includes("Message from"))
       if (!received) throw new Error("missing received message row")
       preview.scrollTo(preview.scrollTop + received.y - preview.viewport.y)

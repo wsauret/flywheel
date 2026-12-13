@@ -2,7 +2,6 @@
 
 import type { ToolStreamingText } from "@infra/substrate/events/output-blocks"
 import { getToolDisplay } from "@infra/substrate/output/tools/tool-display-registry.js"
-import { formatDuration } from "../../../../protocol/client/format.js"
 import { presentsAsFileChange } from "../../../../protocol/client/chat/transcript/file-change-body.js"
 import { toolActivity, toolProcess } from "../../../../protocol/client/chat/transcript/transcript-model.js"
 import { toolGroupSummaryParts } from "../../../../protocol/client/chat/transcript/tool-run-category.js"
@@ -28,10 +27,8 @@ import { blockIdentity } from "../../../../protocol/transcript/block-identity.js
 // (reads, searches, commands, bookkeeping, script calls), synthesized per
 // frame by visible-output-blocks. Unlike an agent group it has no lifecycle of
 // its own: status derives from its children (active/paused/completed, never
-// pending/error) and it carries no link. A click on its header collapses it
-// to that one line or opens it again; it starts open (PI-INTERACTION-200). The header is the
-// counting heading the web client shows; each row names its tool and owns
-// its own expand/contract affordance.
+// pending/error) and it carries no link. Its header toggles the run independently
+// of each row's own disclosure (PI-INTERACTION-200).
 interface StreamingToolTextById { readonly [toolUseId: string]: ToolStreamingText }
 
 interface ToolRunBlockProps {
@@ -63,13 +60,9 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
 
   // The open state lives in the transcript-scoped store, so a run that
   // virtualization remounts keeps the state the person left it in.
-  const open = () => disclosure.disclosure(toolRunDisclosureKey(props.block)) ?? true
+  const open = () => disclosure.disclosure(toolRunDisclosureKey(props.block)) ?? !props.block.closed
   const headerToggle = useHeaderToggle(() => true, () => disclosure.setDisclosure(toolRunDisclosureKey(props.block), !open()))
 
-  // Bold counting heading, then the failed and interrupted counts as the web
-  // client shows them. The gutter dot is the only run marker; elapsed time
-  // trails when finished as the completeness marker, and the disclosure
-  // chevron comes last.
   const headerContent = createMemo(() => {
     const { heading, failed, interrupted } = toolGroupSummaryParts(props.block.children)
     const chunks: TextChunk[] = [stBold(stFg(theme.text)(heading))]
@@ -79,9 +72,6 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
       if (failed > 0 && interrupted > 0) chunks.push(stFg(theme.text)(", "))
       if (interrupted > 0) chunks.push(stFg(theme.text)(`${interrupted} interrupted`))
       chunks.push(stFg(theme.text)(")"))
-    }
-    if (!isActive() && props.block.duration != null) {
-      chunks.push(stFg(theme.textSubtle)(` · ${formatDuration(props.block.duration)}`))
     }
     chunks.push(stFg(theme.textMuted)(` ${open() ? "▾" : "▸"}`))
     return new StyledText(chunks)

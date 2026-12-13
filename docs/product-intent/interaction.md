@@ -4,7 +4,7 @@ This document states the current intended experience for text entry, keyboard co
 
 ## PI-INTERACTION-001: Text editing is consistent and contextual
 
-Flywheel text fields provide consistent, discoverable terminal editing controls while allowing the active surface to reserve keys for its own navigation and actions. The chat prompt and Ask User text inputs use the same editing behavior. In the terminal chat prompt, Up opens history only from column one of any displayed line. Elsewhere, Up moves straight up or, on the first line, to column one. Empty prompts recall pending input before history. Hotkey help is compact and groups the keys relevant to the active control. The Usage view presents its navigation vertically.
+Flywheel text fields provide consistent, discoverable terminal editing controls while allowing the active surface to reserve keys for its own navigation and actions. The chat prompt and Ask User text inputs use the same editing behavior. In the terminal prompt, Up opens history only at column one, after pending input in empty prompts. Otherwise, Up and Down move vertically across displayed lines. Up on the first moves to its start; Down on the last moves to its end. Hotkey help is compact and groups the keys relevant to the active control. The Usage view presents its navigation vertically.
 
 ## PI-INTERACTION-097: Terminal slash popup keys complete or execute
 
@@ -108,11 +108,11 @@ Every client shows the same messages, calls, results, watch events, subagents, a
 
 ## PI-INTERACTION-157: Tool calls gather under headings
 
-In the terminal, consecutive reads, listings, searches, shell commands, benchmarks, handoffs, and bookkeeping calls gather under one heading that counts them, such as "Ran 2 commands, used 3 tools". It shows the settled elapsed time, including background work. Each row names its tool. On the web client, the calls between one message and the next gather under one counting heading, such as "Ran 2 commands, used 2 tools (1 failed)". Only an assistant message, a subagent, or an Ask User question ends that stretch. A settled stretch of one call shows as that call's own row.
+In the terminal, consecutive reads, listings, searches, shell commands, benchmarks, handoffs, and bookkeeping calls gather under one heading that counts them, such as "Ran 2 commands, used 3 tools". The heading shows no duration. Each row names its tool. On the web client, the calls between one message and the next gather under one counting heading, such as "Ran 2 commands, used 2 tools (1 failed)". Only an assistant message, a subagent, or an Ask User question ends that stretch. A settled stretch of one call shows as that call's own row.
 
 ## PI-INTERACTION-200: Tool groups collapse from their heading
 
-On every client, a click on the counting heading of a tool group collapses the group to that heading, and a second click opens it again. In the terminal, a group arrives open. On the web client, a group arrives collapsed. A search match inside a collapsed terminal group opens that group.
+On every client, a click on the counting heading opens or collapses a tool group. In the terminal, a group starts open and shows each call as it arrives. It stays open between calls unless the person collapses it. When a message, a visible thought, or another row outside the group ends it, the group collapses even if a call is still running. The person can reopen it. A search match or jump to a call opens its group. On the web client, a group arrives collapsed.
 
 ## PI-INTERACTION-201: Terminal tool rows stay compact
 
