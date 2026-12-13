@@ -1,0 +1,222 @@
+docs/architecture-intent/naming.md
+  h_4b47e9e4a8b456 57
+docs/privacy.md
+  h_4b47e9e4a8b456 42
+docs/product-intent/capabilities.md
+  h_4b47e9e4a8b456 87
+docs/terminology.md
+  h_4b47e9e4a8b456 170
+src/orchestration/module-contract/module-catalog.ts
+  h_4b47e9e4a8b456 624-625,628
+src/orchestration/modules/ask-user.ts
+  h_4b47e9e4a8b456 47
+src/orchestration/modules/background-commands.ts
+  h_4b47e9e4a8b456 11
+src/orchestration/modules/bash/module.ts
+  h_4b47e9e4a8b456 75
+src/orchestration/modules/bug-reports/module.ts
+  h_4b47e9e4a8b456 54
+src/orchestration/modules/code-mode/module.ts
+  h_4b47e9e4a8b456 47
+src/orchestration/modules/computer-use/module.ts
+  h_4b47e9e4a8b456 39
+src/orchestration/modules/definition-overrides.ts
+  h_4b47e9e4a8b456 59
+src/orchestration/modules/development/module.ts
+  h_4b47e9e4a8b456 137
+src/orchestration/modules/discovery.ts
+  h_4b47e9e4a8b456 29
+src/orchestration/modules/experiments.ts
+  h_4b47e9e4a8b456 120
+src/orchestration/modules/file-tools.ts
+  h_4b47e9e4a8b456 64
+src/orchestration/modules/learning.ts
+  h_4b47e9e4a8b456 212
+src/orchestration/modules/mcp/module.ts
+  h_4b47e9e4a8b456 55
+src/orchestration/modules/papercuts.ts
+  h_4b47e9e4a8b456 48
+src/orchestration/modules/project-notifications/module.ts
+  h_4b47e9e4a8b456 34-35
+src/orchestration/modules/provider-anthropic-api/module.ts
+  h_4b47e9e4a8b456 115
+src/orchestration/modules/provider-chatgpt/module.ts
+  h_4b47e9e4a8b456 128
+src/orchestration/modules/provider-claude-agent-sdk/module.ts
+  h_4b47e9e4a8b456 181
+src/orchestration/modules/provider-deepseek/module.ts
+  h_4b47e9e4a8b456 65
+src/orchestration/modules/provider-github-copilot/module.ts
+  h_4b47e9e4a8b456 22,108
+src/orchestration/modules/provider-google-antigravity/module.ts
+  h_4b47e9e4a8b456 124
+src/orchestration/modules/provider-google-api/module.ts
+  h_4b47e9e4a8b456 96
+src/orchestration/modules/provider-google-vertex/module.ts
+  h_4b47e9e4a8b456 189
+src/orchestration/modules/provider-openai-api/module.ts
+  h_4b47e9e4a8b456 89
+src/orchestration/modules/provider-opencode-go/module.ts
+  h_4b47e9e4a8b456 95
+src/orchestration/modules/provider-openrouter/module.ts
+  h_4b47e9e4a8b456 88
+src/orchestration/modules/provider-supergrok/module.ts
+  h_4b47e9e4a8b456 194
+src/orchestration/modules/recall.ts
+  h_4b47e9e4a8b456 26
+src/orchestration/modules/reclaim-storage/module.ts
+  h_4b47e9e4a8b456 38
+src/orchestration/modules/remote/module.ts
+  h_4b47e9e4a8b456 47-48
+src/orchestration/modules/side-question/module.ts
+  h_4b47e9e4a8b456 27
+src/orchestration/modules/skills.ts
+  h_4b47e9e4a8b456 50
+src/orchestration/modules/subagents.ts
+  h_4b47e9e4a8b456 313
+src/orchestration/modules/subscription-usage/module.ts
+  h_4b47e9e4a8b456 19-20
+src/orchestration/modules/web-chatgpt.ts
+  h_4b47e9e4a8b456 14
+src/orchestration/modules/web-exa.ts
+  h_4b47e9e4a8b456 17
+src/orchestration/modules/web.ts
+  h_4b47e9e4a8b456 43
+src/orchestration/modules/workflows.ts
+  h_4b47e9e4a8b456 8,321
+src/protocol/client/capabilities.ts
+  h_4b47e9e4a8b456 11-15
+src/protocol/modules.ts
+  h_4b47e9e4a8b456 28,134-135
+src/protocol/modules/bug-reports.ts
+  h_4b47e9e4a8b456 149
+src/protocol/modules/remote.ts
+  h_4b47e9e4a8b456 168
+src/protocol/protocol-module.ts
+  h_4b47e9e4a8b456 3,141-142,145
+src/protocol/rpc/runtime-protocol-schemas.ts
+  h_4b47e9e4a8b456 21-22,217,219-220,224-226,228
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 335-337,339
+src/protocol/runtime/module-protocol-types.ts
+  h_4b47e9e4a8b456 4,18-19,36,53,85-89
+src/protocol/settings/setting-catalog.ts
+  h_4b47e9e4a8b456 1-3,5-43,45-56,67-75,78,83-88,91-116,125-126,132-134,137,141-142,144,146,150,155-156,172-257
+src/tui/components/modal/modal-copy.ts
+  h_4b47e9e4a8b456 11,48-49,51-54
+src/tui/hooks/overlays/create-modals.tsx
+  h_4b47e9e4a8b456 8,119
+src/tui/hooks/overlays/create-module-slots.tsx
+  h_4b47e9e4a8b456 9,48
+src/tui/hooks/overlays/modals/settings/settings-capability-rows.ts
+  h_4b47e9e4a8b456 4,7,74-75,77,95,98,102,121-122,146
+src/tui/hooks/overlays/modals/settings/settings-modal-controller.ts
+  h_4b47e9e4a8b456 1,4,8,47,73,84-100,103-110,115,173,175,178,185,193,201,233,239,242,275,277,298-305,315,319,328,354,509,524,529
+src/tui/hooks/overlays/modals/settings/settings-provider-setting-row.ts
+  h_4b47e9e4a8b456 32,55
+src/tui/hooks/overlays/modals/settings/settings-row-tree.ts
+  h_4b47e9e4a8b456 1-25,28
+src/tui/hooks/overlays/modals/settings/use-settings-modal.ts
+  h_4b47e9e4a8b456 14,25-26,48,290,293,296,306,312-327,331,351,353-359,361-369,371-372,408,429,435,449,471-472,484,489,511-515,517-521,539,559-605
+src/tui/modals/settings/settings-modal-types.ts
+  h_4b47e9e4a8b456 22-23,66-67,120-121,141
+src/tui/modals/settings/settings-modal.tsx
+  h_4b47e9e4a8b456 6,8,41-50,57-58,66,72-80,85-96,100,102-104,106-108,112-120,127,129-136,208-209,212-217,248,255,260,266
+tests/helpers/setting-catalog-rows.ts
+  h_4b47e9e4a8b456 1,3,5
+tests/unit/orchestration/app-service/protocol-contract.test.ts
+  h_4b47e9e4a8b456 526,536-538
+tests/unit/orchestration/module-contract/module-complete-off.test.ts
+  h_4b47e9e4a8b456 7-14,250-312
+tests/unit/orchestration/modules/computer-use/module.test.ts
+  h_4b47e9e4a8b456 26
+tests/unit/orchestration/modules/development/module.test.ts
+  h_4b47e9e4a8b456 83
+tests/unit/orchestration/modules/provider-claude-agent-sdk/module.test.ts
+  h_4b47e9e4a8b456 238
+tests/unit/orchestration/modules/provider-google-antigravity/module.test.ts
+  h_4b47e9e4a8b456 90
+tests/unit/orchestration/modules/synthetic-provider.test.ts
+  h_4b47e9e4a8b456 20,57
+tests/unit/protocol/client/capabilities.test.ts
+  h_4b47e9e4a8b456 3-5,9-10
+tests/unit/protocol/modules/remote-composer.test.ts
+  h_4b47e9e4a8b456 55,58
+tests/unit/tui/hooks/overlays/modals/settings/settings-modal-controller-filter.test.ts
+  h_4b47e9e4a8b456 2,10,13,15,19,21-23,28-34,38,40,42-47,52,54,56-65,70,72-77
+tests/unit/tui/hooks/overlays/modals/settings/settings-modal-controller.test.ts
+  h_4b47e9e4a8b456 10,67,117,199
+tests/unit/tui/hooks/overlays/modals/settings/settings-write-refusals.test.ts
+  h_4b47e9e4a8b456 8
+tests/unit/tui/modals/modal-copy-budgets.test.ts
+  h_4b47e9e4a8b456 56
+tests/unit/tui/modals/settings/_settings-modal-fixtures.ts
+  h_4b47e9e4a8b456 2,48,200,308-309,313,317-318,324,329-333,336-344
+tests/unit/tui/modals/settings/settings-modal-auth.test.ts
+  h_4b47e9e4a8b456 4,9,15-16,54,76,87,103,147,186,197,212,219,240,268,301,306-312
+tests/unit/tui/modals/settings/settings-modal-capabilities.test.ts
+  h_4b47e9e4a8b456 94,99-104,155,159
+tests/unit/tui/modals/settings/settings-modal-controls.test.ts
+  h_4b47e9e4a8b456 25,279-281,283,285-286,288-292,409
+tests/unit/tui/modals/settings/settings-modal-render.test.tsx
+  h_4b47e9e4a8b456 67,214,231-239,242-257,260,311,313-317,323,339-341,348,369,378-379,392,401,407-409,413-416,422-426,433,440-441,445,447,449-470
+tests/unit/tui/modals/settings/settings-modal-updates.test.ts
+  h_4b47e9e4a8b456 61,64-65,68
+tests/unit/tui/modals/settings/settings-modal.test.ts
+  h_4b47e9e4a8b456 3-5,8,10-12,14-28,30-32,34-41,46-86,91-94,96-117,121,137,148
+tests/unit/tui/modules/subscription-usage/settings.test.ts
+  h_4b47e9e4a8b456 55-57
+webview/src/app/composer/menus/command-panel-controls-fixture.tsx
+  h_4b47e9e4a8b456 1,8,99,110
+webview/src/app/composer/menus/command-panel-controls.test.ts
+  h_4b47e9e4a8b456 112,118-125,173-175
+webview/src/app/screens/stages.tsx
+  h_4b47e9e4a8b456 4
+webview/src/app/sheets/commands/module-menu-rows.ts
+  h_4b47e9e4a8b456 1,6-7
+webview/src/app/sheets/settings/capabilities-sheet.tsx
+  h_4b47e9e4a8b456 1,4,7,15
+webview/src/app/sheets/settings/capability-preset-interaction-fixture.ts
+  h_4b47e9e4a8b456 170-172
+webview/src/app/sheets/settings/capability-preset-interaction.test.ts
+  h_4b47e9e4a8b456 38,58,253-254,262-264,267-268
+webview/src/app/sheets/settings/setting-rows.tsx
+  h_4b47e9e4a8b456 2,11-13,15,18,147,186,191,213-217,220-242,244,246-248,251,258,298,315,319,332-346,349,352,358,360,374,379-380,386,389,397,419-421,423-430,434,436-491,500,503-510
+webview/src/app/sheets/settings/settings-sheet.test.ts
+  h_4b47e9e4a8b456 3-4,6-8,14-23,30-42,48-49,51-67,72-122
+webview/src/app/sheets/settings/settings-sheet.tsx
+  h_4b47e9e4a8b456 1,4,21-26
+webview/src/client/notifications/desktop-pager.test.ts
+  h_4b47e9e4a8b456 37,275
+webview/src/client/session-settings.test.ts
+  h_4b47e9e4a8b456 28-30
+webview/src/client/settings-actions.test.ts
+  h_4b47e9e4a8b456 338,345,355-356
+webview/src/modules/remote/index.tsx
+  h_4b47e9e4a8b456 9,53
+webview/src/modules/remote/menu.test.ts
+  h_4b47e9e4a8b456 6,10,41,64,69
+webview/src/modules/remote/menu.ts
+  h_4b47e9e4a8b456 2,7-16
+webview/src/modules/workflows/stability-fixture.tsx
+  h_4b47e9e4a8b456 1-2,280,283-284,292-293,295-297,304-326,350
+webview/src/styles/sheets.css
+  h_4b47e9e4a8b456 122
+webview/src/test-support/stability.test.ts
+  h_4b47e9e4a8b456 494
+webview/src/web-module.ts
+  h_4b47e9e4a8b456 8,54-58,90
+webview/test-support/mixed-panel-settings.ts
+  h_4b47e9e4a8b456 1-25
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "9c2d0c8fe4c1731a7144f754035d50d913096a5a",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
