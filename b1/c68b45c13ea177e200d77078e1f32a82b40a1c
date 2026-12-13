@@ -1,0 +1,102 @@
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 35,99,117,119,151
+src/orchestration/app-service/projections/runtime-config-projection.ts
+  h_4b47e9e4a8b456 2,50-53,55,58-69,72,77,83-84,104,107-117,192-195
+src/orchestration/auth/auth-profile-manager.ts
+  h_4b47e9e4a8b456 6-8,232-233,235-236,279,282-283
+src/orchestration/auth/provider-observations/subscription-usage-service-pool.ts
+  h_4b47e9e4a8b456 10,18-19,58-59,99,186-187
+src/orchestration/auth/provider-observations/subscription-usage-service.ts
+  h_4b47e9e4a8b456 569
+src/orchestration/config/loader.ts
+  h_4b47e9e4a8b456 2,58,60,62-63,498-499,503,506
+src/orchestration/config/retired-config-tables.ts
+  h_4b47e9e4a8b456 2,5-6,11,13,16-17,19,21,23-31,38-40,42-60,63-67,107,114-121
+src/orchestration/config/runtime-config-owner.ts
+  h_4b47e9e4a8b456 76,80-81,313-316,321,330,351-358,531-539
+src/orchestration/config/schema/config-reference.ts
+  h_4b47e9e4a8b456 114
+src/orchestration/config/schema/config-section.ts
+  h_4b47e9e4a8b456 32-37,78-83
+src/orchestration/config/writer.ts
+  h_4b47e9e4a8b456 14,100-104,107,115,265
+src/orchestration/modules/subscription-usage/config.ts
+  h_4b47e9e4a8b456 8-10,12-18,28-35
+src/orchestration/modules/subscription-usage/module.ts
+  h_4b47e9e4a8b456 20
+src/orchestration/modules/subscription-usage/service.ts
+  h_4b47e9e4a8b456 2,59-62
+src/protocol/rpc/runtime-protocol-schemas.ts
+  h_4b47e9e4a8b456 226
+src/protocol/runtime/module-protocol-types.ts
+  h_4b47e9e4a8b456 71,74,105
+src/protocol/settings/runtime-config-protocol-schemas.ts
+  h_4b47e9e4a8b456 28-32,54,61,64
+src/protocol/settings/runtime-config-protocol-types.ts
+  h_4b47e9e4a8b456 14-15,46,108-109,127,136,151
+src/protocol/settings/setting-catalog.ts
+  h_4b47e9e4a8b456 181,200-201
+src/tui/hooks/overlays/modals/settings/settings-capability-rows.ts
+  h_4b47e9e4a8b456 4-6,28-29,43-45,48-49,51-54,58-59
+src/tui/hooks/overlays/modals/settings/settings-modal-controller.ts
+  h_4b47e9e4a8b456 51,175-176,204,468,490,527,548
+src/tui/hooks/overlays/modals/settings/terminal-setting-edit.ts
+  h_4b47e9e4a8b456 13-16,30,39,59-60,67,81
+src/tui/hooks/overlays/modals/settings/use-settings-modal.ts
+  h_4b47e9e4a8b456 195,534-541,548-549
+src/tui/hooks/state/create-settings-store.ts
+  h_4b47e9e4a8b456 63-66,147,150-153,157,160-166
+src/tui/hooks/state/runtime/create-runtime-config-cache.ts
+  h_4b47e9e4a8b456 24-27
+src/workflows/docs/configuration.md
+  h_4b47e9e4a8b456 2480,2487,2490
+tests/unit/orchestration/app-service/app-service-doubles.ts
+  h_4b47e9e4a8b456 32
+tests/unit/orchestration/app-service/app-service-startup.test.ts
+  h_4b47e9e4a8b456 13
+tests/unit/orchestration/app-service/projections/runtime-config-projection.test.ts
+  h_4b47e9e4a8b456 10,301-325,346,348-349,380
+tests/unit/orchestration/app-service/rpc-protocol-mapping.test.ts
+  h_4b47e9e4a8b456 190
+tests/unit/orchestration/auth/provider-observations/subscription-usage-service-pool.test.ts
+  h_4b47e9e4a8b456 1,4-8,143-191
+tests/unit/orchestration/config/schema/config-reference.test.ts
+  h_4b47e9e4a8b456 23
+tests/unit/orchestration/modules/subscription-usage/config.test.ts
+  h_4b47e9e4a8b456 4-5,7,25-63,66,68-71,75,84,95,97-98,101-102,107,117-119,121
+tests/unit/orchestration/modules/subscription-usage/service.test.ts
+  h_4b47e9e4a8b456 16,19,47-48,57,110
+tests/unit/tui/hooks/state/runtime/runtime-config-cache.test.ts
+  h_4b47e9e4a8b456 7,96-99,109-112
+tests/unit/tui/modals/settings/_settings-modal-fixtures.ts
+  h_4b47e9e4a8b456 180,268-284,293
+tests/unit/tui/modals/settings/settings-modal-reset.test.ts
+  h_4b47e9e4a8b456 13,50,61-62
+tests/unit/tui/modules/subscription-usage/settings.test.ts
+  h_4b47e9e4a8b456 3-7,13-14,17-24,29,31-32,42,50,54-83,94
+webview/src/app/sheets/controls.tsx
+  h_4b47e9e4a8b456 127-128,133,154
+webview/src/app/sheets/settings/capability-preset-interaction-fixture.ts
+  h_4b47e9e4a8b456 176,185
+webview/src/app/sheets/settings/capability-preset-interaction.test.ts
+  h_4b47e9e4a8b456 7-9,45-100
+webview/src/app/sheets/settings/setting-rows.tsx
+  h_4b47e9e4a8b456 21,167,232-233,284-295,425
+webview/src/client/session-settings.ts
+  h_4b47e9e4a8b456 49,52-55,78,90,155-172,190,196-199
+webview/src/client/settings-actions.test.ts
+  h_4b47e9e4a8b456 366-374
+webview/src/client/settings-actions.ts
+  h_4b47e9e4a8b456 65-69,71-72,220-223
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b1c68b45c13ea177e200d77078e1f32a82b40a1c",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
