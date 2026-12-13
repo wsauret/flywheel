@@ -74,7 +74,7 @@ describe("committed output seam corpus", () => {
   onCorpusPlatform("exactly replays committed history, range, and identity wires through production", async () => {
     const corpus = parseOutputSeamCorpus(await Bun.file(corpusPath).json())
     for (const corpusCase of corpus.cases) {
-      const root = mkdtempSync(join(tmpdir(), "flywheel-corpus-replay-"))
+      const root = realpathSync(mkdtempSync(join(tmpdir(), "flywheel-corpus-replay-")))
       const path = join(root, "facts.sqlite")
       let store = openOutputSeamCorpus(corpusCase, root)
       try {
@@ -274,7 +274,7 @@ function extractedMetadata(corpusCase: CorpusCase, executionCwd: string) {
 }
 
 function normalizeProjectionRoot(value: unknown, root: string): JsonValue {
-  return normalizeProjectionValue(JSON.parse(JSON.stringify(value)), realpathSync(root))
+  return normalizeProjectionValue(JSON.parse(JSON.stringify(value)), root)
 }
 
 function normalizeProjectionValue(value: JsonValue, root: string): JsonValue {

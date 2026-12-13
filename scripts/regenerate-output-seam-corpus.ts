@@ -324,10 +324,12 @@ function semanticText(value: string): string { if (["Sanitized interrupted tool 
 function replaceAliases(value: string, aliases: ReadonlyMap<string, string>): string { let result = value; for (const [source, alias] of aliases) result = result.replaceAll(source, alias); return result }
 function aliasFor(aliases: ReadonlyMap<string, string>, source: string): string { return aliases.get(source) ?? source }
 
-async function projectArtifacts(corpusCase: CorpusCase, requested: readonly string[], root: string, corruptPayloadBytes?: string): Promise<SanitizableDictionary> {
-  const path = join(root, "facts.sqlite")
-  let store = openOutputSeamCorpus(corpusCase, root)
+async function projectArtifacts(corpusCase: CorpusCase, requested: readonly string[], directory: string, corruptPayloadBytes?: string): Promise<SanitizableDictionary> {
+  let store = openOutputSeamCorpus(corpusCase, directory)
   store.close()
+  // Tool rows retain the supplied execution directory, including any symlink spelling.
+  const root = realpathSync(directory)
+  const path = join(root, "facts.sqlite")
   if (corruptPayloadBytes !== undefined) corruptPersistedCreation(path, corpusCase.sessionId, corruptPayloadBytes)
   store = createSqliteEventStore(path)
   try {
@@ -433,7 +435,7 @@ function extractedSessionMetadata(corpusCase: CorpusCase, executionCwd: string) 
 }
 
 function normalizeProjectionRoot(value: unknown, root: string): SanitizableDictionary {
-  return object(normalizeProjectionValue(sanitizable(value), realpathSync(root)))
+  return object(normalizeProjectionValue(sanitizable(value), root))
 }
 
 function preserveObjectOrder(value: SanitizableValue, template: SanitizableValue): SanitizableValue {

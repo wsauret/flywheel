@@ -3799,10 +3799,7 @@
               "status": "completed",
               "linkUri": "file:///workspace/sanitized-project/src/sanitized-example.ts",
               "contentOmittedLines": 1,
-              "sentence": {
-                "detail": "sanitized-example.ts:225-404",
-                "name": "Read"
-              }
+              "executionCwd": "/workspace/sanitized-project"
             },
             {
               "kind": "tool",
@@ -3817,10 +3814,7 @@
               "status": "completed",
               "linkUri": "file:///workspace/sanitized-project/src/sanitized-example.ts",
               "contentOmittedLines": 1,
-              "sentence": {
-                "detail": "sanitized-example.ts:1-190",
-                "name": "Read"
-              }
+              "executionCwd": "/workspace/sanitized-project"
             },
             {
               "kind": "text",
@@ -3841,10 +3835,7 @@
               "status": "completed",
               "linkUri": "file:///workspace/sanitized-project/src/sanitized-example.ts",
               "contentOmittedLines": 1,
-              "sentence": {
-                "detail": "sanitized-example.ts:237-252",
-                "name": "Read"
-              }
+              "executionCwd": "/workspace/sanitized-project"
             },
             {
               "kind": "tool",
@@ -3859,10 +3850,7 @@
               "status": "completed",
               "linkUri": "file:///workspace/sanitized-project/src/sanitized-example.ts",
               "contentOmittedLines": 1,
-              "sentence": {
-                "detail": "sanitized-example.ts:283-310",
-                "name": "Read"
-              }
+              "executionCwd": "/workspace/sanitized-project"
             },
             {
               "kind": "tool",
@@ -3877,10 +3865,7 @@
               "status": "completed",
               "linkUri": "file:///workspace/sanitized-project/src/sanitized-example.ts",
               "fileChangeKind": "patch",
-              "sentence": {
-                "detail": "sanitized-example.ts",
-                "name": "Edited"
-              }
+              "executionCwd": "/workspace/sanitized-project"
             },
             {
               "kind": "text",
@@ -3900,10 +3885,7 @@
               "timestamp": 1700000004000,
               "status": "completed",
               "contentOmittedLines": 1,
-              "sentence": {
-                "detail": "printf sanitized",
-                "name": "Ran"
-              }
+              "executionCwd": "/workspace/sanitized-project"
             },
             {
               "kind": "tool",
@@ -3917,10 +3899,7 @@
               "timestamp": 1700000004000,
               "status": "completed",
               "contentOmittedLines": 1,
-              "sentence": {
-                "detail": "printf sanitized",
-                "name": "Ran"
-              }
+              "executionCwd": "/workspace/sanitized-project"
             },
             {
               "kind": "text",
@@ -3940,11 +3919,7 @@
               "timestamp": 1700000004000,
               "toolUseId": "alias-1-152",
               "status": "completed",
-              "duration": 0,
-              "sentence": {
-                "detail": "reviewer-code-quality",
-                "name": "Dispatched"
-              }
+              "duration": 0
             },
             {
               "kind": "text",
@@ -3982,10 +3957,7 @@
               "timestamp": 1700000004000,
               "status": "completed",
               "contentOmittedLines": 1,
-              "sentence": {
-                "detail": "printf sanitized",
-                "name": "Ran"
-              }
+              "executionCwd": "/workspace/sanitized-project"
             },
             {
               "kind": "text",
@@ -4005,11 +3977,7 @@
               "timestamp": 1700000004000,
               "toolUseId": "alias-1-152",
               "status": "completed",
-              "duration": 0,
-              "sentence": {
-                "detail": "reviewer-code-quality",
-                "name": "Dispatched"
-              }
+              "duration": 0
             },
             {
               "kind": "text",
@@ -6599,10 +6567,7 @@
               "status": "completed",
               "linkUri": "file:///workspace/sanitized-project/src/sanitized-example.ts",
               "contentOmittedLines": 1,
-              "sentence": {
-                "detail": "sanitized-example.ts",
-                "name": "Read"
-              }
+              "executionCwd": "/workspace/sanitized-project"
             },
             {
               "kind": "tool",
@@ -6616,10 +6581,7 @@
               "timestamp": 1700000004000,
               "status": "completed",
               "contentOmittedLines": 1,
-              "sentence": {
-                "detail": "printf sanitized",
-                "name": "Ran"
-              }
+              "executionCwd": "/workspace/sanitized-project"
             },
             {
               "kind": "tool",
@@ -6633,10 +6595,7 @@
               "timestamp": 1700000004000,
               "status": "completed",
               "contentOmittedLines": 1,
-              "sentence": {
-                "detail": "printf sanitized",
-                "name": "Ran"
-              }
+              "executionCwd": "/workspace/sanitized-project"
             },
             {
               "kind": "text",
@@ -6656,10 +6615,7 @@
               "timestamp": 1700000004000,
               "status": "completed",
               "contentOmittedLines": 1,
-              "sentence": {
-                "detail": "printf sanitized",
-                "name": "Ran"
-              }
+              "executionCwd": "/workspace/sanitized-project"
             },
             {
               "kind": "text",
@@ -6680,10 +6636,7 @@
               "status": "error",
               "fileChangeKind": "patch",
               "errorMessage": "Sanitized tool failure",
-              "sentence": {
-                "detail": "flywheel-uat-tabswitch.sh",
-                "name": "Edited"
-              }
+              "executionCwd": "/workspace/sanitized-project"
             },
             {
               "kind": "tool",
@@ -6698,10 +6651,7 @@
               "status": "completed",
               "linkUri": "file:///workspace/sanitized-project/src/sanitized-example.ts",
               "contentOmittedLines": 1,
-              "sentence": {
-                "detail": "sanitized-example.ts",
-                "name": "Read"
-              }
+              "executionCwd": "/workspace/sanitized-project"
             },
             {
               "kind": "tool",
@@ -6715,10 +6665,7 @@
               "timestamp": 1700000004000,
               "status": "completed",
               "fileChangeKind": "patch",
-              "sentence": {
-                "detail": "flywheel-uat-tabswitch.sh",
-                "name": "Edited"
-              }
+              "executionCwd": "/workspace/sanitized-project"
             },
             {
               "kind": "tool",
@@ -6732,10 +6679,7 @@
               "timestamp": 1700000004000,
               "status": "completed",
               "contentOmittedLines": 1,
-              "sentence": {
-                "detail": "printf sanitized",
-                "name": "Ran"
-              }
+              "executionCwd": "/workspace/sanitized-project"
             },
             {
               "kind": "tool",
@@ -6749,10 +6693,7 @@
               "timestamp": 1700000005000,
               "status": "completed",
               "contentOmittedLines": 1,
-              "sentence": {
-                "detail": "printf sanitized",
-                "name": "Ran"
-              }
+              "executionCwd": "/workspace/sanitized-project"
             },
             {
               "kind": "system",
@@ -31470,10 +31411,7 @@
               },
               "status": "completed",
               "timestamp": 1700000641000,
-              "sentence": {
-                "detail": "sanitized-example.ts",
-                "name": "Read"
-              }
+              "executionCwd": "/workspace/sanitized-project"
             },
             {
               "action": "file_read",
@@ -31488,10 +31426,7 @@
               },
               "status": "completed",
               "timestamp": 1700000641000,
-              "sentence": {
-                "detail": "sanitized-example.ts",
-                "name": "Read"
-              }
+              "executionCwd": "/workspace/sanitized-project"
             },
             {
               "action": "list",
@@ -31506,10 +31441,7 @@
               },
               "status": "completed",
               "timestamp": 1700000641000,
-              "sentence": {
-                "detail": "src/sanitized-example.ts",
-                "name": "Listed"
-              }
+              "executionCwd": "/workspace/sanitized-project"
             },
             {
               "action": "list",
@@ -31524,10 +31456,7 @@
               },
               "status": "completed",
               "timestamp": 1700000641000,
-              "sentence": {
-                "detail": "src/sanitized-example.ts",
-                "name": "Listed"
-              }
+              "executionCwd": "/workspace/sanitized-project"
             },
             {
               "content": "Sanitized recorded content",
@@ -31548,10 +31477,6 @@
               "timestamp": 1700000641000,
               "toolUseId": "alias-3-195",
               "totalToolCount": 6,
-              "sentence": {
-                "detail": "reviewer-plan-judge",
-                "name": "Dispatched"
-              },
               "model": "claude-fable-5 low",
               "totalTokens": 2778
             },
@@ -31568,10 +31493,6 @@
               "timestamp": 1700000641000,
               "toolUseId": "alias-3-353",
               "totalToolCount": 1,
-              "sentence": {
-                "detail": "reviewer-plan-judge",
-                "name": "Dispatched"
-              },
               "model": "claude-fable-5 low",
               "totalTokens": 3842
             },
@@ -31588,10 +31509,6 @@
               "timestamp": 1700000641000,
               "toolUseId": "alias-3-472",
               "totalToolCount": 1,
-              "sentence": {
-                "detail": "reviewer-plan-judge",
-                "name": "Dispatched"
-              },
               "model": "claude-fable-5 low",
               "totalTokens": 3672
             },
@@ -31614,10 +31531,7 @@
               },
               "status": "completed",
               "timestamp": 1700000670000,
-              "sentence": {
-                "detail": "createTranscriptFreshnessWatchdog in src/sanitized-example.ts",
-                "name": "Searched"
-              }
+              "executionCwd": "/workspace/sanitized-project"
             },
             {
               "action": "search",
@@ -31632,10 +31546,7 @@
               },
               "status": "completed",
               "timestamp": 1700000670000,
-              "sentence": {
-                "detail": "recovery-failed in src/sanitized-example.ts",
-                "name": "Searched"
-              }
+              "executionCwd": "/workspace/sanitized-project"
             },
             {
               "action": "search",
@@ -31650,10 +31561,7 @@
               },
               "status": "completed",
               "timestamp": 1700000670000,
-              "sentence": {
-                "detail": "seededOutputBlockCount|outputTranscriptOffset in src/sanitized-example.ts",
-                "name": "Searched"
-              }
+              "executionCwd": "/workspace/sanitized-project"
             },
             {
               "action": "search",
@@ -31668,10 +31576,7 @@
               },
               "status": "completed",
               "timestamp": 1700000670000,
-              "sentence": {
-                "detail": "createHydrationTracker|transcript-store-hydration in src/sanitized-example.ts",
-                "name": "Searched"
-              }
+              "executionCwd": "/workspace/sanitized-project"
             },
             {
               "action": "search",
@@ -31686,10 +31591,7 @@
               },
               "status": "completed",
               "timestamp": 1700000670000,
-              "sentence": {
-                "detail": "markRecoveryFailed|recoverOutputCursor in src/sanitized-example.ts",
-                "name": "Searched"
-              }
+              "executionCwd": "/workspace/sanitized-project"
             },
             {
               "content": "Sanitized recorded content",
@@ -31709,10 +31611,7 @@
               },
               "status": "completed",
               "timestamp": 1700000670000,
-              "sentence": {
-                "detail": "sanitized name Sanitized recorded content",
-                "name": "Called"
-              }
+              "executionCwd": "/workspace/sanitized-project"
             }
           ],
           "consistencyToken": "chat-tree:v2:02d5f94baa489db066cb9b0b",
@@ -31741,10 +31640,6 @@
                     "detail": "src/sanitized-example.ts",
                     "name": "Read"
                   },
-                  "sentence": {
-                    "detail": "sanitized-example.ts",
-                    "name": "Read"
-                  },
                   "status": "completed",
                   "timestamp": 1700000835000
                 },
@@ -31755,10 +31650,6 @@
                   "name": "read",
                   "presentation": {
                     "detail": "src/sanitized-example.ts:1-140",
-                    "name": "Read"
-                  },
-                  "sentence": {
-                    "detail": "sanitized-example.ts:1-140",
                     "name": "Read"
                   },
                   "status": "completed",
@@ -31773,10 +31664,6 @@
                     "detail": "src/sanitized-example.ts",
                     "name": "Read"
                   },
-                  "sentence": {
-                    "detail": "sanitized-example.ts",
-                    "name": "Read"
-                  },
                   "status": "completed",
                   "timestamp": 1700000839000
                 },
@@ -31787,10 +31674,6 @@
                   "name": "read",
                   "presentation": {
                     "detail": "src/sanitized-example.ts:1-60",
-                    "name": "Read"
-                  },
-                  "sentence": {
-                    "detail": "sanitized-example.ts:1-60",
                     "name": "Read"
                   },
                   "status": "completed",
@@ -31805,10 +31688,6 @@
                     "detail": "src/sanitized-example.ts:1-60",
                     "name": "Read"
                   },
-                  "sentence": {
-                    "detail": "sanitized-example.ts:1-60",
-                    "name": "Read"
-                  },
                   "status": "completed",
                   "timestamp": 1700000844000
                 },
@@ -31819,10 +31698,6 @@
                   "presentation": {
                     "detail": "Sanitized tool failure",
                     "name": "Handoff"
-                  },
-                  "sentence": {
-                    "detail": "Sanitized tool failure",
-                    "name": "Recorded handoff"
                   },
                   "status": "completed",
                   "timestamp": 1700000846000
