@@ -129,7 +129,7 @@ describe("OutputWindow bottom follow", () => {
     const live = () => transcriptOf([...blocks]).visibleRange()
     const { view, set } = makeLiveView(live())
     const clock = new ManualClock()
-    const { result, scrollbox } = await renderLiveWindow({ ...view, mutationEvidence: edit.view.mutationEvidence }, 22, 88, "chat", false, clock)
+    const { result, scrollbox } = await renderLiveWindow({ ...view, mutationEvidence: edit.view.mutationEvidence }, 22, 88, "chat", false, clock, wheelProfileFor("darwin", {}))
     const paint = () => renderScheduledFrame(result, clock)
     const toggle = async () => {
       const y = result.captureCharFrame().split("\n").findIndex(line => line.includes("file0.ts"))
