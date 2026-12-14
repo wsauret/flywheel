@@ -1,0 +1,88 @@
+docs/architecture-intent/protocol.md
+  h_4b47e9e4a8b456 202,303,338
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 107,307,309,405,543,791
+src/infra/substrate/events/output-blocks.ts
+  h_4b47e9e4a8b456 28-30
+src/infra/substrate/output/projector/execute-presentation.ts
+  h_4b47e9e4a8b456 2-4,15,20,22
+src/infra/substrate/output/projector/output-tool-projector.ts
+  h_4b47e9e4a8b456 10,543
+src/infra/substrate/output/projector/structured-event-tool-materializer.ts
+  h_4b47e9e4a8b456 7,237,270-271,317
+src/infra/substrate/output/projector/structured-event-tool-results.ts
+  h_4b47e9e4a8b456 6,189
+src/infra/substrate/output/tools/build-display.ts
+  h_4b47e9e4a8b456 2-3,22-25
+src/infra/substrate/output/tools/displays/bash.ts
+  h_4b47e9e4a8b456 108-109
+src/infra/substrate/output/tools/displays/code.ts
+  h_4b47e9e4a8b456 7-8
+src/infra/substrate/output/tools/displays/computer.ts
+  h_4b47e9e4a8b456 8-9
+src/infra/substrate/output/tools/displays/memory.ts
+  h_4b47e9e4a8b456 47-48
+src/infra/substrate/output/tools/invocation-body.ts
+  h_4b47e9e4a8b456 1-51
+src/orchestration/app-service/projections/output/frontend-output-blocks.ts
+  h_4b47e9e4a8b456 26-28,30-34
+src/orchestration/session/conversation/transcript/conversation-block-projection.ts
+  h_4b47e9e4a8b456 23,585,692,696
+src/orchestration/session/conversation/transcript/tool-child-presentation.ts
+  h_4b47e9e4a8b456 8,41-42,49
+src/protocol/runtime/app-service-types.ts
+  h_4b47e9e4a8b456 107,155,298,300,513-514,557
+src/protocol/transcript/transcript-protocol-types.ts
+  h_4b47e9e4a8b456 82-83,162-163,175-176
+src/tui/transcript/output-blocks/tools/tool-entry.tsx
+  h_4b47e9e4a8b456 3,43,116,169,202,221,249-253,255,261-262,403,456,488-492,536,554
+src/tui/transcript/output-blocks/tools/tool-row-body.ts
+  h_4b47e9e4a8b456 5,39-49,52
+src/tui/transcript/output-blocks/tools/tool-row.tsx
+  h_4b47e9e4a8b456 32,88-89,108,147,286-297,303,305,316-325,335,418
+src/tui/transcript/transcript-store/output-height-estimates.ts
+  h_4b47e9e4a8b456 89-90
+tests/unit/infra/substrate/output/nested-fact-projection.test.ts
+  h_4b47e9e4a8b456 98
+tests/unit/infra/substrate/output/parser-tools.test.ts
+  h_4b47e9e4a8b456 23-66
+tests/unit/orchestration/app-service/headless/acp-chat.test.ts
+  h_4b47e9e4a8b456 322-323
+tests/unit/orchestration/app-service/output-live-derived-equivalence.test.ts
+  h_4b47e9e4a8b456 9-11,347,361,372,391,401,407-417,445-446,448,452-453,458-461
+tests/unit/orchestration/app-service/projections/output/frontend-output-blocks.test.ts
+  h_4b47e9e4a8b456 66-75
+tests/unit/orchestration/app-service/transcript-protocol-content-deferral.test.ts
+  h_4b47e9e4a8b456 35,52-58
+tests/unit/orchestration/app-service/transcript-protocol.test.ts
+  h_4b47e9e4a8b456 188,190,197,201-203,210,213
+tests/unit/orchestration/session/conversation-block-projection.test.ts
+  h_4b47e9e4a8b456 166,168,174,178-183
+tests/unit/orchestration/session/tool-content-read-seams.test.ts
+  h_4b47e9e4a8b456 90-108
+tests/unit/tui/hooks/create-output-transcript-cache-residency.test.ts
+  h_4b47e9e4a8b456 6-7,22-48
+tests/unit/tui/transcript/output-blocks/tools/tool-preview-displayed-rows.test.ts
+  h_4b47e9e4a8b456 4-5,9-50
+tests/unit/tui/transcript/output-blocks/tools/tool-run-block.test.ts
+  h_4b47e9e4a8b456 14,280-285,575-580
+tests/unit/tui/transcript/transcript-store/output-height-estimates.test.ts
+  h_4b47e9e4a8b456 119-120
+webview/src/app/transcript/blocks/blocks.tsx
+  h_4b47e9e4a8b456 1,29-30,118,147,306-307,310,327-328,331,379,449,455,486,490-491,586-588,590-591,604-605,657
+webview/src/app/transcript/blocks/text/tool-output.tsx
+  h_4b47e9e4a8b456 1-2,6,12-20,22-26,31-32,36
+webview/src/app/transcript/blocks/tools/tool-stretch-ownership.test.ts
+  h_4b47e9e4a8b456 448-510
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "c3891b0cf2e49f8643b4ed1d4b4bd0551ff50260",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
