@@ -1,7 +1,10 @@
 import { describe, expect, it, mock } from "bun:test"
+import { TextAttributes } from "@opentui/core"
 import { spinnerPattern } from "../../../../../helpers/tui-render.js"
 import type { ToolEntry as ToolEntryType } from "../../../../../../src/infra/substrate/events/output-blocks.js"
-import { renderToolEntry } from "./_tool-entry-render.js"
+import { OutputProjector } from "../../../../../../src/infra/substrate/output/projector/output-projector.js"
+import { terminalTranscript } from "../../../../../../src/tui/transcript/output-blocks/visible-output-blocks.js"
+import { captureToolRun, renderToolEntry } from "./_tool-entry-render.js"
 import { getToolDisplay, resolveToolRowPresentation } from "../../../../../../src/infra/substrate/output/tools/tool-display-registry.js"
 import flywheelThemeJson from "../../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../../src/tui/context/theme/resolve.js"
@@ -20,6 +23,30 @@ function pendingBashEntry(id = "bash-1"): ToolEntryType {
 }
 
 describe("tool entry execution output", () => {
+  it("shows the handoff summary beside a closed group and opens its report separately", async () => {
+    const projector = new OutputProjector({ executionCwd: "/workspace" })
+    const input = { summary: "Checked src/lib/engine.ts and tests.", path: "report.md" }
+    projector.apply({ type: "tool-use", toolUseId: "read", name: "read", input: { path: input.path }, timestamp: 1 })
+    projector.apply({ type: "tool-result", toolUseId: "read", outcome: "ok", timestamp: 2 })
+    projector.apply({ type: "tool-use", toolUseId: "report", name: "handoff", input, timestamp: 3 })
+    projector.apply({ type: "tool-result", toolUseId: "report", outcome: "ok", timestamp: 4 })
+    const { timelineBlocks } = terminalTranscript(projector.getBlocks(), false)
+    const [group, handoff] = timelineBlocks
+    if (group?.kind !== "toolRun" || handoff?.kind !== "tool") throw new Error("expected a group followed by a standalone handoff")
+    expect((await captureToolRun(group)).trim()).toBe("• Used 1 tool ▸")
+    const result = await renderToolEntry(handoff)
+    try {
+      await result.renderOnce()
+      expect(result.captureCharFrame().trim()).toBe(`• Handoff ${input.summary} ▸`)
+      const headline = result.captureSpans().lines[0]?.spans.find(span => span.text.includes(input.summary))
+      expect(headline?.fg.equals(theme.text)).toBe(true)
+      expect(headline!.attributes & TextAttributes.BLINK).toBe(0)
+      await result.mockMouse.click(8, 0)
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain(`"summary": "${input.summary}"`)
+    } finally { result.renderer.destroy() }
+  })
+
   it("lets a reader close an omitted standalone result before the fetch completes", async () => {
     const { createSignal } = await import("solid-js")
     const [block, setBlock] = createSignal<ToolEntryType>({

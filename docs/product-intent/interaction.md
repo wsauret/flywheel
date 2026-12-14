@@ -124,7 +124,7 @@ Every client shows the same messages, calls, results, subagents, and selected th
 
 ## PI-INTERACTION-157: Tool calls gather under headings
 
-On every client, consecutive reads, listings, searches, shell commands, benchmarks, handoffs, bookkeeping calls and compact session messages gather under one counting heading. A group of one keeps its heading: Ran a command or Used 1 tool. Only Edit and Write appear as standalone tool rows. Conversation messages, visible thoughts, questions, agent cards and standalone file changes separate groups. Each call inside an open group names its tool. The terminal heading shows no duration.
+On every client, consecutive reads, listings, searches, shell commands, benchmarks, bookkeeping calls and compact session messages gather under one counting heading. A group of one keeps its heading: Ran a command or Used 1 tool. Edit, Write and Handoff appear as standalone tool rows. Handoff shows the first nonempty line of its summary when present. Conversation messages, visible thoughts, questions, agent cards and standalone tool rows separate groups. Each call inside an open group names its tool. The terminal heading shows no duration.
 
 ## PI-INTERACTION-200: Tool groups collapse from their heading
 
@@ -140,7 +140,7 @@ On every client, a review that creates or updates skills appears in time order a
 
 ## PI-INTERACTION-203: Every client keeps each watch on its original call
 
-Every client keeps one expandable Watch row per watched command. It pulses while active, counts delivered lines, appends output in order and shows the outcome when done. When the row is out of view, a count of new lines near the prompt leads to the output. Notices without a linked command remain readable. Watch updates do not count as calls. All clients group benchmark and handoff calls and count each as a tool.
+Every client keeps one expandable Watch row per watched command. It pulses while active, counts delivered lines, appends output in order and shows the outcome when done. When the row is out of view, a count of new lines near the prompt leads to the output. Notices without a linked command remain readable. Watch updates do not count as calls. All clients group benchmark calls and count each as a tool.
 
 ## PI-INTERACTION-158: Spacing marks narration after tool work
 

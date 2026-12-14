@@ -136,8 +136,14 @@ describe("foldTranscript: stretches of tool work", () => {
     expect(model.zeroHeightBlockIndices).toEqual([1, 2])
   })
 
-  it("ends the group at a visible thought, a standalone edit, or a write, even inside a script", () => {
-    for (const split of [thinking("th", 2), tool("edit", "edit", "file_edit", 2), { ...tool("write", "write", "file_write", 2), runCategoryOverride: "execute" as const }, { ...bash("change", 2, "pending"), declaresMutation: true as const }]) {
+  it("ends the group at a visible thought or standalone tool, even inside a script", () => {
+    for (const split of [
+      thinking("th", 2),
+      tool("edit", "edit", "file_edit", 2),
+      { ...tool("write", "write", "file_write", 2), runCategoryOverride: "execute" as const },
+      { ...bash("change", 2, "pending"), declaresMutation: true as const },
+      tool("handoff", "handoff", "handoff_write", 2, "error", "Checks passed"),
+    ]) {
       const model = foldTranscript([read("r1", 1), split, search("s1", 3)], true)
       expect(model.rows).toMatchObject([{ kind: "toolStretch", endTimestamp: 2 }, split, { kind: "toolStretch", id: "tool:s1" }])
       expect(model.sourceBlockIndices).toEqual([0, 1, 2])

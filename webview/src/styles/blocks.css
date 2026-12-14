@@ -315,7 +315,9 @@
   min-width: 0;
 }
 /* A shell row's summary is prose that stands in for its command (PI-INTERACTION-198). */
-.tool-detail.tool-summary { font-family: var(--fw-font); }
+.tool-detail.tool-summary, .tool.handoff .tool-detail { font-family: var(--fw-font); }
+/* A handoff's summary is the subagent's result, so it wraps instead of ending in an ellipsis (PI-INTERACTION-157). */
+.tool.handoff .tool-detail { white-space: normal; overflow-wrap: anywhere; }
 /* The command that an opened row shows above its output keeps its lines and wraps inside the row. */
 pre.code.tool-command { white-space: pre-wrap; overflow-wrap: anywhere; }
 .exit-code { font-size: var(--fw-text-xs); margin-left: auto; flex: 0 0 auto; }
@@ -324,7 +326,7 @@ pre.code.tool-command { white-space: pre-wrap; overflow-wrap: anywhere; }
 .tool.compact .chevron { height: 1lh; }
 .tool.compact .tool-detail { white-space: nowrap; flex: 1; }
 
-.tool.execute-summary .disclosure { align-items: flex-start; }
+.tool.execute-summary .disclosure, .tool.handoff .disclosure { align-items: flex-start; }
 .tool.execute-summary .tool-detail {
   display: -webkit-box;
   -webkit-box-orient: vertical;

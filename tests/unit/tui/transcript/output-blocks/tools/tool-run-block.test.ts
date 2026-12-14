@@ -216,13 +216,12 @@ describe("ToolRunBlock", () => {
     expect(await renderToolRun(toolRunOf(updates), 3)).toContain("The watch ended.")
     expect(await renderToolRun(toolRunOf([...updates, exec("echo after", { timestamp: 5 })]))).toContain("• Ran a command ▾")
   })
-  it("shows a watch notice as an uncounted row of its run that opens to its lines, and counts benchmark and handoff calls as tools of the run", async () => {
+  it("shows a watch notice as an uncounted row that opens to its lines and counts the benchmark as a tool", async () => {
     const transcript = terminalTranscript([
       exec("echo before", { timestamp: 0 }),
       { kind: "system", id: "watch:bash-bg-1:42", message: "ERROR one\nERROR two", timestamp: 500,
         watch: { processId: "bash-bg-1", description: "tail -f app.log", summary: "Follow the app log", kind: "event" } },
       row("benchmark", { action: "run", persona: "implementer", variants: [{ model: "m1" }] }, "completed", { timestamp: 1000, content: "seat m1 passed" }),
-      row("handoff", { summary: "Shipped the fix" }, "completed", { timestamp: 1500, content: "{\n  \"summary\": \"Shipped the fix\"\n}" }),
     ], false)
     expect(transcript.timelineBlocks.map((block) => block.kind)).toEqual(["toolRun"])
     const block = transcript.timelineBlocks[0]
@@ -231,29 +230,27 @@ describe("ToolRunBlock", () => {
     const closed = await renderToolRun(block, undefined, 100, undefined, (captured) => { spans = captured })
     // A notice's detail is prose, so it never takes a command's colours.
     expect(spanContaining(spans!, "Follow the app log")?.fg.equals(theme.text)).toBe(true)
-    expect(closed.split("\n").slice(0, 5).map((line) => line.trim())).toEqual([
-      "• Ran a command, used 2 tools ▾",
+    expect(closed.split("\n").slice(0, 4).map((line) => line.trim())).toEqual([
+      "• Ran a command, used 1 tool ▾",
       "├ Bash echo before",
       "├ Watch Follow the app log · 2 new lines ▸",
-      "├ Benchmark implementer: m1 ▸",
-      "└ Handoff Shipped the fix ▸",
+      "└ Benchmark implementer: m1 ▸",
     ])
     expect(closed).not.toContain("ERROR one")
     const watchOpen = (await renderToolRun(block, 2)).split("\n").map((line) => line.trim())
     expect(watchOpen.slice(0, 7)).toEqual([
-      "• Ran a command, used 2 tools ▾",
+      "• Ran a command, used 1 tool ▾",
       "├ Bash echo before",
       "├ Watch Follow the app log · 2 new lines ▾",
       "│ ERROR one",
       "│ ERROR two",
       "│",
-      "├ Benchmark implementer: m1 ▸",
+      "└ Benchmark implementer: m1 ▸",
     ])
-    const handoffOpen = await renderToolRun(block, 4)
-    expect(handoffOpen).toContain("\"summary\": \"Shipped the fix\"")
     const benchmarkOpen = await renderToolRun(block, 3)
     expect(benchmarkOpen).toContain("seat m1 passed")
   })
+
   it("keeps the direction on wait-only sends and hydrates omitted sent text on expansion", async () => {
     const wait = row("message_session", { to: "parent", wait: true })
     const closedWait = await renderToolRun(toolRun([wait], "completed"))

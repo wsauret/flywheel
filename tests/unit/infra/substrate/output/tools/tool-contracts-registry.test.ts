@@ -170,8 +170,8 @@ describe("base tool getDetail", () => {
     expect(getToolDisplay("checkpoint_replace").getDetail?.({ section: "scratchpad", value: "x" }, executionCwd)).toBe("scratchpad");
   });
 
-  it("handoff: reads the first line of the summary it hands off", () => {
-    expect(getToolDisplay("handoff").getDetail?.({ summary: "The wait command exited 0.\nThe gate file exists.", artifacts: {} }, executionCwd)).toBe("The wait command exited 0.");
+  it("handoff: reads the first nonempty line of the summary it hands off", () => {
+    expect(getToolDisplay("handoff").getDetail?.({ summary: "\n  \n The wait command exited 0. \r\nThe gate file exists.", artifacts: {} }, executionCwd)).toBe("The wait command exited 0.");
     expect(getToolDisplay("handoff").getDetail?.({ artifacts: {} }, executionCwd)).toBeNull();
   });
 });

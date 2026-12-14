@@ -11,8 +11,8 @@ export const handoffDisplay: ToolDisplay = {
   action: "handoff_write",
   displayName: "Handoff",
   isOptimistic: false,
-  // The row reads what the agent handed off: the first line of its summary.
-  getDetail: (input) => strField(input, "summary")?.split("\n", 1)[0]?.trim() || null,
+  // The row reads what the agent handed off: the first nonempty line of its summary.
+  getDetail: (input) => strField(input, "summary")?.trimStart().split("\n", 1)[0]?.trimEnd() || null,
   extractDiff: (input): ToolDiffInfo | undefined => {
     const content = handoffContent(input);
     return content ? { content, filetype: "json" } : undefined;

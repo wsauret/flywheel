@@ -31,6 +31,24 @@ describe("tool groups", () => {
       ? { id, name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: `${id} --flag` }, status: "completed", fileChangeKind: undefined }
       : { id, name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: `${id} --flag` }, status, fileChangeKind: undefined })
 
+  test("Handoff keeps its own row and shows the wrapping summary outside the closed group", () => {
+    const before = bash("check")
+    const handoff = tool({ id: "report", name: "handoff", action: "handoff_write", status: "streaming", fileChangeKind: undefined,
+      presentation: { name: "Handoff", detail: "" }, content: undefined })
+    const mounted = mountToolGroup([before, handoff])
+    try {
+      const header = mounted.elements().find(node => node.properties.class === "tool-title")?.closest(".disclosure")
+      assert.ok(header)
+      const summary = "The results in checks/result.txt show that three checks passed."
+      mounted.publish({ blocks: [before, { ...handoff, status: "completed", presentation: { name: "Handoff", detail: summary }, content: JSON.stringify({ summary }) }] })
+      assert.equal(mounted.groupOpen(), false)
+      assert.equal(mounted.details()[0]?.closest(".disclosure"), header)
+      assert.equal(header.properties["aria-expanded"], false)
+      assert.ok(mounted.text().includes(`Handoff${summary}`))
+      assert.partialDeepStrictEqual(header.closest(".tool")?.properties.classList, { handoff: true })
+    } finally { mounted.dispose() }
+  })
+
   test("received messages count inside one command group and disclose in their original order", () => {
     const incoming = { kind: "userMessage" as const, id: "received", content: "Use main.ts", timestamp: 2, pending: false, injected: false,
       from: { sessionId: "sender", name: "Sender", relation: "sibling" as const, personWords: "Keep tests green" } }

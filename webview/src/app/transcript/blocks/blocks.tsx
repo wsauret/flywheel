@@ -380,7 +380,8 @@ export function ToolRow(props: {
     if (props.tool.open()) props.onOpenOutput?.()
   }
   return (
-    <div class="block tool chain" data-find-block={blockIdentity(props.entry)} classList={{ open: props.tool.open(), [`status-${props.entry.status}`]: true, "execute-summary": props.entry.runCategoryOverride === "execute" }}>
+    <div class="block tool chain" data-find-block={blockIdentity(props.entry)}
+      classList={{ open: props.tool.open(), [`status-${props.entry.status}`]: true, "execute-summary": props.entry.runCategoryOverride === "execute", handoff: props.entry.action === "handoff_write" }}>
       <div class="tool-head">
         <button class="disclosure" classList={{ static: props.tool.static() }} aria-expanded={props.tool.expanded()} title={props.tool.hint()} onClick={activate}
           data-expansion-pending={props.tool.expansionPending() || undefined}

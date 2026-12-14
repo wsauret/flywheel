@@ -3,7 +3,7 @@ import type { ToolEntry, ToolPresentation } from "../../events/output-blocks.js"
 import type { MutationEvidence } from "../../file-mutations/mutation-evidence.js"
 import { formatFileSamples, mutationEvidenceItems } from "../../file-mutations/not-applied-files.js"
 
-const FILE_ACTIONS = new Set<ToolAction>(["file_read", "file_write", "file_edit", "handoff_write"])
+const FILE_ACTIONS = new Set<ToolAction>(["file_read", "file_write", "file_edit"])
 
 /** Only a linked file can omit its directory. Keep any line selector after the basename. */
 export function linkedToolDetail(action: ToolAction, detail: string, linkUri: string | undefined): string {

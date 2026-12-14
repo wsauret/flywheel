@@ -28,10 +28,11 @@ function shellEdit(tool: GroupTool): boolean {
   return tool.watchCommand ? tool.watchCommand.outcome === undefined : tool.background === true && tool.endedAt === undefined
 }
 
-/** Only file changes and provisional questions sit outside routine calls.
+/** File changes, handoffs and provisional questions sit outside routine calls.
  * Agent cards and the actual questions are separate block kinds. */
 export function toolRunCategoryFor(tool: GroupTool): ToolRunCategory | null {
   if (shellEdit(tool) || tool.fileChangeKind || tool.action === "file_edit" || tool.action === "file_write") return null
+  if (tool.action === "handoff_write") return null
   if (tool.action === "ask_user" && (tool.status === "pending" || tool.status === "streaming")) return null
   if (tool.runCategoryOverride) return tool.runCategoryOverride
   // A lookup of the code tool's contract explores rather than runs a script.

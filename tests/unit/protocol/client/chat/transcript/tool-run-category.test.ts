@@ -3,12 +3,12 @@ import { getToolDisplay } from "../../../../../../src/infra/substrate/output/too
 import { mergeableRead, readRowPath, toolRunCategoryFor } from "../../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
 
 describe("toolRunCategoryFor", () => {
-  it("folds reads, listings, and searches into explore and shell, bookkeeping, benchmark, and handoff calls into exec", () => {
+  it("folds reads, listings, and searches into explore and shell, bookkeeping, and benchmark calls into exec", () => {
     expect(toolRunCategoryFor({ name: "read", action: "file_read" })).toBe("explore")
     expect(toolRunCategoryFor({ name: "list", action: "list" })).toBe("explore")
     expect(toolRunCategoryFor({ name: "search", action: "search" })).toBe("explore")
     expect(toolRunCategoryFor({ name: "bash", action: "shell_exec" })).toBe("exec")
-    for (const name of ["message_session", "note_write", "memory", "skill_manage", "papercut_log", "process", "benchmark", "handoff"]) {
+    for (const name of ["message_session", "note_write", "memory", "skill_manage", "papercut_log", "process", "benchmark"]) {
       expect(toolRunCategoryFor({ name, action: getToolDisplay(name).action })).toBe("exec")
     }
   })
@@ -19,12 +19,13 @@ describe("toolRunCategoryFor", () => {
     expect(toolRunCategoryFor({ name: "mystery" })).toBe("exec")
   })
 
-  it("stands changes alone whether they run directly or inside a script", () => {
+  it("stands changes and handoffs alone whether they run directly or inside a script", () => {
     for (const runCategoryOverride of [undefined, "execute"] as const) {
       expect(toolRunCategoryFor({ name: "bash", action: "shell_exec", declaresMutation: true, status: "pending", runCategoryOverride })).toBeNull()
       expect(toolRunCategoryFor({ name: "edit", action: "file_edit", runCategoryOverride })).toBeNull()
       expect(toolRunCategoryFor({ name: "write", fileChangeKind: "create", runCategoryOverride })).toBeNull()
       expect(toolRunCategoryFor({ name: "write", action: "file_write", runCategoryOverride })).toBeNull()
+      expect(toolRunCategoryFor({ name: "handoff", action: getToolDisplay("handoff").action, runCategoryOverride })).toBeNull()
     }
   })
 
