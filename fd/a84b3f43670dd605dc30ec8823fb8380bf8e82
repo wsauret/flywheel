@@ -1,0 +1,50 @@
+src/cli/account-service/terminal-handoff.ts
+  h_4b47e9e4a8b456 39,60-61,91,100-101,111-112,118,174
+src/cli/commands/sessions.ts
+  h_4b47e9e4a8b456 1-109
+src/cli/main.ts
+  h_4b47e9e4a8b456 264-271,274,286-289
+src/cli/root-args.ts
+  h_4b47e9e4a8b456 1,9,64,79-86,91-103,118
+src/cli/root-help.ts
+  h_4b47e9e4a8b456 13,42,64-67
+src/cli/startup/startup-directories.ts
+  h_4b47e9e4a8b456 16-23,35,65
+src/cli/startup/startup.ts
+  h_4b47e9e4a8b456 246,306,345
+src/cli/subcommands.ts
+  h_4b47e9e4a8b456 254-295
+src/tui/hooks/create-launch-state.ts
+  h_4b47e9e4a8b456 14-15,28-29,49-54,56-58,141-142,144-145,154-160,168
+src/tui/shell/app.tsx
+  h_4b47e9e4a8b456 17,63,153
+src/tui/shell/shell-navigation.ts
+  h_4b47e9e4a8b456 115
+src/tui/shell/shell.tsx
+  h_4b47e9e4a8b456 22,56,180-185
+src/workflows/docs/cli.md
+  h_4b47e9e4a8b456 9,25,44-47,97-102
+tests/unit/cli/account-service/terminal-handoff.test.ts
+  h_4b47e9e4a8b456 52-63,65,93
+tests/unit/cli/commands/sessions.test.ts
+  h_4b47e9e4a8b456 1-122
+tests/unit/cli/root-args.test.ts
+  h_4b47e9e4a8b456 40,43-65,70,214-220
+tests/unit/cli/startup/startup.test.ts
+  h_4b47e9e4a8b456 297,320-321,333,422,427
+tests/unit/cli/subcommand-help.test.ts
+  h_4b47e9e4a8b456 137-147
+tests/unit/tui/hooks/create-launch-state.test.ts
+  h_4b47e9e4a8b456 1,33-42,100-126
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "fda84b3f43670dd605dc30ec8823fb8380bf8e82",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
