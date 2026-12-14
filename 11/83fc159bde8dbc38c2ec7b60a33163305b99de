@@ -1,0 +1,38 @@
+src/orchestration/app-service/definitions/commands/kernel-commands.ts
+  h_4b47e9e4a8b456 47
+src/protocol/commands/command-names.ts
+  h_4b47e9e4a8b456 9
+src/protocol/settings/setting-catalog.ts
+  h_4b47e9e4a8b456 105
+src/tui/modals/model/model-modal-chrome.ts
+  h_4b47e9e4a8b456 12
+src/workflows/docs/commands.md
+  h_4b47e9e4a8b456 18
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 1119,1122,1395,1398
+tests/unit/orchestration/module-contract/module-complete-off.test.ts
+  h_4b47e9e4a8b456 291
+tests/unit/tui/commands/command-registration.test.ts
+  h_4b47e9e4a8b456 63,66-67,77-78
+tests/unit/tui/components/composer/suggestions/slash-suggestions-scrollbar.test.tsx
+  h_4b47e9e4a8b456 157,163,165
+vscode/src/catalog-commands.ts
+  h_4b47e9e4a8b456 10
+webview/src/app/app.tsx
+  h_4b47e9e4a8b456 523
+webview/src/app/composer/composer-commands.test.ts
+  h_4b47e9e4a8b456 107
+webview/src/app/composer/composer-submission-fixture.tsx
+  h_4b47e9e4a8b456 58
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "1183fc159bde8dbc38c2ec7b60a33163305b99de",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
