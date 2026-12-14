@@ -87,7 +87,30 @@ function seedReferencedToolFacts(): void {
 }
 
 describe("tool projections resolve tool-content references", () => {
-  test("reopens external Code calls with safe arguments and their recorded output", async () => {
+  test.each([
+    ["nextStep", JSON.stringify("Run\n  tests"), "Run\n  tests"],
+    ["workingNotes", JSON.stringify({ content: "Last\npage", nextOffset: null }), "Last\npage"],
+    ["decisions", JSON.stringify({ content: "First", nextOffset: 5 }), "First"],
+    ["designIntent", JSON.stringify({ text: "Keep it", approved: false }), "Draft\n\nKeep it"],
+    ["relevantSkills", JSON.stringify([{ id: "review", reason: "Check it" }]), "- review: Check it"],
+    ["references", JSON.stringify(["first", "second"]), "- first\n- second"],
+    ["nextStep", "No checkpoint has been saved.", "No checkpoint has been saved."],
+  ] as const)("reopens the readable checkpoint section for %s", async (section, content, expected) => {
+    append("tool.input.completed", 2, "agent", {
+      toolUseId: "read", parentToolUseId: "code", toolName: "checkpoint_read", providerCallId: "read", providerToolName: "checkpoint_read", modelRequestId: "request",
+      input: { section }, inputBytes: 22, inputSha256: "sha", inputPreview: "{}",
+      executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
+    })
+    append("tool.result.recorded", 1, "flywheel", {
+      toolUseId: "read", parentToolUseId: "code", outcome: "ok", content, contentPreview: content,
+    })
+    const cursor = createToolResultDisplayMetaCursorReader(asAsyncEventReadSurface(store), SESSION_ID)
+    const row = await (await cursor.replay()).children("code", { executionCwd: tmpDir, idSuffix: "", presentation: "execute" }).readBlock(0)
+    expect(row).toMatchObject({ content: expected })
+    expect(row).not.toHaveProperty("invocationBody")
+  })
+
+  test("reopens external Code calls with a safe summary and their recorded output", async () => {
     append("tool.input.completed", 2, "agent", {
       toolUseId: "external", parentToolUseId: "code", toolName: "files.list", providerCallId: "external", providerToolName: "files.list", modelRequestId: "request",
       input: { token: "private-value", path: "reports", options: { limit: 5 } }, inputBytes: 60, inputSha256: "sha", inputPreview: "{}",
@@ -100,9 +123,9 @@ describe("tool projections resolve tool-content references", () => {
     const row = await (await cursor.replay()).children("code", { executionCwd: tmpDir, idSuffix: "", presentation: "execute" }).readBlock(0)
     expect(row).toMatchObject({
       presentation: { detail: expect.stringContaining("path=reports") },
-      invocationBody: { presentation: "disclosure", content: expect.stringContaining("limit: 5") },
       content: "one report",
     })
+    expect(row).not.toHaveProperty("invocationBody")
     expect(JSON.stringify(row)).not.toContain("private-value")
   })
 

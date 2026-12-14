@@ -7,6 +7,5 @@ export const iosSimulatorDisplay: ToolDisplay = {
   action: "shell_exec",
   displayName: "iOS Simulator",
   isOptimistic: false,
-  preservesResultContent: true,
   getDetail: (input) => [strField(input, "workflow"), strField(input, "action")].filter(Boolean).join(" ") || null,
 };

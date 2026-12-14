@@ -10,6 +10,5 @@ export const definitionOverridesDisplay: ToolDisplay = {
   action: "shell_exec",
   displayName: "Definition Overrides",
   isOptimistic: false,
-  preservesResultContent: true,
   getDetail: (input, executionCwd) => [strField(input, "action")?.replaceAll("-", " "), formatRelativePath(strField(input, "path"), executionCwd)].filter(Boolean).join(" ") || null,
 };

@@ -6,7 +6,6 @@ export const searchDisplay: ToolDisplay = {
   action: "search",
   displayName: "Search",
   isOptimistic: true,
-  preservesResultContent: true,
   streamingInput: {
     bodyFields: {},
     presentationFields: ["pattern", "path", "glob", "type", "output_mode"],

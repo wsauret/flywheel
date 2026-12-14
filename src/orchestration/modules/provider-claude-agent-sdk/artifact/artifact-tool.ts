@@ -4,6 +4,7 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 import { DebugLog } from "../../../../infra/diagnostics/debug-log.js";
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js";
 import { isRecord } from "../../../../infra/guards/record.js";
+import { redactSecrets } from "../../../../infra/redact-secrets.js";
 import { toolCallIdentity, type RuntimeTool, type RuntimeToolInput, type ToolContext, type ToolResult } from "../../../agent-runtime/tools/types.js";
 import type { BackgroundKillSource, BackgroundWorkMeta, BackgroundWorkResult } from "../../../session/control/background-work/background-work-types.js";
 import { escapeXml, formatRuntimeNotification } from "../../../session/control/background-work/runtime-notifications.js";
@@ -290,7 +291,13 @@ async function respond(deps: ArtifactToolDeps, url: string, input: RuntimeToolIn
     return replyOutcomes(replies, calls);
   }, () => url);
   // A reply that claude.ai declined for a stated reason is an answer, not a failure of the tool.
-  return { content: JSON.stringify({ url, replies: outcomes }, null, 2), outcome: outcomes.every((outcome) => outcome.failed) ? "error" : "ok" };
+  const displayContent = outcomes.map(({ replied, resolved, reason }, index) => {
+    const status = replied ? "Posted" : "Not posted";
+    const resolution = resolved === undefined ? "" : resolved ? " and resolved" : ", thread left open";
+    const text = replied ? `\n${replies[index]?.text}` : "";
+    return redactSecrets(`${index + 1}. ${status}${resolution}${reason ? `: ${reason}` : ""}${text}`);
+  }).join("\n\n");
+  return { content: JSON.stringify({ url, replies: outcomes }, null, 2), details: { displayContent }, outcome: outcomes.every((outcome) => outcome.failed) ? "error" : "ok" };
 }
 
 function watchProcessPrefix(url: string): string {

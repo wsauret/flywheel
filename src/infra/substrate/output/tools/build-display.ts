@@ -14,7 +14,6 @@ type DisplayDef = Pick<DetailToolDisplay, RequiredFields> & Partial<Omit<DetailT
 export function buildDisplay(def: DisplayDef): DetailToolDisplay {
   return {
     isOptimistic: false,
-    preservesResultContent: true,
     ...def,
   };
 }

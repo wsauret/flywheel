@@ -2,6 +2,10 @@
 
 This document states the current intended experience for text entry, keyboard controls, surface-specific input behavior, launch and project selection, command-line conventions, and settings and configuration files.
 
+## PI-INTERACTION-208: Show what matters first and let people expand for more
+
+On every surface, Flywheel shows only what helps a person understand what is happening, what changed, and whether they need to act. People can expand a summary to inspect the relevant details when they want them. Each expansion stays focused on the question the person is trying to answer.
+
 ## PI-INTERACTION-001: Text editing is consistent and contextual
 
 Flywheel text fields provide consistent, discoverable terminal editing controls while allowing the active surface to reserve keys for its own navigation and actions. The chat prompt and Ask User text inputs use the same editing behavior. In the terminal prompt, Up opens history only at column one, after pending input in empty prompts. Otherwise, Up and Down move vertically across displayed lines. Up on the first moves to its start; Down on the last moves to its end. Hotkey help is compact and groups the keys relevant to the active control. The Usage view presents its navigation vertically.
@@ -24,7 +28,7 @@ Ask User options can require text. Every text entry starts immediately after its
 
 ## PI-INTERACTION-005: Tool work appears as it happens
 
-Flywheel shows each transcript-visible tool call with its available input, output, and mutation evidence as soon as it can do so accurately, without waiting for sibling calls or the turn's end. A shell command appears once its summary or command arrives and streams output on every client as it runs, in the foreground or background, across turns. A settled command shows its settled output. A mutating command without mutation evidence adds one bounded landing report, plus applicable recovery instructions. The output area stays empty until output or a landing report arrives. It never shows transfer notices or other process-management instructions.
+Flywheel shows each transcript-visible tool call and its outcome as soon as it can do so accurately, without waiting for sibling calls or the turn's end. A shell command appears once its summary or command arrives and streams output on every client as it runs, in the foreground or background, across turns. A settled command shows its settled output. A mutating command without mutation evidence adds one bounded landing report, plus applicable recovery instructions. The output area stays empty until output or a landing report arrives. It never shows transfer notices or other process-management instructions.
 
 ## PI-INTERACTION-198: A shell command shows as its summary
 
@@ -48,7 +52,7 @@ An open file edit shows proposed changes as a diff while input arrives, includin
 
 ## PI-INTERACTION-142: File changes start closed
 
-On every client, edits and writes start as closed rows outside routine tool groups. Each row names the files beside the tool name as they become known. Opening it shows the proposed or actual changes. Warnings and failures stay visible when it is closed. Other web tool rows also start closed and show their input and output only when opened.
+On every client, edits and writes start as closed rows outside routine tool groups. Each row names the files beside the tool name as they become known. Opening it shows the proposed or actual changes. Warnings and failures stay visible when it is closed. Other web tool rows also start closed and show their details only when opened.
 
 ## PI-INTERACTION-143: Terminal previews show a bounded first part
 
@@ -104,7 +108,7 @@ On a phone-width web client, a subagent's or workflow's card header stays on one
 
 ## PI-INTERACTION-156: Every client shows the same transcript
 
-Every client shows the same messages, calls, results, subagents, and selected thoughts in the same order. Each watch shows events in delivery order (PI-INTERACTION-203). Live previews combine consecutive reads by one tool into one row naming each file by its basename. Expanded groups list each read separately. Every ordinary tool row opens beneath its header to preview its available input and output, with the rest available on demand. A write shows what the agent submitted. A read shows what it returned at the time. Sensitive values stay masked.
+Every client shows the same messages, calls, results, subagents, and selected thoughts in the same order. Watches keep delivery order (PI-INTERACTION-203). Live previews group consecutive reads by one tool and show each filename. Expanded groups list reads separately. Opening a call previews its outcome directly: the saved text, recorded decision, file contents as read, or search matches. People can expand for the rest. Generic argument lists and routine save receipts stay out of the way. Sensitive values stay masked.
 
 ## PI-INTERACTION-157: Tool calls gather under headings
 

@@ -1,4 +1,5 @@
 import { Option, Result, Schema } from "effect";
+import { redactSecrets } from "../../../redact-secrets.js";
 import { AgentFailureDisplaySchema, type AgentFailureDisplay, type ToolEntry } from "../../events/output-blocks.js";
 import { isDeliveryConfirmationText } from "../notify/delivery-confirmation.js";
 import type { LlmToolOutputPart } from "../../../providers/llm/tool-output-part-schema.js";
@@ -178,9 +179,29 @@ export function resultDisplayText(details: unknown): string | undefined {
   return typeof text === "string" && text.trim().length > 0 ? text : undefined;
 }
 
-/** Live, reopened, and nested calls use the same sanitized result. File changes,
- * handoffs, questions, and child controls have their own bodies or status. */
-export function selectToolResultContent(
+/** Live, reopened and nested rows share one outcome. A successful write
+ *  discloses its text instead of a receipt. A failed write discloses only
+ *  the error. Messages keep their text beside the delivery status. */
+export function selectToolResultBody(
+  contract: ToolDisplay,
+  invocationBody: ToolEntry["invocationBody"],
+  ok: boolean,
+  resultContent: string | undefined,
+  executionOutput: string | undefined,
+  meta: Pick<ToolResultDisplayFields, "background" | "mutationEvidence"> | undefined,
+): Pick<ToolEntry, "invocationBody" | "content"> {
+  if (invocationBody && meta?.mutationEvidence) return {};
+  if (invocationBody && ok) return { invocationBody };
+  const content = selectToolResultContent(contract, resultContent, executionOutput, meta?.background);
+  return {
+    ...(invocationBody && contract.targetSession ? { invocationBody } : {}),
+    ...(content === undefined ? {} : { content }),
+  };
+}
+
+/** Select and sanitize the recorded text for an ordinary result. Dedicated
+ *  views such as file changes and questions supply their own evidence. */
+function selectToolResultContent(
   contract: ToolDisplay,
   resultContent: string | undefined,
   executionOutput: string | undefined,
@@ -192,7 +213,7 @@ export function selectToolResultContent(
     ? executionOutput
     : resultContent;
   if (!selected || isDeliveryConfirmationText(selected)) return undefined;
-  const text = sanitizeExternalText(selected);
+  const text = redactSecrets(sanitizeExternalText(contract.formatResult?.(selected) ?? selected));
   return text.trim().length > 0 ? text : undefined;
 }
 
@@ -313,12 +334,18 @@ function resolveStandaloneResult(
 ): void {
   const index = builder.toolBlockIndex(toolUseId);
   if (index === undefined) return;
+  const block = builder.getBlocks()[index];
+  if (block?.kind !== "tool") return;
   const contract = getToolDisplay(tracked.toolName);
+  const body = selectToolResultBody(contract, block.invocationBody, outcome === "ok",
+    displayText ?? extractResultText(rawContent), executionOutputTail, displayMeta);
   if (contract.fileChangeKind || displayMeta.mutationEvidence !== undefined) {
     builder.patchTool(index, { proposedDiff: undefined, diff: undefined, invocationBody: undefined,
       ...(displayMeta.mutationEvidence !== undefined ? { mutationEvidence: displayMeta.mutationEvidence } : {}) });
+  } else if (block.invocationBody && !body.invocationBody) {
+    builder.patchTool(index, { invocationBody: undefined });
   }
-  const content = selectToolResultContent(contract, displayText ?? extractResultText(rawContent), executionOutputTail, displayMeta.background);
+  const { content } = body;
   if (content !== undefined) builder.finalizeStandaloneTool(index, { content });
   if (outcome === "interrupted") {
     builder.interruptTool(index);

@@ -44,6 +44,5 @@ export const skillManageDisplay: ToolDisplay = {
   action: "ui_meta",
   displayName: "Manage Skill",
   isOptimistic: false,
-  preservesResultContent: true,
   getPresentation: skillManagePresentation,
 };

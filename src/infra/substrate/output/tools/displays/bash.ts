@@ -105,10 +105,7 @@ export const bashDisplay: ToolDisplay = {
   name: "bash",
   action: "shell_exec",
   displayName: "Bash",
-  // The detail already carries the command under its summary.
-  invocationBody: () => undefined,
   isOptimistic: false,
-  preservesResultContent: true,
   resultContentFromExecutionOutput: true,
   streamingInput: {
     bodyFields: {},

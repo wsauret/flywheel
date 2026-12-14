@@ -1,10 +1,12 @@
 import { strField, type ToolInput } from "../detail-helpers.js";
+import { authoredText } from "../invocation-body.js";
+import { redactSecrets } from "../../../../redact-secrets.js";
 import type { ToolDisplay, ToolPresentationResolution } from "../types.js";
 
 const TITLE_LIMIT = 96;
 
 function papercutTitle(observation: string): string {
-  const singleLine = observation.replace(/\s+/gu, " ").trim();
+  const singleLine = redactSecrets(observation).replace(/\s+/gu, " ").trim();
   if (singleLine.length <= TITLE_LIMIT) return singleLine;
   return `${singleLine.slice(0, TITLE_LIMIT - 1).trimEnd()}…`;
 }
@@ -20,10 +22,7 @@ export const papercutDisplay: ToolDisplay = {
   action: "ui_meta",
   displayName: "Papercut",
   isOptimistic: false,
-  invocationBody: (input) => {
-    const observation = strField(input, "observation");
-    return observation ? { content: observation, filetype: "text", presentation: "disclosure" } : undefined;
-  },
+  invocationBody: (input) => authoredText(strField(input, "observation")),
   getPresentation: papercutPresentation,
 };
 

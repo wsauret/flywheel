@@ -11,7 +11,6 @@ function mcpCallDetail(input: ToolInput): string | null {
 export const mcpCallDisplay: ToolDisplay = {
   name: "mcp_call",
   action: "shell_exec",
-  preservesResultContent: true,
   displayName: "MCP",
   isOptimistic: false,
   getDetail: mcpCallDetail,

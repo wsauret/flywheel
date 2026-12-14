@@ -6,7 +6,7 @@ import { isAgentInFlight, type AgentGroupBlock, type AnyBlock, type DegradedBloc
 import { deferredAgentMeta } from "../../../../infra/substrate/output/projector/deferred-agent-meta.js";
 import { blockedStatusLine, formatAgentFailureDisplay, launderToolError, resolveAgentFailureDisplay } from "../../../../infra/substrate/output/output-formatter.js";
 import { extractFilePath } from "../../../../infra/substrate/output/projector/structured-event-tool-materializer.js";
-import { agentResultSummary, selectToolResultContent } from "../../../../infra/substrate/output/projector/structured-event-tool-results.js";
+import { agentResultSummary, selectToolResultBody } from "../../../../infra/substrate/output/projector/structured-event-tool-results.js";
 import { toFileUri } from "../../../../infra/platform/files/paths.js";
 import { contractReadRow, declaredMutationField, getToolDisplay, isHiddenFromTranscript, resolveToolRowPresentation, targetSessionField } from "../../../../infra/substrate/output/tools/tool-display-registry.js";
 import type { MessageEntry, ConversationEntry } from "../conversation-entry-types.js";
@@ -645,55 +645,59 @@ function settleContainerGroup(
 
 function settleToolEntry(call: ToolEntry, result: ToolResultMessage, meta: ToolResultDisplayMeta | undefined, executionCwd: string, run?: ToolHistorySummary): ToolEntry {
   // Only the result says that a call read its tool's contract (PI-AGENT-131), as on the live row.
-  const tool = meta?.contractRead === true ? { ...call, ...contractReadRow(call.name) } : call;
+  const { invocationBody, proposedDiff, ...header } = call;
   const rawResult = resultText(result);
-  const display = getToolDisplay(tool.name);
-  const content = selectToolResultContent(display, meta?.displayContent ?? rawResult, meta?.executionOutput, meta?.background);
-  const preserved = content !== undefined ? { content } : {};
+  const display = getToolDisplay(call.name);
+  const ok = result.interrupted !== true && result.blocked !== true && result.isError !== true;
+  const preserved = selectToolResultBody(display, meta?.contractRead ? undefined : invocationBody, ok,
+    meta?.displayContent ?? rawResult, meta?.executionOutput, meta);
+  const tool = {
+    ...header,
+    ...(meta?.contractRead ? contractReadRow(call.name) : {}),
+    ...(!ok && !meta?.mutationEvidence && proposedDiff ? { proposedDiff } : {}),
+    ...preserved,
+  };
   let settled: ToolEntry;
   if (run && (run.ownsSettlement || tool.name === "subagent")) {
     switch (run.status) {
       case "active":
       case "pending":
       case "queued":
-        settled = { ...tool, ...preserved, status: "pending" };
+        settled = { ...tool, status: "pending" };
         break;
       case "error":
-        settled = { ...tool, ...preserved, status: "error", errorMessage: run.failure.message };
+        settled = { ...tool, status: "error", errorMessage: run.failure.message };
         break;
       case "interrupted":
-        settled = { ...tool, ...preserved, status: "interrupted" };
+        settled = { ...tool, status: "interrupted" };
         break;
       case "paused":
-        settled = { ...tool, ...preserved, status: "blocked", statusMessage: interruptedLabel(run.pausedBy) };
+        settled = { ...tool, status: "blocked", statusMessage: interruptedLabel(run.pausedBy) };
         break;
       case "partial":
-        settled = { ...tool, ...preserved, status: "blocked", statusMessage: "Partial" };
+        settled = { ...tool, status: "blocked", statusMessage: "Partial" };
         break;
       case "completed":
-        settled = { ...tool, ...preserved, status: "completed" };
+        settled = { ...tool, status: "completed" };
         break;
       case "cancelled":
-        settled = { ...tool, ...preserved, status: "error", errorMessage: PARENT_CANCELED_LABEL };
+        settled = { ...tool, status: "error", errorMessage: PARENT_CANCELED_LABEL };
         break;
       case "stopped":
-        settled = { ...tool, ...preserved, status: "error", errorMessage: CANCELED_LABEL };
+        settled = { ...tool, status: "error", errorMessage: CANCELED_LABEL };
         break;
     }
-  } else if (result.interrupted === true) settled = { ...tool, ...preserved, status: "interrupted" };
-  else if (result.blocked === true) settled = { ...tool, ...preserved, status: "blocked", statusMessage: blockedStatusLine(rawResult) };
-  else if (result.isError === true) settled = { ...tool, ...preserved, status: "error", errorMessage: launderToolError(rawResult) };
-  else if (meta?.statusMessage !== undefined) settled = { ...tool, ...preserved, status: "blocked", statusMessage: meta.statusMessage };
-  else settled = { ...tool, ...preserved, status: "completed" };
-  if (display.resultContentFromExecutionOutput && content === undefined) {
+  } else if (result.interrupted === true) settled = { ...tool, status: "interrupted" };
+  else if (result.blocked === true) settled = { ...tool, status: "blocked", statusMessage: blockedStatusLine(rawResult) };
+  else if (result.isError === true) settled = { ...tool, status: "error", errorMessage: launderToolError(rawResult) };
+  else if (meta?.statusMessage !== undefined) settled = { ...tool, status: "blocked", statusMessage: meta.statusMessage };
+  else settled = { ...tool, status: "completed" };
+  if (display.resultContentFromExecutionOutput && preserved.content === undefined) {
     const { content: _content, ...row } = settled;
     settled = row;
   }
-  const { proposedDiff: _proposal, invocationBody, ...canonical } = settled;
-  const published = meta?.mutationEvidence !== undefined || (result.interrupted !== true && result.blocked !== true && result.isError !== true);
   const projected = {
-    ...(published ? canonical : settled),
-    ...(published && !meta?.mutationEvidence && invocationBody ? { invocationBody } : {}),
+    ...settled,
     ...(meta?.exitCode !== undefined ? { exitCode: meta.exitCode } : {}),
     ...(meta?.diff !== undefined ? { diff: meta.diff } : {}),
     ...(meta?.filetype !== undefined ? { filetype: meta.filetype } : {}),

@@ -95,8 +95,9 @@ describe("nestedFactProjectionEvents", () => {
 
     expect(projector.getBlocks()).toMatchObject([
       { kind: "tool", name: "code" },
-      { kind: "tool", name: "list", runCategoryOverride: "execute", invocationBody: { presentation: "disclosure", content: "path: ." }, content: "three entries", status: "completed" },
+      { kind: "tool", name: "list", runCategoryOverride: "execute", content: "three entries", status: "completed" },
     ])
+    expect(projector.getBlocks()[1]).not.toHaveProperty("invocationBody")
   })
 
   it("refines one visible child by id without a live body and omits hidden children", () => {

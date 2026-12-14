@@ -52,10 +52,11 @@ describe("bounded output history content deferral", () => {
       const child = await projection.outputRange("session-1", { ...request, anchor: { kind: "around", entryId: "child-1" } })
       if (child.kind !== "ok" || child.blocks[0]?.kind !== "tool") throw new Error("expected nested child")
       expect(child.blocks[0].invocationBody).toBeUndefined()
-      expect(child.blocks[0].invocationBodyOmittedBytes).toBeGreaterThan(0)
-      expect(await projection.outputBlockBody("session-1", { blockId: `tool:${child.blocks[0].id}` })).toMatchObject({
-        invocationBody: { content: expect.stringContaining("file-1.ts"), presentation: "disclosure" }, content: "recorded child",
-      })
+      expect(child.blocks[0].presentation.detail).toContain("file-1.ts")
+      expect(child.blocks[0].contentOmittedLines).toBe(1)
+      const body = await projection.outputBlockBody("session-1", { blockId: `tool:${child.blocks[0].id}` })
+      expect(body.content).toBe("recorded child")
+      expect(body.invocationBody).toBeUndefined()
     })
   })
 

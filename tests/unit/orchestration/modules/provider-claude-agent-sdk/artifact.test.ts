@@ -417,7 +417,7 @@ describe("reading the engine's structured results", () => {
 describe("the artifact tool's actions", () => {
   const loginA: ArtifactLogin = { accountId: "a", config: launcherConfig() };
   const loginB: ArtifactLogin = { accountId: "b", config: launcherConfig() };
-  const replies = [{ thread_id: "gone", text: "Fixed.", resolve: false }, { thread_id: "t2", text: "Fixed.", resolve: true }];
+  const replies = [{ thread_id: "gone", text: "First draft.", resolve: false }, { thread_id: "t2", text: "Fixed.", resolve: true }];
   // Every record that an action writes, at any level; `records` holds the ones that reach the default level.
   let recorded: ReturnType<typeof spyOn<typeof DebugLog, "record">> | undefined;
   beforeEach(() => { recorded = spyOn(DebugLog, "record"); });
@@ -438,6 +438,7 @@ describe("the artifact tool's actions", () => {
 
     expect(ran).toEqual(["a"]);
     expect(result.outcome).toBe("ok");
+    expect(result.details).toMatchObject({ displayContent: expect.stringMatching(/^1\. Not posted: artifact or comment thread not found[\s\S]*2\. Posted and resolved\nFixed\.$/) });
     expect(JSON.parse(String(result.content)).replies).toEqual([
       { threadId: "gone", replied: false, reason: expect.stringMatching(/^artifact or comment thread not found/), failed: true },
       { threadId: "t2", replied: true, resolved: true },

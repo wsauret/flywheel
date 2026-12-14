@@ -1,4 +1,5 @@
 import { singleLine, strField } from "../detail-helpers.js";
+import { authoredText } from "../invocation-body.js";
 import type { ToolDisplay } from "../types.js";
 
 /** A message to another session: the row names the recipient, and its body is
@@ -13,10 +14,7 @@ export const messageSessionDisplay: ToolDisplay = {
   isOptimistic: false,
   preservesResultContent: true,
   targetSession: (input) => strField(input, "to") || undefined,
-  invocationBody: (input) => {
-    const text = strField(input, "text");
-    return text ? { content: text, filetype: "text", presentation: "disclosure" } : undefined;
-  },
+  invocationBody: (input) => authoredText(strField(input, "text")),
   getPresentation: (input, _executionCwd, context) => {
     const to = strField(input, "to");
     if (!to) return "input_not_ready";

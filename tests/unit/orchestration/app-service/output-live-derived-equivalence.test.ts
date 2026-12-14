@@ -456,9 +456,9 @@ describe("live/derived output equivalence", () => {
       if (JSON.stringify(liveText) !== JSON.stringify(durableText)) throw new Error(`text coalescing divergence live=${JSON.stringify(liveText)} derived=${JSON.stringify(durableText)}`)
       assertOutputBlocksEquivalent("runtime-events-vs-chat-tree", liveWire, durableWire)
       expect(liveWire.map((block) => block.identity)).toEqual(["userMessage", "text", "tool:write", "tool:edit", "tool:replace", "tool:bash", "tool:code", "tool:memory", "tool:checkpoint_replace", "tool:bash", "system"])
-      expect(liveWire.find((block) => block.identity === "tool:checkpoint_replace")).toMatchObject({
-        invocationBody: { content: expect.stringContaining(checkpoint.input.value), presentation: "disclosure" }, content: "Saved",
-      })
+      const saved = liveWire.find((block) => block.identity === "tool:checkpoint_replace")
+      expect(saved).toMatchObject({ invocationBody: { content: checkpoint.input.value, presentation: "disclosure" } })
+      expect(saved).not.toHaveProperty("content")
       // The settled background command's end reaches the row on both routes.
       expect(liveWire.at(-2)).toMatchObject({ identity: "tool:bash", status: "completed", endedAt: 46_600 })
       expect(durableWire.at(-2)).toMatchObject({ identity: "tool:bash", status: "completed", endedAt: 46_600 })

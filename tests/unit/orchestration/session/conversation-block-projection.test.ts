@@ -163,24 +163,22 @@ describe("tree -> output blocks re-projection", () => {
     expect(tool.linkUri).toBe(pathToFileURL(resolve(CWD, "src/orchestration/agent-runtime/loop/agent-loop.ts")).href)
   })
 
-  it("settles tool calls with their own input presentation and recorded result", () => {
-    const user = entry({ kind: "user", content: "run it" })
+  it("reopens a decision with its exact words instead of a receipt", () => {
     const input = { date: "2026-12-13", words: "Show all calls", replaces: null }
-    const assistant = entry({
-      kind: "assistant",
-      content: [
-        { type: "text", text: "Running." },
-        { type: "tool_use", id: "toolu_1", name: "bash", input: { command: "echo ok" } },
-        { type: "tool_use", id: "decision", name: "checkpoint_decide", input },
-      ],
-    })
+    const assistant = entry({ kind: "assistant", content: [
+      { type: "text", text: "Running." },
+      { type: "tool_use", id: "toolu_1", name: "bash", input: { command: "echo ok" } },
+      { type: "tool_use", id: "decision", name: "checkpoint_decide", input },
+    ] })
     const result = entry({ kind: "toolResult", toolUseId: "toolu_1", content: [{ type: "text", text: "ok" }] })
     const recorded = entry({ kind: "toolResult", toolUseId: "decision", content: [{ type: "text", text: "Recorded" }] })
-    expect(project([user, assistant, result, recorded])).toMatchObject([
+    const blocks = project([entry({ kind: "user", content: "run it" }), assistant, result, recorded])
+    expect(blocks).toMatchObject([
       { kind: "userMessage" }, { kind: "text" },
       { kind: "tool", id: "toolu_1", name: "bash", status: "completed", presentation: { detail: expect.stringContaining("echo ok") } },
-      { kind: "tool", id: "decision", content: "Recorded", invocationBody: { presentation: "disclosure", content: expect.stringContaining(input.words) } },
+      { kind: "tool", id: "decision", invocationBody: { presentation: "disclosure", content: input.words } },
     ])
+    expect(blocks[3]).not.toHaveProperty("content")
   })
 
   it("keeps a deferred workflow acknowledgement pending until its durable terminal result, and its card keeps the fold of its plan and the workflow's name", () => {

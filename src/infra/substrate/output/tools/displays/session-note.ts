@@ -1,6 +1,9 @@
 import { basename } from "node:path";
 import { CHECKPOINT_SECTIONS, CHECKPOINT_SECTION_TITLES } from "../../../../definitions/checkpoint-sections.js";
+import { isRecord } from "../../../../guards/record.js";
+import { readJsonValue } from "../../../../providers/llm/json-parse.js";
 import { numField, singleLine, strField, type ToolInput } from "../detail-helpers.js";
+import { authoredText } from "../invocation-body.js";
 import type { ToolDisplay } from "../types.js";
 import { readDetail, readDisplay } from "./read.js";
 
@@ -10,11 +13,52 @@ function mutationDisplay(name: string, displayName: string): ToolDisplay {
     displayName,
     action: "ui_meta",
     isOptimistic: false,
+    invocationBody: (input) => authoredText(strField(input, "content") ?? strField(input, "text")),
     getDetail: (input) => {
-    const path = strField(input, "path");
-    return path === undefined ? null : singleLine(basename(path));
+      const path = strField(input, "path");
+      return path === undefined ? null : singleLine(basename(path));
     },
   };
+}
+
+/** A read wraps text as JSON, but an overview is already readable. A
+ *  replacement can carry JSON text for a structured section before admission
+ *  repairs it. Never decode JSON-looking prose in a plain text section. */
+function checkpointText(value: ToolInput["value"]): string | undefined {
+  if (typeof value === "string") return value;
+  if (isRecord(value)) {
+    if (typeof value.content === "string" && "nextOffset" in value) return value.content;
+    if (typeof value.text === "string") {
+      const approved = value.approved === true || value.approved === "true";
+      return `${approved ? "Approved" : "Draft"}\n\n${value.text}`;
+    }
+  }
+  if (!Array.isArray(value)) return undefined;
+  const lines: string[] = [];
+  for (const item of value) {
+    if (typeof item === "string") lines.push(`- ${item}`);
+    else if (isRecord(item) && typeof item.id === "string" && typeof item.reason === "string") lines.push(`- ${item.id}: ${item.reason}`);
+    else return undefined;
+  }
+  return lines.join("\n");
+}
+
+function replacementBody(input: ToolInput) {
+  let value = input.value;
+  if (input.section === "designIntent" || input.section === "references" || input.section === "relevantSkills") {
+    const parsed = typeof value === "string" ? readJsonValue(value)?.value : value;
+    if (input.section === "designIntent") {
+      if (isRecord(parsed) && typeof parsed.text === "string") value = parsed;
+    } else if (Array.isArray(parsed)) value = parsed;
+    else value = [isRecord(parsed) ? parsed : value];
+  }
+  const text = checkpointText(value);
+  return authoredText(text === "" ? `Empty section: ${sectionDetail(input)}` : text);
+}
+
+function readCheckpoint(text: string): string {
+  const content = checkpointText(readJsonValue(text)?.value);
+  return content === "" ? "Empty section" : content ?? text;
 }
 
 /** A recorded call can name a section that this build does not know; it shows as written. */
@@ -32,9 +76,9 @@ const mutationDisplays = [
 ];
 
 export const sessionNoteDisplays: readonly ToolDisplay[] = [
-  { name: "checkpoint_read", action: "ui_meta", displayName: "Read Checkpoint", isOptimistic: false, preservesResultContent: true, getDetail: sectionDetail },
-  { name: "checkpoint_replace", action: "ui_meta", displayName: "Update Checkpoint", isOptimistic: false, getDetail: sectionDetail },
-  { name: "checkpoint_decide", action: "ui_meta", displayName: "Record Decision", isOptimistic: false, getDetail: (input) => strField(input, "date") ?? null },
+  { name: "checkpoint_read", action: "ui_meta", displayName: "Read Checkpoint", isOptimistic: false, formatResult: readCheckpoint, getDetail: sectionDetail },
+  { name: "checkpoint_replace", action: "ui_meta", displayName: "Update Checkpoint", isOptimistic: false, invocationBody: replacementBody, getDetail: sectionDetail },
+  { name: "checkpoint_decide", action: "ui_meta", displayName: "Record Decision", isOptimistic: false, invocationBody: (input) => authoredText(strField(input, "words")), getDetail: (input) => strField(input, "date") ?? null },
   {
     ...readDisplay,
     name: "note_read",

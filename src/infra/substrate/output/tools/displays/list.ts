@@ -6,6 +6,5 @@ export const listDisplay: ToolDisplay = {
   action: "list",
   displayName: "List",
   isOptimistic: true,
-  preservesResultContent: true,
   getDetail: listDetail,
 };

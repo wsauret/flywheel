@@ -1,5 +1,3 @@
-import { dump } from "js-yaml";
-import { isRecord } from "../../../guards/record.js";
 import { redactSecrets, SECRET_REPLACEMENT } from "../../../redact-secrets.js";
 import type { ToolEntry } from "../../events/output-blocks.js";
 import { sanitizeExternalText, sanitizePresentationText } from "../control-characters.js";
@@ -18,34 +16,24 @@ function safeText(text: string): string {
   return redactSecrets(sanitizeExternalText(text));
 }
 
-/** Headers for unknown tools can select any scalar argument. Apply the same
- *  privacy policy there as in the expanded body, before choosing a summary. */
+/** Headers for unknown tools can select any scalar argument. Drop other
+ *  fields before choosing a summary. */
 export function visibleInput(input: ToolInput): ToolInput {
   return Object.fromEntries(Object.entries(input).flatMap(([key, value]) => {
+    if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") return [];
     const field = redactSecrets(sanitizePresentationText(key));
     if (INTERNAL_ID.test(field)) return [];
-    return [[field, SENSITIVE_FIELD.test(field) ? SECRET_REPLACEMENT : safeValue(value)]];
+    return [[field, SENSITIVE_FIELD.test(field) ? SECRET_REPLACEMENT : typeof value === "string" ? safeText(value) : value]];
   }));
 }
 
-function safeValue(value: ToolInput[string]): string | number | boolean | null | ToolInput | unknown[] {
-  if (typeof value === "string") return safeText(value);
-  if (Array.isArray(value)) return value.map(safeValue);
-  if (isRecord(value)) return visibleInput(value);
-  return typeof value === "number" || typeof value === "boolean" ? value : null;
+/** Only a tool that carries authored text selects a disclosure. */
+export function authoredText(content: string | undefined) {
+  return content ? { content, filetype: "text", presentation: "disclosure" as const } : undefined;
 }
 
-/** Build a disclosure only from the submitted input, never the result or
- *  recovery metadata. An explicit renderer owns even an empty presentation. */
+/** Keep raw arguments out of the transcript, including for unfamiliar tools. */
 export function invocationBodyField(display: ToolDisplay, input: ToolInput | undefined): Pick<ToolEntry, "invocationBody"> {
-  if (!input) return {};
-  if (display.invocationBody) {
-    const body = display.invocationBody(input);
-    return body ? { invocationBody: { ...body, content: safeText(body.content) } } : {};
-  }
-  if (!ordinaryToolRow(display)) return {};
-  const fields = visibleInput(input);
-  if (!Object.keys(fields).length) return {};
-  const content = dump(fields, { lineWidth: -1 }).replace(/\n$/, "");
-  return { invocationBody: { content, filetype: "yaml", presentation: "disclosure" } };
+  const body = input && display.invocationBody?.(input);
+  return body ? { invocationBody: { ...body, content: safeText(body.content) } } : {};
 }

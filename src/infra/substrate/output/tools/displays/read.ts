@@ -18,6 +18,5 @@ export const readDisplay: DetailToolDisplay = {
   action: "file_read",
   displayName: "Read",
   isOptimistic: true,
-  preservesResultContent: true,
   getDetail: (input, executionCwd) => readDetail(input, formatDisplayPath(strField(input, "path"), executionCwd)),
 };

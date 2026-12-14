@@ -6,7 +6,7 @@ import { deferredAgentMeta } from "../../../../infra/substrate/output/projector/
 import { extractFilePath } from "../../../../infra/substrate/output/projector/structured-event-tool-materializer.js"
 import { nestedExecutePresentation } from "../../../../infra/substrate/output/projector/execute-presentation.js"
 import { invocationBodyField } from "../../../../infra/substrate/output/tools/invocation-body.js"
-import { childRowDisplayFields, selectToolResultContent } from "../../../../infra/substrate/output/projector/structured-event-tool-results.js"
+import { childRowDisplayFields, selectToolResultBody } from "../../../../infra/substrate/output/projector/structured-event-tool-results.js"
 import { blockedStatusLine, launderToolError } from "../../../../infra/substrate/output/output-formatter.js"
 import { toFileUri } from "../../../../infra/platform/files/paths.js"
 import { contractReadRow, declaredMutationField, getToolDisplay, resolveToolRowPresentation, targetSessionField } from "../../../../infra/substrate/output/tools/tool-display-registry.js"
@@ -39,17 +39,17 @@ function resultFields(meta: ToolResultDisplayMeta | undefined, executionCwd: str
 export function projectHistoricalExecuteChild(tool: ToolExecutionEntry, executionCwd: string, meta: ToolResultDisplayMeta | undefined, resultContent: string | undefined): ToolEntry {
   const name = canonicalize(tool.toolName)
   const contract = getToolDisplay(name)
-  const content = selectToolResultContent(contract,
+  const authored = meta?.contractRead ? undefined : invocationBodyField(contract, tool.input).invocationBody
+  const body = selectToolResultBody(contract, authored, tool.resultOutcome === "ok",
     meta?.displayContent ?? resultContent ?? (tool.contentPreview !== undefined
       ? `${tool.contentPreview}\n${LEGACY_RESULT_TRUNCATION_MARKER}` : undefined),
-    meta?.executionOutput, meta?.background)
+    meta?.executionOutput, meta)
   const base = {
     kind: "tool" as const, id: tool.toolUseId, name,
     ...childHeader(tool, name, executionCwd, meta, true),
-    ...(meta?.contractRead || meta?.mutationEvidence ? {} : invocationBodyField(contract, tool.input)),
+    ...body,
     runCategoryOverride: "execute" as const,
     timestamp: tool.calledAt ?? tool.validationFailedAt ?? tool.completedAt ?? 0,
-    ...(content !== undefined ? { content } : {}),
     ...resultFields(meta, executionCwd),
   }
   if (tool.status === "validation_failed") return { ...base, status: "error", errorMessage: launderToolError(tool.validationReason ?? "Tool validation failed") }
@@ -57,8 +57,8 @@ export function projectHistoricalExecuteChild(tool: ToolExecutionEntry, executio
     case "ok": return settledOk(base, meta)
     case "error":
     case "cancelled":
-    case "stopped": return { ...base, status: "error", errorMessage: launderToolError(content ?? "Unknown error") }
-    case "blocked": return { ...base, status: "blocked", statusMessage: blockedStatusLine(content ?? "") }
+    case "stopped": return { ...base, status: "error", errorMessage: launderToolError(body.content ?? "Unknown error") }
+    case "blocked": return { ...base, status: "blocked", statusMessage: blockedStatusLine(body.content ?? "") }
     case "interrupted": return { ...base, status: "interrupted" }
     case undefined: return { ...base, status: "pending" }
   }

@@ -446,7 +446,6 @@ export function createToolPresentation(props: ToolProps) {
   const suppressesShellOutput = () => !watch() && isShellMutationEntry(props.entry)
     && !showsShellMutationOutput(props.entry, activity().active, hydrated())
 
-  const ordinary = () => props.entry.name !== "message_session" && (invocationBody()?.presentation === "disclosure" || omitted().invocationBytes > 0)
   // A body the wire dropped entirely still has something to show, so the row
   // must not disable its own disclosure and assert there is nothing there.
   const hasBody = () =>
@@ -601,7 +600,7 @@ export function createToolPresentation(props: ToolProps) {
             {(text) => <pre class="code tool-command">{text()}</pre>}
           </Show>
           <Show when={invocationBody()}>
-            {body => <ToolText kind="Input" labeled={ordinary()} message={props.entry.name === "message_session"}
+            {body => <ToolText message={props.entry.name === "message_session"} marked={client?.markedBlock() === blockIdentity(props.entry)}
               content={body().content} filetype={body().filetype} />}
           </Show>
           <MessageImagePreviews images={hydrated()?.images} />
@@ -654,7 +653,7 @@ export function createToolPresentation(props: ToolProps) {
             </>
           }}</Show>
           <Show when={watch() || suppressesShellOutput() || hasEvidenceReference() ? undefined : contentBody()}>
-            {content => <ToolText kind="Output" labeled={ordinary()} content={content()} filetype={filetype()} blockId={blockIdentity(props.entry)} />}
+            {content => <ToolText content={content()} filetype={filetype()} marked={client?.markedBlock() === blockIdentity(props.entry)} />}
           </Show>
           {/* What is missing is stated where the reader is looking, not left to
               be inferred from a body that simply stops. */}

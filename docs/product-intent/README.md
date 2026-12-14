@@ -4,6 +4,8 @@ This directory is the Flywheel repository's living authority for intended produc
 
 A product-intent statement can describe behavior that the implementation does not yet satisfy. Code and plans are judged against the recorded statement, not the reverse.
 
+The core rule for what Flywheel shows across all surfaces is progressive disclosure (PI-INTERACTION-208).
+
 ## Authority boundaries
 
 - Product intent states what experience the product must provide.

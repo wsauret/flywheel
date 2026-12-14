@@ -53,7 +53,6 @@ export const benchmarkDisplay: ToolDisplay = {
   isOptimistic: false,
   // The row body is the streamed benchmark progress tail while the matrix
   // runs, and the recorded tail (or the dry-run matrix JSON) after it settles.
-  preservesResultContent: true,
   resultContentFromExecutionOutput: true,
   getPresentation: presentation,
 };

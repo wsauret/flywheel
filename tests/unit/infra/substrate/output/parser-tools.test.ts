@@ -20,7 +20,7 @@ describe("RuntimeEventProjector — tool rendering", () => {
   });
 
   describe("regular tool rendering", () => {
-    it("discloses a streamed checkpoint write and keeps its returned text separate", () => {
+    it("discloses the design intent and approval of a streamed update instead of its receipt", () => {
       projector.apply({ type: "tool-use", toolUseId: "save", name: "checkpoint_replace", input: {}, timestamp: 1 });
       projector.apply({ type: "tool-input-complete", toolUseId: "save", name: "checkpoint_replace", input: {
         section: "designIntent", value: { text: "Keep the summary\nShow the details", approved: true },
@@ -29,13 +29,48 @@ describe("RuntimeEventProjector — tool rendering", () => {
       const [row] = projector.getBlocks();
       if (row?.kind !== "tool") throw new Error("Expected a checkpoint row");
       expect(row.presentation.detail).toBe("Design intent");
-      expect(row.content).toBe("Saved");
+      expect(row.content).toBeUndefined();
       expect(row.invocationBody?.presentation).toBe("disclosure");
-      expect(row.invocationBody?.content).toMatch(/Keep the summary\n +Show the details/);
-      expect(row.invocationBody?.content).toContain("approved: true");
+      expect(row.invocationBody?.content).toBe("Approved\n\nKeep the summary\nShow the details");
     });
 
-    it("masks sensitive arguments in an unknown tool's header and input at every depth", () => {
+    it.each([
+      ["checkpoint_replace", { section: "nextStep", value: "" }, "Empty section: Next step"],
+      ["checkpoint_replace", { section: "references", value: [] }, "Empty section: References"],
+      ["checkpoint_replace", { section: "workingNotes", value: '["literal"]' }, '["literal"]'],
+      ["checkpoint_replace", { section: "relevantSkills", value: '[{"id":"review","reason":"Check it"}]' }, "- review: Check it"],
+      ["note_write", { path: "test.md", content: "Note" }, "Note"],
+      ["note_append", { path: "test.md", content: "More" }, "More"],
+      ["papercut_log", { observation: "Broken\n\u001b[31mBearer " + "a".repeat(20), category: "defect" }, "Broken\n[redacted secret]"],
+    ] as const)("shows only the authored content of %s", (name, input, expected) => {
+      projector.apply({ type: "tool-use", toolUseId: "save", name, input, timestamp: 1 });
+      projector.apply({ type: "tool-result", toolUseId: "save", outcome: "ok", content: [{ type: "text", text: "Saved" }], source: "render", timestamp: 2 });
+      const [row] = projector.getBlocks();
+      expect(row).toMatchObject({ invocationBody: { content: expected, presentation: "disclosure" } });
+      expect(row).not.toHaveProperty("content");
+    });
+
+    it("shows the refusal, not the attempted replacement", () => {
+      projector.apply({ type: "tool-use", toolUseId: "save", name: "checkpoint_replace", input: { section: "nextStep", value: "not saved" }, timestamp: 1 });
+      projector.apply({ type: "tool-result", toolUseId: "save", outcome: "error", content: [{ type: "text", text: "Too large" }], source: "render", timestamp: 2 });
+      const [row] = projector.getBlocks();
+      expect(row).toMatchObject({ status: "error", content: "Too large" });
+      expect(row).not.toHaveProperty("invocationBody");
+    });
+
+    it("shows each historical artifact reply's outcome in order", () => {
+      projector.apply({ type: "tool-use", toolUseId: "reply", name: "artifact", input: { action: "respond", replies: [
+        { thread_id: "one", text: "Fixed", resolve: true }, { thread_id: "two", text: "Trying", resolve: false },
+      ] }, timestamp: 1 });
+      const text = JSON.stringify({ url: "page", replies: [{ threadId: "one", replied: true, resolved: true }, { threadId: "two", replied: false, reason: "Closed" }] });
+      projector.apply({ type: "tool-result", toolUseId: "reply", outcome: "ok", content: [{ type: "text", text }], source: "render", timestamp: 2 });
+      expect(projector.getBlocks()[0]).toMatchObject({
+        content: "1. Posted, resolved\n2. Not posted: Closed",
+      });
+      expect(projector.getBlocks()[0]).not.toHaveProperty("invocationBody");
+    });
+
+    it("shows an unknown tool's result without disclosing its arguments", () => {
       const description = `${"note ".repeat(5000)}last detail`;
       projector.apply({ type: "tool-use", toolUseId: "new", name: "future_tool", input: {
         description,
@@ -43,12 +78,12 @@ describe("RuntimeEventProjector — tool rendering", () => {
         options: [{ accessToken: "private-token", headers: { Authorization: "private-header" } }],
         value: "\u001b[31mvisible\u001b[0m Bearer abcdefghijklmnop",
       }, timestamp: 1 });
+      projector.apply({ type: "tool-result", toolUseId: "new", outcome: "ok", content: [{ type: "text", text: "Found one" }], source: "render", timestamp: 2 });
       const [row] = projector.getBlocks();
       if (row?.kind !== "tool") throw new Error("Expected an ordinary row");
       expect(row.presentation.detail.length).toBeLessThan(500);
-      expect(row.invocationBody?.content).toContain(description);
-      expect(row.invocationBody?.content).toContain("visible");
-      expect(row.invocationBody?.content).toContain("[redacted secret]");
+      expect(row.invocationBody).toBeUndefined();
+      expect(row.content).toBe("Found one");
       expect(JSON.stringify(row)).not.toMatch(/private-|abcdefghijklmnop|31m/);
     });
 
@@ -78,9 +113,10 @@ describe("RuntimeEventProjector — tool rendering", () => {
         projector.apply({ type: "tool-result", toolUseId, outcome: "ok", content: [{ type: "text", text: "Delivered" }], source: "render", timestamp: 1003 });
       }
       expect(projector.getBlocks()).toMatchObject([
-        { id: "whole", status: "completed", content: "Delivered" },
-        { id: "streamed", status: "completed", content: "Delivered" },
+        { id: "whole", status: "completed", invocationBody: { content: "done" } },
+        { id: "streamed", status: "completed", invocationBody: { content: "done" } },
       ]);
+      for (const row of projector.getBlocks()) expect(row).not.toHaveProperty("content");
     });
 
     it("does not render current process management calls or results", () => {

@@ -16,7 +16,6 @@ export const experimentDisplays: readonly ToolDisplay[] = [
     action: "shell_exec",
     displayName: "Run Experiment",
     isOptimistic: false,
-    preservesResultContent: true,
     getDetail: () => null,
   },
   {

@@ -574,10 +574,11 @@ describe("ToolRunBlock", () => {
     expect(expanded).toContain("… ▾")
     const failed = row("linear.save_issue", {}, "error", {
       presentation: entry.presentation, runCategoryOverride: "execute", errorMessage: "Save failed",
-      invocationBody: { content: "Full description", filetype: "text", presentation: "disclosure" }, content: "Field missing",
+      content: "Field missing",
     })
     const error = await renderToolRun(toolRun([failed], "completed"), 1)
-    expect(error).toMatch(/Save failed[\s\S]+Input[\s\S]+Full description[\s\S]+Output[\s\S]+Field missing/)
+    expect(error).toMatch(/Save failed[\s\S]+Field missing/)
+    expect(error).not.toMatch(/Input|Output/)
   })
 
   it("renders a compact Papercut child and reveals its exact observation", async () => {

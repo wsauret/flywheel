@@ -101,8 +101,10 @@ interface ToolDisplayBase {
   /** The session a call addresses, which its row names. The transcript
    *  projection names the row by that session's current display name. */
   targetSession?: (input: ToolInput) => string | undefined;
-  /** Invocation input rendered either inline or only after row disclosure. */
+  /** Authored text that stands in place of a successful save or delivery receipt. */
   invocationBody?: (input: ToolInput) => { content: string; filetype: string; presentation?: "disclosure" } | undefined;
+  /** Unwrap a structured result into the text a person can check. */
+  formatResult?: (text: string) => string;
   streamingInput?: ToolStreamingInput;
   /** Override the ordinary result body for a specialized presentation. */
   preservesResultContent?: boolean;

@@ -28,7 +28,6 @@ function webDetail(input: ToolInput): string | null {
 export const webDisplay: ToolDisplay = {
   name: "web",
   action: "search",
-  preservesResultContent: true,
   displayName: "Web",
   isOptimistic: false,
   getDetail: webDetail,
