@@ -1,0 +1,36 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 127,143
+src/infra/substrate/output/tools/displays/handoff.ts
+  h_4b47e9e4a8b456 14-15
+src/infra/substrate/output/tools/tool-row-header.ts
+  h_4b47e9e4a8b456 6
+src/protocol/client/chat/transcript/tool-run-category.ts
+  h_4b47e9e4a8b456 31,35
+tests/unit/infra/substrate/output/tools/tool-contracts-registry.test.ts
+  h_4b47e9e4a8b456 173-174
+tests/unit/protocol/client/chat/transcript/tool-run-category.test.ts
+  h_4b47e9e4a8b456 6,11,22,28
+tests/unit/protocol/client/chat/transcript/transcript-model.test.ts
+  h_4b47e9e4a8b456 139-146
+tests/unit/tui/transcript/output-blocks/tools/tool-entry-execution-output.test.ts
+  h_4b47e9e4a8b456 2,5-7,26-49
+tests/unit/tui/transcript/output-blocks/tools/tool-run-block.test.ts
+  h_4b47e9e4a8b456 219,233-234,237,242,248,253
+webview/src/app/transcript/blocks/blocks.tsx
+  h_4b47e9e4a8b456 383-384
+webview/src/app/transcript/blocks/tools/tool-group-render.test.ts
+  h_4b47e9e4a8b456 34-51
+webview/src/styles/blocks.css
+  h_4b47e9e4a8b456 318-320,329
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "5dcd263d2fa2dfe4e7e6cd32872bdd55b7228ac6",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
