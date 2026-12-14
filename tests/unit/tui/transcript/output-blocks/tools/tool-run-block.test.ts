@@ -305,12 +305,12 @@ describe("ToolRunBlock", () => {
     }
   })
 
-  it("previews four compact rows, then reveals the earlier managed command and keeps the choice when it stops", async () => {
+  for (const mode of ["preview", "all", "output"]) it(`settles a four-row preview with ${mode} showing`, async () => {
     const first = exec("watch tests", { id: "watch", watchCommand: { processId: "p", lineCount: 0 } })
     let labelReads = 0
     const children = [first, exec("echo one"), ...["a.ts", "b.ts"].map(path => ({
       ...read(path), get linkUri() { labelReads++; return `file://${CWD}/${path}` },
-    })), exec("echo two"), exec("echo three")]
+    })), exec("echo two"), exec("echo three", { content: "third result" })]
     const [processorHeld, setProcessorHeld] = createSignal(new Set<string>())
     const [managed, setManaged] = createSignal(new Set(["watch"]))
     const stopped: string[] = []
@@ -324,7 +324,7 @@ describe("ToolRunBlock", () => {
     try {
       await result.renderOnce()
       const lines = () => result.captureCharFrame().trimEnd().split("\n").map(line => line.trim())
-      const preview = ["├ Bash echo one", "├ Read a.ts, b.ts", "├ Bash echo two", "└ Bash echo three", "Show all"]
+      const preview = ["├ Bash echo one", "├ Read a.ts, b.ts", "├ Bash echo two", "└ Bash echo three ▸", "Show all"]
       expect(lines().slice(1)).toEqual(preview)
       expect(lines()[0]).toContain("Ran 4 commands, used 2 tools ▾")
       expect(spanContaining(result.captureSpans(), "Show all")?.fg.equals(theme.textMuted)).toBe(true)
@@ -334,7 +334,8 @@ describe("ToolRunBlock", () => {
       result.renderer.clearSelection()
       await result.renderOnce()
       expect(lines().at(-1)).toBe("Show all")
-      await click(8, 5)
+      if (mode === "output") await click(8, 4)
+      await click(8, lines().length - 1)
       labelReads = 0
       setProcessorHeld(new Set(["watch"]))
       await result.renderOnce()
@@ -346,15 +347,20 @@ describe("ToolRunBlock", () => {
       expect(stop).toBeGreaterThan(0)
       await click(stop, 1)
       expect(stopped).toEqual(["watch"])
-      await click(65, 2)
-      expect(lines().slice(1)).toEqual(preview)
+      if (mode !== "all") await click(65, 2)
+      if (mode === "preview") expect(lines().slice(1)).toEqual(preview)
       setManaged(new Set<string>())
       await result.renderOnce()
+      if (mode === "preview") {
+        expect(lines()).toEqual(["• Ran 4 commands, used 2 tools ▸"])
+        await click(8, 0)
+      }
       const settled = lines()
       expect(settled[0]).toBe("• Ran 4 commands, used 2 tools ▾")
       expect(settled[1]).toContain("Watch watch tests")
       expect(settled.join(" ")).not.toMatch(/stop|Show all|Show preview/)
-      expect(settled).toHaveLength(7)
+      expect(settled).toHaveLength(mode === "output" ? 8 : 7)
+      if (mode === "output") expect(settled.at(-1)).toBe("third result")
       const count = spanContaining(result.captureSpans(), "Ran 4 commands")
       expect(count?.fg.equals(theme.textMuted)).toBe(true)
       expect(count!.attributes & (TextAttributes.DIM | TextAttributes.BOLD | TextAttributes.BLINK)).toBe(0)
@@ -392,11 +398,7 @@ describe("ToolRunBlock", () => {
     ]))
     // One-line rows of every kind stay compact, with no spacer line between them.
     expect(frame.split("\n").slice(0, 5).map((line) => line.trim())).toEqual([
-      "• Ran a command, used 2 tools ▾",
-      "├ Read a.ts",
-      "├ Search \"a\" in src",
-      "└ Bash bun run build",
-      "",
+      "• Ran a command, used 2 tools ▾", "├ Read a.ts", "├ Search \"a\" in src", "└ Bash bun run build", "",
     ])
   })
 
@@ -410,13 +412,7 @@ describe("ToolRunBlock", () => {
       expect(closed[2]?.trim()).toBe(`├ ${header} ▸`)
       const frame = await renderToolRun(block, 2)
       expect(frame.split("\n").slice(0, 7).map((line) => line.trim())).toEqual([
-        "• Ran 3 commands ▾",
-        "├ Bash echo one",
-        `├ ${header} ▾`,
-        "│ two out",
-        "│",
-        "└ Bash echo three",
-        "",
+        "• Ran 3 commands ▾", "├ Bash echo one", `├ ${header} ▾`, "│ two out", "│", "└ Bash echo three", "",
       ])
     })
   }
@@ -507,6 +503,8 @@ describe("ToolRunBlock", () => {
       setRun(toolRunOf([first, second, reply]))
       expect(await frame()).toContain("stop")
       setManaged(new Set<string>())
+      expect(await frame()).toBe("• Ran 2 commands ▸")
+      await result.mockMouse.click(8, 0)
       const settled = (await frame()).split("\n")[2]!
       expect(settled).toContain("└ Bash bun run test:perf")
       expect(settled.indexOf("Bash")).toBe(active.indexOf("Bash"))

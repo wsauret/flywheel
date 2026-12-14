@@ -14,14 +14,15 @@ import type { ToolGroupChoice } from "../../../protocol/client/chat/transcript/t
 export interface BlockDisclosureChannel {
   /** The stored disclosure override, or undefined when never written. */
   readonly disclosure: (key: string) => boolean | undefined
-  readonly setDisclosure: (key: string, expanded: boolean) => void
+  /** Pass undefined to remove the override and restore the block's default. */
+  readonly setDisclosure: (key: string, expanded: boolean | undefined) => void
 }
 
 /** The existing run key controls visibility. Without a preview facet, a saved open means all calls. */
-export function setToolRunChoice(channel: BlockDisclosureChannel, key: string, choice: ToolGroupChoice): void {
+export function setToolRunChoice(channel: BlockDisclosureChannel, key: string, choice: ToolGroupChoice | undefined): void {
   batch(() => {
-    channel.setDisclosure(key, choice !== false)
-    channel.setDisclosure(`${key}#preview`, choice === "preview")
+    channel.setDisclosure(key, choice === "preview" ? true : choice)
+    channel.setDisclosure(`${key}#preview`, choice === "preview" ? true : undefined)
   })
 }
 
@@ -31,7 +32,7 @@ export function setToolRunChoice(channel: BlockDisclosureChannel, key: string, c
  *  keeps disclosure from leaking across mounts. */
 export function createBlockDisclosureChannel(): BlockDisclosureChannel {
   const [state, setState] = createStore<{ [key: string]: boolean }>({})
-  return { disclosure: (key) => state[key], setDisclosure: (key, expanded) => setState(key, expanded) }
+  return { disclosure: (key) => state[key], setDisclosure: (key, expanded) => setState({ [key]: expanded }) }
 }
 
 const fileKeys = new WeakMap<BlockDisclosureChannel["setDisclosure"], Map<string, string>>()

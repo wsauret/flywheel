@@ -235,6 +235,32 @@ describe("tool groups", () => {
     })
   }
 
+  for (const mode of ["preview", "all", "output"]) test(`the group settles with ${mode} showing`, () => {
+    const calls = ["a", "b", "c", "d", "e"].map(id => ({ ...bash(id), content: "command output" }))
+    const mounted = mountToolGroup(calls)
+    try {
+      const header = mounted.header()
+      if (mode === "output") {
+        const click = mounted.details()[0]?.closest(".disclosure")?.properties.onClick
+        assert.ok(typeof click === "function")
+        click()
+      }
+      const toggleLength = mounted.elements().find(node => node.textContent === "Show all" && node.tag === "button")?.properties.onClick
+      assert.ok(typeof toggleLength === "function")
+      toggleLength()
+      if (mode !== "all") toggleLength()
+      assert.equal(mounted.details().length, mode === "all" ? 5 : 4)
+      if (mode === "preview") {
+        const saved = mounted.reading()
+        assert.deepEqual([...(saved?.open ?? []), ...(saved?.closed ?? [])], [])
+      }
+      mounted.publish({ blocks: [...calls, boundary] })
+      assert.equal(mounted.header(), header)
+      assert.equal(mounted.details().length, mode === "preview" ? 0 : 5)
+      if (mode === "output") assert.equal(mounted.details()[1]?.closest(".disclosure")?.properties["aria-expanded"], true)
+    } finally { mounted.dispose() }
+  })
+
   test("a background command outside the preview delays automatic closure until it stops", () => {
     const launch = { ...bash("build"), background: true }
     const rest = ["a", "b", "c", "d", "e"].map(id => bash(id))

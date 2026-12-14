@@ -644,7 +644,7 @@ export function createOutputTranscriptCache(deps: {
       },
       setDisclosure: (key, expanded) => {
         const id = sessionId()
-        if (id) setDisclosed(childStateKey(id, key), expanded)
+        if (id) setDisclosed({ [childStateKey(id, key)]: expanded })
       },
       disclosure: (key) => {
         const id = sessionId()

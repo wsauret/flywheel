@@ -51,8 +51,15 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
   const visibleTools = createMemo(() => rows().map(toolRunRow))
   const open = () => view().mode !== "collapsed"
   const preview = () => view().mode === "preview"
-  const headerToggle = useHeaderToggle(() => props.block.children.length > 0, () => setToolRunChoice(disclosure, key(), open() ? false : "preview"))
-  const bodyToggle = useBodyToggle(() => view().canToggle, () => setToolRunChoice(disclosure, key(), preview() ? true : "preview"))
+  const restorePreview = () => {
+    const pinned = props.block.children.some(child => disclosure.disclosure(toolRowBody(child, {}).key))
+    setToolRunChoice(disclosure, key(), pinned ? "preview" : undefined)
+  }
+  const headerToggle = useHeaderToggle(() => props.block.children.length > 0, () => {
+    if (!open() && view().canPreview) return restorePreview()
+    setToolRunChoice(disclosure, key(), !open())
+  })
+  const bodyToggle = useBodyToggle(() => view().canToggle, () => preview() ? setToolRunChoice(disclosure, key(), true) : restorePreview())
   const tally = createMemo(() => view().tally)
   const scriptInterrupted = () => props.block.status === "paused" && tally().interrupted === 0
   const headerContent = createMemo(() => {

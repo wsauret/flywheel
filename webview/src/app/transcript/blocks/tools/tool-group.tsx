@@ -53,7 +53,18 @@ export function ToolGroupBlock(props: {
   const open = () => view().mode !== "collapsed"
   // Even a preview that fits can hide individual read disclosures.
   const canToggle = createMemo(() => view().canToggle || (view().canPreview && view().rows.some(compactRead)))
-  const toggleLength = () => setGroupChoice(props.disclosure, props.sessionId, choiceKey(), preview() ? true : "preview")
+  const memberKey = (member: ToolGroup["members"][number]) =>
+    member.kind === "system" && member.watch ? `watch:${member.id}` : blockIdentity(member)
+  const restorePreview = () => batch(() => {
+    const keys = props.group.members.map(memberKey)
+    const pinned = keys.some(key => props.disclosure.state(props.sessionId, key)().open)
+    // A closed child would otherwise trigger the fallback for pre-group choices.
+    if (!pinned) {
+      for (const key of keys) props.disclosure.setOpen(props.sessionId, key, undefined)
+    }
+    setGroupChoice(props.disclosure, props.sessionId, choiceKey(), pinned ? "preview" : undefined)
+  })
+  const toggleLength = () => preview() ? setGroupChoice(props.disclosure, props.sessionId, choiceKey(), true) : restorePreview()
   // The transcript anchors the reader on clicks of a disclosure control.
   let lengthButton!: HTMLButtonElement
   const bodyClick = previewClick(canToggle, () => lengthButton.click())
@@ -67,10 +78,10 @@ export function ToolGroupBlock(props: {
   const toggle = () => {
     if (empty()) return
     batch(() => {
-      if (!open()) return setGroupChoice(props.disclosure, props.sessionId, choiceKey(), "preview")
+      if (!open()) return view().canPreview ? restorePreview() : setGroupChoice(props.disclosure, props.sessionId, choiceKey(), true)
       setGroupChoice(props.disclosure, props.sessionId, choiceKey(), false)
       for (const member of props.group.members) {
-        const key = member.kind === "system" && member.watch ? `watch:${member.id}` : blockIdentity(member)
+        const key = memberKey(member)
         if (props.disclosure.state(props.sessionId, key)().open) props.disclosure.setOpen(props.sessionId, key, false)
       }
     })

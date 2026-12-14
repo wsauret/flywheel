@@ -15,7 +15,8 @@ interface BlockDisclosureState {
  *  starts open, a growing group previews its calls and a tool starts closed. */
 export interface BlockDisclosure {
   state(sessionId: string, blockId: string): Accessor<BlockDisclosureState>
-  setOpen(sessionId: string, blockId: string, open: boolean): void
+  /** Pass undefined to restore the default and omit the key on reload. */
+  setOpen(sessionId: string, blockId: string, open: boolean | undefined): void
   /** The first of `keys` that holds a person's choice in a session. It reads
    *  only keys a choice or a render already named, so it creates nothing. */
   chosenKey(sessionId: string, keys: Iterable<string>): string | undefined
@@ -29,13 +30,10 @@ export interface BlockDisclosure {
 const initialState: BlockDisclosureState = { open: false, chosen: false }
 
 /** Older open choices have no preview facet and still reveal every call. */
-export function setGroupChoice(disclosure: BlockDisclosure, session: string, key: string, choice: ToolGroupChoice): void {
+export function setGroupChoice(disclosure: BlockDisclosure, session: string, key: string, choice: ToolGroupChoice | undefined): void {
   batch(() => {
-    const saved = disclosure.state(session, key)()
-    const open = choice !== false
-    if (!saved.chosen || saved.open !== open) disclosure.setOpen(session, key, open)
-    const preview = choice === "preview"
-    if (disclosure.state(session, `${key}#preview`)().open !== preview) disclosure.setOpen(session, `${key}#preview`, preview)
+    disclosure.setOpen(session, key, choice === "preview" ? true : choice)
+    disclosure.setOpen(session, `${key}#preview`, choice === "preview" ? true : undefined)
   })
 }
 
@@ -82,7 +80,10 @@ export function createBlockDisclosure(): BlockDisclosure {
     },
     state: (sessionId, blockId) => entry(sessionId, blockId)[0],
     setOpen: (sessionId, blockId, open) => {
-      entry(sessionId, blockId)[1]({ open, chosen: true })
+      entry(sessionId, blockId)[1](state => {
+        if (open === undefined) return initialState
+        return state.chosen && state.open === open ? state : { open, chosen: true }
+      })
     },
     chosenKey: (sessionId, keys) => {
       for (const key of keys) {

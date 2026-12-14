@@ -128,7 +128,7 @@ On every client, consecutive reads, listings, searches, shell commands, benchmar
 
 ## PI-INTERACTION-200: Tool groups collapse from their heading
 
-While a group can grow or has work running, its heading opens the newest four compact rows or closes the group. Clicking its body switches between preview and all calls. A muted control follows lists over four compact rows. Untouched groups collapse when finished. An open finished group shows all calls without a preview control. Manual visibility choices survive updates. Closed groups keep their live marker during work. Nested controls act independently. Searches and jumps reveal the target call. On the web, calls start closed. Closing the group closes its calls.
+While a group can grow or has work running, its heading opens the newest four compact rows or closes the group. Clicking its body switches between preview and all calls. A muted control follows lists over four compact rows. A previewing group collapses when finished unless the person opened a call in it. A group shown in full or closed stays that way. An open finished group shows all calls without a preview control. Closed groups keep their live marker during work. Nested controls act independently. Searches and jumps reveal the target call. Closing the group closes its calls.
 
 ## PI-INTERACTION-201: Terminal tool rows stay compact
 

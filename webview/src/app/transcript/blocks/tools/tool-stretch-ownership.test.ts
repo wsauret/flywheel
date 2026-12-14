@@ -10,9 +10,8 @@ const call = (id: string, status: "streaming" | "completed"): FrontendToolEntry 
 })
 const boundary: FrontendOutputBlock = { kind: "text", id: "boundary", timestamp: 2000, content: "Next step" }
 
-function childButtons(mounted: ReturnType<typeof mountToolGroup>) {
-  return mounted.elements().filter(node => node.tag === "button" && node.parent?.properties.class === "tool-head" && node !== mounted.header() && node.properties["aria-expanded"] !== undefined)
-}
+const childButtons = (mounted: ReturnType<typeof mountToolGroup>) =>
+  mounted.elements().filter(node => node.tag === "button" && node.parent?.properties.class === "tool-head" && node !== mounted.header() && node.properties["aria-expanded"] !== undefined)
 
 function toggleChild(mounted: ReturnType<typeof mountToolGroup>, index = 0) {
   const click = childButtons(mounted)[index]?.properties.onClick
@@ -20,9 +19,8 @@ function toggleChild(mounted: ReturnType<typeof mountToolGroup>, index = 0) {
   click()
 }
 
-function lengthButton(mounted: ReturnType<typeof mountToolGroup>) {
-  return mounted.elements().find(node => node.tag === "button" && node.parent?.closest(".group-body") === node.parent)
-}
+const lengthButton = (mounted: ReturnType<typeof mountToolGroup>) =>
+  mounted.elements().find(node => node.tag === "button" && node.parent?.closest(".group-body") === node.parent)
 
 function toggleLength(mounted: ReturnType<typeof mountToolGroup>) {
   const click = lengthButton(mounted)?.properties.onClick
@@ -319,6 +317,8 @@ test("the body switches preview length, the heading hides the group and a jump r
     mounted.toggle()
     assert.equal(mounted.details().length, 4)
     mounted.publish({ blocks: [...grown, boundary] })
+    assert.equal(mounted.details().length, 0)
+    mounted.toggle()
     assert.equal(mounted.details().length, 6)
     assert.equal(lengthButton(mounted), undefined)
     const restored = mountToolGroup([...grown, boundary], mounted.reading())
