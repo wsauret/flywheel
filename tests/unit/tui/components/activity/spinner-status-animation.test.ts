@@ -11,7 +11,7 @@ import {
 } from "../../../../../src/tui/components/activity/spinner-status-animation.js"
 import type { AnimationState } from "../../../../../src/tui/components/activity/spinner-status-model.js"
 
-it("rotates three dots in the middle two Braille rows within one cell every 800 ms", async () => {
+it("rotates three dots in the middle two Braille rows within one cell every 400 ms", async () => {
   jest.useFakeTimers()
   try {
     const result = await testRender(() => createComponent(TickPoolProvider, {
@@ -19,8 +19,8 @@ it("rotates three dots in the middle two Braille rows within one cell every 800 
     }), { width: 2, height: 1 })
     try {
       const frames = []
-      for (let elapsed = 0; elapsed <= 800; elapsed += 200) {
-        if (elapsed) jest.advanceTimersByTime(200)
+      for (let elapsed = 0; elapsed <= 400; elapsed += 100) {
+        if (elapsed) jest.advanceTimersByTime(100)
         await result.renderOnce()
         const frame = result.captureCharFrame().trim()
         expect(Bun.stringWidth(frame)).toBe(1)

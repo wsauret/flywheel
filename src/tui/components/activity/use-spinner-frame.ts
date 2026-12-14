@@ -3,7 +3,7 @@ import { useTickPool } from "../../context/tick-pool-context.js"
 
 // Rotate through Braille dots 2, 3, 5 and 6 to stay on the middle two rows.
 export const SPINNER_FRAMES = ["⠖", "⠲", "⠴", "⠦"]
-const SPINNER_INTERVAL = 200
+const SPINNER_INTERVAL = 100
 
 export function useSpinnerFrame(isActive: Accessor<boolean>): Accessor<string> {
   const pool = useTickPool()
