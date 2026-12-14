@@ -3,7 +3,7 @@ import type { RuntimePosition } from "../runtime/runtime-ui-protocol-types.js"
 type BuiltInCommandId = string
 
 /** The client surfaces the kernel's own commands open. Each client maps
- *  every one to its own place, or states that it has none; a module's
+ *  every one to its own place; a module's
  *  surfaces are named in that module's protocol home. A surface receives the
  *  command's argument text.
  *
@@ -17,6 +17,11 @@ type BuiltInCommandId = string
  *  - `keyboard-shortcuts`: Keyboard shortcuts.
  *  - `commands`: the full command list.
  *  - `new-chat`: a new chat, brought to the front.
+ *  - `clear`: a fresh chat, without deleting history.
+ *  - `theme`: theme selection.
+ *  - `font`: terminal font status, installation, and tip controls.
+ *  - `restart`: restart the service through this client's host.
+ *  - `exit`: detach this client without ending the session.
  *  - `sessions`: Sessions.
  *  - `resume`: the chat in front, continued from where it stopped.
  *  - `attach-files`: this computer's file chooser, which attaches to the prompt.
@@ -26,6 +31,7 @@ type BuiltInCommandId = string
 export type KernelSurface =
   | "background" | "models" | "provider-models" | "settings" | "auth-profiles" | "status" | "keyboard-shortcuts" | "commands"
   | "new-chat" | "sessions" | "resume" | "attach-files" | "find" | "close-chat"
+  | "theme" | "font" | "clear" | "restart" | "exit"
 
 /** A place inside a surface that a command opens at. */
 export type SurfacePlace = "authentication"

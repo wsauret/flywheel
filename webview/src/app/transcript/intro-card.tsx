@@ -3,11 +3,12 @@ import { Key } from "@solid-primitives/keyed"
 import { cardProfileName } from "../../../../src/protocol/client/chat/new-chat-card.js"
 
 import { pageDomainReader } from "../../client/domains/module-domain-views.js"
+import { actionKey } from "../../client/action-key.js"
 import { formatRuntimeIdentity } from "../../../../src/protocol/client/runtime/runtime-identity.js"
 import { moduleRows } from "../../../../src/protocol/modules.js"
 import type { ModuleRow } from "../../../../src/protocol/protocol-module.js"
 import { useClient } from "../client-context.js"
-import { Mark } from "../controls/icons.js"
+import { Icon, ICONS, Mark } from "../controls/icons.js"
 import "../../styles/intro-card.css"
 
 /** The blank transcript's card: what this session is set up with.
@@ -56,6 +57,47 @@ function IntroModuleRow(props: { readonly row: ModuleRow; readonly onCommand: (i
 
 export function IntroCard() {
   const client = useClient()
+  const notice = () => client.state().update?.releaseNotice
+  const key = () => actionKey("dismiss-notice", "release", notice()?.version)
+  const dismiss = () => {
+    const current = notice()
+    if (!current) return
+    return client.actions.run(key(), async () => {
+      // The panel settings omit the account's release acknowledgement.
+      const { config } = await client.connection.query({ type: "configSnapshot" })
+      if (notice()?.version !== current.version) return
+      const acknowledged = config.values.acknowledgedReleaseVersion
+      const result = await client.connection.dispatch({
+        type: "config.mutate",
+        setting: {
+          id: "acknowledgedReleaseVersion",
+          expected: acknowledged === undefined ? { kind: "absent" } : { kind: "value", value: acknowledged },
+          desired: current.version,
+        },
+      })
+      if ("message" in result) client.report("warning", `Update notice dismissal failed: ${result.message}`)
+    })
+  }
+  return (
+    <div class="intro">
+      <IntroFacts />
+      <Show when={notice()}>{release => (
+        <div class="intro-release">
+          <div>
+            <strong>{release().message}</strong>
+            <button class="link" title={release().url} onClick={() => client.actions.openExternal(release().url)}>Release notes</button>
+          </div>
+          <button class="ghost" title="Dismiss release notice" aria-label="Dismiss release notice" aria-busy={client.actions.working(key()) || undefined} onClick={dismiss}>
+            <Icon path={ICONS.close} size={13} />
+          </button>
+        </div>
+      )}</Show>
+    </div>
+  )
+}
+
+function IntroFacts() {
+  const client = useClient()
   const settings = () => client.state().settings
   const project = () => {
     const root = client.state().executionCwd ?? client.state().projectRoot
@@ -69,7 +111,7 @@ export function IntroCard() {
   }
   const rows = () => moduleRows("intro", pageDomainReader(client.state), client.state().settings?.moduleIds)
   return (
-    <div class="intro">
+    <div class="intro-card">
       <div class="intro-head">
         <Mark class="intro-mark" />
         <span class="intro-name">Flywheel</span>

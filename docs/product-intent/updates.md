@@ -14,6 +14,10 @@ On a Mac, Flywheel asks for access to a protected folder such as Documents at mo
 
 Installing a newer release keeps every saved login, model selection, model preference, and saved provider catalog working without user action, and never asks the person to repair a file by hand. When Flywheel meets saved state in a shape it does not know, it keeps that state as it is and says so; it never treats that state as empty.
 
+## PI-UPDATES-031: An update keeps model preferences usable in running builds
+
+When a build needs a new format for model preferences, it starts with the profile's saved choices. A running build that uses the earlier format can still send requests and change its choices. Later changes apply only to builds that share the same preference store. If Flywheel cannot read the preferences, it names the local problem and how to resolve it without attributing the failure to a provider.
+
 ## PI-UPDATES-004: Clients and running work move to the new release
 
 After Flywheel activates an update, connected clients reconnect to the new release on their own and running work continues there (PI-REMOTE-012, PI-REMOTE-019, PI-REMOTE-020), including shell commands that are still running. No running work delays the switch. When an update or a restart replaces the service, a shell command still in the foreground moves to the background as a Detach does, and its row then offers Stop in place of Detach. The terminal returns to the same open tabs and foreground session after activation.
@@ -58,9 +62,9 @@ A running source run never moves to newer source by itself. An edit to the check
 
 Flywheel publishes no release that an installation it still serves would refuse, and an installation from the first integrity-only release on updates itself to every later release. A v0.0.x installation, and a v0.1.0 installation whose link is too slow for its download limit or that GitHub redirects outside its release hosts, updates only by a reinstall.
 
-## PI-UPDATES-012: The terminal announces a newly installed release
+## PI-UPDATES-012: Every client announces a newly installed release
 
-After Flywheel updates to a newer release, the terminal shows a notice under the welcome card. It names the release that now runs, counts the features, fixes, and other changes that the release notes list since the release the person last dismissed, and links to those release notes. The notice stays until the person dismisses it. A fresh installation, a source run, and a return to an older release show no notice. When the release notes cannot be read, the notice still names the release and the link.
+After Flywheel updates to a newer release, every client shows a notice under the welcome card. It names the release that now runs, counts the features, fixes, and other changes that the release notes list since the release the person last dismissed, and links to those release notes. The notice stays until the person dismisses it. A fresh installation, a source run, and a return to an older release show no notice. When the release notes cannot be read, the notice still names the release and the link.
 
 ## PI-UPDATES-013: The installers put the command on the PATH
 

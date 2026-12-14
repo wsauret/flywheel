@@ -8,7 +8,7 @@ import { buildCommandCatalog, publishedCommands } from "../../../../../helpers/c
 
 const TEST_COMMANDS = commandSpecs(buildCommandDefinitions(
   (binding) => binding === "new" ? "ctrl+n" : "ctrl+b",
-  [{ id: "bg", title: "Background work", description: "Show the work this chat runs in the background", aliases: ["tasks"] }, { id: "new", title: "New chat", description: "Start a new chat session", aliases: [] }],
+  publishedCommands().filter(command => command.id !== "help"),
 ))
 
 function createPalette(onActivate: (slashText: string) => void = () => {}, commands = TEST_COMMANDS) {
@@ -143,7 +143,7 @@ describe("useCommandPalette", () => {
     })
   })
 
-  it("does not show /help in the palette options", () => {
+  it("does not show /help when omitted from the published roster", () => {
     createRoot((dispose) => {
       const { palette } = createPalette()
       palette.openCommandPalette()

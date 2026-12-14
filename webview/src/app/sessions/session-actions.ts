@@ -38,6 +38,7 @@ export function useSessionActions(): SessionListActions {
   const writeClipboardText = client.host.capabilities.writeClipboardText
   const titleOf = (sessionId: string) => summaryOf(client.state(), sessionId)?.title ?? sessionId
   return {
+    places: client.residents.places,
     onSelect: (sessionId) => {
       // A listed row's title is already the destination's name, so the pane
       // names it from the catalog without a label.

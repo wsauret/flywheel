@@ -2,6 +2,8 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import { createRuntimeSession } from "../session/session.js"
+import { createClientActions } from "../actions.js"
+import { navigationConnection } from "../session/navigation/session-navigation-fixture.js"
 import type { FrontendMutation, SessionCatalogRow } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
 import type { CommandOutcome } from "../../../../src/protocol/commands/command-catalog-protocol-types.js"
@@ -67,6 +69,7 @@ function forkConnection(rows: readonly SessionCatalogRow[], forkResult: CommandO
       },
       "session.activate": () => ({ ok: true }),
       "command.invoke": () => forkResult,
+      "command_usage.record": () => ({ ok: true }),
     },
     onDispatch: (command) => {
       dispatched.push(command)
@@ -92,7 +95,7 @@ test("a built-in invokes through the runtime with the rendered revision and open
   session.dispose()
 })
 
-test("a built-in without a selected session opens a chat first and runs in it", async () => {
+test("a built-in runs in an explicitly opened new chat", async () => {
   const connection = forkConnection([], { kind: "none" })
   const session = createRuntimeSession({ connection })
   await settle()
@@ -103,6 +106,39 @@ test("a built-in without a selected session opens a chat first and runs in it", 
   assert.deepEqual(connection.dispatched, [{ type: "chat.open", sessionId: assertNamedOpen(connection.dispatched[0]) }, { type: "session.activate", sessionId: "opened" }, { type: "command.invoke", id: "fork", revision: 3, sessionId: "opened" }])
   assert.equal(session.sessionId, "opened")
   session.dispose()
+})
+
+test("a runtime command without a chat keeps the argument, joins aliases and returns each refused draft", async () => {
+  const connection = forkConnection([], { kind: "unavailable", message: "Open a chat first" })
+  const session = createRuntimeSession({ connection })
+  const reports: string[] = []
+  const actions = createClientActions({ connection, session, capabilities: {}, report: (_, message) => reports.push(message), captureSurfaceOpener: () => () => {} })
+  try {
+    await settle()
+    const drafts: string[] = []
+    actions.invokeCommand("BrAnCh", "Keep Case", () => drafts.push("alias"))
+    actions.invokeCommand("fork", "Keep Case", () => drafts.push("id"))
+    assert.equal(actions.commandWorking(undefined, "fork", "Keep Case"), true)
+    await settle()
+    assert.deepEqual(connection.dispatched, [
+      { type: "command_usage.record", name: "branch" },
+      { type: "command.invoke", id: "fork", revision: 3, argument: "Keep Case" },
+    ])
+    assert.deepEqual(reports, ["Open a chat first"])
+    assert.deepEqual(drafts, ["alias", "id"])
+    assert.equal(session.sessionId, undefined)
+  } finally { actions.dispose(); session.dispose() }
+})
+
+test("runtime commands refuse an agent target before dispatch", async () => {
+  const runtime = navigationConnection({})
+  const session = createRuntimeSession({ connection: runtime.connection })
+  try {
+    await settle()
+    await session.select("child")
+    assert.deepEqual(await session.invokeCommand("child", "review"), { kind: "unavailable", message: "/review works in a chat, not in this subagent" })
+    assert.equal(runtime.dispatched.some(command => command.type === "command.invoke"), false)
+  } finally { session.dispose() }
 })
 
 test("a refused outcome retains the source and opens no destination", async () => {
@@ -131,13 +167,15 @@ test("a stale outcome re-reads the catalog", async () => {
   session.dispose()
 })
 
-test("a skill id or any name outside the built-in roster answers the unknown-command notice and reaches no runtime", async () => {
+test("unpublished commands stay local and distinguish unknown tokens from disabled modules", async () => {
   const source = chatRow("source", "Source")
   const connection = forkConnection([source], { kind: "none" })
   const session = createRuntimeSession({ connection })
   await settle()
 
   assert.deepEqual(await session.invokeCommand("source", "ship", "carefully"), { kind: "unavailable", message: UNKNOWN_COMMAND_NOTICE })
+  session.commands.accept({ revision: 4, builtInCommands: [], offCommands: [{ id: "review", aliases: ["probe"], modules: ["Learning"] }] })
+  assert.deepEqual(await session.invokeCommand("source", "probe"), { kind: "unavailable", message: '"/probe" needs the Learning module, which is off. Turn it on in Settings.' })
 
   assert.deepEqual(connection.dispatched, [{ type: "session.activate", sessionId: "source" }])
   session.dispose()

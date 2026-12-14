@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
 import { offeredControls, summaryOf } from "../../client/session/view-state.js"
@@ -6,9 +6,11 @@ import { actionKey, controlActionKey } from "../../client/action-key.js"
 import { useClient } from "../client-context.js"
 import { childCancelRequest } from "../controls/child-cancel.js"
 import { createCommandPanel } from "./menus/command-panel.js"
+import { CommandsSheet } from "../sheets/commands/commands-sheet.js"
 import { commandRefusal } from "../sheets/commands/surfaces.js"
 import { insertMention, mentionAt } from "../../../../src/protocol/client/chat/mention.js"
 import { offCommandRefusal } from "../../../../src/protocol/client/commands/off-command.js"
+import { parseSlashCommand, retiredWorkflowCommandRefusal } from "../../../../src/protocol/commands/slash-command.js"
 import { UNKNOWN_COMMAND_NOTICE, type SettledSlashRoute } from "../../../../src/protocol/client/commands/slash-route.js"
 import type { SlashOwner } from "../../client/actions.js"
 import { sessionControls, subagentOutcomeNotice } from "../../../../src/protocol/client/work/session-controls.js"
@@ -27,27 +29,21 @@ import { sessionServingSelection, type RoleAssignmentView } from "../../../../sr
 import type { ActiveModel } from "../../client/session/residents/active-model.js"
 import type { SessionRow } from "../../../../src/protocol/runtime/app-service-types.js"
 import "../../styles/composer.css"
-import { ComposerCheckpointSchema, type ComposerCheckpoint } from "../../client/input/input-reload-checkpoint.js"
+import { ComposerCheckpointSchema, type ComposerCheckpointSource } from "../../client/input/input-reload-checkpoint.js"
 import { Schema } from "effect"
 import { createComposerSessionDrafts } from "./drafts/composer-session-drafts.js"
-import { browseHistory, draftOf, sentMessages, type ComposerText } from "./composer-history.js"
+import { atHistoryEdge, browseHistory, createProjectHistory, draftOf, focusRecalled, historyRows, sentMessages, type ComposerText } from "./composer-history.js"
 
-/** A slash command with its token in catalog case and its arguments as typed. */
-interface SlashCommand {
-  readonly name: string
-  readonly args: string
-}
+type SlashCommand = NonNullable<ReturnType<typeof parseSlashCommand>>
 
 /** What the app can ask the composer to do from outside it. */
-export interface ComposerHandle {
-  capture(): ComposerCheckpoint
+export interface ComposerHandle extends ComposerCheckpointSource {
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: a composer checkpoint that a previous page load saved in browser or editor storage
   adopt(checkpoint: unknown): void
-  settled(): Promise<void>
   focus(): void
   insertText(text: string): void
   appendInput(sessionId: string, input: import("../../../../src/protocol/runtime/app-service-types.js").ProtocolChatInputObject): void
-  /** Puts `/` in the draft, which opens the command panel. */
+  /** Opens the slash panel when empty, or Commands without editing unsent work. */
   openCommands(): void
   /** Starts an `@` at the caret, which opens the file picker. */
   openMentions(): void
@@ -126,12 +122,23 @@ export function Composer(props: {
   let fileInput: HTMLInputElement | undefined
   const [dropping, setDropping] = createSignal(false)
   const pickFiles = (): void => fileInput?.click()
+  const history = createProjectHistory(client.host, message => client.report("warning", message))
   const attachMenu = createAttachMenu({
     rows: [
       { id: "add-files", label: "Attach files", description: "Attach images or text files from this device", run: pickFiles },
       { id: "mention-file", label: "Mention a project file", description: "Put a project file's path into the message for the agent to read", run: () => handle.openMentions() },
+      { id: "history", label: "History", description: "Recall messages and commands from this project on this device", run: openHistory },
     ],
   })
+  createEffect(on(() => state().sessionId, attachMenu.close, { defer: true }))
+
+  function openHistory(): void {
+    const rows = historyRows(history.read(), handle.insertText, state().busy || state().localSubmissions.length ? () => {
+      if (!recallLocal()) void recallQueued().then(found => { if (!found) client.report("info", "No pending message to recall.") })
+    } : undefined)
+    if (!rows.length) client.report("info", "No history for this project on this device yet.")
+    else attachMenu.show("History", rows)
+  }
 
   const selectedRow = () => summaryOf(state(), state().sessionId)
   const child = () => selectedRow()?.kind === "subagent" || selectedRow()?.kind === "workflow-agent"
@@ -150,9 +157,8 @@ export function Composer(props: {
   // row admits both from durable evidence, and the live status says which
   // applies now.
   const controls = () => {
-    const offered = offeredControls(state(), selectedRow())
-    const primary = offered.primary
-    return { message: sessionControls(selectedRow()).message, interrupt: primary === "interrupt", resume: primary === "resume", stop: offered.stop }
+    const { primary, stop } = offeredControls(state(), selectedRow())
+    return { message: sessionControls(selectedRow()).message, interrupt: primary === "interrupt", resume: primary === "resume", stop }
   }
   const editable = () => !child() || controls().message
   const composerPlaceholder = () => {
@@ -177,52 +183,57 @@ export function Composer(props: {
     if (composer) grow(composer)
   })
 
-  /** A draft that is a slash command, split into token and arguments.
-   *
-   *  Only a leading slash counts, and only before the first newline: a message
-   *  whose second paragraph starts with a path is still a message. */
-  const asCommand = (): SlashCommand | undefined => {
-    const text = draft()
-    if (!text.startsWith("/")) return undefined
-    const firstLine = text.split("\n", 1)[0] ?? ""
-    const match = /^\/([^\s]+)\s*([\s\S]*)$/.exec(text)
-    if (!match || firstLine.length === 0) return undefined
-    return { name: (match[1] ?? "").toLowerCase(), args: (match[2] ?? "").trim() }
-  }
+  const asCommand = createMemo(() => parseSlashCommand(draft()))
 
   const questionAttention = createQuestionAttention(client, draft)
   const builtIn = (token: string) => {
     const name = token.toLowerCase()
     return state().builtInCommands.find((command) => command.id === name || command.aliases.includes(name))
   }
-  const submissionHeld = createMemo(() => {
+  const commandHeld = (opens: string | undefined) => {
     if (!client.submissionHeld?.()) return false
-    if (state().stage !== "needs_provider" || attachments.items().length > 0) return true
+    if (state().stage !== "needs_provider" || opens === undefined) return true
+    const surface = client.surface(opens)
+    return surface?.action === true || surface?.listed?.() === false
+  }
+  const submissionHeld = createMemo(() => {
+    if (attachments.preparing()) return true
+    if (!client.submissionHeld?.()) return false
+    if (state().stage !== "needs_provider" || attachments.items().length > 0 || !draft().trimStart().startsWith("/")) return true
+    // Unknown tokens still need the catalog wait or a refusal, never a provider.
     const command = asCommand()
-    const opens = command && builtIn(command.name)?.opens
-    const surface = opens === undefined ? undefined : client.surface(opens)
-    return surface === undefined || surface.action === true || surface.listed?.() === false
+    const known = command && builtIn(command.name)
+    return known !== undefined && commandHeld(known.opens)
   })
+  const heldReason = () => attachments.preparing() ? "Wait for the files to load, then send again." : "Waiting for the runtime and a connected provider. Your draft is kept."
 
   /** Attachments make the draft a message. A known catalog token followed by
    *  whitespace starts command arguments. Other single-line slash text stays
    *  searchable as an action label. */
   const panelQuery = createMemo((): string | undefined => {
     const text = draft()
-    if (questionAttention.panelHidden() || attachments.items().length > 0 || !text.startsWith("/") || text.includes("\n")) return undefined
-    const command = /^\/(\S+)\s/.exec(text)?.[1]
-    if (command !== undefined && builtIn(command)) return undefined
-    // A command a turned-off module provides, typed exactly and owned by no
-    // built-in, is the person's whole intent: no menu lists it, so Enter
-    // answers its refusal rather than a fuzzy panel row.
-    const typed = text.slice(1)
-    if (!builtIn(typed) && offCommandRefusal(state().offCommands, typed) !== undefined) return undefined
-    return typed
+    if (questionAttention.panelHidden() || attachments.preparing() || attachments.items().length > 0 || !text.startsWith("/") || text.includes("\n")) return undefined
+    if (text === "/") return ""
+    const command = asCommand()
+    if (!command || !state().builtInCommands.length) return undefined
+    const exact = builtIn(command.name)
+    if (exact) {
+      if (/\s/.test(text)) return undefined
+      if (exact.opens !== undefined) {
+        const surface = client.surface(exact.opens)
+        if (!surface || surface.listed?.() === false) return undefined
+      }
+    } else if (offCommandRefusal(state().offCommands, command.name) || retiredWorkflowCommandRefusal(command.name)) return undefined
+    return text.slice(1)
   })
 
   const panel = createCommandPanel({
     client,
     query: panelQuery,
+    chooseCommand: (token, complete) => {
+      setDraft(`/${token}${complete ? " " : ""}`)
+      if (!complete) submit()
+    },
     // Clears the draft only. Focus is already in the composer when the panel
     // closes from its keyboard, a mousedown pick never moved it, and a row
     // that opened a sheet has just handed it to the sheet, which pulling it
@@ -244,8 +255,7 @@ export function Composer(props: {
     },
   })
 
-  /** Each session keeps its own unsent words and files in its memory while
-   *  the page keeps it resident, so a person who checks another session and
+  /** Each session keeps its own unsent words and files, so a person who checks another session and
    *  comes back finds the message as they left it, and words typed for one
    *  session never go to another. The new chat's pane keeps its own while no
    *  session is open, and the chat its first message creates takes over
@@ -257,9 +267,9 @@ export function Composer(props: {
   const outcomeNotice = () => subagentOutcomeNotice(selectedRow())
   const drafts = createComposerSessionDrafts({
     sessionId: () => state().sessionId, parentSessionId: () => state().rootSessionId, created: () => client.residents.destination.created === true,
-    finished: () => state().windowCurrent && subagentFinished(), memory: client.residents.memory, read: activeDraft,
+    finished: () => state().windowCurrent && subagentFinished(), inactive: client.residents.places?.drafts ?? new Map(), read: activeDraft,
     write: (input) => { setDraft(input.text); attachments.adopt(input.attachments ?? []) }, commit: setDraft,
-    send: (input) => client.actions.send(input.text, input.attachments),
+    send: (input) => { history.add(input.text); return client.actions.send(input.text, input.attachments) },
     report: () => client.report("info", "This subagent finished. Your unsent draft is in the parent chat's composer."),
   })
   const focusKey = (action: string, item?: string) => JSON.stringify(["composer", state().sessionId ?? null, action, item])
@@ -268,27 +278,8 @@ export function Composer(props: {
     const next = browseHistory(box(), sentMessages(state().blocks), delta)
     if (next === undefined) return false
     setBox(next)
-    // The caret goes to the end, which is where someone editing a recalled
-    // message wants it, and which also stops the next ArrowUp from firing
-    // immediately on a multi-line entry.
-    queueMicrotask(() => {
-      if (!composer) return
-      composer.focus()
-      const end = composer.value.length
-      composer.setSelectionRange(end, end)
-    })
+    focusRecalled(composer)
     return true
-  }
-
-  /** True when the caret sits on the first line, so ArrowUp has nowhere left to
-   *  go inside the text and can mean history instead. */
-  function atFirstLine(field: HTMLTextAreaElement | undefined): boolean {
-    if (!field) return false
-    return field.value.lastIndexOf("\n", Math.max(0, field.selectionStart - 1)) === -1
-  }
-  function atLastLine(field: HTMLTextAreaElement | undefined): boolean {
-    if (!field) return false
-    return !field.value.includes("\n", field.selectionEnd)
   }
 
   const clear = () => {
@@ -297,16 +288,24 @@ export function Composer(props: {
   }
 
   const submit = () => {
-    if (submissionHeld()) return
+    if (submissionHeld()) {
+      if (attachments.preparing()) client.report("info", heldReason())
+      return
+    }
     if (child() && !controls().message) return
     const text = draft().trim()
     const attached = attachments.items().length > 0
     // A message with files is a message, even when its words start with a
     // slash, as in the terminal. Any other leading token is a command in
     // every view, so an agent view refuses an unknown one too (PI-INTERACTION-081).
-    const command = attached ? undefined : asCommand()
-    if (command !== undefined) { submitCommand(command, text); return }
+    if (!attached && text.startsWith("/")) {
+      const command = asCommand()
+      if (command === undefined) client.report("warning", UNKNOWN_COMMAND_NOTICE)
+      else submitCommand(command, draft())
+      return
+    }
     if (selectedRow()?.kind === "subagent") { drafts.submitChild(draft()); return }
+    history.add(text)
     // An agent view's message is words for one item or agent: no file,
     // because an agent reads text only.
     if (props.input?.()?.wordsOnly) {
@@ -321,46 +320,43 @@ export function Composer(props: {
     sendDraft(text)
   }
 
-  function submitCommand(command: SlashCommand, text: string): void {
+  /** Only typed commands own draft text to clear or restore. */
+  function submitCommand(command: SlashCommand, text?: string): void {
+    const source = state().sessionId
     const routing = client.actions.routeSlashCommand(command.name)
-    if (routing.kind !== "waiting") {
-      settleSlash(routing, command, text, false)
-      return
+    function settle(settled: SettledSlashRoute<SlashOwner>): void {
+      if (client.signal.aborted) return
+      let refusal: string | undefined
+      if (source !== state().sessionId) refusal = "The selected chat changed. Try again."
+      else if (settled.kind === "loading") refusal = settled.notice
+      else if (settled.kind === "unowned") refusal = UNKNOWN_COMMAND_NOTICE
+      else if (settled.route.kind === "refused") refusal = settled.route.refusal
+      else {
+        refusal = commandRefusal(client, settled.route.command, command.args)
+        if (refusal === undefined && commandHeld(settled.route.command.opens)) refusal = heldReason()
+      }
+      const restore = text === undefined ? undefined : () => drafts.restoreCommand(source, text)
+      if (refusal !== undefined) {
+        client.report("warning", refusal)
+        if (routing.kind === "waiting") restore?.()
+        return
+      }
+      if (text !== undefined) {
+        history.add(text)
+        // A surface may change the active pane or capture its draft synchronously.
+        if (routing.kind !== "waiting") clear()
+      }
+      setStarted({ runs: (id) => client.actions.commandWorking(id, command.name, command.args), label: `Running /${command.name}…` })
+      client.actions.invokeCommand(command.name, command.args, restore)
     }
-    // The command catalog has not arrived, so the composer cannot yet tell a
-    // command from words. It takes the command at once, shows that it runs,
-    // and decides once the catalog is known.
-    clear()
+    if (routing.kind !== "waiting") return settle(routing)
+    if (text !== undefined) clear()
     setAwaitingCatalog(true)
-    setStarted({ runs: awaitingCatalog, label: `Running /${command.name}…` })
+    setStarted({ runs: (id) => id === source && awaitingCatalog(), label: `Running /${command.name}…` })
     void routing.settled.then((settled) => {
       setAwaitingCatalog(false)
-      settleSlash(settled, command, text, true)
+      settle(settled)
     })
-  }
-
-  /** Acts on a routed slash command. `taken` says the composer already
-   *  cleared it while the catalog loaded: a refusal then puts the words back
-   *  into an empty composer, and words that are a message go out without
-   *  touching what the person has typed since. */
-  function settleSlash(settled: SettledSlashRoute<SlashOwner>, command: SlashCommand, text: string, taken: boolean): void {
-    const refusal = settled.kind === "loading" ? settled.notice : settled.kind === "unowned" ? UNKNOWN_COMMAND_NOTICE
-      : settled.route.kind === "refused" ? settled.route.refusal : commandRefusal(client, command.name)
-    if (refusal === undefined) { runCommand(command); if (!taken) clear(); return }
-    // Refused like the terminal does: the draft stays, so nothing typed is
-    // lost, and it is never sent as a message.
-    client.report("warning", refusal)
-    if (taken && draft().length === 0) setDraft(text)
-  }
-
-  function runCommand(command: SlashCommand): void {
-    // Invoked rather than sent: a built-in executes in the runtime and
-    // answers an outcome, which sending the raw text would not.
-    setStarted({ runs: (sessionId) => client.actions.commandWorking(sessionId, command.name, command.args), label: `Running /${command.name}…` })
-    client.actions.invokeCommand(command.name, command.args)
-    // The client dispatched it, so the client reports it: the runtime keeps
-    // the count every client ranks by, but only this side knows it ran.
-    client.actions.recordCommandUse(command.name)
   }
 
   function sendDraft(text: string): void {
@@ -382,14 +378,8 @@ export function Composer(props: {
   function recallLocal(entryId?: string): boolean {
     const recalled = client.actions.recallLocal(entryId)
     if (recalled?.kind !== "input") return recalled !== undefined
-    const text = attachments.restore({ text: recalled.input.text, attachments: recalled.input.attachments ?? [] })
-    setDraft((current) => (current.length === 0 ? text : text.length === 0 ? current : `${current}\n${text}`))
-    queueMicrotask(() => {
-      if (!composer) return
-      composer.focus()
-      const end = composer.value.length
-      composer.setSelectionRange(end, end)
-    })
+    drafts.recall(state().sessionId, recalled.input)
+    focusRecalled(composer)
     return true
   }
 
@@ -398,11 +388,13 @@ export function Composer(props: {
    *  way the terminal does it; when nothing was queued, Up falls through to
    *  history. */
   async function recallQueued(): Promise<boolean> {
+    const source = state().sessionId
+    if (client.actions.working(actionKey("recall-queued", source))) return true
     setStarted({ runs: (sessionId) => client.actions.working(actionKey("recall-queued", sessionId)), label: "Recalling the queued message…" })
-    const text = await client.actions.recallQueued()
-    if (text === undefined) return false
-    setDraft(text)
-    composer?.focus()
+    const input = await client.actions.recallQueued()
+    if (input === undefined) return source !== state().sessionId || draft().length > 0
+    drafts.recall(source, input)
+    if (source === state().sessionId) composer?.focus()
     return true
   }
 
@@ -428,7 +420,7 @@ export function Composer(props: {
       interrupt()
       return
     }
-    if (event.key === "ArrowUp" && atFirstLine(composer)) {
+    if (event.key === "ArrowUp" && atHistoryEdge(composer, "up")) {
       if (draft().length === 0 && attachments.items().length === 0 && recallLocal()) {
         event.preventDefault()
         return
@@ -441,7 +433,7 @@ export function Composer(props: {
       if (moveHistory(1)) event.preventDefault()
       return
     }
-    if (event.key === "ArrowDown" && atLastLine(composer) && moveHistory(-1)) event.preventDefault()
+    if (event.key === "ArrowDown" && atHistoryEdge(composer, "down") && moveHistory(-1)) event.preventDefault()
   }
 
   const handle: ComposerHandle = {
@@ -461,6 +453,10 @@ export function Composer(props: {
       composer?.focus()
     },
     openCommands: () => {
+      if (draft().length || attachments.preparing() || attachments.items().length) {
+        client.openLocalSheet(() => <CommandsSheet onPick={name => submitCommand({ name, args: undefined })} />)
+        return
+      }
       setDraft("/")
       composer?.focus()
     },
@@ -626,10 +622,7 @@ export function Composer(props: {
               data-input-focus={focusKey("commands")}
               title="Settings and commands"
               aria-label="Commands"
-              // Typed rather than opened as a menu: the list is the composer's
-              // own typeahead, so this puts the user in it rather than building a
-              // second way to pick the same thing.
-              onClick={() => { setDraft("/"); composer?.focus() }}
+              onClick={handle.openCommands}
             >
               /
             </button>
@@ -639,7 +632,7 @@ export function Composer(props: {
           <button
             class="composer-attach"
             data-input-focus={focusKey("attach")}
-            title="Attach files, or mention a project file"
+            title="Attach files, mention a project file, or recall history"
             aria-label="Add to message"
             aria-haspopup="menu"
             aria-expanded={attachMenu.open()}
@@ -670,7 +663,7 @@ export function Composer(props: {
           <Show when={!child()} fallback={
             <>
               <Show when={controls().message}>
-                <button data-input-focus={focusKey("send")} class="composer-send" title={submissionHeld() ? "Waiting for the runtime and a connected provider. Your draft is kept." : `Message this ${selectedRow()?.kind}`} aria-label="Send message" aria-disabled={submissionHeld() || undefined} disabled={draft().trim().length === 0} onClick={submit}>
+                <button data-input-focus={focusKey("send")} class="composer-send" title={submissionHeld() ? heldReason() : `Message this ${selectedRow()?.kind}`} aria-label="Send message" aria-disabled={submissionHeld() || undefined} disabled={draft().trim().length === 0} onClick={submit}>
                   <Icon path={ICONS.arrowUp} size={16} />
                 </button>
               </Show>
@@ -715,7 +708,7 @@ export function Composer(props: {
                 <button
                   class="composer-send"
                   data-input-focus={focusKey("send")}
-                  title={submissionHeld() ? "Waiting for the runtime and a connected provider. Your draft is kept." : state().busy ? "Queue for the next tool call. Interrupt the turn to send it now." : "Send"}
+                  title={submissionHeld() ? heldReason() : state().busy ? "Queue for the next tool call. Interrupt the turn to send it now." : "Send"}
                   aria-label={state().busy ? "Queue message" : "Send"}
                   aria-disabled={submissionHeld() || undefined}
                   aria-busy={startedRunning() !== undefined || undefined}

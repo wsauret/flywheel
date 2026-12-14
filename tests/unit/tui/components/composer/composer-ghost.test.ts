@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test"
 import { createTextAttributes } from "@opentui/core"
-import flywheelTheme from "../../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
+import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
 import { createDraftCache } from "../../../../../src/tui/components/composer/create-draft-cache.js"
 import { mountPrompt } from "./prompt-area-fixture.js"

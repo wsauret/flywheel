@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { contrastRatio } from "../../../../../src/tui/context/theme/color-contrast.js"
+import { contrastRatio } from "../../../../../src/protocol/settings/color-contrast.js"
 import { resolveTheme, type ThemeJson } from "../../../../../src/tui/context/theme/resolve.js"
 import type { TuiTheme } from "../../../../../src/tui/context/theme/tui-theme.js"
 import { generateSystemTheme } from "../../../../../src/tui/context/theme/system-theme.js"
@@ -7,9 +7,9 @@ import { rgbToOklab, type RgbColor } from "../../../../../src/tui/context/theme/
 import { RGBA } from "@opentui/core"
 import { rgbToOklch } from "../../../../../src/tui/context/theme/oklch.js"
 import { subduedTheme } from "../../../../../src/tui/context/theme/readable-theme.js"
-import flywheelTheme from "../../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
-import githubTheme from "../../../../../src/tui/context/theme/github.json" with { type: "json" }
-import { THEMES } from "../../../../../src/tui/context/theme.js"
+import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
+import githubTheme from "../../../../../src/protocol/settings/themes/github.json" with { type: "json" }
+import { THEMES } from "../../../../../src/protocol/settings/themes.js"
 
 type ContrastPair = {
   foreground: keyof TuiTheme

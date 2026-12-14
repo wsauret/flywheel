@@ -23,6 +23,7 @@ interface Node {
   readonly nodeType: number
   readonly nodeName: string
   nodeValue: string | null
+  readonly textContent: string
   innerHTML: string
   readonly content: Node
   readonly attributes: readonly { readonly name: string; readonly value: string }[]
@@ -36,6 +37,7 @@ interface Node {
   replaceWith(child: Node): void
   text?: string
   properties: HostProperties
+  inert: boolean
   scrollTop: number
   scrollHeight: number
   clientHeight: number
@@ -54,6 +56,7 @@ interface Node {
   showModal(): void
   close(): void
   scrollTo(options: { top: number }): void
+  scrollBy(options: { top: number }): void
   remove(): void
   replaceChildren(): void
   insertAdjacentHTML(position: "beforeend", html: string): void
@@ -81,7 +84,22 @@ export function MemoryElement() {
 }
 let activeElement: Node | null = null
 const documentListeners = new Map<string, Set<(event: FixtureEvent) => void>>()
+class MemoryRange {
+  startContainer?: Node
+  endContainer?: Node
+  startOffset = 0
+  endOffset = 0
+  setStart(node: Node, offset: number) { this.startContainer = node; this.startOffset = offset }
+  setEnd(node: Node, offset: number) { this.endContainer = node; this.endOffset = offset }
+  getClientRects() { return this.startContainer ? [this.startContainer.getBoundingClientRect()] : [] }
+}
+
 const document = {
+  createTreeWalker(root: Node) {
+    const text = nodes(root).filter(node => node.nodeType === 3).values()
+    return { nextNode: () => text.next().value }
+  },
+  createRange: () => new MemoryRange(),
   get activeElement() { return activeElement },
   set activeElement(value: Node | null) { activeElement = value },
   addEventListener(type: string, listener: (event: FixtureEvent) => void) {
@@ -126,12 +144,15 @@ function createNode(tag: string | undefined, text?: string): Node {
   const attributes = new Map<string, string>()
   const created: Node = {
     ownerDocument: document,
+    get inert() { return this.properties.inert === true },
+    set inert(value: boolean) { this.properties.inert = value },
     children: [], properties: {}, scrollTop: 0, scrollHeight: 0, clientHeight: 0, clientWidth: Number.POSITIVE_INFINITY,
     get scrollWidth() {
       created.properties.widthReads = Number(created.properties.widthReads ?? 0) + 1
       return [...textContent(created)].length * 8
     },
     get childNodes() { return created.children },
+    get textContent() { return textContent(created) },
     get parentNode() { return created.parent ?? null },
     get parentElement() { return created.parent ?? null },
     get isConnected() {
@@ -229,12 +250,16 @@ function createNode(tag: string | undefined, text?: string): Node {
     showModal() { created.properties.modal = true },
     close() { created.properties.modal = false },
     scrollTo(options) { created.scrollTop = options.top },
+    scrollBy(options) { created.scrollTop += options.top },
     get dataset() {
-      return Object.fromEntries(Object.entries(created.properties).flatMap(([name, value]) => name.startsWith("data-")
+      return Object.fromEntries(Object.entries(created.properties).flatMap(([name, value]) => name.startsWith("data-") && value != null
         ? [[name.slice(5).replace(/-(\w)/g, (_match, letter: string) => letter.toUpperCase()), String(value)]]
         : []))
     },
     querySelector(selector) {
+      if (selector === "[data-expansion-pending]") return nodes(created).find(node => node.dataset.expansionPending === "true") ?? null
+      const block = /^\[data-find-block="(.*)"\]$/.exec(selector)
+      if (block) return nodes(created).find(node => node.dataset.findBlock === block[1]) ?? null
       const watch = /^\[data-watch-tool="(.*)"\]$/.exec(selector)
       if (watch !== null) return nodes(created).find(node => node.properties["data-watch-tool"] === watch[1]) ?? null
       if (selector === '[data-active="true"]') return nodes(created).find((node) => node.properties["data-active"] === true) ?? null
@@ -243,6 +268,8 @@ function createNode(tag: string | undefined, text?: string): Node {
       return null
     },
     querySelectorAll(selector) {
+      if (selector.startsWith("a[href], button:not([disabled])")) return nodes(created).filter(node =>
+        !node.properties.disabled && (node.tag === "button" || node.tag === "input" || node.tag === "textarea" || node.properties.tabIndex === 0))
       if (selector === '[role="menuitem"]') return nodes(created).filter(node => node.properties.role === "menuitem")
       if (selector === "[data-watch-tool]") return nodes(created).filter(node => typeof node.properties["data-watch-tool"] === "string")
       if (selector !== ".row[data-block]") throw new Error(`Unsupported selector: ${selector}`)
@@ -261,7 +288,8 @@ function createNode(tag: string | undefined, text?: string): Node {
     getBoundingClientRect() {
       const top = typeof created.properties.rectTop === "number" ? created.properties.rectTop : 0
       const height = typeof created.properties.rectHeight === "number" ? created.properties.rectHeight : created.tag === "section" ? 1 : 0
-      return { top, bottom: top + height, height, width: created.scrollWidth }
+      const width = created.scrollWidth
+      return { top, bottom: top + height, height, width, left: 0, right: width }
     },
     addEventListener(type, listener) {
       const set = listeners.get(type) ?? new Set()

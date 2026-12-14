@@ -1,6 +1,6 @@
 import type { BuiltInCommandDescriptor, CommandOutcome, CommandSurfaceTarget, KernelSurface, OffCommandDescriptor } from "../../../../protocol/commands/command-catalog-protocol-types.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
-import { KERNEL_COMMAND_NAMES, SETTINGS_COMMAND_ALIASES } from "../../../../protocol/commands/command-names.js"
+import { KERNEL_COMMAND_NAMES, SETTINGS_COMMAND_ALIASES, STARTUP_COMMANDS } from "../../../../protocol/commands/command-names.js"
 import { NO_COMPACTION_CONTEXT } from "../../../../protocol/runtime/app-service-types.js"
 import type { ModuleHealthCheck } from "./module-health.js"
 import type { ModuleCommandMetadata, ModuleCommandIdentity, FirstPartyModuleComposition } from "../../../module-contract/module-catalog.js"
@@ -102,6 +102,7 @@ const KERNEL_COMMANDS: readonly KernelCommand[] = [
   // the chat and works while the project's runtime is paused.
   { id: "close", title: KERNEL_COMMAND_NAMES.close, description: "End this chat's work now and close it; Resume can continue its turn", aliases: [], menu: chat(80), opens: "close-chat" },
   { id: "help", title: KERNEL_COMMAND_NAMES.help, description: "List every command", aliases: [], opens: "commands", menu: { group: "more", rank: 10 } },
+  ...STARTUP_COMMANDS,
 ]
 
 function isOn(command: KernelCommand, modules: FirstPartyModuleComposition): boolean {

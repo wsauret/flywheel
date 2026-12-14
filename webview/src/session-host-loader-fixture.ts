@@ -5,6 +5,7 @@ import type { RuntimeConnection } from "../../src/protocol/client/runtime/connec
 import type { ClientHandle, ClientHost } from "./host.js"
 import { importBuiltModule } from "./test-support/import-built-module.js"
 import type { RuntimeSession } from "./client/session/session.js"
+import type { ComposerCheckpoint, ComposerCheckpointSource } from "./client/input/input-reload-checkpoint.js"
 
 // Only transport and rendering are replaced. The mount, reading place, and
 // session owner run unchanged, so tests exercise the host-to-owner boundary.
@@ -23,18 +24,24 @@ const build = await Bun.build({
         contents: `
           export let connection;
           export let session;
+          export let exit;
+          export let onComposer;
+          export let inputCheckpoint;
           let onMismatch;
           export function registerMismatch(callback) { onMismatch = callback }
           export function mismatch() { onMismatch() }
           export function setConnection(value) { connection = value }
           export function App(props) {
             session = props.session
+            exit = props.exit
+            onComposer = props.onComposer
+            inputCheckpoint = props.inputCheckpoint
             props.readingPlace.track(() => props.session.sessionId === undefined ? undefined : { sessionId: props.session.sessionId, following: true, open: [] })
           }
         `, loader: "js",
       }))
       builder.onLoad({ filter: /[\\/]index\.ts$/ }, async ({ path }) => ({
-        contents: `${await Bun.file(path).text()}\nexport { setConnection, session, mismatch } from "test-host";\nexport function mountForTest(host) { return mountClient({ ownerDocument: document, isConnected: false, addEventListener() {}, removeEventListener() {} }, { inputScope: "headless", inputStorage: { load: async () => undefined, save: async () => {}, consume: async () => {} }, ...host }) }`,
+        contents: `${await Bun.file(path).text()}\nexport { setConnection, session, mismatch, exit, onComposer, inputCheckpoint } from "test-host";\nexport function mountForTest(host) { return mountClient({ ownerDocument: document, isConnected: false, addEventListener() {}, removeEventListener() {}, replaceChildren() {}, append() {} }, { inputScope: "headless", inputStorage: { load: async () => undefined, save: async () => {}, consume: async () => {} }, ...host }) }`,
         loader: "ts",
       }))
       builder.onResolve({ filter: /\/connection\.js$/ }, ({ importer }) =>
@@ -62,6 +69,9 @@ assert.ok(artifact)
 export const headlessClient: {
   setConnection(connection: RuntimeConnection): void
   mismatch(): void
+  exit(): void
+  onComposer(handle: ComposerCheckpointSource): void
+  readonly inputCheckpoint: ComposerCheckpoint | undefined
   mountForTest(host: ClientHost): ClientHandle
   readonly session: RuntimeSession
 } = await importBuiltModule(artifact)

@@ -5,6 +5,8 @@ import { editorInputReloadStorage } from "./input-reload-storage.js"
 import { checkpointOutbox, type InputReloadCheckpoint } from "./input-reload-checkpoint.js"
 import { headlessClient } from "../../session-host-loader-fixture.js"
 import { selectionConnection } from "../session/session-selection-fixture.js"
+import { navigationConnection } from "../session/navigation/session-navigation-fixture.js"
+import { createComposerDrafts } from "../../app/composer/drafts/composer-drafts.js"
 import { Layer } from "effect"
 import { Socket } from "effect/socket"
 import { createInputFocus } from "./input-reload-dom.js"
@@ -136,6 +138,152 @@ test("a message the runtime has not answered when the page is replaced goes to t
       if (descriptor) Object.defineProperty(globalThis, name, descriptor)
       else Reflect.deleteProperty(globalThis, name)
     }
+  }
+})
+
+function exitDocument() {
+  const names = ["document", "HTMLElement"] as const
+  const previous = names.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
+  class Element extends EventTarget {
+    textContent = ""
+    append() {}
+    setAttribute() {}
+    focus() {}
+  }
+  const elements: Element[] = []
+  const doc = Object.assign(new EventTarget(), {
+    createElement() { const node = new Element(); elements.push(node); return node },
+  })
+  Object.defineProperty(globalThis, "document", { configurable: true, value: doc })
+  Object.defineProperty(globalThis, "HTMLElement", { configurable: true, value: Element })
+  return { elements, restore() {
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else Reflect.deleteProperty(globalThis, name)
+    }
+  } }
+}
+
+test("Exit refuses a first send while its chat is opening and keeps its files", async () => {
+  const { elements, restore } = exitDocument()
+  const gate = Promise.withResolvers<void>()
+  const runtime = navigationConnection({ rows: [], open: () => gate.promise })
+  headlessClient.setConnection(runtime.connection)
+  const handle = headlessClient.mountForTest({
+    socket: Socket.layerWebSocket("ws://localhost").pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal)), capabilities: {},
+  })
+  try {
+    await Promise.resolve()
+    const session = headlessClient.session
+    const file = { marker: "[File #1 a.txt]", name: "a.txt", mediaType: "text/plain", data: "YQ==" }
+    const send = session.send(file.marker, [file])
+    await waitUntil(() => runtime.dispatched.some(command => command.type === "chat.open"))
+    headlessClient.exit()
+    await waitUntil(() => elements.some(node => node.textContent.length > 0))
+    assert.ok(elements.some(node => node.textContent.includes("could not exit")))
+    assert.equal(elements.some(node => node.textContent === "Reopen Flywheel"), false)
+    gate.resolve()
+    await send
+    const sends = runtime.dispatched.filter(command => command.type === "session.send")
+    assert.equal(sends.length, 1)
+    const input = sends[0]?.input
+    assert.deepEqual(typeof input === "string" ? undefined : input?.attachments, [file])
+  } finally { gate.resolve(); handle.dispose(); restore() }
+})
+
+test("nine ordered places and an evicted draft survive reconnect, return, Exit and Reopen", async () => {
+  const { elements, restore } = exitDocument()
+  const rows = Array.from({ length: 9 }, (_, index) => `chat-${index}`)
+  const runtime = navigationConnection({ rows, tail: () => ({ blocks: [], hasBefore: false }) })
+  headlessClient.setConnection(runtime.connection)
+  const handle = headlessClient.mountForTest({
+    socket: Socket.layerWebSocket("ws://localhost").pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal)), capabilities: {},
+  })
+  try {
+    await Promise.resolve()
+    const first = headlessClient.session
+    await waitUntil(() => first.sessionId === "chat-0")
+    const drafts = createComposerDrafts(first.places.drafts, first.sessionId)
+    const draft = { text: "keep", attachments: [{ marker: "[File #1 a.txt]", name: "a.txt", mediaType: "text/plain", data: "YQ==" }] }
+    const empty = { text: "", attachments: [] }
+    headlessClient.onComposer({ capture: () => ({ ...drafts.capture(), active: empty, questions: {} }), settled: async () => {} })
+    for (const id of rows.slice(1)) {
+      await first.select(id)
+      drafts.move(id, id === "chat-1" ? draft : empty, false)
+      if (id === "chat-1") first.places.move("chat-0", 1)
+    }
+    const order = ["chat-1", "chat-0", ...rows.slice(2)]
+    assert.deepEqual(first.places.ids(), order)
+    assert.deepEqual(drafts.capture().drafts["chat-0"], draft)
+    runtime.reattach()
+    await first.select("chat-8")
+    assert.deepEqual(first.places.ids(), order)
+    assert.deepEqual(drafts.capture().drafts["chat-0"], draft)
+    await first.select("chat-0")
+    assert.deepEqual(drafts.move("chat-0", empty, false), draft)
+    await first.select("chat-8")
+    drafts.move("chat-8", draft, false)
+    headlessClient.exit()
+    await waitUntil(() => elements.some(node => node.textContent === "Reopen Flywheel"))
+    elements.find(node => node.textContent === "Reopen Flywheel")?.dispatchEvent(new Event("click"))
+    const reopened = headlessClient.session
+    await waitUntil(() => reopened.sessionId === "chat-8")
+    assert.deepEqual(reopened.places.ids(), order)
+    const restored = createComposerDrafts(reopened.places.drafts, reopened.sessionId)
+    const saved = headlessClient.inputCheckpoint
+    assert.ok(saved)
+    assert.deepEqual(restored.adopt(saved), empty)
+    await reopened.places.close("chat-0")
+    assert.deepEqual(reopened.places.ids(), order.filter(id => id !== "chat-0"))
+    assert.equal(runtime.dispatched.some(command => command.type === "session.close"), false)
+    await reopened.select("chat-0")
+    assert.deepEqual(restored.move("chat-0", empty, false), draft)
+    assert.deepEqual(reopened.places.ids(), [...order.filter(id => id !== "chat-0"), "chat-0"])
+  } finally { handle.dispose(); restore() }
+})
+
+test("Exit keeps the live mount on save failure, then detaches once and reopens with the waiting input and reading place", async () => {
+  const { elements, restore } = exitDocument()
+  const connection = selectionConnection()
+  const waiting = { sessionId: "cold-chat", id: "pending", input: { text: "waiting", submissionIds: ["pending"] }, timestamp: 1 }
+  const draft = { text: "other chat", attachments: [] }
+  let saved: InputReloadCheckpoint = { version: 1, scope: "headless", composer: { sessionId: "cold-chat", active: { text: "", attachments: [] }, drafts: { other: draft }, questions: {} }, outbox: [waiting] }
+  let closes = 0
+  let refuse = true
+  const dispatch: typeof connection.dispatch = command => command.type === "session.send" ? new Promise<never>(() => {}) : connection.dispatch(command)
+  headlessClient.setConnection({ ...connection, dispatch, close: async () => { closes++ } })
+  const handle = headlessClient.mountForTest({
+    inputStorage: { load: async () => saved, save: async value => { if (refuse) throw new Error("full"); saved = value }, consume: async () => {} },
+    socket: Socket.layerWebSocket("ws://localhost").pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal)),
+    capabilities: {},
+  })
+  try {
+    await Promise.resolve()
+    const first = headlessClient.session
+    await waitUntil(() => first.sessionId === "cold-chat")
+    headlessClient.exit()
+    await waitUntil(() => elements.some(node => node.textContent.includes("could not exit")))
+    assert.equal(closes, 0)
+    refuse = false
+    headlessClient.exit()
+    headlessClient.exit()
+    await waitUntil(() => closes === 1)
+    assert.equal(saved.reading?.sessionId, "cold-chat")
+    assert.deepEqual(saved.composer?.drafts.other, draft)
+    assert.deepEqual(saved.outbox, [waiting])
+    handle.command({ type: "ensureConnected" })
+    assert.equal(headlessClient.session, first)
+    const reopen = elements.find(node => node.textContent === "Reopen Flywheel")
+    assert.ok(reopen)
+    reopen.dispatchEvent(new Event("click"))
+    reopen.dispatchEvent(new Event("click"))
+    await waitUntil(() => headlessClient.session !== first && headlessClient.session.sessionId === "cold-chat")
+    assert.deepEqual(headlessClient.session.unsent(), [waiting])
+    handle.dispose()
+    assert.equal(closes, 2)
+  } finally {
+    handle.dispose()
+    restore()
   }
 })
 
@@ -305,6 +453,23 @@ test("replacement prepares before capture, saves the latest accepted revision, a
   commit.resolve()
   await work
   expect(held).toBe(true)
+})
+
+test("a bundle refusal during Exit still replaces the client if Exit fails", async () => {
+  const events: string[] = []
+  let saves = 0
+  const reload = createInputReload({
+    prepare: async () => { events.push("prepare") },
+    settled: async () => {},
+    capture: () => ({ version: 1, scope: "project" }),
+    save: async () => { if (++saves === 1) throw new Error("save failed") },
+    hold: () => () => {},
+    commit: async () => { events.push("commit") },
+    report: () => { events.push("failure") },
+  })
+  const exit = () => { events.push("exit") }
+  await Promise.all([reload.replace(exit), reload.replace(exit), reload.replace()])
+  expect(events).toEqual(["failure", "prepare", "commit"])
 })
 
 test("save or commit refusal retains owners and releases the commit hold", async () => {

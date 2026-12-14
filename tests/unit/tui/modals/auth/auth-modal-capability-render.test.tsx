@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import { describe, expect, it } from "bun:test"
-import flywheelTheme from "../../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
+import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
 
 const [{ testRender }, { createComponent }, { createSignal }, { ThemeProvider }, { AuthModal }] = await Promise.all([

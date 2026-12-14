@@ -1,7 +1,8 @@
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
-import { fontInstallSummary, fontStatusSummary, getFontStatus, installBundledFont } from "../terminal/font-installer.js"
+import { fontInstallSummary, fontStatusSummary, getFontStatus, installBundledFont } from "../../infra/environment/font-installer.js"
 import { ownedCommandRunner } from "../../infra/owned-command.js"
-import { createAsyncReporter } from "../context/toast-presenter.js"
+import { restartAttached, type TerminalAttach } from "../terminal-attach.js"
+import { STARTUP_COMMANDS } from "../../protocol/commands/command-names.js"
 import type { Keymap } from "../terminal/keymap/keymap.js"
 import type { BuiltInCommandContext, BuiltInCommandDefinition, FontCommandContext } from "./command-types.js"
 import type { BuiltInCommandDescriptor } from "../../protocol/commands/command-catalog-protocol-types.js"
@@ -9,7 +10,8 @@ import { bindRuntimeCommandDefinitions } from "./runtime-command-bindings.js"
 import { commandMenuGroups } from "../../protocol/client/commands/command-menu.js"
 
 export async function handleFontCommand(context: FontCommandContext, action: string | undefined): Promise<void> {
-  switch ((action ?? "status").toLowerCase()) {
+  const operation = (action ?? "status").toLowerCase()
+  switch (operation) {
     case "status":
       context.showToast({ message: fontStatusSummary(getFontStatus(context.directories)), variant: "info", duration: 5000 })
       return
@@ -25,7 +27,7 @@ export async function handleFontCommand(context: FontCommandContext, action: str
         context.showToast({ message: "Font tip update failed: Configuration is still loading.", variant: "error" })
         return
       }
-      const desired = action === "dismiss"
+      const desired = operation === "dismiss"
       const result = await context.runtimeConfig.mutate({
         type: "config.mutate",
         setting: { id: "fontTipDismissed", expected: { kind: "value", value: view.values.fontTipDismissed }, desired },
@@ -42,29 +44,22 @@ export async function handleFontCommand(context: FontCommandContext, action: str
   }
 }
 
-/** The terminal's command list: every command the runtime catalog publishes,
- *  in command-menu order, then the commands that act on the terminal itself.
- *  The catalog owns each published command's name, aliases, and position; a
- *  keyboard shortcut hint comes from the keymap by the command's id. */
+/** Hand off to the replacement terminal, or report the refusal through the surface router. */
+export async function restartTerminal(attach: TerminalAttach, showToast: BuiltInCommandContext["showToast"]): Promise<never> {
+  // The drain can outlast any timed toast; the successor's first frame or the error toast replaces it.
+  showToast({ message: "Restarting Flywheel", variant: "info", duration: 0 })
+  try {
+    return await restartAttached(attach)
+  } catch (cause) {
+    throw new Error(`Flywheel could not restart: ${errorMessage(cause)}`, { cause })
+  }
+}
+
+/** Bind only the published roster, or the startup surfaces before the first publication. */
 export function buildCommandDefinitions(
   chordFor: Keymap["chordFor"],
   builtInCommands: readonly BuiltInCommandDescriptor[] = [],
 ): readonly BuiltInCommandDefinition<BuiltInCommandContext>[] {
-  const run = (context: BuiltInCommandContext, task: () => Promise<void>): true => {
-    createAsyncReporter(context.showToast)(task)
-    return true
-  }
-  const { top, chat, more, rest } = commandMenuGroups(builtInCommands)
-  return [
-    ...bindRuntimeCommandDefinitions([...top, ...chat, ...more, ...rest], chordFor),
-    { spec: { id: "theme", title: "Theme", description: "Switch theme" }, execute: (context) => { context.openThemeModal(); return true } },
-    { spec: { id: "font", title: "Font", description: "Check or install the recommended terminal font: status, install, dismiss, or reset" }, execute: (context, arg) => run(context, () => handleFontCommand(context, arg)) },
-    { spec: { id: "clear", title: "Clear", description: "Open a fresh chat tab", hidden: true, aliases: ["reset"] }, execute: (context) => run(context, context.startClearedChat) },
-    { spec: { id: "restart", title: "Restart", description: "Restart Flywheel in place and keep your tabs, drafts, and running work" }, execute: (context) => run(context, async () => {
-      // The drain can outlast any timed toast; the successor's first frame or the error toast replaces it.
-      context.showToast({ message: "Restarting Flywheel", variant: "info", duration: 0 })
-      await context.restart().catch((cause: unknown) => { throw new Error(`Flywheel could not restart: ${errorMessage(cause)}`) })
-    }) },
-    { spec: { id: "exit", title: "Exit", description: "Exit Flywheel", aliases: ["quit"] }, execute: (context) => { context.exit(); return true } },
-  ]
+  const { top, chat, more, rest } = commandMenuGroups(builtInCommands.length ? builtInCommands : STARTUP_COMMANDS)
+  return bindRuntimeCommandDefinitions([...top, ...chat, ...more, ...rest], chordFor)
 }

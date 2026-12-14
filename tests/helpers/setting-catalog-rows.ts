@@ -1,6 +1,6 @@
 import { SETTING_SECTIONS, type SettingCatalogRow } from "../../src/protocol/settings/setting-catalog.js"
 
-/** Every fixed row in display order, before the host filter. */
+/** Every fixed row in display order. */
 export function settingCatalogRows(): readonly SettingCatalogRow[] {
   return SETTING_SECTIONS.flatMap((section) => section.entries)
 }

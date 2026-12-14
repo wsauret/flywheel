@@ -1,7 +1,7 @@
 import { createEffect, createMemo, on, untrack } from "solid-js"
 import type { ProtocolChatInputObject } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { createComposerDrafts } from "./composer-drafts.js"
-import type { SessionMemory } from "../../../client/session/residents/session-residents.js"
+import type { SessionPlaces } from "../../../client/session/residents/session-holds.js"
 
 /** Owns session-addressed composer transfers and waits for a child send's receipt
  * before returning only its remaining local draft. It never selects or focuses. */
@@ -10,7 +10,7 @@ export function createComposerSessionDrafts(options: {
   readonly parentSessionId: () => string | undefined
   readonly created: () => boolean
   readonly finished: () => boolean
-  readonly memory: (id: string) => SessionMemory | undefined
+  readonly inactive: SessionPlaces["drafts"]
   readonly read: () => ProtocolChatInputObject
   readonly write: (input: ProtocolChatInputObject) => void
   /** Makes `text` the box's draft and leaves its files as they are. */
@@ -21,7 +21,7 @@ export function createComposerSessionDrafts(options: {
   const sessionId = createMemo(options.sessionId)
   let current = untrack(sessionId)
   let sending: { source: string | undefined; parent: string | undefined; finished: boolean } | undefined
-  const drafts = createComposerDrafts(options.memory, current)
+  const drafts = createComposerDrafts(options.inactive, current)
   const empty = { text: "", attachments: [] }
   function appendInput(id: string, input: ProtocolChatInputObject): void {
     if (id !== current) { drafts.append(id, { text: input.text, attachments: input.attachments ?? [] }); return }
@@ -52,6 +52,16 @@ export function createComposerSessionDrafts(options: {
     capture: drafts.capture,
     adopt: drafts.adopt,
     appendInput,
+    recall(source: string | undefined, input: ProtocolChatInputObject) {
+      const active = options.read()
+      const restored = drafts.recall(source, { text: input.text, attachments: input.attachments ?? [] }, { text: active.text, attachments: active.attachments ?? [] })
+      if (restored) options.write(restored)
+    },
+    restoreCommand(source: string | undefined, text: string) {
+      const active = options.read()
+      const restored = drafts.restoreCommand(source, text, { text: active.text, attachments: active.attachments ?? [] })
+      if (restored) options.write(restored)
+    },
     /** Sends `shown`, the words the box shows, with the draft's files. An
      *  admitted send first commits `shown` as the draft, so a recalled
      *  message sends as the draft and its receipt settles against it. */

@@ -339,8 +339,11 @@
  *  mutation and result require an exact target. Auth status carries the
  *  eligibility revision instead of a profile switch. Profile-scoped module
  *  settings now require a profile target, which older clients omit.
+ *  Version 102: the catalog includes the terminal's former local commands.
+ *  Older peers cannot open their surfaces or serve `fontStatus` and
+ *  `font.install` on the machine running Flywheel.
  */
-export const RUNTIME_PROTOCOL_VERSION = 101
+export const RUNTIME_PROTOCOL_VERSION = 102
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

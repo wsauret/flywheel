@@ -11,15 +11,12 @@ import { UNKNOWN_COMMAND_NOTICE } from "../../../../src/protocol/client/commands
 import { runtimeDispatch, type DispatchAnswers } from "../../../helpers/runtime-dispatch.js"
 import { publishedCommands } from "../../../helpers/command-catalog.js"
 import type { ShellServices, ShellSignals } from "../../../../src/tui/hooks/state/shell-state.js"
-import { createLauncherScope } from "../../../../src/infra/process-supervisor.js"
 
 const BG_COMMAND = { id: "bg", title: "Background work", description: "Manage background commands", aliases: ["tasks"] } as const
 const REFLECT_COMMAND = { id: "learn", title: "Reflect", description: "Run review", aliases: [] } as const
 const NEW_COMMAND = { id: "new", title: "New chat", description: "Start a new chat session", aliases: [], opens: "new-chat" } as const
 
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
-
-const launcher = createLauncherScope({ spawnOwned: async () => { throw new Error("not used") }, adoptOwned: () => Promise.reject(new Error("no command is adopted here")) })
 
 interface HarnessOverrides {
   showToast?: ShellServices["showToast"]
@@ -43,16 +40,9 @@ function createHarness(overrides: HarnessOverrides = {}) {
   const appService = { dispatch: runtimeDispatch(overrides.answers ?? {}) }
   const openSurface = overrides.openSurface ?? mock(() => true)
   const context: BuiltInCommandContext = {
-    directories: { accountHome: "/account", userDataRoot: "/account/.flywheel" },
-    launcher,
     appService,
-    runtimeConfig: { view: () => undefined, mutate: async () => ({ kind: "disposed", message: "Configuration updates are unavailable." }) },
     showToast,
     signals,
-    startClearedChat: mock(async () => {}),
-    exit: mock(() => {}),
-    restart: async () => { throw new Error("restart is not exercised") },
-    openThemeModal: mock(() => {}),
     openSurface,
     captureSurfaceOpener: () => (surface: string) => openSurface(surface),
     focusSession: mock(() => {}),
@@ -88,7 +78,7 @@ describe("slash dispatch", () => {
   it("routes mixed-case provider commands and aliases to their published surfaces without folding arguments", async () => {
     const openSurface = mock((..._request: Parameters<OpenSurface>) => true)
     const { submit } = createHarness({ builtInCommands: publishedCommands(), openSurface })
-    for (const text of ["/Available", "/Auth", "/LoGiN SomeAccount"]) {
+    for (const text of ["/Available", "/Auth", "/LoGiN SomeAccount", '   /LOGIN\t "My Account"  ']) {
       const result = submit(text)
       expect(typeof result === "object" ? await result.accepted : result).toBe(true)
     }
@@ -97,6 +87,7 @@ describe("slash dispatch", () => {
       ["provider-models", {}],
       ["settings", { target }],
       ["settings", { target, argument: "SomeAccount" }],
+      ["settings", { target, argument: "My Account" }],
     ])
   })
 
@@ -107,12 +98,15 @@ describe("slash dispatch", () => {
     const answers: DispatchAnswers = { "command.invoke": async (command) => { sent.push(command); return { kind: "none" } } }
     const { submit, completableNames } = createHarness({ sendMessage, showToast, answers })
 
-    for (const typed of ["/design", "/learned.deploy-check", "/plan add a dark mode toggle"]) {
+    for (const typed of ["/design", "/learned.deploy-check", "/plan add a dark mode toggle", "/workflow:debug", "/"]) {
       const result = submit(typed)
       expect(typeof result === "object" ? await result.accepted : result).toBe(false)
     }
 
-    expect(showToast.mock.calls.map(([toast]) => toast.message)).toEqual([UNKNOWN_COMMAND_NOTICE, UNKNOWN_COMMAND_NOTICE, UNKNOWN_COMMAND_NOTICE])
+    expect(showToast.mock.calls.map(([toast]) => toast.message)).toEqual([
+      UNKNOWN_COMMAND_NOTICE, UNKNOWN_COMMAND_NOTICE, UNKNOWN_COMMAND_NOTICE,
+      'Unknown command "/workflow:debug". Ask the chat to write and launch a workflow.', UNKNOWN_COMMAND_NOTICE,
+    ])
     expect(sendMessage).not.toHaveBeenCalled()
     expect(sent).toEqual([])
     for (const token of ["design", "learned.deploy-check", "plan"]) expect(completableNames()).not.toContain(token)

@@ -5,7 +5,7 @@ import { StatsSheet } from "./stats-sheet.js"
 
 export const subscriptionUsageWeb = {
   id: "subscription-usage",
-  surfaces: [{ id: USAGE_SURFACE, sheet: UsageSheet }, { id: USAGE_SPEND_SURFACE, sheet: () => <UsageSheet initialView="spend" /> }, { id: USAGE_STATS_SURFACE, sheet: StatsSheet }],
+  surfaces: [{ id: USAGE_SURFACE, sheet: () => <UsageSheet /> }, { id: USAGE_SPEND_SURFACE, sheet: () => <UsageSheet initialView="spend" /> }, { id: USAGE_STATS_SURFACE, sheet: StatsSheet }],
   status: async (connection, sessionId) => {
     const usage = await connection.query({ type: "usage.spend", scope: sessionId === undefined ? { kind: "defaults" } : { kind: "session", sessionId }, range: "Month" })
     const rows = subscriptionUsageStatusRows(usage)

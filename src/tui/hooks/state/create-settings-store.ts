@@ -4,7 +4,7 @@ import { MODAL_SETTINGS_DEFAULTS, type ProfileBooleanSettingId, type ProjectSett
 import type { ModuleConfigBooleanSettingId, ModuleConfigNumberListControl, ModuleConfigSettingControl, ModuleProviderSetting } from "../../../protocol/runtime/module-protocol-types.js"
 import type { CompatibleRenderingMode, DiffColorMode, WebSearchProvider } from "../../../orchestration/config/schema/schema.js"
 import { WriteSyntaxThemeIdSchema, type WriteSyntaxThemeId } from "../../../protocol/settings/write-syntax-theme.js"
-import type { getFontStatus, fontInstallSummary, installBundledFont } from "../../terminal/font-installer.js"
+import type { getFontStatus, fontInstallSummary, installBundledFont } from "../../../infra/environment/font-installer.js"
 import type { RuntimeClient } from "../../../protocol/runtime/app-service-types.js"
 import type { RuntimeConfigMutation, RuntimeConfigMutationResult, RuntimeConfigStatusView, RuntimeConfigValues, RuntimeConfigView } from "../../../protocol/settings/runtime-config-protocol-types.js"
 import type { RuntimeConfigCache } from "./runtime/create-runtime-config-cache.js"

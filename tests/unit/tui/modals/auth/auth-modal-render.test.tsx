@@ -2,7 +2,7 @@
 
 import { describe, expect, it, spyOn } from "bun:test"
 import { type Renderable, ScrollBoxRenderable } from "@opentui/core"
-import flywheelTheme from "../../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
+import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
 import { createSignal } from "solid-js"
 import type { AuthView } from "../../../../../src/tui/modals/auth/auth-modal-options.js"

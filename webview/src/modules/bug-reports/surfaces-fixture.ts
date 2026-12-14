@@ -12,6 +12,7 @@ import { BugReportSheet, ViewErrorReport } from "./surfaces.js"
 /** Runs the real reporting surfaces with protocol outcomes and a device-owned clipboard. */
 export function mountReports(options: {
   readonly kind: "crash" | "manual" | "runtime"
+  readonly argument?: string
   readonly response?: Promise<BugReportResult>
   /** The answer to a submit after the person answered the crash screen's question. */
   readonly afterConsent?: BugReportResult
@@ -54,7 +55,7 @@ export function mountReports(options: {
       value: client,
       get children() {
         if (options.kind === "runtime") return createComponent(RuntimeFaultNotice, { modules: [bugReportsWeb] })
-        if (options.kind === "manual") return createComponent(BugReportSheet, {})
+        if (options.kind === "manual") return createComponent(BugReportSheet, options)
         return createComponent(ViewErrorReport, { error })
       },
     }))

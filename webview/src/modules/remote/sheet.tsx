@@ -54,14 +54,14 @@ export function RemoteSheet() {
                   validate={(label) => label.trim() ? undefined : "Enter a name."}
                   onCommit={(label) => mutate({ type: "remote.device.rename", deviceId: device().id, label: label.trim() })} /></Show>
               } value={device().attached ? "attached" : "not attached"} detail={`Paired ${new Date(device().pairedAt).toLocaleDateString()}`}>
-                <Show when={allowed("remote.device.revoke")}><button class="ghost" aria-busy={working("remote.device.revoke", device().id) || undefined} onClick={() => {
+                <Show when={allowed("remote.device.revoke")}><button class="ghost-text" aria-busy={working("remote.device.revoke", device().id) || undefined} onClick={() => {
                   void client.confirm({ title: `Unpair ${device().label}?`, confirmLabel: "Unpair", destructive: true }, controller.signal).then((confirmed) => { if (confirmed) void mutate({ type: "remote.device.revoke", deviceId: device().id }) })
                 }}>Unpair</button></Show>
               </SheetRow>}</Key>
             </Show>
             <div class="sheet-section">Projects</div>
             <Key each={remote().projects} by="placementId">{(project) => <SheetRow label={project().projectLabel} value={project().state} detail={project().displayPath}>
-              <Show when={allowed("remote.project.forget")}><button class="ghost" aria-busy={working("remote.project.forget", project().placementId) || undefined} onClick={() => {
+              <Show when={allowed("remote.project.forget")}><button class="ghost-text" aria-busy={working("remote.project.forget", project().placementId) || undefined} onClick={() => {
                 void client.confirm({ title: `Forget ${project().projectLabel}?`, detail: "Opening this project on the machine while paired offers it again.", confirmLabel: "Forget", destructive: true }, controller.signal).then((confirmed) => { if (confirmed) void mutate({ type: "remote.project.forget", placementId: project().placementId }) })
               }}>Forget</button></Show>
             </SheetRow>}</Key>

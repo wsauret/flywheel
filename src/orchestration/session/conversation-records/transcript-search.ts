@@ -5,7 +5,7 @@ import type { AsyncEventStateReadSurface } from "../../../infra/substrate/store/
 import { buildFtsMatch, countTranscriptIndex, indexedToolUseId, rankConversationsByBestMessage, searchTranscriptIndex, typedWordIsPrefix, type TranscriptIndexHit } from "../../../infra/substrate/store/conversation-recall-search.js"
 import type { ChatSearchRequest, ChatSearchResult, FoundChat, TranscriptSearchHit, TranscriptSearchRequest, TranscriptSearchResult } from "../../../protocol/transcript/transcript-protocol-types.js"
 import type { ReplayedSession } from "../metadata/schemas.js"
-import { contentSearchable } from "../../../protocol/client/chat/search/chat-content-search.js"
+import { contentSearchable } from "../../../protocol/client/session/chat-content-search.js"
 import { describeChats } from "./chat-descriptions.js"
 
 /** Transcript search for people, over the same index the agent's recall tool

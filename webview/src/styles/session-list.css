@@ -2,6 +2,51 @@
 
 .session-list { min-width: 0; }
 
+.session-face,
+.session-place {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.session-face .session-row,
+.session-place .ghost-text {
+  min-width: 0;
+  flex: 1;
+}
+.session-places summary { cursor: pointer; }
+.session-places summary:hover { color: var(--fw-fg); }
+.session-place .ghost-text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+.session-place .ghost-text[aria-current="true"] { color: var(--fw-fg); font-weight: 600; }
+.session-place .ghost[aria-disabled="true"] { opacity: 0.35; cursor: default; }
+.session-preview {
+  margin: var(--fw-s1);
+  padding: var(--fw-s2);
+  border-radius: var(--fw-radius-lg);
+  background: var(--fw-bg-raised);
+  font-size: var(--fw-text-sm);
+}
+.session-preview-stats {
+  color: var(--fw-fg-muted);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fw-text-xs);
+}
+.session-preview-output {
+  height: min(32vh, 18rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  margin-block: var(--fw-s2);
+}
+.session-preview-output > div + div { margin-top: var(--fw-s2); }
+.session-preview-person { font-weight: 600; }
+
 .session-group-label {
   /* The label's text sits on the row card's inset, so both share one edge. */
   padding: var(--fw-s2) var(--fw-s3) var(--fw-s1);
@@ -187,6 +232,7 @@
   top: 0;
   bottom: 0;
   right: 0;
+  max-width: 100%;
   display: flex;
   align-items: stretch;
   visibility: hidden;
@@ -202,6 +248,7 @@
    under its icon. */
 .session-row-actions .row-action {
   width: 52px;
+  min-width: 0;
   height: auto;
   align-content: center;
   gap: 2px;
@@ -222,6 +269,8 @@
 /* A finger needs more room than a pointer: taller rows, a larger name, and a
    dot that reads at arm's length. */
 @media (pointer: coarse) {
+  .session-face > .ghost, .session-place > .ghost { width: 44px; height: 44px; }
+  .session-place > .ghost-text, .session-places summary, .session-preview .secondary { min-height: 44px; }
   .session-group-label { padding: var(--fw-s3) var(--fw-s4) var(--fw-s1); }
   .session-list-empty { padding: var(--fw-s4) var(--fw-s3); }
   .session-row-body {

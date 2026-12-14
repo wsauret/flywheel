@@ -1109,14 +1109,241 @@
   "commands": {
     "available": [
       {
+        "id": "usage",
+        "title": "Usage",
+        "description": "View subscription usage and request spend",
+        "aliases": [],
+        "keybinding": null
+      },
+      {
+        "id": "model-and-effort",
+        "title": "Model and effort",
+        "description": "Choose the model and effort of the conversation in view",
+        "aliases": [
+          "effort"
+        ],
+        "keybinding": null
+      },
+      {
+        "id": "model",
+        "title": "Models",
+        "description": "Choose each role's model and effort",
+        "aliases": [],
+        "keybinding": null
+      },
+      {
+        "id": "auth",
+        "title": "Authentication",
+        "description": "Sign in to a model provider, add an API key, or review paid use",
+        "aliases": [
+          "login"
+        ],
+        "keybinding": null
+      },
+      {
+        "id": "settings",
+        "title": "Settings",
+        "description": "Change how Flywheel looks and works",
+        "aliases": [
+          "config"
+        ],
+        "keybinding": null
+      },
+      {
+        "id": "notifications",
+        "title": "Notifications",
+        "description": "View project notifications",
+        "aliases": [],
+        "keybinding": null
+      },
+      {
         "id": "bg",
         "title": "Background work",
         "description": "Show the work this chat runs in the background",
         "aliases": [
           "tasks"
         ],
-        "keybinding": null,
-        "hidden": false
+        "keybinding": null
+      },
+      {
+        "id": "remote",
+        "title": "Remote access",
+        "description": "Pair a phone or a browser and manage remote access",
+        "aliases": [
+          "pair",
+          "phone"
+        ],
+        "keybinding": null
+      },
+      {
+        "id": "mcp",
+        "title": "MCP servers",
+        "description": "View MCP server status and reauthenticate",
+        "aliases": [],
+        "keybinding": null
+      },
+      {
+        "id": "status",
+        "title": "Status",
+        "description": "Version, model, account, and connection health",
+        "aliases": [],
+        "keybinding": null
+      },
+      {
+        "id": "profile",
+        "title": "Active profile",
+        "description": "Pick or name an auth profile for this chat, new chats or both",
+        "aliases": [],
+        "keybinding": null
+      },
+      {
+        "id": "doctor",
+        "title": "Doctor",
+        "description": "Check what Flywheel needs from this machine and report what to repair",
+        "aliases": [],
+        "keybinding": null
+      },
+      {
+        "id": "stats",
+        "title": "Stats",
+        "description": "View session statistics",
+        "aliases": [],
+        "keybinding": null
+      },
+      {
+        "id": "shortcuts",
+        "title": "Keyboard shortcuts",
+        "description": "Show the keyboard shortcut reference",
+        "aliases": [
+          "hotkeys",
+          "keybindings"
+        ],
+        "keybinding": null
+      },
+      {
+        "id": "new",
+        "title": "New chat",
+        "description": "Start a new chat session",
+        "aliases": [],
+        "keybinding": "stable-chord"
+      },
+      {
+        "id": "sessions",
+        "title": "Sessions",
+        "description": "Manage sessions",
+        "aliases": [],
+        "keybinding": "stable-chord"
+      },
+      {
+        "id": "compact",
+        "title": "Compact conversation",
+        "description": "Compact the conversation context",
+        "aliases": [],
+        "keybinding": null
+      },
+      {
+        "id": "resume",
+        "title": "Resume",
+        "description": "Continue an interrupted session from where it stopped",
+        "aliases": [],
+        "keybinding": "stable-chord"
+      },
+      {
+        "id": "attach",
+        "title": "Attach files",
+        "description": "Pick files or photos on this computer to send with your message",
+        "aliases": [],
+        "keybinding": null
+      },
+      {
+        "id": "find",
+        "title": "Find in transcripts",
+        "description": "Find words in chat transcripts, starting with any words that follow the command",
+        "aliases": [
+          "search"
+        ],
+        "keybinding": "stable-chord"
+      },
+      {
+        "id": "close",
+        "title": "Close chat",
+        "description": "End this chat's work now and close it; Resume can continue its turn",
+        "aliases": [],
+        "keybinding": null
+      },
+      {
+        "id": "help",
+        "title": "Commands",
+        "description": "List every command",
+        "aliases": [],
+        "keybinding": "stable-chord"
+      },
+      {
+        "id": "available",
+        "title": "Available models",
+        "description": "Choose which models Flywheel can use from a provider account",
+        "aliases": [],
+        "keybinding": null
+      },
+      {
+        "id": "fork",
+        "title": "Fork conversation",
+        "description": "Fork the active conversation into a new chat",
+        "aliases": [],
+        "keybinding": null
+      },
+      {
+        "id": "theme",
+        "title": "Theme",
+        "description": "Switch theme",
+        "aliases": [],
+        "keybinding": null
+      },
+      {
+        "id": "font",
+        "title": "Font",
+        "description": "Check or install the recommended terminal font: status, install, dismiss, or reset",
+        "aliases": [],
+        "keybinding": null
+      },
+      {
+        "id": "clear",
+        "title": "Clear",
+        "description": "Open a fresh chat tab",
+        "aliases": [
+          "reset"
+        ],
+        "keybinding": null
+      },
+      {
+        "id": "restart",
+        "title": "Restart",
+        "description": "Restart Flywheel in place and keep your tabs, drafts, and running work",
+        "aliases": [],
+        "keybinding": null
+      },
+      {
+        "id": "exit",
+        "title": "Exit",
+        "description": "Exit Flywheel",
+        "aliases": [
+          "quit"
+        ],
+        "keybinding": null
+      },
+      {
+        "id": "btw",
+        "title": "Side question",
+        "description": "Ask the question that follows the command on the side, without interrupting the main chat",
+        "aliases": [],
+        "keybinding": null
+      },
+      {
+        "id": "experiment",
+        "title": "Experiment",
+        "description": "Run an experiment loop: design <goal>, start, off, clear, finalize, override, or dashboard",
+        "aliases": [],
+        "keybinding": null
       },
       {
         "id": "learn",
@@ -1125,70 +1352,190 @@
         "aliases": [
           "reflect"
         ],
-        "keybinding": null,
-        "hidden": false
+        "keybinding": null
       },
       {
-        "id": "theme",
-        "title": "Theme",
-        "description": "Switch theme",
+        "id": "memory",
+        "title": "Memory",
+        "description": "Run memory maintain to propose a memory curation and choose what to apply, or memory history to list memory writes",
         "aliases": [],
-        "keybinding": null,
-        "hidden": false
+        "keybinding": null
       },
       {
-        "id": "font",
-        "title": "Font",
-        "description": "Check or install the recommended terminal font: status, install, dismiss, or reset",
+        "id": "papercuts",
+        "title": "Papercuts",
+        "description": "Drain project papercuts in the foreground chat, with any words that follow the command as direction",
         "aliases": [],
-        "keybinding": null,
-        "hidden": false
+        "keybinding": null
       },
       {
-        "id": "clear",
-        "title": "Clear",
-        "description": "Open a fresh chat tab",
+        "id": "persistent",
+        "title": "Persistent",
+        "description": "Show or set how deeply this chat verifies its work: auto, on, or off",
+        "aliases": [],
+        "keybinding": null
+      },
+      {
+        "id": "reclaim-storage",
+        "title": "Reclaim storage",
+        "description": "Show how much space this project's Flywheel store can give back, and reclaim it",
         "aliases": [
-          "reset"
+          "vacuum"
         ],
-        "keybinding": null,
-        "hidden": true
+        "keybinding": null
       },
       {
-        "id": "restart",
-        "title": "Restart",
-        "description": "Restart Flywheel in place and keep your tabs, drafts, and running work",
+        "id": "report",
+        "title": "Report a bug",
+        "description": "Send a bug report with an optional note",
         "aliases": [],
-        "keybinding": null,
-        "hidden": false
-      },
-      {
-        "id": "exit",
-        "title": "Exit",
-        "description": "Exit Flywheel",
-        "aliases": [
-          "quit"
-        ],
-        "keybinding": null,
-        "hidden": false
+        "keybinding": null
       }
     ],
     "unavailable": [
       {
+        "id": "model-and-effort",
+        "title": "Model and effort",
+        "description": "Choose the model and effort of the conversation in view",
+        "aliases": [
+          "effort"
+        ],
+        "keybinding": null
+      },
+      {
+        "id": "model",
+        "title": "Models",
+        "description": "Choose each role's model and effort",
+        "aliases": [],
+        "keybinding": null
+      },
+      {
+        "id": "auth",
+        "title": "Authentication",
+        "description": "Sign in to a model provider, add an API key, or review paid use",
+        "aliases": [
+          "login"
+        ],
+        "keybinding": null
+      },
+      {
+        "id": "settings",
+        "title": "Settings",
+        "description": "Change how Flywheel looks and works",
+        "aliases": [
+          "config"
+        ],
+        "keybinding": null
+      },
+      {
+        "id": "status",
+        "title": "Status",
+        "description": "Version, model, account, and connection health",
+        "aliases": [],
+        "keybinding": null
+      },
+      {
+        "id": "profile",
+        "title": "Active profile",
+        "description": "Pick or name an auth profile for this chat, new chats or both",
+        "aliases": [],
+        "keybinding": null
+      },
+      {
+        "id": "shortcuts",
+        "title": "Keyboard shortcuts",
+        "description": "Show the keyboard shortcut reference",
+        "aliases": [
+          "hotkeys",
+          "keybindings"
+        ],
+        "keybinding": null
+      },
+      {
+        "id": "new",
+        "title": "New chat",
+        "description": "Start a new chat session",
+        "aliases": [],
+        "keybinding": "stable-chord"
+      },
+      {
+        "id": "sessions",
+        "title": "Sessions",
+        "description": "Manage sessions",
+        "aliases": [],
+        "keybinding": "stable-chord"
+      },
+      {
+        "id": "compact",
+        "title": "Compact conversation",
+        "description": "Compact the conversation context",
+        "aliases": [],
+        "keybinding": null
+      },
+      {
+        "id": "resume",
+        "title": "Resume",
+        "description": "Continue an interrupted session from where it stopped",
+        "aliases": [],
+        "keybinding": "stable-chord"
+      },
+      {
+        "id": "attach",
+        "title": "Attach files",
+        "description": "Pick files or photos on this computer to send with your message",
+        "aliases": [],
+        "keybinding": null
+      },
+      {
+        "id": "find",
+        "title": "Find in transcripts",
+        "description": "Find words in chat transcripts, starting with any words that follow the command",
+        "aliases": [
+          "search"
+        ],
+        "keybinding": "stable-chord"
+      },
+      {
+        "id": "close",
+        "title": "Close chat",
+        "description": "End this chat's work now and close it; Resume can continue its turn",
+        "aliases": [],
+        "keybinding": null
+      },
+      {
+        "id": "help",
+        "title": "Commands",
+        "description": "List every command",
+        "aliases": [],
+        "keybinding": "stable-chord"
+      },
+      {
+        "id": "available",
+        "title": "Available models",
+        "description": "Choose which models Flywheel can use from a provider account",
+        "aliases": [],
+        "keybinding": null
+      },
+      {
+        "id": "fork",
+        "title": "Fork conversation",
+        "description": "Fork the active conversation into a new chat",
+        "aliases": [],
+        "keybinding": null
+      },
+      {
         "id": "theme",
         "title": "Theme",
         "description": "Switch theme",
         "aliases": [],
-        "keybinding": null,
-        "hidden": false
+        "keybinding": null
       },
       {
         "id": "font",
         "title": "Font",
         "description": "Check or install the recommended terminal font: status, install, dismiss, or reset",
         "aliases": [],
-        "keybinding": null,
-        "hidden": false
+        "keybinding": null
       },
       {
         "id": "clear",
@@ -1197,16 +1544,14 @@
         "aliases": [
           "reset"
         ],
-        "keybinding": null,
-        "hidden": true
+        "keybinding": null
       },
       {
         "id": "restart",
         "title": "Restart",
         "description": "Restart Flywheel in place and keep your tabs, drafts, and running work",
         "aliases": [],
-        "keybinding": null,
-        "hidden": false
+        "keybinding": null
       },
       {
         "id": "exit",
@@ -1215,8 +1560,7 @@
         "aliases": [
           "quit"
         ],
-        "keybinding": null,
-        "hidden": false
+        "keybinding": null
       }
     ]
   },

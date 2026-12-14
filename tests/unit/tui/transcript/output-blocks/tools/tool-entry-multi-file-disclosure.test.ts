@@ -2,7 +2,7 @@ import { describe, expect, it, mock } from "bun:test"
 import type { ToolEntry as ToolEntryType } from "../../../../../../src/infra/substrate/events/output-blocks.js"
 import { resolveToolRowPresentation } from "../../../../../../src/infra/substrate/output/tools/tool-display-registry.js"
 import { createBlockDisclosureChannel } from "../../../../../../src/tui/context/transcript/block-disclosure.js"
-import flywheelThemeJson from "../../../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
+import flywheelThemeJson from "../../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../../src/tui/context/theme/resolve.js"
 import { createSignal } from "solid-js"
 import { editDiff } from "./_edit-diff-fixture.js"

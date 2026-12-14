@@ -94,11 +94,9 @@ test("the Commands sheet lists the built-in commands in command-menu order and n
     const text = mounted.text()
     const sections = ["Common", "Chat", "More"].map((title) => text.indexOf(title))
     assert.ok(sections.every((index, at) => index >= 0 && index > (sections[at - 1] ?? -1)), text)
-    // This host takes no chords, so the sheet names no Keyboard shortcuts.
-    assert.ok(!text.includes("/shortcuts"), text)
     // No command list shows a skill or the uses recorded for its token.
     assert.ok(!text.includes("Skills") && !text.includes("/build") && !text.includes("/learned.conventions") && !/[235] uses/.test(text), text)
-    const order = ["/status", "/new", "/fork"].map((name) => text.indexOf(name))
+    const order = ["/status", "/shortcuts", "/new", "/fork"].map((name) => text.indexOf(name))
     assert.deepEqual(order, order.toSorted((a, b) => a - b))
     assert.ok(order.every((index) => index >= 0), text)
     // One row per command, with its uses summed and its alias as a hint.

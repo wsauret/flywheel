@@ -3,7 +3,7 @@ import { RGBA } from "@opentui/core"
 import * as diff from "diff"
 import { renderHunk } from "../../../../src/tui/adapters/color-diff.js"
 import { generateSystemTheme } from "../../../../src/tui/context/theme/system-theme.js"
-import { contrastRatio } from "../../../../src/tui/context/theme/color-contrast.js"
+import { contrastRatio } from "../../../../src/protocol/settings/color-contrast.js"
 
 const colors = {
   text: RGBA.fromHex("#ffffff"),

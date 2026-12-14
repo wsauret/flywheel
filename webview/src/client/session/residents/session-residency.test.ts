@@ -269,6 +269,7 @@ test("a resident counts live watch lines until its own header shows them", async
     })
     await settle()
     assert.equal(await session.openAround("chat-0", "lines"), "tool:call", "a linked search hit opens the command")
+    assert.equal(await session.openAround("chat-0", "system:lines", "block"), "tool:call", "an exact hit also opens the command")
     assert.equal(session.memory("chat-0")?.watchHit?.message, "a\nb")
     assert.equal(await session.openAround("chat-0", "legacy"), "system:legacy", "an unlinked notice still has its own row")
     assert.equal(session.memory("chat-0")?.watchHit, undefined)
@@ -290,7 +291,7 @@ test("the page holds the root chat of each of its eight most recently shown sess
       "session.release chat-0",
       "session.activate chat-8",
     ])
-    // The session that left the set kept nothing: a return reads it again.
+    // The tab stays open, but a return must read its transcript again.
     const from = fake.reads.length
     await session.select("chat-0")
     await settle()
@@ -352,7 +353,7 @@ test("a hidden resident whose chat is closed elsewhere keeps what it held and it
   const session = createRuntimeSession({ connection: fake.connection })
   try {
     await settle()
-    session.onLeave((sessionId, memory) => { memory.draft = { text: `draft for ${sessionId}` } })
+    session.onLeave((sessionId) => { session.places.drafts.set(sessionId, { text: `draft for ${sessionId}`, attachments: [] }) })
     await session.select("chat-1")
     await session.select("chat-2")
     await settle()
@@ -362,7 +363,8 @@ test("a hidden resident whose chat is closed elsewhere keeps what it held and it
     fake.removedElsewhere("chat-1")
     await settle()
     assert.deepEqual(fake.claims().filter((claim) => claim.startsWith("session.release")), ["session.release chat-1"])
-    assert.equal(session.memory("chat-0")?.draft?.text, "draft for chat-0")
+    assert.equal(session.places.drafts.get("chat-0")?.text, "draft for chat-0")
+    assert.equal(session.places.drafts.has("chat-1"), false)
     assert.equal(session.memory("chat-1"), undefined)
     fake.breakLane()
     const claimsFrom = fake.claims().length
@@ -372,7 +374,7 @@ test("a hidden resident whose chat is closed elsewhere keeps what it held and it
     await session.select("chat-0")
     await settle()
     assert.deepEqual(fake.claims().slice(claimsFrom), ["session.activate chat-2", "session.activate chat-0"])
-    assert.equal(session.memory("chat-0")?.draft?.text, "draft for chat-0")
+    assert.equal(session.places.drafts.get("chat-0")?.text, "draft for chat-0")
   } finally { session.dispose() }
 })
 
@@ -535,12 +537,12 @@ test("a move off a shown session asks the surfaces for their state while the pan
     const left: string[] = []
     session.onLeave((sessionId, memory) => {
       left.push(`${sessionId} while showing ${session.sessionId}`)
-      memory.draft = { text: `draft for ${sessionId}` }
+      memory.place = { reading: { sessionId, following: true, open: [] }, seenMessages: 1 }
     })
     await session.select("chat-1")
     assert.deepEqual(left, ["chat-0 while showing chat-0"])
-    assert.deepEqual(session.memory("chat-0")?.draft, { text: "draft for chat-0" })
-    assert.equal(session.memory("chat-1")?.draft, undefined)
+    assert.equal(session.memory("chat-0")?.place?.reading.sessionId, "chat-0")
+    assert.equal(session.memory("chat-1")?.place, undefined)
     assert.equal(session.memory("never-shown"), undefined)
   } finally { session.dispose() }
 })

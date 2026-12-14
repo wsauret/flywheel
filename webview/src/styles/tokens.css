@@ -83,7 +83,14 @@
   --fw-z-tooltip: 30;
   --fw-z-sheet: 40;
   --fw-z-toast: 50;
+  --fw-input-backdrop: var(--fw-input-backdrop-dark);
+  --fw-input-backdrop-dark: blur(var(--fw-blur-light)) brightness(0.3);
+  --fw-input-backdrop-light: blur(var(--fw-blur-light)) brightness(1.2) contrast(0.6);
+}
 
+/* A named theme provides its colors on the client root. Recompute the
+   dependent tokens there instead of inheriting the host's resolved mixes. */
+:root, .client[data-theme] {
   /* Ground and text. A warm near-black with warm greys over it, the way the
      panel reads in the editor: no blue cast anywhere, so the surface feels
      soft rather than cold, and text sits a few steps below white. */
@@ -155,11 +162,6 @@
      card that floats over the transcript. */
   --fw-input-bg: #262523;
   --fw-input-glass: color-mix(in srgb, var(--fw-input-bg) 80%, transparent);
-  /* Image previews can pass under the card. Tone-map their extremes without
-     removing the blurred transcript texture or increasing the glass opacity. */
-  --fw-input-backdrop-dark: blur(var(--fw-blur-light)) brightness(0.3);
-  --fw-input-backdrop-light: blur(var(--fw-blur-light)) brightness(1.2) contrast(0.6);
-  --fw-input-backdrop: var(--fw-input-backdrop-dark);
   --fw-input-fg: var(--fw-fg);
   --fw-input-border: #3d3b36;
   --fw-menu-bg: #232220;
@@ -188,6 +190,18 @@
   --fw-chat-code-number: #b5cea8;
   --fw-chat-code-function: #dcdcaa;
   --fw-chat-code-type: #4ec9b0;
+}
+
+.client[data-theme] {
+  color: var(--fw-fg);
+  background: var(--fw-bg);
+  --fw-focus: var(--fw-accent);
+  --fw-link: var(--fw-accent);
+  --fw-link-active: var(--fw-accent-hover);
+  --fw-selection-bg: var(--fw-accent);
+  --fw-menu-border: var(--fw-input-border);
+  --fw-hover-border: var(--fw-input-border);
+  --fw-user-accent: var(--fw-purple);
 }
 
 /* iOS zooms the page into any focused field set below 16px and keeps that

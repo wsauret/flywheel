@@ -23,6 +23,8 @@ export function recordingAccountService() {
       return () => { listeners.delete(listener) }
     },
     restartReadiness: () => readiness,
+    fontStatus() { throw new Error("Unexpected font query") },
+    installFont() { throw new Error("Unexpected font install") },
     async restart() {
       if (readiness.kind === "unavailable") return { ok: false, error: readiness.reason }
       restarts += 1

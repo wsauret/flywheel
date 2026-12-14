@@ -46,9 +46,8 @@ interface KernelConfigBooleanControl extends HostRestriction {
   readonly description: string
 }
 
-/** A configuration row that describes one client host itself, such as the
- *  browser's own notifications. Every client honors it as it honors the
- *  `host` of a setting catalog row (ARCH-PROTOCOL-066). */
+/** A device permission such as browser notifications belongs to its host
+ *  (ARCH-PROTOCOL-066). */
 interface HostRestriction {
   readonly topic: SettingTopic
   /** The only host that shows this row. Absent means every host. */

@@ -11,6 +11,7 @@ Type a command at the start of the prompt, or choose it in the command palette (
 | `/available` |  |  | Choose which models Flywheel can use from a provider account |
 | `/bg` | `/tasks` |  | Show the work this chat runs in the background |
 | `/btw` |  |  | Ask the question that follows the command on the side, without interrupting the main chat |
+| `/clear` | `/reset` |  | Open a fresh chat tab |
 | `/close` |  |  | End this chat's work now and close it; Resume can continue its turn |
 | `/compact` |  |  | Compact the conversation context |
 | `/doctor` |  |  | Check what Flywheel needs from this machine and report what to repair |

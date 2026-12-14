@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show
 import { Key } from "@solid-primitives/keyed"
 
 import { useClientExtensions } from "../../client-extensions.js"
+import { sameToolBody } from "../../../../../src/protocol/client/chat/transcript/transcript-store-paging.js"
 import { ClientContext } from "../../client-context.js"
 import { PROCESSOR_WAIT_NOTE, toolActivity, toolProcess, waitsForProcessor, type ProcessStatus } from "../../../../../src/protocol/client/chat/transcript/transcript-model.js"
 import { reviewNoticeEntry, watchDeliveryWindow, watchRowView } from "../../../../../src/protocol/transcript/notice-rows.js"
@@ -582,10 +583,7 @@ export function createToolPresentation(props: ToolProps) {
     </> },
     get body() {
       // A growing singleton also mounts a heading, but only its body requests bytes.
-      // A changed owner invalidates even an in-flight read (transcript-store-paging.unchangedOwner).
-      const pending = createMemo(() => open() && expansionPending() ? props.entry : undefined, undefined, {
-        equals: (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b),
-      })
+      const pending = createMemo(() => open() && expansionPending() ? props.entry : undefined, undefined, { equals: sameToolBody })
       createEffect(on(pending, owner => { if (owner) requestHydration() }))
       onCleanup(() => clearTimeout(retryTimer))
       return <Show when={open() && hasBody()}>

@@ -71,7 +71,6 @@ export function renderCommandReference(modules: readonly FirstPartyModule[] = SH
   const builtInCommands = builtInCommandDeclarations(composeFirstPartyModules(modules)).map(builtInCommandDescriptor);
   const specs: readonly CommandSpec[] = buildCommandDefinitions(keymap.chordFor, builtInCommands)
     .map(({ spec }) => spec)
-    .filter((spec) => spec.hidden !== true)
     .toSorted((left, right) => compareCodePoints(left.id, right.id));
   return page("Flywheel slash commands", "the command definitions", [
     `Type a command at the start of the prompt, or choose it in the command palette (${code(keymap.chordFor("help"))}). Installed skills add commands of their own, which this page does not list.`,

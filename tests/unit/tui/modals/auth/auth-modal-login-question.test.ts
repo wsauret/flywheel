@@ -297,7 +297,7 @@ test.each(["dark", "light"] as const)("renders account, profile and project cons
   const [{ testRender }, { createComponent }, { ThemeProvider }, { AuthModal }, { resolveTheme }, { default: flywheelTheme }] = await Promise.all([
     import("../../../../helpers/tui-render.js"), import("solid-js/web"), import("../../../../../src/tui/context/theme.js"),
     import("../../../../../src/tui/modals/auth/auth-modal.js"), import("../../../../../src/tui/context/theme/resolve.js"),
-    import("../../../../../src/tui/context/theme/flywheel.json"),
+    import("../../../../../src/protocol/settings/themes/flywheel.json"),
   ])
   const [view, setView] = createSignal<AuthView>({ kind: "login-question", question, choice: "login" })
   const result = await testRender(() => createComponent(ThemeProvider, { mode, get children() {

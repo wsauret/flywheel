@@ -1,12 +1,12 @@
 import { describe, expect, it } from "bun:test"
 import { createRoot } from "solid-js"
-import { activate, clearMocks, createModal, flush, installBundledFont, moduleRuntime } from "./_settings-modal-fixtures.js"
+import { activate, clearMocks, createModal, flush, installBundledFont, moduleRuntime, rowOf } from "./_settings-modal-fixtures.js"
 
 describe("useSettingsModal reset", () => {
   it("defaults reset confirmation to Cancel and switches with left, right, and tab", () => {
     clearMocks()
     createRoot((dispose) => {
-      const { modal, modals } = createModal()
+      const { modal, modals } = createModal({ initialUpdateAutoInstall: false })
       modal.openSettingsModal()
       activate(modal, "reset-defaults")
 
@@ -25,7 +25,7 @@ describe("useSettingsModal reset", () => {
   it("leaves reset confirmation without writes on Cancel or Escape", () => {
     clearMocks()
     createRoot((dispose) => {
-      const { modal, modals, runtime, setUpdateAutoInstall, configDispatch } = createModal()
+      const { modal, modals, runtime, setUpdateAutoInstall, configDispatch } = createModal({ initialUpdateAutoInstall: false })
       modal.openSettingsModal()
       activate(modal, "reset-defaults")
       // Enter on the default Cancel choice returns to the list.
@@ -44,10 +44,51 @@ describe("useSettingsModal reset", () => {
     })
   })
 
+  it("waits for all policies before confirmation and checks again before writing", async () => {
+    clearMocks()
+    await createRoot(async dispose => {
+      const runtime = moduleRuntime({ hydrated: false })
+      const { modal, modals, configDispatch, publishUpdateStatus, showToast } = createModal({ runtime })
+      modal.openSettingsModal()
+      activate(modal, "reset-defaults")
+      expect(modal.settingsView().kind).toBe("list")
+      expect(rowOf(modal, "reset-defaults").unavailableReason?.()).toContain("policies")
+      publishUpdateStatus({ revision: 1, autoInstall: { persisted: false, forcedOff: false, effective: false }, status: { kind: "idle" } })
+      activate(modal, "reset-defaults")
+      expect(modal.settingsView().kind).toBe("list")
+      runtime.hydrate()
+      activate(modal, "reset-defaults")
+      expect(modal.settingsView().kind).toBe("confirmation")
+      publishUpdateStatus(undefined)
+      modals.input({ name: "left" })
+      modals.input({ name: "enter" })
+      await flush()
+      expect(configDispatch).not.toHaveBeenCalled()
+      expect(showToast).toHaveBeenCalledWith({ message: expect.stringContaining("policies"), variant: "error" })
+      dispose()
+    })
+  })
+
+  it("refuses a reset confirmed after switching profiles", async () => {
+    clearMocks()
+    await createRoot(async (dispose) => {
+      const { modal, modals, configDispatch, publishAuth, showToast } = createModal({ initialUpdateAutoInstall: false })
+      modal.openSettingsModal()
+      activate(modal, "reset-defaults")
+      publishAuth({ providers: [], warnings: [], profile: { id: "work", displayName: "Work", source: "default", availableProfiles: [{ id: "default", displayName: "Default" }, { id: "work", displayName: "Work" }] }, subscriptionSpendConsent: { kind: "available", profileId: "work", usageGeneration: 0, authorityIncarnation: "test-authority", authorityRevision: 0, accounts: [] } })
+      modals.input({ name: "left" })
+      modals.input({ name: "enter" })
+      await flush()
+      expect(configDispatch).not.toHaveBeenCalled()
+      expect(showToast).toHaveBeenCalledWith({ message: expect.stringContaining("profile changed"), variant: "error" })
+      dispose()
+    })
+  })
+
   it("dispatches one common reset and retains the TUI runtime-policy reset scope", async () => {
     clearMocks()
     await createRoot(async (dispose) => {
-      const { modal, modals, runtime, setUpdateAutoInstall, openAuthModal, openModelsModal, configDispatch, showToast, publishAuth } = createModal({
+      const { modal, modals, runtime, setUpdateAutoInstall, openAuthModal, openModelsModal, configDispatch, showToast } = createModal({
         initialProactiveCompactionThreshold: 500_000,
         initialCopilotMonthlyCreditCap: 12,
         siblingCopilotMonthlyCreditCap: 88,
@@ -58,7 +99,6 @@ describe("useSettingsModal reset", () => {
       const descriptorIdentity = runtime.capabilities.view()?.descriptorIdentity
       modal.openSettingsModal()
       activate(modal, "reset-defaults")
-      publishAuth({ providers: [], warnings: [], profile: { id: "work", displayName: "Work", source: "default", availableProfiles: [{ id: "default", displayName: "Default" }, { id: "work", displayName: "Work" }] }, subscriptionSpendConsent: { kind: "available", profileId: "work", usageGeneration: 0, authorityIncarnation: "test-authority", authorityRevision: 0, accounts: [] } })
       expect(modal.settingsView()).toMatchObject({ kind: "confirmation", message: expect.stringContaining("Default") })
       modals.input({ name: "left" })
       modals.input({ name: "enter" })
@@ -82,7 +122,7 @@ describe("useSettingsModal reset", () => {
     clearMocks()
     const runtimeFailure = { kind: "write-not-applied", message: "The configuration could not be saved." } as const
     await createRoot(async (dispose) => {
-      const { modal, modals, settings, runtime, setUpdateAutoInstall, showToast, configDispatch } = createModal({ initialProactiveCompactionThreshold: 500_000 })
+      const { modal, modals, settings, runtime, setUpdateAutoInstall, showToast, configDispatch } = createModal({ initialProactiveCompactionThreshold: 500_000, initialUpdateAutoInstall: false })
       configDispatch.mockResolvedValueOnce(runtimeFailure)
       modal.openSettingsModal()
       activate(modal, "reset-defaults")
@@ -95,6 +135,11 @@ describe("useSettingsModal reset", () => {
       expect(runtime.capabilities.setPersistentProcesses).not.toHaveBeenCalled()
       expect(setUpdateAutoInstall).not.toHaveBeenCalled()
       expect(showToast).toHaveBeenCalledWith({ message: "Reset failed: The configuration could not be saved.", variant: "error" })
+      configDispatch.mockRejectedValueOnce(new Error("Disconnected"))
+      modals.input({ name: "enter" })
+      await flush()
+      expect(showToast).toHaveBeenCalledWith({ message: "Reset failed: Disconnected", variant: "error" })
+      expect(runtime.capabilities.setModules).not.toHaveBeenCalled()
       dispose()
     })
   })
@@ -117,7 +162,7 @@ describe("useSettingsModal reset", () => {
         await flush()
 
         expect(showToast).toHaveBeenCalledWith({
-          message: `Reset partially completed: runtime ${failure === "result" ? "refused" : "rejected"}`,
+          message: `Reset partially completed: Capabilities preset: runtime ${failure === "result" ? "refused" : "rejected"}`,
           variant: "error",
         })
         dispose()

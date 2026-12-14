@@ -262,8 +262,7 @@ describe("catalog-exhaustive complete-off behavior", () => {
       const links = moduleRows("settings", reader, moduleIds);
       for (const host of ["terminal", "browser"] as const) {
         const entries = settingSections(host, modules, links).flatMap((section) => section.entries);
-        const fixed = settingCatalogRows().filter((row) => !("host" in row) || row.host === host);
-        const expected = [...fixed, ...links].map((row) => row.label);
+        const expected = [...settingCatalogRows(), ...links].map((row) => row.label);
         for (const module of modules) {
           if (module.setting?.control === "binary") expected.push(module.setting.label);
           if (!module.effective) continue;

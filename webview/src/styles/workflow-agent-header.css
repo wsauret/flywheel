@@ -115,11 +115,11 @@
 .workflow-agent-part.agent-parked { color: var(--fw-warning); }
 .workflow-agent-part.agent-done { color: var(--fw-success); }
 .workflow-agent-part.agent-failed { color: var(--fw-error); }
-.workflow-agent-controls { display: flex; flex: 0 0 auto; align-items: center; gap: var(--fw-s2); margin-left: auto; }
+.workflow-agent-controls { display: flex; flex-wrap: wrap; max-width: 100%; justify-content: flex-end; align-items: center; gap: var(--fw-s2); margin-left: auto; }
 @container pane (max-width: 40rem) {
   .workflow-agent-line { flex-basis: 100%; }
 }
-/* Next agent is a quiet button beside the agent's own control. */
+/* Navigation within the run. */
 .workflow-agent-next {
   padding: 2px var(--fw-s2);
   border: 0;

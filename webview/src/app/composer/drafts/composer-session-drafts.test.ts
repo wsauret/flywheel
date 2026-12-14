@@ -5,7 +5,7 @@ import { textContent } from "../../../test-support/render-ownership-host-fixture
 import { createComposerDrafts } from "./composer-drafts.js"
 
 test("an inactive nonresident draft settles and transfers once through its owner", () => {
-  const drafts = createComposerDrafts(() => undefined, "child")
+  const drafts = createComposerDrafts(new Map(), "child")
   const parent = { text: "parent draft", attachments: [] }
   drafts.move("parent", { text: "sent edits", attachments: [] }, false)
   assert.deepEqual(drafts.settle("child", "sent", parent), parent)

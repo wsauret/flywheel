@@ -5,7 +5,7 @@ import { getTimelineEngine, Timeline } from "@opentui/core"
 import { testRender, useRenderer } from "@opentui/solid"
 import { ShimmerText } from "@tui/components/activity/shimmer-text.js"
 import { ThemeProvider, useTheme } from "@tui/context/theme.js"
-import { contrastRatio } from "@tui/context/theme/color-contrast.js"
+import { contrastRatio } from "../../../../../src/protocol/settings/color-contrast.js"
 
 describe("ShimmerText", () => {
   for (const mode of ["dark", "light"] as const) {

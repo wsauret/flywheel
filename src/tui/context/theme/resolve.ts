@@ -1,6 +1,7 @@
 import { RGBA } from "@opentui/core"
 import { Log } from "../../../infra/diagnostics/log.js"
-import { blendToward, contrastRatio } from "./color-contrast.js"
+import { blendToward } from "./color-contrast.js"
+import { contrastRatio } from "../../../protocol/settings/color-contrast.js"
 import { workflowNameColors } from "./name-colors.js"
 import { readableTheme, textPole } from "./readable-theme.js"
 import type { TuiTheme } from "./tui-theme.js"

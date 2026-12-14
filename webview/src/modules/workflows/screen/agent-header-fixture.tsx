@@ -50,12 +50,12 @@ export function mountAgentView(view: LoadedWorkflowView, initialLeaf: string, bl
     const shims = { document: { addEventListener() {}, removeEventListener() {} }, MutationObserver: class { observe() {} disconnect() {} }, ResizeObserver: class { observe() {} disconnect() {} } }
     const originals = Object.keys(shims).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const)
     for (const [key, value] of Object.entries(shims)) Object.defineProperty(globalThis, key, { configurable: true, value })
-    let nexts = 0
+    const moves: (1 | -1)[] = []
     const histories: Array<string | undefined> = []
     const disclosure = createBlockDisclosure()
     insert(root, createComponent(ClientContext.Provider, { value: client, get children() { return <>
       <AgentHeader host={host} place={() => ({ kind: "agent", workflowId: "workflow", chatSessionId: "chat", target: { kind: "agent", ...target() }, origin: options.origin ?? "card" })}
-        reading={() => ({ detail, view: currentView(), live: live() })} model={model} back={() => {}} next={() => { nexts += 1 }} history={sessionId => histories.push(sessionId)} />
+        reading={() => ({ detail, view: currentView(), live: live() })} model={model} back={() => {}} move={direction => moves.push(direction)} history={sessionId => histories.push(sessionId)} />
       {blocks.flatMap(block => block.kind === "userMessage" ? [<UserMessage block={block} sessionId={id()} disclosure={disclosure} onHydrate={() => {}} onImageLoad={() => {}} initialMessageLabel={model() ? workflowBriefLine(model()!, block) : "Request"} />] : [])}
       <PersistentPane active={true} takeover={undefined}><div class="composer-slot"><Composer register={() => {}} input={() => ({ placeholder: "Message this agent", wordsOnly: true, hidden: false })} /></div></PersistentPane>
     </> } }))
@@ -65,8 +65,8 @@ export function mountAgentView(view: LoadedWorkflowView, initialLeaf: string, bl
       sent, setLive, setView, setRow, setInterruptible, setBusyKey, histories,
       elements: () => nodes(root),
       setLeaf: (agentNodeId: string) => setTarget({ agentNodeId, follow: true }),
-      next: () => classed("workflow-agent-next").map(textContent)[0],
-      pressNext() { const handler = classed("workflow-agent-next")[0]?.properties.onClick; if (typeof handler !== "function") throw new Error("No Next control"); handler(); return nexts },
+      moves,
+      navigation: (key: "[" | "]") => classed("workflow-agent-next").find(node => node.properties["aria-keyshortcuts"] === key),
       brief: () => classed("initial-message-row").map(textContent)[0],
       band: () => classed("workflow-agent-band").map(textContent)[0],
       names: () => ({ phase: classed("workflow-agent-phase").map(node => textContent(node).replace(/^[·›]/, ""))[0], agent: classed("workflow-agent-name").map(node => textContent(node).replace(/^[·›]/, ""))[0] }),

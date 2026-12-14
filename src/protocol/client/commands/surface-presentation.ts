@@ -5,6 +5,8 @@ import type { CommandSurfaceTarget } from "../../commands/command-catalog-protoc
 export interface SurfaceOpening {
   readonly target?: CommandSurfaceTarget
   readonly argument?: string
+  /** Return the typed draft to its source when the local action fails, not when the person cancels. */
+  readonly onRefused?: () => void
 }
 
 /** A delayed surface presentation retains the placement and opening intent that requested it. */

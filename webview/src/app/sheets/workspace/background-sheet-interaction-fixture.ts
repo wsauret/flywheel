@@ -37,7 +37,8 @@ export async function mountBackgroundSheet(rows: readonly BackgroundWorkRow[], s
     },
   })
   let held: HeldBackgroundIndex | undefined
-  const viewState = () => fakeViewState({ sessionId: "chat", backgroundIndex: backgroundIndexState(held) })
+  const streamingToolText: { [id: string]: { content: string } } = {}
+  const viewState = () => fakeViewState({ sessionId: "chat", backgroundIndex: backgroundIndexState(held), streamingToolText: { ...streamingToolText } })
   const [state, setState] = createSignal(viewState())
   const readings = createBackgroundIndexReadings({
     client: connection,
@@ -106,6 +107,10 @@ export async function mountBackgroundSheet(rows: readonly BackgroundWorkRow[], s
       },
       ready: tick,
       row: rowOf,
+      stream(id: string, content: string) {
+        streamingToolText[id] = { content }
+        setState(viewState())
+      },
       elements: () => nodes(root),
       /** Publishes one row patch of the chat's index. */
       patch(payload: BackgroundPatchPayload): void {
@@ -133,7 +138,9 @@ export async function mountBackgroundSheet(rows: readonly BackgroundWorkRow[], s
         const scope = within === undefined ? root : rowOf(within)
         const button = nodes(scope).find((node) => node.tag === "button" && textContent(node) === label)
         if (!button) throw new Error(`Missing button: ${label}`)
-        handler(button, "onClick")({ stopPropagation() {} })
+        let stopped = false
+        handler(button, "onClick")({ stopPropagation() { stopped = true } })
+        if (!stopped && within !== undefined) handler(scope, "onClick")()
       },
       settleConfirmation(confirmed: boolean): void {
         const settle = confirmations.shift()

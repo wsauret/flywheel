@@ -1,12 +1,20 @@
 import { describe, expect, it, mock } from "bun:test"
 import { fileURLToPath } from "node:url"
 import type { BuiltInCommandDescriptor, CommandOutcome } from "../../../../src/protocol/commands/command-catalog-protocol-types.js"
-import { buildCommandDefinitions } from "../../../../src/tui/commands/command-definitions.js"
+import { buildCommandDefinitions, restartTerminal } from "../../../../src/tui/commands/command-definitions.js"
+import { createAsyncReporter } from "../../../../src/tui/context/toast-presenter.js"
 import { createCommandDispatch, createCommandUsageRecorder } from "../../../../src/tui/commands/command-dispatch.js"
 import type { BuiltInCommandDefinition } from "../../../../src/tui/commands/command-types.js"
 import { bindRuntimeCommandDefinitions } from "../../../../src/tui/commands/runtime-command-bindings.js"
 import { createSurfaceOpener } from "../../../../src/protocol/client/commands/surface-presentation.js"
-import { createOverlayLayers } from "../../../../src/tui/components/modal-stack.js"
+import { createModalStack, createOverlayLayers } from "../../../../src/tui/components/modal-stack.js"
+import { createComponent } from "solid-js"
+import { CommandPalette } from "../../../../src/tui/modals/command-palette.js"
+import { useCommandPalette } from "../../../../src/tui/hooks/overlays/modals/use-command-palette.js"
+import { ThemeProvider } from "../../../../src/tui/context/theme.js"
+import { createKeymap } from "../../../../src/tui/terminal/keymap/keymap.js"
+import { testRender } from "../../../helpers/tui-render.js"
+import { commandCatalogs } from "../../../helpers/command-catalog.js"
 import type { SurfaceRequest } from "../../../../src/tui/commands/command-surfaces.js"
 import { commandSpecs, commandsToOptions } from "../../../../src/tui/commands/command-catalog.js"
 import type { FrontendMutation } from "../../../../src/protocol/runtime/app-service-types.js"
@@ -14,10 +22,48 @@ import { testCommandContext } from "../../../helpers/command-context.js"
 import { runtimeDispatch } from "../../../helpers/runtime-dispatch.js"
 
 describe("built-in command definitions", () => {
+  for (const { name, catalog } of commandCatalogs()) it(`offers every ${name} command and alias in the mounted palette`, async () => {
+    const { keymap } = createKeymap()
+    const commands = commandSpecs(buildCommandDefinitions(keymap.chordFor, catalog.builtInCommands))
+    const modal = createModalStack()
+    const activations: string[] = []
+    const palette = useCommandPalette({
+      commands: () => commands, modal, onActivate: text => { activations.push(text) },
+      renderModal: () => createComponent(CommandPalette, {
+        get state() { return palette.commandPaletteState() },
+        onClose: () => modal.clear(), onRowClick: palette.handleRowClick,
+      }),
+    })
+    palette.openCommandPalette()
+    const rendered = await testRender(() => createComponent(ThemeProvider, {
+      mode: "dark",
+      get children() {
+        const element = modal.stack.at(-1)?.element
+        return typeof element === "function" ? element() : element
+      },
+    }), { width: 110, height: 36 })
+    try {
+      await rendered.renderOnce()
+      const rows = palette.commandPaletteState().result.rows.flatMap(row => row.kind === "option" ? [row.option] : [])
+      expect(rows.map(row => row.id).sort()).toEqual(catalog.builtInCommands.map(command => command.id).sort())
+      for (const command of catalog.builtInCommands) {
+        const row = rows.find(option => option.id === command.id)
+        expect(row?.title).toBe(command.title)
+        expect(row?.footer?.split(" ")).toEqual([command.id, ...command.aliases].map(token => `/${token}`))
+      }
+      modal.paste("/restart")
+      await rendered.renderOnce()
+      expect(rendered.captureCharFrame()).toMatch(/> \/restart\s+Restart/)
+      modal.input({ name: "return" })
+      expect(activations).toEqual(["/restart"])
+    } finally { rendered.renderer.destroy(); await rendered.renderer.closed }
+  })
+
   it("lists a published descriptor under its catalog name and keyboard shortcut, and opens its surface at its target", async () => {
     const published: BuiltInCommandDescriptor = { id: "model-and-effort", title: "Model and effort", description: "Choose the model and effort", aliases: ["effort"], opens: "models", target: { kind: "transcript-in-view" } }
     const definitions = buildCommandDefinitions((id) => id === "help" ? "ctrl+p" : "", [published, { id: "help", title: "Commands", description: "List every command", aliases: [], opens: "commands" }])
     const rows = commandsToOptions(commandSpecs(definitions))
+    expect(rows.map(row => row.id)).toEqual(["model-and-effort", "help"])
     expect(rows.filter((row) => row.title === "Model and effort").map((row) => [row.value, row.footer])).toEqual([["/model-and-effort", "/model-and-effort /effort"]])
     expect(rows.find((row) => row.id === "help")?.description).toBe("List every command (ctrl+p)")
     const openSurface = mock(() => true)
@@ -57,13 +103,25 @@ describe("built-in command definitions", () => {
     expect(await definition.execute(context, "x")).toBe(false)
   })
 
+  it("routes recovery commands immediately while the catalog is loading", async () => {
+    const openSurface = mock((_surface: string, _request?: SurfaceRequest) => true)
+    const dispatch = createCommandDispatch({
+      definitions: () => buildCommandDefinitions(() => "", []),
+      context: testCommandContext({ openSurface }),
+      showToast: mock(() => {}),
+      offCommands: () => [],
+      catalog: { known: () => false, arrived: new Promise<void>(() => {}) },
+    })
+    expect(await dispatch.dispatch("/restart")).toBe(true)
+    expect(await dispatch.dispatch("/quit")).toBe(true)
+    expect(openSurface.mock.calls).toEqual([["restart", {}], ["exit", {}]])
+  })
+
   it("restarts through the host's restart, and a restart that cannot complete says why in an error toast", async () => {
-    const restart = buildCommandDefinitions(() => "").find(({ spec }) => spec.id === "restart")
-    if (!restart) throw new Error("Expected the restart command")
     const showToast = mock((_toast: { readonly message: string; readonly variant: string; readonly duration?: number }) => {})
     const restartHost = mock(async (): Promise<never> => { throw new Error("the account service refused the restart") })
 
-    expect(await restart.execute(testCommandContext({ showToast, restart: restartHost }), undefined)).toBe(true)
+    createAsyncReporter(showToast)(() => restartTerminal({ kind: "local", lane: "installed", restart: restartHost }, showToast))
     await flush()
 
     expect(restartHost).toHaveBeenCalledTimes(1)

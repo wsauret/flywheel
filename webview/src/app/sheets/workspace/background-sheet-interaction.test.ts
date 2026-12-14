@@ -108,6 +108,54 @@ test("a workflow delegates its typed card target to its module, while an agent c
   }
 })
 
+test("running commands disclose live output independently without opening or stopping work", async () => {
+  const first = ROWS[0]!
+  const second = { ...first, id: "other", title: "Build", target: { kind: "session", sessionId: "member" } } as const
+  const mounted = await mountBackgroundSheet([first, second])
+  try {
+    mounted.stream(first.id, "first line")
+    mounted.stream(second.id, "second line")
+    assert.doesNotMatch(mounted.text(), /first line|second line/)
+    const row = mounted.row(first.title)
+    const toggle = mounted.elements().find(node => node.tag === "button" && node.parent === row && node.properties["aria-expanded"] === false)
+    assert.ok(toggle)
+    toggle.focus()
+    const onKeyDown = row.properties.onKeyDown
+    assert.ok(typeof onKeyDown === "function")
+    for (const key of [" ", "Enter"]) {
+      onKeyDown({ key, target: toggle, currentTarget: row, preventDefault() { assert.fail("Row consumed the output button's key") } })
+    }
+    mounted.click("Output", first.title)
+    assert.match(mounted.text(), /first line/)
+    assert.doesNotMatch(mounted.text(), /second line/)
+    const output = mounted.elements().find(node => node.tag === "pre")
+    assert.ok(output)
+    mounted.patch({ kind: "background.row.updated", row: { ...first, title: "Server" } })
+    mounted.stream(first.id, "updated line")
+    assert.equal(mounted.row("Server"), row)
+    assert.ok(mounted.elements().includes(output))
+    assert.equal(toggle.ownerDocument.activeElement, toggle)
+    assert.equal(toggle.properties["aria-expanded"], true)
+    mounted.click("Output", "Build")
+    assert.match(mounted.text(), /updated line/)
+    assert.match(mounted.text(), /second line/)
+    mounted.click("Hide", "Server")
+    assert.doesNotMatch(mounted.text(), /updated line/)
+    assert.match(mounted.text(), /second line/)
+    mounted.click("All")
+    mounted.patch({ kind: "background.row.updated", row: { ...second, status: "completed" } })
+    assert.doesNotMatch(mounted.text(), /second line/)
+    assert.throws(() => mounted.click("Output", "Build"), /Missing button/)
+    assert.throws(() => mounted.click("Hide", "Build"), /Missing button/)
+    assert.equal(mounted.closed(), 0)
+    assert.deepEqual(mounted.selected(), [])
+    assert.deepEqual(mounted.landings(), [])
+    assert.throws(() => mounted.settleConfirmation(true), /No pending confirmation/)
+  } finally {
+    mounted.dispose()
+  }
+})
+
 test("Cancel asks first, then ends the row's launching call", async () => {
   const mounted = await mountBackgroundSheet(ROWS)
   try {

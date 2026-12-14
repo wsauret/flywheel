@@ -7,7 +7,7 @@ import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../../../s
 import { blockIdentity } from "../../../../../../src/protocol/transcript/block-identity.js"
 import { outputCursor } from "../../../../../../src/protocol/transcript/output-protocol-types.js"
 import { createTranscriptStore } from "../../../../../../src/protocol/client/chat/transcript/transcript-store.js"
-import type { HydratedOutputGroupChildrenBatch } from "../../../../../../src/protocol/transcript/transcript-protocol-types.js"
+import type { HydratedOutputBlockBody, HydratedOutputGroupChildrenBatch } from "../../../../../../src/protocol/transcript/transcript-protocol-types.js"
 import { SESSION, textBlock, toolBlock, fakeConnection, deltaPatch, settle } from "./_transcript-store-fixtures.js"
 
 
@@ -18,6 +18,31 @@ function firstBlock(items: readonly FrontendOutputBlock[]): FrontendOutputBlock 
 }
 
 describe("transcript store", () => {
+  test("watch progress keeps both a pending read and the body it returns", async () => {
+    const owner = { ...toolBlock("completed"), contentOmittedLines: 30, watchCommand: { processId: "p", lineCount: 0 } }
+    const response = Promise.withResolvers<HydratedOutputBlockBody>()
+    let reads = 0
+    const bodyRead = () => { reads++; return response.promise }
+    const fake = fakeConnection({ windows: [{ blocks: [owner], startBlockIndex: 0, totalBlocks: 1 }], body: bodyRead })
+    const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION })
+    const deliver = (lineCount: number) => fake.emit({ type: "patch", patch: deltaPatch(100 + lineCount, 99 + lineCount, 0,
+      { ...owner, watchCommand: { ...owner.watchCommand, lineCount } }) })
+    try {
+      await settle()
+      const pending = store.hydrateBody(owner.id)
+      deliver(1)
+      const joined = store.hydrateBody(owner.id)
+      deliver(2)
+      const body = { blockId: blockIdentity(owner), content: "full command output" }
+      response.resolve(body)
+      await Promise.all([pending, joined])
+      assert.equal(reads, 1)
+      assert.deepEqual(store.view.bodies[owner.id], body)
+      deliver(3)
+      assert.deepEqual(store.view.bodies[owner.id], body)
+    } finally { store.dispose() }
+  })
+
   test("starts known-empty without seeding the cursor and applies held output after the first read", async () => {
     const gate = Promise.withResolvers<void>()
     const fake = fakeConnection({ windows: [{ blocks: [], startBlockIndex: 0, totalBlocks: 0 }] })

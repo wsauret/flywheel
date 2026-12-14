@@ -1,4 +1,4 @@
-import { createMemo, Show, type Accessor } from "solid-js"
+import { createMemo, createSignal, Show, type Accessor } from "solid-js"
 
 import type { BudgetSummary } from "../../../../src/protocol/client/host/host-contract.js"
 import { formatGenerationSpeed } from "../../../../src/protocol/session/generation-statistics.js"
@@ -12,13 +12,6 @@ import { ToolbarBadges } from "./toolbar-badges.js"
 import { ComposerStatus } from "./composer-status.js"
 import { ContextGauge } from "./context-gauge.js"
 import { describeUpdateStatus } from "../../../../src/protocol/client/runtime/copy/update-status-copy.js"
-import type { UpdateStatus } from "../../../../src/protocol/runtime/update-protocol-types.js"
-
-/** The update states the toolbar chip shows: a release a person can take or
- *  restart into, whose remedy is opening Status. A release that could not
- *  start on this machine asks nothing of the person, so only the Status rows
- *  name it (PI-UPDATES-008). */
-const CHIP_UPDATE_KINDS: ReadonlySet<UpdateStatus["kind"]> = new Set(["available", "installing", "installed"])
 
 /** The header row: which chat this is, and the readings a person glances at
  *  while a turn runs. Everything else lives in the command panel, so this row
@@ -67,10 +60,13 @@ export function Toolbar(props: { readonly wide: boolean; readonly rail?: { reado
       {title()}
     </span>
   )
-  const updateChip = () => {
+  const [dismissed, setDismissed] = createSignal<string>()
+  const updateChip = createMemo(() => {
     const status = state().update?.status
-    return status !== undefined && CHIP_UPDATE_KINDS.has(status.kind) ? describeUpdateStatus(status) : undefined
-  }
+    if (status?.kind !== "available" && status?.kind !== "installing" && status?.kind !== "installed") return
+    const id = status.kind === "available" ? `available:${status.version}:${status.blocking}` : `${status.kind}:${status.version}`
+    return dismissed() === id ? undefined : { id, label: describeUpdateStatus(status) }
+  })
   return (
     <header class="toolbar toolbar-chat">
       {/* A wide header always offers the way up to the parent. A relay host
@@ -168,7 +164,12 @@ export function Toolbar(props: { readonly wide: boolean; readonly rail?: { reado
 
       {/* An update the runtime has fetched but not yet running, the way the
           TUI's composer border shows it. Opening Status says what to do. */}
-      <Show when={updateChip()}>{(chip) => <button class="connection connection-update" title="A Flywheel update is ready. Open Status for details." onClick={() => client.openSheet("status")}>{chip()}</button>}</Show>
+      <Show when={updateChip()}>{(chip) => (
+        <span class="toolbar-update">
+          <button class="connection connection-update" title="Open Status for update details" onClick={() => client.openSheet("status")}>{chip().label}</button>
+          <button class="ghost" title="Dismiss update" aria-label="Dismiss update" onClick={() => setDismissed(chip().id)}><Icon path={ICONS.close} size={13} /></button>
+        </span>
+      )}</Show>
       <ComposerStatus />
       <ToolbarBadges modules={props.modules} report={(module, error) => client.report("warning", `The ${module.id} module could not count its badge: ${describeFailure(error)}`)} />
     </header>

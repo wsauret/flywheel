@@ -1,3 +1,5 @@
+import type { BuiltInCommandDescriptor, KernelSurface } from "./command-catalog-protocol-types.js"
+
 /** The one name of each kernel command, keyed by its id (PI-INTERACTION-081,
  *  ARCH-PROTOCOL-037). The runtime publishes it as the command's title, and
  *  every client heads the surface the command opens with it, so the menu
@@ -23,7 +25,22 @@ export const KERNEL_COMMAND_NAMES = {
   fork: "Fork conversation",
   close: "Close chat",
   help: "Commands",
+  theme: "Theme",
+  font: "Font",
+  clear: "Clear",
+  restart: "Restart",
+  exit: "Exit",
 } as const
+
+/** The terminal accepts input before its first catalog arrives. These kernel
+ *  surfaces stay reachable then, including recovery when the read stalls. */
+export const STARTUP_COMMANDS = [
+  { id: "theme", title: KERNEL_COMMAND_NAMES.theme, description: "Switch theme", aliases: [], opens: "theme" },
+  { id: "font", title: KERNEL_COMMAND_NAMES.font, description: "Check or install the recommended terminal font: status, install, dismiss, or reset", aliases: [], opens: "font" },
+  { id: "clear", title: KERNEL_COMMAND_NAMES.clear, description: "Open a fresh chat tab", aliases: ["reset"], opens: "clear" },
+  { id: "restart", title: KERNEL_COMMAND_NAMES.restart, description: "Restart Flywheel in place and keep your tabs, drafts, and running work", aliases: [], opens: "restart" },
+  { id: "exit", title: KERNEL_COMMAND_NAMES.exit, description: "Exit Flywheel", aliases: ["quit"], opens: "exit" },
+] as const satisfies readonly (BuiltInCommandDescriptor & { readonly opens: KernelSurface })[]
 
 /** Aliases shared by command publication and the Settings destinations they find. */
 export const SETTINGS_COMMAND_ALIASES = {

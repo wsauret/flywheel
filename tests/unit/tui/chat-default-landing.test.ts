@@ -128,25 +128,21 @@ describe("Chat as Default Landing — /new command", () => {
     expect(deps.openSurface).toHaveBeenCalledWith("new-chat", {})
   })
 
-  it("/clear routes to the teaching fresh-tab path, not /new", () => {
+  it.each(["/clear", "/reset"])("%s routes to the teaching fresh-tab path, not /new", (token) => {
     const { deps, handleComposerSubmit } = createHarness()
 
-    handleComposerSubmit("/clear")
+    handleComposerSubmit(token)
 
-    expect(deps.startClearedChat).toHaveBeenCalledTimes(1)
-    expect(deps.openSurface).not.toHaveBeenCalled()
+    expect(deps.openSurface).toHaveBeenCalledWith("clear", {})
   })
 
-  it("hides /clear from visible rosters while keeping it completable", () => {
-    const catalog = buildCommandCatalog(() => "ctrl+x", [BG_COMMAND, REFLECT_COMMAND])
-    expect(commandsToOptions(catalog).some((option) => option.id === "clear")).toBe(false)
-
+  it("offers the fresh-chat command and alias for completion", () => {
     const { completableNames } = createHarness()
-    expect(completableNames()).toContain("clear")
+    expect(completableNames()).toEqual(expect.arrayContaining(["clear", "reset"]))
   })
 
   it("lists each command once under its own token, its aliases beside it, and no alias row", () => {
-    const catalog = buildCommandCatalog(() => "ctrl+x", [BG_COMMAND, REFLECT_COMMAND])
+    const catalog = buildCommandCatalog(() => "ctrl+x", publishedCommands())
     const byId = new Map(commandsToOptions(catalog).map((option) => [option.id, option]))
 
     const exit = byId.get("exit")
@@ -160,7 +156,7 @@ describe("Chat as Default Landing — /new command", () => {
 
     handleComposerSubmit(command)
 
-    expect(deps.exit).toHaveBeenCalledWith()
+    expect(deps.openSurface).toHaveBeenCalledWith("exit", {})
     expect(runtimeMutations).not.toHaveBeenCalled()
   })
 
@@ -211,17 +207,10 @@ describe("Model selection command", () => {
     expect(deps.openSurface).toHaveBeenNthCalledWith(2, "find", { argument: "some words" })
   })
 
-  it("/font reports usage for unknown font actions", async () => {
-    const showToast = mock(() => {})
-    const { handleComposerSubmit } = createHarness({ showToast })
-
-    handleComposerSubmit("/font nope")
-    await new Promise((resolve) => setTimeout(resolve, 0))
-
-    expect(showToast).toHaveBeenCalledWith({
-      message: "Usage: /font status|install|dismiss|reset",
-      variant: "warning",
-    })
+  it("/font passes the original argument to the font surface", () => {
+    const { deps, handleComposerSubmit } = createHarness()
+    handleComposerSubmit("/font DisMiss")
+    expect(deps.openSurface).toHaveBeenCalledWith("font", { argument: "DisMiss" })
   })
 
   it("/help opens Commands, /shortcuts Keyboard shortcuts, and /settings Settings", () => {

@@ -6,6 +6,7 @@ import { loadSolidFixture } from "../../test-support/solid-transform.js"
 import { loadSemanticRowsFixture } from "../../test-support/semantic-rows-loader-fixture.js"
 import type { RemoteHostSnapshot } from "../../host.js"
 import type { RuntimeRemoteView } from "../../../../src/protocol/modules/remote.js"
+import { mutationTypeExposure } from "../../../../src/protocol/client/host/editor-protocol-coverage.js"
 import { actionOwner } from "../../app/action-owner-fixture.js"
 import { fakePanelSettings } from "../../app/client-context-fixture.js"
 import { createRemoteMutation } from "./mutation.js"
@@ -143,6 +144,23 @@ const base = {
 test("source builds omit process initiation", () => {
   const { processInitiation: _capability, ...source } = base
   assert.doesNotMatch(renderRemoteSheet(source), /Process initiation/)
+})
+
+test("the editor offers device and project management while a restricted host stays read-only", () => {
+  const remote: RuntimeRemoteView = { ...base,
+    devices: [{ id: "phone", label: "Phone", pairedAt: 0, notifies: false, attached: false }],
+    projects: [{ placementId: "project", projectRoot: "/repo", displayPath: "/repo", projectLabel: "Project", lastAttachedAt: 0, state: "open" }],
+  }
+  const editor = (type: Parameters<typeof mutationTypeExposure>[0]) => mutationTypeExposure(type) !== "omitted"
+  const controls = renderRemoteSheet(remote, editor)
+  const restricted = renderRemoteSheet(remote, false)
+  for (const action of ["Pair a device", "Device name", "Unpair", "Turn on", "Forget"]) {
+    assert.ok(controls.includes(action), action)
+    assert.ok(!restricted.includes(action), action)
+  }
+  const pairing = { ...remote, pairing: { windowId: "w", code: "https://example.test", expiresAt: Date.now() + 60_000 } }
+  assert.match(renderRemoteSheet(pairing, editor), /Cancel pairing/)
+  assert.doesNotMatch(renderRemoteSheet(pairing, false), /Cancel pairing/)
 })
 
 test("installed status failure offers Repair", () => {

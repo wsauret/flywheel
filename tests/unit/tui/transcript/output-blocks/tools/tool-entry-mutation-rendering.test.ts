@@ -3,7 +3,7 @@ import type { ToolEntry as ToolEntryType } from "../../../../../../src/infra/sub
 import { TOOL_PREVIEW_LINE_LIMIT } from "../../../../../../src/infra/substrate/events/output-blocks.js"
 import { resolveToolRowPresentation } from "../../../../../../src/infra/substrate/output/tools/tool-display-registry.js"
 import { createBlockDisclosureChannel, fileDisclosureKey } from "../../../../../../src/tui/context/transcript/block-disclosure.js"
-import flywheelThemeJson from "../../../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
+import flywheelThemeJson from "../../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../../src/tui/context/theme/resolve.js"
 import { renderToolEntry, restingFrameLines, settledFrameLines } from "./_tool-entry-render.js"
 import { editDiff } from "./_edit-diff-fixture.js"

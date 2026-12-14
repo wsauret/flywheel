@@ -60,6 +60,7 @@ const ACCOUNT_SESSION_DETAIL_ONLY = "Session detail is held through the account 
 const ACCOUNT_OUTPUT_WATCH_ONLY = "Output watches are stated through the account service, never to a project executor"
 /** A restart moves the account service, so only that service answers it. */
 const ACCOUNT_RESTART_ONLY = "A restart is answered by the account service, never by a project executor"
+const ACCOUNT_FONT_ONLY = "Terminal fonts are managed by the account service, never by a project executor"
 const ACCOUNT_UNREAD_ONLY = "Read state is held through the account service, never through a project executor"
 
 const log = Log.create({ service: "app-service" })
@@ -270,6 +271,7 @@ export function createFlywheelAppService(deps: FlywheelAppServiceDeps): Flywheel
       // never forwards them to a project executor (ARCH-PROTOCOL-043).
       case "updateSnapshot": throw new Error(ACCOUNT_UPDATES_ONLY)
       case "restartReadiness": throw new Error(ACCOUNT_RESTART_ONLY)
+      case "fontStatus": throw new Error(ACCOUNT_FONT_ONLY)
       case "moduleSnapshot": return { capabilities: deps.capabilities.view(), snapshotPosition: bus.snapshotPosition({ kind: "cursor", cursor: capabilitiesCursor() }) }
       case "configSnapshot": return { config: deps.config.view(), snapshotPosition: bus.snapshotPosition({ kind: "cursor", cursor: runtimeConfigCursor() }) }
       case "gitAiAttributionSnapshot": return { status: deps.gitAiAttribution.view(), snapshotPosition: bus.snapshotPosition({ kind: "cursor", cursor: gitAiAttributionCursor() }) }
@@ -398,6 +400,7 @@ export function createFlywheelAppService(deps: FlywheelAppServiceDeps): Flywheel
     }
     if (mutation.type === "output.watch") throw new Error(ACCOUNT_OUTPUT_WATCH_ONLY)
     if (mutation.type === "service.restart") throw new Error(ACCOUNT_RESTART_ONLY)
+    if (mutation.type === "font.install") throw new Error(ACCOUNT_FONT_ONLY)
     if (isUnreadChatsMutation(mutation)) throw new Error(ACCOUNT_UNREAD_ONLY)
     // The account sends it once no client follows the session's index.
     if (mutation.type === "background.release") {

@@ -13,6 +13,9 @@ import type { Clipboard } from "../terminal/clipboard.js"
 import { createAsyncReporter, createToastPresenter } from "../context/toast-presenter.js"
 import { TUI_MODULES } from "../modules.js"
 import { closeChatSurface } from "../commands/close-chat-surface.js"
+import { handleFontCommand, restartTerminal } from "../commands/command-definitions.js"
+import { exitTUI } from "../terminal/exit.js"
+import { mutateRuntimeConfig } from "../hooks/state/create-settings-store.js"
 import { createSurfaceRouter, type KernelSurfaceTable, type OpenSurface, type TerminalRowAction } from "../commands/command-surfaces.js"
 import type { SettingsDestination } from "../modals/settings/settings-destination.js"
 import { useAutomaticAuth } from "../hooks/overlays/questions/automatic-dialogs.js"
@@ -103,6 +106,14 @@ export function createShellOverlays(deps: ShellOverlaysDeps) {
   // by this table, and every module surface by its terminal home.
   const kernelSurfaces: KernelSurfaceTable = {
     ...modals.surfaces,
+    theme: async () => { await modals.openThemeModal() },
+    font: ({ argument }) => handleFontCommand({
+      directories: deps.directories, launcher: deps.launcher, showToast: services.showToast,
+      runtimeConfig: { view: deps.runtimeConfig.view, mutate: command => mutateRuntimeConfig(deps.runtimeConfig, deps.appService, command) },
+    }, argument),
+    clear: places.startClearedChat,
+    restart: () => restartTerminal(deps.attach, services.showToast),
+    exit: exitTUI,
     "find": ({ argument }) => deps.openFind(argument),
     "models": ({ target, isCurrent }) => target?.kind === "transcript-in-view" ? transcriptInView.openModel() : modals.openSettingsDestination({ kind: "models" }, isCurrent),
     "new-chat": () => places.startNewChat(),

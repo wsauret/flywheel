@@ -26,6 +26,8 @@ import type { ComposerHandle } from "./composer/composer.js"
 import { ConversationBody } from "./composer/conversation-body.js"
 import { RuntimeFaultNotice } from "./toolbar/composer-status.js"
 import { FindBar } from "./transcript/reading/find-bar.js"
+import { FindProvider } from "./transcript/reading/find-target.js"
+import { createThemeStyle } from "./sheets/settings/theme-style.js"
 import { ConfirmDialog, PromptDialog, Toasts, type Toast } from "./dialogs/dialogs.js"
 import { PersistentPane } from "./screens/persistent-pane.js"
 import { clampRailWidth, readRailLayout, writeRailLayout } from "./screens/rail-layout.js"
@@ -109,6 +111,7 @@ function typingTarget(target: EventTarget | null): boolean {
 }
 
 export interface AppProps {
+  readonly exit: () => void
   readonly inputCheckpoint?: ComposerCheckpoint
   readonly onComposer?: (handle: ComposerHandle) => void
   readonly host: ClientHost
@@ -147,6 +150,7 @@ export function App(props: AppProps) {
   onCleanup(() => lifetime.abort())
   const projectFrame = createViewProjection()
   const [state, setState] = createSignal(projectFrame(props.session))
+  const themeStyle = createThemeStyle(() => state().settings?.theme)
   // Coalesces bursts into one paint. A streaming turn publishes a delta per
   // token, and rebuilding the frame for each one spends more time in the
   // projection than in the renderer.
@@ -301,8 +305,11 @@ export function App(props: AppProps) {
     navigation.open(next, focus)
   }
   const closeSheet = () => {
-    if (!moduleSheet() || sheet() === "settings") navigation.closeSheet()
+    // The top trap restores its origin's inert state before the origin
+    // returns focus to the composer.
+    const closeOrigin = !moduleSheet() || sheet() === "settings"
     setModuleSheet(undefined)
+    if (closeOrigin) navigation.closeSheet()
   }
   const confirmations = createConfirmationQueue()
   const confirmRequest = confirmations.current
@@ -310,9 +317,12 @@ export function App(props: AppProps) {
   const [toasts, setToasts] = createSignal<readonly Toast[]>([])
   let nextToast = 1
   const dismissToast = (id: number) => setToasts((current) => current.filter((toast) => toast.id !== id))
-  const report = (severity: "info" | "warning", message: string) => {
+  const report: ClientContextValue["report"] = (severity, message, replaceKey) => {
     const id = nextToast++
-    setToasts((current) => [...current, { id, severity, message }])
+    setToasts((current) => {
+      const kept = replaceKey === undefined ? current : current.filter(toast => toast.replaceKey !== replaceKey)
+      return [...kept, { id, severity, message, replaceKey }]
+    })
     setTimeout(() => dismissToast(id), TOAST_MS)
   }
   onCleanup(props.onReport(report))
@@ -322,24 +332,29 @@ export function App(props: AppProps) {
   // names: the client's own sheets plus every registered module surface. A
   // module sheet mounts where the kernel sheets do; a module focus is the
   // module's own to open.
-  const [moduleSheet, setModuleSheet] = createSignal<{ readonly moduleId: ModuleId; readonly sheet: Component } | undefined>(undefined)
-  const moduleSurfaces = new Map<string, () => void>(props.modules.flatMap((module: WebModule) => (module.surfaces ?? []).map((surface) =>
-    [surface.id, () => {
-      if (!webModuleEnabled(module.id, state().settings?.moduleIds)) return
-      if ("sheet" in surface) {
-        if (sheet() !== "settings") navigation.clearModal()
-        setModuleSheet({ moduleId: module.id, sheet: surface.sheet })
-      }
-      else surface.open()
+  const [moduleSheet, setModuleSheet] = createSignal<{ readonly moduleId?: ModuleId; readonly sheet: Component<{ readonly argument?: string }>; readonly argument?: string }>()
+  function openLocalSheet(component: Component<{ readonly argument?: string }>, moduleId?: ModuleId, argument?: string) {
+    surfaceIntent++
+    if (sheet() !== "settings") navigation.clearModal()
+    setModuleSheet({ moduleId, sheet: component, argument })
+  }
+  const moduleSurfaces = new Map(props.modules.flatMap((module: WebModule) => (module.surfaces ?? []).map((surface) =>
+    [surface.id, {
+      refusal: "refusal" in surface ? surface.refusal : undefined,
+      open: (opening?: SurfaceOpening) => {
+        if (!webModuleEnabled(module.id, state().settings?.moduleIds)) return
+        if ("sheet" in surface) openLocalSheet(surface.sheet, module.id, opening?.argument)
+        else { surfaceIntent++; surface.open() }
+      },
     }] as const)))
   createEffect(on(() => state().settings?.moduleIds, (moduleIds) => {
     const current = moduleSheet()
-    if (current && !webModuleEnabled(current.moduleId, moduleIds)) setModuleSheet(undefined)
+    if (current?.moduleId !== undefined && !webModuleEnabled(current.moduleId, moduleIds)) setModuleSheet(undefined)
   }))
   // Every surface a command names opens through the one table, whether a
   // menu entry, a typed token, a host palette command, or a runtime outcome
   // asked for it.
-  const surfaceFor = createWebSurfaces(() => context, new Map([...moduleSurfaces].map(([id, open]) => [id, () => { surfaceIntent++; open() }])))
+  const surfaceFor = createWebSurfaces(() => context, moduleSurfaces)
   const openSurface = (id: string, opening?: SurfaceOpening) => surfaceFor(id)?.open(opening)
   const captureSurfaceOpener = createSurfaceOpener({
     sessionId: () => props.session.sessionId,
@@ -373,6 +388,7 @@ export function App(props: AppProps) {
 
   const context: ClientContextValue = {
     signal: lifetime.signal,
+    exit: props.exit,
     host: props.host,
     connection: props.connection,
     actions: props.actions,
@@ -382,6 +398,7 @@ export function App(props: AppProps) {
     submissionHeld: () => state().stage !== "ready",
     report,
     openSheet,
+    openLocalSheet,
     closeSheet,
     retryLoginQuestion: (questionId) => { loginQuestions.release(questionId) },
     sheetFocus: () => undefined,
@@ -531,7 +548,8 @@ export function App(props: AppProps) {
         class="client"
         ref={(el) => { root = el }}
         classList={{ wide: wide(), stack: stacked(), dragging: stack()?.dragX() !== undefined, "standard-diffs": state().settings?.diffColors === "standard" }}
-        style={{ "--fw-stack-x": stackX(), "--fw-rail-width": rail().width === undefined ? undefined : `${rail().width}px` }}
+        data-theme={themeStyle() ? "named" : undefined}
+        style={{ ...themeStyle(), "--fw-stack-x": stackX(), "--fw-rail-width": rail().width === undefined ? undefined : `${rail().width}px` }}
         onPointerDown={keyboardDismissal.onPointerDown}
         onPointerUp={keyboardDismissal.onPointerUp}
         onPointerCancel={keyboardDismissal.onPointerCancel}
@@ -573,6 +591,7 @@ export function App(props: AppProps) {
               </>
             }
           >
+            <FindProvider>
               <ConversationBody
                 register={(handle) => { composer = handle; if (props.inputCheckpoint) handle.adopt(props.inputCheckpoint); props.onComposer?.(handle) }}
                 input={conversationInput}
@@ -599,10 +618,11 @@ export function App(props: AppProps) {
                     {(sessionId) => <ModuleStrips modules={props.modules} sessionId={sessionId} report={(module, error) => report("warning", `The ${module.id} module could not draw its strip: ${describeFailure(error)}`)} />}
                   </Show>
 
-                  <Show when={finding()} keyed>{(find) => <FindBar query={find.query} onClose={closeFind} />}</Show>
+                  <Show when={finding()} keyed>{(find) => <FindBar query={find.query} onClose={closeFind} onTranscriptChange={props.session.onTranscriptChange} />}</Show>
                   <For each={clients}>{client => <>{client.header()}{client.surface()}</>}</For>
                 </>}
               />
+            </FindProvider>
           </PersistentPane>
         </div>
 
@@ -618,7 +638,7 @@ export function App(props: AppProps) {
         <Show when={!moduleSheet() || sheet() === "settings"}>{sheetAt(0)}</Show>
         <Show when={moduleSheet()} keyed>{surface =>
           <SheetOrigin.Provider value={sheet() === "settings" ? { label: KERNEL_COMMAND_NAMES.settings, back: () => setModuleSheet(undefined) } : undefined}>
-            <surface.sheet />
+            <surface.sheet argument={surface.argument} />
           </SheetOrigin.Provider>
         }</Show>
         <Show when={confirmRequest()} keyed>{(request) => <ConfirmDialog request={request.request} onSettle={request.settle} />}</Show>

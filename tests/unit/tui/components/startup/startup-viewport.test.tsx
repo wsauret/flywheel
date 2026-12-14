@@ -8,7 +8,7 @@ import type { RuntimeStartupStatus } from "../../../../../src/protocol/runtime/a
 import type { RuntimeFaultCopy } from "../../../../../src/protocol/client/runtime/copy/runtime-fault-copy.js"
 import { StartupViewport } from "../../../../../src/tui/components/startup/startup-viewport.js"
 import { ThemeProvider } from "../../../../../src/tui/context/theme.js"
-import flywheelTheme from "../../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
+import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
 import { BOLD } from "../../../../../src/tui/terminal/text-attributes.js"
 import { startupPhase } from "../../../../../src/protocol/runtime/startup-steps.js"

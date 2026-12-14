@@ -1,6 +1,6 @@
 import type { ModelAssignmentRow } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js";
 import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js";
-import flywheelTheme from "../../../../../src/tui/context/theme/flywheel.json" with { type: "json" };
+import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" };
 import { RGBA } from "@opentui/core";
 
 import { roleSlot } from "../../../../../src/orchestration/config/models/role-selection.js";

@@ -1,4 +1,73 @@
 import type { FrontendOutputBlock } from "../../../../src/protocol/runtime/app-service-types.js"
+import { rememberPrompt } from "../../../../src/protocol/client/chat/composer-history.js"
+import type { ClientHost } from "../../host.js"
+import type { AttachMenuRow } from "./menus/attach-menu.js"
+
+/** The arrow keys reach history only at the first or last line of the box. */
+export function atHistoryEdge(field: HTMLTextAreaElement | undefined, direction: "up" | "down"): boolean {
+  if (!field) return false
+  return direction === "up"
+    ? field.value.lastIndexOf("\n", Math.max(0, field.selectionStart - 1)) === -1
+    : !field.value.includes("\n", field.selectionEnd)
+}
+
+/** After the recalled text paints, put the caret at its end so Up can
+ *  move inside a multiline message before it reaches history again. */
+export function focusRecalled(field: HTMLTextAreaElement | undefined): void {
+  if (!field) return
+  queueMicrotask(() => {
+    field.focus()
+    field.setSelectionRange(field.value.length, field.value.length)
+  })
+}
+
+/** Pending input takes precedence over earlier submissions, as it does for ArrowUp. */
+export function historyRows(entries: readonly string[], insert: (text: string) => void, recall?: () => void): AttachMenuRow[] {
+  const rows = entries.map((text, index) => ({
+    id: `history:${index}`, label: text, description: text, run: () => insert(text),
+  }))
+  if (recall) rows.unshift({
+    id: "pending", label: "Recall pending message", description: "Take the newest pending message back for editing", run: recall,
+  })
+  return rows
+}
+
+/** The input checkpoint's scope identifies the selected machine and project,
+ *  but history survives checkpoint consumption and is shared between tabs. */
+export function createProjectHistory(host: Pick<ClientHost, "inputScope">, report: (message: string) => void) {
+  let scope: string | undefined
+  let entries: readonly string[] = []
+  let unavailable = false
+  function read() {
+    const current = typeof host.inputScope === "function" ? host.inputScope() : host.inputScope
+    if (scope !== current) { scope = current; entries = []; unavailable = false }
+    if (scope === undefined || unavailable) return entries
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(`flywheel.history:${scope}`) ?? "[]")
+      if (!Array.isArray(saved) || !saved.every((entry): entry is string => typeof entry === "string")) throw new Error("Invalid history")
+      entries = saved
+    } catch {
+      unavailable = true
+      report("Cannot read this project's history. New entries will stay in this window.")
+    }
+    return entries
+  }
+  return {
+    read,
+    add(text: string) {
+      const next = rememberPrompt(read(), text)
+      if (entries === next) return
+      entries = next
+      if (scope === undefined || unavailable) return
+      try {
+        localStorage.setItem(`flywheel.history:${scope}`, JSON.stringify(entries))
+      } catch {
+        unavailable = true
+        report("Cannot save this project's history. New entries will stay in this window.")
+      }
+    },
+  }
+}
 
 /** What the composer's box holds. `live` is the person's draft. `browsing`
  *  shows the sent message at `index` (0 the newest) exactly as the transcript

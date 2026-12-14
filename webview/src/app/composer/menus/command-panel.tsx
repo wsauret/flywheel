@@ -5,7 +5,7 @@ import { createEffect, createMemo, createSignal, on, Show } from "solid-js"
 
 import type { BuiltInCommandDescriptor } from "../../../../../src/protocol/commands/command-catalog-protocol-types.js"
 import { CAPABILITIES_DETAIL } from "../../../../../src/protocol/client/capabilities.js"
-import { moduleMenuRows } from "../../sheets/commands/module-menu-rows.js"
+import { moduleMenuRows } from "../../sheets/module-menu-rows.js"
 import { catalogSummary, COMMAND_MENU_SECTIONS } from "../../../client/commands/command-choices.js"
 import { searchSettings } from "../../../../../src/protocol/settings/setting-catalog.js"
 import type { PanelSettings } from "../../../client/session-settings.js"
@@ -34,11 +34,12 @@ import "../../../styles/command-panel.css"
  *
  *  A row that needs the host, such as the editor's file picker, appears only
  *  when this host carries that command, and a command whose surface this
- *  host has no place for, such as Keyboard shortcuts on a phone, appears in
+ *  host has no place for appears in
  *  no list. */
 
 export interface PanelRow {
   readonly id: string
+  readonly command?: string
   readonly topic?: string
   readonly label: string
   /** What a setting row applies to, after its name, when that is not every project (PI-INTERACTION-199). */
@@ -84,6 +85,8 @@ interface PanelDeps {
   readonly query: () => string | undefined
   /** Clears the draft, which closes the panel. */
   readonly close: () => void
+  /** The composer owns the draft, including completion and restoration on refusal. */
+  readonly chooseCommand?: (token: string, complete: boolean) => void
 }
 
 /** One in-place setting as a panel row, steering the same value and write as
@@ -153,18 +156,16 @@ function buildGroups(deps: PanelDeps, settingRows: () => readonly InPlaceSetting
     const surface = command.opens === undefined ? undefined : client.surface(command.opens)
     if (surface?.listed?.() === false) return []
     const reading = shortcut ? undefined : commandReading(client, command)
-    const refusal = commandRefusal(client, command.id)
+    const refusal = commandRefusal(client, command)
     return [{
       ...(shortcut ?? { label: command.title, description: command.description }),
       id: `command:${command.id}`,
+      command: command.id,
       tokens: [command.id, ...command.aliases],
       ...(reading === undefined ? {} : { value: reading.text, ...(reading.busy ? { valueBusy: true } : {}) }),
       ...(command.menu === undefined && !shortcut ? { filterOnly: true } : {}),
       ...(refusal === undefined ? {
-        run: () => {
-          actions.invokeCommand(command.id)
-          actions.recordCommandUse(command.id)
-        },
+        run: () => actions.invokeCommand(command.id),
       } : refused(refusal)),
     }]
   }
@@ -287,6 +288,7 @@ function buildGroups(deps: PanelDeps, settingRows: () => readonly InPlaceSetting
 
 export function createCommandPanel(deps: PanelDeps) {
   const [selectedId, setSelectedId] = createSignal<string>()
+  let moved = false
   const settingState = createSettingRowState(deps.client)
   const current = (): PanelSettings => {
     const settings = deps.client.state().settings
@@ -327,6 +329,7 @@ export function createCommandPanel(deps: PanelDeps) {
   }
 
   createEffect(on([deps.query, visible], ([query, rows], previous) => {
+    if (query !== previous?.[0]) moved = false
     setSelectedId((id) => query === previous?.[0] && rows.some((row) => row.id === id) ? id : rows[0]?.id)
   }))
 
@@ -338,7 +341,12 @@ export function createCommandPanel(deps: PanelDeps) {
     scroll?.querySelector('[data-active="true"]')?.scrollIntoView({ block: "nearest" })
   })
 
-  const pick = (row: PanelRow): void => {
+  const pick = (row: PanelRow, complete = false): void => {
+    if (row.command && deps.chooseCommand) {
+      const typed = deps.query() ?? ""
+      deps.chooseCommand(row.tokens?.includes(typed.toLowerCase()) ? typed : row.command, complete)
+      return
+    }
     row.run()
     // A row that writes the draft itself keeps it, so only a plain action
     // still needs the draft cleared to close the panel.
@@ -347,16 +355,18 @@ export function createCommandPanel(deps: PanelDeps) {
 
   /** Lets the composer's keydown hand the panel its keys first. True when the
    *  key was the panel's to handle. */
-  const onKeyDown = (event: Pick<KeyboardEvent, "key" | "preventDefault">): boolean => {
+  const onKeyDown = (event: Pick<KeyboardEvent, "key" | "preventDefault"> & { shiftKey?: boolean }): boolean => {
     if (!open()) return false
     const rows = visible()
     if (event.key === "ArrowDown") {
       event.preventDefault()
+      moved = true
       setSelectedId(rows[(activeIndex() + 1) % rows.length]?.id)
       return true
     }
     if (event.key === "ArrowUp") {
       event.preventDefault()
+      moved = true
       setSelectedId(rows[(activeIndex() - 1 + rows.length) % rows.length]?.id)
       return true
     }
@@ -376,11 +386,13 @@ export function createCommandPanel(deps: PanelDeps) {
         return true
       }
     }
-    if (event.key === "Enter" || event.key === "Tab") {
+    if (!event.shiftKey && (event.key === "Enter" || event.key === "Tab")) {
+      if (event.key === "Enter" && !moved && deps.query() === "" && deps.chooseCommand) return false
       const row = rows[activeIndex()]
       if (row) {
+        if (event.key === "Tab" && !row.command) return false
         event.preventDefault()
-        pick(row)
+        pick(row, event.key === "Tab")
         return true
       }
     }
@@ -418,7 +430,11 @@ export function createCommandPanel(deps: PanelDeps) {
                   aria-busy={row().working || undefined}
                   data-active={row().id === selectedId()}
                   title={row().description}
-                  onMouseEnter={() => setSelectedId(row().id)}
+                  onMouseEnter={() => {
+                    const query = deps.query()?.toLowerCase()
+                    if (query && visible()[0]?.tokens?.includes(query)) return
+                    setSelectedId(row().id)
+                  }}
                   onPointerDown={(event) => event.preventDefault()}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => pick(row())}

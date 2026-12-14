@@ -5,20 +5,23 @@ import type { AuthProviderStatus } from "../../../../../src/protocol/auth/auth-s
 import { formatModuleNumberList, parseModuleNumberList } from "../../../../../src/protocol/client/modules/module-number-list.js"
 import { formatAutoDeleteSessionDays, parseAutoDeleteSessionDays, settingScopeMark } from "../../../../../src/protocol/client/format.js"
 import { gitAiAttributionReading } from "../../../../../src/protocol/client/git-ai-attribution-copy.js"
-import { moduleUnavailableReason } from "../../../../../src/protocol/client/capabilities.js"
+import { moduleUnavailableReason, workflowModeUnavailableReason } from "../../../../../src/protocol/client/capabilities.js"
 import { autoInstallCopy, persistentProcessesCopy } from "../../../../../src/protocol/client/runtime/copy/runtime-policy-copy.js"
 import { describeUpdateStatus } from "../../../../../src/protocol/client/runtime/copy/update-status-copy.js"
 import type { ModuleProtocolRow, RuntimeModulesView } from "../../../../../src/protocol/runtime/module-protocol-types.js"
 import type { ModuleSettingsRow } from "../../../../../src/protocol/protocol-module.js"
-import { renderSettingEntries, searchSettings, settingCatalogRow, settingSections, settingShortcuts, SETTINGS_INDEX, type InPlaceSettingRowId, type SettingCatalogEntry, type SettingEntryIdOn, type SettingRenderers, type SettingRowId, type SettingScope, type SettingTopic } from "../../../../../src/protocol/settings/setting-catalog.js"
+import { RESET_POLICIES_PENDING, prepareSettingsReset, resetSettingsDetail } from "../../../../../src/protocol/settings/settings-reset.js"
+import { COMPATIBLE_RENDERING_MODES, renderSettingEntries, searchSettings, settingCatalogRow, settingSections, settingShortcuts, SETTINGS_INDEX, type InPlaceSettingRowId, type SettingCatalogEntry, type SettingRenderers, type SettingRowId, type SettingScope, type SettingTopic } from "../../../../../src/protocol/settings/setting-catalog.js"
 import { WRITE_SYNTAX_THEME_OPTIONS } from "../../../../../src/protocol/settings/write-syntax-theme.js"
+import { namedTheme } from "../../../../../src/protocol/settings/themes.js"
 import { moduleRows, PROTOCOL_MODULE_DOMAINS, settingQuickAccess } from "../../../../../src/protocol/modules.js"
 import { pageDomainReader } from "../../../client/domains/module-domain-views.js"
-import { moduleMenuRows } from "../commands/module-menu-rows.js"
+import { moduleMenuRows } from "../module-menu-rows.js"
 import type { WebMenuRows } from "../../../web-module.js"
 import type { PanelModuleSetting, PanelProviderSetting, PanelSettings } from "../../../client/session-settings.js"
 import { desktopPermissionDetail, desktopSwitchOn, isDesktopNotificationsSetting } from "../../../client/notifications/desktop-notifier.js"
-import { moduleConfigId, moduleSettingId, parseProviderSetting, providerSettingId, settingKeys, settingRowKey, settingTarget, validCompactionThreshold, type InlineSettingAction, type SettingId, type SettingOutcome } from "../../../client/settings-actions.js"
+import { openFont, openTheme } from "./appearance.js"
+import { parseSettingNumber, moduleConfigId, moduleSettingId, parseProviderSetting, providerSettingId, settingKeys, settingRowKey, settingTarget, validCompactionThreshold, type InlineSettingAction, type SettingId, type SettingOutcome } from "../../../client/settings-actions.js"
 import type { ClientContextValue } from "../../client-context.js"
 import { applyCapabilityPreset, presetKeys, presetOptions, WORKFLOWS_MODE_OPTIONS } from "./capability-preset.js"
 import { SettingRow, SheetField, SheetSegment, SheetSwitch } from "../controls.js"
@@ -83,7 +86,7 @@ export function createSettingRowState(client: ClientContextValue): SettingRowSta
 }
 
 const compactionText = (tokens: number) => (tokens === 0 ? "off" : tokens.toLocaleString())
-const parseTokens = (raw: string) => Number(raw.replaceAll(",", "").trim())
+const parseTokens = (raw: string) => raw.trim().toLowerCase() === "off" ? 0 : parseSettingNumber(raw)
 
 /** How a provider module's switch reads: on, and what the credential behind it is doing. */
 function providerState(provider: AuthProviderStatus | undefined): string {
@@ -122,6 +125,7 @@ interface ChoiceOption {
 }
 
 interface ChoiceShown extends InPlaceShown {
+  readonly disabled?: boolean
   readonly picker?: boolean
   readonly value: string
   readonly options: readonly ChoiceOption[]
@@ -160,7 +164,7 @@ function inPlaceControl(row: Exclude<InPlaceRowModel, { kind: "picker" }>): JSX.
     case "choice": {
       const { read } = row
       const option = (value: string) => read().options.find((candidate) => candidate.value === value)
-      return <SheetSegment picker={read().picker === true} label={read().label} value={read().value} options={read().options} working={read().working} writing={(value) => option(value)?.writing ?? false} onChange={(value) => option(value)?.select()} />
+      return <SheetSegment disabled={read().disabled === true} picker={read().picker === true} label={read().label} value={read().value} options={read().options} working={read().working} writing={(value) => option(value)?.writing ?? false} onChange={(value) => option(value)?.select()} />
     }
     case "field": {
       const { read } = row
@@ -355,6 +359,11 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
     "allow-training-routes": { kind: "switch", read: () => ({ ...shownFor("allow-training-routes", "training-routes"), on: current().allowTrainingRoutes, disabled: false, set: (on) => { void state.apply({ kind: "set-allow-training-routes", on }) } }) },
     "show-thinking": { kind: "switch", read: () => ({ ...shownFor("show-thinking", "thinking"), on: current().showThinking, disabled: false, set: (on) => { void state.apply({ kind: "set-show-thinking", on }) } }) },
     "write-syntax-theme": { kind: "choice", read: () => ({ ...shownFor("write-syntax-theme", "write-syntax-theme"), value: current().writeSyntaxTheme, options: WRITE_SYNTAX_THEME_OPTIONS.map(({ value, label }) => choice(value, label, { kind: "set-write-syntax-theme", theme: value })) }) },
+    "compatible-rendering": { kind: "choice", read: () => ({
+      ...shownFor("compatible-rendering", "compatible-rendering"),
+      value: current().compatibleRendering,
+      options: COMPATIBLE_RENDERING_MODES.map(mode => choice(mode, mode.charAt(0).toUpperCase() + mode.slice(1), { kind: "set-compatible-rendering", mode })),
+    }) },
     "diff-colors": { kind: "choice", read: () => ({ ...shownFor("diff-colors", "diff-colors"), value: current().diffColors, options: [choice("theme", "Theme", { kind: "set-diff-colors", mode: "theme" }), choice("standard", "Standard", { kind: "set-diff-colors", mode: "standard" })] }) },
     "auto-install": { kind: "switch", read: () => {
       const autoInstall = client.state().update?.autoInstall
@@ -364,8 +373,8 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
       ...shownFor("proactive-compaction-threshold", "compaction"),
       text: compactionText(current().compactionThreshold),
       numeric: true,
-      validate: (draft) => (draft.trim() === "off" || validCompactionThreshold(parseTokens(draft)) ? undefined : "0, off, or a whole number of at least 50,000."),
-      commit: (draft) => state.apply({ kind: "set-compaction-threshold", tokens: draft.trim() === "off" ? 0 : parseTokens(draft) }),
+      validate: (draft) => (validCompactionThreshold(parseTokens(draft)) ? undefined : "0, off, or a whole number of at least 50,000."),
+      commit: (draft) => state.apply({ kind: "set-compaction-threshold", tokens: parseTokens(draft) }),
     }) },
     "idle-compaction": { kind: "switch", read: () => ({ ...shownFor("idle-compaction", "idle-compaction"), on: current().idleCompaction, disabled: false, set: (on) => { void state.apply({ kind: "set-idle-compaction", on }) } }) },
     "auto-delete-session-days": { kind: "field", read: () => ({
@@ -381,7 +390,18 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
       // Custom is a reading, never a write: it names a selection that matches neither preset.
       options: presetOptions(current().capabilityPreset).map(({ value, label }) => ({ value, label, writing: client.actions.working(presetKeys(value).write), select: () => { if (value !== "custom") void state.apply({ kind: "set-capability-preset", preset: value }) } })),
     }) },
-    "workflow-mode": { kind: "choice", read: () => ({ ...shownFor("workflow-mode", "workflow-mode"), value: current().workflowMode, options: WORKFLOWS_MODE_OPTIONS.map(({ value, label }) => choice(value, label, { kind: "set-workflow-mode", mode: value })) }) },
+    "workflow-mode": { kind: "choice", read: () => {
+      const shown = shownFor("workflow-mode", "workflow-mode")
+      const view = current().capabilities
+      const reason = workflowModeUnavailableReason(view)
+      return {
+        ...shown,
+        disabled: reason !== undefined,
+        problem: view.error === undefined ? reason ?? shown.problem : undefined,
+        value: current().workflowMode,
+        options: WORKFLOWS_MODE_OPTIONS.map(({ value, label }) => choice(value, label, { kind: "set-workflow-mode", mode: value })),
+      }
+    } },
     "allow-persistent-processes": { kind: "switch", read: () => ({
       ...shownFor("allow-persistent-processes", "persistent", persistentProcessesCopy(current().persistentProcesses).override),
       on: current().persistentProcesses.persisted,
@@ -390,10 +410,10 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
     }) },
     "shell-write-guard": { kind: "switch", read: () => ({ ...shownFor("shell-write-guard", "shell-write-guard"), on: current().shellWriteGuard, disabled: false, set: (on) => { void state.apply({ kind: "set-shell-write-guard", on }) } }) },
     "web-search-provider": { kind: "choice", read: () => ({ ...shownFor("web-search-provider", "web-search"), value: current().webSearchProvider, options: [choice("chatgpt", "ChatGPT", { kind: "set-web-search", provider: "chatgpt" }), choice("exa", "Exa", { kind: "set-web-search", provider: "exa" })] }) },
-  } satisfies { readonly [K in BrowserInPlaceRowId]: InPlaceRowModel }
-  const inPlace = (id: BrowserInPlaceRowId) => () => [<InPlaceSettingView row={models[id]} />]
+  } satisfies { readonly [K in InPlaceSettingRowId]: InPlaceRowModel }
+  const inPlace = (id: InPlaceSettingRowId) => () => [<InPlaceSettingView row={models[id]} />]
 
-  const renderers: SettingRenderers<"browser", JSX.Element> = {
+  const renderers: SettingRenderers<JSX.Element> = {
     "auth-profile": inPlace("auth-profile"),
     "project-profile": inPlace("project-profile"),
     "show-build": inPlace("show-build"),
@@ -406,6 +426,9 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
     status: () => [<SheetRow label={named("status").label} mark={mark(named("status").scope)} detail={named("status").description} value={describeUpdateStatus(client.state().update?.status)} onClick={() => client.openSheet("status")} />],
     "show-thinking": inPlace("show-thinking"),
     "write-syntax-theme": inPlace("write-syntax-theme"),
+    theme: entry => [<SheetRow label={entry.label} detail={current().problems.find(problem => problem.settingId === entry.setting)?.message ?? entry.description} value={namedTheme(current().theme) ?? "system"} onClick={() => openTheme(client)} />],
+    font: entry => [<SheetRow label={entry.label} detail={entry.description} onClick={() => openFont(client)} />],
+    "compatible-rendering": inPlace("compatible-rendering"),
     "diff-colors": inPlace("diff-colors"),
     "auto-install": inPlace("auto-install"),
     "proactive-compaction-threshold": inPlace("proactive-compaction-threshold"),
@@ -418,20 +441,20 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
     "web-search-provider": inPlace("web-search-provider"),
     sessions: () => [<SheetRow label={named("sessions").label} mark={mark(named("sessions").scope)} detail={named("sessions").description} value={`${client.state().sessions.length}`} onClick={() => client.openSheet("sessions")} />],
     "reset-defaults": () => [
-      <SheetRow label={named("reset-defaults").label} mark={mark(named("reset-defaults").scope)} detail={named("reset-defaults").description} tone="warn" onClick={() => {
-        const { profileId, profile: owner } = current()
+      <SheetRow label={named("reset-defaults").label} mark={mark(named("reset-defaults").scope)} detail={named("reset-defaults").description} tone="warn" working={state.busy("reset")} disabled={state.busy("reset")} onClick={() => {
+        const { profileId, profile: owner, capabilities } = current()
+        if (!prepareSettingsReset(capabilities, client.state().update?.autoInstall)) {
+          client.report("warning", RESET_POLICIES_PENDING)
+          return
+        }
         void client.confirm({
           title: "Reset settings to their defaults?",
-          detail: `Theme, thinking, Write syntax theme, diff colours, terminal rendering, desktop notifications, the web provider, compaction, and shared settings for enabled modules return to their defaults. Profile-specific module and provider settings reset only for the ${owner.displayName} profile. Capabilities, models, and accounts are not touched.`,
+          detail: resetSettingsDetail(owner.displayName),
+          cancelByDefault: true,
           confirmLabel: "Reset",
           destructive: true,
         }).then((confirmed) => {
-          if (!confirmed) return
-          if (client.state().settings?.profileId !== profileId) {
-            client.report("warning", "The profile changed. Nothing was reset. Check the active profile and try again.")
-            return
-          }
-          void state.apply({ kind: "reset-defaults" })
+          if (confirmed) void state.apply({ kind: "reset-defaults", profileId })
         })
       }} />,
       <Show when={state.problem("reset")}>{(message) => <div class="sheet-problem">{message()}</div>}</Show>,
@@ -450,9 +473,6 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
   }
   return { renderers, models, awaitsRuntime, moduleModel, mark }
 }
-
-/** The id of every catalog row the browser changes in place. */
-type BrowserInPlaceRowId = Extract<SettingEntryIdOn<"browser">, InPlaceSettingRowId>
 
 /** Capabilities shows the switch subset of Settings, in the same task order. */
 export function SettingTopics(props: {
@@ -499,7 +519,7 @@ export function SettingTopics(props: {
     return id !== undefined && current().problems.some((problem) => problem.settingId === id)
   })
   const render = (item: Accessor<BoundSetting>) => {
-    if (hasKind(item, "row")) return [...renderSettingEntries("browser", [item()], parts.renderers)]
+    if (hasKind(item, "row")) return [...renderSettingEntries([item()], parts.renderers)]
     if (hasKind(item, "host")) return <SheetRow label={item().link.label} detail={item().link.description} value={item().link.value} working={item().link.working} onClick={item().link.run} />
     if (hasKind(item, "protocol")) return <ModuleRowView row={item().link} onAction={(action) => { if (action.kind === "command") client.actions.invokeCommand(action.id); else client.openSurface(action.id) }} />
     const model = parts.moduleModel(item)
@@ -523,7 +543,7 @@ export function SettingTopics(props: {
         <Key each={shortcuts()} by="id">
           {item => {
             const entry = untrack(item)
-            return entry.kind === "row" ? [...renderSettingEntries("browser", [entry], parts.renderers)]
+            return entry.kind === "row" ? [...renderSettingEntries([entry], parts.renderers)]
               : <SheetRow label={entry.label} mark={parts.mark(entry.scope)} onClick={() => client.openSurface(entry.id)} />
           }}
         </Key>

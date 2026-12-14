@@ -3,7 +3,7 @@ import { Schema } from "effect"
 import { TOOL_PREVIEW_LINE_LIMIT, type ToolEntry } from "../../../../../../src/infra/substrate/events/output-blocks.js"
 import { FrontendOutputBlockSchema } from "../../../../../../src/protocol/transcript/transcript-protocol-schemas.js"
 import { getToolDisplay, resolveToolRowPresentation } from "../../../../../../src/infra/substrate/output/tools/tool-display-registry.js"
-import flywheelThemeJson from "../../../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
+import flywheelThemeJson from "../../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../../src/tui/context/theme/resolve.js"
 import { highlightShellCommand } from "../../../../../../src/tui/adapters/shell-command-highlight.js"
 import { renderToolEntry as renderEntry, settledFrameLines, type RenderToolEntryOptions } from "./_tool-entry-render.js"

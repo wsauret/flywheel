@@ -5,7 +5,7 @@ import type { ModuleConfigSettingControl, ModuleProtocolRow, ModuleProviderSetti
  *
  *  1. Complete “I want to change ___”. Use the direct effect, never the owner, scope, or widget.
  *     Declare one topic here, on the module's settings contribution, or on its destination link.
- *     Use host restrictions only for behavior of that host. Never add a client list or a second home.
+ *     Only a device permission belongs to a particular host. Never add a client list or a second home.
  *  2. The most specific effect wins, not the first heading in display order:
  *     - Appearance & notifications: presentation and delivery. Show build changes the welcome card, not the installed build.
  *     - Chats & storage: sessions, side questions, context compaction, retention, and disk. Recall changes agent behavior instead.
@@ -86,7 +86,6 @@ type CatalogRowDeclaration = {
   readonly keywords?: string
   readonly tokens?: readonly string[]
   readonly scope: SettingScope
-  readonly host?: SettingHost
   /** The persisted setting the row presents, by its definition id. */
   readonly setting?: string
   /** Catalog id of the control that starts this family. */
@@ -95,6 +94,8 @@ type CatalogRowDeclaration = {
   | { readonly control: "switch" | "choice" | "number"; readonly shortcutRank: number }
   | { readonly control: "screen" | "action" }
 )
+
+export const COMPATIBLE_RENDERING_MODES = ["auto", "on", "off"] as const
 
 const ROWS = {
   "auth-profile": { topic: "Accounts & models", shortcutRank: 10, tokens: ["profile"], keywords: "switch profiles", label: KERNEL_COMMAND_NAMES.profile, description: "Switch the auth profile for this chat, new chats or both.", control: "choice", scope: "chat" },
@@ -107,12 +108,12 @@ const ROWS = {
   "auth-profiles": { topic: "Accounts & models", keywords: "add profile auth profiles", label: "Manage profiles", description: "Create, rename or delete an auth profile.", control: "screen", scope: "account" },
   "allow-training-routes": { setting: "allowTrainingRoutes", topic: "Privacy & reporting", shortcutRank: 50, keywords: "data sharing", label: "Allow training routes", description: "Let providers train on requests sent through contributor routes.", control: "switch", scope: "profile" },
   status: { topic: "Status & updates", label: KERNEL_COMMAND_NAMES.status, description: "Version, model, account, and connection health.", control: "screen", scope: "account" },
-  theme: { topic: "Appearance & notifications", keywords: "dark light colours", label: "Theme", description: "Choose the interface color theme.", control: "screen", scope: "account", host: "terminal", setting: "theme" },
+  theme: { topic: "Appearance & notifications", keywords: "dark light colours", tokens: ["theme"], label: KERNEL_COMMAND_NAMES.theme, description: "Choose the interface color theme.", control: "screen", scope: "account", setting: "theme" },
   "show-thinking": { topic: "Appearance & notifications", shortcutRank: 70, keywords: "reasoning", label: "Show thinking", description: "Show the model's thinking as text in the transcript.", control: "switch", scope: "account", setting: "showThinking" },
   "write-syntax-theme": { topic: "Appearance & notifications", shortcutRank: 80, keywords: "highlighting", label: "Write syntax theme", description: "Write tool colors only. Chat Markdown keeps the interface theme.", control: "choice", scope: "account", setting: "writeSyntaxTheme" },
   "diff-colors": { topic: "Appearance & notifications", shortcutRank: 90, keywords: "diff colors", label: "Diff colours", description: "Theme tints, or the standard green and red every diff tool uses.", control: "choice", scope: "account", setting: "diffColors" },
-  "compatible-rendering": { topic: "Appearance & notifications", shortcutRank: 95, label: "Compatible rendering", description: "Connect borders in Terminal.app; Auto detects the terminal.", control: "choice", scope: "account", host: "terminal", setting: "compatibleRendering" },
-  font: { topic: "Appearance & notifications", label: "Font", description: "Install the bundled Monaspace Argon terminal font.", control: "action", scope: "account", host: "terminal" },
+  "compatible-rendering": { topic: "Appearance & notifications", shortcutRank: 95, label: "Compatible rendering", description: "Connect borders in Terminal.app; Auto detects the terminal.", control: "choice", scope: "account", setting: "compatibleRendering" },
+  font: { topic: "Appearance & notifications", tokens: ["font"], label: KERNEL_COMMAND_NAMES.font, description: "Check or install the bundled Monaspace Argon terminal font.", control: "action", scope: "account" },
   "auto-install": { topic: "Status & updates", shortcutRank: 100, keywords: "upgrade", label: "Automatic updates", description: "Install new Flywheel releases automatically.", control: "switch", scope: "account", setting: "autoInstall" },
   "proactive-compaction-threshold": { topic: "Chats & storage", shortcutRank: 110, keywords: "compaction threshold", label: "Auto compact at", description: "Compact after this many context tokens. 0 turns it off.", control: "number", scope: "account", setting: "proactiveCompactionThreshold" },
   "idle-compaction": { topic: "Chats & storage", shortcutRank: 120, keywords: "cleanup", label: "Idle compaction", description: "Save notes and reset large idle chats before cache expiry.", control: "switch", scope: "account", setting: "idleCompaction" },
@@ -159,26 +160,17 @@ export interface QuickAccessSurface {
   readonly scope: SettingScope
 }
 
-/** Whether `host` shows the catalog entry or module configuration row. */
-export function shownOn(entry: SettingCatalogRow | { readonly host?: SettingHost }, host: SettingHost): boolean {
-  return !("host" in entry) || entry.host === undefined || entry.host === host
+/** Every client implements every fixed setting. Only module device permissions depend on the host. */
+export type SettingRenderers<R> = {
+  readonly [K in SettingRowId]: (entry: SettingCatalogRow<K>) => readonly R[]
 }
 
-/** A client's renderer table covers exactly the fixed rows its host shows. */
-export type SettingEntryIdOn<H extends SettingHost> = Exclude<SettingCatalogRow, { readonly host: Exclude<SettingHost, H> }>["id"]
-
-/** A client's renderer of every entry its host shows. */
-export type SettingRenderers<H extends SettingHost, R> = {
-  readonly [K in SettingEntryIdOn<H>]: (entry: SettingCatalogRow<K>) => readonly R[]
-}
-
-/** Renders `entries` for `host` through its renderer table, in catalog order. */
-export function renderSettingEntries<H extends SettingHost, R>(host: H, entries: readonly SettingCatalogRow[], renderers: SettingRenderers<H, R>): readonly R[] {
+/** Render fixed entries through a complete renderer table, in catalog order. */
+export function renderSettingEntries<R>(entries: readonly SettingCatalogRow[], renderers: SettingRenderers<R>): readonly R[] {
   return entries.flatMap((entry) => {
-    if (!shownOn(entry, host)) return []
-    // SAFETY: an entry shown on `host` has an id of `SettingEntryIdOn<H>`, and its renderer takes that entry; the mapped table erases the id and entry correlation.
+    // SAFETY: the mapped table pairs each id with its own entry; indexing erases the correlation.
     // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: lookup in a mapped renderer table
-    const render = renderers[entry.id as SettingEntryIdOn<H>] as (entry: SettingCatalogRow) => readonly R[]
+    const render = renderers[entry.id] as (entry: SettingCatalogRow) => readonly R[]
     return render(entry)
   })
 }
@@ -215,7 +207,7 @@ function moduleEntries(host: SettingHost, modules: readonly ModuleProtocolRow[])
     entries.push({ kind: "switch", id: `module-switch:${module.id}`, module, scope: "account", label: control.label, description: control.description, topic: control.topic, shortcutRank })
     if (!module.effective) continue
     for (const setting of module.configSettings ?? []) {
-      if (!shownOn(setting, host)) continue
+      if (setting.host !== undefined && setting.host !== host) continue
       const key = "section" in setting ? `${setting.section}.${setting.key}` : setting.setting
       const scope = setting.control === "config-number-list" ? setting.scope ?? "account" : "account"
       entries.push({ kind: "config", id: `module-setting:${key}`, module, setting, scope, label: setting.label, description: setting.description, topic: setting.topic, shortcutRank })
@@ -257,7 +249,7 @@ function displayOrder<Entry extends SettingCatalogEntry>(entries: Entry[]): Entr
   })
 }
 
-/** The topic index and its fixed rows, including host-specific rows. Use `settingSections` for a live client. */
+/** The topic index and its fixed rows. Use `settingSections` for a live client. */
 export const SETTING_SECTIONS = SETTING_TOPICS.map((title) => ({
   title,
   description: EXAMPLES[title],
@@ -279,14 +271,13 @@ export function settingSections<Link extends SettingLink = SettingLink>(host: Se
   return SETTING_SECTIONS.map(({ title, description, entries }) => ({
     title,
     description,
-    entries: displayOrder([...entries.filter((entry) => shownOn(entry, host)), ...dynamic.filter((entry) => entry.topic === title)]),
+    entries: displayOrder([...entries, ...dynamic.filter((entry) => entry.topic === title)]),
   }))
 }
 
 /** Browser in-place rows only, in slash order. Keep the protocol order within each rank, including a switch's own options. */
 export function settingShortcuts(modules: readonly ModuleProtocolRow[]) {
-  type ShortcutId = Extract<InPlaceSettingRowId, SettingEntryIdOn<"browser">>
-  const fixed = SETTING_ROWS.filter((entry): entry is SettingCatalogRow<ShortcutId> => "shortcutRank" in entry && shownOn(entry, "browser"))
+  const fixed = SETTING_ROWS.filter((entry): entry is SettingCatalogRow<InPlaceSettingRowId> => "shortcutRank" in entry)
   return [...fixed, ...moduleEntries("browser", modules)].sort((left, right) => left.shortcutRank - right.shortcutRank)
 }
 

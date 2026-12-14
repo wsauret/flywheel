@@ -250,13 +250,19 @@ export const TranscriptFindRequestSchema: Schema.Codec<TranscriptFindRequest> = 
   pattern: Schema.NonEmptyString,
   regex: Schema.Boolean,
   matchCase: Schema.Boolean,
+  includeContext: Schema.optional(Schema.Boolean),
   includeThinking: Schema.Boolean,
   fromBlockIndex: NonNegativeInt,
+  beforeBlockIndex: Schema.optional(NonNegativeInt),
 })
 
 export const TranscriptFindResultSchema: Schema.Codec<TranscriptFindResult> = Schema.Struct({
-  matches: Schema.Array(Schema.Struct({ blockId: Schema.String, blockIndex: NonNegativeInt, occurrence: NonNegativeInt })),
+  matches: Schema.Array(Schema.Struct({
+    blockId: Schema.String, blockIndex: NonNegativeInt, occurrence: NonNegativeInt,
+    context: Schema.optional(Schema.Struct({ offset: NonNegativeInt, before: Schema.String, match: Schema.String, after: Schema.String })),
+  })),
   more: Schema.Boolean,
+  overflowBlockIndex: Schema.optional(NonNegativeInt),
   openFromBlockIndex: NonNegativeInt,
   blockCount: NonNegativeInt,
 })

@@ -5,8 +5,29 @@ import { fakeClientActions, fakeWebModuleHost } from "../../../app/client-contex
 import type { WorkflowAgentViewTarget } from "../navigation.js"
 import { WorkflowsProvider, type WorkflowsClient } from "../context.js"
 import { WorkflowCardScreen } from "./card-screen.js"
+import { WorkflowModelsSheet } from "./models-sheet.js"
+import { fakeRuntimeConnection, type FakeConnectionScript } from "../../../test-support/runtime-connection-fixture.js"
 import { createElement, insert, nodes, textContent } from "../../../test-support/render-ownership-host-fixture.js"
 import { workflowDetail } from "../../../../../tests/helpers/runtime-views.js"
+
+/** Mounts the model settings opened from the card, without provider discovery. */
+export function mountRunModels(script: FakeConnectionScript) {
+  return createRoot(dispose => {
+    const confirmations: { title: string; answer: (confirmed: boolean) => void }[] = []
+    const reports: { severity: string; message: string }[] = []
+    const host = fakeWebModuleHost({
+      connection: fakeRuntimeConnection(script),
+      confirm: request => new Promise(answer => { confirmations.push({ title: request.title, answer }) }),
+      report(severity, message) { reports.push({ severity, message }) },
+    })
+    const root = createElement("root")
+    insert(root, <WorkflowModelsSheet host={host} workflowId="run-42" inspect={() => () => {}} onClose={() => {}} />)
+    return {
+      confirmations, reports, dispose, text: () => textContent(root),
+      button: (label: string) => nodes(root).find(node => node.tag === "button" && textContent(node).includes(label)),
+    }
+  })
+}
 
 /** Mounts the passive aggregate card, with no selected session or session hold. */
 export function mountCardScreen(view: LoadedWorkflowView | undefined, overrides: Partial<WorkflowDetail> = {}, pending?: ReadonlyMap<string, string>) {

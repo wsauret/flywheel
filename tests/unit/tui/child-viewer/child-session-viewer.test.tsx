@@ -20,7 +20,7 @@ import type { StatusView } from "../../../../src/protocol/session/status-protoco
 import { sessionServingLabel, type RoleAssignmentView } from "../../../../src/protocol/auth/role-protocol-types.js"
 import type { FrontendMutation, SubagentSessionAction } from "../../../../src/protocol/runtime/app-service-types.js"
 import { viewerSurface, viewerComposer } from "./_child-session-viewer-fixtures.js"
-import flywheelTheme from "../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
+import flywheelTheme from "../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../src/tui/context/theme/resolve.js"
 import { ChildSessionBody } from "../../../../src/tui/child-viewer/child-session-body.js"
 import { createTranscriptInView } from "../../../../src/tui/hooks/transcript/transcript-in-view.js"

@@ -381,6 +381,7 @@ export const FrontendMutationSchema: Schema.Codec<FrontendMutation, FrontendMuta
   Schema.Struct({ type: Schema.Literal("subscription_spend_consent.save"), ...SubscriptionSpendConsentMutationBaseSchema, reviewedEnvelopeIds: Schema.Array(Schema.NonEmptyString), acceptedEnvelopeIds: Schema.Array(Schema.NonEmptyString) }),
   Schema.Struct({ type: Schema.Literal("settings.set_update_auto_install"), expected: Schema.Boolean, value: Schema.Boolean }),
   Schema.Struct({ type: Schema.Literal("service.restart") }),
+  exactStruct(Schema.Struct({ type: Schema.Literal("font.install") })),
   RuntimeCommandInvocationSchema,
   CommandUsageRecordMutationSchema,
   RuntimeSaveModelEffortMutationSchema.pipe(Schema.fieldsAssign({ type: Schema.Literal("model.save_effort") })),
@@ -420,6 +421,7 @@ export const RuntimeQuerySchema: Schema.Codec<RuntimeQuery> = Schema.Union([
   Schema.Struct({ type: Schema.Literal("localProviderSuggestion") }),
   Schema.Struct({ type: Schema.Literal("updateSnapshot") }),
   Schema.Struct({ type: Schema.Literal("restartReadiness") }),
+  exactStruct(Schema.Struct({ type: Schema.Literal("fontStatus") })),
   Schema.Struct({ type: Schema.Literal("moduleSnapshot") }),
   Schema.Struct({ type: Schema.Literal("configSnapshot") }),
   Schema.Struct({ type: Schema.Literal("gitAiAttributionSnapshot") }),
@@ -550,6 +552,7 @@ const RUNTIME_QUERY_RESULT_SCHEMAS = {
   authProfileDeletionPreview: AuthProfileDeletionPreviewSchema,
   localProviderSuggestion: Schema.Struct({ address: Schema.NullOr(Schema.String) }),
   updateSnapshot: RuntimeUpdateSnapshotResultSchema, restartReadiness: RuntimeRestartReadinessSchema, moduleSnapshot: RuntimeModuleSnapshotResultSchema, configSnapshot: RuntimeConfigSnapshotResultSchema,
+  fontStatus: Schema.Struct({ installed: Schema.Boolean, installable: Schema.Boolean, message: Schema.NonEmptyString }),
   gitAiAttributionSnapshot: RuntimeGitAiAttributionSnapshotResultSchema, gitSnapshot: RuntimeGitSnapshotResultSchema,
   commandUsageSnapshot: RuntimeCommandUsageSnapshotResultSchema,
   sessionDetail: RuntimeSessionDetailResultSchema, recallQueuedMessage: Schema.NullOr(ProtocolChatInputSchema), commandCatalog: RuntimeCommandCatalogResultSchema,
@@ -578,7 +581,7 @@ export const RUNTIME_READ_DOMAINS = {
   outputRange: [], outputGroupChildren: [], outputBlockBody: [], transcriptSearch: [], transcriptFind: [], chatSearch: [], projectFiles: [],
   mutationFiles: [], mutationPatchWindow: [],
   authProfileDeletionPreview: [], localProviderSuggestion: [], sessionDetail: [], recallQueuedMessage: [], modelAssignments: [], modelOptions: [], effortOptions: [], modelRoles: [], "provider_models.query": [],
-  sessionModelPlan: [], chatSettlement: [], restartReadiness: [], questionImage: [],
+  sessionModelPlan: [], chatSettlement: [], restartReadiness: [], fontStatus: [], questionImage: [],
   ...protocolQueryTable(PROTOCOL_MODULE_READS, (read) => PROTOCOL_MODULE_DOMAINS.filter((domain) => domain.snapshot.query === read.query).map((domain) => domain.domain)),
 } satisfies { readonly [Type in RuntimeQuery["type"]]: readonly RuntimeUiDomain[] }
 

@@ -15,7 +15,7 @@ import { childBodyProps, viewerSurface, viewerComposer } from "../child-viewer/_
 import { workflowDetail } from "../../../helpers/runtime-views.js"
 import { transcriptOf } from "../transcript/output-window/_output-window-transcript.js"
 import type { StatusView } from "../../../../src/protocol/session/status-protocol-types.js"
-import flywheelTheme from "../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
+import flywheelTheme from "../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../src/tui/context/theme/resolve.js"
 import { resolvedTheme, sameColor } from "./composer/frame/prompt-border-fixtures.js"
 import { runtimeDispatch } from "../../../helpers/runtime-dispatch.js"

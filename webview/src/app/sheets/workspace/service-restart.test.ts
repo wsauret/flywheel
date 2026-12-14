@@ -6,6 +6,16 @@ import { restartNoSuccessorReason } from "../../../../../src/protocol/client/run
 import { fakeRuntimeConnection } from "../../../test-support/runtime-connection-fixture.js"
 import { restartService } from "./service-restart.js"
 
+test("an unavailable service is never asked to restart", async () => {
+  let requests = 0
+  const connection = fakeRuntimeConnection({
+    queries: { restartReadiness: () => ({ kind: "unavailable", serviceStart: "one", reason: "No starter" }) },
+    mutations: { "service.restart": () => { requests++; return { ok: false, error: "Unexpected dispatch" } } },
+  })
+  await assert.rejects(restartService(connection), { message: "No starter" })
+  assert.equal(requests, 0)
+})
+
 test("a restart whose old service left and whose successor never answers fails with the reason after its deadline", async () => {
   const listeners = new Set<(state: RuntimeConnection["state"]) => void>()
   const connection = fakeRuntimeConnection({

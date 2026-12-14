@@ -53,6 +53,8 @@ export interface ProjectServiceState {
    *  before it retires. It refuses, stopping nothing, while
    *  `restartReadiness` is `unavailable` or the request cannot be accepted. */
   readonly restart: () => Promise<MutationResult>
+  readonly fontStatus: () => RuntimeQueryResult<{ type: "fontStatus" }>
+  readonly installFont: () => Promise<MutationResult<{ type: "font.install" }>>
 }
 
 export interface ProjectControlClientOptions {
@@ -232,8 +234,7 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
     const projected = projectSessionCatalogRow(metadata)
     if (projected.kind !== "chat") return undefined
     const prior = rows.get(metadata.id)
-    const row = mergeCatalogRow(prior, projected)
-    const presentation = keepPresentation(prior, row)
+    const presentation = keepPresentation(prior, mergeCatalogRow(prior, projected))
     const summary = summaries.view(metadata.id)
     const merged = withAdmission(prior && summary.totalsLoading ? presentation : replaceCatalogTotals(presentation, summary))
     rows.set(metadata.id, merged)
@@ -572,9 +573,8 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
       return { rows: [...rows.values()], activeRuntimeCount: [...rows.values()].filter((row) => isActiveActivity(row.activity)).length, errors, snapshotPosition, projectRoot: options.directories.projectRoot, runtimeVersion: options.runtimeVersion, runtimeBuildId: options.runtimeBuildId, chatDefault: options.chatDefault(), executor: options.executorState(), service: options.service.state() }
     }
     if (request.type === "restartReadiness") return options.service.restartReadiness()
-    if (request.type === "updateSnapshot") {
-      return { snapshotPosition: bus.snapshotPosition({ kind: "cursor", cursor: updatesCursor() }), update: options.updates.status() }
-    }
+    if (request.type === "fontStatus") return options.service.fontStatus()
+    if (request.type === "updateSnapshot") return { snapshotPosition: bus.snapshotPosition({ kind: "cursor", cursor: updatesCursor() }), update: options.updates.status() }
     // Each read voids the public baselines of exactly the domains it seeds,
     // whichever owner answers it.
     const snapshotPosition = bus.snapshotPosition(runtimeReadAnchor(request))
@@ -659,6 +659,7 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
     if (options.accountModules?.owns(command)) return options.accountModules.mutate(command)
     if (command.type === "settings.set_update_auto_install") return settingsWriteResult(await options.updates.setAutoInstall(command.expected, command.value))
     if (command.type === "service.restart") return options.service.restart()
+    if (command.type === "font.install") return options.service.installFont()
     if (command.type === "chat.open" && command.initialMessage === undefined) {
       // This inspection precedes every await: later default changes cannot
       // change the profile chosen for this click. The chat records the profile

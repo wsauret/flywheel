@@ -85,8 +85,17 @@ test("the agent view's band names the way back and the whole workflow's progress
     assert.deepEqual(mounted.names(), { phase: "formats", agent: "json" })
     assert.match(mounted.line() ?? "", /^formats›json.*running/)
     assert.doesNotMatch(mounted.text(), /chip|phase formats/)
-    assert.equal(mounted.next(), "Next agent 1/2")
-    assert.equal(mounted.pressNext(), 1)
+    assert.match(mounted.text(), /Previous agentNext agent 1\/2/)
+    const previous = mounted.navigation("[")
+    assert.ok(previous, "missing Previous agent")
+    for (const button of [mounted.navigation("]"), previous]) {
+      const click = button?.properties.onClick
+      assert.ok(typeof click === "function")
+      click()
+    }
+    assert.deepEqual(mounted.moves, [1, -1])
+    mounted.setView(structuredClone(VIEW))
+    assert.ok(mounted.elements().includes(previous))
     assert.equal(mounted.brief(), "▸Brief · agent json · 2 lines")
     assert.doesNotMatch(mounted.text(), /Keep the keys sorted/)
   } finally {

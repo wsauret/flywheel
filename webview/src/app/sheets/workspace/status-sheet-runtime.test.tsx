@@ -3,6 +3,28 @@ import { test } from "node:test"
 
 import { loadBudgetRenderFixture } from "../../../test-support/budget-render-test-loader.js"
 
+test("Status copies current readings through the host without activating their rows", async () => {
+  const mounted = (await loadBudgetRenderFixture()).mountStatusBudget()
+  try {
+    await mounted.settle()
+    mounted.copy("Session")
+    mounted.copy("Roles")
+    mounted.copy("Runtime")
+    mounted.setHealth({ kind: "faulted", since: 1 })
+    mounted.copy("Runtime")
+    mounted.copy("Debug")
+    assert.deepEqual(mounted.copies, ["session-a", "chat: chat-model", "answering", "not answering", "flywheel events search --session session-a --errors"])
+    assert.equal(mounted.reconnects(), 0)
+    assert.deepEqual(mounted.opened, [])
+    const click = mounted.row("Roles")?.properties.onClick
+    assert.ok(typeof click === "function")
+    click()
+    assert.deepEqual(mounted.opened, ["models"])
+  } finally {
+    mounted.dispose()
+  }
+})
+
 test("Status retains its focused Runtime button and reconnects only while currently eligible", async () => {
   const fixture = await loadBudgetRenderFixture()
   const mounted = fixture.mountStatusBudget()
@@ -97,6 +119,11 @@ test("Status lists each role with its assigned model", async () => {
     await mounted.settle()
     assert.match(mounted.rolesText(), /chat: chat-model/)
     assert.doesNotMatch(mounted.rolesText(), /undefined/)
+    const row = mounted.row("Roles")
+    mounted.changeModel("next-model")
+    assert.equal(mounted.row("Roles"), row)
+    mounted.copy("Roles")
+    assert.deepEqual(mounted.copies, ["chat: next-model"])
   } finally {
     mounted.dispose()
   }

@@ -250,6 +250,7 @@ test("every tray action names itself in visible words beside its unchanged acces
       ["Rename", "Rename Session A", "Rename"],
       ["Close", "Close chat Session A", "Close chat"],
       ["Delete", "Delete Session A", "Delete permanently"],
+      ["Copy ID", "Copy session ID for unreadable", "Copy session ID"],
       ["Delete", "Delete unreadable", "Delete permanently"],
     ])
 

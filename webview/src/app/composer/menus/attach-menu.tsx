@@ -1,4 +1,4 @@
-import { createSignal, For, onCleanup, Show } from "solid-js"
+import { createEffect, createSignal, For, onCleanup, Show } from "solid-js"
 import { scrollEdges } from "../../controls/scroll-edges.js"
 
 export interface AttachMenuRow {
@@ -14,21 +14,30 @@ interface AttachMenuDeps {
 }
 
 /** The composer's `+` menu: the ways to put something into the message that
- *  is not typed, over the composer in the shape of the `/` and `@` panels. Static rows,
+ *  is not typed, over the composer in the shape of the `/` and `@` panels. Snapshot rows,
  *  no query: it is a menu a thumb opens, not a typeahead. It closes when a
  *  row runs, on Escape, or on a press anywhere outside it. Pointer presses
  *  retain the composer's focus. The menu captures keyboard actions while open. */
 export function createAttachMenu(deps: AttachMenuDeps) {
-  const [open, setOpen] = createSignal(false)
+  const [menu, setMenu] = createSignal<{ label: string; rows: readonly AttachMenuRow[] }>()
+  const open = () => menu() !== undefined
   const [active, setActive] = createSignal(0)
   let root: HTMLDivElement | undefined
   let anchor: HTMLElement | undefined
 
-  const close = (): void => { setOpen(false) }
-  const toggle = (): void => {
+  const close = (): void => { setMenu(undefined) }
+  const show = (label: string, rows: readonly AttachMenuRow[]): void => {
     setActive(0)
-    setOpen(!open())
+    setMenu({ label, rows })
   }
+  const toggle = (): void => {
+    if (open()) close()
+    else show("Add to message", deps.rows)
+  }
+  createEffect(() => {
+    active()
+    if (open()) root?.querySelector('[data-active="true"]')?.scrollIntoView({ block: "nearest" })
+  })
 
   const pressOutside = (event: PointerEvent): void => {
     if (!open()) return
@@ -45,8 +54,8 @@ export function createAttachMenu(deps: AttachMenuDeps) {
   }
 
   const onKeyDown = (event: KeyboardEvent): void => {
-    if (!open()) return
-    const rows = deps.rows
+    const rows = menu()?.rows
+    if (!rows) return
     if (event.key === "ArrowDown") {
       event.preventDefault()
       event.stopPropagation()
@@ -72,10 +81,10 @@ export function createAttachMenu(deps: AttachMenuDeps) {
 
   const view = () => (
     <Show when={open()}>
-      <div class="command-panel attach-menu" role="menu" aria-label="Add to message" ref={(el) => (root = el)}>
+      <div class="command-panel attach-menu" role="menu" aria-label={menu()?.label} ref={(el) => (root = el)}>
         <div class="panel-scroll scroll-edges" ref={scrollEdges}>
           <div class="panel-scroll-content">
-          <For each={deps.rows}>
+          <For each={menu()?.rows}>
             {(row, index) => (
               <button
                 type="button"
@@ -104,6 +113,7 @@ export function createAttachMenu(deps: AttachMenuDeps) {
     view,
     open,
     toggle,
+    show,
     close,
     /** The control that opens the menu, so a press on it is not "outside". */
     attachAnchor: (element: HTMLElement) => { anchor = element },

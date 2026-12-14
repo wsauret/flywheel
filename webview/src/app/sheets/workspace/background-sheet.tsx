@@ -35,7 +35,7 @@ function backgroundStopWord(row: Pick<BackgroundWorkRow, "kind">): "Stop" | "Can
  *  command) or Cancel (of a child) ends the launching call after a
  *  confirmation. A canceled child is final. */
 
-const TAIL_LINES = 6
+const TAIL_LINES = 12
 const FILTER_KEY = "flywheel.background.filter"
 
 /** The Active, Agents, or All choice of this browser. A host with no
@@ -57,9 +57,9 @@ function writeFilter(filter: BackgroundIndexFilter): void {
   }
 }
 
-function tailOf(text: string | undefined): readonly string[] {
-  if (!text) return []
-  return text.replace(/\r?\n$/, "").split(/\r?\n/).slice(-TAIL_LINES)
+function tailOf(text: string | undefined): string {
+  if (!text) return "No output yet"
+  return text.replace(/\r?\n$/, "").split(/\r?\n/).slice(-TAIL_LINES).join("\n")
 }
 
 export function BackgroundSheet(props: { readonly docked?: boolean; readonly onClose?: () => void } = {}) {
@@ -78,7 +78,13 @@ export function BackgroundSheet(props: { readonly docked?: boolean; readonly onC
     setFilter(next)
     writeFilter(next)
   }
-  const tail = (row: BackgroundWorkRow) => row.kind === "command" && row.status === "running" ? tailOf(state().streamingToolText[row.id]?.content) : []
+  const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set())
+  const runningCommand = (row: BackgroundWorkRow) => row.kind === "command" && row.status === "running"
+  const toggleOutput = (id: string) => {
+    const next = new Set(expanded())
+    if (!next.delete(id)) next.add(id)
+    setExpanded(next)
+  }
   const land = (row: BackgroundWorkRow) => {
     const sessionId = chatId()
     if (sessionId === undefined) return
@@ -120,6 +126,13 @@ export function BackgroundSheet(props: { readonly docked?: boolean; readonly onC
   const renderEntry = (entry: Accessor<BackgroundIndexEntry>) => (
     <div class="background-row" classList={{ "background-row-done": entry().dimmed }} style={{ "--background-depth": entry().depth }}>
       <SheetRow label={entry().row.title} detail={backgroundRowDetail(entry().row)} onClick={() => select(entry().row)} onEnter={entry().row.target === undefined ? undefined : () => open(entry().row)}>
+        <Show when={runningCommand(entry().row)}>
+          <button class="tool-action" aria-expanded={expanded().has(entry().row.id)}
+            aria-label={`${expanded().has(entry().row.id) ? "Hide" : "Show"} output for ${entry().row.title}`}
+            onClick={(event) => { event.stopPropagation(); toggleOutput(entry().row.id) }}>
+            {expanded().has(entry().row.id) ? "Hide" : "Output"}
+          </button>
+        </Show>
         <Show when={entry().row.target !== undefined}>
           <button class="tool-action" onClick={(event) => { event.stopPropagation(); open(entry().row) }}>Open</button>
         </Show>
@@ -127,8 +140,8 @@ export function BackgroundSheet(props: { readonly docked?: boolean; readonly onC
           <button class="tool-action" aria-busy={client.actions.working(actionKey("stop-tool", entry().row.id)) || undefined} onClick={(event) => { event.stopPropagation(); stop(entry().row) }}>{backgroundStopWord(entry().row)}</button>
         </Show>
       </SheetRow>
-      <Show when={tail(entry().row).length > 0}>
-        <pre class="background-tail">{tail(entry().row).join("\n")}</pre>
+      <Show when={runningCommand(entry().row) && expanded().has(entry().row.id)}>
+        <pre class="background-tail">{tailOf(state().streamingToolText[entry().row.id]?.content)}</pre>
       </Show>
     </div>
   )

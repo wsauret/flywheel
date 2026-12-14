@@ -20,7 +20,7 @@ import type { WebModuleClient, WebModuleClientHost } from "./web-module-client.j
  *  module's own, which the app mounts beside its kernel sheets, or a focus
  *  inside the module's strip, which the module opens itself. */
 type WebSurface =
-  | { readonly id: string; readonly sheet: Component }
+  | { readonly id: string; readonly sheet: Component<{ readonly argument?: string }>; readonly refusal?: (argument?: string) => string | undefined }
   | { readonly id: string; readonly open: () => void }
 
 /** Host-owned placement and acquisition UI, available before a runtime answers. */

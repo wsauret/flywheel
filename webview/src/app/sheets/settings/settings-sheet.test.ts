@@ -1,7 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { EMPTY_REMOTE_VIEW } from "../../../../../src/protocol/modules/remote.js"
-import { shownOn } from "../../../../../src/protocol/settings/setting-catalog.js"
 import { settingCatalogRows } from "../../../../../tests/helpers/setting-catalog-rows.js"
 import { countStateRequests } from "../../../../../tests/helpers/state-requests.js"
 import { fakeClientHost } from "../../client-context-fixture.js"
@@ -57,7 +56,7 @@ test("Settings opens by task, returns to the chosen topic and searches all topic
   } finally { mounted.dispose() }
 })
 
-test("Settings shows every catalog row the browser shows, by its catalog name and in catalog order", async () => {
+test("Settings shows every catalog row, by its catalog name and in catalog order", async () => {
   const host = fakeClientHost({ capabilities: { remote: {
     deviceId: "phone",
     snapshot: () => ({ deviceLabel: "Phone", selected: undefined, pairing: { status: "idle" }, runtimes: [] }),
@@ -70,14 +69,13 @@ test("Settings shows every catalog row the browser shows, by its catalog name an
   })
   try {
     await mounted.ready()
-    const catalog: readonly string[] = settingCatalogRows().filter((row) => shownOn(row, "browser")).map((row) => row.label)
+    const catalog: readonly string[] = settingCatalogRows().map((row) => row.label)
     const topics = mounted.outline().find(([name]) => name === "All settings")?.slice(1)
     mounted.search("/")
     const shown = mounted.rowLabels()
     assert.deepEqual(shown.filter((label) => catalog.includes(label)), catalog)
-    for (const terminalOnly of settingCatalogRows().filter((row) => !shownOn(row, "browser"))) assert.ok(!shown.includes(terminalOnly.label))
     assert.deepEqual(mounted.outline(), [
-      ["Appearance & notifications", "Diff colours", "Show build", "Show thinking", "Write syntax theme"],
+      ["Appearance & notifications", "Theme", "Compatible rendering", "Diff colours", "Font", "Show build", "Show thinking", "Write syntax theme"],
       ["Chats & storage", "Sessions", "Auto compact at", "Auto-delete unused chats", "Idle compaction"],
       ["Accounts & models", "Authentication", "Manage profiles", "Models", "Available models", "Active profile", "Profile for this project", "GitHub Copilot"],
       ["Usage & costs", "Copilot limit"],
@@ -94,7 +92,7 @@ test("Settings shows every catalog row the browser shows, by its catalog name an
       await mounted.renameProfile(profile)
       const marks = mounted.rowMarks()
       const expected = { account: undefined, project: "This project", profile, chat: "New chats" } as const
-      for (const row of settingCatalogRows().filter((candidate) => shownOn(candidate, "browser"))) assert.equal(marks.get(row.label), expected[row.scope], row.label)
+      for (const row of settingCatalogRows()) assert.equal(marks.get(row.label), expected[row.scope], row.label)
       assert.equal(marks.get("Copilot limit"), profile)
       for (const label of ["GitHub Copilot", "Bash", "Steps"]) assert.equal(marks.get(label), undefined, label)
     }
@@ -115,6 +113,10 @@ test("Settings shows every catalog row the browser shows, by its catalog name an
     assert.ok(!mounted.rowLabels().includes("Machines"))
     assert.ok(!mounted.rowLabels().includes("Remote access pairing"))
     assert.ok(mounted.rowLabels().includes("Enable remote access"))
+    for (const [query, label] of [["dark", "Theme"], ["/FONT", "Font"], ["borders", "Compatible rendering"]] as const) {
+      mounted.search(query)
+      assert.equal(mounted.rowLabels()[0], label)
+    }
   } finally {
     mounted.dispose()
   }

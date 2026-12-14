@@ -5,7 +5,9 @@ import type { PanelModuleSetting, PanelProviderSetting, PanelSettings } from "./
 import type { WriteSyntaxThemeId } from "../../../src/protocol/settings/write-syntax-theme.js"
 import type { UpdateAutoInstall } from "../../../src/protocol/runtime/update-protocol-types.js"
 import type { BinaryModule } from "../../../src/protocol/runtime/module-protocol-types.js"
-import { stepWorkflowsMode } from "../../../src/protocol/client/capabilities.js"
+import { describeFailure } from "./format/failure-message.js"
+import { RESET_POLICIES_PENDING, RESET_PROFILE_CHANGED, prepareSettingsReset } from "../../../src/protocol/settings/settings-reset.js"
+import { stepWorkflowsMode, workflowModeUnavailableReason } from "../../../src/protocol/client/capabilities.js"
 import { autoInstallCopy, persistentProcessesCopy } from "../../../src/protocol/client/runtime/copy/runtime-policy-copy.js"
 import { actionKey } from "./action-key.js"
 
@@ -33,6 +35,7 @@ export type InlineSettingAction =
   | { readonly kind: "set-show-thinking"; readonly on: boolean }
   | { readonly kind: "set-show-build"; readonly on: boolean }
   | { readonly kind: "set-write-syntax-theme"; readonly theme: WriteSyntaxThemeId }
+  | { readonly kind: "set-compatible-rendering"; readonly mode: PanelSettings["compatibleRendering"] }
   | { readonly kind: "set-diff-colors"; readonly mode: "theme" | "standard" }
   | { readonly kind: "set-web-search"; readonly provider: "chatgpt" | "exa" }
   | { readonly kind: "set-provider-setting"; readonly profileId: string; readonly setting: PanelProviderSetting; readonly value: number }
@@ -44,7 +47,7 @@ export type InlineSettingAction =
   | { readonly kind: "set-project-profile"; readonly profileId: string | undefined }
   | { readonly kind: "set-workflow-mode"; readonly mode: "off" | "ask" | "on" }
   | { readonly kind: "set-module"; readonly moduleId: BinaryModule; readonly on: boolean }
-  | { readonly kind: "reset-defaults" }
+  | { readonly kind: "reset-defaults"; readonly profileId: string }
 
 /** One setting a person can change, named as the settings sheet names its
  *  rows. A row reads its working state and its refusal by this id, never by
@@ -53,7 +56,7 @@ export type InlineSettingAction =
 export type SettingId =
   | "persistent" | "updates" | "workflow-mode" | "web-search" | "profile" | "effort" | "compaction" | "thinking"
   | "show-build" | "write-syntax-theme" | "diff-colors" | "git-attribution" | "training-routes" | "project-profile" | "reset" | "preset"
-  | "idle-compaction"
+  | "idle-compaction" | "compatible-rendering"
   | "shell-write-guard"
   | "auto-delete-session-days"
   | `provider-setting:${string}:${string}` | `module-setting:${string}` | `module:${string}`
@@ -97,6 +100,7 @@ export function settingTarget(action: InlineSettingAction): SettingId {
     case "set-show-thinking": return "thinking"
     case "set-show-build": return "show-build"
     case "set-write-syntax-theme": return "write-syntax-theme"
+    case "set-compatible-rendering": return "compatible-rendering"
     case "set-diff-colors": return "diff-colors"
     case "set-provider-setting": return providerSettingId(action.setting)
     case "set-module-number-list":
@@ -119,8 +123,8 @@ export interface SettingKeys { readonly row: string; readonly write: string }
  *  changing. `write` adds the value a direct set writes: the same value
  *  joins the running write, and another value runs after it, so the latest
  *  choice lands last. A toggle or a cycle has no value of its own, so a
- *  repeat joins it. Pass the displayed settings for a profile switch, reset
- *  or effort control whose target comes from the current panel. */
+ *  repeat joins it. Pass the displayed settings for controls whose target
+ *  comes from the current panel. */
 export function settingKeys(action: InlineSettingAction, settings?: PanelSettings): SettingKeys {
   const target = settingTarget(action)
   const row = settingRowKey(target)
@@ -129,10 +133,10 @@ export function settingKeys(action: InlineSettingAction, settings?: PanelSetting
     case "set-profile":
       return { row, write: actionKey("setting", target, action.scope.kind, action.scope.kind === "defaults" ? undefined : action.scope.sessionId, action.profileId) }
     case "set-provider-setting":
+    case "reset-defaults":
       return { row, write: actionKey("setting", target, action.profileId, value) }
     case "set-git-ai-attribution":
     case "set-allow-training-routes":
-    case "reset-defaults":
       return { row, write: actionKey("setting", target, settings?.profileId, value) }
     case "set-effort":
       return { row, write: actionKey("setting", target, settings?.seatSessionId, settings?.profileId, settings?.seatSlot.roleId, settings?.seatModel, value) }
@@ -164,6 +168,7 @@ function settingValue(action: InlineSettingAction): string | undefined {
     case "set-allow-training-routes": return String(action.on)
     case "set-project-profile": return action.profileId ?? ""
     case "set-write-syntax-theme": return action.theme
+    case "set-compatible-rendering":
     case "set-diff-colors": return action.mode
     case "set-web-search": return action.provider
     case "set-provider-setting": return String(action.value)
@@ -182,19 +187,42 @@ export type SettingOutcome =
 /** Whether a compaction threshold is one the runtime accepts: off, or a whole
  *  number of tokens large enough to be worth a checkpoint and reset. */
 export function validCompactionThreshold(tokens: number): boolean {
-  return Number.isInteger(tokens) && (tokens === 0 || tokens >= 50_000)
+  return Number.isSafeInteger(tokens) && (tokens === 0 || tokens >= 50_000)
+}
+
+/** A blank field is not a request to turn the setting off. */
+export function parseSettingNumber(text: string): number {
+  const digits = text.replaceAll(",", "").trim()
+  return /^\d+$/.test(digits) ? Number(digits) : Number.NaN
 }
 
 /** A provider setting as typed: a whole number inside the declared bounds,
  *  or the declared off value. */
 export function parseProviderSetting(text: string, setting: PanelProviderSetting): { readonly value: number } | { readonly problem: string } {
-  const value = Number(text.replaceAll(",", "").trim())
-  if (!Number.isInteger(value) || value < setting.min || value > setting.max) return { problem: `A whole number from ${setting.min.toLocaleString()} to ${setting.max.toLocaleString()}, or ${setting.off} to turn it off.` }
+  const value = parseSettingNumber(text)
+  if (!Number.isSafeInteger(value) || value < setting.min || value > setting.max) return { problem: `A whole number from ${setting.min.toLocaleString()} to ${setting.max.toLocaleString()}, or ${setting.off} to turn it off.` }
   return { value }
 }
 
 /** The workspace switch each direct set writes. */
 const WORKSPACE_SWITCHES = { "set-idle-compaction": "idleCompaction", "set-shell-write-guard": "shellWriteGuard", "set-show-thinking": "showThinking" } as const
+
+async function resetDefaults(connection: RuntimeConnection, profileId: string, current: PanelSettings, autoInstall: UpdateAutoInstall | undefined): Promise<SettingOutcome> {
+  if (current.profileId !== profileId) return { kind: "notice", severity: "warning", message: RESET_PROFILE_CHANGED }
+  const applyPolicies = prepareSettingsReset(current.capabilities, autoInstall)
+  if (!applyPolicies) return { kind: "notice", severity: "warning", message: RESET_POLICIES_PENDING }
+  const config = await connection.dispatch({ type: "config.reset", profileId })
+  const outcome = settingOutcome(config)
+  if (config.kind !== "committed" && config.kind !== "committed-with-durability-warning" && config.kind !== "committed-with-degraded-application") return outcome
+  const failure = await applyPolicies({
+    setModules: (preset, expected) => connection.dispatch({ type: "settings.set_modules", preset, expected }),
+    setPersistentProcesses: (expected, enabled) => connection.dispatch({ type: "settings.set_persistent_processes", expected, enabled }),
+    setUpdateAutoInstall: (expected, value) => connection.dispatch({ type: "settings.set_update_auto_install", expected, value }),
+    describeFailure,
+  })
+  if (!failure) return outcome
+  return { kind: "notice", severity: "warning", message: outcome.kind === "notice" ? `${failure} ${outcome.message}` : failure }
+}
 
 /** `autoInstall` is the live update view's policy, read beside the settings
  *  snapshot because it changes on its own patch stream, not on config reads. */
@@ -249,10 +277,13 @@ export async function applyInlineSetting(connection: RuntimeConnection, action: 
       return writeSetting(connection, { id: setting.setting, expected: { kind: "value", value: setting.value }, desired: action.on })
     }
     case "cycle-workflow-mode":
-      return capabilityOutcome(await connection.dispatch({ type: "settings.set_workflow_mode", expected: current.workflowMode, mode: stepWorkflowsMode(current.workflowMode, action.direction) }))
-    case "set-workflow-mode":
-      if (action.mode === current.workflowMode) return { kind: "applied" }
-      return capabilityOutcome(await connection.dispatch({ type: "settings.set_workflow_mode", expected: current.workflowMode, mode: action.mode }))
+    case "set-workflow-mode": {
+      const reason = workflowModeUnavailableReason(current.capabilities)
+      if (reason !== undefined) return { kind: "notice", severity: "warning", message: reason }
+      const mode = action.kind === "cycle-workflow-mode" ? stepWorkflowsMode(current.workflowMode, action.direction) : action.mode
+      if (mode === current.workflowMode) return { kind: "applied" }
+      return capabilityOutcome(await connection.dispatch({ type: "settings.set_workflow_mode", expected: current.workflowMode, mode }))
+    }
     case "set-module": {
       const enabled = current.capabilities.moduleIds.includes(action.moduleId)
       if (action.on === enabled) return { kind: "applied" }
@@ -280,6 +311,9 @@ export async function applyInlineSetting(connection: RuntimeConnection, action: 
     case "set-write-syntax-theme":
       if (action.theme === current.writeSyntaxTheme) return { kind: "applied" }
       return writeSetting(connection, { id: "writeSyntaxTheme", expected: { kind: "value", value: current.writeSyntaxTheme }, desired: action.theme })
+    case "set-compatible-rendering":
+      if (action.mode === current.compatibleRendering) return { kind: "applied" }
+      return writeSetting(connection, { id: "compatibleRendering", expected: { kind: "value", value: current.compatibleRendering }, desired: action.mode })
     case "set-diff-colors":
       if (action.mode === current.diffColors) return { kind: "applied" }
       return writeSetting(connection, { id: "diffColors", expected: { kind: "value", value: current.diffColors }, desired: action.mode })
@@ -293,8 +327,9 @@ export async function applyInlineSetting(connection: RuntimeConnection, action: 
     case "set-allow-training-routes":
       if (action.on === current.allowTrainingRoutes) return { kind: "applied" }
       return writeProfileSetting(connection, current.profileId, { id: "allowTrainingRoutes", expected: { kind: "value", value: current.allowTrainingRoutes }, desired: action.on })
-    case "reset-defaults":
-      return settingOutcome(await connection.dispatch({ type: "config.reset", profileId: current.profileId }))
+    case "reset-defaults": {
+      return resetDefaults(connection, action.profileId, current, autoInstall)
+    }
     case "set-auto-delete-session-days":
       if (action.days === current.autoDeleteSessionDays) return { kind: "applied" }
       return writeProjectSetting(connection, { id: "autoDeleteSessionDays", expected: { kind: "value", value: current.autoDeleteSessionDays }, desired: action.days })
@@ -314,7 +349,8 @@ export async function applyInlineSetting(connection: RuntimeConnection, action: 
  *  snapshot's seat. */
 async function saveSeatEffort(connection: RuntimeConnection, current: PanelSettings, effort: string): Promise<SettingOutcome> {
   const model = current.seatModel
-  if (model === undefined) return { kind: "applied" }
+  const unavailable = { kind: "notice", severity: "warning", message: "That effort is no longer available. Check the selected model and choose again." } as const
+  if (model === undefined) return unavailable
   // Scoped to the session the snapshot was read for: the inline slider
   // steers this conversation, not the defaults every new session inherits.
   const scope = current.seatSessionId === undefined ? { kind: "defaults" } as const : { kind: "session", sessionId: current.seatSessionId } as const
@@ -328,7 +364,7 @@ async function saveSeatEffort(connection: RuntimeConnection, current: PanelSetti
     connection.query({ type: "modelAssignments", scope, slots: [slot] }),
   ])
   const picked = efforts.find((entry) => entry.selectable && String(entry.effort) === effort)
-  if (!picked) return { kind: "applied" }
+  if (!picked) return unavailable
   const expected = assignments[0]?.configured ?? { kind: "absent" } as const
   const result = await connection.dispatch({ type: "model.save_effort", scope, slot, model, effort: picked.effort, expected })
   return result.warning === undefined ? { kind: "applied" } : { kind: "notice", severity: "warning", message: result.warning }

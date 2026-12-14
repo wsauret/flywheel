@@ -25,7 +25,8 @@ export function createCommandRoster(): CommandRoster {
     get offCommands() { return catalog?.offCommands ?? [] },
     get builtInCommands() { return catalog?.builtInCommands ?? [] },
     builtIn(name) {
-      const command = catalog?.builtInCommands.find((candidate) => candidate.id === name || candidate.aliases.includes(name))
+      const token = name.toLowerCase()
+      const command = catalog?.builtInCommands.find((candidate) => candidate.id === token || candidate.aliases.includes(token))
       if (catalog === undefined || command === undefined) return undefined
       return { id: command.id, revision: catalog.revision, ...(command.opens === undefined ? {} : { opens: command.opens }), ...(command.target === undefined ? {} : { target: command.target }) }
     },

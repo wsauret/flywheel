@@ -7,7 +7,6 @@ import type { RuntimeCommandCatalog } from "../../../../src/protocol/commands/co
 import type { InlineSettingAction } from "../../client/settings-actions.js"
 import type { ClientViewState } from "../../client/session/view-state.js"
 import type { FrontendQuestionBlock } from "../../client/questions/question-answer.js"
-import type { SessionMemory } from "../../client/session/residents/session-residents.js"
 import type { BudgetSummary } from "../../../../src/protocol/client/host/host-contract.js"
 import type { RoleAssignmentView } from "../../../../src/protocol/auth/role-protocol-types.js"
 import { ClientContext } from "../client-context.js"
@@ -31,12 +30,13 @@ const settle = async () => {
  *  `caret: "end"`, the textarea's caret sits at the end of its value, as a
  *  browser puts it after a programmatic value write; by default it sits at the start.
  *  With `activeModel`, the open session reports that model as the one it resolved. */
-export function mountComposerSubmission(options: { readonly catalogLater?: boolean; readonly catalog?: RuntimeCommandCatalog; readonly question?: FrontendQuestionBlock; readonly attentionAtMount?: boolean; readonly caret?: "end"; readonly activeModel?: { readonly model: string; readonly effort: string } } = {}) {
+export function mountComposerSubmission(options: { readonly inputScope?: string; readonly stale?: boolean; readonly catalogLater?: boolean; readonly catalog?: RuntimeCommandCatalog; readonly question?: FrontendQuestionBlock; readonly attentionAtMount?: boolean; readonly caret?: "end"; readonly activeModel?: { readonly model: string; readonly effort: string } } = {}) {
   const sent: { text: string; attachments: readonly ProtocolChatAttachment[] | undefined }[] = []
   const reports: string[] = []
   const commands: { name: string; args: string | undefined }[] = []
   const opened: string[] = []
   const prompts: string[] = []
+  const confirmations: string[] = []
   const settings: InlineSettingAction[] = []
   /** The question projection's reading of each session, as the page keeps it:
    *  the open session's pending question follows the selection. */
@@ -54,6 +54,7 @@ export function mountComposerSubmission(options: { readonly catalogLater?: boole
   const published: RuntimeCommandCatalog = options.catalog ?? {
     revision: 1,
     builtInCommands: [
+      { id: "restart", title: "Restart", description: "Restart Flywheel", aliases: [], opens: "restart" },
       { id: "model-and-effort", title: "Model and effort", description: "The model of the transcript in view", aliases: ["effort"], opens: "models", target: { kind: "transcript-in-view" }, menu: { group: "top", rank: 20 } },
       { id: "model", title: "Models", description: "Every role's model", aliases: [], opens: "models", menu: { group: "top", rank: 30 } },
       { id: "status", title: "Status", description: "Show Flywheel's status", aliases: [], opens: "status", menu: { group: "top", rank: 100 } },
@@ -155,26 +156,21 @@ export function mountComposerSubmission(options: { readonly catalogLater?: boole
       failed = undefined
       return recalled === undefined ? undefined : { kind: "input" as const, input: recalled }
     },
-    invokeCommand: async (_sessionId, name, args) => { commands.push({ name, args }); await answered(); return { kind: "none" as const } },
-    recallQueued: async () => { recalls += 1; await answered(); return "queued words" },
+    invokeCommand: async (_sessionId, name, args) => { commands.push({ name, args }); await answered(); return options.stale ? { kind: "stale" } : { kind: "none" } },
+    recallQueued: async () => {
+      recalls += 1
+      await answered()
+      return { text: "queued words\n[File #1 a.txt]", attachments: [{ marker: "[File #1 a.txt]", mediaType: "text/plain", name: "a.txt", data: "YQ==" }] }
+    },
     recordCommandUse: async () => {},
     answer: async (toolUseId, answers) => { questionAnswers.push({ toolUseId, answers }) },
     cancelQuestion: async (toolUseId) => { questionSkips.push(toolUseId) },
     commands: roster,
     interrupt: async (targets) => { interrupts.push(state().sessionId); interruptTargets.push(targets) },
   })
-  const connection = fakeRuntimeConnection()
+  const connection = fakeRuntimeConnection({ queries: { restartReadiness: () => ({ kind: "ready", serviceStart: "one" }) } })
   /** The chat the runtime created for the new chat's first message. */
   let created: string | undefined
-  // Every session the fixture opens stays resident, as the page's last eight do.
-  const memories = new Map<string, SessionMemory>()
-  const memory = (sessionId: string): SessionMemory => {
-    const existing = memories.get(sessionId)
-    if (existing !== undefined) return existing
-    const fresh: SessionMemory = {}
-    memories.set(sessionId, fresh)
-    return fresh
-  }
   const actions = createClientActions({
     session, connection, capabilities: {},
     report: (_severity, message) => { reports.push(message) },
@@ -191,14 +187,15 @@ export function mountComposerSubmission(options: { readonly catalogLater?: boole
     submissionHeld: () => state().stage !== "ready",
     attention,
     residents: {
-      memory, onLeave: () => () => {},
+      memory: session.memory, onLeave: session.onLeave, places: session.places,
       get destination() { return created === undefined || created !== state().sessionId ? {} : { created: true as const } },
     },
     report: (_severity, message) => { reports.push(message) },
     readingPlace: { restored: undefined, track: () => () => {} },
     openSheet: (id, focus) => { opened.push(focus?.kind === "switch-profile" ? `${id}:${focus.name}` : focus?.kind === "pick-profile" ? `${id}:pick` : id) },
     openFind: (query) => { opened.push(query === undefined ? "find" : `find:${query}`) },
-    host: fakeClientHost({ capabilities: { keyboardShortcuts: true } }),
+    host: fakeClientHost(options.inputScope ? { inputScope: options.inputScope } : {}),
+    confirm: async (request) => { confirmations.push(request.title); return false },
     prompt: async (request) => { prompts.push(request.title); return undefined },
   })
   const previousDocument = Object.getOwnPropertyDescriptor(globalThis, "document")
@@ -286,7 +283,7 @@ export function mountComposerSubmission(options: { readonly catalogLater?: boole
     if (!file) throw new Error("Composer has no file input")
     Object.defineProperty(file, "click", { value() { filePicks += 1 } })
     return {
-      sent, reports, commands, opened, prompts, settings, rows, key, roleSubscriptions, questionAnswers, questionSkips,
+      sent, reports, commands, opened, prompts, confirmations, settings, rows, key, roleSubscriptions, questionAnswers, questionSkips,
       field,
       sendButton,
       stage: (stage: ClientViewState["stage"]) => setState((current) => ({ ...current, stage })),
@@ -312,6 +309,12 @@ export function mountComposerSubmission(options: { readonly catalogLater?: boole
         dispatch(button, "onClick", {})
       },
       attachmentMenuOpen: () => nodes(root).some((node) => node.properties.role === "menu"),
+      menuItems: () => nodes(root).filter((node) => node.properties.role === "menuitem").map(textContent),
+      pickMenu(item: string) {
+        const row = nodes(root).find((node) => node.properties.role === "menuitem" && textContent(node) === item)
+        if (!row) throw new Error(`No menu item: ${item}`)
+        dispatch(row, "onClick", {})
+      },
       openStoppedSubagent: (runOutcome: "failed" | "partial" = "failed") => setState((current) => ({ ...current, sessionId: "child", children: [fakeSessionSummary({ id: "child", kind: "subagent", title: "Stopped child", admittedActions: ["subagent.resume"], runOutcome })] })),
       paneHeight: () => pane.properties["style:--fw-composer-height"],
       wrapperHeight: () => slot.properties["style:--fw-composer-height"],

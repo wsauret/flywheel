@@ -12,7 +12,7 @@ import type { BuiltInCommandDescriptor } from "../../../../../src/protocol/comma
 import { createClientActions } from "../../../client/actions.js"
 import { createRuntimeSession } from "../../../client/session/session.js"
 import { createViewProjection } from "../../../client/session/view-state.js"
-import { ClientContext, type PromptRequest } from "../../client-context.js"
+import { ClientContext, type ClientContextValue, type PromptRequest } from "../../client-context.js"
 import type { InlineSettingAction } from "../../../client/settings-actions.js"
 import { createCommandPanel } from "./command-panel.js"
 import { createElement, insert, nodes, textContent } from "../../../test-support/render-ownership-host-fixture.js"
@@ -32,7 +32,7 @@ type ChildKind = ChildSessionRow["kind"]
 /** A runtime with one chat and one running child of it. The child is never
  *  a catalog row (ARCH-PROTOCOL-048), so the client reads it through
  *  `sessionDetailSnapshot`, as it does in production. */
-function childConnection(dispatched: unknown[], childStatus: ChildStatus, kind: ChildKind): RuntimeConnection {
+function childConnection(dispatched: unknown[], childStatus: ChildStatus, kind: ChildKind, builtInCommands: readonly BuiltInCommandDescriptor[] = []): RuntimeConnection {
   // A runtime status always lists the live work of its session.
   const status: StatusView = { ...statusView(childStatus.activity), ...childStatus }
   const chat: SessionCatalogRow = { id: "parent-chat", kind: "chat", title: "Parent", lifecycleState: "active", activity: "generating", inputMode: { kind: "chat" }, createdAt: STAMP, lastUpdated: STAMP, notices: [], executionCwd: "/workspace", totalsLoading: true }
@@ -46,6 +46,7 @@ function childConnection(dispatched: unknown[], childStatus: ChildStatus, kind: 
   const rows: readonly SessionRow[] = [chat, child]
   return fakeRuntimeConnection({
     queries: {
+      commandCatalog: () => ({ revision: 1, snapshotPosition: 0, builtInCommands, offCommands: [] }),
       snapshot: () => ({ rows: [chat], activeRuntimeCount: 1, errors: [], snapshotPosition: 0, projectRoot: "/workspace", runtimeVersion: "test", runtimeBuildId: null, chatDefault: { kind: "none" }, executor: { kind: "serving" }, service: { kind: "serving" } }),
       sessionDetailSnapshot: (request) => ({ snapshotPosition: 0, views: request.sessionIds.map((sessionId) => {
         const row = rows.find((candidate) => candidate.id === sessionId)
@@ -64,13 +65,10 @@ function childConnection(dispatched: unknown[], childStatus: ChildStatus, kind: 
  *  with a running child open (a subagent unless `kind` says otherwise), or
  *  its parent chat when `chat` is set, and records every mutation the panel's
  *  rows dispatch, every sheet it opens, every notice it reports, and every
- *  question it asks, which waits in `confirmations` for its answer. The
- *  panel's command rows record their invocation in `invoked`, and
- *  `openSurface` opens the surface such a command names.
+ *  question it asks, which waits in `confirmations` for its answer.
  *  `builtInCommands` the runtime's published commands, which the footer
  *  counts, `settings` whether the settings were read, `background` how many
- *  background commands run, `keyboardShortcuts` whether the host takes
- *  chords, and `query` the text typed after the slash. */
+ *  background commands run, and `query` the text typed after the slash. */
 export async function mountChildCommandPanel(options: {
   readonly status?: ChildStatus
   readonly builtInCommands?: readonly BuiltInCommandDescriptor[]
@@ -78,34 +76,34 @@ export async function mountChildCommandPanel(options: {
   readonly query?: string
   readonly settings?: boolean
   readonly background?: number
-  readonly keyboardShortcuts?: boolean
   readonly chat?: boolean
 } = {}) {
   const { status = { activity: "generating", waitingOnBackgroundWork: false, replyWaits: [] }, kind = "subagent", query = "" } = options
   const dispatched: unknown[] = []
-  const connection = childConnection(dispatched, status, kind)
+  const connection = childConnection(dispatched, status, kind, options.builtInCommands)
   const session = createRuntimeSession({ connection })
   await settle()
   await session.select(options.chat ? "parent-chat" : "child")
   await settle()
   const reports: string[] = []
-  const actions = createClientActions({ session, connection, capabilities: {}, report: (_severity, message) => { reports.push(message) }, captureSurfaceOpener: () => () => {} })
+  const actions = createClientActions({
+    session, connection, capabilities: {}, report: (_severity, message) => { reports.push(message) },
+    captureSurfaceOpener: () => (id, _session, opening) => client.openSurface(id, opening),
+  })
   const project = createViewProjection()
   const sheets: string[] = []
   const settingWrites: InlineSettingAction[] = []
   const prompts: PromptRequest[] = []
-  const invoked: string[] = []
   const confirmations: { readonly title: string; readonly answer: (confirmed: boolean) => void }[] = []
   const settings = mixedPanelSettings()
   const [settingsLoaded, setSettingsLoaded] = createSignal(options.settings ?? false)
-  const client = fakeClient({
+  const client: ClientContextValue = fakeClient({
     connection,
-    actions: { ...actions, applySetting: async (action) => { settingWrites.push(action); return { kind: "applied" } }, invokeCommand: (name) => { invoked.push(name) } },
+    actions: { ...actions, applySetting: async (action) => { settingWrites.push(action); return { kind: "applied" } } },
     state: () => {
       const view = project(session)
       return {
         ...view,
-        ...(options.builtInCommands === undefined ? {} : { builtInCommands: options.builtInCommands }),
         ...(settingsLoaded() ? {
           settings,
           authStatus: { snapshotPosition: 1, auth: { ...authView([]), profile: { id: "personal", displayName: "Personal", source: "default", availableProfiles: [{ id: "personal", displayName: "Personal" }] } } },
@@ -120,7 +118,7 @@ export async function mountChildCommandPanel(options: {
       }
     },
     // The clipboard lets the panel offer Copy session ID.
-    host: fakeClientHost({ capabilities: { writeClipboardText: async () => {}, ...(options.keyboardShortcuts ? { keyboardShortcuts: true } : {}) } }),
+    host: fakeClientHost({ capabilities: { writeClipboardText: async () => {} } }),
     openSheet: (sheet) => { sheets.push(sheet) },
     report: (_severity, message) => { reports.push(message) },
     confirm: (request) => new Promise((resolve) => { confirmations.push({ title: request.title, answer: resolve }) }),
@@ -141,7 +139,6 @@ export async function mountChildCommandPanel(options: {
       sheets,
       settingWrites,
       prompts,
-      invoked,
       publishSettings: () => setSettingsLoaded(true),
       row: (label: string) => rows().find((candidate) => labelOf(candidate) === label),
       confirmations,

@@ -5,6 +5,7 @@ import { remoteModule } from "../../../../../src/orchestration/modules/remote/mo
 import type { RemoteAccess } from "../../../../../src/orchestration/modules/remote/remote-access.js"
 import type { RemoteService } from "../../../../../src/orchestration/modules/remote/service.js"
 import { EMPTY_REMOTE_VIEW, remoteProtocol } from "../../../../../src/protocol/modules/remote.js"
+import { mutationTypeExposure } from "../../../../../src/protocol/client/host/editor-protocol-coverage.js"
 
 function fixture() {
   let enabled = true
@@ -44,13 +45,13 @@ const requests = [
 ] as const
 
 describe("Remote protocol registration", () => {
-  test("routes its snapshot and all eight editor-omitted actions through the registry", async () => {
+  test("routes all actions and leaves only browser push outside the editor", async () => {
     const f = fixture()
     expect(await f.routes.serve({ type: "remoteSnapshot" })).toEqual({ remote: f.view, snapshotPosition: 37 })
     for (const request of requests) expect(await f.routes.mutate(request)).toEqual({ kind: "committed" })
     expect(f.calls).toEqual([["pair"], ["cancel"], ["revoke", "phone"], ["rename", "phone", "New name"], ["push", "phone", subscription], ["push", "phone", undefined], ["forget", "placement"], ["initiation", true]])
     expect(remoteProtocol.mutations.map(({ type }) => type)).toEqual(requests.map(({ type }) => type))
-    expect(remoteProtocol.mutations.every(({ editor }) => editor === "omitted")).toBe(true)
+    expect(requests.filter(({ type }) => mutationTypeExposure(type) === "omitted").map(({ type }) => type)).toEqual(["remote.push.subscribe", "remote.push.unsubscribe"])
     f.routes.dispose()
   })
 

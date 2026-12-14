@@ -7,7 +7,7 @@ import { AUTOMATIC_REPORTS_OFF_STATUS, AUTOMATIC_REPORTS_QUESTION, DO_NOT_TRACK_
 import { ErrorComponent } from "../../../../src/tui/components/error-boundary.js"
 import { createTuiErrorReports } from "../../../../src/tui/modules.js"
 import { ThemeProvider } from "../../../../src/tui/context/theme.js"
-import flywheelTheme from "../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
+import flywheelTheme from "../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../src/tui/context/theme/resolve.js"
 import { runtimeDispatch } from "../../../helpers/runtime-dispatch.js"
 

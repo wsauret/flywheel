@@ -2,12 +2,12 @@ import { describe, it, expect } from "bun:test"
 import { RGBA } from "@opentui/core"
 import { resolveTheme, resolveStyles, type ThemeJson } from "../../../../../src/tui/context/theme/resolve"
 import type { TuiTheme } from "../../../../../src/tui/context/theme/tui-theme"
-import flywheelTheme from "../../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
-import twilightTheme from "../../../../../src/tui/context/theme/twilight.json" with { type: "json" }
-import charcoalTheme from "../../../../../src/tui/context/theme/charcoal.json" with { type: "json" }
-import githubTheme from "../../../../../src/tui/context/theme/github.json" with { type: "json" }
+import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
+import twilightTheme from "../../../../../src/protocol/settings/themes/twilight.json" with { type: "json" }
+import charcoalTheme from "../../../../../src/protocol/settings/themes/charcoal.json" with { type: "json" }
+import githubTheme from "../../../../../src/protocol/settings/themes/github.json" with { type: "json" }
 import { rgbToOklch } from "../../../../../src/tui/context/theme/oklch"
-import { THEMES } from "../../../../../src/tui/context/theme.js"
+import { THEMES } from "../../../../../src/protocol/settings/themes.js"
 
 /** A theme with the default theme's colors and only `styles` of its own,
  *  for style resolution, which reads nothing else. */

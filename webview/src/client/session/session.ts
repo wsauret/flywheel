@@ -8,7 +8,8 @@ import type { GitView } from "../../../../src/protocol/git/git-protocol-types.js
 import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
 import { isLaneBreak } from "../../../../src/protocol/client/runtime/cursor-intake.js"
 import { runtimeHealth } from "../../../../src/protocol/client/runtime/runtime-health.js"
-import { UNKNOWN_COMMAND_NOTICE } from "../../../../src/protocol/client/commands/slash-route.js"
+import { chatOnlyCommandNotice, UNKNOWN_COMMAND_NOTICE } from "../../../../src/protocol/client/commands/slash-route.js"
+import { offCommandRefusal } from "../../../../src/protocol/client/commands/off-command.js"
 import { isGlobalRuntimeInvalidation } from "../../../../src/protocol/rpc/runtime-invalidation.js"
 import { createCommandRoster } from "../commands/command-choices.js"
 import { readWorkspaceSettings, type PanelSettings, type WorkspaceReading } from "../session-settings.js"
@@ -22,7 +23,7 @@ import { createSessionReadings } from "./session-readings.js"
 import { createAuthMonitor } from "./workspace/auth-monitor.js"
 import { createModuleDomainMonitors } from "../domains/module-domain-views.js"
 import { CHAT_SLOT } from "./residents/active-model.js"
-import { createResidentHolds } from "./residents/session-holds.js"
+import { createResidentHolds, type SessionPlaces } from "./residents/session-holds.js"
 import { isWindowCurrent } from "./view-state.js"
 import { createResidency } from "../../../../src/protocol/client/session/residency.js"
 import { createResidentSession, trimResidentBodies, WEB_RESIDENT_SESSIONS, type ResidentSession, type SessionMemory } from "./residents/session-residents.js"
@@ -64,12 +65,12 @@ export interface RuntimeSession extends SessionState, SessionInput {
   onTranscriptChange?(listener: (sessionId: string, change: import("../../../../src/protocol/client/chat/transcript/transcript-store.js").TranscriptChange) => void): () => void
   /** Counts pane moves, including a return to the same session after navigation. */
   readonly navigationVersion: number
-  /** Runs the built-in command `name` names, by id or alias, in `sessionId`.
+  /** Runs a built-in by id or alias, without a session when no chat is open.
    *  It executes in the runtime and answers an outcome for the caller to
    *  present; a session the outcome asks to focus is opened here, and a
    *  refused revision re-reads the roster. A name no published command owns
    *  answers the unknown-command notice and reaches no runtime. */
-  invokeCommand(sessionId: string, name: string, args?: string): Promise<CommandOutcome>
+  invokeCommand(sessionId: string | undefined, name: string, args?: string): Promise<CommandOutcome>
   /** Holds a visible card's detail without opening its runner. Releases at the last listener. */
   subscribeSessionDetail(sessionId: string, listener: (row: SessionRow | undefined) => void): () => void
   sessionDetail(sessionId: string): SessionRow | undefined
@@ -83,6 +84,7 @@ export interface RuntimeSession extends SessionState, SessionInput {
   /** What the page's surfaces left in a resident session, or undefined for a
    *  session the page does not keep. */
   memory(sessionId: string): SessionMemory | undefined
+  readonly places: SessionPlaces
   /** Hears each move off a shown session just before the pane changes, while
    *  the pane still shows it, so a surface can leave its state in the
    *  session's memory for the return. */
@@ -91,6 +93,8 @@ export interface RuntimeSession extends SessionState, SessionInput {
    *  next page however this one goes away. A message that itself starts a
    *  new chat stays out: it never goes out again by itself. */
   unsent(): readonly UnsentChatSubmission[]
+  /** True until a first message has a destination or the person takes it back. */
+  readonly hasNewChatInput: boolean
   /** Moves to a new chat at once and creates it behind the move, or joins
    *  the creation that runs. A failure shows in the pending destination; it
    *  rejects only when the person has already left that destination, so the
@@ -104,10 +108,10 @@ export interface RuntimeSession extends SessionState, SessionInput {
    *  what the tap knew; a failed open shows its cause, and selecting the same
    *  session again tries again. */
   select(sessionId: string, link?: SessionLink): Promise<void>
-  /** Opens a session on the block that presents a chat entry and returns
+  /** Opens a session on a chat entry or an exact block identity and returns
    *  its identity for the view to mark. Linked watch output lives on its
    *  command, which can be outside the window that contains the hit. */
-  openAround(sessionId: string, entryId: string): Promise<string | undefined>
+  openAround(sessionId: string, id: string, mode?: "block"): Promise<string | undefined>
   /** Ranked hits over the words of one session's transcript or every
    *  session's, from the runtime's index. */
   searchTranscripts(request: TranscriptSearchRequest): Promise<TranscriptSearchResult>
@@ -139,6 +143,7 @@ export interface RuntimeSession extends SessionState, SessionInput {
 export interface RuntimeSessionOptions {
   /** A replacement restores the unsent new-chat surface, not a default session. */
   readonly initialNewChat?: boolean
+  readonly initialPlaces?: readonly string[]
   readonly connection: RuntimeConnection
   /** The session a reloaded page or a direct address names. The first
    *  catalog opens it instead of the default, listed or not, through the one
@@ -285,9 +290,15 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
   const notifier = options.notifier ?? browserDesktopNotifier()
   const holds = createResidentHolds({
     connection, residents, children, rowOf,
+    initialPlaces: options.initialPlaces ?? [],
     listed: (id) => catalog.records(id),
     known: knows,
     selected: () => sessionId,
+    show: (id) => {
+      openTranscript(id)
+      // Closing the last tab leaves a blank pane through the next catalog patch.
+      if (id === undefined) restoredNewChat = true
+    },
     created: (id) => id === sessionId && navigation.destination.created === true,
     focusReady: shownTranscriptReady,
     passiveDetails: () => [...detailListeners.keys()],
@@ -569,6 +580,7 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
     row: rowOf,
     get modules() { return modules.views(visible()?.modules) },
     memory: (target) => residents.get(target)?.memory,
+    places: holds.places,
     onLeave(listener) {
       leaveListeners.add(listener)
       return () => { leaveListeners.delete(listener) }
@@ -620,6 +632,7 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
     subscribeStatus: (targetSessionId, listener) => readings.subscribeStatus(targetSessionId, listener),
     ...input,
     get localSubmissions() { return submissions.pending(sessionId ?? NEW_CHAT_ENTRIES) },
+    get hasNewChatInput() { return submissions.pending(NEW_CHAT_ENTRIES).length > 0 },
     unsent: () => submissions.unsent().filter((entry) => entry.sessionId !== NEW_CHAT_ENTRIES),
     openNew: navigation.openNew,
     newChat: navigation.newChat,
@@ -627,12 +640,20 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
     async invokeCommand(target, name, args) {
       const argument = args === undefined || args.length === 0 ? undefined : args
       const builtIn = commands.builtIn(name)
-      if (!builtIn) return { kind: "unavailable", message: UNKNOWN_COMMAND_NOTICE }
+      if (!builtIn) return { kind: "unavailable", message: offCommandRefusal(commands.offCommands, name) ?? UNKNOWN_COMMAND_NOTICE }
+      const kind = target === undefined ? undefined : rowOf(target)?.kind
+      if (kind === "subagent" || kind === "workflow-agent") return { kind: "unavailable", message: chatOnlyCommandNotice(builtIn.id, kind) }
+      const placement = navigation.version
       const outcome = await connection.dispatch({
-        type: "command.invoke", id: builtIn.id, revision: builtIn.revision, sessionId: target,
+        type: "command.invoke", id: builtIn.id, revision: builtIn.revision,
+        ...(target === undefined ? {} : { sessionId: target }),
         ...(argument === undefined ? {} : { argument }),
       })
-      if (outcome.kind === "focus-session") { openTranscript(outcome.sessionId); await refreshCatalog() }
+      if (disposed) return outcome
+      if (outcome.kind === "focus-session") {
+        if (placement === navigation.version) openTranscript(outcome.sessionId)
+        await refreshCatalog()
+      }
       else if (outcome.kind === "stale") await refreshCommands()
       return outcome
     },
@@ -668,14 +689,14 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
     },
     reorder: (target, beforeSessionId) => settleCatalog({ type: "session.reorder", sessionId: target, beforeSessionId }),
     select: navigation.select,
-    async openAround(next, entryId) {
+    async openAround(next, target, mode) {
       // A search hit is a tap like any other: the pane moves to its session
       // at once, and the landing reads the new transcript behind the move.
       if (next !== sessionId) void navigation.select(next)
       const resident = visible()
       if (!resident) return undefined
       const { transcript, memory } = resident
-      const id = await transcript.openAround(entryId)
+      const id = await transcript.openAround(target, mode)
       delete memory.watchHit
       if (!id?.startsWith("system:")) return id
       const hit = transcript.view.blocks.find(block => blockIdentity(block) === id)

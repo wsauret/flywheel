@@ -1,16 +1,18 @@
 import { Key } from "@solid-primitives/keyed"
-import { createComputed, createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from "solid-js"
+import { createComputed, createEffect, createMemo, createSelector, createSignal, For, on, onCleanup, Show, untrack } from "solid-js"
 
 import type { SessionCatalogError } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { NeedsYou } from "../../../../src/protocol/client/session/needs-you.js"
 import type { StoppedChat } from "../../../../src/protocol/session/unread-protocol-types.js"
 import type { ListedTurns } from "../../../../src/protocol/client/session/session-list-groups.js"
-import { contentResults, createContentSearch, type ContentAnswer } from "../../../../src/protocol/client/chat/search/chat-content-search.js"
-import { snippetParts } from "../../../../src/protocol/client/chat/search/search-snippet.js"
-import { sessionTitleMatcher } from "../../../../src/protocol/client/chat/search/session-title-match.js"
+import { contentResults, createContentSearch, type ContentAnswer } from "../../../../src/protocol/client/session/chat-content-search.js"
+import { snippetParts } from "../../../../src/protocol/transcript/search-snippet.js"
+import { sessionTitleMatcher } from "../../../../src/protocol/client/session/session-title-match.js"
 import type { ChatSearchRequest, ChatSearchResult, FoundChat } from "../../../../src/protocol/transcript/transcript-protocol-types.js"
 import { formatTimeAgo } from "../../client/format/format-time.js"
 import type { SessionSummary } from "../../client/session/view-state.js"
+import type { SessionPlaces } from "../../client/session/residents/session-holds.js"
+import { OpenPlaces, PreviewRow } from "./preview/session-preview.js"
 import { Icon, ICONS } from "../controls/icons.js"
 import { rowReveal, rowSettlesOpen, rowSwipeOwns } from "./row-swipe.js"
 import { swipeAbandoned, swipeRecognized } from "../screens/screen-swipe.js"
@@ -30,6 +32,7 @@ import "../../styles/session-list.css"
  *  time: the next touch anywhere else closes it. */
 
 export interface SessionListActions {
+  readonly places?: SessionPlaces | undefined
   readonly onSelect: (sessionId: string) => void
   readonly onCopy?: (sessionId: string) => void
   readonly onClose?: (sessionId: string) => void
@@ -168,6 +171,12 @@ export function SessionList(props: {
   onCleanup(() => clearInterval(clock))
 
   const [tray, setTray] = createSignal<Tray | undefined>(undefined)
+  const [preview, setPreview] = createSignal<string>()
+  const previewing = createSelector(preview)
+  const togglePreview = (id: string) => {
+    setTray(undefined)
+    setPreview((previous) => previous === id ? undefined : id)
+  }
   let revealedSelected = false
   const revealSelected = (row: HTMLElement) => {
     if (revealedSelected) return
@@ -206,6 +215,9 @@ export function SessionList(props: {
 
   return (
     <div class="session-list" ref={(root) => { listRoot = root; onCleanup(bindRowSwipe(root, tray, setTray)) }}>
+      <Show when={props.actions.places}>{(places) => (
+        <OpenPlaces places={places()} sessions={props.sessions} filter={props.filter} select={props.actions.onSelect} />
+      )}</Show>
       {/* While the times are read, Working and Recent wait, so the list is not empty. */}
       <Show when={rows().length === 0 && found().length === 0 && props.errors.length === 0}>
         <div class="session-list-empty">{searchingMessages() ? "Searching messages..." : (props.filter?.trim().length ?? 0) > 0 ? "No chats match." : "No chats yet."}</div>
@@ -217,18 +229,20 @@ export function SessionList(props: {
         {(row, index) => (
           <>
             <Show when={row().heading}>{(label) => <div class="session-group-label">{label()}</div>}</Show>
-            <SessionRow
-              row={row()}
-              selected={row().session.id === props.selected}
-              shown={props.shown !== false}
-              revealSelected={revealSelected}
-              active={props.active === index()}
-              reveal={revealOf(row().session.id)}
-              dragging={draggingOf(row().session.id)}
-              onActive={() => props.onActive?.(index())}
-              actions={actions()}
-              now={now}
-            />
+            <PreviewRow session={row().session} expanded={previewing(row().session.id)} shown={props.shown !== false} toggle={togglePreview} select={props.actions.onSelect}>
+              <SessionRow
+                row={row()}
+                selected={row().session.id === props.selected}
+                shown={props.shown !== false}
+                revealSelected={revealSelected}
+                active={props.active === index()}
+                reveal={revealOf(row().session.id)}
+                dragging={draggingOf(row().session.id)}
+                onActive={() => props.onActive?.(index())}
+                actions={actions()}
+                now={now}
+              />
+            </PreviewRow>
           </>
         )}
       </Key>
@@ -237,13 +251,15 @@ export function SessionList(props: {
       </Show>
       <Key each={found()} by={(entry) => entry.chat.sessionId}>
         {(entry) => (
-          <FoundRow
-            chat={entry().chat}
-            session={entry().session}
-            selected={entry().session.id === props.selected}
-            onOpen={() => props.actions.onOpenAt?.(entry().chat.sessionId, entry().chat.entryId)}
-            now={now}
-          />
+          <PreviewRow session={entry().session} expanded={previewing(entry().session.id)} shown={props.shown !== false} toggle={togglePreview} select={props.actions.onSelect}>
+            <FoundRow
+              chat={entry().chat}
+              session={entry().session}
+              selected={entry().session.id === props.selected}
+              onOpen={() => props.actions.onOpenAt?.(entry().chat.sessionId, entry().chat.entryId)}
+              now={now}
+            />
+          </PreviewRow>
         )}
       </Key>
       <Show when={props.errors.length > 0}>
@@ -260,14 +276,20 @@ export function SessionList(props: {
                 <span class="session-lead"><span class="session-dot" /></span>
                 <span class="session-title">{error().sessionId}</span>
               </div>
-              <Show when={actions().onDelete}>
-                <span class="session-row-actions">
+              <span class="session-row-actions">
+                <Show when={actions().onCopy}>
+                  <button class="row-action" title="Copy session ID" aria-label={`Copy session ID for ${error().sessionId}`} onClick={() => actions().onCopy?.(error().sessionId)}>
+                    <Icon path={ICONS.copy} size={13} />
+                    <span class="row-action-label">Copy ID</span>
+                  </button>
+                </Show>
+                <Show when={actions().onDelete}>
                   <button class="row-action danger-action" title="Delete permanently" aria-label={`Delete ${error().sessionId}`} aria-busy={actions().working(error().sessionId) || undefined} onClick={() => actions().onDelete?.(error().sessionId)}>
                     <Icon path={ICONS.trash} size={13} />
                     <span class="row-action-label">Delete</span>
                   </button>
-                </span>
-              </Show>
+                </Show>
+              </span>
             </div>
           )}
         </Key>

@@ -271,11 +271,11 @@ describe("RuntimeEventProjector streaming tool input", () => {
     expect(projector.snapshot().streamingToolText).toEqual({});
   });
 
-  test("background result retains live output and marker until turn reset", () => {
+  test("background output survives turn boundaries until the command settles", () => {
     const projector = new OutputProjector({ executionCwd: "/workspace" });
     const parser = new RuntimeEventProjector(projector);
 
-    parser.dispatch(toolInputCompleteEvent("bash-background", "bash", { command: "server &" }));
+    parser.dispatch(toolInputCompleteEvent("bash-background", "bash", { command: "server", background: true }));
     parser.dispatch(toolExecutionOutputEvent("bash-background", "early\n"));
     parser.dispatch(toolResultEvent("bash-background", { background: true }));
 
@@ -285,10 +285,15 @@ describe("RuntimeEventProjector streaming tool input", () => {
       background: true,
     });
 
-    parser.dispatch(toolExecutionOutputEvent("bash-background", "subsequent\n"));
-    expect(projector.snapshot().streamingToolText["bash-background"]?.content).toBe("subsequent\n");
     projector.apply({ type: "end-turn", timestamp: Date.now(), finalStatus: "completed" });
+    expect(projector.snapshot().streamingToolText["bash-background"]?.content).toBe("early\n");
+    projector.apply({ type: "begin-turn" });
+    parser.dispatch(toolExecutionOutputEvent("bash-background", "subsequent\n"));
+    projector.apply({ type: "end-turn", timestamp: Date.now(), finalStatus: "paused" });
+    expect(projector.snapshot().streamingToolText["bash-background"]?.content).toBe("subsequent\n");
+    parser.dispatch(createRuntimeEvent("tool.execution_output.recorded", { tool_use_id: "bash-background", output: "final\n" }));
     expect(projector.snapshot().streamingToolText).toEqual({});
+    expect(projector.getBlocks().find((block) => block.kind === "tool")).toMatchObject({ content: "final\n" });
   });
 
   test("tool_input_delta streams an incomplete content string", () => {

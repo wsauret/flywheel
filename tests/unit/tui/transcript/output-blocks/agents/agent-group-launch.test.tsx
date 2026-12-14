@@ -9,7 +9,7 @@ import { BlockRenderer } from "../../../../../../src/tui/transcript/output-block
 import { terminalTranscript } from "../../../../../../src/tui/transcript/output-blocks/visible-output-blocks.js"
 import { ThemeProvider } from "../../../../../../src/tui/context/theme.js"
 import { TickPoolProvider } from "../../../../../../src/tui/context/tick-pool-context.js"
-import flywheelTheme from "../../../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
+import flywheelTheme from "../../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../../src/tui/context/theme/resolve.js"
 
 const renders: Awaited<ReturnType<typeof testRender>>[] = []

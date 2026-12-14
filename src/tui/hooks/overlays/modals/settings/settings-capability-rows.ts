@@ -5,7 +5,7 @@ import type { BinaryModule, ModuleConfigBooleanSettingId, ModuleConfigSettingCon
 import type { SettingsStore } from "../../../state/create-settings-store.js"
 import { AUTH_PROFILE_PENDING } from "../profile/auth-profile-selection.js"
 import { providerModuleValue } from "../../../../modals/auth/auth-status-presentation.js"
-import { CAPABILITY_PRESET_LABELS, capabilityPreset, moduleUnavailableReason, stepWorkflowsMode, WORKFLOWS_MODE_LABELS } from "../../../../../protocol/client/capabilities.js"
+import { CAPABILITY_PRESET_LABELS, capabilityPreset, moduleUnavailableReason, stepWorkflowsMode, workflowModeUnavailableReason, WORKFLOWS_MODE_LABELS } from "../../../../../protocol/client/capabilities.js"
 import { settingCatalogRow } from "../../../../../protocol/settings/setting-catalog.js"
 import { cycleRowActions, type SettingsEditResult, type SettingsRow } from "../../../../modals/settings/settings-modal-types.js"
 
@@ -85,12 +85,11 @@ export function capabilityRows(deps: CapabilityRowDeps) {
   // replacement, such as a preset, repairs that selection, so the member
   // toggles stay locked until then.
   const lockedReason = (module: ModuleProtocolRow) => (): string | undefined => view.error ?? moduleUnavailableReason(view, module)
-  const workflowModule = view.modules.find((module) => module.setting?.control === "workflow-mode")
   const workflowRow = settingCatalogRow("workflow-mode")
-  const workflowMode: SettingsRow | undefined = workflowModule === undefined ? undefined : {
+  const workflowMode: SettingsRow = {
     kind: "cycle", id: workflowRow.id, label: workflowRow.label, description: workflowRow.description,
     value: () => WORKFLOWS_MODE_LABELS[view.workflowsMode],
-    lockedReason: lockedReason(workflowModule),
+    lockedReason: () => workflowModeUnavailableReason(view),
     // oxlint-disable-next-line solid/reactivity -- boundary: callback becomes a keyboard event handler.
     ...cycleRowActions((direction) => {
       const next = stepWorkflowsMode(view.workflowsMode, direction)

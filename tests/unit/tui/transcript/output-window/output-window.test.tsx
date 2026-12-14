@@ -9,7 +9,7 @@ import type { FrontendOutputBlock } from "../../../../../src/protocol/runtime/ap
 import type { OutputTranscriptView, TranscriptSnapshot } from "../../../../../src/tui/transcript/transcript-store/output-transcript-cache-types.js"
 import { renderWindow, transcriptOf } from "./_output-window-transcript.js"
 import { heightEstimatesFromBlocks } from "../../../../../src/tui/transcript/transcript-store/output-height-estimates.js"
-import flywheelTheme from "../../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
+import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
 import { twoColorPng } from "../../../../helpers/image.js"
 import { ImageRenderable, NativeImage, ScrollBoxRenderable, type BaseRenderable, type TextRenderable } from "@opentui/core"

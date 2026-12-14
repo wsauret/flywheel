@@ -3,6 +3,9 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { importBuiltModule } from "../test-support/import-built-module.js"
 import { loadSolidFixture } from "../test-support/solid-transform.js"
+import { fakeRuntimeConnection } from "../test-support/runtime-connection-fixture.js"
+import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
+import { commandCatalogs, publishedCommands } from "../../../tests/helpers/command-catalog.js"
 
 const build = await Bun.build({
   entrypoints: [fileURLToPath(new URL("app-readiness-fixture.tsx", import.meta.url))],
@@ -10,7 +13,6 @@ const build = await Bun.build({
   plugins: [{
     name: "app-readiness-memory",
     setup(builder) {
-      builder.onLoad({ filter: /[\\/]focus-trap\.ts$/ }, () => ({ contents: "export function trapFocus() {}", loader: "js" }))
       builder.onLoad({ filter: /\.tsx$/ }, loadSolidFixture("memory-host"))
     },
   }],
@@ -22,6 +24,258 @@ const fixture: typeof import("./app-readiness-fixture.js") = await importBuiltMo
 type Mounted = ReturnType<typeof fixture.mountAppReadiness>
 const find = (mounted: Mounted, name: string) => mounted.elements().find(node => String(node.properties.class).split(" ").includes(name))
 const settle = async () => { for (let turn = 0; turn < 12; turn++) await Promise.resolve() }
+
+for (const { name, catalog, moduleIds } of commandCatalogs()) {
+  for (const phone of [false, true]) test(`${name} Commands lists all published tokens and aliases on ${phone ? "phone" : "desktop"}`, () => {
+    const mounted = fixture.mountAppReadiness({ phone, chat: true, catalog, moduleIds })
+    try {
+      mounted.command({ type: "openSheet", sheet: "commands" })
+      const rows = mounted.elements().filter(node => node.properties.class === "sheet-row-label")
+      assert.deepEqual(rows.map(mounted.textOf).sort(), catalog.builtInCommands.map(command => `/${command.id}`).sort())
+      for (const command of catalog.builtInCommands) {
+        const row = rows.find(node => mounted.textOf(node) === `/${command.id}`)?.closest(".sheet-row")
+        assert.ok(row)
+        const detail = mounted.textOf(row)
+        assert.ok(detail.includes(command.title), command.id)
+        for (const alias of command.aliases) assert.ok(detail.includes(`/${alias}`), alias)
+      }
+    } finally { mounted.dispose() }
+  })
+}
+
+for (const phone of [true, false]) test(`${phone ? "Touch" : "Host"} Commands keeps unsent work separate from command picks`, async () => {
+  const connection = fakeRuntimeConnection({ queries: { restartReadiness: () => ({ kind: "ready", serviceStart: "first" }) } })
+  const mounted = fixture.mountAppReadiness({ phone, chat: true, connection, ...commandCatalogs()[0] })
+  try {
+    const editor = mounted.elements().find(node => node.tag === "textarea")
+    const input = editor?.properties.onInput
+    const attach = mounted.elements().find(node => node.properties.type === "file")?.properties.onChange
+    assert.ok(editor && typeof input === "function" && typeof attach === "function")
+    const type = (value: string) => input({ currentTarget: { value, selectionStart: value.length, style: {}, scrollHeight: 20 } })
+    const click = (node: ReturnType<typeof find>) => {
+      const action = node?.properties.onClick
+      assert.ok(typeof action === "function")
+      action()
+    }
+    const open = () => phone ? click(find(mounted, "composer-slash")) : mounted.command({ type: "openCommands" })
+    const pick = (token: string) => {
+      const search = find(mounted, "sheet-search")?.properties.onInput
+      assert.ok(typeof search === "function")
+      search({ currentTarget: { value: token } })
+      click(mounted.elements().find(node => node.properties.class === "sheet-row-label" && mounted.textOf(node) === token)?.closest(".sheet-row") ?? undefined)
+    }
+
+    open()
+    assert.equal(editor.properties.value, "/")
+    assert.ok(find(mounted, "panel-row"))
+    click(find(mounted, "panel-footer"))
+    pick("/status")
+    assert.equal(editor.properties.value, "/status ")
+    assert.deepEqual(mounted.uses, [])
+
+    const text = phone ? "  Keep through phone restart\n " : " \n "
+    type(text)
+    open()
+    assert.equal(editor.properties.value, text)
+    click(mounted.elements().find(node => node.properties["aria-label"] === "Close"))
+    assert.equal(find(mounted, "sheet-search"), undefined)
+    assert.equal(editor.properties.value, text)
+    open()
+    pick("/status")
+    const title = find(mounted, "sheet-title")
+    assert.ok(title)
+    assert.equal(mounted.textOf(title), "Status")
+    click(mounted.elements().find(node => node.properties["aria-label"] === "Close"))
+    assert.equal(editor.properties.value, text)
+
+    type("")
+    attach({ currentTarget: { files: [new File(["keep"], "draft.txt", { type: "text/plain" })] } })
+    open()
+    pick("/restart")
+    await settle()
+    assert.ok(mounted.elements().some(node => node.properties.role === "alertdialog"))
+    click(mounted.elements().find(node => node.tag === "button" && mounted.textOf(node) === "Cancel"))
+    const chip = find(mounted, "attachment-name")
+    assert.ok(chip)
+    assert.equal(mounted.textOf(chip), "draft.txt")
+    assert.equal(editor.properties.value, "")
+    open()
+    pick("/exit")
+    await settle()
+    assert.ok(mounted.elements().includes(editor) && mounted.elements().includes(chip))
+    assert.equal(editor.properties.value, "")
+    assert.deepEqual(mounted.uses, ["status", "restart", "exit"])
+    assert.deepEqual(mounted.sent(), [])
+  } finally { mounted.dispose() }
+})
+
+test("a phone without a provider keeps one restart notice through a fast successor", async () => {
+  const listeners = new Set<(state: RuntimeConnection["state"]) => void>()
+  const writes: string[] = []
+  let serviceStart = "first"
+  const connection = fakeRuntimeConnection({
+    queries: { restartReadiness: () => ({ kind: "ready", serviceStart }) },
+    mutations: { "service.restart": () => ({ ok: true }) },
+    onDispatch: mutation => { writes.push(mutation.type) },
+  }, {
+    onStateChange(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
+  })
+  const catalog = { revision: 1, builtInCommands: publishedCommands(), offCommands: [] }
+  const mounted = fixture.mountAppReadiness({ phone: true, noProvider: true, chat: true, connection, catalog })
+  try {
+    const input = mounted.elements().find(node => node.tag === "textarea")?.properties.onInput
+    const send = find(mounted, "composer-send")?.properties.onClick
+    assert.ok(typeof input === "function" && typeof send === "function")
+    input({ currentTarget: { value: "/restart", selectionStart: 8, style: {}, scrollHeight: 20 } })
+    send()
+    await settle()
+    assert.equal(mounted.elements().filter(node => node.properties.role === "alertdialog").length, 1)
+    assert.deepEqual(mounted.sent(), [])
+    assert.deepEqual(mounted.uses, ["restart"])
+    assert.equal(writes.length, 0)
+    const confirm = mounted.elements().find(node => node.tag === "button" && mounted.textOf(node) === "Restart")?.properties.onClick
+    assert.ok(typeof confirm === "function")
+    confirm()
+    await settle()
+    assert.deepEqual(writes, ["service.restart"])
+    assert.match(mounted.text(), /Restarting\./)
+    for (const listener of listeners) listener("recovering")
+    serviceStart = "second"
+    for (const listener of listeners) listener("connected")
+    await settle()
+    assert.match(mounted.text(), /Flywheel restarted\./)
+    assert.doesNotMatch(mounted.text(), /Restarting\./)
+  } finally { mounted.dispose() }
+})
+
+for (const [command, reason] of [
+  ["/restart", "Could not restart: No starter"],
+  ["/font typo", "Usage: /font"],
+  ["/font reset", "The configuration changed"],
+  ["/font install", "Installation refused"],
+  ["/report " + "A".repeat(2001), "Report notes must be at most 2000 characters."],
+] as const) test(`a refused ${command.slice(0, 16)} keeps the entire typed draft`, async () => {
+  const connection = fakeRuntimeConnection({
+    queries: { restartReadiness: () => ({ kind: "unavailable", serviceStart: "one", reason: "No starter" }) },
+    mutations: {
+      "config.mutate": () => ({ kind: "stale", message: "The configuration changed before this update. Try again." }),
+      "font.install": () => ({ ok: false, error: "Installation refused" }),
+    },
+  })
+  const mounted = fixture.mountAppReadiness({ phone: true, chat: true, connection, ...commandCatalogs()[0] })
+  try {
+    const composer = mounted.elements().find(node => node.tag === "textarea")
+    const input = composer?.properties.onInput
+    const send = find(mounted, "composer-send")?.properties.onClick
+    assert.ok(composer && typeof input === "function" && typeof send === "function")
+    input({ currentTarget: { value: command, selectionStart: command.length, style: {}, scrollHeight: 20 } })
+    send()
+    if (command === "/font install") {
+      const confirm = mounted.elements().find(node => node.tag === "button" && mounted.textOf(node) === "Install")?.properties.onClick
+      assert.ok(typeof confirm === "function")
+      confirm()
+    }
+    await settle()
+    assert.equal(composer.properties.value, command)
+    assert.ok(mounted.text().includes(reason))
+    assert.equal(mounted.elements().filter(node => node.tag === "textarea").length, 1)
+    assert.deepEqual(mounted.sent(), [])
+  } finally { mounted.dispose() }
+})
+
+test("a module sheet receives only the argument of this command opening", () => {
+  const mounted = fixture.mountAppReadiness({
+    moduleIds: ["bug-reports"],
+    modules: [{ id: "bug-reports", surfaces: [{ id: "note", sheet: props => props.argument ?? "Blank form" }] }],
+  })
+  try {
+    mounted.capture()("note", undefined, { argument: "Keep My Case" })
+    assert.match(mounted.text(), /Keep My Case/)
+    mounted.command({ type: "openSurface", surface: "note" })
+    assert.match(mounted.text(), /Blank form/)
+    assert.doesNotMatch(mounted.text(), /Keep My Case/)
+  } finally { mounted.dispose() }
+})
+
+test("a theme publication updates the mounted client and System returns it to host colors", async () => {
+  const mounted = fixture.mountAppReadiness({ phone: true, chat: true })
+  try {
+    const root = find(mounted, "client")
+    assert.ok(root)
+    mounted.capture()("theme")
+    assert.match(mounted.text(), /dracula/)
+    mounted.theme("dracula")
+    await Bun.sleep(25)
+    assert.equal(root.properties["data-theme"], "named")
+    assert.match(JSON.stringify(root.properties.style), /--fw-bg/)
+    mounted.theme("system")
+    await Bun.sleep(25)
+    assert.equal(root.properties["data-theme"], undefined)
+    assert.doesNotMatch(JSON.stringify(root.properties.style), /--fw-bg/)
+    assert.equal(find(mounted, "client"), root)
+  } finally { mounted.dispose() }
+})
+
+for (const scenario of ["Theme", "Font", "pending install", "confirmed install", "independent confirmation"]) test(`closing Settings with ${scenario} returns focus and control to the phone composer`, async () => {
+  const installs: string[] = []
+  const connection = fakeRuntimeConnection({
+    queries: {
+      fontStatus: () => ({ installed: false, installable: true, message: "Not installed" }),
+      restartReadiness: () => ({ kind: "ready", serviceStart: "first" }),
+    },
+    mutations: { "font.install": () => { installs.push("install"); return { ok: true, message: "Installed" } } },
+  })
+  const mounted = fixture.mountAppReadiness({ phone: true, chat: true, connection })
+  try {
+    await settle()
+    const content = find(mounted, "client-content")
+    const composer = mounted.elements().find(node => node.tag === "textarea")
+    assert.ok(content && composer)
+    composer.focus()
+    mounted.command({ type: "openSheet", sheet: "settings" })
+    const clickButton = (name: string) => {
+      const button = mounted.elements().find(node => node.tag === "button" && mounted.textOf(node).startsWith(name))
+      assert.ok(button && typeof button.properties.onClick === "function", name)
+      button.focus()
+      button.properties.onClick()
+    }
+    clickButton("Appearance & notifications")
+    clickButton(scenario === "Theme" ? "Theme" : "Font")
+    await settle()
+    assert.equal(content.inert, true)
+    const close = mounted.elements().filter(node => node.properties["aria-label"] === "Close")
+    assert.equal(close.length, 2)
+    const dialog = () => mounted.elements().find(node => node.properties.role === "alertdialog")
+    if (scenario === "Theme" || scenario === "Font") {
+      const click = close.at(-1)?.properties.onClick
+      assert.ok(typeof click === "function")
+      click()
+    } else {
+      if (scenario === "independent confirmation") mounted.capture()("restart")
+      else clickButton("Install Monaspace Argon")
+      await settle()
+      const question = dialog()
+      assert.ok(question)
+      if (scenario === "confirmed install") {
+        const confirm = mounted.elements().find(node => node.tag === "button" && mounted.textOf(node) === "Install")
+        assert.ok(confirm && typeof confirm.properties.onClick === "function")
+        confirm.properties.onClick()
+      }
+      mounted.command({ type: "attendQuestion", sessionId: "chat" })
+      if (scenario === "independent confirmation") {
+        assert.equal(content.inert, true)
+        assert.ok(dialog() === question && question.contains(content.ownerDocument.activeElement))
+        clickButton("Cancel")
+      }
+      await settle()
+      assert.equal(dialog(), undefined)
+      assert.deepEqual(installs, scenario === "confirmed install" ? ["install"] : [])
+    }
+    assert.equal(find(mounted, "sheet"), undefined)
+    assert.equal(content.inert, false)
+    assert.ok(content.ownerDocument.activeElement === composer)
+  } finally { mounted.dispose() }
+})
 
 test("Back from an account destination retains the Settings result, query and scroll owner", async () => {
   const mounted = fixture.mountAppReadiness({ phone: true, chat: true })

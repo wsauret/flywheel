@@ -4,7 +4,7 @@ import { StyledText, bold as stBold, fg as stFg, type TextChunk, type TextRender
 import type { TuiTheme } from "@tui/context/theme/tui-theme"
 import { chunksWidth, displayWidth, fitChunks, truncateToWidth } from "@tui/terminal/text.js"
 import { createEffect, createMemo, For, type JSX } from "solid-js"
-import { snippetParts } from "../../../protocol/client/chat/search/search-snippet.js"
+import { snippetParts } from "../../../protocol/transcript/search-snippet.js"
 import { formatCompactTimeAgo, pickerRowLastActive, pickerRowLines, buildDiffStatChunks, stopDetail } from "./picker-helpers.js"
 import { MARK_GLYPHS, markColor, type ChatMark } from "../../components/notices/chat-marks.js"
 import type { PickerCorruptRow, PickerFoundRow, PickerSessionRow, SelectablePickerRow } from "./picker-types.js"

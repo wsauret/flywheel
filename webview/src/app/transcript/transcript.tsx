@@ -19,13 +19,14 @@ import { ToolGroupBlock } from "./blocks/tools/tool-group.js"
 import { IntroCard } from "./intro-card.js"
 import { OpeningStage } from "../screens/stages.js"
 import { ReturnToLatest } from "./reading/return-to-latest.js"
-import { createBlockDisclosure, revealBlock } from "./blocks/block-disclosure.js"
-import { captureReaderAnchor, createBlockLanding, createOlderPageScroll, createReadingRestore, createWatchVisibility, firstVisibleReaderAnchor, followTranscriptLayout, nextReaderMode, settleReaderExpansionMutation, type PendingRestore, type ReaderAnchorRect, type ReaderDisclosureIntent, type ReaderEvent, type ReaderMode } from "./transcript-scroll.js"
+import { createBlockDisclosure } from "./blocks/block-disclosure.js"
+import { captureReaderAnchor, createOlderPageScroll, createReadingRestore, createWatchVisibility, firstVisibleReaderAnchor, followTranscriptLayout, nextReaderMode, settleReaderExpansionMutation, type PendingRestore, type ReaderAnchorRect, type ReaderDisclosureIntent, type ReaderEvent, type ReaderMode } from "./transcript-scroll.js"
 import { bindSelectionGrips } from "./reading/selection-grips.js"
 import "../../styles/transcript.css"
 import "../../styles/selection-grips.css"
 import { createTranscriptTiming, TranscriptClock } from "./reading/row-time.js"
 import { bindTranscriptTimeReveal } from "./reading/transcript-time-reveal.js"
+import { createFindLanding } from "./blocks/find-landing.js"
 import { ActivityStatus } from "./activity-status.js"
 
 /** How many older pages a restore reads back to find the row the reader was
@@ -613,33 +614,10 @@ export function Transcript(props: { readonly phoneSelection?: boolean } = {}) {
     else client.actions.selectSession(destination, { label: state().destinationName, parentSessionId: state().parentSessionId })
   }
 
-  // The block a search hit or a background row landed on: the row that holds
-  // it scrolls to the middle of the pane once it is in the document, and the
-  // mark stays until the next landing. The window that brings the block paints
-  // after the landing resolves, so the observer lands it after that render.
-  const landing = createBlockLanding({
-    rows: () => untrack(rows),
-    reveal: (row, blockId) => revealBlock(disclosure, untrack(sessionId), row, blockId),
-    center: (rowId, blockId) => {
-      const row = scroller?.querySelector<HTMLElement>(`.row[data-block="${CSS.escape(rowId)}"]`)
-      if (!row) return false
-      const block = untrack(blocks).find(entry => blockIdentity(entry) === blockId)
-      const target = block?.kind === "tool" && block.watchCommand
-        ? [...row.querySelectorAll<HTMLElement>("[data-watch-tool]")].find(header => header.dataset.watchTool === block.id)
-        : row
-      if (!target) return false
-      // The reader asked for this place, so neither a pending restore nor the
-      // tail pin may move them off it.
-      dispatch({ kind: "blockLanded" })
-      target.scrollIntoView({ block: "center", behavior: "instant" })
-      rememberReaderAnchor()
-      return true
-    },
-  })
-  createEffect(on(client.markedBlock, blockId => landing.land(blockId), { defer: true }))
-  const markedRow = createMemo(() => {
-    const blockId = client.markedBlock()
-    return blockId === undefined ? undefined : rowHolding(rows(), blockId)
+  const landing = createFindLanding({
+    rows, blocks, sessionId, disclosure, scroller: () => scroller,
+    onLand: () => dispatch({ kind: "blockLanded" }),
+    rememberReaderAnchor,
   })
 
   return (
@@ -683,7 +661,8 @@ export function Transcript(props: { readonly phoneSelection?: boolean } = {}) {
               const identity = () => rowIdentity(row())
               return (
                 <>
-                  <div class="row" data-block={identity()} classList={{ found: markedRow() === identity() }}>
+                  <div class="row" data-block={identity()} classList={{ found: landing.markedRow() === identity() }}>
+                    {landing.excerpt(identity)}
                     <Show when={turn()}>{(fold) => (
                       <TurnFoldBlock fold={fold()} metadata={turnMetadata()} onToggle={() => disclosure.setOpen(sessionId(), fold().id, !fold().open)} />
                     )}</Show>

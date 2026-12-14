@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test"
 import { createTextAttributes, TextRenderable, type TextChunk } from "@opentui/core"
 import { testRender } from "@opentui/solid"
 import { createComponent } from "solid-js/web"
-import flywheelTheme from "../../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
+import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme, type ThemeJson } from "../../../../../src/tui/context/theme/resolve.js"
 import type { SessionCatalogRow } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { SessionPickerRow } from "../../../../../src/tui/modals/session-picker/session-picker-row.js"

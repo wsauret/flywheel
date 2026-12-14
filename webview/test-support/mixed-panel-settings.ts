@@ -9,6 +9,7 @@ export function mixedPanelSettings(): PanelSettings {
   const limit = { providerId: "copilot", key: "limit", label: "Copilot limit", description: "Usage limit", min: 0, max: 1000, off: 0 } as const
   const enabled = { installed: true, effective: true, dependencies: [] } as const
   const modules = [
+    { ...enabled, id: "workflows", setting: { control: "workflow-mode", topic: "Agents & workflows", label: "Workflows", description: "Run workflows" } },
     { ...enabled, id: "bash", setting: { control: "binary", topic: "Tools & permissions", shortcutRank: 190, label: "Bash", description: "Shell" }, configSettings: [steps] },
     { ...enabled, id: "provider-github-copilot", setting: { control: "binary", topic: "Accounts & models", shortcutRank: 220, label: "GitHub Copilot", providerId: "copilot", providerKind: "model", description: "Serve models" }, providerSettings: [{ ...limit, control: "number", topic: "Usage & costs", defaultValue: 0 }] },
     { ...enabled, id: "remote", setting: { control: "binary", topic: "Remote devices", shortcutRank: 250, label: "Enable remote access", description: "Access this machine" } },

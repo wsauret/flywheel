@@ -70,7 +70,6 @@ function mountLocalClient(host: HTMLElement, token: string): void {
     ...(host.dataset.clientIdentity === undefined ? {} : { clientIdentity: host.dataset.clientIdentity }),
     ...(host.dataset.hostContract === undefined ? {} : { hostContract: Number(host.dataset.hostContract) }),
     capabilities: {
-      keyboardShortcuts: true,
       releaseOnPageHide: true,
       writeClipboardText: (text) => navigator.clipboard.writeText(text),
       openExternal: async (url) => {

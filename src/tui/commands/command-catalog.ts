@@ -20,16 +20,14 @@ export function commandSpecs(definitions: readonly BuiltInCommandDefinition<Buil
  * show beside that token and match a search, so typing an alias finds the
  * command it names. */
 export function commandsToOptions(commands: readonly CommandSpec[]): CommandOption[] {
-  return commands
-    .filter((c) => !c.hidden)
-    .map((c) => ({
-      id: c.id,
-      aliases: c.aliases,
-      title: c.title,
-      value: `/${c.id}`,
-      description: c.keybinding ? `${c.description} (${c.keybinding})` : c.description,
-      footer: [c.id, ...(c.aliases ?? [])].map((name) => `/${name}`).join(" "),
-    }))
+  return commands.map((c) => ({
+    id: c.id,
+    aliases: c.aliases,
+    title: c.title,
+    value: `/${c.id}`,
+    description: c.keybinding ? `${c.description} (${c.keybinding})` : c.description,
+    footer: [c.id, ...(c.aliases ?? [])].map((name) => `/${name}`).join(" "),
+  }))
 }
 
 /** Search the palette and slash menu by the same task words as Settings.

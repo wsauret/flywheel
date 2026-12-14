@@ -5,6 +5,27 @@ import { createTranscriptStore } from "../../../../../../src/protocol/client/cha
 import { deltaPatch, fakeConnection, SESSION, settle, textBlock } from "./_transcript-store-fixtures.js"
 
 describe("transcript store: opening around a chat entry", () => {
+  test("an exact argument match pages past a resident invocation divider and keeps its own identity", async () => {
+    const divider: FrontendOutputBlock = { kind: "divider", id: "e:boundary", label: "/review", timestamp: 1 }
+    const message: FrontendOutputBlock = { kind: "userMessage", id: "e", content: "parser", timestamp: 1, pending: false, injected: false }
+    const fake = fakeConnection({ windows: [
+      { blocks: [textBlock("tail")], startBlockIndex: 2, totalBlocks: 3, hasBefore: true },
+      { blocks: [divider], startBlockIndex: 0, totalBlocks: 3, hasAfter: true },
+      { blocks: [message, textBlock("tail")], startBlockIndex: 1, totalBlocks: 3, hasBefore: true },
+    ], ranges: [{ blocks: [divider, message], startBlockIndex: 0 }] })
+    const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION })
+    try {
+      await settle()
+      expect(await store.openAround("e")).toBe("divider:e:boundary")
+      expect(await store.openAround("userMessage:e", "block")).toBe("userMessage:e")
+      expect(fake.windowAnchors.at(-1)).toEqual({ kind: "residentSpan", blockIds: ["userMessage:e"], candidates: [] })
+      await store.loadOlder()
+      expect(store.view.blocks).toEqual([divider, message, textBlock("tail")])
+      expect(await store.openAround("userMessage:e", "block")).toBe("userMessage:e")
+      expect(fake.windowCalls).toBe(3)
+    } finally { store.dispose() }
+  })
+
   // A message from another session takes its delivery key as its entry id,
   // and that key holds colons of its own.
   test.each([

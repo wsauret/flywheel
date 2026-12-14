@@ -1,4 +1,4 @@
-import { createResource, createSignal, onCleanup, Show } from "solid-js"
+import { createMemo, createResource, createSignal, onCleanup, Show } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
 import type { EffortOptionRow, ModelAssignmentRow, ModelOptionRow } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
@@ -24,7 +24,7 @@ type Page =
  *  the model offers a choice. The row of `definitionId` takes the focus when
  *  the sheet opens. */
 export function WorkflowModelsSheet(props: {
-  readonly host: Pick<WebModuleClientHost, "connection" | "actions" | "report">
+  readonly host: Pick<WebModuleClientHost, "connection" | "actions" | "report" | "confirm">
   readonly workflowId: string
   readonly definitionId?: string | undefined
   /** Follows the run's held detail until the returned release. */
@@ -35,7 +35,8 @@ export function WorkflowModelsSheet(props: {
   const [page, setPage] = createSignal<Page>({ kind: "records" })
   const [settings, { refetch }] = createResource(() => props.workflowId, (workflowId) => readWorkflowModelSettings(props.host.connection, workflowId))
   let navigation = 0
-  onCleanup(() => { navigation += 1 })
+  const controller = new AbortController()
+  onCleanup(() => { navigation += 1; controller.abort() })
   // The rows follow the catalog of the run's profile while the sheet shows,
   // which the run's detail publishes (PI-MODEL-046). The first revision is
   // the one the first read answered with.
@@ -98,7 +99,7 @@ export function WorkflowModelsSheet(props: {
     setPage(current.kind === "effort" ? { kind: "options", row: current.row, options: current.options } : { kind: "records" })
   }
   let focused = false
-  const focusRow = (row: ModelAssignmentRow) => (element: HTMLElement) => {
+  const focusRow = (row: ModelAssignmentRow, element: HTMLElement) => {
     if (focused || row.label !== props.definitionId) return
     focused = true
     queueMicrotask(() => element.focus())
@@ -111,6 +112,30 @@ export function WorkflowModelsSheet(props: {
   const optionsPage = () => { const current = page(); return current.kind === "options" ? current : undefined }
   const effortPage = () => { const current = page(); return current.kind === "effort" ? current : undefined }
   const shown = () => (settings.error === undefined ? settings.latest : undefined)
+  const records = createMemo(() => Array.from(shown()?.records.values() ?? []))
+  const resetKey = () => actionKey("workflows.model-reset", props.workflowId)
+  const reset = () => {
+    const rows = records()
+    const target = scope()
+    void props.host.actions.run(resetKey(), async () => {
+      navigation += 1
+      const confirmed = await props.host.confirm({
+        title: "Reset all model choices for this workflow?",
+        detail: "Agents will inherit this run's models and efforts again. Choices made in individual agent sessions stay in place.",
+        confirmLabel: "Reset all", destructive: true,
+      }, controller.signal)
+      if (!confirmed || controller.signal.aborted) return
+      try {
+        const result = await props.host.connection.dispatch({
+          type: "model.reset_assignments", scope: target, slots: rows.map(row => row.slot),
+          expected: Object.fromEntries(rows.map(row => [row.slot.roleId, row.configured])),
+        })
+        props.host.report(result.warning ? "warning" : "info", result.warning ?? "Cleared your choices for this workflow")
+      } finally {
+        if (!controller.signal.aborted) await refetch()
+      }
+    }, failed("reset this workflow's models"))
+  }
   return (
     <Sheet title={title()} place={page().kind} onClose={props.onClose}
       tools={<Show when={page().kind !== "records"}><button class="ghost-text" onClick={back}>Back</button></Show>}>
@@ -124,10 +149,11 @@ export function WorkflowModelsSheet(props: {
                   <div class="sheet-section">{phase().phaseId}</div>
                   <Key each={phase().rows} by={(row) => row.slot.roleId}>
                     {(row) => <SheetRow label={row().label} value={workflowModelLabel(row())} detail={row().modelSource === "explicit" ? "Set by you" : "Set by the workflow"}
-                      rowRef={focusRow(row())} working={props.host.actions.working(recordKey(row()))} onClick={() => openRecord(row())} />}
+                      rowRef={element => focusRow(row(), element)} disabled={props.host.actions.working(resetKey())} working={props.host.actions.working(recordKey(row()))} onClick={() => openRecord(row())} />}
                   </Key>
                 </>}
               </Key>
+              <SheetRow label="Reset all model choices…" tone="warn" disabled={!records().some(row => row.modelSource === "explicit")} working={props.host.actions.working(resetKey())} onClick={reset} />
             </Show>
           </Show>
         </Show>

@@ -1,4 +1,7 @@
 import { createComponent, createRoot } from "solid-js"
+import type { CaptureSurfaceOpener } from "../../../src/protocol/client/commands/surface-presentation.js"
+import type { RuntimeCommandCatalog } from "../../../src/protocol/commands/command-catalog-protocol-types.js"
+import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
 import type { RuntimeHealth } from "../../../src/protocol/runtime/app-service-types.js"
 import type { LocalChatSubmission } from "../../../src/protocol/client/chat/chat-submissions.js"
 import type { ProviderSetup } from "../../../src/protocol/client/providers/provider-setup.js"
@@ -25,13 +28,15 @@ interface HeldProject {
   localSubmissions: readonly LocalChatSubmission[]
 }
 
-export function createAppReadiness(options: { readonly phone?: boolean; readonly cold?: boolean; readonly noProvider?: boolean; readonly chat?: boolean; readonly child?: boolean; readonly sessionCount?: number; readonly waiting?: readonly string[]; readonly moduleIds?: readonly ModuleId[] } = {}) {
+export function createAppReadiness(options: { readonly phone?: boolean; readonly cold?: boolean; readonly noProvider?: boolean; readonly chat?: boolean; readonly child?: boolean; readonly sessionCount?: number; readonly waiting?: readonly string[]; readonly moduleIds?: readonly ModuleId[]; readonly modules?: readonly WebModule[]; readonly catalog?: RuntimeCommandCatalog; readonly connection?: RuntimeConnection } = {}) {
   const changes = new Set<() => void>()
   const sent: string[] = []
+  const uses: string[] = []
   let reconnects = 0
   let appearances = 0
   const remoteChanges = new Set<(snapshot: RemoteHostSnapshot) => void>()
   let command: (command: ClientCommand) => void = () => {}
+  let capture: CaptureSurfaceOpener = () => () => {}
   const noticeOpeners = new Set<(sessionId: string) => void>()
   const selected = { runtimeId: "machine", placementId: "project" }
   const live = { id: "project", projectLabel: "Project", version: "test", protocolVersion: 2, state: "live" } as const
@@ -54,6 +59,7 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
     localSubmissions: (options.waiting ?? []).map((text, index) => ({ id: `waiting-${index}`, input: { text }, timestamp: index, delivery: { kind: "waiting" } })),
   }
   const idle = fakeViewState()
+  let theme: string | undefined
   const session = fakeRuntimeSession({
     sessionId: options.child ? "chat-1" : options.chat ? "chat" : undefined, rootSessionId: options.chat || options.child ? "chat" : undefined,
     get projectRoot() { return held.projectRoot },
@@ -72,25 +78,35 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
     },
     modules: options.phone ? { ...idle.modules, remote: { relayUrl: "wss://example.invalid", connection: "connected", devices: [], attachedClients: 1, pairing: null, lastError: null, pushPublicKey: "key", projects: [] } } : idle.modules,
     send: async (text) => { sent.push(text) },
-    settings: fakePanelSettings({
+    recordCommandUse: async name => { uses.push(name) },
+    get settings() { return fakePanelSettings({
+      theme,
       moduleIds: options.moduleIds ?? (options.phone ? WEB_MODULES.filter((module: WebModule) => module.hostPresence).map(module => module.id) : []),
       compactionThreshold: 270_000,
-    }),
+    }) },
     memory: (id) => { const memory = memories.get(id) ?? {}; memories.set(id, memory); return memory },
     onChange: (listener) => { changes.add(listener); return () => { changes.delete(listener) } },
   })
-  // The page's lane never opens, so its surfaces read only what the session holds.
-  const connection = fakeRuntimeConnection({}, { ...fakeLanes({ open: false }).client, reconnect: () => { reconnects++ }, appeared: () => { appearances++ } })
-  const actions = createClientActions({ session, connection, capabilities: {}, report() {}, captureSurfaceOpener: () => () => {} })
+  if (options.catalog) session.commands.accept(options.catalog)
+  // The default lane never opens, so surfaces read only what the session holds.
+  const connection = options.connection ?? fakeRuntimeConnection({}, { ...fakeLanes({ open: false }).client, reconnect: () => { reconnects++ }, appeared: () => { appearances++ } })
+  const actions = createClientActions({ session, connection, capabilities: {}, report() {}, captureSurfaceOpener: () => capture() })
   const props: AppProps = {
+    exit: () => {},
     session, connection, actions, readingPlace: { restored: undefined, track: () => () => {} },
     host: fakeClientHost({ capabilities: options.phone ? { remote, push: { state: () => "default", current: async () => undefined, subscribe: async () => undefined, unsubscribe: async () => {} } } : {} }),
     onCommand: listener => { command = listener; return () => {} },
-    onReport: () => () => {}, onCaptureSurfaceOpener: () => () => {},
-    modules: WEB_MODULES,
+    onReport: () => () => {}, onCaptureSurfaceOpener: listener => { capture = listener; return () => {} },
+    modules: options.modules ?? WEB_MODULES,
   }
   return {
     props,
+    uses,
+    theme(name: string) {
+      theme = name
+      for (const listener of changes) listener()
+    },
+    capture: () => capture(),
     sent: () => sent,
     reconnects: () => reconnects,
     /** How many times the page told its connection that the runtime appeared. */

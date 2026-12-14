@@ -1,19 +1,17 @@
 import type { Accessor } from "solid-js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import { Log } from "../../infra/diagnostics/log.js"
-import { SLASH_COMMAND_PATTERN } from "../../infra/definitions/slash-command.js"
 import type { RuntimeClient } from "../../protocol/runtime/app-service-types.js"
 import type { OffCommandDescriptor } from "../../protocol/commands/command-catalog-protocol-types.js"
 import { lostWithLane } from "../../protocol/client/runtime/connection-failures.js"
 import { offCommandRefusal } from "../../protocol/client/commands/off-command.js"
+import { parseSlashCommand, retiredWorkflowCommandRefusal } from "../../protocol/commands/slash-command.js"
 import { routeSlashToken, UNKNOWN_COMMAND_NOTICE, type CommandCatalogReadiness } from "../../protocol/client/commands/slash-route.js"
 import { createAcceptanceReporter } from "../context/toast-presenter.js"
 import type { ShellServices } from "../hooks/state/shell-state.js"
 import type { BuiltInCommandDefinition, CommandSpec } from "./command-types.js"
 
-const SLASH_PATTERN = SLASH_COMMAND_PATTERN
 const usageLog = Log.create({ service: "command-usage" })
-const QUOTED_ARG = /^"([\s\S]*)"$/
 
 export interface CommandDispatchDeps<Context = unknown> {
   definitions: Accessor<readonly BuiltInCommandDefinition<Context>[]>
@@ -78,18 +76,16 @@ export function createCommandDispatch<Context>(deps: CommandDispatchDeps<Context
   }
 
   async function dispatch(text: string): Promise<boolean> {
-    const m = text.match(SLASH_PATTERN)
-    // SAFETY: group 1 is a required (non-optional) capture in SLASH_PATTERN, so it is present on any match.
-    const token = m ? m[1]!.toLowerCase() : undefined
-    if (token === undefined) {
+    const command = parseSlashCommand(text)
+    if (command === undefined) {
       deps.showToast({ message: UNKNOWN_COMMAND_NOTICE, variant: "warning" })
       return false
     }
-    const arg = m?.[2]?.replace(QUOTED_ARG, "$1")
-    const routing = routeSlashToken(deps.catalog, () => routeToken(token, arg) ?? undefined)
+    const { name: token, args } = command
+    const routing = routeSlashToken(deps.catalog, () => routeToken(token, args) ?? undefined)
     const settled = routing.kind === "waiting" ? await routing.settled : routing
     if (settled.kind === "routed") return await settled.route
-    const refusal = settled.kind === "loading" ? settled.notice : offCommandRefusal(deps.offCommands(), token) ?? UNKNOWN_COMMAND_NOTICE
+    const refusal = settled.kind === "loading" ? settled.notice : offCommandRefusal(deps.offCommands(), token) ?? retiredWorkflowCommandRefusal(token) ?? UNKNOWN_COMMAND_NOTICE
     deps.showToast({ message: refusal, variant: "warning" })
     return false
   }

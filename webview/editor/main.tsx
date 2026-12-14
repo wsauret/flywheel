@@ -61,7 +61,6 @@ const generation = Number(root.dataset.pageGeneration)
 const scope = `editor:${root.dataset.inputScope ?? ""}`
 
 const capabilities: HostCapabilities = {
-  keyboardShortcuts: true,
   releaseOnPageHide: true,
   canMutate: (type) => mutationTypeExposure(type) !== "omitted",
   writeClipboardText: (text) => request({ name: "writeClipboardText", text }),

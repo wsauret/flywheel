@@ -1,0 +1,49 @@
+import { createRoot, createSignal, Show, type Component } from "solid-js"
+import type { FrontendMutation } from "../../../../../src/protocol/runtime/app-service-types.js"
+import { fakeRuntimeConnection } from "../../../test-support/runtime-connection-fixture.js"
+import { createElement, insert, nodes, textContent } from "../../../test-support/render-ownership-host-fixture.js"
+import { fakeClient, fakePanelSettings, fakeViewState } from "../../client-context-fixture.js"
+import type { ConfirmRequest } from "../../client-context.js"
+import { createThemeStyle } from "./theme-style.js"
+
+export function mountAppearance() {
+  return createRoot(dispose => {
+    const root = createElement("root")
+    const [sheet, setSheet] = createSignal<Component>()
+    const [state, publish] = createSignal(fakeViewState({ settings: fakePanelSettings({ fontTipDismissed: false }) }))
+    const style = createThemeStyle(() => state().settings?.theme)
+    const mutations: FrontendMutation[] = []
+    const confirmations: ConfirmRequest[] = []
+    const reports: string[] = []
+    let answer = false
+    const client = fakeClient({
+      state,
+      openLocalSheet: (component: Component) => setSheet(() => component),
+      closeSheet: () => setSheet(undefined),
+      report: (_, message) => { reports.push(message) },
+      confirm: async request => { confirmations.push(request); return answer },
+      connection: fakeRuntimeConnection({
+        onDispatch: request => { mutations.push(request) },
+        queries: { fontStatus: () => ({ installed: false, installable: true, message: "Not installed" }) },
+        mutations: {
+          "font.install": () => ({ ok: false, error: "Installation refused" }),
+          "config.mutate": () => ({ kind: "stale", message: "The configuration changed before this update. Try again." }),
+        },
+      }),
+    })
+    insert(root, <Show when={sheet()} keyed>{Surface => <Surface />}</Show>)
+    const row = (label: string) => nodes(root).find(node => node.tag === "button" && textContent(node).startsWith(label))
+    return {
+      dispose, mutations, reports, confirmations, row, style,
+      text: () => textContent(root),
+      publish: (theme: string, fontTipDismissed = false) => publish({ ...state(), settings: fakePanelSettings({ theme, fontTipDismissed }) }),
+      confirm: () => { answer = true },
+      open: (id: "theme" | "font", argument?: string) => client.openSurface(id, { argument }),
+      click(label: string) {
+        const click = row(label)?.properties.onClick
+        if (typeof click !== "function") throw new Error(`No button for ${label}`)
+        click()
+      },
+    }
+  })
+}

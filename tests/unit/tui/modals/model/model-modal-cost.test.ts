@@ -4,7 +4,7 @@ import { costBarText, priceHeaderText, priceValueText } from "../../../../../src
 import { styledTextContent, theme } from "./_model-modal-fixtures.js"
 import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
 import type { TuiTheme } from "../../../../../src/tui/context/theme/tui-theme.js"
-import flywheelTheme from "../../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
+import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 
 /** The bar colors of a price range with no marker. */
 function gradient(resolved: TuiTheme, width: number) {

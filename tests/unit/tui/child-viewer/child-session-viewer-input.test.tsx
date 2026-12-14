@@ -18,7 +18,7 @@ import { ThemeProvider, useTheme } from "../../../../src/tui/context/theme.js"
 import { createModalStack } from "../../../../src/tui/components/modal-stack.js"
 import { createPromptBorderChunks } from "../../../../src/tui/components/composer/frame/composer-border-labels.js"
 import { TickPoolProvider } from "../../../../src/tui/context/tick-pool-context.js"
-import flywheelTheme from "../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
+import flywheelTheme from "../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../src/tui/context/theme/resolve.js"
 import { temporaryDirectories } from "../../../helpers/directories.js"
 

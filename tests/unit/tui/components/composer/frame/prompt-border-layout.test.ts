@@ -11,7 +11,7 @@ import { capacityWaitNotice } from "../../../../../../src/orchestration/session/
 import type { SessionNotice } from "../../../../../../src/infra/substrate/events/session-notice.js"
 import type { KeyHintSpec } from "../../../../../../src/tui/components/composer/frame/key-hint-row-state.js"
 import { offeredSessionControls } from "../../../../../../src/protocol/client/work/session-controls.js"
-import { contrastRatio } from "../../../../../../src/tui/context/theme/color-contrast.js"
+import { contrastRatio } from "../../../../../../src/protocol/settings/color-contrast.js"
 import { baseInput, primary, resolvedTheme, renderPromptLabelsFrame, renderStatusFrame, sameColor, spanColor } from "./prompt-border-fixtures.js"
 
 describe("computeComposerBorderLayout", () => {

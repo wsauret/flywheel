@@ -1,4 +1,5 @@
-import { THEME_NAMES, useTheme } from "@tui/context/theme"
+import { THEME_NAMES } from "../../../../protocol/settings/themes.js"
+import { useTheme } from "@tui/context/theme"
 import { createMemo, createSignal, type Accessor, type JSX } from "solid-js"
 import type { RuntimeClient } from "../../../../protocol/runtime/app-service-types.js"
 import { createListModalKeys } from "../../../components/modal/select/modal-list-keys.js"

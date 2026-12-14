@@ -7,7 +7,7 @@ import {
   fontStatusSummary,
   getFontStatus,
   installBundledFont,
-} from "../../tui/terminal/font-installer.js";
+} from "../../infra/environment/font-installer.js";
 import { updateDefinedSetting } from "../../orchestration/config/writer.js";
 
 const USAGE = `Usage: flywheel font <command>

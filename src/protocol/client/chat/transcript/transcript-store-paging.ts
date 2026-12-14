@@ -1,4 +1,4 @@
-import type { FrontendOutputBlock } from "../../../runtime/app-service-types.js"
+import type { FrontendOutputBlock, FrontendToolEntry } from "../../../runtime/app-service-types.js"
 import { blockEntryKeys, blockIdentity } from "../../../transcript/block-identity.js"
 import type { HydratedOutputRange, OutputRangeAnchor } from "../../../transcript/transcript-protocol-types.js"
 import type { OutputDelta } from "../../../transcript/output-protocol-types.js"
@@ -235,10 +235,25 @@ export function bodyId(block: FrontendOutputBlock): string {
   return block.kind === "question" ? block.toolUseId : "id" in block ? block.id : ""
 }
 
-/** Whether a fetched payload's owner still has the same wire content. */
+/** A tool body changes with its call, settlement, wire previews and omissions.
+ * Watch deliveries update the header, not the command result. */
+export function sameToolBody(a: FrontendToolEntry | undefined, b: FrontendToolEntry | undefined): boolean {
+  return a === b || (a !== undefined && b !== undefined
+    && a.id === b.id && a.name === b.name && a.status === b.status
+    && a.content === b.content && a.contentOmittedLines === b.contentOmittedLines
+    && a.diff === b.diff && a.filetype === b.filetype
+    && a.invocationBodyOmittedBytes === b.invocationBodyOmittedBytes
+    && JSON.stringify(a.invocationBody) === JSON.stringify(b.invocationBody)
+    && JSON.stringify(a.diffOmission) === JSON.stringify(b.diffOmission)
+    && JSON.stringify(a.proposedDiff) === JSON.stringify(b.proposedDiff)
+    && JSON.stringify(a.mutationEvidence) === JSON.stringify(b.mutationEvidence))
+}
+
+/** Whether a fetched payload still belongs to its resident owner. */
 export function unchangedOwner(view: TranscriptView, index: ReadonlyMap<string, number>, next: FrontendOutputBlock): boolean {
   const offset = index.get(blockIdentity(next))
   const prior = offset === undefined ? undefined : view.blocks[offset]
+  if (prior?.kind === "tool" && next.kind === "tool") return sameToolBody(prior, next)
   return prior !== undefined && (prior === next || JSON.stringify(prior) === JSON.stringify(next))
 }
 

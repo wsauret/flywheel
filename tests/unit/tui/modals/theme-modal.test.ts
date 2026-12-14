@@ -7,7 +7,8 @@ import { createSettingsTree } from "../../../../src/tui/hooks/overlays/modals/se
 import { runtimeDispatch } from "../../../helpers/runtime-dispatch.js"
 import { configValues } from "./settings/_settings-modal-fixtures.js"
 
-const { RENAMED_THEME_IDS, ThemeProvider, useTheme } = await import("../../../../src/tui/context/theme.js")
+import { RENAMED_THEME_IDS } from "../../../../src/protocol/settings/themes.js"
+const { ThemeProvider, useTheme } = await import("../../../../src/tui/context/theme.js")
 const configDispatch = mock(async () => ({ kind: "committed", revision: 2 } as const))
 const { useThemeModal } = await import("../../../../src/tui/hooks/overlays/modals/use-theme-modal.js")
 type ThemeModal = ReturnType<typeof useThemeModal>

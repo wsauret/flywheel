@@ -1,3 +1,11 @@
+import { redactSecrets } from "../../infra/redact-secrets.js"
+import type { ThinkingBlock } from "../../infra/substrate/events/output-blocks.js"
+
+/** Mask the full thought before matching or displaying any part of it. */
+export function visibleThinking(block: ThinkingBlock): string {
+  return redactSecrets(block.content, { completeness: block.status === "completed" ? "complete" : "prefix" })
+}
+
 /** The most matches one transcript find returns. A client shows more as "1000+". */
 export const TRANSCRIPT_FIND_LIMIT = 1000
 

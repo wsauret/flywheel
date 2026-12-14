@@ -133,9 +133,6 @@ export interface HostCapabilities {
    *  which runs the runtime's own find-or-start. Absent, the client only
    *  reconnects. */
   readonly ensureRuntime?: () => Promise<void>
-  /** The host has a keyboard that takes the client's chords, so the client
-   *  offers its Keyboard shortcuts reference. */
-  readonly keyboardShortcuts?: true
   /** The page lets the client go when it hides. On `pagehide` the client
    *  saves the reader's place and then disposes itself, in that order. A host
    *  whose page can wait in the back-forward cache with its socket open, or

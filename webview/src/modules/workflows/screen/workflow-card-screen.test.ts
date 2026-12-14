@@ -9,6 +9,7 @@ const build = await Bun.build({
   entrypoints: [fileURLToPath(new URL("card-screen-fixture.tsx", import.meta.url))],
   target: "bun", conditions: ["browser"], format: "esm",
   plugins: [{ name: "workflow-card-memory-host", setup(builder) {
+    builder.onLoad({ filter: /[\\/]focus-trap\.ts$/ }, () => ({ contents: "export function trapFocus() {}", loader: "js" }))
     builder.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "js" }))
     builder.onLoad({ filter: /\.tsx$/ }, loadSolidFixture("memory-host"))
   } }],
@@ -17,6 +18,69 @@ if (!build.success) throw new Error(build.logs.map(String).join("\n"))
 const output = build.outputs.find((candidate) => candidate.kind === "entry-point")
 if (!output) throw new Error("Card fixture build produced no JavaScript")
 const fixture: typeof import("./card-screen-fixture.js") = await importBuiltModule(output)
+
+test("workflow Models confirms a run-only reset, reports a refusal and refreshes the same rows on retry", async () => {
+  const slot = { kind: "role", roleId: "brief:build" } as const
+  const inherited = { kind: "role", roleId: "brief:review" } as const
+  const configured = { kind: "absent" } as const
+  const writes: unknown[] = []
+  let explicit = true
+  let reviewExplicit = false
+  const mounted = fixture.mountRunModels({
+    queries: {
+      "workflow.modelRecords": () => ({ records: [
+        { phaseId: "phase", definitionId: "build", roleId: slot.roleId },
+        { phaseId: "phase", definitionId: "review", roleId: inherited.roleId },
+      ] }),
+      modelAssignments: () => [
+        { slot, label: "build", model: "test", effort: "low", modelSource: explicit ? "explicit" : "default", matchesInheritedPair: false, configured },
+        { slot: inherited, label: "review", model: "test", effort: "high", modelSource: reviewExplicit ? "explicit" : "default", matchesInheritedPair: !reviewExplicit, configured },
+      ],
+    },
+    mutations: { "model.reset_assignments": request => {
+      writes.push(request)
+      if (writes.length === 1) throw new Error("Run unavailable")
+      explicit = false
+      reviewExplicit = false
+      return { rows: [] }
+    } },
+  })
+  const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
+  try {
+    await settle()
+    const row = mounted.button("build")
+    assert.ok(row)
+    assert.match(mounted.text(), /Set by you/)
+    const reset = mounted.button("Reset all")?.properties.onClick
+    assert.ok(typeof reset === "function", "missing Reset all")
+    reset()
+    reset()
+    assert.equal(mounted.confirmations.length, 1)
+    assert.match(mounted.confirmations[0]!.title, /this workflow/i)
+    mounted.confirmations[0]!.answer(false)
+    await settle()
+    assert.deepEqual(writes, [])
+    reset()
+    // Another client sets the previously inherited agent while the dialog is open.
+    reviewExplicit = true
+    mounted.confirmations[1]!.answer(true)
+    await settle()
+    assert.equal(mounted.text().match(/Set by you/g)?.length, 2)
+    const resetAll = { type: "model.reset_assignments", scope: { kind: "workflow", workflowId: "run-42" }, slots: [slot, inherited], expected: { [slot.roleId]: configured, [inherited.roleId]: configured } }
+    assert.deepEqual(writes, [resetAll])
+    assert.equal(mounted.reports[0]?.severity, "warning")
+    assert.match(mounted.reports[0]!.message, /Run unavailable/)
+    reset()
+    mounted.confirmations[2]!.answer(true)
+    await settle()
+    assert.deepEqual(writes, [resetAll, resetAll])
+    assert.ok(mounted.button("build") === row, "the model row was replaced")
+    assert.equal(mounted.button("Reset all")?.properties["aria-disabled"], true)
+    assert.doesNotMatch(mounted.text(), /Set by you/)
+    assert.equal(mounted.text().match(/Set by the workflow/g)?.length, 2)
+    assert.equal(mounted.reports[1]?.severity, "info")
+  } finally { mounted.dispose() }
+})
 
 /** The agent of item `a` (1) or `b` (2) in the draft (first) or review
  *  (second) phase of a stream, after a plan phase of one agent. */

@@ -92,7 +92,7 @@ test("a settled background command keeps its time node and states how long it ra
 })
 
 test("only a visible watch heading reports delivered lines, and its open output follows the command", () => {
-  const watch = { ...call("follow", "completed"), background: true, content: "alpha",
+  const watch = { ...call("follow", "completed"), background: true, content: "alpha", contentOmittedLines: 3,
     watchCommand: { processId: "process", lineCount: 1 } }
   const first = call("first", "completed")
   const mounted = mountToolGroup([first, watch])
@@ -111,10 +111,12 @@ test("only a visible watch heading reports delivered lines, and its open output 
     open()
     const body = mounted.elements().find(node => node.properties.class === "tool-body")
     assert.ok(body)
-    const updated = { ...watch, content: "alpha\nbeta", watchCommand: { ...watch.watchCommand, lineCount: 2 } }
+    const updated = { ...watch, watchCommand: { ...watch.watchCommand, lineCount: 2 } }
     mounted.publish({ blocks: [first, updated, boundary] })
     assert.equal(headings()[0], heading)
     assert.equal(String(heading.properties["data-watch-lines"]), "2")
+    assert.deepEqual(mounted.hydrationRequests, [watch.id])
+    mounted.publish({ bodies: { [watch.id]: { blockId: "tool:follow", content: "alpha\nbeta" } } })
     assert.ok(mounted.elements().includes(body))
     assert.match(mounted.text(), /alpha\nbeta/)
     mounted.toggle()

@@ -1,8 +1,7 @@
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { sourceCheckout } from "../../infra/platform/cli-subprocess.js";
-import type { OwnedCommandRunner } from "../../infra/owned-command.js";
+import { dirname, join } from "node:path";
+import { runsThroughBun, sourceCheckout } from "../platform/cli-subprocess.js";
+import type { OwnedCommandRunner } from "../owned-command.js";
 
 const FLYWHEEL_FONT_FAMILY = "Monaspace Argon";
 
@@ -35,7 +34,7 @@ export interface FontOptions {
   /** Startup-selected account home. The platform font directories derive from
    *  it (ARCH-DIRECTORIES-002); this module resolves no account path of its own. */
   readonly accountHome: string;
-  /** Startup-selected account data root containing bundled font assets. */
+  /** Startup-selected account data root. The build, not the account, supplies the font. */
   readonly userDataRoot: string;
   readonly configPath?: string;
   platform?: NodeJS.Platform;
@@ -79,23 +78,11 @@ function env(options: FontOptions): FontEnvironment {
   return options.env ?? process.env;
 }
 
-function sourceCandidates(options: FontOptions): string[] {
-  if (options.sourceDir) return [options.sourceDir];
-  const moduleDir = dirname(fileURLToPath(import.meta.url));
-  const argvDir = process.argv[1] ? dirname(resolve(process.argv[1])) : undefined;
-  return [
-    resolve(sourceCheckout(), "assets/fonts/monaspace-argon"),
-    resolve(moduleDir, "../assets/fonts/monaspace-argon"),
-    ...(argvDir ? [resolve(argvDir, "fonts/monaspace-argon")] : []),
-    resolve(dirname(process.execPath), "fonts/monaspace-argon"),
-  ];
-}
-
 function findSourceDir(options: FontOptions): string | null {
-  for (const candidate of sourceCandidates(options)) {
-    if (FONT_FILES.every((file) => existsSync(join(candidate, file)))) return candidate;
-  }
-  return null;
+  const dir = options.sourceDir ?? (runsThroughBun(process.execPath)
+    ? join(sourceCheckout(), "assets", "fonts", "monaspace-argon")
+    : join(dirname(process.execPath), "fonts", "monaspace-argon"));
+  return FONT_FILES.every((file) => existsSync(join(dir, file))) ? dir : null;
 }
 
 function targetDir(options: FontOptions): string {

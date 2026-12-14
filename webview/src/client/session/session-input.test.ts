@@ -97,6 +97,20 @@ test("the first message to a created chat goes to it at once, without a read of 
   assert.deepEqual(holds, [])
 })
 
+test("queued recall returns the file even when there are no words", async () => {
+  const base = fakeConnection([CONNECTED_PROVIDER])
+  const attachment = { marker: "[File #1 a.txt]", mediaType: "text/plain", name: "a.txt", data: "YQ==" }
+  const query = runtimeQuery({ recallQueuedMessage: async () => ({ text: "", attachments: [attachment] }) }, base.query)
+  const input = createSessionInput({
+    connection: { ...base, query }, selected: () => "chat", row: () => undefined, refreshStatus: () => {},
+    hold: async () => ({ kind: "held" }), newChat: async () => "created", created: () => false,
+    position: () => undefined, providerSetup: () => "usable", providerSetupKnown: async () => {},
+  })
+  try {
+    assert.deepEqual(await input.recallQueued(), { text: "", attachments: [attachment] })
+  } finally { input.submissions.dispose() }
+})
+
 test("messages to one session go out in the order they were sent, though the first waits for the session's detail", async () => {
   const { connection, dispatched } = deliveryConnection()
   const detail = Promise.withResolvers<HoldOutcome>()

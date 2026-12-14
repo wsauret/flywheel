@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import type { RGBA } from "@opentui/core"
 import type { FrontendExperimentRun, FrontendExperimentView } from "../../../../src/protocol/modules/experiments.js"
-import flywheelTheme from "../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
+import flywheelTheme from "../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../src/tui/context/theme/resolve.js"
 import { renderDashboardLines, type DashboardLine } from "../../../../src/tui/modules/experiments/dashboard-lines.js"
 import { chunkDisplayWidth } from "../../../../src/tui/transcript/output-blocks/tools/tool-row-wrap.js"

@@ -5,12 +5,8 @@ import { createMemo, Show, type Accessor } from "solid-js"
 import { useOverlay } from "@tui/components/modal/modal"
 import { useQuestionInput } from "@tui/components/modal/question-input"
 import { useKeymap } from "@tui/context/keymap"
-import { restartAttached, type TerminalAttach } from "../terminal-attach.js"
 import { startupTrace } from "../../infra/diagnostics/startup-trace.js"
-import type { AccountDirectories } from "../../infra/platform/files/directory-authorities.js"
-import type { LauncherScope } from "../../infra/process-supervisor.js"
 import type { AttachedRuntimeClient } from "../../protocol/runtime/app-service-types.js"
-import type { RuntimeConfigMutation } from "../../protocol/settings/runtime-config-protocol-types.js"
 import type { ProviderSetup } from "../../protocol/client/providers/provider-setup.js"
 import type { Clipboard } from "../terminal/clipboard.js"
 import type { TuiFaultNotice } from "../tui-module.js"
@@ -24,8 +20,6 @@ import { createComposerBorderLayout } from "../hooks/composer/create-composer-bo
 import { createKeyboardHandler } from "./create-keyboard-handler.js"
 import { onceWhen } from "../hooks/wiring/once-when.js"
 import { useShellState } from "../hooks/state/shell-state.js"
-import { mutateRuntimeConfig } from "../hooks/state/create-settings-store.js"
-import type { RuntimeConfigCache } from "../hooks/state/runtime/create-runtime-config-cache.js"
 import { useCommands } from "../hooks/composer/use-commands.js"
 import type { ShellComposerCore } from "./shell-composer-core.js"
 import type { ShellPlaces } from "./shell-places.js"
@@ -34,10 +28,6 @@ import type { FindBar } from "../transcript/output-window/create-find-bar.js"
 
 interface ShellCommandsDeps {
   readonly appService: AttachedRuntimeClient
-  readonly attach: TerminalAttach
-  readonly runtimeConfig: RuntimeConfigCache
-  readonly directories: AccountDirectories
-  readonly launcher: LauncherScope
   readonly composer: ShellComposerCore
   readonly places: ShellPlaces
   readonly overlays: ShellOverlays
@@ -59,13 +49,8 @@ export function createShellCommands(deps: ShellCommandsDeps) {
   const dispatch = createCommandDispatch({
     definitions: composer.commandDefinitions,
     context: Object.freeze({
-      signals, directories: deps.directories, appService: deps.appService, launcher: deps.launcher,
-      runtimeConfig: { view: deps.runtimeConfig.view, mutate: (command: RuntimeConfigMutation) => mutateRuntimeConfig(deps.runtimeConfig, deps.appService, command) },
+      signals, appService: deps.appService,
       showToast: services.showToast,
-      exit: exitTUI,
-      restart: () => restartAttached(deps.attach),
-      startClearedChat: places.startClearedChat,
-      openThemeModal: modals.openThemeModal,
       openSurface: overlays.openSurface,
       captureSurfaceOpener: overlays.captureSurfaceOpener,
       focusSession: places.focusSession,

@@ -4,6 +4,7 @@ import { canonicalPathWithMissingTail } from "../../../infra/platform/files/cano
 import type { ReplacementBlocker } from "../executor/replacement-blockers.js"
 import { createReplacementOwner, type ReplacementOwner } from "./replacement-owner.js"
 import { createServiceRestart } from "./service-restart.js"
+import { createServiceFont } from "./installation/service-font.js"
 import type { ServeLane } from "../../../infra/platform/cli-subprocess.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { accountProjectDirectories, type AccountDirectories, type StartupDirectories } from "../../../infra/platform/files/directory-authorities.js"
@@ -199,7 +200,8 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
   // Processor admission is machine-wide, so the account owns the one governor
   // and every executor generation of every project joins it (ARCH-TOOLS-051).
   const processorGovernor = createProcessorGovernor()
-  const assets = options.clientAssets ?? createControlUiAssets({ run: ownedCommandRunner(options.launcher.scope) })
+  const run = ownedCommandRunner(options.launcher.scope)
+  const assets = options.clientAssets ?? createControlUiAssets({ run })
   // The service's report about itself is one value for the account, and every
   // open project serves it and publishes each change.
   const serviceListeners = new Set<(state: RuntimeServiceState) => void>()
@@ -223,10 +225,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
   const moduleFaultListeners = new Set<() => void>()
   const accountModuleFaults: AccountModuleFaults = {
     fault: (moduleId) => moduleFaults.get(moduleId),
-    subscribe(listener) {
-      moduleFaultListeners.add(listener)
-      return () => { moduleFaultListeners.delete(listener) }
-    },
+    subscribe: (listener) => { moduleFaultListeners.add(listener); return () => { moduleFaultListeners.delete(listener) } },
   }
   // The one replacement state for the account. Its blockers are read from
   // every project slot: a project still opening is itself a blocker, an open
@@ -238,6 +237,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
     state: faultReporting.state,
     subscribe: (listener) => { serviceListeners.add(listener); return () => { serviceListeners.delete(listener) } },
     ...createServiceRestart({ lane: options.lane, refusal: options.restartRefusal, replacement }),
+    ...createServiceFont({ accountHome: options.accountHome, userDataRoot: options.userDataRoot }, { run }),
   }
   // The build this service runs proves itself when an executor of any
   // project reports ready, and leaves through the replacement owner when its
@@ -288,7 +288,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
   const projectClone = createAccountProjectClone({
     projectsRoot: accountProjectsDir(options.accountHome),
     registry: options.registry,
-    run: ownedCommandRunner(options.launcher.scope),
+    run,
     searchPath: () => options.loginShellPath.current(),
   })
   // Created with the account service, which starts its addresses at once.

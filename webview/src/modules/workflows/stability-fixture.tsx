@@ -452,7 +452,7 @@ export function mountWorkflowAgent() {
     insert(root, createComponent(AgentHeader, {
       host, place: () => ({ kind: "agent", workflowId: "workflow", chatSessionId: "chat", target: { kind: "agent", agentNodeId: "leaf", follow: true }, origin: "card" }), model,
       reading: () => ({ detail: undefined, view: { attemptsStatus: "loaded", name: "Map Run", attempts: [], tree: { nodes: [] } }, live: live() }),
-      back() {}, next() {}, history() {},
+      back() {}, move() {}, history() {},
     }))
     return {
       dispose() {

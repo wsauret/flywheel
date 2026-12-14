@@ -164,6 +164,8 @@ export interface TranscriptFindRequest {
   /** Thinking blocks are searched only while the client shows them. */
   readonly includeThinking: boolean
   readonly fromBlockIndex: number
+  /** Exclusive end when refreshing a previously capped prefix. */
+  readonly beforeBlockIndex?: number
 }
 
 /** One occurrence: the block that holds it and its ordinal among the
@@ -172,7 +174,7 @@ export interface TranscriptFindMatch {
   readonly blockId: string
   readonly blockIndex: number
   readonly occurrence: number
-  /** UTF-16 start and text from the complete block, before display formatting. */
+  /** UTF-16 start and text from the masked block, before display formatting. */
   readonly context?: { readonly offset: number; readonly before: string; readonly match: string; readonly after: string }
 }
 
@@ -182,9 +184,10 @@ export interface TranscriptFindResult {
   readonly matches: readonly TranscriptFindMatch[]
   /** More matches exist past the last one returned. */
   readonly more: boolean
+  /** Index of the first omitted occurrence, when the scan reached the cap. */
+  readonly overflowBlockIndex?: number
   /** The first block whose matches can still change: the first block that
-   *  is still in flight, or else the last block the find read. Every block
-   *  before it is settled. */
+   *  is still in flight, the live tail, or the end of a settled prefix. */
   readonly openFromBlockIndex: number
   readonly blockCount: number
 }

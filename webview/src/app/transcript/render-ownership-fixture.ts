@@ -12,6 +12,9 @@ import { FileDiff } from "./blocks/text/file-diff.js"
 import { createElement, insert, textContent, nodes } from "../../test-support/render-ownership-host-fixture.js"
 import { ActivityStatus } from "./activity-status.js"
 import { Transcript } from "./transcript.js"
+import { FindBar } from "./reading/find-bar.js"
+import { FindProvider } from "./reading/find-target.js"
+import { fakeRuntimeConnection, type FakeConnectionScript } from "../../test-support/runtime-connection-fixture.js"
 import { createTranscriptTiming, RowTime, TranscriptClock } from "./reading/row-time.js"
 import { blockEndTimes } from "../../client/session/residents/tool-runs.js"
 import { presentedBlock } from "../../client/session/residents/presented-block-fixture.js"
@@ -23,6 +26,7 @@ import type { MutationEvidenceReader } from "../../../../src/protocol/client/cha
 import type { TurnFold } from "../../client/session/residents/tool-runs.js"
 import { ClientContext, type ClientContextValue } from "../client-context.js"
 import type { ClientViewState } from "../../client/session/view-state.js"
+import type { TranscriptChange } from "../../../../src/protocol/client/chat/transcript/transcript-store.js"
 import { statusView } from "../../../../tests/helpers/runtime-views.js"
 import { fakeClient, fakeClientActions, fakePanelSettings, fakeRuntimeSession, fakeViewState } from "../client-context-fixture.js"
 import type { ReadingState } from "../../client/input/reading-state.js"
@@ -33,11 +37,13 @@ type HostNode = ReturnType<typeof createElement>
 
 /** Publishes resident frames through the production transcript and its row
  *  ownership. `restored` is the place a reload handed this mount. */
-export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored?: ReadingState, showThinking = false, canOpenFiles = false, evidenceReader?: MutationEvidenceReader) {
+export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored?: ReadingState, showThinking = false, canOpenFiles = false, evidenceReader?: MutationEvidenceReader, find?: FakeConnectionScript) {
   const noop = () => {}
   const frames = new Map<number, FrameRequestCallback>()
   let frameId = 0
   const mutationCallbacks = new Map<() => void, Set<HostNode>>()
+  type HostRange = ReturnType<HostNode["ownerDocument"]["createRange"]>
+  const highlights = new Map<string, Set<HostRange>>()
   const shims = {
     getComputedStyle: () => ({ lineHeight: "20", scrollPaddingTop: "0px", scrollPaddingBottom: "80px" }),
     ResizeObserver: class { observe() {} disconnect() {} },
@@ -51,7 +57,11 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored
       }
       disconnect() { mutationCallbacks.delete(this.callback) }
     },
-    CSS: { escape: (value: string) => value },
+    CSS: { escape: (value: string) => value, highlights },
+    Highlight: class extends Set<HostRange> {
+      constructor(...ranges: HostRange[]) { super(ranges) }
+    },
+    NodeFilter: { SHOW_TEXT: 4 },
     // A touch the tests send is a plain `{ touches }`, which no sideways drag reads as its own.
     TouchEvent: class { readonly touches: readonly unknown[] = [] },
     requestAnimationFrame: (callback: FrameRequestCallback) => { frames.set(++frameId, callback); return frameId },
@@ -82,7 +92,7 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored
     let requestedPages = 0
     const actions = fakeClientActions({
       canOpenFiles, openFile: (path) => { openedFiles.push(path) }, working: () => false, hydrateBody: id => { hydrationRequests.push(id) }, hydrateGroup: noop, mutationEvidence: evidenceReader,
-      openAround: async (_session, id) => { watchRequests.push(id); return `tool:${id}` },
+      openAround: async (_session, id, mode) => { watchRequests.push(id); return mode === "block" ? id : `tool:${id}` },
       detachBash: id => { detached.push(id) }, terminateBackground: (_session, id) => { terminated.push(id) },
       loadOlder: () => new Promise<boolean>(resolve => { pageRequests.push(resolve); requestedPages += 1 }), jumpToLatest: () => { jumps++ },
     })
@@ -103,11 +113,20 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored
     })
     let readPlace: () => ReadingState | undefined = () => undefined
     const readingPlace: ClientContextValue["readingPlace"] = { restored, track: (read) => { readPlace = read; return noop } }
-    const client = fakeClient({ state, actions, residents, readingPlace, attention, markedBlock, markBlock })
+    const client = fakeClient({ state, actions, residents, readingPlace, attention, markedBlock, markBlock, connection: fakeRuntimeConnection(find) })
     const root = createElement("root")
+    let change: ((id: string, value: TranscriptChange) => void) | undefined
     insert(root, createComponent(ClientContext.Provider, {
       value: client,
-      get children() { return createComponent(Transcript, {}) },
+      get children() {
+        if (!find) return createComponent(Transcript, {})
+        return createComponent(FindProvider, {
+          get children() { return [createComponent(FindBar, {
+            query: "", onClose: noop,
+            onTranscriptChange(listener) { change = listener; return () => { change = undefined } },
+          }), createComponent(Transcript, {})] },
+        })
+      },
     }))
     const withClass = (name: string) => nodes(root).filter(node => typeof node.properties.class === "string" && node.properties.class.split(" ").includes(name))
     return {
@@ -120,7 +139,9 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[], restored
         }
       },
       publish: (changes: Partial<ClientViewState>) => setState({ ...state(), ...changes }),
+      transcriptChange: (value: TranscriptChange) => change?.("render-ownership", value),
       markBlock,
+      highlights,
       hydrationRequests,
       memory: () => residents.memory(state().sessionId ?? ""),
       receiveWatch: (id: string, count: number, added: number) => deliveries.get(state().sessionId ?? "")?.(id, count, added),

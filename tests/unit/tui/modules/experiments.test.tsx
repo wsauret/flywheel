@@ -14,7 +14,7 @@ import { modalCopyLimit } from "../../../../src/tui/components/modal/modal-copy.
 import { createModalScrollController } from "../../../../src/tui/components/modal/scroll/modal-scroll-controller.js"
 import { SPINNER_FRAMES } from "../../../../src/tui/components/activity/use-spinner-frame.js"
 import { ThemeProvider } from "../../../../src/tui/context/theme.js"
-import flywheelTheme from "../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
+import flywheelTheme from "../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../src/tui/context/theme/resolve.js"
 import { TickPoolProvider } from "../../../../src/tui/context/tick-pool-context.js"
 import { createModuleDomainIntakes } from "../../../../src/tui/hooks/state/domains/create-module-domain-intakes.js"

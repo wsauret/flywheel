@@ -171,7 +171,7 @@ function ShellLayout(props: FlywheelShellProps) {
   const navigation = createShellNavigation({ appService, stateRoot, launchState, composer, places, overlays, processControls, transcriptLayout, sessionIntro, clipboard, dispatchCommand: dispatchCommand.call })
   openSession.bind(navigation.activateSessionById)
   openTarget.bind(navigation.openTarget)
-  const commands = createShellCommands({ appService, attach, runtimeConfig, directories, launcher, composer, places, overlays, providerSetup: setup, dispatchOutputCommand, findBar })
+  const commands = createShellCommands({ appService, composer, places, overlays, providerSetup: setup, dispatchOutputCommand, findBar })
   dispatchCommand.bind(commands.dispatch.dispatch)
 
   onMount(() => {

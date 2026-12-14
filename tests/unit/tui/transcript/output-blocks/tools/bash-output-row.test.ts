@@ -5,7 +5,7 @@ import { createComponent } from "solid-js/web"
 import * as toolDetailHighlight from "../../../../../../src/tui/adapters/tool-detail-highlight.js"
 import type { ToolEntry } from "../../../../../../src/infra/substrate/events/output-blocks.js"
 import { resolveToolRowPresentation } from "../../../../../../src/infra/substrate/output/tools/tool-display-registry.js"
-import flywheelThemeJson from "../../../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
+import flywheelThemeJson from "../../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../../src/tui/context/theme/resolve.js"
 import { terminalTranscript } from "../../../../../../src/tui/transcript/output-blocks/visible-output-blocks.js"
 import { bashPresentation, CWD, renderBashRow } from "./_bash-row-render.js"

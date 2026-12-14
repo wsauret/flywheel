@@ -203,6 +203,39 @@ describe("a restored background wait", () => {
     await after?.(tree)
   }
 
+  it("lets the person interrupt and resume a restored wait while both commands still run", async () => {
+    const projectRoot = temporary("chat-restored-interrupt-")
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectRoot))
+    let waiting: boolean | undefined
+    const { chat, calls, parked, turnEnds } = await createStoredChatSession({
+      sessionId: "chat-restored", conversationId: "conversation-restored", projectRoot,
+      reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store),
+      seed: seedWait(interruptedTurnEnd("replacement")),
+      overrides: { updateEntry: (patch) => { waiting = patch.waitingOnBackgroundWork ?? waiting } },
+    })
+    const commands = ["first", "second"].map((id) => ({ id, done: Promise.withResolvers<BackgroundWorkResult>() }))
+    try {
+      for (const { id, done } of commands) chat.backgroundTasks.track({ done: done.promise, meta: { id, type: "background_command", description: id } })
+      await chat.hold()
+      await parked(1)
+      expect(waiting).toBe(true)
+      expect(chat.interrupt()).toBe(true)
+      await parked(2)
+      expect(waiting).toBe(false)
+      expect(await chat.messageState()).toBe("interrupted")
+      expect((await turnEnds()).at(-1)).toEqual(interruptedTurnEnd("person"))
+      expect(calls).toHaveLength(0)
+      expect(chat.resume({ announce: true })).toBe(true)
+      await parked(3)
+      expect(JSON.stringify(calls[0])).toContain(CONTINUATION_MESSAGES.resumed)
+      expect(chat.backgroundTasks.awaitedTaskCount()).toBe(2)
+    } finally {
+      for (const { done } of commands) done.resolve({ status: "completed", content: "finished" })
+      await chat.dispose()
+      store.close()
+    }
+  })
+
   it.each([
     { label: "a planned replacement's cut", end: interruptedTurnEnd("replacement"), continues: true },
     { label: "an unexpected exit", end: { reason: "crash" } as const, continues: false },

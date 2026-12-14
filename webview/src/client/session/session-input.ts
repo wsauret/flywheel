@@ -65,7 +65,7 @@ export interface SessionInput {
    *  keeps running. */
   detachBash(toolUseId: string): Promise<void>
   /** The message the runtime is holding for the next turn, if any. */
-  recallQueued(): Promise<string | undefined>
+  recallQueued(): Promise<ChatInput | undefined>
 }
 
 export function createSessionInput(options: {
@@ -240,10 +240,9 @@ export function createSessionInput(options: {
       const sessionId = options.selected()
       if (sessionId === undefined) return undefined
       const queued = await submissions.recallQueued(sessionId, () => connection.query({ type: "recallQueuedMessage", sessionId }))
-      // The composer holds only text for a queued message, so the one field
-      // it reads is checked rather than asserted.
-      if (queued === null || typeof queued !== "object") return undefined
-      return queued.text.length > 0 ? queued.text : undefined
+      if (queued === null) return undefined
+      const input = typeof queued === "string" ? { text: queued } : queued
+      return input.text || input.attachments?.length ? input : undefined
     },
     // Each control is async, so a refusal reaches its caller as a rejection.
     async interrupt(targets) { await interruptRow(controlledRow("interrupt"), targets) },

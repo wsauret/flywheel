@@ -25,6 +25,8 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { keys: ["Esc"], label: "Interrupt the running turn while no question waits" },
   { keys: ["↑", "↓"], label: "Recall an earlier message" },
   { keys: ["/"], label: "Open the command menu" },
+  { keys: ["Tab"], label: "Complete a command for editing" },
+  { keys: ["Enter"], label: "Run the selected command" },
   { keys: ["Mod", "F"], label: "Find in transcripts", chord: "f" },
   { keys: ["Mod", "K"], label: "Switch session", chord: "k" },
   { keys: ["Mod", "B"], label: "Show or hide the session list", chord: "b", wide: true },

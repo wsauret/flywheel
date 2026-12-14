@@ -16,9 +16,8 @@ import { settingQuickAccess } from "../../../../../protocol/modules.js"
 import type { ModalContext } from "../../../../components/modal-stack.js"
 import type { TerminalRowAction } from "../../../../commands/command-surfaces.js"
 import { createSettingsModalController } from "./settings-modal-controller.js"
-import { AUTH_PROFILE_PENDING } from "../profile/auth-profile-selection.js"
+import { AUTH_PROFILE_PENDING, type AuthProfileSelection } from "../profile/auth-profile-selection.js"
 import { createProfileEdit, renameProfileEdit } from "../profile/auth-profile-edits.js"
-import type { AuthProfileSelection } from "../profile/auth-profile-selection.js"
 import { cycleRowActions, simpleSettingRow, type SettingsEditResult, type SettingsRow, type SettingsSelectionConfirmation, type SettingsView } from "../../../../modals/settings/settings-modal-types.js"
 import { capabilityRows } from "./settings-capability-rows.js"
 import type { ShellServices } from "../../../state/shell-state.js"
@@ -30,6 +29,7 @@ import { groupDigits, parseDigits, sanitizeDigitInput, sanitizeDigitPaste } from
 import { createGitAiAttributionRow } from "./settings-git-ai-attribution-row.js"
 import { createProviderSettingRow } from "./settings-provider-setting-row.js"
 import { createTrainingRoutesRow } from "./settings-training-routes-row.js"
+import { prepareSettingsReset, resetSettingsDetail, RESET_POLICIES_PENDING, RESET_PROFILE_CHANGED } from "../../../../../protocol/settings/settings-reset.js"
 import { autoInstallCopy, persistentProcessesCopy } from "../../../../../protocol/client/runtime/copy/runtime-policy-copy.js"
 
 interface SettingsModalDeps {
@@ -97,7 +97,6 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
   const [fontStatus, setFontStatus] = createSignal(deps.operations.getFontStatus(deps.directories))
   const [updatingRuntimePolicy, setUpdatingRuntimePolicy] = createSignal(false)
   const [profileMutationPending, setProfileMutationPending] = createSignal(false)
-  const gitAiAttributionStatus = deps.gitAiAttributionStatus
 
   function dispatchProfile(command: Parameters<SettingsModalDeps["appService"]["dispatch"]>[0], success: string): void {
     void deps.appService.dispatch(command).then((result) => {
@@ -194,40 +193,43 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     if (result.notice !== undefined) deps.showToast({ message: result.notice, variant: "warning" })
   }
 
+  const prepareReset = () => prepareSettingsReset(deps.capabilities.view(), deps.updateStatus()?.autoInstall)
+
   async function resetToDefaults(profileId: string): Promise<void> {
     if (updatingRuntimePolicy()) return
     const owner = controller.handle()
     setUpdatingRuntimePolicy(true)
     try {
+      if (deps.auth()?.profile.id !== profileId) {
+        deps.showToast({ message: RESET_PROFILE_CHANGED, variant: "error" })
+        return
+      }
+      const applyPolicies = prepareReset()
+      if (!applyPolicies) {
+        deps.showToast({ message: RESET_POLICIES_PENDING, variant: "error" })
+        return
+      }
       const local = await settings.resetDefaults(profileId)
       if (!local.ok) {
         deps.showToast({ message: `Reset failed: ${local.error.message}`, variant: "error" })
         return
       }
-      showMutationNotice(local)
-      const capabilityView = deps.capabilities.view()
-      const updatePolicy = deps.updateStatus()?.autoInstall
-      if (!capabilityView || !updatePolicy) throw new Error("Runtime policy is unavailable")
-      const results = await Promise.allSettled([
-        deps.capabilities.setModules("full", { moduleIds: capabilityView.moduleIds, requireWorkflowConfirmation: capabilityView.requireWorkflowConfirmation, descriptorIdentity: capabilityView.descriptorIdentity }),
-        deps.capabilities.setPersistentProcesses(capabilityView.persistentProcesses.persisted, false),
-        deps.setUpdateAutoInstall(updatePolicy.persisted, true),
-      ])
-      let runtimeFailure: string | undefined
-      for (const result of results) {
-        if (result.status === "rejected") {
-          runtimeFailure ??= errorMessage(result.reason)
-        } else if (!result.value.ok) {
-          runtimeFailure ??= result.value.error.message
-        }
-      }
-      if (!owner?.isOpen()) return
-      if (runtimeFailure !== undefined) {
-        deps.showToast({ message: `Reset partially completed: ${runtimeFailure}`, variant: "error" })
+      const failure = await applyPolicies({
+        setModules: deps.capabilities.setModules,
+        setPersistentProcesses: deps.capabilities.setPersistentProcesses,
+        setUpdateAutoInstall: deps.setUpdateAutoInstall,
+        describeFailure: errorMessage,
+      })
+      if (failure !== undefined) {
+        deps.showToast({ message: local.notice ? `${failure} ${local.notice}` : failure, variant: "error" })
         return
       }
-      deps.showToast({ message: "Settings reset to defaults", variant: "success" })
+      showMutationNotice(local)
+      if (!owner?.isOpen()) return
+      if (!local.notice) deps.showToast({ message: "Settings reset to defaults", variant: "success" })
       controller.close()
+    } catch (cause) {
+      deps.showToast({ message: `Reset failed: ${errorMessage(cause)}`, variant: "error" })
     } finally {
       if (owner?.isOpen()) setUpdatingRuntimePolicy(false)
     }
@@ -329,7 +331,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     row: named("git-ai-attribution"),
     profileId: activeProfileId,
     enabled: gitAiAttributionEnabled,
-    status: gitAiAttributionStatus,
+    status: deps.gitAiAttributionStatus,
     profilePendingReason: AUTH_PROFILE_PENDING,
     configUnavailableReason: () => { const publication = settings.publication(); return publication.kind === "error" ? publication.message : "Active profile configuration is still loading" },
     update: (profileId, enabled) => settings.updateProfileBoolean(profileId, "gitAiAttribution", enabled),
@@ -338,7 +340,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
   const allowTrainingRoutesRow = createTrainingRoutesRow({ row: named("allow-training-routes"), profileId: activeProfileId, profileName: activeProfileName, profilePendingReason: AUTH_PROFILE_PENDING, settings, save: saveRuntimePolicy })
 
   /** Every Settings entry the terminal shows, by catalog id (ARCH-PROTOCOL-066). */
-  const renderers: SettingRenderers<"terminal", SettingsRow> = {
+  const renderers: SettingRenderers<SettingsRow> = {
     "auth-profile": () => [{
       kind: "picker", ...named("auth-profile"),
       value: () => activeProfileName() ?? "N/A",
@@ -536,8 +538,9 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     "reset-defaults": () => {
       const profile = deps.auth()?.profile
       return [{
-        kind: "confirmation", ...named("reset-defaults"), unavailableReason: profilePending,
-        message: `Reset shared settings, capabilities, updates, and settings for ${profile?.displayName}? Project preferences, auth, and model choices stay unchanged.`,
+        kind: "confirmation", ...named("reset-defaults"),
+        unavailableReason: () => profilePending() ?? (prepareReset() ? undefined : RESET_POLICIES_PENDING),
+        message: resetSettingsDetail(profile?.displayName ?? ""),
         actionLabel: "Reset", onConfirm: () => { if (profile) void resetToDefaults(profile.id) },
       }]
     },
@@ -558,7 +561,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
 
   function renderEntry(entry: SettingCatalogEntry<ModuleSettingsRow>): readonly SettingsRow[] {
     switch (entry.kind) {
-      case "row": return renderSettingEntries("terminal", [entry], renderers)
+      case "row": return renderSettingEntries([entry], renderers)
       case "switch": return capabilities()?.switchRow(entry.module) ?? []
       case "config": {
         const controls = capabilities()
@@ -607,7 +610,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
 
   const index = createMemo(() => {
     const shortcuts = settingQuickAccess(deps.capabilities.view()?.moduleIds ?? []).flatMap((entry): readonly SettingsRow[] => {
-      if (entry.kind === "row") return renderSettingEntries("terminal", [entry], renderers)
+      if (entry.kind === "row") return renderSettingEntries([entry], renderers)
       return [{
         kind: "navigation", id: entry.id, label: entry.label, description: entry.description, scopeMark: scopeMark(entry.scope),
         onActivate: () => {
@@ -656,6 +659,4 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
 }
 
 
-function yesNo(value: boolean): string {
-  return value ? "YES" : "NO"
-}
+const yesNo = (value: boolean) => value ? "YES" : "NO"

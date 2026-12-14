@@ -70,7 +70,7 @@ function createClient(host: WebModuleClientHost): WebModuleClient {
     provide: children => <WorkflowsProvider value={context}>{children()}</WorkflowsProvider>,
     header: () => <Show when={visible()?.kind === "agent" ? visible() : undefined}>{place => {
       const agentPlace = () => { const current = place(); if (current.kind !== "agent") throw new Error("Expected agent place"); return current }
-      return <AgentHeader host={host} place={agentPlace} reading={reading} model={navigation.model} back={navigation.back} next={() => navigation.move(1)} history={navigation.history} />
+      return <AgentHeader host={host} place={agentPlace} reading={reading} model={navigation.model} back={navigation.back} move={navigation.move} history={navigation.history} />
     }}</Show>,
     surface: () => <Show when={visible()?.kind === "card" ? visible() : undefined}>{place =>
       <WorkflowCardScreen workflowId={place().workflowId} reading={reading} view={() => { const view = reading().view; return view?.attemptsStatus === "loaded" ? view : undefined }} onOpen={target => context.open(place().workflowId, target)} onBack={navigation.back} />

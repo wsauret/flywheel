@@ -3,7 +3,7 @@
 import { describe, expect, it } from "bun:test"
 import { testRender } from "@opentui/solid"
 import { createTextAttributes } from "@opentui/core"
-import flywheelTheme from "../../../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
+import flywheelTheme from "../../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { ModalSelect } from "../../../../../../src/tui/components/modal/select/modal-select.js"
 import type { ModalSelectOption, FilteredResult } from "../../../../../../src/tui/components/modal/select/modal-select-types.js"
 import { resolveTheme } from "../../../../../../src/tui/context/theme/resolve.js"

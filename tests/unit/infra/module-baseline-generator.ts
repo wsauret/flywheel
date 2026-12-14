@@ -1,5 +1,5 @@
 import type { AuthContext } from "../../../src/infra/providers/auth/auth-context.js";
-import { composeFirstPartyModules } from "../../../src/orchestration/module-contract/module-composition.js";
+import { composeFirstPartyModules, composeRealmModuleSnapshot } from "../../../src/orchestration/module-contract/module-composition.js";
 import { moduleSelectionFromConfig, normalizeModuleSelection } from "../../../src/orchestration/config/module-descriptor.js";
 import { MODULE_IDS } from "../../../src/protocol/runtime/module-ids.js";
 import { ToolActionSchema } from "../../../src/infra/definitions/workflow/workflow-types.js";
@@ -7,7 +7,7 @@ import { toolRegistryFromComposition } from "../../../src/orchestration/agent-ru
 import type { ToolRegistration } from "../../../src/orchestration/module-contract/module-seams.js";
 import type { AdvertisedTool } from "../../../src/orchestration/agent-runtime/tools/types.js";
 import { buildSystemPromptParts } from "../../../src/orchestration/agent-runtime/request/prompt/system-prompt.js";
-import { buildCommandCatalog } from "../../helpers/command-catalog.js";
+import { buildCommandCatalog, publishedCommands } from "../../helpers/command-catalog.js";
 import { createWebSearch } from "../../../src/orchestration/agent-runtime/web-search/select.js";
 import type { WebSearchProvider, WebSearchProviderId } from "../../../src/orchestration/agent-runtime/web-search/types.js";
 import { learningModule } from "../../../src/orchestration/modules/learning.js";
@@ -50,19 +50,13 @@ function toolCreation(registration: ToolRegistration) {
 }
 
 function commandSurface(producersOn: boolean): object[] {
-  const builtInCommands = producersOn
-    ? [
-      { id: "bg", title: "Background work", description: "Show the work this chat runs in the background", aliases: ["tasks"] },
-      { id: "learn" as const, title: "Learn", description: "Run the learning review on this session now", aliases: ["reflect"] },
-    ]
-    : []
-  return buildCommandCatalog(() => "stable-chord", builtInCommands).map((command) => ({
+  const modules = producersOn ? composeFirstPartyModules() : composeRealmModuleSnapshot({ moduleIds: [] });
+  return buildCommandCatalog(() => "stable-chord", publishedCommands(modules)).map((command) => ({
     id: command.id,
     title: command.title,
     description: command.description,
     aliases: command.aliases ?? [],
     keybinding: command.keybinding ?? null,
-    hidden: command.hidden ?? false,
   }));
 }
 

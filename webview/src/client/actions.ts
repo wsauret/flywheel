@@ -3,11 +3,12 @@ import { createRoot, createSelector, createSignal } from "solid-js"
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
 import type { AgentInputAnswer } from "../../../src/protocol/session/question-protocol-types.js"
 import type { ChatSearchRequest, ChatSearchResult, ProjectFileEntry, TranscriptSearchRequest, TranscriptSearchResult } from "../../../src/protocol/transcript/transcript-protocol-types.js"
-import type { CommandOutcome } from "../../../src/protocol/commands/command-catalog-protocol-types.js"
+import type { BuiltInCommandDescriptor, CommandOutcome } from "../../../src/protocol/commands/command-catalog-protocol-types.js"
 import type { CaptureSurfaceOpener } from "../../../src/protocol/client/commands/surface-presentation.js"
 import type { FrontendMutation, ProtocolChatAttachment, SessionTitlePatch } from "../../../src/protocol/runtime/app-service-types.js"
 import type { LocalRecall } from "../../../src/protocol/client/chat/chat-submissions.js"
-import { routeSlashToken, type SlashRoute } from "../../../src/protocol/client/commands/slash-route.js"
+import { retiredWorkflowCommandRefusal } from "../../../src/protocol/commands/slash-command.js"
+import { routeSlashToken, UNKNOWN_COMMAND_NOTICE, type SlashRoute } from "../../../src/protocol/client/commands/slash-route.js"
 import { offCommandRefusal } from "../../../src/protocol/client/commands/off-command.js"
 import type { HostCapabilities } from "../host.js"
 import { actionKey, controlActionKey } from "./action-key.js"
@@ -21,15 +22,9 @@ import type { MutationEvidenceReader } from "../../../src/protocol/client/chat/t
 
 /** What owns a typed slash token: a command the catalog lists, or a refusal
  *  for a command that only a turned-off module provides or that is retired. */
-export type SlashOwner = { readonly kind: "command" } | { readonly kind: "refused"; readonly refusal: string }
-
-/** `/workflow:<id>` launched a named workflow in an earlier build. No
- *  workflow launches by name now, so a person who types it from habit hears
- *  that it is not a command, and the chat does not receive it as a message.
- *  Remove after 2027-04-30. */
-function retiredWorkflowCommandRefusal(name: string): string | undefined {
-  return /^workflow:/i.test(name) ? `Unknown command "/${name}". Ask the chat to write and launch a workflow.` : undefined
-}
+export type SlashOwner =
+  | { readonly kind: "command"; readonly command: Pick<BuiltInCommandDescriptor, "id" | "opens"> }
+  | { readonly kind: "refused"; readonly refusal: string }
 
 /** Everything the components can do, as one object.
  *
@@ -94,14 +89,13 @@ export interface ClientActions {
   /** Project files and folders matching `query`, best first, for a mention. */
   projectFiles(query: string, limit: number): Promise<readonly ProjectFileEntry[]>
   /** Answers the identity of the block the transcript landed on, if any. */
-  openAround(sessionId: string, entryId: string): Promise<string | undefined>
+  openAround: RuntimeSession["openAround"]
   compact(): void
-  /** Runs a roster entry and presents whatever the runtime answered: in the
-   *  open session, or with none open in the new chat it creates. */
-  invokeCommand(name: string, args?: string): void
-  /** Whether the command runs in `sessionId`, or with no session in the new
-   *  chat that it creates. Once the runtime creates that chat, the command
-   *  reads working there, and a tap there joins it. Reactive. */
+  /** Dispatches and records one command. On refusal or failure each caller
+   *  gets its own callback after submission, even when calls join. */
+  invokeCommand(name: string, args?: string, onRefused?: () => void): void
+  /** Whether this command or an alias runs here, including while waiting
+   *  for a New chat the person already started. Reactive. */
   commandWorking(sessionId: string | undefined, name: string, args?: string): boolean
   /** Reports one dispatch of a slash command to the runtime's shared ranking. */
   recordCommandUse(name: string): void
@@ -120,7 +114,7 @@ export interface ClientActions {
   readonly mutationEvidence: MutationEvidenceReader | undefined
   hydrateGroup(groupBlockId: string): void
   dismissNotice(scope: string): void
-  recallQueued(): Promise<string | undefined>
+  readonly recallQueued: RuntimeSession["recallQueued"]
   /** Up and a message's Edit control: takes the message `entryId` names, or
    *  the newest one that did not go through, out of the transcript for the
    *  composer to edit and send again. A message that waits for the
@@ -245,35 +239,64 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
   })
 
   /** One affordance per outcome variant; no branch reads a command id. */
-  const present = (outcome: CommandOutcome, openSurface: ReturnType<CaptureSurfaceOpener>): void => {
+  const present = (outcome: CommandOutcome, openSurface: ReturnType<CaptureSurfaceOpener>): boolean => {
     switch (outcome.kind) {
       case "none":
-      case "focus-session": return
-      case "message": deps.report("info", outcome.message); return
+      case "focus-session": return true
+      case "message": deps.report("info", outcome.message); return true
       case "warning":
-      case "unavailable": deps.report("warning", outcome.message); return
-      case "open": openSurface(outcome.surface, outcome.sessionId); return
-      case "stale": deps.report("warning", "Commands changed, try again")
+      case "unavailable": deps.report("warning", outcome.message); return outcome.kind === "warning"
+      case "open": openSurface(outcome.surface, outcome.sessionId); return true
+      case "stale": deps.report("warning", "Commands changed, try again"); return false
     }
   }
 
-  // Keyed by the session the command runs in: the same command in another
-  // session is its own action. With no chat open it waits for the new chat
-  // under the key of no session, then runs under the created chat's key.
-  // The first key ends as the second starts, so the same command in a
-  // later new chat runs there. A command whose whole effect is a surface
-  // opens it at once, with no chat and no runtime call, so it opens also
-  // while the runtime does not answer.
-  const invokeKnown = (name: string, args: string | undefined): void => {
-    const builtIn = session.commands.builtIn(name)
-    if (builtIn?.opens !== undefined) { deps.captureSurfaceOpener()(builtIn.opens, undefined, { ...(builtIn.target === undefined ? {} : { target: builtIn.target }), ...(args === undefined || args === "" ? {} : { argument: args }) }); return }
-    const command = (target: string) => perform(actionKey("command", target, name, args), async () => {
+  // Losing a ranking update during a disconnect does not undo the command.
+  const recordCommandUse = (name: string) => session.recordCommandUse(name).catch(() => {})
+  const invoke = async (name: string, args: string | undefined, onRefused?: () => void): Promise<boolean> => {
+    const placement = session.navigationVersion
+    const routing = routeSlashToken(session.commands, () => session.commands.builtIn(name))
+    const settled = routing.kind === "waiting" ? await routing.settled : routing
+    if (settled.kind === "loading") { deps.report("warning", settled.notice); return false }
+    if (settled.kind === "unowned") {
+      deps.report("warning", offCommandRefusal(session.commands.offCommands, name) ?? retiredWorkflowCommandRefusal(name) ?? UNKNOWN_COMMAND_NOTICE)
+      return false
+    }
+    const builtIn = settled.route
+    if (routing.kind === "waiting" && session.commands.builtIn(name)?.revision !== builtIn.revision) {
+      deps.report("warning", "Commands changed, try again")
+      return false
+    }
+    if (builtIn.opens !== undefined) {
+      void recordCommandUse(name)
+      deps.captureSurfaceOpener()(builtIn.opens, undefined, {
+        ...(builtIn.target === undefined ? {} : { target: builtIn.target }),
+        ...(args === undefined || args === "" ? {} : { argument: args }),
+        ...(onRefused === undefined ? {} : { onRefused }),
+      })
+      return true
+    }
+    // A blank pane is not a request to create a chat. Only join a New chat
+    // already in flight, then run under the same key as a tap in that chat.
+    if (placement !== session.navigationVersion) { deps.report("warning", "The selected chat changed. Try again."); return false }
+    let target = session.sessionId
+    if (target === undefined && session.opening !== undefined && session.opening.failure === undefined) {
+      target = await join(actionKey("new-chat", builtIn.id, args), async () => {
+        try {
+          const created = await session.newChat()
+          if (created !== session.sessionId) { deps.report("warning", "The selected chat changed. Try again."); return }
+          if (session.commands.builtIn(name)?.revision !== builtIn.revision) { deps.report("warning", "Commands changed, try again"); return }
+          return created
+        } catch (cause) { reportFailure(cause); return }
+      })
+      if (target === undefined) return false
+    }
+    return join(actionKey("command", target, builtIn.id, args), async () => {
       const openSurface = deps.captureSurfaceOpener()
-      present(await session.invokeCommand(target, name, args), openSurface)
+      void recordCommandUse(name)
+      try { return present(await session.invokeCommand(target, builtIn.id, args), openSurface) }
+      catch (cause) { reportFailure(cause); return false }
     })
-    const open = session.sessionId
-    if (open !== undefined) void command(open)
-    else void join(actionKey("command", undefined, name, args), () => session.newChat().then((target) => { void command(target) }, reportFailure))
   }
 
   return {
@@ -319,9 +342,9 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
         return []
       }
     },
-    openAround: async (sessionId, entryId) => {
+    openAround: async (sessionId, id, mode) => {
       try {
-        return await session.openAround(sessionId, entryId)
+        return await session.openAround(sessionId, id, mode)
       } catch (cause) {
         deps.report("warning", `Flywheel could not open that place: ${describeFailure(cause)}`)
         return undefined
@@ -329,19 +352,22 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
     },
     jumpToLatest: () => attempt(async () => { await session.transcript?.jumpToLatest() }),
     compact: () => perform(actionKey("compact", selected()), () => session.compact()),
-    // A host palette command can arrive before the command catalog. It waits
-    // for the catalog, so a command that opens a surface opens it at its
-    // target instead of asking the runtime.
-    invokeCommand: (name, args) => {
-      if (session.commands.known()) invokeKnown(name, args)
-      else void session.commands.arrived.then(() => { invokeKnown(name, args) })
+    invokeCommand: (name, args, onRefused) => {
+      void invoke(name.toLowerCase(), args, onRefused).then(
+        accepted => { if (!accepted) onRefused?.() },
+        (cause: unknown) => { reportFailure(cause); onRefused?.() },
+      )
     },
-    commandWorking: (sessionId, name, args) => isRunning(actionKey("command", sessionId, name, args)),
-    recordCommandUse: (name) => attempt(() => session.recordCommandUse(name)),
+    commandWorking: (sessionId, name, args) => {
+      const id = session.commands.builtIn(name)?.id ?? name
+      return isRunning(actionKey("command", sessionId, id, args)) || (sessionId === undefined && isRunning(actionKey("new-chat", id, args)))
+    },
+    recordCommandUse,
     routeSlashCommand: (name) => routeSlashToken(session.commands, (): SlashOwner | undefined => {
       // The roster itself, not a view built from it, so the answer and the
       // catalog's arrival come from the one source.
-      if (session.commands.builtIn(name) !== undefined) return { kind: "command" }
+      const command = session.commands.builtIn(name)
+      if (command) return { kind: "command", command }
       const refusal = offCommandRefusal(session.commands.offCommands, name) ?? retiredWorkflowCommandRefusal(name)
       return refusal === undefined ? undefined : { kind: "refused", refusal }
     }),
@@ -376,8 +402,9 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
         try {
           // Read what the preceding write left, but never take a new tab's
           // target. Request desktop permission inside the tap before awaiting.
+          const permission = desktopPermissionRefusal(action, session.desktopNotifier)
+          const refusal = permission && await permission
           const current = session.settings
-          const refusal = await desktopPermissionRefusal(action, session.desktopNotifier)
           outcome = refusal ?? (write === settingKeys(action, current).write
             ? await applyInlineSetting(deps.connection, action, current, session.update?.autoInstall)
             : { kind: "notice", severity: "warning", message: "The setting's target changed. Check the selected chat and profile before trying again." })

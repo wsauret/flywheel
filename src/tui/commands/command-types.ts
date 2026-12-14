@@ -15,8 +15,6 @@ export interface CommandSpec {
   readonly description: string
   readonly aliases?: readonly string[]
   readonly keybinding?: string
-  /** Excluded from palette listings; still dispatchable by token. */
-  readonly hidden?: boolean
 }
 
 /** Runs one built-in command with the shell context constructed after modal
@@ -53,14 +51,10 @@ export interface FontCommandContext {
 }
 
 /** The shell context every built-in command runs with. */
-export interface BuiltInCommandContext extends FontCommandContext {
+export interface BuiltInCommandContext {
   appService: Pick<RuntimeClient, "dispatch">
   signals: CommandSignals
-  startClearedChat: () => Promise<void>
-  exit: () => void
-  /** Restarts the account service and this terminal in place. */
-  restart: () => Promise<never>
-  openThemeModal: () => void
+  showToast: ShellServices["showToast"]
   /** Opens the client surface a descriptor or a runtime command outcome names. */
   openSurface: OpenSurface
   /** Captures the placement and opening intent before a runtime invocation. */

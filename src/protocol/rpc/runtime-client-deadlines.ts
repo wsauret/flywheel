@@ -45,6 +45,7 @@ export const runtimeCallPolicies = {
   localProviderSuggestion: controlRead,
   updateSnapshot: controlRead,
   restartReadiness: controlRead,
+  fontStatus: controlRead,
   moduleSnapshot: controlRead,
   configSnapshot: controlRead,
   gitAiAttributionSnapshot: controlRead,

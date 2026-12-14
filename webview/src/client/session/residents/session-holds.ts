@@ -1,13 +1,28 @@
 import type { SessionRow } from "../../../../../src/protocol/runtime/app-service-types.js"
 import type { RuntimeConnection } from "../../../../../src/protocol/client/runtime/connection.js"
-import { createOpenSessionKeeper } from "../../../../../src/protocol/client/session/open-session-keeper.js"
+import { createOpenSessionKeeper, type OpenSessionKeeper } from "../../../../../src/protocol/client/session/open-session-keeper.js"
 import type { Residency } from "../../../../../src/protocol/client/session/residency.js"
 import type { HeldSessionDetails } from "../../../../../src/protocol/client/session/held-session-details.js"
+import { createSignal, untrack } from "solid-js"
+import type { ComposerCheckpoint } from "../../input/input-reload-checkpoint.js"
+
+interface TabResident {
+  readonly transcript: { readonly view: { readonly visibleMessageCount: number } }
+}
+
+/** The ordered root chats open on this client, not the project's active chats. */
+export interface SessionPlaces {
+  /** Inactive input stays with the page, even after its tab or transcript leaves. */
+  readonly drafts: Map<string, ComposerCheckpoint["active"]>
+  ids(): readonly string[]
+  move(id: string, step: -1 | 1): void
+  /** Leaves the tab immediately. Only cleanup at rest can reject. */
+  close(id: string): Promise<void>
+}
 
 /** What the page holds on the runtime for its awake resident sessions: the
  *  detail of each one and its parent chain, and the runner of each root chat.
- *  The page's tabs are the root chats of its awake residents: each holds its
- *  runner (ARCH-RUNTIME-023). On an open lane a hidden resident stays awake, so a
+ *  A tab without an awake resident holds no runner. On an open lane a hidden resident stays awake, so a
  *  return finds its runner warm. A lane break makes every hidden resident
  *  dormant, and a dormant resident holds nothing: the page asks for no
  *  runner and reads no detail on its behalf, so a chat that another client
@@ -19,6 +34,7 @@ import type { HeldSessionDetails } from "../../../../../src/protocol/client/sess
  *  again when the person shows it: its catalog row turns inactive, and the
  *  keeper activates a shown root whose runner ended. */
 export interface ResidentHolds {
+  readonly places: SessionPlaces
   /** The chat at the top of `sessionId`'s parent chain, or undefined while a
    *  link of the chain is unknown. */
   rootOf(sessionId: string): string | undefined
@@ -36,15 +52,38 @@ export interface ResidentHolds {
   dispose(): void
 }
 
+function moveTab(order: readonly string[], id: string, step: -1 | 1) {
+  const index = order.indexOf(id)
+  const adjacent = order[index + step]
+  if (index < 0 || adjacent === undefined) return order
+  return order.with(index, adjacent).with(index + step, id)
+}
+
+function desiredRoots(awake: readonly string[], open: readonly string[], rootOf: ResidentHolds["rootOf"]): Set<string> {
+  const roots = new Set<string>()
+  for (const id of awake) {
+    const root = rootOf(id)
+    if (root !== undefined && open.includes(root)) roots.add(root)
+  }
+  return roots
+}
+
+function reconcileHolds(served: Set<string>, roots: ReadonlySet<string>, keeper: Pick<OpenSessionKeeper, "open" | "close">): void {
+  for (const root of roots) if (!served.has(root)) { served.add(root); keeper.open(root) }
+  for (const root of served) if (!roots.has(root)) { served.delete(root); keeper.close(root) }
+}
+
 export function createResidentHolds(deps: {
+  readonly initialPlaces?: readonly string[]
   readonly connection: Pick<RuntimeConnection, "dispatch" | "subscribe" | "onLane">
-  readonly residents: Pick<Residency<unknown>, "ids" | "awake" | "onAwakeChange" | "evict">
+  readonly residents: Pick<Residency<TabResident>, "get" | "ids" | "awake" | "onAwakeChange" | "evict">
   readonly children: Pick<HeldSessionDetails, "root" | "lost" | "retainChains">
   /** The listed or held row of a session. */
   readonly rowOf: (sessionId: string) => SessionRow | undefined
   readonly listed: (sessionId: string) => boolean
   readonly known: (sessionId: string) => boolean
   readonly selected: () => string | undefined
+  readonly show: (sessionId: string | undefined) => void
   /** True for the selection this page just created, which is its own root
    *  before its detail can say so. */
   readonly created: (sessionId: string) => boolean
@@ -63,6 +102,8 @@ export function createResidentHolds(deps: {
     ...(deps.onDiagnostic === undefined ? {} : { onDiagnostic: deps.onDiagnostic }),
   })
   const served = new Set<string>()
+  const drafts = new Map<string, ComposerCheckpoint["active"]>()
+  const [tabs, setTabs] = createSignal<readonly string[]>(deps.initialPlaces ?? [])
   /** Residents the catalog listed. A listed session the catalog drops was
    *  deleted, and the page must not open it again behind the person. */
   const listedOnce = new Set<string>()
@@ -79,36 +120,64 @@ export function createResidentHolds(deps: {
   function sync(): void {
     const ids = deps.residents.awake()
     deps.children.retainChains([...ids, ...deps.passiveDetails()])
-    const roots = new Set(ids.flatMap((id) => rootOf(id) ?? []))
-    for (const root of roots) if (!served.has(root)) { served.add(root); keeper.open(root) }
-    for (const root of served) if (!roots.has(root)) { served.delete(root); keeper.close(root) }
     const selected = deps.selected()
-    keeper.focus(selected === undefined ? undefined : rootOf(selected))
+    const focus = selected === undefined ? undefined : rootOf(selected)
+    if (focus !== undefined) setTabs(order => order.includes(focus) ? order : [...order, focus])
+    reconcileHolds(served, desiredRoots(ids, untrack(tabs), rootOf), keeper)
+    keeper.focus(focus)
   }
 
   function evictGone(): void {
-    let evicted = false
-    const kept = new Set<string>()
+    const gone = new Set<string>()
     const selected = deps.selected()
     const awake = new Set(deps.residents.awake())
-    for (const id of deps.residents.ids()) {
+    for (const id of new Set([...deps.residents.ids(), ...untrack(tabs), ...drafts.keys()])) {
       if (deps.listed(id)) listedOnce.add(id)
       const unlisted = listedOnce.has(id) && !deps.listed(id)
       const detailGone = awake.has(id) && (deps.children.lost(id) !== undefined || !deps.known(id))
       if (id !== selected && (unlisted || detailGone)) {
         deps.residents.evict(id)
-        evicted = true
-        continue
+        gone.add(id)
       }
-      kept.add(id)
     }
-    for (const id of listedOnce) if (!kept.has(id)) listedOnce.delete(id)
-    if (evicted) sync()
+    if (gone.size) {
+      setTabs(order => order.filter(id => !gone.has(id)))
+      for (const id of gone) {
+        listedOnce.delete(id)
+        drafts.delete(id)
+      }
+      sync()
+    }
+  }
+
+  // Navigation flushes the draft before this check. The runtime cannot
+  // see that draft and a close would delete an otherwise empty chat.
+  async function closeAtRest(id: string) {
+    if (drafts.has(id) && !deps.residents.get(id)?.transcript.view.visibleMessageCount) return
+    const result = await deps.connection.dispatch({ type: "session.close", sessionId: id, atRest: true })
+    if (!result.ok) throw new Error(result.error)
   }
 
   const stopAwake = deps.residents.onAwakeChange(sync)
 
   return {
+    places: {
+      drafts,
+      ids: tabs,
+      move(id, step) {
+        setTabs(order => moveTab(order, id, step))
+      },
+      async close(id) {
+        const order = tabs()
+        const index = order.indexOf(id)
+        if (index < 0) return
+        const selected = deps.selected()
+        setTabs(order.filter(tab => tab !== id))
+        if (selected !== undefined && rootOf(selected) === id) deps.show(order[index + 1] ?? order[index - 1])
+        sync()
+        await closeAtRest(id)
+      },
+    },
     rootOf,
     sync,
     evictGone,

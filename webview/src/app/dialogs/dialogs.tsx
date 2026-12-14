@@ -13,6 +13,7 @@ import "../../styles/dialogs.css"
 
 export interface Toast {
   readonly id: number
+  readonly replaceKey?: string
   readonly severity: "info" | "warning"
   readonly message: string
 }

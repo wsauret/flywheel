@@ -5,6 +5,22 @@
 .intro {
   margin: auto;
   width: min(100%, 24rem);
+  display: flex;
+  flex-direction: column;
+  gap: var(--fw-s3);
+}
+
+.intro-release {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--fw-s2);
+  font-size: var(--fw-text-sm);
+  overflow-wrap: anywhere;
+}
+.intro-release .link { display: block; }
+
+.intro-card {
   padding: var(--fw-s4);
   display: flex;
   flex-direction: column;

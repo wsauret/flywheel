@@ -148,7 +148,7 @@ export const EMPTY_REMOTE_VIEW: RuntimeRemoteView = {
   relayUrl: "", connection: "off", devices: [], attachedClients: 0,
   pairing: null, lastError: null, pushPublicKey: null, projects: [],
 }
-const mutation = { result: RemoteMutationResultSchema, editor: "omitted", refuse: (message: string): RemoteMutationResult => ({ kind: "rejected", message }) } as const
+const mutation = { result: RemoteMutationResultSchema, refuse: (message: string): RemoteMutationResult => ({ kind: "rejected", message }) } as const
 const open = { kind: "surface", id: REMOTE_SURFACE } as const
 export const remoteProtocol = defineProtocolModule({
   id: "remote",
@@ -158,8 +158,8 @@ export const remoteProtocol = defineProtocolModule({
     defineProtocolMutation({ ...mutation, type: "remote.pair.cancel", fields: {} }),
     defineProtocolMutation({ ...mutation, type: "remote.device.revoke", fields: { deviceId: Schema.String } }),
     defineProtocolMutation({ ...mutation, type: "remote.device.rename", fields: { deviceId: Schema.String, label: Schema.NonEmptyString } }),
-    defineProtocolMutation({ ...mutation, type: "remote.push.subscribe", fields: { deviceId: Schema.String, subscription: RemotePushSubscriptionSchema } }),
-    defineProtocolMutation({ ...mutation, type: "remote.push.unsubscribe", fields: { deviceId: Schema.String } }),
+    defineProtocolMutation({ ...mutation, type: "remote.push.subscribe", editor: "omitted", fields: { deviceId: Schema.String, subscription: RemotePushSubscriptionSchema } }),
+    defineProtocolMutation({ ...mutation, type: "remote.push.unsubscribe", editor: "omitted", fields: { deviceId: Schema.String } }),
     defineProtocolMutation({ ...mutation, type: "remote.project.forget", fields: { placementId: Schema.String } }),
     defineProtocolMutation({ ...mutation, type: "remote.process_initiation.set", fields: { enabled: Schema.Boolean } }),
   ],

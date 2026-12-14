@@ -36,15 +36,14 @@ function liveSession(members: Partial<RuntimeSession>): RuntimeSession {
 
 function actionsFixture(session: Partial<RuntimeSession> = {}, connection: RuntimeConnection = fakeRuntimeConnection(), captureSurfaceOpener: CaptureSurfaceOpener = () => () => {}) {
   const reports: string[] = []
-  // A session always holds a roster, here one that has arrived empty. Added
-  // in place: tests move the session they pass.
+  // Tests move the session they pass, so attach the default roster in place.
   if (!("commands" in session)) {
     const commands = createCommandRoster()
-    commands.accept({ revision: 1, builtInCommands: [], offCommands: [] })
+    commands.accept({ revision: 1, builtInCommands: ["review", "first", "second"].map(id => ({ id, title: id, description: id, aliases: [] })), offCommands: [] })
     Object.assign(session, { commands })
   }
   const actions = createClientActions({
-    session: liveSession(session),
+    session: liveSession(Object.assign(session, { recordCommandUse: session.recordCommandUse ?? (async () => {}) })),
     connection,
     capabilities: {},
     report: (_severity, message) => reports.push(message),
@@ -353,7 +352,7 @@ describe("action owner", () => {
     const dismissed: string[] = []
     const session: Partial<RuntimeSession> = { sessionId: "chat-1" }
     const { actions } = actionsFixture(Object.assign(session, {
-      invokeCommand: async (sessionId: string, name: string) => { invoked.push(`${sessionId}:${name}`); await gate.promise; return undefined },
+      invokeCommand: async (sessionId: string, name: string) => { invoked.push(`${sessionId}:${name}`); await gate.promise; return { kind: "none" } },
       dismissNotice: async (sessionId: string, scope: string) => { dismissed.push(`${sessionId}:${scope}`); await gate.promise },
     }))
     actions.invokeCommand("review")
@@ -371,7 +370,7 @@ describe("action owner", () => {
     assert.equal(actions.working(actionKey("command", "chat-1", "review")), false)
   })
 
-  test("a command whose descriptor publishes its surface opens it at once, with no chat and no runtime call", async () => {
+  test("a surface opens without a chat and loss of its usage record does not report a failed command", async () => {
     const opened: string[] = []
     const asked: string[] = []
     const commands = createCommandRoster()
@@ -379,14 +378,15 @@ describe("action owner", () => {
     const session: Partial<RuntimeSession> = {
       sessionId: undefined,
       commands,
+      recordCommandUse: async name => { asked.push(name); throw new Error("Disconnected") },
       newChat: async () => { asked.push("newChat"); throw new Error("An error occurred during Write: the channel closed") },
       invokeCommand: async () => { asked.push("invoke"); throw new Error("An error occurred during Write: the channel closed") },
     }
     const { actions, reports } = actionsFixture(session, fakeRuntimeConnection(), () => (surface) => { opened.push(surface) })
-    actions.invokeCommand("pair")
+    actions.invokeCommand("pair", undefined, () => asked.push("refused"))
     await flush()
     assert.deepEqual(opened, ["remote"])
-    assert.deepEqual(asked, [])
+    assert.deepEqual(asked, ["pair"])
     assert.deepEqual(reports, [])
   })
 
@@ -409,14 +409,14 @@ describe("action owner", () => {
     assert.deepEqual(asked, [])
   })
 
-  test("a command with no chat open works under the new chat until the runtime creates it, then under the chat it runs in, where a repeat joins it", async () => {
+  test("a command during New chat joins the creation, then a repeat joins it in the created chat", async () => {
     const created = Promise.withResolvers<string>()
     const gate = deferred()
     const invoked: string[] = []
-    const session: Partial<RuntimeSession> = { sessionId: undefined }
+    const session: Partial<RuntimeSession> = { sessionId: undefined, opening: { label: "New chat" } }
     const { actions } = actionsFixture(Object.assign(session, {
       newChat: () => created.promise,
-      invokeCommand: async (sessionId: string, name: string) => { invoked.push(`${sessionId}:${name}`); await gate.promise; return undefined },
+      invokeCommand: async (sessionId: string, name: string) => { invoked.push(`${sessionId}:${name}`); await gate.promise; return { kind: "none" } },
     }))
     actions.invokeCommand("review")
     actions.invokeCommand("review")
@@ -439,6 +439,49 @@ describe("action owner", () => {
     assert.equal(actions.commandWorking(undefined, "review"), false)
   })
 
+  test("a catalog change during New chat refuses the old command instead of running the replacement", async () => {
+    const commands = createCommandRoster()
+    const published = { revision: 1, builtInCommands: [{ id: "review", title: "Review", description: "Review", aliases: [] }], offCommands: [] }
+    commands.accept(published)
+    const created = Promise.withResolvers<string>()
+    const invoked: string[] = []
+    const session: Partial<RuntimeSession> = {
+      sessionId: undefined, opening: { label: "New chat" }, commands,
+      newChat: () => created.promise,
+      invokeCommand: async (_, id) => { invoked.push(id); return { kind: "none" } },
+    }
+    const { actions, reports } = actionsFixture(session)
+    let refused = false
+    actions.invokeCommand("review", undefined, () => { refused = true })
+    commands.accept({ ...published, revision: 2 })
+    Object.assign(session, { sessionId: "created" })
+    created.resolve("created")
+    await flush()
+    assert.deepEqual(invoked, [])
+    assert.deepEqual(reports, ["Commands changed, try again"])
+    assert.equal(refused, true)
+    actions.dispose()
+  })
+
+  test("a stale or failed invocation reports once and refuses each joined draft", async () => {
+    for (const reason of ["stale", "failed"]) {
+      const { actions, reports } = actionsFixture({
+        invokeCommand: async () => {
+          if (reason === "failed") throw new Error("broken connection")
+          return { kind: "stale" }
+        },
+      })
+      const drafts: number[] = []
+      actions.invokeCommand("review", undefined, () => drafts.push(1))
+      actions.invokeCommand("review", undefined, () => drafts.push(2))
+      await flush()
+      assert.equal(reports.length, 1)
+      assert.match(reports[0]!, reason === "failed" ? /broken connection/ : /Commands changed/)
+      assert.deepEqual(drafts, [1, 2])
+      actions.dispose()
+    }
+  })
+
   test("a notice shown while no session is selected still dismisses", async () => {
     const dismissed: string[] = []
     const { actions } = actionsFixture({
@@ -454,13 +497,13 @@ describe("action owner", () => {
     const recall = deferred()
     let recalls = 0
     const { actions } = actionsFixture({
-      recallQueued: async () => { recalls += 1; await recall.promise; return "queued words" },
+      recallQueued: async () => { recalls += 1; await recall.promise; return { text: "queued words" } },
     })
     const recalled = [actions.recallQueued(), actions.recallQueued()]
     assert.equal(recalls, 1)
     assert.equal(actions.working(actionKey("recall-queued", "chat-1")), true)
     recall.resolve()
-    assert.deepEqual(await Promise.all(recalled), ["queued words", "queued words"])
+    assert.deepEqual(await Promise.all(recalled), [{ text: "queued words" }, { text: "queued words" }])
     assert.equal(actions.working(actionKey("recall-queued", "chat-1")), false)
   })
 

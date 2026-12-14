@@ -9,104 +9,11 @@ import { baseSurfacesUseDefaultBackground } from "./theme/terminal-capabilities.
 import type { RuntimeConfigView } from "../../protocol/settings/runtime-config-protocol-types.js"
 import { DEFAULT_WRITE_SYNTAX_THEME_ID, getWriteSyntaxColors } from "../../protocol/settings/write-syntax-theme.js"
 import { chatSyntaxColors, type SyntaxColors } from "./theme/syntax-colors.js"
-import auraTheme from "./theme/aura.json" with { type: "json" }
-import ayuTheme from "./theme/ayu.json" with { type: "json" }
-import azureTheme from "./theme/azure.json" with { type: "json" }
-import carbonfoxTheme from "./theme/carbonfox.json" with { type: "json" }
-import catppuccinTheme from "./theme/catppuccin.json" with { type: "json" }
-import catppuccinFrappeTheme from "./theme/catppuccin-frappe.json" with { type: "json" }
-import catppuccinMacchiatoTheme from "./theme/catppuccin-macchiato.json" with { type: "json" }
-import charcoalTheme from "./theme/charcoal.json" with { type: "json" }
-import cobalt2Theme from "./theme/cobalt2.json" with { type: "json" }
-import draculaTheme from "./theme/dracula.json" with { type: "json" }
-import everforestTheme from "./theme/everforest.json" with { type: "json" }
-import flexokiTheme from "./theme/flexoki.json" with { type: "json" }
-// ── Built-in themes ──
-import flywheelTheme from "./theme/flywheel.json" with { type: "json" }
-import gitlabDarkGreyTheme from "./theme/gitlab-dark-grey.json" with { type: "json" }
-import githubTheme from "./theme/github.json" with { type: "json" }
-import grokTheme from "./theme/grok.json" with { type: "json" }
-import gruvboxTheme from "./theme/gruvbox.json" with { type: "json" }
-import kanagawaTheme from "./theme/kanagawa.json" with { type: "json" }
-import materialTheme from "./theme/material.json" with { type: "json" }
-import melangeDarkTheme from "./theme/melange-dark.json" with { type: "json" }
-import matrixTheme from "./theme/matrix.json" with { type: "json" }
-import mercuryTheme from "./theme/mercury.json" with { type: "json" }
-import monokaiTheme from "./theme/monokai.json" with { type: "json" }
-import nightowlTheme from "./theme/nightowl.json" with { type: "json" }
-import nordTheme from "./theme/nord.json" with { type: "json" }
-import nordWaveTheme from "./theme/nord-wave.json" with { type: "json" }
-import oneDarkTheme from "./theme/one-dark.json" with { type: "json" }
-import orngTheme from "./theme/orng.json" with { type: "json" }
-import osakaJadeTheme from "./theme/osaka-jade.json" with { type: "json" }
-import palenightTheme from "./theme/palenight.json" with { type: "json" }
-import peachTheme from "./theme/peach.json" with { type: "json" }
-import { resolveStyles, resolveTheme, type ThemeJson } from "./theme/resolve.js"
+import { namedTheme, THEMES } from "../../protocol/settings/themes.js"
+import { resolveStyles, resolveTheme } from "./theme/resolve.js"
 import type { TuiTheme } from "./theme/tui-theme.js"
-import rosepineTheme from "./theme/rosepine.json" with { type: "json" }
-import solarizedTheme from "./theme/solarized.json" with { type: "json" }
-import subliminalTheme from "./theme/subliminal.json" with { type: "json" }
-import synthwave84Theme from "./theme/synthwave84.json" with { type: "json" }
-import tokyonightTheme from "./theme/tokyonight.json" with { type: "json" }
-import twilightTheme from "./theme/twilight.json" with { type: "json" }
-import vercelTheme from "./theme/vercel.json" with { type: "json" }
-import vesperTheme from "./theme/vesper.json" with { type: "json" }
-import zenburnTheme from "./theme/zenburn.json" with { type: "json" }
 import { generateSystemTheme } from "./theme/system-theme.js"
 import { createTerminalPalette } from "./theme/terminal-palette.js"
-
-interface ThemesByName { [name: string]: ThemeJson | "system" }
-/** Every built-in theme by id, with "system" for the theme that follows the terminal. */
-export const THEMES: Readonly<ThemesByName> = {
-  flywheel: flywheelTheme,
-  twilight: twilightTheme,
-  aura: auraTheme,
-  ayu: ayuTheme,
-  azure: azureTheme,
-  carbonfox: carbonfoxTheme,
-  catppuccin: catppuccinTheme,
-  "catppuccin-frappe": catppuccinFrappeTheme,
-  "catppuccin-macchiato": catppuccinMacchiatoTheme,
-  charcoal: charcoalTheme,
-  cobalt2: cobalt2Theme,
-  dracula: draculaTheme,
-  everforest: everforestTheme,
-  flexoki: flexokiTheme,
-  "gitlab-dark-grey": gitlabDarkGreyTheme,
-  github: githubTheme,
-  grok: grokTheme,
-  gruvbox: gruvboxTheme,
-  kanagawa: kanagawaTheme,
-  material: materialTheme,
-  "melange-dark": melangeDarkTheme,
-  matrix: matrixTheme,
-  mercury: mercuryTheme,
-  monokai: monokaiTheme,
-  nightowl: nightowlTheme,
-  nord: nordTheme,
-  "nord-wave": nordWaveTheme,
-  "one-dark": oneDarkTheme,
-  orng: orngTheme,
-  "osaka-jade": osakaJadeTheme,
-  palenight: palenightTheme,
-  peach: peachTheme,
-  rosepine: rosepineTheme,
-  solarized: solarizedTheme,
-  subliminal: subliminalTheme,
-  synthwave84: synthwave84Theme,
-  tokyonight: tokyonightTheme,
-  vercel: vercelTheme,
-  vesper: vesperTheme,
-  zenburn: zenburnTheme,
-  system: "system",
-}
-
-export const THEME_NAMES: readonly string[] = Object.keys(THEMES)
-
-/** Releases before 2026-10-27 saved four themes under other ids, and a saved
- *  config can still hold one. Each old id reads as its renamed theme until
- *  the person picks a theme again. Remove this map after 2027-01-27. */
-export const RENAMED_THEME_IDS: ReadonlyMap<string, string> = new Map([["amp", "azure"], ["codex", "twilight"], ["cursor", "charcoal"], ["opencode", "peach"]])
 
 type ThemeMode = "dark" | "light"
 
@@ -143,22 +50,16 @@ interface ThemeProviderProps {
   children: JSX.Element
 }
 
-function normalizeThemeName(name: string | undefined): string {
-  if (!name || name === "default") return "flywheel"
-  const id = RENAMED_THEME_IDS.get(name) ?? name
-  return THEMES[id] ? id : "flywheel"
-}
-
 export function ThemeProvider(props: ThemeProviderProps): JSX.Element {
   const syntaxOwner = useRenderer().nativeScene
   const themeName = createMemo(() =>
-    normalizeThemeName(props.config?.()?.values.theme ?? props.themeName),
+    namedTheme(props.config?.()?.values.theme ?? props.themeName) ?? "flywheel",
   )
   // oxlint-disable-next-line solid/reactivity -- boundary: renderer identity belongs to the OpenTUI root's lifetime, not theme selection
   const terminal = createTerminalPalette(props.renderer, () => themeName() === "system", () => props.mode)
   const themeJson = createMemo(() => {
     const entry = THEMES[themeName()]
-    return entry && entry !== "system" ? entry : flywheelTheme
+    return entry === "system" ? THEMES.flywheel : entry
   })
   const system = createMemo(() => {
     if (themeName() !== "system") return undefined

@@ -43,6 +43,12 @@ export function stepWorkflowsMode(mode: WorkflowsMode, direction: -1 | 1): Workf
   return WORKFLOWS_MODES[((WORKFLOWS_MODES.indexOf(mode) + direction) % count + count) % count] ?? "off"
 }
 
+/** The workflow choice uses the installed control's dependencies, not its current on/off state. */
+export function workflowModeUnavailableReason(view: RuntimeModulesView): string | undefined {
+  const module = view.modules.find(row => row.setting?.control === "workflow-mode")
+  return view.error ?? (module ? moduleUnavailableReason(view, module) : "Workflow mode is unavailable in this build.")
+}
+
 /** Why `module` cannot be turned on now, or undefined when it can. A
  *  selection-wide error is not a reason of one module: a client shows it once
  *  for the whole view. */

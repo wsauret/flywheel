@@ -1,8 +1,12 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, jest } from "bun:test"
+import { Schema } from "effect"
 import type { AnyBlock } from "../../../../../../src/infra/substrate/events/output-blocks.js"
 import { countFindMatches, findInTranscript } from "../../../../../../src/orchestration/app-service/projections/output/transcript-find.js"
 import { indexOutputBlocks } from "../../../../../../src/orchestration/session/conversation/transcript/branch-history-builder.js"
+import { createTranscriptFind, type FindPage } from "../../../../../../src/protocol/client/chat/transcript-find.js"
+import { TranscriptFindRequestSchema, TranscriptFindResultSchema } from "../../../../../../src/protocol/transcript/transcript-protocol-schemas.js"
 import type { TranscriptFindRequest } from "../../../../../../src/protocol/transcript/transcript-protocol-types.js"
+import { countStateRequests } from "../../../../../helpers/state-requests.js"
 
 const text = (id: string, content: string): AnyBlock => ({ kind: "text", id, content, timestamp: 1 })
 const user = (id: string, content: string, pending = false): AnyBlock => ({ kind: "userMessage", id, content, timestamp: 1, pending, injected: false })
@@ -32,7 +36,13 @@ describe("findInTranscript", () => {
   it("matches case only when asked and reads a regular expression", async () => {
     const blocks = [text("a1", "Needle needle NEEDLE"), text("a2", "error: 42, error: 7")]
     expect((await find(blocks, { pattern: "Needle", matchCase: true })).matches).toHaveLength(1)
-    expect((await find(blocks, { pattern: "error: \\d+", regex: true })).matches.map((match) => match.blockId)).toEqual(["text:a2", "text:a2"])
+    const errors = await find(blocks, { pattern: "error: \\d+", regex: true, includeContext: true })
+    // The RPC must carry the result as JSON before the client can decode it.
+    expect(Schema.is(Schema.Json)(errors)).toBe(true)
+    expect(errors.matches).toEqual([
+      { blockId: "text:a2", blockIndex: 1, occurrence: 0, context: { offset: 0, before: "", match: "error: 42", after: ", error: 7" } },
+      { blockId: "text:a2", blockIndex: 1, occurrence: 1, context: { offset: 11, before: "error: 42, ", match: "error: 7", after: "" } },
+    ])
     expect((await find(blocks, { pattern: "error: \\d+" })).matches).toEqual([])
     await expect(find(blocks, { pattern: "(", regex: true })).rejects.toThrow("not a valid regular expression")
   })
@@ -42,6 +52,17 @@ describe("findInTranscript", () => {
     expect((await find(blocks, { pattern: "needle", includeThinking: false })).matches).toEqual([])
     expect((await find(blocks, { pattern: "needle" })).matches.map((match) => match.blockId)).toEqual(["thinking:th1"])
     expect((await find(blocks, { pattern: "plan" })).matches.map((match) => match.blockId)).toEqual(["tool:c1"])
+  })
+
+  it("matches and excerpts the same masked thinking even when a credential crosses the excerpt edge", async () => {
+    const credential = `sk-${"a".repeat(50)}`
+    const blocks = [thinking("th", `start ${credential} end`)]
+    const result = await find(blocks, { pattern: "start|end", regex: true, includeContext: true })
+    expect(result.matches.map(hit => hit.context)).toEqual([
+      { offset: 0, before: "", match: "start", after: " [redacted secret] end" },
+      { offset: 24, before: "start [redacted secret] ", match: "end", after: "" },
+    ])
+    expect((await find(blocks, { pattern: credential })).matches).toEqual([])
   })
 
   // PI-INTERACTION-179: a closed watch row is found by the label it shows, and by its hidden lines, each once.
@@ -62,6 +83,55 @@ describe("findInTranscript", () => {
     expect(result.matches).toHaveLength(1000)
     expect(result.more).toBe(true)
     expect(result.matches.at(-1)).toEqual({ blockId: "text:a2", blockIndex: 1, occurrence: 199 })
+  })
+
+  it.each([65, 513])("reads only the open part of a capped prefix across %i blocks and still notices a rewind", async size => {
+    jest.useFakeTimers()
+    const first = { kind: "tool", id: "first", name: "bash", presentation: { name: "Bash", detail: "" }, status: "streaming", content: "x".repeat(1001), timestamp: 1 } as const
+    const blocks = [first, ...Array.from({ length: size - 1 }, (_, i) => text(String(i), ""))]
+    let sequence = countStateRequests(indexOutputBlocks(blocks))
+    const requests: number[] = []
+    let next = Promise.withResolvers<FindPage>()
+    const reader = createTranscriptFind({
+      query: async ({ request }) => {
+        requests.push(request.fromBlockIndex)
+        const result = await findInTranscript(sequence.reader, Schema.decodeUnknownSync(TranscriptFindRequestSchema)(request), async job => countFindMatches(job))
+        return Schema.decodeUnknownSync(TranscriptFindResultSchema)(result)
+      },
+      publish: page => { if (page) next.resolve(page) },
+      fail: error => next.reject(error),
+    })
+    const settle = async () => {
+      jest.advanceTimersByTime(600)
+      const page = await next.promise
+      next = Promise.withResolvers<FindPage>()
+      return page
+    }
+    try {
+      reader.reset({ sessionId: "s", request: { pattern: "x", regex: false, matchCase: false, includeThinking: true } })
+      expect((await settle()).more).toBe(true)
+      sequence = countStateRequests(indexOutputBlocks([tool(first.id, first.content), ...blocks.slice(1)]))
+      reader.outputChanged()
+      expect((await settle()).more).toBe(true)
+      expect(sequence.take()).toHaveLength(1)
+      for (let i = 0; i < 2; i++) {
+        reader.outputChanged()
+        const page = await settle()
+        expect(sequence.take()).toHaveLength(0)
+        expect(page.more).toBe(true)
+        expect(page.matches).toHaveLength(1000)
+      }
+      expect(requests).toHaveLength(4)
+      sequence = countStateRequests(indexOutputBlocks([first, text("later", "x")]))
+      reader.outputChanged()
+      expect((await settle()).more).toBe(true)
+      sequence = countStateRequests(indexOutputBlocks([tool(first.id, ""), text("later", "x")]))
+      reader.outputChanged()
+      expect((await settle()).matches).toEqual([{ blockId: "text:later", blockIndex: 1, occurrence: 0 }])
+      sequence = countStateRequests(indexOutputBlocks([text("new", "x")]))
+      reader.outputChanged()
+      expect((await settle()).matches).toEqual([{ blockId: "text:new", blockIndex: 0, occurrence: 0 }])
+    } finally { reader.reset(); jest.useRealTimers() }
   })
 
   it("refuses a find while four others still count, and takes finds again once they answer", async () => {

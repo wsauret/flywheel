@@ -15,7 +15,7 @@ const [{ testRender }, { createComponent }, { TextRenderable, TextAttributes, ge
   import("../../../../../src/tui/context/theme.js"),
   import("../../../../../src/tui/modules/remote/modal.js"),
   import("../../../../../src/tui/context/theme/resolve.js"),
-  import("../../../../../src/tui/context/theme/flywheel.json", { with: { type: "json" } }),
+  import("../../../../../src/protocol/settings/themes/flywheel.json", { with: { type: "json" } }),
 ])
 
 function renderModal(view: RuntimeRemoteView, width = 80, height = 30, cursor = 0) {

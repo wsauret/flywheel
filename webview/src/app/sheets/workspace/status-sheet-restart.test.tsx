@@ -21,6 +21,9 @@ test("Restart, a row of its own, asks once, stays Restarting through a reattach 
     assert.notEqual(mounted.updatesRow(), row)
     assert.deepEqual(mounted.nestedControls(), [])
 
+    assert.equal(mounted.confirmations.length, 0)
+    assert.equal(mounted.restarts(), 0)
+    mounted.tap()
     mounted.tap()
     await mounted.settle()
     assert.deepEqual(mounted.confirmations, [RESTART_CONFIRMATION])
@@ -49,6 +52,65 @@ test("Restart, a row of its own, asks once, stays Restarting through a reattach 
   } finally {
     mounted.dispose()
   }
+})
+
+test("Restart checks current readiness before asking even when the row was ready", async () => {
+  const mounted = (await loadBudgetRenderFixture()).mountStatusRestart(READY)
+  try {
+    await mounted.settle()
+    mounted.setReadiness({ ...READY, kind: "unavailable", reason: RESTART_NO_STARTER_REASON })
+    mounted.tap()
+    await mounted.settle()
+    assert.equal(mounted.confirmations.length, 0)
+    assert.equal(mounted.restarts(), 0)
+    assert.match(mounted.reports.join(" "), /Nothing would start Flywheel again/)
+  } finally {
+    mounted.dispose()
+  }
+})
+
+test("the command joins Status and still reports failure after Status closes", async () => {
+  const mounted = (await loadBudgetRenderFixture()).mountStatusRestart(READY)
+  await mounted.settle()
+  mounted.command()
+  mounted.tap()
+  await mounted.settle()
+  const status = mounted.status()
+  mounted.dispose()
+  mounted.command()
+  mounted.answer({ ok: false, error: "restart refused" })
+  await mounted.settle()
+  assert.match(status, /^Restarting/)
+  assert.equal(mounted.confirmations.length, 1)
+  assert.equal(mounted.restarts(), 1)
+  assert.equal(mounted.reports.at(-1), "Could not restart: restart refused")
+})
+
+test("a replacement during confirmation never restarts the new service", async () => {
+  const mounted = (await loadBudgetRenderFixture()).mountStatusRestart(READY)
+  try {
+    const accept = mounted.holdConfirmation()
+    mounted.command()
+    await mounted.settle()
+    assert.equal(mounted.confirmations.length, 1)
+    mounted.setReadiness({ kind: "ready", serviceStart: "start-2" })
+    accept()
+    await mounted.settle()
+    assert.equal(mounted.restarts(), 0)
+    assert.match(mounted.status(), /already restarted/)
+  } finally {
+    mounted.dispose()
+  }
+})
+
+test("closing Status during a readiness check does not open a stale confirmation", async () => {
+  const mounted = (await loadBudgetRenderFixture()).mountStatusRestart(READY)
+  await mounted.settle()
+  mounted.tap()
+  mounted.dispose()
+  await mounted.settle()
+  assert.equal(mounted.confirmations.length, 0)
+  assert.equal(mounted.restarts(), 0)
 })
 
 test("Restart that the runtime refuses keeps the client and says why in the same row", async () => {

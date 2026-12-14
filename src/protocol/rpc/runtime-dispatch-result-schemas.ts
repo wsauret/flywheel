@@ -72,6 +72,10 @@ const RUNTIME_DISPATCH_RESULT_SCHEMAS = {
   "config.mutate": RuntimeConfigMutationResultSchema, "config.reset": RuntimeConfigMutationResultSchema,
   "settings.set_module": MutationResultSchema, "settings.set_modules": MutationResultSchema, "settings.set_workflow_mode": MutationResultSchema,
   "settings.set_persistent_processes": MutationResultSchema, "settings.set_update_auto_install": MutationResultSchema, "service.restart": MutationResultSchema,
+  "font.install": Schema.Union([
+    Schema.Struct({ ok: Schema.Literal(true), message: Schema.NonEmptyString }),
+    Schema.Struct({ ok: Schema.Literal(false), error: Schema.NonEmptyString }),
+  ]),
   "command.invoke": CommandOutcomeSchema, "command_usage.record": MutationResultSchema,
   "model.save_effort": RuntimeSaveModelEffortResultSchema, "model.reset_assignments": RuntimeResetModelAssignmentsResultSchema,
   "provider_model.set": RuntimeSetProviderModelResultSchema, "provider_models.set_auto_enable": RuntimeSetProviderAutoEnableNewModelsResultSchema,

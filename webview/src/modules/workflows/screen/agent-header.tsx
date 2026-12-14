@@ -49,7 +49,7 @@ export function AgentHeader(props: {
   readonly reading: Accessor<WorkflowReading>
   readonly model: Accessor<WorkflowAgentModel | undefined>
   readonly back: () => void
-  readonly next: () => void
+  readonly move: (direction: 1 | -1) => void
   readonly history: (sessionId: string | undefined) => void
 }) {
   const state = props.host.state
@@ -104,7 +104,10 @@ export function AgentHeader(props: {
         }</Key></span>
       </p>
       <span class="workflow-agent-controls">
-        <Show when={props.model()}>{model => <button class="workflow-agent-next" title="Open the next agent of the workflow (])" aria-keyshortcuts="]" onClick={props.next}>{model().next}</button>}</Show>
+        <Show when={props.model()}>{model => <>
+          <button class="workflow-agent-next" title="Open the previous agent of the workflow ([)" aria-keyshortcuts="[" onClick={() => props.move(-1)}>Previous agent</button>
+          <button class="workflow-agent-next" title="Open the next agent of the workflow (])" aria-keyshortcuts="]" onClick={() => props.move(1)}>{model().next}</button>
+        </>}</Show>
         <Key each={props.model()?.history} by="sessionId">{(past, index) => <button class="workflow-agent-next" onClick={() => props.history(past().sessionId)}>{`Earlier session ${index() + 1}`}</button>}</Key>
         <Show when={historical() && props.place().target.kind === "agent"}><button class="workflow-agent-next" onClick={() => props.history(undefined)}>Latest session</button></Show>
       </span>

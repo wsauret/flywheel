@@ -14,7 +14,7 @@ import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/comma
  *  catalog behind its filter and shows descriptions only on hover, which a
  *  phone never has; this sheet is where a person learns what a command does
  *  before typing it. Built-in commands come in command-menu order. Picking a
- *  row puts the command in the composer. */
+ *  row puts the command in the composer unless the caller handles the pick. */
 
 function usesLabel(count: number | undefined): string | undefined {
   if (count === undefined) return undefined
@@ -27,7 +27,7 @@ function detailOf(command: BuiltInCommandDescriptor): string {
   return [command.title === command.id ? undefined : command.title, command.description, also].filter((part): part is string => part !== undefined && part.length > 0).join(". ")
 }
 
-export function CommandsSheet() {
+export function CommandsSheet(props: { readonly onPick?: (name: string) => void } = {}) {
   const client = useClient()
   const [filter, setFilter] = createSignal("")
   const uses = createMemo(() => usesPerCommand(client.state().commandUsage.map((use) => [use.name, use.count] as const), client.state().builtInCommands))
@@ -50,7 +50,8 @@ export function CommandsSheet() {
   })
   const pick = (command: BuiltInCommandDescriptor) => {
     client.closeSheet()
-    client.insertText(`/${command.id} `)
+    if (props.onPick) props.onPick(command.id)
+    else client.insertText(`/${command.id} `)
   }
   return (
     <Sheet title={KERNEL_COMMAND_NAMES.help} onClose={client.closeSheet}>

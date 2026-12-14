@@ -44,7 +44,6 @@ describe("useSettingsModal", () => {
       }
       expect(new Set(rowIds(modal)).size).toBe(rowIds(modal).length)
       for (const row of inPlaceSettingCatalogRows()) {
-        if ("host" in row && row.host !== "terminal") continue
         const kinds = row.id === "auth-profile" ? ["picker"] : ["cycle", "single-select", "edit"]
         expect(kinds).toContain(rowOf(modal, row.id).kind)
       }

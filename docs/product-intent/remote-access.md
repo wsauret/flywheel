@@ -24,7 +24,7 @@ When the machine cannot offer its asleep projects to a phone, the Remote view sa
 
 ## PI-REMOTE-005: The phone shows the same client the editor shows
 
-The phone renders the same web client the VS Code extension renders, so a feature added to that client appears on both. The phone differs only by what its host cannot do: open files in an editor, or show a camera for pairing. Provider sign-in, paid-use review, auth profiles, role models, provider model lists, and usage are the client's own sheets, so each works on the phone as it does in the editor. Every setting, action, and reading the TUI offers is available in the client, except settings that describe the terminal itself, which the client's host owns.
+The phone, desktop web, and editor offer every interactive command, setting, action, and reading the terminal offers. The controls fit the device, including touch. A control that affects the terminal names its target. Provider sign-in, paid-use review, auth profiles, role models, provider model lists, and usage work on all three. Only operations that require a device facility, such as opening a file in an editor or scanning a pairing code, depend on that facility.
 
 ## PI-REMOTE-025: The phone moves between the session list and a chat
 

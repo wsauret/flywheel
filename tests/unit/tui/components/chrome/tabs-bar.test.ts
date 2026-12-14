@@ -4,7 +4,7 @@ import { testRender } from "@opentui/solid"
 import { createSignal } from "solid-js"
 import { createComponent } from "solid-js/web"
 import type { TabInfo } from "../../../../../src/tui/hooks/create-tabs.js"
-import flywheelTheme from "../../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
+import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
 import type { TuiTheme } from "../../../../../src/tui/context/theme/tui-theme.js"
 

@@ -7,7 +7,7 @@ import {
   fontTipMessage,
   getFontStatus,
   installBundledFont,
-} from "../../../../src/tui/terminal/font-installer.js";
+} from "../../../../src/infra/environment/font-installer.js";
 import { type AccountDirectories, FLYWHEEL_DIR_NAME } from "../../../../src/infra/platform/files/directory-authorities.js";
 import { fakeOwnedCommandRunner } from "../../../helpers/owned-command-fake.js";
 

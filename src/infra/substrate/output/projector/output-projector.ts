@@ -322,10 +322,11 @@ export class OutputProjector {
     if (finalStatus === "completed") this.builder.closePendingAgentBlocks(timestamp);
     else if (finalStatus === "paused") this.builder.interruptPendingAgentBlocks(timestamp);
     else this.builder.interruptOpenAgentBlocks(timestamp);
-    // Watches span turns. The phase reset publishes the other removals.
+    // A quiet background command sends its tail only once. Settlement,
+    // not the end of the launching turn, replaces it with recorded output.
     for (const id of Object.keys(this.builder.streamingToolText)) {
-      const watch = this.builder.commandBlock(id)?.watchCommand;
-      if (watch && watch.outcome === undefined) continue;
+      const command = this.builder.commandBlock(id);
+      if (command?.watchCommand ? command.watchCommand.outcome === undefined : command?.background && command.endedAt === undefined) continue;
       this.builder.clearToolTextSilently(id);
     }
     this.builder.resetPhase();

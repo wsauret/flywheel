@@ -22,6 +22,13 @@ export const ComposerCheckpointSchema = Schema.Struct({
   questions: Schema.Record(Schema.String, Question),
 })
 export type ComposerCheckpoint = typeof ComposerCheckpointSchema.Type
+
+/** A host waits for pending input work before capturing a replacement page's draft. */
+export interface ComposerCheckpointSource {
+  settled(): Promise<void>
+  capture(): ComposerCheckpoint
+}
+
 const Focus = Schema.Struct({
   key: Schema.String,
   start: Schema.optional(Schema.Number), end: Schema.optional(Schema.Number),
@@ -47,6 +54,9 @@ const Unsent = Schema.Struct({
 const InputReloadCheckpointSchema = Schema.Struct({
   version: Schema.Literal(1),
   scope: Schema.String,
+  /** Before 2026-12-13 only the selected place was saved. Restore it through
+   *  the normal selection path when absent. Remove this exception after 2027-06-13. */
+  places: Schema.optional(Schema.Array(Schema.NonEmptyString)),
   composer: Schema.optional(ComposerCheckpointSchema),
   reading: Schema.optional(ReadingStateSchema),
   focus: Schema.optional(Focus),

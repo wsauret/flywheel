@@ -80,8 +80,11 @@ test("a dropped submission produces a copyable failure rather than an unhandled 
 
 test("a report form's optional note and nodes survive a send, failure, and retry", async () => {
   const response = Promise.withResolvers<BugReportResult>()
-  const mounted = mountReports({ kind: "manual", response: response.promise })
+  const mounted = mountReports({ kind: "manual", argument: "A".repeat(2000), response: response.promise })
   try {
+    await mounted.settle()
+    assert.equal(mounted.mutations.length, 0)
+    assert.equal(mounted.note()?.properties.value, "A".repeat(2000))
     mounted.type("  The menu froze  ")
     const field = mounted.note()
     const send = mounted.button("Send report")

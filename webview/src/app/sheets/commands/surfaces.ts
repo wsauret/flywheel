@@ -7,6 +7,8 @@ import { describeUpdateStatus } from "../../../../../src/protocol/client/runtime
 import { chatOnlyCommandNotice, UNKNOWN_COMMAND_NOTICE } from "../../../../../src/protocol/client/commands/slash-route.js"
 import { summaryOf } from "../../../client/session/view-state.js"
 import type { ClientContextValue } from "../../client-context.js"
+import { openFont, openTheme } from "../settings/appearance.js"
+import { requestServiceRestart } from "../workspace/service-restart.js"
 
 /** One place this client opens for a command, by the surface id the command
  *  catalog names (ARCH-PROTOCOL-037). Every command menu entry that opens a
@@ -15,23 +17,30 @@ export interface WebSurface {
   readonly open: (opening?: SurfaceOpening) => void
   /** Opening performs an action rather than navigating to a view. */
   readonly action?: boolean
+  /** A reason the command cannot act on the current selection. */
+  readonly refusal?: (argument?: string) => string | undefined
   /** The current reading a command menu shows beside an entry that opens this surface. */
   readonly value?: (target?: CommandSurfaceTarget) => string | undefined
   /** Whether a command menu lists an entry that opens this surface now. Absent means always. */
   readonly listed?: () => boolean
 }
 
-/** The web client's place for every kernel surface. Total by type, so a new
- *  protocol surface does not compile until this client maps it. `undefined`
- *  states that this host has no such place, so no list offers the entry. */
-type KernelSurfaceTable = { readonly [Surface in KernelSurface]: WebSurface | undefined }
+/** Every host must provide every kernel surface. */
+type KernelSurfaceTable = { readonly [Surface in KernelSurface]: WebSurface }
 
 /** The sheet of each place inside Settings that a command opens at. */
 const SETTINGS_PLACES = { authentication: "providers" } as const satisfies { readonly [Place in SurfacePlace]: ClientSheetId }
 
 function kernelSurfaces(client: ClientContextValue): KernelSurfaceTable {
   const sheet = (id: ClientSheetId): WebSurface => ({ open: () => client.openSheet(id) })
+  const newChat: WebSurface = { action: true, open: () => client.actions.newSession() }
   const running = () => client.state().processStatus?.activeBackgroundCommands.length ?? 0
+  const closeRefusal = () => {
+    const state = client.state()
+    if (state.sessionId === undefined) return "No active chat session"
+    const kind = summaryOf(state, state.sessionId)?.kind
+    return kind === "subagent" || kind === "workflow-agent" ? chatOnlyCommandNotice("close", kind) : undefined
+  }
   return {
     // The work of the chat in front, listed only while some of it runs, as
     // the terminal's prompt bar counts it.
@@ -49,10 +58,18 @@ function kernelSurfaces(client: ClientContextValue): KernelSurfaceTable {
         : { kind: "pick-profile" }),
     },
     status: { open: () => client.openSheet("status"), value: () => describeUpdateStatus(client.state().update?.status) },
-    // A phone has no keyboard to take the chords, so its host offers none.
-    "keyboard-shortcuts": client.host.capabilities.keyboardShortcuts === true ? sheet("shortcuts") : undefined,
+    "keyboard-shortcuts": sheet("shortcuts"),
     commands: sheet("commands"),
-    "new-chat": { action: true, open: () => client.actions.newSession() },
+    "new-chat": newChat,
+    clear: newChat,
+    theme: { open: () => openTheme(client) },
+    font: { open: async opening => {
+      if (!await openFont(client, opening?.argument)) opening?.onRefused?.()
+    } },
+    restart: { open: async opening => {
+      if (!await requestServiceRestart(client)) opening?.onRefused?.()
+    } },
+    exit: { open: () => client.exit() },
     sessions: { open: () => client.openSheet("sessions"), value: () => `${client.state().sessions.length}` },
     resume: { action: true, open: () => client.actions.resume() },
     "attach-files": { action: true, open: () => client.pickFiles() },
@@ -61,12 +78,12 @@ function kernelSurfaces(client: ClientContextValue): KernelSurfaceTable {
     // lists none, and an agent's view refuses it as a chat-only command.
     "close-chat": {
       action: true,
+      refusal: closeRefusal,
       open: () => {
-        const state = client.state()
-        const kind = summaryOf(state, state.sessionId)?.kind
-        if (kind === "subagent" || kind === "workflow-agent") client.report("warning", chatOnlyCommandNotice("close", kind))
-        else if (state.sessionId === undefined) client.report("warning", "No active chat session")
-        else client.actions.closeSession(state.sessionId)
+        const reason = closeRefusal()
+        const id = client.state().sessionId
+        if (reason) client.report("warning", reason)
+        else if (id !== undefined) client.actions.closeSession(id)
       },
       listed: () => client.state().sessionId !== undefined,
     },
@@ -109,32 +126,34 @@ export function offeredCommandGroups(client: ClientContextValue) {
   return { top: top.filter(offered), chat: chat.filter(offered), more: more.filter(offered), rest: rest.filter(offered) }
 }
 
-/** Why the command `name`, which the catalog lists, does not run in the view
+/** Why the command the catalog lists does not run in the view
  *  in front, if it does not, for a typed token and a command menu row alike
  *  (PI-INTERACTION-081). A surface this host has no place for is no command
  *  here. In an agent's view, a command opens its surface for that agent, and
  *  one that acts on a chat is refused under the command's own token, as the
  *  terminal names it. */
-export function commandRefusal(client: ClientContextValue, name: string): string | undefined {
+export function commandRefusal(client: ClientContextValue, command: Pick<BuiltInCommandDescriptor, "id" | "opens">, argument?: string): string | undefined {
+  if (command.opens !== undefined) {
+    const surface = client.surface(command.opens)
+    return surface === undefined ? UNKNOWN_COMMAND_NOTICE : surface.refusal?.(argument)
+  }
   const state = client.state()
-  const builtIn = state.builtInCommands.find((candidate) => candidate.id === name || candidate.aliases.includes(name))
-  if (builtIn?.opens !== undefined) return client.surface(builtIn.opens) === undefined ? UNKNOWN_COMMAND_NOTICE : undefined
   const agent = summaryOf(state, state.sessionId)?.kind
   if (agent !== "subagent" && agent !== "workflow-agent") return undefined
-  return chatOnlyCommandNotice(builtIn?.id ?? name, agent)
+  return chatOnlyCommandNotice(command.id, agent)
 }
 
 /** Resolves a surface id to this client's place for it: a kernel surface,
  *  a surface a registered module opens (`modules`), or one of the client's
  *  own sheets by its id. Undefined when this client has no such place. */
-export function createWebSurfaces(client: () => ClientContextValue, modules: ReadonlyMap<string, () => void>): (id: string) => WebSurface | undefined {
+export function createWebSurfaces(client: () => ClientContextValue, modules: ReadonlyMap<string, WebSurface>): (id: string) => WebSurface | undefined {
   let kernel: KernelSurfaceTable | undefined
   const isKernel = (table: KernelSurfaceTable, id: string): id is KernelSurface => Object.hasOwn(table, id)
   return (id) => {
     kernel ??= kernelSurfaces(client())
     if (isKernel(kernel, id)) return kernel[id]
     const module = modules.get(id)
-    if (module !== undefined) return { open: module }
+    if (module !== undefined) return module
     return isClientSheetId(id) ? { open: () => client().openSheet(id) } : undefined
   }
 }

@@ -1,15 +1,11 @@
-import { type Accessor, batch, createEffect, createMemo, createSignal, on, onCleanup, untrack } from "solid-js"
+import { type Accessor, batch, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js"
 import { compileFind, TRANSCRIPT_FIND_LIMIT, type FindMatcher } from "../../../protocol/transcript/transcript-find.js"
-import type { TranscriptFindMatch, TranscriptFindRequest, TranscriptFindResult } from "../../../protocol/transcript/transcript-protocol-types.js"
+import type { TranscriptFindRequest, TranscriptFindResult } from "../../../protocol/transcript/transcript-protocol-types.js"
 import type { FindTarget } from "../../context/find/find-highlight.js"
 import type { OutputTranscriptView } from "../transcript-store/output-transcript-cache-types.js"
 import { createControlledTextEditor, SINGLE_LINE_TEXT_ENTRY_POLICY, type TextEditorPresentation, type TextEntryKeyEvent } from "../../terminal/keymap/text-entry.js"
 
-/** Typing settles for this long before the runtime scans the transcript. */
-const TYPING_SETTLE_MS = 150
-/** While output streams, the part of the transcript that can still change is
- *  scanned again at most this often. */
-const OUTPUT_SETTLE_MS = 500
+import { createTranscriptFind, type FindPage } from "../../../protocol/client/chat/transcript-find.js"
 
 interface TranscriptFindClient {
   query(query: { readonly type: "transcriptFind"; readonly sessionId: string; readonly request: TranscriptFindRequest }): Promise<TranscriptFindResult>
@@ -24,14 +20,6 @@ interface FindBarDeps {
    *  with every write, a streamed delta included. */
   readonly transcript: Accessor<Pick<OutputTranscriptView, "freshness">>
   readonly report: (message: string) => void
-}
-
-interface FindScan {
-  readonly sessionId: string
-  readonly matches: readonly TranscriptFindMatch[]
-  readonly more: boolean
-  readonly blockCount: number
-  readonly openFromBlockIndex: number
 }
 
 /** A landing the transcript runs once: `id` grows with each move. */
@@ -50,8 +38,7 @@ export function createFindBar(deps: FindBarDeps) {
   const [pattern, setPattern] = createSignal("")
   const [regex, setRegex] = createSignal(false)
   const [matchCase, setMatchCase] = createSignal(false)
-  const [scan, setScan] = createSignal<FindScan | undefined>()
-  const [cursor, setCursor] = createSignal<number | undefined>()
+  const [scan, setScan] = createSignal<FindPage>()
   const [landing, setLanding] = createSignal<FindLanding | undefined>()
   const editor = createControlledTextEditor({ value: pattern, setValue: setPattern, policy: SINGLE_LINE_TEXT_ENTRY_POLICY })
   const compiled = createMemo(() => compileFind({ pattern: pattern(), regex: regex(), matchCase: matchCase() }))
@@ -60,98 +47,26 @@ export function createFindBar(deps: FindBarDeps) {
     return isOpen() && find.kind === "ready" ? find.matcher : undefined
   })
   let landings = 0
-  // Bumps on each new pattern, toggle, session, or thinking setting; a scan
-  // of an earlier epoch never applies.
-  let epoch = 0
-  let timer: ReturnType<typeof setTimeout> | undefined
-  // A follow-up scan of new output waits for output to settle.
-  let following = false
-  // The runtime cannot cancel a find and caps live finds per process, so the
-  // bar keeps one request in flight and remembers only the latest scan wanted
-  // meanwhile. A full scan replaces a wanted follow-up scan.
-  let scanning = false
-  let wanted: "full" | "follow" | undefined
-  onCleanup(() => clearTimeout(timer))
-
-  function request(kind: "full" | "follow"): void {
-    if (!scanning) return start(kind)
-    if (kind === "full" || wanted === undefined) wanted = kind
-  }
-
-  function start(kind: "full" | "follow"): void {
-    scanning = true
-    void run(kind === "follow").finally(() => {
-      scanning = false
-      const next = wanted
-      wanted = undefined
-      if (next !== undefined) start(next)
-    })
-  }
-
-  /** Scans from the last result's open block when `follow` holds, or the
-   *  whole transcript. The result of an earlier epoch never applies. */
-  async function run(follow: boolean): Promise<void> {
-    const sessionId = deps.sessionId()
-    const mine = epoch
-    const prior = scan()
-    const base = follow && prior?.sessionId === sessionId ? prior : undefined
-    if (sessionId === undefined || matcher() === undefined) return
-    const fromBlockIndex = base?.openFromBlockIndex ?? 0
-    try {
-      const result = await deps.client.query({ type: "transcriptFind", sessionId, request: { pattern: pattern(), regex: regex(), matchCase: matchCase(), includeThinking: deps.includeThinking(), fromBlockIndex } })
-      if (mine !== epoch) return
-      // A transcript that lost blocks was rewound: its earlier matches moved.
-      if (base && result.blockCount < base.blockCount) return await run(false)
-      const merged = [...base ? base.matches.filter((match) => match.blockIndex < fromBlockIndex) : [], ...result.matches]
-      const matches = merged.slice(0, TRANSCRIPT_FIND_LIMIT)
-      // The current match keeps its place by identity; a match that is gone
-      // ends the landing.
-      const at = untrack(cursor)
-      const current = at === undefined ? undefined : prior?.matches[at]
-      const next = current === undefined ? -1 : matches.findIndex((match) => match.blockId === current.blockId && match.occurrence === current.occurrence)
-      batch(() => {
-        setScan({ sessionId, matches, more: result.more || merged.length > TRANSCRIPT_FIND_LIMIT, blockCount: result.blockCount, openFromBlockIndex: result.openFromBlockIndex })
-        setCursor(next < 0 ? undefined : next)
-        if (current !== undefined && next < 0) setLanding(undefined)
-      })
-    } catch (error) {
-      if (mine === epoch) deps.report(`Find failed: ${error instanceof Error ? error.message : String(error)}`)
-    }
-  }
-
-  function followOutput(): void {
-    if (following) return
-    following = true
-    timer = setTimeout(() => {
-      following = false
-      request("follow")
-    }, OUTPUT_SETTLE_MS)
-  }
-
-  // A new pattern, toggle, session, or thinking setting scans the whole transcript.
-  createEffect(on([matcher, deps.sessionId, deps.includeThinking], ([find]) => {
-    epoch += 1
-    clearTimeout(timer)
-    following = false
-    wanted = undefined
-    batch(() => { setScan(undefined); setCursor(undefined); setLanding(undefined) })
-    if (find !== undefined) timer = setTimeout(() => request("full"), TYPING_SETTLE_MS)
+  const reader = createTranscriptFind({
+    query: request => deps.client.query(request),
+    publish: page => batch(() => {
+      setScan(page)
+      if (page?.cursor === undefined) setLanding(undefined)
+    }),
+    fail: error => deps.report(`Find failed: ${error instanceof Error ? error.message : String(error)}`),
+  })
+  onCleanup(() => reader.reset())
+  createEffect(on([matcher, deps.sessionId, deps.includeThinking], ([find, sessionId, includeThinking]) => {
+    reader.reset(find && sessionId !== undefined ? {
+      sessionId, request: { pattern: pattern(), regex: regex(), matchCase: matchCase(), includeThinking },
+    } : undefined)
   }))
-  // New output scans again from the first block that can still change.
-  createEffect(on(() => deps.transcript().freshness()?.revision, () => {
-    if (untrack(scan) !== undefined && untrack(matcher) !== undefined) followOutput()
-  }, { defer: true }))
+  createEffect(on(() => deps.transcript().freshness()?.revision, reader.outputChanged, { defer: true }))
 
   function move(step: 1 | -1): void {
-    const matches = scan()?.matches ?? []
-    if (matches.length === 0) return
-    const at = cursor()
-    const next = at === undefined ? (step === 1 ? 0 : matches.length - 1) : (at + step + matches.length) % matches.length
-    const match = matches[next]
-    if (!match) return
     batch(() => {
-      setCursor(next)
-      setLanding({ id: ++landings, blockId: match.blockId, occurrence: match.occurrence })
+      const match = reader.move(step)
+      if (match) setLanding({ id: ++landings, blockId: match.blockId, occurrence: match.occurrence })
     })
   }
 
@@ -195,7 +110,7 @@ export function createFindBar(deps: FindBarDeps) {
     const found = scan()
     if (found === undefined) return "…"
     const total = found.more ? `${TRANSCRIPT_FIND_LIMIT}+` : String(found.matches.length)
-    const at = cursor()
+    const at = found.cursor
     return `${at === undefined ? 0 : at + 1}/${total}`
   }
 

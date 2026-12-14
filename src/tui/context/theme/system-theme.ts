@@ -2,13 +2,13 @@
 import { RGBA } from "@opentui/core"
 import { okhslToRgb, rgbToOkhsl, oklabToOkhslLightness, type RgbColor } from "./oklab.js"
 import { rgbToOklch, oklchToRgb } from "./oklch.js"
-import { contrastRatio, rgbContrastRatio as wcagContrast, correctContrast, TEXT_MINIMUM_CONTRAST } from "./color-contrast.js"
+import { contrastRatio, rgbContrastRatio as wcagContrast, correctContrast, TEXT_MINIMUM_CONTRAST } from "../../../protocol/settings/color-contrast.js"
 import { readableTheme } from "./readable-theme.js"
 import { resolveTheme } from "./resolve.js"
 import type { TuiTheme } from "./tui-theme.js"
 import { workflowNameColors } from "./name-colors.js"
-import fallback from "./flywheel.json" with { type: "json" }
-import lightFallback from "./github.json" with { type: "json" }
+import fallback from "../../../protocol/settings/themes/flywheel.json" with { type: "json" }
+import lightFallback from "../../../protocol/settings/themes/github.json" with { type: "json" }
 
 type ThemeAppearance = "dark" | "light"
 type OkhslChannels = ReturnType<typeof rgbToOkhsl>

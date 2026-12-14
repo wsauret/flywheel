@@ -32,6 +32,22 @@ export interface AttachedMessage {
   readonly attachments: readonly ProtocolChatAttachment[]
 }
 
+/** Recall removes the generated marker line and gives each file a fresh
+ *  ordinal after the files already in the destination draft. */
+export function restoreAttachments(previous: readonly ProtocolChatAttachment[], message: AttachedMessage): AttachedMessage {
+  const attachments = [...previous]
+  let ordinal = nextAttachmentOrdinal(previous.map(item => item.marker))
+  for (const attachment of message.attachments) {
+    const kind = attachmentKind(attachment.mediaType, attachment.name ?? "")
+    if (kind === undefined) continue
+    attachments.push({ ...attachment, marker: attachmentMarker(kind, ordinal++, attachment.name) })
+  }
+  const markers = message.attachments.map(item => item.marker).join(" ")
+  const text = message.text === markers ? "" : markers && message.text.endsWith(`\n${markers}`)
+    ? message.text.slice(0, -markers.length - 1) : message.text
+  return { text, attachments }
+}
+
 /** Re-encode steps when an image is over its limits, from the read tool's own
  *  cascade: fit the longest edge first, then trade quality, then size. */
 const QUALITY_STEPS = [0.85, 0.7, 0.55, 0.4] as const
@@ -43,7 +59,7 @@ const SCALE_STEPS = [1, 0.75, 0.5, 0.35, 0.25] as const
  *  carry; a file that cannot be attached is reported in words and skipped. */
 export function createComposerAttachments(report: (message: string) => void) {
   const [items, setItems] = createSignal<readonly ComposerAttachment[]>([])
-  const pending = new Set<Promise<void>>()
+  const [pending, setPending] = createSignal<readonly Promise<void>[]>([])
 
   async function prepare(files: Iterable<File>): Promise<void> {
     for (const file of files) {
@@ -61,18 +77,24 @@ export function createComposerAttachments(report: (message: string) => void) {
 
   return {
     items,
+    preparing: () => pending().length > 0,
     add(files: Iterable<File>): Promise<void> {
       const work = prepare(files)
-      pending.add(work)
-      void work.then(() => { pending.delete(work) }, () => { pending.delete(work) })
+      setPending(current => [...current, work])
+      const finished = () => { setPending(current => current.filter(item => item !== work)) }
+      void work.then(finished, finished)
       return work
     },
     async settled(): Promise<void> {
-      while (pending.size > 0) await Promise.all(pending)
+      while (pending().length) await Promise.all(pending())
     },
     /** Hydration preserves prepared bytes and marker identity, unlike recall. */
     adopt(attachments: readonly ProtocolChatAttachment[]): void {
-      setItems(attachments.map((attachment) => {
+      setItems(current => attachments.map((attachment, index) => {
+        // Restoring a queued file appends to this same draft. Keep its
+        // existing chips mounted, including a focused Remove button.
+        const chip = current[index]
+        if (chip?.marker === attachment.marker && chip.name === attachment.name && chip.mediaType === attachment.mediaType && chip.data === attachment.data) return chip
         const kind = attachmentKind(attachment.mediaType, attachment.name ?? "")
         if (kind === undefined) throw new Error("Cannot restore an unsupported prepared attachment")
         return { ...attachment, kind, bytes: base64ByteLength(attachment.data), ...(kind === "image" ? { preview: `data:${attachment.mediaType};base64,${attachment.data}` } : {}) }
@@ -80,24 +102,6 @@ export function createComposerAttachments(report: (message: string) => void) {
     },
     remove(marker: string): void {
       setItems(items().filter((item) => item.marker !== marker))
-    },
-    /** Adds a recalled message's files back as chips after any already here,
-     *  numbered after them, and answers its words without the marker line
-     *  `toInput` added. */
-    restore(message: AttachedMessage): string {
-      const restored = [...items()]
-      for (const attachment of message.attachments) {
-        const kind = attachmentKind(attachment.mediaType, attachment.name ?? "")
-        if (kind === undefined) continue
-        const marker = attachmentMarker(kind, nextAttachmentOrdinal(restored.map((item) => item.marker)), attachment.name)
-        const preview = kind === "image" ? { preview: `data:${attachment.mediaType};base64,${attachment.data}` } : {}
-        restored.push({ ...attachment, marker, kind, bytes: base64ByteLength(attachment.data), ...preview })
-      }
-      setItems(restored)
-      const markers = message.attachments.map((attachment) => attachment.marker).join(" ")
-      if (markers.length === 0) return message.text
-      if (message.text === markers) return ""
-      return message.text.endsWith(`\n${markers}`) ? message.text.slice(0, -markers.length - 1) : message.text
     },
     /** The text, then one marker per attachment on its own line. */
     toInput(text: string): AttachedMessage {

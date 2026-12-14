@@ -1,5 +1,5 @@
 import { RGBA } from "@opentui/core"
-import { contrastRatio, correctContrast, TEXT_MINIMUM_CONTRAST } from "./color-contrast.js"
+import { contrastRatio, correctContrast, TEXT_MINIMUM_CONTRAST } from "../../../protocol/settings/color-contrast.js"
 import { oklchToRgb, rgbToOklch } from "./oklch.js"
 import type { TuiTheme } from "./tui-theme.js"
 

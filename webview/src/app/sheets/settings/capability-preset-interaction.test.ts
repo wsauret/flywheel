@@ -7,6 +7,8 @@ import { loadSolidFixture } from "../../../test-support/solid-transform.js"
 import { readWorkspaceSettings } from "../../../client/session-settings.js"
 import { configView, modulesView } from "../../../../../tests/helpers/runtime-views.js"
 import { runtimeQuery } from "../../../../../tests/helpers/runtime-dispatch.js"
+import { settingSections } from "../../../../../src/protocol/settings/setting-catalog.js"
+import { mixedPanelSettings } from "../../../../test-support/mixed-panel-settings.js"
 
 const build = await Bun.build({
   entrypoints: [fileURLToPath(new URL("capability-preset-interaction-fixture.ts", import.meta.url))],
@@ -39,6 +41,25 @@ test("a scope search reads the profile name on changes, not on unrelated frames"
     assert.equal(reads, 0)
     mounted.publishSettings({ profile: { displayName: "Work", count: 1 } })
     assert.equal(mounted.switchNode("Git AI attribution"), undefined)
+  } finally { mounted.dispose() }
+})
+
+test("Settings keeps terminal order and drops disabled module options, not their switches", async () => {
+  const mounted = mountCapabilityPreset("settings")
+  const { capabilities } = mixedPanelSettings()
+  try {
+    for (const enabled of [true, false]) {
+      const modules = capabilities.modules.map(module => ({ ...module, effective: enabled }))
+      const moduleIds = enabled ? capabilities.moduleIds : []
+      const view = { ...capabilities, modules, moduleIds, capabilities: moduleIds }
+      const workspace = await readWorkspaceSettings({ query: runtimeQuery({
+        moduleSnapshot: async () => ({ snapshotPosition: 1, capabilities: view }),
+        configSnapshot: async () => ({ snapshotPosition: 1, config: configView() }),
+      }) })
+      mounted.publishSettings({ ...workspace, ...workspace.forProfile({ id: "default", displayName: "Default", source: "default", availableProfiles: [] }) })
+      const expected = settingSections("terminal", modules).flatMap(section => section.entries.map(entry => entry.label))
+      assert.deepEqual(mounted.rowLabels(), expected)
+    }
   } finally { mounted.dispose() }
 })
 
@@ -98,16 +119,75 @@ test("a profile list keeps its field on rename and saves its own draft on a swit
   } finally { mounted.release(); mounted.dispose() }
 })
 
-test("Settings cannot reset another profile after confirmation opens", async () => {
+test("terminal rendering changes in place using the published expectation", async () => {
+  const mounted = mountCapabilityPreset("settings")
+  try {
+    mounted.search("Compatible rendering")
+    const auto = mounted.button("Auto")
+    assert.ok(auto)
+    assert.equal(auto.properties["aria-checked"], true)
+    mounted.choose("On")
+    await mounted.ready()
+    assert.deepEqual(mounted.mutations, [{
+      type: "config.mutate", setting: { id: "compatibleRendering", expected: { kind: "value", value: "auto" }, desired: "on" },
+    }])
+    const workspace = await readWorkspaceSettings({ query: runtimeQuery({
+      moduleSnapshot: async () => ({ snapshotPosition: 2, capabilities: modulesView() }),
+      configSnapshot: async () => ({ snapshotPosition: 2, config: configView({ theme: "azure", fontTipDismissed: true, compatibleRendering: "on" }) }),
+    }) })
+    assert.equal(workspace.theme, "azure")
+    assert.equal(workspace.fontTipDismissed, true)
+    mounted.publishSettings(workspace)
+    assert.equal(mounted.button("Auto"), auto)
+    assert.equal(mounted.button("On")?.properties["aria-checked"], true)
+  } finally { mounted.dispose() }
+})
+
+test("Reset waits for all policies before confirmation and before writing", async () => {
+  const mounted = mountCapabilityPreset("settings")
+  try {
+    mounted.setUpdateReady(false)
+    mounted.reset()
+    assert.equal(mounted.confirmations.length, 0)
+    assert.match(mounted.reports.at(-1) ?? "", /policies/i)
+    mounted.setUpdateReady(true)
+    mounted.reset()
+    mounted.setUpdateReady(false)
+    mounted.answer(true)
+    await mounted.ready()
+    assert.deepEqual(mounted.mutations, [])
+    assert.equal(mounted.reports.length, 2)
+    assert.match(mounted.reports.at(-1) ?? "", /policies/i)
+  } finally { mounted.dispose() }
+})
+
+test("Reset defaults to Cancel and applies only to the confirmed profile", async () => {
   const mounted = mountCapabilityPreset("settings")
   try {
     mounted.reset()
     assert.match(String(mounted.confirmations[0]?.detail), /Default profile/)
+    assert.match(String(mounted.confirmations[0]?.detail), /Full/)
+    mounted.answerDefault()
+    await mounted.ready()
+    assert.deepEqual(mounted.mutations, [])
+    mounted.reset()
+    mounted.publishSettings({ profileId: "work", profile: { displayName: "Work", count: 2 } }, false)
+    mounted.answer(true)
+    await mounted.ready()
+    assert.deepEqual(mounted.mutations, [])
+    assert.match(mounted.reports.at(-1) ?? "", /profile changed/i)
+    mounted.reset()
     mounted.publishSettings({ profileId: "work", profile: { displayName: "Work", count: 2 } })
     mounted.answer(true)
     await mounted.ready()
     assert.deepEqual(mounted.mutations, [])
     assert.match(mounted.reports.at(-1) ?? "", /profile changed/i)
+    mounted.reset()
+    assert.match(String(mounted.confirmations.at(-1)?.detail), /Work profile/)
+    mounted.answer(true)
+    await mounted.ready()
+    assert.deepEqual(mounted.mutations[0], { type: "config.reset", profileId: "work" })
+    assert.equal(mounted.mutations.length, 4)
   } finally { mounted.dispose() }
 })
 
@@ -257,6 +337,7 @@ for (const sheet of ["settings", "capabilities"] as const) {
     const mounted = mountCapabilityPreset(sheet)
     try {
       await mounted.ready()
+      if (sheet === "settings") mounted.search("Workflow mode")
       mounted.hold()
       mounted.choose("On")
       await mounted.ready()
@@ -280,6 +361,7 @@ for (const sheet of ["settings", "capabilities"] as const) {
     const mounted = mountCapabilityPreset(sheet)
     try {
       await mounted.ready()
+      if (sheet === "settings") mounted.search("Workflow mode")
       mounted.hold()
       mounted.choose("On")
       // The row still shows Off, because the write of On has not landed. A
@@ -365,6 +447,7 @@ test("capabilities repaints a change another client made without a read of its o
     const view = (skills: boolean, error?: string): RuntimeModulesView => ({
       capabilities: skills ? ["bash", "skills"] : ["bash"], moduleIds: skills ? ["bash", "skills"] : ["bash"], descriptorIdentity: "patched",
       modules: [
+        { id: "workflows", installed: true, effective: false, dependencies: ["skills"], setting: { control: "workflow-mode", topic: "Agents & workflows", label: "Workflows", description: "Run workflows" } },
         { id: "bash", installed: true, effective: true, dependencies: [], setting: { control: "binary", topic: "Tools & permissions", shortcutRank: 190, label: "Bash", description: "Run shell commands" } },
         { id: "skills", installed: true, effective: skills, dependencies: [], setting: { control: "binary", topic: "Agents & workflows", shortcutRank: 160, label: "Skills", description: "Use skills" } },
       ],
@@ -378,12 +461,23 @@ test("capabilities repaints a change another client made without a read of its o
     const topic = mounted.heading("Agents & workflows")
     const toggle = mounted.switchNode("Skills")
     assert.deepEqual(mounted.switches(), [{ label: "Skills", on: true, disabled: false }, { label: "Bash", on: true, disabled: false }])
+    const mode = mounted.button("Ask first")
+    assert.ok(mode)
     mounted.publish(view(false))
+    assert.equal(mounted.button("Ask first"), mode)
+    assert.equal(mode.properties.disabled, true)
+    assert.deepEqual(mounted.problems(), ["Enable Skills first"])
+    mounted.cycleWorkflowMode()
+    await mounted.ready()
+    assert.deepEqual(mounted.mutations, [])
+    assert.match(mounted.reports.at(-1) ?? "", /Enable Skills first/)
     assert.equal(mounted.heading("Agents & workflows"), topic)
     assert.equal(mounted.switchNode("Skills"), toggle)
     assert.deepEqual(mounted.switches(), [{ label: "Skills", on: false, disabled: false }, { label: "Bash", on: true, disabled: false }])
     mounted.publish(view(true, "disabled_modules names an unknown module: bogus"))
     assert.deepEqual(mounted.problems(), ["disabled_modules names an unknown module: bogus"])
+    assert.equal(mode.properties.disabled, true)
+    assert.notEqual(mounted.button("Full")?.properties.disabled, true)
     assert.ok(mounted.switches().every((entry) => entry.disabled))
     assert.equal(mounted.queries(), queries)
   } finally { mounted.dispose() }

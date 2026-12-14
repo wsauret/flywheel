@@ -110,15 +110,15 @@ export interface TranscriptStore {
    *  unavailable, and a ready one that shows no blocks for a session with
    *  output. */
   open(): Promise<void>
-  /** Answers the identity of the block a chat entry produced, as a search hit
-   *  names it, so the view can mark it. A block already in the resident window
+  /** Resolves an entry id, or the exact identity from Find in block mode.
+   *  A block already in the resident window
    *  answers at once: no read, and the window and its generation stay.
-   *  Otherwise the resident window is replaced with the one centred on that
+   *  Otherwise the resident window is replaced with one containing that
    *  block. A window that reaches the live end is
    *  installed as the tail; one that does not is a page of history, with the
    *  live end noted as newer. An entry the runtime cannot place lands on the
    *  tail and answers nothing. */
-  openAround(entryId: string): Promise<string | undefined>
+  openAround(id: string, mode?: "block"): Promise<string | undefined>
   /** Page backwards. Overlapping calls return the same promise. It resolves
    *  true when an older window merged and false when nothing changed. */
   loadOlder(): Promise<boolean>
@@ -777,35 +777,37 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
         }
       })
     },
-    jumpToLatest() {
-      return rejoin("latest")
-    },
-    refresh() {
-      return rejoin("attach")
-    },
+    jumpToLatest: () => rejoin("latest"),
+    refresh: () => rejoin("attach"),
     open() {
       return status === "ready" && !showsNothingOfOutput(view) ? Promise.resolve() : rejoin("attach")
     },
-    async openAround(entryId) {
+    async openAround(id, mode) {
+      const resolve = () => mode === "block" ? (blockIndex.has(id) ? id : undefined) : holding(view.blocks, id)
       let found: string | undefined
       await enqueue(async () => {
         if (disposed) return
         // A resident block already stands in the window the view measured, so
         // a read would only replace that window and lose its row heights.
-        found = holding(view.blocks, entryId)
+        found = resolve()
         if (found !== undefined) return
         try {
           const settlementRecovery = settlement.requestedBarrier
+          // An entry can start with an invocation divider. Only an exact span
+          // guarantees the matching row survives even a one-block budget.
+          const anchor: OutputRangeAnchor = mode === "block"
+            ? { kind: "residentSpan", blockIds: [id], candidates: [] }
+            : { kind: "around", entryId: id }
           const snapshot = await options.connection.query({
             type: "outputWindow",
             sessionId: options.sessionId,
-            request: { range: rangeRequest({ kind: "around", entryId }) },
+            request: { range: rangeRequest(anchor) },
           })
           if (disposed || snapshot.range.kind === "unavailable") return
           const range = snapshot.range
           const window = { range, totalBlocks: snapshot.totalBlocks, visibleMessageCount: snapshot.visibleMessageCount, snapshotPosition: snapshot.snapshotPosition, settlementRecovery }
           if (range.anchor.kind === "tail" || !range.window.hasAfter) {
-            install(window, range.anchor.kind === "around" ? "around" : "install")
+            install(window, range.anchor.kind === "tail" ? "install" : "around")
           } else {
             commitWindow(detachedWindowFromRead(window, view))
             // Seeded at the read's own position even though the window is not
@@ -814,7 +816,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Transcri
             // asked to be.
             publishSeededWindow(window, "around")
           }
-          if (range.anchor.kind === "around") found = holding(range.blocks, entryId)
+          if (range.anchor.kind !== "tail") found = resolve()
         } catch (cause) {
           options.onDiagnostic?.("transcript window around an entry failed", cause)
         }

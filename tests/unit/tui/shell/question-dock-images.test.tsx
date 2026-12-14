@@ -9,7 +9,7 @@ import { QuestionInputProvider, type QuestionInputContext, useQuestionInput } fr
 import { ThemeProvider } from "../../../../src/tui/context/theme.js"
 import { createDraftCache } from "../../../../src/tui/components/composer/create-draft-cache.js"
 import { QuestionDock } from "../../../../src/tui/shell/question-dock.js"
-import flywheelTheme from "../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
+import flywheelTheme from "../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../src/tui/context/theme/resolve.js"
 import { QuestionImagesProvider } from "../../../../src/tui/context/attachment-images.js"
 import { questionImageReads, type QuestionImageAddress } from "../../../../src/protocol/client/chat/questions/question-images.js"

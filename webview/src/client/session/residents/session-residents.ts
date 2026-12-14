@@ -2,7 +2,6 @@ import { createSignal } from "solid-js"
 import type { RuntimeConnection } from "../../../../../src/protocol/client/runtime/connection.js"
 import type { ResidentLanes } from "../../../../../src/protocol/client/session/residency.js"
 import type { ReadingState } from "../../input/reading-state.js"
-import type { LocalChatSubmission } from "../../../../../src/protocol/client/chat/chat-submissions.js"
 import { backgroundIndexState, createBackgroundIndexReadings, type BackgroundIndexState, type HeldBackgroundIndex } from "../../../../../src/protocol/client/work/background-index.js"
 import { createTranscriptStore, type TranscriptChange, type TranscriptStore } from "../../../../../src/protocol/client/chat/transcript/transcript-store.js"
 import { createUnreadWatches, type UnreadWatch, type WatchReading } from "../../../../../src/protocol/client/chat/transcript/transcript-store-paging.js"
@@ -69,8 +68,6 @@ export interface SessionMemory {
   /** The reader's place, and how many messages the reader had seen, so a
    *  return counts only what arrived since as new. */
   place?: { readonly reading: ReadingState; readonly seenMessages: number }
-  /** The message the person was writing, with its files. */
-  draft?: LocalChatSubmission["input"]
 }
 
 /** Everything a page keeps for one session it showed recently: the

@@ -57,11 +57,18 @@ export function ViewErrorReport(props: { readonly error: unknown }) {
   </div>
 }
 
-/** A manual report keeps the note and send result visible until the person closes it. */
-export function BugReportSheet() {
+const NOTE_LIMIT = 2000
+
+/** Reject an oversized command before the composer hands its note to the form. */
+export function reportNoteRefusal(argument?: string): string | undefined {
+  if (argument !== undefined && argument.length > NOTE_LIMIT) return `Report notes must be at most ${NOTE_LIMIT} characters.`
+}
+
+/** The command seeds the editable note once. Only Send report submits it. */
+export function BugReportSheet(props: { readonly argument?: string }) {
   const client = useClient()
   const submission = createReportSubmission(client)
-  const [note, setNote] = createSignal("")
+  const [note, setNote] = createSignal(props.argument ?? "")
   const send = () => {
     void submission.send(reportInput(client, { kind: "manual", note: note().trim() }))
   }
@@ -71,7 +78,7 @@ export function BugReportSheet() {
     <div class="bug-report-form">
       <p>The report includes diagnostic records, not conversation or file content. Flywheel sends your note as you write it, with recognized credentials masked and your home directory written as ~. Do not put other secrets in it.</p>
       <label for="bug-report-note">Note (optional)</label>
-      <textarea id="bug-report-note" class="dialog-input" rows={4} maxLength={2000} value={note()} onInput={event => setNote(event.currentTarget.value)} />
+      <textarea id="bug-report-note" class="dialog-input" rows={4} maxLength={NOTE_LIMIT} value={note()} onInput={event => setNote(event.currentTarget.value)} />
       <ReportStatus submission={submission} kind="manual" />
     </div>
   </Sheet>

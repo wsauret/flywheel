@@ -12,7 +12,6 @@ import {
   valueOf,
 } from "./_settings-modal-fixtures.js"
 import { MODULE_IDS } from "../../../../../src/protocol/runtime/module-ids.js"
-import { shownOn } from "../../../../../src/protocol/settings/setting-catalog.js"
 import { settingCatalogRows } from "../../../../helpers/setting-catalog-rows.js"
 
 describe("useSettingsModal controls", () => {
@@ -403,7 +402,7 @@ describe("useSettingsModal controls", () => {
       expect(row.kind === "cycle" ? row.value() : "").toBe("Off")
       expect(row.kind === "cycle" ? row.scopeMark?.() : "").toBe("Work")
       const expected = { account: undefined, project: "This project", profile: "Work", chat: "New chats" } as const
-      for (const catalog of settingCatalogRows().filter((entry) => shownOn(entry, "terminal"))) {
+      for (const catalog of settingCatalogRows()) {
         expect([catalog.id, rowOf(modal, catalog.id).scopeMark?.()]).toEqual([catalog.id, expected[catalog.scope]])
       }
       // The cap is profile-scoped, independent of the provider switch.

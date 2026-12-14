@@ -23,6 +23,21 @@ async function publishedBuiltIns(modules: FirstPartyModuleComposition) {
 }
 
 describe("built-in command availability", () => {
+  test("publishes each client command and alias once, even without optional modules", async () => {
+    for (const modules of [composeRealmModuleSnapshot({ moduleIds: [] }), composeModules(repoModules, { disabledModuleIds: [] })]) {
+      const commands = await publishedBuiltIns(modules)
+      for (const [surface, ...tokens] of [
+        ["theme", "theme"], ["font", "font"], ["clear", "clear", "reset"], ["restart", "restart"],
+        ["exit", "exit", "quit"], ["keyboard-shortcuts", "shortcuts", "hotkeys", "keybindings"],
+      ]) {
+        for (const token of tokens) {
+          const matches = commands.filter(command => command.id === token || command.aliases.includes(token))
+          expect(matches.map(command => command.opens), token).toEqual([surface])
+        }
+      }
+    }
+  })
+
   test("Available models opens the account catalog exactly once without a bare menu position", async () => {
     for (const modules of [composeRealmModuleSnapshot({ moduleIds: [] }), composeModules(repoModules, { disabledModuleIds: [] })]) {
       const commands = await publishedBuiltIns(modules)

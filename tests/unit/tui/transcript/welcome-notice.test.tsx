@@ -7,7 +7,7 @@ import { displayWidth } from "../../../../src/tui/terminal/text.js"
 import type { ModuleRow } from "../../../../src/protocol/protocol-module.js"
 import type { RuntimeIdentity } from "../../../../src/protocol/client/runtime/runtime-identity.js"
 import type { UpdateStatusView } from "../../../../src/protocol/runtime/update-protocol-types.js"
-import flywheelTheme from "../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
+import flywheelTheme from "../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../src/tui/context/theme/resolve.js"
 import { BOLD, UNDERLINE } from "../../../../src/tui/terminal/text-attributes.js"
 

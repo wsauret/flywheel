@@ -4,7 +4,7 @@ import { DebugLog } from "../../../../infra/diagnostics/debug-log.js"
 import { isAgentInFlight, type AnyBlock } from "../../../../infra/substrate/events/output-blocks.js"
 import { terminateWorker } from "../../../../infra/process/workers/worker-termination.js"
 import { blockIdentity } from "../../../../protocol/transcript/block-identity.js"
-import { compileFind, TRANSCRIPT_FIND_LIMIT } from "../../../../protocol/transcript/transcript-find.js"
+import { compileFind, type FindRange, TRANSCRIPT_FIND_LIMIT, visibleThinking } from "../../../../protocol/transcript/transcript-find.js"
 import { watchRowView } from "../../../../protocol/transcript/notice-rows.js"
 import type { TranscriptFindMatch, TranscriptFindRequest, TranscriptFindResult } from "../../../../protocol/transcript/transcript-protocol-types.js"
 import type { IndexedBlockReader } from "../../../session/conversation/transcript/branch-history-builder.js"
@@ -26,12 +26,13 @@ export interface FindJob {
   readonly pattern: string
   readonly regex: boolean
   readonly matchCase: boolean
+  readonly includeContext?: boolean
   readonly texts: readonly string[]
 }
 
-/** The number of matches in each text, in order. The list stops at the text
+/** Counts, or the actual ranges when requested. The list stops at the text
  *  whose matches take the total past `TRANSCRIPT_FIND_LIMIT`. */
-type FindCounts = readonly number[]
+type FindCounts = readonly (number | readonly FindRange[])[]
 
 export type FindAnswer = { readonly kind: "done"; readonly counts: FindCounts } | { readonly kind: "failed"; readonly message: string }
 
@@ -55,42 +56,58 @@ export async function findInTranscript(sequence: IndexedBlockReader, request: Tr
 
 async function findFrom(sequence: IndexedBlockReader, request: TranscriptFindRequest, countMatches: (job: FindJob) => Promise<FindCounts>): Promise<TranscriptFindResult> {
   const blockCount = sequence.blockCount
-  const from = Math.min(request.fromBlockIndex, blockCount)
+  const endIndex = Math.min(request.beforeBlockIndex ?? blockCount, blockCount)
+  const from = Math.min(request.fromBlockIndex, endIndex)
+  if (from === endIndex) return { matches: [], more: false, openFromBlockIndex: from, blockCount }
   // A tool row stays memoized in the resident transcript projection, as it
   // does when a client scrolls to it, until the resident cache evicts the
   // session. Each new pattern scans the whole transcript again, and the memo
   // spares that scan a read of every row from the store.
   const blocks: AnyBlock[] = []
-  for (let start = from; start < blockCount; start += READ_CHUNK) {
-    const indices = Array.from({ length: Math.min(READ_CHUNK, blockCount - start) }, (_, offset) => start + offset)
+  for (let start = from; start < endIndex; start += READ_CHUNK) {
+    const indices = Array.from({ length: Math.min(READ_CHUNK, endIndex - start) }, (_, offset) => start + offset)
     blocks.push(...await Promise.all(indices.map((index) => sequence.readBlock(index))))
   }
-  const counts = await countMatches({ pattern: request.pattern, regex: request.regex, matchCase: request.matchCase, texts: blocks.map((block) => searchableText(block, request.includeThinking)) })
+  const texts = blocks.map((block) => searchableText(block, request.includeThinking))
+  const counts = await countMatches({ pattern: request.pattern, regex: request.regex, matchCase: request.matchCase, includeContext: request.includeContext, texts })
   const matches: TranscriptFindMatch[] = []
-  for (const [offset, count] of counts.entries()) {
+  for (const [offset, found] of counts.entries()) {
     const block = blocks[offset]
-    if (block === undefined) break
+    const text = texts[offset]
+    if (block === undefined || text === undefined) break
     const blockId = blockIdentity(block)
-    for (let occurrence = 0; occurrence < count; occurrence += 1) matches.push({ blockId, blockIndex: from + offset, occurrence })
+    const count = typeof found === "number" ? found : found.length
+    for (let occurrence = 0; occurrence < count; occurrence += 1) {
+      const hit = { blockId, blockIndex: from + offset, occurrence }
+      const range = typeof found === "number" ? undefined : found[occurrence]
+      if (!range) { matches.push(hit); continue }
+      // A regex can select the whole body. Never send it once per hit.
+      const { start, end } = range
+      matches.push({ ...hit, context: {
+        offset: start,
+        before: text.slice(Math.max(0, start - 32), start),
+        match: end - start > 96 ? `${text.slice(start, start + 96)}…` : text.slice(start, end),
+        after: text.slice(end, end + 32),
+      } })
+    }
   }
-  const more = matches.length > TRANSCRIPT_FIND_LIMIT
-  // A scan that stopped at the limit counted no block past the last one.
-  const counted = more ? counts.length : blocks.length
-  const unsettled = blocks.slice(0, counted).findIndex((block) => !isSettled(block))
-  const openFromBlockIndex = unsettled >= 0 ? from + unsettled : Math.max(from, from + counted - 1)
-  return { matches: matches.slice(0, TRANSCRIPT_FIND_LIMIT), more, openFromBlockIndex, blockCount }
+  const overflow = matches[TRANSCRIPT_FIND_LIMIT]
+  const unsettled = blocks.slice(0, counts.length).findIndex((block) => !isSettled(block))
+  const openFromBlockIndex = unsettled >= 0 ? from + unsettled : Math.min(from + counts.length, blockCount - 1)
+  if (!overflow) return { matches, more: false, openFromBlockIndex, blockCount }
+  return { matches: matches.slice(0, TRANSCRIPT_FIND_LIMIT), more: true, overflowBlockIndex: overflow.blockIndex, openFromBlockIndex, blockCount }
 }
 
 /** Counts the matches of each text of `job`: the work of the find thread. */
 export function countFindMatches(job: FindJob): FindCounts {
   const compiled = compileFind(job)
   if (compiled.kind !== "ready") throw new Error("The find pattern is not a valid regular expression")
-  const counts: number[] = []
+  const counts: (number | readonly FindRange[])[] = []
   let total = 0
   for (const text of job.texts) {
-    const count = text === "" ? 0 : compiled.matcher(text, TRANSCRIPT_FIND_LIMIT + 1 - total).length
-    counts.push(count)
-    total += count
+    const ranges = text === "" ? [] : compiled.matcher(text, TRANSCRIPT_FIND_LIMIT + 1 - total)
+    counts.push(job.includeContext && ranges.length ? ranges : ranges.length)
+    total += ranges.length
     if (total > TRANSCRIPT_FIND_LIMIT) break
   }
   return counts
@@ -142,7 +159,7 @@ function isSettled(block: AnyBlock): boolean {
 function searchableText(block: AnyBlock, includeThinking: boolean): string {
   switch (block.kind) {
     case "text": return block.content
-    case "thinking": return includeThinking ? block.content : ""
+    case "thinking": return includeThinking ? visibleThinking(block) : ""
     case "userMessage": return block.pending ? "" : joinFields([block.content, block.from?.personWords])
     case "tool": return joinFields([block.presentation.name, block.presentation.summary, block.presentation.detail, block.invocationBody?.content, block.content, block.diff])
     case "agentGroup": return joinFields([block.label, block.description])

@@ -189,6 +189,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   if (replyOwed) replyNudge.visibleReplyRequired();
   const closureMode = resolveAgentLoopClosureMode(handoffRequired, options.completeOnIdle !== undefined, options.inputSource?.prepareWaitForInput !== undefined);
 
+  const park = async (work: boolean, waitSignal: AbortSignal | undefined, recordInterrupt = false): Promise<"continue" | AgentLoopTerminal> =>
+    (await awaitNextLoopInput(work, waitSignal, recordInterrupt)) === "continue" ? "continue" : inputClosedTerminal(signal?.aborted);
   // A turn ended with nothing left to run: queued input wins, then the loop
   // completes, parks, or nudges per the closure mode. While the turn is the
   // person's, it parks for them first: the drains below start a turn for any
@@ -207,11 +209,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       state = loopTransition.waitOpened(state, openWaitFor(runtimeWaitSeconds));
     }
     // Completion incorporates every settled result.
-    if (closureMode === "oneshot" && hasLiveBackgroundWork(options.background?.tasks) && options.inputSource?.prepareWaitForInput) {
-      if ((await awaitNextLoopInput(true, waitSignal)) === "continue") return "continue";
-      return inputClosedTerminal(signal?.aborted);
-    }
     if (closureMode === "oneshot") {
+      if (hasLiveBackgroundWork(options.background?.tasks) && options.inputSource?.prepareWaitForInput) return park(true, waitSignal);
       // A task may have settled between the drain above and the count read;
       // its notification is already enqueued, so re-drain before completing.
       const finalPending = await consumeLoopInput(options.inputSource?.drainPending()); interrupted = interruption();
@@ -221,7 +220,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       const persistable = await Promise.resolve(toolContext.admitPersistentProcess?.()).catch(() => false) === true;
       const notice = persistable ? runEndProcessNotice(options.background?.tasks.processRecords() ?? [], options.providerSessionKey) : undefined;
       if (notice) { await pushUser(notice); return "continue"; }
-      if (options.completeOnIdle?.seal?.(decision ?? finalReplyText(preparation.messages)) === false) return (await awaitNextLoopInput(false, waitSignal)) === "continue" ? "continue" : inputClosedTerminal(signal?.aborted);
+      if (options.completeOnIdle?.seal?.(decision ?? finalReplyText(preparation.messages)) === false) return park(false, waitSignal);
       return { kind: "completed" };
     }
     const reminder = missingHandoffReminder(closureMode, options.inputSource?.prepareWaitForInput !== undefined, hasLiveBackgroundWork(options.background?.tasks), surface.current().tools);
@@ -230,8 +229,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       await pushUser(reminder);
       return "continue";
     }
-    if ((await awaitNextLoopInput(state.wait !== undefined, waitSignal)) === "continue") return "continue";
-    return inputClosedTerminal(signal?.aborted);
+    return park(state.wait !== undefined, waitSignal);
   };
   // An open wait with no awaited work left has nothing to wake it: an
   // interrupt of the agent's own child, for one, ends that work without a
@@ -250,7 +248,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   // or Resume authorizes another model request.
   const parkForPerson = async (afterInterrupt?: "record"): Promise<"continue" | AgentLoopTerminal> => {
     if (!options.inputSource?.prepareWaitForInput) return { kind: "interrupted" };
-    return (await awaitNextLoopInput(false, signal, afterInterrupt === "record")) === "continue" ? "continue" : inputClosedTerminal(signal?.aborted);
+    return park(false, signal, afterInterrupt === "record");
   };
   // One-shot reactive-overflow guard viewed over LoopState: acquiring it is
   // the overflowRecoveryStarted transition; logicalTurnStarted and a served
@@ -347,7 +345,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   if (initialConsumed === "empty" && !restoredWait?.requestOwed) for (const notice of restoreNotices) enqueueRuntimeNotice(notice);
   // A maintenance start parks or completes after its input without a request.
   if (!restoredWait?.requestOwed && initialConsumed === "empty" && (restoredWait || ((initialInput?.kind === "compact" || initialInput?.kind === "hold") && lifecycle?.maintenance))) {
-    const end = await resolveTurnEnd(signal);
+    // A restored wait has no preceding request to own its interrupt signal.
+    const waitingTurn = state.wait ? openTurn() : undefined;
+    const end = await resolveTurnEnd(mergeAbortSignals(signal, waitingTurn?.signal)).finally(() => waitingTurn?.end());
     if (end !== "continue") return end;
   }
   // A run that continues the cut turn with no Resume input, as a child's

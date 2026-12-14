@@ -2,6 +2,7 @@ import { createComponent } from "solid-js"
 import { renderToString } from "solid-js/web"
 
 import type { RuntimeRemoteView } from "../../../../src/protocol/modules/remote.js"
+import type { FrontendMutation } from "../../../../src/protocol/runtime/app-service-types.js"
 import { ClientContext } from "../../app/client-context.js"
 import { fakeClient, fakeClientHost, fakePanelSettings, fakeViewState } from "../../app/client-context-fixture.js"
 import type { RemoteHostCapability, RemoteHostSnapshot } from "../../host.js"
@@ -15,8 +16,8 @@ function remoteFrame(remote: RuntimeRemoteView) {
   return () => view
 }
 
-export function renderRemoteSheet(remote: RuntimeRemoteView, mutable = true): string {
-  const client = fakeClient({ state: remoteFrame(remote), host: fakeClientHost({ capabilities: { canMutate: () => mutable } }) })
+export function renderRemoteSheet(remote: RuntimeRemoteView, mutable: boolean | ((type: FrontendMutation["type"]) => boolean) = true): string {
+  const client = fakeClient({ state: remoteFrame(remote), host: fakeClientHost({ capabilities: { canMutate: typeof mutable === "function" ? mutable : () => mutable } }) })
   return renderToString(() => createComponent(ClientContext.Provider, {
     value: client,
     get children() { return createComponent(RemoteSheet, {}) },

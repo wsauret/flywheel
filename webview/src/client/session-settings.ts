@@ -74,6 +74,9 @@ export interface WorkspaceSettings {
   /** This project's Show build setting, as the connected runtime resolves it. */
   readonly showBuild: boolean
   readonly writeSyntaxTheme: WriteSyntaxThemeId
+  readonly theme?: string
+  readonly compatibleRendering: "auto" | "on" | "off"
+  readonly fontTipDismissed: boolean
   readonly diffColors: "theme" | "standard"
   /** Shared module rows, plus profile rows once a profile is selected. */
   readonly moduleSettings: readonly PanelModuleSetting[]
@@ -186,6 +189,9 @@ export async function readWorkspaceSettings(connection: Pick<RuntimeConnection, 
     showThinking: values.showThinking,
     showBuild: values.showBuild,
     writeSyntaxTheme: values.writeSyntaxTheme,
+    ...(values.theme === undefined ? {} : { theme: values.theme }),
+    compatibleRendering: values.compatibleRendering,
+    fontTipDismissed: values.fontTipDismissed,
     diffColors: values.diffColors,
     moduleSettings,
     forProfile({ id, displayName, availableProfiles }) {

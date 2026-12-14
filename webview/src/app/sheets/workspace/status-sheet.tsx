@@ -1,5 +1,5 @@
 import { Key } from "@solid-primitives/keyed"
-import { createMemo, createResource, createSignal, onCleanup, Show } from "solid-js"
+import { createMemo, createResource, onCleanup, Show, splitProps, untrack, type ComponentProps } from "solid-js"
 import { describeUpdateStatus } from "../../../../../src/protocol/client/runtime/copy/update-status-copy.js"
 
 import { readModuleStatusRows, sameModuleStatusScope, type ModuleStatusScope } from "../../../../../src/protocol/client/modules/module-status.js"
@@ -10,12 +10,14 @@ import type { WebModule } from "../../../web-module.js"
 import { describeFailure } from "../../../client/format/failure-message.js"
 import type { BudgetSummary } from "../../../../../src/protocol/client/host/host-contract.js"
 import type { RuntimeHealth, RuntimeRestartReadiness } from "../../../../../src/protocol/runtime/app-service-types.js"
-import { RESTART_CONFIRMATION, restartReadinessUnknownReason } from "../../../../../src/protocol/client/runtime/copy/service-restart-copy.js"
-import { restartService } from "./service-restart.js"
+import { restartReadinessUnknownReason } from "../../../../../src/protocol/client/runtime/copy/service-restart-copy.js"
+import { requestServiceRestart, serviceRestartStatus } from "./service-restart.js"
 import { runtimeFaultCopy } from "../../../../../src/protocol/client/runtime/copy/runtime-fault-copy.js"
 import { actionKey } from "../../../client/action-key.js"
 import { useClient } from "../../client-context.js"
-import { ModuleRowView, SheetLoading, SheetRow } from "../sheet.js"
+import { SheetRow } from "../sheet.js"
+import { Icon, ICONS } from "../../controls/icons.js"
+import { createSessionReading } from "../../transcript/blocks/agents/session-reading.js"
 import { WorkspaceSurface } from "./workspace-surface.js"
 import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/command-names.js"
 
@@ -30,22 +32,21 @@ export function StatusSheet(props: { readonly docked?: boolean; readonly onClose
   const client = useClient()
   const state = client.state
   const runtime = () => runtimeReading(state().health)
-  const settled = async <T,>(read: Promise<T>): Promise<T | undefined> => read.catch(() => undefined)
   const readRestartReadiness = async (): Promise<RestartReadinessRead> => client.connection.query({ type: "restartReadiness" })
     .then((readiness) => ({ kind: "read" as const, readiness }), (cause: unknown) => ({ kind: "failed" as const, cause: describeFailure(cause) }))
-  const [facts] = createResource(async () => {
-    const sessionId = state().sessionId
-    const [detail, roles, restartReadiness] = await Promise.all([
-      sessionId === undefined ? undefined : settled(client.connection.query({ type: "sessionDetail", sessionId })),
-      sessionId === undefined ? undefined : settled(client.connection.query({ type: "roleSnapshot", sessionIds: [sessionId] })),
-      readRestartReadiness(),
-    ])
-    return { detail: detail?.view ?? undefined, roles: roles?.views[0]?.view ?? undefined, restartReadiness }
-  })
+  const selected = () => state().sessionId
+  const [detail] = createResource(selected, (sessionId) =>
+    client.connection.query({ type: "sessionDetail", sessionId }).then((result) => result.view, () => undefined))
+  const selectedDetail = () => detail()?.id === selected() ? detail() : undefined
+  const assignments = createSessionReading(selected, untrack(() => ({
+    get: state().roleAssignments,
+    subscribe: state().subscribeRoleAssignments,
+  })))
   const statusScope = createMemo<ModuleStatusScope, undefined>(() => ({ sessionId: state().sessionId, profileId: state().authStatus?.auth.profile.id, moduleIds: state().settings?.moduleIds ?? client.modules.map((module) => module.id) }), undefined, { equals: sameModuleStatusScope })
   let generation = 0
   let mounted = true
-  onCleanup(() => { mounted = false; generation += 1 })
+  const question = new AbortController()
+  onCleanup(() => { mounted = false; generation += 1; question.abort() })
   const [queriedRows] = createResource(statusScope, async (scope) => {
     const request = ++generation
     const rows = await readModuleStatusRows(client.modules, scope, (module: WebModule, sessionId) => module.status?.(client.connection, sessionId), (module, error) => {
@@ -63,44 +64,35 @@ export function StatusSheet(props: { readonly docked?: boolean; readonly onClose
     else client.openSurface(action.id)
   }
 
-  // A refusal or a lost request is said on the row until the next try. The
-  // readiness is read again after every try, because the service that
-  // answers then, or its residency, can differ from the one the sheet opened
-  // on; until that read lands the row keeps the last readiness it showed.
-  const [restartFailure, setRestartFailure] = createSignal<string>()
-  const [laterReadiness, setLaterReadiness] = createSignal<RestartReadinessRead>()
-  const restartKey = actionKey("service-restart")
-  const restart = () => restartReading(laterReadiness() ?? facts()?.restartReadiness, client.actions.working(restartKey), restartFailure())
-  const requestRestart = () => {
-    void client.confirm(RESTART_CONFIRMATION).then(async (confirmed) => {
-      if (!confirmed) return
-      setRestartFailure(undefined)
-      await client.actions.run(restartKey, () => restartService(client.connection), (cause) => setRestartFailure(describeFailure(cause)))
-      const readiness = await readRestartReadiness()
-      if (mounted) setLaterReadiness(readiness)
-    })
+  const action = createMemo(() => serviceRestartStatus(client))
+  const [readiness] = createResource(() => !action().working, readRestartReadiness)
+  const restart = createMemo(() => restartReading(readiness(), action()))
+  const updates = () => {
+    const update = state().update
+    return update ? describeUpdateStatus(update.status) : ""
   }
-
-  const copy = (text: string) => {
-    void navigator.clipboard?.writeText(text)
-      .then(() => client.report("info", "Copied."))
-      .catch((cause: unknown) => client.report("warning", `Could not copy: ${describeFailure(cause)}`))
+  const automatic = () => {
+    const policy = state().update?.autoInstall
+    if (!policy) return ""
+    if (policy.forcedOff) return "Automatic updates on, held off for this run"
+    return policy.effective ? "Automatic updates on" : "Automatic updates are off"
   }
 
   const scopedBudget = createMemo(() => {
-    const detailBudget = facts()?.detail?.budget
+    const detailBudget = selectedDetail()?.budget
     return detailBudget === undefined || detailBudget === null ? detailBudget : state().budget
   })
   const spend = createMemo(() => spendReading(scopedBudget()))
   const sessionFacts = () => {
-    const view = facts()?.detail
+    const view = selectedDetail()
     if (!view) return undefined
     const budget = scopedBudget()
     return [
       // A live session has a runner, which waits for input between turns. It
       // is working only while a turn runs, as the session dot shows.
       view.source !== "live" ? "loaded from history" : state().busy ? "working" : "open",
-      "conversation",
+      view.kind,
+      view.row.lifecycleState,
       budget === null || budget === undefined
         ? undefined
         : budget.totalsLoading ? "totals loading" : `${budget.totalTokens.toLocaleString()} tokens`,
@@ -108,7 +100,7 @@ export function StatusSheet(props: { readonly docked?: boolean; readonly onClose
   }
   const sessionFactsBusy = () => scopedBudget()?.totalsLoading === true
   const roleFacts = () => {
-    const roles = facts()?.roles
+    const roles = assignments()
     if (!roles) return undefined
     return Object.entries(roles.assignments).map(([role, assignment]) => `${role}: ${assignment.model}`).join("\n")
   }
@@ -116,51 +108,91 @@ export function StatusSheet(props: { readonly docked?: boolean; readonly onClose
   return (
     <WorkspaceSurface title={KERNEL_COMMAND_NAMES.status} docked={props.docked} onClose={props.onClose ?? client.closeSheet}
       tools={<Show when={props.onBack}>{back => <button class="ghost-text" onClick={() => back()()}>Back to Settings</button>}</Show>}>
-      <Show when={!facts.loading} fallback={<SheetLoading />}>
         <div class="sheet-section">This chat</div>
         <Show when={state().sessionId} fallback={<SheetRow label="No chat selected" />}>
           {(sessionId) => (
-            <SheetRow label="Session" detail={sessionFacts()} value={sessionId().slice(0, 8)} detailBusy={sessionFactsBusy()} onClick={() => copy(sessionId())} />
+            <StatusRow label="Session" detail={sessionFacts()} value={sessionId().slice(0, 8)} detailBusy={sessionFactsBusy()} copy={sessionId()} />
           )}
         </Show>
-        <Show when={state().settings?.seatModel}>{(model) => <SheetRow label="Model" value={model()} onClick={() => client.openSheet("model")} />}</Show>
-        <Show when={roleFacts()}>{(roles) => <SheetRow label="Roles" detail={roles()} onClick={() => client.openSheet("models")} />}</Show>
-        <Show when={spend()}>
-          {(reading) => <SheetRow label="Spend" value={reading().value} detail={reading().detail} valueBusy={reading().busy} />}
+        <Show when={state().settings?.seatModel}>{(model) => <StatusRow label="Model" value={model()} onClick={() => client.openSheet("model")} />}</Show>
+        <Show when={roleFacts()}>{(roles) => <StatusRow label="Roles" detail={roles()} onClick={() => client.openSheet("models")} />}</Show>
+        <Show when={scopedBudget()}>
+          {(budget) => <StatusRow label="Context" value={contextReading(budget())} valueBusy={budget().totalsLoading} />}
         </Show>
-        <Show when={state().executionCwd}>{(cwd) => <SheetRow label="Working directory" detail={cwd()} onClick={() => copy(cwd())} />}</Show>
+        <Show when={spend()}>
+          {(reading) => <StatusRow label="Spend" value={reading().value} detail={reading().detail} valueBusy={reading().busy} />}
+        </Show>
+        <Show when={state().executionCwd}>{(cwd) => <StatusRow label="Working directory" detail={cwd()} />}</Show>
 
         <div class="sheet-section">Project</div>
-        <SheetRow label="Sessions" value={`${state().sessions.filter((session) => session.active).length} open · ${state().sessions.length} total`} onClick={() => client.openSheet("sessions")} />
-        <Show when={state().projectRoot}>{(root) => <SheetRow label="Project root" detail={root()} onClick={() => copy(root())} />}</Show>
-        <Key each={rows()} by="id">{(row) => <ModuleRowView row={row()} onAction={runAction} />}</Key>
+        <StatusRow label="Sessions" value={`${state().sessions.filter((session) => session.active).length} open · ${state().sessions.length} total`} onClick={() => client.openSheet("sessions")} />
+        <Show when={state().projectRoot}>{(root) => <StatusRow label="Project root" detail={root()} />}</Show>
+        <Key each={rows()} by="id">{(row) => (
+          <StatusRow label={row().label} value={row().value} detail={row().hint} tone={row().tone === "warning" ? "warn" : undefined}
+            onClick={row().action && (() => { const current = row().action; if (current) runAction(current) })} />
+        )}</Key>
 
         <div class="sheet-section">Application</div>
-        {/* Updates and Restart are always there, each one control. Their
-            value and lines are there, empty, before the update view and the
-            readiness arrive, so neither those nor a change of restart state
-            moves the rows or the rows below. */}
-        <SheetRow
+        {/* Reserve both readings before the update and readiness arrive. */}
+        <StatusRow
           label="Updates"
-          value={<>{state().update === undefined ? "" : describeUpdateStatus(state().update?.status)}</>}
-          detail={<span class="sheet-row-auto-update">{state().update === undefined ? "" : state().update?.autoInstall.effective ? "Automatic updates on" : "Automatic updates are off"}</span>}
+          value={updates()}
+          detail={automatic()}
+          detailClass="sheet-row-auto-update"
           onClick={() => client.openSheet("settings")}
         />
-        <SheetRow
+        <StatusRow
           label="Restart"
-          detail={<span class={restart().tone === "warn" ? "sheet-row-restart tone-warn" : "sheet-row-restart"}>{restart().detail}</span>}
+          detail={restart().detail}
+          detailClass={restart().tone === "warn" ? "sheet-row-restart tone-warn" : "sheet-row-restart"}
           disabled={restart().disabled}
           working={restart().working}
-          onClick={() => { if (!restart().working) requestRestart() }}
+          onClick={() => requestServiceRestart(client, question.signal)}
         />
         {/* One version: the runtime serves this client and refuses any other build. */}
-        <Show when={state().runtimeVersion}>{(version) => <SheetRow label="Version" value={`Flywheel ${version()}`} />}</Show>
-        <SheetRow label="Runtime" value={runtime().value} detail={runtime().detail} tone={runtime().tone} working={client.actions.working(actionKey("reconnect"))} disabled={!runtime().reconnect} onClick={() => { if (runtime().reconnect) client.actions.reconnect() }} />
+        <Show when={state().runtimeVersion}>{(version) => <StatusRow label="Version" value={`Flywheel ${version()}`} />}</Show>
+        <StatusRow label="Runtime" value={runtime().value} detail={runtime().detail} tone={runtime().tone} working={client.actions.working(actionKey("reconnect"))} disabled={!runtime().reconnect} onClick={() => { if (runtime().reconnect) client.actions.reconnect() }} />
         <Show when={state().sessionId}>
-          {(sessionId) => <SheetRow label="Debug" detail={`flywheel events search --session ${sessionId()} --errors`} onClick={() => copy(`flywheel events search --session ${sessionId()} --errors`)} />}
+          {(sessionId) => <StatusRow label="Debug" detail={`flywheel events search --session ${sessionId()} --errors`} />}
         </Show>
-      </Show>
     </WorkspaceSurface>
+  )
+}
+
+type StatusRowProps = Omit<ComponentProps<typeof SheetRow>, "label" | "value" | "detail"> & {
+  readonly label: string
+  readonly value?: string
+  readonly detail?: string
+  readonly detailClass?: string
+  readonly copy?: string
+}
+
+/** Keep Copy outside the row button so it never invokes the row's action. */
+function StatusRow(props: StatusRowProps) {
+  const client = useClient()
+  const [reading, row] = splitProps(props, ["value", "detail", "detailClass", "copy", "onClick"])
+  const text = () => reading.copy ?? [reading.value, reading.detail].filter(Boolean).join(" · ")
+  const copy = async () => {
+    const write = client.host.capabilities.writeClipboardText
+    if (!write) return client.report("warning", "Clipboard access is not available.")
+    try {
+      await write(text())
+      client.report("info", "Copied.")
+    } catch (cause) {
+      client.report("warning", `Could not copy: ${describeFailure(cause)}`)
+    }
+  }
+  return (
+    <div class="status-reading">
+      <SheetRow {...row}
+        value={reading.value === undefined ? undefined : <span>{reading.value}</span>}
+        detail={reading.detailClass ? <span class={reading.detailClass}>{reading.detail}</span> : reading.detail}
+        onClick={reading.onClick ?? copy}
+      />
+      <button type="button" class="ghost" aria-label={`Copy ${props.label}`} title={`Copy ${props.label}`} disabled={!reading.value && !reading.detail} onClick={copy}>
+        <Icon path={ICONS.copy} size={15} />
+      </button>
+    </div>
   )
 }
 
@@ -205,19 +237,26 @@ interface RestartReading {
   readonly disabled: boolean
 }
 
-function restartReading(read: RestartReadinessRead | undefined, working: boolean, failure: string | undefined): RestartReading {
-  if (working) return { detail: "Restarting. This client reconnects on its own.", working: true, disabled: false }
+function restartReading(read: RestartReadinessRead | undefined, { working, notice }: ReturnType<typeof serviceRestartStatus>): RestartReading {
+  if (working) return { detail: notice?.kind === "restarting" ? notice.message : "Checking restart readiness…", working: true, disabled: true }
   if (read?.kind === "failed") return { detail: restartReadinessUnknownReason(read.cause), working: false, disabled: true }
   if (read?.readiness.kind === "unavailable") return { detail: read.readiness.reason, working: false, disabled: true }
-  if (failure !== undefined) return { detail: `Could not restart: ${failure}`, tone: "warn", working: false, disabled: false }
+  if (notice?.kind === "failed") return { detail: `Could not restart: ${notice.reason}`, tone: "warn", working: false, disabled: false }
+  if (!read) return { detail: "Checking restart readiness…", working: false, disabled: true }
   return { detail: "Restarts the background service. Every client reconnects on its own.", working: false, disabled: false }
+}
+
+function contextReading(budget: BudgetSummary): string {
+  if (budget.totalsLoading) return "totals loading"
+  if (!budget.contextPromptTokens) return "no usage yet"
+  return `${budget.contextPromptTokens.toLocaleString()} prompt tokens · ${Math.min(100, Math.round(budget.contextPercent))}% of the context window`
 }
 
 function spendReading(budget: BudgetSummary | null | undefined): { readonly value: string; readonly detail?: string; readonly busy?: true } | undefined {
   if (budget === null || budget === undefined) return undefined
   if (budget.totalsLoading) return { value: "totals loading", busy: true }
   return {
-    value: `${budget.totalTokens.toLocaleString()} tokens · ${budget.priceUnavailable ? "price unavailable" : budget.cost === 0 ? "no usage" : `$${budget.cost.toFixed(2)}`}`,
-    detail: `${Math.round(budget.contextPercent)}% of the context window in use${budget.priceUnavailable ? " · Cost total is incomplete" : budget.billedCost > 0 ? ` · $${budget.billedCost.toFixed(2)} billed, the rest covered by a subscription` : ""}`,
+    value: `${budget.totalTokens.toLocaleString()} tokens · ${budget.totalTokens === 0 && !budget.priceUnavailable ? "no usage" : `$${budget.cost.toFixed(2)}`}${budget.priceUnavailable ? " known · price unavailable" : ""}`,
+    detail: budget.billedCost > 0 ? `$${budget.billedCost.toFixed(2)} billed${budget.cost > budget.billedCost ? ", the rest covered by a subscription" : ""}` : undefined,
   }
 }

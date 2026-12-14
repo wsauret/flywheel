@@ -3,6 +3,7 @@ import { capabilityPreset } from "../../../../../src/protocol/client/capabilitie
 import type { FrontendMutation } from "../../../../../src/protocol/runtime/app-service-types.js"
 import type { RuntimeModulesView } from "../../../../../src/protocol/runtime/module-protocol-types.js"
 import { MODULE_IDS } from "../../../../../src/protocol/runtime/module-ids.js"
+import { mixedPanelSettings } from "../../../../test-support/mixed-panel-settings.js"
 import type { PanelSettings } from "../../../client/session-settings.js"
 import type { GitAiAttributionStatus } from "../../../../../src/protocol/git/git-ai-attribution-protocol-types.js"
 import type { ConfirmRequest } from "../../client-context.js"
@@ -44,7 +45,7 @@ export function mountCapabilityPreset(sheet: "settings" | "capabilities") {
     const expandedModuleIds = MODULE_IDS.slice(0, 2)
     let current: RuntimeModulesView = {
       capabilities: initialModuleIds, moduleIds: initialModuleIds, descriptorIdentity: "before",
-      modules: expandedModuleIds.map((id, index) => ({ id, installed: true, effective: index === 0, dependencies: [] })),
+      modules: mixedPanelSettings().capabilities.modules.filter(row => row.setting?.control === "workflow-mode").map(row => ({ ...row, effective: false })),
       warnings: [], requireWorkflowConfirmation: false, workflowsMode: "off",
       persistentProcesses: { persisted: false, effective: false, forcedByCli: false },
     }
@@ -52,7 +53,7 @@ export function mountCapabilityPreset(sheet: "settings" | "capabilities") {
       capabilities: current, moduleIds: initialModuleIds, capabilitiesOn: 1, capabilitiesTotal: 2, capabilityPreset: "custom",
       workflowMode: "off", persistentProcesses: current.persistentProcesses, moduleSettings: [],
       compactionThreshold: 50_000, idleCompaction: true, shellWriteGuard: true, autoDeleteSessionDays: 0, webSearchProvider: "chatgpt",
-      showThinking: true, showBuild: false, writeSyntaxTheme: "nord", diffColors: "theme",
+      showThinking: true, showBuild: false, writeSyntaxTheme: "nord", diffColors: "theme", compatibleRendering: "auto", fontTipDismissed: false,
       profileId: "default", providerSettings: [], gitAiAttribution: false, allowTrainingRoutes: false, problems: [],
       profile: { displayName: "Default", count: 1 }, configProblems: [],
       seatSlot: { kind: "role", roleId: "chat" }, seatEfforts: [],
@@ -79,6 +80,9 @@ export function mountCapabilityPreset(sheet: "settings" | "capabilities") {
         "settings.set_modules": () => result,
         "settings.set_module": () => result,
         "settings.set_workflow_mode": () => result,
+        "config.reset": () => ({ kind: "committed", revision: mutations.length }),
+        "settings.set_persistent_processes": () => result,
+        "settings.set_update_auto_install": () => result,
         "config.mutate": () => (result.ok ? { kind: "committed", revision: mutations.length } : { kind: "stale", message: "The configuration changed before this update. Try again." }),
       },
     })
@@ -92,8 +96,10 @@ export function mountCapabilityPreset(sheet: "settings" | "capabilities") {
       }
       return { ...before, workflowMode, compactionThreshold, autoDeleteSessionDays }
     }
+    const update = { revision: 1, autoInstall: { persisted: true, effective: true, forcedOff: false }, status: { kind: "idle" } } as const
+    const [updateStatus, publishUpdateStatus] = createSignal<typeof update | undefined>(update)
     const actions = createClientActions({
-      session: fakeRuntimeSession({ get settings() { return settings }, refreshSettings: async () => { settings = written(settings) } }),
+      session: fakeRuntimeSession({ get update() { return updateStatus() }, get settings() { return settings }, refreshSettings: async () => { settings = written(settings) } }),
       connection,
       capabilities: {},
       report: (_severity, message) => { reports.push(message) },
@@ -106,11 +112,17 @@ export function mountCapabilityPreset(sheet: "settings" | "capabilities") {
       dialog?.dispose()
       dialog = undefined
     }
-    const idle = fakeViewState()
+    const idle = fakeViewState({
+      authStatus: { snapshotPosition: 1, auth: {
+        providers: [], warnings: [],
+        profile: { id: "default", displayName: "Default", source: "default", availableProfiles: [{ id: "default", displayName: "Default" }] },
+        subscriptionSpendConsent: { kind: "available", profileId: "default", usageGeneration: 0, authorityIncarnation: "test-authority", authorityRevision: 0, accounts: [] },
+      } },
+    })
     const client = fakeClient({
       // The rows keep what they read at mount, as they do until the
       // runtime's next settings arrive.
-      state: () => ({ ...idle, settings: shown(), gitAiAttribution: gitAiAttribution() }),
+      state: () => ({ ...idle, update: updateStatus(), settings: shown(), gitAiAttribution: gitAiAttribution() }),
       actions,
       confirm(request: ConfirmRequest) {
         confirmations.push(request)
@@ -190,10 +202,11 @@ export function mountCapabilityPreset(sheet: "settings" | "capabilities") {
         onKeyDown({ key: end === "enter" ? "Enter" : "Escape", preventDefault() {}, stopPropagation() {} })
         onBlur({})
       },
-      /** Delivers settings as the session's next settings read does. */
-      publishSettings(change: Partial<PanelSettings>) {
+      setUpdateReady(ready: boolean) { publishUpdateStatus(ready ? update : undefined) },
+      /** A session publication can precede the next painted frame. */
+      publishSettings(change: Partial<PanelSettings>, paint = true) {
         settings = { ...settings, ...change }
-        setShown({ ...shown(), ...change })
+        if (paint) setShown({ ...shown(), ...change })
       },
       search,
       /** Delivers the Git AI attribution status as its workspace patch does. */
@@ -206,6 +219,7 @@ export function mountCapabilityPreset(sheet: "settings" | "capabilities") {
         setShown({ ...shown(), ...patch })
       },
       heading: (title: string) => nodes(root).find((node) => node.properties.class === "sheet-section" && textContent(node) === title),
+      rowLabels: () => nodes(root).filter(node => String(node.properties.class).split(" ").includes("sheet-row-label")).map(textContent),
       headings: () => nodes(root).filter((node) => node.properties.class === "sheet-section").map(textContent),
       switchNode: (label: string) => nodes(root).find((node) => node.properties.role === "switch" && node.properties["aria-label"] === label),
       switches: () => nodes(root).filter((node) => node.properties.role === "switch").map((node) => ({ label: node.properties["aria-label"], on: node.properties["aria-checked"] === true, disabled: node.properties.disabled === true })),

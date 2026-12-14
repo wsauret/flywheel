@@ -24,8 +24,15 @@
   border: 1px solid var(--fw-input-border);
   border-radius: var(--fw-radius);
   font: inherit;
+  font-size: var(--fw-text-field);
 }
 .find-bar input:focus { outline: none; border-color: var(--fw-focus); }
+.find-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--fw-s1);
+  padding: 0 var(--fw-s3) var(--fw-s1);
+}
 .find-scope { display: inline-flex; border: 1px solid var(--fw-hairline); border-radius: var(--fw-radius); overflow: hidden; }
 .find-scope button {
   padding: 2px var(--fw-s2);
@@ -36,7 +43,19 @@
   cursor: pointer;
 }
 .find-scope button.on { color: var(--fw-fg); background: var(--fw-bg-raised-strong); }
-.find-count { font-size: var(--fw-text-xs); white-space: nowrap; min-width: 6ch; text-align: right; }
+.find-scope button:hover { color: var(--fw-fg); }
+.find-scope button:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: -2px; }
+.find-scope button:active { background: var(--fw-list-hover); }
+.find-count { font-size: var(--fw-text-xs); white-space: nowrap; min-width: 6ch; text-align: right; font-variant-numeric: tabular-nums; }
+.find-source { white-space: pre-wrap; overflow-wrap: anywhere; padding: var(--fw-s2); background: var(--fw-bg-raised); }
+.find-source mark { background-color: var(--fw-selection-bg); color: var(--fw-selection-fg); }
+::highlight(flywheel-find) { background-color: var(--fw-selection-bg); color: var(--fw-selection-fg); }
+@media (pointer: coarse) {
+  .find-bar { gap: var(--fw-s1); }
+  .find-bar > svg { display: none; }
+  .find-bar button, .find-scope button { min-width: 40px; min-height: 40px; }
+  .find-bar input { height: 40px; }
+}
 .find-hits {
   position: absolute;
   left: 0;

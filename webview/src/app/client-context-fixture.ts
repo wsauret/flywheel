@@ -60,6 +60,7 @@ export function fakePanelSettings(fields: Partial<PanelSettings> = {}): PanelSet
     workflowMode: capabilities.workflowsMode, persistentProcesses: capabilities.persistentProcesses, moduleSettings: [],
     compactionThreshold: 50_000, idleCompaction: true, shellWriteGuard: true, autoDeleteSessionDays: 0, webSearchProvider: "chatgpt",
     showThinking: true, showBuild: false, writeSyntaxTheme: "nord", diffColors: "theme",
+    compatibleRendering: "auto", fontTipDismissed: false,
     profileId: "default", providerSettings: [], gitAiAttribution: false, allowTrainingRoutes: false, problems: [],
     profile: { displayName: "Default", count: 1 }, configProblems: [],
     seatSlot: { kind: "role", roleId: "chat" }, seatEfforts: [],
@@ -93,6 +94,7 @@ export function fakeClient(members: Partial<ClientContextValue> = {}): ClientCon
   const view = fakeViewState()
   const client: ClientContextValue = {
     signal: new AbortController().signal,
+    exit: noop,
     host: fakeClientHost(),
     connection,
     actions: fakeClientActions({}, session, connection),
@@ -108,6 +110,7 @@ export function fakeClient(members: Partial<ClientContextValue> = {}): ClientCon
     insertText: noop,
     recallLocal: noop,
     openFind: noop,
+    openLocalSheet: noop,
     openMentions: noop,
     pickFiles: noop,
     openSurface: (id, opening) => client.surface(id)?.open(opening),

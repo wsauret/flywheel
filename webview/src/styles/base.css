@@ -265,5 +265,6 @@ textarea:focus-visible,
    The selector outranks a component's own field size, so no component can set
    a field small enough for iOS to zoom the page. */
 @media (pointer: coarse) {
+  :is(.toolbar-update, .intro-release) > .ghost { width: 44px; height: 44px; }
   .client :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea) { font-size: var(--fw-text-field); }
 }

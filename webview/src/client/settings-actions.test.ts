@@ -10,7 +10,7 @@ import { fakeConnection } from "../test-support/session-connection-fixture.js"
 import { fakeRuntimeSession } from "../app/client-context-fixture.js"
 import type { PanelModuleSetting, PanelSettings } from "./session-settings.js"
 import { applyInlineSetting, parseProviderSetting, validCompactionThreshold } from "./settings-actions.js"
-import { recordedDispatch, runtimeDispatch } from "../../../tests/helpers/runtime-dispatch.js"
+import { recordedDispatch, runtimeDispatch, runtimeQuery } from "../../../tests/helpers/runtime-dispatch.js"
 
 /** The settings sheet edits values as text, so what the runtime receives is
  *  decided here: a typo must be refused with a reason, and an accepted draft
@@ -30,6 +30,8 @@ describe("parseProviderSetting", () => {
     assert.ok("problem" in parseProviderSetting("1000001", creditCap))
     assert.ok("problem" in parseProviderSetting("12.5", creditCap))
     assert.ok("problem" in parseProviderSetting("lots", creditCap))
+    assert.ok("problem" in parseProviderSetting("", creditCap))
+    assert.ok("problem" in parseProviderSetting("1e3", creditCap))
   })
 })
 
@@ -44,7 +46,7 @@ describe("validCompactionThreshold", () => {
 
 const nordSettings: PanelSettings = {
   capabilities: {
-    capabilities: ["web"], moduleIds: ["web"], descriptorIdentity: "one", modules: [], warnings: [], requireWorkflowConfirmation: false, workflowsMode: "ask",
+    capabilities: ["web"], moduleIds: ["web"], descriptorIdentity: "one", modules: [{ id: "workflows", installed: true, effective: false, dependencies: [], setting: { control: "workflow-mode", topic: "Agents & workflows", label: "Workflows", description: "Run workflows" } }], warnings: [], requireWorkflowConfirmation: false, workflowsMode: "ask",
     persistentProcesses: { effective: false, persisted: false, forcedByCli: false },
   },
   moduleIds: [], capabilitiesOn: 0,
@@ -61,6 +63,8 @@ const nordSettings: PanelSettings = {
   showBuild: false,
   writeSyntaxTheme: "nord",
   diffColors: "theme",
+  compatibleRendering: "auto",
+  fontTipDismissed: false,
   profileId: "default",
   providerSettings: [],
   gitAiAttribution: false,
@@ -86,6 +90,16 @@ test("a refused capability write reports the runtime's reason", async () => {
     { type: "settings.set_workflow_mode", expected: "ask", mode: "on" },
     { type: "settings.set_workflow_mode", expected: "ask", mode: "off" },
   ])
+})
+
+test("an effort that disappears before the write reports why nothing changed", async () => {
+  const connection: RuntimeConnection = {
+    ...fakeConnection([]),
+    query: runtimeQuery({ effortOptions: async () => [], modelAssignments: async () => [] }),
+  }
+  const outcome = await applyInlineSetting(connection, { kind: "set-effort", effort: "high" }, { ...nordSettings, seatModel: "one" }, undefined)
+  assert.equal(outcome.kind, "notice")
+  assert.match(outcome.message, /effort.*no longer available/i)
 })
 
 test("an overridden runtime policy still writes its stored setting and says the change waits for the next run", async () => {
@@ -135,9 +149,10 @@ function settingsActionsFixture(
   let settings = initial
   let refreshes = 0
   const answer = async () => result
-  const dispatch = recordedDispatch((mutation) => { mutations.push(mutation) }, runtimeDispatch({ "config.mutate": answer, "config.reset": answer }))
+  const dispatch = recordedDispatch((mutation) => { mutations.push(mutation) }, runtimeDispatch({ "config.mutate": answer, "config.reset": answer, "settings.set_modules": async () => ({ ok: true }), "settings.set_update_auto_install": async () => ({ ok: true }), "settings.set_persistent_processes": async () => ({ ok: true }) }))
   const connection: RuntimeConnection = { ...fakeConnection([]), dispatch }
   const session = fakeRuntimeSession({
+    update: { revision: 1, autoInstall: { persisted: false, forcedOff: false, effective: false }, status: { kind: "idle" } },
     get settings() {
       return settings
     },
@@ -309,10 +324,31 @@ describe("Write syntax settings actions", () => {
       { ...nordSettings, writeSyntaxTheme: "vesper" },
     )
 
-    assert.deepEqual(await fixture.actions.applySetting({ kind: "reset-defaults" }), { kind: "applied" })
-    assert.deepEqual(fixture.mutations, [{ type: "config.reset", profileId: "default" }])
+    assert.deepEqual(await fixture.actions.applySetting({ kind: "reset-defaults", profileId: "default" }), { kind: "applied" })
+    assert.deepEqual(fixture.mutations, [
+      { type: "config.reset", profileId: "default" },
+      { type: "settings.set_modules", preset: "full", expected: { moduleIds: ["web"], descriptorIdentity: "one", requireWorkflowConfirmation: false } },
+      { type: "settings.set_persistent_processes", expected: false, enabled: false },
+      { type: "settings.set_update_auto_install", expected: false, value: true },
+    ])
     assert.equal(fixture.settings().writeSyntaxTheme, "nord")
     assert.equal(fixture.refreshes(), 1)
+  })
+
+  test("reset stops after a refused configuration write and reports partial policy failures after a commit", async () => {
+    const refused = settingsActionsFixture({ kind: "write-not-applied", message: "The configuration could not be saved." })
+    await refused.actions.applySetting({ kind: "reset-defaults", profileId: "default" })
+    assert.deepEqual(refused.mutations, [{ type: "config.reset", profileId: "default" }])
+    assert.match(refused.reports[0]?.message ?? "", /could not be saved/)
+
+    const dispatch = runtimeDispatch({
+      "config.reset": async () => ({ kind: "committed", revision: 2 }),
+      "settings.set_modules": async () => ({ ok: false, error: "Selection changed" }),
+      "settings.set_persistent_processes": async () => ({ ok: true }),
+      "settings.set_update_auto_install": async () => { throw new Error("Update policy changed") },
+    })
+    const outcome = await applyInlineSetting({ ...fakeConnection([]), dispatch }, { kind: "reset-defaults", profileId: "default" }, nordSettings, { persisted: false, forcedOff: false, effective: false })
+    assert.deepEqual(outcome, { kind: "notice", severity: "warning", message: "Reset partially completed: Capabilities preset: Selection changed; Automatic updates: Update policy changed" })
   })
 })
 

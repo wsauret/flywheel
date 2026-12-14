@@ -24,12 +24,18 @@ const launcher = createLauncherScope({ spawnOwned: async () => { throw new Error
 const directories = { accountHome: "/account", userDataRoot: "/account/.flywheel" }
 
 describe("font command config mutation", () => {
+  it("reports usage for unknown font actions", async () => {
+    const showToast = mock(() => {})
+    await handleFontCommand({ directories, launcher, runtimeConfig: config(false, { dispatch: runtimeDispatch({}) }), showToast }, "nope")
+    expect(showToast).toHaveBeenCalledWith({ message: "Usage: /font status|install|dismiss|reset", variant: "warning" })
+  })
+
   it("uses the projected value as CAS and reports success after publication", async () => {
     const dispatch = mock(async () => ({ kind: "committed", revision: 5 } as const))
     const showToast = mock(() => {})
     const published = Promise.withResolvers<boolean>()
 
-    const done = handleFontCommand({ directories, launcher, runtimeConfig: config(false, configDispatch(dispatch), () => published.promise), showToast }, "dismiss")
+    const done = handleFontCommand({ directories, launcher, runtimeConfig: config(false, configDispatch(dispatch), () => published.promise), showToast }, "DisMiss")
     await Bun.sleep(0)
 
     expect(dispatch).toHaveBeenCalledWith({

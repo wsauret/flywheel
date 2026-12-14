@@ -366,7 +366,9 @@
 .connection-fault { color: var(--fw-error); }
 .connection-success { color: var(--fw-success); }
 .connection-warning { color: var(--fw-warning); }
-.connection-update { color: var(--fw-warning); cursor: pointer; }
+.toolbar:has(.toolbar-update) { flex-wrap: wrap; }
+.toolbar-update { display: inline-flex; align-items: center; max-width: 100%; }
+.connection-update { flex-shrink: 1; color: var(--fw-warning); cursor: pointer; overflow-wrap: anywhere; }
 /* The runtime's notice: a row under the toolbar that wraps at any width. */
 .runtime-fault {
   margin: 0;

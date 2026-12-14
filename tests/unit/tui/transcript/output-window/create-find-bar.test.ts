@@ -156,4 +156,26 @@ describe("createFindBar", () => {
     expect(h.requests.map((request) => request.fromBlockIndex)).toEqual([0, 5, 6, 0])
     h.dispose()
   })
+
+  it.each([true, false])("retains output during the first scan only if it succeeds (success: %s)", async success => {
+    const initial = Promise.withResolvers<TranscriptFindResult>()
+    const h = harness(request => request.fromBlockIndex === 0 ? initial.promise : result([match(1)], 1, 2))
+    try {
+      await h.seed()
+      h.bar.open()
+      h.type("x")
+      await settle()
+      h.stream("x")
+      await settle()
+      if (success) initial.resolve(result([], 1, 2))
+      else initial.reject(new Error("worker failed"))
+      await settle()
+      await settle()
+      expect(h.requests.map(request => request.fromBlockIndex)).toEqual(success ? [0, 1] : [0])
+      h.stream("x")
+      await settle()
+      expect(h.requests).toHaveLength(success ? 3 : 1)
+      expect(h.reports).toEqual(success ? [] : ["Find failed: worker failed"])
+    } finally { h.dispose() }
+  })
 })

@@ -4,7 +4,7 @@ import { createRoot, createSignal } from "solid-js"
 import { createComponent } from "solid-js/web"
 import { TabsBar } from "../../../../../src/tui/components/chrome/tabs-bar.js"
 import { TickPoolProvider } from "../../../../../src/tui/context/tick-pool-context.js"
-import flywheelTheme from "../../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
+import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
 import { createTerminalPresence, INPUT_PRESENCE_MS } from "../../../../../src/tui/hooks/foreground/create-terminal-presence.js"
 import { fakeLanes } from "../../../../helpers/fake-lanes.js"

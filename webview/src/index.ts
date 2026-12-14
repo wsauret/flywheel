@@ -12,10 +12,9 @@ import { installTouchActivation } from "./client/input/touch-activation.js"
 import type { ClientCommand } from "../../src/protocol/client/host/host-contract.js"
 import type { CaptureSurfaceOpener } from "../../src/protocol/client/commands/surface-presentation.js"
 import type { ClientHandle, ClientHost } from "./host.js"
-import type { ComposerHandle } from "./app/composer/composer.js"
-import { checkpointOutbox, type InputReloadCheckpoint, type InputReloadStorage } from "./client/input/input-reload-checkpoint.js"
+import { checkpointOutbox, type ComposerCheckpointSource, type InputReloadCheckpoint, type InputReloadStorage } from "./client/input/input-reload-checkpoint.js"
 import { browserInputReloadStorage } from "./client/input/input-reload-storage.js"
-import { createInputReload } from "./client/input/input-reload.js"
+import { createInputReload, NewChatInputPending } from "./client/input/input-reload.js"
 import { createInputAdmission, createInputFocus } from "./client/input/input-reload-dom.js"
 import { prepareDocumentReplacement } from "./client/input/prepare-document-replacement.js"
 
@@ -30,9 +29,46 @@ export function mountClient(root: HTMLElement, host: ClientHost): ClientHandle {
   let mounted: MountedClient | undefined
   let disposed = false
   const commands: ClientCommand[] = []
+  const exit = (checkpoint: InputReloadCheckpoint): void => {
+    mounted?.dispose()
+    const stage = document.createElement("main")
+    stage.className = "client stage stage-starting"
+    const button = document.createElement("button")
+    button.className = "primary"
+    button.textContent = "Reopen Flywheel"
+    const reopen = () => {
+      mounted?.dispose()
+      // The host's opening address was a one-time request. Resume the
+      // session the person left, not the one the original link named.
+      mounted = mountLoadedClient(root, { ...host, initialSessionId: undefined, initialAttention: undefined }, scope, storage, checkpoint, exit)
+    }
+    button.addEventListener("click", reopen)
+    stage.append(button)
+    root.replaceChildren(stage)
+    mounted = {
+      savePlace() {},
+      command(command) {
+        // Background liveness checks must not undo Exit. A host action
+        // such as opening a notification is an explicit request to return.
+        if (command.type === "ensureConnected") return
+        reopen()
+        mounted?.command(command)
+      },
+      dispose() {
+        button.removeEventListener("click", reopen)
+        root.replaceChildren()
+      },
+    }
+    host.onSummary?.({
+      ready: false, health: { kind: "healthy" }, busy: false, activity: undefined, budget: undefined,
+      sessionId: undefined, rootSessionId: undefined, sessionTitle: undefined, executionCwd: undefined,
+      hasUsableProvider: false, providers: [],
+    })
+    button.focus()
+  }
   void storage.load().then((bytes) => {
     if (disposed) return
-    mounted = mountLoadedClient(root, host, scope, storage, bytes)
+    mounted = mountLoadedClient(root, host, scope, storage, bytes, exit)
     for (const command of commands.splice(0)) mounted.command(command)
   }, () => {
     if (!disposed) root.textContent = "Flywheel could not restore this client's saved input. The saved data was kept. Reload this page to try again."
@@ -45,8 +81,18 @@ export function mountClient(root: HTMLElement, host: ClientHost): ClientHandle {
   }
   addEventListener("pagehide", onPageHide)
   const handle: ClientHandle = {
-    command(command) { if (mounted) mounted.command(command); else commands.push(command) },
-    dispose() { disposed = true; removeEventListener("pagehide", onPageHide); mounted?.dispose() },
+    command(command) {
+      if (disposed) return
+      if (mounted) mounted.command(command)
+      else commands.push(command)
+    },
+    dispose() {
+      disposed = true
+      removeEventListener("pagehide", onPageHide)
+      mounted?.dispose()
+      mounted = undefined
+      commands.length = 0
+    },
   }
   return handle
 }
@@ -55,7 +101,7 @@ interface MountedClient extends ClientHandle {
   savePlace(): void
 }
 
-function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => string, storage: InputReloadStorage, checkpoint: InputReloadCheckpoint | undefined): MountedClient {
+function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => string, storage: InputReloadStorage, checkpoint: InputReloadCheckpoint | undefined, exit: (saved: InputReloadCheckpoint) => void): MountedClient {
   const diagnostic = host.onDiagnostic ?? (() => {})
   // Initial admission needs only the mounting contract. Replacement negotiates
   // its newer vocabulary separately and keeps version-1 input owners alive.
@@ -74,7 +120,7 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
   const admission = createInputAdmission(root)
   const focus = createInputFocus(root, checkpoint?.focus)
   const replacementLifetime = new AbortController()
-  let composer: ComposerHandle | undefined
+  let composer: ComposerCheckpointSource | undefined
   let pendingComposer = checkpoint?.composer
   const hadCheckpoint = checkpoint !== undefined
   const replacement = host.capabilities.replacement ?? {
@@ -99,9 +145,11 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
     prepare: replacement.prepare,
     settled: async () => { await composer?.settled(); await admission.settled() },
     capture: () => {
+      if (session.hasNewChatInput) throw new NewChatInputPending()
       const outbox = session.unsent()
       return {
         version: 1, scope: scope(),
+        places: session.places.ids(),
         composer: composer?.capture() ?? pendingComposer,
         reading: readingPlace.capture(shownSession()),
         focus: focus.capture(),
@@ -123,6 +171,7 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
   const stopTouchActivation = installTouchActivation(root)
   const session = createRuntimeSession({
     initialNewChat: host.initialSessionId === undefined && checkpoint?.composer !== undefined && checkpoint.composer.sessionId === undefined,
+    initialPlaces: checkpoint?.places ?? [],
     connection,
     unsent: checkpoint === undefined ? [] : checkpointOutbox(checkpoint),
     onDiagnostic: diagnostic,
@@ -194,6 +243,7 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
   }
   const unmount = render(() => App({
     host,
+    exit: () => { void reload.replace(exit) },
     modules: WEB_MODULES,
     session,
     connection,

@@ -11,7 +11,7 @@ import { fakeRuntimeConnection, type FakeConnectionScript } from "./runtime-conn
 import { statusView } from "../../../tests/helpers/runtime-views.js"
 import type { ClientContextValue } from "../app/client-context.js"
 import { ClientContext } from "../app/client-context.js"
-import { fakeClient, fakeClientActions, fakeRuntimeSession } from "../app/client-context-fixture.js"
+import { fakeClient, fakeClientActions, fakeClientHost, fakeRuntimeSession } from "../app/client-context-fixture.js"
 import type { PlacementLabels, ScreenStack } from "../app/screens/screen-stack.js"
 import { createCommandPanel } from "../app/composer/menus/command-panel.js"
 import { createElement, insert, nodes, textContent } from "./render-ownership-host-fixture.js"
@@ -439,28 +439,53 @@ export function mountStatusBudget(nullableDetailBudget = false, source: "durable
   return createRoot((dispose) => {
     const [current, setCurrent] = createSignal(state())
     const reconnects: number[] = []
+    const copies: string[] = []
+    const opened: string[] = []
     const detailRow = { id: "session-a", kind: "chat", title: "Session A", lifecycleState: "inactive", notices: [], inputMode: { kind: "chat" }, lastUpdated: "2026-09-18T12:00:00.000Z", executionCwd: "/tmp/project", totalsLoading: true } as const
     const query: FakeConnectionScript = {
       queries: {
-        sessionDetail: () => {
+        sessionDetail: ({ sessionId }) => {
+          if (sessionId === "child") {
+            const row = { ...detailRow, id: sessionId, kind: "subagent", inputMode: { kind: "message" }, admittedActions: [] } as const
+            return { view: { id: sessionId, kind: row.kind, row, conversationId: sessionId, status: statusView(), source: "durable", budget: null } }
+          }
           const detail = { id: detailRow.id, kind: detailRow.kind, row: detailRow, conversationId: "conversation-a", status: statusView() }
           const budget = { totalsLoading: true } as const
           // A live view always carries its budget; only a durable one may lack it.
           return { view: source === "live" ? { ...detail, source, streamingToolText: {}, budget } : { ...detail, source, budget: nullableDetailBudget ? null : budget } }
         },
-        roleSnapshot: () => ({
-          views: [{ sessionId: detailRow.id, view: { assignments: { chat: { model: "chat-model", effort: "high" } }, serving: { slot: { kind: "role", roleId: "chat" }, selection: { model: "chat-model", effort: "high" } } } }],
-          snapshotPosition: 0,
-        }),
       },
     }
+    const roleView = (model: string) => ({
+      assignments: { chat: { model, effort: "high" } },
+      serving: { slot: { kind: "role", roleId: "chat" }, selection: { model, effort: "high" } },
+    } as const)
+    let publish: Parameters<ClientViewState["subscribeRoleAssignments"]>[1] | undefined
     const root = createElement("root")
     insert(root, createComponent(ClientContext.Provider, {
-      value: client(current, query, () => { reconnects.push(1) }),
+      value: {
+        ...client(() => ({
+          ...current(),
+          roleAssignments: () => roleView("chat-model"),
+          subscribeRoleAssignments: (_, listener) => { publish = listener; return () => { publish = undefined } },
+        }), query, () => { reconnects.push(1) }),
+        host: fakeClientHost({ capabilities: { writeClipboardText: async (text) => { copies.push(text) } } }),
+        openSheet: (sheet) => { opened.push(sheet) },
+      },
       get children() { return createComponent(StatusSheet, {}) },
     }))
     return {
       dispose,
+      copies,
+      opened,
+      changeModel: (model: string) => publish?.(roleView(model)),
+      copy(label: string) {
+        const click = nodes(root).find((node) => node.properties["aria-label"] === `Copy ${label}`)?.properties.onClick
+        if (typeof click !== "function") throw new Error(`Missing Copy ${label}`)
+        click()
+      },
+      row: (label: string) => rowLabelled(root, label),
+      selectChild() { setCurrent((frame) => ({ ...frame, sessionId: "child" })) },
       setReady() { setCurrent(state(READY_BUDGET)) },
       setBudget(budget: BudgetSummary) { setCurrent(state(budget)) },
       setBusy(busy: boolean) { setCurrent((value) => ({ ...value, busy })) },
@@ -512,7 +537,7 @@ export function mountStatusRestart(initial: RuntimeRestartReadiness | Error) {
   return createRoot((dispose) => {
     const [current, setCurrent] = createSignal(state(READY_BUDGET))
     const confirmations: { readonly title: string; readonly detail?: string; readonly confirmLabel: string }[] = []
-    let confirm = true
+    let confirm: boolean | Promise<boolean> = true
     let readiness: RuntimeRestartReadiness | Error = initial
     let answer = Promise.withResolvers<MutationResult>()
     let restarts = 0
@@ -527,14 +552,17 @@ export function mountStatusRestart(initial: RuntimeRestartReadiness | Error) {
       },
     })
     const root = createElement("root")
+    const reports: string[] = []
+    const context = fakeClient({
+      connection,
+      actions: fakeClientActions({}, fakeRuntimeSession(), connection),
+      state: current,
+      report: (_, message) => { reports.push(message) },
+      confirm: async (request) => { confirmations.push(request); return confirm },
+      prompt: async () => undefined,
+    })
     insert(root, createComponent(ClientContext.Provider, {
-      value: fakeClient({
-        connection,
-        actions: fakeClientActions({}, fakeRuntimeSession(), connection),
-        state: current,
-        confirm: async (request) => { confirmations.push(request); return confirm },
-        prompt: async () => undefined,
-      }),
+      value: { ...context },
       get children() { return createComponent(StatusSheet, {}) },
     }))
     const row = () => rowLabelled(root, "Restart")
@@ -542,6 +570,13 @@ export function mountStatusRestart(initial: RuntimeRestartReadiness | Error) {
     const control = (node: ReturnType<typeof createElement>) => node.tag === "button" || node.properties.role === "button"
     return {
       dispose,
+      reports,
+      command: () => context.openSurface("restart"),
+      holdConfirmation() {
+        const held = Promise.withResolvers<boolean>()
+        confirm = held.promise
+        return () => held.resolve(true)
+      },
       row,
       updatesRow,
       /** Every control that holds another control, which a screen reader

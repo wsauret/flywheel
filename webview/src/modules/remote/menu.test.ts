@@ -3,7 +3,7 @@ import { createEffect, createRoot, createSignal, on } from "solid-js"
 
 import { EMPTY_REMOTE_VIEW } from "../../../../src/protocol/modules/remote.js"
 import { fakeClient, fakeClientHost, fakePanelSettings, fakeViewState } from "../../app/client-context-fixture.js"
-import { moduleMenuRows } from "../../app/sheets/commands/module-menu-rows.js"
+import { moduleMenuRows } from "../../app/sheets/module-menu-rows.js"
 import { fakeRuntimeConnection } from "../../test-support/runtime-connection-fixture.js"
 import type { ClientViewState } from "../../client/session/view-state.js"
 import type { HostCapabilities, PushSubscriptionRecord, RemoteHostSnapshot } from "../../host.js"

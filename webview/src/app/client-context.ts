@@ -1,4 +1,4 @@
-import { createContext, useContext, type Accessor } from "solid-js"
+import { createContext, useContext, type Accessor, type Component } from "solid-js"
 
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
 import type { ClientActions } from "../client/actions.js"
@@ -63,6 +63,8 @@ export type WebSheetFocus = SheetFocus
 export interface ClientContextValue {
   /** Aborts pending client actions when this app mount is released. */
   readonly signal: AbortSignal
+  /** Save input and detach this client only. A failed save leaves it open. */
+  readonly exit: () => void
   readonly host: ClientHost
   readonly connection: RuntimeConnection
   readonly actions: ClientActions
@@ -70,7 +72,7 @@ export interface ClientContextValue {
   /** Holds submission while the runtime or provider cannot accept the draft. */
   readonly submissionHeld?: Accessor<boolean>
   /** Puts a message in front of the person. It disappears on its own. */
-  readonly report: (severity: "info" | "warning", message: string) => void
+  readonly report: (severity: "info" | "warning", message: string, replaceKey?: string) => void
   readonly openSheet: (sheet: ClientSheetId, focus?: WebSheetFocus) => void
   readonly closeSheet: () => void
   /** Lets an account login question whose answer never reached the runtime be asked again. */
@@ -88,6 +90,8 @@ export interface ClientContextValue {
   /** Opens the find bar over the transcript. */
   /** Opens Find in transcripts, searching for `query` when one is given. */
   readonly openFind: (query?: string) => void
+  /** Open a client-owned sheet, retaining the Settings origin when present. */
+  readonly openLocalSheet: (sheet: Component) => void
   /** Starts a file mention in the composer, which opens the file picker. */
   readonly openMentions: () => void
   /** Opens the device's file chooser; what it picks attaches to the next message. */
@@ -108,7 +112,7 @@ export interface ClientContextValue {
   /** What the surfaces leave in each session the page keeps resident, such
    *  as the reader's place and the unsent message, for the person's return,
    *  and where the last move took the pane. */
-  readonly residents: Pick<RuntimeSession, "memory" | "onLeave" | "destination">
+  readonly residents: Pick<RuntimeSession, "memory" | "onLeave" | "destination"> & Partial<Pick<RuntimeSession, "places">>
   /** The shared detail owner follows admission for child cards. */
   readonly sessionDetails?: {
     get: RuntimeSession["sessionDetail"]

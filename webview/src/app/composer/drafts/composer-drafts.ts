@@ -1,30 +1,45 @@
 import type { ComposerCheckpoint } from "../../../client/input/input-reload-checkpoint.js"
-import type { SessionMemory } from "../../../client/session/residents/session-residents.js"
+import { restoreAttachments } from "../attachments.js"
 
 type Draft = ComposerCheckpoint["active"]
 
-/** Owns the new-chat draft and transfers inactive resident drafts on replacement.
- *  Transferred entries wait here only until their resident owner is available. */
-export function createComposerDrafts(memory: (id: string) => SessionMemory | undefined, initialSessionId: string | undefined) {
+/** The composer holds active input. Inactive drafts outlive transcript eviction. */
+export function createComposerDrafts(inactive: Map<string, Draft>, initialSessionId: string | undefined) {
   let sessionId = initialSessionId
   let newChat: Draft | undefined
-  const visited = new Set<string>(sessionId === undefined ? [] : [sessionId])
-  const transferred = new Map<string, Draft>()
-  const read = (id: string): Draft | undefined => {
-    const input = transferred.get(id) ?? memory(id)?.draft
-    return input === undefined ? undefined : { text: input.text, attachments: input.attachments ?? [] }
-  }
+  const read = (id: string) => inactive.get(id)
   const keep = (id: string | undefined, input: Draft | undefined) => {
     if (id === undefined) newChat = input
-    else {
-      visited.add(id)
-      const resident = memory(id)
-      if (resident !== undefined) { resident.draft = input; transferred.delete(id) }
-      else if (input !== undefined) transferred.set(id, input)
-      else transferred.delete(id)
-    }
+    else if (input?.text || input?.attachments.length) inactive.set(id, input)
+    else inactive.delete(id)
+  }
+  function take(id: string | undefined) {
+    const input = id === undefined ? newChat : read(id)
+    keep(id, undefined)
+    return input
   }
   return {
+    /** Only the original pane receives the withdrawn message, even if the
+     *  request finishes while another pane is active. */
+    recall(source: string | undefined, input: Draft, active: Draft): Draft | undefined {
+      const previous = source === sessionId ? active : source === undefined ? newChat : read(source)
+      const restored = restoreAttachments(previous?.attachments ?? [], input)
+      const text = [previous?.text, restored.text].filter(Boolean).join("\n")
+      const merged = { text, attachments: restored.attachments }
+      if (source === sessionId) return merged
+      keep(source, merged)
+      return undefined
+    },
+    /** A late command refusal belongs to its original pane, not the one
+     *  now selected. Do not turn it into part of another draft or message. */
+    restoreCommand(source: string | undefined, text: string, active: Draft): Draft | undefined {
+      const existing = source === sessionId ? active : source === undefined ? newChat : read(source)
+      if (existing?.text || existing?.attachments.length) return undefined
+      const restored = { text, attachments: [] }
+      if (source === sessionId) return restored
+      keep(source, restored)
+      return undefined
+    },
     /** Removes accepted words from their source draft, including an inactive owner. */
     settle(source: string | undefined, acceptedText: string, active: Draft): Draft {
       const input = source === sessionId ? active : source === undefined ? newChat : read(source)
@@ -52,20 +67,14 @@ export function createComposerDrafts(memory: (id: string) => SessionMemory | und
     move(next: string | undefined, active: Draft, created: boolean): Draft | undefined {
       const previous = sessionId
       sessionId = next
-      if (next !== undefined) visited.add(next)
       if (previous === undefined && created) { newChat = undefined; return active }
-      keep(previous, active.text.length === 0 && active.attachments.length === 0 ? undefined : active)
-      const input = next === undefined ? newChat : read(next)
-      if (next !== undefined) transferred.delete(next)
-      return input
+      keep(previous, active)
+      return take(next)
     },
     capture(): Pick<ComposerCheckpoint, "sessionId" | "newChat" | "drafts"> {
       return {
         sessionId, newChat,
-        drafts: Object.fromEntries([...visited].flatMap((id) => {
-          const input = id === sessionId ? undefined : read(id)
-          return input === undefined ? [] : [[id, input]]
-        })),
+        drafts: Object.fromEntries(inactive),
       }
     },
     adopt(saved: ComposerCheckpoint): Draft | undefined {
@@ -73,7 +82,7 @@ export function createComposerDrafts(memory: (id: string) => SessionMemory | und
       for (const [id, input] of Object.entries(saved.drafts)) keep(id, input)
       if (saved.sessionId === sessionId) return saved.active
       keep(saved.sessionId, saved.active)
-      return sessionId === undefined ? newChat : read(sessionId)
+      return take(sessionId)
     },
   }
 }
