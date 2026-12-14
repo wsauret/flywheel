@@ -3,7 +3,8 @@ import { createRoot, createSignal } from "solid-js"
 import type { ChatInput } from "../../../../src/infra/substrate/events/chat-input.js"
 import { createChatSubmissions } from "../../../../src/protocol/client/chat/chat-submissions.js"
 import { createOutputTranscriptCache } from "../../../../src/tui/transcript/transcript-store/create-output-transcript-cache.js"
-import { content, fakeRuntimeClient, liveView, rangeOk, seedComplete, textBlock } from "./_output-transcript-cache-fixtures.js"
+import { runtimeQuery } from "../../../helpers/runtime-dispatch.js"
+import { content, fakeRuntimeClient, flushRecovery, liveView, rangeOk, seedComplete, textBlock, toolEntry } from "./_output-transcript-cache-fixtures.js"
 import type { FrontendOutputBlock } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { OutputView } from "../../../../src/protocol/transcript/output-protocol-types.js"
 
@@ -18,6 +19,33 @@ function outputView(cache: ReturnType<typeof createOutputTranscriptCache>, id: s
 // plus anchor identity), owned by the cache tests; tokens are range-snapshot
 // provenance and never gate residency.
 describe("createOutputTranscriptCache (residency and fetch dedupe)", () => {
+  it("reads no closed tool bodies and loads both fields once for the requested nested occurrence", async () => {
+    await createRoot(async (dispose) => {
+      const blocks = Array.from({ length: 25 }, (_, i) => ({
+        ...toolEntry(`child#${i}`), invocationBodyOmittedBytes: 5, contentOmittedLines: 1,
+      }))
+      const fake = fakeRuntimeClient({ s1: blocks })
+      const reads: string[] = []
+      const invocationBody = { content: "café", filetype: "text", presentation: "disclosure" as const }
+      const query = runtimeQuery({
+        outputBlockBody: ({ request }) => {
+          reads.push(request.blockId)
+          return { blockId: request.blockId, invocationBody, content: "result" }
+        },
+      }, fake.client.query)
+      const cache = createOutputTranscriptCache({ appService: { ...fake.client, query } })
+      await cache.open("s1")
+      expect(reads).toEqual([])
+      const view = cache.bindSession(() => "s1")
+      view.hydrateBlockBody("tool:child#2")
+      await flushRecovery()
+      view.hydrateBlockBody("tool:child#2")
+      expect(reads).toEqual(["tool:child#2"])
+      expect(cache.visibleRange("s1")?.blocks[2]).toEqual({ ...toolEntry("child#2"), invocationBody, content: "result" })
+      dispose()
+    })
+  })
+
   it("evicts a session only after its owning retention handle releases it", async () => {
     await createRoot(async (dispose) => {
       const fake = fakeRuntimeClient()

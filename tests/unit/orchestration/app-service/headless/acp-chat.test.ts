@@ -319,7 +319,8 @@ describe("headless chat over ACP", () => {
   it("compacts on /compact, streaming the compaction's notice, and sends any other text, a slash included, as a message", async () => {
     const fixture = acpFixture(async ({ command, output, settle }) => {
       if (command.type === "chat.compact") {
-        output({ kind: "tool", id: "save", name: "checkpoint_replace", presentation: { name: "Checkpoint", detail: "" }, status: "completed", content: "saved", timestamp: 0 })
+        output({ kind: "tool", id: "save", name: "checkpoint_replace", presentation: { name: "Checkpoint", detail: "" },
+          invocationBody: { presentation: "disclosure", content: "private notes", filetype: "text" }, status: "completed", content: "saved", timestamp: 0 })
         output({ kind: "system", id: "report", message: "Context compacted: 1,000 → 200 tokens", timestamp: 0 })
       } else {
         // An informational notice of an ordinary turn streams nothing.

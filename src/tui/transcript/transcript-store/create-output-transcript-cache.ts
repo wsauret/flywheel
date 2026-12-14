@@ -382,7 +382,6 @@ export function createOutputTranscriptCache(deps: {
       setStreamingCache(id, reconcile(view.streamingToolText))
       resident.statusChanged = false
       markFresh(id, view.consistencyToken === null && store.status === "ready" ? "live" : "range")
-      hydrateInvocationBodies(id, view)
     } else if (resident.replaced.length > 0) {
       const replaced = resident.replaced
       resident.replaced = []
@@ -477,15 +476,6 @@ export function createOutputTranscriptCache(deps: {
     const status = statusFrom(id, resident.store, snap.window.hasBefore || snap.window.hasAfter)
     if (status.kind === snap.status.kind && status.kind !== "recovery-failed" && status.kind !== "unavailable") return
     setCache(id, reconcile({ ...snap, status }))
-  }
-
-  /** The terminal shows command bodies inline, so a wire-truncated invocation
-   *  body is fetched as soon as its block is resident. */
-  function hydrateInvocationBodies(id: string, view: TranscriptView): void {
-    if (view.consistencyToken === null) return
-    for (const block of view.blocks) {
-      if (block.kind === "tool" && block.invocationBodyOmittedBytes !== undefined && view.bodies[block.id] === undefined) void residents.get(id)?.store.hydrateBody(block.id)
-    }
   }
 
   function release(id: string, resident: Resident): void {

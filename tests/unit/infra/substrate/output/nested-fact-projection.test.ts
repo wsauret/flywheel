@@ -95,7 +95,7 @@ describe("nestedFactProjectionEvents", () => {
 
     expect(projector.getBlocks()).toMatchObject([
       { kind: "tool", name: "code" },
-      { kind: "tool", name: "list", runCategoryOverride: "execute", content: "three entries", status: "completed" },
+      { kind: "tool", name: "list", runCategoryOverride: "execute", invocationBody: { presentation: "disclosure", content: "path: ." }, content: "three entries", status: "completed" },
     ])
   })
 

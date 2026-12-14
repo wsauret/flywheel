@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Match, Show, Switch, useContext, type JSX } from "solid-js"
+import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch, useContext, type JSX } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
 import { useClientExtensions } from "../../client-extensions.js"
@@ -26,8 +26,8 @@ import { toolRowDetail } from "./compact-tool-row.js"
 import type { PresentedWebBlock, TurnFold } from "../../../client/session/residents/tool-runs.js"
 import { turnFoldSummary } from "../../../client/session/residents/turn-folds.js"
 import type { SessionReadingSource } from "./agents/session-reading.js"
-import { renderCode, renderDiff } from "./text/markdown.js"
-import { ToolOutput } from "./text/tool-output.js"
+import { renderDiff } from "./text/markdown.js"
+import { ToolText } from "./text/tool-output.js"
 import { Markdown } from "./text/markdown-view.js"
 import { MessageImagePreviews, UserMessage } from "./message/message.js"
 import { formatClock } from "../../../client/format/format-time.js"
@@ -115,7 +115,7 @@ function OrdinaryBlock(props: BlockProps) {
     </Show>
     <Switch fallback={null}>
       <Match when={props.block.kind === "userMessage" && props.block.injected ? props.block : undefined}>
-        {(block) => <InjectedMessage content={block().content} />}
+        {(block) => <InjectedMessage content={block().content} disclosure={props.disclosure} sessionId={props.sessionId} id={blockIdentity(block())} />}
       </Match>
 
       <Match when={props.block.kind === "userMessage" && props.block.from && props.block.from.relation !== "parent" ? { block: props.block, from: props.block.from } : undefined}>
@@ -144,7 +144,7 @@ function OrdinaryBlock(props: BlockProps) {
           filters the rest. Providers often obfuscate the reasoning stream, so
           the row leads with its first line and opens to whatever arrived. */}
       <Match when={props.block.kind === "thinking" ? props.block : undefined}>
-        {(block) => <Thought content={block().content} streaming={block().status === "streaming"} />}
+        {(block) => <Thought content={block().content} streaming={block().status === "streaming"} disclosure={props.disclosure} sessionId={props.sessionId} id={blockIdentity(block())} />}
       </Match>
 
       <Match when={props.block.kind === "tool" ? props.block : undefined}>
@@ -303,11 +303,11 @@ function WatchRowBody(props: { watch: SystemWatch; message: string; sessionId: s
 }
 
 /** The model's reasoning, one muted line that opens to the full text. */
-function Thought(props: { content: string; streaming: boolean }) {
-  const [open, setOpen] = createSignal(false)
+function Thought(props: { content: string; streaming: boolean; disclosure: BlockDisclosure; sessionId: string; id: string }) {
+  const open = () => props.disclosure.state(props.sessionId, props.id)().open
   return (
     <div class="block thinking" classList={{ open: open(), streaming: props.streaming }}>
-      <button class="disclosure" aria-expanded={open()} onClick={() => setOpen(!open())}>
+      <button class="disclosure" aria-expanded={open()} onClick={() => props.disclosure.setOpen(props.sessionId, props.id, !open())}>
         <span class="chevron">{open() ? "\u25be" : "\u25b8"}</span>
         <span class="tool-title">{props.streaming ? "Thinking…" : "Thought"}</span>
         <Show when={!open()}>
@@ -324,11 +324,11 @@ function Thought(props: { content: string; streaming: boolean }) {
 /** A runtime-injected message: the prompt of an agent of a workflow, a system nudge. It is
  *  plumbing the person can inspect, not something they said, so it renders the
  *  way the TUI renders it: one muted line, the body one click away. */
-function InjectedMessage(props: { content: string }) {
-  const [open, setOpen] = createSignal(false)
+function InjectedMessage(props: { content: string; disclosure: BlockDisclosure; sessionId: string; id: string }) {
+  const open = () => props.disclosure.state(props.sessionId, props.id)().open
   return (
     <div class="block injected" classList={{ open: open() }}>
-      <button class="disclosure" aria-expanded={open()} onClick={() => setOpen(!open())}>
+      <button class="disclosure" aria-expanded={open()} onClick={() => props.disclosure.setOpen(props.sessionId, props.id, !open())}>
         <span class="chevron">{open() ? "\u25be" : "\u25b8"}</span>
         <span class="tool-title">{"\u21b3 System"}</span>
         <Show when={!open()}>
@@ -376,7 +376,7 @@ export function ToolRow(props: {
   hideHead?: boolean
 }) {
   return (
-    <div class="block tool chain" classList={{ open: props.tool.open(), [`status-${props.entry.status}`]: true, "execute-summary": props.entry.runCategoryOverride === "execute" }}>
+    <div class="block tool chain" data-find-block={blockIdentity(props.entry)} classList={{ open: props.tool.open(), [`status-${props.entry.status}`]: true, "execute-summary": props.entry.runCategoryOverride === "execute" }}>
       <Show when={!props.hideHead}><div class="tool-head">
         <button class="disclosure" classList={{ static: props.tool.static() }} aria-expanded={props.tool.expanded()} title={props.tool.hint()} onClick={() => props.tool.activate()}
           data-expansion-pending={props.tool.expansionPending() || undefined}
@@ -446,13 +446,13 @@ export function createToolPresentation(props: ToolProps) {
   const suppressesShellOutput = () => !watch() && isShellMutationEntry(props.entry)
     && !showsShellMutationOutput(props.entry, activity().active, hydrated())
 
+  const ordinary = () => props.entry.name !== "message_session" && (invocationBody()?.presentation === "disclosure" || omitted().invocationBytes > 0)
   // A body the wire dropped entirely still has something to show, so the row
   // must not disable its own disclosure and assert there is nothing there.
-  const output = () => suppressesShellOutput() || hidesMessageOutput() ? undefined : props.entry.content ?? props.streaming?.content
   const hasBody = () =>
     fileBodyMode().bodyAvailable
     && (
-      Boolean(props.entry.diff ?? output() ?? props.entry.invocationBody)
+      Boolean(props.entry.diff || invocationBody() || (!suppressesShellOutput() && contentBody()))
       || (watch()?.lineCount ?? 0) > 0
       || command() !== undefined
       || anyOmitted()
@@ -483,12 +483,12 @@ export function createToolPresentation(props: ToolProps) {
   // resurfaces only if the request produces nothing, so a truncated body is
   // still never passed off as whole.
   const [awaitingHydration, setAwaitingHydration] = createSignal(false)
-  let hydrationRequested = false
+  let retryTimer: ReturnType<typeof setTimeout> | undefined
   const requestHydration = () => {
-    hydrationRequested = true
     props.onHydrate(props.entry.id)
     setAwaitingHydration(true)
-    setTimeout(() => setAwaitingHydration(false), 4000)
+    clearTimeout(retryTimer)
+    retryTimer = setTimeout(() => setAwaitingHydration(false), 4000)
   }
 
   // A row with nothing to open is static, never disabled: a disabled button
@@ -583,9 +583,12 @@ export function createToolPresentation(props: ToolProps) {
     </> },
     get body() {
       // A growing singleton also mounts a heading, but only its body requests bytes.
-      createEffect(() => {
-        if (open() && expansionPending() && !hydrationRequested) requestHydration()
+      // A changed owner invalidates even an in-flight read (transcript-store-paging.unchangedOwner).
+      const pending = createMemo(() => open() && expansionPending() ? props.entry : undefined, undefined, {
+        equals: (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b),
       })
+      createEffect(on(pending, owner => { if (owner) requestHydration() }))
+      onCleanup(() => clearTimeout(retryTimer))
       return <Show when={open() && hasBody()}>
         <div class="tool-body" classList={{ "write-syntax": writeSyntax().class !== undefined }} style={writeSyntax().style}>
           <Show when={props.entry.name === "message_session" && props.entry.status === "error"}>
@@ -598,12 +601,8 @@ export function createToolPresentation(props: ToolProps) {
             {(text) => <pre class="code tool-command">{text()}</pre>}
           </Show>
           <Show when={invocationBody()}>
-            {(body) => {
-              const source = createMemo(() => body().content)
-              const language = createMemo(() => body().filetype)
-              const html = createMemo(() => renderCode(source(), language()))
-              return <pre class="code" classList={{ "message-text": props.entry.name === "message_session" }} innerHTML={html()} />
-            }}
+            {body => <ToolText kind="Input" labeled={ordinary()} message={props.entry.name === "message_session"}
+              content={body().content} filetype={body().filetype} />}
           </Show>
           <MessageImagePreviews images={hydrated()?.images} />
           <Show when={fileChangeBody().kind !== "unavailable"}>
@@ -655,7 +654,7 @@ export function createToolPresentation(props: ToolProps) {
             </>
           }}</Show>
           <Show when={watch() || suppressesShellOutput() || hasEvidenceReference() ? undefined : contentBody()}>
-            {content => <ToolOutput content={content()} filetype={filetype()} />}
+            {content => <ToolText kind="Output" labeled={ordinary()} content={content()} filetype={filetype()} blockId={blockIdentity(props.entry)} />}
           </Show>
           {/* What is missing is stated where the reader is looking, not left to
               be inferred from a body that simply stops. */}

@@ -3,6 +3,7 @@ import { AgentFailureDisplaySchema, type AgentFailureDisplay, type ToolEntry } f
 import { isDeliveryConfirmationText } from "../notify/delivery-confirmation.js";
 import type { LlmToolOutputPart } from "../../../providers/llm/tool-output-part-schema.js";
 import { contractReadRow, getToolDisplay } from "../tools/tool-display-registry.js";
+import { ordinaryToolRow } from "../tools/invocation-body.js";
 import type { ToolDisplay } from "../tools/types.js";
 import { sanitizeExternalText } from "../control-characters.js";
 import { blockedStatusLine, extractErrorText, launderToolError, resolveAgentFailureDisplay } from "../output-formatter.js";
@@ -185,8 +186,7 @@ export function selectToolResultContent(
   executionOutput: string | undefined,
   background: boolean | undefined,
 ): string | undefined {
-  const ordinary = !contract.extractDiff && !contract.standaloneHandler && !contract.rendersAsAgentBlock && !contract.targetSession;
-  if (!(contract.preservesResultContent ?? ordinary)) return undefined;
+  if (!(contract.preservesResultContent ?? ordinaryToolRow(contract))) return undefined;
   // Background shell management acknowledgements are not execution output.
   const selected = contract.resultContentFromExecutionOutput && (background === true || executionOutput !== undefined)
     ? executionOutput

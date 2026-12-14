@@ -185,29 +185,32 @@ describe("bounded output history protocol", () => {
     }, { onExcessProperty: "error" })).toThrow()
   })
 
-  it("omits Code source with byte metadata and serves the exact invocation body separately", async () => {
+  it("omits disclosed source with byte metadata but keeps inline source on the row", async () => {
     const source = "return 'é  \\n'\n"
+    const invocationBody = { content: source, filetype: "javascript", presentation: "disclosure" as const }
     const block: AnyBlock = {
       kind: "tool",
       id: "code-1",
       name: "code",
       presentation: { name: "Code", detail: "" },
       status: "completed",
-      invocationBody: { content: source, filetype: "javascript" },
+      invocationBody,
       content: "é  \n",
       timestamp: 1,
     }
-    const history = { ...indexOutputBlocks([block]), consistencyToken: "sequence:v1" }
-    const range = await hydrateDerivedOutputRange(history, { anchor: { kind: "tail" }, maxBlocks: 1, maxBytes: 32_768 })
+    const inline = { ...block, id: "code-2", invocationBody: { content: source, filetype: "javascript" } }
+    const history = { ...indexOutputBlocks([block, inline]), consistencyToken: "sequence:v1" }
+    const range = await hydrateDerivedOutputRange(history, { anchor: { kind: "tail" }, maxBlocks: 2, maxBytes: 32_768 })
     if (range.kind !== "ok" || range.blocks[0]?.kind !== "tool") throw new Error("expected Code tool range")
     expect(range.blocks[0].invocationBody).toBeUndefined()
     expect(range.blocks[0].invocationBodyOmittedBytes).toBe(Buffer.byteLength(source, "utf8"))
     expect(range.blocks[0].contentOmittedLines).toBe(2)
     expect(await hydrateDerivedOutputBlockBody(history, { blockId: "tool:code-1" })).toEqual({
       blockId: "tool:code-1",
-      invocationBody: { content: source, filetype: "javascript" },
+      invocationBody,
       content: "é  \n",
     })
+    expect(range.blocks[1]).toMatchObject({ invocationBody: inline.invocationBody })
   })
 
   it("rejects a tool-body request whose identity is absent or not a tool block", async () => {

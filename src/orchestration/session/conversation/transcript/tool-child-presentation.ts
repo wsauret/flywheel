@@ -5,6 +5,7 @@ import { agentCallHeader } from "../../../../infra/substrate/output/newest-call.
 import { deferredAgentMeta } from "../../../../infra/substrate/output/projector/deferred-agent-meta.js"
 import { extractFilePath } from "../../../../infra/substrate/output/projector/structured-event-tool-materializer.js"
 import { nestedExecutePresentation } from "../../../../infra/substrate/output/projector/execute-presentation.js"
+import { invocationBodyField } from "../../../../infra/substrate/output/tools/invocation-body.js"
 import { childRowDisplayFields, selectToolResultContent } from "../../../../infra/substrate/output/projector/structured-event-tool-results.js"
 import { blockedStatusLine, launderToolError } from "../../../../infra/substrate/output/output-formatter.js"
 import { toFileUri } from "../../../../infra/platform/files/paths.js"
@@ -37,13 +38,15 @@ function resultFields(meta: ToolResultDisplayMeta | undefined, executionCwd: str
  *  body: `resultContent` is the full text its result fact recorded. */
 export function projectHistoricalExecuteChild(tool: ToolExecutionEntry, executionCwd: string, meta: ToolResultDisplayMeta | undefined, resultContent: string | undefined): ToolEntry {
   const name = canonicalize(tool.toolName)
-  const content = selectToolResultContent(getToolDisplay(name),
+  const contract = getToolDisplay(name)
+  const content = selectToolResultContent(contract,
     meta?.displayContent ?? resultContent ?? (tool.contentPreview !== undefined
       ? `${tool.contentPreview}\n${LEGACY_RESULT_TRUNCATION_MARKER}` : undefined),
     meta?.executionOutput, meta?.background)
   const base = {
     kind: "tool" as const, id: tool.toolUseId, name,
     ...childHeader(tool, name, executionCwd, meta, true),
+    ...(meta?.contractRead || meta?.mutationEvidence ? {} : invocationBodyField(contract, tool.input)),
     runCategoryOverride: "execute" as const,
     timestamp: tool.calledAt ?? tool.validationFailedAt ?? tool.completedAt ?? 0,
     ...(content !== undefined ? { content } : {}),

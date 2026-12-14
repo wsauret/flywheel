@@ -199,7 +199,7 @@ The runtime publishes the selected modules, the derived Workflows mode, catalog 
 
 ## ARCH-PROTOCOL-037: Commands cross as published descriptors that the runtime executes
 
-The runtime publishes every built-in command, kernel or module, as a descriptor under a catalog revision. A descriptor carries the command's one name, aliases, menu position, and any surface it opens. Clients copy no command name or order. Only commands acting on the terminal itself stay terminal built-ins. A client invokes one with the descriptor id, argument text, and rendered revision. The runtime refuses a stale revision, runs the publishing composition's handler, and answers one closed outcome. Clients never run module handlers or special-case command ids. A command that only opens a surface opens it without a round trip.
+The runtime publishes every built-in command, kernel or module, as a descriptor under a catalog revision. A descriptor carries the command's one name, aliases, menu position, and any surface it opens. Clients copy no command name or order. A client invokes one with the descriptor id, argument text, and rendered revision. The runtime refuses a stale revision, runs the publishing composition's handler, and answers one closed outcome. Clients never run module handlers or special-case command ids. A command that only opens a surface opens it without a round trip.
 
 ## ARCH-PROTOCOL-038: Skills never cross the protocol as commands
 
@@ -300,7 +300,7 @@ Not: Accepting another client's snapshot, a running read, or a workspace waterma
 
 ## ARCH-PROTOCOL-059: Large bodies stay out of transcript rows
 
-A live tool body over the inline limit leaves its row with a line count, and a client reads such a body on demand. A user message row carries an image count, and a question row carries the media type and size of each image; a client reads image bytes on demand. A body whose identity has retired returns an explicit missing result that the client never keeps as a body. Long streaming text splits into bounded appends applied in order.
+A live tool result over the inline limit leaves its row with a line count. A collapsed tool input body leaves a byte count. Clients read both bodies on demand. A user message row carries an image count, and a question row carries the media type and size of each image; a client reads image bytes on demand. A body whose identity has retired returns an explicit missing result that the client never keeps as a body. Long streaming text splits into bounded appends applied in order.
 
 ## ARCH-PROTOCOL-060: Transcript recovery protects the reader's span
 
@@ -335,7 +335,7 @@ Not: Copying button styling into a new clickable box.
 
 ## ARCH-PROTOCOL-066: Setting presentation crosses from the one setting catalog
 
-Every client reads each setting's label, section, order, and control kind from the one setting catalog that defines the setting. No client types its own setting labels or row lists; a client chooses only how a row looks and whether a row that describes another client's host is shown.
+Every client reads each setting's label, section, order, and control kind from the one setting catalog that defines the setting. No client types its own setting labels or row lists; a client chooses only how a row looks and how to obtain a device permission.
 
 Not: Per-client copies of setting labels kept in step by a drift test.
 

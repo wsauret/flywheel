@@ -79,8 +79,8 @@ export interface OutputBlockBodyRequest {
   readonly blockId: string
 }
 
-/** Full body of one derived body-bearing block. Invocation source disclosure is
- * automatic and independent from user-controlled result disclosure. */
+/** Full retained body of one block. Opening a tool row requests its input
+ *  and result together. */
 export interface HydratedOutputBlockBody {
   readonly blockId: string
   /** A user-message identity retired before this read; refresh the transcript window. */
@@ -159,6 +159,8 @@ export interface TranscriptFindRequest {
   readonly pattern: string
   readonly regex: boolean
   readonly matchCase: boolean
+  /** Include bounded source excerpts for clients that do not execute patterns. */
+  readonly includeContext?: boolean
   /** Thinking blocks are searched only while the client shows them. */
   readonly includeThinking: boolean
   readonly fromBlockIndex: number
@@ -170,6 +172,8 @@ export interface TranscriptFindMatch {
   readonly blockId: string
   readonly blockIndex: number
   readonly occurrence: number
+  /** UTF-16 start and text from the complete block, before display formatting. */
+  readonly context?: { readonly offset: number; readonly before: string; readonly match: string; readonly after: string }
 }
 
 export interface TranscriptFindResult {

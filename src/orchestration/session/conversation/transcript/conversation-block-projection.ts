@@ -20,6 +20,7 @@ import { resetFailedFileChange } from "../../../../infra/substrate/output/projec
 import { invocationBoundaryId } from "./invocation-boundary.js";
 import { contentText, malformedContentPart, userMessageRow } from "./user-message-row.js";
 import { redactSecrets } from "../../../../infra/redact-secrets.js";
+import { invocationBodyField } from "../../../../infra/substrate/output/tools/invocation-body.js";
 import { questionRows, type AgentInputEntry } from "../../agent-input/agent-input-projection.js";
 import { questionAnswerRecord } from "../../../../protocol/session/question-protocol-types.js";
 import { CANCELED_LABEL, interruptedLabel, PARENT_CANCELED_LABEL, RESUMED_LABEL, UNEXPECTED_EXIT_LABEL } from "../../../../infra/substrate/output/run-labels.js";
@@ -581,7 +582,7 @@ export function projectToolUse(
     timestamp,
     executionCwd,
     ...(run?.linkUri ? { linkUri: run.linkUri } : {}),
-    ...(contract.invocationBody?.(part.input) ? { invocationBody: contract.invocationBody(part.input) } : {}),
+    ...invocationBodyField(contract, part.input),
     status: "interrupted",
     ...(rawPath ? { linkUri: toFileUri(rawPath, executionCwd) } : {}),
     ...(!contract.fileChangeKind && diffInfo?.diff ? { diff: diffInfo.diff } : {}),
@@ -688,10 +689,11 @@ function settleToolEntry(call: ToolEntry, result: ToolResultMessage, meta: ToolR
     const { content: _content, ...row } = settled;
     settled = row;
   }
-  const { proposedDiff: _proposal, ...canonical } = settled;
+  const { proposedDiff: _proposal, invocationBody, ...canonical } = settled;
   const published = meta?.mutationEvidence !== undefined || (result.interrupted !== true && result.blocked !== true && result.isError !== true);
   const projected = {
     ...(published ? canonical : settled),
+    ...(published && !meta?.mutationEvidence && invocationBody ? { invocationBody } : {}),
     ...(meta?.exitCode !== undefined ? { exitCode: meta.exitCode } : {}),
     ...(meta?.diff !== undefined ? { diff: meta.diff } : {}),
     ...(meta?.filetype !== undefined ? { filetype: meta.filetype } : {}),

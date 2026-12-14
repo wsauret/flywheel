@@ -63,6 +63,16 @@ describe("projectFrontendOutputBlock", () => {
     expect(projectFrontendOutputBlock(small)).toBe(small)
   })
 
+  it("defers even short disclosed input without losing the result or exposing the input on compact rows", async () => {
+    const invocationBody = { content: "café", filetype: "text", presentation: "disclosure" as const }
+    const block = { ...child("read"), invocationBody, content: "short result" }
+    expect(projectFrontendOutputBlock(block)).toEqual({ ...child("read"), invocationBodyOmittedBytes: 5, content: block.content })
+    expect(compactGroupChild(block)).toEqual(child("read"))
+    expect(await hydrateDerivedOutputBlockBody(indexOutputBlocks([block]), { blockId: "tool:read" })).toEqual({
+      blockId: "tool:read", invocationBody, content: block.content,
+    })
+  })
+
   it("ships only the image count on user rows and leaves plain text rows unchanged", () => {
     const plain = { kind: "userMessage" as const, id: "u1", content: "[Image #1]", timestamp: 1, pending: false, injected: false }
     expect(projectFrontendOutputBlock(plain)).toBe(plain)

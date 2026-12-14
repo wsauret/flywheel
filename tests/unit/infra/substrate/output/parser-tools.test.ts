@@ -20,6 +20,50 @@ describe("RuntimeEventProjector — tool rendering", () => {
   });
 
   describe("regular tool rendering", () => {
+    it("discloses a streamed checkpoint write and keeps its returned text separate", () => {
+      projector.apply({ type: "tool-use", toolUseId: "save", name: "checkpoint_replace", input: {}, timestamp: 1 });
+      projector.apply({ type: "tool-input-complete", toolUseId: "save", name: "checkpoint_replace", input: {
+        section: "designIntent", value: { text: "Keep the summary\nShow the details", approved: true },
+      }, timestamp: 2 });
+      projector.apply({ type: "tool-result", toolUseId: "save", outcome: "ok", content: [{ type: "text", text: "Saved" }], source: "render", timestamp: 3 });
+      const [row] = projector.getBlocks();
+      if (row?.kind !== "tool") throw new Error("Expected a checkpoint row");
+      expect(row.presentation.detail).toBe("Design intent");
+      expect(row.content).toBe("Saved");
+      expect(row.invocationBody?.presentation).toBe("disclosure");
+      expect(row.invocationBody?.content).toMatch(/Keep the summary\n +Show the details/);
+      expect(row.invocationBody?.content).toContain("approved: true");
+    });
+
+    it("masks sensitive arguments in an unknown tool's header and input at every depth", () => {
+      const description = `${"note ".repeat(5000)}last detail`;
+      projector.apply({ type: "tool-use", toolUseId: "new", name: "future_tool", input: {
+        description,
+        password: "private-pass", recorded_fact_id: "private-id",
+        options: [{ accessToken: "private-token", headers: { Authorization: "private-header" } }],
+        value: "\u001b[31mvisible\u001b[0m Bearer abcdefghijklmnop",
+      }, timestamp: 1 });
+      const [row] = projector.getBlocks();
+      if (row?.kind !== "tool") throw new Error("Expected an ordinary row");
+      expect(row.presentation.detail.length).toBeLessThan(500);
+      expect(row.invocationBody?.content).toContain(description);
+      expect(row.invocationBody?.content).toContain("visible");
+      expect(row.invocationBody?.content).toContain("[redacted secret]");
+      expect(JSON.stringify(row)).not.toMatch(/private-|abcdefghijklmnop|31m/);
+    });
+
+    it("does not add an input copy to a command, private desktop action or message wait", () => {
+      for (const [name, input] of [
+        ["bash", { command: "pwd", summary: "Show working directory" }],
+        ["computer", { action: "fill", text: "Private value" }],
+        ["message_session", { wait: true }],
+      ] as const) {
+        projector.apply({ type: "tool-use", toolUseId: name, name, input, timestamp: 1 });
+      }
+      expect(projector.getBlocks()).toHaveLength(3);
+      for (const row of projector.getBlocks()) expect(row).not.toHaveProperty("invocationBody");
+    });
+
     it("retains the addressed session, message, and outcome whether the input streamed or arrived whole", () => {
       projector.apply({ type: "tool-use", toolUseId: "whole", name: "message_session", input: { to: "3f2a-parent", text: "done" }, timestamp: 1000 });
       projector.apply({ type: "tool-use", toolUseId: "streamed", name: "message_session", input: {}, timestamp: 1001 });

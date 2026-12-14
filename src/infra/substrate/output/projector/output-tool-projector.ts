@@ -7,6 +7,7 @@ import { toFileUri } from "../../../platform/files/paths.js";
 import { getToolDisplay, isHiddenFromTranscript, resolveToolRowPresentation } from "../tools/tool-display-registry.js";
 import type { ToolDisplay } from "../tools/types.js";
 import { getFiletype } from "../tools/filetype.js";
+import { invocationBodyField } from "../tools/invocation-body.js";
 import { nestedExecutePresentation } from "./execute-presentation.js";
 import type { OutputProjectionEvent, ToolInput } from "../output-projection-events.js";
 import type { PendingToolInfo, PlacedTool } from "./output-tool-projection-types.js";
@@ -539,6 +540,7 @@ export class OutputToolProjector {
       id: randomUUID(),
       name,
       ...resolveToolRowPresentation(name, input, this.executionCwd),
+      ...invocationBodyField(contract, input),
       action: contract.action,
       timestamp,
       executionCwd: this.executionCwd,

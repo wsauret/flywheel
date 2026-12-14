@@ -4,6 +4,7 @@ import { toFileUri } from "../../../platform/files/paths.js";
 import { declaredMutationField, getToolDisplay, resolveToolRowPresentation, targetSessionField } from "../tools/tool-display-registry.js";
 import type { ToolDiffInfo, ToolDisplay, ToolRowPresentation } from "../tools/types.js";
 import { getFiletype } from "../tools/filetype.js";
+import { invocationBodyField } from "../tools/invocation-body.js";
 import { deferredAgentMeta, deferredAgentMetaPatch } from "./deferred-agent-meta.js";
 import { stringField, type JsonFields } from "../tools/json-field.js";
 import type { PendingToolInfo, PlacedTool } from "./output-tool-projection-types.js";
@@ -233,7 +234,7 @@ export function refineStreamingTool(
     return;
   }
   const contract = getToolDisplay(tracked.toolName);
-  const { presentation, linkUri, entryProps } = toolEntryFields(tracked.toolName, contract, parsed, options.executionCwd, { includeDiff: false, includeProposal: false, targetDescription: options.targetDescription?.(parsed), row });
+  const { presentation, linkUri, entryProps } = toolEntryFields(tracked.toolName, contract, parsed, options.executionCwd, { partial: true, includeDiff: false, includeProposal: false, targetDescription: options.targetDescription?.(parsed), row });
   const fields: ToolInputFields = { presentation, linkUri, fileChangeKind: entryProps.fileChangeKind, declaresMutation: entryProps.declaresMutation, targetSessionId: entryProps.targetSessionId };
   const index = options.builder.toolBlockIndex(toolUseId);
   if (index === undefined) return;
@@ -266,6 +267,8 @@ function extractLinkUri(input: JsonFields, executionCwd: string): string | undef
  * `includeProposal` carry each call site's guard (a streaming input);
  * `entryProps` is the conditional ToolEntry fragment the materializers spread. */
 interface DiffOptions {
+  /** A streaming refinement only updates the header. Never serialize a growing input per delta. */
+  partial?: true;
   targetDescription?: string;
   includeDiff: boolean;
   includeProposal: boolean;
@@ -295,7 +298,6 @@ function toolEntryFields(
     : undefined;
   const proposedDiffInput = opts.includeProposal && fileChangeKind ? createProvisionalDiffInput(fileChangeKind) : undefined;
   if (input) proposedDiffInput?.complete(input);
-  const invocationBody = input && !fileChangeKind ? contract.invocationBody?.(input) : undefined;
   return {
     presentation,
     linkUri,
@@ -312,7 +314,7 @@ function toolEntryFields(
       ...declaredMutationField(toolName, input),
       ...targetSessionField(toolName, input),
       ...(proposedDiffInput ? { proposedDiff: provisionalDiffDisplayPaths(proposedDiffInput.snapshot(), executionCwd) } : {}),
-      ...(invocationBody ? { invocationBody } : {}),
+      ...(!opts.partial && !fileChangeKind ? invocationBodyField(contract, input) : {}),
     },
   };
 }

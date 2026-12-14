@@ -1,9 +1,52 @@
 import { expect, it } from "bun:test"
 import type { ToolEntry } from "../../../../../../src/infra/substrate/events/output-blocks.js"
 import { resolveToolRowPresentation } from "../../../../../../src/infra/substrate/output/tools/tool-display-registry.js"
-import { renderToolEntry } from "./_tool-entry-render.js"
+import { createSignal } from "solid-js"
+import { renderToolEntry, renderToolRun } from "./_tool-entry-render.js"
 import { writeEntry } from "./_write-entry-fixture.js"
 import { mutationEvidenceFixture } from "../../../../../fixtures/mutation-evidence-fixture.js"
+
+it.each(["grouped", "standalone"])("opens only the selected %s call and previews input separately from its result", async (layout) => {
+  const [block, setBlock] = createSignal<ToolEntry>({
+    kind: "tool", id: "update", name: "checkpoint_replace", status: "completed", timestamp: 1,
+    presentation: { name: "Update Checkpoint", detail: "Working notes" },
+    invocationBodyOmittedBytes: 1208, content: "Saved notes",
+  })
+  const requests: string[] = []
+  const options = { width: 48, height: 96, onHydrateBody: (id: string) => requests.push(id) }
+  const sibling = { ...block(), id: "second", content: "Other result" }
+  const result = layout === "grouped"
+    ? await renderToolRun(() => ({ kind: "toolRun", id: "run", status: "completed", children: [block(), sibling], timestamp: 1, closed: false }), options)
+    : await renderToolEntry(block, options)
+  const frame = async () => {
+    await result.renderOnce()
+    await result.renderOnce()
+    return result.captureCharFrame()
+  }
+  try {
+    const closed = await frame()
+    expect(closed).not.toContain("Saved notes")
+    expect(requests).toEqual([])
+    const row = closed.split("\n").findIndex(line => line.includes("Update Checkpoint"))
+    await result.mockMouse.click(8, row)
+    expect(await frame()).toContain("Saved notes")
+    expect(requests).toEqual(["tool:update"])
+    const { invocationBodyOmittedBytes: _omitted, ...entry } = block()
+    setBlock({ ...entry, invocationBody: { content: `value: ${"wrapped ".repeat(150)}tail-end`, filetype: "yaml", presentation: "disclosure" } })
+    const preview = await frame()
+    expect(preview).toMatch(/Input[\s\S]+wrapped[\s\S]+Output[\s\S]+Saved notes/)
+    expect(preview.split("\n").filter(line => line.includes("wrapped"))).toHaveLength(20)
+    expect(preview).not.toContain("tail-end")
+    expect(preview).not.toContain("Other result")
+    await result.mockMouse.click(8, preview.split("\n").findIndex(line => line.includes("click to expand")))
+    const full = await frame()
+    expect(full).toContain("tail-end")
+    expect(full.match(/Saved notes/g)).toHaveLength(1)
+    expect(requests).toEqual(["tool:update"])
+    await result.mockMouse.click(8, row)
+    expect(await frame()).not.toContain("wrapped")
+  } finally { result.renderer.destroy() }
+})
 
 it.each(["write", "streaming"] as const)("caps wrapped %s previews and expands wrapping-only overflow", async (kind) => {
   const content = "wrapped ".repeat(180)

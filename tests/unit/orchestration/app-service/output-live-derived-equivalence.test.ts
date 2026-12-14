@@ -6,6 +6,9 @@ import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sq
 import { parseProjectionFact } from "../../../../src/infra/substrate/projection/event-projection.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type EventStoreAppend, type StoredFact } from "../../../../src/infra/substrate/store/event-store-types.js"
 import { projectFrontendOutputBlocks } from "../../../../src/orchestration/app-service/projections/output/frontend-output-blocks.js"
+import { hydrateDerivedOutputBlockBody } from "../../../../src/orchestration/app-service/projections/output/transcript-queries.js"
+import { indexOutputBlocks } from "../../../../src/orchestration/session/conversation/transcript/branch-history-builder.js"
+import type { HydratedOutputBlockBody } from "../../../../src/protocol/transcript/transcript-protocol-types.js"
 import { createOutputSession } from "../../../../src/orchestration/session-store/output-session.js"
 import { createSessionMetadataProjection, sessionMetadataStateOf } from "../../../../src/orchestration/session/metadata/session-metadata-projection.js"
 import { parseSessionMetadataFact } from "../../../../src/orchestration/session/metadata/session-metadata-facts.js"
@@ -341,6 +344,7 @@ describe("live/derived output equivalence", () => {
       const tree = await createConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
       const userEntryId = await tree.allocateId()
       const assistantEntryId = await tree.allocateId()
+      const checkpoint = { type: "tool_use" as const, id: "save", name: "checkpoint_replace", input: { section: "nextStep", value: "Check the saved row" } }
       live.pushUserMessage("sanitized request", 1_000, { entryId: userEntryId })
       live.dispatchRuntimeEvent({
         type: "model.assistant_message.recorded",
@@ -354,6 +358,7 @@ describe("live/derived output equivalence", () => {
           { type: "tool_use", id: "code-1", name: "code", input: { source: "return 'exact  \\n'\n" } },
           { type: "tool_use", id: "memory-1", name: "memory", input: { action: "add", content: "Prefers Bun." } },
           { type: "tool_use", id: "process-1", name: "process", input: { action: "list" } },
+          checkpoint,
           { type: "tool_use", id: "background-1", name: "bash", input: { command: "sleep 45", run_in_background: true } },
         ] } },
       })
@@ -364,6 +369,7 @@ describe("live/derived output equivalence", () => {
       live.dispatchRuntimeEvent({ type: "tool.result.recorded", data: { tool_use_id: "code-1", content: [{ type: "text", text: "exact  \n" }] } })
       live.dispatchRuntimeEvent({ type: "tool.result.recorded", data: { tool_use_id: "memory-1", is_error: true, content: [{ type: "text", text: "Memory write failed" }] } })
       live.dispatchRuntimeEvent({ type: "tool.result.recorded", data: { tool_use_id: "process-1", content: [{ type: "text", text: "No processes." }] } })
+      live.dispatchRuntimeEvent({ type: "tool.result.recorded", data: { tool_use_id: "save", content: [{ type: "text", text: "Saved" }] } })
       live.dispatchRuntimeEvent({ type: "tool.result.recorded", data: { tool_use_id: "background-1", content: [{ type: "text", text: "started" }] } })
       live.dispatchRuntimeEvent({ type: "tool.background_command.recorded", data: backgroundSettled })
       live.pushSystemMessage("Sanitized stream interrupted", 1_000)
@@ -382,6 +388,7 @@ describe("live/derived output equivalence", () => {
           { type: "tool_use", id: "code-1", name: "code", input: { source: "return 'exact  \\n'\n" } },
           { type: "tool_use", id: "memory-1", name: "memory", input: { action: "add", content: "Prefers Bun." } },
           { type: "tool_use", id: "process-1", name: "process", input: { action: "list" } },
+          checkpoint,
           { type: "tool_use", id: "background-1", name: "bash", input: { command: "sleep 45", run_in_background: true } },
         ] },
         { kind: "toolResult", toolUseId: "write-1", content: [{ type: "text", text: "written" }] },
@@ -391,38 +398,23 @@ describe("live/derived output equivalence", () => {
         { kind: "toolResult", toolUseId: "code-1", content: [{ type: "text", text: "exact  \n" }] },
         { kind: "toolResult", toolUseId: "memory-1", content: [{ type: "text", text: "Memory write failed" }], isError: true },
         { kind: "toolResult", toolUseId: "process-1", content: [{ type: "text", text: "No processes." }] },
+        { kind: "toolResult", toolUseId: "save", content: [{ type: "text", text: "Saved" }] },
         { kind: "toolResult", toolUseId: "background-1", content: [{ type: "text", text: "started" }] },
         { kind: "system", content: "Sanitized stream interrupted" },
       ], [userEntryId, assistantEntryId])
       if (appended.kind !== "committed") throw new Error("expected durable pipeline messages")
       tree.dispose()
-      store.append({
-        aggregateId: `session:${sessionId}`,
-        type: "tool.result.recorded",
-        version: 3,
-        timestamp: 1_000,
-        actor: "flywheel",
-        sessionId,
-        payload: { toolUseId: "edit-1", outcome: "ok", details: { mutationEvidence } },
-      })
-      store.append({
-        aggregateId: `session:${sessionId}`,
-        type: "tool.result.recorded",
-        version: 3,
-        timestamp: 1_000,
-        actor: "flywheel",
-        sessionId,
-        payload: { toolUseId: "replace-1", outcome: "ok", details: { mutationEvidence } },
-      })
-      store.append({
-        aggregateId: `session:${sessionId}`,
-        type: "tool.result.recorded",
-        version: 3,
-        timestamp: 1_000,
-        actor: "flywheel",
-        sessionId,
-        payload: { toolUseId: "write-1", outcome: "ok", details: { mutationEvidence } },
-      })
+      for (const toolUseId of ["edit-1", "replace-1", "write-1"]) {
+        store.append({
+          aggregateId: `session:${sessionId}`,
+          type: "tool.result.recorded",
+          version: 3,
+          timestamp: 1_000,
+          actor: "flywheel",
+          sessionId,
+          payload: { toolUseId, outcome: "ok", details: { mutationEvidence } },
+        })
+      }
 
       const projection = testSessionDetailProjection({
         projectRoot: tmpDir,
@@ -450,18 +442,23 @@ describe("live/derived output equivalence", () => {
 
       expect(live.getBlocks().filter(block => block.kind === "userMessage" || block.kind === "text").map(block => block.id))
         .toEqual(durable.blocks.filter(block => block.kind === "userMessage" || block.kind === "text").map(block => block.id))
-      const liveWire = projectFrontendOutputBlocks(live.getBlocks()).map(comparableBlock)
-      const durableWire = await Promise.all(durable.blocks.map(async (block) => {
+      const liveHistory = indexOutputBlocks(live.getBlocks())
+      const hydrated = (blocks: typeof durable.blocks, readBody: (blockId: string) => Promise<HydratedOutputBlockBody>) => Promise.all(blocks.map(async (block) => {
         if (block.kind !== "tool" || (block.invocationBodyOmittedBytes === undefined && block.contentOmittedLines === undefined)) return comparableBlock(block)
-        const { blockId: _blockId, ...body } = await projection.outputBlockBody(sessionId, { blockId: `tool:${block.id}` })
+        const { blockId: _blockId, ...body } = await readBody(`tool:${block.id}`)
         const { invocationBodyOmittedBytes: _sourceOmitted, contentOmittedLines: _contentOmitted, ...shell } = block
         return comparableBlock({ ...shell, ...body, id: block.id, kind: "tool" })
       }))
+      const liveWire = await hydrated(projectFrontendOutputBlocks(live.getBlocks()), (blockId) => hydrateDerivedOutputBlockBody(liveHistory, { blockId }))
+      const durableWire = await hydrated(durable.blocks, (blockId) => projection.outputBlockBody(sessionId, { blockId }))
       const liveText = liveWire.map((block) => block.kind === "text" ? block.content : null)
       const durableText = durableWire.map((block) => block.kind === "text" ? block.content : null)
       if (JSON.stringify(liveText) !== JSON.stringify(durableText)) throw new Error(`text coalescing divergence live=${JSON.stringify(liveText)} derived=${JSON.stringify(durableText)}`)
       assertOutputBlocksEquivalent("runtime-events-vs-chat-tree", liveWire, durableWire)
-      expect(liveWire.map((block) => block.identity)).toEqual(["userMessage", "text", "tool:write", "tool:edit", "tool:replace", "tool:bash", "tool:code", "tool:memory", "tool:bash", "system"])
+      expect(liveWire.map((block) => block.identity)).toEqual(["userMessage", "text", "tool:write", "tool:edit", "tool:replace", "tool:bash", "tool:code", "tool:memory", "tool:checkpoint_replace", "tool:bash", "system"])
+      expect(liveWire.find((block) => block.identity === "tool:checkpoint_replace")).toMatchObject({
+        invocationBody: { content: expect.stringContaining(checkpoint.input.value), presentation: "disclosure" }, content: "Saved",
+      })
       // The settled background command's end reaches the row on both routes.
       expect(liveWire.at(-2)).toMatchObject({ identity: "tool:bash", status: "completed", endedAt: 46_600 })
       expect(durableWire.at(-2)).toMatchObject({ identity: "tool:bash", status: "completed", endedAt: 46_600 })

@@ -23,13 +23,15 @@ export function projectFrontendOutputBlock(block: AnyBlock): FrontendOutputBlock
   return block
 }
 
-/** A tool row as a client holds it. Line counts do not bound shell output:
- *  one unterminated line can fill a patch. Keep small live bodies inline;
- *  disclose larger ones through the same outputBlockBody query used by
- *  historical rows. The session a row names reaches a client only as the name
- *  the transcript projection gave it. */
+/** Both live and historical rows defer disclosed input. Keep small live
+ *  results inline, but bound them by bytes: one line can fill a patch.
+ *  A target session reaches a client only as its projected name. */
 function frontendToolEntry(tool: ToolEntry): ToolEntry {
-  const row = tool.targetSessionId === undefined ? tool : withoutTarget(tool)
+  let row = tool.targetSessionId === undefined ? tool : withoutTarget(tool)
+  if (row.invocationBody?.presentation === "disclosure") {
+    const { invocationBody, ...shell } = row
+    row = { ...shell, invocationBodyOmittedBytes: Buffer.byteLength(invocationBody.content, "utf8") }
+  }
   if (row.content === undefined || Buffer.byteLength(row.content, "utf8") <= LIVE_TOOL_BODY_BYTES) return row
   const { content, ...bodiless } = row
   return { ...bodiless, contentOmittedLines: content.split("\n").length }

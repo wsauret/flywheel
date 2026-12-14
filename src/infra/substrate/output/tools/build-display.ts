@@ -1,4 +1,6 @@
 import type { ToolInput } from "./detail-helpers.js";
+import { visibleInput } from "./invocation-body.js";
+import { previewText } from "../../runtime-facts/content-evidence.js";
 import type { DetailToolDisplay } from "./types.js";
 
 type RequiredFields = "name" | "action" | "displayName" | "getDetail";
@@ -17,13 +19,10 @@ export function buildDisplay(def: DisplayDef): DetailToolDisplay {
   };
 }
 
-export function defaultDetailFromInput(input: ToolInput): string | null {
-  const subject = input.subject;
-  if (typeof subject === "string" && subject.length > 0) return subject;
-  const description = input.description;
-  if (typeof description === "string" && description.length > 0) return description;
-  for (const val of Object.values(input)) {
-    if (typeof val === "string" && val.length > 0) return val;
+export function defaultDetailFromInput(raw: ToolInput): string | null {
+  const input = visibleInput(raw);
+  for (const val of [input.subject, input.description, ...Object.values(input)]) {
+    if (typeof val === "string" && val.length > 0) return previewText(val);
   }
   return null;
 }

@@ -86,9 +86,8 @@ function textRows(byteLikeLength: number, lineBreaks: number): number {
 // whose bodies mount only on user expand, so their content never counts.
 // File changes, mutation artifacts and handoffs mount only on user expansion.
 function estimateToolEntryRows(block: FrontendToolEntry, toolContentVisible: boolean): number {
-  // Invocation bodies (code scripts) render inline: the first source line
-  // shares the header row, so the body contributes its line count, not +1.
-  const invocationRows = block.invocationBody ? countLines(block.invocationBody.content) : 0
+  // Inline source shares the header row. A hydrated disclosure can be closed.
+  const invocationRows = block.invocationBody && block.invocationBody.presentation !== "disclosure" ? countLines(block.invocationBody.content) : 0
   if (block.status === "error") return Math.max(TOOL_ESTIMATE, invocationRows)
   if (toolRunCategoryFor(block) !== null) return Math.max(TOOL_ESTIMATE, invocationRows)
   if (block.mutationEvidence !== undefined || presentsAsFileChange(block)) return TOOL_ESTIMATE

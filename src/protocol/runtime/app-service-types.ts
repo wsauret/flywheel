@@ -104,6 +104,7 @@ type RuntimeKernelQuery =
   | LocalProviderSuggestionQuery
   | { readonly type: "updateSnapshot" }
   | { readonly type: "restartReadiness" }
+  | { readonly type: "fontStatus" }
   | { readonly type: "moduleSnapshot" }
   | { readonly type: "configSnapshot" }
   | { readonly type: "gitAiAttributionSnapshot" }
@@ -151,6 +152,7 @@ export type RuntimeQueryResult<Q extends RuntimeQuery> =
                     : Q extends LocalProviderSuggestionQuery ? LocalProviderSuggestion
                         : Q extends { readonly type: "updateSnapshot" } ? RuntimeUpdateSnapshotResult
                         : Q extends { readonly type: "restartReadiness" } ? RuntimeRestartReadiness
+                        : Q extends { readonly type: "fontStatus" } ? { readonly installed: boolean; readonly installable: boolean; readonly message: string }
                           : Q extends { readonly type: "moduleSnapshot" } ? RuntimeModuleSnapshotResult
                           : Q extends { readonly type: "configSnapshot" } ? RuntimeConfigSnapshotResult
                               : Q extends { readonly type: "gitAiAttributionSnapshot" } ? RuntimeGitAiAttributionSnapshotResult
@@ -293,9 +295,9 @@ interface FrontendToolEntryBase {
   readonly declaresMutation?: true
   readonly proposedDiff?: ProvisionalDiff
   readonly mutationEvidence?: MutationEvidence
-  /** Derived-history wire truncation metadata. The full body is fetched lazily
-   *  via `outputBlockBody`. Absent when nothing was omitted. */
+  /** Wire omissions are fetched together on demand via `outputBlockBody`. */
   readonly diffOmission?: DiffOmission
+  /** UTF-8 size of a disclosed input. Inline inputs remain on the row. */
   readonly invocationBodyOmittedBytes?: number
   readonly contentOmittedLines?: number
 }
@@ -508,6 +510,8 @@ export type FrontendMutation =
    *  nothing, while `restartReadiness` is `unavailable` or the service cannot
    *  accept it now. */
   | { type: "service.restart" }
+  /** Install only the serving build's bundled terminal font for its account. */
+  | { type: "font.install" }
   | RuntimeCommandInvocation
   | CommandUsageRecordMutation
   | ({ type: "model.save_effort" } & RuntimeSaveModelEffortMutation)
@@ -550,6 +554,7 @@ export type MutationResult<C extends FrontendMutation | void = void> =
     : C extends { readonly type: infer Type extends ProtocolModuleMutationType } ? ProtocolModuleMutationResult<Type>
     : C extends { type: "auth.login" | "auth.login.answer" } ? RuntimeAuthLoginResult
     : C extends LocalProviderAddMutation ? LocalProviderAddResult
+    : C extends { type: "font.install" } ? { ok: true; message: string } | { ok: false; error: string }
     : C extends RuntimeCommandInvocation ? CommandOutcome
       : C extends WorkflowOperation ? WorkflowOperationResult
       : C extends RuntimeAuthProfileMutation ? RuntimeAuthProfileMutationResult

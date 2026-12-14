@@ -116,5 +116,7 @@ describe("TUI output height estimates", () => {
     expect(estimateFrontendOutputBlockRows(codeBlock("return 1"), false)).toBe(DEFAULT_ESTIMATE)
     expect(estimateFrontendOutputBlockRows(codeBlock(Array.from({ length: 8 }, (_, i) => `const v${i} = ${i}`).join("\n")), false)).toBe(8)
     expect(estimateFrontendOutputBlockRows(codeBlock("const a = 1\nreturn a\n"), false)).toBe(3)
+    const disclosed = { ...codeBlock(""), invocationBody: { content: "line\n".repeat(100), filetype: "text", presentation: "disclosure" as const } }
+    expect(estimateFrontendOutputBlockRows(disclosed, false)).toBe(DEFAULT_ESTIMATE)
   })
 })

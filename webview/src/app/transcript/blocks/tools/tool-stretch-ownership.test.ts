@@ -445,6 +445,69 @@ test("opening a saved read hydrates only its call and previews the first 20 line
   } finally { mounted.dispose() }
 })
 
+test("an open checkpoint hydrates again when its result arrives, with independent input and output previews", () => {
+  const input = `${"x".repeat(20_000)}current state`
+  const invocationBody = { content: input, filetype: "text", presentation: "disclosure" as const }
+  const entry: FrontendToolEntry = {
+    ...call("save", "streaming"), name: "checkpoint_replace", action: "ui_meta",
+    presentation: { name: "Update Checkpoint", detail: "Current state" },
+    invocationBodyOmittedBytes: input.length, content: undefined,
+  }
+  const mounted = mountToolGroup([entry], { sessionId: "render-ownership", following: true, open: ["tool:save"] })
+  const bodies = () => mounted.elements().filter(node => node.tag === "pre")
+  function reveal(index: number) {
+    const click = mounted.elements().filter(node => node.properties.class === "hydrate")[index]?.properties.onClick
+    assert.ok(typeof click === "function")
+    click()
+  }
+  try {
+    assert.deepEqual(mounted.hydrationRequests, ["save"])
+    const body = { blockId: "save", invocationBody }
+    mounted.publish({ bodies: { save: body } })
+    assert.ok(mounted.text().includes("Inputx"))
+    assert.ok(mounted.text().includes("Show all input"))
+    assert.ok(!mounted.text().includes("current state"))
+    const result: FrontendToolEntry = { ...entry, status: "completed", contentOmittedLines: 21 }
+    mounted.publish({ blocks: [result, boundary], bodies: {} })
+    mounted.publish({ blocks: [{ ...result }, boundary] })
+    assert.deepEqual(mounted.hydrationRequests, ["save", "save"])
+    const content = `${"result\n".repeat(20)}last line`
+    mounted.publish({ bodies: { save: { ...body, content } } })
+    assert.match(mounted.text(), /Outputresult/)
+    assert.doesNotMatch(mounted.text(), /last line/)
+    reveal(0)
+    assert.equal(bodies()[0]?.innerHTML, input)
+    assert.doesNotMatch(mounted.text(), /last line/)
+    reveal(1)
+    assert.equal(bodies()[1]?.innerHTML, content)
+    reveal(0)
+    assert.equal(bodies()[1]?.innerHTML, content)
+    assert.doesNotMatch(mounted.text(), /current state/)
+    mounted.toggle()
+    assert.equal(bodies().length, 0)
+    assert.deepEqual(mounted.hydrationRequests, ["save", "save"])
+  } finally { mounted.dispose() }
+})
+
+test("an ordinary failed call opens a late input without hiding the error or replacing its output", () => {
+  const entry: FrontendToolEntry = {
+    ...call("other", "completed"), name: "other", action: "shell_exec", status: "error", errorMessage: "Could not save",
+    presentation: { name: "Other", detail: "save" }, content: "details",
+  }
+  const mounted = mountToolGroup([entry, boundary])
+  try {
+    assert.deepEqual(mounted.hydrationRequests, [])
+    mounted.toggle()
+    const output = mounted.elements().find(node => node.tag === "pre")
+    assert.ok(output)
+    mounted.publish({ blocks: [{ ...entry, invocationBodyOmittedBytes: 5 }, boundary] })
+    assert.deepEqual(mounted.hydrationRequests, ["other"])
+    mounted.publish({ bodies: { other: { blockId: "other", invocationBody: { content: "words", filetype: "text", presentation: "disclosure" } } } })
+    assert.match(mounted.text(), /Could not saveInputwordsOutputdetails/)
+    assert.ok(mounted.elements().includes(output))
+  } finally { mounted.dispose() }
+})
+
 test("a standalone file change keeps its file choice through settlement and subsequent work", async () => {
   const lines = Array.from({ length: 45 }, (_, index) => `source_line_${index}`)
   const stored = await mutationEvidenceFixture({

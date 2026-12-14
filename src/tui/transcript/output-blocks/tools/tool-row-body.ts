@@ -2,7 +2,7 @@ import type { ToolStreamingText } from "@infra/substrate/events/output-blocks"
 import { blockIdentity } from "../../../../protocol/transcript/block-identity.js"
 import { disclosedCommand } from "../../../../protocol/client/chat/transcript/file-change-body.js"
 import { isReviewNoticeEntry, isStretchNoticeEntry } from "../../../../protocol/transcript/notice-rows.js"
-import type { ToolRenderEntry } from "../tool-entry-helpers.js"
+import { getToolContentPreview, type ToolRenderEntry } from "../tool-entry-helpers.js"
 
 interface ToolRowBodyOptions {
   /** The row never discloses output, as a subagent-group child. */
@@ -36,10 +36,20 @@ export function liveExecutionOutput(tool: ToolRenderEntry, streamingToolText: To
   return streamingToolText?.[tool.id]?.content
 }
 
+/** A session message is the whole disclosure. Its delivery receipt is not output. */
+export function disclosedInvocation(tool: ToolRenderEntry): "input" | "message" | undefined {
+  if (tool.invocationBody?.presentation !== "disclosure" && (tool.invocationBodyOmittedBytes ?? 0) <= 0) return undefined
+  return tool.name === "message_session" ? "message" : "input"
+}
+
+/** Limit logical lines before highlighting. Each renderer then clips wrapped rows. */
+export function invocationPreview(content: string, expanded: boolean) {
+  return expanded ? { content, truncated: false } : getToolContentPreview(content)
+}
+
 export function toolRowBody(tool: ToolRenderEntry, options: ToolRowBodyOptions): ToolRowBody {
   const hideOutput = options.hideOutput === true
-  const disclosesInvocation = tool.invocationBody?.presentation === "disclosure"
-    || (tool.invocationBodyOmittedBytes ?? 0) > 0
+  const disclosesInvocation = disclosedInvocation(tool) !== undefined
   const inline = !hideOutput && tool.invocationBody !== undefined && !disclosesInvocation
   // Historical rows may carry only the omitted-line count until opened.
   const hasOutput = Boolean(liveExecutionOutput(tool, options.streamingToolText) ?? tool.content) || (tool.contentOmittedLines ?? 0) > 0

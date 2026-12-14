@@ -29,7 +29,7 @@ import { LIVE_EXECUTION_OUTPUT_TAIL_LIMIT, nextToolEntryToggleState, tailExecuti
 import { syntaxBodyStyledText } from "@tui/components/syntax-code.js"
 import { disclosedCommand, fileChangeDetail, isShellMutationRunning, rowPresentation } from "../../../../protocol/client/chat/transcript/file-change-body.js"
 import { splitLines } from "../markdown/format-token.js"
-import { liveExecutionOutput, toolRowBody } from "./tool-row-body.js"
+import { disclosedInvocation, invocationPreview, liveExecutionOutput, toolRowBody } from "./tool-row-body.js"
 import { MutationEvidencePreview } from "./diff-preview.js"
 import { BlankVerticalBarBorder, TreeRailBorder } from "../border.js"
 
@@ -85,12 +85,12 @@ export function ToolRow(props: ToolRowProps) {
   const command = createMemo(() => props.hideOutput ? undefined : disclosedCommand(props.tool))
   const liveOutput = createMemo(() => liveExecutionOutput(props.tool, props.streamingToolText))
   const watchHit = useContext(WatchFindContext)
-  const remoteContentOmitted = () => props.tool.contentOmittedLines ?? 0
+  const invocation = createMemo(() => disclosedInvocation(props.tool))
+  const remoteContentOmitted = () => invocation() === "message" ? 0 : props.tool.contentOmittedLines ?? 0
   const remoteInvocationOmitted = () => props.tool.invocationBodyOmittedBytes ?? 0
   // The body changes with every streamed chunk; the primitive memos below stop
   // that churn, so formatting reruns only when what it reads changes.
   const rowBody = createMemo(() => toolRowBody(props.tool, { hideOutput: props.hideOutput, streamingToolText: props.streamingToolText }))
-  const hasDisclosureInvocationBody = createMemo(() => rowBody().disclosesInvocation)
   const hasInlineInvocationBody = createMemo(() => rowBody().inline)
   const hasExpandableOutput = createMemo(() => rowBody().expandable)
   const identity = createMemo(() => rowBody().identity)
@@ -105,7 +105,7 @@ export function ToolRow(props: ToolRowProps) {
   const contentKey = () => `${identity()}#content`
   const contentExpanded = () => disclosure.disclosure(contentKey()) === true
   const outputLines = createMemo(() => {
-    if (!hasExpandableOutput() || !outputExpanded() || hasDisclosureInvocationBody()) return { before: [], match: undefined }
+    if (!hasExpandableOutput() || !outputExpanded() || invocation() === "message") return { before: [], match: undefined }
     const liveContent = liveOutput()
     const content = liveContent ?? props.tool.content
     const watch = props.tool.watchCommand
@@ -144,7 +144,7 @@ export function ToolRow(props: ToolRowProps) {
     if (hasExpandableOutput()) {
       const next = nextToolEntryToggleState(
         { bodyExpanded: outputExpanded(), previewExpanded: contentExpanded() },
-        { keepsPreviewVisible: false, previewExpandable: outputPreview().truncated },
+        { keepsPreviewVisible: false, previewExpandable: previewTruncated() },
       )
       batch(() => {
         disclosure.setDisclosure(outputKey(), next.bodyExpanded)
@@ -283,14 +283,26 @@ export function ToolRow(props: ToolRowProps) {
     return shown === undefined || !outputExpanded() ? [] : wrapBodyLines(splitLines(toolDetailChunks({ ...props.tool, presentation: { name: "", detail: shown } }, theme, undefined, undefined)))
   })
   const wrapOutput = (lines: readonly string[]) => wrapBodyLines(lines.map(line => line ? [stFg(theme.textMuted)(line)] : []))
+  const previewLines = (lines: TextChunk[][], truncated = false) => {
+    if (contentExpanded()) return { lines, truncated: false }
+    const rows = lines.flatMap(splitLines)
+    return { lines: rows.slice(0, TOOL_PREVIEW_LINE_LIMIT), truncated: truncated || rows.length > TOOL_PREVIEW_LINE_LIMIT }
+  }
+  const inputPreview = createMemo(() => {
+    const body = outputExpanded() && invocation() ? props.tool.invocationBody : undefined
+    if (!body) return { lines: [], truncated: false }
+    const preview = invocationPreview(body.content, contentExpanded())
+    const styled = syntaxBodyStyledText({ content: preview.content, filetype: body.filetype, theme, colors: isWrite() ? themeCtx.writeSyntaxColors : undefined })
+    return previewLines(wrapBodyLines(splitLines(styled.chunks)), preview.truncated)
+  })
   const outputPreview = createMemo(() => {
     const lines = outputLines().before
     if (lines.length === 0 || contentExpanded() || props.tool.watchCommand || liveOutput() !== undefined) {
       return { lines: wrapOutput(lines), truncated: false }
     }
-    const rows = wrapOutput(lines.slice(0, TOOL_PREVIEW_LINE_LIMIT)).flatMap(splitLines)
-    return { lines: rows.slice(0, TOOL_PREVIEW_LINE_LIMIT), truncated: Math.max(rows.length, lines.length) > TOOL_PREVIEW_LINE_LIMIT }
+    return previewLines(wrapOutput(lines.slice(0, TOOL_PREVIEW_LINE_LIMIT)), lines.length > TOOL_PREVIEW_LINE_LIMIT)
   })
+  const previewTruncated = () => inputPreview().truncated || outputPreview().truncated
   const styledLines = (lines: TextChunk[][]) => {
     const chunks: TextChunk[] = []
     for (const line of lines) {
@@ -301,10 +313,16 @@ export function ToolRow(props: ToolRowProps) {
   }
   const outputContent = createMemo(() => {
     if (!outputExpanded()) return new StyledText([])
-    const disclosedInvocation = hasDisclosureInvocationBody() ? props.tool.invocationBody : undefined
-    return styledLines(disclosedInvocation
-      ? wrapBodyLines(splitLines(syntaxBodyStyledText({ content: disclosedInvocation.content, filetype: disclosedInvocation.filetype, theme, colors: isWrite() ? themeCtx.writeSyntaxColors : undefined }).chunks))
-      : [...commandLines(), ...outputPreview().lines])
+    const input = inputPreview()
+    const output = outputPreview()
+    const labeled = invocation() === "input"
+    return styledLines([
+      ...commandLines(),
+      ...(labeled && input.lines.length ? wrapOutput(["Input"]) : []),
+      ...input.lines,
+      ...(labeled && output.lines.length ? wrapOutput(["Output"]) : []),
+      ...output.lines,
+    ])
   })
   // An invocation body (a code script) folds into the row itself: the first
   // source line follows the label on the header line, continuation lines
@@ -314,7 +332,7 @@ export function ToolRow(props: ToolRowProps) {
   // wrapToolRowChunks so soft-wrapped continuations also carry the rail;
   // the renderer's wrapMode never creates a rail-less line.
   const invocationRowContent = createMemo(() => {
-    const body = props.tool.invocationBody
+    const body = hasInlineInvocationBody() ? props.tool.invocationBody : undefined
     if (body === undefined) return new StyledText([])
     const avail = Math.max(0, props.availWidth - (props.padLeft ?? 1))
     const styled = syntaxBodyStyledText({ content: body.content, filetype: body.filetype, theme, colors: isWrite() ? themeCtx.writeSyntaxColors : undefined })
@@ -397,7 +415,7 @@ export function ToolRow(props: ToolRowProps) {
             <Show when={!outputLines().match || outputContent().chunks.length}>
               <text ref={bindStyledTextContent(outputContent)} wrapMode="word" />
             </Show>
-            <Show when={outputPreview().truncated}>
+            <Show when={previewTruncated()}>
               <text selectable={false} ref={bindStyledTextContent(() => styledLines(wrapOutput(["... more content (click to expand)"])))} />
             </Show>
             <Show when={outputLines().match}>{hit => <>

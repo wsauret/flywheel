@@ -188,11 +188,6 @@ function visibleDerivedBlock(block: ReturnType<typeof projectFrontendOutputBlock
     const { diff: _legacyDiff, ...canonical } = tool
     tool = canonical
   }
-  if (tool.invocationBody !== undefined) {
-    const omittedBytes = Buffer.byteLength(tool.invocationBody.content, "utf8")
-    const { invocationBody: _invocationBody, ...shell } = tool
-    tool = { ...shell, invocationBodyOmittedBytes: omittedBytes }
-  }
   if (tool.diff !== undefined) {
     const preview = truncateUnifiedDiff(tool.diff, TOOL_PREVIEW_LINE_LIMIT)
     if (preview.omitted > 0) {

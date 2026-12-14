@@ -44,6 +44,8 @@ export const memoryDisplay: ToolDisplay = {
   name: "memory",
   action: "ui_meta",
   displayName: "Update memory",
+  // Only the published mutation evidence can disclose private memory changes.
+  invocationBody: () => undefined,
   // Recovery results can contain the entire private memory inventory.
   preservesResultContent: false,
   isOptimistic: false,

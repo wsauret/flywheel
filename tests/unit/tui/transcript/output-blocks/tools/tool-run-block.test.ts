@@ -11,7 +11,7 @@ import { terminalTranscript, toolRunDisclosureKey } from "../../../../../../src/
 import { toolRowBody } from "../../../../../../src/tui/transcript/output-blocks/tools/tool-row-body.js"
 import { reviewNoticeId } from "../../../../../../src/protocol/transcript/review-notice.js"
 import { mutationEvidenceFixture } from "../../../../../fixtures/mutation-evidence-fixture.js"
-import flywheelThemeJson from "../../../../../../src/tui/context/theme/flywheel.json" with { type: "json" }
+import flywheelThemeJson from "../../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../../src/tui/context/theme/resolve.js"
 
 const CWD = "/workspace"
@@ -277,6 +277,12 @@ describe("ToolRunBlock", () => {
     const requests: string[] = []
     await renderToolRun(block, messageY, 100, id => requests.push(id))
     expect(requests).toEqual(["tool:sent"])
+    const delivered = row("message_session", { to: "parent" }, "completed", {
+      invocationBody: { content: "Sent text", filetype: "text", presentation: "disclosure" }, content: "Delivered",
+    })
+    const open = await renderToolRun(toolRun([delivered], "completed"), messageY)
+    expect(open).toContain("Sent text")
+    expect(open).not.toContain("Delivered")
   })
   it("names every tool in a run, a Bash row with a summary included", async () => {
     const summarized = row("bash", { summary: "Find the release commit", command: "git log --oneline" })
@@ -566,6 +572,12 @@ describe("ToolRunBlock", () => {
     const expanded = await renderToolRun(toolRun([entry], "completed"), 1)
     expect(expanded).toContain("saved issue result")
     expect(expanded).toContain("… ▾")
+    const failed = row("linear.save_issue", {}, "error", {
+      presentation: entry.presentation, runCategoryOverride: "execute", errorMessage: "Save failed",
+      invocationBody: { content: "Full description", filetype: "text", presentation: "disclosure" }, content: "Field missing",
+    })
+    const error = await renderToolRun(toolRun([failed], "completed"), 1)
+    expect(error).toMatch(/Save failed[\s\S]+Input[\s\S]+Full description[\s\S]+Output[\s\S]+Field missing/)
   })
 
   it("renders a compact Papercut child and reveals its exact observation", async () => {

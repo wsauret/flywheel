@@ -32,7 +32,7 @@ describe("bounded output history content deferral", () => {
           type: "tool.input.completed", version: 1, timestamp: index,
           payload: {
             toolUseId: `child-${index}`, parentToolUseId: `code-${index}`, toolName: "read",
-            input: { path: "file" }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}",
+            input: { path: `file-${index}.ts` }, inputBytes: 2, inputSha256: "sha", inputPreview: "{}",
             executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
           },
         })
@@ -49,7 +49,13 @@ describe("bounded output history content deferral", () => {
       expect(cached).toEqual(cold)
       expect(cold.range.kind === "ok" && cold.range.blocks).toEqual([expect.objectContaining({ kind: "text", content: "tail" })])
       await expect(projection.outputBlockBody("session-1", { blockId: "tool:child-0" })).rejects.toThrow("missing")
-      expect(await projection.outputBlockBody("session-1", { blockId: "tool:child-1" })).toMatchObject({ content: "recorded child" })
+      const child = await projection.outputRange("session-1", { ...request, anchor: { kind: "around", entryId: "child-1" } })
+      if (child.kind !== "ok" || child.blocks[0]?.kind !== "tool") throw new Error("expected nested child")
+      expect(child.blocks[0].invocationBody).toBeUndefined()
+      expect(child.blocks[0].invocationBodyOmittedBytes).toBeGreaterThan(0)
+      expect(await projection.outputBlockBody("session-1", { blockId: `tool:${child.blocks[0].id}` })).toMatchObject({
+        invocationBody: { content: expect.stringContaining("file-1.ts"), presentation: "disclosure" }, content: "recorded child",
+      })
     })
   })
 

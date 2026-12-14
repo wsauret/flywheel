@@ -104,7 +104,7 @@ On a phone-width web client, a subagent's or workflow's card header stays on one
 
 ## PI-INTERACTION-156: Every client shows the same transcript
 
-Every client shows the same messages, calls, results, subagents, and the thoughts the reader chose to see, in the same order. Each client shows each watch's events in delivery order (PI-INTERACTION-203). Live previews combine consecutive reads by one tool into one row that names each file by its basename. An expanded group lists each read separately. Each tool row with recorded output opens beneath its header to show a bounded preview and gives access to the rest on demand. A read shows the text returned at the time of the call.
+Every client shows the same messages, calls, results, subagents, and selected thoughts in the same order. Each watch shows events in delivery order (PI-INTERACTION-203). Live previews combine consecutive reads by one tool into one row naming each file by its basename. Expanded groups list each read separately. Every ordinary tool row opens beneath its header to preview its available input and output, with the rest available on demand. A write shows what the agent submitted. A read shows what it returned at the time. Sensitive values stay masked.
 
 ## PI-INTERACTION-157: Tool calls gather under headings
 
@@ -304,9 +304,9 @@ On the web client, every message, tool call, and group of calls shows the clock 
 
 On the web client, Mod+F or the command menu opens a search of the current session or every session in the project. The search covers people's and the agent's words and tool results, as recorded, also while a session works. Each hit, ranked by relevance, shows the speaker, the matching words in context, and in project scope the session's title. Opening a hit lands its session's transcript on the block that holds it and briefly marks that block. The search stays open with the next hit one key away.
 
-## PI-INTERACTION-179: The terminal finds text anywhere in the transcript in front of the user
+## PI-INTERACTION-179: Every client finds text anywhere in the current transcript
 
-In the terminal, Ctrl+F or a command opens a find bar over the transcript of the session in front of the user. It finds every occurrence of the text or pattern in that whole transcript, also text that is off screen, not yet loaded, or collapsed. Enter goes to the next match, scrolls it into view, and highlights it. The bar shows the match count and can match case or a regular expression.
+On every client, Find can match every occurrence of text or a regular expression in the whole current transcript, including offscreen, unloaded, and collapsed content. The bar offers case matching and a match count. Next and previous go to the match and highlight it. In the terminal, Ctrl+F or the find command opens the bar.
 
 ## PI-INTERACTION-178: The session list search finds a chat by what was said in it
 
@@ -402,7 +402,7 @@ Enter, or the Open control on the web client, opens a subagent in its viewer or 
 
 ## PI-INTERACTION-096: Background command output expands in the list
 
-Background commands in the background list start with their output collapsed. In the terminal, a person selects a running command with the arrow keys and presses Space to show or hide its recent live output directly under it, independently of other commands.
+Background commands in the background list start with their output collapsed. Each running command can show or hide its recent live output directly under it, independently of other commands. In the terminal, select it with the arrow keys and press Space.
 
 ## PI-INTERACTION-038: Kill progress distinguishes planned and completed work
 
@@ -540,7 +540,7 @@ A running workflow agent's model picker identifies that agent and changes its se
 
 ## PI-INTERACTION-048: Restart brings everything back
 
-The restart command in the terminal, and Restart in the Status sheet of every web client, restart the background service from the active release or, in a source run, the checkout's current source. The terminal returns with the same open tabs, foreground session, and unsent drafts, and every other connected client reconnects on its own. Running work continues as it does after an update, including shell commands that are still running. When nothing would start the service again, Restart says so and stops nothing. If the service cannot restart, the client stays as it was and says why.
+The restart command on every client, and Restart in the web Status sheet, restart the background service from the active release or, in a source run, the checkout's current source. Web clients ask once for confirmation. The terminal returns with the same open tabs, foreground session, and unsent drafts. Other clients reconnect on their own. Running work continues as after an update, including shell commands. When nothing would start the service again, Restart says so and stops nothing. If the service cannot restart, the client stays as it was and says why.
 
 ## PI-INTERACTION-049: Every tap answers at once
 
@@ -788,7 +788,7 @@ In the terminal, a transcript item's header, such as a tool's command line, a di
 
 ## PI-INTERACTION-081: Each command and setting has one name and one way in
 
-Each command has one slash token and one name, and the terminal, desktop web, phone, and editor show that name in menus, palettes, and the heading of the surface it opens. Typing a command's token opens the same surface on every client that offers that surface. A typed token that names no command is refused with the same notice on every client and is never sent as a message. Settings shows the same sections, order, and row names on every client, apart from rows that describe the terminal or the browser itself.
+The terminal, desktop web, phone, and editor offer every command under the same name, slash token, and aliases. The name appears in menus, palettes, and the heading of the surface it opens. Each command accepts the same arguments and performs the same action. An unknown command keeps its text in the prompt with the same notice on every client. Settings shows the same sections, order, row names, choices, and effects. A device permission belongs to the device that grants it.
 
 ## PI-INTERACTION-082: Closing a tab ends no work, and Close chat ends it now
 

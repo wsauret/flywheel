@@ -163,25 +163,24 @@ describe("tree -> output blocks re-projection", () => {
     expect(tool.linkUri).toBe(pathToFileURL(resolve(CWD, "src/orchestration/agent-runtime/loop/agent-loop.ts")).href)
   })
 
-  it("settles tool_use parts against their toolResult entries", () => {
+  it("settles tool calls with their own input presentation and recorded result", () => {
     const user = entry({ kind: "user", content: "run it" })
+    const input = { date: "2026-12-13", words: "Show all calls", replaces: null }
     const assistant = entry({
       kind: "assistant",
       content: [
         { type: "text", text: "Running." },
         { type: "tool_use", id: "toolu_1", name: "bash", input: { command: "echo ok" } },
+        { type: "tool_use", id: "decision", name: "checkpoint_decide", input },
       ],
     })
     const result = entry({ kind: "toolResult", toolUseId: "toolu_1", content: [{ type: "text", text: "ok" }] })
-    const blocks = project([user, assistant, result])
-
-    expect(blocks).toHaveLength(3)
-    const tool = blocks[2]
-    if (tool?.kind !== "tool") throw new Error("expected tool block")
-    expect(tool.id).toBe("toolu_1")
-    expect(tool.name).toBe("bash")
-    expect(tool.status).toBe("completed")
-    expect(tool.presentation.detail).toContain("echo ok")
+    const recorded = entry({ kind: "toolResult", toolUseId: "decision", content: [{ type: "text", text: "Recorded" }] })
+    expect(project([user, assistant, result, recorded])).toMatchObject([
+      { kind: "userMessage" }, { kind: "text" },
+      { kind: "tool", id: "toolu_1", name: "bash", status: "completed", presentation: { detail: expect.stringContaining("echo ok") } },
+      { kind: "tool", id: "decision", content: "Recorded", invocationBody: { presentation: "disclosure", content: expect.stringContaining(input.words) } },
+    ])
   })
 
   it("keeps a deferred workflow acknowledgement pending until its durable terminal result, and its card keeps the fold of its plan and the workflow's name", () => {

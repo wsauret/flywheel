@@ -25,9 +25,9 @@ import { SessionRelationSchema } from "./chat-input-schema.js"
 //   - ToolEntry.mutationEvidence: set only from the recorded result of a tool that publishes a durable mutation
 //     (skill_manage, memory, and the file tools write/edit), which attaches the canonical artifact its write captured.
 //   - ToolEntry.{invocationBodyOmittedBytes,diffOmission,contentOmittedLines}: set only by a wire edge that omits body data.
-//     The derived-history edge (transcript-queries.ts) sets all three; the live edge (frontend-output-blocks.ts)
-//     sets contentOmittedLines for a tool body larger than its inline limit. Both edges serve the omitted body
-//     through the outputBlockBody query.
+//     Both live and historical rows omit disclosed inputs and oversized results (frontend-output-blocks.ts).
+//     Historical rows also bound diffs and smaller results (transcript-queries.ts). One outputBlockBody
+//     query returns the retained input and result together.
 //   - AgentGroupBlock.{agentType,duration,errorMessage,model,linkUri,totalTokens}: agentType exists only for
 //     subagent-backed groups; the remaining fields are populated as the agent runs and completes.
 //   - SystemBlock.level: defaults to "info" by omission; only set on "error".
