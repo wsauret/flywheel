@@ -1,0 +1,42 @@
+docs/architecture-intent/sessions.md
+  h_4b47e9e4a8b456 39
+docs/architecture.md
+  h_4b47e9e4a8b456 253
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 137,139
+src/infra/definitions/agent-assets/session-notes.ts
+  h_4b47e9e4a8b456 25,27,38
+src/infra/definitions/checkpoint-sections.ts
+  h_4b47e9e4a8b456 2
+src/infra/substrate/output/tools/displays/session-note.ts
+  h_4b47e9e4a8b456 48,50-53
+src/orchestration/agent-runtime/compaction/compaction-policy.ts
+  h_4b47e9e4a8b456 34-35
+src/orchestration/agent-runtime/loop/agent-loop-compaction-state.ts
+  h_4b47e9e4a8b456 22,35-37,39,42-46,125,284,310,321,323-324
+src/orchestration/agent-runtime/tools/sessions/session-checkpoint.ts
+  h_4b47e9e4a8b456 5,49,51,54,87,97-98,111,113
+src/orchestration/session/conversation-records/conversation-checkpoint.ts
+  h_4b47e9e4a8b456 12,18-20,88-105,145,147-148,150-153,156,158,186-187,199,212,216-222,229,231,237,243-244,257-260
+tests/unit/infra/substrate/output/parser-tools.test.ts
+  h_4b47e9e4a8b456 40-41
+tests/unit/orchestration/agent-runtime/context/loop-finite-wait.test.ts
+  h_4b47e9e4a8b456 478-479,482,485-486,488-489
+tests/unit/orchestration/agent-runtime/context/loop-planned-compaction.test.ts
+  h_4b47e9e4a8b456 279,288-289,306
+tests/unit/orchestration/agent-runtime/session-notes-prompts.test.ts
+  h_4b47e9e4a8b456 29,44,99-101
+tests/unit/orchestration/agent-runtime/tools/sessions/session-note-tools.test.ts
+  h_4b47e9e4a8b456 105,111,139-165,179-180,194-195,204,221-223,229-231,291
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "1989a905500221ba175dc7a8eee1d5bb0dabb506",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
