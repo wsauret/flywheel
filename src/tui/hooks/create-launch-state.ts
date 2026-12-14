@@ -11,7 +11,8 @@ import type { TabInfo } from "./create-tabs.js"
 import type { ShellServices, ShellSignals } from "./state/shell-state.js"
 import type { SessionRoute } from "../../protocol/client/session/held-session-details.js"
 import type { ChatSubmissions } from "../../protocol/client/chat/chat-submissions.js"
-import type { AttachedRuntimeClient } from "../../protocol/runtime/app-service-types.js"
+import type { AttachedRuntimeClient, SessionCatalogRow } from "../../protocol/runtime/app-service-types.js"
+import type { SessionActivationResult } from "./foreground/session-activation.js"
 
 /** A diff file's disclosure key minted from its position in one process's
  *  rendering; another process mints its own, so the key does not travel. */
@@ -24,7 +25,8 @@ interface LaunchStateDeps {
   readonly handed: LaunchState | undefined
   /** True once the first catalog snapshot is applied, without waiting for totals. */
   readonly catalogReady: Accessor<boolean>
-  readonly signals: Pick<ShellSignals, "foregroundId">
+  readonly signals: Pick<ShellSignals, "foregroundId" | "setForegroundTarget" | "sessionRow">
+  readonly activateSession: (row: SessionCatalogRow) => Promise<SessionActivationResult>
   readonly tabs: Accessor<readonly TabInfo[]>
   readonly openSessionTab: (sessionId: string) => void
   readonly draftCache: Pick<DraftCache, "snapshot">
@@ -44,10 +46,16 @@ interface LaunchStateDeps {
   readonly lanes: Pick<AttachedRuntimeClient, "onLane">
 }
 
+export interface RequestedSession {
+  readonly id: string
+  opened(): void
+  failed(message: string): void
+}
+
 export interface TerminalPlace {
-  /** Opens what the terminal shows first: the handed place when there is
-   *  one, otherwise a new or reused empty chat. */
-  restore(): Promise<void>
+  /** An explicit chat ID must open or reject. Without one, restore the
+   *  handed place or fall back to a new or reused empty chat. */
+  restore(sessionId?: string): Promise<void>
 }
 
 /** Carries what the person sees across a terminal re-execution (ARCH-DISTRIBUTION-031).
@@ -130,9 +138,11 @@ export function createLaunchState(deps: LaunchStateDeps): TerminalPlace {
     }
   }
 
-  async function restore(): Promise<void> {
-    const needsCatalogLookup = handed?.foreground != null || (handed?.tabs.length ?? 0) > 0
+  async function restore(sessionId?: string): Promise<void> {
+    const needsCatalogLookup = sessionId !== undefined || handed?.foreground != null || (handed?.tabs.length ?? 0) > 0
     if (needsCatalogLookup && !deps.catalogReady()) {
+      // Without a pending target, submitting before the catalog arrives starts a new chat.
+      if (sessionId !== undefined) deps.signals.setForegroundTarget({ kind: "pending", key: sessionId })
       // An id lookup before the catalog arrives can time out during reconnect
       // and leave the terminal with tabs but no foreground.
       await new Promise<void>((resolve) => {
@@ -141,6 +151,13 @@ export function createLaunchState(deps: LaunchStateDeps): TerminalPlace {
       })
     }
     if (disposed) return
+    if (sessionId !== undefined) {
+      const row = deps.signals.sessionRow(sessionId)
+      if (row?.kind !== "chat") throw new Error(`Chat ${sessionId} not found in this project`)
+      const result = await deps.activateSession(row)
+      if (!result.ok) throw new Error(result.error ?? `Could not open chat ${sessionId}`)
+      return
+    }
     // Each saved tab resolves on its own: one lookup that fails, such as a
     // read that times out during a reconnect, skips only that tab. A
     // version 1 predecessor can save a workflow's own tab; that tab opens its
@@ -148,7 +165,7 @@ export function createLaunchState(deps: LaunchStateDeps): TerminalPlace {
     // Remove the mapping to the root with the version 1 conversion in
     // `launch-state.ts`, after 2027-04-02.
     const tabs = handed?.tabs ?? []
-    const routes = await Promise.allSettled(tabs.map((sessionId) => deps.resolveSessionRoute(sessionId)))
+    const routes = await Promise.allSettled(tabs.map((id) => deps.resolveSessionRoute(id)))
     if (disposed) return
     const roots = new Set<string>()
     for (const [index, settled] of routes.entries()) {

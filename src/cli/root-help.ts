@@ -10,6 +10,7 @@ import { SUBCOMMANDS } from "./subcommands.js"
 
 const ROOT_SYNOPSIS = [
   "flywheel [options]",
+  "flywheel --session-id <id> [--project-root <dir>]",
   "flywheel <subcommand> [args]",
 ] as const
 
@@ -38,6 +39,7 @@ const ROOT_OPTIONS: readonly RootOption[] = [
   { flags: "-v, --version", description: "Print the Flywheel version and exit." },
   { flags: "--project-root <dir>", description: "Directory that owns durable project state. Overrides FLYWHEEL_PROJECT_ROOT, established .flywheel discovery, and interactive or silent fallback selection." },
   { flags: "--remote", description: "Choose a project on a machine this terminal is paired with, and open it through the relay. Set up a machine with 'flywheel remote machines setup'." },
+  { flags: "--session-id <id>, --session <id>", description: "Open an existing chat as the first terminal tab. Use the full 12-digit hexadecimal ID from 'flywheel sessions list' or /status. In the terminal, press Ctrl+S, select a chat, then press Ctrl+Y to copy its ID. Opening a chat does not resume paused work. If the selected project has no matching chat, Flywheel exits with status 1 without creating one. Not for --headless." },
   { flags: "--print-logs", description: "Mirror structured logs to stderr. While the TUI draws on the terminal, only a redirected stderr gets them." },
   {
     flags: "--headless",
@@ -59,6 +61,10 @@ const ROOT_OPTIONS: readonly RootOption[] = [
 ]
 
 const ROOT_EXAMPLES = [
+  "flywheel sessions list",
+  "flywheel --session-id 0123456789ab",
+  "flywheel sessions list --project-root ./my-project --json",
+  "flywheel --project-root ./my-project --session-id 0123456789ab",
   "flywheel events search --errors --latest",
   "flywheel auth login --copilot",
 ] as const

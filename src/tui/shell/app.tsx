@@ -14,6 +14,7 @@ import type { ParentProps } from "solid-js"
 import { ErrorBoundary, onCleanup } from "solid-js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import type { LaunchState } from "../../infra/update/distribution/launch-state.js"
+import type { RequestedSession } from "../hooks/create-launch-state.js"
 import { Log } from "../../infra/diagnostics/log.js"
 import { DebugLog } from "../../infra/diagnostics/debug-log.js"
 import { startupTrace } from "../../infra/diagnostics/startup-trace.js"
@@ -59,6 +60,7 @@ export interface TUIOptions {
   launcher: LauncherScope
   /** The place a predecessor terminal handed this one (ARCH-DISTRIBUTION-031). */
   launchState?: LaunchState
+  requestedSession?: RequestedSession
   timeline?: ReturnType<typeof createStartupTimeline>
   /** The identity of the account service this terminal's attach reached, so
    *  the welcome card names the serving build before the session catalog
@@ -148,7 +150,7 @@ export async function startTUI(options: TUIOptions): Promise<void> {
                   <KeymapProvider config={runtimeConfig.view}>
                   <QuestionInputProvider>
                     <ModalProvider>
-                      <FlywheelShell appService={options.appService} attach={options.attach} runtimeConfig={runtimeConfig} projectRoot={options.projectRoot} stateRoot={options.stateRoot} userDataRoot={options.userDataRoot} accountHome={options.accountHome} appVersion={options.appVersion} launcher={options.launcher} clipboard={clipboard} settingsOperations={settingsOperations} launchState={options.launchState} attachedIdentity={options.attachedIdentity} registerForeground={(read) => { foregroundId = read }} terminalWriter={nativeSession} />
+                      <FlywheelShell appService={options.appService} attach={options.attach} runtimeConfig={runtimeConfig} projectRoot={options.projectRoot} stateRoot={options.stateRoot} userDataRoot={options.userDataRoot} accountHome={options.accountHome} appVersion={options.appVersion} launcher={options.launcher} clipboard={clipboard} settingsOperations={settingsOperations} launchState={options.launchState} requestedSession={options.requestedSession} attachedIdentity={options.attachedIdentity} registerForeground={(read) => { foregroundId = read }} terminalWriter={nativeSession} />
                     </ModalProvider>
                   </QuestionInputProvider>
                   </KeymapProvider>

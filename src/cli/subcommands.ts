@@ -251,6 +251,48 @@ export const SUBCOMMANDS: KernelNouns = {
       await runFont([...args], directories, launcher.scope)
     },
   },
+  sessions: {
+    verbs: [{ syntax: "list [--json]", description: "List open and closed chats in this local project with full IDs, groups, last activity times and titles. Use --json for one JSON array." }],
+    dispatch: nounDispatch("sessions", `Usage: flywheel sessions list [--project-root <dir>] [--json]
+       flywheel --session-id <id> [--project-root <dir>]
+
+List open and closed chats in the current local project. The list excludes
+subagents and workflows. Listing opens no chat, marks nothing as read and
+starts no work.
+
+Options:
+  --project-root <dir>  List or open chats in this project instead.
+  --json                Print the list as one JSON array. No chats: [].
+  -h, --help            Show this help and exit.
+
+Columns and JSON fields:
+  id            Full 12-digit hexadecimal chat ID.
+  group         Needs you, Working or Recent, in that order. Working and
+                Recent show the most recently active chats first. If live
+                status is unavailable, unknown groups are null in JSON.
+  lastActiveAt  Last activity in UTC. JSON uses ISO 8601 or null if unknown.
+  title         Chat title. Different chats can have the same title.
+
+Find the chat, then replace the example ID with its ID in the same project:
+  flywheel sessions list
+  flywheel --session-id 0123456789ab
+  flywheel sessions list --project-root ./my-project --json
+
+In the terminal, /status shows the current ID. To copy another ID, press
+Ctrl+S, select the chat, then press Ctrl+Y.
+
+Use --session-id (or --session) to open a chat in the terminal without
+resuming a paused turn. If no chat matches, Flywheel exits with status 1
+without creating a chat. If the list is incomplete, Flywheel prints the
+available chats, reports the errors on stderr and exits with status 1.`, {
+      list: {
+        run: async (args, directories, _launcher, resources) => {
+          const { runSessionsList } = await import("./commands/sessions.js")
+          process.exitCode = await runSessionsList(args, { ...directories, allowPersistentProcesses: resources.allowPersistentProcesses })
+        },
+      },
+    }),
+  },
   events: {
     verbs: [
       { syntax: "search [pattern]", description: "Search this workspace's typed session facts." },

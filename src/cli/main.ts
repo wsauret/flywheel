@@ -261,9 +261,17 @@ async function runTUI(directories: StartupDirectories, launcher: CliLauncher, te
     crashLog.error("uncaught exception", { error: errorMessage(err), errorDetail: errorDetail(err) })
   })
 
+  let launchError: string | undefined
+  const requestedSession = handoff.requestedSession && {
+    ...handoff.requestedSession,
+    failed(message: string) {
+      launchError = message
+      exitTUI()
+    },
+  }
   try {
     startupTrace("startTUI call")
-    await startTUI({ mode: "dark", projectRoot: launchedRuntime.projectRoot, stateRoot: projectRoot, userDataRoot, accountHome, appVersion, attach: launchedRuntime.attach, appService: launchedRuntime.client, launcher: launcher.scope, launchState, timeline, attachedIdentity: launchedRuntime.attachedIdentity });
+    await startTUI({ mode: "dark", projectRoot: launchedRuntime.projectRoot, stateRoot: projectRoot, userDataRoot, accountHome, appVersion, attach: launchedRuntime.attach, appService: launchedRuntime.client, launcher: launcher.scope, launchState, requestedSession, timeline, attachedIdentity: launchedRuntime.attachedIdentity });
   } finally {
     // Renderer teardown can resolve without passing through exitTUI(), such as
     // when its terminal disappears. Every path into runtime disposal gets the
@@ -275,6 +283,10 @@ async function runTUI(directories: StartupDirectories, launcher: CliLauncher, te
   // exitTUI() restores terminal state; the explicit exit in runCliCommand() prevents
   // cleanup hooks from re-entering, and it happens after the launcher context
   // this run opened has closed.
+  if (launchError !== undefined) {
+    process.stderr.write(`flywheel: ${launchError}\n`)
+    process.exitCode = 1
+  }
   const exitCode = typeof process.exitCode === "number" ? process.exitCode : 0
   Log.Default.info("process exit after graceful shutdown", { exitCode })
   return exitCode

@@ -243,7 +243,7 @@ export async function prepareCliStartup(rootAction: Exclude<RootCliAction, { kin
     }
     // The one thing this image owns before command composition is its
     // live-build record; the launcher and the log join it in main.
-    handoff = createTerminalHandoff({ lane: serveLaneFor(process.execPath), userDataRoot: directories.userDataRoot, projectRoot: directories.projectRoot, allowPersistentProcesses, printLogs, incoming: launchState }, boundaries.handoffSeams)
+    handoff = createTerminalHandoff({ lane: serveLaneFor(process.execPath), userDataRoot: directories.userDataRoot, projectRoot: directories.projectRoot, sessionId: rootAction.sessionId, allowPersistentProcesses, printLogs, incoming: launchState }, boundaries.handoffSeams)
     handoff.release(withdrawLiveBuild)
     const endAttach = timeline.begin("terminal.attach")
     try {
@@ -303,7 +303,7 @@ async function prepareRemoteStartup(action: RunCliAction, account: AccountDirect
       sayWhyStartupEnds(successor)
       process.exit(1)
     }
-    const handoff = createTerminalHandoff({ lane, userDataRoot: account.userDataRoot, projectRoot: account.userDataRoot, remote: choice.handoff, allowPersistentProcesses, printLogs, incoming: undefined }, boundaries.handoffSeams)
+    const handoff = createTerminalHandoff({ lane, userDataRoot: account.userDataRoot, projectRoot: account.userDataRoot, remote: choice.handoff, sessionId: action.sessionId, allowPersistentProcesses, printLogs, incoming: undefined }, boundaries.handoffSeams)
     handoff.release(withdrawLiveBuild)
     return await handoff.follow(successor)
   }
@@ -342,7 +342,7 @@ async function prepareRelayTerminal(action: RunCliAction, account: AccountDirect
     Reflect.deleteProperty(boundaries.env, LAUNCH_STATE_ENV)
     launchState = await takeHandedPlace(handedPath, stateRoot)
   }
-  const handoff = createTerminalHandoff({ lane, userDataRoot: account.userDataRoot, projectRoot: stateRoot, remote: remote.handoff, allowPersistentProcesses, printLogs, incoming: launchState }, boundaries.handoffSeams)
+  const handoff = createTerminalHandoff({ lane, userDataRoot: account.userDataRoot, projectRoot: stateRoot, remote: remote.handoff, sessionId: action.sessionId, allowPersistentProcesses, printLogs, incoming: launchState }, boundaries.handoffSeams)
   handoff.release(withdrawLiveBuild)
   return { action, directories, subcommand: undefined, allowPersistentProcesses, output: undefined, withdrawLiveBuild, attach: undefined, attached: undefined, handoff, launchState, timeline, remote }
 }

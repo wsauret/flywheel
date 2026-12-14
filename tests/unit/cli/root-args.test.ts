@@ -37,13 +37,37 @@ describe("root CLI args", () => {
     const session = { kind: "error" as const, message: "Headless chat speaks only the Agent Client Protocol: --session is removed. Continue a chat with the ACP request session/load or session/resume." }
     const jsonl = { kind: "error" as const, message: 'Headless chat speaks only the Agent Client Protocol: --jsonl is removed for chat. Run "flywheel --headless" from an ACP client, or "flywheel --headless --task <text> --jsonl" for the output of one direct task.' }
     for (const args of [["--headless", "--one-shot"], ["--headless", "--acp", "--one-shot"], ["--headless", "--task=x", "--one-shot"], ["--one-shot"]]) expect(await rootCliAction(args)).toEqual(oneShot)
-    for (const args of [["--headless", "--session", "saved-chat"], ["--headless", "--session=saved-chat"], ["--session", "saved-chat"]]) expect(await rootCliAction(args)).toEqual(session)
+    for (const args of [["--headless", "--session", "saved-chat"], ["--headless", "--session=saved-chat"], ["--session", "abc123def456", "--headless", "--task=x"]]) expect(await rootCliAction(args)).toEqual(session)
     for (const args of [["--headless", "--jsonl"], ["--headless", "--acp", "--jsonl"]]) expect(await rootCliAction(args)).toEqual(jsonl)
+  })
+  test("selects one full chat id only for terminal launches", async () => {
+    const sessionId = "abc123def456"
+    for (const flag of ["--session-id", "--session"]) {
+      expect(await rootCliAction([flag, " ABC123DEF456 ", "--project-root", "/work", "--print-logs"]))
+        .toEqual({ kind: "run", args: ["--print-logs"], sessionId, projectRootOption: "/work" })
+      expect(await rootCliAction(["--remote", `${flag}=${sessionId}`])).toEqual({ kind: "run", args: [], sessionId, remote: true })
+      expect((await rootCliAction(["--headless", flag, sessionId])).kind).toBe("error")
+    }
+    const args = ["events", "search", "--session", sessionId]
+    expect(await rootCliAction(args)).toEqual({ kind: "run", args })
+  })
+  test("rejects missing, malformed and repeated terminal session ids", async () => {
+    for (const args of [["--session"], ["--session="], ["--session", "--print-logs"]]) {
+      expect(await rootCliAction(args)).toEqual({ kind: "error", message: "--session requires a value" })
+    }
+    for (const id of ["abc123", "abc123def45g", "abc123def4567"]) {
+      expect(await rootCliAction(["--session", id])).toEqual({ kind: "error", message: "--session requires a full 12-digit hexadecimal chat ID" })
+    }
+    for (const flag of ["--session", "--session-id"]) {
+      expect(await rootCliAction(["--session=abc123def456", flag, "abc123def456"]))
+        .toEqual({ kind: "error", message: "Give only one chat ID with --session-id or --session" })
+    }
   })
   test("handles informational flags before runtime startup", async () => {
     expect(await rootCliAction(["--version"])).toEqual({ kind: "version" })
     expect(await rootCliAction(["-v"])).toEqual({ kind: "version" })
     expect(await rootCliAction(["--help"])).toEqual({ kind: "help" })
+    expect(await rootCliAction(["--session-id", "--help"])).toEqual({ kind: "help" })
     expect(await rootCliAction(["-h"])).toEqual({ kind: "help" })
   })
 
@@ -187,6 +211,13 @@ describe("root CLI args", () => {
     expect(usage).toContain("--version")
     expect(usage).toContain("--help")
     expect(usage).toContain("--project-root")
+    expect(usage.split("Options:")[1]).toContain("--session-id <id>")
+    expect(usage.split("Options:")[1]).toContain("--session <id>")
+    const examples = usage.split("Examples:")[1] ?? ""
+    expect(examples).toContain("flywheel sessions list")
+    const reopen = examples.match(/flywheel (--session-id \S+)/u)?.[1] ?? expect.unreachable("Help must show how to open a listed chat")
+    const args = reopen.split(" ")
+    expect(await rootCliAction(args)).toEqual({ kind: "run", args: [], sessionId: args[1] })
     expect(usage).toContain("--print-logs")
     expect(usage).toContain("--headless")
     expect(usage).not.toContain("--description")

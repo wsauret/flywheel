@@ -134,6 +134,17 @@ beforeEach(() => { reached.length = 0 })
 afterEach(() => { process.exitCode = originalExitCode })
 
 describe("help on every registered command", () => {
+  it("explains how to find and open a chat from both sessions help pages", async () => {
+    for (const words of [["sessions", "--help"], ["sessions", "list", "--help"]]) {
+      const { stdout } = await answer(words, isolatedDirectories())
+      expect(stdout).toContain("flywheel sessions list")
+      expect(stdout).toContain("--project-root")
+      expect(stdout).toContain("--json")
+      expect(stdout).toContain("lastActiveAt")
+      expect(stdout).toMatch(/flywheel --session-id [a-f0-9]{12}\b/)
+    }
+  })
+
   const cases = commandLines().flatMap((words) => HELP_FLAGS.map((flag) => ({ command: [...words, flag].join(" "), words: [...words, flag] })))
 
   it.each(cases)("flywheel $command prints help on stdout with exit status 0 and runs nothing", async ({ words }) => {

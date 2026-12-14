@@ -6,6 +6,7 @@ This file is generated from the command definitions. Run `bun run docs:generate`
 
 ```text
 flywheel [options]
+flywheel --session-id <id> [--project-root <dir>]
 flywheel <subcommand> [args]
 flywheel --headless [--acp] [--unattended] [--disable-tool <name>]... [--auth-profile <profile>] [--auth-snapshot <absolute-path>]
 flywheel --headless --task <text> [--system-prompt <text>] [--model <id|tier>] [--effort <level>] [--disable-tool <name>]... [--auth-profile <profile>] [--auth-snapshot <absolute-path>] [--deadline-seconds <seconds>] [--jsonl]
@@ -21,6 +22,7 @@ Running flywheel with no arguments starts the interactive TUI. An explicit --pro
 | `-v, --version` | Print the Flywheel version and exit. |
 | `--project-root <dir>` | Directory that owns durable project state. Overrides FLYWHEEL_PROJECT_ROOT, established .flywheel discovery, and interactive or silent fallback selection. |
 | `--remote` | Choose a project on a machine this terminal is paired with, and open it through the relay. Set up a machine with 'flywheel remote machines setup'. |
+| `--session-id <id>, --session <id>` | Open an existing chat as the first terminal tab. Use the full 12-digit hexadecimal ID from 'flywheel sessions list' or /status. In the terminal, press Ctrl+S, select a chat, then press Ctrl+Y to copy its ID. Opening a chat does not resume paused work. If the selected project has no matching chat, Flywheel exits with status 1 without creating one. Not for --headless. |
 | `--print-logs` | Mirror structured logs to stderr. While the TUI draws on the terminal, only a redirected stderr gets them. |
 | `--headless` | Run without the TUI for CI/automation: `flywheel --headless [--acp] [--unattended] [--disable-tool <name>]... [--auth-profile <profile>] [--auth-snapshot <absolute-path>]` (Agent Client Protocol v1 Chat) or `flywheel --headless --task <text> [--system-prompt <text>] [--model <id\|tier>] [--effort <level>] [--disable-tool <name>]... [--auth-profile <profile>] [--auth-snapshot <absolute-path>] [--deadline-seconds <seconds>] [--jsonl]` (Direct Task) |
 | `--task <text>` | Run one direct headless task through the shared production runner. |
@@ -39,6 +41,10 @@ Running flywheel with no arguments starts the interactive TUI. An explicit --pro
 ## Examples
 
 ```text
+flywheel sessions list
+flywheel --session-id 0123456789ab
+flywheel sessions list --project-root ./my-project --json
+flywheel --project-root ./my-project --session-id 0123456789ab
 flywheel events search --errors --latest
 flywheel auth login --copilot
 ```
@@ -87,6 +93,12 @@ Run `flywheel <subcommand> --help` for the details of one subcommand.
 | `flywheel font install` | Install the bundled Monaspace Argon font. |
 | `flywheel font dismiss` | Hide the Flywheel font tip. |
 | `flywheel font reset` | Show the Flywheel font tip again. |
+
+### `flywheel sessions`
+
+| Command | Description |
+| --- | --- |
+| `flywheel sessions list [--json]` | List open and closed chats in this local project with full IDs, groups, last activity times and titles. Use --json for one JSON array. |
 
 ### `flywheel events`
 

@@ -19,6 +19,7 @@ import { createMemo, createSignal, from, onCleanup, onMount, Show } from "solid-
 import { startupTrace, traceShellMount } from "../../infra/diagnostics/startup-trace.js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import type { LaunchState } from "../../infra/update/distribution/launch-state.js"
+import type { RequestedSession } from "../hooks/create-launch-state.js"
 import type { LauncherScope } from "../../infra/process-supervisor.js"
 import type { AttachedRuntimeClient } from "../../protocol/runtime/app-service-types.js"
 import type { BackgroundWorkTarget } from "../../protocol/session/background-index-protocol-types.js"
@@ -52,7 +53,7 @@ import { createShellNavigation } from "./shell-navigation.js"
 import { createShellPlaces } from "./shell-places.js"
 import { createShellOverlays } from "./shell-overlays.js"
 
-interface FlywheelShellProps { appService: AttachedRuntimeClient; attach: TerminalAttach; runtimeConfig: RuntimeConfigCache; projectRoot: string; stateRoot: string; userDataRoot: string; accountHome: string; appVersion: string; launcher: LauncherScope; clipboard: Clipboard; settingsOperations: SettingsOperations; launchState: LaunchState | undefined; attachedIdentity: Promise<RuntimeIdentity | undefined>; registerForeground?: (read: () => string | undefined) => void; terminalWriter: NativeOutput }
+interface FlywheelShellProps { appService: AttachedRuntimeClient; attach: TerminalAttach; runtimeConfig: RuntimeConfigCache; projectRoot: string; stateRoot: string; userDataRoot: string; accountHome: string; appVersion: string; launcher: LauncherScope; clipboard: Clipboard; settingsOperations: SettingsOperations; launchState: LaunchState | undefined; requestedSession?: RequestedSession; attachedIdentity: Promise<RuntimeIdentity | undefined>; registerForeground?: (read: () => string | undefined) => void; terminalWriter: NativeOutput }
 
 /** The terminal shell: it creates the one shell state, and the layout below
  *  composes the owners that read it. */
@@ -176,7 +177,12 @@ function ShellLayout(props: FlywheelShellProps) {
 
   onMount(() => {
     traceShellMount(renderer)
-    void navigation.place.restore().catch((cause: unknown) => services.showToast({ message: errorMessage(cause), variant: "error" }))
+    const request = props.requestedSession
+    if (request) {
+      void navigation.place.restore(request.id).then(request.opened, (cause: unknown) => request.failed(errorMessage(cause)))
+    } else {
+      void navigation.place.restore().catch((cause: unknown) => services.showToast({ message: errorMessage(cause), variant: "error" }))
+    }
   })
   const subagentControls = {
     details: services.sessionDetails,

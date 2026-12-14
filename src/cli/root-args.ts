@@ -1,3 +1,4 @@
+import { isSessionId } from "../infra/substrate/session-id.js"
 import { isSubcommand } from "./subcommands.js"
 
 export type RootCliAction =
@@ -5,6 +6,7 @@ export type RootCliAction =
     readonly kind: "run"
     readonly args: readonly string[]
     readonly projectRootOption?: string
+    readonly sessionId?: string
     readonly allowPersistentProcesses?: true
     /** The terminal opens a project on a paired machine through the relay
      *  (PI-REMOTE-016) instead of a project on this machine. */
@@ -59,7 +61,7 @@ export async function rootCliAction(args: readonly string[]): Promise<RootCliAct
   const hasDirectTask = rest.some((arg) => arg === "--task" || arg.startsWith("--task="))
   // Remove these refusals of the JSONL chat options after 2027-05-31.
   if (rest.includes("--one-shot")) return { kind: "error", message: 'Headless chat speaks only the Agent Client Protocol: --one-shot is removed. Run "flywheel --headless --unattended" for one unattended prompt.' }
-  if (rest.some((arg) => arg === "--session" || arg.startsWith("--session="))) return { kind: "error", message: "Headless chat speaks only the Agent Client Protocol: --session is removed. Continue a chat with the ACP request session/load or session/resume." }
+  if (isHeadlessLaunch && rest.some((arg) => arg === "--session" || arg.startsWith("--session="))) return { kind: "error", message: "Headless chat speaks only the Agent Client Protocol: --session is removed. Continue a chat with the ACP request session/load or session/resume." }
   if (isHeadlessLaunch && !hasDirectTask && rest.includes("--jsonl")) return { kind: "error", message: 'Headless chat speaks only the Agent Client Protocol: --jsonl is removed for chat. Run "flywheel --headless" from an ACP client, or "flywheel --headless --task <text> --jsonl" for the output of one direct task.' }
   const hasDeadline = rest.some((arg) => arg === "--deadline-seconds" || arg.startsWith("--deadline-seconds="))
   if (hasDeadline && !isHeadlessLaunch) return { kind: "error", message: "Unknown option: --deadline-seconds" }
@@ -74,12 +76,31 @@ export async function rootCliAction(args: readonly string[]): Promise<RootCliAct
   const hasEffort = rest.some((arg) => arg === "--effort" || arg.startsWith("--effort="))
   if (hasEffort && !hasModel) return { kind: "error", message: "--effort is only valid with --model" }
 
+  return parseLaunchFlags(run, isHeadlessLaunch)
+}
+
+/** Only a terminal launch consumes --session here. Subcommands such as
+ *  events search already took their own arguments, including --session. */
+function parseLaunchFlags(run: Extract<RootCliAction, { kind: "run" }>, isHeadlessLaunch: boolean): RootCliAction {
+  const rest = run.args
+  let withSession: RootCliAction | undefined
   for (let index = 0; index < rest.length; index += 1) {
     const arg = rest[index]
     if (!arg) continue
     if (BOOLEAN_LAUNCH_FLAGS.has(arg)) continue
-    if (isValueFlagWithEquals(arg)) {
-      const flag = arg.slice(0, arg.indexOf("="))
+    const equals = arg.indexOf("=")
+    const flag = equals < 0 ? arg : arg.slice(0, equals)
+    if (!isHeadlessLaunch && (flag === "--session-id" || flag === "--session")) {
+      if (withSession !== undefined) return { kind: "error", message: "Give only one chat ID with --session-id or --session" }
+      const start = index
+      const given = equals < 0 ? rest[++index] : arg.slice(equals + 1)
+      const sessionId = given?.trim().toLowerCase()
+      if (!sessionId || sessionId.startsWith("--")) return { kind: "error", message: `${flag} requires a value` }
+      if (!isSessionId(sessionId)) return { kind: "error", message: `${flag} requires a full 12-digit hexadecimal chat ID` }
+      withSession = { ...run, sessionId, args: rest.toSpliced(start, index - start + 1) }
+      continue
+    }
+    if (equals > 0 && VALUE_LAUNCH_FLAGS.has(flag)) {
       if (!isHeadlessLaunch) return { kind: "error", message: `Unknown option: ${flag}` }
       if (arg.length === flag.length + 1) return { kind: "error", message: `${flag} requires a value` }
       continue
@@ -94,7 +115,7 @@ export async function rootCliAction(args: readonly string[]): Promise<RootCliAct
     return { kind: "error", message: `Unknown subcommand or argument: ${arg}` }
   }
 
-  return run
+  return withSession ?? run
 }
 
 type RootLaunchOptionsExtraction =
@@ -164,9 +185,4 @@ function validateLaunchValueFlag(
     return { nextIndex, action: { kind: "error", message: `${arg} requires a value` } }
   }
   return { nextIndex }
-}
-
-function isValueFlagWithEquals(arg: string): boolean {
-  const equals = arg.indexOf("=")
-  return equals > 0 && VALUE_LAUNCH_FLAGS.has(arg.slice(0, equals))
 }

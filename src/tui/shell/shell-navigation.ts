@@ -112,7 +112,7 @@ export function createShellNavigation(deps: ShellNavigationDeps) {
     else await modules.openTarget(target)
   }
   const place = createLaunchState({
-    projectRoot: deps.stateRoot, handed: deps.launchState, catalogReady: signals.catalogReady, signals, tabs: places.tabs, openSessionTab: places.openSessionTab,
+    projectRoot: deps.stateRoot, handed: deps.launchState, catalogReady: signals.catalogReady, signals, tabs: places.tabs, openSessionTab: places.openSessionTab, activateSession: places.activateSession,
     draftCache: composer.draftCache, outbox: composer.submissions, composer: composer.handle, transcripts: services.transcripts, layout: deps.transcriptLayout, overlay, activateSessionById,
     restoreModule: modules.restore,
     resolveSessionRoute: (id) => readSessionRoute(deps.appService, signals.sessionRow, id),

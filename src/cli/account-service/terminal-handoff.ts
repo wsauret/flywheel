@@ -36,6 +36,7 @@ export interface TerminalHandoffOptions {
   /** The project on a remote machine this terminal shows, which the
    *  successor opens through the relay instead of a local project root. */
   readonly remote?: string
+  readonly sessionId?: string
   readonly allowPersistentProcesses: boolean
   readonly printLogs: boolean
   /** The place a predecessor handed this terminal, which it carries on when
@@ -56,6 +57,8 @@ export interface TerminalHandoffSeams {
 
 /** How a terminal becomes its successor (ARCH-RUNTIME-036, ARCH-DISTRIBUTION-031). */
 export interface TerminalHandoff {
+  /** Until the shell opens this chat, a successor must honor the same request. */
+  readonly requestedSession?: { readonly id: string; opened(): void }
   /** Hands the person's place to the successor and becomes it, keeping the
    *  pid, the shell's foreground job, and the tty. Never settles once the
    *  successor runs; rejects when it cannot start, after the terminal is back.
@@ -85,6 +88,7 @@ export function createTerminalHandoff(options: TerminalHandoffOptions, seams: Te
   // the platform decides, not the function's presence.
   const replace = "replace" in seams ? seams.replace : (seams.platform ?? process.platform) === "win32" ? undefined : replaceProcess
   let failure: Error | undefined
+  let pendingSessionId = options.sessionId
 
   async function follow(target: TerminalSuccessor): Promise<never> {
     // One failed handoff is the fault the person sees; a reconnect loop that
@@ -93,6 +97,8 @@ export function createTerminalHandoff(options: TerminalHandoffOptions, seams: Te
     const leaveTerminal = seams.leaveTerminal ?? (await import("../../tui/terminal/exit.js")).leaveTerminal
     // Only a successor that replaces this image gets a blank screen; a
     // Windows child draws on the console this process leaves it.
+    // Snapshot the request alongside the place, before renderer suspension yields.
+    const sessionId = pendingSessionId
     const left = await leaveTerminal({ blank: replace !== undefined })
     let statePath: string | undefined
     let exec: (() => never) | undefined
@@ -102,12 +108,14 @@ export function createTerminalHandoff(options: TerminalHandoffOptions, seams: Te
       const state = left.state ?? options.incoming
       const { writeLaunchState } = await import("../../infra/update/distribution/launch-state.js")
       if (state !== undefined) statePath = writeLaunchState(accountServeDir(options.userDataRoot, options.lane), state)
-      // Only arguments the successor parses; the place rides the environment.
+      // A pending --session must travel as an argument: a build that does
+      // not support it must refuse it rather than open the wrong chat.
       // `--remote` is newer than some builds, but a relay terminal's
       // successor is always a later release, which parses it.
       const command = [
         ...target.command,
         ...(options.remote === undefined ? ["--project-root", options.projectRoot] : ["--remote"]),
+        ...(sessionId === undefined ? [] : ["--session", sessionId]),
         ...(options.allowPersistentProcesses ? ["--allow-persistent-processes"] : []),
         ...(options.printLogs ? ["--print-logs"] : []),
       ]
@@ -163,6 +171,7 @@ export function createTerminalHandoff(options: TerminalHandoffOptions, seams: Te
   }
 
   return {
+    requestedSession: options.sessionId === undefined ? undefined : { id: options.sessionId, opened: () => { pendingSessionId = undefined } },
     follow,
     release: (step) => { releases.push(step) },
   }

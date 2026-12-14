@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, mock } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
 
 import type { UnsentChatSubmission } from "../../../../src/protocol/client/chat/chat-submissions.js"
@@ -30,7 +30,16 @@ function fixture(handed: LaunchState | undefined) {
     projectRoot: "/work/project",
     handed,
     catalogReady,
-    signals: { foregroundId: foreground },
+    signals: {
+      foregroundId: foreground,
+      setForegroundTarget: mock(() => {}),
+      sessionRow: (id: string) => id === "abc123def456" ? catalogRow(id, "Existing") : undefined,
+    },
+    activateSession: async ({ id }: { id: string }) => {
+      events.push(`select ${id}`)
+      setForeground(id)
+      return { ok: true as const }
+    },
     tabs,
     openSessionTab: (sessionId: string) => { events.push(`open ${sessionId}`) },
     draftCache,
@@ -88,6 +97,33 @@ const HANDED: LaunchState = {
 }
 
 describe("the terminal's place", () => {
+  it("holds early input for the requested chat and selects it from the first complete catalog only", async () => {
+    await createRoot(async (dispose) => {
+      const { deps, events, setCatalogReady } = fixture(undefined)
+      setCatalogReady(false)
+      const restoring = createLaunchState(deps).restore("abc123def456")
+      await Promise.resolve()
+      expect(deps.signals.setForegroundTarget).toHaveBeenCalledWith({ kind: "pending", key: "abc123def456" })
+      expect(events).toEqual([])
+      setCatalogReady(true)
+      await restoring
+      setCatalogReady(false)
+      setCatalogReady(true)
+      await Promise.resolve()
+      expect(events).toEqual(["select abc123def456"])
+      dispose()
+    })
+  })
+
+  it("rejects an id outside the chat catalog without opening any tab or creating a chat", async () => {
+    await createRoot(async (dispose) => {
+      const { deps, events } = fixture(undefined)
+      await expect(createLaunchState(deps).restore("000000000000")).rejects.toThrow("Chat 000000000000 not found in this project")
+      expect(events).toEqual([])
+      dispose()
+    })
+  })
+
   for (const foreground of ["chat", "workflow"]) {
     it(`normalizes saved workflow tabs without reopening background viewers when foreground is ${foreground}`, async () => {
       await createRoot(async (dispose) => {

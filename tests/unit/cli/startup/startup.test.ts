@@ -294,7 +294,7 @@ describe("which runs open a project", () => {
 
   // The account home is a project only through an exact selection (PI-INTERACTION-069),
   // so startup tells selection which runs would open the project it selects.
-  test("a launch and flywheel web open a project, and account subcommands do not", async () => {
+  test("a launch, web and sessions list open a project, and account subcommands and sessions help do not", async () => {
     const home = realpathSync(temporary("fw-startup-home-"))
     mkdirSync(join(home, ".flywheel"))
     const select = (args: readonly string[]) => selectRunDirectories({ kind: "run", args }, {
@@ -317,6 +317,8 @@ describe("which runs open a project", () => {
     expect(await opensProject([])).toBe(true)
     expect(await opensProject(["--headless", "--task", "ship it"])).toBe(true)
     expect(await opensProject(["web"])).toBe(true)
+    expect(await opensProject(["sessions", "list"])).toBe(true)
+    expect(await opensProject(["sessions", "list", "--help"])).toBe(false)
     expect(await opensProject(["serve"])).toBe(false)
     expect(await opensProject(["kill"])).toBe(false)
     expect(await opensProject(["auth", "status"])).toBe(false)
@@ -328,7 +330,7 @@ describe("which runs open a project", () => {
     expect(shouldSelectStartupInteractively(["--headless", "--task", "ship it"], true, true)).toBe(false)
     expect(shouldSelectStartupInteractively([], false, true)).toBe(false)
     expect(shouldSelectStartupInteractively([], true, false)).toBe(false)
-    for (const args of [["auth", "status"], ["kill"], ["update"], ["serve"], ["remote", "status"], ["font", "status"]]) {
+    for (const args of [["sessions", "list"], ["auth", "status"], ["kill"], ["update"], ["serve"], ["remote", "status"], ["font", "status"]]) {
       expect(shouldSelectStartupInteractively(args, true, true)).toBe(false)
     }
   })
@@ -417,12 +419,12 @@ describe("a terminal paired with another machine", () => {
     const write = spyOn(process.stdout, "write").mockImplementation(() => true)
     const writeError = spyOn(process.stderr, "write").mockImplementation(() => true)
     try {
-      await expect(prepareCliStartup({ kind: "run", args: [], remote: true }, boundaries)).rejects.toThrow("replaced")
+      await expect(prepareCliStartup({ kind: "run", args: [], remote: true, sessionId: "abc123def456" }, boundaries)).rejects.toThrow("replaced")
     } finally {
       write.mockRestore()
       writeError.mockRestore()
     }
-    expect(order).toEqual([`live build registered ${join(home, ".flywheel")}`, "install 0.3.0", "live build withdrawn", "become /account/bin/flywheel-0.3.0 --remote with runtime-1.placement-1"])
+    expect(order).toEqual([`live build registered ${join(home, ".flywheel")}`, "install 0.3.0", "live build withdrawn", "become /account/bin/flywheel-0.3.0 --remote --session abc123def456 with runtime-1.placement-1"])
   })
 
   test("the build it becomes opens the handed project without asking, consumes the variable, and keeps its state under the account", async () => {

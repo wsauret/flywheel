@@ -49,8 +49,20 @@ function untouched(): LeftTerminal {
 const exited = (code: number): never => { throw new Replaced(`exit ${code}`) }
 
 describe("the terminal handoff", () => {
+  test("forwards the requested chat while the mounted terminal still awaits its catalog", async () => {
+    const given = options({ sessionId: "abc123def456" })
+    const commands: (readonly string[])[] = []
+    const handoff = createTerminalHandoff(given, {
+      leaveTerminal: async () => ({ ...untouched(), state: { ...place(given.projectRoot, "unused"), tabs: [], foreground: null } }),
+      replace: (command) => { commands.push(command); return exited(0) },
+      exit: exited,
+    })
+    await expect(handoff.follow(target)).rejects.toBeInstanceOf(Replaced)
+    expect(commands).toEqual([[...target.command, "--project-root", given.projectRoot, "--session", "abc123def456", "--allow-persistent-processes"]])
+  })
+
   test("releases what this image owns, then cedes the terminal and replaces the image at once with the serving build carrying the captured place", async () => {
-    const given = options()
+    const given = options({ sessionId: "abc123def456" })
     const events: string[] = []
     const replaced: { command: readonly string[]; env: { readonly [name: string]: string | undefined }; handed: unknown }[] = []
     const handoff = createTerminalHandoff(given, {
@@ -78,6 +90,7 @@ describe("the terminal handoff", () => {
       runSuccessor: async () => { throw new Error("no successor child when the image is replaced") },
       exit: exited,
     })
+    handoff.requestedSession?.opened()
     handoff.release(() => { events.push("withdraw live build") })
     handoff.release(async () => { events.push("dispose launcher") })
 
