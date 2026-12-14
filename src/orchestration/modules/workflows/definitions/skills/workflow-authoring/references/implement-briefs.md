@@ -17,8 +17,8 @@ The brief wires the phase. It does not teach the method. The `implementation` sk
 {{end}}
 - **Intent.** Keep the approved Design intent and Decisions current in the conversation checkpoint. The runtime carries them to children read-only. Do not copy them into launch descriptions or dispatch briefs.
 - **Authorities.** Put binding document paths under PROJECT CONTEXT PATHS in `description`, or forward a spec's `consulted` list with `reads: [<spec phase>]`. The agent that implements reads each before editing.
-- **Accounting.** Declare criteria dispositions and deviations. Each original unit, criterion, or commitment uses its input id: done with evidence, replaced by completed work, or deviated with reason and risk. Check dispositions against the actual change. Add no second ledger when criteria already cover the obligations. Record requested changes with the quoted instruction and its source, not as deviations. Record each material choice that the brief left open in the deviations, with the option taken and why. The summary names warnings and files for careful review. The `implementation` skill owns deviation format; `verification` owns proof. Finish every write before handoff.
-- **Repair record.** Give repair `reads: [<build phase>]`; in a stream, have each phase between them return the build's dispositions and deviations. Repair returns them updated, not only the findings it fixed. The result must account for the whole run.
+- **Accounting.** Declare criteria dispositions and deviations. Each original unit, criterion, or commitment uses its input id: done with evidence, replaced by completed work, deviated with reason and risk, or uncertain with missing proof and the next check. Check dispositions against the actual change. Add no second ledger when criteria already cover the obligations. Record requested changes with the quoted instruction and its source, not as deviations. Record each material choice that the brief left open in the deviations, with the option taken and why. The summary names warnings and files for careful review. The `implementation` skill owns deviation format; `verification` owns proof. Finish every write before handoff.
+- **Repair record.** Give repair `reads: [<build phase>]`; in a stream, have each phase between them return the build's dispositions and deviations. Repair returns them updated, not only the findings it fixed. Pass only confirmed findings as repair targets. Carry inconclusive checks and what would settle them separately through the final report.
 - **Acceptance.** Name one integrated acceptance owner: the coordinator, a verify phase, or the chat. That owner composes `verification`, through `implementation` for a coordinator or `dependencies: [verification]` for a verify phase. Name the repository's gate commands in the brief or as a launch input. Before handoff, each builder and repair runs the tests that cover each file it changed, and each gate that it can limit to its own files. It searches the tests for each symbol, field, and text that it removes or renames. A single builder also runs the gates that check the whole tree. Parallel builders in one tree leave those gates to a last verify phase or the coordinator, which runs them once on the integrated tree before the run ends, because each parallel builder would read the unfinished edits of its siblings. Do not leave a gate failure for the chat to find. A repair is never the last phase: a verify phase reruns the gates and the confirmed scenarios on the repaired tree.
 - **Live acceptance.** By default, a check that needs the installed app, a device, a browser, or the person stays in the chat after the run, and the build output lists each user-visible scenario to accept. When the run holds a UAT phase, put it before the repair, so that the repair reads its problems. A UAT that drives one shared device or server runs as the only agent of its phase, or one at a time from a coordinator, and the chat does not drive that device while it runs.
 {{if:skill:code-review}}
@@ -26,10 +26,11 @@ The brief wires the phase. It does not teach the method. The `implementation` sk
 {{else}}
 - **Work source.** Name the plan, review findings, or other field through `input` or `reads`. From a plan, deliver its outcomes; its units remain revisable design. From findings, resolve only the received findings. The plan and earlier implementation are background, not work to repeat. Outside a stream, use `if: <review phase>.<field>` to skip empty repair; in a stream, which takes no `if`, the fix hands off at once when it has no findings.
 {{end}}
+- **Units.** Before splitting a migration, give one builder the common operation across equivalent sites. Have it prove one rerunnable tool against a manual example before the bulk run. Use the Migrate shape with a check per site only for independent sites that need individual judgment (SKILL.md section 3).
 {{if:type:implementer}}
-- **Shape.** Default to one implementer for one bounded unit. For several units with disjoint files, stream the build over the units and end with one verify loop (Skeleton). For many independent sites, use the Migrate shape with a check per site (SKILL.md section 3). A build that sizes its own work runs as `persona: implementer`; any other agent that coordinates implementers takes `dependencies: [implementation]`. The `implementation` skill decides between inline work and implementers, and owns unit packets and the verification of each unit.
+- **Shape.** Default to one implementer for one bounded unit. For several units with disjoint files, stream the build over the units and end with one verify loop (Skeleton). A build that sizes its own work runs as `persona: implementer`; any other agent that coordinates implementers takes `dependencies: [implementation]`. The `implementation` skill decides between inline work and implementers, and owns unit packets and the verification of each unit.
 {{else}}
-- **Shape.** Default to one agent for one bounded unit. For several units with disjoint files, stream the build over the units and end with one verify loop (Skeleton). For many independent sites, use the Migrate shape with a check per site (SKILL.md section 3). The `implementation` skill owns the verification of each unit.
+- **Shape.** Default to one agent for one bounded unit. For several units with disjoint files, stream the build over the units and end with one verify loop (Skeleton). The `implementation` skill owns the verification of each unit.
 {{end}}
 - **Shared tree.** Agents of one run share one checkout with each other and with other work in it. When units run at the same time, give each an `owns` list of files in its brief. A unit edits its own files and any file that no other unit owns, and returns a change that it needs in another unit's file in a `handed_over` output field, which a later phase or the chat applies. Keep edits to a shared registry, index, or README in one phase or in the chat, so the units stay file-disjoint and can run at the same time.
 - **Worktrees.** An agent that creates a Git worktree, for example a check-only one to run gates apart from concurrent work, removes it before handoff. Give each build, repair, and verify output a `worktrees` list field: each worktree that the agent created, with removed, or kept and why.
@@ -98,11 +99,23 @@ phases:
       - phase: verify
         reads: [build]
         dependencies: [verification]
-        brief: Change no project file. Run every command of gates once, and list each handed_over change that no unit made.
+        brief: Change no project file. Run every command of gates once. Check the integrated result against each unit's design and identify any handed_over change still needed. Compare expected and observed behavior. Revisit earlier gaps and close them only on fresh evidence.
         output:
-          summary: "The result of each check, and each failure in a file that no unit changed, which the chat handles."
+          summary: "Flag unresolved checks and failures in unchanged files for the chat."
           fields:
-            open: { type: list, max: 20, of: { type: string }, description: "Each gate failure in a file that a unit changed, or open handover, with its site and evidence. Empty when every check passes." }
+            results:
+              type: list
+              min: 1
+              unique: check
+              of:
+                type: object
+                fields:
+                  check: { type: string, description: "Unit and criterion id, gate or handover." }
+                  expected: { type: string }
+                  observed: { type: string }
+                  evidence: { type: string, description: "What settles the verdict. If uncertain, name the missing proof and next check." }
+                  verdict: { type: enum, values: [verified, failed, uncertain] }
+            open: { type: list, max: 20, of: { type: string }, description: "Only confirmed failures in a changed file or a required handover, with the failed check and site." }
             worktrees: { type: list, of: { type: string }, description: "Each worktree that you created: removed, or kept and why." }
       - phase: integrate
 {{if:type:implementer}}
@@ -111,8 +124,9 @@ phases:
         dependencies: [implementation]
 {{end}}
         reads: [build]
-        brief: Resolve each open item that you receive across the units' files, and apply each handed_over change. Run every command of gates, and remove each worktree that you created before handoff.
+        brief: Resolve only the open items you receive. Run every command of gates after a change, and remove each worktree that you created before handoff.
         output:
+          summary: "Changes and gate results. Carry forward any unresolved checks and what would settle them."
           fields:
             worktrees: { type: list, of: { type: string }, description: "Each worktree that you created: removed, or kept and why." }
 ```

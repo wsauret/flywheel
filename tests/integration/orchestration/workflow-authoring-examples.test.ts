@@ -222,7 +222,7 @@ describe("the workflow-authoring examples", () => {
   // that must see what a later round of a repeat dropped as seen.
   const SEES = {
     "adversarial-quorum.workflow.yaml": {},
-    "build-review-loop.workflow.yaml": { triage: ["quality", "elegance"], fix: ["checks", "triage"], verify: ["build", "triage"], refix: ["verify"] },
+    "build-review-loop.workflow.yaml": { triage: ["quality", "elegance"], fix: ["checks", "triage"], verify: ["build", "triage", "checks"], refix: ["verify"] },
     "curated-variants.workflow.yaml": { compare: ["variants"] },
     "dedupe-before-verify.workflow.yaml": { report: ["finders", "judge", "dropped"] },
     "judge-panel.workflow.yaml": { judges: ["drafts"], synthesize: ["drafts", "judges"] },
@@ -328,7 +328,10 @@ describe("the workflow-authoring examples", () => {
         for (const prior of later) expect(prior).toContain("\"refix|phase|summary\"")
         const refix = (contexts.get("refix") ?? []).map((context) => JSON.stringify(context.priorHandoff))
         expect(refix.length).toBe(verify.length - 1)
-        for (const prior of refix) expect(prior).toContain("\"verify|phase|files|0\"")
+        for (const prior of refix) {
+          expect(prior).toContain("\"verify|phase|files|0\"")
+          expect(prior).toContain("\"verify|phase|results|0|evidence\"")
+        }
       }
       // Context is lean: each attempt receives exactly the outputs that its
       // record names, and an agent that names none, a sibling, or an item of

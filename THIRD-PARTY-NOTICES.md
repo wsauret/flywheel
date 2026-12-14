@@ -58,6 +58,38 @@ These Flywheel files adapt source, tests, or text from the projects named. Each 
 - **FreeHand** (MIT, Copyright (c) Microsoft Corporation, https://github.com/microsoft/FreeHand): the development-only minimal agent in `src/orchestration/modules/development/minimal-agent/`, a port of its headless harness at commit `06343fe`. `vendored/prompt.md` is its `src/freehand/prompt.md` byte for byte, and `vendored/bash-tool.json` is the bash tool specification of its `src/freehand/runtime/agent.py` rendered as JSON. The loop, the editable transcript, the bash runner, the status line, and the first-message context follow that `agent.py` and its `session.py`, changed by Flywheel as the replacement ledger and the deviation list in `instructions.ts` state, with the drift test `tests/unit/orchestration/modules/development/minimal-agent/instructions.test.ts`.
 - **Effect** (MIT, Copyright (c) 2023 Effectful Technologies Inc., https://github.com/Effect-TS/effect-smol): the MessagePack RPC serialization in `src/protocol/rpc/rpc-msgpack.ts`, ported from `src/unstable/rpc/RpcSerialization.ts` of effect 4.0.0-beta.84 and changed only as the ledger at the top of that file states.
 
+### pstack method excerpts
+
+Source: [pstack](https://github.com/cursor/plugins/tree/0a7e681e52d45436846fd182ca728e7d5b5f7435/pstack), revision `0a7e681e52d45436846fd182ca728e7d5b5f7435`. Replacement ledger for the excerpts from `pstack/skills/`:
+
+- `principle-attack-the-premise/SKILL.md` to `src/agent-skills/verification/SKILL.md`: retain the trigger, the written premise, the distinguishing observation and the first sentence about contradictory evidence. Qualify "the next fix" with "that assumes it" and leave repair to the owner of the fix.
+- `principle-build-the-lever/SKILL.md` to `src/agent-skills/implementation/SKILL.md`: retain the first-unit proof and safe rerun. Limit the rule to bulk equivalent changes, replace "fan-out" with "one agent per site", allow reuse before building the smallest script, and compare with the manual result. Omit mandatory files and delegation rules. Planning and implementation briefs apply this distinction before splitting work.
+- `figure-it-out/SKILL.md` to `src/agent-skills/verification/SKILL.md`: retain the verdict bullet from Phase C. Map it to the brief's labels and keep missing evidence separate from repair targets.
+
+```text
+MIT License
+
+Copyright (c) 2026 Lauren Tan
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## Terminal system theme
 
 The terminal system-theme math and solver are adapted from pi at revision `ea448f454af474f3e2fe9733b331e17b0662f5d6`, https://github.com/earendil-works/pi/tree/ea448f454af474f3e2fe9733b331e17b0662f5d6. Copyright (c) 2025 Mario Zechner, MIT License. The MIT License text appears above. The Oklab and OKHSL conversion also preserves Copyright (c) 2021 Björn Ottosson and his MIT notice in `src/tui/context/theme/oklab.ts`.
@@ -79,7 +111,7 @@ Without a reported background, the fallback uses the existing Flywheel dark pres
 - **Monaspace Argon** font (`assets/fonts/monaspace-argon/`, and the website copy `website/public/fonts/monaspace-argon.woff2`), SIL Open Font License 1.1; the full license ships alongside the font as `OFL.txt`, and beside the website copy as `website/public/fonts/OFL-monaspace-argon.txt`. Copyright (c) 2023 GitHub. https://github.com/githubnext/monaspace
 - **Schibsted Grotesk** font (`website/public/fonts/schibsted-grotesk-*.woff2`), SIL Open Font License 1.1; the full license ships alongside the font as `website/public/fonts/OFL-schibsted-grotesk.txt`. Copyright 2023 The Schibsted-Grotesk Project Authors. https://github.com/schibsted/schibsted-grotesk
 - **Wix Madefor Text** font (`website/public/fonts/wix-madefor-text-*.woff2`), SIL Open Font License 1.1; the full license ships alongside the font as `website/public/fonts/OFL-wix-madefor-text.txt`. Copyright 2021 The Wix Madefor Project Authors. https://github.com/wix/wixmadefor
-- **OpenCode TUI color themes** (`src/tui/context/theme/*.json`), MIT License, Copyright (c) 2025 opencode. The license text appears above. https://github.com/anomalyco/opencode
+- **OpenCode TUI color themes** (`src/protocol/settings/themes/*.json`), MIT License, Copyright (c) 2025 opencode. The license text appears above. https://github.com/anomalyco/opencode
 - **Zig 0.15.2 compiler-rt and mingw-w64 runtime** (statically linked into `crates/windows-launcher/*.exe` and `crates/windows-git-forwarder/*.exe` by `zig cc` for the `x86_64-windows-gnu` and `aarch64-windows-gnu` targets). Zig links its own compiler-rt, MIT License, Copyright (c) Zig contributors, and the mingw-w64 startup and stdio objects that it ships in `lib/libc/mingw/`. Most of those objects are in the public domain; the others are under the Zope Public License 2.1, Copyright (c) 2009 - 2013 by the mingw-w64 project. The C runtime itself is the Windows Universal C Runtime, which the executables load from the system. Both license texts are in `THIRD-PARTY-LICENSES.txt`. https://github.com/ziglang/zig/tree/0.15.2
 - **models.dev catalog** (`src/infra/providers/llm/models/models-bundled.txt`, a snapshot that `scripts/refresh-models-snapshot.ts` fetches from https://models.dev), MIT License, Copyright (c) 2025 models.dev. The license text appears above, and the upstream file is kept in `third-party/reviewed/data/models.dev/LICENSE`, which `THIRD-PARTY-LICENSES.txt` reproduces. https://github.com/anomalyco/models.dev
 - **Flywheel tokenizer** (`crates/tokenizer/`), with source and data adapted from OMP, ctok, OpenAI tiktoken, and xutf, plus the statically linked Rust standard library. The pinned revisions, vocabulary origins, narrow adaptations, fixture interpretation, toolchain, copyright notices, and complete license texts are preserved in `crates/tokenizer/NOTICE.md` and its referenced license files. The crate declares `license = "MIT"` in its `Cargo.toml` on purpose, because most of its source is adapted MIT code; the rest of Flywheel is licensed under Apache-2.0.

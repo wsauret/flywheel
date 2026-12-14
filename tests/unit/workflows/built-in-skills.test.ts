@@ -434,6 +434,26 @@ describe("deterministic composition", () => {
     expect(codeAgents).not.toContain("reviewer-security");
   });
 
+  it("tests a shared premise and preserves inconclusive evidence in both repair methods", () => {
+    for (const method of ["implementation", "systematic-debugging"]) {
+      const prompt = renderSkillClosure([method], revision, method, () => true).join("\n");
+      expect(prompt, method).toContain("When two or more fixes that share one premise have failed the same gate, suspect the premise, not the fixes.");
+      expect(prompt, method).toContain("Write the premise down: the one sentence every failed fix assumed.");
+      expect(prompt, method).toContain("Find an observation that would come out differently if the premise were false, and make it.");
+      expect(prompt, method).toContain("A verdict is VERIFIED, NOT VERIFIED, or INCONCLUSIVE. Inconclusive is not a pass.");
+      expect(prompt, method).toContain("Name the next check that would settle it.");
+    }
+  });
+
+  it("proves one tool before scaling equivalent changes, with or without delegation", () => {
+    for (const granted of [true, false]) {
+      const prompt = renderSkillClosure(["implementation"], revision, "Implementation", () => granted).join("\n");
+      expect(prompt).toContain("Do the first unit by hand, then reuse or build the tool and prove it by rerunning it on that unit. Make it safe to rerun.");
+      expect(prompt).toContain("Compare its output on the original input with the manual result before applying it to the rest.");
+      expect(prompt).toContain(granted ? "Send separable units" : "Implement every unit yourself.");
+    }
+  });
+
   it("renders direct review and principle composition without target contamination", () => {
     const principleIds = [
       "elegance-review-principles",

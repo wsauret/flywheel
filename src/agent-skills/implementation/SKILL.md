@@ -24,6 +24,12 @@ Start with the section of your brief labeled Design intent, the task or implemen
 7. Run narrow feedback while editing, then prove the predicted benefit and preserved contracts with the composed verification method.
 8. Inspect the final changed code for scope, dead code, accidental complexity, and unclear names. Delete every line whose removal would not change required behavior.
 
+## Before splitting the work
+
+For a large set of equivalent changes, treat the common operation as one unit. Prefer one deterministic tool to one agent per site. Reserve individual judgment for exceptions.
+
+Choose a representative example as the first unit. Do the first unit by hand, then reuse or build the tool and prove it by rerunning it on that unit. Make it safe to rerun. Compare its output on the original input with the manual result before applying it to the rest. If no tool fits, build the smallest script that does or proves the job, never a framework.
+
 ## Milestones
 
 When the change is larger than one bounded pass, split it into milestones before editing, and verify each milestone with its own command as you land it.

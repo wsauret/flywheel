@@ -3,10 +3,12 @@ import { Schema } from "effect"
 import * as yaml from "js-yaml"
 import { readFileSync, realpathSync } from "node:fs"
 import { renderCapabilityText } from "../../../src/infra/definitions/capability-text.js"
+import type { UnknownRecord } from "../../../src/infra/guards/record.js"
 import { join } from "node:path"
 import { WORKFLOW_FILE_MAX_BYTES } from "../../../src/infra/parsing/yaml/workflow-yaml.js"
 import { readPathWorkflow } from "../../../src/orchestration/workflow-host/lifecycle/path-workflow.js"
 import { JOIN_EXPANSION_CAP_BYTES } from "../../../src/workflows/context-bundle/context.js"
+import { acceptAgentOutput } from "../../../src/workflows/output-contract/accept.js"
 import { envelopeKeys } from "../../../src/workflows/output-contract/grammar.js"
 import { workflowCompletionContent } from "../../../src/workflows/vm/recovery/workflow-completion.js"
 import { REGISTERED_REDUCERS } from "../../../src/workflows/reducers/registry.js"
@@ -17,12 +19,24 @@ import {
 } from "../../../src/workflows/schema/workflow-schema.js"
 import { temporaryDirectories } from "../../helpers/directories.js"
 import { repoDefinitions } from "../../helpers/project-definitions.js"
-import { stagedWorkflowContent } from "../../helpers/workflow-files.js"
+import { loadedWorkflow, stagedWorkflowContent } from "../../helpers/workflow-files.js"
 
 const temporary = temporaryDirectories()
 const SKILL_DIR = join(import.meta.dir, "..", "..", "..", "src", "orchestration", "modules", "workflows", "definitions", "skills", "workflow-authoring")
 // The body as an agent that holds every capability reads it.
 const read = (path: string): string => renderCapabilityText(readFileSync(join(SKILL_DIR, path), "utf8"), () => true)
+
+function exampleOutput(example: string, phase: string) {
+  const workflow = loadedWorkflow(yaml.load(read(`examples/${example}.workflow.yaml`)))
+  const brief = workflow.briefs.get(phase)
+  if (!brief) throw new Error(`No ${phase} brief in ${example}`)
+  return (submission: UnknownRecord) => acceptAgentOutput(brief.output, submission, {
+    executionCwd: SKILL_DIR,
+    pathExists: (path) => Bun.file(path).exists(),
+    fileExists: (path) => Bun.file(path).exists(),
+    readText: (path) => Bun.file(path).text(),
+  })
+}
 
 /** The rows of the first table after `heading`, each as its trimmed cells. */
 function tableRows(markdown: string, heading: string): string[][] {
@@ -48,6 +62,47 @@ const RECORD_KEYS = {
 const LOOP_KEYS = { while: true, max: true, stuck: true, each: true, reassess: true } as const satisfies { readonly [Key in keyof Required<Extract<RepeatLoop, { readonly while: string }>> | keyof Required<Extract<RepeatLoop, { readonly each: string }>>]: true }
 
 describe("the workflow-authoring reference", () => {
+  for (const [example, phase, positive, negative] of [
+    ["review-changes", "checks", "confirmed", "refuted"],
+    ["build-review-loop", "checks", "confirmed", "refuted"],
+    ["dedupe-before-verify", "judge", "real", "not_real"],
+    ["loop-until-dry", "judge", "real", "not_real"],
+  ] as const) {
+    it(`keeps inconclusive observations distinct from both decisions in ${example}`, async () => {
+      const accept = exampleOutput(example, phase)
+      const claim = { summary: "Check the save action.", expected: "Save retains the draft.", ...(example === "build-review-loop" ? { cause: "Save clears the draft." } : {}) }
+      for (const [verdict, observed, evidence] of [
+        [positive, "Draft lost.", "Save clears the only copy at editor.ts:12."],
+        [negative, "Draft retained.", "Save copies the draft to storage at editor.ts:11."],
+        ["uncertain", "Editor unavailable.", "No device. Open the saved draft on a device."],
+      ]) {
+        const payload = { ...claim, verdict, observed, evidence }
+        expect(await accept(payload)).toMatchObject({ ok: true, notes: [], payload })
+      }
+      const citationOnly = await accept({ ...claim, verdict: positive, evidence: "editor.ts:12" })
+      expect(citationOnly).toMatchObject({ ok: false, problems: [{ path: "observed" }] })
+    })
+  }
+
+  it("carries gaps through repair even when the verifier has no further edits to request", async () => {
+    const verify = exampleOutput("build-review-loop", "verify")
+    const repair = exampleOutput("build-review-loop", "refix")
+    const draft = { criteria: ["save: device check pending"], deviations: [], files: ["editor.ts"], worktrees: [] }
+    const gap = { check: "save", expected: "The draft reopens.", observed: "No device.", evidence: "Reopen the draft on a device.", verdict: "uncertain" }
+    const failure = { check: "cancel", expected: "Cancel retains edits.", observed: "The edit disappeared.", evidence: "editor.ts:12 clears the draft.", verdict: "failed" }
+    const open = ["cancel: retain the draft at editor.ts:12"]
+    const mixed = await verify({ ...draft, summary: "Cancel loses data.", open, results: [failure, gap] })
+    expect(mixed).toMatchObject({ ok: true, notes: [], payload: { open, results: [failure, gap] } })
+    const unresolved = ["save: no device. Reopen the draft on a device."]
+    const fixed = await repair({ ...draft, summary: "Fixed cancel.", resolved: ["Retain edits on cancel."], unresolved })
+    expect(fixed).toMatchObject({ ok: true, notes: [], payload: { unresolved } })
+    const pass = { ...failure, observed: "The edit remained.", evidence: "The reopened draft contains the edit.", verdict: "verified" }
+    expect(await verify({ ...draft, summary: "Cancel retains edits. Save is unverified.", open: [], results: [pass, gap] }))
+      .toMatchObject({ ok: true, notes: [], payload: { open: [], results: [pass, gap] } })
+    expect(await verify({ ...draft, summary: "All checks passed.", open: [], results: [] }))
+      .toMatchObject({ ok: false, problems: [{ path: "results" }] })
+  })
+
   it("routes brief authors to conditional resources without expanding them into every prompt", () => {
     const grammar = read("SKILL.md")
     for (const name of ["implement", "spec", "review"]) {
