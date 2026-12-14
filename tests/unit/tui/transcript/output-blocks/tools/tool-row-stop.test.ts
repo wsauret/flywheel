@@ -1,4 +1,5 @@
 import { expect, it, mock } from "bun:test"
+import { spinnerPattern } from "../../../../../helpers/tui-render.js"
 import type { ToolEntry } from "../../../../../../src/infra/substrate/events/output-blocks.js"
 import { terminalTranscript } from "../../../../../../src/tui/transcript/output-blocks/visible-output-blocks.js"
 import { processStatus } from "../../../../../helpers/runtime-views.js"
@@ -22,7 +23,7 @@ it.each(["standalone", "grouped"] as const)("keeps %s background Stop live throu
     background: true,
     timestamp: Date.now(),
   }
-  const block = terminalTranscript([kind === "standalone" ? tool : { ...tool, action: "shell_exec" }], false).timelineBlocks[0]!
+  const block = terminalTranscript([{ ...tool, action: "shell_exec", ...(kind === "standalone" ? { declaresMutation: true, background: true } : {}) }], false).timelineBlocks[0]!
   const [historical, setHistorical] = createSignal(false)
   const [active, setActive] = createSignal<ReadonlySet<string>>(new Set([id]))
   const stop = mock((_toolUseId: string) => {})
@@ -50,7 +51,7 @@ it.each(["standalone", "grouped"] as const)("keeps %s background Stop live throu
   try {
     await result.renderOnce()
     expect(result.captureCharFrame()).toContain("stop")
-    expect(result.captureCharFrame()).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/m)
+    expect(result.captureCharFrame()).toMatch(new RegExp(`^${spinnerPattern.source}`, "m"))
     const before = result.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes("stop"))!
     setHistorical(true)
     await result.renderOnce()
@@ -73,7 +74,7 @@ it.each(["standalone", "grouped"] as const)("keeps %s background Stop live throu
     await result.renderOnce()
     expect(result.captureCharFrame()).not.toContain("stop")
     expect(result.captureCharFrame()).toMatch(/^•/m)
-    if (kind === "grouped") expect(result.captureCharFrame()).toContain("• Bash dbt build --target sandbox")
+    if (kind === "grouped") expect(result.captureCharFrame()).toContain("• Ran a command ▸")
   } finally {
     result.renderer.destroy()
   }

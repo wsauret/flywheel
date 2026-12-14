@@ -1,4 +1,8 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, jest } from "bun:test"
+import { testRender } from "@opentui/solid"
+import { createComponent } from "solid-js/web"
+import { TickPoolProvider } from "../../../../../src/tui/context/tick-pool-context.js"
+import { Spinner } from "../../../../../src/tui/components/activity/spinner.js"
 import {
   advanceAnimation,
   buildStatus,
@@ -6,6 +10,31 @@ import {
   statusEquals,
 } from "../../../../../src/tui/components/activity/spinner-status-animation.js"
 import type { AnimationState } from "../../../../../src/tui/components/activity/spinner-status-model.js"
+
+it("rotates three dots in the middle two Braille rows within one cell every 800 ms", async () => {
+  jest.useFakeTimers()
+  try {
+    const result = await testRender(() => createComponent(TickPoolProvider, {
+      get children() { return createComponent(Spinner, {}) },
+    }), { width: 2, height: 1 })
+    try {
+      const frames = []
+      for (let elapsed = 0; elapsed <= 800; elapsed += 200) {
+        if (elapsed) jest.advanceTimersByTime(200)
+        await result.renderOnce()
+        const frame = result.captureCharFrame().trim()
+        expect(Bun.stringWidth(frame)).toBe(1)
+        frames.push(frame)
+      }
+      // Braille dots 2, 3, 5 and 6 occupy the middle two rows.
+      expect(frames).toEqual(["⠖", "⠲", "⠴", "⠦", "⠖"])
+    } finally {
+      result.renderer.destroy()
+    }
+  } finally {
+    jest.useRealTimers()
+  }
+})
 
 const baseLive = {
   terminalWidth: 120,

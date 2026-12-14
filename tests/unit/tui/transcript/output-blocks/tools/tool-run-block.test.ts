@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { spinnerPattern } from "../../../../../helpers/tui-render.js"
 import { createSignal } from "solid-js"
 import { renderToolEntry, renderToolRun as mountToolRun, captureToolRun as renderToolRun } from "./_tool-entry-render.js"
 import { Schema } from "effect"
@@ -167,7 +168,7 @@ describe("ToolRunBlock", () => {
     const block = transcript.timelineBlocks[0]
     if (block?.kind !== "toolRun") throw new Error("expected a tool run")
     const closed = await renderToolRun(block)
-    expect(closed).toContain("Ran 2 commands, used a tool")
+    expect(closed).toContain("Ran 2 commands, used 1 tool")
     expect(closed).toContain("Message from Sender")
     expect(closed).not.toContain("Use main.ts")
     const messageY = closed.split("\n").findIndex(line => line.includes("Message from Sender"))
@@ -302,11 +303,12 @@ describe("ToolRunBlock", () => {
   })
   it("marks an unfinished run active", async () => {
     let spans: CapturedFrame | undefined
-    const frame = await renderToolRun(toolRun([exec("bun run build", { status: "pending" })], "active"), undefined, 100, undefined, captured => { spans = captured })
-    expect(frame).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/)
+    const frame = await renderToolRun(toolRun([row("read", { path: "missing" }, "error", { errorMessage: "Missing file" }), exec("bun run build", { status: "pending" })], "active"), undefined, 100, undefined, captured => { spans = captured })
+    expect(frame).toMatch(new RegExp(`^${spinnerPattern.source}`))
     expect(spanContaining(spans!, frame[0]!)?.fg.equals(theme.success)).toBe(true)
     expect(frame).toContain("● Bash bun run build")
     expect(spanContaining(spans!, "Ran a command")?.fg.equals(theme.text)).toBe(true)
+    expect(spanContaining(spans!, "(1 failed)")?.fg.equals(theme.textMuted)).toBe(true)
     expect(spanContaining(spans!, "●")!.attributes & TextAttributes.BLINK).toBe(TextAttributes.BLINK)
     for (const label of ["Ran a command", "Bash"]) {
       expect(spanContaining(spans!, label)!.attributes & (TextAttributes.DIM | TextAttributes.BOLD)).toBe(0)
@@ -359,14 +361,18 @@ describe("ToolRunBlock", () => {
     } finally { result.renderer.destroy() }
   })
 
-  it("replaces a settled single count with the command and its visible failure", async () => {
-    const failed = exec("false", { exitCode: 1, content: "failure output" })
+  it("keeps a settled command under its count and emphasizes only the disclosed failure", async () => {
+    const failed = exec("false", { exitCode: 1, content: "failure output", declaresMutation: true })
     const result = await mountToolRun(toolRun([failed], "completed"), { tailCanGrow: false })
     try {
       await result.renderOnce()
-      expect(result.captureCharFrame().trim()).toBe("• Bash false (exit 1) ▸")
-      expect(spanContaining(result.captureSpans(), "exit 1")?.fg.equals(theme.error)).toBe(true)
+      expect(result.captureCharFrame().trim()).toBe("• Ran a command (1 failed) ▸")
+      expect(spanContaining(result.captureSpans(), "(1 failed)")?.fg.equals(theme.textMuted)).toBe(true)
       await result.mockMouse.click(8, 0)
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain("└ Bash false (exit 1) ▸")
+      expect(spanContaining(result.captureSpans(), "exit 1")?.fg.equals(theme.error)).toBe(true)
+      await result.mockMouse.click(8, 1)
       await result.renderOnce()
       expect(result.captureCharFrame()).toContain("failure output")
     } finally { result.renderer.destroy() }
@@ -427,7 +433,7 @@ describe("ToolRunBlock", () => {
 
   it("collapses to its heading from the stored state or a click on the heading", async () => {
     const block = toolRun([exec("echo one"), read("src/a.ts")], "completed")
-    const closed = ["• Ran a command, used a tool ▸"]
+    const closed = ["• Ran a command, used 1 tool ▸"]
     const shown = (frame: string) => frame.split("\n").map((line) => line.trim()).filter((line) => line !== "")
     expect(shown(await renderToolRun(block, undefined, 100, undefined, undefined, { [toolRunDisclosureKey(block)]: false }))).toEqual(closed)
     expect(shown(await renderToolRun(block, 0))).toEqual(closed)
@@ -503,11 +509,11 @@ describe("ToolRunBlock", () => {
       const active = (await frame()).split("\n")[2]!
       expect(active).toContain("● Bash bun run test:perf")
       await result.mockMouse.click(8, 0)
-      expect(await frame()).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Ran 2 commands ▸$/)
+      expect(await frame()).toMatch(new RegExp(`^${spinnerPattern.source} Ran 2 commands ▸$`))
       await result.mockMouse.click(8, 0)
       expect(await frame()).toContain("● Bash bun run test:perf")
       setRun(toolRunOf([first, pending, reply]))
-      expect(await frame()).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Ran 2 commands ▾/)
+      expect(await frame()).toMatch(new RegExp(`^${spinnerPattern.source} Ran 2 commands ▾`))
       setManaged(new Set([second.id]))
       setRun(toolRunOf([first, second, reply]))
       expect(await frame()).toContain("stop")
@@ -527,7 +533,7 @@ describe("ToolRunBlock", () => {
       await result.mockMouse.click(8, 0)
       expect(await frame()).not.toContain("Bash echo next")
       setRun(toolRunOf([next, reply]))
-      expect(await frame()).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Ran a command ▸$/)
+      expect(await frame()).toMatch(new RegExp(`^${spinnerPattern.source} Ran a command ▸$`))
     } finally {
       result.renderer.destroy()
     }
@@ -538,7 +544,7 @@ describe("ToolRunBlock", () => {
       execute("linear.get_issue", "[id=ENG-1, include=true]", "issue result"),
       execute("read", "[path=a.ts]", "file result"),
     ], "completed"))
-    expect(frame).toContain("Ran a command, used a tool")
+    expect(frame).toContain("Ran a command, used 1 tool")
     expect(frame).toContain("├ linear.get_issue [id=ENG-1, include=true] ▸")
     expect(frame).toContain("└ read [path=a.ts] ▸")
     expect(frame).not.toContain("issue result")
@@ -588,7 +594,7 @@ describe("ToolRunBlock", () => {
       invocationBody: { content: observation, filetype: "text", presentation: "disclosure" },
     })
     const collapsed = await renderToolRun(toolRun([papercut], "completed"))
-    expect(collapsed).toContain("Used a tool")
+    expect(collapsed).toContain("Used 1 tool")
     expect(collapsed).toContain("└ Papercut Observed repeated spacing failure in the transcript. ▸")
     expect(collapsed.match(/Observed repeated spacing failure in the transcript\./g)).toHaveLength(1)
 
@@ -637,9 +643,9 @@ describe("ToolRunBlock", () => {
     let spans: CapturedFrame | undefined
     const frame = await renderToolRun(toolRun([exec("false", { exitCode: 1 }), read("src/a.ts", "interrupted")], "paused"), undefined, 100, undefined, (captured) => { spans = captured })
 
-    expect(frame).toContain("Ran a command, used a tool (1 failed, 1 interrupted)")
+    expect(frame).toContain("Ran a command, used 1 tool (1 failed, 1 interrupted)")
     expect(frame).not.toContain("·")
-    expect(spanContaining(spans!, "1 failed")?.fg.equals(theme.error)).toBe(true)
+    expect(spanContaining(spans!, "(1 failed, 1 interrupted)")?.fg.equals(theme.textMuted)).toBe(true)
   })
 
   it("shows a script interruption without a phantom command or a script body", async () => {

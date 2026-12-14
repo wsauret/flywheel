@@ -1,8 +1,9 @@
 import type { Accessor } from "solid-js"
 import { useTickPool } from "../../context/tick-pool-context.js"
 
-export const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
-const SPINNER_INTERVAL = 80
+// Rotate through Braille dots 2, 3, 5 and 6 to stay on the middle two rows.
+export const SPINNER_FRAMES = ["⠖", "⠲", "⠴", "⠦"]
+const SPINNER_INTERVAL = 200
 
 export function useSpinnerFrame(isActive: Accessor<boolean>): Accessor<string> {
   const pool = useTickPool()

@@ -112,7 +112,7 @@ Every client shows the same messages, calls, results, subagents, and selected th
 
 ## PI-INTERACTION-157: Tool calls gather under headings
 
-On every client, consecutive reads, listings, searches, shell commands, benchmarks, handoffs, bookkeeping calls and compact session messages gather under one counting heading. Messages, visible thoughts, questions, agent cards and standalone file changes separate groups. Each row names its tool. A settled group of one call shows that call's own label and outcome instead of a count. The terminal heading shows no duration.
+On every client, consecutive reads, listings, searches, shell commands, benchmarks, handoffs, bookkeeping calls and compact session messages gather under one counting heading. A group of one keeps its heading: Ran a command or Used 1 tool. Only Edit and Write appear as standalone tool rows. Conversation messages, visible thoughts, questions, agent cards and standalone file changes separate groups. Each call inside an open group names its tool. The terminal heading shows no duration.
 
 ## PI-INTERACTION-200: Tool groups collapse from their heading
 
@@ -136,7 +136,7 @@ When narration resumes after tool work, every client uses ordinary message spaci
 
 ## PI-INTERACTION-159: Running work never looks disabled
 
-Messages take priority over routine tool headers. Completed counts use muted, regular text. Tool names use regular weight. Running work uses normal contrast, and a running tool call, run, or subagent shows a pulsing marker where its row's marker sits. Failures, warnings and requests for input retain their emphasis. A row with nothing to open reads as a plain row, not a disabled one.
+Messages take priority over routine tool headers. Completed counts and tool failure counts use muted, regular text. Tool names use regular weight. Running work uses normal contrast, and a running tool call, run, or subagent shows a pulsing marker where its row's marker sits. Individual failures, warnings and requests for input retain their emphasis. A row with nothing to open reads as a plain row, not a disabled one.
 
 ## PI-INTERACTION-160: A launched workflow appears in its chat as a named row
 
@@ -197,6 +197,10 @@ The prompt floats over the transcript rather than ending it. At the bottom the n
 ## PI-INTERACTION-012: Session selection reuses an empty new chat tab
 
 Selecting an existing session replaces the current New Chat tab only when that tab is empty and has no draft. A New Chat tab with content or a draft remains open.
+
+## PI-INTERACTION-209: Terminal spinners align with their text
+
+Terminal spinners stay vertically centered beside the text throughout each rotation.
 
 ## PI-INTERACTION-013: Session indicators distinguish lifecycle and activity
 
@@ -785,6 +789,10 @@ When the account service exits before it listens and wrote no failure record, th
 ## PI-INTERACTION-079: Flywheel state is never offered for commit
 
 In a project under Git, the project's Flywheel state folder is not offered for commit. Flywheel never edits the project's tracked files to achieve this, the rule does not reach a clone, and a project where it cannot be applied still starts normally.
+
+## PI-INTERACTION-210: Clickable transcript entries highlight on hover
+
+On every client with a pointer, each clickable top-level transcript entry changes its background on hover. The highlight follows the click target and clears when the pointer leaves it. A noninteractive entry has no hover highlight.
 
 ## PI-INTERACTION-080: Terminal clicks land on a header's text and anywhere in a body
 

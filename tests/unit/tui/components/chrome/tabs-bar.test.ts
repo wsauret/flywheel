@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { spinnerPattern } from "../../../../helpers/tui-render.js"
 import { RGBA, createTextAttributes, type CapturedFrame } from "@opentui/core"
 import { testRender } from "@opentui/solid"
 import { createSignal } from "solid-js"
@@ -20,8 +21,6 @@ const theme: TuiTheme = {
   error: color(220, 30, 30),
   accent: color(150, 50, 200),
 }
-
-const spinnerPattern = /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/
 
 async function renderTabsFixture(
   tabs: () => readonly TabInfo[],

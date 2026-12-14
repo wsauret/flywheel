@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { spinnerPattern } from "../../../../helpers/tui-render.js"
 import { TextAttributes } from "@opentui/core"
 import { TOOL_PREVIEW_LINE_LIMIT } from "../../../../../src/infra/substrate/events/output-blocks.js"
 import { resolveToolRowPresentation } from "../../../../../src/infra/substrate/output/tools/tool-display-registry.js"
@@ -36,7 +37,7 @@ describe("tool entry preview state", () => {
       const frame = result.captureCharFrame()
       expect(frame).toContain("Save Skill snowflake-cli-query")
       const marker = result.captureSpans().lines[0]?.spans[0]
-      expect(marker?.text).toMatch(active ? /^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]$/ : /^•$/)
+      expect(marker?.text).toMatch(active ? new RegExp(`^${spinnerPattern.source}$`) : /^•$/)
       expect((marker?.attributes ?? 0) & (TextAttributes.BLINK | TextAttributes.DIM)).toBe(0)
       for (const rewritten of ["Saved skill", "Created", "Updated", "Manage skill", "Failed to save", "Waiting to save", "Interrupted while saving"]) {
         expect(frame).not.toContain(rewritten)

@@ -1,4 +1,5 @@
 import { describe, expect, it, mock } from "bun:test"
+import { spinnerPattern } from "../../../../../helpers/tui-render.js"
 import type { ToolEntry as ToolEntryType } from "../../../../../../src/infra/substrate/events/output-blocks.js"
 import { renderToolEntry } from "./_tool-entry-render.js"
 import { getToolDisplay, resolveToolRowPresentation } from "../../../../../../src/infra/substrate/output/tools/tool-display-registry.js"
@@ -315,7 +316,7 @@ describe("tool entry execution output", () => {
     })
     try {
       await result.renderOnce()
-      expect(result.captureCharFrame()).toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Bash bun run test Waiting for CPU {2} stop /)
+      expect(result.captureCharFrame()).toMatch(new RegExp(`${spinnerPattern.source} Bash bun run test Waiting for CPU {2} stop `))
       const note = result.captureSpans().lines.flatMap(line => line.spans).find(span => span.text.includes("Waiting for CPU"))
       expect(note?.fg.equals(theme.info)).toBe(true)
       expect(note?.fg.equals(theme.textMuted)).toBe(false)
@@ -323,7 +324,7 @@ describe("tool entry execution output", () => {
       setProcessorHeld(new Set<string>())
       await result.renderOnce()
       expect(result.captureCharFrame()).not.toContain("Waiting for CPU")
-      expect(result.captureCharFrame()).toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Bash bun run test {2} stop /)
+      expect(result.captureCharFrame()).toMatch(new RegExp(`${spinnerPattern.source} Bash bun run test {2} stop `))
     } finally {
       result.renderer.destroy()
     }
@@ -344,7 +345,7 @@ describe("tool entry execution output", () => {
     try {
       await result.renderOnce()
       const activeFrame = result.captureCharFrame()
-      expect(activeFrame).toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Resume Benchmark implementer-run  \u00a0stop\u00a0/)
+      expect(activeFrame).toMatch(new RegExp(`${spinnerPattern.source} Resume Benchmark implementer-run  \u00a0stop\u00a0`))
 
       const stopColumn = activeFrame.split("\n")[0]?.indexOf("stop") ?? -1
       expect(stopColumn).toBeGreaterThanOrEqual(0)
@@ -357,7 +358,7 @@ describe("tool entry execution output", () => {
       const settledFrame = result.captureCharFrame()
       expect(settledFrame).toContain("• Resume Benchmark implementer-run")
       expect(settledFrame).not.toContain("stop")
-      expect(settledFrame).not.toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/)
+      expect(settledFrame).not.toMatch(spinnerPattern)
     } finally {
       result.renderer.destroy()
     }

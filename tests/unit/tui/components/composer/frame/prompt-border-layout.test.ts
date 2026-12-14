@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { spinnerPattern } from "../../../../../helpers/tui-render.js"
 import { RGBA } from "@opentui/core"
 import type { ModuleComposerStatus } from "../../../../../../src/protocol/protocol-module.js"
 import { defineProtocolModule } from "../../../../../../src/protocol/protocol-module.js"
@@ -301,7 +302,7 @@ describe("computeComposerBorderLayout", () => {
     try {
       await result.renderOnce()
       const frame = result.captureCharFrame()
-      expect(frame).toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Thinking ──── ↓ 26 tokens /)
+      expect(frame).toMatch(new RegExp(`${spinnerPattern.source} Thinking ──── ↓ 26 tokens `))
       expect(frame).not.toContain("Thinking…")
       expect(frame).not.toContain("(")
       expect(frame).not.toContain(")")
@@ -390,7 +391,7 @@ describe("computeComposerBorderLayout", () => {
       await result.renderOnce()
       const frame = result.captureCharFrame()
       expect(frame).toContain("◌ Waiting")
-      expect(frame).not.toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/)
+      expect(frame).not.toMatch(spinnerPattern)
       expect(frame).toContain(" Waiting ───")
     } finally {
       result.renderer.destroy()
@@ -453,7 +454,7 @@ describe("computeComposerBorderLayout", () => {
     try {
       await result.renderOnce()
       const frame = result.captureCharFrame()
-      expect(frame).toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Executing ─── ↓ 26 tokens /)
+      expect(frame).toMatch(new RegExp(`${spinnerPattern.source} Executing ─── ↓ 26 tokens `))
       expect(frame).not.toContain("Executing  ")
     } finally {
       result.renderer.destroy()

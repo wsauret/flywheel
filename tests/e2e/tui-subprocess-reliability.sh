@@ -104,7 +104,7 @@ echo "SR-04: Chat After Workflow"
 send_text "say exactly: sr04-post-workflow-chat"
 wait_and_capture "$WAIT_RESPONSE" "SR-04a-chat-after.log"
 assert_contains "SR-04a-chat-after.log" "sr04-post-workflow-chat" "SR-04a-chat-works-after-workflow" || true
-assert_not_contains "SR-04a-chat-after.log" "running\|⠧\|⠙\|Doom loop" "SR-04b-no-workflow-leaks" || true
+assert_not_contains_regex "SR-04a-chat-after.log" "running|⠖|⠲|⠴|⠦|Doom loop" "SR-04b-no-workflow-leaks" || true
 
 # ── Cleanup test artifacts ──
 # UAT_DIR cleanup handled by framework
