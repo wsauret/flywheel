@@ -15,6 +15,7 @@ Type a command at the start of the prompt, or choose it in the command palette (
 | `/close` |  |  | End this chat's work now and close it; Resume can continue its turn |
 | `/compact` |  |  | Compact the conversation context |
 | `/doctor` |  |  | Check what Flywheel needs from this machine and report what to repair |
+| `/effort` |  |  | Choose the model and effort of the conversation in view |
 | `/exit` | `/quit` |  | Exit Flywheel |
 | `/experiment` |  |  | Run an experiment loop: design `<goal>`, start, off, clear, finalize, override, or dashboard |
 | `/find` | `/search` | `ctrl+f` | Find words in chat transcripts, starting with any words that follow the command |
@@ -25,7 +26,6 @@ Type a command at the start of the prompt, or choose it in the command palette (
 | `/mcp` |  |  | View MCP server status and reauthenticate |
 | `/memory` |  |  | Run memory maintain to propose a memory curation and choose what to apply, or memory history to list memory writes |
 | `/model` |  |  | Choose each role's model and effort |
-| `/model-and-effort` | `/effort` |  | Choose the model and effort of the conversation in view |
 | `/new` |  | `ctrl+n` | Start a new chat session |
 | `/notifications` |  |  | View project notifications |
 | `/papercuts` |  |  | Drain project papercuts in the foreground chat, with any words that follow the command as direction |

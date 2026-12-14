@@ -520,7 +520,7 @@ export function App(props: AppProps) {
   } satisfies { readonly [Id in ClientSheetId]: Component }
   const origins = new Map<ClientSheetId, string>([
     ["settings", KERNEL_COMMAND_NAMES.settings], ["models", KERNEL_COMMAND_NAMES.model],
-    ["model", KERNEL_COMMAND_NAMES["model-and-effort"]], ["providers", KERNEL_COMMAND_NAMES.auth],
+    ["model", KERNEL_COMMAND_NAMES.effort], ["providers", KERNEL_COMMAND_NAMES.auth],
     ["provider-models", KERNEL_COMMAND_NAMES.available],
   ])
   // Nested owners release the top focus trap first, even on Close (all pages).

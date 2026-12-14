@@ -60,11 +60,11 @@ describe("built-in command definitions", () => {
   })
 
   it("lists a published descriptor under its catalog name and keyboard shortcut, and opens its surface at its target", async () => {
-    const published: BuiltInCommandDescriptor = { id: "model-and-effort", title: "Model and effort", description: "Choose the model and effort", aliases: ["effort"], opens: "models", target: { kind: "transcript-in-view" } }
+    const published: BuiltInCommandDescriptor = { id: "auth", title: "Authentication", description: "Sign in to a model provider", aliases: ["login"], opens: "settings", target: { kind: "place", place: "authentication" } }
     const definitions = buildCommandDefinitions((id) => id === "help" ? "ctrl+p" : "", [published, { id: "help", title: "Commands", description: "List every command", aliases: [], opens: "commands" }])
     const rows = commandsToOptions(commandSpecs(definitions))
-    expect(rows.map(row => row.id)).toEqual(["model-and-effort", "help"])
-    expect(rows.filter((row) => row.title === "Model and effort").map((row) => [row.value, row.footer])).toEqual([["/model-and-effort", "/model-and-effort /effort"]])
+    expect(rows.map(row => row.id)).toEqual(["auth", "help"])
+    expect(rows.filter((row) => row.title === "Authentication").map((row) => [row.value, row.footer])).toEqual([["/auth", "/auth /login"]])
     expect(rows.find((row) => row.id === "help")?.description).toBe("List every command (ctrl+p)")
     const openSurface = mock(() => true)
     const dispatch = createCommandDispatch({
@@ -74,8 +74,8 @@ describe("built-in command definitions", () => {
       offCommands: () => [],
       catalog: { known: () => true, arrived: Promise.resolve() },
     })
-    expect(await dispatch.dispatch("/effort")).toBe(true)
-    expect(openSurface).toHaveBeenCalledWith("models", { target: { kind: "transcript-in-view" } })
+    expect(await dispatch.dispatch("/login")).toBe(true)
+    expect(openSurface).toHaveBeenCalledWith("settings", { target: { kind: "place", place: "authentication" } })
   })
 
   it("opens Usage through the module's published command outcome", async () => {

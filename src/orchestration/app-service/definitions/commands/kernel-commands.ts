@@ -44,7 +44,7 @@ const chat = (rank: number) => ({ group: "chat", rank }) as const
  *  a selectable capability. Menu ranks interleave with the ranks modules give
  *  their own commands. */
 const KERNEL_COMMANDS: readonly KernelCommand[] = [
-  { id: "model-and-effort", title: KERNEL_COMMAND_NAMES["model-and-effort"], description: "Choose the model and effort of the conversation in view", aliases: SETTINGS_COMMAND_ALIASES["model-and-effort"], menu: top(20), opens: "models", target: { kind: "transcript-in-view" } },
+  { id: "effort", title: KERNEL_COMMAND_NAMES.effort, description: "Choose the model and effort of the conversation in view", aliases: [], menu: top(20), opens: "models", target: { kind: "transcript-in-view" } },
   { id: "model", title: KERNEL_COMMAND_NAMES.model, description: "Choose each role's model and effort", aliases: [], menu: top(30), opens: "models" },
   { id: "available", title: KERNEL_COMMAND_NAMES.available, description: "Choose which models Flywheel can use from a provider account", aliases: [], opens: "provider-models" },
   { id: "auth", title: KERNEL_COMMAND_NAMES.auth, description: "Sign in to a model provider, add an API key, or review paid use", aliases: SETTINGS_COMMAND_ALIASES.auth, menu: top(40), opens: "settings", target: { kind: "place", place: "authentication" } },

@@ -288,7 +288,7 @@ describe("catalog-exhaustive complete-off behavior", () => {
         entries.map((row) => ({ ...row, scopeMark: settingScopeMark(row.scope, "Home", "session") })));
       const search = (query: string) => searchSettings(rows, query).map((row) => row.label);
       for (const term of ["/Auth", " login ", "/LOGIN", "billing"]) expect(search(term)[0]).toBe("Authentication");
-      expect(["/profile", "/model", "effort", "/model-and-effort", "/available", "offered models", "/phone"].map((term) => search(term)[0])).toEqual([
+      expect(["/profile", "/model", "effort", "/effort", "/available", "offered models", "/phone"].map((term) => search(term)[0])).toEqual([
         "Active profile", "Models", "Models", "Models", "Available models", "Available models", "Remote access pairing",
       ]);
       expect(search("files")[0]).toBe("File tools");

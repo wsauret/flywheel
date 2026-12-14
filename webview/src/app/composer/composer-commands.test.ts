@@ -104,7 +104,7 @@ for (const key of ["Enter", "Tab"]) {
   test(`${key} prefers an exact token to a command whose name starts with the word`, () => {
     const mounted = mountComposerSubmission()
     try {
-      for (const [query, label, sheet] of [["/model", "Models", "models"], ["/effort", "Model and effort", "model"], ["/model-and-effort", "Model and effort", "model"]] as const) {
+      for (const [query, label, sheet] of [["/model", "Models", "models"], ["/effort", "Model and effort", "model"]] as const) {
         mounted.type(query)
         assert.deepEqual(mounted.selected(), [label])
         mounted.key(key)

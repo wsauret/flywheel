@@ -154,15 +154,15 @@ describe("slash suggestions scrollbar", () => {
 
   it("shows a command's aliases beside its token, and a row without aliases by its value", async () => {
     const options: ModalSelectOption[] = [
-      { id: "model-and-effort", value: "/model-and-effort", title: "Model and effort", description: "Edit the model", footer: "/model-and-effort /effort" },
+      { id: "auth", value: "/auth", title: "Authentication", description: "Sign in", footer: "/auth /login" },
       { id: "review", value: "/review", title: "Review", description: "[Skill] Review" },
     ]
     const { result } = await renderSuggestions(2, options)
     try {
       const rows = result.captureSpans().lines.map((line) => line.spans.map((span) => span.text).join(""))
-      expect(rows[0]).toStartWith("/model-and-effort /effort  Edit the model")
+      expect(rows[0]).toStartWith("/auth /login  Sign in")
       // The column fits the widest tokens, so a row without aliases aligns under it.
-      expect(rows[1]).toStartWith(`${"/review".padEnd("/model-and-effort /effort".length)}  [Skill] Review`)
+      expect(rows[1]).toStartWith(`${"/review".padEnd("/auth /login".length)}  [Skill] Review`)
     } finally {
       result.renderer.destroy()
     }

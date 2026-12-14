@@ -9,7 +9,7 @@ import { KERNEL_COMMAND_NAMES } from "../../../protocol/commands/command-names.j
 /** The screen heads with the name of the command that opens it, then whose
  *  models these are; a nested picker names its target after that. */
 export function modalTitle(state: ModelModalState): string {
-  if (state.view.kind === "models" && state.view.direct) return `${KERNEL_COMMAND_NAMES["model-and-effort"]}: ${state.view.displayLabel ?? "Chat"}`
+  if (state.view.kind === "models" && state.view.direct) return `${KERNEL_COMMAND_NAMES.effort}: ${state.view.displayLabel ?? "Chat"}`
   const scope = state.profileOwned ? "Auth profile" : state.subagent ? "This subagent" : scopeBreadcrumbRoot(state.scope)
   const root = `${KERNEL_COMMAND_NAMES.model} › ${scope}`
   if (state.view.kind === "assignments") return root

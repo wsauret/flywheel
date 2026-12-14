@@ -7,7 +7,7 @@ import { moduleHostCommand } from "../../src/protocol/modules.js"
  *  same surface as the command menu entry. */
 export const CATALOG_PALETTE_COMMANDS = {
   "flywheel.showUsage": "usage",
-  "flywheel.pickModel": "model-and-effort",
+  "flywheel.pickModel": "effort",
   "flywheel.browseModels": "model",
   "flywheel.signIn": "auth",
   "flywheel.settings": "settings",

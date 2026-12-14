@@ -1116,12 +1116,10 @@
         "keybinding": null
       },
       {
-        "id": "model-and-effort",
+        "id": "effort",
         "title": "Model and effort",
         "description": "Choose the model and effort of the conversation in view",
-        "aliases": [
-          "effort"
-        ],
+        "aliases": [],
         "keybinding": null
       },
       {
@@ -1394,12 +1392,10 @@
     ],
     "unavailable": [
       {
-        "id": "model-and-effort",
+        "id": "effort",
         "title": "Model and effort",
         "description": "Choose the model and effort of the conversation in view",
-        "aliases": [
-          "effort"
-        ],
+        "aliases": [],
         "keybinding": null
       },
       {
