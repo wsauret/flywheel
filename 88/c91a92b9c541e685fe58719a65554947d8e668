@@ -1,0 +1,16 @@
+src/tui/components/activity/use-spinner-frame.ts
+  h_4b47e9e4a8b456 6
+tests/unit/tui/components/activity/spinner-status-animation.test.ts
+  h_4b47e9e4a8b456 14,21-22,25,27-30,32-33
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "88c91a92b9c541e685fe58719a65554947d8e668",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
