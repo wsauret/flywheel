@@ -1,0 +1,36 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 115,139,201-204,793-796
+src/tui/components/activity/use-spinner-frame.ts
+  h_4b47e9e4a8b456 4-6
+tests/e2e/tui-subprocess-reliability.sh
+  h_4b47e9e4a8b456 107
+tests/helpers/tui-render.tsx
+  h_4b47e9e4a8b456 5,8-9
+tests/unit/tui/components/activity/spinner-status-animation.test.ts
+  h_4b47e9e4a8b456 1-5,14-38
+tests/unit/tui/components/chrome/tabs-bar.test.ts
+  h_4b47e9e4a8b456 2
+tests/unit/tui/components/composer/frame/prompt-border-layout.test.ts
+  h_4b47e9e4a8b456 2,305,394,457
+tests/unit/tui/hooks/sessions/create-session-process-controls.test.ts
+  h_4b47e9e4a8b456 134
+tests/unit/tui/transcript/output-blocks/tool-entry-preview-state.test.ts
+  h_4b47e9e4a8b456 2,40
+tests/unit/tui/transcript/output-blocks/tools/tool-entry-execution-output.test.ts
+  h_4b47e9e4a8b456 2,319,327,348,361
+tests/unit/tui/transcript/output-blocks/tools/tool-row-stop.test.ts
+  h_4b47e9e4a8b456 2,26,54,77
+tests/unit/tui/transcript/output-blocks/tools/tool-run-block.test.ts
+  h_4b47e9e4a8b456 2,171,306-307,311,364-365,369-370,373-376,436,512,516,536,547,597,646,648
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "2a40c1333aa7331c98aa24580dd7a77d469e3804",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
