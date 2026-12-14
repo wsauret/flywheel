@@ -17,7 +17,7 @@ function matcherFor(pattern: string): FindMatcher {
   return compiled.matcher
 }
 
-async function renderFind(blocks: readonly FrontendOutputBlock[], height: number) {
+async function renderFind(blocks: readonly FrontendOutputBlock[], height: number, running = false) {
   const [{ OutputWindow }, { ThemeProvider, useTheme }, { TickPoolProvider }] = await Promise.all([
     import("../../../../../src/tui/transcript/output-window/output-window.js"),
     import("../../../../../src/tui/context/theme.js"),
@@ -33,7 +33,7 @@ async function renderFind(blocks: readonly FrontendOutputBlock[], height: number
       return createComponent(TickPoolProvider, {
         get children() {
           return createComponent(OutputWindow, {
-            layoutSlot: {}, transcript: view, running: false,
+            layoutSlot: {}, transcript: view, running,
             find: { matcher: () => matcherFor("needle"), landing },
             sessionIntro: {
               moduleRows: () => [], runtimeIdentity: () => ({ version: "0.0.0-test", buildId: null }), showBuild: () => false,
@@ -70,24 +70,29 @@ describe("OutputWindow find landing", () => {
     } finally { result.renderer.destroy() }
   })
 
-  it("opens the tool run that holds the landed call", async () => {
+  it.each([true, false])("reveals an individual read for a find landing (running: %s)", async running => {
     const readOf = (id: string): FrontendOutputBlock => ({ kind: "tool", id, name: "read", action: "file_read", presentation: { name: "Read", detail: `${id} needle` }, status: "completed", timestamp: 1 })
-    const blocks = [textBlock("b0", "intro"), readOf("r1"), readOf("r2"), textBlock("b3", "outro")]
+    const blocks = [textBlock("b0", "intro"), readOf("r1"), readOf("r2")]
     const run = terminalTranscript(blocks, false).timelineBlocks[1]
     if (run?.kind !== "toolRun") throw new Error("expected a tool run")
-    const { result, theme, expandedToggles, land } = await renderFind(blocks, 12)
+    const { result, theme, expandedToggles, land } = await renderFind(blocks, 12, running)
     try {
-      expect(result.captureCharFrame()).not.toContain("r2 needle")
       const heading = result.captureCharFrame().split("\n").findIndex(line => line.includes("Used 2 tools"))
       expect(heading).toBeGreaterThanOrEqual(0)
+      if (running) {
+        await result.mockMouse.click(8, heading)
+        await result.renderOnce()
+      }
+      expect(result.captureCharFrame()).not.toContain("r2 needle")
       await result.mockMouse.click(8, heading)
       await result.renderOnce()
-      expect(result.captureCharFrame()).toContain("Show all")
+      expect(result.captureCharFrame()).toContain(running ? "Read r1 needle, r2 needle" : "Read r2 needle")
+      expect(result.captureCharFrame()).not.toMatch(/Show all|Show preview/)
       land("tool:r2", 0)
       for (let frame = 0; frame < 2; frame += 1) await result.renderOnce()
       expect(expandedToggles).toContain(toolRunDisclosureKey(run))
       expect(result.captureCharFrame()).toContain("r2 needle")
-      expect(result.captureCharFrame()).toContain("Show preview")
+      expect(result.captureCharFrame()).not.toMatch(/Show all|Show preview/)
       const line = result.captureSpans().lines.find(row => row.spans.some(span => span.text.includes("r2")))
       expect(line?.spans.filter(span => span.bg.equals(theme.warning)).map(span => span.text)).toEqual(["needle"])
       const before = line?.spans.slice(0, line.spans.findIndex(span => span.bg.equals(theme.warning))).map(span => span.text).join("")

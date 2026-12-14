@@ -78,11 +78,6 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
           <text ref={bindStyledTextContent(headerContent)} overflow="hidden" wrapMode="none" />
         </box>
         <box flexDirection="column" ref={bodyToggle.body} {...bodyToggle.handlers}>
-          <Show when={view().canToggle}>
-            <text fg={bodyToggle.hovered() ? theme.primaryBright : theme.primary} wrapMode="none" overflow="hidden">
-              {preview() ? "Show all" : "Show preview"}
-            </text>
-          </Show>
           <Key each={visibleTools()} by={rowIdentity}>
             {(child, index) => {
               const isLast = () => index() === visibleTools().length - 1
@@ -114,6 +109,11 @@ export function ToolRunBlock(props: ToolRunBlockProps) {
               )
             }}
           </Key>
+          <Show when={view().overflow}>
+            <text fg={theme.textMuted} wrapMode="none" overflow="hidden">
+              {preview() ? "Show all" : "Show preview"}
+            </text>
+          </Show>
         </box>
       </box>
     </BlockFrame>

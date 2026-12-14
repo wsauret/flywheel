@@ -55,41 +55,75 @@ describe("tool groups", () => {
     assert.match(renderGroup([incoming], { reopened: true, collapsed: true }), /Message from/)
   })
 
-  test("a learning review notice renders as an uncounted row of its group, in its place, that discloses the skill files it wrote", async () => {
+  test("a skill update counts once in its group and discloses the recorded diff", async () => {
     const fixture = await mutationEvidenceFixture({ version: 1, files: [
-      { path: ".flywheel/skills/provider-quirks/SKILL.md", change: "modified", unifiedDiff: "@@ -1 +1 @@\n+quirk 0" },
+      { path: ".flywheel/skills/provider-quirks/SKILL.md", change: "modified", unifiedDiff: "@@ -1 +1 @@\n-old quirk\n+new quirk" },
     ], omissions: [] })
     try {
-      const id = reviewNoticeId("run-1")
+      const id = "saved-review"
       await fixture.reader.open(id, fixture.evidence.manifest, { previews: true }).loadFiles()
-      const notice = { kind: "system" as const, id, message: "Created skill: `provider-quirks`.", mutationEvidence: fixture.evidence, timestamp: 2 }
+      const notice = { kind: "system" as const, id, message: "Updated skill: `provider-quirks`.", mutationEvidence: fixture.evidence, timestamp: 2 }
+      const unrelated = mountToolGroup([{ ...notice, message: "Updated skill: `other`." }])
+      try {
+        assert.equal(unrelated.wrapper(), undefined)
+        assert.ok(unrelated.text().includes("Updated skill: `other`."))
+      } finally { unrelated.dispose() }
       const children = [bash("before"), notice, bash("after")]
       const singleton = renderGroup([{ ...bash("one"), exitCode: 3 }, notice], { reopened: true, collapsed: true })
-      assert.match(textOf(singleton), /Ran a command \(1 failed\)/)
-      assert.match(textOf(singleton), /Bashone --flag.*exit 3.*Skill review/)
+      assert.match(textOf(singleton), /Ran a command, used 1 tool \(1 failed\)/)
+      assert.match(textOf(singleton), /Bashone --flag.*exit 3.*Update Skill/)
       const script = tool({ id: "script", name: "code", status: "completed", fileChangeKind: undefined })
-      const standalone = mountToolGroup([script, notice])
+      const noChange = { kind: "system" as const, id: reviewNoticeId("empty"), message: "The learning review found nothing to save from this chat.", timestamp: 2 }
+      const standalone = mountToolGroup([script, noChange])
       try {
         assert.equal(standalone.wrapper(), undefined)
-        assert.ok(standalone.text().includes(notice.message))
+        assert.ok(standalone.text().includes(noChange.message))
         assert.doesNotMatch(standalone.text(), /Interrupted/)
       } finally { standalone.dispose() }
       const interrupted = renderGroup([{ ...script, status: "interrupted" }, bash("one"), notice], { collapsed: true })
       assert.match(textOf(interrupted), /Ran a command.*Interrupted/)
-      assert.doesNotMatch(interrupted, /Bashone|Skill review/)
+      assert.doesNotMatch(interrupted, /Bashone|Update Skill/)
       const closed = renderGroup(children)
-      assert.match(closed, />Ran 2 commands</)
-      assert.doesNotMatch(closed, /Skill review/)
+      assert.match(closed, />Ran 2 commands, used 1 tool</)
+      assert.doesNotMatch(closed, /Update Skill/)
       const rowClosed = renderGroup(children, { reopened: true, collapsed: true, mutationEvidence: fixture.reader })
-      assert.match(rowClosed, /aria-expanded="false"[^>]*><span class="chevron">▸<\/span><span class="tool-title">Skill review<\/span><span class="tool-detail">Created provider-quirks</)
+      assert.match(rowClosed, /aria-expanded="false"[^>]*><span class="chevron">▸<\/span><span class="tool-title">Update Skill<\/span><span class="tool-detail">provider-quirks</)
       assert.doesNotMatch(rowClosed, /block system|class="file-diff"/)
       const open = renderGroup(children, { reopened: true, mutationEvidence: fixture.reader })
-      assert.ok(open.indexOf("before --flag") < open.indexOf("Skill review"), open)
-      assert.ok(open.indexOf("Skill review") < open.indexOf("after --flag"), open)
-      const row = open.slice(open.indexOf("Skill review"), open.indexOf("after --flag"))
+      assert.ok(open.indexOf("before --flag") < open.indexOf("Update Skill"), open)
+      assert.ok(open.indexOf("Update Skill") < open.indexOf("after --flag"), open)
+      const row = open.slice(open.indexOf("Update Skill"), open.indexOf("after --flag"))
       assert.match(row, /class="file-diff"/)
       assert.match(row, /SKILL\.md/)
     } finally { fixture.reader.dispose() }
+  })
+
+  test("a live skill group keeps its open write or diff as another call joins", async () => {
+    for (const change of ["added", "modified"] as const) {
+      const added = change === "added"
+      const fixture = await mutationEvidenceFixture({ version: 1, files: [
+        { path: ".flywheel/skills/example/SKILL.md", change, unifiedDiff: added ? "@@ -0,0 +1 @@\n+New guidance" : "@@ -1 +1 @@\n-Old guidance\n+New guidance" },
+      ], omissions: [] })
+      const id = reviewNoticeId(change)
+      const notice = { kind: "system" as const, id, message: `${added ? "Created" : "Updated"} skill: \`example\`.`, mutationEvidence: fixture.evidence, timestamp: 2 }
+      await fixture.reader.open(id, fixture.evidence.manifest, { previews: true }).loadFiles()
+      const mounted = mountToolGroup([notice], undefined, false, false, fixture.reader)
+      try {
+        assert.match(mounted.text(), /Used 1 tool.*(Create|Update) Skillexample/)
+        const detail = mounted.details()[0]
+        const click = detail?.closest(".disclosure")?.properties.onClick
+        assert.equal(typeof click, "function")
+        if (typeof click === "function") click()
+        const html = () => mounted.elements().map(node => node.properties.innerHTML ?? "").join("")
+        assert.match(html(), /New guidance/)
+        if (added) assert.doesNotMatch(html(), /diff-marker|diff-add/)
+        else assert.match(html(), /diff-del.*Old guidance.*diff-add.*New guidance/)
+        mounted.publish({ blocks: [notice, bash("after")] })
+        assert.equal(mounted.details()[0], detail)
+        assert.match(mounted.text(), /Ran a command, used 1 tool/)
+        assert.match(html(), /New guidance/)
+      } finally { mounted.dispose(); fixture.reader.dispose() }
+    }
   })
 
   test("a watch notice renders as an uncounted watch row of its group, in its place", () => {
@@ -167,11 +201,16 @@ describe("tool groups", () => {
       const calls = ["a", "b", "c", "d", "e"].map(id => bash(id))
       const mounted = mountToolGroup(calls.slice(0, 4))
       try {
+        assert.doesNotMatch(mounted.text(), /Show all|Show preview/)
         mounted.publish({ blocks: calls, activity: "thinking" })
         assert.equal(mounted.details().length, 4)
         assert.match(mounted.text(), /Show all/)
         mounted.publish({ blocks: [...calls, next] })
         assert.equal(mounted.groupOpen(), false)
+        assert.equal(mounted.preview(), undefined)
+        assert.doesNotMatch(mounted.text(), /Show all|Show preview/)
+        mounted.toggle()
+        assert.equal(mounted.details().filter(node => node.closest(".group-body")).length, calls.length)
         assert.equal(mounted.preview(), undefined)
         assert.doesNotMatch(mounted.text(), /Show all|Show preview/)
       } finally { mounted.dispose() }
@@ -193,6 +232,8 @@ describe("tool groups", () => {
       assert.ok(mounted.elements().includes(button))
       mounted.publish({ processStatus: { ...running, activeBackgroundCommands: [] } })
       assert.equal(mounted.groupOpen(), false)
+      mounted.toggle()
+      assert.equal(mounted.details().length, 6)
       assert.doesNotMatch(mounted.text(), /Show all|Show preview/)
     } finally { mounted.dispose() }
   })
@@ -219,7 +260,7 @@ test("running stretches preview exactly their newest four calls, then hide all c
   }))
   const live = renderGroup(calls, { now: 8000 })
   assert.match(live, /tool-group-head[^>]*aria-expanded="true"/)
-  assert.match(live, /Show all/)
+  assert.match(live, /unique-call-5.*Show all/)
   assert.doesNotMatch(live, /unique-call-[01]/)
   for (let i = 2; i < 6; i++) assert.ok(live.includes(`unique-call-${i}`))
   assert.match(textOf(live), / · 7s/)
@@ -233,7 +274,8 @@ test("running stretches preview exactly their newest four calls, then hide all c
   assert.doesNotMatch(settled, /unique-call-/)
   assert.equal((settled.match(/<time/g) ?? []).length, 1)
   const open = renderGroup(settledCalls, { end: 9000, reopened: true })
-  assert.match(open, /Show preview/)
+  assert.match(open, /unique-call-5/)
+  assert.doesNotMatch(open, /group-length|live-preview/)
   assert.ok(open.includes("unique-call-0"))
   assert.equal((open.match(/<time/g) ?? []).length, 7)
   const empty = renderGroup([tool({ name: "code", status: "interrupted", fileChangeKind: undefined })], { end: 5000 })
@@ -251,6 +293,17 @@ test("reads merge before the four-row preview, but the heading counts every call
   const preview = textOf(renderGroup([...batch, ...reads]))
   assert.match(preview, /Used 7 tools.*folder-b.*folder-c.*folder-d.*Readx\.ts, y\.ts, z\.ts/)
   assert.doesNotMatch(preview, /folder-a/)
+  const four = [...batch.slice(0, 3), ...reads]
+  const mounted = mountToolGroup(four)
+  try {
+    const action = mounted.elements().find(node => node.properties["aria-label"] === "Show individual reads")
+    assert.ok(action)
+    assert.doesNotMatch(mounted.text(), /Show all|Show preview/)
+    mounted.publish({ blocks: [...four, batch[3]!] })
+    assert.ok(mounted.elements().includes(action))
+    assert.match(mounted.text(), /folder-d.*Show all/)
+  } finally { mounted.dispose() }
+  assert.doesNotMatch(renderGroup(four, { reopened: true }), /Show all|Show preview/)
 })
 
 test("a linked watch keeps its command, output and outcome together, including a watched edit", () => {

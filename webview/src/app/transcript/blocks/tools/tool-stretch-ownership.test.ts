@@ -301,13 +301,13 @@ test("the body switches preview length, the heading hides the group and a jump r
     assert.equal(mounted.details().length, 5)
     assert.ok(mounted.elements().includes(output))
     assert.equal(lengthButton(mounted), button)
-    assert.match(mounted.text(), /Show preview/)
+    assert.match(mounted.text(), /Bashe.*Show preview/)
     toggleLength(mounted)
-    const grown = [...calls, call("f", "completed"), boundary]
+    const grown = [...calls, call("f", "completed")]
     mounted.publish({ blocks: grown })
     assert.equal(lengthButton(mounted), button)
     assert.equal(mounted.details().length, 4)
-    assert.match(mounted.text(), /Show all.*Bashc.*Bashf/)
+    assert.match(mounted.text(), /Bashc.*Bashf.*Show all/)
     const reloaded = mountToolGroup(grown, mounted.reading())
     try {
       assert.equal(reloaded.details().length, 4)
@@ -318,7 +318,14 @@ test("the body switches preview length, the heading hides the group and a jump r
     assert.equal(mounted.details().length, 0)
     mounted.toggle()
     assert.equal(mounted.details().length, 4)
-    toggleLength(mounted)
+    mounted.publish({ blocks: [...grown, boundary] })
+    assert.equal(mounted.details().length, 6)
+    assert.equal(lengthButton(mounted), undefined)
+    const restored = mountToolGroup([...grown, boundary], mounted.reading())
+    try {
+      assert.equal(restored.details().length, 6)
+      assert.equal(lengthButton(restored), undefined)
+    } finally { restored.dispose() }
     assert.equal(childButtons(mounted)[1]?.properties["aria-expanded"], false)
   } finally { mounted.dispose() }
 })
@@ -393,7 +400,7 @@ for (const choice of ["open", "closed", "untouched"] as const) {
       assert.match(mounted.text(), /Ran a command/)
       if (choice === "untouched") assert.doesNotMatch(mounted.text(), /Bash.*bun run check/)
       if (choice === "closed") assert.equal(childButtons(mounted)[0]?.properties["aria-expanded"], false)
-      assert.equal(Boolean(mounted.preview()), choice !== "untouched")
+      assert.ok(!mounted.preview())
       if (choice === "open") {
         assert.ok(body)
         assert.ok(mounted.elements().includes(body), "opened output stays mounted")
@@ -439,6 +446,9 @@ test("a settled read keeps its stretch header and ordinary file navigation", () 
   const mounted = mountToolGroup([read], undefined, false, true)
   try {
     const header = mounted.header()
+    assert.equal(lengthButton(mounted)?.properties["aria-label"], "Show individual reads")
+    toggleLength(mounted)
+    assert.equal(lengthButton(mounted)?.properties["aria-label"], "Show compact reads")
     mounted.toggle()
     mounted.publish({ blocks: [{ ...read, status: "completed" }, boundary] })
     assert.equal(mounted.header(), header)
@@ -447,8 +457,8 @@ test("a settled read keeps its stretch header and ordinary file navigation", () 
     assert.equal(header?.properties["aria-expanded"], false)
     mounted.toggle()
     assert.match(mounted.text(), /Readagent\.ts/)
-    assert.match(mounted.text(), /Show all/)
-    toggleLength(mounted)
+    assert.doesNotMatch(mounted.text(), /Show all|Show preview/)
+    assert.ok(!lengthButton(mounted))
     assert.equal(childButtons(mounted)[0]?.properties["aria-expanded"], false)
     toggleChild(mounted)
     assert.equal(mounted.elements().filter(node => node.properties.class === "tool-title").length, 1)
@@ -465,10 +475,9 @@ test("opening a saved read hydrates only its call and previews the first 20 line
     presentation: { name: "Read", detail: "file.ts" },
     content: undefined, contentOmittedLines: id === "first" ? 21 : 1,
   }))
-  const mounted = mountToolGroup([...calls, boundary])
+  const mounted = mountToolGroup(calls)
   const outputs = () => mounted.elements().filter(node => node.tag === "pre" && node.properties.class === "code")
   try {
-    mounted.toggle()
     toggleLength(mounted)
     assert.deepEqual(mounted.hydrationRequests, [])
     assert.equal(mounted.header()?.properties["data-expansion-pending"], undefined)

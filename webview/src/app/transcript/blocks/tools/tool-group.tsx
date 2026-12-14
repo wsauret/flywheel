@@ -52,7 +52,7 @@ export function ToolGroupBlock(props: {
   const preview = () => view().mode === "preview"
   const open = () => view().mode !== "collapsed"
   // Even a preview that fits can hide individual read disclosures.
-  const canToggle = createMemo(() => view().canToggle || view().rows.some(compactRead))
+  const canToggle = createMemo(() => view().canToggle || (view().canPreview && view().rows.some(compactRead)))
   const toggleLength = () => setGroupChoice(props.disclosure, props.sessionId, choiceKey(), preview() ? true : "preview")
   // The transcript anchors the reader on clicks of a disclosure control.
   let lengthButton!: HTMLButtonElement
@@ -94,11 +94,6 @@ export function ToolGroupBlock(props: {
       <div class={preview() ? "group-body live-preview" : "group-body"} onClick={event => {
         if (!event.target.closest(".tool-body, .watch-text, .file-diff")) bodyClick(event)
       }}>
-        <Show when={canToggle()}>
-          <button ref={button => { lengthButton = button }} class="hydrate" aria-expanded={!preview()} onClick={toggleLength}>
-            {preview() ? "Show all" : "Show preview"}
-          </button>
-        </Show>
         <Key<GroupRow> each={view().rows} by={rowIdentity}>
           {row => {
             const call = createMemo((): FrontendToolEntry | undefined => {
@@ -125,6 +120,12 @@ export function ToolGroupBlock(props: {
             </Switch>
           }}
         </Key>
+        <Show when={canToggle()}>
+          <button ref={button => { lengthButton = button }} class="group-length" aria-expanded={!preview()} onClick={toggleLength}
+            aria-label={view().overflow ? undefined : preview() ? "Show individual reads" : "Show compact reads"}>
+            {view().overflow ? preview() ? "Show all" : "Show preview" : null}
+          </button>
+        </Show>
       </div>
     </div>
   )

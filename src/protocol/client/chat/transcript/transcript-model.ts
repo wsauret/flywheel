@@ -2,7 +2,7 @@ import type { FrontendMessageSender, FrontendOutputBlock, FrontendToolEntry } fr
 import { blockIdentity } from "../../../transcript/block-identity.js"
 import type { StatusView } from "../../../session/status-protocol-types.js"
 import { foldReadRuns, toolGroupSummaryParts, toolRunCategoryFor } from "./tool-run-category.js"
-import { isStretchNotice, type StretchNotice } from "../../../transcript/notice-rows.js"
+import { isStretchNotice, startsToolStretch, type StretchNotice } from "../../../transcript/notice-rows.js"
 
 type FrontendUserMessageBlock = Extract<FrontendOutputBlock, { kind: "userMessage" }>
 
@@ -80,7 +80,7 @@ interface GroupOptions {
 
 /** Bind a group's native members or tool-row adapters once. The returned
  *  selector follows live process and disclosure changes without merging
- *  reads again. Only untouched groups follow the automatic live preview. */
+ *  reads again. A preview choice keeps a finished group open in full. */
 export function toolGroupView<Member extends StretchMember>(members: readonly Member[]) {
   const summary = toolGroupSummaryParts(members)
   const outcomes: string[] = []
@@ -94,21 +94,25 @@ export function toolGroupView<Member extends StretchMember>(members: readonly Me
     ids.add(member.id)
     running ||= member.status === "pending" || member.status === "streaming"
   }
-  let recent: ReturnType<typeof foldReadRuns<Member>> | undefined
-  const previewRows = () => {
-    recent ??= foldReadRuns(members).slice(-PREVIEW_ROWS)
-    return recent
+  const compactPreview = () => {
+    const compact = foldReadRuns(members)
+    const overflow = compact.length > PREVIEW_ROWS
+    return { overflow, rows: overflow ? compact.slice(-PREVIEW_ROWS) : compact }
   }
+  let recent: ReturnType<typeof compactPreview> | undefined
   return ({ closed, tailCanGrow, processStatus, choice }: GroupOptions) => {
     const active = running || processStatus?.activeForegroundBashToolCallIds.some(id => ids.has(id)) === true
       || processStatus?.activeBackgroundCommands.some(command => ids.has(command.toolUseId)) === true
-    const preview = active || (!closed && tailCanGrow)
-    if (choice === false || (!preview && choice === undefined)) {
-      return { tally, active, mode: "collapsed", full: false, canToggle: false, rows: [] } as const
+    const canPreview = active || (!closed && tailCanGrow)
+    if (choice === false || (!canPreview && choice === undefined)) {
+      return { tally, active, canPreview, mode: "collapsed", full: false, canToggle: false, overflow: false, rows: [] } as const
     }
-    const canToggle = members.length > PREVIEW_ROWS || previewRows().length !== members.length
-    if (choice === true) return { tally, active, mode: "expanded", full: true, canToggle, rows: members } as const
-    return { tally, active, mode: "preview", full: !canToggle, canToggle, rows: previewRows() } as const
+    if (!canPreview) return { tally, active, canPreview, mode: "expanded", full: true, canToggle: false, overflow: false, rows: members } as const
+    recent ??= compactPreview()
+    const { overflow, rows } = recent
+    const canToggle = rows.length !== members.length
+    if (choice === true) return { tally, active, canPreview, mode: "expanded", full: true, canToggle, overflow, rows: members } as const
+    return { tally, active, canPreview, mode: "preview", full: !canToggle, canToggle, overflow, rows } as const
   }
 }
 
@@ -270,7 +274,7 @@ export function foldTranscript(blocks: readonly FrontendOutputBlock[], showThink
     if (isStretchNotice(block)) {
       // A linked delivery updates the original command, even across pages.
       if (block.watch?.toolUseId !== undefined) { zeroHeightBlockIndices.push(index); continue }
-      if (block.watch === undefined && !current()?.members.length) {
+      if (!current()?.members.length && !startsToolStretch(block)) {
         closeStretch(block.timestamp)
         pushRow(block, index)
       } else addMember(block, index)

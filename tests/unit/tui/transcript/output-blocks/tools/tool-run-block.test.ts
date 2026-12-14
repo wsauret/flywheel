@@ -168,38 +168,38 @@ describe("ToolRunBlock", () => {
     expect(open).toContain("Keep tests green")
     expect(lines.slice(-2)).toEqual(["│", "└ Bash echo after"])
   })
-  it("shows a learning review notice as an uncounted row of its run that discloses the skill files it wrote", async () => {
-    const fixture = await mutationEvidenceFixture({ version: 1, files: [
-      { path: ".flywheel/skills/provider-quirks/SKILL.md", change: "modified", unifiedDiff: "--- a/.flywheel/skills/provider-quirks/SKILL.md\n+++ b/.flywheel/skills/provider-quirks/SKILL.md\n@@ -1,1 +1,1 @@\n+quirk 0" },
-    ], omissions: [] })
-    try {
-      const transcript = terminalTranscript([
-        exec("echo before", { timestamp: 0 }),
-        { kind: "system", id: reviewNoticeId("run-1"), message: "Created skill: `provider-quirks`.", mutationEvidence: fixture.evidence, timestamp: 500 },
-        exec("echo after", { timestamp: 1000 }),
-      ], false)
-      expect(transcript.timelineBlocks.map((block) => block.kind)).toEqual(["toolRun"])
-      const block = transcript.timelineBlocks[0]
-      if (block?.kind !== "toolRun") throw new Error("expected a tool run")
-      const closed = await renderToolRun(block, undefined, 100, undefined, undefined, {}, fixture)
-      // One-line rows stay compact, and the heading counts only the calls.
-      expect(closed.split("\n").slice(0, 4).map((line) => line.trim())).toEqual([
-        "• Ran 2 commands ▾",
-        "├ Bash echo before",
-        "├ Skill review Created provider-quirks ▸",
-        "└ Bash echo after",
-      ])
-      const open = await renderToolRun(block, 2, 100, undefined, undefined, {}, fixture)
-      const lines = open.split("\n").map((line) => line.trimEnd())
-      expect(lines.slice(0, 3).map((line) => line.trim())).toEqual(["• Ran 2 commands ▾", "├ Bash echo before", "├ Skill review Created provider-quirks ▾"])
-      expect(lines.findIndex((line) => line.includes(".flywheel/skills/provider-quirks/SKILL.md"))).toBeGreaterThan(2)
-      expect(lines.findIndex((line) => line.includes("+quirk 0"))).toBeLessThan(lines.findIndex((line) => line.includes("echo after")))
-    } finally { fixture.reader.dispose() }
-  })
+  for (const change of ["added", "modified"] as const) {
+    it(`counts a skill change and opens the ${change} file in place`, async () => {
+      const created = change === "added"
+      const path = ".flywheel/skills/example/SKILL.md"
+      const unifiedDiff = created ? "@@ -0,0 +1 @@\n+New guidance" : "@@ -1 +1 @@\n-Old guidance\n+New guidance"
+      const fixture = await mutationEvidenceFixture({ version: 1, files: [{ path, change, unifiedDiff }], omissions: [] })
+      try {
+        const id = created ? reviewNoticeId("new") : "saved"
+        const message = created ? "Created skill: `example`." : "Updated skill: example."
+        const review = { kind: "system" as const, id, message, timestamp: 1, mutationEvidence: fixture.evidence }
+        const run = toolRunOf(created ? [review] : [exec("before"), review, exec("after", { timestamp: 2 })])
+        const index = created ? 0 : 1
+        const label = created ? "└ Create Skill example" : "├ Update Skill example"
+        const heading = created ? "• Used 1 tool ▾" : "• Ran 2 commands, used 1 tool ▾"
+        expect(toolRowBody(run.children[index]!, {}).key).toBe(`system:${id}#notice-diff`)
+        const closed = await renderToolRun(run, undefined, 100, undefined, spans => {
+          expect(spanContaining(spans, "Skill")?.fg.equals(theme.chatCodeType)).toBe(true)
+        })
+        const rows = created ? [heading, `${label} ▸`] : [heading, "├ Bash before", `${label} ▸`, "└ Bash after"]
+        expect(closed.trimEnd().split("\n").map(line => line.trim())).toEqual(rows)
+        const open = await renderToolRun(run, index + 1, 100, undefined, undefined, {}, fixture)
+        expect(open).toContain(heading)
+        expect(open).toContain(`${label} ▾`)
+        expect(open).toContain(path)
+        expect(open).toMatch(created ? /[^+]New guidance/ : /-Old guidance[\s\S]*\+New guidance[\s\S]*Bash after/)
+      } finally { fixture.reader.dispose() }
+    })
+  }
   it("counts only watch updates until a call joins the run and opens each update independently", async () => {
     const event = { kind: "system", id: "watch:p:1", message: "one", timestamp: 1,
       watch: { processId: "p", description: "tail -f app.log", summary: "Follow the app log", kind: "event" } } as const
-    const review = { kind: "system", id: reviewNoticeId("r"), message: "Created skill: `example`.", timestamp: 2 } as const
+    const review = { kind: "system", id: reviewNoticeId("r"), message: "The learning review found nothing to save from this chat.", timestamp: 2 } as const
     const next = { ...event, id: "watch:p:2", message: "two", timestamp: 3 }
     const ended = { ...event, id: "watch:p:end", message: "The watch ended.", timestamp: 4, watch: { ...event.watch, kind: "end" } } as const
     expect(await renderToolRun(toolRunOf([event, review]))).toContain("1 watch update ▾")
@@ -315,56 +315,58 @@ describe("ToolRunBlock", () => {
       ...read(path), get linkUri() { labelReads++; return `file://${CWD}/${path}` },
     })), exec("echo two"), exec("echo three")]
     const [processorHeld, setProcessorHeld] = createSignal(new Set<string>())
-    const [running, setRunning] = createSignal(true)
-    const [run, setRun] = createSignal(toolRun(children, "completed"))
+    const [managed, setManaged] = createSignal(new Set(["watch"]))
     const stopped: string[] = []
-    const result = await mountToolRun(run, {
-      managed: () => new Set(running() ? ["watch"] : []),
-      processorHeld,
-      onStop: id => stopped.push(id),
+    const result = await mountToolRun({ ...toolRun(children, "completed"), closed: true }, {
+      managed, processorHeld, onStop: id => stopped.push(id),
     })
+    const click = async (x: number, y: number) => {
+      await result.mockMouse.click(x, y)
+      await result.renderOnce()
+    }
     try {
       await result.renderOnce()
       const lines = () => result.captureCharFrame().trimEnd().split("\n").map(line => line.trim())
-      const preview = ["Show all", "├ Bash echo one", "├ Read a.ts, b.ts", "├ Bash echo two", "└ Bash echo three"]
+      const preview = ["├ Bash echo one", "├ Read a.ts, b.ts", "├ Bash echo two", "└ Bash echo three", "Show all"]
       expect(lines().slice(1)).toEqual(preview)
       expect(lines()[0]).toContain("Ran 4 commands, used 2 tools ▾")
-      await result.mockMouse.drag(2, 1, 9, 1)
+      expect(spanContaining(result.captureSpans(), "Show all")?.fg.equals(theme.textMuted)).toBe(true)
+      await result.mockMouse.drag(2, 5, 9, 5)
       await result.renderOnce()
       expect(result.renderer.getSelection()?.getSelectedText() ?? "").toContain("Show")
       result.renderer.clearSelection()
       await result.renderOnce()
-      expect(lines()[1]).toBe("Show all")
-      await result.mockMouse.click(8, 1)
-      await result.renderOnce()
+      expect(lines().at(-1)).toBe("Show all")
+      await click(8, 5)
       labelReads = 0
       setProcessorHeld(new Set(["watch"]))
       await result.renderOnce()
       expect(result.captureCharFrame()).toContain("Waiting for CPU")
       expect(labelReads).toBe(0)
-      expect(lines()[1]).toBe("Show preview")
-      const stop = result.captureCharFrame().split("\n")[2]!.indexOf("stop")
+      expect(lines().at(-1)).toBe("Show preview")
+      expect(spanContaining(result.captureSpans(), "Show preview")?.fg.equals(theme.textMuted)).toBe(true)
+      const stop = result.captureCharFrame().split("\n")[1]!.indexOf("stop")
       expect(stop).toBeGreaterThan(0)
-      await result.mockMouse.click(stop, 2)
+      await click(stop, 1)
       expect(stopped).toEqual(["watch"])
-      setRunning(false)
-      setRun({ ...run(), closed: true })
+      await click(65, 2)
+      expect(lines().slice(1)).toEqual(preview)
+      setManaged(new Set<string>())
       await result.renderOnce()
-      expect(lines()[0]).toBe("• Ran 4 commands, used 2 tools ▾")
-      expect(lines()[2]).toContain("Watch watch tests")
-      expect(lines()[2]).not.toContain("stop")
+      const settled = lines()
+      expect(settled[0]).toBe("• Ran 4 commands, used 2 tools ▾")
+      expect(settled[1]).toContain("Watch watch tests")
+      expect(settled.join(" ")).not.toMatch(/stop|Show all|Show preview/)
+      expect(settled).toHaveLength(7)
       const count = spanContaining(result.captureSpans(), "Ran 4 commands")
       expect(count?.fg.equals(theme.textMuted)).toBe(true)
       expect(count!.attributes & (TextAttributes.DIM | TextAttributes.BOLD | TextAttributes.BLINK)).toBe(0)
-      await result.mockMouse.click(65, 3)
-      await result.renderOnce()
-      expect(lines().slice(1)).toEqual(preview)
-      await result.mockMouse.click(8, 0)
-      await result.renderOnce()
+      await click(65, 2)
+      expect(lines()).toEqual(settled)
+      await click(8, 0)
       expect(lines()).toEqual(["• Ran 4 commands, used 2 tools ▸"])
-      await result.mockMouse.click(8, 0)
-      await result.renderOnce()
-      expect(lines().slice(1)).toEqual(preview)
+      await click(8, 0)
+      expect(lines()).toEqual(settled)
     } finally { result.renderer.destroy() }
   })
 

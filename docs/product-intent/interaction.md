@@ -24,11 +24,11 @@ Flywheel shows an interactive prompt and makes chat ready promptly after launch 
 
 ## PI-INTERACTION-212: The terminal opens a chat by ID
 
-With the session option, the terminal opens the chat with that full ID in the selected project as its first tab. If no such chat exists, the terminal explains why and exits unsuccessfully without creating a chat.
+With the session ID option, the terminal opens the chat with that full ID in the selected project as its first tab. If no such chat exists, the terminal explains why and exits unsuccessfully without creating a chat.
 
-## PI-INTERACTION-213: The terminal title identifies the foreground chat
+## PI-INTERACTION-214: The command line lists project chats
 
-The terminal title ends with the full ID of the foreground chat in square brackets. It follows the selected chat as the person switches tabs or renames a chat. Flywheel's tab labels omit this suffix.
+The sessions list command shows the selected project's chats with their full IDs, titles, groups, and last activity times. A person can read the list as text or request JSON. Listing opens no chat and starts no turn. Help shows how to find an ID and open that chat in the terminal.
 
 ## PI-INTERACTION-004: Ask User options can require text
 
@@ -128,15 +128,15 @@ On every client, consecutive reads, listings, searches, shell commands, benchmar
 
 ## PI-INTERACTION-200: Tool groups collapse from their heading
 
-On every client, the group heading opens a preview of the newest four compact rows or closes the group. Clicking the group body switches between the preview and all calls when they differ. Nested controls act independently. Manual choices survive updates. Untouched groups close only after work ends and the spinner stops. Closed groups keep their live marker while work continues. Searches and jumps reveal the target call. On the web, calls start closed. Closing the group closes its calls.
+While a group can grow or has work running, its heading opens the newest four compact rows or closes the group. Clicking its body switches between preview and all calls. A muted control follows lists over four compact rows. Untouched groups collapse when finished. An open finished group shows all calls without a preview control. Manual visibility choices survive updates. Closed groups keep their live marker during work. Nested controls act independently. Searches and jumps reveal the target call. On the web, calls start closed. Closing the group closes its calls.
 
 ## PI-INTERACTION-201: Terminal tool rows stay compact
 
 In a terminal tool group, single-line rows sit directly under each other. Opening any row keeps its header in place and adds no space above it. Exactly one blank line separates a visible body from the next row. The last row has no trailing blank line.
 
-## PI-INTERACTION-202: Skill review notices join tool groups
+## PI-INTERACTION-202: Skill changes appear as tool calls
 
-On every client, a skill review notice that arrives during tool work shows as a row of that tool group, in time order. The group heading does not count it. Opening the row shows the skill files that the review wrote. A notice that arrives with no open group shows as its own line.
+On every client, a review that creates or updates skills appears in time order as one Skill tool call. It joins the current tool group or starts one. The heading counts it once. Opening the row shows the recorded skill file changes. Other review notices join an existing group without adding to its count, or stand alone when there is none.
 
 ## PI-INTERACTION-203: Every client keeps each watch on its original call
 

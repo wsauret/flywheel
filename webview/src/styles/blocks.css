@@ -468,7 +468,12 @@ pre.code.tool-command { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .group-body { padding-left: var(--fw-gutter); }
 /* Leave the space beside each tool title for the group's length toggle. */
-.tool-group > .group-body:has(> .hydrate) > .tool > .tool-head > .disclosure { flex-grow: 0; width: fit-content; }
+.tool-group > .group-body:has(> .group-length) > .tool > .tool-head > .disclosure { flex-grow: 0; width: fit-content; }
+.group-length { display: block; background: transparent; color: var(--fw-fg-muted); padding: 1px var(--fw-s2); font-size: var(--fw-text-xs); }
+.group-length:hover { background: var(--fw-bg-raised); }
+/* Focus the compact group without covering the last call's controls. */
+.tool-group > .group-body:has(> .group-length[aria-label]) { position: relative; }
+.group-length[aria-label] { position: absolute; inset: 0; width: 100%; pointer-events: none; }
 .group-loading { padding: 3px var(--fw-s2); font-size: var(--fw-text-xs); color: var(--fw-fg-muted); }
 /* A workflow card with no plan names, in its place, why the run waits and
    what the person can do. */

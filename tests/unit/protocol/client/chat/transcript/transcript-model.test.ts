@@ -93,7 +93,22 @@ describe("foldTranscript: stretches of tool work", () => {
     }
   })
   it("keeps a learning review notice and a watch notice inside the open stretch and lets every other notice close it", () => {
-    const review: FrontendOutputBlock = { kind: "system", id: reviewNoticeId("run-1"), message: "Created skill: `x`.", timestamp: 2 }
+    const review: FrontendOutputBlock = { kind: "system", id: reviewNoticeId("run-1"), message: "The learning review found nothing to save from this chat.", timestamp: 2 }
+    const created = { ...review, message: "Created skill: `x`." }
+    const manual = { ...review, message: "The learning review finished. Created skills: `x`, `y`. Updated skill: `z`. Saved 1 memory entry. Recommended 2 skill changes." }
+    for (const change of [created, manual]) {
+      const model = foldTranscript([bash("before", 0), text("t0", 1), change, read("r1", 3)], false)
+      expect(listing(model)).toEqual(["stretch[before]", "text:t0", `stretch[~${change.id},r1]`])
+      expect(model.rows[2]).toMatchObject({ id: `system:${change.id}`, memberBlockIndices: [2, 3] })
+      expect(toolGroupSummaryParts([change]).heading).toBe("Used 1 tool")
+      expect(toolGroupSummaryParts([stretchNoticeEntry(change)]).heading).toBe("Used 1 tool")
+    }
+    expect(stretchNoticeEntry(manual).presentation).toEqual({ name: "Create Skill", detail: "x, y. Update Skill z. Saved 1 memory entry. Recommended 2 skill changes." })
+    for (const message of [review.message, "The learning review could not finish. Run /learn to try again.", "The learning review finished. Recommended 1 skill change."]) {
+      const report = { ...review, message }
+      expect(listing(foldTranscript([report], false))).toEqual([`system:${report.id}`])
+      expect(toolGroupSummaryParts([bash("before", 1), report]).heading).toBe("Ran a command")
+    }
     const watch: FrontendOutputBlock = { kind: "system", id: "watch:p:42", message: "line", watch: { processId: "p", description: "tail", kind: "event" }, timestamp: 2 }
     for (const notice of [review, watch]) {
       const folded = foldTranscript([read("r1", 1), notice, bash("b1", 3), text("t1", 4)], false)
@@ -109,7 +124,7 @@ describe("foldTranscript: stretches of tool work", () => {
     expect(cut.sourceBlockIndices).toEqual([0, 1, 2])
     expect(cut.zeroHeightBlockIndices).toEqual([])
     expect(listing(foldTranscript([text("t0", 1), watch, read("r1", 3)], false))).toEqual(["text:t0", `stretch[~${watch.id},r1]`])
-    for (const other of [{ ...review, id: "n1" }, { ...review, id: "n2", level: "error" as const }]) {
+    for (const other of [{ ...created, id: "n1" }, { ...created, id: "n2", level: "error" as const }]) {
       expect(listing(foldTranscript([read("r1", 1), other, bash("b1", 3)], false))).toEqual(["stretch[r1]", `system:${other.id}`, "stretch[b1]"])
       expect(closesToolStretch(other)).toBe(true)
     }
@@ -309,13 +324,21 @@ describe("toolGroupView", () => {
     expect(preview.mode).toBe("preview")
     expect(preview.active).toBe(false)
     expect(preview.full).toBe(false)
-    expect(toolGroupView(members.slice(1))(growing).full).toBe(false)
+    const four = toolGroupView(members.slice(1))
+    expect(four(growing)).toMatchObject({ full: false, canToggle: true, overflow: false })
+    expect(four({ ...growing, choice: true }).overflow).toBe(false)
+    expect(preview.overflow).toBe(true)
     expect(toolGroupView(members.slice(-2))(growing).full).toBe(true)
     expect(preview.rows.map(row => row.id)).toEqual(["s", "tool:a", "b1", "b2"])
     expect(preview.tally.heading).toBe("Ran 3 commands, used 4 tools")
     expect(select({ ...growing, choice: true }).rows).toEqual(members)
-    expect(select({ closed: true, tailCanGrow: false, choice: "preview" })).toEqual(preview)
-    expect(select({ ...growing, choice: true }).canToggle).toBe(true)
+    expect(select({ ...growing, choice: "preview" })).toEqual(preview)
+    for (const choice of ["preview", true] as const) {
+      const expanded = { mode: "expanded", full: true, canToggle: false, overflow: false, rows: members }
+      expect(select({ ...growing, closed: true, choice })).toMatchObject(expanded)
+      expect(select({ ...growing, tailCanGrow: false, choice })).toMatchObject(expanded)
+    }
+    expect(select({ ...growing, choice: true })).toMatchObject({ canToggle: true, overflow: true })
     expect(toolGroupView(members.slice(2, 5))(growing).canToggle).toBe(true)
     expect(toolGroupView(members.slice(-2))({ ...growing, choice: true }).canToggle).toBe(false)
     expect(select({ ...growing, choice: false }).mode).toBe("collapsed")
@@ -331,6 +354,8 @@ describe("toolGroupView", () => {
     const select = toolGroupView(running)
     expect(select({ ...closed, processStatus })).toMatchObject({ active: true, mode: "preview", full: true, rows: running, tally: { commands: 1 } })
     expect(select({ ...closed, processStatus, choice: false })).toMatchObject({ active: true, mode: "collapsed", full: false, rows: [], tally: { commands: 1 } })
+    expect(select({ ...closed, choice: "preview" })).toMatchObject({ active: false, mode: "expanded", rows: running })
+    expect(select({ ...closed, choice: false }).mode).toBe("collapsed")
     expect(toolGroupView(members)(closed)).toMatchObject({ active: false, mode: "collapsed", full: false, rows: [], tally: { heading: "Ran a command", failed: 1 } })
     expect(toolGroupView(members)({ ...closed, choice: true })).toMatchObject({ mode: "expanded", rows: members })
     expect(toolGroupView(members)({ closed: false, tailCanGrow: true }).mode).toBe("preview")
