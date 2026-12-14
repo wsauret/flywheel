@@ -10,7 +10,7 @@ import type { FrontendOutputBlock } from "../../../../../src/protocol/runtime/ap
 import { heightEstimatesFromBlocks } from "../../../../../src/tui/transcript/transcript-store/output-height-estimates.js"
 import { wheelProfileFor } from "../../../../../src/tui/transcript/output-window/output-window-wheel.js"
 import type { OutputTranscriptView, TranscriptSnapshot, TranscriptStatus } from "../../../../../src/tui/transcript/transcript-store/output-transcript-cache-types.js"
-import { renderScheduledFrame } from "./_output-window-transcript.js"
+import { makeView as makeLiveView, mutationTranscriptFixture, renderScheduledFrame, renderWindow as renderLiveWindow, transcriptOf } from "./_output-window-transcript.js"
 import { BOLD } from "../../../../../src/tui/terminal/text-attributes.js"
 
 type TranscriptWindow = TranscriptSnapshot["window"]
@@ -114,6 +114,60 @@ async function renderWindow(view: OutputTranscriptView, belowRows: () => number 
 }
 
 describe("OutputWindow bottom follow", () => {
+  it.each([
+    { filler: 0, whileOpen: "idle" },
+    { filler: 25, whileOpen: "idle" },
+    { filler: 25, whileOpen: "scroll" },
+    { filler: 25, whileOpen: "append" },
+  ])("follows after collapsing an edit only at the live end ($filler rows, $whileOpen)", async ({ filler, whileOpen }) => {
+    const edit = await mutationTranscriptFixture(1)
+    const blocks = [
+      ...Array.from({ length: filler }, (_, i) => textBlock(`b${i}`, `row ${i}`)),
+      ...edit.view.visibleRange()!.blocks,
+      textBlock("end", "END"),
+    ]
+    const live = () => transcriptOf([...blocks]).visibleRange()
+    const { view, set } = makeLiveView(live())
+    const clock = new ManualClock()
+    const { result, scrollbox } = await renderLiveWindow({ ...view, mutationEvidence: edit.view.mutationEvidence }, 22, 88, "chat", false, clock)
+    const paint = () => renderScheduledFrame(result, clock)
+    const toggle = async () => {
+      const y = result.captureCharFrame().split("\n").findIndex(line => line.includes("file0.ts"))
+      expect(y).toBeGreaterThanOrEqual(0)
+      await result.mockMouse.click(10, y)
+      await paint()
+    }
+    try {
+      const bottom = scrollbox.scrollTop
+      await toggle()
+      await edit.settle()
+      await paint()
+      expect(scrollbox.scrollTop).toBe(bottom)
+      expect(result.captureCharFrame()).toContain("Latest ↓")
+      if (whileOpen === "scroll") await result.mockMouse.scroll(2, 2, "up")
+      if (whileOpen === "append") {
+        blocks.push(textBlock("during", "DURING"))
+        set(live())
+      }
+      await paint()
+      const reading = scrollbox.scrollTop
+      const expandedHeight = scrollbox.scrollHeight
+      await toggle()
+      expect(scrollbox.scrollHeight).toBeLessThan(expandedHeight)
+      expect(scrollbox.scrollTop).toBe(reading)
+      const following = whileOpen === "idle"
+      expect(/Latest ↓|new message/u.test(result.captureCharFrame())).toBe(!following)
+      blocks.push(textBlock("after", "AFTER\n".repeat(24) + "APPENDED"))
+      set(live())
+      await paint()
+      expect(result.captureCharFrame().includes("APPENDED")).toBe(following)
+      if (!following) expect(scrollbox.scrollTop).toBe(reading)
+    } finally {
+      result.renderer.destroy()
+      edit.dispose()
+    }
+  })
+
   it("resumes follow after upstream growth and a one-row tail shrink reach the bottom", async () => {
     const initial = Array.from({ length: 30 }, (_, i) => textBlock(`b${40 + i}`, i === 29 ? "row 69\ntail extra" : `row ${40 + i}`))
     const publish = (blocks: readonly FrontendOutputBlock[]) => snapshot(blocks, 40 + blocks.length, windowOf({ endBlockIndex: 39 + blocks.length }))

@@ -166,16 +166,9 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
   let readingOnLayout = false
   let compensatedMaxScrollTop = 0
   let preserveOffTailBottom = false
-  // preserveScroll release window: a collapse/expand toggle must not move the
-  // transcript, even at the pinned tail - the bottom anchor lets go and the
-  // box grows downward, exactly like a mid-transcript toggle. The positional
-  // at-bottom rule would re-pin on the frame the toggle's new extent lays out
-  // (and on a stale-extent frame the sync skips), so a toggle suppresses tail
-  // derivation for those frames; afterwards lastMaxScrollTop reflects the
-  // post-toggle extent and the release is purely positional again (an
-  // expansion leaves the offset below the new bottom, a collapse re-engages
-  // the tail).
-  let suppressTailFrames = 0
+  // A toggle grows downward even at the pinned tail. Hold the offset until
+  // layout shows the change, allowing one frame of stale geometry.
+  let pendingToggle: { extent: number; retry: boolean } | undefined
   // Probe-gated stall telemetry: how long queued wheel input waited for a
   // painted frame. Input-to-frame latency, not frame-to-frame gap: a frame gap
   // also spans demand-driven idle, so it cannot by itself distinguish a stall
@@ -283,7 +276,7 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
     syncViewport(e)
     const snap = untrack(snapshot)
     captureAnchor(snap)
-    suppressTailFrames = 0
+    pendingToggle = undefined
     state.lastMaxScrollTop = maxScrollTop(e)
     transition({ kind: "input", atBottom: state.offset >= state.lastMaxScrollTop, hasAfter: snap?.window.hasAfter === true })
   }
@@ -345,7 +338,7 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
         state.offset = Math.max(0, leadingRows() + index.blockIndexToRowOffset(blockIndex) + within)
         placed = true
         repositioned = true
-        suppressTailFrames = 1
+        pendingToggle = undefined
       }
     } else if (initial && snap.window.hasAfter && snap.window.startBlockIndex !== null) {
       transition({ kind: "settled", atLastBottom: false, hasAfter: true })
@@ -495,7 +488,7 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
       placed = true
       repositioned = true
       transition({ kind: "target", land: target.kind === "land" })
-      suppressTailFrames = 1
+      pendingToggle = undefined
       pendingWheelRows = 0
       landing = target.kind === "land" ? target.blockIndex : undefined
       landingFocus = target.kind === "land" ? target.focus : undefined
@@ -520,11 +513,14 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
     if (compensatedRows !== 0) state.offset = Math.max(0, state.offset + compensatedRows)
     applyWheelRows(e, frameNow)
 
-    const tailReleased = suppressTailFrames > 0
-    if (tailReleased) suppressTailFrames -= 1
+    const toggle = pendingToggle
+    if (toggle) {
+      if (toggle.retry || frameExtent !== toggle.extent) pendingToggle = undefined
+      else toggle.retry = true
+    }
     // Geometry can move the resolved off-tail offset past the prior bottom.
     // Following comes from the slot's intent, not that new physical position.
-    tailingNow = !snap.window.hasAfter && !tailReleased && follow().kind !== "detached"
+    tailingNow = !snap.window.hasAfter && !toggle && follow().kind !== "detached"
     if (tailingNow) {
       compensatedRows = 0
       transition({ kind: "tailPinned" })
@@ -566,7 +562,12 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
     const currentMaxScrollTop = maxScrollTop(e)
     // A viewport that changed height moved the bottom for real (a question dock
     // closing gives its rows back), so the last known bottom moves with it.
-    compensatedMaxScrollTop = state.lastMaxScrollTop + compensatedRows - viewportGrowth
+    // A measured user collapse replaces the old bottom, unlike a transient
+    // layout clamp. The normal settled transition still checks the landing
+    // and whether newer history is missing.
+    compensatedMaxScrollTop = toggle && frameExtent < toggle.extent
+      ? currentMaxScrollTop
+      : state.lastMaxScrollTop + compensatedRows - viewportGrowth
     preserveOffTailBottom = !tailingNow && state.anchor !== undefined && state.offset < compensatedMaxScrollTop - 1 && currentMaxScrollTop <= state.offset + 1
     state.lastMaxScrollTop = preserveOffTailBottom
       ? compensatedMaxScrollTop
@@ -811,7 +812,7 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
   /** Capture the current viewport-top as the anchor and run a content mutation
    *  (expand/collapse): the frame hook's compensation keeps the content under
    *  the cursor still. At the pinned tail the bottom anchor lets go (see
-   *  suppressTailFrames), so a toggle grows downward there like anywhere else. */
+   *  pendingToggle), so a toggle grows downward there like anywhere else. */
   function preserveScroll(mutate: () => void): void {
     const e = el
     if (!e) { mutate(); return }
@@ -819,7 +820,7 @@ export function createOutputScrollController(deps: OutputScrollControllerDeps): 
     captureAnchor(snap)
     // A toggle is explicit input: a deferred End intent must not re-pin the
     // tail the frame the release window expires.
-    suppressTailFrames = 2
+    pendingToggle = { extent: e.scrollHeight, retry: false }
     transition({ kind: "preserve" })
     mutate()
   }
