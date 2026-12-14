@@ -1,0 +1,40 @@
+THIRD-PARTY-NOTICES.md
+  h_4b47e9e4a8b456 61-92,114
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 41-48,79
+src/agent-skills/implementation-planning/SKILL.md
+  h_4b47e9e4a8b456 11,13
+src/agent-skills/implementation/SKILL.md
+  h_4b47e9e4a8b456 27-32
+src/agent-skills/verification/SKILL.md
+  h_4b47e9e4a8b456 13,15-17,21,25-34
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/SKILL.md
+  h_4b47e9e4a8b456 29,61,96,99-102,105,278-279
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/examples/build-review-loop.workflow.yaml
+  h_4b47e9e4a8b456 2,24-27,44,65,76,97,106,114,118-121,126,134,139,141,143,148-160,165
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/examples/dedupe-before-verify.workflow.yaml
+  h_4b47e9e4a8b456 54,57-58,61,64-67,70
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/examples/loop-until-dry.workflow.yaml
+  h_4b47e9e4a8b456 60,63-66,69
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/examples/review-changes.workflow.yaml
+  h_4b47e9e4a8b456 46,49-52,55
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/references/implement-briefs.md
+  h_4b47e9e4a8b456 20-21,29,31,33,102,104,106-118,127,129
+tests/integration/orchestration/workflow-authoring-examples.test.ts
+  h_4b47e9e4a8b456 225,331-334
+tests/unit/workflows/built-in-skills.test.ts
+  h_4b47e9e4a8b456 437-456
+tests/unit/workflows/workflow-authoring-skill.test.ts
+  h_4b47e9e4a8b456 6,11,22,29-40,65-105
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a22c7a7198d8587801ee8635b6883b9f4a4f9912",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
