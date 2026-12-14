@@ -1,6 +1,6 @@
 import { TOOL_PREVIEW_LINE_LIMIT, watchEventLineCount, type SystemWatch, type ToolEntry } from "../../infra/substrate/events/output-blocks.js"
 import type { FrontendOutputBlock } from "../runtime/app-service-types.js"
-import { isReviewNoticeId } from "./review-notice.js"
+import { isReviewNoticeId, skillChangePresentation } from "./review-notice.js"
 
 /** How a notice shows as a transcript row on every client: what a watch row
  *  shows, which notices ride inside a stretch of tool work, and the rows that
@@ -50,9 +50,7 @@ export function watchRowView(row: { readonly watch: SystemWatch; readonly messag
 
 /** A notice that rides inside the stretch of tool work it lands in, instead
  *  of ending it: a learning review's notice (PI-INTERACTION-202) or a watch's
- *  event or end (PI-INTERACTION-203). Neither is a call of the agent, so it
- *  shows as a row of the stretch that the heading does not count. A notice
- *  that lands with no stretch open is a row of its own. */
+ *  event or end (PI-INTERACTION-203). Only a skill change counts as a call. */
 export type StretchNotice = Extract<FrontendOutputBlock, { kind: "system" }>
 
 /** Place a matched delivery in the command's bounded output. The cumulative
@@ -86,10 +84,16 @@ export function watchDeliveryWindow(total: number, tail: readonly string[], hit:
 }
 
 export function isStretchNotice(block: FrontendOutputBlock): block is StretchNotice {
-  return block.kind === "system" && (block.watch !== undefined || isReviewNoticeId(block.id))
+  return block.kind === "system" && (isReviewNoticeId(block.id) || startsToolStretch(block))
+}
+
+/** Other review reports can join a group but never start one. */
+export function startsToolStretch(notice: StretchNotice): boolean {
+  return notice.watch !== undefined || skillChangePresentation(notice) !== undefined
 }
 
 const REVIEW_NOTICE_ROW = "review_notice"
+const SKILL_CHANGE_ROW = "skill_change"
 const WATCH_NOTICE_ROW = "watch_notice"
 
 /** Client-only view adapter that shows a stretch notice as a row of a run.
@@ -98,14 +102,12 @@ export function stretchNoticeEntry(notice: StretchNotice): ToolEntry {
   return notice.watch === undefined ? reviewNoticeEntry(notice) : watchNoticeEntry(notice, notice.watch)
 }
 
-/** A review notice's row names the review in the tool-name place and says
- *  what it changed, without the notice's "skill:" phrasing and code spans,
- *  which the name already covers. It keeps the notice's evidence, which the
- *  row discloses. */
+/** A skill change counts as a tool but keeps the review's evidence and identity. */
 export function reviewNoticeEntry(notice: StretchNotice): ToolEntry {
+  const change = skillChangePresentation(notice)
   return {
-    kind: "tool", id: notice.id, name: REVIEW_NOTICE_ROW, action: "ui_meta", status: "completed", timestamp: notice.timestamp,
-    presentation: { name: "Skill review", detail: notice.message.replace(/\b(Created|Updated) skills?: /g, "$1 ").replaceAll("`", "").replace(/\.$/, "") },
+    kind: "tool", id: notice.id, name: change ? SKILL_CHANGE_ROW : REVIEW_NOTICE_ROW, action: "ui_meta", status: "completed", timestamp: notice.timestamp,
+    presentation: change ?? { name: "Skill review", detail: notice.message.replace(/\.$/, "") },
     ...(notice.mutationEvidence === undefined ? {} : { mutationEvidence: notice.mutationEvidence }),
   }
 }
@@ -127,11 +129,14 @@ function watchNoticeEntry(notice: StretchNotice, watch: SystemWatch): ToolEntry 
   }
 }
 
-/** Whether a row shows a stretch notice, which no heading counts. */
+export function isSkillChangeEntry(tool: { readonly name?: string }): boolean {
+  return tool.name === SKILL_CHANGE_ROW
+}
+
 export function isStretchNoticeEntry(tool: { readonly name: string }): boolean {
-  return tool.name === REVIEW_NOTICE_ROW || tool.name === WATCH_NOTICE_ROW
+  return isReviewNoticeEntry(tool) || tool.name === WATCH_NOTICE_ROW
 }
 
 export function isReviewNoticeEntry(tool: { readonly name: string }): boolean {
-  return tool.name === REVIEW_NOTICE_ROW
+  return tool.name === REVIEW_NOTICE_ROW || isSkillChangeEntry(tool)
 }

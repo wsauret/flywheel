@@ -27,7 +27,7 @@ import { chunkDisplayWidth, wrapToolRowChunks } from "./tool-row-wrap.js"
 import { processControlChunks, processorWaitChunks, rowProcessControl, rowWaitsForProcessor, type RowProcessControl, type RowProcessControls } from "../stop-affordance.js"
 import { LIVE_EXECUTION_OUTPUT_TAIL_LIMIT, tailExecutionOutputLines, type ToolRenderEntry } from "../tool-entry-helpers.js"
 import { syntaxBodyStyledText } from "@tui/components/syntax-code.js"
-import { disclosedCommand, fileChangeDetail, isShellMutationRunning, rowPresentation } from "../../../../protocol/client/chat/transcript/file-change-body.js"
+import { disclosedCommand, fileChangeDetail, isShellMutationRunning, rowPresentation, rowWritePolicy } from "../../../../protocol/client/chat/transcript/file-change-body.js"
 import { splitLines } from "../markdown/format-token.js"
 import { liveExecutionOutput, toolRowBody } from "./tool-row-body.js"
 import { MutationEvidencePreview } from "./diff-preview.js"
@@ -413,7 +413,7 @@ export function ToolRow(props: ToolRowProps) {
               // The rail runs on beside the evidence to the next row of the run.
               <box paddingLeft={1} flexShrink={0} border={["left"]} borderColor={theme.textMuted}
                 customBorderChars={props.continuationConnector ? TreeRailBorder : BlankVerticalBarBorder}>
-                <MutationEvidencePreview ownerId={identity()} evidence={evidence()} expanded />
+                <MutationEvidencePreview ownerId={identity()} evidence={evidence()} expanded writes={rowWritePolicy(props.tool)} />
               </box>
             )}
           </Show>

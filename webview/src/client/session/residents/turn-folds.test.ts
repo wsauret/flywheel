@@ -15,6 +15,8 @@ const person: FrontendOutputBlock = { kind: "userMessage", id: "person", content
 const narration: FrontendOutputBlock = { kind: "text", id: "narration", content: "Working", timestamp: 2000 }
 const answer: FrontendOutputBlock = { kind: "text", id: "answer", content: "Done", timestamp: 373000 }
 const command: FrontendOutputBlock = { kind: "tool", id: "command", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "pwd" }, status: "completed", timestamp: 3000 }
+const review: FrontendOutputBlock = { kind: "system", id: "review-notice:change", message: "Updated skill: deployment.", timestamp: 4000 }
+const report: FrontendOutputBlock = { kind: "system", id: "review-notice:memory", message: "Saved 1 memory.", timestamp: 4100 }
 const viewOf = (blocks: readonly FrontendOutputBlock[]) => presentWebTranscript(foldTranscript(blocks, true))
 const kinds = (blocks: readonly FrontendOutputBlock[], atRest = true) => foldWebTurns(viewOf(blocks), atRest).rows.map(row => row.kind)
 
@@ -51,6 +53,12 @@ test("reference turn counts use metadata display paths but review groups canonic
     ["src/a.ts", 3, 2, true, []], ["secret.ts", 0, 0, true, ["sensitive"]],
   ])
   assert.deepEqual(files[0]?.edits.map(edit => "entry" in edit ? edit.entry.file.mutationId : undefined), ["first", "second"])
+  const skill = { ...review, mutationEvidence: summary }
+  const reviewed = foldWebTurns(viewOf([person, command, skill, answer]), true).rows[1]
+  assert.ok(reviewed?.kind === "turnFold")
+  const skillFiles = new Map([[skill.id, { status: "ready" as const, offset: 0, files: entries, nextOffset: null }]])
+  assert.equal(turnFoldSummary(reviewed, skillFiles).label, "Worked 6m 12s · ran 1 command, used 1 tool")
+  assert.deepEqual(turnChangedFiles(reviewed, {}, undefined, skillFiles), [])
 })
 
 test("a turn's relative changed paths group by the directory that each call ran in, not the chat's current one", () => {
@@ -89,6 +97,15 @@ test("a settled turn keeps progress visible until folded and restores its rows w
   assert.equal(turnFoldSummary(fold).label, "Worked 6m 12s · ran 1 command")
   assert.equal(rowIndex(opened.rows, [person, narration, command, answer], 40, fold.id), 41)
   assert.deepEqual(turnChangedFiles(fold), [])
+
+  const later = viewOf([person, narration, command, answer, { ...review, timestamp: 374000 }, { ...report, timestamp: 375000 }])
+  const updated = foldWebTurns(later, true, id => id === fold.id ? false : undefined)
+  assert.deepEqual(updated.rows.slice(0, 3), folded.rows)
+  const group = updated.rows[3]
+  assert.ok(group?.kind === "toolGroup")
+  assert.equal(group, later.rows.at(-1))
+  assert.equal(rowHolding(updated.rows, `system:${review.id}`), group.id)
+  assert.equal(rowHolding(updated.rows, `system:${report.id}`), group.id)
 })
 
 test("returned input stays after a closed fold and appears once when opened, and a watch event folds with the turn's work", () => {
@@ -97,7 +114,7 @@ test("returned input stays after a closed fold and appears once when opened, and
   }
   const watch: FrontendOutputBlock = { kind: "system", id: "watch:bash-bg-1:42", message: "ERROR one", timestamp: 4500, watch: { processId: "bash-bg-1", description: "tail -f app.log", kind: "event" } }
   const ordinary: FrontendOutputBlock = { kind: "system", id: "ordinary", message: "Updated skill.", timestamp: 5000 }
-  const view = viewOf([person, narration, command, returned, watch, ordinary, answer])
+  const view = viewOf([person, narration, command, review, report, returned, watch, ordinary, answer])
   const folded = foldWebTurns(view, true, () => false)
   assert.deepEqual(folded.rows.map(row => row.kind), ["userMessage", "turnFold", "system", "text"])
   assert.equal(folded.rows[2], returned)
@@ -106,6 +123,8 @@ test("returned input stays after a closed fold and appears once when opened, and
   assert.ok(!fold.rows.includes(returned))
   assert.equal(rowHolding(fold.rows, "system:watch:bash-bg-1:42"), "toolGroup:system:watch:bash-bg-1:42")
   assert.ok(fold.rows.includes(ordinary))
+  assert.equal(turnFoldSummary(fold).label, "Worked 6m 12s · ran 1 command, used 1 tool")
+  assert.deepEqual(turnCalls(fold).map(call => call.id), [command.id, review.id])
   const opened = foldWebTurns(view, true, () => true)
   assert.deepEqual(opened.rows.filter(row => row.kind !== "turnFold"), view.rows)
   assert.equal(opened.rows.filter(row => row === returned).length, 1)
@@ -167,6 +186,7 @@ test("running, unanswered, direct answers and reported errors stay open, but fai
   assert.deepEqual(kinds([person, command, { kind: "system", id: "error", message: "Failed", level: "error", timestamp: 4000 }, answer]), ["userMessage", "toolGroup", "system", "text"])
   assert.deepEqual(kinds([person, { ...command, exitCode: 1 }, answer]), ["userMessage", "turnFold", "toolGroup", "text"])
   assert.deepEqual(kinds([person, narration, command, answer, { ...command, id: "later" }]), ["userMessage", "text", "toolGroup", "text", "toolGroup"])
+  assert.deepEqual(kinds([person, command, narration, review, { ...command, id: "later" }]), ["userMessage", "toolGroup", "text", "toolGroup"])
 })
 
 test("the line counts parent commands, unique edited files and delegated runs; saved questions fold too", async () => {

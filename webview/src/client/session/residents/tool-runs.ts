@@ -1,5 +1,6 @@
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { blockIdentity } from "../../../../../src/protocol/transcript/block-identity.js"
+import { isSkillChangeEntry, reviewNoticeEntry } from "../../../../../src/protocol/transcript/notice-rows.js"
 import type { ReadRun } from "../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
 import type { StretchMember, ToolStretch, TranscriptModel } from "../../../../../src/protocol/client/chat/transcript/transcript-model.js"
 import type { StatusView } from "../../../../../src/protocol/session/status-protocol-types.js"
@@ -152,12 +153,15 @@ export function* toolGroupKeys(group: ToolGroup): Generator<string> {
   for (const member of group.members) yield `toolGroup:${blockIdentity(member)}`
 }
 
-/** The calls a stretch's group lists, in order: every call except a script,
- *  and every session message as its disclosure entry. */
+/** The calls a stretch counts, including session messages and skill changes. */
 export function stretchCalls(stretch: ToolStretch): FrontendToolEntry[] {
   return stretch.members.flatMap((member) => {
     if (member.kind === "tool") return [member]
-    return member.kind === "userMessage" ? [messageDisclosureEntry(member, member.from)] : []
+    if (member.kind === "userMessage") return [messageDisclosureEntry(member, member.from)]
+    if (member.watch) return []
+    // Skill files belong to the native notice's disclosure, not the turn's project edits.
+    const { mutationEvidence: _evidence, ...entry } = reviewNoticeEntry(member)
+    return isSkillChangeEntry(entry) ? [entry] : []
   })
 }
 

@@ -7,7 +7,7 @@ import type { HydratedOutputBlockBody } from "../../../transcript/transcript-pro
 import type { MutationFilesEntry } from "../../../session/mutation-evidence-protocol-types.js"
 import { formatBytes } from "../attachments.js"
 import type { MutationFilesView, MutationPatchView } from "./mutation-evidence.js"
-import { isReviewNoticeEntry } from "../../../transcript/notice-rows.js"
+import { isReviewNoticeEntry, isSkillChangeEntry } from "../../../transcript/notice-rows.js"
 
 export type FileChangeBody =
   | { readonly kind: "actual"; readonly mutationEvidence: MutationEvidence; readonly pendingProposal?: Extract<FileChangeBody, { kind: "proposed" }> }
@@ -151,10 +151,10 @@ export function disclosedCommand(tool: Pick<FrontendToolEntry, "presentation">):
 
 export type FileWritePolicy = "all" | "added" | "none"
 
-/** Selects source presentation for Write tools and landed shell additions, never patch additions. Landed evidence
+/** Selects source presentation for Write tools and landed shell or skill additions, never patch additions. Landed evidence
  *  shows source only for an added file under either policy; "all" also covers a streaming Write proposal. */
-export function rowWritePolicy(tool: Pick<FrontendToolEntry, "fileChangeKind" | "declaresMutation">): FileWritePolicy {
-  return tool.fileChangeKind === "create" ? "all" : isShellMutationEntry(tool) ? "added" : "none"
+export function rowWritePolicy(tool: Pick<FrontendToolEntry, "fileChangeKind" | "declaresMutation"> & { readonly name?: string }): FileWritePolicy {
+  return tool.fileChangeKind === "create" ? "all" : isShellMutationEntry(tool) || isSkillChangeEntry(tool) ? "added" : "none"
 }
 
 /** The files a shell mutation changed, as one line, once its changes land; the

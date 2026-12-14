@@ -7,11 +7,13 @@ import type { MutationFilesView } from "../../../../../src/protocol/client/chat/
 import { toolWorkCounts } from "../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
 import type { FrontendToolEntry } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { isReturnedInputNotice } from "../../../../../src/protocol/transcript/composer-returns.js"
+import { isReviewNotice } from "../../../../../src/protocol/transcript/review-notice.js"
 
 export type TurnFileEdit = { readonly callId: string; readonly executionCwd: string | undefined; readonly evidence: NonNullable<FrontendToolEntry["mutationEvidence"]>; readonly entry: Extract<MutationFilesView["files"][number], { kind: "applied" | "display" }> }
 
 const personMessage = (row: TranscriptViewRow) => row.kind === "userMessage" && !row.pending && !row.injected && row.from === undefined
 const isWork = (row: TranscriptViewRow) => row.kind === "toolGroup" || row.kind === "tool" || row.kind === "agentGroup" || row.kind === "thinking" || row.kind === "text" || row.kind === "question"
+const reviewOnly = (row: TranscriptViewRow) => row.kind === "toolGroup" && row.members.length > 0 && row.members.every(isReviewNotice)
 /** A workflow card stays in view after its turn folds, in its finished
  *  form: it says what the workflow did, which the fold line cannot. */
 const isWorkflowCard = (row: TranscriptViewRow) => row.kind === "agentGroup" && row.containerKind === "workflow"
@@ -38,7 +40,7 @@ export function foldWebTurns<Row extends TranscriptViewRow>(view: TranscriptView
     const id = answer === undefined ? undefined : turnFoldId(answer)
     const foldable = person !== undefined && personMessage(person) && id !== undefined && (atRest || settledIds.has(id)) && answer !== undefined
       && span.slice(0, answerOffset).some(row => isWork(row) && !isWorkflowCard(row))
-      && !span.slice(answerOffset + 1).some(isWork) && !span.some(hasError)
+      && !span.slice(answerOffset + 1).some(row => isWork(row) && !reviewOnly(row)) && !span.some(hasError)
       && !(view.pendingQuestion && end === view.rows.length)
     if (!foldable || answer === undefined || id === undefined || person === undefined) rows.push(...view.rows.slice(start, end))
     else {
