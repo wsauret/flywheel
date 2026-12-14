@@ -1,0 +1,66 @@
+docs/product-intent/README.md
+  h_4b47e9e4a8b456 7-8
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 5-8,31,55,111
+src/infra/substrate/output/projector/structured-event-tool-results.ts
+  h_4b47e9e4a8b456 2,182-204,216,337-338,340-341,345-346,348
+src/infra/substrate/output/tools/displays/artifact.ts
+  h_4b47e9e4a8b456 1-2,12-25
+src/infra/substrate/output/tools/displays/message-session.ts
+  h_4b47e9e4a8b456 2,17
+src/infra/substrate/output/tools/displays/papercut.ts
+  h_4b47e9e4a8b456 2-3,9,25
+src/infra/substrate/output/tools/displays/session-note.ts
+  h_4b47e9e4a8b456 3-4,6,16,18-19,24-63,79-81
+src/infra/substrate/output/tools/invocation-body.ts
+  h_4b47e9e4a8b456 19-20,23,26,30-32,35,37-38
+src/infra/substrate/output/tools/types.ts
+  h_4b47e9e4a8b456 104,106-107
+src/orchestration/modules/provider-claude-agent-sdk/artifact/artifact-tool.ts
+  h_4b47e9e4a8b456 7,294-300
+src/orchestration/session/conversation/transcript/conversation-block-projection.ts
+  h_4b47e9e4a8b456 9,648,650-659,666,669,672,675,678,681,684,687,690-695,700
+src/orchestration/session/conversation/transcript/tool-child-presentation.ts
+  h_4b47e9e4a8b456 9,42-43,46,50,60-61
+src/tui/transcript/output-blocks/tools/tool-entry.tsx
+  h_4b47e9e4a8b456 43,115-116,119-120,149,157,169,218,220,224,238,241,244,249-250,255,396,449,540
+src/tui/transcript/output-blocks/tools/tool-row-body.ts
+  h_4b47e9e4a8b456 5,39-41,46
+src/tui/transcript/output-blocks/tools/tool-row.tsx
+  h_4b47e9e4a8b456 32,90-91,106,108,111,135-137,147,288-296,306,398
+tests/unit/infra/substrate/output/nested-fact-projection.test.ts
+  h_4b47e9e4a8b456 98,100
+tests/unit/infra/substrate/output/parser-tools.test.ts
+  h_4b47e9e4a8b456 23,32,34,37-73,81,85-86,116-117,119
+tests/unit/orchestration/app-service/output-live-derived-equivalence.test.ts
+  h_4b47e9e4a8b456 459-461
+tests/unit/orchestration/app-service/transcript-protocol-content-deferral.test.ts
+  h_4b47e9e4a8b456 55-59
+tests/unit/orchestration/modules/provider-claude-agent-sdk/artifact.test.ts
+  h_4b47e9e4a8b456 420,441
+tests/unit/orchestration/session/conversation-block-projection.test.ts
+  h_4b47e9e4a8b456 166,168-172,175-176,179,181
+tests/unit/orchestration/session/tool-content-read-seams.test.ts
+  h_4b47e9e4a8b456 90-113,128
+tests/unit/tui/transcript/output-blocks/tools/tool-preview-displayed-rows.test.ts
+  h_4b47e9e4a8b456 9,13,17,28,32,35,37,43
+tests/unit/tui/transcript/output-blocks/tools/tool-run-block.test.ts
+  h_4b47e9e4a8b456 577,580-581
+webview/src/app/transcript/blocks/blocks.tsx
+  h_4b47e9e4a8b456 603,656
+webview/src/app/transcript/blocks/text/tool-output.tsx
+  h_4b47e9e4a8b456 11,16,19-20,31
+webview/src/app/transcript/blocks/tools/tool-stretch-ownership.test.ts
+  h_4b47e9e4a8b456 448-450,454,462-464,468-481,488,490-491,499-501
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "275942beef5b151b8c022372611cf84af89e3e03",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
